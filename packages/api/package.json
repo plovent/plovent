@@ -22,7 +22,6 @@
     "@plovent/evaluations": "workspace:*",
     "@plovent/flags": "workspace:*",
     "@plovent/library": "workspace:*",
-    "@plovent/logs": "workspace:*",
     "@plovent/modeling": "workspace:*",
     "@plovent/query": "workspace:*",
     "@plovent/replay": "workspace:*",

@@ -37,12 +37,6 @@ describe("what provisioning makes", () => {
 	});
 
 	it("adds a parked product's tables where it is offered, and a shared one for either", () => {
-		expect(bindings("logs")).toEqual(expect.arrayContaining(["LOGS", "LOG_ATTRIBUTES"]));
-		expect(bindings("logs")).not.toContain("METRICS");
-		// Spans' attributes are counted in log_attributes.
-		expect(bindings("tracing")).toEqual(expect.arrayContaining(["TRACES", "LOG_ATTRIBUTES"]));
-		expect(bindings("tracing")).not.toContain("LOGS");
-		expect(bindings("metrics")).toEqual(expect.arrayContaining(["METRICS", "METRIC_ATTRIBUTES"]));
 		expect(bindings("batch_exports")).toContain("PERSON_DISTINCT_IDS");
 		expect(bindings("revenue_analytics")).toContain("REVENUE_EVENTS");
 	});

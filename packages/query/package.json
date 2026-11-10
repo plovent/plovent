@@ -9,10 +9,7 @@
     "./fixture": "./src/questions.fixture.ts",
     "./made": "./src/made.fixture.ts",
     "./big": "./src/big.fixture.ts",
-    "./elements": "./src/elements.fixture.ts",
-    "./logs-fixture": "./src/logs.fixture.ts",
-    "./metrics-fixture": "./src/metrics.fixture.ts",
-    "./traces-fixture": "./src/traces.fixture.ts"
+    "./elements": "./src/elements.fixture.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

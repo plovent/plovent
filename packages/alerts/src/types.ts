@@ -88,16 +88,7 @@ export interface HogQLAlertConfig {
 	label_column?: string | null;
 }
 
-export interface MetricsAlertConfig {
-	type: "MetricsAlertConfig";
-	check_ongoing_interval?: boolean | null;
-}
-
-export type AlertConfig =
-	| TrendsAlertConfig
-	| FunnelsAlertConfig
-	| HogQLAlertConfig
-	| MetricsAlertConfig;
+export type AlertConfig = TrendsAlertConfig | FunnelsAlertConfig | HogQLAlertConfig;
 
 /** Transforms applied before detection, in this order: smoothing, then differencing; lags only lengthen the history fetched. */
 export interface PreprocessingConfig {

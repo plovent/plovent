@@ -14,7 +14,6 @@ import {
 	AGENT_TOOL_RECOVERED_NOTICE,
 	CHANGE_REQUEST_NOTICE,
 	INSIGHT_ALERT_NOTICES,
-	LOGS_ALERT_NOTICES,
 	noticeDefaults,
 	noticeFunction,
 	type NoticeSpec,
@@ -87,36 +86,32 @@ function said(result: InvocationResult): string {
 	return body.content ?? body.attachments[0].content.body[0].text;
 }
 
-const LOGS_FIRING = {
-	alert_id: "a1",
-	alert_name: "Checkout errors",
-	result_count: 120,
-	window_minutes: 5,
-	threshold_operator: "above",
-	threshold_count: 100,
-};
-
 describe("notices", () => {
 	it("make a destination named for what it hears, never for its URL or addresses", () => {
-		const made = noticeFunction(LOGS_ALERT_NOTICES[0] as NoticeSpec, TARGETS[2] as NoticeTarget, {
-			name: "Checkout errors",
-			properties: [],
-		});
+		const made = noticeFunction(
+			INSIGHT_ALERT_NOTICES[0] as NoticeSpec,
+			TARGETS[2] as NoticeTarget,
+			{
+				name: "Signups",
+				properties: [],
+			},
+		);
 		expect(made).toMatchObject({
 			type: "internal_destination",
 			template_id: "template-email",
-			name: "Logs alert — Checkout errors (firing) → Email (2 recipients)",
-			description: 'Sends firing notifications for logs alert "Checkout errors".',
+			name: "Alert — Signups (firing) → Email (2 recipients)",
+			description: 'Sends firing notifications for alert "Signups".',
 			filters: {
 				source: "internal-events",
-				events: [{ id: "$logs_alert_firing", type: "events" }],
+				events: [{ id: "$insight_alert_firing", type: "events" }],
 			},
 			inputs: {
 				email: {
 					value: {
 						to: { email: "oncall@example.com", name: "" },
 						cc: "lead@example.com",
-						subject: "🔴 Log alert '{event.properties.alert_name}' is firing",
+						subject:
+							"Alert '{event.properties.alert_name}' firing for insight '{event.properties.insight_name}'",
 					},
 				},
 			},
@@ -124,15 +119,9 @@ describe("notices", () => {
 	});
 
 	it("is PostHog's teams_text for Teams and Discord", () => {
-		expect(teamsText(LOGS_ALERT_NOTICES[0] as NoticeSpec)).toBe(
-			"**🔴 Log alert '{event.properties.alert_name}' is firing**\n\n**Threshold breached:** {event.properties.result_count} logs in {event.properties.window_minutes}m (threshold: {event.properties.threshold_operator} {event.properties.threshold_count})",
+		expect(teamsText(INSIGHT_ALERT_NOTICES[1] as NoticeSpec)).toMatch(
+			/^\*\*🟡 Alert '\{event\.properties\.alert_name\}' couldn't evaluate\*\*\n\n/,
 		);
-	});
-
-	it.each(TARGETS)("renders a logs alert firing to $type", (target) => {
-		const text = said(rendered(LOGS_ALERT_NOTICES[0] as NoticeSpec, target, LOGS_FIRING));
-		expect(text).toContain("Log alert 'Checkout errors' is firing");
-		expect(text).toContain("120 logs in 5m (threshold: above 100)");
 	});
 
 	it.each(TARGETS)("renders an insight alert firing to $type", (target) => {
@@ -313,16 +302,16 @@ describe("a destination hearing one notice's event", () => {
 	it("keeps what the request gives, and leaves other events and templates alone", () => {
 		const given = { text: { value: "Mine" } };
 		expect(
-			noticeDefaults("template-microsoft-teams", filters("$logs_alert_firing"), given),
+			noticeDefaults("template-microsoft-teams", filters("$insight_alert_firing"), given),
 		).toEqual(given);
-		expect(noticeDefaults("template-webhook", filters("$logs_alert_firing"), {})).toEqual({});
+		expect(noticeDefaults("template-webhook", filters("$insight_alert_firing"), {})).toEqual({});
 		expect(noticeDefaults("template-discord", filters("$pageview"), {})).toEqual({});
 		expect(
 			noticeDefaults(
 				"template-discord",
 				{
 					source: "internal-events",
-					events: [{ id: "$logs_alert_firing" }, { id: "$logs_alert_resolved" }],
+					events: [{ id: "$insight_alert_firing" }, { id: "$insight_alert_errored" }],
 				},
 				{},
 			),

@@ -1,7 +1,7 @@
 /**
  * Alerts' evaluation: PostHog's detectors and checks, as Plovent runs them —
- * insight alerts, SQL and metrics among them (API.md §5.29), and the shared
- * lifecycle logs alerts run on (§5.41).
+ * insight alerts, SQL among them (API.md §5.29), and the lifecycle they
+ * share.
  */
 
 export * from "./checks.ts";
@@ -20,9 +20,6 @@ export * from "./funnels.ts";
 export * from "./insight.ts";
 export * from "./late.ts";
 export * from "./lifecycle.ts";
-export * from "./logs-alerts.ts";
-export * from "./logs-notifications.ts";
-export * from "./metrics.ts";
 export * from "./ongoing.ts";
 export { pythonIsoformat, pythonValueRepr } from "./python.ts";
 export * from "./question.ts";
@@ -34,3 +31,4 @@ export * from "./state.ts";
 export * from "./trends.ts";
 export * from "./types.ts";
 export * from "./validation.ts";
+export * from "./webhook-url.ts";

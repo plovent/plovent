@@ -9,14 +9,11 @@
  * one interval ago, and is held only if that is under 15 minutes.
  *
  * An SQL check is never held: its query decides its rows, and an author who
- * wants settled data ends its window in the past. A metrics check reads the
- * latest bucket settled 15 minutes, and is held only where the last complete
- * bucket settles within one bucket's length (`metrics.ts`).
+ * wants settled data ends its window in the past.
  */
 
 import { type WeekStart, Zone, type ZoneUnit } from "@plovent/query";
 import { type InsightFacts, isNonTimeSeriesTrend } from "./insight.ts";
-import { metricsHold, metricsInterval, metricsZone } from "./metrics.ts";
 
 /** How long after an interval ends a check may read it. */
 export const LATE_DATA_MS = 15 * 60_000;
@@ -32,8 +29,6 @@ const UNITS: Partial<Record<string, ZoneUnit>> = {
 
 export interface LateDataInput {
 	insight: InsightFacts;
-	/** The insight's question as saved: a metrics check's interval and zone are read off it. */
-	question?: Record<string, unknown>;
 	/** The alert's config, as stored: `check_ongoing_interval` is read. */
 	config: unknown;
 	/** The alert's condition, as stored: a trend's decrease never reads the ongoing interval. */
@@ -55,19 +50,6 @@ export interface LateDataInput {
 export function lateDataHold(input: LateDataInput): number | null {
 	const { insight } = input;
 	if (insight.kind === "HogQLQuery") return null;
-	if (insight.kind === "MetricsQuery") {
-		const ongoing =
-			typeof input.config === "object" &&
-			input.config !== null &&
-			(input.config as { check_ongoing_interval?: unknown }).check_ongoing_interval === true;
-		if (ongoing || !input.question) return null;
-		return metricsHold(
-			input.now,
-			metricsInterval(input.question, input.now),
-			metricsZone(input.question, input.timezone),
-			LATE_DATA_MS,
-		);
-	}
 	if (insight.kind === "TrendsQuery" && isNonTimeSeriesTrend(insight)) return null;
 	if (insight.kind === "FunnelsQuery" && insight.funnelVizType !== "trends") return null;
 	const decrease =

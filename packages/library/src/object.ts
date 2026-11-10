@@ -18,7 +18,6 @@
 
 import {
 	type ActiveAlertDestination,
-	type CheckCost,
 	type CheckError,
 	type CheckOutcome,
 	isAlertable,
@@ -40,7 +39,6 @@ import {
 	type ToldCalls,
 } from "./agents.ts";
 import type { AlertCheckParams } from "./alert-checks.ts";
-import type { LogsAlertCheckParams } from "./logs-alert-checks.ts";
 import type { SubscriptionDeliveryParams } from "./subscription-deliveries.ts";
 import {
 	type DeliveryBegun,
@@ -58,18 +56,6 @@ import {
 	subscriptionSettingsOf,
 	type SubscriptionView,
 } from "./subscriptions.ts";
-import {
-	type LogsAlertChange,
-	type LogsAlertCheckContext,
-	type LogsAlertCheckResult,
-	LogsAlertBook,
-	type LogsAlertEventsQuery,
-	type LogsAlertOutcome,
-	type LogsAlertSettings,
-	type LogsAlertView,
-	type NewLogsAlert,
-	type StoredLogsAlertEvent,
-} from "./logs-alerts.ts";
 import {
 	type AlertChange,
 	type AlertCheckContext,
@@ -351,8 +337,6 @@ export class Library {
 	readonly playlists: Playlists;
 	/** Insight alerts and their checks (API.md §5.29). */
 	readonly alerts: AlertBook;
-	/** Logs alerts and their events (API.md §5.41). */
-	readonly logsAlerts: LogsAlertBook;
 	/** Endpoints, their versions, and what their runs leave (API.md §5.36). */
 	readonly endpoints: Endpoints;
 	/** The project's skills, their versions and files (API.md §5.44). */
@@ -378,7 +362,6 @@ export class Library {
 		this.notebooks = new Notebooks(sql, this.transact);
 		this.playlists = new Playlists(sql, this.transact);
 		this.alerts = new AlertBook(sql, this.transact, this.insights);
-		this.logsAlerts = new LogsAlertBook(sql, this.transact, this.alerts);
 		this.endpoints = new Endpoints(sql, this.transact, this.insights);
 		this.skills = new Skills(sql, this.transact);
 		this.prompts = new Prompts(sql, this.transact);
@@ -1119,13 +1102,6 @@ export interface LibraryEnv {
 	/** The most the project's alert checks read a UTC day, every kind's: 100 GB unless set. */
 	ALERTS_DAILY_BYTES?: string | number;
 	/**
-	 * Each tick of a project's logs alerts a Workflow instance (API.md §5.41),
-	 * which the alarm starts. Without it, logs alerts are kept and never checked.
-	 */
-	LOGS_ALERT_CHECKS?: Workflow<LogsAlertCheckParams>;
-	/** The most logs alerts a project keeps: 20 unless set, PostHog's. */
-	LOGS_ALERTS_MAX?: string | number;
-	/**
 	 * Each subscription's delivery a Workflow instance (API.md §5.40), which
 	 * the alarm starts when it is due, and the API when one is asked for.
 	 * Without it, subscriptions are kept and never sent.
@@ -1508,24 +1484,10 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 		const vars = this.alertVars();
 		return alertSettingsOf(vars, scheduleZone(vars.PROJECT_TIMEZONE));
 	}
-	/** What its logs alerts are kept by: the project's zone, its cap and the day's budget. */
-	private logsAlertSettings(): LogsAlertSettings {
-		const vars = this.alertVars();
-		const settings = this.alertSettings();
-		const cap = Number(vars.LOGS_ALERTS_MAX);
-		return {
-			timezone: settings.timezone,
-			...(settings.dailyBytes === undefined ? {} : { dailyBytes: settings.dailyBytes }),
-			...(Number.isFinite(cap) && cap >= 0 && vars.LOGS_ALERTS_MAX !== undefined
-				? { maxLogsAlerts: Math.floor(cap) }
-				: {}),
-		};
-	}
-	/** The alarm set for when alerts next need it, insight and logs alerts alike, where they need it at all. */
+	/** The alarm set for when alerts next need it, where they need it at all. */
 	private async armAlerts(now: number): Promise<void> {
 		const times = [
 			this.work?.alerts.nextAlarm(now, this.env.ALERT_CHECKS !== undefined) ?? null,
-			this.work?.logsAlerts.nextAlarm(now, this.env.LOGS_ALERT_CHECKS !== undefined) ?? null,
 			// Subscriptions' deliveries (API.md §5.40), on the same alarm.
 			this.work?.subscriptions.nextAlarm(now, this.env.SUBSCRIPTION_DELIVERIES !== undefined) ??
 				null,
@@ -1614,63 +1576,6 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 		return this.of(project).alerts.pendingNotification(checkId);
 	}
 
-	// Logs alerts (API.md §5.41): the same alarm is their schedule.
-	async createLogsAlert(project: string, input: NewLogsAlert): Promise<LogsAlertOutcome> {
-		const done = this.of(project).logsAlerts.create(input, this.logsAlertSettings());
-		await this.armAlerts(input.now);
-		return done;
-	}
-	logsAlert(project: string, id: string, now: number): LogsAlertView | null {
-		return this.of(project).logsAlerts.get(id, now);
-	}
-	listLogsAlerts(project: string, filter: { created_by?: string }, now: number): LogsAlertView[] {
-		return this.of(project).logsAlerts.list(filter, now);
-	}
-	async updateLogsAlert(
-		project: string,
-		id: string,
-		change: LogsAlertChange,
-	): Promise<LogsAlertOutcome | null> {
-		const done = this.of(project).logsAlerts.update(id, change, this.logsAlertSettings());
-		await this.armAlerts(change.now);
-		return done;
-	}
-	deleteLogsAlert(project: string, id: string): boolean {
-		return this.of(project).logsAlerts.remove(id);
-	}
-	logsAlertEvents(
-		project: string,
-		id: string,
-		query: LogsAlertEventsQuery,
-	): { events: StoredLogsAlertEvent[]; has_more: boolean } | null {
-		return this.of(project).logsAlerts.events(id, query);
-	}
-	async resetLogsAlert(project: string, id: string, now: number): Promise<LogsAlertOutcome | null> {
-		const done = this.of(project).logsAlerts.reset(id, now);
-		await this.armAlerts(now);
-		return done;
-	}
-	logsAlertCheckContext(project: string, instance: string): LogsAlertCheckContext | null {
-		return this.of(project).logsAlerts.checkContext(instance, Date.now(), this.logsAlertSettings());
-	}
-	async recordLogsAlertChecks(
-		project: string,
-		instance: string,
-		results: LogsAlertCheckResult[],
-		cost: CheckCost | null,
-		now: number,
-	): Promise<number> {
-		const done = this.of(project).logsAlerts.record(
-			instance,
-			results,
-			cost,
-			now,
-			this.logsAlertSettings(),
-			project,
-		);
-		await this.armAlerts(now);
-		return done;
-	}
 	recordAlertDelivery(
 		project: string,
 		checkId: string,
@@ -1800,30 +1705,6 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 				work.alerts.retryLater(started.alertId, started.instance, now);
 			}
 		}
-		// Logs alerts (API.md §5.41): the project's due ones, one Workflow instance a tick.
-		const logsChecks = this.env.LOGS_ALERT_CHECKS;
-		work.logsAlerts.prune(now);
-		const tick = work.logsAlerts.prepare(
-			now,
-			this.logsAlertSettings(),
-			project,
-			logsChecks !== undefined,
-		);
-		if (tick) {
-			try {
-				await logsChecks?.create({
-					id: tick.instance,
-					params: { project, instance: tick.instance },
-				});
-			} catch (error) {
-				console.error(
-					"logs alert check not started",
-					tick.instance,
-					error instanceof Error ? error.message : "error",
-				);
-				work.logsAlerts.retryLater(tick.instance, now);
-			}
-		}
 		// Subscriptions (API.md §5.40): each due one a Workflow instance, started a hundred at a time.
 		const deliveries = this.env.SUBSCRIPTION_DELIVERIES;
 		work.subscriptions.prune(now);
@@ -1919,10 +1800,6 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 			this.prototype.recordAlertCheck,
 			this.prototype.recordFailedAlertCheck,
 			this.prototype.alertNotification,
-			this.prototype.logsAlert,
-			this.prototype.listLogsAlerts,
-			this.prototype.logsAlertEvents,
-			this.prototype.logsAlertCheckContext,
 			this.prototype.subscription,
 			this.prototype.listSubscriptions,
 			this.prototype.subscriptionIdsOnInsight,
@@ -2303,34 +2180,6 @@ export function objectLibrary(namespace: DurableObjectNamespace<LibraryDO>, proj
 			),
 		alertNotification: (checkId: string) =>
 			answered<AlertEvent | null>(stub().alertNotification(project, checkId)),
-		createLogsAlert: (input: NewLogsAlert) =>
-			answered<LogsAlertOutcome>(stub().createLogsAlert(project, structuredClone(input))),
-		logsAlert: (id: string, now: number) =>
-			answered<LogsAlertView | null>(stub().logsAlert(project, id, now)),
-		listLogsAlerts: (filter: { created_by?: string }, now: number) =>
-			answered<LogsAlertView[]>(stub().listLogsAlerts(project, structuredClone(filter), now)),
-		updateLogsAlert: (id: string, change: LogsAlertChange) =>
-			answered<LogsAlertOutcome | null>(
-				stub().updateLogsAlert(project, id, structuredClone(change)),
-			),
-		deleteLogsAlert: (id: string) => answered<boolean>(stub().deleteLogsAlert(project, id)),
-		logsAlertEvents: (id: string, query: LogsAlertEventsQuery) =>
-			answered<{ events: StoredLogsAlertEvent[]; has_more: boolean } | null>(
-				stub().logsAlertEvents(project, id, structuredClone(query)),
-			),
-		resetLogsAlert: (id: string, now: number) =>
-			answered<LogsAlertOutcome | null>(stub().resetLogsAlert(project, id, now)),
-		logsAlertCheckContext: (instance: string) =>
-			answered<LogsAlertCheckContext | null>(stub().logsAlertCheckContext(project, instance)),
-		recordLogsAlertChecks: (
-			instance: string,
-			results: LogsAlertCheckResult[],
-			cost: CheckCost | null,
-			now: number,
-		) =>
-			answered<number>(
-				stub().recordLogsAlertChecks(project, instance, structuredClone(results), cost, now),
-			),
 		recordAlertDelivery: (checkId: string, targets: ActiveAlertDestination[], now: number) =>
 			answered<boolean>(stub().recordAlertDelivery(project, checkId, targets, now)),
 		createSubscription: (input: NewSubscription) =>

@@ -132,7 +132,6 @@ export async function runAlertCheck(
 		outcome = await steps.do("evaluate", evaluateStep(realTime), () =>
 			evaluateAlert(context.alert, context.insight, kit.ask, {
 				timezone: context.timezone,
-				now: now(),
 				budget: context.budget,
 				...(kit.askSql ? { askSql: kit.askSql } : {}),
 			}),

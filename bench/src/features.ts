@@ -12,7 +12,8 @@
  *
  * Left out of both: dashboards, insights, notebooks, annotations and
  * playlists, whose questions the core's question line already prices and
- * which PostHog includes; and metrics, which PostHog does not yet bill.
+ * which PostHog includes. Logs, metrics and traces are Cloudflare's own
+ * (Workers Logs, Traces, OTLP export), not Plovent's.
  */
 
 import { PRICING } from "@plovent/schema";
@@ -65,13 +66,6 @@ export const replayBlocks = (blocks: number): Use => ({
 });
 /** How long recordings are kept: PostHog's default. */
 const REPLAY_RETENTION_DAYS = 30;
-
-/** OpenTelemetry logs a month for each million events. Not measured: a service's chattiness varies widely. */
-const LOGS_BYTES_PER_MILLION_EVENTS = 1 * GB;
-/** Logs' Parquet against their JSON: what storage keeps. */
-const LOGS_COMPRESSION = 5;
-/** Logs' default retention here (`LOGS_RETENTION_DAYS`). */
-const LOGS_RETENTION_DAYS = 14;
 
 /** Exceptions for each event: one in a thousand. */
 const EXCEPTIONS_PER_EVENT = 1 / 1_000;
@@ -173,7 +167,6 @@ export function featureLines(
 	recordings = events * RECORDINGS_PER_EVENT,
 ): FeatureLine[] {
 	const blocks = recordings * BLOCKS_PER_RECORDING;
-	const logsBytes = (events / 1e6) * LOGS_BYTES_PER_MILLION_EVENTS;
 	const exceptions = events * EXCEPTIONS_PER_EVENT;
 	const triggers = events * TRIGGERS_PER_EVENT;
 	const exportQueries = EXPORT_QUERIES_PER_HOUR * MONTH_HOURS;
@@ -196,16 +189,6 @@ export function featureLines(
 				storedGbMonths: (blocks * REPLAY_BLOCK.bytes * (REPLAY_RETENTION_DAYS / 30)) / GB,
 			},
 			posthog: tiered(recordings, POSTHOG_PRODUCTS.sessionReplay.tiers),
-		},
-		{
-			feature: "Logs",
-			usage: `${count(logsBytes / GB)} GB, ${LOGS_RETENTION_DAYS} days kept`,
-			use: {
-				...piped(logsBytes),
-				storedGbMonths: ((logsBytes / LOGS_COMPRESSION) * (LOGS_RETENTION_DAYS / 30)) / GB,
-				workerRequests: logsBytes / MB,
-			},
-			posthog: tiered(logsBytes / MB, POSTHOG_PRODUCTS.logs.tiers),
 		},
 		{
 			feature: "Error tracking",
@@ -263,8 +246,8 @@ export function featureLines(
 
 /** The scenario, said once. */
 export const SCENARIO = `A scenario, not measured, scaled with events: one recording in 200 events, of
-${BLOCKS_PER_RECORDING} blocks of ${REPLAY_BLOCK.bytes / 1000} KB, kept ${REPLAY_RETENTION_DAYS} days; ${LOGS_BYTES_PER_MILLION_EVENTS / GB} GB of logs a million events, kept
-${LOGS_RETENTION_DAYS} days; an exception in a thousand events; one event in twenty to a webhook;
+${BLOCKS_PER_RECORDING} blocks of ${REPLAY_BLOCK.bytes / 1000} KB, kept ${REPLAY_RETENTION_DAYS} days; an exception in a
+thousand events; one event in twenty to a webhook;
 an hourly batch export of every event; a Stripe row synced in 100 events, and
 ${DELIVERIES_PER_SYNCED_ROW} webhook deliveries a row, ${DRAINING_TABLES} tables drained hourly; ten
 alerts (two real-time, three hourly, five daily). Each line here is the feature's use at list price, before the free

@@ -346,14 +346,6 @@ export const POSTHOG_PRODUCTS = {
 			{ upTo: null, usd: 0.000115 },
 		],
 	},
-	logs: {
-		unit: "MB ingested",
-		tiers: [
-			{ upTo: 10000, usd: 0 },
-			{ upTo: 300000, usd: 0.00025 },
-			{ upTo: null, usd: 0.00015 },
-		],
-	},
 } as const satisfies Record<string, { unit: string; tiers: readonly Tier[] }>;
 
 /**

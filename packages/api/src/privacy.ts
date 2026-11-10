@@ -22,8 +22,6 @@ export interface PrivacyFacts {
 	dead_clicks: boolean;
 	/** Whether cookieless counting runs: the `COOKIELESS` object bound. */
 	cookieless: boolean;
-	/** Log records' days, where the project names none: `LOGS_RETENTION_DAYS`. */
-	logs_retention_days: number;
 	/**
 	 * Days the project's events are kept from the day they arrived, which the
 	 * daily job deletes them after (API.md §3.10): its `events_retention_days`
@@ -46,7 +44,6 @@ export const NO_PRIVACY_FACTS: PrivacyFacts = {
 	heatmaps: false,
 	dead_clicks: false,
 	cookieless: false,
-	logs_retention_days: 14,
 	events_retention_days: null,
 	heatmaps_retention_days: 90,
 	location: null,
@@ -59,7 +56,7 @@ export interface PrivacyInput {
 	settings: ProjectSettings;
 	facts: PrivacyFacts;
 	/** Which of the products that collect are offered and bound. */
-	offered: { errors: boolean; logs: boolean; surveys: boolean };
+	offered: { errors: boolean; surveys: boolean };
 	/** The names of the destinations events are sent on to. */
 	destinations: string[];
 }
@@ -174,8 +171,6 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 				: settings.consent_required_unknown_country;
 	const masking = settings.session_recording_masking_config;
 	const recordings = facts.recordings;
-	const logsDays = settings.logs_retention_days ?? facts.logs_retention_days;
-	const consoleLogs = offered.logs && settings.logs_capture_console_logs;
 
 	// What is collected.
 	const collected: string[] = ["pageviews", "location"];
@@ -226,10 +221,6 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 	if (offered.errors && settings.autocapture_exceptions_opt_in) {
 		collected.push("errors");
 		what.push("- **Errors the page runs into**: their message, and where in the site's code.");
-	}
-	if (consoleLogs) {
-		collected.push("console_logs");
-		what.push("- **The page's console messages**, as logs.");
 	}
 	if (offered.surveys && settings.surveys_opt_in) {
 		collected.push("surveys");
@@ -325,10 +316,6 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 		kept.push(
 			`- **Where you pointed, clicked and scrolled**: ${days} days. Once ${days} whole days have passed since the day it arrived, in UTC, a daily job deletes it.`,
 		);
-	}
-	if (consoleLogs) {
-		retention.push({ data: "logs", days: logsDays });
-		kept.push(`- **Console messages**: ${logsDays} days.`);
 	}
 	if (mode !== 0) {
 		retention.push({ data: "cookieless_salts", days: SALT_HOURS_AFTER_DAY_START / 24 });

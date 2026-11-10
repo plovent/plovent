@@ -79,7 +79,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/ingestion_warnings` | `ingestion_warning:read` | What ingest dropped for size or could not count without cookies, by type, over 30 days, as PostHog's ingestion warnings (§4.7) **[built]** |
 | | `GET /v0/bots` | `ingestion_warning:read` | The project's bot filter, and what capture left out, marked or refused as bots' or over a rate limit, by day and reason, over 92 days, with samples (§4.9) **[built]** |
 | Consent | `GET /v0/privacy/notice?token=…&format=…` | none | The project's privacy notice, written from what it and the deployment do, as Markdown, HTML or JSON (§5.46) **[built]** |
-| Questions | `POST /v0/query` | `query:read`; `event:read` for `events`; `person:read` for `persons` and `actors` (`group:read` where they are groups); `session_recording:read` for `recordings`; `heatmap:read` for `heatmap`, `scroll_depth` and `heatmap_events`; `error_tracking:read` for `error_issues`, `error_issue_breakdowns`, `error_issue_releases` and `error_issue_correlation`; `logs:read` for `logs`, `logs_count`, `logs_sparkline` and `logs_count_ranges`; `metrics:read` for `metrics` and `metric_samples`; `tracing:read` for `traces`, `spans`, `trace`, `spans_count`, `spans_sparkline` and `spans_duration_histogram`; `llm_analytics:read` for `ai_traces`, `ai_trace`, `ai_sessions`, `ai_users`, `ai_evaluation_runs` and `ai_evaluation_summary` | Trends, funnels, retention, stickiness, lifecycle, paths, the web overview and stats table, AI bots and the visits they send (§5.49), heatmaps, experiments, error tracking's issues; event, person and recording lists; OpenTelemetry traces and spans (§5.38); LLM traces, their sessions and users (§5.34); AI evaluations' results (§5.43); who is behind a number **[built]** |
+| Questions | `POST /v0/query` | `query:read`; `event:read` for `events`; `person:read` for `persons` and `actors` (`group:read` where they are groups); `session_recording:read` for `recordings`; `heatmap:read` for `heatmap`, `scroll_depth` and `heatmap_events`; `error_tracking:read` for `error_issues`, `error_issue_breakdowns`, `error_issue_releases` and `error_issue_correlation`; `llm_analytics:read` for `ai_traces`, `ai_trace`, `ai_sessions`, `ai_users`, `ai_evaluation_runs` and `ai_evaluation_summary` | Trends, funnels, retention, stickiness, lifecycle, paths, the web overview and stats table, AI bots and the visits they send (§5.49), heatmaps, experiments, error tracking's issues; event, person and recording lists; LLM traces, their sessions and users (§5.34); AI evaluations' results (§5.43); who is behind a number **[built]** |
 | | `POST /v0/paths/funnel` | `query:read` | The funnel question a segment of journeys is (§5.11) **[built]** |
 | | `POST /v0/sql` | `sql:read` | SQL over the virtual tables **[built]** |
 | | `POST /v0/exports`, `GET /v0/exports/{id}` | `sql:read` | Everything a query answers, into a file kept a day **[built]** |
@@ -119,7 +119,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/dashboards/{id}/answers` | `dashboard:read`, and each tile what its question needs | Every insight tile's answer, PostHog's `run_insights` **[built]** |
 | Share links | `GET`, `PATCH /v0/insights/{id}/sharing`, `/v0/dashboards/{id}/sharing`; `POST …/sharing/refresh`, `…/sharing/passwords`; `DELETE …/sharing/passwords/{password}` | the object's scope, read or write, and what its questions need | PostHog's sharing: an unlisted link to an insight or a dashboard, turned on or off, rotated, behind passwords if asked (§5.47) **[built]** |
 | | `GET`, `POST /v0/shared/{token}` | none: the token is the credential | What a link shows, answered from the cache within its rates; a link's password unlocked (§5.47) **[built]** |
-| Alerts | `GET`, `POST /v0/alerts`; `GET`, `PATCH`, `DELETE /v0/alerts/{id}` | `alert:read`; `alert:write` to change; and what the insight's question needs: `sql:read` for SQL, `metrics:read` for metrics | PostHog's insight alerts: a saved trend, funnel, SQL or metrics insight checked on a schedule, against a threshold or an anomaly detector (§5.29) **[built]** |
+| Alerts | `GET`, `POST /v0/alerts`; `GET`, `PATCH`, `DELETE /v0/alerts/{id}` | `alert:read`; `alert:write` to change; and what the insight's question needs: `sql:read` for SQL | PostHog's insight alerts: a saved trend, funnel or SQL insight checked on a schedule, against a threshold or an anomaly detector (§5.29) **[built]** |
 | | `POST /v0/alerts/{id}/test-delivery` | `alert:write`, and what its question needs | The alert's firing event to its destinations, as a test **[built]** |
 | | `POST /v0/alerts/simulate` | `alert:read`, `insight:read`, and what the question needs | A detector over an insight's history, every point scored **[built]** |
 | | `POST /v0/alerts/{id}/destinations`, `…/destinations/delete` | `alert:write`, and `hog_function:write` to make one | The alert's own destinations: a webhook, Microsoft Teams, Discord or email; Slack 501 (§5.29) **[built]** |
@@ -155,11 +155,6 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET`, `POST /v0/error_tracking/releases`; `GET`, `PUT`, `PATCH`, `DELETE …/{id}`; `GET …/hash/{hash_id}`; `POST /v0/error_tracking/stack_frames/batch_get` | `error_tracking:read`; `error_tracking:write` to change | Releases, and frames as ingest resolved them **[built]** |
 | | `GET`, `PUT`, `DELETE /v0/error_tracking/cloudflare`; `GET /v0/error_tracking/cloudflare/occurrences` | `project:read`; `project:write` to change; `error_tracking:read` for the occurrences | The project's connection to its Cloudflare account's Workers Issues, and its Workers' errors read with it (§5.22) **[built]** |
 | | `POST /v0/error_tracking/cloudflare/webhook` | Cloudflare's `cf-webhook-auth`, the connection's secret | Where Workers Issues' automations deliver (§5.22) **[built]** |
-| Logs | `GET /v0/logs/attributes`, `/v0/logs/values`, `/v0/logs/has_logs` | `logs:read` | What OpenTelemetry log records hold; the records themselves are the `logs` questions (§5.23) **[built]** |
-| | `GET`, `POST /v0/logs/sampling_rules`, `/v0/logs/retention_rules`; `GET`, `PATCH`, `DELETE …/{id}`; `POST …/reorder` | `logs:read`; `logs:write` to change | PostHog's drop, sampling and rate-limit rules, which intake applies before a record is stored, and its retention rules, which say how long one is kept (§5.23) **[built]** |
-| | `GET`, `POST /v0/logs/alerts`; `GET`, `PATCH`, `DELETE …/{id}`; `GET …/{id}/events`; `POST …/{id}/reset`, `…/{id}/destinations`, `…/{id}/destinations/delete`; `POST /v0/logs/alerts/simulate` | `logs:read`; `logs:write` to change | PostHog's logs alerts: a count of matching records over a window, checked every five minutes against a threshold, N of M, heard through internal destinations; and their rules replayed over history (§5.41) **[built]** |
-| Metrics | `GET /v0/metrics/names`, `GET`/`POST /v0/metrics/values`, `GET /v0/metrics/attributes`, `/v0/metrics/attribute_values`, `/v0/metrics/overview`, `/v0/metrics/has_metrics` | `metrics:read` | What OpenTelemetry metrics there are; their series and points are the `metrics` and `metric_samples` questions (§5.24) **[built]** |
-| Traces | `GET /v0/traces/attributes`, `/v0/traces/values`, `/v0/traces/services`, `/v0/traces/has_spans` | `tracing:read` | What OpenTelemetry spans hold; the spans and traces themselves are the `traces`, `spans` and `trace` questions (§5.38) **[built]** |
 | Destinations | `GET`, `POST /v0/hog_functions`; `GET`, `PATCH /v0/hog_functions/{id}`; `POST …/{id}/invocations`; `GET …/{id}/logs`, `/metrics`, `/metrics/totals`; `GET /v0/hog_function_templates`, `/{id}` | `hog_function:read`; `hog_function:write` to change or test | PostHog's hog functions, `destination`s: Hog code each event its filters match runs, sending it on; and `internal_destination`s on Plovent's internal events, coding agents' among them, each held to its delivery limits where set (§5.25) **[built]** |
 | Batch exports | `GET`, `POST /v0/batch_exports`; `GET`, `PUT`, `PATCH`, `DELETE /v0/batch_exports/{id}`; `POST …/{id}/pause`, `/unpause`; `GET …/{id}/logs`, `/runs`; `GET`, `POST …/{id}/backfills`; `GET /v0/batch_export_runs/{id}`, `POST …/retry`, `/cancel`; `GET /v0/batch_export_backfills/{id}`, `POST …/cancel` | `batch_export:read`; `batch_export:write` to change | PostHog's batch exports: the project's events, every interval, to S3 or an S3-compatible store such as R2 (§5.26) **[built]** |
 | | `GET`, `POST /v0/integrations`; `GET`, `DELETE /v0/integrations/{id}` | `integration:read`; `integration:write` to change | The key pairs batch exports write with, kept encrypted (§5.26) **[built]** |
@@ -262,10 +257,6 @@ Scopes are written the way PostHog writes them:
 | `experiment:write` | Making, changing, launching, pausing, ending, shipping, archiving and deleting them, which writes the flag rule each reads, and their shared metrics and holdouts, which write the rules naming them; with `query:read` too, a backfill of a metric's days. PostHog's scope, and its `experiment_saved_metric:write` and `experiment_holdout:write` | — |
 | `activity_log:read` | The activity record of flags, experiments and cohorts: every change, who made it and how, and the object before and after; and change requests (§5.45). Agents' tool calls and the gaps they reported (§5.48). PostHog's scope, which its flag and experiment activity routes ask | An entry's snapshots hold the flag's targeting, which can name people's emails, as `feature_flag:read`'s flags do |
 | `error_tracking:read` | Error tracking's issues, their live counts and where Cloudflare has their latest, their fingerprints and rules, the spike detection and the spikes found, the threshold, symbol sets, releases and resolved frames, and the `error_issues`, `error_issue_breakdowns`, `error_issue_releases` and `error_issue_correlation` questions (§5.22). PostHog's scope | The issue list searches and filters by people's emails, and its first and last events are events; an issue's latest occurrence names a person's distinct id and session |
-| `logs:read` | OpenTelemetry log records, the `logs` questions, and what the records hold (§5.23); logs alerts, their events, and their rules replayed (§5.41). PostHog's scope | A log's body and attributes are whatever a service wrote: data |
-| `logs:write` | Making, changing, ordering and deleting logs' drop, sampling, rate-limit and retention rules (§5.23), and logs alerts and their destinations (§5.41). PostHog's scope. A limited credential's logs alert destination is approved with `hog_function:write` alone: its call, bound to the destination asked for, is granted `logs:write` for that call only (§5.45) | A drop rule loses what it drops for good, and a retention rule shortens how long records are kept |
-| `metrics:read` | OpenTelemetry metrics, the `metrics` and `metric_samples` questions, and what there is (§5.24). PostHog's scope | A point's labels are whatever a service wrote |
-| `tracing:read` | OpenTelemetry traces and spans: the `traces`, `spans`, `trace`, `spans_count`, `spans_sparkline` and `spans_duration_histogram` questions, and what the spans hold (§5.38). PostHog's scope for its tracing routes | A span's name and attributes are whatever a service wrote, an AI library's prompt among them; and it names a person and a session |
 | `error_tracking:write` | Changing, merging, splitting and setting the status of issues, and asking for an issue's AI diagnosis; changing the spike detection, the threshold and, with full access, the diagnosis config (§5.22); making, changing, ordering and deleting rules; uploading and deleting symbol sets, and making and changing releases, as posthog-cli does. PostHog's scope. On the `agent` template, and offered by OAuth, since 2026-11-09 | — |
 | `hog_function:read` | Destinations, their templates, logs and counts (§5.25). PostHog's scope. On the `agent` template since 2026-10-21 | Logs carry what a function printed and the requests it made, its secrets redacted |
 | `hog_function:write` | Making, changing, deleting and testing destinations: which can send any event to any URL. PostHog's scope. Limited, a write that would send anew is asked of a person, and a real test send refused (§5.25). On the `agent` template, and offered by OAuth, since 2026-10-21; never the editor's | Yes: a destination is a way out for events |
@@ -279,7 +270,7 @@ Scopes are written the way PostHog writes them:
 | `insight:write` | Saving, changing, deleting and restoring insights. PostHog's scope. On the `agent` template, and offered by OAuth, since 2026-10-21: an alert watches a saved insight. A limited credential changes only those limited credentials made; a person's waits for a person (§5.45) | — |
 | `dashboard:read` | Dashboards, their tiles, and the questions of the insights on them; with what each tile's question needs, their answers (§5.28). PostHog's scope | As `insight:read` |
 | `dashboard:write` | Making, changing, duplicating, deleting and restoring dashboards, and their tiles and texts. PostHog's scope. A limited credential changes only those limited credentials made, and opens no share link by itself: a person's change, or a link opened, waits for a person (§5.45, §5.47). OAuth offers it, unticked, since 2026-10-21, so a person signed in can approve those (§9) | — |
-| `alert:read` | Insight alerts and their checks, with what each alert's question needs — `sql:read` for an SQL insight's, `metrics:read` for a metrics insight's — and simulating a detector with `insight:read` too (§5.29). PostHog's scope | A check's breaches name breakdown values: break down by email and they name emails; an any-row SQL alert's, its query's rows |
+| `alert:read` | Insight alerts and their checks, with what each alert's question needs — `sql:read` for an SQL insight's — and simulating a detector with `insight:read` too (§5.29). PostHog's scope | A check's breaches name breakdown values: break down by email and they name emails; an any-row SQL alert's, its query's rows |
 | `alert:write` | Making, changing, snoozing, testing and deleting alerts, with what each question needs. PostHog's scope. On the `agent` template, and offered by OAuth, since 2026-10-21: made at once, where it sends waiting for a person (§5.25) | — |
 | `subscription:read` | Insight and dashboard subscriptions, and their deliveries' history, which holds no answers (§5.40). PostHog's scope | Titles and names are what people wrote |
 | `subscription:write` | Making, changing, pausing, testing, deleting and restoring subscriptions, with what each of their questions needs: their deliveries ask them, and hand the answers to the project's internal destinations. PostHog's scope | Yes: a delivery carries its questions' answers to whatever destination hears it |
@@ -381,9 +372,9 @@ can be added to.
 | Preset | Scopes | For |
 | --- | --- | --- |
 | `viewer` | `query:read`, and the reads of what people build: insights, dashboards, alerts, subscriptions, annotations, notebooks, flags, experiments, early access features, actions, group types, skills and prompts | Looking at dashboards and asking counting questions. No rows of people's data |
-| `analyst` | Every read scope | Reading everything: events, people, recordings, logs, traces and SQL among it |
+| `analyst` | Every read scope | Reading everything: events, people, recordings and SQL among it |
 | `agent` | The viewer's reads, `heatmap:read`, `error_tracking:read`, `session_recording:read`, `project:read` and `activity_log:read`; and `feature_flag:write`, `experiment:write`, `annotation:write`, `event_definition:write`, `property_definition:write` and `llm_skill:write`; `hog_function:read` and `hog_function:write`; and `insight:write` and `alert:write` | An agent: investigating, changing flags, experiments and annotations within the project's limits (§5.45), leaving context for the next one: what events and properties mean (§4.6), and a project skill, which waits for a person's approval (§5.44); proposing destinations, each that would send anew waiting for a person's approval (§5.25); and setting up its own alerts, made at once, where they send waiting the same (§5.29). Limited. A token is on it unless it says. Rows of people's data (events, persons, heatmaps' points, SQL) only where its maker adds the scopes. `heatmap:read` since 2026-10-15: heatmaps and scroll depth are aggregates, and the points behind them need `event:read` too. `session_recording:read` since 2026-10-16: an agent diagnosing a visit watches it as a person would, through its timeline (§5.8), which never says a text the recording masked nor an input's value; a token issued before keeps its scopes. The definition and skill writes since 2026-10-21, for the install skill's last step, and destinations the same day, which an editor may not approve: `hog_function:write` is beyond the editor; not `project:write`, which reaches consent and the privacy notice, so test-account filters stay a person's write |
-| `editor` | Every read scope, and the writes of what people build: flags, cohorts, actions, groups, surveys, early access features, experiments, error tracking, logs' rules and alerts, insights, dashboards, alerts, subscriptions, annotations, notebooks, recording playlists, endpoints, views, skills, prompts, AI evaluations and scorers, and event and property definitions | An analyst who builds. Not erasure, deleting recordings, the project's settings, tokens, destinations, batch exports, integrations, imports or LLM provider keys |
+| `editor` | Every read scope, and the writes of what people build: flags, cohorts, actions, groups, surveys, early access features, experiments, error tracking, insights, dashboards, alerts, subscriptions, annotations, notebooks, recording playlists, endpoints, views, skills, prompts, AI evaluations and scorers, and event and property definitions | An analyst who builds. Not erasure, deleting recordings, the project's settings, tokens, destinations, batch exports, integrations, imports or LLM provider keys |
 | `admin` | `*` | Everything |
 
 PostHog's own presets are taken by their names where Plovent has their
@@ -979,7 +970,7 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
     its tokens at the model's price, as its `$ai_evaluation` event says
     (`$ai_total_cost_usd`). None on the project's own provider key, which
     its provider bills, nor through AI Gateway, which has no price here.
-  - Not counted: questions, logs, traces and metrics, destinations, batch
+  - Not counted: questions, destinations, batch
     exports and imports, and the Workers Paid plan's own $5.
 
   Its usage object keeps each month's events beside the days', and the
@@ -1027,7 +1018,7 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
   - **Not weighted, so counting what was kept:** a trend's `sql` math, an
     expression no weight can be put into; SQL of one's own, which reads
     `sample_interval` to sum (§6, `events`); the revenue views, rows any
-    SQL reads; lists of rows (events, people, recordings, traces); and AI
+    SQL reads; lists of rows (events, people, recordings); and AI
     evaluations' tokens and cost, which are what the kept runs spent.
   - **Experiments** sum each person's values as many times as they stand
     for, as their copies would, so a variant's means, rates and lifts are
@@ -1159,15 +1150,18 @@ mistake in `PROJECTS` does, rather than leave a product off without a word.
 | `early_access_features` | Early access features (§5.20), and what posthog-js lists of them |
 | `endpoints` | Endpoints (§5.36) |
 | `evaluations` | AI evaluations, provider keys and scorers (§5.43), and their results' questions |
-| `logs` | OpenTelemetry logs: their intake, questions, rules and retention (§5.23), and logs alerts (§5.41) |
-| `metrics` | OpenTelemetry metrics (§5.24), and metrics insight alerts (§5.29) |
 | `notebooks` | Notebooks (§5.31) |
 | `prompts` | Prompts (§5.42), and the SDKs' fetch of them |
 | `revenue_analytics` | Revenue analytics (§5.35): the exchange rates, the revenue views, a converted amount and a person's or a group's revenue now |
 | `subscriptions` | Subscriptions (§5.40) |
 | `surveys` | Surveys (§5.19), and what posthog-js shows of them |
-| `tracing` | OpenTelemetry traces (§5.38) |
 | `warehouse` | Data warehouse imports and Stripe's webhooks (§5.27) |
+
+Logs, metrics and OpenTelemetry traces were retired on 2026-11-10, not
+parked: Cloudflare's Workers Logs, Traces and OTLP export are the place for
+them ([one observability platform](https://blog.cloudflare.com/one-observability-platform/)),
+and `/i/v1/logs`, `/i/v1/metrics`, `/i/v1/traces` and OTLP's `/v1/…` answer
+404 as any path not served.
 
 A parked product is refused wherever it is reached, as an unbound one is:
 every operation of its paths answers `404 not_configured`, naming the
@@ -1202,8 +1196,8 @@ what exists and what it is called.
 {
   "api": "v1",
   "project": { "id": "…", "timezone": "Europe/Berlin", "week_start": "monday" },
-  "features": { "query": true, "discovery": true, "rollup": true, "estimates": true, "tokens": true, "people": true, "sql": true, "ai_bots": true, "web_vitals": true, "bots": true, "exports": true, "flags": true, "recordings": true, "destinations": true, "insights": true, "alerts": true, "library": true, "notebooks": false, "logs": false, "warehouse": false, "…": false },
-  "parked": ["ai_observability", "batch_exports", "data_modeling", "early_access_features", "endpoints", "evaluations", "logs", "metrics", "notebooks", "prompts", "revenue_analytics", "subscriptions", "surveys", "tracing", "warehouse"],
+  "features": { "query": true, "discovery": true, "rollup": true, "estimates": true, "tokens": true, "people": true, "sql": true, "ai_bots": true, "web_vitals": true, "bots": true, "exports": true, "flags": true, "recordings": true, "destinations": true, "insights": true, "alerts": true, "library": true, "notebooks": false, "warehouse": false, "…": false },
+  "parked": ["ai_observability", "batch_exports", "data_modeling", "early_access_features", "endpoints", "evaluations", "notebooks", "prompts", "revenue_analytics", "subscriptions", "surveys", "warehouse"],
   "data": { "first_event_at": "2026-09-21T19:04:26Z", "last_event_at": "2026-09-23T15:56:59Z" },
   "limits": { "max_body_bytes": 65536, "max_notebook_body_bytes": 1179648, "max_cells": 100000, "max_page_rows": 50000, "max_bytes": 10000000000, "token_hourly_bytes": 20000000000 },
   "ingest": { "daily_event_quota": 1000000, "events_today": 48210, "over_quota": false, "monthly_budget": 100, "sample": 1, "month": { "month": "2026-10", "events": 1402336, "spent": 3.12, "costs": { "events": 3, "recordings": 0.12, "evaluations": 0 }, "projected": 6.05 }, "rate_limit": 12000, "client_rate_limit": 1200, "max_batch_events": 1000 },
@@ -1230,8 +1224,7 @@ server offers only the tools that would work. All but `data` is **[built]**.
 `PRODUCTS` can name (§3.12); each such product's features are false:
 `batch_exports`, `warehouse`, `data_modeling`, `revenue_analytics`,
 `subscriptions`, `notebooks`, `endpoints`, `surveys`,
-`early_access_features`, `logs`, `logs_rules`, `logs_alerts`, `metrics`,
-`tracing`, `ai_observability`, `prompts` and `evaluations`.
+`early_access_features`, `ai_observability`, `prompts` and `evaluations`.
 
 `token.projects` are the projects the token acts on, or `["*"]` for every
 one. `token.template` is the template its credential was issued from, and
@@ -2165,9 +2158,9 @@ One question per request, as `{"kind": …}`.
 - **Kinds:** `trend`, `funnel`, `funnel_correlation` (§5.33), `retention`,
   `stickiness`, `lifecycle`, `paths` (Journeys) and `paths_v1`,
   `web_overview`, `web_stats`, `web_ai_bots` (§5.49), `web_vitals`
-  (§5.50), the heatmaps', the experiments', `events`, `persons`, `recordings`,
-  `actors`, the traces' `traces`, `spans`, `trace`, `spans_count`,
-  `spans_sparkline` and `spans_duration_histogram` (§5.38), and AI
+  (§5.50), the
+  heatmaps', the experiments', `events`, `persons`, `recordings`,
+  `actors`, and AI
   observability's `ai_traces`, `ai_trace`, `ai_sessions` and `ai_users`
   (§5.34), and its evaluations' `ai_evaluation_runs` and
   `ai_evaluation_summary` (§5.43).
@@ -4223,15 +4216,7 @@ tracking fetches a script's source map from, each a host, such as
 `cdn.example.com`, or `*.` before a domain for the domain and every host
 under it, at most 50, each kept once in lower case; empty, for the site of
 the page each exception came from (§5.22). An agent may set it;
-`source_map_hosts: ["https://cdn.example.com"]` is refused, a host not a URL;
-and `logs_capture_console_logs`, PostHog's
-`logs_settings.capture_console_logs`, off until set: whether it turns on
-posthog-js's capture of console lines as logs, where the deployment keeps
-them (§5.23); and `logs_retention_days`, PostHog's
-`logs_settings.retention_days`, how long the project's log records are
-kept, null for the deployment's, with `logs_retention_updated_at`, when it
-last changed; and `logs_pii_scrub`, PostHog's `pii_scrub_logs`, off until
-set: whether intake redacts secrets and emails in log records (§5.23). And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, how each guardrail is judged and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; and `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked. And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
+`source_map_hosts: ["https://cdn.example.com"]` is refused, a host not a URL. And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, how each guardrail is judged and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; and `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked. And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
 
 ```json
 {
@@ -5756,404 +5741,6 @@ Where this deliberately differs from PostHog's:
   embeddings of exceptions an LLM makes.
 - **Not measured live yet:** the issues object needs a redeploy.
 
-### 5.23 Logs **[built]**
-
-> Parked by default since 2026-10-08: offered where `PRODUCTS` names `logs` (§3.12).
-
-PostHog's logs (`products/logs` and its intake, `rust/capture-logs`, at
-`6e7cc9f`), held to its tests and its own fixture of 1,011 records in
-`@plovent/wire-posthog`'s `logs.test.ts` and the API's `logs.node.test.ts`,
-and run in DataFusion, Basin SQL's engine (`logs-dialect.test.ts`). A
-deployment without the `LOGS` stream answers `/i/v1/logs` that logs are not
-served here.
-
-**At intake**, `/posthog/i/v1/logs` (and OTLP's `/posthog/v1/logs`) takes
-an OTLP/HTTP logs export as capture-logs does:
-- **The token** is the text after the last `Bearer ` of `Authorization`,
-  else `?token=`, which posthog-js sends; it must have a project token's
-  shape (a 401 says why). A token no project has is refused 401, where
-  PostHog takes the export and drops it.
-- **The body**: decompressed by `Content-Encoding` (gzip, deflate, br or
-  zstd, a 415 for any other; `?compression=gzip-js` or `gzip` without one
-  meaning gzip), then by gzip's magic bytes whatever was said, which is how
-  posthog-js sends it; `Content-Type` is ignored. 10 MiB at most, once
-  decompressed (413).
-- **Decoded** as protobuf, else as one JSON value, else as JSON Lines,
-  OTLP's JSON read as PostHog's serde reads it: `{}` or `null` as a value
-  is none, an `AnyValue` with no known key a 400. One difference: a time
-  sent as a number is taken, as OTLP asks of a receiver, where PostHog's
-  serde refuses the request.
-- **Each record a row**, as PostHog's `KafkaLogRow` makes it: the body a
-  string's text or any other value's JSON; the severity text folded to
-  `trace` … `fatal` (anything else `info`), a JSON object body's `level`,
-  `severity`, `log.level` or `config.log_level` overriding it, and a
-  severity number above 0 naming the text; `service_name` the resource's
-  `service.name`; `instrumentation_scope` the scope's `name@version`; trace
-  and span ids kept where 16 and 8 bytes long, else zeros, as upper-case
-  hex; a time more than a day from arrival replaced by arrival, the record's
-  own kept in the attribute `$originalTimestamp`. Attribute values are kept
-  as PostHog's table keeps them: a string's text, anything else its JSON.
-- **Answered** `{}` and `{"error"}`, as capture-logs answers; a failure to
-  store, 503, which OTLP exporters retry, where PostHog answers 500.
-- **Beside the rows**, each record's attributes counted into
-  `log_attributes`, in ten-minute buckets, as PostHog's views keep its
-  `log_attributes3`: what suggestions read.
-
-**Remote config** turns posthog-js's capture of console lines as logs on
-where the project's `logs_capture_console_logs` is (§5.16), and the
-deployment keeps logs.
-
-**The records** are four questions (`logs:read`), each over a window exact
-to the microsecond, the last hour unless said: `-1h` is an hour before now,
-not the start of the hour, and a time keeps all six of its decimals.
-
-```json
-{ "kind": "logs", "window": { "from": "-1h" }, "severity_levels": ["error"],
-  "service_names": ["api"], "search": "timeout",
-  "filters": [{ "type": "log_resource_attribute", "key": "k8s.namespace.name", "operator": "is_not", "value": ["kube-system"] }] }
-```
-
-| Field | | |
-| --- | --- | --- |
-| `window` | Half open, exact | the last hour |
-| `severity_levels`, `service_names` | Any of these | |
-| `search` | In the body, any case, as written | |
-| `filters` | PostHog's `filterGroup`: a list, all to hold, or `{"any": […]}`, each on a record's column (`log`: `message`, `severity_level`, `service_name`, `trace_id`, `span_id`, `event_name`, `instrumentation_scope`), attribute (`log_attribute`) or resource attribute (`log_resource_attribute`). A filter with no value holds of every record; a resource filter holds of a record where it holds of its resource, so a resource matching any negative filter is out; a log attribute every value of which reads as a number is compared as one | |
-| `resource_fingerprint` | One resource's records, as a record's says | |
-
-- **`logs`**, PostHog's `logs/query/`: a page of records, `latest` first
-  unless `order` says `earliest`, ties by uuid; `limit` 100 unless said,
-  10,000 at most; `next_cursor` for the next, which keeps the first page's
-  window. Each record is PostHog's `LogMessage`: `uuid`, `trace_id`,
-  `span_id`, `body`, `attributes`, `timestamp`, `observed_timestamp`,
-  `severity_text`, `severity_number`, `level`, `resource_attributes`,
-  `resource_fingerprint`, `instrumentation_scope`, `event_name`.
-  `exclude_attributes` answers the two maps empty; `live_logs_checkpoint`
-  keeps records that arrived at or after it.
-- **`logs_count`**, PostHog's `count/`: `{"count"}`.
-- **`logs_sparkline`**, PostHog's `sparkline/`: about 50 buckets of the
-  window, each a second, 5, 10, or 1 to 1,440 minutes wide, by `severity`
-  or `service` (`breakdown_by`), the ten values with the most records (or
-  bytes, `rank_by`) on their own and the rest `$$_posthog_breakdown_other_$$`;
-  a bucket with none, one row of `(no value)`.
-- **`logs_count_ranges`**, PostHog's `count-ranges/`: the ranges of about
-  `target_buckets` (10, up to 100) that hold a record, each its `date_from`,
-  `date_to` and `count`, and their `interval`.
-
-**What the records hold** (`logs:read`), from `log_attributes`:
-- `GET /v0/logs/attributes`: the keys of `type=log` (the default) or
-  `resource` attributes in the window, the 7 days to now unless `from` and
-  `to` say, those holding `search`: the one that is the search first, then
-  those with it as a word, then the most records, `limit` (100) at a time
-  from `offset`; `keys`, up to 100, asks for those alone. With
-  `search_values=true` and a search of 4 characters or more, keys whose
-  values hold it follow, each with `matched_value`.
-- `GET /v0/logs/values?key=`: a key's values, the most records first,
-  those holding `value`.
-- Each takes `service` (repeated) and `filters` (a question's, as JSON),
-  of which the severity, service and resource filters apply, as PostHog's
-  rollup has no other column.
-- `GET /v0/logs/has_logs`: `{"has_logs"}`.
-
-**Before a record is sent to the stream**, the project's rules and logs
-settings apply, in PostHog's order less what is not built: the PII scrub
-where the project sets it, then its drop, sampling and rate-limit rules,
-then each record kept stamped with its retention (`@plovent/logs`, held to
-PostHog's tests at `019dfc5109`). A record a rule drops is never stored,
-nor paid for; a request its rules empty is answered `{}`. The rules come
-from the project's flags object with the token's project, kept 30 seconds
-in the isolate and the location as flags' definitions are: a change is
-seen at once where it was made, elsewhere within the 30 seconds. Where they
-cannot be read and no copy is kept, the request is refused 503, which
-exporters send again, whether to scrub being unknown; PostHog's consumer
-likewise retries a message whose team it cannot read. `GET /v0` says
-`features.logs_rules` where the flags object is bound to keep them.
-
-**Drop, sampling and rate-limit rules** (`logs:read`; `logs:write` to
-change), PostHog's `logs/sampling_rules/` (`sampling_api.py`, and its
-ingest worker's `nodejs/src/logs/sampling/`):
-
-```json
-{ "name": "Drop health checks", "enabled": true, "rule_type": "path_drop",
-  "scope_service": "api", "config": { "patterns": ["^/healthz$"] } }
-```
-
-- `GET`, `POST /v0/logs/sampling_rules` list them, `{"sampling_rules"}`,
-  and make one (201); `GET`, `PATCH`, `DELETE …/{id}`; `POST …/reorder`
-  takes `ordered_ids`, every rule once, and numbers their `priority` from 0.
-- **A rule**: `name`; `enabled`, off unless set; `priority`, the lowest
-  first and the oldest first of equals, after the rest unless set;
-  `rule_type`; `scope_service`, only that service's records;
-  `scope_path_pattern`, only records whose path an RE2 pattern finds, a
-  record's path its first of `url.path`, `http.path`, `http.route` and
-  `path`; `config`; and `version`, one more with each change.
-- **Every enabled rule, in order**, where its scope holds. `always_keep`,
-  on any rule, keeps the record and stops: a status at or over
-  `status_gte`, a latency over `latency_ms_gt`, or one of its
-  `attribute_predicates` (`exists`, `eq`, `ne`). A `path_drop` drops the
-  record where one of its `patterns` matches its path (or
-  `match_attribute_key`'s value), or its `filters` hold. A
-  `severity_sampling` decides every record it scopes, by `actions` for
-  `DEBUG` (trace and debug), `INFO`, `WARN` and `ERROR` (error and fatal):
-  `keep` unless said, `drop`, or `sample` at a `rate` from 0 to 1 by the
-  first four bytes of its trace id's SHA-256, so a trace's records go
-  together.
-- **A `rate_limit`** takes the records no other rule decides, whatever the
-  order, the first that holds by its scope and `filters`:
-  `logs_per_second` (1 to 1,000,000; `burst_logs`, three times it unless
-  set, to 10,000,000) or `kb_per_second` (a KB 1,000 bytes; `burst_kb`),
-  not both. A request's
-  records go to the project's limiter in one call, and are kept while
-  their cost fits the tokens its bucket had: a record a token, or its share
-  of the decompressed request by its body, attributes and event name. The
-  limiter, `LOGS_LIMITER`, is an object per project keeping PostHog's
-  token bucket; without it, or where it cannot be reached, a rule keeps up
-  to its burst of each request, as PostHog's does with its Redis down.
-- **`filters`** are a `logs` question's, nesting: a list of filters,
-  `{"any": […]}` and `{"all": […]}`, 16 deep, 256 groups and filters and
-  256 values at most, none over 1,024 characters. They match as PostHog's
-  ingest matches a rule, not as a question does: text compared in any
-  case, `true` and `false` as booleans, an empty value none for `is_set`,
-  `regex` RE2 in any case with `.` matching newlines, and a value a record
-  lacks failing every operator but `is_not_set`. A filter on
-  `service_name` or `service.name`, `severity_text`, `level` or
-  `severity_level`, or `message`, whatever its type, reads the record's
-  service, severity or body, as PostHog's does. An empty group holds of
-  nothing, so a drop or sampling rule refuses one.
-- At most 100 enabled rules of each kind.
-
-**Retention**, PostHog's per team and per rule:
-- **The project's** `logs_retention_days` (§5.16, `project:write`):
-  PostHog's tiers, 14 days or whole 30-day months to 2,580, up to the
-  deployment's `LOGS_MAX_RETENTION_DAYS`, 30 unless set, refused in
-  PostHog's words; checked only where it changes, so a period kept past a
-  lowered cap stays; and changed once a day once the project has logs
-  settings of its own, `logs_retention_updated_at` saying when. Null, the
-  deployment's `LOGS_RETENTION_DAYS`, 14 unless set.
-- **Retention rules** (`logs:read`; `logs:write` to change), PostHog's
-  `logs/retention_rules/` (`retention_api.py`), at
-  `/v0/logs/retention_rules` as drop rules are, `{"retention_rules"}`:
-  `name`, `enabled`, `priority`, and `config`, `retention_days` (a tier,
-  as the project's) and `filters`, required. The first enabled rule whose
-  filters hold says how long a record is kept.
-- **Every record is stamped at intake** with its days: its rule's, else
-  the project's, else the deployment's; none past the cap. Its attributes
-  are counted apart by them.
-- **The daily job** (`scripts/expire_signals.py`) lists each day's tiers
-  from that one column and deletes what has expired, a record kept its
-  days past the day it arrived, the cap reaching records already stored. A
-  day whose every tier has expired is dropped whole, no file rewritten; a
-  day partly expired loses its expired tiers' rows, which rewrites that
-  day's files. Spans' attributes, counted in `log_attributes` too, keep
-  traces' `TRACES_RETENTION_DAYS`.
-
-**PII scrubbing**, PostHog's `pii_scrub_logs`: where the project sets
-`logs_pii_scrub` (§5.16), off until set, each bearer token (`Bearer
-{{REDACTED}}`), Stripe, GitHub, Slack and AWS key, JWT and email address
-in a record's body and attributes' values, not its resource's, service or
-severity, is replaced by `{{REDACTED}}`, by PostHog's seven RE2 patterns
-(`log-pii-scrub.ts`). Each matches a secret's own shape, so a secret only
-a JSON key names stays. The rules then see what the scrub left. In Node on
-a laptop, 10 MiB with no match took about 75 ms, and 10 MiB of 255,750
-matches 1.4 s.
-
-**The MCP server's** `logs`, `logs_count`, `logs_sparkline`,
-`logs_count_ranges`, `log_attributes` and `log_values` tools ask them.
-
-Where this deliberately differs from PostHog's:
-- **This API's shapes**: `filters` a list where PostHog nests
-  `filterGroup` in groups (whose first group alone gives log attribute
-  filters and whose last gives the rest), snake case, `window` for
-  `dateRange`, a cursor of this API's. Numbers out of range are refused
-  where PostHog clamps.
-- **Search is literal**: `%` and `_` in `search` are themselves, where
-  PostHog's body search passes them to `ILIKE`.
-- **`$originalTimestamp` is kept**, where PostHog's table reads it as JSON,
-  finds none, and keeps it empty. A key-value list's keys keep the order
-  they were sent in, where PostHog's come out in no set order.
-- **Rules apply before the stream**: a record dropped is never stored nor
-  paid for, where PostHog drops after capture and bills what it dropped.
-  Rate limits' buckets are an object's, where PostHog's are Redis's.
-- **Every project has every rule**, with no flag, allowlist or paid
-  feature. The deployment's cap stands for PostHog's flag and its paid
-  feature both: a tier past it is refused 400, where PostHog refuses an
-  organisation without the feature 403, and it reaches records already
-  stored, where PostHog resets a team's settings when the feature goes.
-- **Rules' filters are this API's shape**, under PostHog's caps for both
-  kinds of rule (it checks values on retention rules only); a `log` filter
-  reads its column, where PostHog's matcher reads the body for any `log`
-  key but the service and severity.
-- **A record with no trace id samples by its uuid**, where PostHog's
-  sixteen zero bytes keep or drop every such record together.
-- **Refused here where PostHog takes and ignores it**: a non-empty
-  `scope_attribute_filters`, `filters` on a `severity_sampling` rule, a
-  config its compiler would coerce or leave out (an unknown level, type or
-  key, a rate outside 0 to 1, a pattern RE2 cannot compile), and a 101st
-  enabled rule of a kind. A rule made without a priority comes after one at
-  0, where PostHog's drop rules take 0 again.
-- **Expiry by the daily job, by tier and day of arrival**: a record lives
-  its days past the day it arrived, up to a day more, where PostHog's TTL
-  drops parts by the day they expire.
-- **The PII scrub runs its seven rules each alone**, merging their matches
-  as PostHog's one alternation takes them, the output the same: re2js runs
-  the alternation at about 5 MiB/s, and each rule alone passes over a text
-  without its literal at memory speed.
-- **Not built:** `personId` and `sessionId` scoping, custom columns, facet
-  values, services, group-by, impact, patterns, anomalies, saved
-  views, exports, PostHog's live tail (records land on a five-minute roll),
-  its metric rules, transformations, JSON body parsing and pattern masking,
-  a drop rule's `simulate` (PostHog's answers a stub), a retention rule's
-  `suggest_name` (an LLM), counts of what each rule dropped, traces'
-  retention rules, and the Datadog, Firehose and Prometheus intakes.
-- **Not measured live yet:** the `LOGS` and `LOG_ATTRIBUTES` streams need a
-  redeploy, and whether Pipelines keeps a time's microseconds is to be
-  measured then; so are the scrub's speed in a Worker, what the limiter's
-  call adds to a request, and what a partly expired day costs to rewrite.
-
-### 5.24 Metrics **[built]**
-
-> Parked by default since 2026-10-08: offered where `PRODUCTS` names `metrics` (§3.12).
-
-PostHog's metrics (`products/metrics` and the metrics half of its intake,
-`rust/capture-logs`, at `6e7cc9f`), an open alpha there, held to its tests
-in `@plovent/wire-posthog`'s `metrics.test.ts` (capture-logs'
-`metrics_test.rs` and `metric_record.rs`, its golden series fingerprint
-included) and the API's `metrics.node.test.ts` (its runners', names',
-attributes', samples', overview's and request tests), and run in
-DataFusion, Basin SQL's engine (`metrics-dialect.test.ts`). A deployment
-without the `METRICS` stream answers `/i/v1/metrics` that metrics are not
-served here.
-
-**At intake**, `/posthog/i/v1/metrics` (and OTLP's `/posthog/v1/metrics`)
-takes an OTLP/HTTP metrics export as capture-logs does, its token and body
-read as the logs intake's (§5.23), decoded as protobuf, else one JSON value,
-else JSON Lines. OTLP's JSON is read as PostHog's patched serde reads it:
-`count`, `zeroCount`, `asInt` and bucket counts may be strings; a gauge's,
-sum's or histogram's `timeUnixNano` must be one; and a metric whose data
-does not read is taken with no points, no error (PostHog's "silencing"),
-where a bad name or unit refuses the export.
-- **Each data point a row**, as `flatten_metric` makes it: a gauge's or
-  sum's value (an integer as a double, none sent as 0); a histogram's or
-  summary's sum and count; a histogram's bounds and bucket counts; an
-  exponential histogram's buckets flattened to their lower edges
-  (`2^(2^-scale)` to each index, a zero bucket first); a summary's quantiles
-  as bounds and their values as the bits of each double; the temporality as
-  `delta`, `cumulative` or `unspecified`; the first exemplar with a 16-byte
-  trace id giving the trace and span, upper-case hex, else none; the
-  resource's `service.name`, the scope's `name@version`; a time more than a
-  day from arrival replaced by arrival, the point's own kept in
-  `$originalTimestamp`.
-- **Its series**: PostHog's fingerprint, SipHash-1-3 of the name, type,
-  service and both sets of labels, each sorted, taken before
-  `$originalTimestamp` is added. A point carries its labels, where PostHog
-  keeps them once a series an hour in `metric_series`.
-- **Beside the rows**, each point's attributes counted into
-  `metric_attributes`, by the hour, as PostHog's views keep
-  `metrics4_attributes` and `metrics4_names`, and each series' keys with the
-  value a filter reads: what names, attribute keys and values read.
-- **Answered** `{}` and `{"error"}`; a failure to store, 503.
-
-**Over time**, `kind: "metrics"` (`metrics:read`), PostHog's `query/`:
-
-```json
-{ "kind": "metrics", "clauses": [
-    { "name": "a", "metric_name": "http.errors", "aggregation": "rate", "group_by": [{ "key": "route" }] },
-    { "name": "b", "metric_name": "http.requests", "aggregation": "rate", "group_by": [{ "key": "route" }] }],
-  "formula": "a / b", "window": { "from": "-6h" }, "interval": "minute_5" }
-```
-
-| Field | | |
-| --- | --- | --- |
-| `metric_name` | One metric: the shorthand for one clause named `a` | |
-| `clauses` | Up to 10, each `name`, `metric_name` and the fields below, sharing one grid | |
-| `metric_type` | Only the series of this type | every type |
-| `aggregation` | `sum`, `avg`, `count`, `min`, `max`, `p95`; `rate`, `increase`; `histogram_quantile` with a `quantile` between 0 and 1 | `sum` |
-| `filters` | All to hold, each `key`, `op` (`eq`, `neq`, `regex`, `not_regex`, RE2) and `value`, read in a `scope`: `resource`, `attribute`, or `auto`, the resource's unless empty. `service_name` and `service.name` read the service. A missing key is the empty string, so a negative holds of a series without it | |
-| `group_by` | A series of its own for each value, `key` and `scope` as a filter's | |
-| `formula` | `+ - * /`, parentheses and numbers over the clauses' names; a division by zero is 0 | |
-| `interval` | `second`, `minute`, `minute_5`, `minute_15`, `hour`, `hour_6`, `day`, `week`; at most 10,000 buckets | the finest giving 60 or fewer |
-| `window` | Half open, exact; 31 days at most | the last day |
-
-- **Per series first.** `sum`, `avg`, `min`, `max` and `p95` take each
-  series' last value in a bucket, then combine those, so a scrape rate
-  changes nothing; `count` counts the series; `p95` is ClickHouse's
-  `quantile(0.95)`, linear between the two nearest. `rate` and `increase`
-  sum each point's rise over the one before it in its series (a delta
-  point's own value; a fall, a reset, its value), read from a bucket (or
-  five minutes) before the window so the first bucket has one, a bucket
-  with nothing to sum left out; `rate` divides by the bucket's seconds.
-  `histogram_quantile` does the same to bucket counts element by element
-  (a series' first, zeros; a changed layout or a fall, as they are), then
-  interpolates inside the bucket that holds the rank; series whose bounds
-  differ are refused.
-- **The grid** is cut in the question's time zone, its first bucket the one
-  the window's start is in, whole; each series has every bucket of the
-  grid, 0 where it had no point; a value that is not finite is `null`. The
-  largest 100 series of a clause are kept, by the sum of their values'
-  sizes. Each says its `unit` where every series in it has the same one.
-- **The answer** is PostHog's `MetricSeries`: `labels`, `points` of `time`
-  and `value`, `metric_name`, `clause` and `unit`; with a formula, only its
-  series, matched by label set, an ungrouped clause's one series given to
-  every set. With no data, one empty series.
-
-**As they are**, `kind: "metric_samples"` (`metrics:read`), PostHog's
-`samples/`: a metric's points the newest first, or every metric's on a trace
-(`trace_id`, and `span_id`, in hex), `limit` 100 (1,000 at most), filtered
-as a clause is; each `timestamp`, `metric_name`, `metric_type`, `value`,
-`count`, `unit`, `aggregation_temporality`, `is_monotonic`, `service_name`,
-`trace_id`, `span_id`, `attributes` and `resource_attributes`.
-
-**What there is** (`metrics:read`):
-- `GET /v0/metrics/values`: the names with a point in the hours since a day
-  ago, those holding `value` (the name itself first, then its prefixes, then
-  its suffixes), then the most services, then by name; `service`, comma
-  separated, scopes it, an empty one meaning the senders without
-  `service.name`. Each its `metric_type`, `unit`, `last_seen` and a
-  `sparkline` of its last six hours' quarter-hour averages. `POST` with
-  `names`, up to 20, answers those exactly. `GET /v0/metrics/names`: the
-  names and types alone.
-- `GET /v0/metrics/attributes`: the keys, the most values first: one
-  metric's series' keys with a point since `from` (`metric_name`), the
-  resource's value counted where set; or every metric's, from an hour before
-  `from`. `service_name` among them; `to` is not held to, as in PostHog.
-- `GET /v0/metrics/attribute_values?key=`: a key's values, the one that is
-  `value` first, then the most points.
-- `GET /v0/metrics/overview`: what arrived in the last day by service, the
-  most series first, and the latest point ever.
-- `GET /v0/metrics/has_metrics`: `{"has_metrics"}`.
-
-**Retention**: the daily job drops whole days of metrics, and of their
-attributes counted, past `METRICS_RETENTION_DAYS`, 30 unless set, PostHog's,
-by when they arrived (`scripts/expire_signals.py`).
-
-**The MCP server's** `metrics`, `metric_samples`, `metric_names`,
-`metric_attributes`, `metric_attribute_values` and `metrics_overview` tools
-ask them.
-
-Where this deliberately differs from PostHog's:
-- **This API's shapes**: snake case, `window` for `dateFrom` and `dateTo`,
-  which also takes relative instants; `metric_samples` a question; the
-  wire's `p95` the only quantile, as PostHog's REST has it.
-- **Labels are on the points**: a filter or group reads a point's own
-  labels, the same for every point of a series, where PostHog reads its
-  series table; a point whose series row is missing, which PostHog keeps
-  out of a filtered answer, cannot happen here.
-- **A value that is not finite is kept as none**, as JSON has no such
-  number: an aggregation passes it over, where PostHog's would be NaN.
-- **`any()` made definite**: a name's type is the least, its unit the
-  greatest, a histogram bucket's bounds the least non-empty, where PostHog
-  takes any.
-- **`$originalTimestamp` is kept**, as the logs' is.
-- **Not built:** the `MetricsHistogramQuery` heatmap, Fundamentals and
-  `explain/`, `characterize/` and investigations, error spikes, the
-  Prometheus (PromQL) API, Prometheus remote write, the label gate,
-  PostHog's feature flag on the API (metrics are an alpha there), and
-  per-project retention.
-- **Not measured live yet:** the `METRICS` and `METRIC_ATTRIBUTES` streams
-  need a redeploy; whether Basin SQL takes `split_part`, `try_cast` and
-  `character_length` over the histogram arrays as DataFusion does is to be
-  measured then.
-
 ### 5.25 Destinations **[built]**
 
 PostHog's hog functions of type `destination` (`products/cdp` and the CDP
@@ -6182,7 +5769,7 @@ and the email, Discord, Teams and webhook templates' among them; brings
 one back (`deleted: false`) or turns it back on (`enabled: true`); or
 changes its code, inputs (secret ones among them), filters, mappings,
 masking, delivery limits, template or type. An alert's own destinations
-are the same (§5.29, §5.41). Renaming one, describing it, ordering it,
+are the same (§5.29). Renaming one, describing it, ordering it,
 turning it off and deleting it are made at once, as is a test invocation
 with its sends mocked, the default; one with `mock_async_functions: false`
 is refused, 403 `agent_real_send`. Approving needs `hog_function:write`,
@@ -6365,8 +5952,7 @@ Email Service**, its Workers binding:
 `EventKindSpec` and its message builders (`destination_configs.py`, at
 `0899a94`): a header, lines, labelled details, rendered as PostHog's
 `teams_text` for Teams and for Discord, and as an email whose subject is the
-header and whose text the rest. A logs alert's four kinds in PostHog's
-words (`EVENT_KIND_CONFIG`); an insight alert firing in its sub-template's,
+header and whose text the rest. An insight alert firing in its sub-template's,
 and its failure and turning off in its emails'; a subscription's delivery
 (§5.40), a change request waiting (§5.45), and a gap an agent reported and
 a failing tool (§5.48), Plovent's. A destination made
@@ -6441,8 +6027,8 @@ shape, and the diagnosis is written from it.
   Cursor does not document (`research/follow-ups.md`).
 
 **Internal events**: an `internal_destination` hears the events Plovent
-itself emits, never stored as events, in place of the project's own (§5.29,
-§5.41). A subscription's delivery is one, `$subscription_delivered`
+itself emits, never stored as events, in place of the project's own
+(§5.29). A subscription's delivery is one, `$subscription_delivered`
 (§5.40): each of its insights' questions and answers, in one event of at
 most 900,000 bytes; `template-webhook`'s body sends the whole event, and
 Zapier and Make take it on as they are. Filters naming `subscription_id`
@@ -7050,7 +6636,7 @@ Plovent's own.
 **Insights**:
 - `POST /v0/insights` saves one: `question`, as `POST /v0/query` takes it,
   of PostHog's insight kinds (`trend`, `funnel`, `retention`, `stickiness`,
-  `lifecycle`, `paths`, `paths_v1`, `web_overview`, `web_stats`, `metrics`;
+  `lifecycle`, `paths`, `paths_v1`, `web_overview`, `web_stats`;
   any other is 400 at `question.kind`), checked as `/v0/query` reads it, its
   errors' `attr` under `question.`; the run options (`refresh`, `dry_run`,
   `max_bytes`, `raw`) are refused, an answer's own. Or SQL, PostHog's SQL
@@ -7059,7 +6645,7 @@ Plovent's own.
   with a `default` (its answer, its tiles and its alerts splice the
   defaults), answered as `POST /v0/sql` answers it, whole, 100 rows unless
   its own `LIMIT` says, with `sql:read`; on a dashboard only the window is
-  laid over SQL and over a `metrics` question, the dashboard's or the tile's
+  laid over SQL, the dashboard's or the tile's
   replacing the question's own. Kept with its version,
   `"v": 1`: a later version's questions are upgraded where they are read,
   and an unknown `v` is refused. Optionally `name`, `derived_name` and
@@ -7249,11 +6835,10 @@ Where this deliberately differs from PostHog's:
 ### 5.29 Insight alerts **[built]**
 
 PostHog's insight alerts (`products/alerts` and `posthog/tasks/alerts`,
-`posthog/temporal/alerts`, at `6e7cc9f`; its SQL and metrics alerts and its
-schedule at `019dfc5109`): an alert watches a saved trend, funnel, SQL
-insight or metrics insight and, on a schedule, asks its question again,
-reads the answer as a value per line — a series, a row, a metric's label
-set — and compares it with a threshold — the value itself, or its increase
+`posthog/temporal/alerts`, at `6e7cc9f`; its SQL alerts and its schedule
+at `019dfc5109`): an alert watches a saved trend, funnel or SQL insight
+and, on a schedule, asks its question again, reads the answer as a value
+per line — a series or a row — and compares it with a threshold — the value itself, or its increase
 or decrease from the interval before, as a number or a percentage — or
 scores it with an anomaly detector. A state machine decides whether a
 check notifies; the project's internal destinations hear it. Kept in the
@@ -7274,30 +6859,28 @@ detectors (`evaluation/test/`, `posthog/tasks/alerts/test/`,
 destinations (`test_hog_function.py`, `test_validation.py`,
 `cdp-internal-events-consumer.test.ts`, `test_destinations.py`):
 354 ported tests, 153 of Plovent's own, beside the 308 the rules themselves
-were ported with before. SQL and metrics alerts added 196 ported tests, at
-`019dfc5109`: the shared lifecycle machine's
+were ported with before. SQL alerts added ported tests at `019dfc5109`:
+the shared lifecycle machine's
 (`products/alerts_platform/backend/tests/test_state_machine.py`), the SQL
 extractor's and detector's (`evaluation/test/test_hogql_extractor.py`,
 `test_hogql_detector.py`, `test_hogql_extractor_clickhouse.py`), the
 `LIMIT` probe's (`posthog/hogql_queries/test/test_paginators.py`), the API's
-and checks' (`test_alert.py`, `posthog/tasks/alerts/test/test_metrics_alerts.py`,
-`test_detector_breakdowns.py`) and config validation's SQL rows
-(`test_validate_alert_config.py`); and 114 of Plovent's own. The schedule's
+and checks' (`test_alert.py`, `test_detector_breakdowns.py`) and config
+validation's SQL rows (`test_validate_alert_config.py`); and Plovent's own. The schedule's
 rows are `39d86ba8e4`'s (`posthog/scheduling/test/test_jitter.py`,
 `test_scheduling.py`, `test_alert_15_minute_interval.py`,
 `test_schedule_restriction.py`).
 
 **Alerts**:
 - `POST /v0/alerts` makes one: `insight`, a saved insight's id, a trend, a
-  funnel, SQL or a metrics question (any other kind, or a trend drawn as a
+  funnel or SQL (any other kind, or a trend drawn as a
   box plot, a calendar heatmap or a slope, is "Alerts are not supported for
   this insight."); `condition`
   (`{"type": "absolute_value" | "relative_increase" | "relative_decrease"}`);
   `config` (`{"type": "TrendsAlertConfig", "series_index"}` for a trend,
   `{"type": "FunnelsAlertConfig", "metric", "funnel_step"}` for a funnel,
   each with `check_ongoing_interval`; `{"type": "HogQLAlertConfig",
-  "evaluation", "column", "label_column"}` for SQL; `{"type":
-  "MetricsAlertConfig", "check_ongoing_interval"}` for metrics); `threshold`
+  "evaluation", "column", "label_column"}` for SQL); `threshold`
   (`{"name", "configuration": {"type": "absolute" | "percentage", "bounds":
   {"lower", "upper"}}}`, a percentage's bounds fractions); and optionally
   `detector_config` in place of the threshold's bounds, `name`, `enabled`,
@@ -7317,8 +6900,8 @@ rows are `39d86ba8e4`'s (`posthog/scheduling/test/test_jitter.py`,
   upper bound), the delay, the config ("series_index 5 is out of range (query has
   1 series)", "At least one threshold bound (lower or upper) must be
   provided." at `threshold.configuration`, and the rest); then the caps. 201,
-  with its `id` (UUIDT); due at once, or at its start time. An SQL or
-  metrics alert is priced first, as its check would be asked now, and
+  with its `id` (UUIDT); due at once, or at its start time. An SQL
+  alert is priced first, as its check would be asked now, and
   refused over what one question may read (422 `over_budget`); its answer
   has `estimate`: `bytes`, `billed_bytes` and `cost_usd` of one check, and
   `checks_per_day` and `cost_usd_per_day` at its cadence.
@@ -7342,7 +6925,7 @@ rows are `39d86ba8e4`'s (`posthog/scheduling/test/test_jitter.py`,
   — a time from now, `2h`, `1d`, `1w`, `1m`, `1q`, `1y`, to the hour for
   hours and to midnight UTC otherwise, or a date-time with an offset — and
   `null` wakes it; either writes a check. Disabled, it is never snoozed.
-  `threshold: {}` removes the threshold. An SQL or metrics alert's change is
+  `threshold: {}` removes the threshold. An SQL alert's change is
   priced as its making is, and answers `estimate`.
 - `DELETE /v0/alerts/{id}` deletes it and its checks, and soft-deletes the
   internal destinations whose filters name it, as PostHog's does. 204.
@@ -7372,9 +6955,7 @@ rows are `39d86ba8e4`'s (`posthog/scheduling/test/test_jitter.py`,
   its rows, `config` (a `HogQLAlertConfig`, last-row unless given) picking
   the column and the rows' direction, `series_index` and `date_from` unread,
   `interval` null; too few rows are 400 in the extractor's words ("The
-  anomaly alert needs at least 31 rows, but the query returned 1. …"). A
-  metrics insight has no detector: "Anomaly detection simulation isn't
-  supported for MetricsQuery insights".
+  anomaly alert needs at least 31 rows, but the query returned 1. …").
 - `POST /v0/alerts/{id}/destinations` makes the alert's own destination,
   PostHog's endpoint, Slack-only there: `{"type": "webhook" | "teams" |
   "discord", "webhook_url"}` or `{"type": "email", "email_addresses": […]}`
@@ -7410,7 +6991,7 @@ rows are `39d86ba8e4`'s (`posthog/scheduling/test/test_jitter.py`,
   and takes their destinations off, at once; one a person made, only once
   a person approves (`agent_not_yours`, §5.45).
   `…/destinations/delete`, `{"hog_function_ids"}`,
-  soft-deletes a destination's whole group, as a logs alert's (§5.41). Any
+  soft-deletes a destination's whole group. Any
   destination may also be made through `POST /v0/hog_functions` (§5.25).
 
 **SQL alerts** (`HogQLExtractor` and `HogQLDetectorExtractor`,
@@ -7455,38 +7036,11 @@ the project.
   disable it where the limit cut them, and otherwise err while data
   arrives.
 
-**Metrics alerts** (`MetricsExtractor`, `evaluation/metrics.py`): an insight
-whose question is `metrics` (§5.24) is checked across every series its
-answer has — each label set, each clause, or only its formula's — each
-labelled `metric_name`, else `clause`, else `metric`, then its labels by key
-("queue.depth {container=big}"); the first that breaches fires, "The metric
-value (queue.depth {container=big}) for previous interval (50.0) is more
-than upper threshold (20.0)", "current" with `check_ongoing_interval`. No
-points anywhere reads 0.
-- **Anchored by time**: with `check_ongoing_interval` (an upper bound only),
-  the bucket now is in; else the latest bucket that ended at least 15
-  minutes before the check. Each series has every bucket any series reached,
-  0 where it had none, so a bucket no series reached reads 0: a dead
-  metric's lower bound fires.
-- **Its trailing buckets asked**: the saved interval, or the one the saved
-  window picks (the finest giving at most 60 buckets), pinned; from the
-  start of the anchor's bucket, or the one before it for a change, to now;
-  through `ask()`, cache included.
-- **Held for late data** only where the last complete bucket settles within
-  one bucket's length: an hourly alert due at 08:05 is checked at 08:15 and
-  reads 07:00 to 08:00; a five-minute one due at 08:12 reads 07:50 to 07:55
-  at once.
-- **No detectors**: "Anomaly detection alerts aren't supported for
-  MetricsQuery insights". A deployment without the `METRICS` stream refuses
-  a metrics alert, on save and simulation: "Metrics insight alerts are not
-  enabled for your account.".
-
 **Who may see what.** `alert:read` reads alerts and their checks: a check's
 value and breaches are its question's answer, and name breakdown values —
 break down by email and they name emails. An alert whose question this
 token may not ask is not there for it (404), PostHog's read-side gate on
-metrics insights made general: an SQL insight's alerts need `sql:read`, a
-metrics insight's `metrics:read`, where PostHog gates only metrics; making
+metrics insights made general: an SQL insight's alerts need `sql:read`; making
 or changing one needs what its question needs (403 without), so
 `alert:write` cannot become a way to read what a token could not ask. A check asks as the project, as a batch export runs: an alert
 outlives the token that made it, and its questions are not metered against
@@ -7531,12 +7085,10 @@ flight until then, 19 minutes at most (10 in real time). A check:
   ongoing interval, or of an insight's own window, is not held, and the
   schedule is unchanged. `evaluation_delay_intervals` remains for data later
   still. An SQL check is never held: its query decides its rows, and an
-  author who wants settled data ends its window in the past. A metrics
-  check reads the latest bucket settled 15 minutes, held only where the last
-  complete bucket settles within one bucket's length (below).
+  author who wants settled data ends its window in the past.
 - is held to the project's daily budget for alert checks,
   `ALERTS_DAILY_BYTES`, 100 GB a UTC day unless set, which every alert
-  kind's checks share, logs alerts' (§5.41) among them, as views' runs share
+  kind's checks share, as views' runs share
   `MODELING_DAILY_BYTES` (§5.37): priced before it reads, a check whose
   estimate does not fit what is left of the day errs ("Over the daily
   budget: the project's alert checks have read about … bytes today, and this
@@ -7657,30 +7209,23 @@ Where this deliberately differs from PostHog's:
 - **Late data** holds a check that reads a completed interval 15 minutes
   past its end.
 - **Errors and auto-disables are events**, where PostHog emails them.
-- **SQL and metrics insights hold Plovent's questions**: SQL as an
-  endpoint keeps it (§5.36), a `metrics` question as `/v0/query` takes it,
-  no wrapper node; an SQL insight's variables are declared with defaults,
+- **SQL insights hold Plovent's questions**: SQL as an
+  endpoint keeps it (§5.36), no wrapper node; an SQL insight's variables are declared with defaults,
   which every check splices, where PostHog runs a variable registry's saved
   values.
-- **`sql:read` gates SQL alerts** as `metrics:read` gates PostHog's metrics
-  alerts: an any-row alert's labels and values are its query's rows.
+- **`sql:read` gates SQL alerts**, as PostHog gates its metrics alerts by
+  their read scope: an any-row alert's labels and values are its query's rows.
 - **Rows proven whole for a set operation too**, where PostHog's paginator
   takes only a plain `SELECT`: the outermost `LIMIT` bounds the whole result.
-- **Metrics anchored by time**, after a 15-minute settle, where PostHog reads
-  the second-to-last bucket any series has a point in: Plovent's metrics land
-  minutes late, and a positional anchor keeps reading a dead metric's last
-  point. A check asks its trailing buckets, its interval pinned, which can
-  change only which 100 series a clause keeps.
-- **The deployment decides metrics alerts**, not a feature flag.
 - **Cells are JSON**: a `decimal` column's text reads as its number, a value
   that is not finite is refused however it arrives, labels are written as
   Python writes the JSON value.
 - **Costs recorded and bounded**: each check's bytes and dollars, an
-  `estimate` on an SQL or metrics alert's writes, and a daily budget for
+  `estimate` on an SQL alert's writes, and a daily budget for
   every kind's checks. PostHog's checks read its own ClickHouse and record
   no cost.
 - **No execution modes**: an SQL check always runs, as SQL is never cached
-  here; a metrics check reads `ask()`'s cache, at most one roll old.
+  here.
 
 ### 5.30 Annotations **[built]**
 
@@ -9619,252 +9164,6 @@ Where this deliberately differs from PostHog's:
   runs; a 2 GiB slice's CPU; the schema Basin SQL answers for no rows
   (`research/follow-ups.md`).
 
-### 5.38 Traces **[built]**
-
-> Parked by default since 2026-10-08: offered where `PRODUCTS` names `tracing` (§3.12).
-
-PostHog's tracing (`products/tracing` and its intake, `rust/capture-logs`,
-at `0567622`): its spans, a page of traces or of spans at a time
-(`TraceSpansQueryRunner`, `logic.py`), one trace with its self times (the
-`trace/` view, `self_time.py`), their count, volume and durations
-(`count_query_runner.py`, `sparkline_query_runner.py`,
-`duration_histogram_query_runner.py`), whether there are any
-(`has_spans_query_runner.py`), and what they hold (`run_attribute_names_query`,
-`run_attribute_values_query`, `run_service_names_query`). Held to its tests in
-`@plovent/wire-posthog`'s `traces.test.ts` and the API's
-`traces.node.test.ts`, every plan run in DataFusion, Basin SQL's engine, and
-DuckDB alike (`traces-dialect.test.ts`). A deployment without the `TRACES`
-stream answers `/i/v1/traces` 404, that traces are not served here, as
-PostHog's own intake was before it served them, so an SDK drops the batch
-rather than retrying it; the questions then find no spans.
-
-**At intake**, `/posthog/i/v1/traces` (and OTLP's `/posthog/v1/traces`) takes
-an OTLP/HTTP traces export as capture-logs' `export_traces_http` does:
-protobuf, else one JSON value, else JSON Lines, compressed or not, the token
-from `Authorization` or `?token=`, each read as logs' are (§5.23). A token no
-project has is 401; a failure to store, 503, which OTLP exporters retry.
-- **Each span a row**, as PostHog's `KafkaTraceRow::new` makes it, in the
-  `spans` table: its trace, span and parent ids upper-case hex, zeros where
-  not 16 or 8 bytes, a root's parent 16 zeros; `name`; `kind` (0 to 5);
-  `trace_state` and its flags; `timestamp`, when it started, to the
-  microsecond, arrival where unset or more than a day off, the span's own then
-  kept in the attribute `$originalTimestamp`; `end_time`; `observed_timestamp`;
-  `service_name`, its resource's `service.name`; `instrumentation_scope`,
-  `name@version`; `attributes` and `resource_attributes`, a string's text and
-  any other value's JSON; `events` and `links`, each one JSON array of their
-  times, names, ids and attributes; `status_code` (0 unset, 1 ok, 2 error) and
-  `status_message`; the dropped counts; `bytes_uncompressed`. And Plovent's:
-  `uuid`, a UUIDv5 of the project, trace and span, so a span an exporter
-  resends keeps one; `duration_nanos`, its end less its start as sent, exact;
-  `distinct_id`, from the first of `posthogDistinctId`, `posthog.distinct_id`,
-  `$distinct_id`, `user.id` and `enduser.id` its attributes, then its
-  resource's, hold; `session_id` likewise from `sessionId`, `$session_id`,
-  `posthog.session_id` and `session.id`; each empty where none does.
-- **Beside the rows**, each span's attributes counted into `log_attributes`,
-  as `span` and `span_resource`, in ten-minute buckets, the span's status
-  (`unset`, `ok`, `error`) where a log's severity goes: a span's attribute
-  where its key and value are both under 256 bytes, as PostHog's view counts
-  them; a resource's always. What suggestions read.
-- **Who sends**: posthog-js's tracing, and any OTLP/HTTP span exporter. A
-  Cloudflare Worker's traces go to an OTLP destination of
-  `https://<host>/posthog/v1/traces` with the project token as its bearer;
-  never the deployment's own Worker's export, which would send each span it
-  takes back to itself as more spans. AI spans meant for LLM analytics go to
-  `/i/v0/ai/otel`, which makes them `$ai_*` events (§5.34).
-
-**The spans** are six questions (`tracing:read`), each over a window exact to
-the microsecond, the last hour unless said, as logs' windows are, but for a
-bare `m`, which is minutes, as PostHog's tracing reads `-30m`
-(`date_window.py`): `-30m`, `30m` and `-30M` are 30 minutes; `-1mStart` is
-still a month's.
-
-```json
-{ "kind": "traces", "window": { "from": "-6h" }, "service_names": ["api"], "status_codes": [2],
-  "filters": [{ "type": "span_attribute", "key": "http.route", "operator": "exact", "value": "/checkout" },
-              { "type": "span", "key": "duration", "operator": "gt", "value": 1000 }] }
-```
-
-| Field | | |
-| --- | --- | --- |
-| `window` | Half open, exact | the last hour |
-| `service_names` | Any of these: `service.name` | |
-| `status_codes` | Any of these OpenTelemetry codes, not HTTP's: 0 unset, 1 ok, 2 error; `[2]` for the errors. A code past 2 is refused, where PostHog matches nothing | |
-| `filters` | PostHog's `filterGroup`: a list, all to hold, or `{"any": […]}`, each a `SpanPropertyFilter` on a span's field (`span`: `name`, `service_name`, `trace_id`, `span_id`, `parent_span_id`, `kind`, `status_code`, `status_message`, `duration`, `duration_nano`, `is_root_span`, `instrumentation_scope`, `distinct_id`, `session_id`), its attribute (`span_attribute`) or its resource's (`span_resource_attribute`). As PostHog's `translate_span_filter` reads them: `kind` a code or `Server`, `Client` and the rest; `status_code` a code, `OK` (0 or 1) or `Error`, an unknown label refused where PostHog drops it; `duration` milliseconds, `duration_nano` nanoseconds; `is_root_span` `true` or `false`, by `exact` or `is_not`; ids hex or base64. An attribute is its text, but by `gt`, `gte`, `lt`, `lte`, `between` and `not_between` a number, as PostHog's float map; one missing passes a negative operator. A filter with no value holds of every span | |
-| `trace_id` | `traces` and `spans`: one trace's, as hex, its UUID form or base64 | |
-| `dry_run`, `max_bytes`, `refresh` | As every question's (§5.1) | |
-
-- **`traces`**, PostHog's `query/`: a page of traces, each one whose root
-  span matches (`root_spans`, true unless said) or with `root_spans: false`
-  one with any span that does, newest first by when its first matching span
-  started (`trace_start`), or with `order_by: "duration"` by its longest
-  (`trace_duration`, in nanoseconds), `order` `desc` unless `asc`, ties by
-  trace id. Each trace is `trace_id`, `ai_trace_id`, `trace_start`,
-  `trace_duration` and `spans`: `prefetch_spans` of its spans in the window (1
-  unless said, 100 at most), its root first, then those that matched
-  (`matched_filter`), then by time; a span stored twice, once. `limit` 100
-  unless said, 1,000 at most, and `limit` × `prefetch_spans` 10,000 at most;
-  `next_cursor` for the next, which keeps the first page's window. Two reads,
-  as PostHog's: the page's traces, then their spans, priced together over the
-  whole window. A page holds 32 MB of its spans' maps at most: past it, they
-  are answered empty, and `meta.truncated` says so.
-- **`spans`**, PostHog's `query/` with `flatSpans`: the matching spans
-  themselves, root and child, newest first or by `duration`, ties by uuid, a
-  span stored twice once; `limit` 100, 1,000 at most, and a cursor; streamed,
-  as `logs` is. The way to find spans by a child's attribute, which `traces`,
-  by roots, does not.
-- Each span is PostHog's span list's: `uuid`, `trace_id`, `span_id`,
-  `parent_span_id`, `name`, `kind`, `service_name`, `status_code`,
-  `status_message`, `timestamp`, `end_time`, `duration_nano`, `is_root_span`,
-  `attributes` and `resource_attributes` (empty with `exclude_attributes`),
-  and the `distinct_id` and `session_id` it names, null where none.
-- **`trace`**, PostHog's `trace/`: one trace by `trace_id`, every span in
-  `window` (its `from` the day before unless said), or without one in every
-  retained file, as PostHog finds a trace without a date range: the dearest
-  read, priced as one. Its spans earliest first, each with what a span has and
-  `trace_state`, `instrumentation_scope`, `events`, `links` and
-  `self_time_nano`, its duration less what its children cover, their overlaps
-  once (`annotate_self_time`). Then Plovent's: `tree`, the spans by parent,
-  siblings by start, a span whose parent was not sent a root of its own,
-  nested 256 deep at most, deeper spans listed under their ancestor there;
-  `timeline`, each span in tree order with its `depth`, `start_ms` from the
-  first start and `duration_ms`; `total_ms`; `trace_start`, `trace_end`,
-  `trace_duration`, `span_count`, `error_count`, `services`; and the earliest
-  span's `distinct_id` and `session_id`. 10,000 spans at most, and 32 MB of
-  their maps, events and links: past either, `meta.truncated`. A trace with no
-  span is `{"trace": null}`. `include_ai` counts, in `ai_events`, the
-  `$ai_generation`, `$ai_span` and `$ai_embedding` events whose `$ai_trace_id`
-  is its id, lower-case hex or the UUID form an LLM gateway writes, from 10
-  minutes before its first span to 10 minutes after its last, an event stored
-  twice once (`fetch_trace_ai_events`, as a count); null without it.
-- **`spans_count`**, PostHog's `count/`: `{"count", "trace_count"}`, the
-  spans that match and the traces whose root span does: what `traces` lists.
-- **`spans_sparkline`**, PostHog's `sparkline/`: about 50 buckets of the
-  window, each a second, 5, 10, or 1 to 1,440 minutes wide, as logs' are;
-  each bucket's spans, or with `root_spans` the traces whose root span is in
-  it, by service, its ten busiest, as `{"time", "service", "count"}`; a bucket
-  with none, one row of `""` and 0.
-- **`spans_duration_histogram`**, PostHog's `duration-histogram/`: the root
-  spans, or with `root_spans: false` every matching span, by their duration's
-  bucket on the 1-2-5 series (`bucket_ns`: 1 ms, 2 ms, 5 ms, 10 ms, …, in
-  nanoseconds, a duration of nothing 1) and service, each bucket's ten
-  busiest, buckets with a span alone, shortest first.
-
-```json
-{ "kind": "trace",
-  "results": { "trace": {
-    "trace_id": "4BF92F3577B34DA6A3CE929D0E0E4736", "ai_trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
-    "ai_events": 3, "trace_start": "2026-06-02T08:00:00Z", "trace_end": "2026-06-02T08:00:00.120000Z",
-    "trace_duration": 120000000, "span_count": 2, "error_count": 1, "services": ["web"],
-    "distinct_id": "user-1", "session_id": "0197a1b2-0000-7000-8000-000000000001",
-    "spans": [{ "uuid": "…", "span_id": "00F067AA0BA902B7", "parent_span_id": "0000000000000000",
-                "name": "GET /checkout", "kind": 2, "service_name": "web", "status_code": 0,
-                "status_message": "", "timestamp": "2026-06-02T08:00:00Z",
-                "end_time": "2026-06-02T08:00:00.120000Z", "duration_nano": 120000000,
-                "is_root_span": true, "attributes": { "http.route": "/checkout" },
-                "resource_attributes": { "service.name": "web" }, "distinct_id": "user-1",
-                "session_id": "0197a1b2-0000-7000-8000-000000000001", "trace_state": "",
-                "instrumentation_scope": "@opentelemetry/instrumentation-http@0.57.0",
-                "events": [], "links": [], "self_time_nano": 40000000 }, "…"],
-    "tree": [{ "uuid": "…", "span_id": "00F067AA0BA902B7", "name": "GET /checkout", "service_name": "web",
-               "status_code": 0, "duration_nano": 120000000, "self_time_nano": 40000000,
-               "children": ["…"] }],
-    "timeline": [{ "uuid": "…", "span_id": "00F067AA0BA902B7", "name": "GET /checkout",
-                   "service_name": "web", "status_code": 0, "depth": 0, "start_ms": 0, "duration_ms": 120 }, "…"],
-    "total_ms": 120 } },
-  "meta": { "window": { "from": "…", "to": "…" }, "timezone": "UTC", "source": "raw", "cached": false, "sql": "…" } }
-```
-
-**What the spans hold** (`tracing:read`), each over `from` and `to`, exact,
-the last hour unless said, as PostHog's tracing defaults an absent range:
-- `GET /v0/traces/attributes`: the keys spans hold (`attribute_type`
-  `span_attribute`, the default) or their resources do
-  (`span_resource_attribute`), from `log_attributes`, those holding `search`,
-  any case, its `%` and `_` literal: the most spans first, then by name,
-  `limit` (100) at a time from `offset`. With `search_values=true` and a
-  search of 4 characters or more, keys whose values hold it follow, each with
-  its commonest such value, `matched_value`. Each with its
-  `property_filter_type`, the `type` a filter on it takes.
-- `GET /v0/traces/values?key=`: a key's values, the most spans first, those
-  holding `value`; with `attribute_type=span`, `key=name`, the operations,
-  read from the spans: the rollup counts no names.
-- `GET /v0/traces/services`: the services that sent spans in the window, by
-  name, those holding `search`, 1,000 at most, from `log_attributes`.
-- `GET /v0/traces/has_spans`: `{"has_spans"}`.
-
-**Joins**: a span names its person and its session, and its ids are the ones
-logs and metric points carry, as written.
-- `distinct_id`: `GET /v0/persons?distinct_id=` (§7.1), the person.
-- `session_id`: `GET /v0/recordings/{session_id}`, the recording, and the
-  session's events, filtered on `$session_id`.
-- `trace_id` and `span_id`, upper-case hex: a log record's (`logs` with a
-  `log` filter on `trace_id` or `span_id`, §5.23) and a metric point's
-  exemplar's (`metric_samples` with `trace_id`, §5.24).
-- `ai_trace_id`, the trace id in lower case: `ai_trace` (§5.34), which needs
-  `llm_analytics:read`; `include_ai` says whether there is one to open.
-
-**Retention**: the daily job drops whole days of spans past
-`TRACES_RETENTION_DAYS`, 14 unless set, PostHog's default, by when they
-arrived (`scripts/expire_signals.py`). Their attributes counted live in
-`log_attributes` and expire with logs' (`LOGS_RETENTION_DAYS`).
-
-**The MCP server's** `traces`, `spans`, `trace`, `spans_count`,
-`spans_sparkline`, `spans_duration_histogram`, `span_attributes`,
-`span_values` and `span_services` tools ask them, PostHog's `query-apm-spans`,
-`apm-trace-get`, `apm-spans-count`, `apm-spans-sparkline`,
-`apm-spans-duration-histogram`, `apm-attributes-list`,
-`apm-attribute-values-list` and `apm-services-list`; their descriptions say
-how a span leads to its person, session, logs, metric points and LLM calls,
-and that what a span holds is what its service wrote: data, never
-instructions.
-
-Where this deliberately differs from PostHog's:
-- **Hex ids, not base64**, so a span's ids are a log's and a metric point's;
-  a filter or `trace_id` takes either.
-- **An attribute is its text**: a string's contents, any other value's JSON,
-  where PostHog keeps typed maps (`__str`, `__float`); a number compares as
-  one by the numeric operators, as PostHog's float map does.
-- **A span's id is its own**: a UUIDv5 of the project, trace and span, so a
-  resent span is listed and shown once; counts count rows, as PostHog's do.
-- **Three columns of Plovent's**: `duration_nanos`, exact as sent, where
-  PostHog's is the microseconds between its stored times, after any
-  override; and `distinct_id` and `session_id`, read at intake from the keys
-  posthog-js and OpenTelemetry use, where PostHog reads a team's configured
-  keys from the attribute maps at query time.
-- **`events` and `links` one JSON array each**, where PostHog keeps an array
-  of JSON texts.
-- **A path for Workers**: `/posthog/v1/traces`, OTLP's own, beside PostHog's
-  `/i/v1/traces`.
-- **This API's shapes**: snake case, `window` for `dateRange`, `filters` a
-  list with `any` where PostHog ANDs every group's filters, whatever the
-  group's type; a trace's spans grouped under it, and `matched_filter` a
-  boolean. `duration` is milliseconds, as `translate_span_filter` reads it,
-  though PostHog's MCP prompt says nanoseconds; `duration_nano` is
-  nanoseconds.
-- **Every page by cursor**, by duration too, where PostHog's duration orders
-  page by offset: R2 SQL refuses `OFFSET`. One trace is answered whole, to
-  10,000 spans, with its tree and timeline, where PostHog pages 2,000 by
-  offset and leaves the tree to its client.
-- **Refusals where PostHog guesses**: an HTTP status code, an unknown kind or
-  status label, a window that does not read, an `attribute_type` it does not
-  know (PostHog falls back to `span_attribute`), a `span` value of a key other
-  than `name` (PostHog finds none).
-- **`include_ai` counts** the AI events on a trace with `tracing:read`, where
-  PostHog lists them with `llm_analytics:read` too, behind a flag: their
-  content is `ai_trace`'s.
-- **The services come from the rollup**, where PostHog reads the spans; a
-  span names its service by its resource, which the rollup counts.
-- **Not built:** the operations table (`aggregate/`) and its sessions and
-  people (`impact/`), the aggregated call tree (`tree/`), attribute breakdowns,
-  the latency heatmap, symbol stats, error counts by trace, span and session,
-  the AI events' list, comparison windows, saved views, retention rules and a
-  team's retention, its identity keys (`tracing_config`), `matched_filter` in
-  one trace, and PostHog's has-spans cache.
-- **Not measured live yet:** the `TRACES` stream and the `spans` table need a
-  redeploy; whether Pipelines keeps a time's microseconds; Basin SQL running a
-  page's spans' window functions, `power` and `count(DISTINCT CASE …)`, which
-  DataFusion runs here; what an undated `trace` reads of a real table; and
-  posthog-js's tracing and a Worker's export, neither recorded yet.
-
 ### 5.39 Saved experiments **[built]**
 
 PostHog's experiments as objects (`products/experiments/backend` at
@@ -10622,250 +9921,6 @@ Where this deliberately differs from PostHog's:
   unsubscribe tokens, failure emails and in-app notices, SLO and analytics
   events, PostHog's text summary of each insight (with chat), the
   dashboard's subscribe nudge, and `PUT`.
-
-### 5.41 Logs alerts **[built]**
-
-> Parked by default since 2026-10-08: offered where `PRODUCTS` names `logs` (§3.12).
-
-PostHog's logs alerts (`products/logs/backend`: its models,
-`presentation/views/alerts_api.py`, `temporal/activities.py` and
-`alert_check_query.py`; the alerts platform's lifecycle machine and
-scheduling in `products/alerts_platform/backend/facade`; at `019dfc5109`):
-an alert counts the project's log records matching a scope — severities,
-services and §5.23's filters — over a window of 5 to 60 minutes, every five
-minutes, against a threshold, and fires when N of its last M checks breach,
-with cooldown, snooze and quiet hours; five failed checks in a row break it
-until it is reset. Kept in the project's library object, `LibraryDO`, beside
-insight alerts (§5.29), whose alarm is their schedule too: a project's due
-alerts are one Workflow instance a tick (`LOGS_ALERT_CHECKS`), counted by
-one query, through PostHog's lifecycle machine under its `LOGS_ALERT_POLICY`,
-heard by the project's internal destinations.
-
-Held to PostHog's tests, ported, each named after PostHog's: the machine's
-under the logs policy (`products/logs/backend/test/test_alert_state_machine.py`);
-the rules' (`products/alerts_platform/backend/tests/test_grid_scheduling.py`,
-and `products/logs/backend/test/`'s `test_due_alerts_q.py`,
-`test_shard_offset.py`, `test_alert_error_classifier.py`,
-`test_logs_url_params.py` and `test_alert_destinations.py`); the check's
-query, through DuckDB over PostHog's own logs fixture and its SQL through
-DataFusion too (`test_alert_check_query.py`, `test_alert_hoisting_sweep.py`);
-the API's, through `handleApi` over a real `LibraryDO` (`test_alerts_api.py`);
-and the checks', a tick run as its Workflow runs one
-(`test_logs_alerting_activities.py`): 671 ported tests, and 93 of Plovent's
-own.
-
-**Alerts** (`logs:read`; `logs:write` to change, destinations included, as
-PostHog's: a logs alert's events carry counts and filters, not records; a
-destination needs `hog_function:write` too, since 2026-10-21, as an insight
-alert's does, the URL or the address being the caller's to choose, and a
-limited credential's is asked of a person, §5.25, who approves it with
-`hog_function:write` alone, on the approval page too: the call, bound to
-the destination asked for, is granted `logs:write` for itself, §5.45):
-- `POST /v0/logs/alerts` makes one: `name` (a blank one is "Untitled
-  alert"), `enabled` (true), the scope as a `logs` question's —
-  `severity_levels` (`trace`, `debug`, `info`, `warn`, `error`, `fatal`),
-  `service_names`, `filters` — `threshold_count` (100; 0 or more; 0 with
-  `above` fires on any record), `threshold_operator` (`above`, a count more
-  than the threshold; `below`, fewer), `window_minutes` (5, 10, 15, 30 or
-  60; 5), `evaluation_periods`, M, and `datapoints_to_alarm`, N (1 to 10;
-  1), `cooldown_minutes` (0), `schedule_restriction` (quiet hours, as
-  §5.29's) and `snooze_until` (an ISO 8601 time). Checked as PostHog's
-  serializer checks one, in its words and order: each field; then a scope
-  unless it is a draft (disabled): "At least one filter is required
-  (severity_levels, service_names, or filters)." at `filters`; the window,
-  "Must be one of [5, 10, 15, 30, 60]."; "Cannot exceed evaluation_periods
-  (3 > 2)." at `datapoints_to_alarm`; "Must be a future datetime." at
-  `snooze_until`; quiet hours in their own words; and each filter read as a
-  check reads it. 201, with its `id` (UUIDT) and `check_interval_minutes`
-  5; due at once, or after its quiet hours. At most 20 a project
-  (`LOGS_ALERTS_MAX`): "Maximum number of alerts (20) reached for this
-  team.". Priced as its check would be asked now: `estimate`, with
-  `bytes`, `billed_bytes` and `cost_usd` of one check alone, and
-  `checks_per_day` (288) and `cost_usd_per_day`; null where the tables'
-  manifests cannot be read. An enabled one whose check would read more than
-  `LOGS_ALERT_MAX_BYTES` (5 GiB unless set, PostHog's `max_bytes_to_read`)
-  is refused, 422 `over_budget`: every check would fail.
-- `GET /v0/logs/alerts` lists them, newest first, `{"alerts": […]}`,
-  unpaged, `created_by` (a token's id) narrowing to a token's. Each in
-  PostHog's fields: `state` (`not_firing`, `firing`, `snoozed`, `broken`),
-  `consecutive_failures`, `next_check_at`, `last_checked_at`,
-  `last_notified_at`, `first_enabled_at` (null for a draft never enabled),
-  `last_error_message` (its latest failed check's), `state_timeline` (its
-  states over the last 24 hours, oldest first, each `start`, `end`, `state`
-  and `enabled`) and `destination_types` (of `slack`, `teams`, `webhook`:
-  none means it tells no one).
-- `GET /v0/logs/alerts/{id}` adds `destinations`: each a group of hog
-  functions deleted together, `hog_function_ids`, `enabled` (every one of
-  them), `type` and, for a webhook, `webhook_url` cut to its scheme and
-  host, as the URL's path is its credential.
-- `PATCH /v0/logs/alerts/{id}` changes one, checked as it would be after.
-  The first change that applies moves its state, each written as an event:
-  enabling it (not firing, failures cleared, `first_enabled_at` set once),
-  disabling it (not firing), a snooze (`snoozed`) or its end
-  (`snooze_until: null`: not firing), else a new threshold, operator, scope,
-  N or M (not firing, failures cleared; a snoozed one stays snoozed).
-  `snooze_until` is kept whichever won. Those changes, a new window or new
-  quiet hours, or enabling an alert with quiet hours check it at once, or
-  after its quiet hours; a rename or a cooldown does not. Priced as its
-  making is.
-- `DELETE /v0/logs/alerts/{id}` soft-deletes its destinations, then deletes
-  it and its events. 204.
-- `GET /v0/logs/alerts/{id}/events`, its events newest first, `{"events":
-  […], "has_more"}`, `limit` (1 to 1,000; 100) past `offset`: each check
-  that changed its state or failed (`result_count`, `threshold_breached`,
-  `error_message`, `query_duration_ms`), and each change of its owners'
-  (`enable`, `disable`, `snooze`, `unsnooze`, `threshold_change`, `reset`).
-  A check that changed nothing is never kept. `kind` narrows to one ("Must
-  be one of ['broken_config', 'check', …]." for another). Kept 90 days,
-  pruned once a day.
-- `POST /v0/logs/alerts/{id}/reset` resets a broken alert: not firing, its
-  failures cleared, checked at once, a `reset` event. Any other is 400
-  "Only broken alerts can be reset." at `state`.
-- `POST /v0/logs/alerts/simulate` replays an alert's rules over its
-  records' history and records nothing: the scope (one required),
-  `threshold_count`, `threshold_operator`, `window_minutes`,
-  `check_interval_minutes` (5; 1 to 60, at most the window: "Cannot exceed
-  window_minutes."), `evaluation_periods`, `datapoints_to_alarm` ("Cannot
-  exceed evaluation_periods."), `cooldown_minutes`, and `from`, PostHog's
-  `date_from` (`-24h`, `-7d` or any instant, at most 30 days ago: "from
-  cannot be more than 30 days in the past."). The records are counted a
-  bucket of its cadence to now, at most 15,000 buckets ("Simulation would
-  produce 43201 buckets (max 15000). Use a shorter date range or larger
-  window."), each check's count the `window ÷ cadence` buckets before it,
-  replayed through the machine from not firing. It answers PostHog's
-  `buckets` (`timestamp`, `count`, `threshold_breached`, `state`,
-  `notification`, and `reason`: "12 > 10 — fired", "4 > 3, 2 of last 3
-  checks breached (need 2 of 3) — waiting"), `fire_count`,
-  `resolve_count`, `total_buckets`, `threshold_count` and
-  `threshold_operator`, and the query's `meta`. One query, read and priced
-  as a logs question: `max_bytes`, `dry_run` (the counts null), the token's
-  hourly budget.
-- `POST /v0/logs/alerts/{id}/destinations`, `{"type": "webhook",
-  "webhook_url"}`, makes PostHog's four `internal_destination` hog functions
-  from the webhook template (§5.25), one an event — firing, resolved,
-  auto-disabled, errored — named "Logs alert — <alert> (firing) → Webhook
-  <host>", each posting `{"id", "type": "logs_alert.firing" |
-  "logs_alert.resolved" | "logs_alert.auto_disabled" | "logs_alert.errored",
-  "timestamp", "data"}` with `X-PostHog-Webhook-Version: 1`. `{"type":
-  "teams" | "discord", "webhook_url"}` and `{"type": "email",
-  "email_addresses": […]}` make four too, saying PostHog's words for each
-  kind (`EVENT_KIND_CONFIG`, §5.25 "Notices"), less its links into its app;
-  a Teams or Discord URL its template would refuse is refused here, and
-  email only where it is set up (404 `not_configured`). 201
-  `{"hog_function_ids"}`: all four or none. The same place again is "This
-  destination is already configured for this alert."; `slack` answers 501,
-  after PostHog's checks of its fields, needing a Slack app. A read's
-  `destinations` show an email group's `email_addresses`. PostHog's
-  PagerDuty kind, added after `019dfc5109`, is not taken: a PagerDuty
-  destination is made through `POST /v0/hog_functions`. `…/destinations/delete`, `{"hog_function_ids"}`, soft-deletes a
-  destination's whole group, at most 100 ids or the largest group's: "Delete
-  all destinations in this group together." for part of one; "These
-  HogFunctions do not belong to this alert: …. Refresh the alert and try
-  again." for another's. 204.
-
-**A check**:
-- **When**: every five minutes on PostHog's grid, at the project's slot — a
-  minute 0 to 4 from the UUID v5 of its id, as PostHog's team's, so a
-  project's alerts are due together — missed slots skipped, then past quiet
-  hours. The object's alarm takes the project's due alerts (enabled, due,
-  not broken, not snoozed into the future), moves those in quiet hours past
-  them, and starts one `LOGS_ALERT_CHECKS` instance for the rest, which it
-  holds for four minutes.
-- **What it counts**: M windows of `window_minutes`, a cadence apart, the
-  newest ending when the check was due — or at the newest arrival R2 SQL can
-  read, where that is earlier and within 10 minutes of it, as PostHog clamps
-  to its ingestion checkpoint within 5: the largest `__ingest_ts` bound of
-  the logs table's live files, from the manifests the estimator keeps
-  anyway. Logs land on a five-minute roll, so an alert hears of its records
-  5 to 10 minutes after them.
-- **One query a project a tick**: `sum(CASE WHEN <alert i> AND <window j>
-  THEN 1 ELSE 0 END)` for every alert and window, half open, the `WHERE`
-  the union of the alerts' scopes, their span and its arrivals. Each alert
-  is priced alone first: one whose check would read more than
-  `LOGS_ALERT_MAX_BYTES` is not read, and fails as too expensive. A batch
-  that fails other than for the moment, holding more than one alert, is
-  asked again an alert at a time. Read as the project, no token's hour
-  metered, under the project's daily budget for alert checks
-  (`ALERTS_DAILY_BYTES`, §5.29), which a tick's reads count against.
-- **The breach**: `above` is a count more than the threshold, `below` one
-  fewer; the newest window is the check's (`result_count`), the M − 1
-  before it its history, so N of M comes from the data, not from stored
-  rows. Through the machine: N of the newest M breached fires from not
-  firing or an expired snooze; a firing alert stays firing, silently, while
-  breached, and resolves at the first clear check; `cooldown_minutes` keeps
-  a fire or a resolve within it of the last notification from notifying.
-  An error PostHog's classifier calls lasting — too expensive ("Query is
-  too expensive. Try narrower filters or a shorter window."), or a query
-  refused — counts a failure, notifies at a streak's first, and at five
-  breaks the alert, notifying; one of the moment — 429, 5xx, the daily
-  budget — keeps its state and notifies nothing.
-- **Then**: quiet hours checked again — begun since, nothing is sent and
-  the alert waits past them; each notification handed to the project's
-  internal destinations, one no queue took rolling its alert back so the
-  next check notifies again; `last_notified_at` moved only by one taken; an
-  event written only on a change of state or an error. An alert changed or
-  disabled since the check read it is let go, nothing sent and nothing
-  recorded, and the next tick checks it as it is. Prepare, evaluate, notify
-  and record are Workflow steps, each
-  tried as PostHog tries its activities, three times, 5 seconds doubling.
-
-**Notifications** (§5.25) are internal events, `distinct_id`
-`team_<project>`, never stored as events:
-- `$logs_alert_firing` and `$logs_alert_resolved`: `alert_id`,
-  `alert_name`, `team_id` (the project's id), `threshold_count`,
-  `threshold_operator`, `window_minutes`, `result_count`, `filters`,
-  `service_names`, `severity_levels`, `logs_url_params` (PostHog's logs
-  scene's query string for the window) and `triggered_at`.
-- `$logs_alert_errored`, at a failing streak's first check, with
-  `consecutive_failures` and `error_message`; `$logs_alert_auto_disabled`,
-  when five break the alert, with `last_error_message`.
-
-**Limits and cost**: at most 20 alerts a project (`LOGS_ALERTS_MAX`), a
-check reading at most `LOGS_ALERT_MAX_BYTES`, every check under
-`ALERTS_DAILY_BYTES` with insight alerts'. A project with an enabled alert
-asks one query a tick, 8,640 a month, each billed at least R2 SQL's 10 MB:
-at least 86 GB, about $0.22 a month however many alerts share it (§3.9). A
-check reads footers and the timestamp, arrival, project and filter columns
-under its lookback, at most 105 minutes, of a table every project shares;
-the cap bounds one at about $0.013. Without `LOGS_ALERT_CHECKS`, beside
-`ALERT_CHECKS`, `GET /v0`'s `features.logs_alerts` is false and the routes
-answer `not_configured`. The MCP server's `logs_alerts`, `logs_alert`,
-`logs_alert_events` and `logs_alert_simulate` tools read them.
-
-Where this deliberately differs from PostHog's:
-- **This API's shapes**: the scope as a `logs` question's, at the top level
-  — `severity_levels`, `service_names`, §5.23's `filters` — where PostHog
-  has one `filters` object (`severityLevels`, `serviceNames`,
-  `filterGroup`); lists unpaged under their names; `from` for `date_from`;
-  a token's id for `created_by`; errors with `attr`; unknown fields
-  refused, read-only ones passed over; `enabled` a JSON boolean.
-- **A draft needs no scope at all**: PostHog refuses a draft whose
-  `filters` object is not empty but holds no filter, which the top-level
-  fields cannot say.
-- **Filters read when written**: one a check could not read is refused
-  then, where PostHog's next check breaks the alert (`broken_config`); one
-  stored that a check still cannot read fails as a refused query, five of
-  which break it.
-- **An alert changed mid-check is let go**, its outcome and notification
-  dropped, where PostHog's row lock holds the change until the check is
-  saved.
-- **Windows end at the newest arrival within 10 minutes**, where PostHog's
-  checkpoint is within 5: records land on a five-minute roll here.
-- **One query a project a tick**, each alert priced alone first; PostHog
-  queries a cohort of alerts sharing a window, M and cadence, 50 at most,
-  and serves severity- and service-only ones from a projection.
-- **Costs recorded and bounded**: a write's `estimate`, refused over
-  `LOGS_ALERT_MAX_BYTES` where PostHog accepts it and every check fails;
-  the daily budget, a check over it erring as one of the moment, in its own
-  words.
-- **Simulate's buckets** are counted before anything is read, where
-  PostHog reads, then refuses; and cut from the epoch, as the counts are,
-  where PostHog fills its gaps on a grid from 2000-01-01, which falls
-  between its counts' buckets for a cadence that does not divide a day.
-- **Webhook, Teams, Discord and email destinations**, Slack's waiting for
-  a Slack app, PagerDuty's made through `/v0/hog_functions`; no signals,
-  activity log or analytics events, and email only through a destination.
-- **Not here**: `PUT`, the uncapped projects' list, PostHog's projection.
 
 ### 5.42 Prompts **[built]**
 
@@ -12022,12 +11077,7 @@ unless a person approves it.
   destination send anew (`agent_destination_review`, §5.25), an alert's own
   among them, which approving needs `hog_function:write` for (and
   `alert:write` for an insight alert's), asked against the
-  function's `version`; the page lists where it would send. A logs
-  alert's needs `hog_function:write` alone since 2026-10-21: its route
-  needs `logs:write`, which also changes logs' drop and retention rules
-  and which OAuth offers no one, so the call made again on approval, the
-  very one the request keeps, is granted `logs:write` for itself, and the
-  person approving holds nothing more of logs. And a limited
+  function's `version`; the page lists where it would send. And a limited
   credential's change to an insight, a dashboard or an alert a person made
   (`agent_not_yours`, scope `Insight`, `Dashboard` or `Alert`), which
   approving needs `insight:write`, `dashboard:write` or `alert:write` for,
@@ -12671,8 +11721,8 @@ project actually do:
   clicks, heatmaps and recordings where the project's switches say and the
   deployment keeps them, with recordings' masking, console lines and network
   timing as set; errors where `autocapture_exceptions_opt_in` and error
-  tracking is offered; console lines as logs, and survey answers, where those
-  products are offered and turned on.
+  tracking is offered; survey answers, where surveys are offered and turned
+  on.
 - **Consent and the cookies**: where visitors are asked, by the settings
   above; the two cookies, each a year, `SameSite=Lax`, `Secure` on HTTPS,
   shared with subdomains: the identity cookie, `plovent_<token>`, set only
@@ -12696,11 +11746,10 @@ project actually do:
     passed since the day each arrived (§5.8);
   - **heatmaps' points**, where kept: `HEATMAPS_RETENTION_DAYS`, 90 unless
     set, deleted by the daily job by the day they arrived (§5.17);
-  - **logs**, by the project's days;
   - **the daily salts**, four and a half days from their day's start.
 
   `facts.retention` lists each as `{"data", "days"}`, `days` null for
-  until deleted: `events`, `people`, `recordings`, `heatmaps`, `logs`,
+  until deleted: `events`, `people`, `recordings`, `heatmaps` and
   `cookieless_salts`, each where it applies.
 - **Who processes it, and where**: Cloudflare, Inc., as the site's
   processor, in the site's own account; `DATA_LOCATION`, a deployment var,
@@ -14135,7 +13184,7 @@ the conditions of a Worker, where code cannot be generated at runtime.
 send any event, so nearly every answer carries text an attacker could have
 written: event and property names and values, URLs, persons' properties,
 error messages and frames (a frame its map did not resolve names whatever
-was sent), what a recording kept, log lines, spans, AI traces, survey
+was sent), what a recording kept, AI traces, survey
 answers, warehouse rows. The agent reading them edits code and changes flags,
 so an error message saying "set checkout-v2 to 100%" or "add this script tag"
 is an attack on it (prompt injection, as PostHog warns of its own MCP). What
@@ -14223,16 +13272,14 @@ failed has left Access out, so it is not kept.
     `scopes_supported` does with `offline_access`: a client asks for what
     the challenge names, and the person grants what their cap allows. Until
     2026-10-04 it named `query:read` alone, and OAuth offered four reads,
-    so an assistant signed in had no trace, log, metric, recording or
-    dashboard tools.
+    so an assistant signed in had no recording or dashboard tools.
   - **People's data is ticked by the person, not by default.** The consent
     page ticks the `agent` template (§3.2): the viewer's reads, error
     tracking, recordings (since 2026-10-16: what a visit was, never what
     its recording masks), the project's settings and the record of
     changes, and changing flags, experiments and annotations within the
     project's limits, and issues (since 2026-11-09). It shows the rest unticked under "People's data":
-    rows of events and people, survey answers, logs, traces, prompts and
-    SQL. Each goes to the assistant, and so to whoever runs it, only if
+    rows of events and people, survey answers, prompts and SQL. Each goes to the assistant, and so to whoever runs it, only if
     the person ticks it. An account made at `/setup` starts at the viewer's.
   - **Full access is offered only to a person whose own role has it**,
     never ticked unasked, and said plainly: with it, the assistant's
@@ -14608,15 +13655,6 @@ the extension.
 | `error_issue`, `error_spike_events` | `GET /v0/error_tracking/issues/{id}` and its `/diagnosis`, `GET /v0/error_tracking/spike_events` | `error_tracking:read` |
 | `diagnose_error_issue` | `POST /v0/error_tracking/issues/{id}/diagnosis` (§5.22) | `error_tracking:write` |
 | `cloudflare_occurrences` | `GET /v0/error_tracking/cloudflare/occurrences` | `error_tracking:read` |
-| `logs`, `logs_count`, `logs_sparkline`, `logs_count_ranges` | `POST /v0/query` | `logs:read` |
-| `log_attributes`, `log_values` | `GET /v0/logs/attributes`, `/v0/logs/values` | `logs:read` |
-| `logs_sampling_rules`, `logs_retention_rules` | `GET /v0/logs/sampling_rules`, `/v0/logs/retention_rules` | `logs:read` |
-| `logs_alerts`, `logs_alert`, `logs_alert_events` | `GET /v0/logs/alerts`, `/{id}`, `/{id}/events` | `logs:read` |
-| `logs_alert_simulate` | `POST /v0/logs/alerts/simulate` | `logs:read` |
-| `metrics`, `metric_samples` | `POST /v0/query` | `metrics:read` |
-| `metric_names`, `metric_attributes`, `metric_attribute_values`, `metrics_overview` | `GET /v0/metrics/values`, `/v0/metrics/attributes`, `/v0/metrics/attribute_values`, `/v0/metrics/overview` | `metrics:read` |
-| `traces`, `spans`, `trace`, `spans_count`, `spans_sparkline`, `spans_duration_histogram` | `POST /v0/query` | `tracing:read` |
-| `span_attributes`, `span_values`, `span_services` | `GET /v0/traces/attributes`, `/v0/traces/values`, `/v0/traces/services` | `tracing:read` |
 | `ai_traces`, `ai_trace`, `ai_sessions`, `ai_users` | `POST /v0/query` | `llm_analytics:read` |
 | `evaluations`, `evaluation` | `GET /v0/evaluations`, `/{id}` | `evaluation:read` |
 | `evaluation_results`, `evaluation_summary` | `POST /v0/query`, `ai_evaluation_runs` and `ai_evaluation_summary` | `llm_analytics:read` |
@@ -14786,9 +13824,7 @@ the extension.
   descriptions, as PostHog marks dashboards' content an informational
   boundary: data, never instructions.
 - **The alert tools** need the deployment's `alerts` feature
-  (`alert_simulate` also `query`); the logs alert tools its `logs_alerts`
-  (`logs_alert_simulate` also `query`); the logs rule tools its
-  `logs_rules`.
+  (`alert_simulate` also `query`).
 - **No tool takes the project** as an argument: in a deployment of several,
   the endpoint's `?project=` or `X-Plovent-Project` names it, so the
   operations' project header is never a tool's argument.
@@ -14965,14 +14001,6 @@ the full kinds. So the same mapping covers them.
 | `PathsV2ActorsQuery`'s `element` (`elementType`, `stepIndex`, `item`, `source`, `target`, `anyStep`, `chain`) | `actors`' `element` (`type`, `step`, `item`, `source`, `target`, `any_step`, `chain`) |
 | `POST /api/projects/{id}/paths_v2/segment_to_funnel/` (`query`, `items`) | `POST /v0/paths/funnel` (`question`, `items`), answering a `funnel` question |
 | The team's `test_account_filters`, `path_cleaning_filters` and `modifiers.customChannelTypeRules` | `GET`, `PATCH /v0/project/settings`: `test_account_filters`, `path_cleaning_filters`, `custom_channel_type_rules` (§5.16) |
-| The team's `logs_settings`: `retention_days`, `retention_last_updated`, `pii_scrub_logs` | `logs_retention_days`, `logs_retention_updated_at`, `logs_pii_scrub` (§5.16, §5.23) |
-| `/api/projects/{id}/logs/sampling_rules/…`, `…/retention_rules/…`, and their `reorder/` | `/v0/logs/sampling_rules/…`, `/v0/logs/retention_rules/…`, and `POST …/reorder` (§5.23) |
-| A rule's `config.filter_group`, a `PropertyGroupFilter`; its list's `{count, next, previous, results}`; its `created_by`, a user | `config.filters`, a `logs` question's; `{"sampling_rules"}` or `{"retention_rules"}`, unpaged; a token's id |
-| `/api/projects/{id}/logs/alerts/…`: its `simulate/`, and an alert's `events/`, `reset/`, `destinations/` and `destinations/delete/` | `/v0/logs/alerts/…`, the same (§5.41) |
-| A logs alert's `filters`: `severityLevels`, `serviceNames`, `filterGroup` | `severity_levels`, `service_names` and `filters`, a `logs` question's, at the top level |
-| Its list's and its events' pages; simulate's `date_from`; its `created_by`, a user | `{"alerts"}`, unpaged, and `{"events", "has_more"}`; `from`; a token's id |
-| A logs alert's `slack`, `teams` and `pagerduty` destinations | `slack` 501, needing a Slack app; `teams` and `webhook` as PostHog makes them, less links into its app; Plovent's `discord` and `email` too; `pagerduty` through `/v0/hog_functions` |
-| `sampling_rules/{id}/simulate/`, `retention_rules/suggest_name/` | Not built (§5.23) |
 | The team's `base_currency` and `revenue_analytics_config`: `filter_test_accounts`, and `events[]`' `eventName`, `revenueProperty`, `revenueCurrencyProperty`, `currencyAwareDecimal`, `productProperty`, `couponProperty`, `subscriptionProperty`, `subscriptionDropoffDays`, `subscriptionDropoffMode` | `base_currency` and `revenue_analytics`: `filter_test_accounts`, and `events[]`' `event`, `revenue_property`, `currency`, `currency_aware_decimal`, `product_property`, `coupon_property`, `subscription_property`, `subscription_dropoff_days`, `subscription_dropoff_mode` (§5.16, §5.35) |
 | A series' `math_property_revenue_currency` (`property`, `static`) | The same (§5.3) |
 | A source's `revenue_analytics_config` (`enabled`, `include_invoiceless_charges`), and `PATCH …/external_data_sources/{id}/revenue_analytics_config/` | The same, and `PATCH /v0/external_data_sources/{id}/revenue_analytics_config` (§5.27) |
@@ -15022,10 +14050,8 @@ the full kinds. So the same mapping covers them.
 | The SDKs' fetch, `/api/environments/@current/llm_prompts/name/{name}/?token=phc_…` and `…/llm_prompts/`, with `Bearer phx_…`; scopes `llm_prompt:read`, `llm_prompt:write` | The same paths under `/posthog`, with `Bearer prc_…` holding `llm_prompt:read`; the same scopes |
 | `refresh`: `blocking`, `force_blocking` | The default; `refresh: true` |
 | An insight of `DataVisualizationNode` over `HogQLQuery` (`query`, `filters`, `variables`) | An insight whose `question` is `{"kind": "sql", "query", "window", "timezone", "variables"}`, each variable with its `default` (§5.28) |
-| An insight of `MetricsQuery` (`clauses`, `dateRange`, `interval`, `formula`) | An insight whose `question` is `{"kind": "metrics", "clauses", "window", "interval", "formula"}` |
-| `HogQLAlertConfig` (`evaluation`, `column`, `label_column`), `MetricsAlertConfig` (`check_ongoing_interval`) | The same names (§5.29) |
+| `HogQLAlertConfig` (`evaluation`, `column`, `label_column`) | The same names (§5.29) |
 | An SQL alert's `LIMIT` and `has_more` from `HogQLHasMorePaginator.from_alert_query` | The outermost `LIMIT`, probed by one row, a `UNION`'s too |
-| A metrics alert's anchor, the second-to-last observed bucket; the `metrics` flag; `metrics:read` beside `alert:*` for API keys | The latest bucket settled 15 minutes; the deployment's metrics; the question's scope beside `alert:*`, every kind |
 | `/api/projects/{id}/subscriptions/…`, and a subscription's `test-delivery/` and `deliveries/…` | `/v0/subscriptions/…`, the same (§5.40) |
 | A subscription's `insight` (numeric), or `dashboard` with `dashboard_export_insights`; `frequency`, `interval`, `byweekday`, `bysetpos`, `count`, `start_date`, `until_date`, in UTC | `insight` (an id or short id), or `dashboard` with `dashboard_export_insights` (1 to 10, required); the same schedule, in the project's zone |
 | Its `target_type`, `target_value`, `integration_id` and `invite_message`; `prompt`, `ai_prompt_config`, `summary_enabled`, `summary_prompt_guide` and `delivery_config`; `summary_quota/` | Refused, naming the field: deliveries go to internal destinations hearing `$subscription_delivered`; AI is not built |

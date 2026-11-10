@@ -20,14 +20,11 @@ export const PRODUCTS = [
 	"early_access_features",
 	"endpoints",
 	"evaluations",
-	"logs",
-	"metrics",
 	"notebooks",
 	"prompts",
 	"revenue_analytics",
 	"subscriptions",
 	"surveys",
-	"tracing",
 	"warehouse",
 ] as const;
 

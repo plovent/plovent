@@ -53,14 +53,14 @@
     // The parked products this deployment offers (API.md §3.12; ROADMAP.md,
     // "Refocus, 2026-10-08"): a comma-separated list of ai_observability,
     // batch_exports, data_modeling, early_access_features, endpoints,
-    // evaluations, logs, metrics, notebooks, prompts, revenue_analytics,
-    // subscriptions, surveys, tracing and warehouse, or "all". Unset, none:
+    // evaluations, notebooks, prompts, revenue_analytics, subscriptions,
+    // surveys and warehouse, or "all". Unset, none:
     // the loop alone. A parked product's routes and questions answer
     // `not_configured`, its intake 404, its MCP tools are not offered, and its
     // bindings below go unread. Make what one binds before offering it: its
     // streams with `pnpm provision` under the same PRODUCTS, and a queue where
     // its comment below says. A name that is no product fails every request.
-    // "PRODUCTS": "logs,surveys",
+    // "PRODUCTS": "surveys,notebooks",
 
     // Where the data is kept. JURISDICTION, eu, us or fedramp, keeps every
     // Durable Object (people, flags, tokens, saved things) in that Cloudflare
@@ -104,39 +104,12 @@
     // day they arrived, 90 unless set, as PostHog keeps them.
     "HEATMAPS_OPT_IN": true,
     // "HEATMAPS_RETENTION_DAYS": 90,
-    // Logs, metrics and traces below are parked unless PRODUCTS names them.
-    // OpenTelemetry logs (API.md §5.23): `/posthog/i/v1/logs` keeps every
-    // record posthog-js, posthog-node or an OTLP exporter sends in the LOGS
-    // stream, which infra/provision.sh makes, bound in `pipelines` below as the
-    // others are. Without it the path answers that logs are not served here.
-    // The daily job expires them after LOGS_RETENTION_DAYS, 14 unless set, as
-    // PostHog keeps them, where a project or its retention rules say nothing;
-    // and none after LOGS_MAX_RETENTION_DAYS, 30 unless set, whatever they say:
-    // the most a project may choose, of PostHog's tiers (14 days, or whole
-    // 30-day months).
-    // "LOGS_RETENTION_DAYS": 14,
-    // "LOGS_MAX_RETENTION_DAYS": 30,
     // Agent writes (API.md §5.45): assistants signed in, and agent tokens, may
     // change flags and experiments within each project's agent policy, on
     // unless the project turns it off. "off" stops every agent's writes here.
     // "AGENT_WRITES": "off",
-    // OpenTelemetry metrics (API.md §5.24): `/posthog/i/v1/metrics` keeps every
-    // data point posthog-js, posthog-node or an OTLP exporter sends in the
-    // METRICS stream, and their attributes counted in METRIC_ATTRIBUTES, both
-    // made by infra/provision.sh and bound in `pipelines` below as the others
-    // are. Without METRICS the path answers that metrics are not served here.
-    // The daily job expires them after METRICS_RETENTION_DAYS, 30 unless set,
-    // as PostHog keeps them.
-    // "METRICS_RETENTION_DAYS": 30,
-    // OpenTelemetry traces (API.md §5.38): `/posthog/v1/traces` keeps every span
-    // a Worker's trace export, posthog-js or an OTLP exporter sends in the
-    // TRACES stream, their attributes counted in LOG_ATTRIBUTES, both made by
-    // infra/provision.sh and bound in `pipelines` below as the others are.
-    // Without TRACES the paths answer that traces are not served here. Never
-    // point this Worker's own trace export at itself: each export would be
-    // traced and exported again. The daily job expires spans after
-    // TRACES_RETENTION_DAYS, 14 unless set.
-    // "TRACES_RETENTION_DAYS": 14,
+    // Logs, metrics and traces are Cloudflare's: Workers Logs, Traces and OTLP
+    // export (https://blog.cloudflare.com/one-observability-platform/).
     //
     // Events (API.md §3.10): kept until they are deleted unless set. With
     // EVENTS_RETENTION_DAYS, or a project's `events_retention_days` in
@@ -344,8 +317,6 @@
       { "name": "WAREHOUSE", "class_name": "WarehouseDO" },
       // Saved insights and dashboards (API.md §5.28): one object per project.
       { "name": "LIBRARY", "class_name": "LibraryDO" },
-      // Logs' rate-limit rules' buckets (API.md §5.23): one object per project.
-      { "name": "LOGS_LIMITER", "class_name": "LogsLimiterDO" },
       // Cookieless mode (API.md §5.46): `salts`, the deployment's daily salts,
       // each deleted when its day can no longer be hashed; and a project's
       // visitors' sessions and identifies, an object a day and shard, deleted
@@ -425,7 +396,6 @@
     "BatchExportsDO": { "type": "durable-object", "storage": "sqlite" },
     "WarehouseDO": { "type": "durable-object", "storage": "sqlite" },
     "LibraryDO": { "type": "durable-object", "storage": "sqlite" },
-    "LogsLimiterDO": { "type": "durable-object", "storage": "sqlite" },
     "CookielessDO": { "type": "durable-object", "storage": "sqlite" },
     "UsageDO": { "type": "durable-object", "storage": "sqlite" },
     // Added 2026-10-16: a class's arrival is a lifecycle change, so the deploy
@@ -447,6 +417,8 @@
     // Renamed to DailyJob once it compacted the rollup as well as erasing. A
     // removed class needs a tombstone, which retires its namespace.
     "ErasureJob": { "type": "durable-object", "state": "deleted" },
+    // Logs' rate-limit buckets, retired with logs on 2026-11-10.
+    "LogsLimiterDO": { "type": "durable-object", "state": "deleted" },
   },
 
   // Fill in the stream IDs that `./infra/provision.sh` prints. The field is
@@ -633,15 +605,6 @@
       "name": "{{name}}-alert-checks",
       "binding": "ALERT_CHECKS",
       "class_name": "AlertCheckWorkflow",
-    },
-    // Logs alerts (API.md §5.41): each project's due alerts a Workflow
-    // instance a five-minute tick, started by its LibraryDO, counted by one
-    // R2 SQL query. LOGS_ALERTS_MAX (20) and LOGS_ALERT_MAX_BYTES (5 GiB a
-    // check) are deployment settings in `vars`.
-    {
-      "name": "{{name}}-logs-alert-checks",
-      "binding": "LOGS_ALERT_CHECKS",
-      "class_name": "LogsAlertCheckWorkflow",
     },
     // Subscriptions (API.md §5.40): each delivery a Workflow instance, started
     // by the project's LibraryDO when one is due, or by the API for a test or a

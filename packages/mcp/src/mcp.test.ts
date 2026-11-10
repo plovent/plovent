@@ -142,27 +142,6 @@ describe("the official client", () => {
 				"diagnose_error_issue",
 				"error_spike_events",
 				"cloudflare_occurrences",
-				"logs",
-				"logs_count",
-				"logs_sparkline",
-				"logs_count_ranges",
-				"log_attributes",
-				"log_values",
-				"metrics",
-				"metric_samples",
-				"metric_names",
-				"metric_attributes",
-				"metric_attribute_values",
-				"metrics_overview",
-				"traces",
-				"spans",
-				"trace",
-				"spans_count",
-				"spans_sparkline",
-				"spans_duration_histogram",
-				"span_attributes",
-				"span_values",
-				"span_services",
 				"ai_traces",
 				"ai_trace",
 				"ai_sessions",
@@ -649,33 +628,6 @@ describe("what the server may answer from", () => {
 			"diagnose_error_issue",
 			"error_spike_events",
 			"cloudflare_occurrences",
-			"logs",
-			"logs_count",
-			"logs_sparkline",
-			"logs_count_ranges",
-			"log_attributes",
-			"log_values",
-			"logs_sampling_rules",
-			"logs_retention_rules",
-			"logs_alerts",
-			"logs_alert",
-			"logs_alert_events",
-			"logs_alert_simulate",
-			"metrics",
-			"metric_samples",
-			"metric_names",
-			"metric_attributes",
-			"metric_attribute_values",
-			"metrics_overview",
-			"traces",
-			"spans",
-			"trace",
-			"spans_count",
-			"spans_sparkline",
-			"spans_duration_histogram",
-			"span_attributes",
-			"span_values",
-			"span_services",
 			"ai_traces",
 			"ai_trace",
 			"ai_sessions",
@@ -753,7 +705,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		people: {} as never,
 		exports: {} as never,
 		experimentPoints: {} as never,
-		alerts: { logs: true, metrics: true } as never,
+		alerts: {} as never,
 		subscriptions: { deliveries: {} } as never,
 		evaluations: { queued: true, transport: { ai: {} }, box: null } as never,
 		...(products ? { products: products as ApiOptions["products"] } : {}),
@@ -780,33 +732,6 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		"endpoint",
 		"endpoint_run",
 		"endpoint_usage",
-		"logs",
-		"logs_count",
-		"logs_sparkline",
-		"logs_count_ranges",
-		"log_attributes",
-		"log_values",
-		"logs_sampling_rules",
-		"logs_retention_rules",
-		"logs_alerts",
-		"logs_alert",
-		"logs_alert_events",
-		"logs_alert_simulate",
-		"metrics",
-		"metric_samples",
-		"metric_names",
-		"metric_attributes",
-		"metric_attribute_values",
-		"metrics_overview",
-		"traces",
-		"spans",
-		"trace",
-		"spans_count",
-		"spans_sparkline",
-		"spans_duration_histogram",
-		"span_attributes",
-		"span_values",
-		"span_services",
 		"ai_traces",
 		"ai_trace",
 		"ai_sessions",
@@ -866,9 +791,11 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 	});
 
 	it("offers a parked product's tools where the deployment names it, or names none", async () => {
-		const named = await listed(bound(new Set(["logs", "data_modeling"])));
-		expect(named).toEqual(expect.arrayContaining(["logs", "logs_alerts", "views", "view_lineage"]));
-		expect(named).not.toContain("metrics");
+		const named = await listed(bound(new Set(["ai_observability", "data_modeling"])));
+		expect(named).toEqual(
+			expect.arrayContaining(["ai_traces", "ai_trace", "views", "view_lineage"]),
+		);
+		expect(named).not.toContain("notebooks");
 		expect(await listed(bound())).toHaveLength(TOOLS.length - SQL_TOOLS.length);
 	});
 });
@@ -1666,16 +1593,16 @@ describe("OAuth at the endpoint", () => {
 		expect(seen.every((s) => s.template === "full_access" && s.limited === false)).toBe(true);
 	});
 
-	it("offers a person signed in with OAuth the trace and log tools their reads hold", async () => {
+	it("offers a person signed in with OAuth the LLM trace tools their reads hold", async () => {
 		const { oauth, sign } = await keyed();
 		const { mcp } = served(oauth);
-		const token = await sign({ scope: "query:read tracing:read logs:read" });
+		const token = await sign({ scope: "query:read llm_analytics:read" });
 		const { status, body } = await read(
 			await mcp(modern("tools/list", {}, { authorization: `Bearer ${token}` })),
 		);
 		expect(status).toBe(200);
 		const names = (body.result as { tools: Array<{ name: string }> }).tools.map((t) => t.name);
-		for (const tool of ["traces", "trace", "spans_count", "logs", "logs_count"])
+		for (const tool of ["ai_traces", "ai_trace", "ai_sessions", "ai_users"])
 			expect(names, tool).toContain(tool);
 		// Nothing that writes: OAuth grants reads alone.
 		expect(names).not.toContain("create_annotation");

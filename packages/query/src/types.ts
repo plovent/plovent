@@ -46,16 +46,6 @@ export interface Catalog {
 	console_logs: string;
 	/** Heatmap points, a row a point. See `heatmaps.ts` and `HEATMAPS_SCHEMA`. */
 	heatmaps: string;
-	/** OpenTelemetry log records, a row a record. See `logs.ts` and `LOGS_SCHEMA`. */
-	logs: string;
-	/** Logs' attributes counted. See `logs.ts` and `LOG_ATTRIBUTES_SCHEMA`. */
-	log_attributes: string;
-	/** OpenTelemetry metric points, a row a point. See `metrics.ts` and `METRICS_SCHEMA`. */
-	metrics: string;
-	/** Metrics' attributes counted. See `metrics.ts` and `METRIC_ATTRIBUTES_SCHEMA`. */
-	metric_attributes: string;
-	/** OpenTelemetry spans, a row a span. See `traces.ts` and `SPANS_SCHEMA`; their attributes are counted in `log_attributes`. */
-	spans: string;
 }
 
 /** A table derived from events, which answers only what reconciliation vouches for. */

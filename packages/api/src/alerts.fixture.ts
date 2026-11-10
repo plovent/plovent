@@ -59,8 +59,6 @@ export interface AlertsProjectOptions {
 	env?: Partial<ApiEnv>;
 	/** The object's own settings: `ALERTS_MAX`, `REAL_TIME_ALERTS_MAX`, `ALERTS_DAILY_BYTES`. */
 	objectEnv?: { ALERTS_MAX?: number; REAL_TIME_ALERTS_MAX?: number; ALERTS_DAILY_BYTES?: number };
-	/** Whether the deployment serves metrics, which metrics alerts need: it does unless said. */
-	metrics?: boolean;
 	/** A table's live files, for pricing a question (§3.9): none unless given. */
 	tableFiles?: ApiOptions["tableFiles"];
 	/** The destinations an emitted event reaches: none unless given. */
@@ -144,7 +142,7 @@ export function alertsProject(sql: Sql, options: AlertsProjectOptions = {}) {
 		flags,
 		now: () => now,
 		library,
-		alerts: { emit, metrics: options.metrics ?? true },
+		alerts: { emit },
 		...(options.destinations
 			? {
 					destinations: {

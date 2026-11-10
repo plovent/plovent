@@ -30,7 +30,6 @@ export type {
 	CookielessOptions,
 	EdgeOptions,
 	LabArm,
-	LogsRulesPort,
 } from "./router.ts";
 export {
 	DEFAULT_BOT_FILTER,

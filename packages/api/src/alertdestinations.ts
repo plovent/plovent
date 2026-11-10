@@ -1,6 +1,6 @@
 /**
- * An alert's own destinations, insight alerts' (§5.29) and logs alerts'
- * (§5.41): PostHog's alert-owned hog functions
+ * An alert's own destinations, insight alerts' (§5.29): PostHog's
+ * alert-owned hog functions
  * (`products/alerts/backend/logic/destinations.py` and
  * `destination_configs.py` at `019dfc5109`, the message destinations at
  * `0899a94`), each destination a group of `internal_destination`s, one an

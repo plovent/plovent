@@ -54,13 +54,6 @@ import {
 } from "@plovent/ingest";
 import type { IngestionWarning } from "@plovent/schema";
 import {
-	DEFAULT_DEPLOYMENT_RETENTION,
-	type DeploymentRetention,
-	type LogsDocument,
-	processLogRows,
-	type RateLimiter,
-} from "@plovent/logs/portable";
-import {
 	AI_LIMITS,
 	ANALYTICS_LIMITS,
 	billingLimited,
@@ -92,20 +85,7 @@ import {
 	remoteConfigResponse,
 	remoteConfigScriptResponse,
 	HEATMAPS_CONFIG,
-	BadSignalInput,
-	decodeLogs,
-	LOGS_PATHS,
-	logRows,
-	decodeMetrics,
-	decodeTraces,
-	METRICS_PATHS,
-	metricRows,
-	signalAnswer,
-	signalBody,
-	signalToken,
 	sessionRecordingConfig,
-	spanRows,
-	TRACES_PATHS,
 	V1_AI_LIMITS,
 	V1_AI_PATHS,
 	V1_LIMITS,
@@ -212,11 +192,6 @@ export interface EdgeOptions {
 	 */
 	exceptionRules?: (project: string) => Promise<Record<string, unknown>[]>;
 	/**
-	 * Logs' rules and settings at intake (API.md §5.23). Without it, every
-	 * record is kept, unscrubbed, for the default days.
-	 */
-	logsRules?: LogsRulesPort;
-	/**
 	 * PostHog's cookieless mode (API.md §5.46), where the deployment keeps its
 	 * salts: each capture's cookieless events under their daily hash, and
 	 * `/flags` evaluating a cookieless visitor under the same id. Without it,
@@ -286,16 +261,6 @@ export interface CookielessOptions {
 	warn?: (project: string, warnings: IngestionWarning[]) => void;
 }
 
-/** What logs' intake applies its rules with. */
-export interface LogsRulesPort {
-	/** A project's rules and settings; throws where they cannot be read. Absent, none are kept. */
-	document?: (project: string) => Promise<LogsDocument>;
-	/** A project's rate-limit buckets. Absent, a rate limit keeps up to its burst a request. */
-	limiter?: (project: string) => RateLimiter;
-	/** The deployment's `LOGS_RETENTION_DAYS` and `LOGS_MAX_RETENTION_DAYS`. */
-	retention: DeploymentRetention;
-}
-
 /**
  * Where PostHog's SDK protocol is served: its own paths, at its own versions,
  * under this prefix, so an SDK's host setting names it
@@ -354,10 +319,6 @@ export async function handleRequest(request: Request, options: EdgeOptions): Pro
 	}
 
 	if (OTLP_PATHS.has(path)) return handleOtlp(request, options);
-
-	if (LOGS_PATHS.has(path)) return handleLogs(request, options);
-	if (METRICS_PATHS.has(path)) return handleMetrics(request, options);
-	if (TRACES_PATHS.has(path)) return handleTraces(request, options);
 
 	if (FLAGS_PATHS.has(path)) return handleFlags(request, options);
 
@@ -1092,8 +1053,6 @@ interface Published {
 	autocaptureOptOut: boolean;
 	/** The suppression rules posthog-js applies, PostHog's client-safe ones. */
 	suppressionRules: Record<string, unknown>[];
-	/** The project's `logs_capture_console_logs`. */
-	captureConsoleLogs: boolean;
 	/** The project's replay settings, which its `sessionRecording` block is built from. */
 	replay: ReplayTeamSettings;
 	/** The project's `capture_performance_opt_in`. */
@@ -1109,7 +1068,6 @@ const NOTHING_PUBLISHED: Published = {
 	autocaptureExceptions: false,
 	autocaptureOptOut: false,
 	suppressionRules: [],
-	captureConsoleLogs: false,
 	replay: {},
 	capturePerformance: false,
 	// Consent's defaults: the default countries, and an unknown country asked.
@@ -1136,7 +1094,6 @@ async function publishedOf(
 				definitions.surveysOptIn && definitions.surveys.length > 0 ? definitions.surveys : false,
 			autocaptureExceptions: definitions.autocaptureExceptions === true,
 			autocaptureOptOut: definitions.autocaptureOptOut === true,
-			captureConsoleLogs: definitions.captureConsoleLogs === true,
 			// As the API checked them (API.md §5.16).
 			replay: (definitions.sessionReplay ?? {}) as ReplayTeamSettings,
 			capturePerformance: definitions.capturePerformance === true,
@@ -1584,8 +1541,6 @@ function configFor(
 			autocaptureExceptions: published.autocaptureExceptions,
 			suppressionRules: published.suppressionRules,
 		},
-		// Only where the lines can be kept: the logs table bound.
-		logs: { captureConsoleLogs: published.captureConsoleLogs && options.deps.logs !== undefined },
 		consent: {
 			...consentFor(country, published.consentRequired, published.consentRequiredUnknownCountry),
 			rule: consentRuleOf(published.consentRequired, published.consentRequiredUnknownCountry),
@@ -1614,124 +1569,6 @@ function emptyJson(request: Request, body: unknown): Response {
 		status: 200,
 		headers: { "content-type": "application/json", ...corsHeaders(request) },
 	});
-}
-
-/**
- * OpenTelemetry logs (API.md §5.23), as PostHog's capture-logs takes them:
- * the token checked and its project found before the body is read, then
- * every record a row. Answers are capture-logs' `{}` and `{"error"}`, but
- * for a token no project has, refused 401 as capture refuses it where
- * PostHog takes the export and drops it; and a failure to store, 503, which
- * OTLP exporters retry, where PostHog's 500 is not.
- */
-async function handleLogs(request: Request, options: EdgeOptions): Promise<Response> {
-	if (request.method !== "POST") return signalAnswer(request, 405, "Method not allowed");
-	const sink = options.deps.logs;
-	if (!sink) return signalAnswer(request, 404, "logs are not served here");
-	try {
-		const token = signalToken(request);
-		const tenant = await options.deps.tenants.byToken(token);
-		if (!tenant) return signalAnswer(request, 401, "Unknown project token");
-		if (!tenant.enabled) return signalAnswer(request, 403, "Project disabled");
-		const body = await signalBody(request);
-		const exported = decodeLogs(body);
-		const { rows } = await logRows(exported, tenant.project_id, options.deps.clock.now());
-		if (rows.length === 0) return signalAnswer(request, 200);
-		const rules = options.logsRules;
-		let document: LogsDocument | null = null;
-		if (rules?.document) {
-			try {
-				document = await rules.document(tenant.project_id);
-			} catch (error) {
-				// Whether to scrub unknown, nothing is kept: the exporter sends it again, as
-				// PostHog's consumer retries a message whose team it cannot read.
-				console.error("logs rules unread", error instanceof Error ? error.message : error);
-				return signalAnswer(request, 503, "Temporarily unavailable");
-			}
-		}
-		// Scrubbed where the project says, then its rules; what is dropped is never stored.
-		const { kept } = await processLogRows(rows, {
-			document,
-			limiter: rules?.limiter?.(tenant.project_id) ?? null,
-			retention: rules?.retention ?? DEFAULT_DEPLOYMENT_RETENTION,
-			bodyBytes: body.byteLength,
-		});
-		if (kept.length === 0) return signalAnswer(request, 200);
-		try {
-			await sink.emit(kept);
-		} catch {
-			return signalAnswer(request, 503, "Temporarily unavailable");
-		}
-		return signalAnswer(request, 200);
-	} catch (error) {
-		if (error instanceof WireDecodeError) return signalAnswer(request, error.status, error.message);
-		if (error instanceof BadSignalInput) return signalAnswer(request, 400, error.message);
-		throw error;
-	}
-}
-
-/**
- * `/i/v1/metrics`, as capture-logs' `export_metrics_http` takes it, but a
- * project token that names no project is refused here rather than taken and
- * dropped, as the logs intake's is.
- */
-async function handleMetrics(request: Request, options: EdgeOptions): Promise<Response> {
-	if (request.method !== "POST") return signalAnswer(request, 405, "Method not allowed");
-	const sink = options.deps.metrics;
-	if (!sink) return signalAnswer(request, 404, "metrics are not served here");
-	try {
-		const token = signalToken(request);
-		const tenant = await options.deps.tenants.byToken(token);
-		if (!tenant) return signalAnswer(request, 401, "Unknown project token");
-		if (!tenant.enabled) return signalAnswer(request, 403, "Project disabled");
-		const body = await signalBody(request);
-		const exported = decodeMetrics(body);
-		const { rows } = metricRows(exported, tenant.project_id, options.deps.clock.now());
-		if (rows.length === 0) return signalAnswer(request, 200);
-		try {
-			await sink.emit(rows);
-		} catch {
-			return signalAnswer(request, 503, "Temporarily unavailable");
-		}
-		return signalAnswer(request, 200);
-	} catch (error) {
-		if (error instanceof WireDecodeError) return signalAnswer(request, error.status, error.message);
-		if (error instanceof BadSignalInput) return signalAnswer(request, 400, error.message);
-		throw error;
-	}
-}
-
-/**
- * `/i/v1/traces` and OTLP's `/v1/traces` (API.md §5.38), as capture-logs'
- * `export_traces_http` takes them, and as the logs intake answers: a token
- * no project has, 401; a failure to store, 503, which OTLP exporters retry.
- * Without a sink, refused as PostHog's own intake was, so an SDK drops the
- * batch rather than retrying it.
- */
-async function handleTraces(request: Request, options: EdgeOptions): Promise<Response> {
-	if (request.method !== "POST") return signalAnswer(request, 405, "Method not allowed");
-	const sink = options.deps.traces;
-	if (!sink) return signalAnswer(request, 404, "traces are not served here");
-	try {
-		const token = signalToken(request);
-		const tenant = await options.deps.tenants.byToken(token);
-		if (!tenant) return signalAnswer(request, 401, "Unknown project token");
-		if (!tenant.enabled) return signalAnswer(request, 403, "Project disabled");
-		const body = await signalBody(request);
-		const exported = decodeTraces(body);
-		const { rows } = await spanRows(exported, tenant.project_id, options.deps.clock.now());
-		if (rows.length === 0) return signalAnswer(request, 200);
-		try {
-			await sink.emit(rows);
-		} catch {
-			return signalAnswer(request, 503, "Temporarily unavailable");
-		}
-		return signalAnswer(request, 200);
-	} catch (error) {
-		if (error instanceof WireDecodeError) return signalAnswer(request, error.status, error.message);
-		if (error instanceof BadSignalInput) return signalAnswer(request, 400, error.message);
-		throw error;
-	}
 }
 
 /**

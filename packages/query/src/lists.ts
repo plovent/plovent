@@ -120,6 +120,14 @@ export interface EventsList {
  * A page of events: the columns asked for as `c0`, `c1`, …, and each row's
  * key as `__ts`, `__id` and `__at`, which the next page's cursor is made of.
  */
+/** A time as PostHog's API writes one: RFC 3339 in UTC, the microseconds only where there are some. */
+export function microsAnswer(micros: number): string {
+	const ms = Math.floor(micros / 1000);
+	const rest = micros - ms * 1000;
+	const text = `${new Date(ms).toISOString().slice(0, 23)}${String(rest).padStart(3, "0")}Z`;
+	return text.endsWith(".000000Z") ? `${text.slice(0, -8)}Z` : text;
+}
+
 export function eventsList(list: EventsList, given: BuildOptions): QueryPlan {
 	const b = built(given);
 	const { catalog, dialect, lag } = b;

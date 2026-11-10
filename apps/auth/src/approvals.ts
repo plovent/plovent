@@ -57,7 +57,6 @@ const MADE: Readonly<Record<string, string>> = {
 	duplicateSkill: "the skill",
 	createHogFunction: "the destination",
 	createAlertDestination: "a destination",
-	createLogsAlertDestination: "a destination",
 };
 
 /**
@@ -90,12 +89,7 @@ function sendsToHtml(r: { scope: string; operation?: string; body: unknown }): s
 	const { hosts, addresses } = sendsTo(r.body);
 	const list = (items: string[]) =>
 		items.length > 0 ? items.map((one) => `<code>${escape(one)}</code>`).join(", ") : "none named";
-	// A logs alert's: made with its alert's `logs:write` for this call alone, which the person need not hold.
-	const logs =
-		r.operation === "createLogsAlertDestination"
-			? `<p class="muted">Approving it needs your <code>hog_function:write</code>: it makes this destination, exactly as asked, for the logs alert, and changes nothing else of logs.</p>`
-			: "";
-	return `<section><strong>Where it sends</strong><p>Hosts: ${list(hosts)}<br>Email addresses: ${list(addresses)}</p><p class="muted">As its body names them; a value in braces, <code>{event.properties.x}</code>, is filled from each event it hears.</p>${logs}</section>`;
+	return `<section><strong>Where it sends</strong><p>Hosts: ${list(hosts)}<br>Email addresses: ${list(addresses)}</p><p class="muted">As its body names them; a value in braces, <code>{event.properties.x}</code>, is filled from each event it hears.</p></section>`;
 }
 
 /** What owns a flag a request changes, by its link's kind: what the page says it goes through. */

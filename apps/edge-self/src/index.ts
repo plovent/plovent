@@ -27,18 +27,10 @@ import {
 	objectUsage,
 	PipelinesConsoleLogSink,
 	PipelinesHeatmapSink,
-	PipelinesLogSink,
-	PipelinesMetricSink,
-	PipelinesTraceSink,
 	PipelinesRecordingSink,
 	PipelinesRollupSink,
 	R2RecordingStore,
 	type HeatmapRecord,
-	type LogAttributeRecord,
-	type LogRecordRow,
-	type MetricAttributeRecord,
-	type SpanRecordRow,
-	type MetricRecordRow,
 	type RecordingRecord,
 	type RollupRecord,
 	PipelinesSink,
@@ -65,7 +57,6 @@ import {
 	type PrivacyFacts,
 	FULL_ACCESS,
 	SCOPES,
-	askLogsAlertCounts,
 	askSaved,
 	askSavedSql,
 	askSubscribed,
@@ -119,20 +110,11 @@ import {
 	handleRequest,
 	ingestCaptured,
 	type IngestLimits,
-	type LogsRulesPort,
 	MAX_BATCH_EVENTS,
 	rateLimits,
 	type RateLimitBinding,
 	shareLimiter,
 } from "@plovent/edge";
-import {
-	DEFAULT_MAX_RETENTION_DAYS,
-	DEFAULT_RETENTION_DAYS,
-	daysOf,
-	LogsLimiterDO,
-	logsDocumentOf,
-	objectLogsLimiter,
-} from "@plovent/logs";
 import { GroupDO, GroupLayer, type GroupStream, groupCell, groupProperties } from "@plovent/group";
 import { r2ObjectStore, RestCatalog, tableFiles } from "@plovent/iceberg";
 import { type IngestDeps, type IngestResult, ingest, systemClock } from "@plovent/ingest";
@@ -145,8 +127,6 @@ import {
 	type AlertCheckParams,
 	alertCheckWorkflow,
 	LibraryDO as LibraryObject,
-	type LogsAlertCheckParams,
-	logsAlertCheckWorkflow,
 	objectLibrary,
 	type SubscriptionDeliveryParams,
 	subscriptionDeliveryWorkflow,
@@ -250,13 +230,8 @@ import {
 	PERSON_OVERRIDES_TABLE,
 	PERSONS_TABLE,
 	HEATMAPS_TABLE,
-	LOG_ATTRIBUTES_TABLE,
-	LOGS_TABLE,
-	METRIC_ATTRIBUTES_TABLE,
-	METRICS_TABLE,
 	RECORDINGS_TABLE,
 	ROLLUP_TABLE,
-	SPANS_TABLE,
 	ingestionWarning,
 } from "@plovent/schema";
 import {
@@ -417,7 +392,6 @@ const PlacedErasureDO = placed(ErasureDO);
 const PlacedGroupDO = placed(GroupDO);
 const PlacedHealthDO = placed(HealthDO);
 const PlacedIssuesDO = placed(WatchedIssuesDO);
-const PlacedLogsLimiterDO = placed(LogsLimiterDO);
 const PlacedTokenDO = placed(TokenDO);
 const PlacedUsageDO = placed(UsageDO);
 
@@ -430,7 +404,6 @@ export {
 	PlacedGroupDO as GroupDO,
 	PlacedHealthDO as HealthDO,
 	PlacedIssuesDO as IssuesDO,
-	PlacedLogsLimiterDO as LogsLimiterDO,
 	PlacedTokenDO as TokenDO,
 	PlacedUsageDO as UsageDO,
 };
@@ -592,27 +565,6 @@ export const AlertCheckWorkflow = placed(
 			askSaved(varsOf(env, project), questionOptions(env, project), question, options ?? {}),
 		askSql: (question, options) =>
 			askSavedSql(varsOf(env, project), questionOptions(env, project), question, options ?? {}),
-		emit: async (event) => (await internalEventsOf(env)?.emit(project, event)) ?? [],
-	})),
-);
-
-/**
- * A project's logs alerts' tick (`@plovent/library`, API.md §5.41), as this
- * Worker's Workflow: every due alert's windows counted by one R2 SQL query
- * as the project, held to its daily budget for alert checks and to
- * LOGS_ALERT_MAX_BYTES a check; its notifications handed to the project's
- * internal destinations on the destinations' queue.
- */
-export const LogsAlertCheckWorkflow = placed(
-	logsAlertCheckWorkflow<Env>((env, project) => ({
-		count: (requests, now, options) =>
-			askLogsAlertCounts(
-				varsOf(env, project),
-				questionOptions(env, project),
-				requests,
-				now,
-				options,
-			),
 		emit: async (event) => (await internalEventsOf(env)?.emit(project, event)) ?? [],
 	})),
 );
@@ -1307,47 +1259,21 @@ function evaluationBackfillsOf(
 
 /**
  * What the API's alerts need besides the library object: their test
- * deliveries sent, where there are destinations; and whether metrics are
- * served here, which metrics alerts need.
+ * deliveries sent, where there are destinations.
  */
 function alertsOf(env: Env): NonNullable<ApiOptions["alerts"]> {
 	const events = internalEventsOf(env);
-	return {
-		...(events ? { emit: (project, event) => events.emit(project, event) } : {}),
-		metrics: env.METRICS !== undefined,
-		logs: env.LOGS_ALERT_CHECKS !== undefined,
-	};
+	return events ? { emit: (project, event) => events.emit(project, event) } : {};
 }
 
 /**
- * Logs' rules at intake (API.md §5.23): each project's rules and settings,
- * from its flags object, kept 30 seconds as its definitions are; its
- * rate-limit buckets; and the deployment's days.
+ * A deployment's number of days from its setting: the default where unset,
+ * or set to anything but a whole number of days, one at least.
  */
-function logsRulesOf(env: Env): LogsRulesPort {
-	const { FLAGS, LOGS_LIMITER } = env;
-	return {
-		...(FLAGS
-			? {
-					document: (project: string) =>
-						logsDocumentOf(
-							{
-								logsDocument: () => objectFlagStore(FLAGS, project).logsRules({ op: "document" }),
-							},
-							project,
-							Date.now(),
-							caches.default,
-						),
-				}
-			: {}),
-		...(LOGS_LIMITER
-			? { limiter: (project: string) => objectLogsLimiter(LOGS_LIMITER, project) }
-			: {}),
-		retention: {
-			days: daysOf(env.LOGS_RETENTION_DAYS, DEFAULT_RETENTION_DAYS),
-			cap: daysOf(env.LOGS_MAX_RETENTION_DAYS, DEFAULT_MAX_RETENTION_DAYS),
-		},
-	};
+function daysOf(setting: string | number | undefined, fallback: number): number {
+	if (setting === undefined || String(setting).trim() === "") return fallback;
+	const n = Number(setting);
+	return Number.isInteger(n) && n >= 1 ? n : fallback;
 }
 
 /** Where the API starts a saved experiment's backfill: an `EXPERIMENT_POINTS` instance of its own (§5.39). */
@@ -2020,18 +1946,6 @@ interface Env {
 	/** PostHog's `heatmaps_opt_in`: off unless true. */
 	HEATMAPS_OPT_IN?: string | boolean;
 	/**
-	 * OpenTelemetry logs (API.md §5.23): what `/i/v1/logs` keeps. Without it,
-	 * the path answers that logs are not served here.
-	 */
-	LOGS?: { send(records: LogRecordRow[]): Promise<void> };
-	/** Each logged attribute counted, which logs' key and value suggestions read. */
-	LOG_ATTRIBUTES?: { send(records: LogAttributeRecord[]): Promise<void> };
-	/**
-	 * Logs' rate-limit rules' buckets (API.md §5.23): one object per project.
-	 * Without it, a rate limit keeps up to its burst of each request.
-	 */
-	LOGS_LIMITER?: DurableObjectNamespace<LogsLimiterDO>;
-	/**
 	 * Cookieless mode (API.md §5.46): the daily salts, and stateful mode's
 	 * sessions and identifies. Without it, cookieless events are dropped and
 	 * `/flags` evaluates the sentinel, as PostHog does with the mode off.
@@ -2115,14 +2029,8 @@ interface Env {
 	 */
 	PRIVACY_CONTROLLER?: string;
 	PRIVACY_CONTACT?: string;
-	/** How many days a project's log records are kept until it says: 14 unless set. */
-	LOGS_RETENTION_DAYS?: string | number;
-	/** The most days any log record is kept, whatever a project or rule says: 30 unless set. */
-	LOGS_MAX_RETENTION_DAYS?: string | number;
 	/** `off`: no agent writes flags or experiments anywhere here, whatever a project says (§5.45). */
 	AGENT_WRITES?: string;
-	/** How many days spans are kept, and their attributes counted: 14 unless set. */
-	TRACES_RETENTION_DAYS?: string | number;
 	/** How many days heatmaps' points are kept from the day they arrived: 90 unless set, PostHog's. */
 	HEATMAPS_RETENTION_DAYS?: string | number;
 	/**
@@ -2132,19 +2040,6 @@ interface Env {
 	 * they are deleted.
 	 */
 	EVENTS_RETENTION_DAYS?: string | number | boolean;
-	/**
-	 * OpenTelemetry metrics (API.md §5.24): what `/i/v1/metrics` keeps. Without
-	 * it, the path answers that metrics are not served here.
-	 */
-	METRICS?: { send(records: MetricRecordRow[]): Promise<void> };
-	/** Each point's attributes counted, which metric names and attribute suggestions read. */
-	METRIC_ATTRIBUTES?: { send(records: MetricAttributeRecord[]): Promise<void> };
-	/**
-	 * OpenTelemetry traces (API.md §5.38): what `/i/v1/traces` and OTLP's
-	 * `/v1/traces` keep, each span's attributes counted in LOG_ATTRIBUTES.
-	 * Without it, the paths answer that traces are not served here.
-	 */
-	TRACES?: { send(records: SpanRecordRow[]): Promise<void> };
 	/**
 	 * The count table's stream: events per quarter hour, which reconciliation
 	 * writes and mends (`packages/rollup/src/counts.ts`). Optional: without it,
@@ -2434,18 +2329,6 @@ interface Env {
 	 * again as scheduled (API.md §5.29).
 	 */
 	ALERTS_DAILY_BYTES?: string | number;
-	/**
-	 * Logs alerts (API.md §5.41), kept in `LIBRARY` beside insight alerts,
-	 * whose alarm is their schedule too: a project's due alerts a Workflow
-	 * instance each five-minute tick, counted by one R2 SQL query as the
-	 * project and told to its internal destinations. Served beside
-	 * `ALERT_CHECKS`; without it, `GET /v0` says `logs_alerts: false`.
-	 */
-	LOGS_ALERT_CHECKS?: Workflow<LogsAlertCheckParams>;
-	/** The most logs alerts a project keeps: 20 unless set, PostHog's. */
-	LOGS_ALERTS_MAX?: string | number;
-	/** The most one logs alert's check may read, in bytes: 5 GiB unless set, PostHog's. */
-	LOGS_ALERT_MAX_BYTES?: string | number;
 	/**
 	 * Insight and dashboard subscriptions (API.md §5.40), kept in `LIBRARY`,
 	 * whose alarm is their schedule too: each delivery a Workflow instance,
@@ -2740,20 +2623,6 @@ function ingestDepsOf(
 		// dashboards then read raw events, which is slower and correct.
 		...(env.ROLLUP ? { rollup: new PipelinesRollupSink({ stream: env.ROLLUP }) } : {}),
 		...(env.HEATMAPS ? { heatmaps: new PipelinesHeatmapSink(env.HEATMAPS) } : {}),
-		...(env.LOGS ? { logs: new PipelinesLogSink(env.LOGS, env.LOG_ATTRIBUTES) } : {}),
-		...(env.METRICS
-			? { metrics: new PipelinesMetricSink(env.METRICS, env.METRIC_ATTRIBUTES) }
-			: {}),
-		...(env.TRACES
-			? {
-					traces: new PipelinesTraceSink(
-						env.TRACES,
-						env.LOG_ATTRIBUTES,
-						// Their attribute counts share `log_attributes`, whose rows each say their days.
-						daysOf(env.TRACES_RETENTION_DAYS, DEFAULT_RETENTION_DAYS),
-					),
-				}
-			: {}),
 		...(errorTracking ? { exceptions: errorTracking } : {}),
 		// An issue made, reopened or spiking, told to the project's internal
 		// destinations as it happens (API.md §5.22), off the response path.
@@ -2800,7 +2669,6 @@ function privacyFactsOf(env: Env, project: string, records: boolean): PrivacyFac
 		heatmaps: settings.heatmaps_opt_in === true && env.HEATMAPS !== undefined,
 		dead_clicks: settings.capture_dead_clicks === true,
 		cookieless: env.COOKIELESS !== undefined,
-		logs_retention_days: daysOf(env.LOGS_RETENTION_DAYS, DEFAULT_RETENTION_DAYS),
 		events_retention_days: entry?.events_retention_days ?? null,
 		heatmaps_retention_days: daysOf(env.HEATMAPS_RETENTION_DAYS, HEATMAPS_RETENTION_DAYS),
 		location: env.DATA_LOCATION?.trim() || null,
@@ -3231,7 +3099,6 @@ const worker = {
 			waitUntil: (promise) => ctx.waitUntil(promise),
 			...(flags ? { flags } : {}),
 			...(errorTracking ? { exceptionRules: (project) => errorTracking.clientRules(project) } : {}),
-			logsRules: logsRulesOf(env),
 			// Recorded only where recordings can be deleted and erased too.
 			...(replay
 				? {
@@ -3899,11 +3766,6 @@ const ICEBERG_TABLES: Record<keyof Catalog, string> = {
 	recordings: RECORDINGS_TABLE,
 	console_logs: CONSOLE_LOGS_TABLE,
 	heatmaps: HEATMAPS_TABLE,
-	logs: LOGS_TABLE,
-	log_attributes: LOG_ATTRIBUTES_TABLE,
-	metrics: METRICS_TABLE,
-	metric_attributes: METRIC_ATTRIBUTES_TABLE,
-	spans: SPANS_TABLE,
 };
 
 let priced: { key: string; files: (table: Scan["table"]) => Promise<TableFiles> } | null = null;

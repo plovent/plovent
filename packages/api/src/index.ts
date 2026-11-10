@@ -4,7 +4,6 @@ export {
 	type BotFacts,
 	type IngestLimitsFacts,
 	type ApiProjects,
-	askLogsAlertCounts,
 	askSaved,
 	diagnosisReads,
 	askSavedSql,

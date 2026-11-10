@@ -58,14 +58,6 @@ import {
 	RECORDINGS_SCHEMA,
 	HEATMAPS_SCHEMA,
 	HEATMAPS_TABLE,
-	LOG_ATTRIBUTES_SCHEMA,
-	LOG_ATTRIBUTES_TABLE,
-	LOGS_SCHEMA,
-	LOGS_TABLE,
-	METRIC_ATTRIBUTES_SCHEMA,
-	METRIC_ATTRIBUTES_TABLE,
-	METRICS_SCHEMA,
-	METRICS_TABLE,
 	offers,
 	type Product,
 	productsOf,
@@ -74,8 +66,6 @@ import {
 	type StreamColumn,
 	ROLLUP_SCHEMA,
 	ROLLUP_TABLE,
-	SPANS_SCHEMA,
-	SPANS_TABLE,
 	streamSchemaFile,
 } from "../packages/schema/src/index.ts";
 
@@ -243,68 +233,6 @@ export const TABLES: Table[] = [
 		schemaFile: "heatmaps-schema.json",
 		sqlFile: "heatmaps.sql",
 		binding: "HEATMAPS",
-	},
-	{
-		// Written by `/i/v1/logs`: one row per OpenTelemetry log record (API.md §5.23).
-		table: LOGS_TABLE,
-		schema: LOGS_SCHEMA,
-		stream: "plovent_logs",
-		sink: "plovent_logs_sink",
-		pipeline: "plovent_logs_pipeline",
-		schemaFile: "logs-schema.json",
-		sqlFile: "logs.sql",
-		binding: "LOGS",
-		products: ["logs"],
-	},
-	{
-		// Written beside it: each record's attributes counted, which suggestions read.
-		table: LOG_ATTRIBUTES_TABLE,
-		schema: LOG_ATTRIBUTES_SCHEMA,
-		stream: "plovent_log_attributes",
-		sink: "plovent_log_attributes_sink",
-		pipeline: "plovent_log_attributes_pipeline",
-		schemaFile: "log-attributes-schema.json",
-		sqlFile: "log-attributes.sql",
-		binding: "LOG_ATTRIBUTES",
-		// Spans' attributes are counted here too.
-		products: ["logs", "tracing"],
-	},
-	{
-		// Written by `/i/v1/metrics`: one row per OpenTelemetry data point (API.md §5.24).
-		table: METRICS_TABLE,
-		schema: METRICS_SCHEMA,
-		stream: "plovent_metrics",
-		sink: "plovent_metrics_sink",
-		pipeline: "plovent_metrics_pipeline",
-		schemaFile: "metrics-schema.json",
-		sqlFile: "metrics.sql",
-		binding: "METRICS",
-		products: ["metrics"],
-	},
-	{
-		// Written beside it: each point's attributes counted, which names and suggestions read.
-		table: METRIC_ATTRIBUTES_TABLE,
-		schema: METRIC_ATTRIBUTES_SCHEMA,
-		stream: "plovent_metric_attributes",
-		sink: "plovent_metric_attributes_sink",
-		pipeline: "plovent_metric_attributes_pipeline",
-		schemaFile: "metric-attributes-schema.json",
-		sqlFile: "metric-attributes.sql",
-		binding: "METRIC_ATTRIBUTES",
-		products: ["metrics"],
-	},
-	{
-		// Written by `/i/v1/traces` and `/v1/traces`: one row per span (API.md §5.38),
-		// its attributes counted in log_attributes.
-		table: SPANS_TABLE,
-		schema: SPANS_SCHEMA,
-		stream: "plovent_spans",
-		sink: "plovent_spans_sink",
-		pipeline: "plovent_spans_pipeline",
-		schemaFile: "spans-schema.json",
-		sqlFile: "spans.sql",
-		binding: "TRACES",
-		products: ["tracing"],
 	},
 ];
 

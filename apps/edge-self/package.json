@@ -24,7 +24,6 @@
     "@plovent/iceberg": "workspace:*",
     "@plovent/ingest": "workspace:*",
     "@plovent/library": "workspace:*",
-    "@plovent/logs": "workspace:*",
     "@plovent/mcp": "workspace:*",
     "@plovent/person": "workspace:*",
     "@plovent/query": "workspace:*",

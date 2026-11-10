@@ -6,13 +6,7 @@
  * them.
  */
 
-import {
-	MemoryLogSink,
-	MemoryMetricSink,
-	MemorySink,
-	NoopMeter,
-	StaticTenantResolver,
-} from "@plovent/adapters";
+import { MemorySink, NoopMeter, StaticTenantResolver } from "@plovent/adapters";
 import { CookielessDO } from "@plovent/cookieless";
 import { GroupDO, GroupLayer, groupCell } from "@plovent/group";
 import { systemClock } from "@plovent/ingest";
@@ -22,8 +16,6 @@ import { handleRequest } from "../src/index.ts";
 export { CookielessDO, GroupDO, PersonDO };
 
 export const sink = new MemorySink();
-export const logSink = new MemoryLogSink();
-export const metricSink = new MemoryMetricSink();
 
 interface Env {
 	PERSON: DurableObjectNamespace<PersonDO>;
@@ -46,8 +38,6 @@ export default {
 				}),
 				groups: new GroupLayer({ objects: (project, id) => groupCell(env.GROUP, project, id) }),
 				sink,
-				logs: logSink,
-				metrics: metricSink,
 				meter: new NoopMeter(),
 				clock: systemClock,
 				geo: { country: "GB", region: "England", city: "London" },

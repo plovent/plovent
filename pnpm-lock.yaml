@@ -674,9 +674,6 @@ importers:
       '@plovent/library':
         specifier: workspace:*
         version: link:../../packages/library
-      '@plovent/logs':
-        specifier: workspace:*
-        version: link:../../packages/logs
       '@plovent/mcp':
         specifier: workspace:*
         version: link:../../packages/mcp
@@ -1021,9 +1018,6 @@ importers:
       '@plovent/library':
         specifier: workspace:*
         version: link:../library
-      '@plovent/logs':
-        specifier: workspace:*
-        version: link:../logs
       '@plovent/modeling':
         specifier: workspace:*
         version: link:../modeling
@@ -1194,9 +1188,6 @@ importers:
       '@plovent/ingest':
         specifier: workspace:*
         version: link:../ingest
-      '@plovent/logs':
-        specifier: workspace:*
-        version: link:../logs
       '@plovent/replay':
         specifier: workspace:*
         version: link:../replay
@@ -1331,15 +1322,6 @@ importers:
       '@plovent/skills':
         specifier: workspace:*
         version: link:../skills
-
-  packages/logs:
-    dependencies:
-      '@plovent/schema':
-        specifier: workspace:*
-        version: link:../schema
-      re2js:
-        specifier: 'catalog:'
-        version: 2.8.6
 
   packages/mcp:
     dependencies:

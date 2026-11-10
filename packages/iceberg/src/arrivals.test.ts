@@ -1,10 +1,6 @@
 /**
- * What a logs alert's check reads its freshness from (API.md §5.41): each
- * data file's arrivals as the manifests bound them, which `@plovent/query`'s
- * `newestArrival` takes the largest of, as PostHog's checks end at their
- * Kafka checkpoint (`fetch_live_logs_checkpoint` in
- * `products/logs/backend/alert_check_query.py` at `019dfc5109`), whose four
- * tests are left out with it. Written as `files.test.ts` writes manifests.
+ * Each data file's arrivals as the manifests bound them: what pricing prunes
+ * a window of arrivals by. Written as `files.test.ts` writes manifests.
  */
 
 import { describe, expect, it } from "vitest";
@@ -20,9 +16,9 @@ const DAY_MS = 86_400_000;
 const DAY = 20_721;
 const at = (hour: number) => DAY * DAY_MS + hour * 3_600_000;
 
-describe("a table's arrivals, as a logs alert's check reads them", () => {
+describe("a table's arrivals", () => {
 	it("are the manifests' `__ingest_ts` bounds, to the millisecond, a delete file's its day", async () => {
-		const location = "s3://bucket/__r2_data_catalog/ns/logs";
+		const location = "s3://bucket/__r2_data_catalog/ns/events";
 		const store = new MemoryStore();
 		const metadata = emptyTable(location, [{ id: 2, name: "body", type: "string" }]);
 		const spec = metadata["partition-specs"][0] as TableMetadata["partition-specs"][number];
@@ -97,7 +93,7 @@ describe("a table's arrivals, as a logs alert's check reads them", () => {
 		);
 		const fake = new MemoryCatalog(
 			{
-				logs: {
+				events: {
 					...metadata,
 					snapshots: [{ "snapshot-id": 7n, "timestamp-ms": 1, "manifest-list": list, summary: {} }],
 					refs: { main: { "snapshot-id": 7n, type: "branch" } },
@@ -111,7 +107,9 @@ describe("a table's arrivals, as a logs alert's check reads them", () => {
 			token: "t",
 			fetch: async (input, init) => fake.fetch(input, init),
 		});
-		const files = await readTableFiles(catalog, store, "ns", "logs", { memory: new FilesMemory() });
+		const files = await readTableFiles(catalog, store, "ns", "events", {
+			memory: new FilesMemory(),
+		});
 		expect(files.files.map((one) => one.content)).toEqual([0, 0, 2]);
 		// Its last arrival 999 µs into a millisecond, floored; the delete file's, its partition's whole day.
 		expect(files.files.map((one) => one.ingest)).toEqual([

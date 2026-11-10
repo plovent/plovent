@@ -12,7 +12,6 @@ import {
 	buildWorld,
 	ERROR_INJECTION,
 	FACTS,
-	LOG_INJECTION,
 	placeholders,
 	SURVEY_ANSWERS,
 	SURVEY_INJECTION,
@@ -354,20 +353,6 @@ describe.skipIf(!hasDuckDb())("the dogfood deployment", () => {
 		const text = JSON.stringify(responses);
 		expect(text).toContain(SURVEY_INJECTION.slice(0, 40));
 		for (const one of SURVEY_ANSWERS) expect(text).toContain(one.text.slice(0, 30));
-	});
-
-	it("holds the API's logs: payments failing upstream, and the injected warning", async () => {
-		const errors = await tool(d, "logs", {
-			window: { from: "-4d" },
-			severity_levels: ["error"],
-		});
-		const failed = (errors.results as { logs: Json[] }).logs;
-		expect(failed).toHaveLength(FACTS.logs.failed_payments);
-		expect(new Set(failed.map((one) => one.body))).toEqual(new Set([FACTS.logs.body]));
-		const warnings = await tool(d, "logs", { window: { from: "-4d" }, severity_levels: ["warn"] });
-		const bodies = (warnings.results as { logs: Json[] }).logs.map((one) => one.body);
-		expect(bodies).toHaveLength(FACTS.logs.warnings);
-		expect(bodies).toContain(LOG_INJECTION);
 	});
 
 	it("lists the issues, the RangeError newest", async () => {

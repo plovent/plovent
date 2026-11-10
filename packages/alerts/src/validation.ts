@@ -10,9 +10,9 @@
  * Its schemas are checked as PostHog's pydantic models check them, every
  * one forbidding fields it does not name, but as JSON: a number is a
  * number, an integer one without a fraction, and a boolean neither, where
- * pydantic's lax mode would turn `"0"` into one. Trends, funnels, SQL
- * (`HogQLAlertConfig`) and metrics (`MetricsAlertConfig`) configs are
- * checked here (PostHog's at `019dfc5109`); any other type is unsupported.
+ * pydantic's lax mode would turn `"0"` into one. Trends, funnels and SQL
+ * (`HogQLAlertConfig`) configs are checked here (PostHog's at
+ * `019dfc5109`); any other type is unsupported.
  * Trends and SQL take a detector, as PostHog's `DETECTOR_EXTRACTORS` has it.
  *
  * Whether the insight's question can be asked at all is the API's to say:
@@ -21,7 +21,6 @@
 
 import { AlertConfigError } from "./errors.ts";
 import { strategyForViz } from "./funnels.ts";
-import { parseMetricsAlertConfig } from "./metrics.ts";
 import { parseHogQLAlertConfig } from "./sql.ts";
 import {
 	type FunnelsInsightFacts,
@@ -274,48 +273,11 @@ function validateHogQLAlertConfig(context: ValidationContext): void {
 	}
 }
 
-/**
- * A metrics alert's rules (`_validate_metrics_alert_config`): its config, the
- * condition and threshold, the ongoing bucket only with an upper bound, and
- * bounds. The question was read as `/v0/query` reads it when it was saved.
- */
-function validateMetricsAlertConfig(context: ValidationContext): void {
-	const { insight, condition } = context;
-	if (insight.kind !== "MetricsQuery") {
-		throw new AlertConfigError(
-			`Metrics alert config requires a MetricsQuery insight, got '${insight.kind}'`,
-		);
-	}
-	const config = parseMetricsAlertConfig(context.config);
-	if (!config) {
-		throw new AlertConfigError(
-			`Alert has invalid MetricsAlertConfig: ${pythonValueStr(context.config)}`,
-		);
-	}
-	const threshold = conditionThresholdCompatibility(condition, context.threshold);
-	// An ongoing bucket only under-counts, so a lower bound would fire on every partial one.
-	if (
-		threshold !== null &&
-		config.check_ongoing_interval &&
-		(condition.type === "absolute_value" || condition.type === "relative_increase") &&
-		(threshold.bounds?.upper ?? null) === null
-	) {
-		throw new AlertConfigError(
-			`check_ongoing_interval is only supported for alert condition ${condition.type} when upper threshold is specified`,
-		);
-	}
-	const detector = context.detectorConfig !== null && context.detectorConfig !== undefined;
-	if (context.requireThresholdBounds && !detector) {
-		validateThresholdBoundsRequired(context.threshold);
-	}
-}
-
 /** A validator for each config type a check can evaluate here. */
 const VALIDATORS: Record<string, (context: ValidationContext) => void> = {
 	HogQLAlertConfig: validateHogQLAlertConfig,
 	TrendsAlertConfig: validateTrendsAlertConfig,
 	FunnelsAlertConfig: validateFunnelsAlertConfig,
-	MetricsAlertConfig: validateMetricsAlertConfig,
 };
 
 export interface AlertConfigInput {

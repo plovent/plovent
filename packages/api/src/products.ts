@@ -14,9 +14,6 @@ import type { Scope } from "./scopes.ts";
  * whose segment is not here is the loop's, always offered.
  */
 export const PATH_PRODUCTS: Readonly<Record<string, Product>> = {
-	logs: "logs",
-	metrics: "metrics",
-	traces: "tracing",
 	subscriptions: "subscriptions",
 	notebooks: "notebooks",
 	endpoints: "endpoints",
@@ -55,18 +52,6 @@ export function pathProduct(path: string): Product | undefined {
 
 /** The questions a parked product answers, by kind. Every other kind is the loop's. */
 export const KIND_PRODUCTS: Readonly<Record<string, Product>> = {
-	logs: "logs",
-	logs_count: "logs",
-	logs_sparkline: "logs",
-	logs_count_ranges: "logs",
-	metrics: "metrics",
-	metric_samples: "metrics",
-	traces: "tracing",
-	spans: "tracing",
-	trace: "tracing",
-	spans_count: "tracing",
-	spans_sparkline: "tracing",
-	spans_duration_histogram: "tracing",
 	ai_traces: "ai_observability",
 	ai_trace: "ai_observability",
 	ai_sessions: "ai_observability",
@@ -103,14 +88,13 @@ export function refuseParked(
  * the consent page with them. `survey:write` and `early_access_feature:write`
  * are also what deciding the product's own change requests needs. Reads a
  * product's questions take through `/v0/query`, which chooses them by kind
- * (logs', metrics', traces' and AI's), stay offered.
+ * (AI's), stay offered.
  */
 export const PARKED_SCOPES: Readonly<Partial<Record<Scope, Product>>> = {
 	"survey:read": "surveys",
 	"survey:write": "surveys",
 	"early_access_feature:read": "early_access_features",
 	"early_access_feature:write": "early_access_features",
-	"logs:write": "logs",
 	"subscription:read": "subscriptions",
 	"subscription:write": "subscriptions",
 	"notebook:read": "notebooks",

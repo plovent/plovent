@@ -17,24 +17,7 @@ export {
 } from "./console-logs.ts";
 export type { HeatmapRecord } from "./heatmaps.ts";
 export { MemoryHeatmapSink, PipelinesHeatmapSink, toHeatmapRecord } from "./heatmaps.ts";
-export {
-	type LogAttributeRecord,
-	type LogRecordRow,
-	MemoryLogSink,
-	PipelinesLogSink,
-	toLogAttributeRecord,
-	toLogRecord,
-} from "./logs.ts";
 export { type Project, StaticProjectRegistry } from "./projects.ts";
-export { MemoryTraceSink, PipelinesTraceSink, type SpanRecordRow, toSpanRecord } from "./traces.ts";
-export {
-	MemoryMetricSink,
-	type MetricAttributeRecord,
-	type MetricRecordRow,
-	PipelinesMetricSink,
-	toMetricAttributeRecord,
-	toMetricRecord,
-} from "./metrics.ts";
 export type { RecordingBucket, RecordingRecord } from "./recordings.ts";
 export {
 	MemoryRecordingSink,

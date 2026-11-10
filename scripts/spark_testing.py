@@ -40,11 +40,6 @@ SCHEMAS = {
     "session_replay_events": "session-replay-events-schema.json",
     "console_logs": "console-logs-schema.json",
     "heatmaps": "heatmaps-schema.json",
-    "logs": "logs-schema.json",
-    "log_attributes": "log-attributes-schema.json",
-    "metrics": "metrics-schema.json",
-    "metric_attributes": "metric-attributes-schema.json",
-    "spans": "spans-schema.json",
 }
 TYPES = {
     "string": "STRING",

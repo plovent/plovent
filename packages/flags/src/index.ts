@@ -133,17 +133,6 @@ export {
 	type Written,
 } from "./store.ts";
 export {
-	type LogsDocumentRead,
-	LOGS_RULE_KINDS,
-	type LogsRuleChange,
-	type LogsRuleFields,
-	type LogsRuleKind,
-	type LogsRulesAnswer,
-	type LogsRulesCall,
-	MemoryLogsRules,
-	type StoredLogsRule,
-} from "./logsrules.ts";
-export {
 	type IngestionWarningSummary,
 	MemoryWarnings,
 	WARNING_EXAMPLES,

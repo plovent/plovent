@@ -74,17 +74,10 @@ describe("the env a deployment wires itself from", () => {
 	});
 
 	it("keeps a product's bindings where it is named, and a shared one for any of its products", () => {
-		const logs = offeredEnv(deployment("logs"));
-		expect(logs).toHaveProperty("LOGS");
-		expect(logs).toHaveProperty("LOGS_LIMITER");
-		expect(logs).toHaveProperty("LOGS_ALERT_CHECKS");
-		expect(logs).toHaveProperty("LOG_ATTRIBUTES");
-		expect(logs).not.toHaveProperty("TRACES");
-		expect(logs).not.toHaveProperty("WAREHOUSE");
-		const tracing = offeredEnv(deployment("tracing"));
-		// Spans' attributes are counted in log_attributes.
-		expect(tracing).toHaveProperty("LOG_ATTRIBUTES");
-		expect(tracing).not.toHaveProperty("LOGS");
+		const exports = offeredEnv(deployment("batch_exports"));
+		expect(exports).toHaveProperty("BATCH_EXPORTS");
+		expect(exports).toHaveProperty("BATCH_EXPORT_RUNS");
+		expect(exports).not.toHaveProperty("WAREHOUSE");
 		// The imports object keeps views and revenue analytics' rates too.
 		const views = offeredEnv(deployment("data_modeling"));
 		expect(views).toHaveProperty("WAREHOUSE");

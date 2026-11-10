@@ -6,9 +6,9 @@
  * the question a check asks, PostHog's date range override written as a
  * `window`.
  *
- * Of the kinds an insight saves, trends, funnels, SQL and metrics can carry
- * an alert, as PostHog's `TrendsQuery`, `FunnelsQuery`, `HogQLQuery` and
- * `MetricsQuery` can (at `019dfc5109`). A trend drawn as a box plot, a
+ * Of the kinds an insight saves, trends, funnels and SQL can carry an alert,
+ * as PostHog's `TrendsQuery`, `FunnelsQuery` and `HogQLQuery` can (at
+ * `019dfc5109`). A trend drawn as a box plot, a
  * calendar heatmap or a slope answers something other than lines, and
  * cannot. A trend over `interval: "total"` is PostHog's non-time-series
  * trend: one value a series.
@@ -19,7 +19,7 @@ import type { InsightFacts } from "./insight.ts";
 import type { AlertCondition, IntervalType } from "./types.ts";
 
 /** The question kinds an alert can watch. */
-export const ALERTABLE_KINDS = ["trend", "funnel", "sql", "metrics"] as const;
+export const ALERTABLE_KINDS = ["trend", "funnel", "sql"] as const;
 
 /** PostHog's refusal of an insight whose query cannot carry an alert. */
 export const ALERTS_NOT_SUPPORTED = "Alerts are not supported for this insight.";
@@ -74,7 +74,6 @@ export function insightFacts(question: Record<string, unknown>): InsightFacts | 
 		};
 	}
 	if (question.kind === "sql") return { kind: "HogQLQuery" };
-	if (question.kind === "metrics") return { kind: "MetricsQuery" };
 	return null;
 }
 

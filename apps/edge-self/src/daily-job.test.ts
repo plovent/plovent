@@ -123,12 +123,12 @@ describe("DailyJob", () => {
 	it("tells the container the parked products the deployment offers, `all` spelled out", async () => {
 		logged();
 		const named = standIn();
-		await object(named, { ...ENV, PRODUCTS: " Tracing,logs " }).job.run();
-		expect(named.started?.env?.PRODUCTS).toBe("logs,tracing");
+		await object(named, { ...ENV, PRODUCTS: " Surveys,batch_exports " }).job.run();
+		expect(named.started?.env?.PRODUCTS).toBe("batch_exports,surveys");
 		const all = standIn();
 		await object(all, { ...ENV, PRODUCTS: "all" }).job.run();
 		expect(all.started?.env?.PRODUCTS?.split(",")).toContain("batch_exports");
-		expect(all.started?.env?.PRODUCTS?.split(",")).toContain("metrics");
+		expect(all.started?.env?.PRODUCTS?.split(",")).toContain("warehouse");
 	});
 
 	it("runs a token's projects' erasures alone, and nobody's for no project", async () => {

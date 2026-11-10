@@ -24,7 +24,6 @@ const EVERYTHING: PrivacyFacts = {
 	heatmaps: true,
 	dead_clicks: true,
 	cookieless: true,
-	logs_retention_days: 14,
 	events_retention_days: null,
 	heatmaps_retention_days: 90,
 	location: "the EU (R2 location hint eeur)",
@@ -190,7 +189,7 @@ describe("the privacy notice", () => {
 
 	it("says what a project with everything on collects, keeps, and sends on", async () => {
 		const flags = new FlagsWithDestinations();
-		const products = new Set<Product>(["logs", "surveys"]);
+		const products = new Set<Product>(["surveys"]);
 		const { settings, notice } = deployment({
 			flags,
 			privacy: EVERYTHING,
@@ -202,7 +201,6 @@ describe("the privacy notice", () => {
 			{
 				autocapture_exceptions_opt_in: true,
 				surveys_opt_in: true,
-				logs_capture_console_logs: true,
 			},
 			{
 				capture_performance_opt_in: true,
@@ -225,7 +223,6 @@ describe("the privacy notice", () => {
 			"heatmaps",
 			"recordings",
 			"errors",
-			"console_logs",
 			"surveys",
 		]);
 		expect(answer.facts.consent).toMatchObject({
@@ -239,7 +236,6 @@ describe("the privacy notice", () => {
 			{ data: "people", days: null },
 			{ data: "recordings", days: 90 },
 			{ data: "heatmaps", days: 90 },
-			{ data: "logs", days: 14 },
 			{ data: "cookieless_salts", days: 4.5 },
 		]);
 		expect(answer.facts.destinations).toEqual(["Slack"]);

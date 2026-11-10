@@ -35,11 +35,7 @@ export interface FunnelsInsightFacts {
 	stepCount?: number;
 }
 
-export type InsightFacts =
-	| TrendsInsightFacts
-	| FunnelsInsightFacts
-	| { kind: "HogQLQuery" }
-	| { kind: "MetricsQuery" };
+export type InsightFacts = TrendsInsightFacts | FunnelsInsightFacts | { kind: "HogQLQuery" };
 
 /** The displays whose answer is one number per series rather than a line (`NON_TIME_SERIES_DISPLAY_TYPES`). */
 export const NON_TIME_SERIES_DISPLAY_TYPES: ReadonlySet<string> = new Set([

@@ -17,13 +17,8 @@ import {
 	PERSON_OVERRIDES_TABLE,
 	PERSONS_TABLE,
 	HEATMAPS_TABLE,
-	LOG_ATTRIBUTES_TABLE,
-	LOGS_TABLE,
-	METRIC_ATTRIBUTES_TABLE,
-	METRICS_TABLE,
 	RECORDINGS_TABLE,
 	ROLLUP_TABLE,
-	SPANS_TABLE,
 } from "@plovent/schema";
 import type { Catalog, TableOptions, TimeWindow } from "./types.ts";
 
@@ -51,11 +46,6 @@ export const DEFAULT_CATALOG: Catalog = {
 	recordings: `${EVENTS_NAMESPACE}.${RECORDINGS_TABLE}`,
 	console_logs: `${EVENTS_NAMESPACE}.${CONSOLE_LOGS_TABLE}`,
 	heatmaps: `${EVENTS_NAMESPACE}.${HEATMAPS_TABLE}`,
-	logs: `${EVENTS_NAMESPACE}.${LOGS_TABLE}`,
-	log_attributes: `${EVENTS_NAMESPACE}.${LOG_ATTRIBUTES_TABLE}`,
-	metrics: `${EVENTS_NAMESPACE}.${METRICS_TABLE}`,
-	metric_attributes: `${EVENTS_NAMESPACE}.${METRIC_ATTRIBUTES_TABLE}`,
-	spans: `${EVENTS_NAMESPACE}.${SPANS_TABLE}`,
 };
 
 /** What DuckDB is given locally: the views `query-lab/run.sh` creates. */
@@ -72,11 +62,6 @@ export const LOCAL_CATALOG: Catalog = {
 	recordings: "session_replay_events",
 	console_logs: "console_logs",
 	heatmaps: "heatmaps",
-	logs: "logs",
-	log_attributes: "log_attributes",
-	metrics: "metrics",
-	metric_attributes: "metric_attributes",
-	spans: "spans",
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;

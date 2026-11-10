@@ -87,7 +87,6 @@ describe("isAlertable", () => {
 		["web_overview", false],
 		["web_stats", false],
 		["sql", true],
-		["metrics", true],
 	])("a saved %s: %s", (kind, alertable) => {
 		expect(isAlertable({ v: 1, kind })).toBe(alertable);
 	});

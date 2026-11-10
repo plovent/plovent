@@ -2,9 +2,8 @@
 # The daily job: erasures owed to the tables, then `person_distinct_ids`
 # seeded once where the deployment kept people before it existed, then events
 # stored twice dropped from settled days, then the rollup's settled days
-# compacted, then the first-seen table's, then logs and
-# metrics past their retention expired, then recordings' rows, heatmaps'
-# points and, where a project keeps them for a time, events. Erasures first,
+# compacted, then the first-seen table's, then recordings' rows, heatmaps'
+# points and, where a project keeps them for a time, events, expired. Erasures first,
 # so compaction never rewrites rows about to go, and no erased person is
 # seeded. Copies right after, so they never rewrite a day an erasure is about
 # to, and nothing after them reads a day they are about to change; they come
@@ -65,22 +64,6 @@ fi
 
 /opt/venv/bin/python -u /opt/compact_firsts.py \
   --account "$ACCOUNT_ID" --bucket "$BUCKET" --token-file <(printf '%s' "$CATALOG_TOKEN") || status=1
-
-if offered logs; then
-  /opt/venv/bin/python -u /opt/expire_signals.py --signal logs --days "${LOGS_RETENTION_DAYS:-14}" \
-    --max-days "${LOGS_MAX_RETENTION_DAYS:-30}" \
-    --account "$ACCOUNT_ID" --bucket "$BUCKET" --token-file <(printf '%s' "$CATALOG_TOKEN") || status=1
-fi
-
-if offered metrics; then
-  /opt/venv/bin/python -u /opt/expire_signals.py --signal metrics --days "${METRICS_RETENTION_DAYS:-30}" \
-    --account "$ACCOUNT_ID" --bucket "$BUCKET" --token-file <(printf '%s' "$CATALOG_TOKEN") || status=1
-fi
-
-if offered tracing; then
-  /opt/venv/bin/python -u /opt/expire_signals.py --signal traces --days "${TRACES_RETENTION_DAYS:-14}" \
-    --account "$ACCOUNT_ID" --bucket "$BUCKET" --token-file <(printf '%s' "$CATALOG_TOKEN") || status=1
-fi
 
 # The loop's own, whatever is offered (API.md §3.10, §5.8, §5.17): recordings'
 # rows and console lines past their recording's days, each row stamped with

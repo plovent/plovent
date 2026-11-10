@@ -33,7 +33,7 @@ function project() {
 	return {
 		...p,
 		agent: () => p.issue(WRITES),
-		person: () => p.issue([...WRITES, "metrics:read", "sql:read"], true),
+		person: () => p.issue([...WRITES, "sql:read"], true),
 		insight: async (token?: string) => {
 			const made = await p.call(
 				"POST",

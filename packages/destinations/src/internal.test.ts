@@ -27,8 +27,7 @@
  * Kafka's delivery (`TestAlertInternalEventDelivery`,
  * `TestProduceAlertInternalEvent`, `TestFlushAlertInternalEvents`); and the
  * receipts' JSON (`TestSerializeDeliveries`), which an alert's check writes.
- * PostHog's managed-platform tests list a `destination` type's functions on
- * `$logs_alert_firing`; an insight alert's are internal destinations on
+ * An insight alert's destinations are internal destinations on
  * `$insight_alert_firing`, as here.
  */
 

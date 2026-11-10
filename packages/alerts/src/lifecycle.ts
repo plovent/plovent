@@ -6,25 +6,23 @@
  * machine's. Where products differ they differ by a policy, so each is a
  * configuration of one decision table:
  *
- * - **Logs alerts** run under `LOGS_ALERT_POLICY`, the defaults
- *   (`products/logs/backend/alert_state_machine.py`): N of the newest M
- *   checks breached fires; the first clear check resolves, announced; a
- *   cooldown holds back a fire or a resolve; a failure is counted and
- *   announced once a streak, and five break the alert until it is reset; a
- *   transient failure is neither.
+ * - **The defaults** (`AlertPolicy()`): N of the newest M checks breached
+ *   fires; the first clear check resolves, announced; a cooldown holds back
+ *   a fire or a resolve; a failure is counted and announced once a streak,
+ *   and five break the alert until it is reset; a transient failure is
+ *   neither.
  * - **Insight alerts** run under `INSIGHT_ALERT_POLICY`
  *   (`products/alerts/backend/insight_alert_state_machine.py`; `state.ts`
  *   adopts it): never broken, every breached check announced again, a
  *   recovery never announced, a failure errored and announced once a streak.
  *
- * PostHog's billing policy and its alerts platform's policy have no adopter
- * here and are not kept; every flag they set is, as part of the table.
+ * PostHog's other adopters (logs, billing, its alerts platform) have none
+ * here; every flag they set is kept, as part of the table.
  *
- * Fields keep PostHog's names, which are a logs alert's stored ones. Times
- * are epoch ms. Every outcome is frozen.
+ * Fields keep PostHog's names. Times are epoch ms. Every outcome is frozen.
  */
 
-/** A lifecycle state, as a logs alert stores it (`LogsAlertConfiguration.State`). */
+/** A lifecycle state (`AlertState`). */
 export const LIFECYCLE_STATES = [
 	"not_firing",
 	"firing",
@@ -49,7 +47,7 @@ export class InvalidTransition extends Error {
 
 /**
  * How a product's alerts live (`AlertPolicy`). Every flag is a difference
- * PostHog observed between products; the defaults are logs alerts'.
+ * PostHog observed between products.
  */
 export interface AlertPolicy {
 	/** The failures in a row that break the alert; null for a product that never breaks one. */
@@ -99,11 +97,9 @@ const DEFAULT_POLICY: AlertPolicy = {
 	mute_gates_notification_only: false,
 };
 
-/** A policy: the defaults, which are logs alerts', with these flags changed (`AlertPolicy(…)`). */
+/** A policy: the defaults with these flags changed (`AlertPolicy(…)`). */
 export const alertPolicy = (flags: Partial<AlertPolicy> = {}): AlertPolicy =>
 	Object.freeze({ ...DEFAULT_POLICY, ...flags });
-
-export const LOGS_ALERT_POLICY: AlertPolicy = alertPolicy();
 
 export const INSIGHT_ALERT_POLICY: AlertPolicy = alertPolicy({
 	max_consecutive_failures: null,
@@ -478,109 +474,3 @@ export const controlPlane = {
 		return controlled("not_firing", 0);
 	},
 };
-
-// ---------------------------------------------------------------------------
-// Logs alerts' adoption of the machine (`products/logs/backend/alert_state_machine.py`).
-
-/** A logs alert's event kinds (`LogsAlertEvent.Kind`): a check's, and each control-plane transition's. */
-export const LOGS_ALERT_EVENT_KINDS = [
-	"check",
-	"reset",
-	"enable",
-	"disable",
-	"snooze",
-	"unsnooze",
-	"threshold_change",
-	"broken_config",
-] as const;
-export type LogsAlertEventKind = (typeof LOGS_ALERT_EVENT_KINDS)[number];
-
-/** One logs check's result (`CheckResult`). */
-export interface LogsCheckResult {
-	/** The matching records counted in the newest window; null where the check failed. */
-	result_count: number | null;
-	threshold_breached: boolean;
-	error_message?: string | null;
-	query_duration_ms?: number | null;
-	is_transient_error?: boolean;
-}
-
-/** What the machine reads of a logs alert, by its stored fields (`AlertSnapshot`). */
-export interface LogsAlertSnapshot {
-	state: LifecycleState;
-	evaluation_periods: number;
-	datapoints_to_alarm: number;
-	cooldown_minutes: number;
-	last_notified_at: number | null;
-	snooze_until: number | null;
-	consecutive_failures: number;
-	/** The checks before this one, newest first: whether each was breached. */
-	recent_events_breached: readonly boolean[];
-}
-
-/** A logs alert's check, through the machine under `LOGS_ALERT_POLICY`. */
-export function evaluateLogsAlertCheck(
-	snapshot: LogsAlertSnapshot,
-	check: LogsCheckResult,
-	now: number,
-): LifecycleOutcome {
-	return evaluateLifecycleCheck(
-		{
-			state: snapshot.state,
-			cooldown_ms: snapshot.cooldown_minutes * 60_000,
-			last_notified_at: snapshot.last_notified_at,
-			snooze_until: snapshot.snooze_until,
-			consecutive_failures: snapshot.consecutive_failures,
-			evaluation_periods: snapshot.evaluation_periods,
-			datapoints_to_alarm: snapshot.datapoints_to_alarm,
-			recent_events_breached: snapshot.recent_events_breached,
-		},
-		{
-			threshold_breached: check.threshold_breached,
-			error_message: check.error_message ?? null,
-			is_transient_error: check.is_transient_error === true,
-		},
-		now,
-		LOGS_ALERT_POLICY,
-	);
-}
-
-/** An outcome applied to a logs alert: what it writes, and the audit row a transition leaves. */
-export interface LogsOutcomeApplied {
-	/** Its state and failure count: written here only (`apply_outcome`). */
-	fields: { state: LifecycleState; consecutive_failures: number };
-	/**
-	 * The event row a control-plane transition writes, even where the state
-	 * is unchanged, as the caller decided the transition is worth recording;
-	 * null without a kind. A check's own rows are its runner's to write.
-	 */
-	event: {
-		kind: LogsAlertEventKind;
-		threshold_breached: false;
-		state_before: LifecycleState;
-		state_after: LifecycleState;
-	} | null;
-}
-
-/**
- * An outcome applied to a logs alert (`apply_outcome`): the only writer of
- * its state and failure count, as PostHog's semgrep rule keeps it.
- */
-export function applyLogsOutcome(
-	alert: { state: LifecycleState },
-	outcome: LifecycleOutcome | ControlPlaneOutcome,
-	kind?: LogsAlertEventKind,
-): LogsOutcomeApplied {
-	return {
-		fields: { state: outcome.new_state, consecutive_failures: outcome.consecutive_failures },
-		event:
-			kind === undefined
-				? null
-				: {
-						kind,
-						threshold_breached: false,
-						state_before: alert.state,
-						state_after: outcome.new_state,
-					},
-	};
-}

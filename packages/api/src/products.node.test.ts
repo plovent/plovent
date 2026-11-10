@@ -202,24 +202,8 @@ describe("a parked product's questions", () => {
 			refused += 1;
 		}
 		expect(refused).toBeGreaterThanOrEqual(Object.keys(KIND_PRODUCTS).length - 3);
-		const counted = await call("POST", "/v0/query", { kind: "logs_count", window: WINDOW });
-		expect(isParked(counted.body, "logs")).toBe(true);
-	});
-
-	it("are refused saved as an insight too, as asking them is", async () => {
-		const { call } = setup(new Set());
-		const saved = await call("POST", "/v0/insights", {
-			name: "Latency",
-			question: { kind: "metrics", window: WINDOW, metric_name: "latency" },
-		});
-		expect(isParked(saved.body, "metrics")).toBe(true);
-		// A loop's insight is refused only for want of the library object here.
-		const trend = await call("POST", "/v0/insights", {
-			name: "Views",
-			question: { kind: "trend", window: WINDOW, series: [{ event: "$pageview" }] },
-		});
-		expect(trend.body?.code).toBe("not_configured");
-		expect(isParked(trend.body, "metrics")).toBe(false);
+		const traces = await call("POST", "/v0/query", { kind: "ai_traces", window: WINDOW });
+		expect(isParked(traces.body, "ai_observability")).toBe(true);
 	});
 
 	it("leave the loop's questions alone", async () => {
@@ -280,26 +264,28 @@ describe("GET /v0", () => {
 			prompts: false,
 			surveys: false,
 			early_access_features: false,
-			logs: false,
-			logs_rules: false,
-			metrics: false,
-			tracing: false,
 			ai_observability: false,
 			revenue_analytics: false,
 		});
 
-		const offered = await setup(new Set<Product>(["notebooks", "logs"]), bound).call("GET", "/v0");
+		const offered = await setup(new Set<Product>(["notebooks", "ai_observability"]), bound).call(
+			"GET",
+			"/v0",
+		);
 		expect(offered.body.parked).not.toContain("notebooks");
 		expect(offered.body.features).toMatchObject({
 			notebooks: true,
-			logs: true,
-			logs_rules: true,
+			ai_observability: true,
 			endpoints: false,
 		});
 
 		const unsaid = await setup(undefined, bound).call("GET", "/v0");
 		expect(unsaid.body.parked).toEqual([]);
-		expect(unsaid.body.features).toMatchObject({ notebooks: true, surveys: true, tracing: true });
+		expect(unsaid.body.features).toMatchObject({
+			notebooks: true,
+			surveys: true,
+			ai_observability: true,
+		});
 	});
 
 	it("says what the caller's own flag and experiment changes are held to", async () => {

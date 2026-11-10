@@ -21,7 +21,6 @@ import * as promptSchema from "./promptschema.ts";
 import * as viewSchema from "./viewschema.ts";
 import * as evaluationSchema from "./evaluationschema.ts";
 import * as experimentSchema from "./experimentschema.ts";
-import * as logsAlertSchema from "./logsalertschema.ts";
 import * as subscriptionSchema from "./subscriptionschema.ts";
 import * as agentSchema from "./agentschema.ts";
 import * as sharingSchema from "./sharingschema.ts";
@@ -72,32 +71,6 @@ const COMPONENTS = {
 	ErrorIssueBreakdowns: schema.ErrorIssueBreakdowns,
 	ErrorIssueReleases: schema.ErrorIssueReleases,
 	ErrorIssueCorrelation: schema.ErrorIssueCorrelation,
-	Logs: schema.Logs,
-	LogsCount: schema.LogsCount,
-	LogsSparkline: schema.LogsSparkline,
-	LogsCountRanges: schema.LogsCountRanges,
-	LogFilterInput: schema.LogFilterInput,
-	LogRuleFilters: schema.LogRuleFilters,
-	LogsSamplingRuleRequest: schema.LogsSamplingRuleRequest,
-	LogsSamplingRuleChange: schema.LogsSamplingRuleChange,
-	LogsSamplingRule: schema.LogsSamplingRule,
-	LogsSamplingRuleList: schema.LogsSamplingRuleList,
-	LogsRetentionRuleRequest: schema.LogsRetentionRuleRequest,
-	LogsRetentionRuleChange: schema.LogsRetentionRuleChange,
-	LogsRetentionRule: schema.LogsRetentionRule,
-	LogsRetentionRuleList: schema.LogsRetentionRuleList,
-	LogsRuleReorder: schema.LogsRuleReorder,
-	Metrics: schema.Metrics,
-	MetricSamples: schema.MetricSamples,
-	MetricFilterInput: schema.MetricFilterInput,
-	MetricValuesBatch: schema.MetricValuesBatch,
-	Traces: schema.Traces,
-	Spans: schema.Spans,
-	Trace: schema.Trace,
-	SpansCount: schema.SpansCount,
-	SpansSparkline: schema.SpansSparkline,
-	SpansDurationHistogram: schema.SpansDurationHistogram,
-	SpanFilterInput: schema.SpanFilterInput,
 	IssueFilterInput: schema.IssueFilterInput,
 	Events: schema.Events,
 	Persons: schema.Persons,
@@ -149,37 +122,6 @@ const COMPONENTS = {
 	ErrorIssueBreakdownsAnswer: schema.ErrorIssueBreakdownsAnswer,
 	ErrorIssueReleasesAnswer: schema.ErrorIssueReleasesAnswer,
 	ErrorIssueCorrelationAnswer: schema.ErrorIssueCorrelationAnswer,
-	LogsAnswer: schema.LogsAnswer,
-	LogsCountAnswer: schema.LogsCountAnswer,
-	LogsSparklineAnswer: schema.LogsSparklineAnswer,
-	LogsCountRangesAnswer: schema.LogsCountRangesAnswer,
-	LogRecord: schema.LogRecord,
-	LogAttributes: schema.LogAttributes,
-	LogValues: schema.LogValues,
-	HasLogs: schema.HasLogs,
-	MetricsAnswer: schema.MetricsAnswer,
-	MetricSamplesAnswer: schema.MetricSamplesAnswer,
-	MetricNames: schema.MetricNames,
-	MetricCatalog: schema.MetricCatalog,
-	MetricAttributes: schema.MetricAttributes,
-	MetricAttributeValues: schema.MetricAttributeValues,
-	MetricsOverview: schema.MetricsOverview,
-	HasMetrics: schema.HasMetrics,
-	TracesAnswer: schema.TracesAnswer,
-	SpansAnswer: schema.SpansAnswer,
-	TraceAnswer: schema.TraceAnswer,
-	SpansCountAnswer: schema.SpansCountAnswer,
-	SpansSparklineAnswer: schema.SpansSparklineAnswer,
-	SpansDurationHistogramAnswer: schema.SpansDurationHistogramAnswer,
-	SpanRecord: schema.SpanRecord,
-	TraceListed: schema.TraceListed,
-	TraceSpan: schema.TraceSpan,
-	TraceSpanNode: schema.TraceSpanNode,
-	TraceFull: schema.TraceFull,
-	TraceAttributes: schema.TraceAttributes,
-	TraceValues: schema.TraceValues,
-	TraceServices: schema.TraceServices,
-	HasSpans: schema.HasSpans,
 	EventsAnswer: schema.EventsAnswer,
 	PersonRow: schema.PersonRow,
 	PersonsAnswer: schema.PersonsAnswer,
@@ -467,6 +409,9 @@ const COMPONENTS = {
 	AlertSimulateRequest: alertSchema.AlertSimulateRequest,
 	AlertSimulation: alertSchema.AlertSimulation,
 	AlertTestDelivery: alertSchema.AlertTestDelivery,
+	AlertDestinationRequest: alertSchema.AlertDestinationRequest,
+	AlertDestinationCreated: alertSchema.AlertDestinationCreated,
+	AlertDestinationDelete: alertSchema.AlertDestinationDelete,
 	VariableDeclaration: endpointSchema.VariableDeclaration,
 	SqlEndpointQuery: endpointSchema.SqlEndpointQuery,
 	EndpointQuery: endpointSchema.EndpointQuery,
@@ -485,7 +430,6 @@ const COMPONENTS = {
 	...promptSchema.COMPONENTS,
 	...evaluationSchema.COMPONENTS,
 	...experimentSchema.COMPONENTS,
-	...logsAlertSchema.COMPONENTS,
 	...subscriptionSchema.COMPONENTS,
 	...sharingSchema.COMPONENTS,
 	...agentSchema.COMPONENTS,
@@ -734,310 +678,6 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 			"200": answer("The values", "PropertyValues"),
 			...failures(400, 401, 403, 404, 422, 429, 502),
 		},
-	},
-	logAttributes: {
-		summary:
-			"The attribute keys OpenTelemetry log records hold, most records first, as PostHog's logs `attributes/`",
-		parameters: [
-			query("type", "`log`, a record's, the default, or `resource`, its resource's", {
-				type: "string",
-				enum: ["log", "resource"],
-			}),
-			query("search", "Keys holding this, any case"),
-			query(
-				"search_values",
-				"`true` also finds keys by a value holding `search`, of 4 characters or more",
-				{
-					type: "boolean",
-				},
-			),
-			query("keys", "Only these keys, comma-separated: 100 at most"),
-			query("from", "The window's start, exact: default 7 days ago, at midnight"),
-			query("to", "The window's end, exact: default now"),
-			query("service", "Only these services; repeat it for more", { type: "string" }),
-			query(
-				"filters",
-				"Logs filters as a question's, JSON: their severity, service and resource ones apply",
-			),
-			LIMIT,
-			query("offset", "Keys to skip", { type: "integer", minimum: 0 }),
-		],
-		responses: {
-			"200": answer("The keys", "LogAttributes"),
-			...failures(400, 401, 403, 404, 422, 429, 502),
-		},
-	},
-	logValues: {
-		summary:
-			"An attribute's values in OpenTelemetry log records, most records first, as PostHog's logs `values/`",
-		parameters: [
-			query("key", "The attribute", { type: "string" }, true),
-			query("type", "`log`, the default, or `resource`", {
-				type: "string",
-				enum: ["log", "resource"],
-			}),
-			query("value", "Values holding this, any case"),
-			query("from", "The window's start, exact: default 7 days ago, at midnight"),
-			query("to", "The window's end, exact: default now"),
-			query("service", "Only these services; repeat it for more", { type: "string" }),
-			query(
-				"filters",
-				"Logs filters as a question's, JSON: their severity, service and resource ones apply",
-			),
-			LIMIT,
-			query("offset", "Values to skip", { type: "integer", minimum: 0 }),
-		],
-		responses: {
-			"200": answer("The values", "LogValues"),
-			...failures(400, 401, 403, 404, 422, 429, 502),
-		},
-	},
-	hasLogs: {
-		summary: "Whether any OpenTelemetry log record has been kept",
-		responses: { "200": answer("Whether", "HasLogs"), ...failures(401, 403, 404, 422, 429, 502) },
-	},
-	listLogsSamplingRules: {
-		summary:
-			"The project's drop, sampling and rate-limit rules for logs, in the order intake runs them",
-		responses: {
-			"200": answer("The rules", "LogsSamplingRuleList"),
-			...failures(401, 403, 404),
-		},
-	},
-	createLogsSamplingRule: {
-		summary:
-			"Make a drop, sampling or rate-limit rule: intake applies the enabled ones to each log record before it is stored",
-		requestBody: { required: true, ...body("LogsSamplingRuleRequest") },
-		responses: {
-			"201": answer("The rule", "LogsSamplingRule"),
-			...failures(400, 401, 403, 404),
-		},
-	},
-	reorderLogsSamplingRules: {
-		summary: "Set the order drop, sampling and rate-limit rules run in: every one, each once",
-		requestBody: { required: true, ...body("LogsRuleReorder") },
-		responses: {
-			"200": answer("The rules, in their new order", "LogsSamplingRuleList"),
-			...failures(400, 401, 403, 404),
-		},
-	},
-	logsSamplingRule: {
-		summary: "A drop, sampling or rate-limit rule, by id",
-		parameters: [ID],
-		responses: { "200": answer("The rule", "LogsSamplingRule"), ...failures(401, 403, 404) },
-	},
-	updateLogsSamplingRule: {
-		summary: "Change a drop, sampling or rate-limit rule",
-		parameters: [ID],
-		requestBody: { required: true, ...body("LogsSamplingRuleChange") },
-		responses: {
-			"200": answer("The rule, changed", "LogsSamplingRule"),
-			...failures(400, 401, 403, 404),
-		},
-	},
-	deleteLogsSamplingRule: {
-		summary: "Delete a drop, sampling or rate-limit rule",
-		parameters: [ID],
-		responses: { "204": { description: "Deleted" }, ...failures(401, 403, 404) },
-	},
-	listLogsRetentionRules: {
-		summary: "The project's retention rules for logs, in the order intake tries them",
-		responses: {
-			"200": answer("The rules", "LogsRetentionRuleList"),
-			...failures(401, 403, 404),
-		},
-	},
-	createLogsRetentionRule: {
-		summary:
-			"Make a retention rule: the first enabled one whose filters hold says how long a log record is kept",
-		requestBody: { required: true, ...body("LogsRetentionRuleRequest") },
-		responses: {
-			"201": answer("The rule", "LogsRetentionRule"),
-			...failures(400, 401, 403, 404),
-		},
-	},
-	reorderLogsRetentionRules: {
-		summary: "Set the order retention rules are tried in: every one, each once",
-		requestBody: { required: true, ...body("LogsRuleReorder") },
-		responses: {
-			"200": answer("The rules, in their new order", "LogsRetentionRuleList"),
-			...failures(400, 401, 403, 404),
-		},
-	},
-	logsRetentionRule: {
-		summary: "A retention rule, by id",
-		parameters: [ID],
-		responses: { "200": answer("The rule", "LogsRetentionRule"), ...failures(401, 403, 404) },
-	},
-	updateLogsRetentionRule: {
-		summary: "Change a retention rule",
-		parameters: [ID],
-		requestBody: { required: true, ...body("LogsRetentionRuleChange") },
-		responses: {
-			"200": answer("The rule, changed", "LogsRetentionRule"),
-			...failures(400, 401, 403, 404),
-		},
-	},
-	deleteLogsRetentionRule: {
-		summary: "Delete a retention rule",
-		parameters: [ID],
-		responses: { "204": { description: "Deleted" }, ...failures(401, 403, 404) },
-	},
-	metricNames: {
-		summary:
-			"The OpenTelemetry metric names with a point in the last day and their types, as PostHog's metrics `names/`",
-		parameters: [
-			query(
-				"value",
-				"Names holding this, any case: the name itself first, then its prefixes, then its suffixes",
-			),
-			query(
-				"service",
-				"Only these services, comma-separated; empty, the senders without `service.name`; absent, every one",
-			),
-			LIMIT,
-		],
-		responses: {
-			"200": answer("The names, the most services first", "MetricNames"),
-			...failures(400, 401, 403, 404, 422, 429, 502),
-		},
-	},
-	metricValues: {
-		summary:
-			"The metric catalog: each name's type, unit, last point and a six-hour sparkline, as PostHog's metrics `values/`",
-		parameters: [
-			query("value", "Names holding this, any case"),
-			query(
-				"service",
-				"Only these services, comma-separated; empty, the senders without `service.name`",
-			),
-			LIMIT,
-		],
-		responses: {
-			"200": answer("The names", "MetricCatalog"),
-			...failures(400, 401, 403, 404, 422, 429, 502),
-		},
-	},
-	metricValuesBatch: {
-		summary: "The metric catalog's rows for up to 20 names, exactly",
-		requestBody: { required: true, ...body("MetricValuesBatch") },
-		responses: {
-			"200": answer("Those of the names there are", "MetricCatalog"),
-			...failures(400, 401, 403, 404, 422, 429, 502),
-		},
-	},
-	metricAttributes: {
-		summary:
-			"The attribute keys metric points and their resources hold, the most values first, as PostHog's metrics `attributes/`",
-		parameters: [
-			query("metric_name", "Only this metric's series' keys"),
-			query("search", "Keys holding this, any case"),
-			query("from", "The window's start, exact: default a day before `to`"),
-			query("to", "The window's end: default now. Keys are not held to it, as in PostHog"),
-			LIMIT,
-		],
-		responses: {
-			"200": answer("The keys", "MetricAttributes"),
-			...failures(400, 401, 403, 404, 422, 429, 502),
-		},
-	},
-	metricAttributeValues: {
-		summary:
-			"An attribute's values in metric points, the most points first, as PostHog's metrics `attribute_values/`",
-		parameters: [
-			query(
-				"key",
-				"The attribute; `service_name` or `service.name` the services",
-				{ type: "string" },
-				true,
-			),
-			query("value", "Values holding this, any case; the value itself first"),
-			query("from", "The window's start, exact: default a day before `to`"),
-			query("to", "The window's end: default now"),
-			LIMIT,
-		],
-		responses: {
-			"200": answer("The values", "MetricAttributeValues"),
-			...failures(400, 401, 403, 404, 422, 429, 502),
-		},
-	},
-	metricsOverview: {
-		summary:
-			"What metrics arrived in the last day, by service, and when the latest point ever did, as PostHog's metrics `overview/`",
-		responses: {
-			"200": answer("The overview", "MetricsOverview"),
-			...failures(401, 403, 404, 422, 429, 502),
-		},
-	},
-	hasMetrics: {
-		summary: "Whether any OpenTelemetry metric point has been kept",
-		responses: {
-			"200": answer("Whether", "HasMetrics"),
-			...failures(401, 403, 404, 422, 429, 502),
-		},
-	},
-	traceAttributes: {
-		summary:
-			"The attribute keys OpenTelemetry spans hold, most spans first, as PostHog's tracing `attributes/`",
-		parameters: [
-			query(
-				"attribute_type",
-				"`span_attribute`, a span's, the default, or `span_resource_attribute`, its resource's",
-				{ type: "string", enum: ["span_attribute", "span_resource_attribute"] },
-			),
-			query("search", "Keys holding this, any case"),
-			query(
-				"search_values",
-				"`true` also finds keys by a value holding `search`, of 4 characters or more",
-				{ type: "boolean" },
-			),
-			query("from", "The window's start, exact; `-30m` is minutes: default an hour ago"),
-			query("to", "The window's end, exact: default now"),
-			LIMIT,
-			query("offset", "Keys to skip", { type: "integer", minimum: 0 }),
-		],
-		responses: {
-			"200": answer("The keys", "TraceAttributes"),
-			...failures(400, 401, 403, 404, 422, 429, 502),
-		},
-	},
-	traceValues: {
-		summary:
-			"An attribute's values in OpenTelemetry spans, most spans first, as PostHog's tracing `values/`; of `attribute_type=span`, the spans' `name`s",
-		parameters: [
-			query("key", "The attribute; with `attribute_type=span`, `name`", { type: "string" }, true),
-			query(
-				"attribute_type",
-				"`span_attribute`, the default, `span_resource_attribute`, or `span`, a span's own `name`",
-				{ type: "string", enum: ["span_attribute", "span_resource_attribute", "span"] },
-			),
-			query("value", "Values holding this, any case"),
-			query("from", "The window's start, exact; `-30m` is minutes: default an hour ago"),
-			query("to", "The window's end, exact: default now"),
-			LIMIT,
-			query("offset", "Values to skip", { type: "integer", minimum: 0 }),
-		],
-		responses: {
-			"200": answer("The values", "TraceValues"),
-			...failures(400, 401, 403, 404, 422, 429, 502),
-		},
-	},
-	traceServices: {
-		summary:
-			"The services that sent OpenTelemetry spans in a window, by name, as PostHog's tracing `service-names/`",
-		parameters: [
-			query("search", "Services holding this, any case"),
-			query("from", "The window's start, exact; `-30m` is minutes: default an hour ago"),
-			query("to", "The window's end, exact: default now"),
-		],
-		responses: {
-			"200": answer("The services", "TraceServices"),
-			...failures(400, 401, 403, 404, 422, 429, 502),
-		},
-	},
-	hasSpans: {
-		summary: "Whether any OpenTelemetry span has been kept",
-		responses: { "200": answer("Whether", "HasSpans"), ...failures(401, 403, 404, 422, 429, 502) },
 	},
 	sqlSchema: {
 		summary: "The virtual tables SQL reads, and how it reads a property",
@@ -1743,16 +1383,16 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 		summary:
 			"Notify a webhook, a Teams or Discord channel, or the project's own email addresses of an alert: internal destinations naming it, made together — the alert firing, and for email its failing and turning off too. Five active at most. Needs `hog_function:write` beside `alert:write`. Slack is 501",
 		parameters: [ID],
-		requestBody: { required: true, ...body("LogsAlertDestinationRequest") },
+		requestBody: { required: true, ...body("AlertDestinationRequest") },
 		responses: {
-			"201": answer("The functions made", "LogsAlertDestinationCreated"),
+			"201": answer("The functions made", "AlertDestinationCreated"),
 			...failures(400, 401, 403, 404, 501),
 		},
 	},
 	deleteAlertDestinations: {
 		summary: "Delete one of an alert's destinations: its whole group of functions",
 		parameters: [ID],
-		requestBody: { required: true, ...body("LogsAlertDestinationDelete") },
+		requestBody: { required: true, ...body("AlertDestinationDelete") },
 		responses: { "204": { description: "Deleted" }, ...failures(400, 401, 403, 404) },
 	},
 	listAnnotations: {
@@ -3684,8 +3324,6 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 			...failures(400, 401, 403, 404, 413),
 		},
 	},
-	// Logs alerts (§5.41), described beside their shapes.
-	...logsAlertSchema.logsAlertDocs({ answer, body, failures, query, id: ID }),
 	// Subscriptions (§5.40), described beside their shapes.
 	...subscriptionSchema.subscriptionDocs({ answer, body, failures, query, id: ID }),
 	// Share links (§5.47), described beside their shapes.
@@ -3768,18 +3406,6 @@ export function openApi(): Record<string, unknown> {
 			error_issue_breakdowns: "#/components/schemas/ErrorIssueBreakdowns",
 			error_issue_releases: "#/components/schemas/ErrorIssueReleases",
 			error_issue_correlation: "#/components/schemas/ErrorIssueCorrelation",
-			logs: "#/components/schemas/Logs",
-			logs_count: "#/components/schemas/LogsCount",
-			logs_sparkline: "#/components/schemas/LogsSparkline",
-			logs_count_ranges: "#/components/schemas/LogsCountRanges",
-			metrics: "#/components/schemas/Metrics",
-			metric_samples: "#/components/schemas/MetricSamples",
-			traces: "#/components/schemas/Traces",
-			spans: "#/components/schemas/Spans",
-			trace: "#/components/schemas/Trace",
-			spans_count: "#/components/schemas/SpansCount",
-			spans_sparkline: "#/components/schemas/SpansSparkline",
-			spans_duration_histogram: "#/components/schemas/SpansDurationHistogram",
 			web_overview: "#/components/schemas/WebOverview",
 			web_stats: "#/components/schemas/WebStats",
 			web_ai_bots: "#/components/schemas/WebAiBots",
@@ -3816,18 +3442,6 @@ export function openApi(): Record<string, unknown> {
 			error_issue_breakdowns: "#/components/schemas/ErrorIssueBreakdownsAnswer",
 			error_issue_releases: "#/components/schemas/ErrorIssueReleasesAnswer",
 			error_issue_correlation: "#/components/schemas/ErrorIssueCorrelationAnswer",
-			logs: "#/components/schemas/LogsAnswer",
-			logs_count: "#/components/schemas/LogsCountAnswer",
-			logs_sparkline: "#/components/schemas/LogsSparklineAnswer",
-			logs_count_ranges: "#/components/schemas/LogsCountRangesAnswer",
-			metrics: "#/components/schemas/MetricsAnswer",
-			metric_samples: "#/components/schemas/MetricSamplesAnswer",
-			traces: "#/components/schemas/TracesAnswer",
-			spans: "#/components/schemas/SpansAnswer",
-			trace: "#/components/schemas/TraceAnswer",
-			spans_count: "#/components/schemas/SpansCountAnswer",
-			spans_sparkline: "#/components/schemas/SpansSparklineAnswer",
-			spans_duration_histogram: "#/components/schemas/SpansDurationHistogramAnswer",
 			web_overview: "#/components/schemas/WebOverviewAnswer",
 			web_stats: "#/components/schemas/WebStatsAnswer",
 			web_ai_bots: "#/components/schemas/WebAiBotsAnswer",

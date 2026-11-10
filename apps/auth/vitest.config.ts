@@ -270,26 +270,7 @@ const REQUESTS: Record<number, { needs: string; request: Record<string, unknown>
 			path: "/v0/alerts/0199b2c8-0000-7000-8000-000000000027/destinations",
 			body: { type: "discord", webhook_url: "https://discord.com/api/webhooks/1/secret" },
 			links: {},
-			needs: ["alert:write", "hog_function:write", "query:read", "sql:read", "metrics:read"],
-			refused: {
-				code: "agent_destination_review",
-				detail: "A destination sends the project's data out.",
-			},
-		},
-	},
-	// A logs alert's destination: approved with `hog_function:write` alone, its call granted `logs:write`.
-	28: {
-		needs: "hog_function:write",
-		request: {
-			scope: "Destination",
-			item_id: null,
-			item_key: 'for the logs alert "Checkout errors" (0199b2c8-0000-7000-8000-000000000028)',
-			operation: "createLogsAlertDestination",
-			method: "POST",
-			path: "/v0/logs/alerts/0199b2c8-0000-7000-8000-000000000028/destinations",
-			body: { type: "discord", webhook_url: "https://discord.com/api/webhooks/2/secret" },
-			links: {},
-			needs: ["hog_function:write"],
+			needs: ["alert:write", "hog_function:write", "query:read", "sql:read"],
 			refused: {
 				code: "agent_destination_review",
 				detail: "A destination sends the project's data out.",
@@ -308,7 +289,7 @@ const REQUESTS: Record<number, { needs: string; request: Record<string, unknown>
 			path: "/v0/dashboards/7/sharing",
 			body: { enabled: true },
 			links: {},
-			needs: ["dashboard:write", "query:read", "metrics:read"],
+			needs: ["dashboard:write", "query:read"],
 			refused: {
 				code: "agent_share_review",
 				detail: "A share link shows the insight or dashboard to anyone who has it.",

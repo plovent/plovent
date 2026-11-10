@@ -65,11 +65,7 @@ import type { Scan } from "./types.ts";
  * naming the type). `person_metadata`: `created_at`, when the event's person
  * was first seen. `log_entry`: a recording's console line, its `level` or
  * `message`, read from the console lines row `RowContext.events` names
- * (`recordings.ts`). `log`, `log_attribute` and `log_resource_attribute`:
- * an OpenTelemetry log record's column, attribute or resource attribute,
- * read from the logs row `RowContext.events` names (`logs.ts`). `span`,
- * `span_attribute` and `span_resource_attribute`: a span's, the same way,
- * from the spans row it names (`traces.ts`).
+ * (`recordings.ts`).
  */
 export type PropertyType =
 	| "event"
@@ -79,13 +75,7 @@ export type PropertyType =
 	| "element"
 	| "event_metadata"
 	| "person_metadata"
-	| "log_entry"
-	| "log"
-	| "log_attribute"
-	| "log_resource_attribute"
-	| "span"
-	| "span_attribute"
-	| "span_resource_attribute";
+	| "log_entry";
 
 export interface Property {
 	type: PropertyType;
@@ -304,23 +294,6 @@ export function propertyText(property: Property, row: RowContext): string {
 	const time = timeColumnOf(property, row);
 	if (time !== null) return `CAST(${time} AS VARCHAR)`;
 	if (property.type === "log_entry") return `${row.events}${property.key}`;
-	if (property.type === "log") return `${row.events}${property.key}`;
-	if (property.type === "log_attribute") {
-		return row.dialect.jsonText(`${row.events}attributes`, literal(property.key));
-	}
-	if (property.type === "log_resource_attribute") {
-		return row.dialect.jsonText(`${row.events}resource_attributes`, literal(property.key));
-	}
-	if (property.type === "span") {
-		const column = `${row.events}${property.key}`;
-		return SPAN_NUMBERS.has(property.key) ? `CAST(${column} AS VARCHAR)` : column;
-	}
-	if (property.type === "span_attribute") {
-		return row.dialect.jsonText(`${row.events}attributes`, literal(property.key));
-	}
-	if (property.type === "span_resource_attribute") {
-		return row.dialect.jsonText(`${row.events}resource_attributes`, literal(property.key));
-	}
 	if (property.type === "event_metadata") {
 		// PostHog's `$group_N`: '' where the event is in no group of the type.
 		if (property.group_type !== undefined) {
@@ -365,14 +338,6 @@ export function propertyText(property: Property, row: RowContext): string {
 /** PostHog's `$group_key`: the key of the group a group property is of. */
 export const GROUP_KEY = "$group_key";
 
-/** A span's columns that are numbers: read as their digits, as every property is its text. */
-const SPAN_NUMBERS: ReadonlySet<string> = new Set([
-	"kind",
-	"status_code",
-	"duration_nanos",
-	"trace_flags",
-]);
-
 /** A property's value as a number: null when missing or not a number. */
 export function propertyNumber(property: Property, row: RowContext): string {
 	return `try_cast(${propertyText(property, row)} AS DOUBLE)`;
@@ -381,14 +346,7 @@ export function propertyNumber(property: Property, row: RowContext): string {
 /** The events table's columns a property is read from. */
 export function propertyColumns(property: Property, row: Pick<RowContext, "current">): string[] {
 	if (property.type === "session") return [];
-	if (property.type === "log_entry" || property.type === "log" || property.type === "span") {
-		return [property.key];
-	}
-	if (property.type === "log_attribute" || property.type === "span_attribute")
-		return ["attributes"];
-	if (property.type === "log_resource_attribute" || property.type === "span_resource_attribute") {
-		return ["resource_attributes"];
-	}
+	if (property.type === "log_entry") return [property.key];
 	if (property.type === "element") return ["elements_chain"];
 	if (property.type === "person_metadata") return ["person_created_at"];
 	if (property.type === "event_metadata") {

@@ -468,122 +468,6 @@ PostHog's session replay — https://github.com/PostHog/posthog
       COMMON_REPLAYER_CONFIG, with its placeholder image, from
       mobile/transformer/shared.ts
 
-PostHog's logs — https://github.com/PostHog/posthog
-  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
-  PostHog Inc. Ported from commit 6e7cc9fffbd5e1ec4e3aa947adea9de46aa962c2,
-  each credited at the point of use (API.md §5.23):
-
-    packages/wire-posthog/src/otel/ (logs.ts, logs-json.ts, logs-protobuf.ts,
-    logs-model.ts, otlp-json.ts, signal.ts, jsontext.ts)
-      the OTLP logs intake of rust/capture-logs/src/ (service.rs,
-      authorizer.rs, middleware.rs, log_record.rs) and rust/capture/src/
-      token.rs, and the attribute decoding of posthog/clickhouse/logs/
-      logs34.py
-    packages/schema/src/logs.ts
-      the logs34 and log_attributes3 tables and the views that fill
-      log_attributes3, of posthog/clickhouse/logs/
-    packages/query/src/logs.ts, packages/api/src/logs.ts, scripts/expire_signals.py
-      the logs, count, sparkline, count ranges, attributes, values and
-      has-logs runners and views of products/logs/backend/, and the logs
-      retention of nodejs/src/logs/
-    packages/wire-posthog/src/otel/logs.test.ts, packages/api/src/
-    logs.node.test.ts, packages/query/src/logs-dialect.test.ts
-      their tests' cases, from rust/capture-logs/tests/ and src/, and
-      products/logs/backend/test/
-    packages/query/src/fixtures/logs/test_logs.jsonnd.gz
-      products/logs/backend/test/test_logs.jsonnd, byte for byte, gzipped
-
-PostHog's logs rules, retention and PII scrubbing — https://github.com/PostHog/posthog
-  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
-  PostHog Inc.; its text is packages/logs/LICENSES/posthog. Ported from commit
-  019dfc51092f0ffbee804bc3f7156de9402ef964, each credited at the point of use
-  (API.md §5.23):
-
-    packages/logs/src/ (filters.ts, sampling.ts, retention.ts, pii.ts,
-    stages.ts, document.ts, limiter-core.ts, limiter.ts)
-      the matcher, the drop, sampling and rate-limit rules, the retention
-      rules and stamp, the PII scrub and the stages of nodejs/src/logs/
-      (sampling/, retention/, log-pii-scrub.ts, log-record-avro.ts,
-      pipeline/log-processing-pipeline.ts), and the token bucket of
-      nodejs/src/common/redis/redis-token-bucket-v3.lua.ts and
-      nodejs/src/common/services/keyed-rate-limiter.service.ts
-    packages/api/src/logs-rules.ts, packages/flags/src/logsrules.ts
-      the rules' and settings' API and checks, from products/logs/backend/
-      (models.py, presentation/views/sampling_api.py, retention_api.py,
-      presentation/filter_group_validation.py), posthog/api/team.py
-      (validate_logs_settings) and posthog/models/team/logs_retention.py
-    scripts/expire_signals.py
-      each record's retention, as nodejs/src/logs/retention/ stamps it
-    packages/logs/src/*.test.ts, packages/api/src/logs-rules.node.test.ts
-      their tests' cases, from nodejs/src/logs/ (sampling/*.test.ts,
-      retention/*.test.ts, log-pii-scrub.test.ts,
-      pipeline/log-processing-pipeline.test.ts, log-record-avro.test.ts,
-      logs-ingestion-consumer.test.ts), products/logs/backend/test/
-      (test_sampling_rules_api.py, test_retention_rules_api.py) and
-      posthog/api/test/test_team.py
-
-PostHog's traces — https://github.com/PostHog/posthog
-  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
-  PostHog Inc. Ported from commit 056762243c882d4a998a5e8e4fb8bcab9c294fb0,
-  each credited at the point of use (API.md §5.38):
-
-    packages/wire-posthog/src/otel/ (traces.ts, traces-json.ts,
-    traces-protobuf.ts, traces-model.ts)
-      the OTLP traces intake of rust/capture-logs/src/ (service.rs, its
-      export_traces_http and parse_otel_traces_message, and trace_record.rs,
-      its KafkaTraceRow::new and compute_kafka_trace_row_bytes)
-    packages/schema/src/traces.ts
-      the span row of trace_record.rs and traces_avro_schema.rs
-    packages/wire-posthog/src/otel/traces.test.ts
-      its tests' cases, from trace_record.rs
-    packages/query/src/traces.ts, packages/api/src/traces.ts
-      the trace list, the flat span list, one trace, the count, sparkline,
-      duration histogram, has-spans, attribute, value and service-name
-      queries, and the self time, window shorthand and filter translation
-      of products/tracing/backend/ (logic.py, count_query_runner.py,
-      sparkline_query_runner.py, duration_histogram_query_runner.py,
-      has_spans_query_runner.py, self_time.py, ai_events.py,
-      presentation/views.py and presentation/date_window.py), and its
-      trace_spans table's is_root_span, of posthog/clickhouse/traces/
-      spans.py
-    packages/mcp/src/tools.ts (traces, spans, trace, spans_count,
-    spans_sparkline, spans_duration_histogram, span_attributes, span_values,
-    span_services)
-      the tools of products/tracing/mcp/tools.yaml and its prompts
-    packages/api/src/traces.node.test.ts
-      its tests' cases, from products/tracing/backend/tests/
-      (test_count_query_runner.py, test_keyset_pagination.py,
-      test_root_spans_filter.py, test_flat_span_query.py,
-      test_span_attribute_filter.py, test_exclude_attributes.py,
-      test_trace_pagination.py, test_self_time.py, test_sparkline.py,
-      test_duration_histogram.py, test_attribute_value_search.py,
-      test_date_window.py, test_trace_ai_events.py and test_logic.py)
-
-PostHog's metrics — https://github.com/PostHog/posthog
-  MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
-  PostHog Inc. Ported from commit 6e7cc9fffbd5e1ec4e3aa947adea9de46aa962c2,
-  each credited at the point of use (API.md §5.24):
-
-    packages/wire-posthog/src/otel/ (metrics.ts, metrics-json.ts,
-    metrics-protobuf.ts, metrics-model.ts, siphash.ts)
-      the OTLP metrics intake of rust/capture-logs/src/ (service.rs, its
-      patch_otel_json and parse_otel_metrics_message, and metric_record.rs,
-      its flatten_metric and compute_series_fingerprint)
-    packages/schema/src/metrics.ts
-      the metrics4 tables and the views that fill them, of
-      posthog/clickhouse/hcl/roles/apm/shared/
-    packages/query/src/metrics.ts, packages/api/src/metrics.ts,
-    scripts/expire_signals.py
-      the metric query, formula, names, attributes, attribute values,
-      samples, overview and has-metrics runners and facade of
-      products/metrics/backend/, and the metrics retention of
-      nodejs/src/ingestion/pipelines/metrics/
-    packages/wire-posthog/src/otel/metrics.test.ts, packages/api/src/
-    metrics.node.test.ts, packages/query/src/metrics.fixture.ts
-      their tests' cases, from rust/capture-logs/tests/metrics_test.rs and
-      src/metric_record.rs, and products/metrics/backend/tests/, its seeder
-      included
-
 PostHog's error tracking — https://github.com/PostHog/posthog
   MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
   PostHog Inc.; its text is packages/error-tracking/LICENSES/posthog. Ported
@@ -707,7 +591,7 @@ notices — https://github.com/PostHog/posthog
   MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
   PostHog Inc.; its text is packages/destinations/LICENSES/posthog. From
   commit 0899a94ab2a9f6f82f9a2e81bbdd847a21489f9d, each credited at the point
-  of use (API.md §5.25, §5.29, §5.41):
+  of use (API.md §5.25, §5.29):
 
     packages/destinations/src/templates/ (discord.ts, microsoft-teams.ts,
     email.ts) and their tests
@@ -723,8 +607,7 @@ notices — https://github.com/PostHog/posthog
     packages/destinations/src/notices.ts
       EventKindSpec and teams_text, from products/alerts_platform/backend/
       facade/contracts.py and products/alerts/backend/logic/
-      destination_configs.py; a logs alert's notices, from products/logs/
-      backend/alert_destinations.py; an insight alert's, from frontend/src/
+      destination_configs.py; an insight alert's, from frontend/src/
       scenes/hog-functions/sub-templates/sub-templates.ts and posthog/
       templates/email/ (alert_check_failed_to_evaluate.html,
       alert_disabled.html); a change request's, from posthog/templates/
@@ -743,9 +626,6 @@ notices — https://github.com/PostHog/posthog
       products/alerts/backend/presentation/views/alert.py, products/alerts/
       backend/facade/ (contracts.py, destinations.py) and logic/
       destination_configs.py
-    packages/api/src/logs-alerts.node.test.ts
-      test_create_teams_destination_creates_one_hog_function_per_event_kind,
-      from products/logs/backend/test/test_alerts_api.py
 
 PostHog's data warehouse imports — https://github.com/PostHog/posthog
   MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
@@ -961,74 +841,43 @@ PostHog's saved insights, dashboards, alerts, annotations, notebooks, recording 
     packages/api/src/sharing.test.ts, at that commit
       the cases of posthog/api/test/test_sharing.py that apply here, each
       named after PostHog's
-    From commit 019dfc51092f0ffbee804bc3f7156de9402ef964 (API.md §5.29,
-    §5.41), each credited at the point of use:
+    From commit 019dfc51092f0ffbee804bc3f7156de9402ef964 (API.md §5.29),
+    each credited at the point of use:
     packages/alerts/src/schedule.ts
       each alert's check offset within its cadence's window and its local
       periods' starts, as PostHog's commit 39d86ba8e4 made them, from
       posthog/scheduling/jitter.py and products/alerts_platform/backend/
       facade/scheduling.py
-    packages/alerts/src/ (sql.ts, metrics.ts, validation.ts, question.ts,
-    evaluate.ts, late.ts, simulate.ts) and packages/sql/src/compile.ts
+    packages/alerts/src/ (sql.ts, validation.ts, question.ts, evaluate.ts,
+    late.ts, simulate.ts) and packages/sql/src/compile.ts
       SQL alerts, their rows read by evaluation, column and labels and their
-      LIMIT probed, and metrics alerts, their series read by bucket, from
-      products/alerts/backend/evaluation/ (hogql.py, metrics.py,
+      LIMIT probed, from products/alerts/backend/evaluation/ (hogql.py,
       validation.py) and posthog/hogql_queries/paginators.py
     packages/alerts/src/ (lifecycle.ts, state.ts)
-      the alerts platform's lifecycle machine and its insight and logs
-      policies, from products/alerts_platform/backend/facade/lifecycle.py,
-      products/alerts/backend/insight_alert_state_machine.py and
-      products/logs/backend/alert_state_machine.py
-    packages/alerts/src/ (logs-alerts.ts, logs-notifications.ts)
-      logs alerts' rules: the grid, a team's slot and quiet hours, due
-      alerts, breaches N of M, errors classified, the logs scene's URL,
-      internal events and webhook destinations, the state timeline and the
-      simulation's replay, from products/alerts_platform/backend/facade/
-      scheduling.py, products/logs/backend/ (alert_utils.py,
-      alert_error_classifier.py, logs_url_params.py, alert_destinations.py,
-      temporal/activities.py, presentation/views/alerts_api.py, models.py),
-      products/alerts_platform/backend/facade/contracts.py and products/
-      alerts/backend/ (logic/destination_configs.py, facade/destinations.py)
-    packages/library/src/ (logs-alerts.ts, logs-alert-checks.ts)
-      logs alerts and their events as PostHog keeps them, written as its
-      serializer writes them, and a project's due alerts checked, notified
-      and recorded as its Temporal workflow and activities do it, from
-      products/logs/backend/ (models.py, presentation/views/alerts_api.py,
-      temporal/workflow.py, temporal/activities.py, temporal/constants.py)
-    packages/api/src/ (logs-alerts.ts, logsalertschema.ts)
-      the logs alerts API, its fields, answers and refusals, and an alert's
-      destinations and their groups, from products/logs/backend/
-      presentation/views/alerts_api.py and products/alerts/backend/logic/
-      (destinations.py, destination_configs.py)
-    packages/query/src/logs.ts
-      a logs alert's check, batched, its rolling windows and their
-      freshness, and a simulation's buckets, from products/logs/backend/
-      alert_check_query.py and presentation/views/alerts_api.py
-    packages/destinations/src/internal.ts
-      logs alerts' internal events, from products/logs/backend/
-      alert_destinations.py
+      the alerts platform's lifecycle machine, its default policy and its
+      insight policy, from products/alerts_platform/backend/facade/
+      lifecycle.py and products/alerts/backend/insight_alert_state_machine.py
+    packages/alerts/src/webhook-url.ts and its test
+      a webhook's URL cut to its scheme, host and port (_redact_url), as
+      CPython's urlsplit reads it, and how many functions one destination
+      delete may name, from products/alerts/backend/ (logic/
+      destination_configs.py, facade/destinations.py)
     packages/alerts/src/ (schedule, schedule-restriction, intervals, sql,
-    metrics, validation, detection, question, lifecycle, logs-alerts).test.ts,
-    packages/sql/src/probe.test.ts, packages/query/src/ (logs-alerts,
-    logs-alerts-dialect).test.ts, and packages/api/src/ (alerts-sql,
-    alerts-metrics, logs-alerts, logs-alerts-simulate,
-    logs-alert-checks).node.test.ts
+    validation, detection, question, lifecycle).test.ts,
+    packages/sql/src/probe.test.ts, and packages/api/src/
+    alerts-sql.node.test.ts
       their tests' cases, from posthog/scheduling/test/test_jitter.py,
       products/alerts_platform/backend/tests/ (test_scheduling.py,
       test_grid_scheduling.py, test_state_machine.py), posthog/api/test/
       test_alert_15_minute_interval.py, posthog/tasks/alerts/test/
       (test_schedule_restriction.py, test_validate_alert_config.py,
-      test_metrics_alerts.py, test_detector_breakdowns.py), products/
+      test_detector_breakdowns.py), products/
       alerts/backend/evaluation/test/ (test_hogql_extractor.py,
       test_hogql_detector.py, test_hogql_extractor_clickhouse.py),
       posthog/hogql_queries/test/test_paginators.py, products/alerts/
       backend/tests/api/test_alert.py, products/alerts/backend/test/
       test_insight_alert_state_machine.py and products/logs/backend/test/
-      (test_alert_state_machine.py, test_alert_check_query.py,
-      test_alert_hoisting_sweep.py, test_logs_url_params.py,
-      test_due_alerts_q.py, test_shard_offset.py,
-      test_alert_error_classifier.py, test_alert_destinations.py,
-      test_alerts_api.py, test_logs_alerting_activities.py)
+      test_alert_state_machine.py, run under the default policy
     packages/library/src/rrule.ts (API.md §5.40)
       a subscription's next delivery date, never within 15 minutes and
       never for a daily rule that cannot land on its weekdays, and its
@@ -1457,7 +1306,7 @@ PostHog's AI evaluations — https://github.com/PostHog/posthog
 
 PostHog's ingestion warnings — https://github.com/PostHog/posthog
   MIT License (everything outside its ee/ directory), Copyright (c) 2020-2026
-  PostHog Inc.; its text is packages/logs/LICENSES/posthog. Ported from commit
+  PostHog Inc.; its text is packages/alerts/LICENSES/posthog. Ported from commit
   019dfc51092f0ffbee804bc3f7156de9402ef964, each credited at the point of use
   (API.md §4.7):
 

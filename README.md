@@ -315,13 +315,15 @@ and the backup of a bucket one binds.
   its own project token; they share the deployment's streams and tables,
   each with its own people, flags and saved things (API.md §3.2).
 - **Parked products:** since 2026-10-08 a deployment offers the loop alone
-  unless it says otherwise (ROADMAP.md, "Refocus, 2026-10-08"): logs,
-  metrics, tracing, the data warehouse, revenue analytics, data modeling,
-  batch exports, subscriptions, endpoints, notebooks, surveys, early access
-  features, AI observability's trace views, evaluations and prompts are
-  parked. Name those to offer in `PRODUCTS` in `wrangler.jsonc`
-  (`"logs,surveys"`, or `"all"`), and give `pnpm provision --products` the
-  same so their tables are made (API.md §3.12).
+  unless it says otherwise (ROADMAP.md, "Refocus, 2026-10-08"): the data
+  warehouse, revenue analytics, data modeling, batch exports, subscriptions,
+  endpoints, notebooks, surveys, early access features, AI observability's
+  trace views, evaluations and prompts are parked. Name those to offer in
+  `PRODUCTS` in `wrangler.jsonc` (`"surveys,notebooks"`, or `"all"`), and
+  give `pnpm provision --products` the same so their tables are made
+  (API.md §3.12). Logs, metrics and traces are Cloudflare's: Workers Logs,
+  Traces and OTLP export
+  ([one observability platform](https://blog.cloudflare.com/one-observability-platform/)).
 - **Where the data is kept**, Cloudflare's choice by default. Chosen before
   the first deploy, never after: `pnpm provision --bucket my-events
   --location weur` hints both buckets to a region (`wnam`, `enam`, `weur`,

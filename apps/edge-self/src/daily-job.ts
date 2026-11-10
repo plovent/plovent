@@ -15,16 +15,10 @@
  * day, event and arrival hour, which is what makes it worth reading for
  * browser traffic (`bench/ROLLUP-INGEST.md`). Then the first-seen table:
  * `scripts/compact_firsts.py` drops the rows a later first superseded, and
- * copies, which every first-time question would otherwise read. Then logs
- * and metrics: `scripts/expire_signals.py` deletes OpenTelemetry logs past
- * the days each was stamped with at intake (none past
- * `LOGS_MAX_RETENTION_DAYS`, 30 unless set; one stamped with none,
- * `LOGS_RETENTION_DAYS`, 14 unless set), metrics past
- * `METRICS_RETENTION_DAYS`, 30 unless set, as PostHog keeps them, and spans
- * past `TRACES_RETENTION_DAYS`, 14 unless set. Each parked product's part —
- * `person_distinct_ids` seeded for batch exports, and each signal expired —
- * runs only where `PRODUCTS` offers it (API.md §3.12). Then what the loop
- * keeps for a time, whatever is offered: recordings' summary rows and
+ * copies, which every first-time question would otherwise read. A parked
+ * product's part — `person_distinct_ids` seeded for batch exports — runs
+ * only where `PRODUCTS` offers it (API.md §3.12). Then what the loop keeps
+ * for a time, whatever is offered (`scripts/expire_signals.py`): recordings' summary rows and
  * console lines past their recording's days, heatmaps' points past
  * `HEATMAPS_RETENTION_DAYS`, 90 unless set, and, where any project keeps
  * them for a time, each such project's events and what was made from them
@@ -86,14 +80,6 @@ export interface DailyJobEnv {
 	ERASURE_TOKEN?: string;
 	/** Where this Worker is reached, for the container to call back to. */
 	PUBLIC_URL?: string;
-	/** How many days OpenTelemetry logs are kept, where intake did not say: 14 unless set, PostHog's default. */
-	LOGS_RETENTION_DAYS?: string | number;
-	/** The most days any log record is kept, whatever its own days say: 30 unless set (API.md §5.23). */
-	LOGS_MAX_RETENTION_DAYS?: string | number;
-	/** How many days OpenTelemetry metrics are kept: 30 unless set, PostHog's default. */
-	METRICS_RETENTION_DAYS?: string | number;
-	/** How many days OpenTelemetry spans are kept: 14 unless set, as logs are. */
-	TRACES_RETENTION_DAYS?: string | number;
 	/** How many days heatmaps' points are kept from the day they arrived: 90 unless set, PostHog's. */
 	HEATMAPS_RETENTION_DAYS?: string | number;
 	/** How many settled days the daily job looks over for events stored twice: 7 unless set. */
@@ -274,18 +260,6 @@ export class DailyJob extends DurableObject<DailyJobEnv> {
 				// The parked products offered, by name, `all` spelled out: `run.sh` runs a
 				// parked product's part only where it is offered (API.md §3.12).
 				PRODUCTS: [...productsOf(this.env.PRODUCTS)].sort().join(","),
-				...(this.env.LOGS_RETENTION_DAYS === undefined
-					? {}
-					: { LOGS_RETENTION_DAYS: String(this.env.LOGS_RETENTION_DAYS) }),
-				...(this.env.LOGS_MAX_RETENTION_DAYS === undefined
-					? {}
-					: { LOGS_MAX_RETENTION_DAYS: String(this.env.LOGS_MAX_RETENTION_DAYS) }),
-				...(this.env.METRICS_RETENTION_DAYS === undefined
-					? {}
-					: { METRICS_RETENTION_DAYS: String(this.env.METRICS_RETENTION_DAYS) }),
-				...(this.env.TRACES_RETENTION_DAYS === undefined
-					? {}
-					: { TRACES_RETENTION_DAYS: String(this.env.TRACES_RETENTION_DAYS) }),
 				// What a whole run expires besides: heatmaps' points, and each project's events.
 				...(options.erasures ? {} : this.expiring()),
 			},
@@ -307,7 +281,7 @@ export class DailyJob extends DurableObject<DailyJobEnv> {
 	}
 
 	/**
-	 * The days a whole run expires by, beyond the signals': heatmaps' points'
+	 * The days a whole run expires by: heatmaps' points'
 	 * where set, and each project's events where any keeps them for a time
 	 * (`run.sh` expires none without). Recordings' rows carry their own. And how
 	 * far back, and past what share, it drops events stored twice, where set.

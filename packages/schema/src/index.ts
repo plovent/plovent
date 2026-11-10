@@ -69,30 +69,6 @@ export {
 	PERSON_PROPERTIES_TOO_LARGE,
 	PERSON_TALLY_TOO_LARGE,
 } from "./ingestion-warnings.ts";
-export type { LogAttributeRow, LogRow } from "./logs.ts";
-export {
-	LOG_ATTRIBUTE_BUCKET_MS,
-	LOG_ATTRIBUTES_SCHEMA,
-	LOG_ATTRIBUTES_TABLE,
-	logAttributeRows,
-	LOGS_SCHEMA,
-	LOGS_TABLE,
-	MAX_COUNTED_ATTRIBUTE_BYTES,
-	microsIso,
-	NO_SPAN_ID,
-	NO_TRACE_ID,
-} from "./logs.ts";
-export type { SpanEventRow, SpanLinkRow, SpanRow } from "./traces.ts";
-export { SPANS_SCHEMA, SPANS_TABLE, spanAttributeRows, spanStatusText } from "./traces.ts";
-export type { MetricAttributeRow, MetricRow } from "./metrics.ts";
-export {
-	METRIC_ATTRIBUTE_BUCKET_MS,
-	METRIC_ATTRIBUTES_SCHEMA,
-	METRIC_ATTRIBUTES_TABLE,
-	metricAttributeRows,
-	METRICS_SCHEMA,
-	METRICS_TABLE,
-} from "./metrics.ts";
 export type { ConsoleLogRow, RecordingRetention, RecordingRow } from "./recording.ts";
 export {
 	CONSOLE_LOGS_SCHEMA,

@@ -179,13 +179,6 @@ import {
 	readEvaluationDocs,
 	writeEvaluationDoc,
 } from "./evaluations.ts";
-import {
-	type LogsRulesAnswer,
-	type LogsRulesCall,
-	MemoryLogsRules,
-	runLogsRules,
-	sqlLogsRules,
-} from "./logsrules.ts";
 import type {
 	CookielessTreatmentOf,
 	CohortDefinition,
@@ -586,11 +579,6 @@ export interface FlagStore {
 		change: Readonly<Record<string, unknown>>,
 		now: number,
 	): Promise<SettingsWritten>;
-	/**
-	 * Logs' drop, sampling and retention rules (API.md §5.23, `logsrules.ts`),
-	 * and the document intake reads of them and of the settings.
-	 */
-	logsRules<C extends LogsRulesCall>(call: C): Promise<LogsRulesAnswer<C>>;
 	/**
 	 * Ingestion warnings, as the person objects send them (API.md §4.7,
 	 * `warnings.ts`): how many were counted.
@@ -2075,17 +2063,6 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 			now,
 		);
 		return { settings };
-	}
-
-	async logsRules<C extends LogsRulesCall>(call: C): Promise<LogsRulesAnswer<C>> {
-		return runLogsRules(
-			sqlLogsRules(
-				this.sql(),
-				() => this.settingsNow(),
-				(now) => uuidV7(now),
-			),
-			call,
-		);
 	}
 
 	async recordIngestionWarnings(
@@ -3605,10 +3582,6 @@ export function objectFlagStore(
 		projectSettings: async () => (await stub().projectSettings()) as Record<string, unknown>,
 		changeProjectSettings: async (change, now) =>
 			(await stub().changeProjectSettings({ ...change }, now)) as SettingsWritten,
-		logsRules: async <C extends LogsRulesCall>(call: C) =>
-			(await (stub() as unknown as { logsRules(call: LogsRulesCall): Promise<unknown> }).logsRules(
-				structuredClone(call),
-			)) as LogsRulesAnswer<C>,
 		recordIngestionWarnings: async (warnings, now) =>
 			await stub().recordIngestionWarnings([...warnings], now),
 		ingestionWarnings: async (q, now) =>
@@ -3836,8 +3809,6 @@ export class MemoryFlagStore implements FlagStore {
 		return { settings: structuredClone(settings) };
 	}
 
-	private readonly logsRuleStore = new MemoryLogsRules();
-
 	private readonly warnings = new MemoryWarnings();
 
 	async recordIngestionWarnings(
@@ -3849,16 +3820,6 @@ export class MemoryFlagStore implements FlagStore {
 
 	async ingestionWarnings(q: string | null, now: number): Promise<IngestionWarningSummary[]> {
 		return structuredClone(this.warnings.list(q, now));
-	}
-
-	async logsRules<C extends LogsRulesCall>(call: C): Promise<LogsRulesAnswer<C>> {
-		return runLogsRules(
-			this.logsRuleStore.backend(
-				() => this.settings,
-				(now) => this.allocate?.() ?? uuidV7(now),
-			),
-			structuredClone(call),
-		);
 	}
 
 	async seeGroupTypes(names: readonly string[], _now: number) {

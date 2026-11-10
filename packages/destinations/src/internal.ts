@@ -45,12 +45,6 @@ export const AI_EVALUATION_AUTO_DISABLED = "$ai_evaluation_auto_disabled";
 /** A saved experiment's metric made a variant newly significant, by a day's point: PostHog's (API.md §5.39). */
 export const EXPERIMENT_METRIC_SIGNIFICANT = "$experiment_metric_significant";
 
-/** A logs alert fired, resolved, failed a check, or broke after five (API.md §5.41): PostHog's `EVENT_KIND_CONFIG`. */
-export const LOGS_ALERT_FIRING = "$logs_alert_firing";
-export const LOGS_ALERT_RESOLVED = "$logs_alert_resolved";
-export const LOGS_ALERT_ERRORED = "$logs_alert_errored";
-export const LOGS_ALERT_AUTO_DISABLED = "$logs_alert_auto_disabled";
-
 /** A subscription's delivery: its insights' questions and answers (API.md §5.40). PostHog has none: its subscriptions email images. */
 export const SUBSCRIPTION_DELIVERED = "$subscription_delivered";
 
@@ -109,10 +103,6 @@ export const INTERNAL_ALERT_EVENTS = [
 	INSIGHT_ALERT_AUTO_DISABLED,
 	AI_EVALUATION_AUTO_DISABLED,
 	EXPERIMENT_METRIC_SIGNIFICANT,
-	LOGS_ALERT_FIRING,
-	LOGS_ALERT_RESOLVED,
-	LOGS_ALERT_ERRORED,
-	LOGS_ALERT_AUTO_DISABLED,
 	SUBSCRIPTION_DELIVERED,
 	ERROR_TRACKING_ISSUE_CREATED,
 	ERROR_TRACKING_ISSUE_REOPENED,

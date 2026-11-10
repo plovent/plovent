@@ -18,9 +18,9 @@
  * Reading: an alert shows its check history, values and breach labels: what
  * its question answers. A token that may not ask the question does not see
  * the alert, PostHog's read-side gate on metrics insights made general: an
- * SQL insight's alerts need `sql:read`, a metrics insight's `metrics:read`.
+ * SQL insight's alerts need `sql:read`.
  *
- * An SQL or a metrics alert's write is priced as its check would be now, and
+ * An SQL alert's write is priced as its check would be now, and
  * refused over the deployment's budget for one question; its answer says
  * what one check would read, and its dollars a day at its cadence.
  */
@@ -104,24 +104,6 @@ import { iso } from "./time.ts";
 export interface AlertsDeps {
 	/** An event handed to the project's internal destinations: those that took it; throws when it could not be handed over. */
 	emit?: (project: string, event: InternalEvent) => Promise<InternalEventTarget[]>;
-	/** Whether the deployment serves metrics: metrics alerts need it, as PostHog's need its `metrics` flag. */
-	metrics?: boolean;
-	/** Whether the deployment checks logs alerts: their `LOGS_ALERT_CHECKS` Workflow (§5.41). */
-	logs?: boolean;
-}
-
-/**
- * PostHog's gate on metrics alerts (`_enforce_alert_feature_flags`), on
- * every save and simulation, after the token's scopes: here, whether the
- * deployment serves metrics.
- */
-export function metricsAlertsServed(
-	deps: AlertsDeps | undefined,
-	question: Record<string, unknown> | null,
-): void {
-	if (question?.kind === "metrics" && deps?.metrics !== true) {
-		throw invalid("invalid_value", "Metrics insight alerts are not enabled for your account.");
-	}
 }
 
 /** How many checks a cadence makes a day. */
@@ -141,7 +123,7 @@ export interface Priced {
 	cost_usd: number;
 }
 
-/** What an SQL or metrics alert's checks cost (§3.9): one check now, and a day of them at its cadence. */
+/** What an SQL alert's checks cost (§3.9): one check now, and a day of them at its cadence. */
 export function checkEstimateJson(estimate: Priced, interval: string) {
 	const perDay = CHECKS_A_DAY[interval] ?? 1;
 	return {
@@ -153,9 +135,9 @@ export function checkEstimateJson(estimate: Priced, interval: string) {
 	};
 }
 
-/** Whether an alert on this question is priced at its writes: SQL's and metrics', which every check reads anew. */
+/** Whether an alert on this question is priced at its writes: SQL's, which every check reads anew. */
 export const pricedAtWrite = (question: Record<string, unknown> | null): boolean =>
-	question?.kind === "sql" || question?.kind === "metrics";
+	question?.kind === "sql";
 
 /** PostHog's own-reason codes, whose messages a check's history shows (`AlertCheckSerializer.get_error`), and the daily budget's. */
 const SHOWN_ERROR_CODES = new Set(["email_unavailable", "invalid_configuration", "daily_budget"]);

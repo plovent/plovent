@@ -62,8 +62,6 @@ export type {
 	GroupResolver,
 	GroupTypeRegistry,
 	HeatmapSink,
-	LogSink,
-	MetricSink,
 	TallyCounter,
 	DestinationDispatcher,
 	EvaluationDispatcher,
@@ -77,7 +75,6 @@ export type {
 	Tenant,
 	TenantQuota,
 	TenantResolver,
-	TraceSink,
 	UsageRecord,
 } from "./ports.ts";
 export { systemClock } from "./ports.ts";

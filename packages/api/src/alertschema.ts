@@ -386,3 +386,39 @@ export const AlertTestDelivery = v.object({
 	email_recipient_count: describe(v.literal(0), "Always 0: there is no email here"),
 	failed_delivery_channels: v.array(v.string()),
 });
+
+export const AlertDestinationRequest = v.strictObject({
+	type: describe(
+		v.picklist(["webhook", "teams", "discord", "email", "slack"]),
+		"`webhook`, `teams` and `discord` (with `webhook_url`), `email` (with `email_addresses`, sent through the deployment's Email Service); `slack` is 501, needing a Slack app",
+	),
+	webhook_url: v.optional(
+		describe(
+			v.string(),
+			"Where a webhook, a Teams channel's or a Discord channel's webhook, posts",
+		),
+	),
+	email_addresses: v.optional(
+		describe(
+			v.pipe(v.array(v.string()), v.minLength(1), v.maxLength(50)),
+			"The project's own addresses an email destination sends to: 1 to 50, never templates",
+		),
+	),
+	slack_workspace_id: v.optional(v.number()),
+	slack_channel_id: v.optional(v.string()),
+	slack_channel_name: v.optional(v.string()),
+});
+
+export const AlertDestinationCreated = v.object({
+	hog_function_ids: describe(
+		v.array(v.string()),
+		"The functions made, one an event the destination hears",
+	),
+});
+
+export const AlertDestinationDelete = v.strictObject({
+	hog_function_ids: describe(
+		v.pipe(v.array(v.string()), v.minLength(1)),
+		"A destination's whole group, as a read lists it",
+	),
+});

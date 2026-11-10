@@ -10,8 +10,7 @@
  * subject and its details the body. Every string is a Hog template, rendered
  * against the event when it is sent.
  *
- * The notices: a logs alert's four kinds, PostHog's `EVENT_KIND_CONFIG`
- * (`products/logs/backend/alert_destinations.py`); an insight alert firing,
+ * The notices: an insight alert firing,
  * PostHog's `insight-alert-firing` sub-template
  * (`frontend/src/scenes/hog-functions/sub-templates/sub-templates.ts`), and
  * its failure and auto-disable, which PostHog emails its owners
@@ -42,10 +41,6 @@ import {
 	INSIGHT_ALERT_ERRORED,
 	INSIGHT_ALERT_FIRING,
 	internalEventIds,
-	LOGS_ALERT_AUTO_DISABLED,
-	LOGS_ALERT_ERRORED,
-	LOGS_ALERT_FIRING,
-	LOGS_ALERT_RESOLVED,
 	SUBSCRIPTION_DELIVERED,
 } from "./internal.ts";
 import { EMAIL_TEMPLATE_ID } from "./templates/email.ts";
@@ -183,49 +178,6 @@ export function noticeFunction(
 
 // ---------------------------------------------------------------------------
 // The notices.
-
-const LOGS_ALERT = "logs alert";
-const COUNT_IN_WINDOW =
-	"{event.properties.result_count} logs in {event.properties.window_minutes}m " +
-	"(threshold: {event.properties.threshold_operator} {event.properties.threshold_count})";
-
-/** A logs alert's four, PostHog's `EVENT_KIND_CONFIG`: firing, resolved, auto-disabled, errored. */
-export const LOGS_ALERT_NOTICES: readonly NoticeSpec[] = [
-	{
-		event_id: LOGS_ALERT_FIRING,
-		display_kind: "firing",
-		header: "🔴 Log alert '{event.properties.alert_name}' is firing",
-		details: [["Threshold breached", COUNT_IN_WINDOW]],
-		product_label: LOGS_ALERT,
-	},
-	{
-		event_id: LOGS_ALERT_RESOLVED,
-		display_kind: "resolved",
-		header: "🟢 Log alert '{event.properties.alert_name}' has resolved",
-		details: [["Current count", COUNT_IN_WINDOW]],
-		product_label: LOGS_ALERT,
-	},
-	{
-		event_id: LOGS_ALERT_AUTO_DISABLED,
-		display_kind: "auto-disabled",
-		header: "⚠️ Log alert '{event.properties.alert_name}' was auto-disabled",
-		details: [
-			["Reason", "{event.properties.consecutive_failures} consecutive check failures."],
-			["Last error", "{event.properties.last_error_message}"],
-		],
-		product_label: LOGS_ALERT,
-	},
-	{
-		event_id: LOGS_ALERT_ERRORED,
-		display_kind: "errored",
-		header: "🟡 Log alert '{event.properties.alert_name}' couldn't evaluate",
-		details: [
-			["Reason", "{event.properties.error_message}"],
-			["Failure count", "{event.properties.consecutive_failures}"],
-		],
-		product_label: LOGS_ALERT,
-	},
-];
 
 const INSIGHT_ALERT = "alert";
 
@@ -403,7 +355,6 @@ export const AGENT_TOOL_RECOVERED_NOTICE: NoticeSpec = {
 
 const NOTICES: ReadonlyMap<string, NoticeSpec> = new Map(
 	[
-		...LOGS_ALERT_NOTICES,
 		...INSIGHT_ALERT_NOTICES,
 		SUBSCRIPTION_NOTICE,
 		CHANGE_REQUEST_NOTICE,

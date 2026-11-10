@@ -2,14 +2,14 @@
  * PostHog's tests of the alert lifecycle machine every kind of alert shares,
  * at `019dfc5109`:
  *
- * - `products/logs/backend/test/test_alert_state_machine.py`, through the
- *   logs adopter (`products/logs/backend/alert_state_machine.py`): N of M
- *   from not firing, firing and pending resolve; cooldown; errors kept out of
- *   the firing state and counted to broken at five; transient errors silent
- *   and uncounted; broken terminal; snoozes; the control-plane transitions;
- *   and the one writer of an alert's state and failure count.
+ * - `products/logs/backend/test/test_alert_state_machine.py`, under the
+ *   default policy, which PostHog's logs alerts run on, through a snapshot
+ *   as theirs is kept: N of M from not firing, firing and pending resolve;
+ *   cooldown; errors kept out of the firing state and counted to broken at
+ *   five; transient errors silent and uncounted; broken terminal; snoozes;
+ *   and the control-plane transitions.
  * - `products/alerts_platform/backend/tests/test_state_machine.py`, the
- *   machine itself: its decision table under the logs policy and each of its
+ *   machine itself: its decision table under the default policy and each of its
  *   flags turned one at a time; a mute holding an announcement; inconclusive
  *   checks; failures that never break, or enter an errored state; disabling
  *   when broken; and which firing a check concerns.
@@ -23,11 +23,9 @@ import { describe, expect, it } from "vitest";
 import {
 	type AlertPolicy,
 	alertPolicy,
-	type ControlPlaneOutcome,
 	controlPlane,
 	decideFiringEpisode,
 	evaluateLifecycleCheck,
-	evaluateLogsAlertCheck,
 	type FiringEpisode,
 	INSIGHT_ALERT_POLICY,
 	InvalidTransition,
@@ -37,11 +35,58 @@ import {
 	type LifecycleOutcome,
 	type LifecycleSnapshot,
 	type LifecycleState,
-	LOGS_ALERT_POLICY,
-	type LogsAlertSnapshot,
-	type LogsCheckResult,
-	applyLogsOutcome,
 } from "./lifecycle.ts";
+
+/** The defaults, PostHog's `AlertPolicy()`. */
+const DEFAULT_POLICY = alertPolicy();
+
+/** What the machine reads of an alert, by the fields PostHog's tests set (`AlertSnapshot`). */
+interface StoredSnapshot {
+	state: LifecycleState;
+	evaluation_periods: number;
+	datapoints_to_alarm: number;
+	cooldown_minutes: number;
+	last_notified_at: number | null;
+	snooze_until: number | null;
+	consecutive_failures: number;
+	/** The checks before this one, newest first: whether each was breached. */
+	recent_events_breached: readonly boolean[];
+}
+
+/** One check's result (`CheckResult`). */
+interface CheckResult {
+	result_count: number | null;
+	threshold_breached: boolean;
+	error_message?: string | null;
+	is_transient_error?: boolean;
+}
+
+/** A check, through the machine under the defaults, as PostHog's tests run one. */
+function evaluateStoredCheck(
+	snapshot: StoredSnapshot,
+	check: CheckResult,
+	now: number,
+): LifecycleOutcome {
+	return evaluateLifecycleCheck(
+		{
+			state: snapshot.state,
+			cooldown_ms: snapshot.cooldown_minutes * 60_000,
+			last_notified_at: snapshot.last_notified_at,
+			snooze_until: snapshot.snooze_until,
+			consecutive_failures: snapshot.consecutive_failures,
+			evaluation_periods: snapshot.evaluation_periods,
+			datapoints_to_alarm: snapshot.datapoints_to_alarm,
+			recent_events_breached: snapshot.recent_events_breached,
+		},
+		{
+			threshold_breached: check.threshold_breached,
+			error_message: check.error_message ?? null,
+			is_transient_error: check.is_transient_error === true,
+		},
+		now,
+		DEFAULT_POLICY,
+	);
+}
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -49,7 +94,7 @@ const HOUR_MS = 60 * MINUTE_MS;
 const NOW = Date.UTC(2026, 2, 19, 12, 0, 0);
 
 describe("test_alert_state_machine", () => {
-	const snapshotOf = (fields: Partial<LogsAlertSnapshot> = {}): LogsAlertSnapshot => ({
+	const snapshotOf = (fields: Partial<StoredSnapshot> = {}): StoredSnapshot => ({
 		state: "not_firing",
 		evaluation_periods: 1,
 		datapoints_to_alarm: 1,
@@ -61,7 +106,7 @@ describe("test_alert_state_machine", () => {
 		...fields,
 	});
 
-	const checkOf = (breached = false, error: string | null = null): LogsCheckResult => ({
+	const checkOf = (breached = false, error: string | null = null): CheckResult => ({
 		result_count: breached ? 100 : 0,
 		threshold_breached: breached,
 		error_message: error,
@@ -95,7 +140,7 @@ describe("test_alert_state_machine", () => {
 					evaluation_periods: m,
 					recent_events_breached: recent,
 				});
-				const outcome = evaluateLogsAlertCheck(snapshot, checkOf(breached), NOW);
+				const outcome = evaluateStoredCheck(snapshot, checkOf(breached), NOW);
 				expect(outcome.new_state).toBe(expectedState);
 				expect(outcome.notification).toBe(expectedAction);
 			},
@@ -128,7 +173,7 @@ describe("test_alert_state_machine", () => {
 					evaluation_periods: m,
 					recent_events_breached: recent,
 				});
-				const outcome = evaluateLogsAlertCheck(snapshot, checkOf(breached), NOW);
+				const outcome = evaluateStoredCheck(snapshot, checkOf(breached), NOW);
 				expect(outcome.new_state).toBe(expectedState);
 				expect(outcome.notification).toBe(expectedAction);
 			},
@@ -160,7 +205,7 @@ describe("test_alert_state_machine", () => {
 					evaluation_periods: m,
 					recent_events_breached: recent,
 				});
-				const outcome = evaluateLogsAlertCheck(snapshot, checkOf(breached), NOW);
+				const outcome = evaluateStoredCheck(snapshot, checkOf(breached), NOW);
 				expect(outcome.new_state).toBe(expectedState);
 				expect(outcome.notification).toBe(expectedAction);
 			},
@@ -174,7 +219,7 @@ describe("test_alert_state_machine", () => {
 				cooldown_minutes: 10,
 				last_notified_at: NOW - 5 * MINUTE_MS,
 			});
-			const outcome = evaluateLogsAlertCheck(snapshot, checkOf(true), NOW);
+			const outcome = evaluateStoredCheck(snapshot, checkOf(true), NOW);
 			expect(outcome.new_state).toBe("firing");
 			expect(outcome.notification).toBe("none");
 			expect(outcome.update_last_notified_at).toBe(false);
@@ -186,7 +231,7 @@ describe("test_alert_state_machine", () => {
 				cooldown_minutes: 10,
 				last_notified_at: NOW - 5 * MINUTE_MS,
 			});
-			const outcome = evaluateLogsAlertCheck(snapshot, checkOf(false), NOW);
+			const outcome = evaluateStoredCheck(snapshot, checkOf(false), NOW);
 			expect(outcome.new_state).toBe("not_firing");
 			expect(outcome.notification).toBe("none");
 		});
@@ -197,7 +242,7 @@ describe("test_alert_state_machine", () => {
 				cooldown_minutes: 10,
 				last_notified_at: NOW - 15 * MINUTE_MS,
 			});
-			const outcome = evaluateLogsAlertCheck(snapshot, checkOf(true), NOW);
+			const outcome = evaluateStoredCheck(snapshot, checkOf(true), NOW);
 			expect(outcome.new_state).toBe("firing");
 			expect(outcome.notification).toBe("fire");
 			expect(outcome.update_last_notified_at).toBe(true);
@@ -209,7 +254,7 @@ describe("test_alert_state_machine", () => {
 				cooldown_minutes: 0,
 				last_notified_at: NOW - 1000,
 			});
-			const outcome = evaluateLogsAlertCheck(snapshot, checkOf(true), NOW);
+			const outcome = evaluateStoredCheck(snapshot, checkOf(true), NOW);
 			expect(outcome.notification).toBe("fire");
 		});
 
@@ -219,21 +264,21 @@ describe("test_alert_state_machine", () => {
 				cooldown_minutes: 10,
 				last_notified_at: null,
 			});
-			const outcome = evaluateLogsAlertCheck(snapshot, checkOf(true), NOW);
+			const outcome = evaluateStoredCheck(snapshot, checkOf(true), NOW);
 			expect(outcome.notification).toBe("fire");
 		});
 
 		// Plovent's own: the cooldown is half open, so at its very end a notification goes.
 		it("the cooldown ends at last_notified_at plus its minutes", () => {
 			const at = (minutesAgo: number) =>
-				evaluateLogsAlertCheck(
+				evaluateStoredCheck(
 					snapshotOf({ cooldown_minutes: 10, last_notified_at: NOW - minutesAgo * MINUTE_MS }),
 					checkOf(true),
 					NOW,
 				);
 			expect(at(10).notification).toBe("fire");
 			expect(at(10).update_last_notified_at).toBe(true);
-			const justBefore = evaluateLogsAlertCheck(
+			const justBefore = evaluateStoredCheck(
 				snapshotOf({ cooldown_minutes: 10, last_notified_at: NOW - 10 * MINUTE_MS + 1 }),
 				checkOf(true),
 				NOW,
@@ -248,7 +293,7 @@ describe("test_alert_state_machine", () => {
 			["from_firing", "firing"],
 			["from_pending_resolve", "pending_resolve"],
 		] as const)("test_error_keeps_prior_state %s", (_name, prior: LifecycleState) => {
-			const outcome = evaluateLogsAlertCheck(
+			const outcome = evaluateStoredCheck(
 				snapshotOf({ state: prior }),
 				checkOf(false, "ClickHouse timeout"),
 				NOW,
@@ -260,20 +305,20 @@ describe("test_alert_state_machine", () => {
 
 		it("test_error_increments_consecutive_failures", () => {
 			const snapshot = snapshotOf({ state: "not_firing", consecutive_failures: 2 });
-			const outcome = evaluateLogsAlertCheck(snapshot, checkOf(false, "timeout"), NOW);
+			const outcome = evaluateStoredCheck(snapshot, checkOf(false, "timeout"), NOW);
 			expect(outcome.consecutive_failures).toBe(3);
 		});
 
 		it("test_success_resets_consecutive_failures", () => {
 			const snapshot = snapshotOf({ state: "not_firing", consecutive_failures: 3 });
-			const outcome = evaluateLogsAlertCheck(snapshot, checkOf(false), NOW);
+			const outcome = evaluateStoredCheck(snapshot, checkOf(false), NOW);
 			expect(outcome.consecutive_failures).toBe(0);
 		});
 
 		it("test_firing_survives_error_then_recovery_emits_no_duplicate_fire", () => {
 			// The firing rides through a failed check: an error while firing keeps it firing,
 			// and the next check, still breached, continues it rather than firing again.
-			const afterError = evaluateLogsAlertCheck(
+			const afterError = evaluateStoredCheck(
 				snapshotOf({ state: "firing" }),
 				checkOf(false, "timeout"),
 				NOW,
@@ -284,14 +329,14 @@ describe("test_alert_state_machine", () => {
 				state: afterError.new_state,
 				consecutive_failures: afterError.consecutive_failures,
 			});
-			const outcome = evaluateLogsAlertCheck(recovered, checkOf(true), NOW);
+			const outcome = evaluateStoredCheck(recovered, checkOf(true), NOW);
 			expect(outcome.new_state).toBe("firing");
 			expect(outcome.notification).toBe("none");
 		});
 
 		it("test_second_consecutive_error_does_not_renotify", () => {
 			const snapshot = snapshotOf({ state: "not_firing", consecutive_failures: 1 });
-			const outcome = evaluateLogsAlertCheck(snapshot, checkOf(false, "timeout"), NOW);
+			const outcome = evaluateStoredCheck(snapshot, checkOf(false, "timeout"), NOW);
 			expect(outcome.notification).toBe("none");
 			expect(outcome.consecutive_failures).toBe(2);
 		});
@@ -301,7 +346,7 @@ describe("test_alert_state_machine", () => {
 			// as a failure and notifies once, on the streak's first. The scheduler takes an
 			// alert snoozed into the past, so it never stalls in this label.
 			const snapshot = snapshotOf({ state: "snoozed", snooze_until: NOW - MINUTE_MS });
-			const outcome = evaluateLogsAlertCheck(snapshot, checkOf(false, "timeout"), NOW);
+			const outcome = evaluateStoredCheck(snapshot, checkOf(false, "timeout"), NOW);
 			expect(outcome.new_state).toBe("snoozed");
 			expect(outcome.notification).toBe("error");
 			expect(outcome.consecutive_failures).toBe(1);
@@ -309,20 +354,20 @@ describe("test_alert_state_machine", () => {
 
 		// Alerts kept as errored before errors stopped moving the state.
 		it("test_errored_recovery_with_breach", () => {
-			const outcome = evaluateLogsAlertCheck(snapshotOf({ state: "errored" }), checkOf(true), NOW);
+			const outcome = evaluateStoredCheck(snapshotOf({ state: "errored" }), checkOf(true), NOW);
 			expect(outcome.new_state).toBe("firing");
 			expect(outcome.notification).toBe("fire");
 		});
 
 		it("test_errored_recovery_without_breach", () => {
-			const outcome = evaluateLogsAlertCheck(snapshotOf({ state: "errored" }), checkOf(false), NOW);
+			const outcome = evaluateStoredCheck(snapshotOf({ state: "errored" }), checkOf(false), NOW);
 			expect(outcome.new_state).toBe("not_firing");
 			expect(outcome.notification).toBe("none");
 		});
 	});
 
 	describe("TestTransientErrors", () => {
-		const transient = (message: string): LogsCheckResult => ({
+		const transient = (message: string): CheckResult => ({
 			result_count: null,
 			threshold_breached: false,
 			error_message: message,
@@ -331,7 +376,7 @@ describe("test_alert_state_machine", () => {
 
 		it("test_transient_error_does_not_increment_consecutive_failures", () => {
 			const snapshot = snapshotOf({ state: "not_firing", consecutive_failures: 2 });
-			const outcome = evaluateLogsAlertCheck(snapshot, transient("cluster busy"), NOW);
+			const outcome = evaluateStoredCheck(snapshot, transient("cluster busy"), NOW);
 			expect(outcome.consecutive_failures).toBe(2);
 		});
 
@@ -341,7 +386,7 @@ describe("test_alert_state_machine", () => {
 		] as const)("test_transient_error_is_silent_and_keeps_state %s", (_name, prior) => {
 			// A transient error reaches every alert of a cohort at once: announcing it would be
 			// noise at every destination.
-			const outcome = evaluateLogsAlertCheck(
+			const outcome = evaluateStoredCheck(
 				snapshotOf({ state: prior }),
 				transient("cluster busy"),
 				NOW,
@@ -354,14 +399,14 @@ describe("test_alert_state_machine", () => {
 		it("test_transient_error_does_not_push_counter_past_threshold", () => {
 			// Four failures counted: a transient error must not make it five, and broken.
 			const snapshot = snapshotOf({ state: "errored", consecutive_failures: 4 });
-			const outcome = evaluateLogsAlertCheck(snapshot, transient("cancelled"), NOW);
+			const outcome = evaluateStoredCheck(snapshot, transient("cancelled"), NOW);
 			expect(outcome.new_state).toBe("errored");
 			expect(outcome.consecutive_failures).toBe(4);
 		});
 
 		it("test_non_transient_error_still_increments_failures", () => {
 			const snapshot = snapshotOf({ state: "not_firing", consecutive_failures: 2 });
-			const outcome = evaluateLogsAlertCheck(
+			const outcome = evaluateStoredCheck(
 				snapshot,
 				{
 					result_count: null,
@@ -384,7 +429,7 @@ describe("test_alert_state_machine", () => {
 			"test_error_trips_broken_at_max_consecutive_failures %s",
 			(_name, priorFailures, expectedState: LifecycleState, expectedFailures) => {
 				const snapshot = snapshotOf({ state: "not_firing", consecutive_failures: priorFailures });
-				const outcome = evaluateLogsAlertCheck(snapshot, checkOf(false, "ClickHouse timeout"), NOW);
+				const outcome = evaluateStoredCheck(snapshot, checkOf(false, "ClickHouse timeout"), NOW);
 				expect(outcome.new_state).toBe(expectedState);
 				expect(outcome.consecutive_failures).toBe(expectedFailures);
 				expect(outcome.error_message).toBe("ClickHouse timeout");
@@ -393,7 +438,7 @@ describe("test_alert_state_machine", () => {
 
 		it("test_broken_overrides_kept_firing_state", () => {
 			const snapshot = snapshotOf({ state: "firing", consecutive_failures: 4 });
-			const outcome = evaluateLogsAlertCheck(snapshot, checkOf(false, "ClickHouse timeout"), NOW);
+			const outcome = evaluateStoredCheck(snapshot, checkOf(false, "ClickHouse timeout"), NOW);
 			expect(outcome.new_state).toBe("broken");
 			expect(outcome.notification).toBe("broken");
 		});
@@ -405,7 +450,7 @@ describe("test_alert_state_machine", () => {
 			["on_success", checkOf(false)],
 		] as const)("test_broken_stays_broken %s", (_name, check) => {
 			const snapshot = snapshotOf({ state: "broken", consecutive_failures: 5 });
-			const outcome = evaluateLogsAlertCheck(snapshot, check, NOW);
+			const outcome = evaluateStoredCheck(snapshot, check, NOW);
 			expect(outcome.new_state).toBe("broken");
 			expect(outcome.notification).toBe("none");
 			expect(outcome.consecutive_failures).toBe(5);
@@ -415,20 +460,20 @@ describe("test_alert_state_machine", () => {
 	describe("TestSnooze", () => {
 		it("test_active_snooze_stays_snoozed", () => {
 			const snapshot = snapshotOf({ state: "snoozed", snooze_until: NOW + HOUR_MS });
-			const outcome = evaluateLogsAlertCheck(snapshot, checkOf(true), NOW);
+			const outcome = evaluateStoredCheck(snapshot, checkOf(true), NOW);
 			expect(outcome.new_state).toBe("snoozed");
 			expect(outcome.notification).toBe("none");
 		});
 
 		it("test_expired_snooze_resumes_as_not_firing", () => {
 			const snapshot = snapshotOf({ state: "snoozed", snooze_until: NOW - MINUTE_MS });
-			const outcome = evaluateLogsAlertCheck(snapshot, checkOf(false), NOW);
+			const outcome = evaluateStoredCheck(snapshot, checkOf(false), NOW);
 			expect(outcome.new_state).toBe("not_firing");
 		});
 
 		it("test_expired_snooze_with_breach_fires", () => {
 			const snapshot = snapshotOf({ state: "snoozed", snooze_until: NOW - MINUTE_MS });
-			const outcome = evaluateLogsAlertCheck(snapshot, checkOf(true), NOW);
+			const outcome = evaluateStoredCheck(snapshot, checkOf(true), NOW);
 			expect(outcome.new_state).toBe("firing");
 			expect(outcome.notification).toBe("fire");
 		});
@@ -436,7 +481,7 @@ describe("test_alert_state_machine", () => {
 		it("test_snooze_with_none_expiry_resumes_not_firing", () => {
 			// A snooze with no end is not one in time: it reads as over.
 			const snapshot = snapshotOf({ state: "snoozed", snooze_until: null });
-			const outcome = evaluateLogsAlertCheck(snapshot, checkOf(false), NOW);
+			const outcome = evaluateStoredCheck(snapshot, checkOf(false), NOW);
 			expect(outcome.new_state).toBe("not_firing");
 		});
 	});
@@ -448,7 +493,7 @@ describe("test_alert_state_machine", () => {
 				datapoints_to_alarm: 1,
 				evaluation_periods: 1,
 			});
-			const outcome = evaluateLogsAlertCheck(snapshot, checkOf(false), NOW);
+			const outcome = evaluateStoredCheck(snapshot, checkOf(false), NOW);
 			expect(outcome.new_state).toBe("not_firing");
 			expect(outcome.notification).toBe("resolve");
 		});
@@ -460,7 +505,7 @@ describe("test_alert_state_machine", () => {
 				evaluation_periods: 3,
 				recent_events_breached: [true, true, true, true, true],
 			});
-			const outcome = evaluateLogsAlertCheck(snapshot, checkOf(true), NOW);
+			const outcome = evaluateStoredCheck(snapshot, checkOf(true), NOW);
 			// The window is the newest three, all breached: at least N = 2.
 			expect(outcome.new_state).toBe("firing");
 		});
@@ -473,27 +518,23 @@ describe("test_alert_state_machine", () => {
 				evaluation_periods: 2,
 				recent_events_breached: [false, true, true],
 			});
-			const outcome = evaluateLogsAlertCheck(snapshot, checkOf(false), NOW);
+			const outcome = evaluateStoredCheck(snapshot, checkOf(false), NOW);
 			expect(outcome.new_state).toBe("not_firing");
 			expect(outcome.notification).toBe("none");
 		});
 
 		it("test_update_last_notified_at_on_fire", () => {
-			const outcome = evaluateLogsAlertCheck(
-				snapshotOf({ state: "not_firing" }),
-				checkOf(true),
-				NOW,
-			);
+			const outcome = evaluateStoredCheck(snapshotOf({ state: "not_firing" }), checkOf(true), NOW);
 			expect(outcome.update_last_notified_at).toBe(true);
 		});
 
 		it("test_no_update_last_notified_at_on_suppress", () => {
-			const outcome = evaluateLogsAlertCheck(snapshotOf({ state: "firing" }), checkOf(true), NOW);
+			const outcome = evaluateStoredCheck(snapshotOf({ state: "firing" }), checkOf(true), NOW);
 			expect(outcome.update_last_notified_at).toBe(false);
 		});
 
 		it("test_outcome_is_frozen_dataclass", () => {
-			const outcome = evaluateLogsAlertCheck(snapshotOf(), checkOf(), NOW);
+			const outcome = evaluateStoredCheck(snapshotOf(), checkOf(), NOW);
 			expect(Object.isFrozen(outcome)).toBe(true);
 		});
 
@@ -606,35 +647,6 @@ describe("test_alert_state_machine", () => {
 			expect(outcome).toEqual({ new_state: "not_firing", consecutive_failures: 0 });
 		});
 	});
-
-	// `apply_outcome` is the only writer of a logs alert's state and failure count.
-	describe("TestApplyOutcome", () => {
-		it("test_applies_control_plane_outcome", () => {
-			const alert = { state: "firing" as LifecycleState, consecutive_failures: 2 };
-			const outcome: ControlPlaneOutcome = { new_state: "not_firing", consecutive_failures: 0 };
-			const applied = applyLogsOutcome(alert, outcome);
-			expect(applied.fields.state).toBe("not_firing");
-			expect(applied.fields.consecutive_failures).toBe(0);
-			expect(Object.keys(applied.fields)).toEqual(["state", "consecutive_failures"]);
-		});
-
-		it("test_applies_check_outcome", () => {
-			const alert = { state: "not_firing" as LifecycleState, consecutive_failures: 0 };
-			const outcome: LifecycleOutcome = {
-				new_state: "firing",
-				notification: "fire",
-				consecutive_failures: 0,
-				update_last_notified_at: true,
-				error_message: null,
-				disable: false,
-				muted_notification: "none",
-			};
-			const applied = applyLogsOutcome(alert, outcome);
-			expect(applied.fields.state).toBe("firing");
-			expect(applied.fields.consecutive_failures).toBe(0);
-			expect(Object.keys(applied.fields)).toEqual(["state", "consecutive_failures"]);
-		});
-	});
 });
 
 describe("test_state_machine", () => {
@@ -664,8 +676,8 @@ describe("test_state_machine", () => {
 	});
 	const NO_RESOLVE_NOTIFICATION = alertPolicy({ notify_resolve: false });
 	const VISIBLE_ERROR_STATE = alertPolicy({ errors_set_errored_state: true });
-	// PostHog's `PLATFORM_LOGS_ALERT_POLICY`: the logs policy, a mute holding only announcements.
-	const PLATFORM_LOGS_ALERT_POLICY = alertPolicy({ mute_gates_notification_only: true });
+	// PostHog's `PLATFORM_LOGS_ALERT_POLICY`: the defaults, a mute holding only announcements.
+	const PLATFORM_POLICY = alertPolicy({ mute_gates_notification_only: true });
 
 	const snapshot = (overrides: Partial<LifecycleSnapshot> = {}): LifecycleSnapshot => ({
 		state: "not_firing",
@@ -686,7 +698,7 @@ describe("test_state_machine", () => {
 			["unbreak_breach", UNBREAKABLE, snapshot({ state: "broken" }), BREACH, "firing", "fire"],
 			[
 				"terminal_broken_ignores_breach",
-				LOGS_ALERT_POLICY,
+				DEFAULT_POLICY,
 				snapshot({ state: "broken" }),
 				BREACH,
 				"broken",
@@ -703,7 +715,7 @@ describe("test_state_machine", () => {
 			// transient_errors_count_toward_broken
 			[
 				"transient_error_spared",
-				LOGS_ALERT_POLICY,
+				DEFAULT_POLICY,
 				snapshot({ state: "errored", consecutive_failures: 4 }),
 				TRANSIENT_ERROR,
 				"errored",
@@ -729,7 +741,7 @@ describe("test_state_machine", () => {
 			// notify_error_on_every_failure
 			[
 				"repeat_error_quiet",
-				LOGS_ALERT_POLICY,
+				DEFAULT_POLICY,
 				snapshot({ state: "errored", consecutive_failures: 1 }),
 				ERROR,
 				"errored",
@@ -746,7 +758,7 @@ describe("test_state_machine", () => {
 			// cooldown_gates_initial_fire
 			[
 				"initial_fire_gated",
-				LOGS_ALERT_POLICY,
+				DEFAULT_POLICY,
 				snapshot({ last_notified_at: IN_COOLDOWN }),
 				BREACH,
 				"firing",
@@ -772,7 +784,7 @@ describe("test_state_machine", () => {
 			// cooldown_gates_resolve
 			[
 				"resolve_gated",
-				LOGS_ALERT_POLICY,
+				DEFAULT_POLICY,
 				snapshot({ state: "firing", last_notified_at: IN_COOLDOWN }),
 				CLEAR,
 				"not_firing",
@@ -787,12 +799,12 @@ describe("test_state_machine", () => {
 				"resolve",
 			],
 			// renotify_while_firing
-			["refire_quiet", LOGS_ALERT_POLICY, snapshot({ state: "firing" }), BREACH, "firing", "none"],
+			["refire_quiet", DEFAULT_POLICY, snapshot({ state: "firing" }), BREACH, "firing", "none"],
 			["refire_notifies", RENOTIFY, snapshot({ state: "firing" }), BREACH, "firing", "fire"],
 			// clear_check_ends_snooze
 			[
 				"snoozed_stays_untouched",
-				LOGS_ALERT_POLICY,
+				DEFAULT_POLICY,
 				snapshot({ state: "snoozed", snooze_until: SNOOZING }),
 				CLEAR,
 				"snoozed",
@@ -817,7 +829,7 @@ describe("test_state_machine", () => {
 			// A snooze over, under the defaults: evaluated from scratch, a breach a first fire.
 			[
 				"expired_snooze_refires",
-				LOGS_ALERT_POLICY,
+				DEFAULT_POLICY,
 				snapshot({ state: "snoozed", snooze_until: NOW - MINUTE_MS }),
 				BREACH,
 				"firing",
@@ -826,7 +838,7 @@ describe("test_state_machine", () => {
 			// Inconclusive: the state and failure count as they were.
 			[
 				"inconclusive_preserves_state",
-				LOGS_ALERT_POLICY,
+				DEFAULT_POLICY,
 				snapshot({ state: "errored", consecutive_failures: 3 }),
 				INCONCLUSIVE,
 				"errored",
@@ -956,7 +968,7 @@ describe("test_state_machine", () => {
 				expectedNotification: LifecycleNotification,
 				expectedMuted: LifecycleNotification,
 			) => {
-				const outcome = evaluateLifecycleCheck(snap, check, NOW, PLATFORM_LOGS_ALERT_POLICY);
+				const outcome = evaluateLifecycleCheck(snap, check, NOW, PLATFORM_POLICY);
 				expect(outcome.new_state).toBe(expectedState);
 				expect(outcome.notification).toBe(expectedNotification);
 				expect(outcome.muted_notification).toBe(expectedMuted);
@@ -969,7 +981,7 @@ describe("test_state_machine", () => {
 				snapshot({ state: "errored", consecutive_failures: 3 }),
 				INCONCLUSIVE,
 				NOW,
-				LOGS_ALERT_POLICY,
+				DEFAULT_POLICY,
 			);
 			expect(outcome.consecutive_failures).toBe(3);
 		});
@@ -991,7 +1003,7 @@ describe("test_state_machine", () => {
 		});
 
 		it.each([
-			["default_keeps_enabled", LOGS_ALERT_POLICY, false],
+			["default_keeps_enabled", DEFAULT_POLICY, false],
 			["policy_disables", DISABLE_ON_BROKEN, true],
 		] as const)("test_disable_when_broken %s", (_name, policy: AlertPolicy, expectedDisable) => {
 			const outcome = evaluateLifecycleCheck(
@@ -1031,32 +1043,25 @@ describe("test_state_machine", () => {
 		});
 
 		it.each([
-			["first_fire", LOGS_ALERT_POLICY, "not_firing", null, "firing", episode(NOW)],
-			["same_firing", LOGS_ALERT_POLICY, "firing", STARTED, "firing", episode(STARTED)],
+			["first_fire", DEFAULT_POLICY, "not_firing", null, "firing", episode(NOW)],
+			["same_firing", DEFAULT_POLICY, "firing", STARTED, "firing", episode(STARTED)],
 			// A resolve keeps the firing it ended, which is what a history row names.
-			["resolved", LOGS_ALERT_POLICY, "firing", STARTED, "not_firing", episode(STARTED, true)],
-			["errored", LOGS_ALERT_POLICY, "firing", STARTED, "errored", episode(STARTED, true)],
-			["never_fired", LOGS_ALERT_POLICY, "not_firing", null, "not_firing", null],
-			["firing_without_a_start", LOGS_ALERT_POLICY, "firing", null, "firing", episode(null)],
+			["resolved", DEFAULT_POLICY, "firing", STARTED, "not_firing", episode(STARTED, true)],
+			["errored", DEFAULT_POLICY, "firing", STARTED, "errored", episode(STARTED, true)],
+			["never_fired", DEFAULT_POLICY, "not_firing", null, "not_firing", null],
+			["firing_without_a_start", DEFAULT_POLICY, "firing", null, "firing", episode(null)],
 			// Parking a breach under a snooze keeps the firing going under the mute, to resume
 			// as the same one.
 			["parked", SNOOZE_UNTIL_CLEAR, "firing", STARTED, "snoozed", episode(STARTED)],
 			["resumed", SNOOZE_UNTIL_CLEAR, "snoozed", STARTED, "firing", episode(STARTED)],
-			["snoozed_at_rest", LOGS_ALERT_POLICY, "firing", STARTED, "snoozed", null],
+			["snoozed_at_rest", DEFAULT_POLICY, "firing", STARTED, "snoozed", null],
 			["snoozed_while_clear", SNOOZE_UNTIL_CLEAR, "not_firing", null, "snoozed", null],
 			// Pending resolve is inside the firing: the condition cleared, the resolution not
 			// announced yet, so neither leaving nor entering it starts another.
-			[
-				"awaiting_resolve",
-				LOGS_ALERT_POLICY,
-				"firing",
-				STARTED,
-				"pending_resolve",
-				episode(STARTED),
-			],
+			["awaiting_resolve", DEFAULT_POLICY, "firing", STARTED, "pending_resolve", episode(STARTED)],
 			[
 				"refired_while_awaiting",
-				LOGS_ALERT_POLICY,
+				DEFAULT_POLICY,
 				"pending_resolve",
 				STARTED,
 				"firing",
@@ -1098,6 +1103,6 @@ describe("INSIGHT_ALERT_POLICY", () => {
 				errors_set_errored_state: true,
 			}),
 		);
-		expect(INSIGHT_ALERT_POLICY).not.toEqual(LOGS_ALERT_POLICY);
+		expect(INSIGHT_ALERT_POLICY).not.toEqual(DEFAULT_POLICY);
 	});
 });

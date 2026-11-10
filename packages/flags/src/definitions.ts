@@ -122,8 +122,6 @@ export interface Definitions {
 	 * site of each exception's page.
 	 */
 	sourceMapHosts?: string[];
-	/** Whether remote config turns console capture to logs on: the project's `logs_capture_console_logs`. */
-	captureConsoleLogs?: boolean;
 	/**
 	 * The project's replay settings, under PostHog's names (`REPLAY_SETTINGS`),
 	 * which remote config's `sessionRecording` block is built from: those set.
@@ -253,7 +251,6 @@ async function readDefinitions(
 		sourceMapHosts: Array.isArray(listed.settings.source_map_hosts)
 			? listed.settings.source_map_hosts.filter((host): host is string => typeof host === "string")
 			: [],
-		captureConsoleLogs: listed.settings.logs_capture_console_logs === true,
 		sessionReplay: replaySettingsOf(listed.settings),
 		capturePerformance: listed.settings.capture_performance_opt_in === true,
 		...consentDefinitionsOf(listed.settings),

@@ -32,29 +32,7 @@ export {
 	withoutPersonUpdates,
 } from "./normalize.ts";
 export type { OtlpExport } from "./otel/index.ts";
-export type { OtlpLogs, OtlpTraces } from "./otel/index.ts";
-export {
-	BadSignalInput,
-	decodeLogs,
-	decodeMetrics,
-	decodeTraces,
-	LOGS_PATHS,
-	logRows,
-	METRICS_PATHS,
-	metricRows,
-	OTLP_PATHS,
-	otlpOk,
-	otlpRejected,
-	readOtlpExport,
-	readOtlpLogs,
-	readOtlpTraces,
-	SIGNAL_BODY_LIMIT,
-	signalAnswer,
-	signalBody,
-	signalToken,
-	spanRows,
-	TRACES_PATHS,
-} from "./otel/index.ts";
+export { OTLP_PATHS, otlpOk, otlpRejected, readOtlpExport } from "./otel/index.ts";
 export { personInitialAndUTMProperties, prepareProperties } from "./prepare.ts";
 export type { FeatureFlagDetail, FeatureFlagRecord, FlagsResponseOptions } from "./responses.ts";
 export {

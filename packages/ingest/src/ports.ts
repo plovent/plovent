@@ -9,13 +9,10 @@
 import type {
 	Event,
 	HeatmapRow,
-	LogRow,
-	MetricRow,
 	PersonStep,
 	Properties,
 	RecordingRetention,
 	RollupRow,
-	SpanRow,
 } from "@plovent/schema";
 import type { WireEvent } from "@plovent/wire-posthog";
 
@@ -228,30 +225,6 @@ export interface RollupSink {
  */
 export interface HeatmapSink {
 	emit(rows: HeatmapRow[]): Promise<void>;
-}
-
-/**
- * Where OpenTelemetry log rows go (API.md §5.23). Optional: without one,
- * `/i/v1/logs` answers that logs are not served here.
- */
-export interface LogSink {
-	emit(rows: LogRow[]): Promise<void>;
-}
-
-/**
- * Where OpenTelemetry span rows go (API.md §5.38). Optional: without one,
- * `/i/v1/traces` answers that traces are not served here.
- */
-export interface TraceSink {
-	emit(rows: SpanRow[]): Promise<void>;
-}
-
-/**
- * Where OpenTelemetry metric rows go (API.md §5.24). Optional: without one,
- * `/i/v1/metrics` answers that metrics are not served here.
- */
-export interface MetricSink {
-	emit(rows: MetricRow[]): Promise<void>;
 }
 
 /** One distinct id's person steps in a batch, as `PersonResolver.processAll` is given them. */
@@ -585,12 +558,6 @@ export interface IngestDeps {
 	rollup?: RollupSink;
 	/** Where heatmap rows go, if the deployment has the table. */
 	heatmaps?: HeatmapSink;
-	/** Where OpenTelemetry log rows go, if the deployment has the table. */
-	logs?: LogSink;
-	/** Where OpenTelemetry metric rows go, if the deployment has the table. */
-	metrics?: MetricSink;
-	/** Where OpenTelemetry span rows go, if the deployment has the table. */
-	traces?: TraceSink;
 	/** Error tracking, if the deployment keeps issues. */
 	exceptions?: ExceptionProcessor;
 	/** PostHog's cookieless mode, if the deployment keeps its salts (API.md §5.46). */

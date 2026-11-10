@@ -14,8 +14,6 @@ export * from "./definitions.ts";
 export * from "./endpoints.ts";
 export * from "./insights.ts";
 export * from "./layouts.ts";
-export * from "./logs-alert-checks.ts";
-export * from "./logs-alerts.ts";
 export {
 	applyUtf16TextChanges,
 	buildMarkdownUpdateDiff,

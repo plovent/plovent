@@ -15,7 +15,6 @@ import { DASHBOARD_TABLES } from "./dashboards.ts";
 import { DEFINITION_TABLES } from "./definitions.ts";
 import { ENDPOINT_TABLES } from "./endpoints.ts";
 import { INSIGHT_TABLES } from "./insights.ts";
-import { LOGS_ALERT_TABLES } from "./logs-alerts.ts";
 import { NOTEBOOK_TABLES } from "./notebooks.ts";
 import { PLAYLIST_TABLES } from "./playlists.ts";
 import { PROMPT_TABLES } from "./prompts.ts";
@@ -23,6 +22,57 @@ import { SHARING_TABLES } from "./sharing.ts";
 import { SKILL_TABLES } from "./skills.ts";
 import { SUBSCRIPTION_TABLES } from "./subscriptions.ts";
 import type { Sql, Transact } from "./sql.ts";
+
+/**
+ * Logs alerts' tables, as migration 8 made them: logs alerts were retired on
+ * 2026-11-10, Cloudflare's own observability keeping logs, and migration 19
+ * drops them. Kept here as shipped, as every migration is.
+ */
+const RETIRED_LOGS_ALERT_TABLES: readonly string[] = [
+	`CREATE TABLE logs_alerts (
+		id TEXT PRIMARY KEY,
+		name TEXT NOT NULL,
+		enabled INTEGER NOT NULL DEFAULT 1,
+		severity_levels TEXT NOT NULL DEFAULT '[]',
+		service_names TEXT NOT NULL DEFAULT '[]',
+		filters TEXT,
+		threshold_count INTEGER NOT NULL DEFAULT 100,
+		threshold_operator TEXT NOT NULL DEFAULT 'above',
+		window_minutes INTEGER NOT NULL DEFAULT 5,
+		check_interval_minutes INTEGER NOT NULL DEFAULT 5,
+		state TEXT NOT NULL DEFAULT 'not_firing',
+		evaluation_periods INTEGER NOT NULL DEFAULT 1,
+		datapoints_to_alarm INTEGER NOT NULL DEFAULT 1,
+		cooldown_minutes INTEGER NOT NULL DEFAULT 0,
+		snooze_until INTEGER,
+		schedule_restriction TEXT,
+		next_check_at INTEGER,
+		last_notified_at INTEGER,
+		last_checked_at INTEGER,
+		consecutive_failures INTEGER NOT NULL DEFAULT 0,
+		first_enabled_at INTEGER,
+		created_at INTEGER NOT NULL,
+		created_by TEXT NOT NULL,
+		updated_at INTEGER,
+		revision INTEGER NOT NULL DEFAULT 0,
+		in_flight TEXT,
+		in_flight_until INTEGER
+	)`,
+	"CREATE INDEX logs_alerts_due ON logs_alerts (enabled, next_check_at)",
+	`CREATE TABLE logs_alert_events (
+		id TEXT PRIMARY KEY,
+		alert_id TEXT NOT NULL,
+		kind TEXT NOT NULL DEFAULT 'check',
+		created_at INTEGER NOT NULL,
+		result_count INTEGER,
+		threshold_breached INTEGER NOT NULL,
+		state_before TEXT NOT NULL,
+		state_after TEXT NOT NULL,
+		error_message TEXT,
+		query_duration_ms INTEGER
+	)`,
+	"CREATE INDEX logs_alert_events_by_alert ON logs_alert_events (alert_id, created_at)",
+];
 
 export interface Migration {
 	/** One more than the one before it, from 1. */
@@ -43,7 +93,11 @@ export const MIGRATIONS: readonly Migration[] = [
 	// Reserved on 2026-10-04 while they are built side by side, each filled by
 	// its resource's tables. None ships empty: an object that applied an empty
 	// slot would never make its tables.
-	{ version: 8, name: "alert_kinds", statements: [...ALERT_COST_TABLES, ...LOGS_ALERT_TABLES] },
+	{
+		version: 8,
+		name: "alert_kinds",
+		statements: [...ALERT_COST_TABLES, ...RETIRED_LOGS_ALERT_TABLES],
+	},
 	{ version: 9, name: "definitions", statements: DEFINITION_TABLES },
 	{ version: 10, name: "subscriptions", statements: SUBSCRIPTION_TABLES },
 	{ version: 11, name: "prompts", statements: PROMPT_TABLES },
@@ -69,6 +123,12 @@ export const MIGRATIONS: readonly Migration[] = [
 	},
 	// Whether a failing tool told of is still failing, for its recovery to be told (API.md §5.48).
 	{ version: 18, name: "agent_tool_recovery", statements: AGENT_RECOVERY_TABLES },
+	// Logs alerts retired (2026-11-10): Cloudflare's Workers Logs and its alerts keep logs.
+	{
+		version: 19,
+		name: "logs_alerts_retired",
+		statements: ["DROP TABLE logs_alert_events", "DROP TABLE logs_alerts"],
+	},
 ];
 
 /**

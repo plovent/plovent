@@ -587,55 +587,6 @@ describe("messages as PostHog writes them", () => {
 		);
 	});
 
-	it("writes a metrics config's refusals as PostHog's `_validate_metrics_alert_config` does", () => {
-		const metrics: InsightFacts = { kind: "MetricsQuery" };
-		expect(() =>
-			validate(
-				baseQuery(),
-				baseCondition(),
-				{ type: "MetricsAlertConfig" },
-				baseThreshold(),
-				"daily",
-			),
-		).toThrow("Metrics alert config requires a MetricsQuery insight, got 'TrendsQuery'");
-		expect(() =>
-			validate(
-				metrics,
-				baseCondition(),
-				{ type: "MetricsAlertConfig", check_ongoing_interval: "yes" },
-				baseThreshold(),
-				"daily",
-			),
-		).toThrow(
-			"Alert has invalid MetricsAlertConfig: {'type': 'MetricsAlertConfig', 'check_ongoing_interval': 'yes'}",
-		);
-		expect(() =>
-			validate(
-				metrics,
-				baseCondition(),
-				{ type: "MetricsAlertConfig", check_ongoing_interval: true },
-				baseThreshold("absolute", { lower: 1 }),
-				"daily",
-			),
-		).toThrow(
-			"check_ongoing_interval is only supported for alert condition absolute_value when upper threshold is specified",
-		);
-		expect(() =>
-			validate(metrics, baseCondition(), { type: "MetricsAlertConfig" }, baseThreshold(), "daily", {
-				detectorConfig: ZSCORE,
-			}),
-		).toThrow("Anomaly detection alerts aren't supported for MetricsQuery insights");
-		expect(() =>
-			validate(
-				metrics,
-				baseCondition("relative_decrease"),
-				{ type: "MetricsAlertConfig", check_ongoing_interval: true },
-				baseThreshold("absolute", { lower: 1 }),
-				"daily",
-			),
-		).not.toThrow();
-	});
-
 	it("reads a config's fields as JSON: a boolean is not an index, a type no prototype's", () => {
 		expect(() =>
 			validate(

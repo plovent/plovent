@@ -15,7 +15,6 @@
     "@plovent/cookieless": "workspace:*",
     "@plovent/flags": "workspace:*",
     "@plovent/ingest": "workspace:*",
-    "@plovent/logs": "workspace:*",
     "@plovent/replay": "workspace:*",
     "@plovent/schema": "workspace:*",
     "@plovent/wire-posthog": "workspace:*"

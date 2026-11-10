@@ -147,10 +147,6 @@ describe("the project's settings", () => {
 				autocapture_exceptions_opt_in: true,
 				source_map_hosts: [],
 				autocapture_opt_out: false,
-				logs_capture_console_logs: false,
-				logs_retention_days: null,
-				logs_retention_updated_at: null,
-				logs_pii_scrub: false,
 				base_currency: "USD",
 				revenue_analytics: { filter_test_accounts: false, events: [] },
 				...REPLAY_UNSET,
@@ -183,10 +179,6 @@ describe("the project's settings", () => {
 			autocapture_exceptions_opt_in: true,
 			source_map_hosts: [],
 			autocapture_opt_out: false,
-			logs_capture_console_logs: false,
-			logs_retention_days: null,
-			logs_retention_updated_at: null,
-			logs_pii_scrub: false,
 			base_currency: "USD",
 			revenue_analytics: { filter_test_accounts: false, events: [] },
 			...REPLAY_UNSET,
@@ -205,7 +197,6 @@ describe("the project's settings", () => {
 			source_map_hosts: ["CDN.example.com", " *.assets.example.org ", "cdn.example.com"],
 		});
 		await call("PATCH", "/v0/project/settings", { autocapture_opt_out: true });
-		await call("PATCH", "/v0/project/settings", { logs_capture_console_logs: true });
 		await call("PATCH", "/v0/project/settings", { test_account_filters_default_checked: false });
 		expect((await call("GET", "/v0/project/settings")).body).toEqual({
 			...TESTS,
@@ -216,10 +207,6 @@ describe("the project's settings", () => {
 			autocapture_exceptions_opt_in: false,
 			source_map_hosts: ["cdn.example.com", "*.assets.example.org"],
 			autocapture_opt_out: true,
-			logs_capture_console_logs: true,
-			logs_retention_days: null,
-			logs_retention_updated_at: null,
-			logs_pii_scrub: false,
 			base_currency: "USD",
 			revenue_analytics: { filter_test_accounts: false, events: [] },
 			...REPLAY_UNSET,

@@ -87,8 +87,8 @@ export interface Escalation {
 	project: string;
 	/** Where a person approves a request, where the deployment has the auth Worker. */
 	page?: (id: number, project: string) => string;
-	/** An alert's name, by its id, an insight alert's or a logs alert's: what a destination's request is for. */
-	alertName?: (id: string, logs: boolean) => Promise<string | null>;
+	/** An alert's name, by its id: what a destination's request is for. */
+	alertName?: (id: string) => Promise<string | null>;
 	/** An insight's name, by its id or short id: what a request about it is for. */
 	insightName?: (ref: string) => Promise<string | null>;
 	/** A dashboard's name, by its id: what a request about it is for. */
@@ -264,17 +264,15 @@ async function destinationById(store: FlagStore, id: string): Promise<Bound | nu
 }
 
 /** A destination an alert's write would make, by the alert it is for, named where it can be. */
-const alertDestination =
-	(logs: boolean) =>
-	async (e: Pick<Escalation, "id" | "alertName">): Promise<Bound> => {
-		const name = await e.alertName?.(e.id, logs).catch(() => null);
-		return {
-			scope: "Destination",
-			item_id: null,
-			item_key: `for the ${logs ? "logs alert" : "alert"} ${name ? `${JSON.stringify(name)} (${e.id})` : e.id}`,
-			version: null,
-		};
+const alertDestination = async (e: Pick<Escalation, "id" | "alertName">): Promise<Bound> => {
+	const name = await e.alertName?.(e.id).catch(() => null);
+	return {
+		scope: "Destination",
+		item_id: null,
+		item_key: `for the alert ${name ? `${JSON.stringify(name)} (${e.id})` : e.id}`,
+		version: null,
 	};
+};
 
 /** An insight a limited credential's write changes, by the id or short id in its path (§5.45). */
 const insightAsked = async (e: Pick<Escalation, "id" | "insightName">): Promise<Bound> => ({
@@ -296,7 +294,7 @@ const dashboardAsked = async (e: Pick<Escalation, "id" | "dashboardName">): Prom
 const alertAsked = async (e: Pick<Escalation, "id" | "alertName">): Promise<Bound> => ({
 	scope: "Alert",
 	item_id: e.id,
-	item_key: (await e.alertName?.(e.id, false).catch(() => null)) || e.id,
+	item_key: (await e.alertName?.(e.id).catch(() => null)) || e.id,
 	version: null,
 });
 
@@ -397,8 +395,7 @@ const BINDINGS: Record<string, (e: Escalation, body: Body) => Promise<Bound | nu
 		version: null,
 	}),
 	updateHogFunction: (e) => destinationById(e.store, e.id),
-	createAlertDestination: alertDestination(false),
-	createLogsAlertDestination: alertDestination(true),
+	createAlertDestination: alertDestination,
 	// A limited credential's change to an insight or an alert a person made (§5.45), and a share link it opens (§5.47).
 	updateInsight: insightAsked,
 	updateInsightSharing: insightAsked,
@@ -507,22 +504,6 @@ const OPERATION_SCOPES: Readonly<Record<string, RequestScope>> = {
 	updateThresholdConfig: "error_tracking:write",
 };
 
-/**
- * What a request's call is granted, made again on its approval, beyond the
- * person's own scopes: only where the request is bound to its exact call and
- * what approving it needs decides what it does. A logs alert's destination
- * (§5.41) is made through its alert's route, which needs `logs:write`, a
- * scope that also changes logs' drop and retention rules and that OAuth
- * offers no one; what the call does is make the destination the request
- * holds, body and all, for that alert, which `hog_function:write`, the scope
- * that already sends anywhere, decides. So a person with
- * `hog_function:write` approves it, on the page or with a token, and the
- * call alone is made with `logs:write`; nothing else of logs is theirs.
- */
-export const GRANTED_ON_APPROVAL: Readonly<Record<string, readonly Scope[]>> = {
-	createLogsAlertDestination: ["logs:write"],
-};
-
 /** The write scope a request's decision needs: its call's. */
 function scopeNeeded(request: Pick<ChangeRequest, "operation" | "scope">): RequestScope {
 	return (
@@ -556,7 +537,6 @@ export function requestNeeds(
 	alternatives = true,
 ): string[] {
 	const needs = new Set<string>([scopeNeeded(request)]);
-	const granted: readonly string[] = GRANTED_ON_APPROVAL[request.operation] ?? [];
 	const declared = OPERATIONS.find((one) => one.id === request.operation)?.needs;
 	if (typeof declared === "string") {
 		if (declared !== "nothing" && declared !== "a token") needs.add(declared);
@@ -571,8 +551,7 @@ export function requestNeeds(
 		// One of these, as the object's question asks: each where they are all said.
 		if (alternatives) for (const one of and) needs.add(one);
 	}
-	// What the call is granted on approval is never the person's to hold.
-	return [...needs].filter((one) => !granted.includes(one));
+	return [...needs];
 }
 
 /** A request as the API shows one: its times as ISO 8601, its body as JSON, and where to approve it. */

@@ -437,8 +437,6 @@ export interface RemoteConfigOptions {
 	 * rules posthog-js applies before it sends an exception.
 	 */
 	errorTracking?: { autocaptureExceptions: boolean; suppressionRules: Record<string, unknown>[] };
-	/** PostHog's `logs` block: whether posthog-js captures console lines as logs (API.md §5.23). */
-	logs?: { captureConsoleLogs: boolean };
 	/**
 	 * What the project is over its quota for, as PostHog's `build_config`
 	 * says it (`posthog/models/remote_config.py` at 7010e51660):

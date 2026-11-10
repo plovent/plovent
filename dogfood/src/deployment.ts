@@ -10,8 +10,8 @@
  *
  * The coding agent's token is the `agent` template's, limited as an agent's
  * is, with the rows of people's data its maker adds for diagnosis
- * (`event:read`, `person:read`, `sql:read`, and survey answers and logs,
- * `survey:read` and `logs:read`; API.md §3.2).
+ * (`event:read`, `person:read`, `sql:read`, and survey answers,
+ * `survey:read`; API.md §3.2).
  */
 
 import { execFileSync } from "node:child_process";
@@ -38,13 +38,11 @@ import { recordingBlockKey } from "@plovent/schema";
 import { nodeSql } from "../../packages/destinations/src/sql.fixture.ts";
 import { LibraryDO, objectLibrary, savepoints } from "../../packages/library/src/index.ts";
 import { writeFixture } from "@plovent/query/fixture";
-import { logRowOf, writeLogTables } from "@plovent/query/logs-fixture";
 import { madeFixture } from "@plovent/query/made";
 import {
 	buildWorld,
 	EXPERIMENT,
 	FLAGS,
-	LOG_SERVICE,
 	PROJECT,
 	QUICK_QUOTE,
 	type Recording,
@@ -96,34 +94,10 @@ export interface LocalDeployment {
 type Json = Record<string, unknown>;
 
 /** What the agent's token holds: the agent template, and the rows its maker adds to diagnose. */
-export const AGENT_SCOPES = [
-	"agent",
-	"event:read",
-	"person:read",
-	"sql:read",
-	"survey:read",
-	"logs:read",
-];
+export const AGENT_SCOPES = ["agent", "event:read", "person:read", "sql:read", "survey:read"];
 
 /** The world's tables as Parquet, the extra ones `writeFixture` leaves out among them. */
 function writeTables(world: World, dir: string): Record<string, string> {
-	const logs = writeLogTables(
-		world.logs.map((line) =>
-			logRowOf({
-				project_id: PROJECT,
-				timestamp: line.at * 1000,
-				body: line.body,
-				severity_text: line.severity,
-				severity_number: { info: 9, warn: 13, error: 17 }[line.severity],
-				resource_attributes: {
-					"service.name": LOG_SERVICE,
-					"deployment.environment": "production",
-				},
-				attributes: line.attributes,
-			}),
-		),
-		dir,
-	);
 	const fixture = madeFixture(world.events, [], world.persons);
 	fixture.distinctIds = world.people.map((person) => ({
 		distinct_id: person.distinct_id,
@@ -227,7 +201,7 @@ function writeTables(world: World, dir: string): Record<string, string> {
 		       FROM read_json('${join(dir, "console.jsonl")}', format = 'newline_delimited'))
 		 TO '${console}' (FORMAT PARQUET);`,
 	]);
-	return { ...tables, ...logs, events, session_replay_events: replay, console_logs: console };
+	return { ...tables, events, session_replay_events: replay, console_logs: console };
 }
 
 function blockKey(recording: Recording): string {

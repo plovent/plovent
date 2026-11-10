@@ -64,8 +64,8 @@ const TAKES: Record<string, ReadonlySet<string>> = {
 
 const takes = (kind: string, field: string) => TAKES[kind]?.has(field) === true;
 
-/** The kinds a layer lays only its window over: an insight's SQL, whose window replaces its own, and a metrics question. */
-const WINDOW_ONLY: ReadonlySet<string> = new Set(["sql", "metrics"]);
+/** The kinds a layer lays only its window over: an insight's SQL, whose window replaces its own. */
+const WINDOW_ONLY: ReadonlySet<string> = new Set(["sql"]);
 
 // ---------------------------------------------------------------------------
 // PostHog's `filters_contradict`.

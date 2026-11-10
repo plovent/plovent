@@ -35,10 +35,6 @@ export const SCOPES = [
 	"activity_log:read",
 	"error_tracking:read",
 	"error_tracking:write",
-	"logs:read",
-	"logs:write",
-	"metrics:read",
-	"tracing:read",
 	"llm_analytics:read",
 	"llm_analytics:write",
 	"evaluation:read",
@@ -166,11 +162,6 @@ export const DESCRIPTIONS: Record<Scope, string> = {
 		"The activity record of flags, experiments and cohorts: every change, who made it, and the object before and after; and agents' tool calls and the gaps they reported",
 	"error_tracking:read": "Error tracking's issues, their events, rules and source maps",
 	"error_tracking:write": "Changing issues and their rules, and uploading source maps",
-	"logs:read": "Logs: OpenTelemetry log records, and logs alerts",
-	"logs:write":
-		"Making and changing logs' drop, sampling, rate-limit and retention rules, and logs alerts",
-	"metrics:read": "Metrics: OpenTelemetry data points",
-	"tracing:read": "Traces: OpenTelemetry spans",
 	"llm_analytics:read": "LLM traces, their sessions and users: prompts and outputs",
 	"llm_analytics:write": "Making and changing scorers, and their versions",
 	"evaluation:read":
@@ -294,7 +285,6 @@ const BUILT: readonly Scope[] = [
 	"early_access_feature:write",
 	"experiment:write",
 	"error_tracking:write",
-	"logs:write",
 	"insight:write",
 	"dashboard:write",
 	"alert:write",
@@ -324,7 +314,7 @@ const BUILT: readonly Scope[] = [
 export const PRESETS = {
 	/** Looks at what the team built, and asks counting questions: no rows of people's data. */
 	viewer: VIEWER,
-	/** Reads everything: events, people, recordings, logs, traces and SQL among it. */
+	/** Reads everything: events, people, recordings and SQL among it. */
 	analyst: READS,
 	/**
 	 * An agent's, and what a credential is issued from unless it says (§3.2,

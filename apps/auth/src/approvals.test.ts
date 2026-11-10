@@ -246,12 +246,6 @@ describe("the approval page, for what owns flags, what flags read, and skills", 
 		{ id: 25, needs: "llm_skill:write", heading: "asks to make the skill our-events" },
 		// A destination a limited credential proposes (§5.25).
 		{ id: 26, needs: "hog_function:write", heading: "asks to make the destination Orders hook" },
-		// A logs alert's destination, decided by the destination's scope alone.
-		{
-			id: 28,
-			needs: "hog_function:write",
-			heading: "asks to make a destination for the logs alert &#34;Checkout errors&#34;",
-		},
 		// A dashboard a person made: its share link, opened (§5.47).
 		{ id: 29, needs: "dashboard:write", heading: "asks to change the dashboard Weekly" },
 	] as const;
@@ -273,23 +267,6 @@ describe("the approval page, for what owns flags, what flags read, and skills", 
 			expect(scopes, scope).toContain(scope);
 		// Never more than the person may grant.
 		expect(scopes).not.toContain("sql:read");
-	});
-
-	it("approves a logs alert's destination with the person's `hog_function:write`, never asking for `logs:write`", async () => {
-		const { go } = await signedIn([...WRITES, "hog_function:write", "full_access"]);
-		const html = await (await go("/approve?request=28&project=default")).text();
-		expect(html).toMatch(/Hosts: <code>discord\.com<\/code>/);
-		expect(html).toContain("Approving it needs your <code>hog_function:write</code>");
-		const answered = await go(
-			"/approve",
-			post({ request: 28, project: "default", decision: "approve" }),
-		);
-		expect(answered.status, await answered.clone().text()).toBe(200);
-		const { received } = (await answered.json()) as { received: { token: string } };
-		const scopes = String((await verified(received.token)).scope).split(" ");
-		expect(scopes).toContain("hog_function:write");
-		// The call's `logs:write` is the API's to grant for that call alone, never the page's token's.
-		expect(scopes).not.toContain("logs:write");
 	});
 
 	it("says where a destination would send: each host, never its path, and each address", async () => {

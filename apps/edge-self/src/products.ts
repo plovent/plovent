@@ -21,14 +21,11 @@ export const PRODUCT_BINDINGS: Readonly<Record<Product, readonly string[]>> = {
 	early_access_features: [],
 	endpoints: [],
 	evaluations: ["EVALUATIONS_QUEUE", "EVALUATION_UNITS", "EVALUATION_BACKFILLS"],
-	logs: ["LOGS", "LOGS_LIMITER", "LOGS_ALERT_CHECKS"],
-	metrics: ["METRICS", "METRIC_ATTRIBUTES"],
 	notebooks: [],
 	prompts: [],
 	revenue_analytics: ["REVENUE_EVENTS"],
 	subscriptions: ["SUBSCRIPTION_DELIVERIES"],
 	surveys: [],
-	tracing: ["TRACES"],
 	warehouse: ["WAREHOUSE_SYNCS"],
 };
 
@@ -36,8 +33,6 @@ export const PRODUCT_BINDINGS: Readonly<Record<Product, readonly string[]>> = {
 export const SHARED_BINDINGS: Readonly<Record<string, readonly Product[]>> = {
 	// The imports object keeps imports, the views, and revenue analytics' exchange rates.
 	WAREHOUSE: ["warehouse", "data_modeling", "revenue_analytics"],
-	// Logs' attributes counted, and spans' beside them.
-	LOG_ATTRIBUTES: ["logs", "tracing"],
 };
 
 /** What `PRODUCTS` may be set to in `vars`: a comma-separated list, or an array. */

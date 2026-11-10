@@ -9,7 +9,7 @@ import { env, exports } from "cloudflare:workers";
 import { groupCell, groupIdFor } from "@plovent/group";
 import { personIdFor } from "@plovent/ingest";
 import { beforeEach, describe, expect, it } from "vitest";
-import { logSink, metricSink, sink, TEST_TOKEN } from "./worker.ts";
+import { sink, TEST_TOKEN } from "./worker.ts";
 import { personCell } from "@plovent/person";
 
 /** The overrides waiting in these distinct ids' PersonDO outboxes: no stream is bound here. */
@@ -502,194 +502,18 @@ describe("a PostHog SDK pointed at Plovent", () => {
 		expect(posted.status).toBe(405);
 	});
 
-	it("refuses OpenTelemetry traces as PostHog's intake refuses, so SDKs drop them", async () => {
-		for (const signal of ["traces"]) {
+	it("answers OpenTelemetry logs, metrics and traces 404, as any path it does not serve", async () => {
+		// Retired 2026-11-10: Cloudflare's Workers Logs, Traces and OTLP export keep them.
+		for (const path of ["/i/v1/logs", "/i/v1/metrics", "/i/v1/traces", "/v1/logs", "/v1/traces"]) {
 			const response = await exports.default.fetch(
-				new Request(`${ORIGIN}/i/v1/${signal}?token=${TEST_TOKEN}`, {
+				new Request(`${ORIGIN}${path}?token=${TEST_TOKEN}`, {
 					method: "POST",
-					headers: { "content-type": "application/json", origin: "https://example.com" },
+					headers: { "content-type": "application/json" },
 					body: "{}",
 				}),
 			);
-			expect(response.status, signal).toBe(404);
-			expect(response.headers.get("access-control-allow-origin")).toBe("https://example.com");
-			expect(await response.json()).toEqual({ error: `${signal} are not served here` });
+			expect(response.status, path).toBe(404);
 		}
-	});
-
-	it("keeps OpenTelemetry logs as posthog-js sends them: gzip as text/plain, the token in the query", async () => {
-		logSink.rows.length = 0;
-		const body = JSON.stringify({
-			resourceLogs: [
-				{
-					resource: {
-						attributes: [
-							{ key: "service.name", value: { stringValue: "posthog-browser-logs" } },
-							{ key: "telemetry.sdk.name", value: { stringValue: "web" } },
-						],
-					},
-					scopeLogs: [
-						{
-							scope: { name: "console", version: "1.435.6" },
-							logRecords: [
-								{
-									timeUnixNano: `${Date.now()}000000`,
-									observedTimeUnixNano: `${Date.now()}000000`,
-									severityNumber: 17,
-									severityText: "ERROR",
-									body: { stringValue: '"hello"' },
-									attributes: [
-										{ key: "log.source", value: { stringValue: "console.error" } },
-										{ key: "posthogDistinctId", value: { stringValue: `v_${uid}` } },
-									],
-								},
-							],
-						},
-					],
-				},
-			],
-		});
-		const response = await exports.default.fetch(
-			new Request(`${ORIGIN}/i/v1/logs?token=${TEST_TOKEN}`, {
-				method: "POST",
-				body: await gzip(body),
-				headers: { "content-type": "text/plain", origin: "https://example.com" },
-			}),
-		);
-		expect(response.status).toBe(200);
-		expect(response.headers.get("access-control-allow-origin")).toBe("https://example.com");
-		expect(await response.json()).toEqual({});
-		expect(logSink.rows).toHaveLength(1);
-		expect(logSink.rows[0]).toMatchObject({
-			project_id: "proj_test",
-			body: '"hello"',
-			severity_text: "error",
-			severity_number: 17,
-			service_name: "posthog-browser-logs",
-			instrumentation_scope: "console@1.435.6",
-			attributes: { "log.source": "console.error", posthogDistinctId: `v_${uid}` },
-		});
-
-		const refused = async (url: string, init: RequestInit) => {
-			const answer = await exports.default.fetch(new Request(url, { method: "POST", ...init }));
-			return [answer.status, await answer.json()];
-		};
-		expect(await refused(`${ORIGIN}/i/v1/logs?token=phc_nobody`, { body: "{}" })).toEqual([
-			401,
-			{ error: "Unknown project token" },
-		]);
-		expect(await refused(`${ORIGIN}/v1/logs`, { body: "{}" })).toEqual([
-			401,
-			{ error: "No token provided" },
-		]);
-		const [status, error] = await refused(`${ORIGIN}/v1/logs`, {
-			body: "{}",
-			headers: { authorization: `Bearer ${TEST_TOKEN}` },
-		});
-		expect(status).toBe(400);
-		expect((error as { error: string }).error).toMatch(/^Failed to decode JSON: /);
-	});
-
-	it("keeps OpenTelemetry metrics as posthog-js sends them: a delta count and a histogram, gzip as text/plain", async () => {
-		metricSink.rows.length = 0;
-		const nanos = `${Date.now()}000000`;
-		const body = JSON.stringify({
-			resourceMetrics: [
-				{
-					resource: {
-						attributes: [
-							{ key: "service.name", value: { stringValue: "unknown_service" } },
-							{ key: "telemetry.sdk.name", value: { stringValue: "web" } },
-						],
-					},
-					scopeMetrics: [
-						{
-							scope: { name: "posthog-js", version: "1.435.6" },
-							metrics: [
-								{
-									name: "checkout.clicked",
-									unit: "",
-									sum: {
-										aggregationTemporality: 1,
-										isMonotonic: true,
-										dataPoints: [
-											{
-												startTimeUnixNano: nanos,
-												timeUnixNano: nanos,
-												asDouble: 3,
-												attributes: [{ key: "plan", value: { stringValue: "pro" } }],
-											},
-										],
-									},
-								},
-								{
-									name: "page.load",
-									unit: "ms",
-									histogram: {
-										aggregationTemporality: 1,
-										dataPoints: [
-											{
-												startTimeUnixNano: nanos,
-												timeUnixNano: nanos,
-												count: 2,
-												sum: 30,
-												min: 10,
-												max: 20,
-												bucketCounts: [0, 0, 1, 1, 0],
-												explicitBounds: [0, 5, 10, 25],
-											},
-										],
-									},
-								},
-							],
-						},
-					],
-				},
-			],
-		});
-		const response = await exports.default.fetch(
-			new Request(`${ORIGIN}/i/v1/metrics?token=${TEST_TOKEN}`, {
-				method: "POST",
-				body: await gzip(body),
-				headers: { "content-type": "text/plain", origin: "https://example.com" },
-			}),
-		);
-		expect(response.status).toBe(200);
-		expect(response.headers.get("access-control-allow-origin")).toBe("https://example.com");
-		expect(await response.json()).toEqual({});
-		expect(metricSink.rows.map((row) => [row.metric_name, row.metric_type, row.value])).toEqual([
-			["checkout.clicked", "sum", 3],
-			["page.load", "histogram", 30],
-		]);
-		expect(metricSink.rows[0]).toMatchObject({
-			project_id: "proj_test",
-			service_name: "unknown_service",
-			instrumentation_scope: "posthog-js@1.435.6",
-			aggregation_temporality: "delta",
-			is_monotonic: true,
-			attributes: { plan: "pro" },
-		});
-		expect(metricSink.rows[1]).toMatchObject({
-			count: 2,
-			unit: "ms",
-			histogram_bounds: [0, 5, 10, 25],
-			histogram_counts: ["0", "0", "1", "1", "0"],
-		});
-
-		const refused = async (url: string, init: RequestInit) => {
-			const answer = await exports.default.fetch(new Request(url, { method: "POST", ...init }));
-			return [answer.status, await answer.json()];
-		};
-		expect(await refused(`${ORIGIN}/i/v1/metrics?token=phc_nobody`, { body: "{}" })).toEqual([
-			401,
-			{ error: "Unknown project token" },
-		]);
-		const [status, error] = await refused(`${ORIGIN}/v1/metrics`, {
-			body: "{}",
-			headers: { authorization: `Bearer ${TEST_TOKEN}` },
-		});
-		expect(status).toBe(400);
-		expect((error as { error: string }).error).toMatch(/^Failed to decode JSON: /);
 	});
 
 	it("tells the SDK to stop uploading recordings rather than binning them", async () => {

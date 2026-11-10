@@ -64,8 +64,8 @@ describe("what someone Access lets in may grant", () => {
 				"project:write",
 			].join(" "),
 		);
-		// The traces, logs and dashboards an assistant reads are among them.
-		for (const scope of ["tracing:read", "logs:read", "dashboard:read", "llm_analytics:read"])
+		// The dashboards and LLM traces an assistant reads are among them.
+		for (const scope of ["dashboard:read", "llm_analytics:read"])
 			expect(accessScopes(env, ["analysts"]).split(" ")).toContain(scope);
 		expect(accessScopes(env, ["flags"]).split(" ")).toContain("feature_flag:read");
 		// An editor's, less destinations', which send data out and are beyond an editor.

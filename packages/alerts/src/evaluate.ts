@@ -23,9 +23,8 @@
  * - too little data after an evaluation delay skips the check.
  *
  * An SQL insight's question is its SQL, asked as `POST /v0/sql` answers it,
- * its own `LIMIT` probed one row more (`sql.ts`); a metrics insight's, its
- * trailing buckets (`metrics.ts`). Every check that asks records what it
- * read and what that cost.
+ * its own `LIMIT` probed one row more (`sql.ts`). Every check that asks
+ * records what it read and what that cost.
  */
 
 import { MIN_BILLED_BYTES, PRICE_PER_BYTE } from "@plovent/query";
@@ -41,15 +40,6 @@ import {
 	DelayedEvaluationUnavailable,
 } from "./errors.ts";
 import { funnelsExtraction } from "./funnels.ts";
-import { LATE_DATA_MS } from "./late.ts";
-import {
-	metricsAnchor,
-	metricsCheckQuestion,
-	metricsExtraction,
-	metricsInterval,
-	metricsZone,
-	parseMetricsAlertConfig,
-} from "./metrics.ts";
 import {
 	hogqlConfigOrDefault,
 	type SqlResults,
@@ -67,7 +57,7 @@ import type {
 	InsightThreshold,
 	TrendsAlertConfig,
 } from "./types.ts";
-import { parseAlertCondition, validateAlertConfig } from "./validation.ts";
+import { validateAlertConfig } from "./validation.ts";
 
 /** What a check reads of an alert, as stored. */
 export interface EvaluatedAlert {
@@ -148,8 +138,6 @@ export type CheckOutcome = (
 export interface EvaluateOptions {
 	/** The project's time zone. */
 	timezone: string;
-	/** Now, epoch ms: the buckets a metrics check reads. The clock's unless given. */
-	now?: number;
 	/** How an SQL insight is asked; without it, its alerts cannot be checked here. */
 	askSql?: AskSql;
 	/** The project's daily budget for alert checks. */
@@ -349,7 +337,6 @@ async function checkAlertForInsight(
 		throw error;
 	}
 	if (facts.kind === "HogQLQuery") return checkSqlAlert(alert, insight, options, asking);
-	if (facts.kind === "MetricsQuery") return checkMetricsAlert(alert, insight, ask, options, asking);
 	return checkSeriesAlert(alert, insight, facts, ask, options, asking);
 }
 
@@ -398,63 +385,12 @@ async function checkSqlAlert(
 }
 
 /**
- * A metrics alert's check (`MetricsExtractor`): its trailing buckets asked,
- * the interval pinned, and the bucket settled 15 minutes (or the ongoing
- * one) read across every series; nothing asked where there are no bounds.
- * Detectors are refused before it, as PostHog refuses them.
+ * The question an SQL alert's check would ask now: what its write is priced
+ * on (§3.9). An SQL insight's SQL as saved; null for any other kind, which
+ * is not priced at writes.
  */
-async function checkMetricsAlert(
-	alert: EvaluatedAlert,
-	insight: EvaluatedInsight,
-	ask: AskQuestion,
-	options: EvaluateOptions,
-	asking: AskOptions,
-): Promise<AlertEvaluationResult> {
-	const threshold = alert.threshold as InsightThreshold | null;
-	if (!threshold || !threshold.bounds) return { value: 0, breaches: [] };
-	const condition = alert.condition as AlertCondition;
-	const config = parseMetricsAlertConfig(alert.config);
-	const now = options.now ?? Date.now();
-	const interval = metricsInterval(insight.question, now);
-	const anchor = metricsAnchor(
-		now,
-		interval,
-		metricsZone(insight.question, options.timezone),
-		config?.check_ongoing_interval === true,
-		LATE_DATA_MS,
-	);
-	const results = await asked(
-		ask,
-		metricsCheckQuestion(insight.question, anchor, interval, condition),
-		asking,
-	);
-	return evaluateThreshold(metricsExtraction(results, anchor), condition, threshold);
-}
-
-/**
- * The question an SQL or metrics alert's check would ask now: what its write
- * is priced on (§3.9). An SQL insight's SQL as saved; a metrics insight's
- * trailing buckets; null for any other kind, which is not priced at writes.
- */
-export function checkQuestionAt(
-	question: Record<string, unknown>,
-	alert: { condition: unknown; config: unknown },
-	now: number,
-	timezone: string,
-): Record<string, unknown> | null {
-	if (question.kind === "sql") return question;
-	if (question.kind !== "metrics") return null;
-	const config = parseMetricsAlertConfig(alert.config);
-	const condition = parseAlertCondition(alert.condition) ?? { type: "absolute_value" };
-	const interval = metricsInterval(question, now);
-	const anchor = metricsAnchor(
-		now,
-		interval,
-		metricsZone(question, timezone),
-		config?.check_ongoing_interval === true,
-		LATE_DATA_MS,
-	);
-	return metricsCheckQuestion(question, anchor, interval, condition);
+export function checkQuestionAt(question: Record<string, unknown>): Record<string, unknown> | null {
+	return question.kind === "sql" ? question : null;
 }
 
 /** A trend's or a funnel's check, PostHog's dispatcher for its two series kinds. */

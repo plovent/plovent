@@ -161,6 +161,9 @@ const HELD_DESCRIPTION = "Rule % holds cookieless visitors in its control";
 /** A breakdown's value where its property has none: PostHog's `BREAKDOWN_NULL_STRING_LABEL`. */
 export const BREAKDOWN_NULL_LABEL = "$$_posthog_breakdown_null_$$";
 
+/** PostHog's label for the values past the top ones: `BREAKDOWN_OTHER_STRING_LABEL`. */
+export const BREAKDOWN_OTHER_LABEL = "$$_posthog_breakdown_other_$$";
+
 /** A funnel's conversion window where none is set: three years, PostHog's. */
 export const FUNNEL_DEFAULT_WINDOW_S = 3 * 365 * 24 * 60 * 60;
 

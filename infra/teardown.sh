@@ -74,11 +74,6 @@ echo "  Pipeline        plovent_person_event_revenue_pipeline"
 echo "  Pipeline        plovent_session_replay_events_pipeline"
 echo "  Pipeline        plovent_console_logs_pipeline"
 echo "  Pipeline        plovent_heatmaps_pipeline"
-echo "  Pipeline        plovent_logs_pipeline"
-echo "  Pipeline        plovent_log_attributes_pipeline"
-echo "  Pipeline        plovent_metrics_pipeline"
-echo "  Pipeline        plovent_metric_attributes_pipeline"
-echo "  Pipeline        plovent_spans_pipeline"
 echo "  Sink            plovent_events_sink"
 echo "  Sink            plovent_person_overrides_sink"
 echo "  Sink            plovent_persons_sink"
@@ -91,11 +86,6 @@ echo "  Sink            plovent_person_event_revenue_sink"
 echo "  Sink            plovent_session_replay_events_sink"
 echo "  Sink            plovent_console_logs_sink"
 echo "  Sink            plovent_heatmaps_sink"
-echo "  Sink            plovent_logs_sink"
-echo "  Sink            plovent_log_attributes_sink"
-echo "  Sink            plovent_metrics_sink"
-echo "  Sink            plovent_metric_attributes_sink"
-echo "  Sink            plovent_spans_sink"
 echo "  Stream          plovent_events"
 echo "  Stream          plovent_person_overrides"
 echo "  Stream          plovent_persons"
@@ -108,12 +98,7 @@ echo "  Stream          plovent_person_event_revenue"
 echo "  Stream          plovent_session_replay_events"
 echo "  Stream          plovent_console_logs"
 echo "  Stream          plovent_heatmaps"
-echo "  Stream          plovent_logs"
-echo "  Stream          plovent_log_attributes"
-echo "  Stream          plovent_metrics"
-echo "  Stream          plovent_metric_attributes"
-echo "  Stream          plovent_spans"
-echo "  Catalog table   plovent.{events,person_overrides,persons,person_distinct_ids,groups,person_event_daily,event_counts_15m,person_event_first,person_event_revenue,session_replay_events,console_logs,heatmaps,logs,log_attributes,metrics,metric_attributes,spans}"
+echo "  Catalog table   plovent.{events,person_overrides,persons,person_distinct_ids,groups,person_event_daily,event_counts_15m,person_event_first,person_event_revenue,session_replay_events,console_logs,heatmaps}"
 echo "  R2 bucket       $BUCKET  (and everything in it)"
 echo
 echo "It leaves its backup's bucket, $BUCKET-backup, if it has one: what a teardown"
@@ -123,7 +108,7 @@ echo
 # The streams' names are every deployment's: one a config binds, by its id, is
 # a live deployment's on this account, and stays.
 echo "Checking that no Worker config here binds these streams..."
-for STREAM in plovent_events plovent_person_overrides plovent_persons plovent_person_distinct_ids plovent_groups plovent_person_event_daily plovent_event_counts_15m plovent_person_event_first plovent_person_event_revenue plovent_session_replay_events plovent_console_logs plovent_heatmaps plovent_logs plovent_log_attributes plovent_metrics plovent_metric_attributes plovent_spans; do
+for STREAM in plovent_events plovent_person_overrides plovent_persons plovent_person_distinct_ids plovent_groups plovent_person_event_daily plovent_event_counts_15m plovent_person_event_first plovent_person_event_revenue plovent_session_replay_events plovent_console_logs plovent_heatmaps; do
   for ID in $(npx wrangler pipelines streams get "$STREAM" --json 2>/dev/null | grep -oE '[0-9a-f]{32}' | sort -u || true); do
     [ "$ID" = "$ACCOUNT" ] && continue
     if BY="$(bound_by "$ID")"; then
@@ -193,16 +178,6 @@ echo "==> Pipeline: console_logs"
 npx wrangler pipelines delete plovent_console_logs_pipeline --force || true
 echo "==> Pipeline: heatmaps"
 npx wrangler pipelines delete plovent_heatmaps_pipeline --force || true
-echo "==> Pipeline: logs"
-npx wrangler pipelines delete plovent_logs_pipeline --force || true
-echo "==> Pipeline: log_attributes"
-npx wrangler pipelines delete plovent_log_attributes_pipeline --force || true
-echo "==> Pipeline: metrics"
-npx wrangler pipelines delete plovent_metrics_pipeline --force || true
-echo "==> Pipeline: metric_attributes"
-npx wrangler pipelines delete plovent_metric_attributes_pipeline --force || true
-echo "==> Pipeline: spans"
-npx wrangler pipelines delete plovent_spans_pipeline --force || true
 
 echo "==> Sink: events"
 npx wrangler pipelines sinks delete plovent_events_sink --force || true
@@ -228,16 +203,6 @@ echo "==> Sink: console_logs"
 npx wrangler pipelines sinks delete plovent_console_logs_sink --force || true
 echo "==> Sink: heatmaps"
 npx wrangler pipelines sinks delete plovent_heatmaps_sink --force || true
-echo "==> Sink: logs"
-npx wrangler pipelines sinks delete plovent_logs_sink --force || true
-echo "==> Sink: log_attributes"
-npx wrangler pipelines sinks delete plovent_log_attributes_sink --force || true
-echo "==> Sink: metrics"
-npx wrangler pipelines sinks delete plovent_metrics_sink --force || true
-echo "==> Sink: metric_attributes"
-npx wrangler pipelines sinks delete plovent_metric_attributes_sink --force || true
-echo "==> Sink: spans"
-npx wrangler pipelines sinks delete plovent_spans_sink --force || true
 
 echo "==> Stream: events"
 npx wrangler pipelines streams delete plovent_events --force || true
@@ -263,16 +228,6 @@ echo "==> Stream: console_logs"
 npx wrangler pipelines streams delete plovent_console_logs --force || true
 echo "==> Stream: heatmaps"
 npx wrangler pipelines streams delete plovent_heatmaps --force || true
-echo "==> Stream: logs"
-npx wrangler pipelines streams delete plovent_logs --force || true
-echo "==> Stream: log_attributes"
-npx wrangler pipelines streams delete plovent_log_attributes --force || true
-echo "==> Stream: metrics"
-npx wrangler pipelines streams delete plovent_metrics --force || true
-echo "==> Stream: metric_attributes"
-npx wrangler pipelines streams delete plovent_metric_attributes --force || true
-echo "==> Stream: spans"
-npx wrangler pipelines streams delete plovent_spans --force || true
 
 # The catalog holds the Iceberg metadata; the bucket holds the Parquet. Both go.
 #

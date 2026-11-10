@@ -158,8 +158,6 @@ import {
 	askErrorIssueReleases,
 } from "./issuepanels.ts";
 import { askErrorIssues, type IssueState } from "./errorissues.ts";
-import { askLogsCount, askLogsCountRanges, askLogsSparkline } from "./logs.ts";
-import { askMetricSamples, askMetrics } from "./metrics.ts";
 import { askExperiment, askExperimentExposures } from "./experiments.ts";
 import { askJourneys } from "./journeys.ts";
 import { askHeatmapEvents, askPageHeatmap, askScrollDepth } from "./heatmaps.ts";
@@ -306,18 +304,6 @@ const KINDS = new Set([
 	"error_issue_breakdowns",
 	"error_issue_releases",
 	"error_issue_correlation",
-	"logs",
-	"logs_count",
-	"logs_sparkline",
-	"logs_count_ranges",
-	"metrics",
-	"metric_samples",
-	"traces",
-	"spans",
-	"trace",
-	"spans_count",
-	"spans_sparkline",
-	"spans_duration_histogram",
 	"events",
 	"persons",
 	"recordings",
@@ -367,22 +353,6 @@ export function questionScope(question: QuestionInput): Scope {
 		case "scroll_depth":
 		case "heatmap_events":
 			return "heatmap:read";
-		case "logs":
-		case "logs_count":
-		case "logs_sparkline":
-		case "logs_count_ranges":
-			return "logs:read";
-		case "metrics":
-		case "metric_samples":
-			return "metrics:read";
-		case "traces":
-		case "spans":
-		case "trace":
-		case "spans_count":
-		case "spans_sparkline":
-		case "spans_duration_histogram":
-			// A span's attributes are whatever its service wrote: PostHog's scope for them (§5.38).
-			return "tracing:read";
 		case "error_issues":
 		case "error_issue_breakdowns":
 		case "error_issue_releases":
@@ -409,9 +379,8 @@ export function questionScope(question: QuestionInput): Scope {
 
 /**
  * The questions answered whole: the lists answer a page at a time
- * (`lists.ts`), and AI observability's, the traces', `web_ai_bots` and
- * `web_vitals` are answered by `aitraces.ts`, `traces.ts`, `aibots.ts` and
- * `webvitals.ts`, which the router
+ * (`lists.ts`), and AI observability's, `web_ai_bots` and `web_vitals` are
+ * answered by `aitraces.ts`, `aibots.ts` and `webvitals.ts`, which the router
  * asks.
  */
 export type WholeQuestion = Exclude<
@@ -422,13 +391,6 @@ export type WholeQuestion = Exclude<
 			| "persons"
 			| "recordings"
 			| "actors"
-			| "logs"
-			| "traces"
-			| "spans"
-			| "trace"
-			| "spans_count"
-			| "spans_sparkline"
-			| "spans_duration_histogram"
 			| "ai_traces"
 			| "ai_trace"
 			| "ai_sessions"
@@ -480,16 +442,6 @@ export async function ask(question: WholeQuestion, answering: Answering): Promis
 			return askErrorIssueReleases(question, answering);
 		case "error_issue_correlation":
 			return askErrorIssueCorrelation(question, answering);
-		case "logs_count":
-			return askLogsCount(question, answering);
-		case "logs_sparkline":
-			return askLogsSparkline(question, answering);
-		case "logs_count_ranges":
-			return askLogsCountRanges(question, answering);
-		case "metrics":
-			return askMetrics(question, answering);
-		case "metric_samples":
-			return askMetricSamples(question, answering);
 	}
 }
 

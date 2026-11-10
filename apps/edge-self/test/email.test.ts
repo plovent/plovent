@@ -2,8 +2,8 @@
  * Email destinations through the Email Service binding in workerd
  * (miniflare's `send_email`, which checks a message as the binding does and
  * keeps it): `EMAIL_FROM` read, email off without the binding or a sender,
- * and a destination's run sending its message through the binding — a logs
- * alert's notice to the destination's own recipients — or failing, saying
+ * and a destination's run sending its message through the binding — an
+ * insight alert's notice to the destination's own recipients — or failing, saying
  * so, where the binding refuses a recipient.
  */
 
@@ -12,7 +12,7 @@ import {
 	type EmailSender,
 	type Invocation,
 	internalEventGlobals,
-	LOGS_ALERT_NOTICES,
+	INSIGHT_ALERT_NOTICES,
 	type NoticeSpec,
 	noticeFunction,
 	type RunnableFunction,
@@ -24,14 +24,14 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { emailSenderOf, senderOf } from "../src/email.ts";
 
-const FIRING = LOGS_ALERT_NOTICES[0] as NoticeSpec;
+const FIRING = INSIGHT_ALERT_NOTICES[0] as NoticeSpec;
 
-/** A logs alert's email destination, saved as the API saves it. */
+/** An insight alert's email destination, saved as the API saves it. */
 function destination(addresses: string[]): RunnableFunction {
 	const made = noticeFunction(
 		FIRING,
 		{ type: "email", email_addresses: addresses },
-		{ name: "Checkout errors", properties: [] },
+		{ name: "Signups", properties: [] },
 	);
 	const template = templateById(made.template_id);
 	if (!template) throw new Error("no email template");
@@ -58,11 +58,9 @@ function firing(): Invocation {
 		{
 			event: FIRING.event_id,
 			properties: {
-				alert_name: "Checkout errors",
-				result_count: 120,
-				window_minutes: 5,
-				threshold_operator: "above",
-				threshold_count: 100,
+				alert_name: "Signups",
+				insight_name: "Daily signups",
+				breaches: "The insight value (12) is less than lower threshold (50)",
 			},
 		},
 		Date.UTC(2026, 9, 21),

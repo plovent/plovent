@@ -1296,7 +1296,6 @@ export class AlertBook {
 				const held = facts
 					? lateDataHold({
 							insight: facts,
-							question: insight?.question ?? {},
 							config: alert.config,
 							condition: alert.condition,
 							detector: alert.detector_config !== null,
@@ -1773,8 +1772,10 @@ export {
 	insightFacts,
 	isAlertable,
 	isAlertCalculationInterval,
+	MAX_DESTINATION_IDS_PER_DELETE,
 	MAX_EVALUATION_DELAY_INTERVALS,
 	QuestionUnanswered,
+	redactWebhookUrl,
 	type ScheduleRestriction,
 	scheduleZone,
 	simulateDetectorOnInsight,

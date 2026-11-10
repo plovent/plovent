@@ -196,8 +196,6 @@ import {
 	type AlertView,
 	checkQuestionAt,
 	type LibraryClient,
-	type LogsAlertCountRequest,
-	type LogsAlertCountResult,
 	type Writer,
 } from "@plovent/library";
 import {
@@ -234,7 +232,6 @@ import {
 	createAlert,
 	deleteAlert,
 	listAlerts,
-	metricsAlertsServed,
 	type Priced,
 	pricedAtWrite,
 	questionOfWrite,
@@ -347,57 +344,8 @@ import { groupTypesOf, namesGroupTypes } from "./groups.ts";
 import { checkBehaviour, readFilters } from "./filters.ts";
 import { flagJson } from "./flagjson.ts";
 import { askActors, askEvents, askPersons, askRecordings } from "./lists.ts";
-import { askLogs, hasLogs, logAttributes, logValues } from "./logs.ts";
-import {
-	changesLogsIntake,
-	createLogsRule,
-	deleteLogsRule,
-	forgetLogsSettings,
-	listLogsRules,
-	logsRule,
-	logsSettingsChange,
-	maxRetentionDaysOf,
-	reorderLogsRules,
-	updateLogsRule,
-} from "./logs-rules.ts";
-import {
-	countLogsAlerts,
-	createLogsAlert,
-	createLogsAlertDestination,
-	deleteLogsAlert,
-	deleteLogsAlertDestinations,
-	listLogsAlerts,
-	logsAlertAt,
-	logsAlertEvents,
-	logsAlertMaxBytes,
-	type LogsAlertsContext,
-	resetLogsAlert,
-	simulateLogsAlertHistory,
-	updateLogsAlert,
-} from "./logs-alerts.ts";
-import {
-	askSpans,
-	askSpansCount,
-	askSpansDurationHistogram,
-	askSpansSparkline,
-	askTrace,
-	askTraces,
-	hasSpans,
-	traceAttributes,
-	traceServices,
-	traceValues,
-} from "./traces.ts";
 import { askAiSessions, askAiTrace, askAiTraces, askAiUsers } from "./aitraces.ts";
 import { askAiEvaluationRuns, askAiEvaluationSummary } from "./aievaluations.ts";
-import {
-	hasMetrics,
-	metricAttributes,
-	metricAttributeValues,
-	metricNames,
-	metricsOverview,
-	metricValues,
-	metricValuesBatch,
-} from "./metrics.ts";
 import {
 	getRecording,
 	issueRecordings,
@@ -430,7 +378,6 @@ import {
 	ArchivedResponseRequest,
 	FeatureChange,
 	FeatureRequest,
-	MetricValuesBatch,
 	Sql,
 	SurveyChange,
 	SurveyRequest,
@@ -654,12 +601,8 @@ export interface ApiEnv {
 	QUERY_CACHE_VERIFY_FRACTION?: string | number;
 	/** The deployment's public origin, which destinations' globals link to. */
 	PUBLIC_URL?: string;
-	/** The most days any log record is kept, a project's or a rule's: 30 unless set (§5.23). */
-	LOGS_MAX_RETENTION_DAYS?: string | number;
 	/** The most a project's skills' distinct bodies and files may hold, in bytes: 1 GiB unless set (§5.44). */
 	SKILLS_MAX_BYTES?: string | number;
-	/** The most one logs alert's check may read, in bytes: 5 GiB unless set, PostHog's (§5.41). */
-	LOGS_ALERT_MAX_BYTES?: string | number;
 	/** `off`: no agent writes flags or experiments anywhere in the deployment (§5.45). */
 	AGENT_WRITES?: string;
 	/** Views a minute of one share link in each location: 1,200 unless set; false for none (§5.47). */
@@ -1415,74 +1358,6 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 					: [],
 			),
 		),
-	logAttributes: async (a) => json(await logAttributes(a.url, answering(a.env, a.options, a.now))),
-	logValues: async (a) => json(await logValues(a.url, answering(a.env, a.options, a.now))),
-	hasLogs: async (a) => json(await hasLogs(answering(a.env, a.options, a.now))),
-	listLogsSamplingRules: (a) => listLogsRules(a, "sampling"),
-	createLogsSamplingRule: async (a) => createLogsRule(a, "sampling", await readBody(a.request)),
-	reorderLogsSamplingRules: async (a) => reorderLogsRules(a, "sampling", await readBody(a.request)),
-	logsSamplingRule: (a) => logsRule(a, "sampling"),
-	updateLogsSamplingRule: async (a) => updateLogsRule(a, "sampling", await readBody(a.request)),
-	deleteLogsSamplingRule: (a) => deleteLogsRule(a, "sampling"),
-	listLogsRetentionRules: (a) => listLogsRules(a, "retention"),
-	createLogsRetentionRule: async (a) => createLogsRule(a, "retention", await readBody(a.request)),
-	reorderLogsRetentionRules: async (a) =>
-		reorderLogsRules(a, "retention", await readBody(a.request)),
-	logsRetentionRule: (a) => logsRule(a, "retention"),
-	updateLogsRetentionRule: async (a) => updateLogsRule(a, "retention", await readBody(a.request)),
-	deleteLogsRetentionRule: (a) => deleteLogsRule(a, "retention"),
-	// Logs alerts (§5.41): kept in the library object, checked by the LOGS_ALERT_CHECKS Workflow.
-	listLogsAlerts: async (a) => json(await listLogsAlerts(logsAlertsOf(a), a.url)),
-	createLogsAlert: async (a) =>
-		json(await createLogsAlert(logsAlertsOf(a), await readBody(a.request)), 201),
-	simulateLogsAlert: async (a) => {
-		logsAlertsOf(a);
-		return json(await simulateLogsAlertHistory(metered(a), await readBody(a.request)));
-	},
-	logsAlert: async (a) => json(await logsAlertAt(logsAlertsOf(a), a.id)),
-	updateLogsAlert: async (a) =>
-		json(await updateLogsAlert(logsAlertsOf(a), a.id, await readBody(a.request))),
-	deleteLogsAlert: async (a) => {
-		const swept = await deleteLogsAlert(logsAlertsOf(a), a.id);
-		if (swept > 0) await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
-		return new Response(null, { status: 204 });
-	},
-	logsAlertEvents: async (a) => json(await logsAlertEvents(logsAlertsOf(a), a.id, a.url)),
-	resetLogsAlert: async (a) => json(await resetLogsAlert(logsAlertsOf(a), a.id)),
-	createLogsAlertDestination: {
-		holding: async (a) => {
-			const made = await createLogsAlertDestination(
-				{ ...logsAlertsOf(a), review: destinationReview(a) },
-				a.id,
-				await readBody(a.request),
-			);
-			await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
-			return json(made, 201);
-		},
-	},
-	deleteLogsAlertDestinations: async (a) => {
-		await deleteLogsAlertDestinations(logsAlertsOf(a), a.id, await readBody(a.request));
-		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
-		return new Response(null, { status: 204 });
-	},
-	metricNames: async (a) => json(await metricNames(a.url, answering(a.env, a.options, a.now))),
-	metricValues: async (a) => json(await metricValues(a.url, answering(a.env, a.options, a.now))),
-	metricValuesBatch: async (a) => {
-		const parsed = v.safeParse(MetricValuesBatch, await readBody(a.request));
-		if (!parsed.success) throw problemOf(parsed.issues, "a batch of metric names");
-		return json(await metricValuesBatch(parsed.output, answering(a.env, a.options, a.now)));
-	},
-	metricAttributes: async (a) =>
-		json(await metricAttributes(a.url, answering(a.env, a.options, a.now))),
-	metricAttributeValues: async (a) =>
-		json(await metricAttributeValues(a.url, answering(a.env, a.options, a.now))),
-	metricsOverview: async (a) => json(await metricsOverview(answering(a.env, a.options, a.now))),
-	hasMetrics: async (a) => json(await hasMetrics(answering(a.env, a.options, a.now))),
-	traceAttributes: async (a) =>
-		json(await traceAttributes(a.url, answering(a.env, a.options, a.now))),
-	traceValues: async (a) => json(await traceValues(a.url, answering(a.env, a.options, a.now))),
-	traceServices: async (a) => json(await traceServices(a.url, answering(a.env, a.options, a.now))),
-	hasSpans: async (a) => json(await hasSpans(answering(a.env, a.options, a.now))),
 	query: choosing({
 		read: async (a) => readQuestion(await readBody(a.request)),
 		// Counts need `query:read`; rows are data, and need their own.
@@ -1493,18 +1368,6 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			if (question.kind === "heatmap_events") need(a.caller, "event:read");
 			const asking = await prepared(a, question);
 			if (question.kind === "events") return askEvents(question, asking);
-			if (question.kind === "logs") return askLogs(question, asking);
-			// Traces' (§5.38): answered by `traces.ts`, `spans` streamed, as `logs` is.
-			if (question.kind === "spans") return askSpans(question, asking);
-			if (question.kind === "traces") return json(await askTraces(question, asking));
-			if (question.kind === "trace") return json(await askTrace(question, asking));
-			if (question.kind === "spans_count") return json(await askSpansCount(question, asking));
-			if (question.kind === "spans_sparkline") {
-				return json(await askSpansSparkline(question, asking));
-			}
-			if (question.kind === "spans_duration_histogram") {
-				return json(await askSpansDurationHistogram(question, asking));
-			}
 			if (question.kind === "persons") return askPersons(question, asking);
 			if (question.kind === "actors") {
 				// Their recordings are recordings: the scope that reads them, where the deployment records.
@@ -1849,7 +1712,6 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	listInsights: async (a) => json(await listInsights(libraryOf(a), a.url, clockOf(a))),
 	createInsight: async (a) => {
 		const body = await readBody(a.request);
-		refuseParkedInsight(a, body);
 		return json(
 			insightJson(await createInsight(libraryOf(a), body, libraryWriterOf(a), insightSqlReader(a))),
 			201,
@@ -1858,7 +1720,6 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	insight: async (a) => json(insightJson(await insightAt(libraryOf(a), a.id))),
 	updateInsight: async (a) => {
 		const body = await readBody(a.request);
-		refuseParkedInsight(a, body);
 		await refuseUnlessAgentMade(a, "insight");
 		// Its alerts go with it, or with a question none can watch, and its subscriptions with it
 		// deleted: their destinations too (§5.29, §5.40).
@@ -2040,11 +1901,10 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		// Making one asks its question at every check: what the question needs, the token needs.
 		scope: (read) => savedQuestionScope(read.question),
 		handle: async (a, read) => {
-			metricsAlertsServed(alertsServing(a), read.question);
 			const library = libraryOf(a);
 			// A limited credential's alerts are held to agents' own limits too.
 			const caps = await alertCapsOf(a);
-			// An SQL or metrics alert is priced as its check would be now, refused over budget before it is kept.
+			// An SQL alert is priced as its check would be now, refused over budget before it is kept.
 			const estimate = pricedAtWrite(read.question)
 				? await alertWriteEstimate(
 						a,
@@ -2065,7 +1925,6 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		read: async (a) => readSimulation(libraryOf(a), await readBody(a.request)),
 		scope: (read) => savedQuestionScope(read.insight.question),
 		handle: async (a, read) => {
-			metricsAlertsServed(alertsServing(a), read.insight.question);
 			const asking = answering(a.env, a.options, a.now);
 			return json(
 				await simulateAlert(
@@ -2087,7 +1946,6 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		},
 		scope: (read) => savedQuestionScope(read.question),
 		handle: async (a, read) => {
-			metricsAlertsServed(alertsServing(a), read.question);
 			await refuseUnlessAgentMade(a, "alert");
 			const library = libraryOf(a);
 			const caps = await alertCapsOf(a);
@@ -3280,16 +3138,6 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		const change = changesReplay(revenue)
 			? withReplayKept(revenue, await flagsOf(a).projectSettings())
 			: revenue;
-		// Logs' period: a tier under the deployment's cap, changed once a day (§5.23).
-		const logsKept =
-			parsed.output.logs_retention_days === undefined
-				? {}
-				: logsSettingsChange(
-						parsed.output,
-						await flagsOf(a).projectSettings(),
-						a.now(),
-						maxRetentionDaysOf(a.env),
-					);
 		const agentsKept = parsed.output.agent_writes
 			? {
 					agent_writes: agentWritesOf({
@@ -3335,11 +3183,10 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 				}
 			: {};
 		const changed = await flagsOf(a).changeProjectSettings(
-			{ ...change, ...logsKept, ...agentsKept, ...guardsKept, ...callsKept },
+			{ ...change, ...agentsKept, ...guardsKept, ...callsKept },
 			a.now(),
 		);
 		if ("refused" in changed) throw refused(changed.refused);
-		if (changesLogsIntake(parsed.output)) await forgetLogsSettings(a);
 		// Destinations leaving out test accounts compile the filters for them.
 		const refreshing =
 			parsed.output.test_account_filters !== undefined &&
@@ -3664,7 +3511,7 @@ async function answer(operation: Operation, asked: Asked, seen?: RouteSeen): Pro
 				...(asked.options.internalEvents ? { notify: notifyOf(asked) } : {}),
 				...(asked.options.library
 					? {
-							alertName: alertNameOf(asked.options.library, asked.now),
+							alertName: alertNameOf(asked.options.library),
 							insightName: insightNameOf(asked.options.library),
 							dashboardName: dashboardNameOf(asked.options.library),
 						}
@@ -3681,13 +3528,11 @@ async function answer(operation: Operation, asked: Asked, seen?: RouteSeen): Pro
 	}
 }
 
-/** An alert's name, an insight alert's or a logs alert's, for a change request to say which it is for. */
+/** An alert's name, for a change request to say which it is for. */
 const alertNameOf =
-	(library: LibraryClient, now: () => number) =>
-	async (id: string, logs: boolean): Promise<string | null> =>
-		logs
-			? ((await library.logsAlert(id, now()))?.alert.name ?? null)
-			: ((await library.alert(id))?.alert.name ?? null);
+	(library: LibraryClient) =>
+	async (id: string): Promise<string | null> =>
+		(await library.alert(id))?.alert.name ?? null;
 
 /** An insight's name, or what a client derived for it, by its id or short id: what a change request is for. */
 const insightNameOf =
@@ -4224,13 +4069,6 @@ export async function askSaved(
 		question.kind === "persons" ||
 		question.kind === "recordings" ||
 		question.kind === "actors" ||
-		question.kind === "logs" ||
-		question.kind === "traces" ||
-		question.kind === "spans" ||
-		question.kind === "trace" ||
-		question.kind === "spans_count" ||
-		question.kind === "spans_sparkline" ||
-		question.kind === "spans_duration_histogram" ||
 		question.kind === "ai_traces" ||
 		question.kind === "ai_trace" ||
 		question.kind === "ai_sessions" ||
@@ -4415,62 +4253,6 @@ function subscriptionsOf(
 			return typeof estimate === "number" ? estimate : null;
 		},
 		meter: a.store ? meterOf(a.env, a.caller, a.store, a.now(), a.options.waitUntil) : undefined,
-	};
-}
-
-/**
- * A tick's logs alerts counted outside a request (§5.41), as their
- * Workflow counts them: one query priced and read as a logs question, as
- * the project, no token's hour metered but the project's daily budget for
- * alert checks held to, each read told.
- */
-export async function askLogsAlertCounts(
-	env: ApiEnv,
-	options: ApiOptions,
-	requests: readonly LogsAlertCountRequest[],
-	now: number,
-	checking: CheckAsking = {},
-): Promise<LogsAlertCountResult[]> {
-	const meter = checkMeter(checking);
-	const asking = {
-		...answering(env, options, options.now ?? Date.now),
-		...(meter ? { meter } : {}),
-	};
-	return countLogsAlerts(
-		asking,
-		requests,
-		now,
-		logsAlertMaxBytes(env.LOGS_ALERT_MAX_BYTES),
-		(work) => heldToBudget(checking, work),
-	);
-}
-
-/**
- * What a logs alert route is answered with (§5.41): the project's library
- * object, its flags object and what writes its functions where bound, who
- * asks and when, and its questions, to price a write's check.
- */
-function logsAlertsOf(a: Asked): LogsAlertsContext {
-	if (!a.options.library || a.options.alerts?.logs !== true) {
-		throw notConfigured(
-			"logs alerts need the LIBRARY Durable Object and the LOGS_ALERT_CHECKS Workflow, which this deployment has not bound",
-		);
-	}
-	let pricing: Answering | undefined;
-	try {
-		pricing = answering(a.env, a.options, a.now);
-	} catch {
-		// Without R2 SQL a write is not priced.
-		pricing = undefined;
-	}
-	return {
-		library: a.options.library,
-		flags: a.options.flags,
-		destinations: a.options.destinations,
-		by: a.caller.id,
-		now: a.now(),
-		maxBytes: logsAlertMaxBytes(a.env.LOGS_ALERT_MAX_BYTES),
-		pricing,
 	};
 }
 
@@ -4906,14 +4688,6 @@ async function project({ env, options, caller, store, project: chosen }: Asked) 
 			// Surveys and early access features (§5.19, §5.20): kept in the flags object.
 			surveys: options.flags !== undefined && on("surveys"),
 			early_access_features: options.flags !== undefined && on("early_access_features"),
-			// OpenTelemetry's logs, metrics and traces (§5.23, §5.24, §5.38), asked as questions.
-			logs: query && on("logs"),
-			metrics: query && on("metrics"),
-			tracing: query && on("tracing"),
-			// Logs' drop, sampling and retention rules (§5.23): kept in the flags object.
-			logs_rules: options.flags !== undefined && on("logs"),
-			// Logs alerts (§5.41): kept in the library object, checked by the LOGS_ALERT_CHECKS Workflow.
-			logs_alerts: options.library !== undefined && options.alerts?.logs === true && on("logs"),
 			// AI observability's trace views (§5.34), over the `$ai_*` events.
 			ai_observability: query && on("ai_observability"),
 			// Prompts (§5.42): kept in the library object, and fetched by PostHog's SDKs.
@@ -5484,18 +5258,6 @@ function shareLinkOf(a: Unauthenticated): sharing.LinkContext {
 	};
 }
 
-/** An insight saved with a parked product's question, such as `metrics`, refused as asking it is (§3.12). */
-function refuseParkedInsight(a: Asked, body: unknown): void {
-	const kind = (body as { question?: { kind?: unknown } } | null)?.question?.kind;
-	if (typeof kind === "string") refuseParked(a.options.products, kindProduct(kind));
-}
-
-/** What alerts are served with: metrics alerts only where metrics are offered (§3.12). */
-function alertsServing(a: Asked): AlertsDeps | undefined {
-	const { alerts, products } = a.options;
-	return alerts && !offers(products, "metrics") ? { ...alerts, metrics: false } : alerts;
-}
-
 /**
  * What a skill route is answered with (§5.44): the project's library object,
  * who writes, its cap, and whether the caller reads the project's skills — as
@@ -5523,7 +5285,7 @@ const promptsOf = (a: Asked): promptsApi.PromptsContext => ({
 });
 
 /**
- * An SQL or metrics alert's write priced as its check would be now (§5.29,
+ * An SQL alert's write priced as its check would be now (§5.29,
  * §3.9): its question dry-run as the project; refused over what one question
  * may read; null where pricing cannot be made here (no manifests).
  */
@@ -5532,7 +5294,7 @@ async function alertWriteEstimate(
 	view: AlertView,
 ): Promise<ReturnType<typeof checkEstimateJson> | null> {
 	const { alert, insight } = view;
-	const asked = checkQuestionAt(currentQuestion(insight.question), alert, a.now(), zoneOf(a.env));
+	const asked = checkQuestionAt(currentQuestion(insight.question));
 	if (!asked) return null;
 	let answer: unknown;
 	try {
@@ -5833,7 +5595,6 @@ async function answerPrivacyNotice(a: Unauthenticated): Promise<Response> {
 		facts: options.privacy ?? NO_PRIVACY_FACTS,
 		offered: {
 			errors: options.issues !== undefined,
-			logs: offers(options.products, "logs"),
 			surveys: options.flags !== undefined && offers(options.products, "surveys"),
 		},
 		destinations: [...new Set(destinations)],
@@ -6167,17 +5928,12 @@ async function replayRequest(a: Asked, request: ChangeRequest, dryRun: boolean):
 		headers: call.headers,
 		...(call.body === null ? {} : { body: call.body }),
 	});
-	// What the call alone is granted, approved: a logs alert's destination's `logs:write` (§5.45).
-	const granted = dryRun ? [] : (approvals.GRANTED_ON_APPROVAL[request.operation] ?? []);
 	const asked: Asked = {
 		...a,
 		request: replay,
 		url,
 		id: found.id,
 		ids: found.ids,
-		...(granted.length > 0
-			? { caller: { ...a.caller, scopes: [...new Set([...a.caller.scopes, ...granted])] } }
-			: {}),
 		...(dryRun ? {} : { approval: { request: request.id } }),
 	};
 	try {
