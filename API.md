@@ -13553,9 +13553,12 @@ each issue's latest occurrence was.
     to 1,000 objects in all, one per distinct id; `objects_left` counts the
     rest. The queue's alarm wipes those, 1,000 an invocation, each marked
     once wiped so a page done twice changes nothing. In the
-    60,000-id test, 59 alarms took them. At the 235 ms a Durable Object call
-    took from a Worker, measured for ingest, 32 at a time, that is about
-    7 seconds a page and 7 minutes for 60,000: unmeasured live.
+    60,000-id test, 59 alarms took them. Measured live on a person of 2,746
+    ids (2026-11-10, `scripts/measure-wipes.ts`) **[M]**: the route answered
+    in 39 s, its 1,000 objects and the hiding; the alarm's first page of
+    1,000 took 5 to 10 s, its second, of 746, 23 to 28 s, and every object
+    was wiped 98 s after the route answered. At 5 to 28 s a page, 60,000
+    take 5 to 28 minutes.
   - this location's cache forgets 500 of their distinct ids at once; the
     others expire within its 5 minutes, as every other location's do;
   - the hiding holds at once, whatever their number: their ids go to Basin
