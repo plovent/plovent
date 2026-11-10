@@ -26,6 +26,8 @@ export type Answer = (sent: Sent) => Response | undefined | Promise<Response | u
 const DISCOVERY = {
 	project: { id: "shop", name: "Shop" },
 	projects: [{ id: "shop", name: "Shop", token: "phc_shop" }],
+	// Who's asking, as discovery always says: a maker's id that's theirs reads "You".
+	token: { id: "oauth:me" },
 };
 
 /** Lets the stand-in answer and React render what it said. */
