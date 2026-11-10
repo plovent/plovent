@@ -115,7 +115,7 @@ export const ERASURE_PAGE = 10_000;
 /**
  * Objects one alarm wipes: a call each, a tenth of the `SUBREQUESTS` the
  * alarm may make, and seconds of its 15 minutes at `WIPE_CONCURRENCY`:
- * measured on plovent-test, 5 to 28 s a page (`scripts/measure-wipes.ts`).
+ * measured on plovent-test, 39 to 51 s a page of 1,000 (`scripts/measure-wipes.ts`).
  */
 export const WIPE_PAGE = 1_000;
 
