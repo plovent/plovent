@@ -30,7 +30,7 @@ import { SET_UP, notSetUp } from "./owner-link.ts";
 import { parseProjects } from "./projects.ts";
 import { change, changesOf, isChangeCall } from "./changes.ts";
 import { isProxySecretsCall, proxySecrets } from "./proxy-secrets.ts";
-import { parseScopes } from "./scopes.ts";
+import { capOf } from "./scopes.ts";
 
 const TOKEN_SECONDS = 300;
 /** Where the app's calls go: this origin's `/v0`, where the app asks by default. */
@@ -64,7 +64,7 @@ type User = { id: string; name: string; scopes?: string; projects?: unknown };
 
 /** The person's reads: what of their cap the app may ask with. */
 const readsOf = (user: User) =>
-	parseScopes(user.scopes).filter((scope) => (READ_SCOPES as readonly string[]).includes(scope));
+	capOf(user.scopes).filter((scope) => (READ_SCOPES as readonly string[]).includes(scope));
 
 /** A token for the person, for the app's calls alone. */
 async function appToken(env: Env, auth: Auth, user: User): Promise<string> {

@@ -24,7 +24,7 @@ import type { Env } from "./env.ts";
 import { escape, page } from "./pages.ts";
 import { SET_UP, notSetUp } from "./owner-link.ts";
 import { parseProjects } from "./projects.ts";
-import { FULL, parseScopes } from "./scopes.ts";
+import { capOf, FULL } from "./scopes.ts";
 import { recheckSignedIn } from "./token-sign-in.ts";
 
 /**
@@ -165,7 +165,7 @@ async function approvalToken(
 	user: User,
 	needs: readonly string[] = [],
 ): Promise<string> {
-	const may = new Set(parseScopes(user.scopes));
+	const may = new Set(capOf(user.scopes));
 	const projects = parseProjects(user.projects);
 	const now = Math.floor(Date.now() / 1000);
 	const { token } = await auth.api.signJWT({

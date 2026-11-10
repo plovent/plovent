@@ -76,6 +76,20 @@ export const parseScopes = (text: unknown): string[] =>
 	typeof text === "string" ? text.split(/\s+/).filter(Boolean) : [];
 
 /**
+ * A person's cap as it stands today. A cap is stored as the scopes it held
+ * when it was given, so a scope added since reaches no one; but a cap
+ * holding everything, full access and the app's own writes, which only
+ * `*` gives (`admin`, `all_access`, the owner's link), holds every scope
+ * there is now too. Without it the owner's account, made before
+ * `error_tracking:write` was offered, could never triage an issue in the app.
+ */
+export function capOf(text: unknown): string[] {
+	const held = parseScopes(text);
+	const everything = held.includes(FULL) && APP_WRITES.every((scope) => held.includes(scope));
+	return everything ? [...new Set([...held, ...CAP_SCOPES])] : held;
+}
+
+/**
  * Scopes and presets (`packages/api/src/scopes.ts`) as what a cap holds:
  * each scope OAuth offers as itself, each preset as what it covers of them,
  * so `editor` and `admin` give the analyst's reads and the writes OAuth

@@ -46,7 +46,9 @@ page, `/approve`, is here too (API.md §5.45).
   signs someone in; the ID token is checked against Access's JWKS.
 - **The owner's link**: the install's done screen asks `POST
   /api/auth/owner-link` with `ADMIN_TOKEN` as the person opens their
-  dashboard, making the deployment's first account, holding everything, for
+  dashboard, making the deployment's first account, holding everything (a
+  cap of full access and the app's own writes holds every scope added
+  since too: `capOf`, `src/scopes.ts`), for
   the email they signed in to Cloudflare with, and a link to `/welcome` that
   signs in once, within fifteen minutes. Its code rides in the fragment and
   is kept only as its hash. There they add a passkey or a password

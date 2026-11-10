@@ -13,9 +13,10 @@ import { DESCRIPTIONS, PRESETS } from "@plovent/api/scopes";
 import {
 	API_SCOPES,
 	APP_WRITES,
+	capOf,
 	FULL,
-	OFFLINE,
 	oauthScopes,
+	OFFLINE,
 	parseScopes,
 	WRITES,
 } from "./scopes.ts";
@@ -275,7 +276,7 @@ export async function consent(request: Request, env: Env, auth: Auth): Promise<R
 			"Unknown client",
 			`<h1>Unknown client</h1><p class="lead">This request names no client this server knows.</p>`,
 		);
-	const allowed = new Set(parseScopes((session.user as { scopes?: string }).scopes));
+	const allowed = new Set(capOf((session.user as { scopes?: string }).scopes));
 	const requested = parseScopes(url.searchParams.get("scope"));
 	// A parked product's scopes open nothing here: shown, and not grantable.
 	const supported = await supportedScopes(env);
@@ -444,9 +445,7 @@ ${SET_PASSWORD}`,
 export async function account(request: Request, auth: Auth): Promise<Response> {
 	const session = await auth.api.getSession({ headers: request.headers });
 	if (!session) return Response.redirect(new URL("/sign-in", request.url).toString(), 302);
-	const scopes = parseScopes((session.user as { scopes?: string }).scopes).filter(
-		(s) => s !== OFFLINE,
-	);
+	const scopes = capOf((session.user as { scopes?: string }).scopes).filter((s) => s !== OFFLINE);
 	const projects = parseProjects((session.user as { projects?: unknown }).projects);
 	// People signed in as a token sign in again with it; anyone else, by their own ways in.
 	const asToken = signedInTokenOf(session.user.email) !== null;

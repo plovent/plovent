@@ -32,7 +32,7 @@ import type { Env } from "./env.ts";
 import { escape, page } from "./pages.ts";
 import { SET_UP, notSetUp } from "./owner-link.ts";
 import { describeProjects, parseProjects } from "./projects.ts";
-import { parseScopes } from "./scopes.ts";
+import { capOf } from "./scopes.ts";
 
 /** What watching a recording needs: in the person's cap, and so in their token. */
 export const RECORDING_SCOPE = "session_recording:read";
@@ -183,7 +183,7 @@ async function viewer(
 	}
 	const user = session.user as User;
 	const signedIn = `<p class="muted">Signed in as ${escape(user.name)}. <a href="/account">Your account</a></p>`;
-	if (!parseScopes(user.scopes).includes(RECORDING_SCOPE)) {
+	if (!capOf(user.scopes).includes(RECORDING_SCOPE)) {
 		const detail = `watching a recording needs \`${RECORDING_SCOPE}\`, which your sign-in may not grant`;
 		return {
 			refused: asJson

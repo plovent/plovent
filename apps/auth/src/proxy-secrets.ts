@@ -28,7 +28,7 @@ import { type Auth, BASE_PATH, tokenFinder } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { notSetUp } from "./owner-link.ts";
 import { parseProjects } from "./projects.ts";
-import { APP_WRITES, parseScopes } from "./scopes.ts";
+import { APP_WRITES, capOf } from "./scopes.ts";
 import { recheckSignedIn } from "./token-sign-in.ts";
 
 const TOKEN_SECONDS = 300;
@@ -61,7 +61,7 @@ const refusal = (status: number, code: string, detail: string, headers = {}) =>
 
 /** Whether the person's own scopes hold what managing proxy secrets needs. */
 export const managesProxySecrets = (user: Pick<User, "scopes">) => {
-	const held = parseScopes(user.scopes);
+	const held = capOf(user.scopes);
 	return APP_WRITES.every((scope) => held.includes(scope));
 };
 

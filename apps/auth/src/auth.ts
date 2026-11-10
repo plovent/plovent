@@ -44,7 +44,7 @@ import type { Env } from "./env.ts";
 import { fetchClientMetadataResource } from "./network.ts";
 import { mailerOf } from "./notify.ts";
 import { parseProjects } from "./projects.ts";
-import { API_SCOPES, parseScopes, SCOPES } from "./scopes.ts";
+import { API_SCOPES, capOf, SCOPES } from "./scopes.ts";
 import {
 	recheckSignedIn,
 	refusalOf,
@@ -247,7 +247,7 @@ export function authOptions(env: Env, discovery?: AccessDiscovery | null) {
 						const recheck = await recheckSignedIn(context, current, find);
 						if (recheck !== "live") throw refusalOf(recheck);
 					}
-					const allowed = new Set(parseScopes((current as { scopes?: unknown } | null)?.scopes));
+					const allowed = new Set(capOf((current as { scopes?: unknown } | null)?.scopes));
 					const beyond = (scopes as string[]).filter(
 						(scope) => (SCOPES as readonly string[]).includes(scope) && !allowed.has(scope),
 					);

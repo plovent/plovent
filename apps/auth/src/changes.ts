@@ -25,7 +25,7 @@ import { type Auth, BASE_PATH, tokenFinder } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { notSetUp } from "./owner-link.ts";
 import { parseProjects } from "./projects.ts";
-import { FULL, parseScopes } from "./scopes.ts";
+import { capOf, FULL } from "./scopes.ts";
 import { recheckSignedIn } from "./token-sign-in.ts";
 
 const TOKEN_SECONDS = 300;
@@ -71,7 +71,7 @@ type User = { id: string; name: string; email: string; scopes?: string; projects
 
 /** Of the app's changes' scopes, those the person holds. */
 export const changesOf = (user: Pick<User, "scopes">): string[] => {
-	const held = new Set(parseScopes(user.scopes));
+	const held = new Set(capOf(user.scopes));
 	return CHANGE_SCOPES.filter((scope) => held.has(scope));
 };
 
