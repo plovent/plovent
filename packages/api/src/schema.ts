@@ -5184,7 +5184,7 @@ export const IssueDiagnosis = v.object({
 	sources: v.pipe(
 		v.array(v.string()),
 		v.description(
-			"What the model read: issue, exception, stack, release, incident, recording, server_occurrences, worker_logs",
+			"What the model read: issue, exception, stack, release, incident, recording, server_occurrences, worker_logs, worker_traces",
 		),
 	),
 	by: v.pipe(
@@ -5551,22 +5551,44 @@ export const RecordingCloudflare = v.object({
 				url: v.string(),
 				method: v.nullable(v.string()),
 				status: v.nullable(v.number()),
-				ray_id: v.string(),
+				ray_id: v.nullable(v.pipe(v.string(), v.description("Its Ray ID (`cf-ray`)"))),
+				trace_id: v.nullable(
+					v.pipe(
+						v.string(),
+						v.description(
+							"Its W3C trace id: the one its Worker named in `Server-Timing` (`cf-trace`, which `@plovent/worker` adds), Cloudflare's own, else the `traceparent` `@plovent/browser` sent with it, which Cloudflare's traces join only where the zone accepts incoming trace context",
+						),
+					),
+				),
+				trace_url: v.nullable(
+					v.pipe(
+						v.string(),
+						v.description(
+							"Open trace in Cloudflare: the traces view in the project's Cloudflare account, where the trace is found by `trace_id` (Cloudflare documents no link to one trace); null without a trace id",
+						),
+					),
+				),
 				timestamp: v.nullable(v.string()),
 			}),
 		),
-		v.description("The requests its network capture kept with a Ray ID"),
+		v.description("The requests its network capture kept with a Ray ID or a trace id"),
 	),
 	failed: v.pipe(v.number(), v.description("How many of them failed: a 5xx, or no answer")),
 	search: v.pipe(
 		v.array(v.string()),
 		v.description(
-			"Terms to find them in Workers Logs: the failed requests' Ray IDs, each its hex part (`$metadata.rayId` starts with it), then the session id",
+			"Terms to find them in Workers Logs: the failed requests' Ray IDs, each its hex part (`$metadata.rayId` starts with it), and trace ids (`$metadata.traceId`), then the session id",
 		),
 	),
 	observability: v.pipe(
 		v.string(),
 		v.description("Workers Observability in your Cloudflare account"),
+	),
+	traces: v.pipe(
+		v.string(),
+		v.description(
+			"Cloudflare's traces view: in the project's account where its Cloudflare connection names it, else the account the dashboard asks for",
+		),
 	),
 	truncated: v.pipe(v.boolean(), v.description("Whether it had more blocks than were read")),
 	occurrences: v.pipe(
@@ -9265,7 +9287,7 @@ export const TimelineEntry = v.object({
 			"left",
 		]),
 		v.description(
-			"`page` (`url`, `title`, or a screen's `screen`), `click`, `rage_click` and `dead_click` (`tag`, `text` or `label`, `selector`), `submit` and `change` (`tag`, `selector`), `exception` (`type`, `message`, `frame`, `issue_id`), `console` (`level`, `message`), `network` (`status`, `method`, `url`, `ray_id`), `flag` (`flag`, `value`), `event` (`event`), `left` (`url`)",
+			"`page` (`url`, `title`, or a screen's `screen`), `click`, `rage_click` and `dead_click` (`tag`, `text` or `label`, `selector`), `submit` and `change` (`tag`, `selector`), `exception` (`type`, `message`, `frame`, `issue_id`), `console` (`level`, `message`), `network` (`status`, `method`, `url`, `ray_id`, `trace_id`), `flag` (`flag`, `value`), `event` (`event`), `left` (`url`)",
 		),
 	),
 	url: said("A page's, a failed request's, or where the visitor left"),
@@ -9285,6 +9307,9 @@ export const TimelineEntry = v.object({
 	),
 	method: said("A failed request's method"),
 	ray_id: said("A failed request's Ray ID, where Cloudflare answered it"),
+	trace_id: said(
+		"A failed request's W3C trace id, where the recording kept one: its Worker's, else the one the page sent",
+	),
 	flag: said("A flag evaluated: its key"),
 	value: v.optional(
 		v.pipe(v.union([v.string(), v.boolean()]), v.description("What the flag answered")),

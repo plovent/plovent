@@ -46,6 +46,7 @@ const SOURCES: Record<string, string> = {
 	recording: "the recording",
 	server_occurrences: "the Worker's errors",
 	worker_logs: "the Worker's logs",
+	worker_traces: "the Worker's traces",
 };
 
 const readList = (items: readonly string[]) =>

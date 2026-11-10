@@ -28,6 +28,7 @@ import {
 	SESSION_ID_HEADER,
 	settle,
 	spanAttributes,
+	spanTraceId,
 	type TracingLike,
 	visitorOf,
 	type WorkerOptions,
@@ -48,6 +49,7 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 const RAY = "8d3f2c1b7a9e1234-LHR";
+const TRACE = "4bf92f3577b34da6a3ce929d0e0e4736";
 
 const cookieOf = (value: Parameters<typeof serializeIdentityCookie>[0]) =>
 	`${identityCookieName(TOKEN)}=${encodeURIComponent(serializeIdentityCookie(value))}`;
@@ -410,6 +412,62 @@ describe("withRayTiming", () => {
 		const original = new Response("ok");
 		expect(withRayTiming(request(), original)).toBe(original);
 		expect(withRayTiming(request({ "cf-ray": 'x";evil' }), original)).toBe(original);
+		expect(withRayTiming(request(), original, "0".repeat(32))).toBe(original);
+		expect(withRayTiming(request(), original, 'x";evil')).toBe(original);
+	});
+
+	it("names the Worker's trace id beside it, and alone where there is no Ray ID", () => {
+		expect(
+			withRayTiming(request({ "cf-ray": RAY }), new Response("ok"), TRACE).headers.get(
+				"server-timing",
+			),
+		).toBe(`cf-ray;desc="${RAY}", cf-trace;desc="${TRACE}"`);
+		expect(withRayTiming(request(), new Response("ok"), TRACE).headers.get("server-timing")).toBe(
+			`cf-trace;desc="${TRACE}"`,
+		);
+	});
+});
+
+describe("spanTraceId", () => {
+	const span = (traceId: string | undefined) => ({
+		setAttributes: () => undefined,
+		spanContext: () => ({ traceId }),
+	});
+
+	it("is the active span's trace id, none where observability is off or the runtime has none", async () => {
+		await expect(spanTraceId({ tracing: { getActiveSpan: () => span(TRACE) } })).resolves.toBe(
+			TRACE,
+		);
+		// all zeros: observability off for the Worker
+		await expect(
+			spanTraceId({ tracing: { getActiveSpan: () => span("0".repeat(32)) } }),
+		).resolves.toBeUndefined();
+		// a runtime from before spanContext()
+		await expect(
+			spanTraceId({ tracing: { getActiveSpan: () => ({ setAttributes: () => undefined }) } }),
+		).resolves.toBeUndefined();
+		await expect(
+			spanTraceId({
+				tracing: {
+					getActiveSpan: () => {
+						throw new Error("no span here");
+					},
+				},
+			}),
+		).resolves.toBeUndefined();
+		await expect(spanTraceId({ tracing: null })).resolves.toBeUndefined();
+		await expect(spanTraceId()).resolves.toBeUndefined();
+	});
+
+	it("is named in the response's Server-Timing by handle()", async () => {
+		const response = await handle(request({ "cf-ray": RAY }), () => new Response("ok"), {
+			projectToken: TOKEN,
+			consent: false,
+			tracing: { getActiveSpan: () => span(TRACE) },
+		});
+		expect(response.headers.get("server-timing")).toBe(
+			`cf-ray;desc="${RAY}", cf-trace;desc="${TRACE}"`,
+		);
 	});
 });
 

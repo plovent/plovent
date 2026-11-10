@@ -710,9 +710,9 @@ const DETAIL = new Set<Kind>(["click", "change", "flag", "event"]);
 const isDetail = (entry: Entry) =>
 	DETAIL.has(entry.kind) || (entry.kind === "console" && entry.fields.level === "warn");
 
-/** What makes two entries the same: their kind and fields, a request's Ray ID aside. */
+/** What makes two entries the same: their kind and fields, a request's Ray ID and trace id aside. */
 function keyOf(entry: Entry): string {
-	const { ray_id: _ray, ...fields } = entry.fields;
+	const { ray_id: _ray, trace_id: _trace, ...fields } = entry.fields;
 	return `${entry.kind} ${JSON.stringify(fields)}`;
 }
 
@@ -965,7 +965,7 @@ export async function recordingTimeline(
 	const requests = new Set<string>();
 	for (const request of recorded.requests) {
 		const at = request.at ?? start;
-		const key = `${at} ${request.method} ${request.url} ${request.status} ${request.ray_id}`;
+		const key = `${at} ${request.method} ${request.url} ${request.status} ${request.ray_id} ${request.trace_id}`;
 		if (requests.has(key)) continue;
 		requests.add(key);
 		moment("network", at, {
@@ -973,6 +973,7 @@ export async function recordingTimeline(
 			...(request.method ? { method: request.method } : {}),
 			url: cut(request.url, CHARS.url),
 			...(request.ray_id ? { ray_id: request.ray_id } : {}),
+			...(request.trace_id ? { trace_id: request.trace_id } : {}),
 		});
 	}
 

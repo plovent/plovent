@@ -8,7 +8,7 @@
 
 import { framedBlocks, readBlock, yieldToPage } from "./blocks.ts";
 import { Player } from "./player.ts";
-import { clock, entriesOf } from "./entries.ts";
+import { clock, entriesOf, tracesUrlOf } from "./entries.ts";
 import { Timeline } from "./timeline.ts";
 
 /** Blocks a request: the API serves up to 100, and fewer start the player sooner. */
@@ -250,8 +250,16 @@ async function loadTimeline(): Promise<void> {
 		timeline.fail(`What happened is not shown: ${await detailOf(response)}.`);
 		return;
 	}
-	timeline.show(entriesOf(await response.json(), start));
+	const entries = entriesOf(await response.json(), start);
+	timeline.show(entries);
 	render();
+	// The traces view in the project's own Cloudflare account, where a request has a trace to open.
+	if (entries.some((entry) => entry.traceId)) {
+		const cloudflare = await fetch(routeOf("cloudflare"), {
+			headers: { accept: "application/json" },
+		});
+		if (cloudflare.ok) timeline.traces(tracesUrlOf(await cloudflare.json()));
+	}
 }
 
 render();

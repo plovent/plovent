@@ -3450,7 +3450,7 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	},
 	recordingCloudflare: {
 		summary:
-			"Where a recording's requests are in Cloudflare's logs and traces: its session, which `@plovent/worker` sets on each request's span as `session.id`, and each request its network capture kept with its Ray ID, failed ones counted. Paste `search` into Workers Observability, or ask Cloudflare's MCP server",
+			"Where a recording's requests are in Cloudflare's logs and traces: its session, which `@plovent/worker` sets on each request's span as `session.id`, and each request its network capture kept with its Ray ID or trace id, failed ones counted, each trace with a link to Cloudflare's traces view (`trace_url`). Paste `search` into Workers Observability, or ask Cloudflare's MCP server",
 		parameters: [ID],
 		responses: {
 			"200": answer("Its requests at Cloudflare", "RecordingCloudflare"),

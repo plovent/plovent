@@ -166,8 +166,9 @@ release (`virtual:plovent/server`). For each request it:
   (`?country=`, once a country an isolate, at most 300 ms). Their identity
   cookie is read only after a yes, or where no one need ask; and each page is
   told what was decided, so the browser starts with it;
-- **names the Ray ID** in `Server-Timing: cf-ray;desc="…"`, which a session
-  recording keeps with each request, and on a page Plovent's own step:
+- **names the Ray ID** in `Server-Timing: cf-ray;desc="…"`, and the Worker's
+  trace id in `cf-trace;desc="…"`, which a session recording keeps with each
+  request, and on a page Plovent's own step:
   `plovent;dur=<the consent decision's ms>;desc="flags asked|none|paused|not asked"`.
   `asked` means the page's head waits for them, at most `timeoutMs`.
 

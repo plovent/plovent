@@ -354,6 +354,16 @@ describe("what the player fetches", () => {
 		});
 		expect((await go(`/recordings/${UNLISTED}/timeline?project=shop`)).status).toBe(404);
 	});
+
+	it("is where its requests' traces are at Cloudflare, as the API answers it", async () => {
+		const { go } = await signedIn([SCOPE]);
+		const cloudflare = await go(`/recordings/${KNOWN}/cloudflare?project=shop`);
+		expect(cloudflare.status).toBe(200);
+		expect(((await cloudflare.json()) as { traces: string }).traces).toBe(
+			"https://dash.cloudflare.com/0123456789abcdef0123456789abcdef/observability/traces",
+		);
+		expect((await go(`/recordings/${UNLISTED}/cloudflare?project=shop`)).status).toBe(404);
+	});
 });
 
 describe("the list", () => {

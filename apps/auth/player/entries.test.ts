@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { clock, entriesOf, kindName } from "./entries.ts";
+import { CLOUDFLARE_TRACES, clock, entriesOf, kindName, tracesUrlOf } from "./entries.ts";
 
 const START = Date.parse("2026-10-16T09:12:05.000Z");
 
@@ -36,6 +36,31 @@ describe("the timeline's entries", () => {
 		expect(entriesOf({ timeline: [{ kind: "click" }, "click", null] }, START)).toEqual([]);
 		expect(entriesOf({ detail: "Not found." }, START)).toEqual([]);
 		expect(entriesOf(null, START)).toEqual([]);
+	});
+
+	it("keep a failed request's trace id, and none that is not one", () => {
+		const trace = "4bf92f3577b34da6a3ce929d0e0e4736";
+		expect(
+			entriesOf(
+				{
+					entries: [
+						{ offset_ms: 1000, kind: "network", url: "/api/cart", trace_id: trace.toUpperCase() },
+						{ offset_ms: 2000, kind: "network", url: "/api/stock", trace_id: "0".repeat(32) },
+					],
+				},
+				START,
+			),
+		).toEqual([
+			{ at: START + 1000, kind: "network", label: "/api/cart", traceId: trace },
+			{ at: START + 2000, kind: "network", label: "/api/stock" },
+		]);
+	});
+
+	it("open traces in the project's Cloudflare account where the API names it", () => {
+		const own = "https://dash.cloudflare.com/0123456789abcdef0123456789abcdef/observability/traces";
+		expect(tracesUrlOf({ traces: own })).toBe(own);
+		expect(tracesUrlOf({ traces: "https://evil.example/" })).toBe(CLOUDFLARE_TRACES);
+		expect(tracesUrlOf(null)).toBe(CLOUDFLARE_TRACES);
 	});
 
 	it("are named for people", () => {

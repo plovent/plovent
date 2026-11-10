@@ -30,6 +30,7 @@ import type {
 } from "./network-types.ts";
 import { patch } from "./patch.ts";
 import type { listenerHandler } from "./rrweb-types.ts";
+import { TRACE_ID, takeSentTraceId } from "../trace-ids.ts";
 
 /** What a plugin's observer is given: the recorded window, or an iframe's. */
 type IWindow = Window & typeof globalThis;
@@ -572,6 +573,23 @@ function rayIdOfServerTiming(entry: PerformanceResourceTiming): string | undefin
 	return undefined;
 }
 
+/**
+ * The Worker's own trace id, which `@plovent/worker` names in
+ * `Server-Timing: cf-trace;desc="…"`: the id Cloudflare keeps the request's
+ * trace and logs under (`tracing.getActiveSpan().spanContext().traceId`).
+ * Plovent's addition, as the Ray ID is.
+ */
+const TRACE_TIMING = "cf-trace";
+
+function traceIdOfServerTiming(entry: PerformanceResourceTiming): string | undefined {
+	for (const timing of entry.serverTiming || []) {
+		if (timing.name === TRACE_TIMING && TRACE_ID.test(timing.description)) {
+			return timing.description;
+		}
+	}
+	return undefined;
+}
+
 // entry times count from the recorded frame's time origin, so the epoch base must come from that frame's clock
 function prepareRequest(
 	win: IWindow,
@@ -619,6 +637,12 @@ function prepareRequest(
 	const rayFromTiming = exposesServerTiming(entry) ? rayIdOfServerTiming(entry) : undefined;
 	const responseHeaders =
 		networkRequest.responseHeaders ?? (rayFromTiming ? { [RAY_HEADER]: rayFromTiming } : undefined);
+	// The request's trace: the one the tracing headers sent with it, taken whatever else is
+	// known so no later request has it, unless its Worker named Cloudflare's own.
+	const requestUrl = typeof entryJSON.name === "string" ? entryJSON.name : url;
+	const sentTraceId = requestUrl ? takeSentTraceId(requestUrl, timestamp) : undefined;
+	const traceId =
+		(exposesServerTiming(entry) ? traceIdOfServerTiming(entry) : undefined) ?? sentTraceId;
 
 	const requests: CapturedNetworkRequest[] = [
 		{
@@ -638,6 +662,7 @@ function prepareRequest(
 			requestBody: networkRequest.requestBody,
 			responseHeaders,
 			responseBody: networkRequest.responseBody,
+			...(traceId ? { traceId } : {}),
 			isInitial,
 		},
 	];

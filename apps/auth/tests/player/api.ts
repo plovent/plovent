@@ -401,6 +401,13 @@ export default {
 		if (blocks.length === 0)
 			return Response.json({ detail: "Recording not found" }, { status: 404 });
 		if (what === "timeline") return Response.json({ timeline: timelineOf(session) });
+		if (what === "cloudflare") {
+			return Response.json({
+				"session.id": session,
+				requests: [],
+				traces: "https://dash.cloudflare.com/0123456789abcdef0123456789abcdef/observability/traces",
+			});
+		}
 		if (what === undefined) {
 			const summary = summaryOf(session);
 			return summary

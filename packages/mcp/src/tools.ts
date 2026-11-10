@@ -3092,7 +3092,7 @@ const TOOLS_ALL: readonly Tool[] = [
 	{
 		name: "recording_cloudflare",
 		title: "A recording's requests at Cloudflare",
-		description: `One session recording's requests that passed through Cloudflare: each request its network capture kept with its Ray ID (\`cf-ray\`), with its URL, method, status and time, how many failed (a 5xx, or no answer), and \`search\`, the terms to find them in Workers Logs, the failed requests' Ray IDs first. ${CLOUDFLARE_PIVOT}`,
+		description: `One session recording's requests that passed through Cloudflare: each request its network capture kept with its Ray ID (\`cf-ray\`) or trace id, with its URL, method, status and time, and \`trace_url\`, Cloudflare's traces view to find its trace in by \`trace_id\`; how many failed (a 5xx, or no answer); and \`search\`, the terms to find them in Workers Logs, the failed requests' Ray IDs and trace ids first. ${CLOUDFLARE_PIVOT}`,
 		scopes: ["session_recording:read"],
 		feature: "recordings",
 		inputSchema: {

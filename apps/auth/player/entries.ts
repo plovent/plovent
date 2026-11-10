@@ -8,6 +8,8 @@
  * `timestamp` (ISO 8601 or epoch ms) or `offset_ms` from the session's start;
  * its kind as `kind` or `type`; and what to say of it from the first of
  * `label`, `title`, `message`, `text`, `url`, `href`, `selector` and `name`.
+ * A failed request's `trace_id`, where the recording kept one, is kept too:
+ * the panel links it to Cloudflare's traces.
  */
 
 /** An entry as the panel lists it. */
@@ -16,6 +18,24 @@ export interface Entry {
 	at: number;
 	kind: string;
 	label: string;
+	/** A request's W3C trace id, which Cloudflare's traces are found by. */
+	traceId?: string;
+}
+
+/**
+ * Cloudflare's traces view, in the account the dashboard asks for: where the
+ * API's `…/cloudflare` answer names none in the project's own.
+ */
+export const CLOUDFLARE_TRACES = "https://dash.cloudflare.com/?to=/:account/observability/traces";
+
+const TRACE_ID = /^(?!0{32}$)[0-9a-f]{32}$/;
+
+/** The traces view the API's `…/cloudflare` answer names, where it is the dashboard's; else the default. */
+export function tracesUrlOf(answer: unknown): string {
+	const traces = isObject(answer) ? answer.traces : undefined;
+	return typeof traces === "string" && traces.startsWith("https://dash.cloudflare.com/")
+		? traces
+		: CLOUDFLARE_TRACES;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -82,7 +102,13 @@ export function entriesOf(answer: unknown, start: number): Entry[] {
 		const at = timeOf(item, start);
 		if (at === null) continue;
 		const kind = item.kind ?? item.type ?? item.event;
-		entries.push({ at, kind: typeof kind === "string" ? kind : "", label: labelOf(item) });
+		const trace = typeof item.trace_id === "string" ? item.trace_id.toLowerCase() : "";
+		entries.push({
+			at,
+			kind: typeof kind === "string" ? kind : "",
+			label: labelOf(item),
+			...(TRACE_ID.test(trace) ? { traceId: trace } : {}),
+		});
 	}
 	return entries.sort((a, b) => a.at - b.at);
 }

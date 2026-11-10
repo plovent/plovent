@@ -3,10 +3,14 @@
  * errors, console errors and failed requests, from the API's
  * `GET /v0/recordings/{id}/timeline` through the auth Worker (`entries.ts`
  * reads it). A deployment whose API answers it 404 has no timeline yet, and
- * the panel is not shown.
+ * the panel is not shown. A failed request with a trace id has a link beside
+ * it, "Open trace in Cloudflare": Cloudflare's traces view, in the project's
+ * own account once the API's `…/cloudflare` says which (`traces`). Cloudflare
+ * documents no link to one trace, so the link copies the trace id as it
+ * opens, to filter the view by.
  */
 
-import { clock, type Entry, kindName } from "./entries.ts";
+import { CLOUDFLARE_TRACES, clock, type Entry, kindName } from "./entries.ts";
 
 /** The panel: a button an entry, which seeks the player to it. */
 export class Timeline {
@@ -16,6 +20,8 @@ export class Timeline {
 	private readonly seek: (at: number) => void;
 	private entries: Entry[] = [];
 	private buttons: HTMLButtonElement[] = [];
+	private traceLinks: HTMLAnchorElement[] = [];
+	private tracesUrl = CLOUDFLARE_TRACES;
 	private currentIndex = -1;
 
 	constructor(panel: HTMLElement, start: number, seek: (at: number) => void) {
@@ -45,10 +51,34 @@ export class Timeline {
 			button.addEventListener("click", () => this.seek(Math.max(this.start, entry.at - 1000)));
 			const item = document.createElement("li");
 			item.append(button);
+			if (entry.traceId) item.append(this.traceLink(entry.traceId));
 			this.list.append(item);
 			return button;
 		});
 		this.panel.hidden = entries.length === 0;
+	}
+
+	/** Where the trace links go: the traces view in the project's own account, once known. */
+	traces(url: string): void {
+		this.tracesUrl = url;
+		for (const link of this.traceLinks) link.href = url;
+	}
+
+	private traceLink(traceId: string): HTMLAnchorElement {
+		const link = document.createElement("a");
+		link.className = "trace";
+		link.href = this.tracesUrl;
+		link.target = "_blank";
+		link.rel = "noopener noreferrer";
+		link.textContent = "Open trace in Cloudflare";
+		link.title = `Trace ${traceId}: copied as Cloudflare's traces open, to filter them by`;
+		link.dataset.traceId = traceId;
+		// Cloudflare's view takes no trace in its link: the id goes to the clipboard, where it may.
+		link.addEventListener("click", () => {
+			void navigator.clipboard?.writeText(traceId).catch(() => {});
+		});
+		this.traceLinks.push(link);
+		return link;
 	}
 
 	/** Not shown, saying why: the timeline answered, but not with entries. */

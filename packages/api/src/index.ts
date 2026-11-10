@@ -107,7 +107,9 @@ export {
 	isCloudflareReadJob,
 	runCloudflareRead,
 	readWorkerLogs,
+	readWorkerTraces,
 	type WorkerLog,
+	type WorkerTrace,
 } from "./cloudflareissues.ts";
 export { reconcileIssueHour, settledHour } from "./issuereconcile.ts";
 export {

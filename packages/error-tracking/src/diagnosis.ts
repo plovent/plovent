@@ -48,7 +48,8 @@ export type DiagnosisSource =
 	| "incident"
 	| "recording"
 	| "server_occurrences"
-	| "worker_logs";
+	| "worker_logs"
+	| "worker_traces";
 
 export interface Diagnosis {
 	issue_id: string;

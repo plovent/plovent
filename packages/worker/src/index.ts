@@ -31,9 +31,14 @@
  *   (`fetchFlags`): never for a project with no active flags, as its remote
  *   config says; for at most 150 ms; and not for a minute after the
  *   deployment failed to answer, when the browser asks itself.
- * - **The Ray ID.** Each response names its request's Ray ID in
- *   `Server-Timing`, which a session recording's network capture keeps, so a
- *   failed request in a recording leads to what Cloudflare kept of it.
+ * - **The Ray ID and the trace.** Each response names its request's Ray ID
+ *   in `Server-Timing`, and the Worker's trace id
+ *   (`tracing.getActiveSpan().spanContext().traceId`, the id Cloudflare keeps
+ *   the request's trace and logs under, which Cloudflare's docs suggest
+ *   returning to the client:
+ *   https://developers.cloudflare.com/workers/observability/traces/custom-spans/),
+ *   which a session recording's network capture keeps, so a request in a
+ *   recording leads to what Cloudflare kept of it.
  * - **Consent.** The visitor's answer is read from the cookie the browser
  *   library keeps it in, and a browser's Global Privacy Control (`Sec-GPC`)
  *   is a no. Where the visitor must be asked and has not said yes, by their
@@ -163,6 +168,8 @@ export type Release =
 export interface SpanLike {
 	readonly isTraced?: boolean;
 	setAttributes(attributes: Record<string, string | number | boolean | undefined>): unknown;
+	/** The span's ids (workerd 2026-10-26 on): its trace's, all zeros where observability is off. */
+	spanContext?(): { readonly traceId?: string } | undefined;
 }
 
 /** `cloudflare:workers`' `tracing`, as far as this uses it. */
@@ -193,7 +200,7 @@ export interface WorkerOptions {
 	 * where `host` is set; `false` turns it off.
 	 */
 	bootstrap?: boolean | BootstrapOptions | undefined;
-	/** Each response's Ray ID named in `Server-Timing`. Default on; `false` turns it off. */
+	/** Each response's Ray ID and trace id named in `Server-Timing`. Default on; `false` turns it off. */
 	serverTiming?: boolean | undefined;
 	/** `cloudflare:workers`' `tracing`; read from the runtime by default. `null` sets nothing. */
 	tracing?: TracingLike | null | undefined;
@@ -1153,21 +1160,49 @@ export async function annotateSpan(
 }
 
 const RAY_ID = /^[0-9a-f]{16}(-[A-Z]{3})?$/i;
+/** A W3C trace id: 32 lowercase hex characters, not all zeros. */
+const TRACE_ID = /^(?!0{32}$)[0-9a-f]{32}$/;
+
+/**
+ * The request's trace id, as Cloudflare keeps its trace and logs under it:
+ * the active span's (`spanContext().traceId`), the invocation's root span's
+ * where no custom span is active. None where observability is off (all
+ * zeros), the runtime has no span context, or tracing is not to be read.
+ */
+export async function spanTraceId(
+	options: Pick<WorkerOptions, "tracing"> = {},
+): Promise<string | undefined> {
+	if (options.tracing === null) return undefined;
+	try {
+		const tracing = options.tracing ?? (await workersTracing());
+		if (typeof tracing?.getActiveSpan !== "function") return undefined;
+		const span = tracing.getActiveSpan();
+		const traceId =
+			typeof span?.spanContext === "function" ? span.spanContext()?.traceId : undefined;
+		return typeof traceId === "string" && TRACE_ID.test(traceId) ? traceId : undefined;
+	} catch {
+		return undefined;
+	}
+}
 
 /**
  * The response, naming its request's Ray ID in `Server-Timing`
- * (`cf-ray;desc="…"`), which the page's performance entries carry, and so a
- * session recording's network capture. The response unchanged where the
- * request has no Ray ID, or the response cannot take headers.
+ * (`cf-ray;desc="…"`), and its trace id where given (`cf-trace;desc="…"`),
+ * which the page's performance entries carry, and so a session recording's
+ * network capture. The response unchanged where the request has neither,
+ * or the response cannot take headers.
  */
-export function withRayTiming(request: Request, response: Response): Response {
-	const ray = request.headers.get("cf-ray");
-	if (!ray || !RAY_ID.test(ray) || response.status === 101 || response.webSocket) {
+export function withRayTiming(request: Request, response: Response, traceId?: string): Response {
+	const header = request.headers.get("cf-ray");
+	const ray = header && RAY_ID.test(header) ? header : undefined;
+	const trace = traceId && TRACE_ID.test(traceId) ? traceId : undefined;
+	if ((!ray && !trace) || response.status === 101 || response.webSocket) {
 		return response;
 	}
 	try {
 		const headers = new Headers(response.headers);
-		headers.append("Server-Timing", `cf-ray;desc="${ray}"`);
+		if (ray) headers.append("Server-Timing", `cf-ray;desc="${ray}"`);
+		if (trace) headers.append("Server-Timing", `cf-trace;desc="${trace}"`);
 		return new Response(response.body, {
 			status: response.status,
 			statusText: response.statusText,
@@ -1445,6 +1480,7 @@ export async function handle(
 	let flagsDone: string = "not asked";
 	let feedAgeMs: number | undefined;
 	let decided: VisitorConsent | undefined;
+	let traceId: string | undefined;
 	try {
 		decided = await consent;
 		consentMs = Date.now() - started;
@@ -1456,6 +1492,7 @@ export async function handle(
 						cookies: decided ? decided.mayRead : true,
 					});
 		await annotateSpan(visitor, options);
+		traceId = options.serverTiming === false ? undefined : await spanTraceId(options);
 		if ((visitor || decided?.required !== undefined) && page && bootstrapOptionsOf(options)) {
 			const planned = await planFlags(visitor, options, bound);
 			flagsDone = planned.way;
@@ -1475,7 +1512,7 @@ export async function handle(
 			response = injectBootstrap(response, flags, options.nonce);
 		}
 		if (options.serverTiming !== false) {
-			response = withRayTiming(request, response);
+			response = withRayTiming(request, response, traceId);
 			if (page && bootstrapOptionsOf(options)) {
 				response = withPloventTiming(response, {
 					consentMs,

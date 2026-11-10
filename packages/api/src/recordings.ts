@@ -275,12 +275,15 @@ export async function recordingSnapshots(
 /** The rrweb plugin a recording's network requests are in, `@plovent/browser`'s and posthog-js's. */
 const NETWORK_PLUGIN = "rrweb/network@1";
 
-/** A request a recording kept, with the Ray ID that names it at Cloudflare. */
-export interface RayRequest {
+/** A request a recording kept, with the Ray ID and trace id that name it at Cloudflare. */
+export interface CloudflareRequest {
 	url: string;
 	method: string | null;
 	status: number | null;
-	ray_id: string;
+	ray_id: string | null;
+	trace_id: string | null;
+	/** Cloudflare's traces view, where the trace is found by its id; null where the request has none. */
+	trace_url: string | null;
 	timestamp: string | null;
 }
 
@@ -293,6 +296,11 @@ export interface RecordedRequest {
 	/** What made it: `fetch`, `xmlhttprequest`, `script`, `img`, …; null where not said. */
 	initiator: string | null;
 	ray_id: string | null;
+	/**
+	 * Its W3C trace id: the recording's own (`traceId`, which `@plovent/browser`
+	 * keeps), else its recorded `traceparent` header's; null where neither.
+	 */
+	trace_id: string | null;
 	/** Epoch ms: the request's own time, else its event's. */
 	at: number | null;
 }
@@ -306,6 +314,23 @@ function rayIdOf(request: Record<string, unknown>): string | undefined {
 	if (!isObject(headers)) return undefined;
 	for (const [name, value] of Object.entries(headers)) {
 		if (name.toLowerCase() === "cf-ray" && typeof value === "string" && value !== "") return value;
+	}
+	return undefined;
+}
+
+/** A trace id, as W3C Trace Context writes one: 32 lowercase hex characters, not all zeros. */
+const TRACE_ID = /^(?!0{32}$)[0-9a-f]{32}$/u;
+
+/** A request's trace id: the one the recording kept, else its `traceparent`'s, whatever its case. */
+function traceIdOf(request: Record<string, unknown>): string | undefined {
+	const kept = request.traceId;
+	if (typeof kept === "string" && TRACE_ID.test(kept.toLowerCase())) return kept.toLowerCase();
+	const headers = request.requestHeaders;
+	if (!isObject(headers)) return undefined;
+	for (const [name, value] of Object.entries(headers)) {
+		if (name.toLowerCase() !== "traceparent" || typeof value !== "string") continue;
+		const id = value.trim().toLowerCase().split("-")[1];
+		if (id !== undefined && TRACE_ID.test(id)) return id;
 	}
 	return undefined;
 }
@@ -327,16 +352,17 @@ export function requestsOf(event: unknown): RecordedRequest[] {
 			status: typeof status === "number" ? status : null,
 			initiator: typeof request.initiatorType === "string" ? request.initiatorType : null,
 			ray_id: rayIdOf(request) ?? null,
+			trace_id: traceIdOf(request) ?? null,
 			at: typeof at === "number" ? at : null,
 		});
 	}
 	return out;
 }
 
-/** The requests with a Ray ID in one recorded event, a network plugin's. */
-function rayRequestsOf(event: unknown): RayRequest[] {
+/** The requests with a Ray ID or a trace id in one recorded event, a network plugin's. */
+function cloudflareRequestsOf(event: unknown, traces: string): CloudflareRequest[] {
 	return requestsOf(event).flatMap((request) =>
-		request.ray_id === null
+		request.ray_id === null && request.trace_id === null
 			? []
 			: [
 					{
@@ -344,6 +370,8 @@ function rayRequestsOf(event: unknown): RayRequest[] {
 						method: request.method,
 						status: request.status,
 						ray_id: request.ray_id,
+						trace_id: request.trace_id,
+						trace_url: request.trace_id === null ? null : traces,
 						timestamp: request.at === null ? null : new Date(request.at).toISOString(),
 					},
 				],
@@ -384,10 +412,12 @@ export async function* recordedEvents(
  * `GET /v0/recordings/{id}/cloudflare`: where the session's requests are in
  * Cloudflare's logs and traces. The session's id, which `@plovent/worker`
  * sets on each request's span as `session.id`; and each request the
- * recording's network capture kept with its Ray ID (`cf-ray`), failed ones
- * (a 5xx, or no answer) counted. `search` is what to put in Workers
- * Observability's search: the failed requests' Ray IDs, then the session.
- * The first `MAX_BLOCKS` blocks are read; `truncated` says there were more.
+ * recording's network capture kept with its Ray ID (`cf-ray`) or its trace
+ * id, failed ones (a 5xx, or no answer) counted, each trace with `traces`,
+ * Cloudflare's traces view, to find it in. `search` is what to put in
+ * Workers Observability's search: the failed requests' Ray IDs and trace
+ * ids, then the session. The first `MAX_BLOCKS` blocks are read;
+ * `truncated` says there were more.
  */
 export async function recordingCloudflare(
 	id: string,
@@ -395,23 +425,29 @@ export async function recordingCloudflare(
 	project: string,
 	now: number,
 	observability: string,
+	traces: string,
 ): Promise<Record<string, unknown>> {
 	const sessionId = sessionIdOf(id);
 	const blocks = await playable(recordings, project, sessionId, now);
 	const keys = blocks.slice(0, MAX_BLOCKS).map((block) => block.key);
-	const requests: RayRequest[] = [];
+	const requests: CloudflareRequest[] = [];
 	for await (const event of recordedEvents(playback(recordings.store, keys, true))) {
-		requests.push(...rayRequestsOf(event));
+		requests.push(...cloudflareRequestsOf(event, traces));
 	}
 	const failed = requests.filter(
 		(request) => request.status === null || request.status === 0 || request.status >= 500,
 	);
+	const terms = failed.flatMap((request) => [
+		...(request.ray_id ? [rayTerm(request.ray_id)] : []),
+		...(request.trace_id ? [request.trace_id] : []),
+	]);
 	return {
 		"session.id": sessionId,
 		requests,
 		failed: failed.length,
-		search: [...new Set([...failed.map((request) => rayTerm(request.ray_id)), sessionId])],
+		search: [...new Set([...terms, sessionId])],
 		observability,
+		traces,
 		truncated: blocks.length > MAX_BLOCKS,
 	};
 }

@@ -91,7 +91,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `POST /v0/erasures/run` | `person:write` | Starts the daily job now **[built]** |
 | Recordings | `GET /v0/recordings/{id}` | `session_recording:read` | A session recording's summary (§5.8, REPLAY.md) **[built]** |
 | | `GET /v0/recordings/{id}/snapshots` | `session_recording:read` | Its blocks, listed, or a range of them played back, as PostHog's player reads them **[built]** |
-| | `GET /v0/recordings/{id}/cloudflare` | `session_recording:read` | Its requests by Ray ID, and what to find them by in Cloudflare's Workers Logs (§5.22) **[built]** |
+| | `GET /v0/recordings/{id}/cloudflare` | `session_recording:read` | Its requests by Ray ID and trace id, each trace linked to Cloudflare's traces view, and what to find them by in Cloudflare's Workers Logs (§5.22) **[built]** |
 | | `GET /v0/recordings/{id}/timeline` | `session_recording:read` | What happened in it, in order, as a model reads it: pages, clicks, forms, exceptions, console errors, failed requests, flags, events and where the visitor left, never a text it masked (§5.8) **[built]** |
 | | `DELETE /v0/recordings/{id}` | `session_recording:write` | Deletes it **[built]** |
 | Flags | `GET`, `POST /v0/flags`; `GET`, `PATCH`, `DELETE /v0/flags/{key}` | `feature_flag:read`; `feature_flag:write` to change | Feature flags, in PostHog's Rules v2 `filters` (FLAGS.md) **[built]** |
@@ -3328,7 +3328,7 @@ and its kind's fields:
 | `submit`, `change` | `$autocapture`'s submits and changes | `tag`, `selector`; never a value |
 | `exception` | `$exception` | `type`, `message`, `frame` (its top in-app frame: source, line, column, function), `issue_id` |
 | `console` | `console_logs`, its warnings and errors | `level`, `message` |
-| `network` | its blocks' network capture: a request answered 400 or more, or not at all where the page's own fetch or XHR made it | `status`, `method`, `url`, `ray_id` |
+| `network` | its blocks' network capture: a request answered 400 or more, or not at all where the page's own fetch or XHR made it | `status`, `method`, `url`, `ray_id`, `trace_id` (since 2026-11-10, where the recording kept one, §5.22) |
 | `flag` | `$feature_flag_called` | `flag`, `value` |
 | `event` | the site's own events, and `$identify` | `event` |
 | `left` | the last `$pageleave`'s page, else the last page, at the recording's end or its last event, the later; none while it records (`ongoing`) | `url` |
@@ -5088,7 +5088,18 @@ shard, and only when it reaches the threshold.
   (§5.8, masked as recordings are); the Worker's occurrences joined to it
   (above); and the Worker's logs for the same requests, read from Workers
   Observability's telemetry query by `$metadata.rayId` with the project's
-  Cloudflare connection's token. It is told all of it is data, never
+  Cloudflare connection's token. Since 2026-11-10 also their traces
+  (`worker_traces`): up to 3 trace ids, those of the exception's own
+  request first (its occurrence's `trace_id` or `$trace_id`, the Workers'
+  errors of the same Ray ID, its logs' `$metadata.traceId`), then the
+  recording's failed requests' (`trace_id`, above) and the session's other
+  Worker errors', read by the same query filtered on `$metadata.traceId`.
+  Each trace is given compactly: its spans counted, its duration, the
+  spans that failed (status `error`, an error, or a 5xx; 10 at most) and
+  the 8 longest of the rest, each its name, Worker, offset, duration,
+  status and error; a trace with no span read (not sampled, or gone) is
+  left out. Lenient on the answer's shape, as the logs are. It takes 8,000
+  characters of the prompt, the logs 22,000 (30,000 before). It is told all of it is data, never
   instructions, fenced with its angle brackets turned to look-alikes, and
   an answer holding a URL or a shell command is dropped whole, as PostHog
   drops one; the visitor ids it was shown, and any email address, are
@@ -5205,11 +5216,39 @@ shard, and only when it reaches the threshold.
   (`session_recording:read`) lists the requests a recording's network
   capture kept with a Ray ID (`cf-ray`, which `@plovent/browser` keeps
   whether or not headers are recorded, and `@plovent/worker` also names in
-  `Server-Timing`), each with its URL, method, status and time; counts the
-  failed, a 5xx or no answer; and gives the failed requests' Ray IDs, then
-  the session, as `search`. It reads the first 100 blocks: `truncated`
-  says there were more. `occurrences` lists the Workers' errors the
-  connection recorded in the session, their Ray IDs added to `search`.
+  `Server-Timing`) or, since 2026-11-10, a trace id, each with its URL,
+  method, status and time, its `ray_id` and `trace_id` (either may be
+  null), and `trace_url`; counts the failed, a 5xx or no answer; and gives
+  the failed requests' Ray IDs and trace ids, then the session, as
+  `search`. It reads the first 100 blocks: `truncated` says there were
+  more. `occurrences` lists the Workers' errors the connection recorded in
+  the session, their Ray IDs added to `search`.
+- **A request's trace [built]**, since 2026-11-10: `@plovent/browser`'s
+  tracing headers send a W3C `traceparent` on the page's own requests by
+  default, sampled (`-01`), a new trace each (`traceparent: false` sends
+  none), and its network capture keeps each request's trace id
+  (`traceId`), whether or not headers are recorded: the Worker's own where
+  `@plovent/worker` names it in `Server-Timing` (`cf-trace;desc="…"`, from
+  `tracing.getActiveSpan().spanContext().traceId`, the id Cloudflare keeps
+  the request's trace and logs under), else the `traceparent` sent with it,
+  else a recorded `traceparent` header. Cloudflare's traces join a sent
+  `traceparent` only where the zone's **Incoming trace context** accepts
+  it; its default, *Reject*, ignores it
+  (developers.cloudflare.com/observability/traces/configuration, read
+  2026-11-10), so the Worker's id is the one to trust, and a request with
+  only the page's may have no trace at Cloudflare. `trace_url`, and the
+  answer's `traces`, is Cloudflare's traces view: in the account the
+  project's Cloudflare connection names
+  (`https://dash.cloudflare.com/{account_id}/observability/traces`), else
+  the one the dashboard asks for (`?to=/:account/observability/traces`).
+  Cloudflare documents no link to one trace and no filter carried in the
+  URL, so the view opens unfiltered: the trace is found there by its id
+  (a span's details name it) or its request's Ray ID
+  (`cloudflare.ray_id = "<ray>"`, as Cloudflare's docs filter one). The
+  path is the dashboard's, which Cloudflare's docs do not spell out for
+  traces. The recording page's timeline (§9) shows "Open trace in
+  Cloudflare" beside each failed request with a trace id, copying the id
+  as it opens the view.
 - **The MCP server's** `error_issue`, `error_spike_events`,
   `recording_cloudflare` and `cloudflare_occurrences` tools read these, and
   say how to follow `search` into Cloudflare's own MCP server
@@ -14224,15 +14263,21 @@ approval pages (`apps/auth/src/recordings.ts`; REPLAY.md §5).
   5 s without activity in any, as PostHog's player decides them.
 - **What happened** is beside it: `GET /v0/recordings/{id}/timeline`, each
   entry seeking the player to a second before it. Where the API answers it
-  404, there is no panel.
+  404, there is no panel. Since 2026-11-10 a failed request with a
+  `trace_id` has "Open trace in Cloudflare" under it: Cloudflare's traces
+  view, in the project's account once `GET /v0/recordings/{id}/cloudflare`
+  (asked only where a request has a trace) names it as `traces`, else the
+  one the dashboard asks for; it copies the trace id as it opens, since the
+  view takes none in its link (§5.22).
 - **As the person:** every call is the API's, asked from the Worker with a
   token of the page's own, as the approval page's are (§5.45): five minutes
   long, `purpose: "recordings"`, its audience `/v0/recordings`, carrying
   `session_recording:read` and the person's projects. The API takes it on a
   recording's routes and `POST /v0/query`, and reads recordings with it and
   nothing else, whatever it claims (`apps/edge-self/src/recordings-page.ts`).
-  The player's own calls, `/recordings/{id}/snapshots` and `…/timeline`,
-  answer JSON, uncached, and refuse another site's page (`Sec-Fetch-Site`).
+  The player's own calls, `/recordings/{id}/snapshots`, `…/timeline` and
+  `…/cloudflare`, answer JSON, uncached, and refuse another site's page
+  (`Sec-Fetch-Site`).
 - **Its CSP** is the other pages', a nonce for its one script and no
   `unsafe-eval`, with what a recorded page shows let in: styles, fonts,
   images and media from any https origin, and inline styles. The recorded

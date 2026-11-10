@@ -27,7 +27,9 @@ import {
 	CLOUDFLARE_POLL_QUIET_MS,
 	type CloudflareDeps,
 	type CloudflareReadJob,
+	cloudflareTracesUrl,
 	readWorkerLogs,
+	readWorkerTraces,
 	runCloudflareRead,
 } from "./cloudflareissues.ts";
 import type { Recordings } from "./recordings.ts";
@@ -656,6 +658,8 @@ describe("the Worker's errors, joined", () => {
 			"a47eb99cdc207ac0",
 		]);
 		expect(view.body.search).toEqual([session, "a47eb9ab6e0fc481", "a47eb99cdc207ac0"]);
+		// The traces view in the connection's own account.
+		expect(view.body.traces).toBe(`https://dash.cloudflare.com/${ACCOUNT}/observability/traces`);
 	});
 });
 
@@ -697,7 +701,12 @@ describe("the Worker's logs for an issue's requests, read for its diagnosis", ()
 								dataset: "cloudflare-workers",
 							},
 							{
-								$metadata: { rayId: "8f00000000000002", level: "info", message: "POST /order" },
+								$metadata: {
+									rayId: "8f00000000000002",
+									traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
+									level: "info",
+									message: "POST /order",
+								},
 								$workers: { scriptName: "shop-api", outcome: "exception" },
 								timestamp: NOW,
 								dataset: "cloudflare-workers",
@@ -731,6 +740,7 @@ describe("the Worker's logs for an issue's requests, read for its diagnosis", ()
 			{
 				at: new Date(NOW).toISOString(),
 				ray_id: "8f00000000000002",
+				trace_id: "4bf92f3577b34da6a3ce929d0e0e4736",
 				worker: "shop-api",
 				level: "info",
 				message: "POST /order",
@@ -739,6 +749,7 @@ describe("the Worker's logs for an issue's requests, read for its diagnosis", ()
 			{
 				at: new Date(NOW + 5).toISOString(),
 				ray_id: "8f00000000000002",
+				trace_id: null,
 				worker: "shop-api",
 				level: "warn",
 				message: '{"level":"warn","msg":"D1 slow"}',
@@ -771,5 +782,167 @@ describe("the Worker's logs for an issue's requests, read for its diagnosis", ()
 		expect(await readWorkerLogs("test", store, { box, fetch: refuse }, ["8f01"], NOW)).toBeNull();
 		// Sealed for another project: does not open here.
 		expect(await readWorkerLogs("other", store, { box, fetch: refuse }, ["8f01"], NOW)).toBeNull();
+	});
+});
+
+describe("the Worker's traces for an issue's requests, read for its diagnosis", () => {
+	const ORDER = "4bf92f3577b34da6a3ce929d0e0e4736";
+	const OTHER = "0af7651916cd43dd8448eb211c80319c";
+
+	async function connected() {
+		const box = await secretBox(KEY);
+		const store = memoryIssueStore();
+		await store.putCloudflareConnection({
+			account_id: ACCOUNT,
+			sealed: await box.seal(
+				{ api_token: TOKEN, webhook_secret: SECRET },
+				cloudflareSealedFor("test"),
+			),
+			created_at: NOW,
+			updated_at: NOW,
+			last_delivery_at: null,
+			last_error: null,
+			last_error_at: null,
+		});
+		return { box, store };
+	}
+
+	/** A span as Workers Observability's events carry one, by its API reference's fields. */
+	const span = (traceId: string, meta: Json) => ({
+		$metadata: { traceId, spanId: "b7ad6b7169203331", type: "span", ...meta },
+		$workers: { scriptName: "shop-api", traceId },
+		timestamp: NOW,
+		dataset: "cloudflare-workers",
+	});
+
+	it("asks by trace id, and gives each trace's failed spans and the longest of the rest, its logs left out", async () => {
+		const { box, store } = await connected();
+		const asked: Json[] = [];
+		const fetch = async (_url: string, init?: RequestInit) => {
+			asked.push(JSON.parse(String(init?.body)) as Json);
+			return Response.json({
+				success: true,
+				result: {
+					events: {
+						events: [
+							span(ORDER, {
+								spanName: "fetch",
+								startTime: NOW,
+								duration: 5_020,
+								spanStatus: "unset",
+								traceDuration: 5_030,
+							}),
+							span(ORDER, {
+								spanName: "d1_exec",
+								startTime: NOW + 12,
+								duration: 5_000,
+								spanStatus: "error",
+								spanStatusMessage: "D1_ERROR: query timed out",
+							}),
+							span(ORDER, { spanName: "kv_get", startTime: NOW + 2, duration: 3 }),
+							// A failed fetch out: its status says so.
+							span(ORDER, {
+								spanName: "fetch",
+								startTime: NOW + 5_020,
+								duration: 8,
+								statusCode: 503,
+							}),
+							// A log line of the trace: not a span.
+							{
+								$metadata: { traceId: ORDER, level: "error", message: "boom" },
+								timestamp: NOW,
+							},
+							// Not asked for.
+							span("ffffffffffffffffffffffffffffffff", { spanName: "fetch", duration: 1 }),
+							"not an event",
+						],
+					},
+				},
+			});
+		};
+		const traces = await readWorkerTraces(
+			"test",
+			store,
+			{ box, fetch, apiBase: API },
+			[ORDER.toUpperCase(), OTHER, "not a trace id", "0".repeat(32)],
+			NOW,
+		);
+		expect(asked[0]).toMatchObject({
+			view: "events",
+			timeframe: { from: NOW - 30 * 60_000, to: NOW + 30 * 60_000 },
+			parameters: {
+				filters: [
+					{ key: "$metadata.traceId", operation: "eq", type: "string", value: ORDER },
+					{ key: "$metadata.traceId", operation: "eq", type: "string", value: OTHER },
+				],
+				filterCombination: "or",
+			},
+		});
+		// OTHER had no span read: not sampled, or gone.
+		expect(traces).toEqual([
+			{
+				trace_id: ORDER,
+				spans: 4,
+				duration_ms: 5_030,
+				failed: [
+					{
+						name: "d1_exec",
+						worker: "shop-api",
+						offset_ms: 12,
+						duration_ms: 5_000,
+						status: "error",
+						error: "D1_ERROR: query timed out",
+					},
+					{
+						name: "fetch",
+						worker: "shop-api",
+						offset_ms: 5_020,
+						duration_ms: 8,
+						status: null,
+						error: "status 503",
+					},
+				],
+				slowest: [
+					{
+						name: "fetch",
+						worker: "shop-api",
+						offset_ms: 0,
+						duration_ms: 5_020,
+						status: "unset",
+						error: null,
+					},
+					{
+						name: "kv_get",
+						worker: "shop-api",
+						offset_ms: 2,
+						duration_ms: 3,
+						status: null,
+						error: null,
+					},
+				],
+			},
+		]);
+	});
+
+	it("reads none without a trace id, a connection, or where Cloudflare refuses", async () => {
+		const { box, store } = await connected();
+		const refuse = async () => new Response("no", { status: 403 });
+		expect(await readWorkerTraces("test", store, { box, fetch: refuse }, [], NOW)).toBeNull();
+		expect(await readWorkerTraces("test", store, { box, fetch: refuse }, [ORDER], NOW)).toBeNull();
+		expect(
+			await readWorkerTraces("test", memoryIssueStore(), { box, fetch: refuse }, [ORDER], NOW),
+		).toBeNull();
+	});
+
+	it("links the traces view in the account, or the one the dashboard asks for", () => {
+		expect(cloudflareTracesUrl(ACCOUNT)).toBe(
+			`https://dash.cloudflare.com/${ACCOUNT}/observability/traces`,
+		);
+		expect(cloudflareTracesUrl(null)).toBe(
+			"https://dash.cloudflare.com/?to=/:account/observability/traces",
+		);
+		expect(cloudflareTracesUrl("not-an-account")).toBe(
+			"https://dash.cloudflare.com/?to=/:account/observability/traces",
+		);
 	});
 });

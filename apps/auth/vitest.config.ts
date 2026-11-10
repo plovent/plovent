@@ -590,6 +590,16 @@ async function recordingsStandIn(request: Request, url: URL): Promise<Response> 
 				})
 			: Response.json({ detail: "Not found." }, { status: 404 });
 	}
+	if (what === "cloudflare") {
+		return id === RECORDINGS.known
+			? Response.json({
+					"session.id": id,
+					requests: [],
+					traces:
+						"https://dash.cloudflare.com/0123456789abcdef0123456789abcdef/observability/traces",
+				})
+			: Response.json({ detail: "Recording not found" }, { status: 404 });
+	}
 	if (url.searchParams.get("source") === "blob_v2") {
 		return new Response(framedRecording(), {
 			headers: {

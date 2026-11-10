@@ -5,9 +5,10 @@
  * - `GET /recordings/{session_id}?project=…` is the player: rrweb's Replayer,
  *   the recorder's own release, bundled into this Worker's assets
  *   (`player/`, `scripts/build-player.mjs`), with what happened beside it.
- * - `GET /recordings/{session_id}/snapshots` and `…/timeline` are what the
- *   player fetches: the API's, asked server side as the person, the blocks
- *   passed on as stored, to be inflated in the browser as they arrive.
+ * - `GET /recordings/{session_id}/snapshots`, `…/timeline` and
+ *   `…/cloudflare` are what the player fetches: the API's, asked server side
+ *   as the person, the blocks passed on as stored, to be inflated in the
+ *   browser as they arrive; `cloudflare` for where its requests' traces are.
  * - `GET /recordings?project=…` lists the project's recordings, newest first:
  *   the recordings question (API.md §5.8).
  *
@@ -234,7 +235,7 @@ export async function recordings(request: Request, env: Env, auth: Auth): Promis
 	}
 	if (!id) return list(request, env, auth, project);
 	if (what === undefined) return recordingPage(request, env, auth, id, project);
-	if (what === "snapshots" || what === "timeline") {
+	if (what === "snapshots" || what === "timeline" || what === "cloudflare") {
 		return recordingData(request, env, auth, id, project, what);
 	}
 	return new Response("Not found", { status: 404 });
@@ -381,8 +382,8 @@ async function recordingPage(
 const BLOB_KEY = /^\d{1,9}$/;
 
 /**
- * `GET /recordings/{id}/snapshots?start_blob_key=…&end_blob_key=…` and
- * `…/timeline`: the player's calls, from the page itself, passed to the API
+ * `GET /recordings/{id}/snapshots?start_blob_key=…&end_blob_key=…`,
+ * `…/timeline` and `…/cloudflare`: the player's calls, from the page itself, passed to the API
  * as the person. Blocks go on as the API stores them, each gzip behind its
  * length (`decompress=false`), streamed: the browser inflates them.
  */
@@ -392,7 +393,7 @@ async function recordingData(
 	auth: Auth,
 	id: string,
 	project: string | null,
-	what: "snapshots" | "timeline",
+	what: "snapshots" | "timeline" | "cloudflare",
 ): Promise<Response> {
 	// The page's own fetches: another site's page may not read them, or have them read for it.
 	const site = request.headers.get("sec-fetch-site");
@@ -401,7 +402,7 @@ async function recordingData(
 	}
 	const seen = await viewer(request, auth, project, "", true);
 	if ("refused" in seen) return seen.refused;
-	let path = `/v0/recordings/${id}/timeline`;
+	let path = `/v0/recordings/${id}/${what === "cloudflare" ? "cloudflare" : "timeline"}`;
 	if (what === "snapshots") {
 		const url = new URL(request.url);
 		const from = url.searchParams.get("start_blob_key") ?? "";

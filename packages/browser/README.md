@@ -169,7 +169,9 @@ again into the window that refused it (API.md §3.10). It is a port of posthog-j
   its Worker's logs and traces: from the response's headers where the page
   can read them, else from `Server-Timing: cf-ray;desc="…"`, which
   `@plovent/worker` adds to each response, and the browser exposes for the
-  page itself and its requests to its own origin.
+  page itself and its requests to its own origin. Its trace id is kept too
+  (`traceId`): the Worker's, from `Server-Timing: cf-trace;desc="…"`, else
+  the `traceparent` the tracing headers sent with it.
 - **URLs:** `maskPersonalDataProperties` (with `customPersonalDataProperties`)
   masks campaign parameters that can be personal data in the URLs a
   recording keeps, and `disableCaptureUrlHashes` leaves out their fragments.
@@ -491,11 +493,14 @@ requests to Plovent itself carry none.
   posthog-js sends them to none unless told; the site's own server is the
   point of them, so Plovent sends them there by default. `hosts: []` sends
   none.
-- **`traceparent: true`** adds a W3C `traceparent` to the same requests,
-  sampled, with a new trace id each, where the request has none of its own:
-  where the site's Worker continues an incoming trace, the page's request
-  starts it. Off by default, until a deployment shows whether Cloudflare's
-  Workers tracing continues one.
+- **A W3C `traceparent`** goes on the same requests, sampled, with a new
+  trace id each, where the request has none of its own; `traceparent: false`
+  sends none. Cloudflare's traces join it where the zone's **Incoming trace
+  context** accepts it, and ignore it where it rejects it, the default
+  ([Cloudflare's docs](https://developers.cloudflare.com/observability/traces/configuration/#incoming-trace-context)).
+  A session recording keeps each request's trace id: the one the site's
+  Worker names in `Server-Timing` (`cf-trace`, which `@plovent/worker` adds),
+  Cloudflare's own, else the one sent.
 - **No visitor, no headers:** nothing is sent while the visitor has opted
   out; the session and window ids only once they exist.
 

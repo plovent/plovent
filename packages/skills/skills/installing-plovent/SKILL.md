@@ -286,8 +286,9 @@ The middleware, for each request:
   deployment failed to answer;
 - reads the visitor's consent (section 9) and tells the page what it decided,
   reading no cookie of a visitor who must be asked and has not said yes;
-- adds `Server-Timing: cf-ray;desc="<Ray ID>"`, which session recordings
-  keep with each request, and on a page
+- adds `Server-Timing: cf-ray;desc="<Ray ID>"` and the Worker's trace id,
+  `cf-trace;desc="<trace id>"`, which session recordings keep with each
+  request, and on a page
   `plovent;dur=<ms>;desc="consent <how>, flags <what>"`, what its own step
   did: `flags local` where the site's server decides them itself from the
   project's local flags feed, never waiting on the deployment.

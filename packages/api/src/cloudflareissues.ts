@@ -703,11 +703,34 @@ export function joinedOccurrences(
 	return [...exact, ...near].slice(0, JOINED_PER_ISSUE);
 }
 
+/**
+ * Cloudflare's traces view in the dashboard, in the project's account where
+ * its connection names it, else the account the person picks (`?to=/:account`,
+ * as Cloudflare's docs link the dashboard).
+ *
+ * Cloudflare documents no link to one trace, nor a filter carried in the
+ * URL, as of 2026-11-10: its docs say to find a request's trace in this view
+ * by filtering on its Ray ID (`cloudflare.ray_id = "<ray>"`,
+ * https://developers.cloudflare.com/observability/traces/#inspect-a-trace)
+ * and show a span's trace id in its details. So this opens the view, and the
+ * answers carry the trace id and Ray ID to filter it by. The path
+ * (`/{account}/observability/traces`) is the account's Observability section
+ * as the dashboard names it, which Cloudflare's docs do not spell out for
+ * traces; check it against the dashboard where it moves.
+ */
+export function cloudflareTracesUrl(accountId: string | null | undefined): string {
+	return accountId && /^[0-9a-f]{32}$/u.test(accountId)
+		? `https://dash.cloudflare.com/${accountId}/observability/traces`
+		: "https://dash.cloudflare.com/?to=/:account/observability/traces";
+}
+
 /** A line of the Worker's own log, or its request's invocation, as a diagnosis reads it. */
 export interface WorkerLog {
 	/** ISO 8601. */
 	at: string;
 	ray_id: string;
+	/** The request's trace id (`$metadata.traceId`), which its spans are kept under; null where none is said. */
+	trace_id: string | null;
 	worker: string | null;
 	level: string | null;
 	message: string;
@@ -718,27 +741,41 @@ export interface WorkerLog {
 /** Lines read a diagnosis, at most, and each line's characters. */
 export const WORKER_LOGS_LIMIT = 100;
 const WORKER_LOG_CHARS = 2_000;
-/** How far either side of the exception the Worker's logs are looked for. */
+/** How far either side of the exception the Worker's logs and traces are looked for. */
 const WORKER_LOGS_AROUND_MS = 30 * 60_000;
 
+/** A W3C trace id, as Workers Observability writes one: 32 lowercase hex characters, not all zeros. */
+const TRACE_ID = /^(?!0{32}$)[0-9a-f]{32}$/u;
+
+const record = (value: unknown): Record<string, unknown> =>
+	value !== null && typeof value === "object" && !Array.isArray(value)
+		? (value as Record<string, unknown>)
+		: {};
+
+const textOf = (value: unknown): string | null =>
+	typeof value === "string" && value !== "" ? value : null;
+
+const numberOf = (value: unknown): number | null =>
+	typeof value === "number" && Number.isFinite(value) ? value : null;
+
 /**
- * The Worker's logs for the requests an issue's exceptions came from, by
- * their Ray IDs, from Workers Observability's telemetry query with the
+ * The events a Workers Observability telemetry query answers, asked with the
  * project's connection's token (`POST …/workers/observability/telemetry/
- * query`, view `events`, filtered on `$metadata.rayId`: each request's
- * invocation and every line it logged carry it, without the data centre, as
- * plovent-test's logs showed 2026-11-08). Null without a connection, where
- * its secrets do not open, or where Cloudflare refused; never thrown.
+ * query`, view `events`): null without a connection, where its secrets do
+ * not open, or where Cloudflare refused; never thrown.
  */
-export async function readWorkerLogs(
+async function telemetryEvents(
 	project: string,
 	store: Pick<IssueStore, "cloudflareConnection">,
 	deps: Pick<CloudflareDeps, "box" | "fetch" | "apiBase">,
-	rayIds: readonly string[],
-	around: number,
-): Promise<WorkerLog[] | null> {
-	const rays = [...new Set(rayIds.map(rayKey).filter((ray) => ray !== null))].slice(0, 10);
-	if (rays.length === 0 || !deps.box) return null;
+	query: {
+		queryId: string;
+		around: number;
+		filters: Array<{ key: string; value: string }>;
+		limit: number;
+	},
+): Promise<unknown[] | null> {
+	if (!deps.box) return null;
 	const connection = await store.cloudflareConnection();
 	if (!connection) return null;
 	let secrets: CloudflareSecrets;
@@ -751,18 +788,21 @@ export async function readWorkerLogs(
 		return null;
 	}
 	const body = {
-		queryId: "plovent-issue-diagnosis",
-		timeframe: { from: around - WORKER_LOGS_AROUND_MS, to: around + WORKER_LOGS_AROUND_MS },
+		queryId: query.queryId,
+		timeframe: {
+			from: query.around - WORKER_LOGS_AROUND_MS,
+			to: query.around + WORKER_LOGS_AROUND_MS,
+		},
 		view: "events",
 		parameters: {
-			filters: rays.map((ray) => ({
-				key: "$metadata.rayId",
+			filters: query.filters.map(({ key, value }) => ({
+				key,
 				operation: "eq",
 				type: "string",
-				value: ray,
+				value,
 			})),
 			filterCombination: "or",
-			limit: WORKER_LOGS_LIMIT,
+			limit: query.limit,
 		},
 	};
 	try {
@@ -779,37 +819,215 @@ export async function readWorkerLogs(
 		);
 		if (!response.ok) return null;
 		const answer = (await response.json()) as {
-			result?: { events?: { events?: unknown[] } };
+			result?: { events?: { events?: unknown } };
 		};
-		const events = answer.result?.events?.events ?? [];
-		const out: WorkerLog[] = [];
-		for (const event of events) {
-			if (event === null || typeof event !== "object") continue;
-			const meta = (event as { $metadata?: Record<string, unknown> }).$metadata ?? {};
-			const workers = (event as { $workers?: Record<string, unknown> }).$workers ?? {};
-			const at = (event as { timestamp?: unknown }).timestamp;
-			const ray = typeof meta.rayId === "string" ? meta.rayId : null;
-			if (ray === null || typeof at !== "number") continue;
-			// A structured line keeps its fields in `source`, its message empty.
-			const source = (event as { source?: unknown }).source;
-			const message =
-				typeof meta.message === "string" && meta.message !== ""
-					? meta.message
-					: source === undefined
-						? ""
-						: JSON.stringify(source);
-			out.push({
-				at: new Date(at).toISOString(),
-				ray_id: ray,
-				worker: typeof workers.scriptName === "string" ? workers.scriptName : null,
-				level: typeof meta.level === "string" ? meta.level : null,
-				message:
-					message.length > WORKER_LOG_CHARS ? `${message.slice(0, WORKER_LOG_CHARS)}…` : message,
-				outcome: typeof workers.outcome === "string" ? workers.outcome : null,
-			});
-		}
-		return out.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+		const events = answer?.result?.events?.events;
+		return Array.isArray(events) ? events : [];
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * The Worker's logs for the requests an issue's exceptions came from, by
+ * their Ray IDs, from Workers Observability's telemetry query with the
+ * project's connection's token (`POST …/workers/observability/telemetry/
+ * query`, view `events`, filtered on `$metadata.rayId`: each request's
+ * invocation and every line it logged carry it, without the data centre, as
+ * plovent-test's logs showed 2026-11-08), each with the request's trace id
+ * where it says one (`$metadata.traceId`). Null without a connection, where
+ * its secrets do not open, or where Cloudflare refused; never thrown.
+ */
+export async function readWorkerLogs(
+	project: string,
+	store: Pick<IssueStore, "cloudflareConnection">,
+	deps: Pick<CloudflareDeps, "box" | "fetch" | "apiBase">,
+	rayIds: readonly string[],
+	around: number,
+): Promise<WorkerLog[] | null> {
+	const rays = [...new Set(rayIds.map(rayKey).filter((ray) => ray !== null))].slice(0, 10);
+	if (rays.length === 0) return null;
+	const events = await telemetryEvents(project, store, deps, {
+		queryId: "plovent-issue-diagnosis",
+		around,
+		filters: rays.map((ray) => ({ key: "$metadata.rayId", value: ray })),
+		limit: WORKER_LOGS_LIMIT,
+	});
+	if (events === null) return null;
+	const out: WorkerLog[] = [];
+	for (const event of events) {
+		if (event === null || typeof event !== "object") continue;
+		const meta = record((event as { $metadata?: unknown }).$metadata);
+		const workers = record((event as { $workers?: unknown }).$workers);
+		const at = (event as { timestamp?: unknown }).timestamp;
+		const ray = typeof meta.rayId === "string" ? meta.rayId : null;
+		if (ray === null || typeof at !== "number") continue;
+		// A structured line keeps its fields in `source`, its message empty.
+		const source = (event as { source?: unknown }).source;
+		const message =
+			typeof meta.message === "string" && meta.message !== ""
+				? meta.message
+				: source === undefined
+					? ""
+					: JSON.stringify(source);
+		const trace = textOf(meta.traceId) ?? textOf(workers.traceId);
+		out.push({
+			at: new Date(at).toISOString(),
+			ray_id: ray,
+			trace_id: trace !== null && TRACE_ID.test(trace) ? trace : null,
+			worker: typeof workers.scriptName === "string" ? workers.scriptName : null,
+			level: typeof meta.level === "string" ? meta.level : null,
+			message:
+				message.length > WORKER_LOG_CHARS ? `${message.slice(0, WORKER_LOG_CHARS)}…` : message,
+			outcome: typeof workers.outcome === "string" ? workers.outcome : null,
+		});
+	}
+	return out.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+}
+
+/** One span of a Worker's trace, as a diagnosis reads it. */
+export interface TraceSpan {
+	name: string;
+	/** The Worker, or the service, it ran in. */
+	worker: string | null;
+	/** From the trace's first span, ms; null where its start is not said. */
+	offset_ms: number | null;
+	duration_ms: number | null;
+	/** OpenTelemetry's status (`ok`, `error`, `unset`), where said. */
+	status: string | null;
+	/** Its error, or its status's message, where it failed. */
+	error: string | null;
+}
+
+/** A Worker's trace, compactly: how many spans and how long, and those that failed and took longest. */
+export interface WorkerTrace {
+	trace_id: string;
+	spans: number;
+	/** The whole trace's, as Cloudflare says it, else its spans' extent. */
+	duration_ms: number | null;
+	failed: TraceSpan[];
+	/** The longest that did not fail, longest first. */
+	slowest: TraceSpan[];
+}
+
+/** Traces read a diagnosis, at most; spans read each; and how many of each kind it is given. */
+export const WORKER_TRACES_LIMIT = 3;
+const TRACE_EVENTS_LIMIT = 500;
+const FAILED_SPANS = 10;
+const SLOWEST_SPANS = 8;
+const SPAN_ERROR_CHARS = 500;
+
+const statusFailed = (code: number | null) => code !== null && code >= 500;
+
+/**
+ * The spans of the Worker's traces by their trace ids, from the same
+ * telemetry query filtered on `$metadata.traceId` (Workers Observability's
+ * events carry their trace's id; a span is an event with a span's name or
+ * status, `$metadata.spanName`, `spanStatus`, beside `duration` and
+ * `startTime` in ms, as Cloudflare's API reference lists them), each trace
+ * given compactly: its spans counted, its duration, those that failed (an
+ * `error` status, an error, or a 5xx) and the longest of the rest. A trace
+ * with no span read is left out: one not sampled keeps its logs and no
+ * spans. Lenient on the shape, as `readWorkerLogs` is. Null without a
+ * connection, where its secrets do not open, or where Cloudflare refused;
+ * never thrown.
+ */
+export async function readWorkerTraces(
+	project: string,
+	store: Pick<IssueStore, "cloudflareConnection">,
+	deps: Pick<CloudflareDeps, "box" | "fetch" | "apiBase">,
+	traceIds: readonly string[],
+	around: number,
+): Promise<WorkerTrace[] | null> {
+	const ids = [
+		...new Set(traceIds.map((id) => id.toLowerCase()).filter((id) => TRACE_ID.test(id))),
+	].slice(0, WORKER_TRACES_LIMIT);
+	if (ids.length === 0) return null;
+	const events = await telemetryEvents(project, store, deps, {
+		queryId: "plovent-issue-diagnosis-trace",
+		around,
+		filters: ids.map((id) => ({ key: "$metadata.traceId", value: id })),
+		limit: TRACE_EVENTS_LIMIT,
+	});
+	if (events === null) return null;
+	interface Read {
+		span: TraceSpan;
+		start: number | null;
+		failed: boolean;
+		traceDuration: number | null;
+	}
+	const byTrace = new Map<string, Read[]>();
+	for (const event of events) {
+		const meta = record(record(event).$metadata);
+		const workers = record(record(event).$workers);
+		const trace = textOf(meta.traceId) ?? textOf(workers.traceId);
+		if (trace === null || !ids.includes(trace)) continue;
+		const name = textOf(meta.spanName);
+		const status = textOf(meta.spanStatus);
+		const type = textOf(meta.type) ?? "";
+		// A log line carries its trace's id too: only spans are read here.
+		if (name === null && status === null && !type.includes("span")) continue;
+		const start = numberOf(meta.startTime);
+		const end = numberOf(meta.endTime);
+		const duration =
+			numberOf(meta.duration) ?? (start !== null && end !== null ? end - start : null);
+		const code = numberOf(meta.statusCode);
+		const error =
+			textOf(meta.error) ?? (status === "error" ? textOf(meta.spanStatusMessage) : null);
+		const failed = status === "error" || error !== null || statusFailed(code);
+		const span: TraceSpan = {
+			name: name ?? textOf(meta.transactionName) ?? "span",
+			worker: textOf(workers.scriptName) ?? textOf(meta.service),
+			offset_ms: null,
+			duration_ms: duration,
+			status,
+			error:
+				error === null
+					? failed && code !== null
+						? `status ${code}`
+						: null
+					: error.length > SPAN_ERROR_CHARS
+						? `${error.slice(0, SPAN_ERROR_CHARS)}…`
+						: error,
+		};
+		const list = byTrace.get(trace) ?? [];
+		list.push({ span, start, failed, traceDuration: numberOf(meta.traceDuration) });
+		byTrace.set(trace, list);
+	}
+	const out: WorkerTrace[] = [];
+	for (const id of ids) {
+		const read = byTrace.get(id);
+		if (!read || read.length === 0) continue;
+		const starts = read.map((one) => one.start).filter((at): at is number => at !== null);
+		const first = starts.length > 0 ? Math.min(...starts) : null;
+		const ends = read
+			.map((one) =>
+				one.start !== null && one.span.duration_ms !== null
+					? one.start + one.span.duration_ms
+					: null,
+			)
+			.filter((at): at is number => at !== null);
+		const said = read.map((one) => one.traceDuration).find((ms) => ms !== null) ?? null;
+		for (const one of read) {
+			one.span.offset_ms = first !== null && one.start !== null ? one.start - first : null;
+		}
+		const byLongest = (a: Read, b: Read) => (b.span.duration_ms ?? -1) - (a.span.duration_ms ?? -1);
+		const byStart = (a: Read, b: Read) => (a.start ?? 0) - (b.start ?? 0);
+		out.push({
+			trace_id: id,
+			spans: read.length,
+			duration_ms: said ?? (first !== null && ends.length > 0 ? Math.max(...ends) - first : null),
+			failed: read
+				.filter((one) => one.failed)
+				.sort(byStart)
+				.slice(0, FAILED_SPANS)
+				.map((one) => one.span),
+			slowest: read
+				.filter((one) => !one.failed && one.span.duration_ms !== null)
+				.sort(byLongest)
+				.slice(0, SLOWEST_SPANS)
+				.map((one) => one.span),
+		});
+	}
+	return out;
 }

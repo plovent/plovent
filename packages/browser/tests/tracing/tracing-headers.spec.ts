@@ -29,6 +29,7 @@ import {
 	tracingSource,
 	WINDOW_ID_HEADER,
 } from "../../src/tracing/index.ts";
+import { takeSentTraceId } from "../../src/trace-ids.ts";
 import { createTestClient, type TestClient } from "../support/test-client.ts";
 
 type FetchMock = ReturnType<
@@ -405,6 +406,41 @@ describe("tracing headers", () => {
 			const none = tracingHeaders({ hosts: [] });
 			void none.setup(client);
 			expect(window.fetch).toBe(originalFetch);
+		});
+
+		it("sends a sampled traceparent by default, and none with `traceparent: false`", async () => {
+			const originalFetch = downstream();
+			const extension = tracingHeaders();
+			void extension.setup(client);
+			await window.fetch(`${window.location.origin}/api/cart`);
+			expect(new Headers(originalFetch.mock.calls[0]![1]?.headers).get("traceparent")).toMatch(
+				/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/,
+			);
+			extension.dispose?.();
+
+			const off = tracingHeaders({ traceparent: false });
+			void off.setup(client);
+			await window.fetch(`${window.location.origin}/api/cart`);
+			expect(new Headers(originalFetch.mock.calls[1]![1]?.headers).has("traceparent")).toBe(false);
+			off.dispose?.();
+		});
+
+		it("notes each request's trace id for the recording, the caller's own where it set one", async () => {
+			downstream();
+			const extension = tracingHeaders();
+			void extension.setup(client);
+			const url = `${window.location.origin}/api/traced`;
+			await window.fetch(url);
+			const sent = takeSentTraceId(url, Date.now());
+			expect(sent).toMatch(/^[0-9a-f]{32}$/);
+			// Taken once: no later request of the same URL has it.
+			expect(takeSentTraceId(url, Date.now())).toBeUndefined();
+
+			await window.fetch(url, {
+				headers: { traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01" },
+			});
+			expect(takeSentTraceId(url, Date.now())).toBe("0af7651916cd43dd8448eb211c80319c");
+			extension.dispose?.();
 		});
 	});
 });

@@ -226,6 +226,14 @@ kbd {
 	color: var(--danger);
 }
 
+/* A failed request's trace, under it: a link out, apart from the button that seeks. */
+.timeline .trace {
+	display: inline-block;
+	margin: 0 0 0.35rem 4.75rem;
+	color: var(--accent);
+	font-size: 0.8rem;
+}
+
 /* The list of recordings. */
 table.recordings {
 	width: 100%;

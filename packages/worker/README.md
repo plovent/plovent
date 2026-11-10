@@ -278,13 +278,19 @@ does, is told of the new one through `derive(page, response)`
 (`@plovent/vite/tanstack-start` passes TanStack's
 `transferResponseBodyOwnership`).
 
-## The Ray ID
+## The Ray ID and the trace id
 
-`withRayTiming(request, response)` appends `cf-ray;desc="<Ray ID>"` to the
-response's `Server-Timing`, where the request has a Ray ID (`cf-ray`), but
-not to a WebSocket's upgrade. The browser exposes it on the page's own
-navigation and same-origin requests, where `@plovent/browser`'s replay reads
-it. `serverTiming: false` turns it off.
+`withRayTiming(request, response, traceId?)` appends `cf-ray;desc="<Ray ID>"`
+to the response's `Server-Timing`, where the request has a Ray ID
+(`cf-ray`), and `cf-trace;desc="<trace id>"` where it is given one, but not
+to a WebSocket's upgrade. `handle` gives it the Worker's own
+(`spanTraceId()`: `tracing.getActiveSpan().spanContext().traceId`, the id
+Cloudflare keeps the request's trace and logs under, none where
+observability is off), as
+[Cloudflare suggests](https://developers.cloudflare.com/workers/observability/traces/custom-spans/)
+returning it so a request can be looked up later. The browser exposes them on
+the page's own navigation and same-origin requests, where `@plovent/browser`'s
+replay reads them. `serverTiming: false` turns both off.
 
 ## Options
 

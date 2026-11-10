@@ -31,12 +31,22 @@
  *   own requests. While the client captures cookieless no id goes, as
  *   posthog-js sends no sentinel and no session then: the site's server
  *   learns of no visitor (a `traceparent` still goes).
- * - A W3C `traceparent` can go too (`traceparent: true`), a new trace for each
- *   request that carries none.
+ * - A W3C `traceparent` goes too, sampled, a new trace for each request that
+ *   carries none (`traceparent: false` sends none). Cloudflare's traces take
+ *   W3C Trace Context from an incoming request where the zone's **Incoming
+ *   trace context** setting accepts it; its default, *Reject*, ignores it and
+ *   Cloudflare starts its own trace, so sending one costs a header and breaks
+ *   nothing
+ *   (https://developers.cloudflare.com/observability/traces/configuration/#incoming-trace-context,
+ *   as of 2026-10-30). The trace id sent is noted for replay's network
+ *   capture (`trace-ids.ts`), so a recording's request carries it; where the
+ *   site's Worker names its own trace id in `Server-Timing`
+ *   (`@plovent/worker`), the recording keeps that one, Cloudflare's.
  */
 
 import type { Client, Extension, ExtensionToken } from "../common/index.ts";
 import { COOKIELESS_SENTINEL } from "../sentinel.ts";
+import { noteSentTraceId, traceIdOfTraceparent } from "../trace-ids.ts";
 import { patch } from "../web/patch.ts";
 
 export const DISTINCT_ID_HEADER = "x-plovent-distinct-id";
@@ -80,9 +90,10 @@ export interface TracingHeadersOptions {
 	hosts?: readonly string[] | undefined;
 	/**
 	 * Also send a W3C `traceparent`, a new trace for each request that has
-	 * none, sampled. Off by default: Cloudflare documents accepting inbound
-	 * trace context for its traces, but not how a Worker's trace or its
-	 * sampling treat it.
+	 * none, sampled (`-01`). On by default; `false` sends none. Cloudflare's
+	 * traces join it where the zone accepts incoming trace context, and
+	 * ignore it where the zone rejects it, the default
+	 * (https://developers.cloudflare.com/observability/traces/configuration/#incoming-trace-context).
 	 */
 	traceparent?: boolean | undefined;
 }
@@ -216,6 +227,11 @@ const addTracingHeaders = (source: TracingSource, url: string, headers: Headers)
 		}
 		headers.set(header, value);
 		added = true;
+	}
+	// The trace the request goes with, ours or the caller's, for a recording to keep beside it.
+	if (values[TRACEPARENT_HEADER] !== undefined) {
+		const traceId = traceIdOfTraceparent(headers.get(TRACEPARENT_HEADER));
+		if (traceId) noteSentTraceId(url, traceId);
 	}
 	return added;
 };
@@ -389,7 +405,7 @@ export const tracingHeaders = (options: TracingHeadersOptions = {}): TracingHead
 			if (configured.length === 0) {
 				return;
 			}
-			const source = tracingSource(client, () => configured, options.traceparent === true);
+			const source = tracingSource(client, () => configured, options.traceparent !== false);
 			if (typeof win.fetch === "function") {
 				restoreFetch = patchFetch(win, source);
 			}

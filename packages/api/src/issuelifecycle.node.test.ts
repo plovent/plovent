@@ -20,6 +20,8 @@ import { MemoryTokenStore } from "./tokens.ts";
 const ADMIN = "admin-secret-for-tests";
 const ENV: ApiEnv = { ADMIN_TOKEN: ADMIN, PROJECT_ID: "test" };
 const NOW = Date.parse("2026-10-09T12:00:00Z");
+/** Cloudflare's traces view, where no connection names the account. */
+const TRACES = "https://dash.cloudflare.com/?to=/:account/observability/traces";
 
 type Json = Record<string, unknown>;
 
@@ -343,7 +345,7 @@ describe("a recording's requests at Cloudflare", () => {
 		return project({ recordings });
 	}
 
-	it("lists each request kept with its Ray ID, counts the failed, and says what to search", async () => {
+	it("lists each request kept with its Ray ID or trace id, counts the failed, and says what to search", async () => {
 		const network = {
 			type: 6,
 			timestamp: NOW - 100_000,
@@ -356,7 +358,18 @@ describe("a recording's requests at Cloudflare", () => {
 							method: "POST",
 							responseStatus: 502,
 							responseHeaders: { "CF-Ray": "8f2a3b4c5d6e7f80-AMS" },
+							traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
 							timestamp: NOW - 100_500,
+						},
+						{
+							// No Ray ID named, its trace from the recorded traceparent.
+							name: "https://shop.example.com/api/stock",
+							method: "GET",
+							responseStatus: 0,
+							requestHeaders: {
+								Traceparent: "00-0AF7651916CD43DD8448EB211C80319C-b7ad6b7169203331-01",
+							},
+							timestamp: NOW - 100_400,
 						},
 						{
 							name: "https://shop.example.com/",
@@ -381,19 +394,39 @@ describe("a recording's requests at Cloudflare", () => {
 					method: "POST",
 					status: 502,
 					ray_id: "8f2a3b4c5d6e7f80-AMS",
+					trace_id: "4bf92f3577b34da6a3ce929d0e0e4736",
+					trace_url: TRACES,
 					timestamp: new Date(NOW - 100_500).toISOString(),
+				},
+				{
+					url: "https://shop.example.com/api/stock",
+					method: "GET",
+					status: 0,
+					ray_id: null,
+					trace_id: "0af7651916cd43dd8448eb211c80319c",
+					trace_url: TRACES,
+					timestamp: new Date(NOW - 100_400).toISOString(),
 				},
 				{
 					url: "https://shop.example.com/",
 					method: "GET",
 					status: 200,
 					ray_id: "8f2a3b4c5d6e7f81-AMS",
+					trace_id: null,
+					trace_url: null,
 					timestamp: new Date(NOW - 100_000).toISOString(),
 				},
 			],
-			failed: 1,
-			search: ["8f2a3b4c5d6e7f80", SESSION],
+			failed: 2,
+			search: [
+				"8f2a3b4c5d6e7f80",
+				"4bf92f3577b34da6a3ce929d0e0e4736",
+				"0af7651916cd43dd8448eb211c80319c",
+				SESSION,
+			],
 			observability: "https://dash.cloudflare.com/?to=/:account/workers-and-pages/observability",
+			// No connection names the account: the dashboard asks for it.
+			traces: TRACES,
 			truncated: false,
 			// No Worker's errors recorded in it: the project has no Cloudflare connection.
 			occurrences: [],

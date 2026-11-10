@@ -54,6 +54,7 @@ import {
 	isCloudflareReadJob,
 	runCloudflareRead,
 	readWorkerLogs,
+	readWorkerTraces,
 	diagnosisReads,
 	type DiagnosisParams,
 	reconcileIssueHour,
@@ -648,6 +649,14 @@ export const IssueDiagnosisWorkflow = placed(
 					store,
 					{ box, fetch: (url, init) => fetch(url, init) },
 					rays,
+					around,
+				),
+			workerTraces: (traceIds, around) =>
+				readWorkerTraces(
+					project,
+					store,
+					{ box, fetch: (url, init) => fetch(url, init) },
+					traceIds,
 					around,
 				),
 			now: () => Date.now(),

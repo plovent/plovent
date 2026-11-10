@@ -100,6 +100,7 @@ import {
 import {
 	type CloudflareDeps,
 	cloudflareOccurrenceJson,
+	cloudflareTracesUrl,
 	cloudflareWebhookUrl,
 	deleteCloudflareConnection,
 	getCloudflareConnection,
@@ -2679,12 +2680,17 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		scoreDefinitionsApi.scoreDefinitionVersion(evaluationRoute(a)),
 	recording: async (a) => json(await getRecording(a.id, recordingsOf(a.options), metered(a))),
 	recordingCloudflare: async (a) => {
+		// The traces view in the project's own account, where its Cloudflare connection names it.
+		const connection = a.options.issues
+			? await a.options.issues.cloudflareConnection().catch(() => null)
+			: null;
 		const answer = await recordingCloudflare(
 			a.id,
 			recordingsOf(a.options),
 			projectOf(a.env),
 			a.now(),
 			CLOUDFLARE_OBSERVABILITY,
+			cloudflareTracesUrl(connection?.account_id),
 		);
 		// And the Worker's errors in the session, where the project's Cloudflare connection recorded them.
 		const session = answer["session.id"] as string;

@@ -55,6 +55,12 @@ export type CapturedNetworkRequest = Writable<Omit<PerformanceEntry, "toJSON">> 
 	requestBody?: string | null | undefined;
 	responseHeaders?: Headers | undefined;
 	responseBody?: string | null | undefined;
+	/**
+	 * The request's W3C trace id: the one its Worker named in `Server-Timing`
+	 * (`cf-trace`), Cloudflare's, else the one the tracing headers sent.
+	 * Plovent's addition; posthog-js records none.
+	 */
+	traceId?: string | undefined;
 	// was this captured before fetch/xhr could have been wrapped
 	isInitial?: boolean | undefined;
 };

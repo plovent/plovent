@@ -24,6 +24,8 @@ import {
 import { MemoryTokenStore } from "./tokens.ts";
 
 const NOW = Date.parse("2026-11-08T12:00:00Z");
+const ORDER_TRACE = "4bf92f3577b34da6a3ce929d0e0e4736";
+const STOCK_TRACE = "0af7651916cd43dd8448eb211c80319c";
 const ADMIN = "admin-secret-for-tests";
 const ENV: ApiEnv = { ADMIN_TOKEN: ADMIN, PROJECT_ID: "test" };
 
@@ -120,6 +122,7 @@ async function issueWithIncident() {
 function kit(store: DiagnosisKit["store"], reply: () => unknown = () => answer) {
 	const asked: ChatRequest[] = [];
 	const logsAsked: string[][] = [];
+	const tracesAsked: string[][] = [];
 	const value: DiagnosisKit = {
 		store,
 		complete: async (request) => {
@@ -135,7 +138,17 @@ function kit(store: DiagnosisKit["store"], reply: () => unknown = () => answer) 
 		latestException: async () => exception,
 		timeline: async (sessionId) => ({
 			id: sessionId,
-			entries: [{ kind: "click", text: "Pay now", at: "2026-11-08T11:59:58Z" }],
+			entries: [
+				{ kind: "click", text: "Pay now", at: "2026-11-08T11:59:58Z" },
+				{
+					kind: "network",
+					status: 502,
+					url: "https://shop.example/api/stock",
+					ray_id: "8f00000000000009",
+					trace_id: STOCK_TRACE,
+					at: "2026-11-08T11:59:58Z",
+				},
+			],
 		}),
 		workerLogs: async (rays) => {
 			logsAsked.push([...rays]);
@@ -147,18 +160,49 @@ function kit(store: DiagnosisKit["store"], reply: () => unknown = () => answer) 
 					level: "error",
 					message: "D1_ERROR: timeout <script>",
 					outcome: "exception",
+					trace_id: ORDER_TRACE,
+				},
+			];
+		},
+		workerTraces: async (traceIds) => {
+			tracesAsked.push([...traceIds]);
+			return [
+				{
+					trace_id: ORDER_TRACE,
+					spans: 4,
+					duration_ms: 5_020,
+					failed: [
+						{
+							name: "d1_exec",
+							worker: "shop-api",
+							offset_ms: 12,
+							duration_ms: 5_000,
+							status: "error",
+							error: "D1_ERROR: query timed out after 5000ms",
+						},
+					],
+					slowest: [
+						{
+							name: "fetch",
+							worker: "shop-api",
+							offset_ms: 0,
+							duration_ms: 5_020,
+							status: "unset",
+							error: null,
+						},
+					],
 				},
 			];
 		},
 		now: () => NOW,
 	};
-	return { kit: value, asked, logsAsked };
+	return { kit: value, asked, logsAsked, tracesAsked };
 }
 
 describe("an issue's diagnosis, as a Workflow writes it", () => {
 	it("reads everything known of the issue, fenced, and keeps the model's four fields without the visitor", async () => {
 		const { store, issueId } = await issueWithIncident();
-		const { kit: given, asked, logsAsked } = kit(store);
+		const { kit: given, asked, logsAsked, tracesAsked } = kit(store);
 		const run = steps();
 		const written = await runIssueDiagnosis(run, given, {
 			project: "test",
@@ -194,6 +238,7 @@ describe("an issue's diagnosis, as a Workflow writes it", () => {
 				"recording",
 				"server_occurrences",
 				"worker_logs",
+				"worker_traces",
 			]),
 		});
 		// At GLM 4.7 Flash's list price: 10,000 in at $0.0605/M, 500 out at $0.40/M.
@@ -205,6 +250,8 @@ describe("an issue's diagnosis, as a Workflow writes it", () => {
 		expect(visitors).toEqual(["ada@example.com", "session-1"]);
 		expect(await store.diagnosis(issueId)).toEqual(kept);
 		expect(logsAsked).toEqual([["8f00000000000002-LHR"]]);
+		// The exception's own request's trace, from its logs, then the recording's failed request's.
+		expect(tracesAsked).toEqual([[ORDER_TRACE, STOCK_TRACE]]);
 
 		const [request] = asked;
 		const content = request?.messages[0]?.content ?? "";
@@ -215,6 +262,8 @@ describe("an issue's diagnosis, as a Workflow writes it", () => {
 		expect(content).toContain("submitOrder");
 		expect(content).toContain("Pay now");
 		expect(content).toContain("D1_ERROR timeout");
+		expect(content).toContain("## worker_traces");
+		expect(content).toContain("query timed out after 5000ms");
 		expect(content).toContain("‹script›");
 	});
 

@@ -286,6 +286,7 @@ function sessionBlock(recorded: Record<string, unknown> | null): Block {
 					initiatorType: "fetch",
 					responseStatus: 502,
 					responseHeaders: { "CF-Ray": "8f2a3b4c5d6e7f80-AMS" },
+					traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
 					timestamp: t(22.4),
 				},
 				{ name: "https://shop.example/", method: "GET", initiatorType: "fetch", status: 200 },
@@ -593,6 +594,7 @@ describe.skipIf(!hasDuckDb())("a recording's timeline", () => {
 				method: "POST",
 				url: "https://shop.example/api/cart",
 				ray_id: "8f2a3b4c5d6e7f80-AMS",
+				trace_id: "4bf92f3577b34da6a3ce929d0e0e4736",
 			},
 			{
 				offset: "0:22",
