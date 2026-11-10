@@ -28,6 +28,7 @@ Three things make it buildable now: Cloudflare has the whole stack in one reques
 - **PostHog's SDKs are a way in.** Point `api_host` at `https://<your host>/posthog` and events keep flowing. What that promises — which SDKs, at which versions, with which features — is what [COMPATIBILITY.md](COMPATIBILITY.md) lists, from recordings of the SDKs themselves; Plovent's own clients are the main path.
 - **Runs on your Cloudflare account for tens of dollars.** The free build is genuinely complete, not crippled.
 - **Never trained on your data.** No opt-out fine print.
+- **Beside Cloudflare's own tools, not against them.** A Worker's logs, traces and errors stay in Cloudflare's [observability](https://developers.cloudflare.com/observability/) (Workers Logs, Traces, Issues, Monitors); Plovent adds who they happened to and what those people did next, and links each one back by Ray ID, trace and session. Flags can stay in Cloudflare's Flagship, with Plovent measuring them ([FLAGS.md](FLAGS.md#where-cloudflare-flagship-fits)).
 
 **Historical analytics freshness.** The current data path lands events in batches rather than making every accepted event immediately queryable:
 

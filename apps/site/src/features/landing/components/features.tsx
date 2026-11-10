@@ -47,7 +47,8 @@ export function Features() {
 				<Cell icon={{ rest: Flag, hover: FlaskConical }} title="Flags and experiments">
 					<Text as="p">
 						Roll out in steps, run A/B tests, and roll back on their own when a guardrail metric
-						drops. Works with Cloudflare&apos;s Flagship.
+						drops. Already on Cloudflare&apos;s Flagship? Keep your flags there; Plovent measures
+						them.
 					</Text>
 				</Cell>
 				<Cell icon={{ rest: Bell, hover: BellRing }} title="Told when it moves">

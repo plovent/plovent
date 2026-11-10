@@ -142,6 +142,15 @@ Choose by it:
 
 ## 3. Put the change behind a flag
 
+**If the site's flags are in Cloudflare Flagship** (its Worker has a Flagship
+binding, or it uses `@cloudflare/flagship`), keep the flag there: wrap the
+binding with `withExposures` from `@plovent/openfeature` (or add its
+OpenFeature hook) so each evaluation reaches Plovent, then make the
+experiment with `"external": true`, the flag's `variants` and its rollout's
+`weights`. Its verdict reads as one on Plovent's flag would; widening and
+rolling back happen in Flagship, by you or the person, since the ladder and
+guardrails below drive Plovent's own flags alone. Otherwise:
+
 Make the flag at the ladder's first rung, or at 0% to deploy dark. Give the
 pull request as the change's link, so the record joins code to rollout.
 

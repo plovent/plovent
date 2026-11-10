@@ -11,6 +11,23 @@ So flags are evaluated as PostHog evaluates Rules v2, from PostHog's own code
 and test vectors. Where PostHog has no evaluator yet, this one follows the
 contract's written rules, and says so here. Every departure is written down.
 
+## Where Cloudflare Flagship fits
+
+_Decided 2026-11-10: Plovent sits beside Cloudflare, not against it._
+On Cloudflare, [Flagship](https://developers.cloudflare.com/flagship/) is the
+flag service, and a site that already keeps its flags there keeps them there.
+Plovent is the measurement on top: `@plovent/openfeature` records each of
+Flagship's evaluations as an exposure (an OpenFeature hook, or a wrapper of
+Flagship's Workers binding), and an experiment reads them as an `external`
+flag's (API.md §5.18, "Another service's flag"), with the same metrics,
+sample-ratio check and verdict as one of Plovent's own.
+
+Plovent's own flags, below, are for what Flagship cannot do: a site whose
+PostHog SDKs ask `/flags` already, and a flag that targets what only Plovent
+knows (its people's properties, cohorts and groups, a cookieless visitor held
+in control), or that the agent loop widens and rolls back on its own (the
+ladder, guardrails and agent policy, which drive Plovent's flags alone).
+
 ## 1. What this follows
 
 | Source | Version | For |
