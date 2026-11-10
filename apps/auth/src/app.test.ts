@@ -215,10 +215,10 @@ describe("the app's calls", () => {
 		// Tokens: proxy secrets alone, and only for a person who may manage them (below).
 		expect((await go("/v0/tokens")).status).toBe(403);
 		expect((await go("/v0/tokens/tok_0123456789abcdef0123/x")).status).toBe(404);
-		// Flags and experiments read, never written.
-		expect((await go("/v0/flags/new-checkout/rollout", post({}))).status).toBe(404);
-		expect((await go("/v0/experiments/12/launch", post({}))).status).toBe(404);
-		expect((await go("/v0/flags", post({}))).status).toBe(405);
+		// Flags and experiments read, and changed only as the app changes them (below).
+		expect((await go("/v0/flags/new-checkout/blast_radius", post({}))).status).toBe(404);
+		expect((await go("/v0/experiments/12/reset", post({}))).status).toBe(404);
+		expect((await go("/v0/experiments/12/timeseries")).status).toBe(404);
 		expect((await go("/v0/flags/local")).status).toBe(404);
 		const flags = await go("/v0/flags/new-checkout/activity", {
 			headers: { "sec-fetch-site": "same-origin" },
@@ -435,6 +435,7 @@ describe("the app's changes", () => {
 		expect(scope.split(" ").sort()).toEqual([
 			"cohort:write",
 			"error_tracking:write",
+			"experiment:write",
 			"feature_flag:write",
 			"full_access",
 			"person:write",
@@ -468,6 +469,47 @@ describe("the app's changes", () => {
 		expect((await go("/v0/cohorts/12/duplicate", post({}, same))).status).toBe(404);
 		expect((await go("/v0/cohorts/12/persons", patch({}))).status).toBe(405);
 		expect((await go("/v0/persons/erase", post({ person_id: ISSUE }, same))).status).toBe(400);
+	});
+
+	it("make, change, roll out and put back flags and experiments, and decide change requests, each with its own fields", async () => {
+		const { go } = await signedIn(["query:read", "feature_flag:write", "experiment:write"]);
+		for (const [method, path, body] of [
+			["POST", "/v0/flags", { key: "new-checkout", name: "New checkout", active: false }],
+			["PATCH", "/v0/flags/new-checkout", { name: "Checkout", expected_version: 2 }],
+			["DELETE", "/v0/flags/new-checkout", {}],
+			["POST", "/v0/flags/new-checkout/rollout", { rollout_percentage: 5, dry_run: true }],
+			["POST", "/v0/flags/new-checkout/guardrails", { exceptions: true }],
+			["POST", "/v0/experiments", { name: "Checkout", feature_flag_key: "checkout-test" }],
+			["POST", "/v0/experiments/12/launch", { dry_run: true }],
+			["POST", "/v0/experiments/12/pause", { expected_version: 1 }],
+			["POST", "/v0/experiments/12/end", { conclusion: "inconclusive" }],
+			["POST", "/v0/experiments/12/ship_variant", { variant_key: "test" }],
+			["POST", "/v0/experiments/12/rollout", { rollout_percentage: 10 }],
+			["POST", "/v0/activity/40/revert", { reason: "it broke checkout" }],
+			["POST", "/v0/approvals/3/approve", { note: "fine" }],
+			["POST", "/v0/approvals/3/deny", {}],
+		] as const) {
+			const sent = await go(path, { ...post(body, same), method });
+			expect(sent.status, `${method} ${path}`).toBe(200);
+			expect(((await sent.json()) as Echo).received).toMatchObject({
+				method,
+				path,
+				body: JSON.stringify(body),
+			});
+		}
+		// A field the change doesn't take; a method its path isn't changed by.
+		expect((await go("/v0/flags", post({ key: "k", deleted: true }, same))).status).toBe(400);
+		expect(
+			(await go("/v0/experiments/12/launch", post({ start_date: "2026-01-01" }, same))).status,
+		).toBe(400);
+		expect((await go("/v0/flags/new-checkout", post({}, same))).status).toBe(405);
+		expect((await go("/v0/experiments/12/reset", post({}, same))).status).toBe(404);
+		// An experiment's estimate is a question, asked with the person's reads.
+		const estimate = await go("/v0/experiments/estimate", post({ metric: {} }, same));
+		expect(estimate.status).toBe(200);
+		const received = ((await estimate.json()) as Echo).received;
+		expect(received).toMatchObject({ method: "POST", path: "/v0/experiments/estimate" });
+		expect((await verified(received.token)).purpose).toBe("app");
 	});
 
 	it("are offered on the page only where the person holds their scope", async () => {
@@ -516,7 +558,7 @@ describe("the app's changes", () => {
 		// Each by its method; nothing else of an issue or a flag.
 		expect((await go(`/v0/error_tracking/issues/${ISSUE}`, post({}, same))).status).toBe(405);
 		expect((await go(`/v0/error_tracking/issues/${ISSUE}/merge`, post({}, same))).status).toBe(404);
-		expect((await go("/v0/flags/new-checkout", patch({ active: true }))).status).toBe(405);
+		expect((await go("/v0/flags/new-checkout", patch({ key: "renamed" }))).status).toBe(400);
 		expect((await go("/v0/flags/local/enable", post({}, same))).status).toBe(404);
 		// Signed out, told to sign in.
 		const signedOut = await browser()("/v0/flags/new-checkout/enable", post({}, same));

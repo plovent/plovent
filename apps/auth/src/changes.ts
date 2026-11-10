@@ -13,10 +13,17 @@
  *   `cohort:write`.
  * - `POST /v0/persons/erase`: a person erased, with `person:write`, which
  *   only a cap holding everything holds (`capOf`), confirmed on the page.
+ * - A flag made (`POST /v0/flags`), changed (`PATCH`), deleted (`DELETE`),
+ *   its rollout set (`…/rollout`) and its guardrails (`…/guardrails`); an
+ *   experiment made, launched, paused, resumed, widened, ended or shipped,
+ *   and its guardrails; a change put back (`/v0/activity/{id}/revert`); and
+ *   a change request approved or denied (`/v0/approvals/{id}/…`), with
+ *   `feature_flag:write` or `experiment:write`. Each with the fields
+ *   `APP_CHANGES` names, and no others.
  * - A token of its own for each call: five minutes long, its audience `/v0`,
  *   `purpose: "app_change"`, carrying of `error_tracking:write`,
- *   `feature_flag:write`, `cohort:write`, `person:write` and `full_access`
- *   what the person holds, and their
+ *   `feature_flag:write`, `experiment:write`, `cohort:write`, `person:write`
+ *   and `full_access` what the person holds, and their
  *   projects. The API takes it on these routes alone
  *   (`apps/edge-self/src/app-page.ts`), as the person: held to the
  *   project's agent policy unless their role has full access, as an
@@ -37,8 +44,8 @@ import { capOf, FULL } from "./scopes.ts";
 import { recheckSignedIn } from "./token-sign-in.ts";
 
 const TOKEN_SECONDS = 300;
-/** A change's body, at most: a reason is 500 characters. */
-const MAX_BODY = 4 * 1024;
+/** A change's body, at most: a flag's rules or an experiment's metrics, as a question's is. */
+const MAX_BODY = 64 * 1024;
 
 /** What a change's token may carry, each only where the person holds it. */
 export const CHANGE_SCOPES = [
@@ -49,6 +56,8 @@ export const CHANGE_SCOPES = [
 	"cohort:write",
 	// A person erased (API.md §7.4): only a cap holding everything holds it (`capOf`).
 	"person:write",
+	// Experiments made and run (API.md §5.39).
+	"experiment:write",
 ] as const;
 
 /** The change a route under `/v0` is, by its path (`@plovent/api/app-calls`): undefined where it is none. */

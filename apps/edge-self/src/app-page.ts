@@ -13,12 +13,14 @@
  * No access token opens these as the person's, as with the recordings pages'
  * (`recordings-page.ts`).
  *
- * The app's changes: an issue's status, severity and diagnosis, a flag
- * turned on or off, cohorts and a static one's people, and a person erased
+ * The app's changes: an issue's status, severity and diagnosis; a flag
+ * turned on or off, made, changed, deleted or rolled out; an experiment
+ * through its lifecycle; guardrails; a change put back and a change request
+ * decided; cohorts and a static one's people; and a person erased
  * (`APP_CHANGES`), with a token of their own, `purpose:
  * "app_change"`, its audience `/v0`, carrying the person's
- * `error_tracking:write`, `feature_flag:write`, `cohort:write` and
- * `person:write` where they hold them, and
+ * `error_tracking:write`, `feature_flag:write`, `experiment:write`,
+ * `cohort:write` and `person:write` where they hold them, and
  * full access where their role has it: without it, the project's agent
  * policy holds them as it does an assistant they signed in (`appChangerOf`).
  *
@@ -57,6 +59,8 @@ const CHANGE_SCOPES = [
 	// Cohorts and a static one's people; a person erased, confirmed on the page.
 	"cohort:write",
 	"person:write",
+	// Experiments made and run.
+	"experiment:write",
 ] as const;
 
 /** The routes the app calls: discovery, the questions, and its reads (`@plovent/api/app-calls`). */

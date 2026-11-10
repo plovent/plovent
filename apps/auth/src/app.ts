@@ -22,7 +22,7 @@
  *   tag names the scope.
  */
 
-import { APP_READS } from "@plovent/api/app-calls";
+import { APP_READS, callAt } from "@plovent/api/app-calls";
 import { READ_SCOPES } from "@plovent/api/scopes";
 
 import { type Auth, BASE_PATH } from "./auth.ts";
@@ -164,7 +164,10 @@ async function call(request: Request, env: Env, auth: Auth, url: URL): Promise<R
 	// Its changes, an issue's and a flag's, with a token of their own (`changes.ts`).
 	if (isChangeCall(request.method, route)) return change(request, env, auth, route);
 	// The app's reads (`@plovent/api/app-calls`): any other route is none of the app's.
-	const method = APP_READS.find((read) => read.path.test(route))?.method;
+	// By its method first: `/experiments/estimate` is a question (`POST`) beside an experiment's path.
+	const method = (
+		callAt(APP_READS, request.method, route) ?? APP_READS.find((read) => read.path.test(route))
+	)?.method;
 	if (method === undefined) return refusal("The app asks nothing here", 404);
 	if (request.method !== method) {
 		return new Response(null, { status: 405, headers: { allow: method } });

@@ -51,13 +51,22 @@ export const APP_READS: readonly AppCall[] = [
 	{ method: "GET", path: new RegExp(`^/persons(/${PERSON})?$`) },
 	// Cohorts, each, and a static one's people (FLAGS.md §5).
 	{ method: "GET", path: new RegExp(`^/cohorts(/${COHORT}(/persons)?)?$`) },
+	// A flag's and an experiment's guardrails, an experiment's record, how long one needs
+	// (a question, as `/query` is), and the project's change requests (§5.39, §5.45).
+	{ method: "GET", path: new RegExp(`^/flags/${FLAG}/guardrails$`) },
+	{ method: "GET", path: /^\/experiments\/[0-9]+\/(activity|guardrails)$/ },
+	{ method: "POST", path: /^\/experiments(\/[0-9]+)?\/estimate$/ },
+	{ method: "GET", path: /^\/approvals$/ },
 ];
 
 /**
  * What the app changes, with a token of its own (`purpose: "app_change"`):
- * an issue's status or severity, an issue diagnosed again, and a flag turned
- * on or off; a cohort made, changed or deleted, and a static one's people
- * added and taken out; and a person erased (§7.4).
+ * an issue's status or severity, an issue diagnosed again, a flag turned
+ * on or off, made, changed, deleted or rolled out, an experiment through its
+ * lifecycle, guardrails, a change put back and a change request decided; a
+ * cohort made, changed or deleted, and a static one's people added and taken
+ * out; and a person erased (§7.4). One path may be a change by two methods (a
+ * flag's or a cohort's `PATCH` and `DELETE`).
  */
 export const APP_CHANGES: readonly AppChange[] = [
 	{
@@ -84,6 +93,95 @@ export const APP_CHANGES: readonly AppChange[] = [
 		fields: ["person_ids", "distinct_ids"],
 	},
 	{ method: "POST", path: /^\/persons\/erase$/, fields: ["distinct_id"] },
+	// A flag made, changed or deleted, its rollout widened or narrowed, and its guardrails set
+	// (FLAGS.md §5, API.md §5.45).
+	{
+		method: "POST",
+		path: /^\/flags$/,
+		fields: ["key", "name", "filters", "active", "evaluation_runtime"],
+	},
+	{
+		method: "PATCH",
+		path: new RegExp(`^/flags/${FLAG}$`),
+		fields: ["name", "filters", "active", "evaluation_runtime", "agent_access", "expected_version"],
+	},
+	{ method: "DELETE", path: new RegExp(`^/flags/${FLAG}$`), fields: [] },
+	{
+		method: "POST",
+		path: new RegExp(`^/flags/${FLAG}/rollout$`),
+		fields: ["rollout_percentage", "rule_id", "expected_version", "reason", "dry_run"],
+	},
+	{
+		method: "POST",
+		path: new RegExp(`^/flags/${FLAG}/guardrails$`),
+		fields: ["enabled", "exceptions", "alerts"],
+	},
+	// An experiment made, launched, paused, resumed, widened, ended or shipped, and its
+	// guardrails set (§5.39, §5.45).
+	{
+		method: "POST",
+		path: /^\/experiments$/,
+		fields: [
+			"name",
+			"description",
+			"feature_flag_key",
+			"external",
+			"variants",
+			"rollout_percentage",
+			"metrics",
+			"metrics_secondary",
+			"cookieless",
+			"max_duration_days",
+			"running_time_calculation",
+			"dry_run",
+		],
+	},
+	{
+		method: "POST",
+		path: /^\/experiments\/[0-9]+\/launch$/,
+		fields: ["expected_version", "dry_run"],
+	},
+	{ method: "POST", path: /^\/experiments\/[0-9]+\/(pause|resume)$/, fields: ["expected_version"] },
+	{
+		method: "POST",
+		path: /^\/experiments\/[0-9]+\/end$/,
+		fields: ["conclusion", "conclusion_comment", "expected_version"],
+	},
+	{
+		method: "POST",
+		path: /^\/experiments\/[0-9]+\/ship_variant$/,
+		fields: [
+			"variant_key",
+			"release_to_everyone",
+			"conclusion",
+			"conclusion_comment",
+			"expected_version",
+			"dry_run",
+		],
+	},
+	{
+		method: "POST",
+		path: /^\/experiments\/[0-9]+\/rollout$/,
+		fields: [
+			"rollout_percentage",
+			"expected_version",
+			"expected_flag_version",
+			"reason",
+			"dry_run",
+		],
+	},
+	{
+		method: "POST",
+		path: /^\/experiments\/[0-9]+\/guardrails$/,
+		fields: ["enabled", "metrics", "exceptions", "alerts"],
+	},
+	// A change put back, and a change request approved or denied (§5.45).
+	{
+		method: "POST",
+		path: /^\/activity\/[0-9]+\/revert$/,
+		fields: ["force", "reason", "dry_run"],
+	},
+	{ method: "POST", path: /^\/approvals\/[0-9]+\/(approve|deny)$/, fields: ["note"] },
 ];
 
 /**
