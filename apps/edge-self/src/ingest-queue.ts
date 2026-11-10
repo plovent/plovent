@@ -50,10 +50,22 @@
  * acknowledged and dropped, as ingest would have refused it then. On the try
  * after which Queues would move it to the dead-letter queue, it is kept
  * dead instead, with why (dead-letters.ts), and sent again from there.
+ *
+ * Where `PRODUCT_METRICS` is bound, what the batch stored is counted into it
+ * once the batch is done (`@plovent/ingest`'s `product-metrics.ts`): by
+ * project, event, host, SDK and, for exceptions and flag calls, release, flag
+ * and variant, one data point a group, for Cloudflare's Monitors and
+ * Dashboards. It never holds or fails a message.
  */
 
 import { type CapturedBatch, type EdgeOptions, ingestCaptured } from "@plovent/edge";
-import { IngestError, PersonGathering, SinkGathering } from "@plovent/ingest";
+import {
+	IngestError,
+	type MetricsDataset,
+	PersonGathering,
+	ProductMetrics,
+	SinkGathering,
+} from "@plovent/ingest";
 import type { WirePayload } from "@plovent/wire-posthog";
 
 /**
@@ -312,20 +324,24 @@ export async function batchOf(
  * threw. `options` is ingest's outside a request (`ingestOptionsOf`), with
  * the deduplicator answering `held` for a copy still being stored. With
  * `dead`, a message on its last try, or whose spilled events can't be
- * read, is kept dead, with why, rather than moved on unexplained.
+ * read, is kept dead, with why, rather than moved on unexplained. With
+ * `metrics`, what the batch stored is counted into it once all is done.
  */
 export async function consumeIngest(
 	batch: MessageBatch<CaptureMessage>,
 	options: EdgeOptions,
 	spills?: Spills,
 	dead?: DeadKeeper,
+	metrics?: MetricsDataset,
 ): Promise<void> {
 	const messages = [...batch.messages];
 	const people = new PersonGathering(options.deps.people, messages.length);
+	const counted = metrics ? new ProductMetrics() : null;
+	const sink = counted ? counted.tap(options.deps.sink) : options.deps.sink;
 	const shared: EdgeOptions = {
 		...options,
 		batch: {},
-		deps: { ...options.deps, sink: new SinkGathering(options.deps.sink) },
+		deps: { ...options.deps, sink: new SinkGathering(sink) },
 	};
 	const retry = (message: Message<CaptureMessage>) =>
 		message.retry({ delaySeconds: backoffOf(message.attempts) });
@@ -406,4 +422,5 @@ export async function consumeIngest(
 			}
 		}),
 	);
+	if (counted && metrics) counted.flush(metrics);
 }

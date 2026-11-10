@@ -512,8 +512,12 @@
   // §5.22, the urgent errors path's step 13): optional, a backstop a
   // Cloudflare Monitor can alert on should Plovent's own error path stall.
   // The dataset is made by its first write.
+  // And what each ingest batch stored, by project, event, host, SDK, release,
+  // flag and variant (API.md "Product metrics at Cloudflare"): optional, for
+  // Cloudflare's Monitors and Custom Dashboards, which list every dataset.
   "analytics_engine_datasets": [
     { "binding": "ERROR_COUNTS", "dataset": "plovent_test_error_counts" },
+    { "binding": "PRODUCT_METRICS", "dataset": "plovent_test_product_metrics" },
   ],
   "queues": {
     "producers": [

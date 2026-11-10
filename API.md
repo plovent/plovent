@@ -2038,6 +2038,92 @@ filter. Since 2026-11-04 (`@plovent/edge`'s `bots.ts`).
   skips for server traffic; and filtering in questions, which read a
   marked event as any other, but for a page view's new name.
 
+### 4.10 Product metrics in Workers Analytics Engine **[built]**
+
+Plovent feeds Cloudflare's observability rather than standing beside it:
+where the deployment binds `PRODUCT_METRICS`, a Workers Analytics Engine
+dataset (`plovent_test_product_metrics` on plovent-test; commented out in
+`wrangler.example.jsonc`), the ingest queue's consumer counts what each of
+its batches stored and writes one data point a group
+(`packages/ingest/src/product-metrics.ts`, `consumeIngest`). Cloudflare's
+Monitors (threshold, anomaly or SLO, sent to a coding agent, PagerDuty, a
+chat or a webhook) and Custom Dashboards list every Analytics Engine
+dataset (confirmed 2026-11-10 with the error counts', §5.22), so a product
+signal alerts and charts there beside the Worker's own requests and
+errors, and still does should Plovent's own questions be down.
+
+**The data point**, one a group of a batch's stored events, by project,
+event, host, SDK and, where the event has them, release, flag and variant.
+Positions are kept: a new dimension takes the next blob, never one used.
+
+| Position | Holds |
+| --- | --- |
+| `index1` | the project: what Analytics Engine samples within |
+| `blob1` | the project |
+| `blob2` | the event's name: PostHog's own (`$pageview`, `$exception`, `$feature_flag_called`, `$identify`, any `$…` that reads as a name, else `(other)`) and the site's custom events by name (`signed_up`); a custom name that could hold a person's details (an `@`, six digits in a row, a UUID, over 64 characters) is `(custom)`; `(other)` too for a batch's smallest groups past its bound |
+| `blob3` | the host the event was on (`$host`), lower case, no port, path or query; `""` for none |
+| `blob4` | the SDK, `$lib` (`web`, `posthog-node`); `""` for none |
+| `blob5` | `$exception` alone: its release, `$app_version`, else the version of the release it was linked to (`$exception_release`) |
+| `blob6` | `$feature_flag_called` alone: the flag's key, `$feature_flag` |
+| `blob7` | `$feature_flag_called` alone: its variant, `$feature_flag_response` (`true` or `false` for a boolean flag) |
+| `double1` | the events |
+
+- **Never written:** a person, a distinct id, a session, a URL, a path or a
+  query string, or any property's value but the four above, which a
+  site's developer names; each of those is written only where it reads as
+  an identifier (letters, digits and `_.:+/-`, at most 64), else
+  `(other)`.
+- **What is counted** is what the stream took: a send that failed part
+  way counts the events that landed, a retry's copies are dropped by the
+  deduplicator before they are sent, and an event too big to store, left
+  out as a bot's or sampled out is never counted.
+- **Bounds.** Workers takes at most 250 `writeDataPoint` calls an
+  invocation. A batch writes at most 100 here, besides the error counts'
+  one a message (at most 100, §5.22): past 100 groups, each project's
+  smallest are counted together as its `(other)`, so its total holds. A
+  write that throws ends the batch's writes and is logged; it never holds
+  or fails a message. Optional: unbound, nothing is counted.
+- **Reading it.** Analytics Engine samples heavy writers, so a count is
+  `SUM(_sample_interval * double1)`. Each Monitor below is a query of the
+  dataset as its SQL API reads one, with the project's id and a window:
+
+```sql
+-- Exceptions surging after a release: per release, the last 15 minutes
+-- (a threshold or an anomaly Monitor, grouped by release).
+SELECT blob5 AS release, SUM(_sample_interval * double1) AS exceptions
+FROM plovent_test_product_metrics
+WHERE blob1 = '<project>' AND blob2 = '$exception'
+  AND timestamp > NOW() - INTERVAL '15' MINUTE
+GROUP BY release
+
+-- Signups dropped: the site's own event, an hour (an anomaly Monitor).
+SELECT SUM(_sample_interval * double1) AS value
+FROM plovent_test_product_metrics
+WHERE blob1 = '<project>' AND blob2 = 'signed_up'
+  AND timestamp > NOW() - INTERVAL '1' HOUR
+
+-- An experiment variant's exposures stalled: under 1 in half an hour
+-- (a threshold Monitor).
+SELECT SUM(_sample_interval * double1) AS value
+FROM plovent_test_product_metrics
+WHERE blob1 = '<project>' AND blob2 = '$feature_flag_called'
+  AND blob6 = 'new-checkout' AND blob7 = 'test'
+  AND timestamp > NOW() - INTERVAL '30' MINUTE
+
+-- A dashboard's page views by host, five minutes at a time.
+SELECT toStartOfInterval(timestamp, INTERVAL '5' MINUTE) AS t, blob3 AS host,
+  SUM(_sample_interval * double1) AS views
+FROM plovent_test_product_metrics
+WHERE blob1 = '<project>' AND blob2 = '$pageview'
+  AND timestamp > NOW() - INTERVAL '1' DAY
+GROUP BY t, host
+ORDER BY t
+```
+
+- Analytics Engine keeps three months. The counts are ingest's, minutes
+  after capture, not the events table's: a question (§5) is what to ask
+  for anything past these dimensions, and its answer is the committed one.
+
 ---
 
 ## 5. Questions: `POST /v0/query`
@@ -5055,9 +5141,11 @@ shard, and only when it reaches the threshold.
   minute's exceptions of a project, as Analytics Engine's SQL reads them:
   `SELECT SUM(_sample_interval * double1) AS value FROM <dataset> WHERE
   blob1 = '<project>' AND timestamp > NOW() - INTERVAL '1' MINUTE`.
-  Cloudflare's blog names Analytics Engine among a Monitor's sources; its
-  Monitors page does not yet, so that is unconfirmed. A write that fails
-  never holds ingest.
+  Confirmed in the dashboard on 2026-11-10: a Monitor's dataset picker
+  lists "Workers Analytics Engine: plovent_test_error_counts", as Custom
+  Dashboards do. A write that fails never holds ingest. Product metrics,
+  every event by name, host, SDK, release and flag, are a dataset of their
+  own (§4.10).
 - **Held to the table, hour by hour [built]**, since 2026-11-07: each
   issue's shards count the exceptions they link in each hour, by when they
   linked them, and keep two days of it. The hourly job, a quarter past,

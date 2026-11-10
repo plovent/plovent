@@ -29,6 +29,13 @@ export {
 	piecesOf,
 } from "./person-gathering.ts";
 export { SINK_MAX_EVENTS, SINK_WINDOW_MS, SinkGathering } from "./sink-gathering.ts";
+export type { MetricPoint, MetricsDataset } from "./product-metrics.ts";
+export {
+	blobsOf,
+	eventNameOf,
+	PRODUCT_METRICS_MAX_POINTS,
+	ProductMetrics,
+} from "./product-metrics.ts";
 
 export type {
 	BotFilter,

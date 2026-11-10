@@ -2074,6 +2074,13 @@ interface Env {
 	 * optional, and unbound unless the deployment wants that backstop.
 	 */
 	ERROR_COUNTS?: AnalyticsEngineDataset;
+	/**
+	 * What each ingest queue batch stored, counted into Workers Analytics
+	 * Engine by project, event, host, SDK, release, flag and variant
+	 * (`@plovent/ingest`'s `product-metrics.ts`, API.md "Product metrics at
+	 * Cloudflare"), for Cloudflare's Monitors and Custom Dashboards: optional.
+	 */
+	PRODUCT_METRICS?: AnalyticsEngineDataset;
 	/** `1`: the ingest lab's arms, named by `X-Plovent-Lab-Arm` (lab.ts). Never on a real deployment. */
 	LAB_ARMS?: string;
 	/** The ingest lab's buffer, for arms f and g (lab-buffer.ts). */
@@ -3297,6 +3304,7 @@ const worker = {
 				options,
 				env.TABLES ? spillsOf(env.TABLES) : undefined,
 				burial ? keeperOf(burial) : undefined,
+				env.PRODUCT_METRICS,
 			);
 			return;
 		}

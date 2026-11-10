@@ -514,6 +514,67 @@ describe("capture behind a queue: consuming", () => {
 		expect(ingest.stored[0]?.ingested_at).toBe(RECEIVED);
 	});
 
+	it("counts what the batch stored into the product metrics, one point a group, and none of a send that failed", async () => {
+		const points: AnalyticsEngineDataPoint[] = [];
+		const metrics = {
+			writeDataPoint: (point: AnalyticsEngineDataPoint) => void points.push(point),
+		};
+		const mixed = captured(3);
+		mixed.payload.events.push(
+			{
+				event: "$feature_flag_called",
+				uuid: uuid(10),
+				distinct_id: "visitor",
+				properties: { $feature_flag: "new-checkout", $feature_flag_response: "test", $lib: "web" },
+			},
+			{
+				event: "signed_up",
+				uuid: uuid(11),
+				distinct_id: "someone@example.com",
+				properties: {
+					$host: "shop.test",
+					$current_url: "https://shop.test/welcome?email=someone@example.com",
+				},
+			},
+		);
+		await consumeIngest(fakeBatch([mixed]).batch, options().options, undefined, undefined, metrics);
+		const written = points.map((point) => ({ blobs: point.blobs, doubles: point.doubles }));
+		expect(written).toEqual([
+			{ blobs: ["p", "$pageview", "", "", "", "", ""], doubles: [3] },
+			{
+				blobs: ["p", "$feature_flag_called", "", "web", "", "new-checkout", "test"],
+				doubles: [1],
+			},
+			{ blobs: ["p", "signed_up", "shop.test", "", "", "", ""], doubles: [1] },
+		]);
+		expect(points.every((point) => point.indexes?.[0] === "p")).toBe(true);
+		// Neither the visitor's id nor the page's query is anywhere in what was written.
+		expect(JSON.stringify(points)).not.toMatch(/someone|welcome|visitor/);
+
+		points.length = 0;
+		await consumeIngest(
+			fakeBatch([captured(3)], 2).batch,
+			options({ delivered: 0 }).options,
+			undefined,
+			undefined,
+			metrics,
+		);
+		expect(points).toEqual([]);
+	});
+
+	it("never fails a batch where the product metrics refuse a write", async () => {
+		const refusing = {
+			writeDataPoint: () => {
+				throw new Error("too many data points");
+			},
+		};
+		const ingest = options();
+		const taken = fakeBatch([captured(2)]);
+		await consumeIngest(taken.batch, ingest.options, undefined, undefined, refusing);
+		expect(taken.fates).toEqual(["ack"]);
+		expect(ingest.stored).toHaveLength(2);
+	});
+
 	it("sends a batch's messages to the stream together", async () => {
 		const ingest = options();
 		const { batch } = fakeBatch([
