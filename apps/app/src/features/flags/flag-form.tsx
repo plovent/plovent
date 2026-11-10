@@ -14,9 +14,12 @@ import { Select } from "@cloudflare/kumo/components/select";
 import { Switch } from "@cloudflare/kumo/components/switch";
 import { ArrowUpIcon, PlusIcon, TrashIcon } from "@phosphor-icons/react";
 import { Row, Stack, Text } from "@plovent/ui";
+import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
 import { FormPart, Problem } from "../../components/form-parts.tsx";
+import { cohorts } from "../../lib/queries.ts";
+import { useProject } from "../../lib/search.ts";
 import {
 	type ConditionDraft,
 	type ConditionType,
@@ -415,6 +418,52 @@ function RuleForm({
 	);
 }
 
+/**
+ * A cohort, picked by its name from the project's cohorts; typed by its id
+ * while they load, or where none can be read. A cohort the condition names
+ * that the list lacks stays chosen, by its id.
+ */
+function CohortChoice({
+	value,
+	error,
+	onChange,
+}: {
+	value: string;
+	error?: string | undefined;
+	onChange: (value: string) => void;
+}) {
+	const project = useProject();
+	const { data } = useQuery({ ...cohorts(project.id), retry: false });
+	if (!data || data.length === 0)
+		return (
+			<Input
+				label="Cohort id"
+				size="sm"
+				inputMode="numeric"
+				value={value}
+				onChange={(event) => onChange(event.target.value)}
+				error={error}
+			/>
+		);
+	const choices = data.map((cohort) => ({
+		value: String(cohort.id),
+		label: cohort.name ?? `Cohort ${cohort.id}`,
+	}));
+	if (value !== "" && !choices.some((choice) => choice.value === value))
+		choices.push({ value, label: `Cohort ${value}` });
+	return (
+		<Stack gap="xs">
+			<Choose
+				label="Cohort"
+				value={value}
+				choices={value === "" ? [{ value: "", label: "Pick a cohort" }, ...choices] : choices}
+				onChange={onChange}
+			/>
+			{error ? <Problem>{error}</Problem> : null}
+		</Stack>
+	);
+}
+
 function ConditionForm({
 	condition,
 	at,
@@ -449,13 +498,10 @@ function ConditionForm({
 						]}
 						onChange={(operator) => set({ operator })}
 					/>
-					<Input
-						label="Cohort id"
-						size="sm"
-						inputMode="numeric"
+					<CohortChoice
 						value={condition.value}
-						onChange={(event) => set({ value: event.target.value })}
 						error={problems[`${at}.value`]}
+						onChange={(value) => set({ value })}
 					/>
 				</>
 			) : condition.type === "flag" ? (
