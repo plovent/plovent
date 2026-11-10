@@ -171,6 +171,14 @@ function serializeRedacted(arg: unknown, values: readonly string[]): unknown {
 	});
 }
 
+/**
+ * A `JSON.stringify` replacer masking what a credential-named key holds: a
+ * header the code built from a secret, such as Basic authentication's
+ * base64, which no configured value matches.
+ */
+export const credentialKeysMasked = (key: string, value: unknown): unknown =>
+	key && typeof value === "string" && LOGGED_CREDENTIAL_KEY.test(key) ? REDACTED : value;
+
 export type AddLog = (level: LogLevel, ...args: unknown[]) => void;
 
 /** Logs to `logs`; with sensitive values, every argument masked (`createAddLogFunction`). */

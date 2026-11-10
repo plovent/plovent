@@ -33,6 +33,7 @@ import { globalsWithInputs } from "./inputs.ts";
 import {
 	addLogTo,
 	configuredSensitiveValues,
+	credentialKeysMasked,
 	redactSensitiveValues,
 	sanitizeLogMessage,
 	sensitiveValues,
@@ -168,7 +169,9 @@ export function executeStep(
 									addLog(
 										"info",
 										sanitizeLogMessage(
-											[`fetch('${String(args[0])}', ${JSON.stringify(args[1], null, 2)})`],
+											[
+												`fetch('${String(args[0])}', ${JSON.stringify(args[1], credentialKeysMasked, 2)})`,
+											],
 											secrets,
 										),
 									);

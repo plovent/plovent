@@ -11,7 +11,13 @@
 import { type SecretBox, secretBox } from "@plovent/secrets";
 import { beforeAll, describe, expect, it } from "vitest";
 import { PAYLOADS } from "../../../schema/src/injection.fixture.ts";
-import { type AlertDiagnoses, consume, type QueuedMessage } from "../consumer.ts";
+import {
+	type AlertDiagnoses,
+	consume,
+	type QueuedMessage,
+	runnableOf,
+	testInvocation,
+} from "../consumer.ts";
 import type { InvocationMessage } from "../dispatch.ts";
 import { saveHogFunction, type StoredHogFunction } from "../hogfunction.ts";
 import { type InternalEvent, matchInternalEvent } from "../internal.ts";
@@ -662,6 +668,30 @@ describe("the Cursor cloud agent", () => {
 		// The same alert again names the same agent.
 		const again = await deliver([fn], [event]);
 		expect(JSON.parse(again.sent[0]?.body ?? "{}").agentId).toBe(body.agentId);
+	});
+
+	it("keeps its key out of a mocked test's log, though sent as Basic authentication's base64", async () => {
+		const fn = await fromTemplate("template-cursor-agent", inputs);
+		const [message] = matchInternalEvent("p", alert(SPIKING), [fn], {
+			name: "Checkout",
+			siteUrl: SITE,
+			now: NOW,
+			uuid: () => crypto.randomUUID(),
+		}).invocations;
+		const outcome = await testInvocation(
+			await runnableOf(fn, "p", box),
+			message?.globals as NonNullable<InvocationMessage["globals"]>,
+			{
+				mock: true,
+				fetch: async () => new Response("{}"),
+				invocationId: "0199a3c1-0000-7000-8000-000000000000",
+				now: () => NOW,
+			},
+		);
+		const logged = JSON.stringify(outcome.logs);
+		expect(logged).toContain("was mocked with arguments");
+		expect(logged).not.toContain(btoa("key_test:"));
+		expect(logged).not.toContain("key_test");
 	});
 
 	it("is tried again on a failure, and reads Cursor's conflict as the agent launched before", async () => {
