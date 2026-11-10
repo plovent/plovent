@@ -2,9 +2,10 @@
  * The project's people (API.md §5.7): who they are, where and on what, when
  * first and last seen, a page at a time, the latest seen first. Searched by
  * email or name, or an exact person id, and by a distinct id, which the
- * person objects answer (§7.1). What's searched stays on the page, never in
- * its URL: an address is shared and kept in history, and a person's email
- * or id is theirs.
+ * person objects answer (§7.1). Filtered by any of their properties, all of
+ * the filters to match (`filters.ts`). What's searched, and the filters'
+ * values, stay on the page, never in its URL: an address is shared and kept
+ * in history, and a person's email or id is theirs.
  */
 
 import { Badge } from "@cloudflare/kumo/components/badge";
@@ -25,6 +26,8 @@ import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import { type AnswerTo, ask, personByDistinctId, type Question } from "../../lib/api.ts";
 import { formatAgo, formatMoment } from "../../lib/format.ts";
 import { useProject } from "../../lib/search.ts";
+import { filtersOf, type PersonFilter, type Where } from "./filters.ts";
+import { PropertyFilters } from "./property-filters.tsx";
 import { deviceOf, nameOf, placeOf } from "./who.ts";
 
 const route = getRouteApi("/people/");
@@ -41,9 +44,24 @@ const ORDERS = [
 
 export function People() {
 	const navigate = route.useNavigate();
-	const order: Order = route.useSearch().order ?? "last_seen_at";
+	const asked = route.useSearch();
+	const order: Order = asked.order ?? "last_seen_at";
+	const where = asked.where ?? [];
 	const [typed, setTyped] = useState("");
 	const [search, setSearch] = useState("");
+	// Each filter's value, by its place: as typed, and as asked.
+	const [typedValues, setTypedValues] = useState<string[]>([]);
+	const [values, setValues] = useState<string[]>([]);
+	const setWhere = (next: Where[], removed?: number) => {
+		if (removed !== undefined) {
+			const without = (list: string[]) => list.filter((_, i) => i !== removed);
+			setTypedValues(without);
+			setValues(without);
+		}
+		void navigate({
+			search: (previous) => ({ ...previous, where: next.length ? next : undefined }),
+		});
+	};
 	return (
 		<>
 			<PageHeader
@@ -90,9 +108,19 @@ export function People() {
 						</SubmitOnEnter>
 					}
 				>
-					<Asked fallback={<Placeholder height="list" />}>
-						<PeopleTable search={search} order={order} />
-					</Asked>
+					<Stack gap="m">
+						<PropertyFilters
+							where={where}
+							typed={typedValues}
+							applied={values}
+							onWhere={setWhere}
+							onTyped={setTypedValues}
+							onApply={() => setValues(typedValues)}
+						/>
+						<Asked fallback={<Placeholder height="list" />}>
+							<PeopleTable search={search} order={order} filters={filtersOf(where, values)} />
+						</Asked>
+					</Stack>
 				</Card>
 			</PageBody>
 		</>
@@ -101,15 +129,28 @@ export function People() {
 
 type PersonRow = NonNullable<AnswerTo<Question<"persons">>["results"]>["persons"][number];
 
-/** The people, `PAGE` at a time; one a searched distinct id belongs to first. */
-function PeopleTable({ search, order }: { search: string; order: Order }) {
+/**
+ * The people, `PAGE` at a time; one a searched distinct id belongs to
+ * first, where no filter holds them to properties the person objects can't say.
+ */
+function PeopleTable({
+	search,
+	order,
+	filters,
+}: {
+	search: string;
+	order: Order;
+	filters: PersonFilter[];
+}) {
 	const project = useProject();
 	const asked: Question<"persons"> = {
 		kind: "persons",
 		order,
 		limit: PAGE,
 		...(search ? { search } : {}),
+		...(filters.length ? { filters } : {}),
 	};
+	const byId = search !== "" && filters.length === 0;
 	const { data, fetchNextPage, hasNextPage, isFetchingNextPage } = useSuspenseInfiniteQuery({
 		queryKey: ["persons", project.id, asked],
 		queryFn: ({ pageParam, signal }) =>
@@ -120,8 +161,8 @@ function PeopleTable({ search, order }: { search: string; order: Order }) {
 	});
 	// A distinct id names no one in the persons table, so it is asked of the person objects.
 	const { data: byDistinctId } = useSuspenseQuery({
-		queryKey: ["person-by-distinct-id", project.id, search],
-		queryFn: ({ signal }) => (search ? personByDistinctId(project.id, search, signal) : null),
+		queryKey: ["person-by-distinct-id", project.id, byId ? search : ""],
+		queryFn: ({ signal }) => (byId ? personByDistinctId(project.id, search, signal) : null),
 		staleTime: 60_000,
 	});
 	const listed = data.pages.flatMap((page) => page.results?.persons ?? []);
@@ -129,6 +170,14 @@ function PeopleTable({ search, order }: { search: string; order: Order }) {
 		? [byDistinctId, ...listed.filter((one) => one.id !== byDistinctId.id)]
 		: listed;
 	if (!people.length) {
+		if (filters.length) {
+			return (
+				<Nothing
+					title="No one matches"
+					description={`No one's properties match every filter${search ? ", and that search," : ""} as they are now.`}
+				/>
+			);
+		}
 		return search ? (
 			<Nothing
 				title="No one found"

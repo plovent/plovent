@@ -3252,7 +3252,9 @@ Measured live **[M]**, 2026-09-26:
 
 ### 5.7 `persons` **[built]**
 
-Needs `person:read`.
+Needs `person:read`. The app's People page asks it with its search and any
+person property `filters` a person builds, all to match; the filters'
+properties and operators go in its URL, their values never do.
 
 ```json
 {
