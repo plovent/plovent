@@ -11371,7 +11371,14 @@ Worker's change path, as the person signed in (`@plovent/api/app-calls`):
   metrics, rollout, `cookieless`, `max_duration_days` and the effect it is
   sized for), launched after a dry run, paused, resumed, widened by
   `…/rollout`, ended with a conclusion or a variant shipped, and its
-  guardrails set; its record and guardrails read.
+  guardrails set; its record and guardrails read. Changed after it's made
+  (`PATCH /v0/experiments/{id}`, with the `version` read: `name`,
+  `description`, `metrics`, `metrics_secondary`, `cookieless`,
+  `max_duration_days` and `running_time_calculation`'s effect at any stage,
+  `variants` and `rollout_percentage` only while a draft, as §5.39 refuses
+  a running one's; a metric the form can't say all of sent back as kept),
+  deleted (`deleted: true`), made a draft again (`…/reset`) and copied as a
+  draft on its flag (`…/duplicate`, `name`), since 2026-11-10.
 - **The record:** a change put back (`POST /v0/activity/{id}/revert`, a dry
   run first, `force` offered only to full access after `changed_since`).
 - **Change requests:** those waiting on a flag or an experiment listed

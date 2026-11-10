@@ -91,7 +91,7 @@ export const newExperiment = (rollout = 100): ExperimentDraft => ({
 /** What was wrong, by where: `name`, `primary.steps`, `secondary.0.event`, `variants.1.key`… */
 export type Problems = Record<string, string>;
 
-const PERCENT = /^(100(\.0{1,2})?|\d{1,2}(\.\d{1,2})?)$/;
+export const PERCENT = /^(100(\.0{1,2})?|\d{1,2}(\.\d{1,2})?)$/;
 const KEY = /^[A-Za-z0-9_-]{1,400}$/;
 
 /** What a metric counts, said for its name where the person gave none. */
@@ -162,13 +162,13 @@ export function metricOf(metric: MetricDraft, at: string, problems: Problems): M
 }
 
 /** The variants and their shares, checked: 2 to 20, each key once, adding up to 100. */
-function variantsOf(draft: ExperimentDraft, problems: Problems) {
-	if (draft.variants.length < 2 || draft.variants.length > 20) {
+export function variantsOf(shares: readonly VariantShare[], problems: Problems) {
+	if (shares.length < 2 || shares.length > 20) {
 		problems.variants = "2 to 20 variants";
 	}
 	const keys = new Set<string>();
 	let total = 0;
-	const variants = draft.variants.map((variant, i) => {
+	const variants = shares.map((variant, i) => {
 		const key = variant.key.trim();
 		if (!/^[A-Za-z0-9_-]+$/.test(key)) problems[`variants.${i}.key`] = "Letters, digits, _ and -";
 		else if (keys.has(key.toLowerCase())) problems[`variants.${i}.key`] = "Each variant once";
@@ -207,7 +207,7 @@ function read(draft: ExperimentDraft) {
 	const secondary = draft.secondary.map((metric, i) =>
 		metricOf(metric, `secondary.${i}`, problems),
 	);
-	const variants = draft.flagMode === "existing" ? undefined : variantsOf(draft, problems);
+	const variants = draft.flagMode === "existing" ? undefined : variantsOf(draft.variants, problems);
 	const rollout = Number(draft.rollout.trim());
 	if (draft.flagMode === "new" && !PERCENT.test(draft.rollout.trim())) {
 		problems.rollout = "0 to 100";

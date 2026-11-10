@@ -10,12 +10,14 @@
  */
 
 import { Badge } from "@cloudflare/kumo/components/badge";
+import { Button } from "@cloudflare/kumo/components/button";
 import { Link } from "@cloudflare/kumo/components/link";
 import { Table } from "@cloudflare/kumo/components/table";
+import { PencilSimpleIcon } from "@phosphor-icons/react";
 import { Stack, Text } from "@plovent/ui";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 import { Card, Facts, Mono } from "../../components/cards.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
@@ -38,6 +40,7 @@ import { useProject } from "../../lib/search.ts";
 import { GuardrailsPanel } from "../changes/guardrails.tsx";
 import { ChangeRecord } from "../changes/record.tsx";
 import { PendingRequests } from "../changes/requests.tsx";
+import { EditExperiment, ExperimentActions } from "./edit-experiment.tsx";
 import { EstimateShown } from "./estimate.tsx";
 import { Lifecycle } from "./lifecycle.tsx";
 import { StatusBadge } from "./status.tsx";
@@ -78,6 +81,8 @@ function ExperimentShown() {
 	const id = Number(route.useParams().id);
 	const { data: experiment } = useSuspenseQuery(experimentQuery(project.id, id));
 	const reread = useReread(id);
+	const [editing, setEditing] = useState(false);
+	const changes = mayChange("experiment:write");
 	return (
 		<>
 			<PageHeader title={experiment.name} up={UP} description={experiment.description ?? undefined}>
@@ -95,55 +100,87 @@ function ExperimentShown() {
 						<Results experiment={experiment} />
 					</Asked>
 				)}
-				{mayChange("experiment:write") && (
+				{changes && (
 					<Card title={experiment.status === "draft" ? "Launch it" : "Run it"} wide>
 						<Lifecycle experiment={experiment} onChanged={reread} />
 					</Card>
 				)}
-				<Card title="About">
-					<Facts
-						facts={[
-							{
-								label: "Flag",
-								value: (
-									<Link href={`/flags/${experiment.feature_flag_key}`}>
-										<code>{experiment.feature_flag_key}</code>
-									</Link>
-								),
-							},
-							{
-								label: "Split",
-								value: experiment.variants
-									.map((variant) => `${variant.key} ${variant.rollout_percentage}%`)
-									.join(", "),
-							},
-							{
-								label: "Started",
-								value: experiment.start_date ? <When at={experiment.start_date} /> : "–",
-							},
-							...(experiment.end_date
-								? [{ label: "Ended", value: <When at={experiment.end_date} /> }]
-								: []),
-							...(experiment.external
-								? []
-								: [{ label: "Of the traffic", value: `${experiment.rollout_percentage ?? 100}%` }]),
-							{ label: "Goal", value: metricNames(experiment.metrics) },
-							{ label: "Guardrail metrics", value: metricNames(experiment.metrics_secondary) },
-							{ label: "Runs at most", value: `${experiment.max_duration_days ?? 28} days` },
-							...(experiment.conclusion
-								? [
-										{
-											label: "Concluded",
-											value: [experiment.conclusion, experiment.conclusion_comment]
-												.filter(Boolean)
-												.join(": "),
-										},
-									]
-								: []),
-							...cookielessFact(experiment),
-						]}
-					/>
-				</Card>
+				{editing ? (
+					<Card title="Change it" wide>
+						<EditExperiment
+							experiment={experiment}
+							onDone={() => setEditing(false)}
+							onChanged={reread}
+						/>
+					</Card>
+				) : (
+					<Card
+						title="About"
+						aside={
+							changes && (
+								<Button
+									size="sm"
+									variant="secondary"
+									icon={<PencilSimpleIcon />}
+									onClick={() => setEditing(true)}
+								>
+									Change it
+								</Button>
+							)
+						}
+					>
+						<Stack gap="m">
+							<Facts
+								facts={[
+									{
+										label: "Flag",
+										value: (
+											<Link href={`/flags/${experiment.feature_flag_key}`}>
+												<code>{experiment.feature_flag_key}</code>
+											</Link>
+										),
+									},
+									{
+										label: "Split",
+										value: experiment.variants
+											.map((variant) => `${variant.key} ${variant.rollout_percentage}%`)
+											.join(", "),
+									},
+									{
+										label: "Started",
+										value: experiment.start_date ? <When at={experiment.start_date} /> : "–",
+									},
+									...(experiment.end_date
+										? [{ label: "Ended", value: <When at={experiment.end_date} /> }]
+										: []),
+									...(experiment.external
+										? []
+										: [
+												{
+													label: "Of the traffic",
+													value: `${experiment.rollout_percentage ?? 100}%`,
+												},
+											]),
+									{ label: "Goal", value: metricNames(experiment.metrics) },
+									{ label: "Guardrail metrics", value: metricNames(experiment.metrics_secondary) },
+									{ label: "Runs at most", value: `${experiment.max_duration_days ?? 28} days` },
+									...(experiment.conclusion
+										? [
+												{
+													label: "Concluded",
+													value: [experiment.conclusion, experiment.conclusion_comment]
+														.filter(Boolean)
+														.join(": "),
+												},
+											]
+										: []),
+									...cookielessFact(experiment),
+								]}
+							/>
+							{changes && <ExperimentActions experiment={experiment} onChanged={reread} />}
+						</Stack>
+					</Card>
+				)}
 				<Card title="Guardrails">
 					<GuardrailsPanel
 						query={experimentGuards(project.id, experiment.id)}

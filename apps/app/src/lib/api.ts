@@ -11,6 +11,7 @@
  */
 
 import type {
+	ExperimentChange,
 	ExperimentEndRequest,
 	ExperimentEstimate,
 	ExperimentEstimateAnswer,
@@ -491,6 +492,39 @@ export const experimentGuardrails = (project: string, id: number, signal?: Abort
 /** Sets an experiment's own guardrails, each field sent replacing its own. */
 export const setExperimentGuardrails = (project: string, id: number, set: GuardrailsSet) =>
 	call<Changed<Guardrails>>(`/experiments/${id}/guardrails`, { project, body: set });
+
+export type ExperimentEdit = Pick<
+	v.InferInput<typeof ExperimentChange>,
+	| "name"
+	| "description"
+	| "metrics"
+	| "metrics_secondary"
+	| "variants"
+	| "rollout_percentage"
+	| "cookieless"
+	| "max_duration_days"
+	| "running_time_calculation"
+	| "version"
+	| "deleted"
+>;
+
+/**
+ * Changes an experiment, as it was at `version` (§5.39): its name, metrics
+ * and settings at any stage, its split only while a draft; `deleted` deletes it.
+ */
+export const changeExperiment = (project: string, id: number, change: ExperimentEdit) =>
+	call<Changed<Experiment>>(`/experiments/${id}`, { project, body: change, method: "PATCH" });
+
+/** A launched experiment made a draft again: its dates, conclusion and split kept at launch gone. */
+export const resetExperiment = (project: string, id: number) =>
+	call<Changed<Experiment>>(`/experiments/${id}/reset`, { project, body: {} });
+
+/** A draft copy of an experiment, on its flag or the one named: 201. */
+export const duplicateExperiment = (
+	project: string,
+	id: number,
+	copy: { name?: string; feature_flag_key?: string },
+) => call<Changed<Experiment>>(`/experiments/${id}/duplicate`, { project, body: copy });
 
 export type ProxySecret = v.InferOutput<typeof Token>;
 export type IssuedProxySecret = v.InferOutput<typeof IssuedToken>;

@@ -231,7 +231,13 @@ fonts under `/_app/`, kept a year, and the player's under `/assets/`.
   …/{id}/create_insight_tile`, `insight`), a note put on it or changed
   (`…/create_text_tile`, `body` and `layouts`; `…/update_text_tile`,
   `tile_id` and `body`) and a tile taken off (`POST …/{id}/delete_tile`,
-  `tile_id`). A change's body is at most 64 KB,
+  `tile_id`); an experiment changed or deleted (`PATCH
+  /v0/experiments/{id}`: `name`, `description`, `metrics`,
+  `metrics_secondary`, `variants`, `rollout_percentage`, `cookieless`,
+  `max_duration_days`, `running_time_calculation`, `version` and
+  `deleted`), made a draft again (`POST …/{id}/reset`) or copied (`POST
+  …/{id}/duplicate`, `name` and `feature_flag_key`), with
+  `experiment:write`. A change's body is at most 64 KB,
   as a question's is, so SQL saved as an insight fits. Each with a token of
   its own, five minutes long, its audience `/v0`, `purpose: "app_change"`,
   carrying of `error_tracking:write`, `feature_flag:write`,

@@ -49,7 +49,7 @@ const MODES: ReadonlyArray<{ value: FlagMode; label: string }> = [
 	{ value: "external", label: "Another service's, such as Cloudflare Flagship" },
 ];
 
-const COOKIELESS = [
+export const COOKIELESS = [
 	{ value: "control", label: "Show them the control, count none" },
 	{ value: "visit_days", label: "Split them by visit day, count each day" },
 ] as const;
@@ -255,7 +255,11 @@ function NewExperimentForm({
 					</Text>
 				)}
 				{draft.flagMode !== "existing" && (
-					<Variants draft={draft} problems={shown} onChange={(variants) => set({ variants })} />
+					<Variants
+						variants={draft.variants}
+						problems={shown}
+						onChange={(variants) => set({ variants })}
+					/>
 				)}
 			</Stack>
 			<Stack gap="s">
@@ -386,16 +390,16 @@ function NewExperimentForm({
 	);
 }
 
-function Variants({
-	draft,
+/** The variants and their shares, each a key and a percentage: 2 to 20 of them. */
+export function Variants({
+	variants,
 	problems,
 	onChange,
 }: {
-	draft: ExperimentDraft;
+	variants: ExperimentDraft["variants"];
 	problems: Problems;
 	onChange: (variants: ExperimentDraft["variants"]) => void;
 }) {
-	const variants = draft.variants;
 	return (
 		<Stack gap="xs">
 			<Text variant="small" weight="medium">

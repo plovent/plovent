@@ -72,7 +72,8 @@ export const APP_READS: readonly AppCall[] = [
  * What the app changes, with a token of its own (`purpose: "app_change"`):
  * an issue's status or severity, an issue diagnosed again, a flag turned
  * on or off, made, changed, deleted or rolled out, an experiment through its
- * lifecycle, guardrails, a change put back and a change request decided; a
+ * lifecycle, changed, deleted, reset or copied, guardrails, a change put
+ * back and a change request decided; a
  * cohort made, changed or deleted, and a static one's people added and taken
  * out; a person erased (§7.4); and an insight saved, changed or deleted, a
  * dashboard made, duplicated, renamed, described, filtered, arranged or
@@ -186,6 +187,31 @@ export const APP_CHANGES: readonly AppChange[] = [
 		method: "POST",
 		path: /^\/experiments\/[0-9]+\/guardrails$/,
 		fields: ["enabled", "metrics", "exceptions", "alerts"],
+	},
+	// An experiment changed or deleted (`deleted`), as it was at `version`; one launched made a
+	// draft again; and one copied, a draft (§5.39).
+	{
+		method: "PATCH",
+		path: /^\/experiments\/[0-9]+$/,
+		fields: [
+			"name",
+			"description",
+			"metrics",
+			"metrics_secondary",
+			"variants",
+			"rollout_percentage",
+			"cookieless",
+			"max_duration_days",
+			"running_time_calculation",
+			"version",
+			"deleted",
+		],
+	},
+	{ method: "POST", path: /^\/experiments\/[0-9]+\/reset$/, fields: [] },
+	{
+		method: "POST",
+		path: /^\/experiments\/[0-9]+\/duplicate$/,
+		fields: ["name", "feature_flag_key"],
 	},
 	// A change put back, and a change request approved or denied (§5.45).
 	{
