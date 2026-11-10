@@ -224,10 +224,14 @@ fonts under `/_app/`, kept a year, and the player's under `/assets/`.
   `reason` alone); and, since the same day, an insight saved (`POST
   /v0/insights`: `name`, `description`, `question` and `display`), changed
   or deleted (`PATCH /v0/insights/{id}`, those and `deleted`), a dashboard
-  made (`POST /v0/dashboards`: `name`, `description`), renamed or deleted
-  (`PATCH /v0/dashboards/{id}`, those and `deleted`), an insight put on it
-  (`POST …/{id}/create_insight_tile`, `insight`) and a tile taken off
-  (`POST …/{id}/delete_tile`, `tile_id`). A change's body is at most 64 KB,
+  made or duplicated (`POST /v0/dashboards`: `name`, `description`,
+  `use_dashboard`, `duplicate_tiles`), renamed, described, filtered,
+  arranged or deleted (`PATCH /v0/dashboards/{id}`: `name`, `description`,
+  `filters`, `tiles` and `deleted`), an insight put on it (`POST
+  …/{id}/create_insight_tile`, `insight`), a note put on it or changed
+  (`…/create_text_tile`, `body` and `layouts`; `…/update_text_tile`,
+  `tile_id` and `body`) and a tile taken off (`POST …/{id}/delete_tile`,
+  `tile_id`). A change's body is at most 64 KB,
   as a question's is, so SQL saved as an insight fits. Each with a token of
   its own, five minutes long, its audience `/v0`, `purpose: "app_change"`,
   carrying of `error_tracking:write`, `feature_flag:write`,

@@ -72,6 +72,8 @@ export function NameDialog({
 	onSubmit,
 	pending,
 	error,
+	submit = "Save",
+	children,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
@@ -82,6 +84,10 @@ export function NameDialog({
 	onSubmit: () => void;
 	pending: boolean;
 	error?: Error | null;
+	/** The button's words. */
+	submit?: string;
+	/** More, under the name: a choice, what the change answered. */
+	children?: ReactNode;
 }) {
 	return (
 		<Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -101,6 +107,7 @@ export function NameDialog({
 						maxLength={MOST}
 						onChange={(event) => onChange(event.target.value)}
 					/>
+					{children}
 					{error && <Banner variant="error" title="Not saved" description={error.message} />}
 					<div className="flex justify-end gap-2">
 						<Dialog.Close
@@ -111,7 +118,7 @@ export function NameDialog({
 							)}
 						/>
 						<Button type="submit" loading={pending} disabled={!value.trim()}>
-							Save
+							{submit}
 						</Button>
 					</div>
 				</form>

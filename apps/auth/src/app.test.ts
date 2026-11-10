@@ -524,6 +524,15 @@ describe("the app's changes", () => {
 			["PATCH", "/v0/dashboards/4", { name: "Weekly review" }],
 			["POST", "/v0/dashboards/4/create_insight_tile", { insight: 12 }],
 			["POST", "/v0/dashboards/4/delete_tile", { tile_id: 7 }],
+			["POST", "/v0/dashboards", { name: "Weekly (Copy)", use_dashboard: 4 }],
+			["PATCH", "/v0/dashboards/4", { filters: { window: { from: "-30d" } } }],
+			[
+				"PATCH",
+				"/v0/dashboards/4",
+				{ tiles: [{ id: 7, layouts: { sm: { x: 0, y: 0, w: 6, h: 5 } } }] },
+			],
+			["POST", "/v0/dashboards/4/create_text_tile", { body: "Notes", layouts: {} }],
+			["POST", "/v0/dashboards/4/update_text_tile", { tile_id: 8, body: "More notes" }],
 		] as const) {
 			const sent = await go(path, { ...post(body, same), method });
 			expect(sent.status, path).toBe(200);
@@ -533,7 +542,8 @@ describe("the app's changes", () => {
 		}
 		for (const [method, path, body] of [
 			["POST", "/v0/insights", { question, tags: ["x"] }],
-			["PATCH", "/v0/dashboards/4", { tiles: [] }],
+			["PATCH", "/v0/dashboards/4", { pinned: true }],
+			["POST", "/v0/dashboards/4/update_text_tile", { tile_id: 8, color: "blue" }],
 			["POST", "/v0/dashboards/4/create_insight_tile", { insight: 12, filters_overrides: {} }],
 		] as const) {
 			expect((await go(path, { ...post(body, same), method })).status, path).toBe(400);

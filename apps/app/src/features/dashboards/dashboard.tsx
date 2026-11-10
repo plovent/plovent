@@ -1,32 +1,35 @@
 /**
- * One dashboard (API.md §5.28): its tiles in reading order, each insight's
- * answer with the dashboard's filters laid over its question, loading,
- * failing and retrying on its own; a text tile's words. Where the person
- * holds `dashboard:write`, an insight put on it, a tile taken off, and the
- * dashboard deleted.
+ * One dashboard (API.md §5.28): its filters, and its tiles on its 12-column
+ * grid where each was saved (`layout.ts`), one column on a narrow screen,
+ * each insight's answer with the dashboard's filters laid over its question
+ * (and a window a viewer picked, for the view alone), loading, failing and
+ * retrying on its own; a text tile's markdown. Where the person holds
+ * `dashboard:write`: renamed and described, its filters edited, its tiles
+ * arranged and sized, an insight or a note put on it, a note changed, a
+ * tile taken off, the dashboard duplicated, and deleted.
  */
 
-import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Link } from "@cloudflare/kumo/components/link";
 import { Select } from "@cloudflare/kumo/components/select";
-import { TrashIcon, XIcon } from "@phosphor-icons/react";
-import { Text } from "@plovent/ui";
 import {
-	useMutation,
-	useMutationState,
-	useQuery,
-	useQueryClient,
-	useSuspenseQuery,
-} from "@tanstack/react-query";
+	LayoutIcon,
+	NotePencilIcon,
+	PencilSimpleIcon,
+	TrashIcon,
+	XIcon,
+} from "@phosphor-icons/react";
+import { Row, Stack } from "@plovent/ui";
+import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { Card } from "../../components/cards.tsx";
 import { Confirm } from "../../components/confirm.tsx";
-import { PageBody, PageHeader } from "../../components/shell.tsx";
-import { Wide } from "../../components/slot.tsx";
+import { Markdown } from "../../components/markdown.tsx";
+import { PageHeader } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
+import { GridTile, TileGrid } from "../../components/tile-grid.tsx";
 import {
 	addInsightTile,
 	changeDashboard,
@@ -40,15 +43,25 @@ import { useProject } from "../../lib/search.ts";
 import { Approval } from "../errors/issue-actions.tsx";
 import { AnswerView } from "../insights/answer-view.tsx";
 import { nameOf } from "../insights/saved.ts";
+import {
+	type Arranging,
+	ArrangeBar,
+	dropTarget,
+	MoveButtons,
+	SizeChoice,
+	useArranging,
+} from "./arrange.tsx";
+import { Changed, changeKey, useRefresh } from "./changed.tsx";
+import { Duplicate, nameOfDashboard, Rename } from "./details.tsx";
+import { FiltersBar, useViewOver } from "./filters-bar.tsx";
+import { arrangementOf, type Box, below, defaultSize, pack, placed } from "./layout.ts";
+import { EditNote, NewNote } from "./text-tile.tsx";
 
 const route = getRouteApi("/dashboards/$id");
 
 const UP = { href: "/dashboards", label: "Dashboards" };
 
 type Tile = SavedDashboard["tiles"][number];
-
-/** The key tile changes are kept under, so the page's notice reads what the last one answered. */
-const tileKey = (project: string, id: number) => ["dashboard-tiles", project, id];
 
 export function Dashboard() {
 	const id = Number(route.useParams().id);
@@ -59,97 +72,190 @@ export function Dashboard() {
 	);
 }
 
+const tileName = (tile: Tile) => (tile.insight ? nameOf(tile.insight) : "Note");
+
 function DashboardShown({ id }: { id: number }) {
 	const project = useProject();
 	const { data: dashboard } = useSuspenseQuery(dashboardQuery(project.id, id));
 	const changing = mayChange("dashboard:write");
+	const [renaming, setRenaming] = useState(false);
+	const [noting, setNoting] = useState(false);
 	const tiles = dashboard.tiles.filter((tile) => tile.insight !== null || tile.text !== null);
+	const saved = placed(tiles);
+	const { arranging, said, grid, begin, end } = useArranging(() => arrangementOf(saved));
+	const boxes = new Map(
+		(arranging ? pack(arranging.tiles) : saved).map((one) => [one.id, one.box]),
+	);
+	const shown = tiles
+		.flatMap((tile) => {
+			const box = boxes.get(tile.id);
+			return box ? [{ tile, box }] : [];
+		})
+		.sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x || a.tile.id - b.tile.id);
+	const busy = arranging !== null || renaming;
 	return (
 		<>
 			<PageHeader
-				title={dashboard.name || `Dashboard ${dashboard.id}`}
+				title={nameOfDashboard(dashboard)}
 				up={UP}
 				description={dashboard.description || undefined}
 			>
-				{changing && <AddInsight dashboard={dashboard} />}
-				{changing && <Delete dashboard={dashboard} />}
+				{changing && !busy && (
+					<>
+						<Button
+							size="sm"
+							variant="secondary"
+							icon={<PencilSimpleIcon />}
+							onClick={() => setRenaming(true)}
+						>
+							Rename
+						</Button>
+						<AddInsight dashboard={dashboard} />
+						<Button
+							size="sm"
+							variant="secondary"
+							icon={<NotePencilIcon />}
+							onClick={() => setNoting(true)}
+						>
+							Add a note
+						</Button>
+						{tiles.length > 0 && (
+							<Button size="sm" variant="secondary" icon={<LayoutIcon />} onClick={begin}>
+								Arrange
+							</Button>
+						)}
+						<Duplicate dashboard={dashboard} />
+						<Delete dashboard={dashboard} />
+					</>
+				)}
 			</PageHeader>
-			<PageBody>
-				<TileChanged dashboard={dashboard.id} />
-				{tiles.length === 0 ? (
+			<Stack gap="m">
+				<Changed dashboard={dashboard.id} />
+				{renaming && <Rename dashboard={dashboard} onDone={() => setRenaming(false)} />}
+				<FiltersBar dashboard={dashboard} changing={changing && !arranging} />
+				{arranging && (
+					<ArrangeBar dashboard={dashboard} tiles={arranging.tiles} said={said} onDone={end} />
+				)}
+				{noting && !arranging && (
+					<NewNote
+						dashboard={dashboard.id}
+						box={below(saved, defaultSize(true))}
+						onDone={() => setNoting(false)}
+					/>
+				)}
+				{shown.length === 0 ? (
 					<Card title="No tiles yet" wide>
 						<Nothing
 							title="Nothing on it yet"
-							description="Put a saved insight on it, from here or from the insight's page."
+							description="Put a saved insight on it, from here or from the insight's page, or write a note."
 							action={<Link href="/insights">Saved insights</Link>}
 						/>
 					</Card>
 				) : (
-					tiles.map((tile) => (
-						<TileCard key={tile.id} dashboard={dashboard.id} tile={tile} changing={changing} />
-					))
+					<TileGrid ref={grid}>
+						{shown.map(({ tile, box }) => (
+							<TileCard
+								key={tile.id}
+								dashboard={dashboard.id}
+								tile={tile}
+								box={box}
+								changing={changing}
+								arranging={arranging}
+							/>
+						))}
+					</TileGrid>
 				)}
-			</PageBody>
+			</Stack>
 		</>
 	);
 }
 
-/** A tile half the grid wide or less takes one column; any wider, both. */
-const wide = (tile: Tile) => {
-	const sm = tile.layouts.sm as { w?: unknown } | undefined;
-	return typeof sm?.w !== "number" || sm.w > 6;
-};
-
 function TileCard({
 	dashboard,
 	tile,
+	box,
 	changing,
+	arranging,
 }: {
 	dashboard: number;
 	tile: Tile;
+	box: Box;
 	changing: boolean;
+	arranging: Arranging | null;
 }) {
 	const project = useProject();
-	const queryClient = useQueryClient();
+	const refresh = useRefresh();
+	const [editing, setEditing] = useState(false);
 	const remove = useMutation({
-		mutationKey: tileKey(project.id, dashboard),
+		mutationKey: changeKey(project.id, dashboard),
 		mutationFn: () => removeTile(project.id, dashboard, tile.id),
-		onSettled: () =>
-			Promise.all([
-				queryClient.invalidateQueries({ queryKey: ["dashboards", project.id] }),
-				queryClient.invalidateQueries({ queryKey: ["insights", project.id] }),
-			]),
+		onSettled: refresh,
 	});
 	const { insight, text } = tile;
-	const title = insight ? <Link href={`/insights/${insight.id}`}>{nameOf(insight)}</Link> : "Note";
+	const name = tileName(tile);
+	const title = insight ? <Link href={`/insights/${insight.id}`}>{name}</Link> : name;
 	return (
-		<Card
-			title={title}
-			wide={wide(tile)}
-			aside={
-				changing && (
-					<Button
-						size="sm"
-						variant="ghost"
-						shape="square"
-						icon={<XIcon />}
-						aria-label="Take it off the dashboard"
-						loading={remove.isPending}
-						onClick={() => remove.mutate()}
-					/>
-				)
-			}
+		<GridTile
+			id={tile.id}
+			box={box}
+			dimmed={arranging?.dragging === tile.id}
+			{...dropTarget(arranging, tile.id, name)}
 		>
-			{insight ? (
-				<Asked fallback={<Placeholder height="chart" />}>
-					<TileAnswer dashboard={dashboard} insight={insight.id} chart={insight.display?.chart} />
-				</Asked>
-			) : (
-				<Text as="p" variant="small" wrap="pretty">
-					{text?.body}
-				</Text>
-			)}
-		</Card>
+			<Card
+				title={title}
+				aside={
+					arranging ? (
+						<MoveButtons arranging={arranging} id={tile.id} name={name} />
+					) : (
+						changing && (
+							<Row gap="2xs">
+								{text && !editing && (
+									<Button
+										size="sm"
+										variant="ghost"
+										shape="square"
+										icon={<PencilSimpleIcon />}
+										aria-label="Edit the note"
+										onClick={() => setEditing(true)}
+									/>
+								)}
+								<Button
+									size="sm"
+									variant="ghost"
+									shape="square"
+									icon={<XIcon />}
+									aria-label="Take it off the dashboard"
+									loading={remove.isPending}
+									onClick={() => remove.mutate()}
+								/>
+							</Row>
+						)
+					)
+				}
+			>
+				<Stack gap="s">
+					{arranging && <SizeChoice arranging={arranging} id={tile.id} name={name} />}
+					{insight ? (
+						<Asked fallback={<Placeholder height="chart" />}>
+							<TileAnswer
+								dashboard={dashboard}
+								insight={insight.id}
+								chart={insight.display?.chart}
+							/>
+						</Asked>
+					) : editing && text && !arranging ? (
+						<EditNote
+							dashboard={dashboard}
+							tile={tile.id}
+							body={text.body}
+							onDone={() => setEditing(false)}
+						/>
+					) : (
+						<Markdown text={text?.body ?? ""} />
+					)}
+				</Stack>
+			</Card>
+		</GridTile>
 	);
 }
 
@@ -163,50 +269,22 @@ function TileAnswer({
 	chart: unknown;
 }) {
 	const project = useProject();
-	const { data } = useSuspenseQuery(insightAnswered(project.id, insight, dashboard));
+	const over = useViewOver();
+	const { data } = useSuspenseQuery(insightAnswered(project.id, insight, dashboard, over));
 	return <AnswerView answered={data} chart={chart} compact />;
-}
-
-/** What the last tile change answered, where it changed nothing: waiting for approval, or why not. */
-function TileChanged({ dashboard }: { dashboard: number }) {
-	const project = useProject();
-	const state = useMutationState({
-		filters: { mutationKey: tileKey(project.id, dashboard) },
-		select: (mutation) => mutation.state,
-	}).at(-1);
-	if (!state) return null;
-	if (state.status === "success" && isApprovalAsked(state.data)) {
-		return (
-			<Wide>
-				<Approval asked={state.data} />
-			</Wide>
-		);
-	}
-	if (state.status === "error" && state.error) {
-		return (
-			<Wide>
-				<Banner variant="error" title="Not changed" description={state.error.message} />
-			</Wide>
-		);
-	}
-	return null;
 }
 
 /** A saved insight put on the dashboard, below its tiles. */
 function AddInsight({ dashboard }: { dashboard: SavedDashboard }) {
 	const project = useProject();
-	const queryClient = useQueryClient();
+	const refresh = useRefresh();
 	const { data: all = [] } = useQuery(insights(project.id));
 	const on = new Set(dashboard.tiles.flatMap((tile) => (tile.insight ? [tile.insight.id] : [])));
 	const others = all.filter((insight) => !on.has(insight.id));
 	const add = useMutation({
-		mutationKey: tileKey(project.id, dashboard.id),
+		mutationKey: changeKey(project.id, dashboard.id),
 		mutationFn: (insight: number) => addInsightTile(project.id, dashboard.id, insight),
-		onSettled: () =>
-			Promise.all([
-				queryClient.invalidateQueries({ queryKey: ["dashboards", project.id] }),
-				queryClient.invalidateQueries({ queryKey: ["insights", project.id] }),
-			]),
+		onSettled: refresh,
 	});
 	if (!others.length) return null;
 	return (
@@ -245,10 +323,10 @@ function Delete({ dashboard }: { dashboard: SavedDashboard }) {
 			queryClient.removeQueries({ queryKey: dashboardQuery(project.id, dashboard.id).queryKey });
 			await queryClient.invalidateQueries({ queryKey: ["dashboards", project.id] });
 			await queryClient.invalidateQueries({ queryKey: ["insights", project.id] });
-			void navigate({ to: "/dashboards", search: (previous) => previous });
+			void navigate({ to: "/dashboards", search: ({ project, range }) => ({ project, range }) });
 		},
 	});
-	const name = dashboard.name || `Dashboard ${dashboard.id}`;
+	const name = nameOfDashboard(dashboard);
 	return (
 		<>
 			<Button size="sm" variant="secondary" icon={<TrashIcon />} onClick={() => setAsking(true)}>

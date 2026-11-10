@@ -761,15 +761,23 @@ export const listInsights = async (project: string, search: string, signal?: Abo
 export const getInsight = (project: string, id: number, signal?: AbortSignal) =>
 	call<SavedInsight>(`/insights/${id}`, { project, signal });
 
-/** A saved insight's answer (API.md §5.28): on a dashboard, its filters laid over the question. */
+/**
+ * A saved insight's answer (API.md §5.28): on a dashboard, its filters laid
+ * over the question, and `over` merged over those for this view alone
+ * (`filters_override`), nothing saved.
+ */
 export const insightAnswer = (
 	project: string,
 	id: number,
 	dashboard?: number,
 	signal?: AbortSignal,
+	over?: Record<string, unknown>,
 ) =>
 	call<InsightAnswered>(
-		`/insights/${id}/answer?${new URLSearchParams(dashboard === undefined ? {} : { dashboard: String(dashboard) })}`,
+		`/insights/${id}/answer?${new URLSearchParams({
+			...(dashboard === undefined ? {} : { dashboard: String(dashboard) }),
+			...(over === undefined ? {} : { filters_override: JSON.stringify(over) }),
+		})}`,
 		{ project, signal },
 	);
 
@@ -795,17 +803,40 @@ export const listDashboards = async (project: string, signal?: AbortSignal) =>
 export const getDashboard = (project: string, id: number, signal?: AbortSignal) =>
 	call<SavedDashboard>(`/dashboards/${id}`, { project, signal });
 
-/** Makes a dashboard. */
+/** Makes a dashboard, or a copy of one (`use_dashboard`), with copies of its insights (`duplicate_tiles`). */
 export const createDashboard = (
 	project: string,
-	dashboard: { name: string; description?: string },
+	dashboard: {
+		name: string;
+		description?: string;
+		use_dashboard?: number;
+		duplicate_tiles?: boolean;
+	},
 ) => call<Changed<SavedDashboard>>("/dashboards", { project, body: dashboard });
 
-/** Renames a dashboard, or deletes it (`deleted`), its insights kept. */
+/** A tile's box on the dashboard's 12-column grid. */
+export interface TileBox {
+	x: number;
+	y: number;
+	w: number;
+	h: number;
+}
+
+/**
+ * Renames or describes a dashboard, replaces its filters, sets its tiles'
+ * boxes (`tiles`, each merged over the tile's own layouts), or deletes it
+ * (`deleted`), its insights kept.
+ */
 export const changeDashboard = (
 	project: string,
 	id: number,
-	change: { name?: string; description?: string; deleted?: boolean },
+	change: {
+		name?: string;
+		description?: string;
+		deleted?: boolean;
+		filters?: Record<string, unknown>;
+		tiles?: { id: number; layouts: { sm: TileBox } }[];
+	},
 ) => call<Changed<SavedDashboard>>(`/dashboards/${id}`, { project, body: change, method: "PATCH" });
 
 /** Puts a saved insight on a dashboard, as a tile below the rest. */
@@ -829,3 +860,17 @@ export const listPrincipals = async (project: string, ids: string[], signal?: Ab
 			{ project, signal },
 		)
 	).principals;
+
+/** Puts a text, in markdown, on a dashboard as a tile at `box`. */
+export const addTextTile = (project: string, id: number, body: string, box: TileBox) =>
+	call<Changed<unknown>>(`/dashboards/${id}/create_text_tile`, {
+		project,
+		body: { body, layouts: { sm: box } },
+	});
+
+/** Changes a text tile's words. */
+export const changeTextTile = (project: string, id: number, tile: number, body: string) =>
+	call<Changed<unknown>>(`/dashboards/${id}/update_text_tile`, {
+		project,
+		body: { tile_id: tile, body },
+	});

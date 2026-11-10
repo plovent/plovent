@@ -75,7 +75,8 @@ export const APP_READS: readonly AppCall[] = [
  * lifecycle, guardrails, a change put back and a change request decided; a
  * cohort made, changed or deleted, and a static one's people added and taken
  * out; a person erased (§7.4); and an insight saved, changed or deleted, a
- * dashboard made, renamed or deleted, an insight put on it and a tile taken
+ * dashboard made, duplicated, renamed, described, filtered, arranged or
+ * deleted, an insight or a text put on it, a text changed, and a tile taken
  * off (§5.28). One path may be a change by two methods (a
  * flag's or a cohort's `PATCH` and `DELETE`).
  */
@@ -193,19 +194,34 @@ export const APP_CHANGES: readonly AppChange[] = [
 		fields: ["force", "reason", "dry_run"],
 	},
 	{ method: "POST", path: /^\/approvals\/[0-9]+\/(approve|deny)$/, fields: ["note"] },
-	// An insight saved, changed or deleted; a dashboard made, renamed or deleted, an insight
-	// put on it and a tile taken off.
+	// An insight saved, changed or deleted; a dashboard made or duplicated, renamed, described,
+	// its filters replaced, its tiles' boxes set, or deleted; an insight or a text put on it, a
+	// text changed, and a tile taken off.
 	{ method: "POST", path: /^\/insights$/, fields: ["name", "description", "question", "display"] },
 	{
 		method: "PATCH",
 		path: new RegExp(`^/insights/${LIBRARY_ID}$`),
 		fields: ["name", "description", "question", "display", "deleted"],
 	},
-	{ method: "POST", path: /^\/dashboards$/, fields: ["name", "description"] },
+	{
+		method: "POST",
+		path: /^\/dashboards$/,
+		fields: ["name", "description", "use_dashboard", "duplicate_tiles"],
+	},
 	{
 		method: "PATCH",
 		path: new RegExp(`^/dashboards/${LIBRARY_ID}$`),
-		fields: ["name", "description", "deleted"],
+		fields: ["name", "description", "deleted", "filters", "tiles"],
+	},
+	{
+		method: "POST",
+		path: new RegExp(`^/dashboards/${LIBRARY_ID}/create_text_tile$`),
+		fields: ["body", "layouts"],
+	},
+	{
+		method: "POST",
+		path: new RegExp(`^/dashboards/${LIBRARY_ID}/update_text_tile$`),
+		fields: ["tile_id", "body"],
 	},
 	{
 		method: "POST",

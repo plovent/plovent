@@ -6840,10 +6840,28 @@ the insight it opened (`POST`, `PATCH /v0/insights/…`). Insights lists
 them and opens one, its answer drawn, its dashboards, and its page where
 that page can say all of its question (an insight with filters, formulas
 or actions, made by the API or an agent, is shown as saved). Dashboards
-lists them, makes one, and opens one: each insight tile answered with
-`dashboard` (the dashboard's filters laid over it), a text tile's words, an
-insight put on it (`create_insight_tile`), a tile taken off
-(`delete_tile`), and the dashboard deleted. Changes go with a token of
+lists them, makes one, and opens one: its tiles where their `layouts.sm`
+boxes put them on the 12-column grid (one column on a narrow screen; a tile
+with no box, or one over another's, packed below), each insight tile
+answered with `dashboard` (the dashboard's filters laid over it) and, where
+a viewer picks another window, `filters_override` (`{"window"}`, for that
+view alone, kept in the URL as `?over=30d`, never saved), a text tile's
+markdown drawn as elements (never HTML; links to `http(s):` and `mailto:`
+alone). Since 2026-11-10 too: its filters said in a few words and edited
+(`PATCH …/{id}` `filters`: the window, property filters on events' and
+people's properties, and one breakdown or none; what the form can't say,
+a cohort's filter or several breakdowns, kept as saved and taken out
+whole); renamed and described in place (`name`, `description`); its tiles
+arranged, moved up, down, left or right by buttons, the arrow keys from a
+tile's handle, or dragged onto another's place, and sized small, medium or
+large and short, medium or tall, packed left to right and saved as each
+moved tile's box (`PATCH …/{id}` `tiles`, `[{"id", "layouts": {"sm"}}]`);
+an insight put on it (`create_insight_tile`), a note written
+(`create_text_tile`, `body` and its box below the rest) or changed
+(`update_text_tile`, `tile_id` and `body`), a tile taken off
+(`delete_tile`), the dashboard duplicated (`POST /v0/dashboards` with
+`use_dashboard`, and `duplicate_tiles` for copies of its insights), and
+deleted. Changes go with a token of
 their own (`purpose: "app_change"`) carrying the person's `insight:write`
 and `dashboard:write`, offered only where they hold them; without full
 access a change to a person's insight or dashboard is a change request

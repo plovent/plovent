@@ -19,8 +19,9 @@
  * turned on or off, made, changed, deleted or rolled out; an experiment
  * through its lifecycle; guardrails; a change put back and a change request
  * decided; cohorts and a static one's people; a person erased; and an
- * insight saved, changed or deleted, and a dashboard made, renamed or
- * deleted, its insight tiles added and taken off (`APP_CHANGES`), with a
+ * insight saved, changed or deleted, and a dashboard made, duplicated,
+ * renamed, filtered, arranged or deleted, its insight and text tiles added,
+ * a text changed and a tile taken off (`APP_CHANGES`), with a
  * token of their own, `purpose: "app_change"`, its audience `/v0`, carrying
  * the person's `error_tracking:write`, `feature_flag:write`,
  * `experiment:write`, `cohort:write`, `person:write`, `insight:write` and

@@ -22,8 +22,10 @@
  *   `APP_CHANGES` names, and no others.
  * - `POST /v0/insights` and `PATCH /v0/insights/{id}`: an insight saved,
  *   renamed, its question changed, or deleted; `POST /v0/dashboards` and
- *   `PATCH /v0/dashboards/{id}`: a dashboard made, renamed or deleted;
- *   `…/create_insight_tile` and `…/delete_tile`: an insight put on one, a
+ *   `PATCH /v0/dashboards/{id}`: a dashboard made or duplicated, renamed,
+ *   described, filtered, its tiles arranged, or deleted;
+ *   `…/create_insight_tile`, `…/create_text_tile`, `…/update_text_tile` and
+ *   `…/delete_tile`: an insight or a note put on one, a note changed, a
  *   tile taken off.
  * - A token of its own for each call: five minutes long, its audience `/v0`,
  *   `purpose: "app_change"`, carrying of `error_tracking:write`,

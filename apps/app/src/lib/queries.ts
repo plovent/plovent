@@ -299,11 +299,19 @@ export const insight = (project: string, id: number) =>
 		staleTime: OBJECTS_STALE_MS,
 	});
 
-/** A saved insight's answer, on a dashboard where it is a tile: cached as answers are. */
-export const insightAnswered = (project: string, id: number, dashboard?: number) =>
+/**
+ * A saved insight's answer, on a dashboard where it is a tile, with `over`
+ * laid over the dashboard's filters for the view: cached as answers are.
+ */
+export const insightAnswered = (
+	project: string,
+	id: number,
+	dashboard?: number,
+	over?: Record<string, unknown>,
+) =>
 	queryOptions({
-		queryKey: ["insights", project, id, "answer", dashboard ?? null],
-		queryFn: ({ signal }) => insightAnswer(project, id, dashboard, signal),
+		queryKey: ["insights", project, id, "answer", dashboard ?? null, over ?? null],
+		queryFn: ({ signal }) => insightAnswer(project, id, dashboard, signal, over),
 		staleTime: 5 * 60_000,
 	});
 

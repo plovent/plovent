@@ -441,6 +441,8 @@ describe("the app's token for changes", () => {
 			["PATCH", "/v0/dashboards/4"],
 			["POST", "/v0/dashboards/4/create_insight_tile"],
 			["POST", "/v0/dashboards/4/delete_tile"],
+			["POST", "/v0/dashboards/4/create_text_tile"],
+			["POST", "/v0/dashboards/4/update_text_tile"],
 		] as const) {
 			expect(forAppChange(method, path), `${method} ${path}`).toBe(true);
 		}
