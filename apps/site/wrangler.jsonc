@@ -30,6 +30,9 @@
   // Email Sending); Email Routing forwards feedback@ to a person. Turnstile's
   // site key is the TURNSTILE_SITE_KEY var and its secret TURNSTILE_SECRET.
   // A few messages a minute from any one address.
+  // The widget "plovent.com feedback" (invisible), on plovent.com and this
+  // Worker's workers.dev host; made 2026-11-09.
+  "vars": { "TURNSTILE_SITE_KEY": "0x4AAAAAAF6rhL4SKgLRcfM9" },
   "ratelimits": [
     { "name": "FEEDBACK_LIMIT", "namespace_id": "1001", "simple": { "limit": 3, "period": 60 } },
   ],
