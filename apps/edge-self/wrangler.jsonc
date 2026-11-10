@@ -58,12 +58,14 @@
         "token": "phc_REDACTED",
         "name": "Cashx.ID",
         "cloudflare_zones": ["00000000000000000000000000000000"],
+        "cloudflare_hosts": ["cashx.id", "www.cashx.id"],
       },
       {
         "id": "principlestash",
         "token": "phc_REDACTED",
         "name": "Principle Stash",
         "cloudflare_zones": ["00000000000000000000000000000000"],
+        "cloudflare_hosts": ["principlestash.com", "www.principlestash.com"],
       },
     ],
 
