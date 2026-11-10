@@ -5,6 +5,7 @@
  */
 
 import type { SavedInsight } from "../../lib/api.ts";
+import { funnelSearchOf } from "../funnels/steps.ts";
 import { pathsSearchOf } from "./paths.ts";
 import { retentionSearchOf } from "./retention.ts";
 import { sqlSearchOf } from "./sql.ts";
@@ -36,6 +37,7 @@ export const nameOf = (insight: Pick<SavedInsight, "name" | "derived_name" | "sh
 /** The page an insight opens in, and the search that says its question there. */
 export type Editor =
 	| { to: "/trends"; search: NonNullable<ReturnType<typeof trendSearchOf>> }
+	| { to: "/funnels"; search: NonNullable<ReturnType<typeof funnelSearchOf>> }
 	| { to: "/retention"; search: NonNullable<ReturnType<typeof retentionSearchOf>> }
 	| { to: "/paths"; search: NonNullable<ReturnType<typeof pathsSearchOf>> }
 	| { to: "/sql"; search: NonNullable<ReturnType<typeof sqlSearchOf>> };
@@ -54,6 +56,10 @@ export function editorOf(
 		case "trend": {
 			const search = trendSearchOf(question, chart);
 			return search && { to: "/trends", search: { ...search, insight: insight.id } };
+		}
+		case "funnel": {
+			const search = funnelSearchOf(question);
+			return search && { to: "/funnels", search: { ...search, insight: insight.id } };
 		}
 		case "retention": {
 			const search = retentionSearchOf(question);

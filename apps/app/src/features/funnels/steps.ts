@@ -7,6 +7,7 @@
 import * as v from "valibot";
 
 import type { Question } from "../../lib/api.ts";
+import { rangeFrom } from "../insights/window.ts";
 
 /** A funnel question, as the screen asks it and its drill-down opens it. */
 export type FunnelQuestion = Question<"funnel">;
@@ -35,9 +36,9 @@ export const DEFAULT_WITHIN: Within = "14d";
 export const MOST_STEPS = 20;
 
 /**
- * The search the funnels screen keeps: its steps, and its conversion window
- * where it isn't the default. What doesn't parse is dropped, so a shared
- * link always opens.
+ * The search the funnels screen keeps: its steps, its conversion window
+ * where it isn't the default, and the saved insight it opened, which Save
+ * changes. What doesn't parse is dropped, so a shared link always opens.
  */
 export const FunnelSearch = v.object({
 	steps: v.fallback(
@@ -50,6 +51,7 @@ export const FunnelSearch = v.object({
 		undefined,
 	),
 	within: v.fallback(v.optional(v.picklist(Object.keys(WITHIN) as Within[])), undefined),
+	insight: v.fallback(v.optional(v.pipe(v.number(), v.integer(), v.minValue(1))), undefined),
 });
 export type FunnelSearch = v.InferOutput<typeof FunnelSearch>;
 
@@ -119,3 +121,64 @@ export function withStep(
 /** What the URL keeps of a conversion window: nothing at the default. */
 export const withinOf = (within: Within): Within | undefined =>
 	within === DEFAULT_WITHIN ? undefined : within;
+
+/** The question the screen asks: its steps, in order, over the range, within the window. */
+export function funnelQuestion(
+	steps: readonly string[],
+	within: Within,
+	from: string,
+): FunnelQuestion {
+	const window = WITHIN[within];
+	return {
+		kind: "funnel",
+		window: { from },
+		steps: steps.map((event) => ({ event })),
+		conversion_window: { value: window.value, unit: window.unit },
+	};
+}
+
+/** What a funnel saved is called unless named: its steps. */
+export const funnelName = (steps: readonly string[]) => steps.join(" → ") || "Funnel";
+
+const Name = v.pipe(v.string(), v.minLength(1), v.maxLength(400));
+
+/**
+ * The search that reopens a saved funnel in the screen, where the screen can
+ * say all of it: events by name, in order, with no filters, exclusions,
+ * breakdown or order of its own, over a range it offers, within one of its
+ * windows. Null otherwise: it is shown as saved.
+ */
+export function funnelSearchOf(
+	question: Record<string, unknown>,
+): (FunnelSearch & { range: string | undefined }) | null {
+	const parsed = v.safeParse(
+		v.strictObject({
+			v: v.optional(v.unknown()),
+			kind: v.literal("funnel"),
+			window: v.optional(
+				v.strictObject({ from: v.optional(v.string()), to: v.optional(v.string()) }),
+			),
+			steps: v.pipe(
+				v.array(v.strictObject({ event: Name })),
+				v.minLength(2),
+				v.maxLength(MOST_STEPS),
+			),
+			conversion_window: v.optional(v.strictObject({ value: v.number(), unit: v.string() })),
+		}),
+		question,
+	);
+	if (!parsed.success) return null;
+	const asked = parsed.output;
+	const range = rangeFrom(asked.window);
+	if (range === null) return null;
+	const window = asked.conversion_window ?? WITHIN[DEFAULT_WITHIN];
+	const within = (Object.keys(WITHIN) as Within[]).find(
+		(key) => WITHIN[key].value === window.value && WITHIN[key].unit === window.unit,
+	);
+	if (!within) return null;
+	return {
+		steps: asked.steps.map((step) => step.event),
+		...(within === DEFAULT_WITHIN ? {} : { within }),
+		range,
+	};
+}

@@ -6833,10 +6833,11 @@ Where this deliberately differs from PostHog's:
 - **Not measured live yet:** the object on Cloudflare, and a dashboard
   answered through Basin SQL, which need a redeploy.
 
-**In the app** **[built]**, since 2026-11-10: Trends, Retention, Paths and
-SQL pages ask `trend`, `retention`, `paths` and `POST /v0/sql`, their
-settings in the URL; each saves its question as an insight, named, or over
-the insight it opened (`POST`, `PATCH /v0/insights/…`). Insights lists
+**In the app** **[built]**, since 2026-11-10: Trends, Funnels, Retention,
+Paths and SQL pages ask `trend`, `funnel`, `retention`, `paths` and `POST
+/v0/sql`, their settings in the URL; each saves its question as an
+insight, named, or over the insight it opened (`POST`, `PATCH
+/v0/insights/…`). Insights lists
 them and opens one, its answer drawn, its dashboards, and its page where
 that page can say all of its question (an insight with filters, formulas
 or actions, made by the API or an agent, is shown as saved). Dashboards

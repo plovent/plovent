@@ -4,7 +4,8 @@
  * §5.4). Who reached a step, or dropped before it, opens beside it (§5.15's
  * `actors`), each with the recording of the very moment the number counts
  * them at (`include_recordings`), and their other recordings in the range.
- * The steps live in the URL, so a funnel is a link.
+ * The steps live in the URL, so a funnel is a link, and saved it is an
+ * insight, which opens back here to be changed.
  */
 
 import { Button } from "@cloudflare/kumo/components/button";
@@ -25,10 +26,13 @@ import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import { formatCount, formatDuration, formatPercent } from "../../lib/format.ts";
 import { answer, eventNames } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
+import { Saved, SaveInsight, useSavedTitle } from "../insights/save.tsx";
 import { Actors } from "./actors.tsx";
 import {
 	DEFAULT_WITHIN,
 	figuresOf,
+	funnelName,
+	funnelQuestion,
 	type FunnelQuestion,
 	MOST_STEPS,
 	type Opened,
@@ -40,9 +44,13 @@ import {
 
 const route = getRouteApi("/funnels");
 
+const UP = { href: "/insights", label: "Insights" };
+
 export function Funnels() {
-	const { steps = [], within = DEFAULT_WITHIN } = route.useSearch();
+	const { steps = [], within = DEFAULT_WITHIN, insight } = route.useSearch();
 	const navigate = route.useNavigate();
+	const { from } = useRange();
+	const title = useSavedTitle(insight, "Funnels");
 	const setSteps = (next: string[] | undefined) => {
 		void navigate({ search: (previous) => ({ ...previous, steps: next }) });
 	};
@@ -52,12 +60,24 @@ export function Funnels() {
 	return (
 		<>
 			<PageHeader
-				title="Funnels"
+				title={title}
+				up={UP}
 				description="How many reach a goal, step by step, and who dropped off where."
 			>
 				<RangeChoice />
+				<SaveInsight
+					insight={insight}
+					question={funnelQuestion(steps, within, from)}
+					chart="FunnelViz"
+					derivedName={funnelName(steps)}
+					disabled={steps.length < 2}
+					onSaved={(saved) => {
+						void navigate({ search: (previous) => ({ ...previous, insight: saved }) });
+					}}
+				/>
 			</PageHeader>
 			<PageBody>
+				<Saved />
 				<Card
 					title="Steps"
 					wide
@@ -172,13 +192,7 @@ function StepsChoice({
 /** The funnel: its headline figures, each step's bar, and who is behind each. */
 function Funnel({ steps, within }: { steps: readonly string[]; within: Within }) {
 	const { from, stale } = useRange();
-	const window = WITHIN[within];
-	const question: FunnelQuestion = {
-		kind: "funnel",
-		window: { from },
-		steps: steps.map((event) => ({ event })),
-		conversion_window: { value: window.value, unit: window.unit },
-	};
+	const question = funnelQuestion(steps, within, from);
 	const [opened, setOpened] = useState<Opened | null>(null);
 	return (
 		<>
