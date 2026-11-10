@@ -434,10 +434,12 @@ describe("the app's changes", () => {
 		// And erasure only where it holds everything, as `admin` does.
 		expect(scope.split(" ").sort()).toEqual([
 			"cohort:write",
+			"dashboard:write",
 			"error_tracking:write",
 			"experiment:write",
 			"feature_flag:write",
 			"full_access",
+			"insight:write",
 			"person:write",
 		]);
 	});
@@ -510,6 +512,34 @@ describe("the app's changes", () => {
 		const received = ((await estimate.json()) as Echo).received;
 		expect(received).toMatchObject({ method: "POST", path: "/v0/experiments/estimate" });
 		expect((await verified(received.token)).purpose).toBe("app");
+	});
+
+	it("save insights and keep dashboards, with the fields the pages send and no others", async () => {
+		const { go } = await signedIn(["query:read", "insight:write", "dashboard:write"], ["shop"]);
+		const question = { kind: "trend", series: [{ event: "$pageview", math: "dau" }] };
+		for (const [method, path, body] of [
+			["POST", "/v0/insights", { name: "Visitors", question, display: { chart: "ActionsBar" } }],
+			["PATCH", "/v0/insights/12", { deleted: true }],
+			["POST", "/v0/dashboards", { name: "Weekly" }],
+			["PATCH", "/v0/dashboards/4", { name: "Weekly review" }],
+			["POST", "/v0/dashboards/4/create_insight_tile", { insight: 12 }],
+			["POST", "/v0/dashboards/4/delete_tile", { tile_id: 7 }],
+		] as const) {
+			const sent = await go(path, { ...post(body, same), method });
+			expect(sent.status, path).toBe(200);
+			const { received } = (await sent.json()) as Echo;
+			expect(received, path).toMatchObject({ method, path, body: JSON.stringify(body) });
+			expect(String((await verified(received.token)).scope)).toBe("insight:write dashboard:write");
+		}
+		for (const [method, path, body] of [
+			["POST", "/v0/insights", { question, tags: ["x"] }],
+			["PATCH", "/v0/dashboards/4", { tiles: [] }],
+			["POST", "/v0/dashboards/4/create_insight_tile", { insight: 12, filters_overrides: {} }],
+		] as const) {
+			expect((await go(path, { ...post(body, same), method })).status, path).toBe(400);
+		}
+		// Not a change the app makes: a tile moved, an insight's share link.
+		expect((await go("/v0/dashboards/4/move_tile", post({}, same))).status).toBe(404);
 	});
 
 	it("are offered on the page only where the person holds their scope", async () => {

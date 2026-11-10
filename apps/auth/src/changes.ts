@@ -1,6 +1,6 @@
 /**
  * The app's changes, asked of the API as the person signed in: what a person
- * does from the issue and flag pages, alone.
+ * does from the issue, flag, insight and dashboard pages, alone.
  *
  * - `PATCH /v0/error_tracking/issues/{id}`: an issue's status or severity,
  *   and nothing else of it (no name, description, merge or split).
@@ -20,11 +20,16 @@
  *   a change request approved or denied (`/v0/approvals/{id}/…`), with
  *   `feature_flag:write` or `experiment:write`. Each with the fields
  *   `APP_CHANGES` names, and no others.
+ * - `POST /v0/insights` and `PATCH /v0/insights/{id}`: an insight saved,
+ *   renamed, its question changed, or deleted; `POST /v0/dashboards` and
+ *   `PATCH /v0/dashboards/{id}`: a dashboard made, renamed or deleted;
+ *   `…/create_insight_tile` and `…/delete_tile`: an insight put on one, a
+ *   tile taken off.
  * - A token of its own for each call: five minutes long, its audience `/v0`,
  *   `purpose: "app_change"`, carrying of `error_tracking:write`,
- *   `feature_flag:write`, `experiment:write`, `cohort:write`, `person:write`
- *   and `full_access` what the person holds, and their
- *   projects. The API takes it on these routes alone
+ *   `feature_flag:write`, `experiment:write`, `cohort:write`, `person:write`,
+ *   `insight:write`, `dashboard:write` and `full_access` what the person
+ *   holds, and their projects. The API takes it on these routes alone
  *   (`apps/edge-self/src/app-page.ts`), as the person: held to the
  *   project's agent policy unless their role has full access, as an
  *   assistant they signed in is, so a change the policy holds is asked of a
@@ -44,7 +49,7 @@ import { capOf, FULL } from "./scopes.ts";
 import { recheckSignedIn } from "./token-sign-in.ts";
 
 const TOKEN_SECONDS = 300;
-/** A change's body, at most: a flag's rules or an experiment's metrics, as a question's is. */
+/** A change's body, at most: a flag's rules, an experiment's metrics or an insight's SQL, as a question's is. */
 const MAX_BODY = 64 * 1024;
 
 /** What a change's token may carry, each only where the person holds it. */
@@ -58,6 +63,9 @@ export const CHANGE_SCOPES = [
 	"person:write",
 	// Experiments made and run (API.md §5.39).
 	"experiment:write",
+	// Insights saved and dashboards kept (API.md §5.28).
+	"insight:write",
+	"dashboard:write",
 ] as const;
 
 /** The change a route under `/v0` is, by its path (`@plovent/api/app-calls`): undefined where it is none. */

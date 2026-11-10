@@ -36,6 +36,8 @@ const FLAG = "(?!local(?:/|$))[A-Za-z0-9_-]+";
 const PERSON = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 /** A cohort's id. */
 const COHORT = "[1-9][0-9]{0,15}";
+/** An insight or a dashboard by its id, or an insight by its 8-character short id. */
+const LIBRARY_ID = "[A-Za-z0-9]{1,20}";
 
 /** What the app reads, with a token carrying the person's reads (`purpose: "app"`). */
 export const APP_READS: readonly AppCall[] = [
@@ -57,6 +59,11 @@ export const APP_READS: readonly AppCall[] = [
 	{ method: "GET", path: /^\/experiments\/[0-9]+\/(activity|guardrails)$/ },
 	{ method: "POST", path: /^\/experiments(\/[0-9]+)?\/estimate$/ },
 	{ method: "GET", path: /^\/approvals$/ },
+	// The insights' property pickers, the SQL page, saved insights and their answers, and dashboards.
+	{ method: "GET", path: /^\/properties$/ },
+	{ method: "POST", path: /^\/sql$/ },
+	{ method: "GET", path: new RegExp(`^/insights(/${LIBRARY_ID}(/answer)?)?$`) },
+	{ method: "GET", path: new RegExp(`^/dashboards(/${LIBRARY_ID})?$`) },
 ];
 
 /**
@@ -65,7 +72,9 @@ export const APP_READS: readonly AppCall[] = [
  * on or off, made, changed, deleted or rolled out, an experiment through its
  * lifecycle, guardrails, a change put back and a change request decided; a
  * cohort made, changed or deleted, and a static one's people added and taken
- * out; and a person erased (§7.4). One path may be a change by two methods (a
+ * out; a person erased (§7.4); and an insight saved, changed or deleted, a
+ * dashboard made, renamed or deleted, an insight put on it and a tile taken
+ * off (§5.28). One path may be a change by two methods (a
  * flag's or a cohort's `PATCH` and `DELETE`).
  */
 export const APP_CHANGES: readonly AppChange[] = [
@@ -182,6 +191,30 @@ export const APP_CHANGES: readonly AppChange[] = [
 		fields: ["force", "reason", "dry_run"],
 	},
 	{ method: "POST", path: /^\/approvals\/[0-9]+\/(approve|deny)$/, fields: ["note"] },
+	// An insight saved, changed or deleted; a dashboard made, renamed or deleted, an insight
+	// put on it and a tile taken off.
+	{ method: "POST", path: /^\/insights$/, fields: ["name", "description", "question", "display"] },
+	{
+		method: "PATCH",
+		path: new RegExp(`^/insights/${LIBRARY_ID}$`),
+		fields: ["name", "description", "question", "display", "deleted"],
+	},
+	{ method: "POST", path: /^\/dashboards$/, fields: ["name", "description"] },
+	{
+		method: "PATCH",
+		path: new RegExp(`^/dashboards/${LIBRARY_ID}$`),
+		fields: ["name", "description", "deleted"],
+	},
+	{
+		method: "POST",
+		path: new RegExp(`^/dashboards/${LIBRARY_ID}/create_insight_tile$`),
+		fields: ["insight"],
+	},
+	{
+		method: "POST",
+		path: new RegExp(`^/dashboards/${LIBRARY_ID}/delete_tile$`),
+		fields: ["tile_id"],
+	},
 ];
 
 /**

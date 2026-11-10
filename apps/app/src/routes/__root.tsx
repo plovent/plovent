@@ -11,6 +11,12 @@ import {
 	UsersIcon,
 	PlayCircleIcon,
 	UsersThreeIcon,
+	ArrowsClockwiseIcon,
+	BookmarksIcon,
+	DatabaseIcon,
+	PathIcon,
+	SquaresFourIcon,
+	TrendUpIcon,
 } from "@phosphor-icons/react";
 import type { QueryClient } from "@tanstack/react-query";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
@@ -33,6 +39,12 @@ const SCREENS = [
 	{ href: "/", label: "Overview", key: "o" },
 	{ href: "/errors", label: "Errors", key: "e" },
 	{ href: "/funnels", label: "Funnels", key: "n" },
+	{ href: "/trends", label: "Trends", key: "t" },
+	{ href: "/retention", label: "Retention", key: "k" },
+	{ href: "/paths", label: "Paths", key: "j" },
+	{ href: "/sql", label: "SQL", key: "s" },
+	{ href: "/insights", label: "Insights", key: "l" },
+	{ href: "/dashboards", label: "Dashboards", key: "d" },
 	{ href: "/flags", label: "Flags", key: "f" },
 	{ href: "/experiments", label: "Experiments", key: "x" },
 	{ href: "/usage", label: "Usage", key: "u" },
@@ -72,6 +84,22 @@ function Root() {
 				{ href: "/", label: "Overview", icon: ChartLineUpIcon, active: pathname === "/" },
 				{ href: "/errors", label: "Errors", icon: BugIcon, active: under("/errors") },
 				{ href: "/funnels", label: "Funnels", icon: FunnelIcon, active: pathname === "/funnels" },
+				{ href: "/trends", label: "Trends", icon: TrendUpIcon, active: pathname === "/trends" },
+				{
+					href: "/retention",
+					label: "Retention",
+					icon: ArrowsClockwiseIcon,
+					active: pathname === "/retention",
+				},
+				{ href: "/paths", label: "Paths", icon: PathIcon, active: pathname === "/paths" },
+				{ href: "/sql", label: "SQL", icon: DatabaseIcon, active: pathname === "/sql" },
+				{ href: "/insights", label: "Insights", icon: BookmarksIcon, active: under("/insights") },
+				{
+					href: "/dashboards",
+					label: "Dashboards",
+					icon: SquaresFourIcon,
+					active: under("/dashboards"),
+				},
 				{ href: "/flags", label: "Flags", icon: ToggleRightIcon, active: under("/flags") },
 				{
 					href: "/experiments",

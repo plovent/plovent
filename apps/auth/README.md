@@ -207,8 +207,12 @@ fonts under `/_app/`, kept a year, and the player's under `/assets/`.
   `purpose: "app"`, carrying the person's reads and projects. The API takes
   it on `GET /v0`, `POST /v0/query`, and reading flags (`GET /v0/flags`, one
   by its key, and its `activity`) and experiments (`GET /v0/experiments`, one
-  by its id, and its `results`), and an issue's AI diagnosis, alone
-  (`apps/edge-self/src/app-page.ts`).
+  by its id, and its `results`), an issue's AI diagnosis, event names,
+  annotations and the bot audit, and, since 2026-11-10, property names
+  (`GET /v0/properties`), SQL (`POST /v0/sql`), saved insights (`GET
+  /v0/insights`, one by its id or short id, and its `answer`) and dashboards
+  (`GET /v0/dashboards`, one by its id), alone (`APP_READS` in
+  `@plovent/api/app-calls`, `apps/edge-self/src/app-page.ts`).
   A call from another site, by `Sec-Fetch-Site`, or a question that is not
   JSON is refused; a lapsed session answers 401, and the page sends the
   person to sign in and back.
@@ -217,14 +221,23 @@ fonts under `/_app/`, kept a year, and the player's under `/assets/`.
   /v0/error_tracking/issues/{id}`, `status` and `severity` alone), an issue
   diagnosed again (`POST …/{id}/diagnosis`), and a flag turned on or off
   (`POST /v0/flags/{key}/enable`, `/disable`, with `expected_version` and
-  `reason` alone). Each with a token of its own, five minutes long, its
-  audience `/v0`, `purpose: "app_change"`, carrying of
-  `error_tracking:write`, `feature_flag:write` and `full_access` what the
-  person's cap holds. The API takes it on those routes alone, as the
+  `reason` alone); and, since the same day, an insight saved (`POST
+  /v0/insights`: `name`, `description`, `question` and `display`), changed
+  or deleted (`PATCH /v0/insights/{id}`, those and `deleted`), a dashboard
+  made (`POST /v0/dashboards`: `name`, `description`), renamed or deleted
+  (`PATCH /v0/dashboards/{id}`, those and `deleted`), an insight put on it
+  (`POST …/{id}/create_insight_tile`, `insight`) and a tile taken off
+  (`POST …/{id}/delete_tile`, `tile_id`). A change's body is at most 64 KB,
+  as a question's is, so SQL saved as an insight fits. Each with a token of
+  its own, five minutes long, its audience `/v0`, `purpose: "app_change"`,
+  carrying of `error_tracking:write`, `feature_flag:write`,
+  `insight:write`, `dashboard:write` and `full_access` what the person's
+  cap holds. The API takes it on those routes alone, as the
   person: without full access, held to the project's agent policy as an
   assistant they signed in is, so a suppression, or a flag past the
-  policy's limits, becomes a change request (202) where the project has
-  approvals on, and the page links to it. The page offers a change only
+  policy's limits, or a change to an insight or a dashboard someone else
+  made, becomes a change request (202) where the project has approvals on,
+  and the page links to it. The page offers a change only
   where its `plovent-changes` meta tag names the scope (`none` for a
   person who holds neither). From the page alone, as proxy secrets are:
   `Sec-Fetch-Site`, the deployment's own `Origin`, and a JSON body naming

@@ -70,6 +70,18 @@ import type {
 	TokenList,
 	Trend,
 	TrendAnswer,
+	Dashboard,
+	DashboardList,
+	Insight,
+	InsightAnswer,
+	InsightList,
+	Paths,
+	PathsAnswer,
+	PropertyList,
+	Retention,
+	RetentionAnswer,
+	Sql,
+	SqlAnswer,
 	WebAiBots,
 	WebAiBotsAnswer,
 	WebVitals,
@@ -111,6 +123,8 @@ export const mayChange = (
 		| "experiment:write"
 		| "cohort:write"
 		| "person:write"
+		| "insight:write"
+		| "dashboard:write"
 		| "full_access",
 ) => CHANGES === undefined || CHANGES.split(" ").includes(scope);
 
@@ -137,6 +151,8 @@ interface Questions {
 	web_vitals: [v.InferInput<typeof WebVitals>, v.InferOutput<typeof WebVitalsAnswer>];
 	events: [v.InferInput<typeof Events>, v.InferOutput<typeof EventsAnswer>];
 	persons: [v.InferInput<typeof Persons>, v.InferOutput<typeof PersonsAnswer>];
+	retention: [v.InferInput<typeof Retention>, v.InferOutput<typeof RetentionAnswer>];
+	paths: [v.InferInput<typeof Paths>, v.InferOutput<typeof PathsAnswer>];
 }
 export type Kind = keyof Questions;
 export type Question<K extends Kind = Kind> = Questions[K][0];
@@ -677,3 +693,124 @@ export const removeMembers = (
 	cohort: number,
 	who: { person_ids?: string[]; distinct_ids?: string[] },
 ) => call<MembersChanged>(`/cohorts/${cohort}/persons/remove`, { project, body: who });
+export type SqlQuestion = v.InferInput<typeof Sql>;
+export type SqlAnswered = v.InferOutput<typeof SqlAnswer>;
+
+/**
+ * A query in the project's SQL (API.md §6): its rows, what it read, and,
+ * where it stopped part way, `error` in place of `meta`.
+ */
+export const runSql = (project: string, question: SqlQuestion, signal?: AbortSignal) =>
+	call<SqlAnswered>("/sql", { project, body: question, signal });
+
+export type Property = v.InferOutput<typeof PropertyList>["properties"][number];
+
+/**
+ * The project's properties, as pickers list them (API.md §4.3): an event's
+ * seen in the last week, or a person's, the team's verified and the
+ * commonest first.
+ */
+export const listProperties = async (
+	project: string,
+	type: "event" | "person",
+	signal?: AbortSignal,
+) =>
+	(
+		await call<v.InferOutput<typeof PropertyList>>(
+			`/properties?${new URLSearchParams({ type, limit: "500", exclude_hidden: "true" })}`,
+			{ project, signal },
+		)
+	).properties;
+
+export type SavedInsight = v.InferOutput<typeof Insight>;
+export type InsightAnswered = v.InferOutput<typeof InsightAnswer>;
+export type SavedDashboard = v.InferOutput<typeof Dashboard>;
+export type DashboardSummary = v.InferOutput<typeof DashboardList>["dashboards"][number];
+
+/** What an insight saves (API.md §5.28): a question of an insight's kind, or SQL. */
+export type InsightQuestion =
+	| Question<"trend">
+	| Question<"funnel">
+	| Question<"retention">
+	| Question<"paths">
+	| (Omit<SqlQuestion, "limit" | "dry_run" | "max_bytes" | "materialized"> & { kind: "sql" });
+
+/** How the app draws an insight, kept with it: PostHog's display name, so other clients agree. */
+export interface InsightDisplay {
+	chart?: string;
+}
+
+export interface InsightFields {
+	name?: string | null;
+	description?: string | null;
+	question?: InsightQuestion;
+	display?: InsightDisplay | null;
+}
+
+/** The project's saved insights, the newest change first; by `search`, the best match first. */
+export const listInsights = async (project: string, search: string, signal?: AbortSignal) =>
+	(
+		await call<v.InferOutput<typeof InsightList>>(
+			`/insights?${new URLSearchParams({ limit: "200", ...(search ? { search } : {}) })}`,
+			{ project, signal },
+		)
+	).insights;
+
+/** One saved insight: its question as saved, and the dashboards it is on. */
+export const getInsight = (project: string, id: number, signal?: AbortSignal) =>
+	call<SavedInsight>(`/insights/${id}`, { project, signal });
+
+/** A saved insight's answer (API.md §5.28): on a dashboard, its filters laid over the question. */
+export const insightAnswer = (
+	project: string,
+	id: number,
+	dashboard?: number,
+	signal?: AbortSignal,
+) =>
+	call<InsightAnswered>(
+		`/insights/${id}/answer?${new URLSearchParams(dashboard === undefined ? {} : { dashboard: String(dashboard) })}`,
+		{ project, signal },
+	);
+
+/** Saves a question as an insight. */
+export const createInsight = (
+	project: string,
+	insight: InsightFields & { question: InsightQuestion },
+) => call<Changed<SavedInsight>>("/insights", { project, body: insight });
+
+/** Changes a saved insight: its name, its question, or `deleted`. */
+export const changeInsight = (
+	project: string,
+	id: number,
+	change: InsightFields & { deleted?: boolean },
+) => call<Changed<SavedInsight>>(`/insights/${id}`, { project, body: change, method: "PATCH" });
+
+/** The project's dashboards, pinned first, then by name. */
+export const listDashboards = async (project: string, signal?: AbortSignal) =>
+	(await call<v.InferOutput<typeof DashboardList>>("/dashboards?limit=200", { project, signal }))
+		.dashboards;
+
+/** One dashboard and its tiles, in reading order. */
+export const getDashboard = (project: string, id: number, signal?: AbortSignal) =>
+	call<SavedDashboard>(`/dashboards/${id}`, { project, signal });
+
+/** Makes a dashboard. */
+export const createDashboard = (
+	project: string,
+	dashboard: { name: string; description?: string },
+) => call<Changed<SavedDashboard>>("/dashboards", { project, body: dashboard });
+
+/** Renames a dashboard, or deletes it (`deleted`), its insights kept. */
+export const changeDashboard = (
+	project: string,
+	id: number,
+	change: { name?: string; description?: string; deleted?: boolean },
+) => call<Changed<SavedDashboard>>(`/dashboards/${id}`, { project, body: change, method: "PATCH" });
+
+/** Puts a saved insight on a dashboard, as a tile below the rest. */
+export const addInsightTile = (project: string, id: number, insight: number) =>
+	call<Changed<unknown>>(`/dashboards/${id}/create_insight_tile`, { project, body: { insight } });
+
+/** Takes a tile off a dashboard: its insight is kept. */
+export const removeTile = (project: string, id: number, tile: number) =>
+	call<Changed<undefined>>(`/dashboards/${id}/delete_tile`, { project, body: { tile_id: tile } });

@@ -6832,6 +6832,22 @@ Where this deliberately differs from PostHog's:
 - **Not measured live yet:** the object on Cloudflare, and a dashboard
   answered through Basin SQL, which need a redeploy.
 
+**In the app** **[built]**, since 2026-11-10: Trends, Retention, Paths and
+SQL pages ask `trend`, `retention`, `paths` and `POST /v0/sql`, their
+settings in the URL; each saves its question as an insight, named, or over
+the insight it opened (`POST`, `PATCH /v0/insights/…`). Insights lists
+them and opens one, its answer drawn, its dashboards, and its page where
+that page can say all of its question (an insight with filters, formulas
+or actions, made by the API or an agent, is shown as saved). Dashboards
+lists them, makes one, and opens one: each insight tile answered with
+`dashboard` (the dashboard's filters laid over it), a text tile's words, an
+insight put on it (`create_insight_tile`), a tile taken off
+(`delete_tile`), and the dashboard deleted. Changes go with a token of
+their own (`purpose: "app_change"`) carrying the person's `insight:write`
+and `dashboard:write`, offered only where they hold them; without full
+access a change to a person's insight or dashboard is a change request
+(§5.45).
+
 ### 5.29 Insight alerts **[built]**
 
 PostHog's insight alerts (`products/alerts` and `posthog/tasks/alerts`,
@@ -12453,6 +12469,12 @@ in `variables`, as an endpoint's run gives its declared ones (§5.36):
   placeholder, 400 at its name. `?` and `$1` stay refused.
 - A refusal's line and column are the query's as written, a value spliced
   in before it notwithstanding. `meta.sql` shows the values in place.
+
+**In the app** **[built]**, since 2026-11-10: the SQL page runs a query
+over the range picked, 500 rows at most, and shows its rows, how many
+bytes it read and its estimate's cost, a refusal's detail in their place,
+and a failure part way above the rows sent first. With the person's reads
+(`sql:read`), as every question the app asks.
 
 ### 6.1 The dialect
 

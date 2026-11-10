@@ -121,6 +121,13 @@ describe("the app's token", () => {
 			["POST", "/v0/experiments/estimate"],
 			["POST", "/v0/experiments/12/estimate"],
 			["GET", "/v0/approvals"],
+			["GET", "/v0/properties"],
+			["POST", "/v0/sql"],
+			["GET", "/v0/insights"],
+			["GET", "/v0/insights/12"],
+			["GET", "/v0/insights/Ab3dE6gH/answer"],
+			["GET", "/v0/dashboards"],
+			["GET", "/v0/dashboards/4"],
 		] as const) {
 			expect(forApp(method, path), `${method} ${path}`).toBe(true);
 		}
@@ -145,13 +152,17 @@ describe("the app's token", () => {
 			["POST", "/v0/experiments/12/launch"],
 			["GET", "/v0/experiments/12/timeseries"],
 			["POST", "/v0/tokens"],
-			["POST", "/v0/sql"],
+			["GET", "/v0/sql"],
 			["POST", "/v0/mcp"],
 			["GET", "/v0/recordings/s1"],
 			["POST", "/v0/query/x"],
 			["POST", "/v0/annotations"],
 			["GET", "/v0/events/signed_up"],
-			["GET", "/v0/properties"],
+			["GET", "/v0/properties/values"],
+			["POST", "/v0/insights"],
+			["GET", "/v0/insights/12/sharing"],
+			["GET", "/v0/dashboards/4/answers"],
+			["GET", "/v0/dashboards/4/sharing"],
 		] as const) {
 			expect(forApp(method, path), `${method} ${path}`).toBe(false);
 		}
@@ -361,13 +372,20 @@ describe("the app's token for changes", () => {
 	it("is a person changing issues and flags, held to the agent policy without full access", async () => {
 		const claimed = await token({
 			...CHANGER,
-			scope: "error_tracking:write feature_flag:write experiment:write token:write query:read *",
+			scope:
+				"error_tracking:write feature_flag:write experiment:write dashboard:write insight:write token:write query:read *",
 			projects: ["shop", 7],
 		});
 		expect(await appChangerOf(at(claimed), oauth)).toEqual({
 			id: "oauth:u1",
 			label: "Ada",
-			scopes: ["error_tracking:write", "feature_flag:write", "experiment:write"],
+			scopes: [
+				"error_tracking:write",
+				"feature_flag:write",
+				"experiment:write",
+				"insight:write",
+				"dashboard:write",
+			],
 			template: "agent",
 			limited: true,
 			projects: ["shop"],
@@ -417,6 +435,12 @@ describe("the app's token for changes", () => {
 			["POST", "/v0/activity/40/revert"],
 			["POST", "/v0/approvals/3/approve"],
 			["POST", "/v0/approvals/3/deny"],
+			["POST", "/v0/insights"],
+			["PATCH", "/v0/insights/12"],
+			["POST", "/v0/dashboards"],
+			["PATCH", "/v0/dashboards/4"],
+			["POST", "/v0/dashboards/4/create_insight_tile"],
+			["POST", "/v0/dashboards/4/delete_tile"],
 		] as const) {
 			expect(forAppChange(method, path), `${method} ${path}`).toBe(true);
 		}
@@ -440,6 +464,11 @@ describe("the app's token for changes", () => {
 			["POST", "/v0/experiments/estimate"],
 			["POST", "/v0/activity/40"],
 			["POST", "/v0/approvals/3"],
+			["DELETE", "/v0/insights/12"],
+			["POST", "/v0/insights/12/sharing"],
+			["POST", "/v0/dashboards/4/move_tile"],
+			["POST", "/v0/dashboards/4/reorder_tiles"],
+			["DELETE", "/v0/dashboards/4"],
 		] as const) {
 			expect(forAppChange(method, path), `${method} ${path}`).toBe(false);
 		}

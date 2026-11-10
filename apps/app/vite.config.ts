@@ -40,7 +40,7 @@ const deployment = (url: string | undefined): Plugin => ({
 
 /**
  * Kumo's chart colours as CSS, read from the Kumo installed when the app is
- * built, so a Kumo update recolours the charts: its first series, the grey of
+ * built, so a Kumo update recolours the charts: its series, the grey of
  * a disabled series (a chart's period before) and its axis text, in both modes.
  * Read here, not in the page, as importing them there brings all of Kumo's
  * chart code along.
@@ -49,7 +49,8 @@ const kumoChartColours = (): Plugin => {
 	const id = "virtual:kumo-chart.css";
 	const colours = (dark: boolean) =>
 		[
-			`--chart-1: ${ChartPalette.categorical(0, dark)};`,
+			// Its six series colours, as a chart of several lines (series-chart.tsx) takes them in turn.
+			...[0, 1, 2, 3, 4, 5].map((i) => `--chart-${i + 1}: ${ChartPalette.categorical(i, dark)};`),
 			`--chart-before: ${ChartPalette.semantic("Disabled", dark)};`,
 			`--chart-axis: ${ChartPalette.text("primary", dark)};`,
 		].join(" ");

@@ -28,6 +28,14 @@ import {
 	projectWrites,
 	type Question,
 	usage as usageOf,
+	getDashboard,
+	getInsight,
+	insightAnswer,
+	listDashboards,
+	listInsights,
+	listProperties,
+	runSql,
+	type SqlQuestion,
 } from "./api.ts";
 
 /** What the deployment has: read once a session, as it changes with a deploy. */
@@ -254,5 +262,61 @@ export const cohort = (project: string, id: number) =>
 	queryOptions({
 		queryKey: ["cohorts", project, id],
 		queryFn: ({ signal }) => getCohort(project, id, signal),
+		staleTime: OBJECTS_STALE_MS,
+	});
+
+/** The project's properties, as a picker lists them: they change as events come in. */
+export const properties = (project: string, type: "event" | "person") =>
+	queryOptions({
+		queryKey: ["properties", project, type],
+		queryFn: ({ signal }) => listProperties(project, type, signal),
+		staleTime: 5 * 60_000,
+	});
+
+/**
+ * A query in SQL's rows. The API caches none of them, so the same query is
+ * asked again only when it is run again, or after the roll, five minutes.
+ */
+export const sqlAnswer = (project: string, question: SqlQuestion) =>
+	queryOptions({
+		queryKey: ["sql", project, question],
+		queryFn: ({ signal }) => runSql(project, question, signal),
+		staleTime: 5 * 60_000,
+	});
+
+/** Saved insights and dashboards change by hand: read afresh after a minute. */
+export const insights = (project: string, search = "") =>
+	queryOptions({
+		queryKey: ["insights", project, "list", search],
+		queryFn: ({ signal }) => listInsights(project, search, signal),
+		staleTime: OBJECTS_STALE_MS,
+	});
+
+export const insight = (project: string, id: number) =>
+	queryOptions({
+		queryKey: ["insights", project, id],
+		queryFn: ({ signal }) => getInsight(project, id, signal),
+		staleTime: OBJECTS_STALE_MS,
+	});
+
+/** A saved insight's answer, on a dashboard where it is a tile: cached as answers are. */
+export const insightAnswered = (project: string, id: number, dashboard?: number) =>
+	queryOptions({
+		queryKey: ["insights", project, id, "answer", dashboard ?? null],
+		queryFn: ({ signal }) => insightAnswer(project, id, dashboard, signal),
+		staleTime: 5 * 60_000,
+	});
+
+export const dashboards = (project: string) =>
+	queryOptions({
+		queryKey: ["dashboards", project, "list"],
+		queryFn: ({ signal }) => listDashboards(project, signal),
+		staleTime: OBJECTS_STALE_MS,
+	});
+
+export const dashboard = (project: string, id: number) =>
+	queryOptions({
+		queryKey: ["dashboards", project, id],
+		queryFn: ({ signal }) => getDashboard(project, id, signal),
 		staleTime: OBJECTS_STALE_MS,
 	});

@@ -8,7 +8,9 @@
  * these routes alone, five minutes long, `purpose: "app"`, its audience
  * `/v0`, carrying the person's reads. It opens discovery (`GET /v0`), the
  * questions (`POST /v0/query`), and reading flags, experiments, event names,
- * annotations, the bot audit, people and cohorts (`APP_READS`),
+ * annotations, the bot audit, people and cohorts, property names, SQL
+ * (`POST /v0/sql`), and saved insights, their answers, and dashboards
+ * (`APP_READS`),
  * and nothing else, whatever else it claims.
  * No access token opens these as the person's, as with the recordings pages'
  * (`recordings-page.ts`).
@@ -16,11 +18,13 @@
  * The app's changes: an issue's status, severity and diagnosis; a flag
  * turned on or off, made, changed, deleted or rolled out; an experiment
  * through its lifecycle; guardrails; a change put back and a change request
- * decided; cohorts and a static one's people; and a person erased
- * (`APP_CHANGES`), with a token of their own, `purpose:
- * "app_change"`, its audience `/v0`, carrying the person's
- * `error_tracking:write`, `feature_flag:write`, `experiment:write`,
- * `cohort:write` and `person:write` where they hold them, and
+ * decided; cohorts and a static one's people; a person erased; and an
+ * insight saved, changed or deleted, and a dashboard made, renamed or
+ * deleted, its insight tiles added and taken off (`APP_CHANGES`), with a
+ * token of their own, `purpose: "app_change"`, its audience `/v0`, carrying
+ * the person's `error_tracking:write`, `feature_flag:write`,
+ * `experiment:write`, `cohort:write`, `person:write`, `insight:write` and
+ * `dashboard:write` where they hold them, and
  * full access where their role has it: without it, the project's agent
  * policy holds them as it does an assistant they signed in (`appChangerOf`).
  *
@@ -61,6 +65,9 @@ const CHANGE_SCOPES = [
 	"person:write",
 	// Experiments made and run.
 	"experiment:write",
+	// Insights saved and dashboards kept.
+	"insight:write",
+	"dashboard:write",
 ] as const;
 
 /** The routes the app calls: discovery, the questions, and its reads (`@plovent/api/app-calls`). */

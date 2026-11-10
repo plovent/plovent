@@ -155,6 +155,27 @@
 	}
 }
 
+/*
+ * A retention cell: the first series colour as strong as the share of its
+ * cohort back (--share, 0 to 1), so the triangle reads at a glance.
+ */
+@utility retention-cell {
+	background: color-mix(in srgb, var(--color-chart-1) calc(var(--share, 0) * 90%), transparent);
+	&[data-strong] {
+		color: white;
+	}
+}
+
+/* A paths step's column: wide enough for a path, the steps sharing what is left. */
+@utility auto-cols-path {
+	grid-auto-columns: minmax(13rem, 1fr);
+}
+
+/* A series' colour, as its chart draws it (--swatch, one of --chart-1 … --chart-6). */
+@utility swatch {
+	background: var(--swatch);
+}
+
 /* The page's column: as wide as Cloudflare's dashboard lets a page's. */
 @theme {
 	--container-page: 1400px;
