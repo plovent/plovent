@@ -372,7 +372,7 @@
   "containers": [
     {
       "class_name": "DailyJob",
-      "image": "registry.cloudflare.com/00000000000000000000000000000000/plovent-daily:a32893d",
+      "image": "registry.cloudflare.com/00000000000000000000000000000000/plovent-daily:b0c1d39",
       // Spark's driver wants a few GiB; this is the smallest type with room.
       "instance_type": "standard-2",
       "max_instances": 1,
