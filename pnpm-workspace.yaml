@@ -148,6 +148,10 @@ overrides:
   "@cloudflare/vitest-pool-workers>miniflare": 5.20261104.0-beta
   "@cloudflare/vite-plugin>wrangler": "catalog:"
   "@cloudflare/vite-plugin>miniflare": 5.20261104.0-beta
+  # Astro's adapter (14.3.3) asks for its own Vite plugin, 1.62.5, which the
+  # patch below does not cover: on that miniflare its import of getNodeCompat
+  # failed every Astro build. It takes the catalog's, patched, instead.
+  "@astrojs/cloudflare>@cloudflare/vite-plugin": "catalog:"
 
 # pnpm 11 blocks dependency build scripts by default. Wrangler's bundler needs these.
 allowBuilds:
