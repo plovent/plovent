@@ -405,7 +405,7 @@ describe("an erasure past what one row holds", () => {
 		expect(route.calls.cache).toBeLessThanOrEqual(CACHE_CALLS);
 		// Basin SQL asked in statements a budget's size, the tables hidden whole.
 		expect(route.longest).toBeLessThanOrEqual(STATEMENT_BYTES);
-		expect(d.arrivals.every((n) => n < IDS)).toBe(true);
+		expect(d.arrivals.reduce((a, b) => a + b, 0)).toBe(IDS);
 		expect(d.hid).toEqual([IDS]);
 		expect(erased.hidden).toMatchObject({
 			events: { partitions: 3, delete_files: 3 },

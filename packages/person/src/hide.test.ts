@@ -703,13 +703,13 @@ describe("hiding however many ids", () => {
 	});
 
 	it("asks a statement of at most STATEMENT_BYTES at a time, and hides with every id at once", async () => {
-		const ids = people(20_000);
+		const ids = people(80_000);
 		const engine = new FakeEngine({
 			events: [day("2026-09-21", 3), day("2026-09-22", 1)],
 			person_overrides: [day("2026-09-21", 1)],
 		});
 		const hidden = await hideFromTables(ids, { engine, catalog, store });
-		// Seven statements, as 3,300 ids fill one.
+		// Seven statements, as 13,000 ids fill one.
 		expect(engine.asked).toHaveLength(7);
 		const sizes = engine.asked.map((sql) => new TextEncoder().encode(sql).length);
 		expect(Math.max(...sizes)).toBeLessThanOrEqual(STATEMENT_BYTES);
@@ -728,11 +728,11 @@ describe("hiding however many ids", () => {
 		const counts = manifest.records.map((r) =>
 			Number((r as { data_file: { record_count: bigint } }).data_file.record_count),
 		);
-		expect(counts).toEqual([20_000, 20_000]);
+		expect(counts).toEqual([80_000, 80_000]);
 	});
 
 	it("asks no more of a table R2 SQL said was not there", async () => {
-		const ids = people(20_000);
+		const ids = people(80_000);
 		const engine = new FakeEngine(
 			{ events: [day("2026-09-21", 1)] },
 			new Set(),
@@ -770,7 +770,7 @@ describe("hiding however many ids", () => {
 	});
 
 	it("does nothing to recordings whose blocks were not all found, and the next look does it", async () => {
-		const ids = people(30_000);
+		const ids = people(120_000);
 		const asked: string[] = [];
 		const engine: QueryEngine = {
 			run: async (plan) => {
@@ -799,7 +799,7 @@ describe("hiding however many ids", () => {
 				deleted.push(...keys);
 			},
 		};
-		// 30,000 ids are two statements; the allowance reads the first, and no more.
+		// 120,000 ids are two statements; the allowance reads the first, and no more.
 		const short = await eraseRecordings(ids, deps, new Allowance(1));
 		expect(short).toEqual({
 			blocks_deleted: 0,

@@ -13559,7 +13559,8 @@ each issue's latest occurrence was.
   - this location's cache forgets 500 of their distinct ids at once; the
     others expire within its 5 minutes, as every other location's do;
   - the hiding holds at once, whatever their number: their ids go to Basin
-    SQL in statements of at most 1 MB, 19 for 60,000, and each table gets one
+    SQL in statements of at most 4 MB, 5 for 60,000 (Basin's API refuses a
+    request past 5 MiB, measured 2026-11-10 **[M]**), and each table gets one
     delete file a partition holding every id. A table whose commit would
     pass what the request spends on hiding is left to the batch, and says
     so;

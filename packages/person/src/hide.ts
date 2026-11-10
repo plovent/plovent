@@ -144,16 +144,17 @@ export const MAX_HIDE_PARTITIONS = 1_100;
 /**
  * The most bytes of SQL one statement to Basin SQL carries here. Basin SQL
  * documents no limit on a statement (its limitations page, updated
- * 2026-10-01), and its engine is not the bound: DataFusion 54, as
- * `scripts/datafusion_sql.py` pins it, parsed, planned and ran this file's
- * discovery statement at 1 MB in 88 ms and at 18 MB in 1.7 s, measured
- * 2026-10-07. Each statement scans the tables' id columns again, and is
- * billed for it, so the fewer the better: 1 MB holds 3,300 ids in the
- * discovery, 60,000 in 19 statements, where the 100 KB a statement that
- * D1 and Durable Objects document would take 180. What Basin's API takes
- * in one request is unmeasured (research/follow-ups.md).
+ * 2026-10-01); measured on plovent-test 2026-11-10
+ * (`scripts/measure-erasure.ts`), its API refuses a request body past 5 MiB
+ * (5,242,880 bytes) as `request body too large`, and took this file's
+ * discovery statement at 5.24 MB, scanning the same 3.67 MB of id columns
+ * whatever its size: 1.8 s at 1 MB, 3 s at 4 MB, 5.2 s at 5.24 MB. Each
+ * statement scans the tables' id columns again, and is billed for it, so
+ * the fewer the better: 4 MB keeps a fifth under the cap, and holds about
+ * 13,000 ids in the discovery of every table, 60,000 in 5 statements, where
+ * 1 MB took 19.
  */
-export const STATEMENT_BYTES = 1_000_000;
+export const STATEMENT_BYTES = 4_000_000;
 
 /**
  * Subrequests one call's hiding may spend, when not handed an `Allowance`
@@ -246,6 +247,20 @@ const valuesOf = (ids: readonly string[]): Values => ({
 /** The statement that asks `targets` where these people are. */
 const asking = (targets: readonly Target[], values: Values): string =>
 	targets.map((t) => discovery(t, values)).join(" UNION ALL ");
+
+/**
+ * The statement the hiding asks of Basin SQL to find these people, in every
+ * table but those left out: as `locate` sends it, for measuring it against a
+ * deployment (`scripts/measure-erasure.ts`).
+ */
+export const discoveryStatement = (
+	ids: readonly string[],
+	absent: ReadonlySet<string> = new Set(),
+): string =>
+	asking(
+		TABLES.filter((t) => !absent.has(t.table)),
+		valuesOf(ids),
+	);
 
 async function ask(
 	targets: readonly Target[],
