@@ -3543,6 +3543,28 @@ export const ActivityList = v.object({
 	),
 });
 
+/** Who made what (§5.51): each id asked for, with the label it wrote with, in the order asked. */
+export const PrincipalList = v.object({
+	principals: v.array(
+		v.object({
+			id: v.pipe(
+				v.string(),
+				v.description("As objects keep it: a token's id, `oauth:<person>`, or `admin`"),
+			),
+			label: v.pipe(
+				v.string(),
+				v.description(
+					"The label it last wrote here with: a person's name, a token's label, `ADMIN_TOKEN`; its id where none is known",
+				),
+			),
+			known: v.pipe(
+				v.boolean(),
+				v.description("Whether `label` is one it wrote with, rather than its id"),
+			),
+		}),
+	),
+});
+
 /** A flag's or an experiment's guardrails, and its watch (§5.45). */
 export const GuardrailsAnswer = v.object({
 	scope: v.picklist(["FeatureFlag", "Experiment"]),

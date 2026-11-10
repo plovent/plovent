@@ -324,6 +324,7 @@ export {
 	type ActivityEntry,
 	type ActivityLinks,
 	type ActivityNote,
+	type ActivityPrincipal,
 	type ActivityQuery,
 	type ActivityScope,
 	type ActivityStats,

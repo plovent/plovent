@@ -149,6 +149,7 @@ import {
 	type StoredPrompt,
 	type StoredPromptLabel,
 } from "./prompts.ts";
+import { type Principal, Principals, type PrincipalsFound } from "./principals.ts";
 import type { Outcome } from "./refusals.ts";
 import {
 	type ShareChange,
@@ -351,6 +352,8 @@ export class Library {
 	readonly sharing: Sharing;
 	/** Agents' tool calls and the gaps they report (API.md §5.48). */
 	readonly agents: AgentRecord;
+	/** Who wrote here, by id and label (API.md §5.51). */
+	readonly principals: Principals;
 	private readonly transact: Transact;
 
 	constructor(sql: Sql, options: { transact?: Transact; now?: number } = {}) {
@@ -369,6 +372,7 @@ export class Library {
 		this.subscriptions = new SubscriptionBook(sql, this.transact, this.insights, this.dashboards);
 		this.sharing = new Sharing(sql, this.transact);
 		this.agents = new AgentRecord(sql, this.transact);
+		this.principals = new Principals(sql, this.transact);
 	}
 
 	/** A write as one transaction, a refusal answered rather than thrown. */
@@ -1355,6 +1359,17 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 	agentGaps(project: string, query: AgentGapQuery) {
 		return this.of(project).agents.gaps(query);
 	}
+
+	// Who wrote here (API.md §5.51).
+	notePrincipal(project: string, id: string, label: string, at: number) {
+		this.of(project).principals.note(id, label, at);
+	}
+	principals(project: string, ids: string[]) {
+		return this.of(project).principals.lookup(ids);
+	}
+	seedPrincipals(project: string, found: Principal[], at: number, ids: string[]) {
+		return this.of(project).principals.seed(found, at, ids);
+	}
 	endpointUsage(project: string, query: UsageQuery) {
 		return this.of(project).endpoints.usage(query);
 	}
@@ -1781,6 +1796,9 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 			this.prototype.agentCalls,
 			this.prototype.agentCallBreakdown,
 			this.prototype.agentGaps,
+			this.prototype.notePrincipal,
+			this.prototype.principals,
+			this.prototype.seedPrincipals,
 			this.prototype.endpointUsage,
 			this.prototype.endpointFailures,
 			this.prototype.eventDefinitions,
@@ -2014,6 +2032,14 @@ export function objectLibrary(namespace: DurableObjectNamespace<LibraryDO>, proj
 			answered<{ gaps: StoredAgentGap[]; has_more: boolean }>(
 				stub().agentGaps(project, structuredClone(query)),
 			),
+		/** A principal seen writing: its label kept, unless a later one is (§5.51). */
+		notePrincipal: async (id: string, label: string, at: number) => {
+			await stub().notePrincipal(project, id, label, at);
+		},
+		principals: (ids: string[]) => answered<PrincipalsFound>(stub().principals(project, ids)),
+		/** The activity record's principals kept where the directory has none, once; then the ids asked. */
+		seedPrincipals: (found: Principal[], at: number, ids: string[]) =>
+			answered<PrincipalsFound>(stub().seedPrincipals(project, structuredClone(found), at, ids)),
 		endpointFailures: (name: string, query: FailureQuery) =>
 			answered<StoredFailure[] | null>(
 				stub().endpointFailures(project, name, structuredClone(query)),

@@ -181,6 +181,23 @@ describe("what a change did to who sees the flag", () => {
 });
 
 describe.each(backends)("the record, %s", (_name, open) => {
+	it("names each principal once, with the label of its newest entry (API.md §5.51)", () => {
+		const record = open();
+		expect(record.call({ op: "principals" })).toEqual([]);
+		record.record(draft(1_000, null, flag(1)));
+		record.record(draft(2_000, flag(1), flag(5, true, 2), { note: AGENT }));
+		record.record(
+			draft(3_000, flag(5, true, 2), flag(10, true, 3), {
+				note: { ...PERSON, principal: { id: "tok_person", label: "Ana's desktop" } },
+			}),
+		);
+		const named = record.call({ op: "principals" });
+		expect([...named].sort((a, b) => a.id.localeCompare(b.id))).toEqual([
+			{ id: "oauth:u1", label: "OAuth, claude.ai", seen_at: 2_000 },
+			{ id: "tok_person", label: "Ana's desktop", seen_at: 3_000 },
+		]);
+	});
+
 	it("keeps a change whole: who, how, why, and the object before and after", () => {
 		const record = open();
 		const made = record.record(

@@ -189,6 +189,8 @@ export const OPERATIONS = [
 	{ id: "listAgentCalls", method: "GET", path: "/v0/agent_calls", needs: "activity_log:read" },
 	{ id: "listAgentGaps", method: "GET", path: "/v0/agent_gaps", needs: "activity_log:read" },
 	{ id: "reportAgentGap", method: "POST", path: "/v0/agent_gaps", needs: "a token" },
+	// Who made what, by the ids objects keep (§5.51): any credential that reads them.
+	{ id: "listPrincipals", method: "GET", path: "/v0/principals", needs: "a token" },
 	// Change requests: what the agent policy refuses an agent, asked of a person (§5.45).
 	{ id: "listApprovals", method: "GET", path: "/v0/approvals", needs: "activity_log:read" },
 	{ id: "approval", method: "GET", path: "/v0/approvals/{id}", needs: "activity_log:read" },

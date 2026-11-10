@@ -101,6 +101,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/approvals`, `/v0/approvals/{id}` | `activity_log:read` | Change requests: what the agent policy refused an agent, asked of a person instead (§5.45) **[built]** |
 | Agents | `GET /v0/agent_calls` | `activity_log:read` | Agents' MCP tool calls, and REST requests by limited credentials: tool or operation, outcome, time, size, credential and client, never arguments' values; or their totals (§5.48) **[built]** |
 | | `GET`, `POST /v0/agent_gaps` | `activity_log:read`; any token to report one | The gaps agents reported, where Plovent fell short of what they needed, each told to the project's internal destinations (§5.48) **[built]** |
+| Principals | `GET /v0/principals?ids=…` | any token | Who made what: each id an object names its maker by, with the label it last wrote here with (§5.51) **[built]** |
 | | `POST /v0/approvals/{id}/approve`, `…/deny` | the write scope of what it changes: a survey's, a feature's or a cohort's their own; a person only | A request decided, once (§5.45) **[built]** |
 | | `GET /v0/flags/{key}/blast_radius`; `POST /v0/blast_radius` | `feature_flag:read` | Whom a flag reaches, rule by rule, and whom a condition would: PostHog's user blast radius, estimated (§5.45) **[built]** |
 | Guardrails | `GET`, `POST /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:read`, `experiment:read`; their writes to set | What guards a widening, its watch, and its rollback: checked as it widens, a breach put back as `system` (§5.45) **[built]** |
@@ -12392,6 +12393,56 @@ them; `requestHost_in` and the value filters (`largestContentfulPaint_leq`)
 are unread on a live account, and the RUM datasets are beta, so an answer
 missing a field reads as unmeasured rather than failing.
 
+### 5.51 Who made what: `GET /v0/principals` **[built]**
+
+Everything a project keeps names who made or changed it by the credential's
+id (`created_by`, `last_modified_by`): a token's `tok_…`, `oauth:<person>`
+for a person signed in to the app or an assistant they signed in, `admin`.
+PostHog answers a `created_by` user there; here the id is turned back into
+who it was by asking.
+
+```http
+GET /v0/principals?ids=oauth:vKbot1Y7,tok_0123456789abcdef0123,admin,tok_gone
+```
+
+```json
+{
+  "principals": [
+    { "id": "oauth:vKbot1Y7", "label": "Ana Silva", "known": true },
+    { "id": "tok_0123456789abcdef0123", "label": "CI deploys", "known": true },
+    { "id": "admin", "label": "ADMIN_TOKEN", "known": true },
+    { "id": "tok_gone", "label": "tok_gone", "known": false }
+  ]
+}
+```
+
+- **Each id asked, in the order asked**, once: `ids` comma-separated or
+  repeated, at most 100, each at most 200 characters; anything else is a
+  400. An id nobody wrote here with answers as itself, `known: false`.
+  `admin` is always `ADMIN_TOKEN`.
+- **Any token reads it**, as any token that reads an object reads its
+  maker's id. Only an id and a label: never a scope, an email (unless the
+  label is one), a template or anything else of a credential.
+- **The label is the one it last wrote here with**: a person's name from
+  their sign-in, a token's label, `ADMIN_TOKEN`. The project's library
+  object keeps a directory of principals (`id`, `label`, when last seen),
+  and the API notes the caller there on every authenticated request that is
+  not a `GET`, whatever it answers, off the request's path (`waitUntil`):
+  a location notes the same principal again only after an hour, or at once
+  where its label changed, and a note that fails is tried on the next
+  write. A read never notes anyone.
+- **What was made before the directory** reads as its maker too where they
+  ever changed something the activity record keeps (§5.45): the first
+  lookup that finds an id the directory lacks seeds it, once, from the
+  record's principals, each with its newest entry's label; what the
+  directory noted itself is kept over the record's. The library's
+  migration 20 makes the directory, seeded from the gaps agents reported
+  (§5.48), which keep their credential's label.
+- **The app** shows every maker this way (`components/principal.tsx`): an
+  insight's "Saved by", a flag's and a cohort's "Made by", by name, "You"
+  for the person signed in (discovery's `token.id`), the id where nobody
+  wrote with it; every id on a page asked in one request.
+
 ## 6. SQL: `POST /v0/sql` **[built]**
 
 For what the questions cannot say yet. Needs `sql:read`.
@@ -13473,7 +13524,8 @@ failed has left Access out, so it is not kept.
   questions, flags, experiments, an issue's diagnosis, event names,
   annotations and the bot audit, and since 2026-11-10 people
   (`GET /v0/persons?distinct_id=`, `GET /v0/persons/{id}`) and cohorts
-  (`GET /v0/cohorts`, `/v0/cohorts/{id}`, `/v0/cohorts/{id}/persons`). Its
+  (`GET /v0/cohorts`, `/v0/cohorts/{id}`, `/v0/cohorts/{id}/persons`), and
+  who made what (`GET /v0/principals`, §5.51). Its
   changes, with a token of their own (`purpose: "app_change"`) carrying of
   `error_tracking:write`, `feature_flag:write`, `cohort:write`,
   `person:write` and full access what the person holds, are an issue's

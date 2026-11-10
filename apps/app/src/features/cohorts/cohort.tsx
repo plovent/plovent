@@ -28,6 +28,7 @@ import { useState } from "react";
 
 import { Indented } from "../../components/bits.tsx";
 import { Card, Facts, Mono } from "../../components/cards.tsx";
+import { Principal } from "../../components/principal.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import {
@@ -117,7 +118,10 @@ function CohortShown({ id }: { id: number }) {
 							},
 							{ label: "Made", value: <When at={cohort.created_at} /> },
 							{ label: "Changed", value: <When at={cohort.updated_at} /> },
-							{ label: "Made by", value: <Mono>{cohort.created_by}</Mono> },
+							{
+								label: "Made by",
+								value: <Principal project={project.id} id={cohort.created_by} />,
+							},
 							{ label: "Id", value: <Mono>{cohort.id}</Mono> },
 							...(cohort.realtime
 								? [

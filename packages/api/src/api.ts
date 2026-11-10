@@ -337,6 +337,7 @@ import {
 import * as promptsApi from "./prompts.ts";
 import * as sharing from "./sharing.ts";
 import * as agents from "./agents.ts";
+import * as principals from "./principals.ts";
 import { mayRecordFullAccess, noteBody, recordApiCall, type RouteSeen } from "./apicalls.ts";
 import { actionFieldsOf, actionIdsIn, actionJson, listedActions, loadActions } from "./actions.ts";
 import { cohortIdsIn, loadCohorts } from "./cohorts.ts";
@@ -1570,6 +1571,9 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			}),
 			201,
 		),
+	// Who made what: ids as the labels they wrote with (§5.51).
+	listPrincipals: async (a) =>
+		json(await principals.listPrincipals(a.options.library, a.options.flags, a.url, a.now())),
 	listActivity: (a) => agentWrites.listActivity(writesAsked(a)),
 	activityEntry: (a) => agentWrites.activityEntry(writesAsked(a)),
 	revertActivity: choosing({
@@ -3425,6 +3429,17 @@ async function route(
 	refuseParked(options.products, pathProduct(operation.path));
 	const url = new URL(request.url);
 	const scoped = scopeOf(request, url, env, options, caller);
+	// Who writes here, by id and label, for what they make to say who made it (§5.51): off the
+	// request's path, and once an hour a location unless the label changed.
+	if (request.method !== "GET" && request.method !== "HEAD" && scoped.options.library) {
+		principals.notePrincipal(
+			scoped.options.library,
+			projectOf(scoped.env),
+			caller,
+			now(),
+			options.waitUntil,
+		);
+	}
 	// Whose call this is, and to which operation and project, for its record (§5.48);
 	// and for a full-access token, whether the project records those too, read
 	// from the flags' cached copy while the request is answered.

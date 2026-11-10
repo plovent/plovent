@@ -289,23 +289,35 @@ export type ActivityCall =
 	| { op: "stats"; scope: ActivityScope; item_id: string; now: number }
 	| { op: "access"; scope: ActivityScope; item_id: string }
 	| { op: "set_access"; scope: ActivityScope; item_id: string; access: AgentAccess["access"] }
-	| { op: "link"; id: number; links: ActivityLinks };
+	| { op: "link"; id: number; links: ActivityLinks }
+	// Each principal the record holds, with the label it last wrote with: what seeds the
+	// library's directory of principals, once (API.md §5.51).
+	| { op: "principals" };
 
-export type ActivityAnswer<C extends ActivityCall> = C extends { op: "list" }
-	? { entries: ActivityEntry[]; next: number | null }
-	: C extends { op: "get" }
-		? ActivityEntry | null
-		: C extends { op: "newer" }
-			? ActivityEntry[]
-			: C extends { op: "stats" }
-				? ActivityStats
-				: C extends { op: "access" }
-					? AgentAccess
-					: C extends { op: "set_access" }
+/** A principal the record holds: its id, the label of its newest entry, and when that was. */
+export interface ActivityPrincipal {
+	id: string;
+	label: string;
+	seen_at: number;
+}
+
+export type ActivityAnswer<C extends ActivityCall> = C extends { op: "principals" }
+	? ActivityPrincipal[]
+	: C extends { op: "list" }
+		? { entries: ActivityEntry[]; next: number | null }
+		: C extends { op: "get" }
+			? ActivityEntry | null
+			: C extends { op: "newer" }
+				? ActivityEntry[]
+				: C extends { op: "stats" }
+					? ActivityStats
+					: C extends { op: "access" }
 						? AgentAccess
-						: C extends { op: "link" }
-							? ActivityEntry | null
-							: never;
+						: C extends { op: "set_access" }
+							? AgentAccess
+							: C extends { op: "link" }
+								? ActivityEntry | null
+								: never;
 
 /** How many bytes the record keeps before its oldest entries move or go: a tenth of an object's 10 GB. */
 export const ACTIVITY_BUDGET_BYTES = 1_000_000_000;
@@ -820,6 +832,16 @@ export class MemoryActivity {
 				entry.links = { ...entry.links, ...cleanNote({ ...NOBODY, links: call.links }).links };
 				return summaryOf(entry);
 			}
+			case "principals": {
+				const newest = new Map<string, ActivityPrincipal>();
+				for (const entry of this.entries) {
+					const { id, label } = entry.principal;
+					const kept = newest.get(id);
+					if (id !== "" && (!kept || entry.at >= kept.seen_at))
+						newest.set(id, { id, label, seen_at: entry.at });
+				}
+				return [...newest.values()];
+			}
 		}
 	}
 
@@ -1249,5 +1271,14 @@ function answerFromSql(sql: SqlStorage, call: ActivityCall): unknown {
 			sql.exec("UPDATE activity SET links = ? WHERE id = ?", JSON.stringify(links), call.id);
 			return rowEntry({ ...row, links: JSON.stringify(links) });
 		}
+		case "principals":
+			// SQLite takes the bare columns from the row `MAX` chose: each principal's newest label.
+			return sql
+				.exec<{ id: string; label: string; seen_at: number }>(
+					`SELECT principal_id AS id, principal_label AS label, MAX(at) AS seen_at
+					 FROM activity WHERE principal_id <> '' GROUP BY principal_id`,
+				)
+				.toArray()
+				.map((row) => ({ id: row.id, label: row.label, seen_at: row.seen_at }));
 	}
 }

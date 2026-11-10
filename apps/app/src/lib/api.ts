@@ -77,6 +77,7 @@ import type {
 	InsightList,
 	Paths,
 	PathsAnswer,
+	PrincipalList,
 	PropertyList,
 	Retention,
 	RetentionAnswer,
@@ -814,3 +815,17 @@ export const addInsightTile = (project: string, id: number, insight: number) =>
 /** Takes a tile off a dashboard: its insight is kept. */
 export const removeTile = (project: string, id: number, tile: number) =>
 	call<Changed<undefined>>(`/dashboards/${id}/delete_tile`, { project, body: { tile_id: tile } });
+
+export type PrincipalLabel = v.InferOutput<typeof PrincipalList>["principals"][number];
+
+/**
+ * Who each id is (API.md §5.51): the label it wrote here with, in the order
+ * asked; an id nobody wrote with answers as itself, `known: false`.
+ */
+export const listPrincipals = async (project: string, ids: string[], signal?: AbortSignal) =>
+	(
+		await call<v.InferOutput<typeof PrincipalList>>(
+			`/principals?ids=${encodeURIComponent(ids.join(","))}`,
+			{ project, signal },
+		)
+	).principals;

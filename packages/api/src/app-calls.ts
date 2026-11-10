@@ -64,6 +64,8 @@ export const APP_READS: readonly AppCall[] = [
 	{ method: "POST", path: /^\/sql$/ },
 	{ method: "GET", path: new RegExp(`^/insights(/${LIBRARY_ID}(/answer)?)?$`) },
 	{ method: "GET", path: new RegExp(`^/dashboards(/${LIBRARY_ID})?$`) },
+	// Who made what: a maker's id as their name (§5.51).
+	{ method: "GET", path: /^\/principals$/ },
 ];
 
 /**

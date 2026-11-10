@@ -169,6 +169,7 @@ const COMPONENTS = {
 	ActivityChange: schema.ActivityChange,
 	ActivityEntry: schema.ActivityEntry,
 	ActivityList: schema.ActivityList,
+	PrincipalList: schema.PrincipalList,
 	RevertRequest: schema.RevertRequest,
 	RevertAnswer: schema.RevertAnswer,
 	ApprovalDecisionRequest: schema.ApprovalDecisionRequest,
@@ -890,6 +891,17 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 		summary: "A flag's activity: every change to it, newest first (§5.45)",
 		parameters: [KEY, ...ACTIVITY_FILTERS],
 		responses: { "200": answer("Its changes", "ActivityList"), ...failures(400, 401, 403, 404) },
+	},
+	listPrincipals: {
+		summary:
+			"Who made what (§5.51): each id an object names its maker or changer by (`created_by`, `last_modified_by`), with the label it last wrote here with, in the order asked. An id nobody wrote here with answers as itself, `known: false`. Only ids and labels: nothing else of a credential. Any token",
+		parameters: [
+			query(
+				"ids",
+				"The ids, comma-separated or repeated: at most 100, each at most 200 characters",
+			),
+		],
+		responses: { "200": answer("Each id's label", "PrincipalList"), ...failures(400, 401) },
 	},
 	listActivity: {
 		summary:

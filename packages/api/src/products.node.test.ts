@@ -83,6 +83,8 @@ const LOOP_SEGMENTS = new Set<string | undefined>([
 	// Agents' tool calls and reported gaps (§5.48): MCP's, which is the loop's.
 	"agent_calls",
 	"agent_gaps",
+	// Who made what (§5.51): every product's makers, so none's.
+	"principals",
 	// Their change requests and whom a condition reaches (§5.45), likewise.
 	"approvals",
 	"blast_radius",

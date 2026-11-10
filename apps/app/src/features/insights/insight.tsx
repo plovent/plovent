@@ -16,6 +16,7 @@ import { useState } from "react";
 
 import { Card, Facts, Mono } from "../../components/cards.tsx";
 import { Confirm } from "../../components/confirm.tsx";
+import { Principal } from "../../components/principal.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import {
@@ -92,7 +93,10 @@ function InsightShown({ id }: { id: number }) {
 							{ label: "Short id", value: <Mono>{insight.short_id}</Mono> },
 							{ label: "Saved", value: <When at={insight.created_at} /> },
 							{ label: "Changed", value: <When at={insight.last_modified_at} /> },
-							{ label: "Saved by", value: <Mono>{insight.created_by}</Mono> },
+							{
+								label: "Saved by",
+								value: <Principal project={project.id} id={insight.created_by} />,
+							},
 							...(editor
 								? []
 								: [

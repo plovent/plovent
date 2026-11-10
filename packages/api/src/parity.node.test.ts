@@ -99,6 +99,7 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/activity/{id}/revert": "writes",
 	"/v0/agent_calls": "agents' tool calls (§5.48), in the library object: read no event",
 	"/v0/agent_gaps": "the gaps agents reported (§5.48), and reporting one: read no event",
+	"/v0/principals": "who made what (§5.51), in the library object: read no event",
 	"/v0/approvals": "change requests of flags and experiments (§5.45): read no event",
 	"/v0/approvals/{id}": "a change request",
 	"/v0/approvals/{id}/approve": "writes",

@@ -33,6 +33,7 @@ export * from "./migrations.ts";
 export * from "./notebooks.ts";
 export * from "./object.ts";
 export * from "./playlists.ts";
+export * from "./principals.ts";
 export * from "./prompts.ts";
 export * from "./sharing.ts";
 export * from "./skills.ts";

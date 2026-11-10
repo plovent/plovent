@@ -9,8 +9,8 @@
  * `/v0`, carrying the person's reads. It opens discovery (`GET /v0`), the
  * questions (`POST /v0/query`), and reading flags, experiments, event names,
  * annotations, the bot audit, people and cohorts, property names, SQL
- * (`POST /v0/sql`), and saved insights, their answers, and dashboards
- * (`APP_READS`),
+ * (`POST /v0/sql`), saved insights, their answers, and dashboards, and who
+ * made what (`GET /v0/principals`) (`APP_READS`),
  * and nothing else, whatever else it claims.
  * No access token opens these as the person's, as with the recordings pages'
  * (`recordings-page.ts`).

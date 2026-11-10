@@ -28,8 +28,9 @@ import {
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
-import { Card, Facts, Mono } from "../../components/cards.tsx";
+import { Card, Facts } from "../../components/cards.tsx";
 import { SearchLink } from "../../components/form-parts.tsx";
+import { Principal } from "../../components/principal.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked } from "../../components/states.tsx";
 import {
@@ -187,7 +188,10 @@ function FlagShown({ flagKey }: { flagKey: string }) {
 								{ label: "Version", value: flag.version },
 								{ label: "Made", value: <When at={flag.created_at} /> },
 								{ label: "Changed", value: <When at={flag.updated_at} /> },
-								{ label: "Made by", value: <Mono>{flag.created_by}</Mono> },
+								{
+									label: "Made by",
+									value: <Principal project={project.id} id={flag.created_by} />,
+								},
 							]}
 						/>
 						{mayChange("experiment:write") && (

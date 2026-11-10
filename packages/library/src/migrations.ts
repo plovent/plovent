@@ -17,6 +17,7 @@ import { ENDPOINT_TABLES } from "./endpoints.ts";
 import { INSIGHT_TABLES } from "./insights.ts";
 import { NOTEBOOK_TABLES } from "./notebooks.ts";
 import { PLAYLIST_TABLES } from "./playlists.ts";
+import { PRINCIPAL_TABLES } from "./principals.ts";
 import { PROMPT_TABLES } from "./prompts.ts";
 import { SHARING_TABLES } from "./sharing.ts";
 import { SKILL_TABLES } from "./skills.ts";
@@ -129,6 +130,8 @@ export const MIGRATIONS: readonly Migration[] = [
 		name: "logs_alerts_retired",
 		statements: ["DROP TABLE logs_alert_events", "DROP TABLE logs_alerts"],
 	},
+	// Who wrote here, by id and label, for a maker's id to read as who it was (API.md §5.51).
+	{ version: 20, name: "principals", statements: PRINCIPAL_TABLES },
 ];
 
 /**
