@@ -1,0 +1,209 @@
+/**
+ * The app's changes, asked of the API as the person signed in: what a person
+ * does from the issue and flag pages, alone.
+ *
+ * - `PATCH /v0/error_tracking/issues/{id}`: an issue's status or severity,
+ *   and nothing else of it (no name, description, merge or split).
+ * - `POST /v0/error_tracking/issues/{id}/diagnosis`: an issue diagnosed again.
+ * - `POST /v0/flags/{key}/enable` and `…/disable`: a flag turned on or off,
+ *   with a version it expects and a reason where the page sends them.
+ * - A token of its own for each call: five minutes long, its audience `/v0`,
+ *   `purpose: "app_change"`, carrying of `error_tracking:write`,
+ *   `feature_flag:write` and `full_access` what the person holds, and their
+ *   projects. The API takes it on these routes alone
+ *   (`apps/edge-self/src/app-page.ts`), as the person: held to the
+ *   project's agent policy unless their role has full access, as an
+ *   assistant they signed in is, so a change the policy holds is asked of a
+ *   person who may approve it (a change request, 202).
+ * - From the app's page alone, as proxy secrets are (`proxy-secrets.ts`):
+ *   same-origin by what the browser says, the deployment's own `Origin`, a
+ *   JSON body, a person set up, and one signed in as an API token only
+ *   while it lasts.
+ */
+
+import { type Auth, BASE_PATH, tokenFinder } from "./auth.ts";
+import type { Env } from "./env.ts";
+import { notSetUp } from "./owner-link.ts";
+import { parseProjects } from "./projects.ts";
+import { FULL, parseScopes } from "./scopes.ts";
+import { recheckSignedIn } from "./token-sign-in.ts";
+
+const TOKEN_SECONDS = 300;
+/** A change's body, at most: a reason is 500 characters. */
+const MAX_BODY = 4 * 1024;
+
+/** What a change's token may carry, each only where the person holds it. */
+export const CHANGE_SCOPES = ["error_tracking:write", "feature_flag:write", FULL] as const;
+
+const ISSUE = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+const FLAG = "(?!local/)[A-Za-z0-9_-]+";
+
+/** Each change the app makes: its route under `/v0`, its method, and the fields its body may name. */
+const CHANGES: ReadonlyArray<{ path: RegExp; method: string; fields: readonly string[] }> = [
+	{
+		path: new RegExp(`^/error_tracking/issues/${ISSUE}$`),
+		method: "PATCH",
+		fields: ["status", "severity"],
+	},
+	{ path: new RegExp(`^/error_tracking/issues/${ISSUE}/diagnosis$`), method: "POST", fields: [] },
+	{
+		path: new RegExp(`^/flags/${FLAG}/(enable|disable)$`),
+		method: "POST",
+		fields: ["expected_version", "reason"],
+	},
+];
+
+/** The change a route under `/v0` is, by its path: undefined where it is none. */
+const changeAt = (route: string) => CHANGES.find((change) => change.path.test(route));
+
+/**
+ * Whether a call is one of the app's changes: its path, by any method but
+ * `GET`, which the app's reads answer (an issue's diagnosis is both).
+ */
+export const isChangeCall = (method: string, route: string) =>
+	method !== "GET" && method !== "HEAD" && changeAt(route) !== undefined;
+
+/** The audience the token is for: the API, as the app's reads' is. */
+export const changeAudience = (env: Pick<Env, "MCP_RESOURCE">) =>
+	new URL("/v0", env.MCP_RESOURCE).toString();
+
+type User = { id: string; name: string; email: string; scopes?: string; projects?: unknown };
+
+/** Of the app's changes' scopes, those the person holds. */
+export const changesOf = (user: Pick<User, "scopes">): string[] => {
+	const held = new Set(parseScopes(user.scopes));
+	return CHANGE_SCOPES.filter((scope) => held.has(scope));
+};
+
+const refusal = (status: number, code: string, detail: string, headers = {}) =>
+	Response.json(
+		{
+			type: status === 401 ? "authentication_error" : "permission_denied",
+			code,
+			detail,
+		},
+		{ status, headers: { "cache-control": "no-store", ...headers } },
+	);
+
+/** A token for the person, for the app's changes alone. */
+async function changeToken(env: Env, auth: Auth, user: User, scopes: string[]): Promise<string> {
+	const projects = parseProjects(user.projects);
+	const now = Math.floor(Date.now() / 1000);
+	const { token } = await auth.api.signJWT({
+		body: {
+			payload: {
+				sub: user.id,
+				iss: `${env.AUTH_URL}${BASE_PATH}`,
+				aud: changeAudience(env),
+				iat: now,
+				exp: now + TOKEN_SECONDS,
+				purpose: "app_change",
+				name: user.name,
+				scope: scopes.join(" "),
+				...(projects === null ? {} : { projects }),
+			},
+		},
+	});
+	return token;
+}
+
+/** One of the app's changes, asked of the API as the person. */
+export async function change(
+	request: Request,
+	env: Env,
+	auth: Auth,
+	route: string,
+): Promise<Response> {
+	const asked = changeAt(route);
+	if (!asked) return refusal(404, "not_found", "The app changes nothing here");
+	if (request.method !== asked.method) {
+		return new Response(null, { status: 405, headers: { allow: asked.method } });
+	}
+	// The page's own calls, not another site's: what the browser says of where they came from.
+	const site = request.headers.get("sec-fetch-site");
+	if (site !== null && site !== "same-origin") {
+		return refusal(403, "refused", "Only the app's own page asks here");
+	}
+	// A change says the deployment's own origin, as the approval page's decision does.
+	if (request.headers.get("origin") !== new URL(env.AUTH_URL).origin) {
+		return refusal(403, "refused", "Only the app's own page makes changes");
+	}
+	if (!request.headers.get("content-type")?.startsWith("application/json")) {
+		return refusal(415, "unsupported_media_type", "A change is asked for as JSON");
+	}
+	const text = await request.text();
+	if (text.length > MAX_BODY) return refusal(413, "too_large", "That change is too long");
+	let parsed: unknown;
+	try {
+		parsed = text === "" ? {} : JSON.parse(text);
+	} catch {
+		return refusal(400, "invalid_json", "That is not JSON");
+	}
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		return refusal(400, "invalid_value", "A change is a JSON object");
+	}
+	const others = Object.keys(parsed).filter((key) => !asked.fields.includes(key));
+	if (others.length > 0) {
+		return refusal(
+			400,
+			"invalid_value",
+			`The app changes ${asked.fields.length ? asked.fields.map((f) => `\`${f}\``).join(" and ") : "nothing named"} here: not ${others
+				.map((key) => `\`${key}\``)
+				.join(", ")}`,
+		);
+	}
+	const session = await auth.api.getSession({ headers: request.headers });
+	if (!session) return refusal(401, "not_signed_in", "Sign in again");
+	if (await notSetUp(await auth.$context, session.user)) {
+		return refusal(
+			403,
+			"not_set_up",
+			"Finish setting up your sign-in first, at /account: a passkey or a password",
+		);
+	}
+	const user = session.user as User;
+	const signedIn = await recheckSignedIn(
+		await auth.$context,
+		user,
+		env.TOKENS ? tokenFinder(env.TOKENS) : null,
+	);
+	if (signedIn === "gone") {
+		return refusal(
+			401,
+			"not_signed_in",
+			"The API token you signed in with was revoked or has expired: sign in again",
+		);
+	}
+	if (signedIn === "unknown") {
+		return refusal(
+			503,
+			"temporarily_unavailable",
+			"The API token you signed in with could not be checked: try again shortly",
+			{ "retry-after": "5" },
+		);
+	}
+	// What the person holds goes; the API says whether this change needs more (403 `missing_scope`).
+	const headers = new Headers({
+		authorization: `Bearer ${await changeToken(env, auth, user, changesOf(user))}`,
+		"content-type": "application/json",
+	});
+	const project = request.headers.get("x-plovent-project");
+	if (project) headers.set("x-plovent-project", project);
+	const answer = await env.API.fetch(`https://api.internal/v0${route}`, {
+		method: asked.method,
+		headers,
+		body: JSON.stringify(parsed),
+	});
+	// The API's answer, its body and type, and nothing it would set on another origin.
+	return new Response(answer.body, {
+		status: answer.status,
+		headers: {
+			"content-type": answer.headers.get("content-type") ?? "application/json",
+			"cache-control": "no-store",
+			"x-content-type-options": "nosniff",
+			...(answer.headers.has("retry-after")
+				? { "retry-after": answer.headers.get("retry-after") ?? "" }
+				: {}),
+		},
+	});
+}

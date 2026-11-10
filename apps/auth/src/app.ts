@@ -8,14 +8,18 @@
  *   in again). Its script, styles and fonts are assets under `/static/`,
  *   served without the Worker. Anyone not signed in is sent to sign in and
  *   back.
- * - `GET /v0`, `POST /v0/query` and reading flags and experiments are its
+ * - `GET /v0`, `POST /v0/query`, reading flags, experiments and an issue's
+ *   diagnosis are its
  *   calls (`CALLS`), passed to the API as the person, as the recordings pages'
  *   are (`recordings.ts`): a token of its own for each call, five minutes
  *   long, its audience `/v0`, `purpose: "app"`, carrying the person's reads
  *   and projects. The API takes it on those routes and nowhere else. The
  *   page never holds a token: its session cookie, same-site, is its sign-in.
- * - Its one write, the project's proxy secrets at `/v0/tokens`, has a token
- *   of its own, for a person whose scopes allow it (`proxy-secrets.ts`).
+ * - Its writes have tokens of their own: the project's proxy secrets at
+ *   `/v0/tokens`, for a person whose scopes allow it (`proxy-secrets.ts`),
+ *   and an issue's status, severity and diagnosis and a flag's on or off
+ *   (`changes.ts`), which the page offers where its `plovent-changes` meta
+ *   tag names the scope.
  */
 
 import { READ_SCOPES } from "@plovent/api/scopes";
@@ -24,6 +28,7 @@ import { type Auth, BASE_PATH } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { SET_UP, notSetUp } from "./owner-link.ts";
 import { parseProjects } from "./projects.ts";
+import { change, changesOf, isChangeCall } from "./changes.ts";
 import { isProxySecretsCall, proxySecrets } from "./proxy-secrets.ts";
 import { parseScopes } from "./scopes.ts";
 
@@ -133,6 +138,8 @@ export async function app(request: Request, env: Env, auth: Auth): Promise<Respo
 		.on("meta", meta("plovent-deployment", new URL(env.MCP_RESOURCE).origin))
 		.on("meta", meta("plovent-sign-in", "/sign-in"))
 		.on("meta", meta("plovent-account", "/account"))
+		// What the person may change from the app, so it offers no change they can't make.
+		.on("meta", meta("plovent-changes", changesOf(session.user as User).join(" ") || "none"))
 		.transform(shell);
 	return new Response(page.body, {
 		headers: {
@@ -153,6 +160,8 @@ const CALLS: ReadonlyArray<[RegExp, string]> = [
 	// Never `/flags/local`, a site's server's feed, its carry key in it.
 	[/^\/flags(\/(?!local(\/|$))[A-Za-z0-9_-]+(\/activity)?)?$/, "GET"],
 	[/^\/experiments(\/[A-Za-z0-9_-]+(\/results)?)?$/, "GET"],
+	// An issue's AI diagnosis, read.
+	[/^\/error_tracking\/issues\/[0-9a-fA-F-]{36}\/diagnosis$/, "GET"],
 ];
 
 /** One of the page's calls, asked of the API as the person. */
@@ -160,6 +169,8 @@ async function call(request: Request, env: Env, auth: Auth, url: URL): Promise<R
 	const route = url.pathname.slice(APP_API.length);
 	// The one write: the project's proxy secrets, with a token of their own (`proxy-secrets.ts`).
 	if (isProxySecretsCall(route)) return proxySecrets(request, env, auth, route);
+	// Its changes, an issue's and a flag's, with a token of their own (`changes.ts`).
+	if (isChangeCall(request.method, route)) return change(request, env, auth, route);
 	const method = CALLS.find(([path]) => path.test(route))?.[1];
 	if (method === undefined) return refusal("The app asks nothing here", 404);
 	if (request.method !== method) {

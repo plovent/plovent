@@ -345,8 +345,10 @@ import { sendIssueNotices } from "./issue-notices.ts";
 import { placed, placedEnv } from "./jurisdiction.ts";
 import { offeredEnv, productsFor, publishedDefinitions } from "./products.ts";
 import {
+	appChangerOf,
 	appViewerOf,
 	forApp,
+	forAppChange,
 	forAuthWorker,
 	forProxySecrets,
 	proxySecretKeeperOf,
@@ -3134,6 +3136,16 @@ const worker = {
 		// The app's proxy secrets: a person the auth Worker signed in, managing those alone (§8).
 		if (oauth && forProxySecrets(request.method, pathname)) {
 			const person = await proxySecretKeeperOf(request, oauth);
+			if (person) {
+				return (
+					(await handleApi(request, apiEnv, { ...apiOptions, caller: person })) ??
+					new Response(null, { status: 404 })
+				);
+			}
+		}
+		// The app's changes: a person the auth Worker signed in, changing an issue or a flag.
+		if (oauth && forAppChange(request.method, pathname)) {
+			const person = await appChangerOf(request, oauth);
 			if (person) {
 				return (
 					(await handleApi(request, apiEnv, { ...apiOptions, caller: person })) ??

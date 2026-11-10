@@ -12,7 +12,14 @@
  * No access token opens these as the person's, as with the recordings pages'
  * (`recordings-page.ts`).
  *
- * The app's one write: the project's proxy secrets (API.md §8), listed,
+ * The app's changes: an issue's status, severity and diagnosis, and a flag
+ * turned on or off (`APP_CHANGES`), with a token of their own, `purpose:
+ * "app_change"`, its audience `/v0`, carrying the person's
+ * `error_tracking:write` and `feature_flag:write` where they hold them, and
+ * full access where their role has it: without it, the project's agent
+ * policy holds them as it does an assistant they signed in (`appChangerOf`).
+ *
+ * The project's proxy secrets (API.md §8), listed,
  * issued and revoked at `/v0/tokens` with a token of their own, `purpose:
  * "proxy_secrets"`, its audience `/v0/tokens`, made only for a person whose
  * own scopes hold `token:write` and `project:write`, which the API takes
@@ -20,7 +27,7 @@
  */
 
 import type { Caller } from "@plovent/api";
-import { READ_SCOPES } from "@plovent/api/scopes";
+import { FULL_ACCESS, READ_SCOPES } from "@plovent/api/scopes";
 import { looksLikeJwt, type OAuthResource, verifyAccessToken } from "@plovent/mcp";
 
 /**
@@ -30,7 +37,27 @@ import { looksLikeJwt, type OAuthResource, verifyAccessToken } from "@plovent/mc
 export const APP_READS: readonly RegExp[] = [
 	/^\/v0\/flags(\/(?!local(\/|$))[A-Za-z0-9_-]+(\/activity)?)?$/,
 	/^\/v0\/experiments(\/[A-Za-z0-9_-]+(\/results)?)?$/,
+	/^\/v0\/error_tracking\/issues\/[0-9a-fA-F-]{36}\/diagnosis$/,
 ];
+
+const ISSUE = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+
+/**
+ * The changes the app makes, each by its method: an issue's status or
+ * severity, an issue diagnosed again, and a flag turned on or off.
+ */
+export const APP_CHANGES: ReadonlyArray<[string, RegExp]> = [
+	["PATCH", new RegExp(`^/v0/error_tracking/issues/${ISSUE}$`)],
+	["POST", new RegExp(`^/v0/error_tracking/issues/${ISSUE}/diagnosis$`)],
+	["POST", /^\/v0\/flags\/(?!local\/)[A-Za-z0-9_-]+\/(enable|disable)$/],
+];
+
+/** The routes the app changes things on, by their method. */
+export const forAppChange = (method: string, pathname: string): boolean =>
+	APP_CHANGES.some(([m, path]) => m === method && path.test(pathname));
+
+/** What the app's changes' token may carry, as the auth Worker makes it (`apps/auth/src/changes.ts`). */
+const CHANGE_SCOPES = ["error_tracking:write", "feature_flag:write"] as const;
 
 /** The routes the app calls: discovery, the questions, and its reads. */
 export const forApp = (method: string, pathname: string): boolean =>
@@ -85,7 +112,11 @@ export function forAuthWorker(request: Request, pathname: string): boolean {
 	if (AUTH_PAGES.has(pathname) || AUTH_PREFIXES.some((prefix) => pathname.startsWith(prefix)))
 		return true;
 	const { headers } = request;
-	if (forApp(request.method, pathname) || forProxySecrets(request.method, pathname)) {
+	if (
+		forApp(request.method, pathname) ||
+		forProxySecrets(request.method, pathname) ||
+		forAppChange(request.method, pathname)
+	) {
 		return (
 			!headers.has("authorization") &&
 			(headers.get("sec-fetch-site") === "same-origin" ||
@@ -165,6 +196,35 @@ export async function appViewerOf(request: Request, oauth: OAuthResource): Promi
 		// It reads; it changes nothing, and so is held to every limit a change would be.
 		template: "custom",
 		limited: true,
+		...(Array.isArray(claims.projects)
+			? {
+					projects: claims.projects.filter(
+						(project): project is string => typeof project === "string",
+					),
+				}
+			: {}),
+	};
+}
+
+/**
+ * The person the app makes a change as, where its token verifies: of the
+ * writes the app makes, those they hold; full access, and so no agent
+ * policy, only where their role has it, as an assistant's grant is
+ * (`packages/mcp/src/server.ts`). Null for any other token.
+ */
+export async function appChangerOf(request: Request, oauth: OAuthResource): Promise<Caller | null> {
+	const bearer = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+	if (!bearer || !looksLikeJwt(bearer)) return null;
+	const claims = await verifyAccessToken(bearer, { ...oauth, resource: appAudience(oauth) });
+	if (!claims?.sub || claims.purpose !== "app_change") return null;
+	const granted = (typeof claims.scope === "string" ? claims.scope : "").split(" ");
+	const full = granted.includes(FULL_ACCESS);
+	return {
+		id: `oauth:${claims.sub}`,
+		label: typeof claims.name === "string" && claims.name !== "" ? claims.name : "a person",
+		scopes: CHANGE_SCOPES.filter((scope) => granted.includes(scope)),
+		template: full ? "full_access" : "agent",
+		limited: !full,
 		...(Array.isArray(claims.projects)
 			? {
 					projects: claims.projects.filter(

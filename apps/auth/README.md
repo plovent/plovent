@@ -205,11 +205,29 @@ fonts under `/_app/`, kept a year, and the player's under `/assets/`.
   `purpose: "app"`, carrying the person's reads and projects. The API takes
   it on `GET /v0`, `POST /v0/query`, and reading flags (`GET /v0/flags`, one
   by its key, and its `activity`) and experiments (`GET /v0/experiments`, one
-  by its id, and its `results`), alone (`apps/edge-self/src/app-page.ts`).
+  by its id, and its `results`), and an issue's AI diagnosis, alone
+  (`apps/edge-self/src/app-page.ts`).
   A call from another site, by `Sec-Fetch-Site`, or a question that is not
   JSON is refused; a lapsed session answers 401, and the page sends the
   person to sign in and back.
-- **Its one write**, the project's proxy secrets (`src/proxy-secrets.ts`,
+- **Its changes** (`src/changes.ts`, since 2026-11-10): an issue resolved,
+  suppressed or reopened and its severity set (`PATCH
+  /v0/error_tracking/issues/{id}`, `status` and `severity` alone), an issue
+  diagnosed again (`POST …/{id}/diagnosis`), and a flag turned on or off
+  (`POST /v0/flags/{key}/enable`, `/disable`, with `expected_version` and
+  `reason` alone). Each with a token of its own, five minutes long, its
+  audience `/v0`, `purpose: "app_change"`, carrying of
+  `error_tracking:write`, `feature_flag:write` and `full_access` what the
+  person's cap holds. The API takes it on those routes alone, as the
+  person: without full access, held to the project's agent policy as an
+  assistant they signed in is, so a suppression, or a flag past the
+  policy's limits, becomes a change request (202) where the project has
+  approvals on, and the page links to it. The page offers a change only
+  where its `plovent-changes` meta tag names the scope (`none` for a
+  person who holds neither). From the page alone, as proxy secrets are:
+  `Sec-Fetch-Site`, the deployment's own `Origin`, and a JSON body naming
+  no other field (400).
+- **Its proxy secrets** (`src/proxy-secrets.ts`,
   API.md §8): `GET /v0/tokens`, `POST /v0/tokens` from `{ "label": "…" }`
   and an `expires_at` where it names one (never, unless it does), sent on
   as `"scopes": ["capture:proxy"]`, and `DELETE

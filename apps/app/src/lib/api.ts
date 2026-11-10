@@ -61,6 +61,16 @@ export const DEPLOYMENT = meta("plovent-deployment") ?? location.origin;
 const SIGN_IN = meta("plovent-sign-in");
 /** The person's account page, where the host signs them in. */
 export const ACCOUNT = meta("plovent-account");
+/**
+ * What the person may change from the app, as the host says: `none`, or
+ * the write scopes they hold. Where the host says nothing (the dev server,
+ * plovent.com), the app offers its changes and the API says whether they may.
+ */
+const CHANGES = meta("plovent-changes");
+
+/** Whether the app offers a change that needs `scope`. */
+export const mayChange = (scope: "error_tracking:write" | "feature_flag:write") =>
+	CHANGES === undefined || CHANGES.split(" ").includes(scope);
 
 export type Discovery = v.InferOutput<typeof Root>;
 
@@ -112,7 +122,7 @@ async function call<T>(
 		body,
 		signal,
 		method,
-	}: { project?: string; body?: unknown; signal?: AbortSignal; method?: "DELETE" },
+	}: { project?: string; body?: unknown; signal?: AbortSignal; method?: "DELETE" | "PATCH" },
 ): Promise<T> {
 	const response = await fetch(`${API}${path}`, {
 		method: method ?? (body === undefined ? "GET" : "POST"),
@@ -205,6 +215,43 @@ export const askDiagnosis = async (project: string, issue: string) =>
 			{ project, body: {} },
 		)
 	).diagnosis;
+
+/**
+ * A change the project's agent policy held for a person to approve
+ * (API.md §5.45): nothing changed yet, and where to approve it.
+ */
+export interface ApprovalAsked {
+	approval_required: true;
+	detail: string;
+	request: { id: number | string; approve_url?: string; expires_at?: string };
+}
+
+/** What a change answers: the object as it now is, or a change request waiting for a person. */
+export type Changed<T> = T | ApprovalAsked;
+
+export const isApprovalAsked = (answer: unknown): answer is ApprovalAsked =>
+	typeof answer === "object" &&
+	answer !== null &&
+	(answer as { approval_required?: unknown }).approval_required === true;
+
+export type IssueChange = {
+	status?: "active" | "resolved" | "suppressed";
+	severity?: "low" | "medium" | "high" | "critical" | null;
+};
+
+/** Changes an issue's status or severity (API.md §5.22). */
+export const changeIssue = (project: string, issue: string, change: IssueChange) =>
+	call<Changed<{ id: string; status: string; severity?: string | null }>>(
+		`/error_tracking/issues/${encodeURIComponent(issue)}`,
+		{ project, body: change, method: "PATCH" },
+	);
+
+/** Turns a flag on or off, as it was at `expected_version` (API.md §5.45). */
+export const toggleFlag = (project: string, key: string, on: boolean, expected_version?: number) =>
+	call<Changed<unknown>>(`/flags/${encodeURIComponent(key)}/${on ? "enable" : "disable"}`, {
+		project,
+		body: expected_version === undefined ? {} : { expected_version },
+	});
 
 export type ProxySecret = v.InferOutput<typeof Token>;
 export type IssuedProxySecret = v.InferOutput<typeof IssuedToken>;

@@ -5,15 +5,31 @@
  */
 
 import { Badge } from "@cloudflare/kumo/components/badge";
+import { Banner } from "@cloudflare/kumo/components/banner";
 import { Link } from "@cloudflare/kumo/components/link";
+import { Switch } from "@cloudflare/kumo/components/switch";
 import { Stack, Text } from "@plovent/ui";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import {
+	useMutation,
+	useMutationState,
+	useQuery,
+	useQueryClient,
+	useSuspenseQuery,
+} from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 
 import { Card, Facts, Mono } from "../../components/cards.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked, Failed, Nothing, Placeholder } from "../../components/states.tsx";
-import { ApiError, type Activity } from "../../lib/api.ts";
+import {
+	ApiError,
+	type Activity,
+	type FlagObject,
+	isApprovalAsked,
+	mayChange,
+	toggleFlag,
+} from "../../lib/api.ts";
+import { Approval } from "../errors/issue-actions.tsx";
 import { formatAgo, formatMoment } from "../../lib/format.ts";
 import { flag as flagQuery, flagChanges } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
@@ -41,11 +57,18 @@ function FlagShown({ flagKey }: { flagKey: string }) {
 	return (
 		<>
 			<PageHeader title={flag.key} up={UP} description={flag.name || undefined}>
-				<Badge variant={flag.active ? "success" : "secondary"}>{flag.active ? "On" : "Off"}</Badge>
+				{mayChange("feature_flag:write") ? (
+					<OnOff flag={flag} />
+				) : (
+					<Badge variant={flag.active ? "success" : "secondary"}>
+						{flag.active ? "On" : "Off"}
+					</Badge>
+				)}
 			</PageHeader>
 			<PageBody>
 				<Card title="Rules" wide>
 					<Stack gap="m">
+						<Toggled flagKey={flag.key} />
 						{!flag.active && (
 							<Text variant="small" tone="muted">
 								Off: everyone gets {valueOf(flag.filters.default_value)}, whatever the rules say.
@@ -102,6 +125,65 @@ function FlagShown({ flagKey }: { flagKey: string }) {
 			</PageBody>
 		</>
 	);
+}
+
+/** The key a flag's toggle is kept under, so the page's notice reads what it answered. */
+const toggleKey = (project: string, key: string) => ["toggle-flag", project, key];
+
+/**
+ * The flag turned on or off, as it was when the page read it: a change since
+ * is refused, and the page reads it again. The project's agent policy may
+ * hold it for a person to approve, as it holds an assistant's.
+ */
+function OnOff({ flag }: { flag: FlagObject }) {
+	const project = useProject();
+	const queryClient = useQueryClient();
+	const toggle = useMutation({
+		mutationKey: toggleKey(project.id, flag.key),
+		mutationFn: (on: boolean) => toggleFlag(project.id, flag.key, on, flag.version),
+		onSettled: () =>
+			Promise.all([
+				queryClient.invalidateQueries({ queryKey: flagQuery(project.id, flag.key).queryKey }),
+				queryClient.invalidateQueries({ queryKey: flagChanges(project.id, flag.key).queryKey }),
+				queryClient.invalidateQueries({ queryKey: ["flags", project.id], exact: true }),
+			]),
+	});
+	return (
+		<Switch
+			label={flag.active ? "On" : "Off"}
+			checked={flag.active}
+			disabled={toggle.isPending}
+			transitioning={toggle.isPending}
+			onCheckedChange={(on) => toggle.mutate(on)}
+		/>
+	);
+}
+
+/** What the last toggle answered, where it changed nothing: waiting for approval, or why not. */
+function Toggled({ flagKey }: { flagKey: string }) {
+	const project = useProject();
+	const state = useMutationState({
+		filters: { mutationKey: toggleKey(project.id, flagKey) },
+		select: (mutation) => mutation.state,
+	}).at(-1);
+	if (!state) return null;
+	if (state.status === "success" && isApprovalAsked(state.data)) {
+		return <Approval asked={state.data} />;
+	}
+	if (state.status === "error" && state.error) {
+		return (
+			<Banner
+				variant="error"
+				title="Not changed"
+				description={
+					state.error instanceof ApiError && state.error.status === 409
+						? "Someone changed this flag since you opened it. It's shown as it is now: try again."
+						: state.error.message
+				}
+			/>
+		);
+	}
+	return null;
 }
 
 /** A moment as how long ago, in full on hover. */

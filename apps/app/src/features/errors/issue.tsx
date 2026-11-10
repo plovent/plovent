@@ -39,6 +39,7 @@ import {
 import { answer, notes } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
 import { DiagnosisCard } from "./diagnosis.tsx";
+import { IssueActions } from "./issue-actions.tsx";
 import { occurrenceOf } from "./exception.ts";
 import { STATUSES } from "./status.ts";
 
@@ -188,6 +189,12 @@ function Issued() {
 									: []),
 								...(occurrence?.browser ? [{ label: "Browser", value: occurrence.browser }] : []),
 							]}
+						/>
+						<IssueActions
+							project={project.id}
+							issue={issue.id}
+							status={issue.status}
+							severity={issue.severity}
 						/>
 					</Card>
 					<SeenOn issue={issue.id} />

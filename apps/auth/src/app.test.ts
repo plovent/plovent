@@ -216,7 +216,7 @@ describe("the app's calls", () => {
 		expect((await go("/v0/tokens")).status).toBe(403);
 		expect((await go("/v0/tokens/tok_0123456789abcdef0123/x")).status).toBe(404);
 		// Flags and experiments read, never written.
-		expect((await go("/v0/flags/new-checkout/enable", post({}))).status).toBe(404);
+		expect((await go("/v0/flags/new-checkout/rollout", post({}))).status).toBe(404);
 		expect((await go("/v0/experiments/12/launch", post({}))).status).toBe(404);
 		expect((await go("/v0/flags", post({}))).status).toBe(405);
 		expect((await go("/v0/flags/local")).status).toBe(404);
@@ -227,6 +227,12 @@ describe("the app's calls", () => {
 			method: "GET",
 			path: "/v0/flags/new-checkout/activity",
 		});
+		// An issue's diagnosis, read.
+		const diagnosis = await go(
+			"/v0/error_tracking/issues/0190f3c4-5d6e-7f80-9a1b-2c3d4e5f6a7b/diagnosis",
+			{ headers: { "sec-fetch-site": "same-origin" } },
+		);
+		expect(((await diagnosis.json()) as Echo).received).toMatchObject({ method: "GET" });
 		expect((await go("/v0/query")).status).toBe(405);
 		expect((await go("/v0", post({}))).status).toBe(405);
 		const long = await go("/v0/query", post({ kind: "trend", pad: "x".repeat(70_000) }));
@@ -358,6 +364,117 @@ describe("the app's proxy secrets", () => {
 		expect((await go("/v0/tokens/admin", { method: "DELETE", headers: same })).status).toBe(404);
 		// Signed out, sent to sign in.
 		const signedOut = await browser()("/v0/tokens", { headers: same });
+		expect(signedOut.status).toBe(401);
+	});
+});
+
+describe("the app's changes", () => {
+	const ISSUE = "0190f3c4-5d6e-7f80-9a1b-2c3d4e5f6a7b";
+	const same = { "sec-fetch-site": "same-origin", "x-plovent-project": "shop" };
+	const patch = (body: unknown, headers: Record<string, string> = same) => ({
+		...post(body, headers),
+		method: "PATCH",
+	});
+
+	it("ask the API as the person, with their writes of the app's and full access where held", async () => {
+		const { go, user } = await signedIn(
+			["query:read", "error_tracking:write", "feature_flag:write", "token:write"],
+			["shop"],
+		);
+		const changed = await go(`/v0/error_tracking/issues/${ISSUE}`, patch({ status: "resolved" }));
+		expect(changed.status).toBe(200);
+		expect(changed.headers.get("cache-control")).toBe("no-store");
+		expect(changed.headers.getSetCookie()).toEqual([]);
+		const { received } = (await changed.json()) as Echo;
+		expect(received).toMatchObject({
+			method: "PATCH",
+			path: `/v0/error_tracking/issues/${ISSUE}`,
+			project: "shop",
+			type: "application/json",
+			body: JSON.stringify({ status: "resolved" }),
+		});
+		const claims = await verified(received.token);
+		expect(claims).toMatchObject({
+			sub: user.id,
+			purpose: "app_change",
+			scope: "error_tracking:write feature_flag:write",
+			projects: ["shop"],
+		});
+		expect((claims.exp as number) - (claims.iat as number)).toBe(300);
+		for (const [path, body] of [
+			[`/v0/error_tracking/issues/${ISSUE}/diagnosis`, {}],
+			["/v0/flags/new-checkout/enable", { expected_version: 3 }],
+			["/v0/flags/new-checkout/disable", { reason: "it broke checkout" }],
+		] as const) {
+			const sent = await go(path, post(body, same));
+			expect(sent.status, path).toBe(200);
+			expect(((await sent.json()) as Echo).received).toMatchObject({
+				method: "POST",
+				path,
+				body: JSON.stringify(body),
+			});
+		}
+		// Full access goes where the person's role has it.
+		const owner = await signedIn(["admin"]);
+		const full = await owner.go("/v0/flags/new-checkout/enable", post({}, same));
+		const scope = String((await verified(((await full.json()) as Echo).received.token)).scope);
+		expect(scope.split(" ").sort()).toEqual([
+			"error_tracking:write",
+			"feature_flag:write",
+			"full_access",
+		]);
+	});
+
+	it("are offered on the page only where the person holds their scope", async () => {
+		const reader = await signedIn(["query:read"]);
+		expect(await (await reader.go("/")).text()).toContain(
+			'<meta name="plovent-changes" content="none" />',
+		);
+		const triager = await signedIn(["query:read", "error_tracking:write"]);
+		expect(await (await triager.go("/")).text()).toContain(
+			'<meta name="plovent-changes" content="error_tracking:write" />',
+		);
+	});
+
+	it("change an issue's status and severity, nothing else, and only from the app's own page", async () => {
+		const { go } = await signedIn(["query:read", "error_tracking:write"]);
+		for (const body of [
+			{ name: "renamed" },
+			{ status: "resolved", description: "x" },
+			{ ids: [ISSUE] },
+			["resolved"],
+		]) {
+			const refused = await go(`/v0/error_tracking/issues/${ISSUE}`, patch(body));
+			expect(refused.status, JSON.stringify(body)).toBe(400);
+		}
+		const toggled = await go("/v0/flags/new-checkout/enable", post({ filters: {} }, same));
+		expect(toggled.status).toBe(400);
+		expect(
+			(await go(`/v0/error_tracking/issues/${ISSUE}/diagnosis`, post({ a: 1 }, same))).status,
+		).toBe(400);
+		// Another site's page, by what the browser says or by its origin; a form's body.
+		const elsewhere = await go(
+			`/v0/error_tracking/issues/${ISSUE}`,
+			patch({ status: "resolved" }, { "sec-fetch-site": "cross-site" }),
+		);
+		expect(elsewhere.status).toBe(403);
+		for (const origin of ["https://elsewhere.example", "null"]) {
+			const refused = await go("/v0/flags/new-checkout/enable", post({}, { ...same, origin }));
+			expect(refused.status, origin).toBe(403);
+		}
+		const form = await go("/v0/flags/new-checkout/enable", {
+			method: "POST",
+			headers: { ...same, "content-type": "application/x-www-form-urlencoded" },
+			body: "a=1",
+		});
+		expect(form.status).toBe(415);
+		// Each by its method; nothing else of an issue or a flag.
+		expect((await go(`/v0/error_tracking/issues/${ISSUE}`, post({}, same))).status).toBe(405);
+		expect((await go(`/v0/error_tracking/issues/${ISSUE}/merge`, post({}, same))).status).toBe(404);
+		expect((await go("/v0/flags/new-checkout", patch({ active: true }))).status).toBe(405);
+		expect((await go("/v0/flags/local/enable", post({}, same))).status).toBe(404);
+		// Signed out, told to sign in.
+		const signedOut = await browser()("/v0/flags/new-checkout/enable", post({}, same));
 		expect(signedOut.status).toBe(401);
 	});
 });

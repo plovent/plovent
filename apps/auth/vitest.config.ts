@@ -393,16 +393,19 @@ async function approvalsStandIn(request: Request, path: string): Promise<Respons
 }
 
 /**
- * The API, as the app asks it (`src/app.ts`): its own token alone, and what
+ * The API, as the app asks it (`src/app.ts`, and its changes, `src/changes.ts`): its own tokens alone, and what
  * the call carried, echoed for the tests; a question of kind `busy`, the API
  * busy, as it says so.
  */
 async function appStandIn(request: Request, url: URL): Promise<Response> {
 	const claims = claimsOf(request);
-	if (claims?.purpose !== "app" || claims.aud !== "https://mcp.test/v0") {
+	if (
+		(claims?.purpose !== "app" && claims?.purpose !== "app_change") ||
+		claims.aud !== "https://mcp.test/v0"
+	) {
 		return Response.json({ detail: "not the app's token" }, { status: 401 });
 	}
-	const body = request.method === "POST" ? await request.text() : null;
+	const body = request.method === "GET" ? null : await request.text();
 	if (body?.includes('"busy"')) {
 		return Response.json({ detail: "busy" }, { status: 503, headers: { "retry-after": "2" } });
 	}
@@ -619,7 +622,7 @@ async function recordingsStandIn(request: Request, url: URL): Promise<Response> 
 const PUBLIC = await buildPlayer();
 writeFileSync(
 	`${PUBLIC}/index.html`,
-	`<!doctype html><html><head><meta name="plovent-api" content="" /><meta name="plovent-deployment" content="" /><meta name="plovent-sign-in" content="" /><meta name="plovent-account" content="" /><script type="module" src="/_app/index.js"></script></head><body><div id="app"></div></body></html>`,
+	`<!doctype html><html><head><meta name="plovent-api" content="" /><meta name="plovent-deployment" content="" /><meta name="plovent-sign-in" content="" /><meta name="plovent-account" content="" /><meta name="plovent-changes" content="" /><script type="module" src="/_app/index.js"></script></head><body><div id="app"></div></body></html>`,
 );
 
 export default defineConfig(async () => ({
@@ -645,6 +648,9 @@ export default defineConfig(async () => ({
 						const path = new URL(request.url).pathname;
 						// The app's calls (`src/app.ts`), by their token.
 						if (claimsOf(request)?.purpose === "app")
+							return appStandIn(request, new URL(request.url));
+						// The app's changes (`src/changes.ts`), by theirs: echoed as its calls are.
+						if (claimsOf(request)?.purpose === "app_change")
 							return appStandIn(request, new URL(request.url));
 						// The app's proxy secrets (`src/proxy-secrets.ts`), by theirs.
 						if (claimsOf(request)?.purpose === "proxy_secrets")

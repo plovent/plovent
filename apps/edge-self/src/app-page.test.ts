@@ -13,8 +13,10 @@ import { describe, expect, it } from "vitest";
 import { handleApi, MemoryTokenStore } from "@plovent/api";
 import type { OAuthResource } from "@plovent/mcp";
 import {
+	appChangerOf,
 	appViewerOf,
 	forApp,
+	forAppChange,
 	forAuthWorker,
 	forProxySecrets,
 	proxySecretKeeperOf,
@@ -54,6 +56,7 @@ const asked = (bearer: string) =>
 	new Request(`${API}/query`, { method: "POST", headers: { authorization: `Bearer ${bearer}` } });
 
 const APP = { purpose: "app", name: "Ada", scope: "query:read person:read" };
+const ISSUE = "0190f3c4-5d6e-7f80-9a1b-2c3d4e5f6a7b";
 
 describe("the app's token", () => {
 	it("is a person reading, limited, in their projects", async () => {
@@ -103,6 +106,7 @@ describe("the app's token", () => {
 			["GET", "/v0/experiments"],
 			["GET", "/v0/experiments/12"],
 			["GET", "/v0/experiments/12/results"],
+			["GET", `/v0/error_tracking/issues/${ISSUE}/diagnosis`],
 		] as const) {
 			expect(forApp(method, path), `${method} ${path}`).toBe(true);
 		}
@@ -195,6 +199,13 @@ describe("a person's side, at this Worker's address", () => {
 		expect(ask("/v0/tokens", { ...same, authorization: "Bearer prc_x" })).toBe(false);
 		expect(ask("/v0/tokens", same, "PATCH")).toBe(false);
 		expect(ask("/v0/tokens")).toBe(false);
+		// And its changes, the same way.
+		expect(ask(`/v0/error_tracking/issues/${ISSUE}`, same, "PATCH")).toBe(true);
+		expect(ask("/v0/flags/new-checkout/enable", same, "POST")).toBe(true);
+		expect(
+			ask("/v0/flags/new-checkout/enable", { ...same, authorization: "Bearer phx_x" }, "POST"),
+		).toBe(false);
+		expect(ask(`/v0/error_tracking/issues/${ISSUE}`, {}, "PATCH")).toBe(false);
 	});
 
 	it("is never an SDK's: ingest, flags, posthog-js's scripts", () => {
@@ -305,5 +316,113 @@ describe("the app's token for proxy secrets", () => {
 		expect(other.status).toBe(403);
 		expect(((await other.json()) as { code: string }).code).toBe("proxy_secrets_only");
 		expect((await ask("GET", "/v0")).status).toBe(403);
+	});
+});
+
+const CHANGER = {
+	purpose: "app_change",
+	name: "Ada",
+	scope: "error_tracking:write feature_flag:write",
+};
+
+describe("the app's token for changes", () => {
+	const at = (bearer: string, method = "PATCH", path = `/v0/error_tracking/issues/${ISSUE}`) =>
+		new Request(`https://plovent.example.test${path}`, {
+			method,
+			headers: { authorization: `Bearer ${bearer}` },
+		});
+
+	it("is a person changing issues and flags, held to the agent policy without full access", async () => {
+		const claimed = await token({
+			...CHANGER,
+			scope: "error_tracking:write feature_flag:write token:write query:read *",
+			projects: ["shop", 7],
+		});
+		expect(await appChangerOf(at(claimed), oauth)).toEqual({
+			id: "oauth:u1",
+			label: "Ada",
+			scopes: ["error_tracking:write", "feature_flag:write"],
+			template: "agent",
+			limited: true,
+			projects: ["shop"],
+		});
+		const full = await token({ ...CHANGER, scope: "feature_flag:write full_access" });
+		expect(await appChangerOf(at(full), oauth)).toMatchObject({
+			scopes: ["feature_flag:write"],
+			template: "full_access",
+			limited: false,
+		});
+	});
+
+	it("is no other token: the app's reading one, proxy secrets', an access token's", async () => {
+		const refused = [
+			await token(APP),
+			await token(KEEPER, { audience: `${API}/tokens` }),
+			await token(CHANGER, { audience: RESOURCE }),
+			await token(CHANGER, { audience: `${API}/tokens` }),
+			await token({ ...CHANGER, purpose: "approval" }),
+			await token(CHANGER, { key: other.privateKey }),
+			await token(CHANGER, { seconds: -60 }),
+		];
+		for (const bearer of refused) expect(await appChangerOf(at(bearer), oauth)).toBeNull();
+		// Nor is it the app's reading token.
+		expect(await appViewerOf(asked(await token(CHANGER)), oauth)).toBeNull();
+	});
+
+	it("is taken on an issue's status, severity and diagnosis and a flag's on or off, and nowhere else", () => {
+		for (const [method, path] of [
+			["PATCH", `/v0/error_tracking/issues/${ISSUE}`],
+			["POST", `/v0/error_tracking/issues/${ISSUE}/diagnosis`],
+			["POST", "/v0/flags/new-checkout/enable"],
+			["POST", "/v0/flags/new-checkout/disable"],
+		] as const) {
+			expect(forAppChange(method, path), `${method} ${path}`).toBe(true);
+		}
+		for (const [method, path] of [
+			["GET", `/v0/error_tracking/issues/${ISSUE}`],
+			["DELETE", `/v0/error_tracking/issues/${ISSUE}`],
+			["PATCH", "/v0/error_tracking/issues/not-an-id"],
+			["POST", `/v0/error_tracking/issues/${ISSUE}/merge`],
+			["POST", `/v0/error_tracking/issues/${ISSUE}/split`],
+			["POST", "/v0/error_tracking/issues/bulk"],
+			["GET", `/v0/error_tracking/issues/${ISSUE}/diagnosis`],
+			["PATCH", "/v0/error_tracking/diagnosis_config"],
+			["PATCH", "/v0/flags/new-checkout"],
+			["DELETE", "/v0/flags/new-checkout"],
+			["POST", "/v0/flags/new-checkout/rollout"],
+			["POST", "/v0/flags/local/enable"],
+			["GET", "/v0/flags/new-checkout/enable"],
+			["POST", "/v0/experiments/12/launch"],
+		] as const) {
+			expect(forAppChange(method, path), `${method} ${path}`).toBe(false);
+		}
+	});
+
+	it("asks the API what the person's writes allow: a suppression held for a person, a flag write past its scope refused", async () => {
+		const ask = async (claims: JWTPayload, method: string, path: string, body: unknown) => {
+			const caller = await appChangerOf(at(await token(claims), method, path), oauth);
+			return (await handleApi(
+				new Request(`https://plovent.example.test${path}`, {
+					method,
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify(body),
+				}),
+				{ ADMIN_TOKEN: "admin-for-tests", PROJECT_ID: "p1" },
+				{ caller: caller ?? undefined },
+			)) as Response;
+		};
+		const suppressed = await ask(CHANGER, "PATCH", `/v0/error_tracking/issues/${ISSUE}`, {
+			status: "suppressed",
+		});
+		expect(suppressed.status).toBe(403);
+		expect(((await suppressed.json()) as { code: string }).code).not.toBe("missing_scope");
+		const flag = await ask(
+			{ ...CHANGER, scope: "error_tracking:write" },
+			"POST",
+			"/v0/flags/new-checkout/enable",
+			{},
+		);
+		expect(flag.status).toBe(403);
+		expect(((await flag.json()) as { code: string }).code).toBe("missing_scope");
 	});
 });
