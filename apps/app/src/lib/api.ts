@@ -134,16 +134,18 @@ async function call<T>(
 		credentials: "same-origin",
 		signal,
 	});
-	// A sign-in that lapsed: signed in again, and back here.
-	if (response.status === 401 && SIGN_IN) {
-		location.assign(
-			`${SIGN_IN}?${new URLSearchParams({ next: `${location.pathname}${location.search}` })}`,
-		);
-	}
 	if (!response.ok) {
 		const error = (await response.json().catch(() => null)) as v.InferOutput<
 			typeof ErrorBody
 		> | null;
+		// A sign-in that lapsed, as the auth Worker says one did: signed in again, and back here.
+		// Any other 401 is a call the deployment takes no session for, an error on this page,
+		// never a sign-out: one such read sent every visit to the Funnels page back to sign in.
+		if (response.status === 401 && SIGN_IN && error?.code === "not_signed_in") {
+			location.assign(
+				`${SIGN_IN}?${new URLSearchParams({ next: `${location.pathname}${location.search}` })}`,
+			);
+		}
 		throw new ApiError(response.status, error);
 	}
 	if (response.status === 204) return undefined as T;

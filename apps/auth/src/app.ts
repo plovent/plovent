@@ -162,6 +162,9 @@ const CALLS: ReadonlyArray<[RegExp, string]> = [
 	[/^\/experiments(\/[A-Za-z0-9_-]+(\/results)?)?$/, "GET"],
 	// An issue's AI diagnosis, read.
 	[/^\/error_tracking\/issues\/[0-9a-fA-F-]{36}\/diagnosis$/, "GET"],
+	// The pickers' event names, the charts' annotations and the bot audit: missing, the API
+	// answered each 401 with no token, and the page took it for a sign-in that lapsed.
+	[/^\/(events|annotations|bots)$/, "GET"],
 ];
 
 /** One of the page's calls, asked of the API as the person. */

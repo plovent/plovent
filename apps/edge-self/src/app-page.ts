@@ -7,7 +7,8 @@
  * The app's own calls: the auth Worker signs a person in and, for each call the app makes, a token for
  * these routes alone, five minutes long, `purpose: "app"`, its audience
  * `/v0`, carrying the person's reads. It opens discovery (`GET /v0`), the
- * questions (`POST /v0/query`), and reading flags and experiments (`APP_READS`),
+ * questions (`POST /v0/query`), and reading flags, experiments, event names,
+ * annotations and the bot audit (`APP_READS`),
  * and nothing else, whatever else it claims.
  * No access token opens these as the person's, as with the recordings pages'
  * (`recordings-page.ts`).
@@ -38,6 +39,7 @@ export const APP_READS: readonly RegExp[] = [
 	/^\/v0\/flags(\/(?!local(\/|$))[A-Za-z0-9_-]+(\/activity)?)?$/,
 	/^\/v0\/experiments(\/[A-Za-z0-9_-]+(\/results)?)?$/,
 	/^\/v0\/error_tracking\/issues\/[0-9a-fA-F-]{36}\/diagnosis$/,
+	/^\/v0\/(events|annotations|bots)$/,
 ];
 
 const ISSUE = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";

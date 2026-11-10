@@ -233,6 +233,19 @@ describe("the app's calls", () => {
 			{ headers: { "sec-fetch-site": "same-origin" } },
 		);
 		expect(((await diagnosis.json()) as Echo).received).toMatchObject({ method: "GET" });
+		// The pickers' event names, the charts' annotations and the bot audit, their questions kept.
+		for (const path of [
+			"/v0/events?exclude_hidden=true&limit=500",
+			"/v0/annotations?date_from=2026-11-01",
+			"/v0/bots?date_from=2026-11-01",
+		]) {
+			const read = await go(path, { headers: { "sec-fetch-site": "same-origin" } });
+			expect(((await read.json()) as Echo).received, path).toMatchObject({
+				method: "GET",
+				path,
+			});
+		}
+		expect((await go("/v0/annotations", post({ content: "x" }))).status).toBe(405);
 		expect((await go("/v0/query")).status).toBe(405);
 		expect((await go("/v0", post({}))).status).toBe(405);
 		const long = await go("/v0/query", post({ kind: "trend", pad: "x".repeat(70_000) }));

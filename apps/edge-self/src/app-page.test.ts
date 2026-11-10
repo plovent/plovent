@@ -107,6 +107,9 @@ describe("the app's token", () => {
 			["GET", "/v0/experiments/12"],
 			["GET", "/v0/experiments/12/results"],
 			["GET", `/v0/error_tracking/issues/${ISSUE}/diagnosis`],
+			["GET", "/v0/events"],
+			["GET", "/v0/annotations"],
+			["GET", "/v0/bots"],
 		] as const) {
 			expect(forApp(method, path), `${method} ${path}`).toBe(true);
 		}
@@ -126,6 +129,9 @@ describe("the app's token", () => {
 			["POST", "/v0/mcp"],
 			["GET", "/v0/recordings/s1"],
 			["POST", "/v0/query/x"],
+			["POST", "/v0/annotations"],
+			["GET", "/v0/events/signed_up"],
+			["GET", "/v0/properties"],
 		] as const) {
 			expect(forApp(method, path), `${method} ${path}`).toBe(false);
 		}
