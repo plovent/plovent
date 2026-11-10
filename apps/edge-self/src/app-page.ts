@@ -8,15 +8,17 @@
  * these routes alone, five minutes long, `purpose: "app"`, its audience
  * `/v0`, carrying the person's reads. It opens discovery (`GET /v0`), the
  * questions (`POST /v0/query`), and reading flags, experiments, event names,
- * annotations and the bot audit (`APP_READS`),
+ * annotations, the bot audit, people and cohorts (`APP_READS`),
  * and nothing else, whatever else it claims.
  * No access token opens these as the person's, as with the recordings pages'
  * (`recordings-page.ts`).
  *
- * The app's changes: an issue's status, severity and diagnosis, and a flag
- * turned on or off (`APP_CHANGES`), with a token of their own, `purpose:
+ * The app's changes: an issue's status, severity and diagnosis, a flag
+ * turned on or off, cohorts and a static one's people, and a person erased
+ * (`APP_CHANGES`), with a token of their own, `purpose:
  * "app_change"`, its audience `/v0`, carrying the person's
- * `error_tracking:write` and `feature_flag:write` where they hold them, and
+ * `error_tracking:write`, `feature_flag:write`, `cohort:write` and
+ * `person:write` where they hold them, and
  * full access where their role has it: without it, the project's agent
  * policy holds them as it does an assistant they signed in (`appChangerOf`).
  *
@@ -49,7 +51,13 @@ export const forAppChange = (method: string, pathname: string): boolean => {
 };
 
 /** What the app's changes' token may carry, as the auth Worker makes it (`apps/auth/src/changes.ts`). */
-const CHANGE_SCOPES = ["error_tracking:write", "feature_flag:write"] as const;
+const CHANGE_SCOPES = [
+	"error_tracking:write",
+	"feature_flag:write",
+	// Cohorts and a static one's people; a person erased, confirmed on the page.
+	"cohort:write",
+	"person:write",
+] as const;
 
 /** The routes the app calls: discovery, the questions, and its reads (`@plovent/api/app-calls`). */
 export const forApp = (method: string, pathname: string): boolean => {

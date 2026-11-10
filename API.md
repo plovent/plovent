@@ -12868,6 +12868,14 @@ each issue's latest occurrence was.
   later rather than store it unchecked. Without `ERASURE_QUEUE`, nothing is
   marked **[built]**.
 
+**In the app** **[built]**, since 2026-11-10: a person's page (People, §9)
+offers erasure only to a person whose cap holds `person:write`, which only
+a cap holding everything does (§9), and sends it only once they type
+`erase`: by the person's first distinct id, through the app's change path
+(`POST /v0/persons/erase`, the body's `distinct_id` alone). It then says
+what this answered: the ids erased, the events hidden, the recording blocks
+deleted, its `note` and its `external` copies.
+
 ### 7.5 `GET /v0/erasures` and `POST /v0/erasures/run` **[built]**
 
 Both need `person:write`, and both reach the token's own projects alone
@@ -13404,6 +13412,28 @@ failed has left Access out, so it is not kept.
   token, where the token holds them; someone Access lets in, where
   `ACCESS_SCOPES` or their group gives them. An account made before then
   holds neither until it is made again, as with the later writes above.
+- **Erasure in the app**, since 2026-11-10: `person:write`, which OAuth
+  never offers and no account is given by name, is held by a cap holding
+  everything (full access and both of the app's own writes: the owner's,
+  `admin`'s, one signed in as a `*` token), so that they erase a person from
+  the person's page (§7.4). Nobody else erases anyone from the app.
+- **What the app calls** is one list, `packages/api/src/app-calls.ts`, which
+  the app's test, the auth Worker and edge-self all read. Its reads, with a
+  token of the person's reads (`purpose: "app"`), are discovery, the
+  questions, flags, experiments, an issue's diagnosis, event names,
+  annotations and the bot audit, and since 2026-11-10 people
+  (`GET /v0/persons?distinct_id=`, `GET /v0/persons/{id}`) and cohorts
+  (`GET /v0/cohorts`, `/v0/cohorts/{id}`, `/v0/cohorts/{id}/persons`). Its
+  changes, with a token of their own (`purpose: "app_change"`) carrying of
+  `error_tracking:write`, `feature_flag:write`, `cohort:write`,
+  `person:write` and full access what the person holds, are an issue's
+  status, severity and diagnosis, a flag on or off, and since 2026-11-10 a
+  cohort made (`name`, `description`, `filters`, `is_static`), changed
+  (`name`, `description`, `filters`) or deleted, a static cohort's people
+  added or taken out (`person_ids`, `distinct_ids`), and a person erased
+  (`distinct_id`): each by its method and path, its body's fields those
+  alone. A cohort's change is held to the project's agent policy as any
+  limited credential's is (§5.45) unless the person's role has full access.
 - **Each person acts on projects** in a deployment of several (§3.2),
   carried in every token as its `projects` claim **[built]**, 2026-10-04:
   - signed in as an API token: that token's projects;

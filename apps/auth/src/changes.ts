@@ -7,9 +7,16 @@
  * - `POST /v0/error_tracking/issues/{id}/diagnosis`: an issue diagnosed again.
  * - `POST /v0/flags/{key}/enable` and `…/disable`: a flag turned on or off,
  *   with a version it expects and a reason where the page sends them.
+ * - `POST /v0/cohorts`, `PATCH` and `DELETE /v0/cohorts/{id}`, and
+ *   `POST /v0/cohorts/{id}/persons` and `…/persons/remove`: a cohort made,
+ *   renamed, redefined or deleted, and a static one's people, with
+ *   `cohort:write`.
+ * - `POST /v0/persons/erase`: a person erased, with `person:write`, which
+ *   only a cap holding everything holds (`capOf`), confirmed on the page.
  * - A token of its own for each call: five minutes long, its audience `/v0`,
  *   `purpose: "app_change"`, carrying of `error_tracking:write`,
- *   `feature_flag:write` and `full_access` what the person holds, and their
+ *   `feature_flag:write`, `cohort:write`, `person:write` and `full_access`
+ *   what the person holds, and their
  *   projects. The API takes it on these routes alone
  *   (`apps/edge-self/src/app-page.ts`), as the person: held to the
  *   project's agent policy unless their role has full access, as an
@@ -21,7 +28,7 @@
  *   while it lasts.
  */
 
-import { APP_CHANGES } from "@plovent/api/app-calls";
+import { APP_CHANGES, callAt } from "@plovent/api/app-calls";
 import { type Auth, BASE_PATH, tokenFinder } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { notSetUp } from "./owner-link.ts";
@@ -34,7 +41,15 @@ const TOKEN_SECONDS = 300;
 const MAX_BODY = 4 * 1024;
 
 /** What a change's token may carry, each only where the person holds it. */
-export const CHANGE_SCOPES = ["error_tracking:write", "feature_flag:write", FULL] as const;
+export const CHANGE_SCOPES = [
+	"error_tracking:write",
+	"feature_flag:write",
+	FULL,
+	// Cohorts made, changed and deleted, and a static one's people (FLAGS.md §5).
+	"cohort:write",
+	// A person erased (API.md §7.4): only a cap holding everything holds it (`capOf`).
+	"person:write",
+] as const;
 
 /** The change a route under `/v0` is, by its path (`@plovent/api/app-calls`): undefined where it is none. */
 const changeAt = (route: string) => APP_CHANGES.find((change) => change.path.test(route));
@@ -97,7 +112,8 @@ export async function change(
 	auth: Auth,
 	route: string,
 ): Promise<Response> {
-	const asked = changeAt(route);
+	// By its method where a path has several (a cohort's PATCH and DELETE), else by its path alone.
+	const asked = callAt(APP_CHANGES, request.method, route) ?? changeAt(route);
 	if (!asked) return refusal(404, "not_found", "The app changes nothing here");
 	if (request.method !== asked.method) {
 		return new Response(null, { status: 405, headers: { allow: asked.method } });

@@ -110,8 +110,22 @@ describe("the app's token", () => {
 			["GET", "/v0/events"],
 			["GET", "/v0/annotations"],
 			["GET", "/v0/bots"],
+			["GET", "/v0/persons"],
+			["GET", `/v0/persons/${ISSUE}`],
+			["GET", "/v0/cohorts"],
+			["GET", "/v0/cohorts/12"],
+			["GET", "/v0/cohorts/12/persons"],
 		] as const) {
 			expect(forApp(method, path), `${method} ${path}`).toBe(true);
+		}
+		// Never erasure's reads, nor a person's events' route: the app asks the events question.
+		for (const [method, path] of [
+			["GET", "/v0/persons/erase"],
+			["GET", `/v0/persons/${ISSUE}/events`],
+			["GET", "/v0/erasures"],
+			["POST", "/v0/cohorts"],
+		] as const) {
+			expect(forApp(method, path), `${method} ${path}`).toBe(false);
 		}
 		for (const [method, path] of [
 			["POST", "/v0"],
@@ -402,6 +416,37 @@ describe("the app's token for changes", () => {
 		] as const) {
 			expect(forAppChange(method, path), `${method} ${path}`).toBe(false);
 		}
+	});
+
+	it("is taken on cohorts, a static one's people and erasing a person, carrying those writes", async () => {
+		for (const [method, path] of [
+			["POST", "/v0/cohorts"],
+			["PATCH", "/v0/cohorts/12"],
+			["DELETE", "/v0/cohorts/12"],
+			["POST", "/v0/cohorts/12/persons"],
+			["POST", "/v0/cohorts/12/persons/remove"],
+			["POST", "/v0/persons/erase"],
+		] as const) {
+			expect(forAppChange(method, path), `${method} ${path}`).toBe(true);
+		}
+		for (const [method, path] of [
+			["GET", "/v0/cohorts/12"],
+			["POST", "/v0/cohorts/12"],
+			["DELETE", "/v0/cohorts/0"],
+			["POST", "/v0/cohorts/12/duplicate"],
+			["DELETE", `/v0/persons/${ISSUE}`],
+			["POST", "/v0/erasures/run"],
+		] as const) {
+			expect(forAppChange(method, path), `${method} ${path}`).toBe(false);
+		}
+		const claimed = await token({
+			...CHANGER,
+			scope: "cohort:write person:write token:write full_access",
+		});
+		expect(await appChangerOf(at(claimed, "DELETE", "/v0/cohorts/12"), oauth)).toMatchObject({
+			scopes: ["cohort:write", "person:write"],
+			template: "full_access",
+		});
 	});
 
 	it("asks the API what the person's writes allow: a suppression held for a person, a flag write past its scope refused", async () => {

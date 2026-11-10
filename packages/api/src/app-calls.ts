@@ -32,6 +32,10 @@ export interface AppChange extends AppCall {
 const ISSUE = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 /** A flag's key, never `local`: `/v0/flags/local` is a site's server's feed, its carry key in it. */
 const FLAG = "(?!local(?:/|$))[A-Za-z0-9_-]+";
+/** A person's id, as the person objects make one: never `erase`. */
+const PERSON = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+/** A cohort's id. */
+const COHORT = "[1-9][0-9]{0,15}";
 
 /** What the app reads, with a token carrying the person's reads (`purpose: "app"`). */
 export const APP_READS: readonly AppCall[] = [
@@ -43,12 +47,17 @@ export const APP_READS: readonly AppCall[] = [
 	{ method: "GET", path: new RegExp(`^/error_tracking/issues/${ISSUE}/diagnosis$`) },
 	// The pickers' event names, the charts' annotations and the bot audit.
 	{ method: "GET", path: /^\/(events|annotations|bots)$/ },
+	// People: one by a distinct id (`?distinct_id=`), or by their id (§7.1, §7.2).
+	{ method: "GET", path: new RegExp(`^/persons(/${PERSON})?$`) },
+	// Cohorts, each, and a static one's people (FLAGS.md §5).
+	{ method: "GET", path: new RegExp(`^/cohorts(/${COHORT}(/persons)?)?$`) },
 ];
 
 /**
  * What the app changes, with a token of its own (`purpose: "app_change"`):
  * an issue's status or severity, an issue diagnosed again, and a flag turned
- * on or off.
+ * on or off; a cohort made, changed or deleted, and a static one's people
+ * added and taken out; and a person erased (§7.4).
  */
 export const APP_CHANGES: readonly AppChange[] = [
 	{
@@ -62,6 +71,19 @@ export const APP_CHANGES: readonly AppChange[] = [
 		path: new RegExp(`^/flags/${FLAG}/(enable|disable)$`),
 		fields: ["expected_version", "reason"],
 	},
+	{ method: "POST", path: /^\/cohorts$/, fields: ["name", "description", "filters", "is_static"] },
+	{
+		method: "PATCH",
+		path: new RegExp(`^/cohorts/${COHORT}$`),
+		fields: ["name", "description", "filters"],
+	},
+	{ method: "DELETE", path: new RegExp(`^/cohorts/${COHORT}$`), fields: [] },
+	{
+		method: "POST",
+		path: new RegExp(`^/cohorts/${COHORT}/persons(/remove)?$`),
+		fields: ["person_ids", "distinct_ids"],
+	},
+	{ method: "POST", path: /^\/persons\/erase$/, fields: ["distinct_id"] },
 ];
 
 /**

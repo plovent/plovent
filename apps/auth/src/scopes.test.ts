@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { changesOf } from "./changes.ts";
-import { APP_WRITES, CAP_SCOPES, capOf, FULL } from "./scopes.ts";
+import { APP_WRITES, CAP_SCOPES, capOf, FULL, oauthScopes } from "./scopes.ts";
 
 describe("a person's cap as it stands today", () => {
 	// The owner's, as an older deployment stored it: everything there was, before error_tracking:write.
@@ -12,7 +12,18 @@ describe("a person's cap as it stands today", () => {
 			"error_tracking:write",
 			"feature_flag:write",
 			FULL,
+			"cohort:write",
+			"person:write",
 		]);
+	});
+
+	it("holds erasure only where it holds everything", () => {
+		const editor = ["query:read", "cohort:write", "feature_flag:write", FULL].join(" ");
+		expect(changesOf({ scopes: editor })).toEqual(["feature_flag:write", FULL, "cohort:write"]);
+		expect(capOf(`query:read ${APP_WRITES.join(" ")}`)).not.toContain("person:write");
+		// Never named for a cap: only holding everything gives it.
+		expect(oauthScopes(["person:write"]).unknown).toEqual(["person:write"]);
+		expect(oauthScopes(["admin"]).scopes).not.toContain("person:write");
 	});
 
 	it("holds only what it was given otherwise", () => {

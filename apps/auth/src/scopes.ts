@@ -37,8 +37,15 @@ export const SCOPES: readonly string[] = [...API_SCOPES, FULL, OFFLINE];
  */
 export const APP_WRITES: readonly Scope[] = ["token:write", "project:write"];
 
-/** What a cap may hold: OAuth's, and the app's own writes. */
-export const CAP_SCOPES: readonly string[] = [...SCOPES, ...APP_WRITES];
+/**
+ * Erasing a person (API.md §7.4), from the app, confirmed on the person's
+ * page: held only by a cap holding everything (`capOf`), as the owner's
+ * and `admin`'s do; never named for a cap, nor granted to an assistant.
+ */
+export const ERASE: Scope = "person:write";
+
+/** What a cap may hold: OAuth's, the app's own writes, and, holding everything, erasure. */
+export const CAP_SCOPES: readonly string[] = [...SCOPES, ...APP_WRITES, ERASE];
 
 /** The app's own writes a Plovent token's grants cover: `*`, or each by name. */
 export const appWritesOf = (grants: readonly string[]): Scope[] =>

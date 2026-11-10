@@ -431,11 +431,43 @@ describe("the app's changes", () => {
 		const owner = await signedIn(["admin"]);
 		const full = await owner.go("/v0/flags/new-checkout/enable", post({}, same));
 		const scope = String((await verified(((await full.json()) as Echo).received.token)).scope);
+		// And erasure only where it holds everything, as `admin` does.
 		expect(scope.split(" ").sort()).toEqual([
+			"cohort:write",
 			"error_tracking:write",
 			"feature_flag:write",
 			"full_access",
+			"person:write",
 		]);
+	});
+
+	it("make, change and delete cohorts and a static one's people, each by its method, and erase a person", async () => {
+		const { go } = await signedIn(["query:read", "cohort:write"], ["shop"]);
+		const del = (headers: Record<string, string> = same) => ({
+			...post({}, headers),
+			method: "DELETE",
+		});
+		for (const [path, init, method] of [
+			["/v0/cohorts", post({ name: "Pro", filters: null, is_static: true }, same), "POST"],
+			["/v0/cohorts/12", patch({ name: "Pro customers", description: "" }), "PATCH"],
+			["/v0/cohorts/12", del(), "DELETE"],
+			["/v0/cohorts/12/persons", post({ distinct_ids: ["anon-1"] }, same), "POST"],
+			["/v0/cohorts/12/persons/remove", post({ person_ids: [ISSUE] }, same), "POST"],
+			["/v0/persons/erase", post({ distinct_id: "anon-1" }, same), "POST"],
+		] as const) {
+			const sent = await go(path, init);
+			expect(sent.status, `${method} ${path}`).toBe(200);
+			const { received } = (await sent.json()) as Echo;
+			expect(received).toMatchObject({ method, path });
+			// The person's cohort write, and no erasure: their cap doesn't hold everything.
+			expect((await verified(received.token)).scope, path).toBe("cohort:write");
+		}
+		// Nothing else of a cohort or a person.
+		expect((await go("/v0/cohorts", post({ name: "Pro", count: 3 }, same))).status).toBe(400);
+		expect((await go("/v0/cohorts/12", patch({ is_static: true }))).status).toBe(400);
+		expect((await go("/v0/cohorts/12/duplicate", post({}, same))).status).toBe(404);
+		expect((await go("/v0/cohorts/12/persons", patch({}))).status).toBe(405);
+		expect((await go("/v0/persons/erase", post({ person_id: ISSUE }, same))).status).toBe(400);
 	});
 
 	it("are offered on the page only where the person holds their scope", async () => {
