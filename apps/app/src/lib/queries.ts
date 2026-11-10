@@ -6,8 +6,12 @@ import {
 	botAudit,
 	discover,
 	eventsToday,
+	estimateSavedExperiment,
+	experimentActivity,
+	experimentGuardrails,
 	experimentResults,
 	flagActivity,
+	flagGuardrails,
 	getDiagnosis,
 	getExperiment,
 	getFlag,
@@ -17,9 +21,11 @@ import {
 	listExperiments,
 	listEvents,
 	listFlags,
+	listChangeRequests,
 	listProxySecrets,
 	noWayIn,
 	projectNotes,
+	projectWrites,
 	type Question,
 	usage as usageOf,
 } from "./api.ts";
@@ -162,6 +168,57 @@ export const results = (project: string, id: number) =>
 	queryOptions({
 		queryKey: ["experiments", project, id, "results"],
 		queryFn: ({ signal }) => experimentResults(project, id, signal),
+		staleTime: 5 * 60_000,
+	});
+
+/** What guards a flag's widening, and how its last check stood: checked every few minutes. */
+export const flagGuards = (project: string, key: string) =>
+	queryOptions({
+		queryKey: ["flags", project, key, "guardrails"],
+		queryFn: ({ signal }) => flagGuardrails(project, key, signal),
+		staleTime: OBJECTS_STALE_MS,
+	});
+
+export const experimentChanges = (project: string, id: number) =>
+	queryOptions({
+		queryKey: ["experiments", project, id, "activity"],
+		queryFn: ({ signal }) => experimentActivity(project, id, signal),
+		staleTime: OBJECTS_STALE_MS,
+	});
+
+export const experimentGuards = (project: string, id: number) =>
+	queryOptions({
+		queryKey: ["experiments", project, id, "guardrails"],
+		queryFn: ({ signal }) => experimentGuardrails(project, id, signal),
+		staleTime: OBJECTS_STALE_MS,
+	});
+
+/** How long a kept experiment needs: asked of the events, so cached as answers are. */
+export const savedEstimate = (project: string, id: number) =>
+	queryOptions({
+		queryKey: ["experiments", project, id, "estimate"],
+		queryFn: ({ signal }) => estimateSavedExperiment(project, id, {}, signal),
+		staleTime: 5 * 60_000,
+	});
+
+/** The change requests waiting on a flag or an experiment: an agent asks at any time. */
+export const pendingRequests = (
+	project: string,
+	scope: "FeatureFlag" | "Experiment",
+	item: string,
+) =>
+	queryOptions({
+		queryKey: ["approvals", project, scope, item],
+		queryFn: ({ signal }) =>
+			listChangeRequests(project, { scope, item_id: item, status: "pending" }, signal),
+		staleTime: 30_000,
+	});
+
+/** What the project's agent policy holds the person to, where it does: its settings change by hand. */
+export const writes = (project: string) =>
+	queryOptions({
+		queryKey: ["writes", project],
+		queryFn: ({ signal }) => projectWrites(project, signal),
 		staleTime: 5 * 60_000,
 	});
 

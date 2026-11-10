@@ -2,23 +2,44 @@
  * One experiment: what its results say to do, each metric's variants against
  * the control, and how it's set up. Its results are `GET
  * /v0/experiments/{id}/results` (API.md §5.39): asked of the events, with
- * Plovent's verdict on its primary metric.
+ * Plovent's verdict on its primary metric. A person who may change
+ * experiments runs it from here as an agent does (`lifecycle.tsx`): a
+ * draft's estimate and launch, widening by the ladder, pausing, ending and
+ * shipping; its guardrails, its change record with put-backs, and what
+ * waits for approval.
  */
 
+import { Badge } from "@cloudflare/kumo/components/badge";
 import { Link } from "@cloudflare/kumo/components/link";
 import { Table } from "@cloudflare/kumo/components/table";
 import { Stack, Text } from "@plovent/ui";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
 import { Card, Facts, Mono } from "../../components/cards.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
-import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
-import type { Experiment as ExperimentObject } from "../../lib/api.ts";
+import { Asked, Failed, Nothing, Placeholder } from "../../components/states.tsx";
+import {
+	type Experiment as ExperimentObject,
+	type ExperimentResults,
+	mayChange,
+	setExperimentGuardrails,
+} from "../../lib/api.ts";
 import { formatAgo, formatCount, formatMoment } from "../../lib/format.ts";
-import { experiment as experimentQuery, results as resultsQuery } from "../../lib/queries.ts";
+import {
+	experiment as experimentQuery,
+	experimentChanges,
+	experimentGuards,
+	results as resultsQuery,
+	savedEstimate,
+} from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
+import { GuardrailsPanel } from "../changes/guardrails.tsx";
+import { ChangeRecord } from "../changes/record.tsx";
+import { PendingRequests } from "../changes/requests.tsx";
+import { EstimateShown } from "./estimate.tsx";
+import { Lifecycle } from "./lifecycle.tsx";
 import { StatusBadge } from "./status.tsx";
 import { headlineOf, whyOf } from "./verdict.ts";
 
@@ -39,24 +60,45 @@ export function Experiment() {
 	);
 }
 
+/** Reads again everything a change to the experiment can move: its flag's too. */
+function useReread(id: number) {
+	const project = useProject();
+	const queryClient = useQueryClient();
+	return () =>
+		Promise.all([
+			queryClient.invalidateQueries({ queryKey: ["experiments", project.id] }),
+			queryClient.invalidateQueries({ queryKey: ["flags", project.id] }),
+			queryClient.invalidateQueries({ queryKey: ["approvals", project.id] }),
+			queryClient.invalidateQueries({ queryKey: experimentChanges(project.id, id).queryKey }),
+		]);
+}
+
 function ExperimentShown() {
 	const project = useProject();
 	const id = Number(route.useParams().id);
 	const { data: experiment } = useSuspenseQuery(experimentQuery(project.id, id));
+	const reread = useReread(id);
 	return (
 		<>
 			<PageHeader title={experiment.name} up={UP} description={experiment.description ?? undefined}>
+				{experiment.external && <Badge variant="outline">Another service's flag</Badge>}
 				<StatusBadge status={experiment.status} />
 			</PageHeader>
 			<PageBody>
+				<PendingRequests scope="Experiment" item={String(experiment.id)} onDecided={reread} />
 				{experiment.status === "draft" ? (
-					<Card title="Results" wide>
-						<Nothing title="Not started" description="Its results start when it launches." />
+					<Card title="How long it needs" wide>
+						<DraftEstimate experiment={experiment} />
 					</Card>
 				) : (
 					<Asked fallback={<Placeholder height="chart" />}>
 						<Results experiment={experiment} />
 					</Asked>
+				)}
+				{mayChange("experiment:write") && (
+					<Card title={experiment.status === "draft" ? "Launch it" : "Run it"} wide>
+						<Lifecycle experiment={experiment} onChanged={reread} />
+					</Card>
 				)}
 				<Card title="About">
 					<Facts
@@ -82,12 +124,74 @@ function ExperimentShown() {
 							...(experiment.end_date
 								? [{ label: "Ended", value: <When at={experiment.end_date} /> }]
 								: []),
+							...(experiment.external
+								? []
+								: [{ label: "Of the traffic", value: `${experiment.rollout_percentage ?? 100}%` }]),
+							{ label: "Goal", value: metricNames(experiment.metrics) },
+							{ label: "Guardrail metrics", value: metricNames(experiment.metrics_secondary) },
+							{ label: "Runs at most", value: `${experiment.max_duration_days ?? 28} days` },
+							...(experiment.conclusion
+								? [
+										{
+											label: "Concluded",
+											value: [experiment.conclusion, experiment.conclusion_comment]
+												.filter(Boolean)
+												.join(": "),
+										},
+									]
+								: []),
 							...cookielessFact(experiment),
 						]}
 					/>
 				</Card>
+				<Card title="Guardrails">
+					<GuardrailsPanel
+						query={experimentGuards(project.id, experiment.id)}
+						scope="experiment:write"
+						set={(change) => setExperimentGuardrails(project.id, experiment.id, change)}
+						onChanged={reread}
+					/>
+				</Card>
+				<Card title="Changes" wide>
+					<ChangeRecord
+						query={experimentChanges(project.id, experiment.id)}
+						scope="experiment:write"
+						onChanged={reread}
+					/>
+				</Card>
 			</PageBody>
 		</>
+	);
+}
+
+/** Metrics by name, as the experiment keeps them. */
+function metricNames(metrics: ExperimentObject["metrics"]): string {
+	const names = (metrics ?? []).map((metric) => String(metric.name ?? metric.type ?? "A metric"));
+	return names.length ? names.join(", ") : "None";
+}
+
+/** A draft's estimate: its first primary metric over who'd see it now. */
+function DraftEstimate({ experiment }: { experiment: ExperimentObject }) {
+	const project = useProject();
+	const estimate = useQuery({
+		...savedEstimate(project.id, experiment.id),
+		enabled: (experiment.metrics?.length ?? 0) > 0,
+		retry: false,
+	});
+	if (!experiment.metrics?.length)
+		return <Nothing title="No goal yet" description="It needs a primary metric to be sized." />;
+	if (estimate.isPending) return <Placeholder height="list" />;
+	if (estimate.isError)
+		return <Failed error={estimate.error} retry={() => void estimate.refetch()} />;
+	if (!estimate.data.estimate)
+		return <Nothing title="Not estimated" description="Nothing to size it by yet." />;
+	return (
+		<Stack gap="s">
+			<Text variant="small" tone="muted">
+				Nobody sees it until it launches: its results start then.
+			</Text>
+			<EstimateShown estimate={estimate.data.estimate} />
+		</Stack>
 	);
 }
 
@@ -114,13 +218,12 @@ function Results({ experiment }: { experiment: ExperimentObject }) {
 	return (
 		<>
 			{verdict && (
-				<Card title="What it says" wide>
-					<Stack gap="xs">
-						<Text weight="semibold">{headlineOf(verdict)}</Text>
-						<Text variant="small" tone="muted" wrap="pretty">
-							{whyOf(verdict)}
-						</Text>
-					</Stack>
+				<Card
+					title="What it says"
+					wide
+					aside={verdict.final ? <Badge variant="secondary">Final</Badge> : undefined}
+				>
+					<VerdictShown verdict={verdict} />
 				</Card>
 			)}
 			{(data.results as unknown as MetricResult[]).map((metric) => (
@@ -140,6 +243,71 @@ function Results({ experiment }: { experiment: ExperimentObject }) {
 				</Card>
 			))}
 		</>
+	);
+}
+
+type Verdict = NonNullable<ExperimentResults["verdict"]>;
+
+const OUTCOMES: Record<string, string> = {
+	wins: "better",
+	loses: "worse",
+	flat: "ruled out the change it was sized for",
+	open: "not settled",
+	insufficient: "too few yet",
+};
+
+/**
+ * The verdict, said for a person: what to do and why; each variant against
+ * the control, with the effects the data still allow; and every guardrail
+ * a variant made worse, a trade-off that's a person's to decide.
+ */
+function VerdictShown({ verdict }: { verdict: Verdict }) {
+	const variants = verdict.variants as Array<{
+		key: string;
+		outcome: string;
+		delta: number | null;
+		interval: [number, number] | null;
+		exposures: number;
+	}>;
+	const harmed = verdict.harmed as Array<{ name: string; variant: string; delta: number | null }>;
+	const relative = verdict.difference === "relative";
+	const said = (n: number) =>
+		relative ? percent(n) : `${n > 0 ? "+" : ""}${Number(n.toPrecision(3))}`;
+	return (
+		<Stack gap="s">
+			<Text weight="semibold">{headlineOf(verdict)}</Text>
+			<Text variant="small" tone="muted" wrap="pretty">
+				{whyOf(verdict)}
+			</Text>
+			{variants.length > 0 && (
+				<Stack as="ul" gap="2xs">
+					{variants.map((variant) => (
+						<Stack as="li" key={variant.key} gap="2xs">
+							<Text variant="small">
+								<Mono>{variant.key}</Mono>: {OUTCOMES[variant.outcome] ?? variant.outcome}
+								{variant.delta !== null && `, ${said(variant.delta)}`}
+								{variant.interval &&
+									` (the data allow ${said(variant.interval[0])} to ${said(variant.interval[1])})`}
+								{` · ${formatCount(variant.exposures)} exposed`}
+							</Text>
+						</Stack>
+					))}
+				</Stack>
+			)}
+			{harmed.length > 0 && (
+				<Stack gap="2xs">
+					<Text variant="small" weight="medium">
+						Made worse
+					</Text>
+					{harmed.map((harm) => (
+						<Text key={`${harm.name}-${harm.variant}`} variant="small" wrap="pretty">
+							{harm.name}, by <Mono>{harm.variant}</Mono>
+							{harm.delta !== null && `: ${said(harm.delta)}`}
+						</Text>
+					))}
+				</Stack>
+			)}
+		</Stack>
 	);
 }
 

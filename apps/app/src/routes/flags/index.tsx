@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { Flags } from "../../features/flags/flags.tsx";
+import { Flags, FlagsSearch } from "../../features/flags/flags.tsx";
 
-export const Route = createFileRoute("/flags/")({ component: Flags });
+export const Route = createFileRoute("/flags/")({ validateSearch: FlagsSearch, component: Flags });

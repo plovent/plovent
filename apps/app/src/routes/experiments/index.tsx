@@ -1,5 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { Experiments } from "../../features/experiments/experiments.tsx";
+import { Experiments, ExperimentsSearch } from "../../features/experiments/experiments.tsx";
 
-export const Route = createFileRoute("/experiments/")({ component: Experiments });
+export const Route = createFileRoute("/experiments/")({
+	validateSearch: ExperimentsSearch,
+	component: Experiments,
+});

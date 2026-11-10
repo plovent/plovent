@@ -11,7 +11,15 @@
  */
 
 import type {
+	ExperimentEndRequest,
+	ExperimentEstimate,
+	ExperimentEstimateAnswer,
+	ExperimentEstimateRequest,
+	ExperimentMetricDoc,
+	ExperimentRequest,
+	ExperimentShipRequest,
 	SavedExperiment,
+	SavedExperimentEstimateRequest,
 	SavedExperimentList,
 	SavedExperimentResults,
 } from "@plovent/api/experiments";
@@ -19,7 +27,10 @@ import type {
 	Actors,
 	ActorsAnswer,
 	ActivityList,
+	ApprovalAnswer,
 	Bots,
+	ChangeRequest,
+	ChangeRequestList,
 	Cohort,
 	CohortChange,
 	CohortList,
@@ -38,9 +49,14 @@ import type {
 	Events,
 	EventsAnswer,
 	Flag,
+	FlagChange,
 	FlagList,
+	FlagRequest,
+	FlagWriteAnswer,
 	Funnel,
 	FunnelAnswer,
+	GuardrailsAnswer,
+	GuardrailsRequest,
 	IssueDiagnosisAnswer,
 	IssuedToken,
 	Person,
@@ -48,6 +64,7 @@ import type {
 	PersonsAnswer,
 	Recordings,
 	RecordingsAnswer,
+	RevertAnswer,
 	Root,
 	Token,
 	TokenList,
@@ -82,9 +99,19 @@ export const ACCOUNT = meta("plovent-account");
  */
 const CHANGES = meta("plovent-changes");
 
-/** Whether the app offers a change that needs `scope`. */
+/**
+ * Whether the app offers a change that needs `scope`: `full_access` is
+ * deciding change requests, and changing flags and experiments past the
+ * project's agent policy, which holds anyone without it (API.md §5.45).
+ */
 export const mayChange = (
-	scope: "error_tracking:write" | "feature_flag:write" | "cohort:write" | "person:write",
+	scope:
+		| "error_tracking:write"
+		| "feature_flag:write"
+		| "experiment:write"
+		| "cohort:write"
+		| "person:write"
+		| "full_access",
 ) => CHANGES === undefined || CHANGES.split(" ").includes(scope);
 
 export type Discovery = v.InferOutput<typeof Root>;
@@ -272,6 +299,181 @@ export const toggleFlag = (project: string, key: string, on: boolean, expected_v
 		project,
 		body: expected_version === undefined ? {} : { expected_version },
 	});
+
+// ---------------------------------------------------------------------------
+// Flags and experiments changed, as an agent changes them (API.md §5.39, §5.45,
+// the `running-measured-changes` skill): each held to the project's agent
+// policy where the person has no full access, so a change may come back as a
+// change request (202) or a refusal naming every blocker.
+
+export type FlagInput = v.InferInput<typeof FlagRequest>;
+export type FlagEdit = v.InferInput<typeof FlagChange>;
+export type FlagWritten = v.InferOutput<typeof FlagWriteAnswer>;
+export type Reverted = v.InferOutput<typeof RevertAnswer>;
+export type Guardrails = v.InferOutput<typeof GuardrailsAnswer>;
+export type GuardrailsSet = v.InferInput<typeof GuardrailsRequest>;
+export type ChangeRequestObject = v.InferOutput<typeof ChangeRequest>;
+export type Decided = v.InferOutput<typeof ApprovalAnswer>;
+/** A metric as an experiment writes it: the question's (its schema's type leaves its naming out). */
+export type MetricInput = v.InferInput<typeof ExperimentMetricDoc> & {
+	name?: string;
+	goal?: "increase" | "decrease";
+};
+export type ExperimentInput = v.InferInput<typeof ExperimentRequest>;
+export type EstimateInput = v.InferInput<typeof ExperimentEstimateRequest>;
+export type Estimate = v.InferOutput<typeof ExperimentEstimate>;
+export type EstimateAnswer = v.InferOutput<typeof ExperimentEstimateAnswer>;
+export type EndInput = v.InferInput<typeof ExperimentEndRequest>;
+export type ShipInput = v.InferInput<typeof ExperimentShipRequest>;
+/** What a write says of itself besides: why, and whether only to see what it would do. */
+export interface WriteNote {
+	reason?: string;
+	dry_run?: boolean;
+}
+export type Writes = NonNullable<Discovery["writes"]>;
+
+/** Makes a flag (FLAGS.md §5): 201, or a change request. */
+export const createFlag = (project: string, flag: FlagInput) =>
+	call<Changed<FlagObject>>("/flags", { project, body: flag });
+
+/** Changes a flag whole, as it was at `expected_version`: a limited person's is asked of another. */
+export const updateFlag = (project: string, key: string, change: FlagEdit) =>
+	call<Changed<FlagObject>>(`/flags/${encodeURIComponent(key)}`, {
+		project,
+		body: change,
+		method: "PATCH",
+	});
+
+/** Deletes a flag, which frees its key: refused while others depend on it, or an experiment runs on it. */
+export const deleteFlag = (project: string, key: string) =>
+	call<Changed<undefined>>(`/flags/${encodeURIComponent(key)}`, {
+		project,
+		body: {},
+		method: "DELETE",
+	});
+
+/** Sets one rule's rollout, and nothing else of the flag; `dry_run` says what it would do. */
+export const rolloutFlag = (
+	project: string,
+	key: string,
+	rollout: { rollout_percentage: number; rule_id?: string; expected_version?: number } & WriteNote,
+) =>
+	call<Changed<FlagWritten>>(`/flags/${encodeURIComponent(key)}/rollout`, {
+		project,
+		body: rollout,
+	});
+
+/** What guards a flag's widening, and its watch (API.md §5.45). */
+export const flagGuardrails = (project: string, key: string, signal?: AbortSignal) =>
+	call<Guardrails>(`/flags/${encodeURIComponent(key)}/guardrails`, { project, signal });
+
+/** Sets a flag's own guardrails, each field sent replacing its own. */
+export const setFlagGuardrails = (project: string, key: string, set: GuardrailsSet) =>
+	call<Changed<Guardrails>>(`/flags/${encodeURIComponent(key)}/guardrails`, {
+		project,
+		body: set,
+	});
+
+/** Puts a change back, as its entry says it was before; `dry_run` says what it would do. */
+export const revertChange = (project: string, id: number, note: WriteNote & { force?: boolean }) =>
+	call<Changed<Reverted>>(`/activity/${id}/revert`, { project, body: note });
+
+/** The project's change requests on one flag or experiment, newest first (API.md §5.45). */
+export const listChangeRequests = async (
+	project: string,
+	of: { scope: "FeatureFlag" | "Experiment"; item_id: string; status?: "pending" },
+	signal?: AbortSignal,
+) =>
+	(
+		await call<v.InferOutput<typeof ChangeRequestList>>(
+			`/approvals?${new URLSearchParams({ ...of, limit: "50" })}`,
+			{ project, signal },
+		)
+	).requests;
+
+/** Approves a change request: its call made again, as the person, through every check. */
+export const approveChange = (project: string, id: number, note?: string) =>
+	call<Decided>(`/approvals/${id}/approve`, { project, body: note ? { note } : {} });
+
+/** Denies a change request. */
+export const denyChange = (project: string, id: number, note?: string) =>
+	call<Decided>(`/approvals/${id}/deny`, { project, body: note ? { note } : {} });
+
+/**
+ * What the project's agent policy holds the person to, where it holds them:
+ * the ladder's rungs, the ceiling and the dwell (API.md §5.45), and its
+ * guardrails' settings. Its discovery, as the project's.
+ */
+export const projectWrites = async (project: string, signal?: AbortSignal) =>
+	(await call<Discovery>("", { project, signal })).writes ?? null;
+
+/** How long an experiment needs, and whether to run one or a guarded rollout (API.md §5.39). */
+export const estimateExperiment = (project: string, asked: EstimateInput) =>
+	call<EstimateAnswer>("/experiments/estimate", { project, body: asked });
+
+/** How long one kept needs: its own metric, split and rollout unless said. */
+export const estimateSavedExperiment = (
+	project: string,
+	id: number,
+	asked: v.InferInput<typeof SavedExperimentEstimateRequest>,
+	signal?: AbortSignal,
+) => call<EstimateAnswer>(`/experiments/${id}/estimate`, { project, body: asked, signal });
+
+/** Makes an experiment, a draft: 201 with its estimate, or a change request. */
+export const createExperiment = (project: string, experiment: ExperimentInput) =>
+	call<Changed<Experiment>>("/experiments", { project, body: experiment });
+
+/** Launches a draft; `dry_run` answers it as launched, whom its flag would reach and its estimate. */
+export const launchExperiment = (
+	project: string,
+	id: number,
+	asked: { expected_version?: number; dry_run?: boolean },
+) => call<Changed<Experiment>>(`/experiments/${id}/launch`, { project, body: asked });
+
+/** Pauses a running experiment: those its rule targets get the flag's default. */
+export const pauseExperiment = (project: string, id: number, expected_version?: number) =>
+	call<Changed<Experiment>>(`/experiments/${id}/pause`, {
+		project,
+		body: { expected_version },
+	});
+
+/** Resumes a paused one, at the share it had. */
+export const resumeExperiment = (project: string, id: number, expected_version?: number) =>
+	call<Changed<Experiment>>(`/experiments/${id}/resume`, {
+		project,
+		body: { expected_version },
+	});
+
+/** Ends it now, its flag as it is, with a conclusion. */
+export const endExperiment = (project: string, id: number, asked: EndInput) =>
+	call<Changed<Experiment>>(`/experiments/${id}/end`, { project, body: asked });
+
+/** Gives one variant the whole split; `dry_run` says whom it would reach. */
+export const shipVariant = (project: string, id: number, asked: ShipInput) =>
+	call<Changed<Experiment>>(`/experiments/${id}/ship_variant`, { project, body: asked });
+
+/** Sets the share its rule enrolls, its split unchanged; `dry_run` says what it would do. */
+export const rolloutExperiment = (
+	project: string,
+	id: number,
+	rollout: {
+		rollout_percentage: number;
+		expected_version?: number;
+		expected_flag_version?: number;
+	} & WriteNote,
+) => call<Changed<FlagWritten>>(`/experiments/${id}/rollout`, { project, body: rollout });
+
+/** Every change to an experiment, its flag's made through it among them, newest first. */
+export const experimentActivity = (project: string, id: number, signal?: AbortSignal) =>
+	call<Activity>(`/experiments/${id}/activity`, { project, signal });
+
+/** What guards an experiment's widening, and its watch. */
+export const experimentGuardrails = (project: string, id: number, signal?: AbortSignal) =>
+	call<Guardrails>(`/experiments/${id}/guardrails`, { project, signal });
+
+/** Sets an experiment's own guardrails, each field sent replacing its own. */
+export const setExperimentGuardrails = (project: string, id: number, set: GuardrailsSet) =>
+	call<Changed<Guardrails>>(`/experiments/${id}/guardrails`, { project, body: set });
 
 export type ProxySecret = v.InferOutput<typeof Token>;
 export type IssuedProxySecret = v.InferOutput<typeof IssuedToken>;

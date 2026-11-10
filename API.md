@@ -11320,6 +11320,34 @@ and only adds: taking one away or turning them off is a person's
 tools read and set them; the `running-measured-changes` skill (§5.44) walks
 an agent through a measured change.
 
+**In the app** **[built]**, since 2026-11-10: a person takes the same steps
+from the Flags and Experiments screens (`apps/app`), through the auth
+Worker's change path, as the person signed in (`@plovent/api/app-calls`):
+- **Flags:** made (`POST /v0/flags`: `key`, `name`, `filters`, `active`,
+  `evaluation_runtime`), changed whole (`PATCH`, with `expected_version`,
+  and `agent_access`), deleted, a rule's share widened or narrowed by
+  `…/rollout` (`rollout_percentage`, `rule_id`, `expected_version`,
+  `reason`, a `dry_run` shown first), and `…/guardrails` set (`enabled`,
+  `exceptions`, `alerts`).
+- **Experiments:** estimated first (`POST /v0/experiments/estimate`, and a
+  draft's `…/{id}/estimate`, a question, read with the person's reads), made
+  a draft (`POST /v0/experiments`: its name, flag — new, one of the
+  project's, or `external` with its variants and shares — metrics, secondary
+  metrics, rollout, `cookieless`, `max_duration_days` and the effect it is
+  sized for), launched after a dry run, paused, resumed, widened by
+  `…/rollout`, ended with a conclusion or a variant shipped, and its
+  guardrails set; its record and guardrails read.
+- **The record:** a change put back (`POST /v0/activity/{id}/revert`, a dry
+  run first, `force` offered only to full access after `changed_since`).
+- **Change requests:** those waiting on a flag or an experiment listed
+  (`GET /v0/approvals`, `activity_log:read`), and approved or denied with a
+  `note` by a person with full access; anyone else is shown the approval page.
+- Its change token carries `error_tracking:write`, `feature_flag:write`,
+  `experiment:write` and `full_access` where the person holds them: without
+  full access, the agent policy holds them as it holds an agent, and the
+  page says a 202 or a refusal, each blocker with what lifts it, as the API
+  answers it. A change's body is at most 64 KiB.
+
 **Not built:** a
 survey's display conditions other than its flags (its URLs, selectors and
 events), which the policy does not judge; ownership on survey, feature and
