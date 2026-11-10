@@ -21,6 +21,7 @@
  *   while it lasts.
  */
 
+import { APP_CHANGES } from "@plovent/api/app-calls";
 import { type Auth, BASE_PATH, tokenFinder } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { notSetUp } from "./owner-link.ts";
@@ -35,26 +36,8 @@ const MAX_BODY = 4 * 1024;
 /** What a change's token may carry, each only where the person holds it. */
 export const CHANGE_SCOPES = ["error_tracking:write", "feature_flag:write", FULL] as const;
 
-const ISSUE = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
-const FLAG = "(?!local/)[A-Za-z0-9_-]+";
-
-/** Each change the app makes: its route under `/v0`, its method, and the fields its body may name. */
-const CHANGES: ReadonlyArray<{ path: RegExp; method: string; fields: readonly string[] }> = [
-	{
-		path: new RegExp(`^/error_tracking/issues/${ISSUE}$`),
-		method: "PATCH",
-		fields: ["status", "severity"],
-	},
-	{ path: new RegExp(`^/error_tracking/issues/${ISSUE}/diagnosis$`), method: "POST", fields: [] },
-	{
-		path: new RegExp(`^/flags/${FLAG}/(enable|disable)$`),
-		method: "POST",
-		fields: ["expected_version", "reason"],
-	},
-];
-
-/** The change a route under `/v0` is, by its path: undefined where it is none. */
-const changeAt = (route: string) => CHANGES.find((change) => change.path.test(route));
+/** The change a route under `/v0` is, by its path (`@plovent/api/app-calls`): undefined where it is none. */
+const changeAt = (route: string) => APP_CHANGES.find((change) => change.path.test(route));
 
 /**
  * Whether a call is one of the app's changes: its path, by any method but

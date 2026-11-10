@@ -28,6 +28,13 @@
  */
 
 import type { Caller } from "@plovent/api";
+import {
+	APP_CHANGES,
+	APP_PROXY_SECRETS,
+	APP_READS,
+	callAt,
+	routeUnderV0,
+} from "@plovent/api/app-calls";
 import { FULL_ACCESS, READ_SCOPES } from "@plovent/api/scopes";
 import { looksLikeJwt, type OAuthResource, verifyAccessToken } from "@plovent/mcp";
 
@@ -35,44 +42,29 @@ import { looksLikeJwt, type OAuthResource, verifyAccessToken } from "@plovent/mc
  * What the app reads besides: flags and experiments, each, and a flag's
  * changes. Never `/v0/flags/local`, a site's server's feed, its carry key in it.
  */
-export const APP_READS: readonly RegExp[] = [
-	/^\/v0\/flags(\/(?!local(\/|$))[A-Za-z0-9_-]+(\/activity)?)?$/,
-	/^\/v0\/experiments(\/[A-Za-z0-9_-]+(\/results)?)?$/,
-	/^\/v0\/error_tracking\/issues\/[0-9a-fA-F-]{36}\/diagnosis$/,
-	/^\/v0\/(events|annotations|bots)$/,
-];
-
-const ISSUE = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
-
-/**
- * The changes the app makes, each by its method: an issue's status or
- * severity, an issue diagnosed again, and a flag turned on or off.
- */
-export const APP_CHANGES: ReadonlyArray<[string, RegExp]> = [
-	["PATCH", new RegExp(`^/v0/error_tracking/issues/${ISSUE}$`)],
-	["POST", new RegExp(`^/v0/error_tracking/issues/${ISSUE}/diagnosis$`)],
-	["POST", /^\/v0\/flags\/(?!local\/)[A-Za-z0-9_-]+\/(enable|disable)$/],
-];
-
-/** The routes the app changes things on, by their method. */
-export const forAppChange = (method: string, pathname: string): boolean =>
-	APP_CHANGES.some(([m, path]) => m === method && path.test(pathname));
+/** The routes the app changes things on, by their method (`@plovent/api/app-calls`). */
+export const forAppChange = (method: string, pathname: string): boolean => {
+	const route = routeUnderV0(pathname);
+	return route !== null && callAt(APP_CHANGES, method, route) !== undefined;
+};
 
 /** What the app's changes' token may carry, as the auth Worker makes it (`apps/auth/src/changes.ts`). */
 const CHANGE_SCOPES = ["error_tracking:write", "feature_flag:write"] as const;
 
-/** The routes the app calls: discovery, the questions, and its reads. */
-export const forApp = (method: string, pathname: string): boolean =>
-	(method === "GET" && (pathname === "/v0" || APP_READS.some((read) => read.test(pathname)))) ||
-	(method === "POST" && pathname === "/v0/query");
+/** The routes the app calls: discovery, the questions, and its reads (`@plovent/api/app-calls`). */
+export const forApp = (method: string, pathname: string): boolean => {
+	const route = routeUnderV0(pathname);
+	return route !== null && callAt(APP_READS, method, route) !== undefined;
+};
 
 /**
  * The routes the app manages the project's proxy secrets on (API.md §8):
  * listing and issuing them, and revoking one by its id.
  */
-export const forProxySecrets = (method: string, pathname: string): boolean =>
-	(pathname === "/v0/tokens" && (method === "GET" || method === "POST")) ||
-	(method === "DELETE" && /^\/v0\/tokens\/tok_[0-9a-f]{20}$/.test(pathname));
+export const forProxySecrets = (method: string, pathname: string): boolean => {
+	const route = routeUnderV0(pathname);
+	return route !== null && callAt(APP_PROXY_SECRETS, method, route) !== undefined;
+};
 
 /** The auth Worker's own pages and routes. */
 const AUTH_PAGES = new Set([

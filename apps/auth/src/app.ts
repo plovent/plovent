@@ -10,7 +10,7 @@
  *   back.
  * - `GET /v0`, `POST /v0/query`, reading flags, experiments and an issue's
  *   diagnosis are its
- *   calls (`CALLS`), passed to the API as the person, as the recordings pages'
+ *   calls (`APP_READS`, `@plovent/api/app-calls`), passed to the API as the person, as the recordings pages'
  *   are (`recordings.ts`): a token of its own for each call, five minutes
  *   long, its audience `/v0`, `purpose: "app"`, carrying the person's reads
  *   and projects. The API takes it on those routes and nowhere else. The
@@ -22,6 +22,7 @@
  *   tag names the scope.
  */
 
+import { APP_READS } from "@plovent/api/app-calls";
 import { READ_SCOPES } from "@plovent/api/scopes";
 
 import { type Auth, BASE_PATH } from "./auth.ts";
@@ -154,18 +155,6 @@ export async function app(request: Request, env: Env, auth: Auth): Promise<Respo
 }
 
 /** The routes the app asks, and how: discovery, the questions, and reading flags and experiments. */
-const CALLS: ReadonlyArray<[RegExp, string]> = [
-	[/^$/, "GET"],
-	[/^\/query$/, "POST"],
-	// Never `/flags/local`, a site's server's feed, its carry key in it.
-	[/^\/flags(\/(?!local(\/|$))[A-Za-z0-9_-]+(\/activity)?)?$/, "GET"],
-	[/^\/experiments(\/[A-Za-z0-9_-]+(\/results)?)?$/, "GET"],
-	// An issue's AI diagnosis, read.
-	[/^\/error_tracking\/issues\/[0-9a-fA-F-]{36}\/diagnosis$/, "GET"],
-	// The pickers' event names, the charts' annotations and the bot audit: missing, the API
-	// answered each 401 with no token, and the page took it for a sign-in that lapsed.
-	[/^\/(events|annotations|bots)$/, "GET"],
-];
 
 /** One of the page's calls, asked of the API as the person. */
 async function call(request: Request, env: Env, auth: Auth, url: URL): Promise<Response> {
@@ -174,7 +163,8 @@ async function call(request: Request, env: Env, auth: Auth, url: URL): Promise<R
 	if (isProxySecretsCall(route)) return proxySecrets(request, env, auth, route);
 	// Its changes, an issue's and a flag's, with a token of their own (`changes.ts`).
 	if (isChangeCall(request.method, route)) return change(request, env, auth, route);
-	const method = CALLS.find(([path]) => path.test(route))?.[1];
+	// The app's reads (`@plovent/api/app-calls`): any other route is none of the app's.
+	const method = APP_READS.find((read) => read.path.test(route))?.method;
 	if (method === undefined) return refusal("The app asks nothing here", 404);
 	if (request.method !== method) {
 		return new Response(null, { status: 405, headers: { allow: method } });
