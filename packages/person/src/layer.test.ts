@@ -10,7 +10,13 @@ import {
 	startOfHour,
 } from "@plovent/schema";
 import { describe, expect, it } from "vitest";
-import { type CacheEntry, type PersonCache, PersonLayer, type PersonObject } from "./layer.ts";
+import {
+	ATTACH_CONCURRENCY,
+	type CacheEntry,
+	type PersonCache,
+	PersonLayer,
+	type PersonObject,
+} from "./layer.ts";
 import { MemoryPersonObjects } from "./memory.ts";
 
 const PROJECT = "races";
@@ -64,6 +70,7 @@ function world() {
 			new PersonLayer({ objects }).process(PROJECT, distinctId, steps),
 		homeOf: async (distinctId: string) =>
 			memory.describe(await uuid(distinctId)).home?.person_id ?? null,
+		describe: async (distinctId: string) => memory.describe(await uuid(distinctId)),
 		trap: (method: keyof PersonObject, personId: string, before: () => Promise<void>) => {
 			trap = { method, personId, before };
 		},
@@ -203,6 +210,96 @@ describe("PersonLayer, when the world changes mid-merge", () => {
 
 // The cache's side of last-seen: an event only costs an object call when its
 // hour is new to the person.
+describe("PersonLayer, many identifies of new ids into one person", () => {
+	const anons = (n: number, from = 0) => Array.from({ length: n }, (_, i) => `anon-${from + i}`);
+	const identifies = (ids: string[]) =>
+		ids.map((id, i) => step({ kind: "identify", other_distinct_id: id }, { n: i }));
+
+	it("attaches them together, each event's writes in order, in far fewer calls", async () => {
+		const w = world();
+		await w.process("main", step());
+		const main = await uuid("main");
+		const ids = anons(40);
+		const layer = new PersonLayer({ objects: w.objects });
+		const outcome = await layer.process(PROJECT, "main", identifies(ids));
+
+		expect(outcome.results.map((r) => r.person_id)).toEqual(ids.map(() => main));
+		expect(outcome.results.map((r) => r.properties.n)).toEqual(ids.map((_, i) => i));
+		for (const id of ids) expect(await w.homeOf(id)).toBe(main);
+		const person = (await w.describe("main")).person;
+		expect(person?.is_identified).toBe(true);
+		expect(person?.distinct_ids.sort()).toEqual(["main", ...ids].sort());
+		for (const id of ids) expect(w.latestOverrides().get(id)?.person_id).toBe(main);
+		// A merge alone looks both ids up, attaches and applies: four calls, one after another.
+		// Together: the event's id once, each id's lookup and attach, and one apply.
+		expect(layer.touches).toBe(1 + 2 * ids.length + 1);
+		expect(ATTACH_CONCURRENCY).toBeGreaterThan(1);
+	});
+
+	it("changes nothing when the same batch comes again", async () => {
+		const w = world();
+		await w.process("main", step());
+		const ids = anons(12);
+		await w.process("main", ...identifies(ids));
+		const before = await w.describe("main");
+		const overrides = w.delivered.length;
+		await w.process("main", ...identifies(ids));
+		const after = await w.describe("main");
+		expect(after.person?.distinct_ids.sort()).toEqual(before.person?.distinct_ids.sort());
+		expect(w.delivered.length).toBe(overrides);
+		for (const id of ids) expect(await w.homeOf(id)).toBe(await uuid("main"));
+	});
+
+	it("merges an id with a person of its own as one merge, and takes the rest together", async () => {
+		const w = world();
+		await w.process("main", step());
+		await w.process("anon-3", step(null, { from_anon: true }));
+		const main = await uuid("main");
+		const ids = anons(8);
+		const outcome = await w.process("main", ...identifies(ids));
+
+		expect(outcome.results.map((r) => r.person_id)).toEqual(ids.map(() => main));
+		expect((await w.describe("anon-3")).person?.merged_into).toBe(main);
+		for (const id of ids) expect(await w.homeOf(id)).toBe(main);
+		expect((await w.describe("main")).person?.distinct_ids).toEqual(
+			expect.arrayContaining([...ids]),
+		);
+	});
+
+	it("merges an id that got a person between its lookup and its attach", async () => {
+		const w = world();
+		await w.process("main", step());
+		const main = await uuid("main");
+		w.trap("attach", await uuid("anon-2"), async () => {
+			await w.process("anon-2", step(null, { early: true }));
+		});
+		const ids = anons(6);
+		const outcome = await w.process("main", ...identifies(ids));
+
+		expect(outcome.results.map((r) => r.person_id)).toEqual(ids.map(() => main));
+		expect((await w.describe("anon-2")).person?.merged_into).toBe(main);
+		for (const id of ids) expect(await w.homeOf(id)).toBe(main);
+		expect((await w.describe("main")).person?.distinct_ids.sort()).toEqual(["main", ...ids].sort());
+	});
+
+	it("moves them on when the person merges away before their writes land", async () => {
+		const w = world();
+		await w.process("main", step());
+		await w.process("q", step());
+		const [main, q] = [await uuid("main"), await uuid("q")];
+		w.trap("apply", main, async () => {
+			await w.process("q", identify("main"));
+		});
+		const ids = anons(5);
+		const outcome = await w.process("main", ...identifies(ids));
+
+		expect(outcome.results.map((r) => r.person_id)).toEqual(ids.map(() => q));
+		for (const id of [...ids, "main"]) expect(await w.homeOf(id)).toBe(q);
+		for (const id of ids) expect(w.latestOverrides().get(id)?.person_id).toBe(q);
+		expect(main).not.toBe(q);
+	});
+});
+
 describe("PersonLayer's cache, in a project that records last-seen", () => {
 	const HOUR = 3_600_000;
 	const base = Date.parse("2026-09-17T10:00:00Z");

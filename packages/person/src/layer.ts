@@ -68,7 +68,9 @@
  * common first `$identify`; when two persons fuse, five — the last checking the
  * survivor is still live — plus one per further distinct id moved. A personless
  * event's lookup touches one object, then nothing for as long as the answer
- * stays cached, whether or not a person was found.
+ * stays cached, whether or not a person was found. A run of merges of new
+ * ids into a person the event's id has touches each new id's object twice,
+ * at once (`attachRun`), and the person's once for all of them.
  */
 
 import {
@@ -146,6 +148,29 @@ const MAX_MERGE_ATTEMPTS = 3;
 
 /** A merged person points at its survivor; chains are short, but bounded anyway. */
 const MAX_HOPS = 8;
+
+/**
+ * The most merges one run attaches together (`attachRun`): its lookups and
+ * attaches are a call each, so a run costs about twice this, well inside an
+ * invocation's 10,000 subrequests, and its writes one call.
+ */
+export const ATTACH_RUN = 250;
+
+/** A run's lookups or attaches in flight at once, as many as an erasure's wipes. */
+export const ATTACH_CONCURRENCY = 32;
+
+/** Each of `items` through `run`, at most `limit` at once; the first failure fails it. */
+async function eachAtOnce<T>(
+	items: readonly T[],
+	limit: number,
+	run: (item: T) => Promise<void>,
+): Promise<void> {
+	let next = 0;
+	const worker = async () => {
+		while (next < items.length) await run(items[next++] as T);
+	};
+	await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
 
 interface MergeRequest {
 	other: string;
@@ -235,7 +260,8 @@ export class PersonLayer implements PersonResolver {
 			results.push(...applied.results);
 		};
 
-		for (const [index, step] of steps.entries()) {
+		for (let index = 0; index < steps.length; index++) {
+			const step = steps[index] as PersonStep;
 			const merge = merges[index];
 			if (!merge) {
 				pending.push(step);
@@ -243,6 +269,19 @@ export class PersonLayer implements PersonResolver {
 			}
 			if (pending.length > 0) await run(pending, false, []);
 			pending = [];
+
+			// A run of merges of ids with no person into the event's: attached at once.
+			const attachedRun = await this.attachRun(projectId, distinctId, steps, merges, index);
+			if (attachedRun) {
+				for (const id of attachedRun.moved) moved.add(id);
+				if (attachedRun.taken > 0 && attachedRun.applied) {
+					personId = attachedRun.applied.person.person_id;
+					latest = attachedRun.applied.person;
+					results.push(...attachedRun.applied.results);
+					index += attachedRun.taken - 1;
+					continue;
+				}
+			}
 
 			const outcome = await this.merge(projectId, distinctId, merge, step);
 			for (const id of outcome.moved) moved.add(id);
@@ -370,6 +409,99 @@ export class PersonLayer implements PersonResolver {
 			target = result.merged_into;
 		}
 		throw new Error(`Merge chain from person ${personId} is longer than ${MAX_HOPS}`);
+	}
+
+	/**
+	 * The merges from `from` on, while each is the table's "only event's" row
+	 * (its other id has no person, the event's id has one) or already one
+	 * person, done together: each other id looked up and attached at once,
+	 * `ATTACH_CONCURRENCY` at a time, and the events' writes applied in one
+	 * call, in order, with the ids listed on the person. Each merge alone is
+	 * a lookup of both ids, an attach and an apply, one after another: about
+	 * a second each live, so 5,000 `$identify` of one id took over an hour.
+	 *
+	 * What it takes is what `merge` would have done, step by step: an
+	 * "only event's" merge attaches and applies with the id added, and one
+	 * person applies, both marking the person identified. It stops before
+	 * the first merge that is anything else, which `merge` takes; so does an
+	 * attach refused because the id got a person meanwhile. An id attached
+	 * past that one is listed on the person now, and its step finds it one
+	 * person later. Null where there is no run of two to take.
+	 */
+	private async attachRun(
+		projectId: string,
+		target: string,
+		steps: readonly PersonStep[],
+		merges: readonly (MergeRequest | null)[],
+		from: number,
+	): Promise<{ taken: number; applied: Applied | null; moved: string[] } | null> {
+		let end = from;
+		while (end < steps.length && end - from < ATTACH_RUN && merges[end]) end++;
+		if (end - from < 2) return null;
+
+		const into = await this.find(projectId, target);
+		if (!into) return null;
+		const personId = into.person.person_id;
+
+		const others = [
+			...new Set(merges.slice(from, end).map((merge) => (merge as MergeRequest).other)),
+		];
+		const found = new Map<string, LookupResult>();
+		await eachAtOnce(others, ATTACH_CONCURRENCY, async (other) => {
+			const homeId = await personIdFor(projectId, other);
+			found.set(other, await this.object(projectId, homeId).lookup(other));
+		});
+
+		// The merges this can take: up to the first whose other id has another person.
+		const fresh: string[] = [];
+		const ones = new Set<string>();
+		let taken = 0;
+		for (let index = from; index < end; index++) {
+			const other = (merges[index] as MergeRequest).other;
+			const look = found.get(other);
+			if (look?.kind === "none") {
+				if (!ones.has(other)) fresh.push(other);
+			} else if (
+				!(look?.kind === "person" && look.person.person_id === personId) &&
+				!(look?.kind === "elsewhere" && look.person_id === personId)
+			)
+				break;
+			ones.add(other);
+			taken++;
+		}
+		if (taken === 0) return null;
+
+		const attached = new Set<string>();
+		await eachAtOnce(fresh, ATTACH_CONCURRENCY, async (other) => {
+			const homeId = await personIdFor(projectId, other);
+			const result = await this.object(projectId, homeId).attach(projectId, other, personId);
+			if (result.attached) attached.add(other);
+		});
+		// An id that got a person meanwhile: the merges from its own on are `merge`'s.
+		for (let index = from; index < from + taken; index++) {
+			const other = (merges[index] as MergeRequest).other;
+			if (found.get(other)?.kind === "none" && !attached.has(other)) {
+				taken = index - from;
+				break;
+			}
+		}
+
+		const listed = [...attached];
+		if (taken === 0 && listed.length === 0) return null;
+		const applied = await this.applySteps(
+			projectId,
+			target,
+			personId,
+			steps.slice(from, from + taken),
+			true,
+			listed,
+		);
+		// The person merged away before the writes landed: the ids follow it.
+		if (applied.person.person_id !== personId) {
+			for (const id of listed)
+				await this.repairHome(projectId, id, personId, applied.person.person_id);
+		}
+		return { taken, applied, moved: listed };
 	}
 
 	/** PostHog's mergeSingle. See the table at the top of this file. */
