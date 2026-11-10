@@ -17,6 +17,8 @@ const SAMPLES: Record<string, string> = {
 	id: "12",
 	"encodeURIComponent(id)": "tok_0123456789abcdef0123",
 	'on ? "enable" : "disable"': "enable",
+	"encodeURIComponent(person)": "0192f3c4-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+	cohort: "12",
 };
 
 interface Found {

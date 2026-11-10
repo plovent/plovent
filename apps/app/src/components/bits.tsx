@@ -1,0 +1,56 @@
+/**
+ * Small pieces of markup the people, replays and cohorts screens share,
+ * each owning its classes: a form a field submits on Enter, text cut to
+ * one line, a list that scrolls in place, a field of a set width, and
+ * lines kept as they're indented.
+ */
+
+import type { FormEvent, ReactNode } from "react";
+
+/** Fields that submit on Enter, as a search does: `search` says it's one to a screen reader. */
+export function SubmitOnEnter({
+	onSubmit,
+	search,
+	children,
+}: {
+	onSubmit: () => void;
+	/** A search, landmarked as one. */
+	search?: boolean;
+	children: ReactNode;
+}) {
+	const form = (
+		<form
+			onSubmit={(event: FormEvent) => {
+				event.preventDefault();
+				onSubmit();
+			}}
+		>
+			{children}
+		</form>
+	);
+	return search ? <search>{form}</search> : form;
+}
+
+/** Text cut to one line, as wide as it may be, in full on hover where it's text. */
+export function OneLine({ children, title }: { children: ReactNode; title?: string }) {
+	return (
+		<span className="block min-w-0 max-w-full truncate" title={title}>
+			{children}
+		</span>
+	);
+}
+
+/** A tall list that scrolls in its place on the card. */
+export function Scrolls({ children }: { children: ReactNode }) {
+	return <div className="max-h-96 overflow-y-auto">{children}</div>;
+}
+
+/** A picker or field of a set width beside others in a row. */
+export function FieldWidth({ children }: { children: ReactNode }) {
+	return <div className="w-56 max-w-full">{children}</div>;
+}
+
+/** A line whose leading spaces say how deep it sits: a condition in a group. */
+export function Indented({ children }: { children: ReactNode }) {
+	return <span className="whitespace-pre-wrap">{children}</span>;
+}

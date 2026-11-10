@@ -8,6 +8,9 @@ import {
 	PlugIcon,
 	ToggleRightIcon,
 	WarningIcon,
+	UsersIcon,
+	PlayCircleIcon,
+	UsersThreeIcon,
 } from "@phosphor-icons/react";
 import type { QueryClient } from "@tanstack/react-query";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
@@ -34,6 +37,9 @@ const SCREENS = [
 	{ href: "/experiments", label: "Experiments", key: "x" },
 	{ href: "/usage", label: "Usage", key: "u" },
 	{ href: "/install", label: "Install", key: "i" },
+	{ href: "/people", label: "People", key: "p" },
+	{ href: "/replays", label: "Replays", key: "r" },
+	{ href: "/cohorts", label: "Cohorts", key: "c" },
 ] as const;
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
@@ -75,6 +81,9 @@ function Root() {
 				},
 				{ href: "/usage", label: "Usage", icon: GaugeIcon, active: pathname === "/usage" },
 				{ href: "/install", label: "Install", icon: PlugIcon, active: pathname === "/install" },
+				{ href: "/people", label: "People", icon: UsersIcon, active: under("/people") },
+				{ href: "/replays", label: "Replays", icon: PlayCircleIcon, active: under("/replays") },
+				{ href: "/cohorts", label: "Cohorts", icon: UsersThreeIcon, active: under("/cohorts") },
 			]}
 			account={ACCOUNT}
 			notice={

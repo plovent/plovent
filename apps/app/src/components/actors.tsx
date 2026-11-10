@@ -3,8 +3,9 @@
  * page at a time, most events first as the API lists them. Each with the
  * recording of the events the number counts them at, where one was
  * recorded (`include_recordings`); and opened, their recordings over the
- * range, each linked to its player, those the number counts marked. A
- * funnel's step and a trend's period open it, each saying it its own way.
+ * range, each linked to its player, those the number counts marked; and a
+ * person's profile. A funnel's step and a trend's period open it, each
+ * saying it its own way.
  */
 
 import { Badge } from "@cloudflare/kumo/components/badge";
@@ -167,6 +168,11 @@ function ActorItem({
 								<time dateTime={actor.last_seen} title={formatMoment(actor.last_seen)}>
 									{formatAgo(actor.last_seen)}
 								</time>
+							</Text>
+						)}
+						{person && (
+							<Text variant="small">
+								<Link href={`/people/${person}`}>Their profile</Link>
 							</Text>
 						)}
 					</Stack>

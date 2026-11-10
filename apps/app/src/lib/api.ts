@@ -20,6 +20,13 @@ import type {
 	ActorsAnswer,
 	ActivityList,
 	Bots,
+	Cohort,
+	CohortChange,
+	CohortList,
+	CohortPersons,
+	CohortPersonsChange,
+	CohortRequest,
+	Erasure,
 	ErrorBody,
 	ErrorIssueBreakdowns,
 	ErrorIssueBreakdownsAnswer,
@@ -28,12 +35,17 @@ import type {
 	ErrorIssues,
 	ErrorIssuesAnswer,
 	EventList,
+	Events,
+	EventsAnswer,
 	Flag,
 	FlagList,
 	Funnel,
 	FunnelAnswer,
 	IssueDiagnosisAnswer,
 	IssuedToken,
+	Person,
+	Persons,
+	PersonsAnswer,
 	Recordings,
 	RecordingsAnswer,
 	Root,
@@ -71,8 +83,9 @@ export const ACCOUNT = meta("plovent-account");
 const CHANGES = meta("plovent-changes");
 
 /** Whether the app offers a change that needs `scope`. */
-export const mayChange = (scope: "error_tracking:write" | "feature_flag:write") =>
-	CHANGES === undefined || CHANGES.split(" ").includes(scope);
+export const mayChange = (
+	scope: "error_tracking:write" | "feature_flag:write" | "cohort:write" | "person:write",
+) => CHANGES === undefined || CHANGES.split(" ").includes(scope);
 
 export type Discovery = v.InferOutput<typeof Root>;
 
@@ -95,6 +108,8 @@ interface Questions {
 	web_stats: [v.InferInput<typeof WebStats>, v.InferOutput<typeof WebStatsAnswer>];
 	web_ai_bots: [v.InferInput<typeof WebAiBots>, v.InferOutput<typeof WebAiBotsAnswer>];
 	web_vitals: [v.InferInput<typeof WebVitals>, v.InferOutput<typeof WebVitalsAnswer>];
+	events: [v.InferInput<typeof Events>, v.InferOutput<typeof EventsAnswer>];
+	persons: [v.InferInput<typeof Persons>, v.InferOutput<typeof PersonsAnswer>];
 }
 export type Kind = keyof Questions;
 export type Question<K extends Kind = Kind> = Questions[K][0];
@@ -373,3 +388,90 @@ export async function botAudit(project: string, from: string, signal?: AbortSign
 		throw error;
 	}
 }
+
+export type PersonObject = v.InferOutput<typeof Person>["person"];
+
+/** One person, by their id (API.md §7.2): one merged away is who they were merged into. */
+export const getPerson = async (project: string, person: string, signal?: AbortSignal) =>
+	(
+		await call<v.InferOutput<typeof Person>>(`/persons/${encodeURIComponent(person)}`, {
+			project,
+			signal,
+		})
+	).person;
+
+/** The person a distinct id belongs to now (API.md §7.1): null where it has none. */
+export async function personByDistinctId(
+	project: string,
+	distinctId: string,
+	signal?: AbortSignal,
+): Promise<PersonObject | null> {
+	try {
+		return (
+			await call<v.InferOutput<typeof Person>>(
+				`/persons?${new URLSearchParams({ distinct_id: distinctId })}`,
+				{ project, signal },
+			)
+		).person;
+	} catch (error) {
+		if (error instanceof ApiError && error.status === 404) return null;
+		throw error;
+	}
+}
+
+export type Erased = v.InferOutput<typeof Erasure>;
+
+/** Erases a person, by any distinct id of theirs (API.md §7.4): never undone. */
+export const erasePerson = (project: string, distinct_id: string) =>
+	call<Erased>("/persons/erase", { project, body: { distinct_id } });
+
+export type CohortObject = v.InferOutput<typeof Cohort>;
+export type CohortInput = v.InferInput<typeof CohortRequest>;
+export type CohortEdit = v.InferInput<typeof CohortChange>;
+export type MembersChanged = v.InferOutput<typeof CohortPersonsChange>;
+
+/** The project's cohorts (FLAGS.md §5). */
+export const listCohorts = async (project: string, signal?: AbortSignal) =>
+	(await call<v.InferOutput<typeof CohortList>>("/cohorts", { project, signal })).cohorts;
+
+/** One cohort, by its id. */
+export const getCohort = (project: string, cohort: number, signal?: AbortSignal) =>
+	call<CohortObject>(`/cohorts/${cohort}`, { project, signal });
+
+/** A page of a static cohort's people, by person id, as added. */
+export const cohortMembers = (
+	project: string,
+	cohort: number,
+	cursor?: string,
+	signal?: AbortSignal,
+) =>
+	call<v.InferOutput<typeof CohortPersons>>(
+		`/cohorts/${cohort}/persons?${new URLSearchParams({ limit: "100", ...(cursor ? { cursor } : {}) })}`,
+		{ project, signal },
+	);
+
+/** Makes a cohort, dynamic or static. */
+export const createCohort = (project: string, made: CohortInput) =>
+	call<CohortObject>("/cohorts", { project, body: made });
+
+/** Changes a cohort's name, description or conditions: the project's policy may hold it. */
+export const changeCohort = (project: string, cohort: number, change: CohortEdit) =>
+	call<Changed<CohortObject>>(`/cohorts/${cohort}`, { project, body: change, method: "PATCH" });
+
+/** Deletes a cohort: refused while a flag or another cohort names it. A change sends JSON. */
+export const deleteCohort = (project: string, cohort: number) =>
+	call<undefined>(`/cohorts/${cohort}`, { project, body: {}, method: "DELETE" });
+
+/** People added to a static cohort by person id or distinct id, 100 at most. */
+export const addMembers = (
+	project: string,
+	cohort: number,
+	who: { person_ids?: string[]; distinct_ids?: string[] },
+) => call<MembersChanged>(`/cohorts/${cohort}/persons`, { project, body: who });
+
+/** People taken out of a static cohort, likewise. */
+export const removeMembers = (
+	project: string,
+	cohort: number,
+	who: { person_ids?: string[]; distinct_ids?: string[] },
+) => call<MembersChanged>(`/cohorts/${cohort}/persons/remove`, { project, body: who });

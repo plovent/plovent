@@ -12,13 +12,19 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as FunnelsRouteImport } from './routes/funnels'
 import { Route as InstallRouteImport } from './routes/install'
+import { Route as ReplaysRouteImport } from './routes/replays'
 import { Route as UsageRouteImport } from './routes/usage'
+import { Route as CohortsIndexRouteImport } from './routes/cohorts/index'
+import { Route as CohortsIdRouteImport } from './routes/cohorts/$id'
+import { Route as CohortsNewRouteImport } from './routes/cohorts/new'
 import { Route as ErrorsIndexRouteImport } from './routes/errors/index'
 import { Route as ErrorsIdRouteImport } from './routes/errors/$id'
 import { Route as ExperimentsIndexRouteImport } from './routes/experiments/index'
 import { Route as ExperimentsIdRouteImport } from './routes/experiments/$id'
 import { Route as FlagsIndexRouteImport } from './routes/flags/index'
 import { Route as FlagsKeyRouteImport } from './routes/flags/$key'
+import { Route as PeopleIndexRouteImport } from './routes/people/index'
+import { Route as PeopleIdRouteImport } from './routes/people/$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -35,9 +41,29 @@ const InstallRoute = InstallRouteImport.update({
   path: '/install',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ReplaysRoute = ReplaysRouteImport.update({
+  id: '/replays',
+  path: '/replays',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const UsageRoute = UsageRouteImport.update({
   id: '/usage',
   path: '/usage',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CohortsIndexRoute = CohortsIndexRouteImport.update({
+  id: '/cohorts/',
+  path: '/cohorts/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CohortsIdRoute = CohortsIdRouteImport.update({
+  id: '/cohorts/$id',
+  path: '/cohorts/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CohortsNewRoute = CohortsNewRouteImport.update({
+  id: '/cohorts/new',
+  path: '/cohorts/new',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ErrorsIndexRoute = ErrorsIndexRouteImport.update({
@@ -70,43 +96,71 @@ const FlagsKeyRoute = FlagsKeyRouteImport.update({
   path: '/flags/$key',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PeopleIndexRoute = PeopleIndexRouteImport.update({
+  id: '/people/',
+  path: '/people/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PeopleIdRoute = PeopleIdRouteImport.update({
+  id: '/people/$id',
+  path: '/people/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/funnels': typeof FunnelsRoute
   '/install': typeof InstallRoute
+  '/replays': typeof ReplaysRoute
   '/usage': typeof UsageRoute
+  '/cohorts/$id': typeof CohortsIdRoute
+  '/cohorts/new': typeof CohortsNewRoute
   '/errors/$id': typeof ErrorsIdRoute
   '/experiments/$id': typeof ExperimentsIdRoute
   '/flags/$key': typeof FlagsKeyRoute
+  '/people/$id': typeof PeopleIdRoute
+  '/cohorts/': typeof CohortsIndexRoute
   '/errors/': typeof ErrorsIndexRoute
   '/experiments/': typeof ExperimentsIndexRoute
   '/flags/': typeof FlagsIndexRoute
+  '/people/': typeof PeopleIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/funnels': typeof FunnelsRoute
   '/install': typeof InstallRoute
+  '/replays': typeof ReplaysRoute
   '/usage': typeof UsageRoute
+  '/cohorts/$id': typeof CohortsIdRoute
+  '/cohorts/new': typeof CohortsNewRoute
   '/errors/$id': typeof ErrorsIdRoute
   '/experiments/$id': typeof ExperimentsIdRoute
   '/flags/$key': typeof FlagsKeyRoute
+  '/people/$id': typeof PeopleIdRoute
+  '/cohorts': typeof CohortsIndexRoute
   '/errors': typeof ErrorsIndexRoute
   '/experiments': typeof ExperimentsIndexRoute
   '/flags': typeof FlagsIndexRoute
+  '/people': typeof PeopleIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/funnels': typeof FunnelsRoute
   '/install': typeof InstallRoute
+  '/replays': typeof ReplaysRoute
   '/usage': typeof UsageRoute
+  '/cohorts/$id': typeof CohortsIdRoute
+  '/cohorts/new': typeof CohortsNewRoute
   '/errors/$id': typeof ErrorsIdRoute
   '/experiments/$id': typeof ExperimentsIdRoute
   '/flags/$key': typeof FlagsKeyRoute
+  '/people/$id': typeof PeopleIdRoute
+  '/cohorts/': typeof CohortsIndexRoute
   '/errors/': typeof ErrorsIndexRoute
   '/experiments/': typeof ExperimentsIndexRoute
   '/flags/': typeof FlagsIndexRoute
+  '/people/': typeof PeopleIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -114,50 +168,74 @@ export interface FileRouteTypes {
     | '/'
     | '/funnels'
     | '/install'
+    | '/replays'
     | '/usage'
+    | '/cohorts/$id'
+    | '/cohorts/new'
     | '/errors/$id'
     | '/experiments/$id'
     | '/flags/$key'
+    | '/people/$id'
+    | '/cohorts/'
     | '/errors/'
     | '/experiments/'
     | '/flags/'
+    | '/people/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/funnels'
     | '/install'
+    | '/replays'
     | '/usage'
+    | '/cohorts/$id'
+    | '/cohorts/new'
     | '/errors/$id'
     | '/experiments/$id'
     | '/flags/$key'
+    | '/people/$id'
+    | '/cohorts'
     | '/errors'
     | '/experiments'
     | '/flags'
+    | '/people'
   id:
     | '__root__'
     | '/'
     | '/funnels'
     | '/install'
+    | '/replays'
     | '/usage'
+    | '/cohorts/$id'
+    | '/cohorts/new'
     | '/errors/$id'
     | '/experiments/$id'
     | '/flags/$key'
+    | '/people/$id'
+    | '/cohorts/'
     | '/errors/'
     | '/experiments/'
     | '/flags/'
+    | '/people/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   FunnelsRoute: typeof FunnelsRoute
   InstallRoute: typeof InstallRoute
+  ReplaysRoute: typeof ReplaysRoute
   UsageRoute: typeof UsageRoute
+  CohortsIdRoute: typeof CohortsIdRoute
+  CohortsNewRoute: typeof CohortsNewRoute
   ErrorsIdRoute: typeof ErrorsIdRoute
   ExperimentsIdRoute: typeof ExperimentsIdRoute
   FlagsKeyRoute: typeof FlagsKeyRoute
+  PeopleIdRoute: typeof PeopleIdRoute
+  CohortsIndexRoute: typeof CohortsIndexRoute
   ErrorsIndexRoute: typeof ErrorsIndexRoute
   ExperimentsIndexRoute: typeof ExperimentsIndexRoute
   FlagsIndexRoute: typeof FlagsIndexRoute
+  PeopleIndexRoute: typeof PeopleIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -183,11 +261,39 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof InstallRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/replays': {
+      id: '/replays'
+      path: '/replays'
+      fullPath: '/replays'
+      preLoaderRoute: typeof ReplaysRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/usage': {
       id: '/usage'
       path: '/usage'
       fullPath: '/usage'
       preLoaderRoute: typeof UsageRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/cohorts/': {
+      id: '/cohorts/'
+      path: '/cohorts'
+      fullPath: '/cohorts/'
+      preLoaderRoute: typeof CohortsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/cohorts/$id': {
+      id: '/cohorts/$id'
+      path: '/cohorts/$id'
+      fullPath: '/cohorts/$id'
+      preLoaderRoute: typeof CohortsIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/cohorts/new': {
+      id: '/cohorts/new'
+      path: '/cohorts/new'
+      fullPath: '/cohorts/new'
+      preLoaderRoute: typeof CohortsNewRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/errors/': {
@@ -232,6 +338,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof FlagsKeyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/people/': {
+      id: '/people/'
+      path: '/people'
+      fullPath: '/people/'
+      preLoaderRoute: typeof PeopleIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/people/$id': {
+      id: '/people/$id'
+      path: '/people/$id'
+      fullPath: '/people/$id'
+      preLoaderRoute: typeof PeopleIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -239,13 +359,19 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   FunnelsRoute: FunnelsRoute,
   InstallRoute: InstallRoute,
+  ReplaysRoute: ReplaysRoute,
   UsageRoute: UsageRoute,
+  CohortsIdRoute: CohortsIdRoute,
+  CohortsNewRoute: CohortsNewRoute,
   ErrorsIdRoute: ErrorsIdRoute,
   ExperimentsIdRoute: ExperimentsIdRoute,
   FlagsKeyRoute: FlagsKeyRoute,
+  PeopleIdRoute: PeopleIdRoute,
+  CohortsIndexRoute: CohortsIndexRoute,
   ErrorsIndexRoute: ErrorsIndexRoute,
   ExperimentsIndexRoute: ExperimentsIndexRoute,
   FlagsIndexRoute: FlagsIndexRoute,
+  PeopleIndexRoute: PeopleIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

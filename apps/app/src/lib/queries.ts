@@ -11,6 +11,9 @@ import {
 	getDiagnosis,
 	getExperiment,
 	getFlag,
+	getCohort,
+	getPerson,
+	listCohorts,
 	listExperiments,
 	listEvents,
 	listFlags,
@@ -172,4 +175,27 @@ export const diagnosis = (project: string, issue: string) =>
 		queryFn: ({ signal }) => getDiagnosis(project, issue, signal),
 		staleTime: 60_000,
 		refetchInterval: (query) => (query.state.data?.state === "running" ? DIAGNOSIS_POLL_MS : false),
+	});
+
+/** A person, read from their object: current to the second, so a minute fresh. */
+export const person = (project: string, id: string) =>
+	queryOptions({
+		queryKey: ["person", project, id],
+		queryFn: ({ signal }) => getPerson(project, id, signal),
+		staleTime: 60_000,
+	});
+
+/** Cohorts change by hand, as flags do. */
+export const cohorts = (project: string) =>
+	queryOptions({
+		queryKey: ["cohorts", project],
+		queryFn: ({ signal }) => listCohorts(project, signal),
+		staleTime: OBJECTS_STALE_MS,
+	});
+
+export const cohort = (project: string, id: number) =>
+	queryOptions({
+		queryKey: ["cohorts", project, id],
+		queryFn: ({ signal }) => getCohort(project, id, signal),
+		staleTime: OBJECTS_STALE_MS,
 	});
