@@ -1,7 +1,7 @@
 import type { Event, PersonStep } from "@plovent/schema";
 import type { WirePayload } from "@plovent/wire-posthog";
 import { describe, expect, it } from "vitest";
-import { PersonGathering } from "./person-gathering.ts";
+import { PersonGathering, piecesOf } from "./person-gathering.ts";
 import { applyPersonSteps } from "./person-ops.ts";
 import { ingest } from "./pipeline.ts";
 import type { IngestDeps, PersonOutcome, PersonRef, PersonResolver } from "./ports.ts";
@@ -187,5 +187,82 @@ describe("a consumer batch's persons", () => {
 			gathering.of(1).processAll?.("p2", [{ distinctId: "same", steps: [step({ a: 2 })] }]),
 		]);
 		expect(layer.calls).toHaveLength(2);
+	});
+});
+
+const merging = (other: string): PersonStep => ({
+	timestamp: NOW,
+	ops: { set: {}, set_once: {}, unset: [], denied: false, force: false },
+	merge: { kind: "identify", other_distinct_id: other },
+});
+
+describe("one distinct id's many merges", () => {
+	it("are cut at its messages' bounds, a message never split", () => {
+		const asked = {} as never;
+		const steps = [
+			...Array.from({ length: 3 }, (_, i) => merging(`a${i}`)),
+			step({ plan: "x" }),
+			...Array.from({ length: 3 }, (_, i) => merging(`b${i}`)),
+			...Array.from({ length: 5 }, (_, i) => merging(`c${i}`)),
+		];
+		const write = {
+			projectId: "p",
+			distinctId: "main",
+			steps,
+			parts: [
+				{ asked, slot: 0, from: 0, to: 4 },
+				{ asked, slot: 0, from: 4, to: 7 },
+				{ asked, slot: 0, from: 7, to: 12 },
+			],
+		};
+		const pieces = piecesOf(write, 4);
+		// 3 then 3 would be 6: past 4, so cut; the third's 5 is a piece of its own.
+		expect(pieces.map((piece) => piece.parts.map((part) => [part.from, part.to]))).toEqual([
+			[[0, 4]],
+			[[0, 3]],
+			[[0, 5]],
+		]);
+		expect(pieces.flatMap((piece) => piece.steps)).toEqual(steps);
+		expect(piecesOf(write, 100)).toHaveLength(1);
+	});
+
+	it("answer each message as its piece lands, and fail only the ones after a piece that fails", async () => {
+		const layer = new Layer();
+		let calls = 0;
+		const process = layer.process.bind(layer);
+		layer.process = async (project, distinctId, steps) => {
+			if (++calls === 3) throw new Error("subrequests ran out");
+			return process(project, distinctId, steps);
+		};
+		const gathering = new PersonGathering(layer, 4, 50, 100, 2);
+		const told = await Promise.allSettled(
+			[0, 1, 2, 3].map((message) =>
+				gathering
+					.of(message)
+					.process("p", "main", [merging(`m${message}a`), merging(`m${message}b`)]),
+			),
+		);
+		expect(told.map((one) => one.status)).toEqual([
+			"fulfilled",
+			"fulfilled",
+			"rejected",
+			"rejected",
+		]);
+		expect(layer.calls.map((call) => call.steps.length)).toEqual([2, 2]);
+	});
+
+	it("leave the pieces past their time to a later batch", async () => {
+		const layer = new Layer();
+		const gathering = new PersonGathering(layer, 2, 50, 100, 2, 0);
+		const told = await Promise.allSettled(
+			[0, 1].map((message) =>
+				gathering
+					.of(message)
+					.process("p", "main", [merging(`m${message}a`), merging(`m${message}b`)]),
+			),
+		);
+		// The first piece always starts: a batch makes progress however late.
+		expect(told.map((one) => one.status)).toEqual(["fulfilled", "rejected"]);
+		expect(layer.calls).toHaveLength(1);
 	});
 });

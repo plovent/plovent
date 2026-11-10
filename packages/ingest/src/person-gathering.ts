@@ -40,6 +40,27 @@ export const PERSON_WAIT_MS = 500;
 /** How many distinct ids a round writes at once: as many as a batch has messages. */
 export const PERSON_CONCURRENCY = 100;
 
+/**
+ * The most merges one call to the person layer carries, where a distinct id's
+ * steps hold more: its messages are written in pieces of about this many, in
+ * order, each piece's messages answered as it lands. A merge is a few calls
+ * to persons' objects, about a second live; one id's 4,750 merges gathered
+ * from 19 messages into one call ran past the invocation's 15 minutes, and
+ * every retry did them all again, the ones already done first, until its
+ * subrequests ran out before any new one (measured on plovent-test,
+ * 2026-11-10). In pieces, what lands is acknowledged and a retry carries
+ * only the rest. A message's own steps are never split.
+ */
+export const PERSON_WRITE_MERGES = 100;
+
+/**
+ * How long after the batch began a piece may still start: a queue consumer
+ * stops at 15 minutes, and one stopped there mid-write is a batch whose
+ * messages all come again. Past it, the pieces left fail, to come again in
+ * a batch of their own, and what landed is acknowledged.
+ */
+export const PERSON_WRITE_FOR_MS = 12 * 60_000;
+
 interface Asked {
 	message: number;
 	projectId: string;
@@ -53,12 +74,45 @@ interface Asked {
 	failed: (error: unknown) => void;
 }
 
+/** One message's steps in a write, and where its results go. */
+interface Part {
+	asked: Asked;
+	slot: number;
+	from: number;
+	to: number;
+}
+
 /** One distinct id's write in a round: every message's steps, and where each one's results go. */
 interface Write {
 	projectId: string;
 	distinctId: string;
 	steps: PersonStep[];
-	parts: { asked: Asked; slot: number; from: number; to: number }[];
+	parts: Part[];
+}
+
+/**
+ * A write cut, at its messages' bounds, into pieces of at most `merges`
+ * merges, each written after the one before; a message of more is a piece
+ * of its own.
+ */
+export function piecesOf(write: Write, merges = PERSON_WRITE_MERGES): Write[] {
+	const pieces: Write[] = [];
+	let piece: Write | null = null;
+	let held = 0;
+	for (const part of write.parts) {
+		const steps = write.steps.slice(part.from, part.to);
+		const its = steps.filter((step) => step.merge !== null).length;
+		if (!piece || (held > 0 && held + its > merges)) {
+			piece = { projectId: write.projectId, distinctId: write.distinctId, steps: [], parts: [] };
+			pieces.push(piece);
+			held = 0;
+		}
+		const from = piece.steps.length;
+		piece.steps.push(...steps);
+		piece.parts.push({ ...part, from, to: piece.steps.length });
+		held += its;
+	}
+	return pieces;
 }
 
 type State = "running" | "waiting" | "finished";
@@ -71,6 +125,8 @@ export class PersonGathering {
 	private readonly people: PersonResolver;
 	private readonly waitMs: number;
 	private readonly concurrency: number;
+	private readonly merges: number;
+	private readonly until: number;
 	private readonly states = new Map<number, State>();
 	private running: number;
 	private asked: Asked[] = [];
@@ -82,8 +138,12 @@ export class PersonGathering {
 		messages: number,
 		waitMs = PERSON_WAIT_MS,
 		concurrency = PERSON_CONCURRENCY,
+		merges = PERSON_WRITE_MERGES,
+		writeForMs = PERSON_WRITE_FOR_MS,
 	) {
 		this.people = people;
+		this.merges = Math.max(1, merges);
+		this.until = Date.now() + writeForMs;
 		this.running = messages;
 		this.waitMs = waitMs;
 		this.concurrency = Math.max(1, concurrency);
@@ -172,18 +232,35 @@ export class PersonGathering {
 			for (;;) {
 				const write = writes[next++];
 				if (!write) return;
-				this.calls++;
-				try {
-					const outcome = await this.people.process(write.projectId, write.distinctId, write.steps);
-					for (const part of write.parts) {
-						part.asked.outcomes[part.slot] = {
-							results: outcome.results.slice(part.from, part.to),
-							cached: outcome.cached,
-						};
+				const pieces = piecesOf(write, this.merges);
+				for (const [index, piece] of pieces.entries()) {
+					try {
+						if (index > 0 && Date.now() >= this.until) {
+							throw new Error(
+								`${pieces.length - index} pieces of ${write.distinctId}'s writes left for a later batch`,
+							);
+						}
+						this.calls++;
+						const outcome = await this.people.process(
+							piece.projectId,
+							piece.distinctId,
+							piece.steps,
+						);
+						for (const part of piece.parts) {
+							part.asked.outcomes[part.slot] = {
+								results: outcome.results.slice(part.from, part.to),
+								cached: outcome.cached,
+							};
+						}
+						this.settle(piece.parts, null);
+					} catch (reason) {
+						// The pieces after it come after it: none is written without it.
+						this.settle(
+							pieces.slice(index).flatMap((left) => left.parts),
+							{ reason },
+						);
+						break;
 					}
-					this.settle(write, null);
-				} catch (reason) {
-					this.settle(write, { reason });
 				}
 			}
 		};
@@ -192,9 +269,9 @@ export class PersonGathering {
 		);
 	}
 
-	/** A write's messages told, each once all of its distinct ids are written. */
-	private settle(write: Write, error: { reason: unknown } | null): void {
-		for (const { asked } of write.parts) {
+	/** Parts' messages told, each once all of its distinct ids are written. */
+	private settle(parts: readonly Part[], error: { reason: unknown } | null): void {
+		for (const { asked } of parts) {
 			asked.error ??= error;
 			if (--asked.left > 0) continue;
 			if (asked.error) asked.failed(asked.error.reason);

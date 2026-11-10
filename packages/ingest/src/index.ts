@@ -20,7 +20,14 @@ export type { HeatmapDrop, HeatmapExtract, HeatmapSource, HeatmapWarning } from 
 export { carriesHeatmapData, heatmapRows, withoutHeatmapData } from "./heatmaps.ts";
 export type { EventOutcome, IngestResult, IngestTimings } from "./pipeline.ts";
 export { groupTypesNamed, IngestError, ingest, payloadToken, rollupRows } from "./pipeline.ts";
-export { PERSON_CONCURRENCY, PERSON_WAIT_MS, PersonGathering } from "./person-gathering.ts";
+export {
+	PERSON_CONCURRENCY,
+	PERSON_WAIT_MS,
+	PERSON_WRITE_FOR_MS,
+	PERSON_WRITE_MERGES,
+	PersonGathering,
+	piecesOf,
+} from "./person-gathering.ts";
 export { SINK_MAX_EVENTS, SINK_WINDOW_MS, SinkGathering } from "./sink-gathering.ts";
 
 export type {

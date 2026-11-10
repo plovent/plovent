@@ -56,6 +56,14 @@ import { type CapturedBatch, type EdgeOptions, ingestCaptured } from "@plovent/e
 import { IngestError, PersonGathering, SinkGathering } from "@plovent/ingest";
 import type { WirePayload } from "@plovent/wire-posthog";
 
+/**
+ * What an error says, logged before the error itself: Workers Logs kept only
+ * the stack of an error logged alone, without its message, so a failing
+ * batch's log said where and never why (plovent-test, 2026-11-10).
+ */
+const said = (error: unknown): string =>
+	error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+
 type WireEvent = CapturedBatch["payload"]["events"][number];
 
 /**
@@ -252,7 +260,11 @@ export function handoffOf(env: IngestQueueEnv): (batch: CapturedBatch) => Promis
 			rest ? enqueue(queues, rest, spills) : undefined,
 			urgent
 				? enqueue([urgentQueue], urgent, spills).catch((error: unknown) => {
-						console.error("ingest queue: the urgent queue refused exceptions, sent on", error);
+						console.error(
+							"ingest queue: the urgent queue refused exceptions, sent on:",
+							said(error),
+							error,
+						);
 						return enqueue(queues, urgent, spills);
 					})
 				: undefined,
@@ -327,7 +339,7 @@ export async function consumeIngest(
 		try {
 			await dead.keep(message, body, failure);
 		} catch (error) {
-			console.error("ingest queue: a dead batch was not kept", message.id, error);
+			console.error("ingest queue: a dead batch was not kept", message.id, said(error), error);
 			return retry(message);
 		}
 		message.ack();
@@ -371,7 +383,12 @@ export async function consumeIngest(
 				const spilled = "spilled" in message.body ? message.body.spilled : null;
 				if (spilled && spills) {
 					await spills.delete(spilled).catch((error: unknown) => {
-						console.error("ingest queue: a spilled batch was not deleted", spilled, error);
+						console.error(
+							"ingest queue: a spilled batch was not deleted",
+							spilled,
+							said(error),
+							error,
+						);
 					});
 				}
 			} catch (error) {
@@ -381,7 +398,7 @@ export async function consumeIngest(
 					message.ack();
 					return;
 				}
-				console.error("ingest queue: ingest failed", error);
+				console.error("ingest queue: ingest failed:", said(error), error);
 				if (lastTry(message) && body) await buryOrRetry(message, body, { step: "ingest", error });
 				else retry(message);
 			} finally {
