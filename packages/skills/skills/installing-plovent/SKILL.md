@@ -17,6 +17,23 @@ Which package, by the site:
 | Any other Vite site | `pnpm add -D @plovent/vite` | 4 |
 | Anything else | One script tag, `@plovent/browser`'s | 5 |
 
+How much of Plovent the pages load, by what the site needs. Ask, or read it
+from the site and its project, before choosing, and say which you chose:
+
+| The site needs | Set | The page loads |
+| --- | --- | --- |
+| Page views, visitors and where they came from, and nothing else: a blog, docs, a marketing site | `capture: "beacon"` | A beacon of 558 bytes gzipped, which reports each view to the site's own server |
+| Anything that happens in the page: its own events from code, errors, recordings, flags or experiments, autocapture, heatmaps, dead clicks | `capture` left as it is | The browser client, about 26 KB gzipped, and each feature's small entry, unless turned off (`capture.heatmaps: false`, …); replay's entry only where the project records sessions |
+| Page views from pages the server renders on each request, with no script at all | `capture: "server"` | Nothing. Not for TanStack Start, whose own navigations ask the server for no page, nor for Astro's prerendered pages, which Astro serves without its middleware: the build warns of both |
+
+With `"beacon"` or `"server"`, the site's server records each view,
+cookieless, and sends it to the deployment as first-party capture goes: it
+needs the service binding (`server: { binding: "PLOVENT" }`, section 6) on
+the deployment's own account, else the Worker's `PLOVENT_PROXY_SECRET`.
+`plovent` from `virtual:plovent/client` is then undefined in the browser
+too: nothing to call. Moving a site to the browser client later is the
+setting and a deploy.
+
 Two whole sites ship with this skill, installed as it says: copy from them,
 and compare the site against them when something does not work. Plovent's
 tests build both on every change, and check what each build carries of it.
