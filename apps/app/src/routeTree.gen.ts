@@ -27,6 +27,7 @@ import { Route as ErrorsIndexRouteImport } from './routes/errors/index'
 import { Route as ErrorsIdRouteImport } from './routes/errors/$id'
 import { Route as ExperimentsIndexRouteImport } from './routes/experiments/index'
 import { Route as ExperimentsIdRouteImport } from './routes/experiments/$id'
+import { Route as ExperimentsSharedRouteImport } from './routes/experiments/shared'
 import { Route as FlagsIndexRouteImport } from './routes/flags/index'
 import { Route as FlagsKeyRouteImport } from './routes/flags/$key'
 import { Route as InsightsIndexRouteImport } from './routes/insights/index'
@@ -124,6 +125,11 @@ const ExperimentsIdRoute = ExperimentsIdRouteImport.update({
   path: '/experiments/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ExperimentsSharedRoute = ExperimentsSharedRouteImport.update({
+  id: '/experiments/shared',
+  path: '/experiments/shared',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const FlagsIndexRoute = FlagsIndexRouteImport.update({
   id: '/flags/',
   path: '/flags/',
@@ -170,6 +176,7 @@ export interface FileRoutesByFullPath {
   '/dashboards/$id': typeof DashboardsIdRoute
   '/errors/$id': typeof ErrorsIdRoute
   '/experiments/$id': typeof ExperimentsIdRoute
+  '/experiments/shared': typeof ExperimentsSharedRoute
   '/flags/$key': typeof FlagsKeyRoute
   '/insights/$id': typeof InsightsIdRoute
   '/people/$id': typeof PeopleIdRoute
@@ -196,6 +203,7 @@ export interface FileRoutesByTo {
   '/dashboards/$id': typeof DashboardsIdRoute
   '/errors/$id': typeof ErrorsIdRoute
   '/experiments/$id': typeof ExperimentsIdRoute
+  '/experiments/shared': typeof ExperimentsSharedRoute
   '/flags/$key': typeof FlagsKeyRoute
   '/insights/$id': typeof InsightsIdRoute
   '/people/$id': typeof PeopleIdRoute
@@ -223,6 +231,7 @@ export interface FileRoutesById {
   '/dashboards/$id': typeof DashboardsIdRoute
   '/errors/$id': typeof ErrorsIdRoute
   '/experiments/$id': typeof ExperimentsIdRoute
+  '/experiments/shared': typeof ExperimentsSharedRoute
   '/flags/$key': typeof FlagsKeyRoute
   '/insights/$id': typeof InsightsIdRoute
   '/people/$id': typeof PeopleIdRoute
@@ -251,6 +260,7 @@ export interface FileRouteTypes {
     | '/dashboards/$id'
     | '/errors/$id'
     | '/experiments/$id'
+    | '/experiments/shared'
     | '/flags/$key'
     | '/insights/$id'
     | '/people/$id'
@@ -277,6 +287,7 @@ export interface FileRouteTypes {
     | '/dashboards/$id'
     | '/errors/$id'
     | '/experiments/$id'
+    | '/experiments/shared'
     | '/flags/$key'
     | '/insights/$id'
     | '/people/$id'
@@ -303,6 +314,7 @@ export interface FileRouteTypes {
     | '/dashboards/$id'
     | '/errors/$id'
     | '/experiments/$id'
+    | '/experiments/shared'
     | '/flags/$key'
     | '/insights/$id'
     | '/people/$id'
@@ -330,6 +342,7 @@ export interface RootRouteChildren {
   DashboardsIdRoute: typeof DashboardsIdRoute
   ErrorsIdRoute: typeof ErrorsIdRoute
   ExperimentsIdRoute: typeof ExperimentsIdRoute
+  ExperimentsSharedRoute: typeof ExperimentsSharedRoute
   FlagsKeyRoute: typeof FlagsKeyRoute
   InsightsIdRoute: typeof InsightsIdRoute
   PeopleIdRoute: typeof PeopleIdRoute
@@ -470,6 +483,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ExperimentsIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/experiments/shared': {
+      id: '/experiments/shared'
+      path: '/experiments/shared'
+      fullPath: '/experiments/shared'
+      preLoaderRoute: typeof ExperimentsSharedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/flags/': {
       id: '/flags/'
       path: '/flags'
@@ -530,6 +550,7 @@ const rootRouteChildren: RootRouteChildren = {
   DashboardsIdRoute: DashboardsIdRoute,
   ErrorsIdRoute: ErrorsIdRoute,
   ExperimentsIdRoute: ExperimentsIdRoute,
+  ExperimentsSharedRoute: ExperimentsSharedRoute,
   FlagsKeyRoute: FlagsKeyRoute,
   InsightsIdRoute: InsightsIdRoute,
   PeopleIdRoute: PeopleIdRoute,

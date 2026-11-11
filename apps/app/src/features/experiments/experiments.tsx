@@ -1,7 +1,8 @@
 /**
  * The project's experiments (API.md §5.39): each one's status, its flag,
- * its split, and when it started; and a new one, estimated first and made a
- * draft, where the person may (`?new=true`, on a flag with `flag`).
+ * its split, and when it started, or those archived (`?archived=true`); and
+ * a new one, estimated first and made a draft, where the person may
+ * (`?new=true`, on a flag with `flag`).
  */
 
 import { Badge } from "@cloudflare/kumo/components/badge";
@@ -15,25 +16,36 @@ import { getRouteApi } from "@tanstack/react-router";
 import * as v from "valibot";
 
 import { Card } from "../../components/cards.tsx";
-import { PageBody, PageHeader } from "../../components/shell.tsx";
+import { PageBody, PageHeader, Segmented } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import { mayChange } from "../../lib/api.ts";
 import { formatAgo, formatMoment } from "../../lib/format.ts";
-import { experiments } from "../../lib/queries.ts";
+import { archivedExperiments, experiments } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
+import { SHARED_PAGE } from "./links.tsx";
 import { NewExperiment } from "./new-experiment.tsx";
 import { StatusBadge } from "./status.tsx";
 
-/** What the Experiments screen's URL holds: whether a new one's form is open, and on which flag. */
+/**
+ * What the Experiments screen's URL holds: whether a new one's form is
+ * open, and on which flag; and whether it lists those archived, which it
+ * leaves out unless asked, as PostHog's does.
+ */
 export const ExperimentsSearch = v.object({
 	new: v.fallback(v.optional(v.boolean()), undefined),
 	flag: v.fallback(v.optional(v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{1,400}$/))), undefined),
+	archived: v.fallback(v.optional(v.boolean()), undefined),
 });
 
 const route = getRouteApi("/experiments/");
 
+const SHOWN = [
+	{ value: "current", label: "Current" },
+	{ value: "archived", label: "Archived" },
+];
+
 export function Experiments() {
-	const { new: making, flag } = route.useSearch();
+	const { new: making, flag, archived } = route.useSearch();
 	const navigate = route.useNavigate();
 	const close = () => {
 		void navigate({ search: (previous) => ({ ...previous, new: undefined, flag: undefined }) });
@@ -42,6 +54,20 @@ export function Experiments() {
 	return (
 		<>
 			<PageHeader title="Experiments">
+				<Segmented
+					label="Which"
+					value={archived ? "archived" : "current"}
+					options={SHOWN}
+					onChange={(next) => {
+						void navigate({
+							search: (previous) => ({
+								...previous,
+								archived: next === "archived" ? true : undefined,
+							}),
+						});
+					}}
+				/>
+				<Link href={SHARED_PAGE}>Shared metrics & holdouts</Link>
 				{may && !making && (
 					<Button
 						variant="primary"
@@ -58,9 +84,9 @@ export function Experiments() {
 						<NewExperiment flag={flag} onClose={close} />
 					</Card>
 				)}
-				<Card title="Experiments" wide>
+				<Card title={archived ? "Archived" : "Experiments"} wide>
 					<Asked fallback={<Placeholder height="list" />}>
-						<ExperimentTable />
+						<ExperimentTable archived={archived === true} />
 					</Asked>
 				</Card>
 			</PageBody>
@@ -68,10 +94,22 @@ export function Experiments() {
 	);
 }
 
-function ExperimentTable() {
+function ExperimentTable({ archived }: { archived: boolean }) {
 	const project = useProject();
-	const { data } = useSuspenseQuery(experiments(project.id));
-	const shown = data.filter((experiment) => !experiment.archived && !experiment.deleted);
+	const { data } = useSuspenseQuery(
+		archived ? archivedExperiments(project.id) : experiments(project.id),
+	);
+	const shown = data.filter(
+		(experiment) => experiment.archived === archived && !experiment.deleted,
+	);
+	if (!shown.length && archived) {
+		return (
+			<Nothing
+				title="None archived"
+				description="An experiment ended is archived from its page, out of this list, and brought back from here."
+			/>
+		);
+	}
 	if (!shown.length) {
 		return (
 			<Nothing

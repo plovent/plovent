@@ -21,6 +21,8 @@ import {
 	listExperiments,
 	listEvents,
 	listFlags,
+	listHoldouts,
+	listSharedMetrics,
 	listChangeRequests,
 	listProxySecrets,
 	noWayIn,
@@ -161,6 +163,30 @@ export const experiments = (project: string) =>
 	queryOptions({
 		queryKey: ["experiments", project],
 		queryFn: ({ signal }) => listExperiments(project, signal),
+		staleTime: OBJECTS_STALE_MS,
+	});
+
+/** Those archived, which the list leaves out unless asked. */
+export const archivedExperiments = (project: string) =>
+	queryOptions({
+		queryKey: ["experiments", project, "archived"],
+		queryFn: ({ signal }) => listExperiments(project, signal, true),
+		staleTime: OBJECTS_STALE_MS,
+	});
+
+/** The shared metrics experiments link. */
+export const sharedMetrics = (project: string) =>
+	queryOptions({
+		queryKey: ["experiment_saved_metrics", project],
+		queryFn: ({ signal }) => listSharedMetrics(project, signal),
+		staleTime: OBJECTS_STALE_MS,
+	});
+
+/** The holdouts experiments' rules name. */
+export const holdouts = (project: string) =>
+	queryOptions({
+		queryKey: ["experiment_holdouts", project],
+		queryFn: ({ signal }) => listHoldouts(project, signal),
 		staleTime: OBJECTS_STALE_MS,
 	});
 

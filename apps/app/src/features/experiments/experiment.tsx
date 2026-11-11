@@ -40,6 +40,7 @@ import { useProject } from "../../lib/search.ts";
 import { GuardrailsPanel } from "../changes/guardrails.tsx";
 import { ChangeRecord } from "../changes/record.tsx";
 import { PendingRequests } from "../changes/requests.tsx";
+import { statsDraftOf } from "./edit.ts";
 import { EditExperiment, ExperimentActions } from "./edit-experiment.tsx";
 import { EstimateShown } from "./estimate.tsx";
 import { Lifecycle } from "./lifecycle.tsx";
@@ -87,6 +88,7 @@ function ExperimentShown() {
 		<>
 			<PageHeader title={experiment.name} up={UP} description={experiment.description ?? undefined}>
 				{experiment.external && <Badge variant="outline">Another service's flag</Badge>}
+				{experiment.archived && <Badge variant="outline">Archived</Badge>}
 				<StatusBadge status={experiment.status} />
 			</PageHeader>
 			<PageBody>
@@ -163,6 +165,8 @@ function ExperimentShown() {
 											]),
 									{ label: "Goal", value: metricNames(experiment.metrics) },
 									{ label: "Guardrail metrics", value: metricNames(experiment.metrics_secondary) },
+									...sharedFacts(experiment),
+									{ label: "Worked out", value: statsSaid(experiment) },
 									{ label: "Runs at most", value: `${experiment.max_duration_days ?? 28} days` },
 									...(experiment.conclusion
 										? [
@@ -205,6 +209,42 @@ function ExperimentShown() {
 function metricNames(metrics: ExperimentObject["metrics"]): string {
 	const names = (metrics ?? []).map((metric) => String(metric.name ?? metric.type ?? "A metric"));
 	return names.length ? names.join(", ") : "None";
+}
+
+/** The shared metrics it links and the holdout its rule names, where it has them. */
+function sharedFacts(experiment: ExperimentObject): Array<{ label: string; value: ReactNode }> {
+	const links = experiment.saved_metrics ?? [];
+	const holdout = experiment.holdout as { name?: string; exclusion_percentage?: number } | null;
+	return [
+		...(links.length
+			? [
+					{
+						label: "Shared metrics",
+						value: links
+							.map((link) =>
+								typeof link.name === "string" ? link.name : `Shared metric ${String(link.id)}`,
+							)
+							.join(", "),
+					},
+				]
+			: []),
+		...(holdout
+			? [{ label: "Holdout", value: `${holdout.name}, ${holdout.exclusion_percentage}% held out` }]
+			: []),
+	];
+}
+
+/** How its results are worked out, in a few words. */
+function statsSaid(experiment: ExperimentObject): string {
+	const stats = statsDraftOf(experiment);
+	const said =
+		stats.method === "bayesian"
+			? [`Bayesian, ${stats.ciLevel}% intervals`]
+			: [`Frequentist, alpha ${stats.alpha}`, ...(stats.sequential ? ["sequential"] : [])];
+	if (stats.difference === "absolute") said.push("absolute lift");
+	if (stats.cuped) said.push(`CUPED over ${stats.cupedDays} days`);
+	if (stats.baseline) said.push(`against ${stats.baseline}`);
+	return said.join(", ");
 }
 
 /** A draft's estimate: its first primary metric over who'd see it now. */

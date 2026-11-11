@@ -38,6 +38,17 @@ export interface VariantShare {
 	share: string;
 }
 
+/**
+ * A shared metric an experiment links (`saved_metrics`), read as it is now:
+ * a goal or a guardrail; the breakdowns its link set, where the API's did,
+ * kept as they were.
+ */
+export interface SharedLink {
+	id: number;
+	type: "primary" | "secondary";
+	breakdowns?: unknown[];
+}
+
 export interface ExperimentDraft {
 	name: string;
 	description: string;
@@ -53,6 +64,10 @@ export interface ExperimentDraft {
 	effect: string;
 	maxDays: string;
 	cookieless: "control" | "visit_days";
+	/** The shared metrics it links. */
+	links: SharedLink[];
+	/** The holdout its new flag's rule names, by id: empty for none. Only a flag it makes takes one. */
+	holdout: string;
 }
 
 export const newMetric = (kind: MetricKind = "funnel"): MetricDraft => ({
@@ -86,6 +101,8 @@ export const newExperiment = (rollout = 100): ExperimentDraft => ({
 	effect: "30",
 	maxDays: "28",
 	cookieless: "control",
+	links: [],
+	holdout: "",
 });
 
 /** What was wrong, by where: `name`, `primary.steps`, `secondary.0.event`, `variants.1.key`… */
@@ -249,6 +266,14 @@ export function estimateOf(draft: ExperimentDraft): { asked: EstimateInput; prob
 	};
 }
 
+/** The links as an experiment writes them: each one's breakdowns only where it has any. */
+export const linksOf = (links: readonly SharedLink[]) =>
+	links.map((link) => ({
+		id: link.id,
+		type: link.type,
+		...(link.breakdowns?.length ? { breakdowns: link.breakdowns as never } : {}),
+	}));
+
 /** The experiment as the API makes it, a draft. */
 export function experimentOf(draft: ExperimentDraft): {
 	experiment: ExperimentInput;
@@ -268,6 +293,9 @@ export function experimentOf(draft: ExperimentDraft): {
 			cookieless: draft.cookieless,
 			max_duration_days: maxDays,
 			running_time_calculation: { minimum_detectable_effect: effect },
+			...(draft.links.length ? { saved_metrics: linksOf(draft.links) } : {}),
+			// Only the rule of a flag it makes names a holdout: one it adopts is taken as it is.
+			...(draft.flagMode === "new" && draft.holdout ? { holdout_id: Number(draft.holdout) } : {}),
 		},
 		problems,
 	};

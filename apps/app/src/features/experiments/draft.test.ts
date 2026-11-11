@@ -84,6 +84,17 @@ describe("an experiment made", () => {
 		expect(experiment.rollout_percentage).toBeUndefined();
 	});
 
+	it("links shared metrics, and names a holdout only on a flag it makes", () => {
+		const draft = { ...filled(), links: [{ id: 3, type: "secondary" as const }], holdout: "2" };
+		const { experiment } = experimentOf(draft);
+		expect(experiment.saved_metrics).toEqual([{ id: 3, type: "secondary" }]);
+		expect(experiment.holdout_id).toBe(2);
+		// A flag adopted keeps its own: the API refuses a holdout for it.
+		const adopted = experimentOf({ ...draft, flagMode: "existing" }).experiment;
+		expect(adopted.holdout_id).toBeUndefined();
+		expect(experimentOf(filled()).experiment).not.toHaveProperty("saved_metrics");
+	});
+
 	it("says what's wrong, by where", () => {
 		const draft = newExperiment();
 		draft.variants = [

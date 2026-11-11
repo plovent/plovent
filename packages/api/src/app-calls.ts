@@ -46,6 +46,8 @@ export const APP_READS: readonly AppCall[] = [
 	{ method: "POST", path: /^\/query$/ },
 	{ method: "GET", path: new RegExp(`^/flags(/${FLAG}(/activity)?)?$`) },
 	{ method: "GET", path: /^\/experiments(\/[A-Za-z0-9_-]+(\/results)?)?$/ },
+	// The shared metrics experiments link, and the holdouts their rules name (§5.39).
+	{ method: "GET", path: /^\/experiment_(saved_metrics|holdouts)(\/[0-9]+)?$/ },
 	{ method: "GET", path: new RegExp(`^/error_tracking/issues/${ISSUE}/diagnosis$`) },
 	// The pickers' event names, the charts' annotations and the bot audit.
 	{ method: "GET", path: /^\/(events|annotations|bots)$/ },
@@ -146,6 +148,8 @@ export const APP_CHANGES: readonly AppChange[] = [
 			"cookieless",
 			"max_duration_days",
 			"running_time_calculation",
+			"saved_metrics",
+			"holdout_id",
 			"dry_run",
 		],
 	},
@@ -203,6 +207,10 @@ export const APP_CHANGES: readonly AppChange[] = [
 			"cookieless",
 			"max_duration_days",
 			"running_time_calculation",
+			"saved_metrics",
+			"holdout_id",
+			"stats",
+			"baseline",
 			"version",
 			"deleted",
 		],
@@ -213,6 +221,33 @@ export const APP_CHANGES: readonly AppChange[] = [
 		path: /^\/experiments\/[0-9]+\/duplicate$/,
 		fields: ["name", "feature_flag_key"],
 	},
+	// One ended archived, its flag turned off too where asked (`feature_flag:write` as well), and
+	// one archived brought back.
+	{ method: "POST", path: /^\/experiments\/[0-9]+\/archive$/, fields: ["disable_feature_flag"] },
+	{ method: "POST", path: /^\/experiments\/[0-9]+\/unarchive$/, fields: [] },
+	// A shared metric and a holdout made, changed or deleted.
+	{
+		method: "POST",
+		path: /^\/experiment_saved_metrics$/,
+		fields: ["name", "description", "metric"],
+	},
+	{
+		method: "PATCH",
+		path: /^\/experiment_saved_metrics\/[0-9]+$/,
+		fields: ["name", "description", "metric"],
+	},
+	{ method: "DELETE", path: /^\/experiment_saved_metrics\/[0-9]+$/, fields: [] },
+	{
+		method: "POST",
+		path: /^\/experiment_holdouts$/,
+		fields: ["name", "description", "exclusion_percentage"],
+	},
+	{
+		method: "PATCH",
+		path: /^\/experiment_holdouts\/[0-9]+$/,
+		fields: ["name", "description", "exclusion_percentage"],
+	},
+	{ method: "DELETE", path: /^\/experiment_holdouts\/[0-9]+$/, fields: [] },
 	// A change put back, and a change request approved or denied (§5.45).
 	{
 		method: "POST",

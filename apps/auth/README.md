@@ -207,7 +207,9 @@ fonts under `/_app/`, kept a year, and the player's under `/assets/`.
   `purpose: "app"`, carrying the person's reads and projects. The API takes
   it on `GET /v0`, `POST /v0/query`, and reading flags (`GET /v0/flags`, one
   by its key, and its `activity`) and experiments (`GET /v0/experiments`, one
-  by its id, and its `results`), an issue's AI diagnosis, event names,
+  by its id, and its `results`; their shared metrics and holdouts, `GET
+  /v0/experiment_saved_metrics` and `/v0/experiment_holdouts`, each one by
+  its id), an issue's AI diagnosis, event names,
   annotations and the bot audit, and, since 2026-11-10, property names
   (`GET /v0/properties`), SQL (`POST /v0/sql`), saved insights (`GET
   /v0/insights`, one by its id or short id, and its `answer`) and dashboards
@@ -234,10 +236,16 @@ fonts under `/_app/`, kept a year, and the player's under `/assets/`.
   `tile_id`); an experiment changed or deleted (`PATCH
   /v0/experiments/{id}`: `name`, `description`, `metrics`,
   `metrics_secondary`, `variants`, `rollout_percentage`, `cookieless`,
-  `max_duration_days`, `running_time_calculation`, `version` and
-  `deleted`), made a draft again (`POST …/{id}/reset`) or copied (`POST
-  …/{id}/duplicate`, `name` and `feature_flag_key`), with
-  `experiment:write`. A change's body is at most 64 KB,
+  `max_duration_days`, `running_time_calculation`, `saved_metrics`,
+  `holdout_id`, `stats`, `baseline`, `version` and `deleted`), made a draft
+  again (`POST …/{id}/reset`), copied (`POST …/{id}/duplicate`, `name` and
+  `feature_flag_key`), archived (`POST …/{id}/archive`,
+  `disable_feature_flag`, which needs `feature_flag:write` too) or brought
+  back (`POST …/{id}/unarchive`), and its shared metrics and holdouts made,
+  changed or deleted (`POST /v0/experiment_saved_metrics`, `PATCH` and
+  `DELETE …/{id}`: `name`, `description` and `metric`;
+  `/v0/experiment_holdouts` alike: `name`, `description` and
+  `exclusion_percentage`), with `experiment:write`. A change's body is at most 64 KB,
   as a question's is, so SQL saved as an insight fits. Each with a token of
   its own, five minutes long, its audience `/v0`, `purpose: "app_change"`,
   carrying of `error_tracking:write`, `feature_flag:write`,

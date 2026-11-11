@@ -1,23 +1,27 @@
 /**
  * An experiment changed after it's made (API.md §5.39, `PATCH
  * /v0/experiments/{id}`): its name, description, metrics and secondary
- * metrics, how long it may run, its smallest change worth seeing and what
- * visitors without consent get, at any stage; its split and the share of
- * traffic it enrolls only while it's a draft, as the API refuses a running
- * one's (widened by the ladder instead). A metric the form can't say all of
- * — an action, filters, breakdowns — is kept as it is, never written back
- * as less than it was; and only what changed is sent, with the version the
- * page read, so a change since is a conflict, not a lost edit.
+ * metrics, the shared metrics it links, how long it may run, its smallest
+ * change worth seeing, what visitors without consent get and how its
+ * results are worked out (`stats`, `baseline`), at any stage; its split,
+ * the share of traffic it enrolls and its holdout only while it's a draft,
+ * as the API refuses a running one's (widened by the ladder instead). A
+ * metric the form can't say all of — an action, filters, breakdowns — is
+ * kept as it is, never written back as less than it was; and only what
+ * changed is sent, with the version the page read, so a change since is a
+ * conflict, not a lost edit.
  */
 
 import type { Experiment, ExperimentEdit, MetricInput } from "../../lib/api.ts";
 import {
+	linksOf,
 	type MeanMath,
 	type MetricDraft,
 	metricOf,
 	newMetric,
 	PERCENT,
 	type Problems,
+	type SharedLink,
 	type VariantShare,
 	variantsOf,
 } from "./draft.ts";
@@ -41,6 +45,32 @@ export interface ExperimentEditDraft {
 	effect: string;
 	maxDays: string;
 	cookieless: "control" | "visit_days";
+	/** The shared metrics it links, at any stage. */
+	links: SharedLink[];
+	/** The holdout its rule names, by id, empty for none: null once launched, or on another service's flag. */
+	holdout: string | null;
+	stats: StatsDraft;
+}
+
+/**
+ * How its results are worked out (`stats`, `baseline`): Bayesian with its
+ * credible interval's level, or frequentist with its significance level and
+ * sequential test or not; the lift relative or absolute; CUPED over the days
+ * before each one's first exposure; and the variant the others are against,
+ * empty for the API's own (`control`, else the first).
+ */
+export interface StatsDraft {
+	method: "bayesian" | "frequentist";
+	/** The credible interval's level, a percentage: Bayesian. */
+	ciLevel: string;
+	/** The significance level, 0 to 1: frequentist. */
+	alpha: string;
+	difference: "relative" | "absolute";
+	/** The sequential test: frequentist. */
+	sequential: boolean;
+	cuped: boolean;
+	cupedDays: string;
+	baseline: string;
 }
 
 const MATHS: ReadonlySet<string> = new Set<MeanMath>([
@@ -190,7 +220,84 @@ export function editOf(experiment: Experiment): ExperimentEditDraft {
 			(experiment as { cookieless?: string }).cookieless === "visit_days"
 				? "visit_days"
 				: "control",
+		links: linksIn(experiment),
+		holdout:
+			experiment.status === "draft" && !experiment.external
+				? typeof experiment.holdout_id === "number"
+					? String(experiment.holdout_id)
+					: ""
+				: null,
+		stats: statsDraftOf(experiment),
 	};
+}
+
+/** The shared metrics it links, as the answer has them. */
+function linksIn(experiment: Experiment): SharedLink[] {
+	return (experiment.saved_metrics ?? []).flatMap((link) => {
+		if (typeof link.id !== "number") return [];
+		const breakdowns = Array.isArray(link.breakdowns) ? link.breakdowns : [];
+		return [
+			{
+				id: link.id,
+				type: link.type === "secondary" ? "secondary" : "primary",
+				...(breakdowns.length ? { breakdowns } : {}),
+			},
+		];
+	});
+}
+
+/** A share, 0 to 1, as a percentage, without a float's noise. */
+const percentOf = (share: number) => String(Math.round(share * 10_000) / 100);
+
+/** Its statistics' settings as the form holds them: the API's defaults where it keeps none. */
+export function statsDraftOf(experiment: Experiment): StatsDraft {
+	// The answer keeps them, which its schema's type leaves out.
+	const kept = experiment as { stats?: Json | null; baseline?: string | null };
+	const stats = kept.stats ?? {};
+	const cuped = isObject(stats.cuped) ? stats.cuped : null;
+	return {
+		method: stats.method === "frequentist" ? "frequentist" : "bayesian",
+		ciLevel: percentOf(typeof stats.ci_level === "number" ? stats.ci_level : 0.95),
+		alpha: String(typeof stats.alpha === "number" ? stats.alpha : 0.05),
+		difference: stats.difference === "absolute" ? "absolute" : "relative",
+		sequential: stats.sequential === true,
+		cuped: cuped?.enabled === true,
+		cupedDays: String(typeof cuped?.lookback_days === "number" ? cuped.lookback_days : 14),
+		baseline: kept.baseline ?? "",
+	};
+}
+
+/**
+ * The statistics as the experiment writes them, the method's own settings
+ * alone, as the API refuses the other's; a sequential test's tuning, which
+ * the form doesn't say, kept as it was.
+ */
+function statsOf(draft: StatsDraft, kept: Json, problems: Problems): Json {
+	const stats: Json = { method: draft.method };
+	if (draft.method === "bayesian") {
+		const level = Number(draft.ciLevel.trim());
+		if (!draft.ciLevel.trim() || !Number.isFinite(level) || level <= 0 || level >= 100) {
+			problems.ciLevel = "Above 0 and below 100";
+		} else stats.ci_level = Math.round(level * 100) / 10_000;
+	} else {
+		const alpha = Number(draft.alpha.trim());
+		if (!draft.alpha.trim() || !Number.isFinite(alpha) || alpha <= 0 || alpha >= 1) {
+			problems.alpha = "Above 0 and below 1";
+		} else stats.alpha = alpha;
+		if (draft.sequential) {
+			stats.sequential = true;
+			if (typeof kept.sequential_tuning_parameter === "number") {
+				stats.sequential_tuning_parameter = kept.sequential_tuning_parameter;
+			}
+		}
+	}
+	if (draft.difference === "absolute") stats.difference = "absolute";
+	if (draft.cuped) {
+		const days = Number(draft.cupedDays.trim());
+		if (!Number.isInteger(days) || days < 1 || days > 30) problems.cupedDays = "1 to 30 days";
+		else stats.cuped = { enabled: true, lookback_days: days };
+	}
+	return stats;
 }
 
 /** The metrics as the experiment writes them: each one changed read anew, the rest as kept. */
@@ -259,6 +366,19 @@ export function changeOf(
 		else change.max_duration_days = days;
 	}
 	if (edit.cookieless !== start.cookieless) change.cookieless = edit.cookieless;
+	if (JSON.stringify(edit.links) !== JSON.stringify(start.links)) {
+		change.saved_metrics = linksOf(edit.links);
+	}
+	if (edit.holdout !== null && edit.holdout !== start.holdout) {
+		change.holdout_id = edit.holdout ? Number(edit.holdout) : null;
+	}
+	const { baseline, ...settings } = edit.stats;
+	const { baseline: before, ...was } = start.stats;
+	if (JSON.stringify(settings) !== JSON.stringify(was)) {
+		const kept = (experiment as { stats?: Json | null }).stats ?? {};
+		change.stats = statsOf(edit.stats, kept, problems) as ExperimentEdit["stats"];
+	}
+	if (baseline !== before) change.baseline = baseline || null;
 	if (Object.keys(change).length === 0) return { change: null, problems };
 	return { change: { ...change, version: experiment.version }, problems };
 }

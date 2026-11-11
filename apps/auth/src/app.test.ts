@@ -217,7 +217,7 @@ describe("the app's calls", () => {
 		expect((await go("/v0/tokens/tok_0123456789abcdef0123/x")).status).toBe(404);
 		// Flags and experiments read, and changed only as the app changes them (below).
 		expect((await go("/v0/flags/new-checkout/blast_radius", post({}))).status).toBe(404);
-		expect((await go("/v0/experiments/12/archive", post({}))).status).toBe(404);
+		expect((await go("/v0/experiments/12/exposure_cohort", post({}))).status).toBe(404);
 		expect((await go("/v0/experiments/12/timeseries")).status).toBe(404);
 		expect((await go("/v0/flags/local")).status).toBe(404);
 		const flags = await go("/v0/flags/new-checkout/activity", {
@@ -490,7 +490,30 @@ describe("the app's changes", () => {
 			["PATCH", "/v0/experiments/12", { name: "Checkout v3", max_duration_days: 42, version: 4 }],
 			["PATCH", "/v0/experiments/12", { deleted: true, version: 5 }],
 			["POST", "/v0/experiments/12/reset", {}],
-			["POST", "/v0/experiments/12/duplicate", { name: "Checkout (Copy)" }],
+			[
+				"POST",
+				"/v0/experiments/12/duplicate",
+				{ name: "Checkout (Copy)", feature_flag_key: "checkout-v3" },
+			],
+			["POST", "/v0/experiments/12/archive", { disable_feature_flag: true }],
+			["POST", "/v0/experiments/12/unarchive", {}],
+			[
+				"PATCH",
+				"/v0/experiments/12",
+				{
+					saved_metrics: [{ id: 3, type: "secondary" }],
+					holdout_id: 2,
+					stats: { method: "frequentist", alpha: 0.1 },
+					baseline: "test",
+					version: 6,
+				},
+			],
+			["POST", "/v0/experiment_saved_metrics", { name: "Purchases", metric: { type: "funnel" } }],
+			["PATCH", "/v0/experiment_saved_metrics/3", { description: "Checkout's end" }],
+			["DELETE", "/v0/experiment_saved_metrics/3", {}],
+			["POST", "/v0/experiment_holdouts", { name: "Long-term", exclusion_percentage: 10 }],
+			["PATCH", "/v0/experiment_holdouts/2", { exclusion_percentage: 5 }],
+			["DELETE", "/v0/experiment_holdouts/2", {}],
 			["POST", "/v0/activity/40/revert", { reason: "it broke checkout" }],
 			["POST", "/v0/approvals/3/approve", { note: "fine" }],
 			["POST", "/v0/approvals/3/deny", {}],
@@ -513,7 +536,11 @@ describe("the app's changes", () => {
 		).toBe(400);
 		expect((await go("/v0/flags/new-checkout", post({}, same))).status).toBe(405);
 		expect((await go("/v0/experiments/12", post({}, same))).status).toBe(405);
-		expect((await go("/v0/experiments/12/archive", post({}, same))).status).toBe(404);
+		expect((await go("/v0/experiments/12/exposure_cohort", post({}, same))).status).toBe(404);
+		expect((await go("/v0/experiment_holdouts", post({ name: "H", tags: [] }, same))).status).toBe(
+			400,
+		);
+		expect((await go("/v0/experiment_saved_metrics/3", post({}, same))).status).toBe(405);
 		// An experiment's estimate is a question, asked with the person's reads.
 		const estimate = await go("/v0/experiments/estimate", post({ metric: {} }, same));
 		expect(estimate.status).toBe(200);

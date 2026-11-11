@@ -183,3 +183,108 @@ describe("an experiment's change", () => {
 		});
 	});
 });
+
+describe("its shared metrics, holdout and statistics", () => {
+	it("links a shared metric, its other links' breakdowns kept", () => {
+		const experiment = experimentOf({
+			saved_metrics: [
+				{ id: 3, type: "secondary", breakdowns: [{ property: "$browser" }], name: "Purchases" },
+			],
+		});
+		const edit = editOf(experiment);
+		expect(edit.links).toEqual([
+			{ id: 3, type: "secondary", breakdowns: [{ property: "$browser" }] },
+		]);
+		edit.links = [...edit.links, { id: 5, type: "primary" }];
+		expect(changeOf(edit, experiment).change).toEqual({
+			saved_metrics: [
+				{ id: 3, type: "secondary", breakdowns: [{ property: "$browser" }] },
+				{ id: 5, type: "primary" },
+			],
+			version: 3,
+		});
+	});
+
+	it("names a draft's holdout, or none, and offers none once it's launched", () => {
+		const experiment = experimentOf({ holdout_id: 2 });
+		const edit = editOf(experiment);
+		expect(edit.holdout).toBe("2");
+		edit.holdout = "";
+		expect(changeOf(edit, experiment).change).toEqual({ holdout_id: null, version: 3 });
+		expect(editOf(experimentOf({ status: "running" })).holdout).toBeNull();
+		expect(editOf(experimentOf({ external: true })).holdout).toBeNull();
+	});
+
+	it("reads the API's defaults where it keeps no settings", () => {
+		expect(editOf(experimentOf()).stats).toEqual({
+			method: "bayesian",
+			ciLevel: "95",
+			alpha: "0.05",
+			difference: "relative",
+			sequential: false,
+			cuped: false,
+			cupedDays: "14",
+			baseline: "",
+		});
+	});
+
+	it("sends the method's own settings alone, a sequential test's tuning kept", () => {
+		const experiment = experimentOf({
+			stats: { method: "bayesian", ci_level: 0.9, sequential_tuning_parameter: 8000 },
+		});
+		const edit = editOf(experiment);
+		expect(edit.stats.ciLevel).toBe("90");
+		edit.stats = { ...edit.stats, method: "frequentist", alpha: "0.1", sequential: true };
+		expect(changeOf(edit, experiment).change).toEqual({
+			stats: {
+				method: "frequentist",
+				alpha: 0.1,
+				sequential: true,
+				sequential_tuning_parameter: 8000,
+			},
+			version: 3,
+		});
+	});
+
+	it("turns CUPED on, the lift absolute, and the baseline another variant", () => {
+		const experiment = experimentOf();
+		const edit = editOf(experiment);
+		edit.stats = {
+			...edit.stats,
+			ciLevel: "97.5",
+			cuped: true,
+			cupedDays: "7",
+			difference: "absolute",
+			baseline: "test",
+		};
+		expect(changeOf(edit, experiment).change).toEqual({
+			stats: {
+				method: "bayesian",
+				ci_level: 0.975,
+				difference: "absolute",
+				cuped: { enabled: true, lookback_days: 7 },
+			},
+			baseline: "test",
+			version: 3,
+		});
+	});
+
+	it("sends no statistics where only the baseline went back to the API's own", () => {
+		const experiment = experimentOf({ baseline: "test" });
+		const edit = editOf(experiment);
+		edit.stats = { ...edit.stats, baseline: "" };
+		expect(changeOf(edit, experiment).change).toEqual({ baseline: null, version: 3 });
+	});
+
+	it("says what's wrong with a level", () => {
+		const experiment = experimentOf();
+		const edit = editOf(experiment);
+		edit.stats = { ...edit.stats, ciLevel: "100", cuped: true, cupedDays: "60" };
+		expect(changeOf(edit, experiment).problems).toEqual({
+			ciLevel: "Above 0 and below 100",
+			cupedDays: "1 to 30 days",
+		});
+		edit.stats = { ...edit.stats, method: "frequentist", alpha: "5", cuped: false };
+		expect(changeOf(edit, experiment).problems).toEqual({ alpha: "Above 0 and below 1" });
+	});
+});

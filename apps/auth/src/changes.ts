@@ -16,7 +16,9 @@
  * - A flag made (`POST /v0/flags`), changed (`PATCH`), deleted (`DELETE`),
  *   its rollout set (`…/rollout`) and its guardrails (`…/guardrails`); an
  *   experiment made, launched, paused, resumed, widened, ended or shipped,
- *   and its guardrails, and changed, deleted, reset or copied; a change put back (`/v0/activity/{id}/revert`); and
+ *   and its guardrails, and changed, deleted, reset, copied, archived or
+ *   brought back, and its shared metrics and holdouts made, changed or
+ *   deleted; a change put back (`/v0/activity/{id}/revert`); and
  *   a change request approved or denied (`/v0/approvals/{id}/…`), with
  *   `feature_flag:write` or `experiment:write`. Each with the fields
  *   `APP_CHANGES` names, and no others.

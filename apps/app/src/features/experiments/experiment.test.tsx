@@ -41,6 +41,10 @@ const experimentOf = (more: Record<string, unknown> = {}) => ({
 	],
 	metrics_secondary: [],
 	saved_metrics: [],
+	holdout_id: null,
+	holdout: null,
+	stats: {},
+	baseline: null,
 	running_time_calculation: {},
 	max_duration_days: null,
 	cookieless: "control",
@@ -77,6 +81,30 @@ function standIn(start: Record<string, unknown>) {
 			}
 			kept = { ...kept, ...body, version: kept.version + 1 };
 			return Response.json(kept);
+		}
+		if (sent.path === "/experiments/7/archive" || sent.path === "/experiments/7/unarchive") {
+			kept = { ...kept, archived: sent.path.endsWith("/archive"), version: kept.version + 1 };
+			return Response.json(kept);
+		}
+		if (sent.path.startsWith("/experiment_saved_metrics")) {
+			return Response.json({
+				experiment_saved_metrics: [
+					{ id: 3, name: "Purchases", description: null, metric: { type: "funnel" } },
+				],
+				has_more: false,
+			});
+		}
+		if (sent.path.startsWith("/flags")) {
+			return Response.json({
+				flags: [
+					{
+						key: "checkout-v3",
+						name: "Checkout v3",
+						filters: { rules: [{ rule_type: "experiment", variants: [] }] },
+					},
+					{ key: "banner", name: "Banner", filters: { rules: [{ rule_type: "release" }] } },
+				],
+			});
 		}
 		if (sent.path === "/experiments/7/duplicate") {
 			return Response.json(experimentOf({ id: 8, name: (sent.body as { name: string }).name }), {
@@ -187,6 +215,113 @@ test("copies it as a draft, and opens the copy", async () => {
 		body: { name: "Checkout v2 (Copy)" },
 	});
 	expect(app.router.state.location.pathname).toBe("/experiments/8");
+});
+
+/** Picks an option of the select a label names, as a person does: opened, then chosen. */
+async function choose(label: string, option: string) {
+	const trigger = document.body.querySelector(`[role="combobox"][aria-label="${label}"]`);
+	if (!trigger) throw new Error(`no select "${label}" in: ${document.body.textContent}`);
+	await click(trigger as HTMLElement);
+	const found = [...document.body.querySelectorAll('[role="option"]')].find(
+		(one) => one.textContent?.trim() === option,
+	);
+	if (!found) throw new Error(`no option "${option}" in: ${document.body.textContent}`);
+	await click(found as HTMLElement);
+}
+
+/** The checkbox of these words. */
+function checkbox(label: string) {
+	const found = [...document.body.querySelectorAll("label")].find(
+		(one) => one.textContent?.trim() === label,
+	);
+	const box = found?.querySelector('[role="checkbox"]') ?? found?.previousElementSibling;
+	if (!box) throw new Error(`no checkbox "${label}"`);
+	return box as HTMLElement;
+}
+
+test("copies it onto another flag whose split it adopts", async () => {
+	const app = await renderApp("/experiments/7", standIn({}));
+	unmount = app.unmount;
+	await click(button("Copy it"));
+	await choose("Its flag", "checkout-v3");
+	// A flag with no split isn't offered.
+	expect(
+		[...document.body.querySelectorAll('[role="option"]')].map((one) => one.textContent),
+	).toEqual(["The same flag, checkout-v2", "checkout-v3", "A new flag it makes"]);
+	expect(document.body.textContent).toContain("its split adopted as it is");
+	const save = [...document.body.querySelectorAll('button[type="submit"]')].at(-1) as HTMLElement;
+	await click(save);
+	expect(app.sent).toContainEqual({
+		method: "POST",
+		path: "/experiments/7/duplicate",
+		project: "shop",
+		body: { name: "Checkout v2 (Copy)", feature_flag_key: "checkout-v3" },
+	});
+});
+
+test("archives one ended, its flag off too where asked, and brings it back", async () => {
+	const app = await renderApp(
+		"/experiments/7",
+		standIn({
+			status: "stopped",
+			start_date: "2026-11-02T09:00:00Z",
+			end_date: "2026-11-09T09:00:00Z",
+			feature_flag: { id: 1, key: "checkout-v2", active: true, version: 4 },
+		}),
+	);
+	unmount = app.unmount;
+	await click(button("Archive it"));
+	await click(checkbox("Turn its flag, checkout-v2, off too, unless another experiment reads it"));
+	const confirm = [...document.body.querySelectorAll("button")].findLast(
+		(one) => one.textContent?.trim() === "Archive it",
+	) as HTMLElement;
+	await click(confirm);
+	expect(app.sent).toContainEqual({
+		method: "POST",
+		path: "/experiments/7/archive",
+		project: "shop",
+		body: { disable_feature_flag: true },
+	});
+	await settle();
+	expect(app.host.textContent).toContain("Archived");
+	await click(button("Bring it back"));
+	expect(app.sent).toContainEqual({
+		method: "POST",
+		path: "/experiments/7/unarchive",
+		project: "shop",
+		body: {},
+	});
+	await settle();
+	expect(button("Archive it")).toBeTruthy();
+});
+
+test("offers no archive before it's ended, as the API refuses one", async () => {
+	const app = await renderApp("/experiments/7", standIn({}));
+	unmount = app.unmount;
+	expect(() => button("Archive it")).toThrow();
+});
+
+test("links a shared metric and works its results out another way", async () => {
+	const app = await renderApp("/experiments/7", standIn({}));
+	unmount = app.unmount;
+	await click(button("Change it"));
+	await choose("Shared metric", "Purchases");
+	await click(button("Link it"));
+	expect(document.body.textContent).toContain("Unlink it");
+	await choose("Method", "Frequentist: p-values");
+	type(field("Significance level, alpha"), "0.1");
+	await click(checkbox("Sequential: valid however often it's looked at"));
+	await click(button("Save the experiment"));
+	expect(app.sent).toContainEqual({
+		method: "PATCH",
+		path: "/experiments/7",
+		project: "shop",
+		body: {
+			saved_metrics: [{ id: 3, type: "secondary" }],
+			stats: { method: "frequentist", alpha: 0.1, sequential: true },
+			version: 3,
+		},
+	});
 });
 
 test("deletes it once confirmed, and lands on the list", async () => {

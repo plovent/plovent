@@ -19,10 +19,16 @@ import type {
 	ExperimentMetricDoc,
 	ExperimentRequest,
 	ExperimentShipRequest,
+	HoldoutAnswer,
+	HoldoutList,
+	HoldoutRequest,
 	SavedExperiment,
 	SavedExperimentEstimateRequest,
 	SavedExperimentList,
 	SavedExperimentResults,
+	SavedMetricAnswer,
+	SavedMetricList,
+	SavedMetricRequest,
 } from "@plovent/api/experiments";
 import type {
 	Actors,
@@ -248,10 +254,14 @@ export const getFlag = (project: string, key: string, signal?: AbortSignal) =>
 export const flagActivity = (project: string, key: string, signal?: AbortSignal) =>
 	call<Activity>(`/flags/${encodeURIComponent(key)}/activity`, { project, signal });
 
-/** The project's experiments (API.md §5.39). Their objects are as the API keeps them. */
-export const listExperiments = async (project: string, signal?: AbortSignal) =>
-	(await call<v.InferOutput<typeof SavedExperimentList>>("/experiments", { project, signal }))
-		.experiments as Experiment[];
+/** The project's experiments (API.md §5.39), or those archived. Their objects are as the API keeps them. */
+export const listExperiments = async (project: string, signal?: AbortSignal, archived = false) =>
+	(
+		await call<v.InferOutput<typeof SavedExperimentList>>(
+			archived ? "/experiments?archived=true" : "/experiments",
+			{ project, signal },
+		)
+	).experiments as Experiment[];
 
 /** One experiment, by its id. */
 export const getExperiment = (project: string, id: number, signal?: AbortSignal) =>
@@ -504,6 +514,10 @@ export type ExperimentEdit = Pick<
 	| "cookieless"
 	| "max_duration_days"
 	| "running_time_calculation"
+	| "saved_metrics"
+	| "holdout_id"
+	| "stats"
+	| "baseline"
 	| "version"
 	| "deleted"
 >;
@@ -525,6 +539,75 @@ export const duplicateExperiment = (
 	id: number,
 	copy: { name?: string; feature_flag_key?: string },
 ) => call<Changed<Experiment>>(`/experiments/${id}/duplicate`, { project, body: copy });
+
+/** An ended experiment archived, out of the list; its flag turned off too where asked. */
+export const archiveExperiment = (
+	project: string,
+	id: number,
+	asked: { disable_feature_flag?: boolean },
+) => call<Changed<Experiment>>(`/experiments/${id}/archive`, { project, body: asked });
+
+/** An archived experiment brought back to the list. */
+export const unarchiveExperiment = (project: string, id: number) =>
+	call<Changed<Experiment>>(`/experiments/${id}/unarchive`, { project, body: {} });
+
+export type SharedMetric = v.InferOutput<typeof SavedMetricAnswer>;
+/** A shared metric as it's written: its metric the question's, as an experiment's are. */
+export type SharedMetricInput = Omit<v.InferInput<typeof SavedMetricRequest>, "metric" | "tags"> & {
+	metric: MetricInput | Record<string, unknown>;
+};
+export type Holdout = v.InferOutput<typeof HoldoutAnswer>;
+export type HoldoutInput = v.InferInput<typeof HoldoutRequest>;
+
+/** The project's shared metrics, newest first: those experiments link, each read as it is now. */
+export const listSharedMetrics = async (project: string, signal?: AbortSignal) =>
+	(
+		await call<v.InferOutput<typeof SavedMetricList>>("/experiment_saved_metrics?limit=1000", {
+			project,
+			signal,
+		})
+	).experiment_saved_metrics as SharedMetric[];
+
+/** Makes a shared metric: 201. */
+export const createSharedMetric = (project: string, made: SharedMetricInput) =>
+	call<SharedMetric>("/experiment_saved_metrics", { project, body: made });
+
+/** Changes a shared metric: every experiment linking it reads the change. */
+export const changeSharedMetric = (
+	project: string,
+	id: number,
+	change: Partial<SharedMetricInput>,
+) =>
+	call<SharedMetric>(`/experiment_saved_metrics/${id}`, {
+		project,
+		body: change,
+		method: "PATCH",
+	});
+
+/** Deletes a shared metric, and every experiment's link to it. */
+export const deleteSharedMetric = (project: string, id: number) =>
+	call<undefined>(`/experiment_saved_metrics/${id}`, { project, body: {}, method: "DELETE" });
+
+/** The project's holdouts, in the order made. */
+export const listHoldouts = async (project: string, signal?: AbortSignal) =>
+	(
+		await call<v.InferOutput<typeof HoldoutList>>("/experiment_holdouts?limit=1000", {
+			project,
+			signal,
+		})
+	).experiment_holdouts as Holdout[];
+
+/** Makes a holdout: 201. */
+export const createHoldout = (project: string, made: HoldoutInput) =>
+	call<Holdout>("/experiment_holdouts", { project, body: made });
+
+/** Changes a holdout: every rule naming it holds out its new share. */
+export const changeHoldout = (project: string, id: number, change: Partial<HoldoutInput>) =>
+	call<Holdout>(`/experiment_holdouts/${id}`, { project, body: change, method: "PATCH" });
+
+/** Deletes a holdout: every rule naming it holds no one out. */
+export const deleteHoldout = (project: string, id: number) =>
+	call<undefined>(`/experiment_holdouts/${id}`, { project, body: {}, method: "DELETE" });
 
 export type ProxySecret = v.InferOutput<typeof Token>;
 export type IssuedProxySecret = v.InferOutput<typeof IssuedToken>;

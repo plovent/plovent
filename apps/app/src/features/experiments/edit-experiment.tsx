@@ -1,36 +1,62 @@
 /**
  * An experiment changed after it's made, from its page (`edit.ts`): what the
  * API takes at its stage, a refusal said in its words; and the experiment
- * copied as a draft, made a draft again once launched, or deleted, each
- * asked again first where it can't be undone here. Each is held to the
+ * copied as a draft, on its flag or another, made a draft again once
+ * launched, archived once ended and brought back, or deleted, each asked
+ * again first where it can't be undone here. Each is held to the
  * project's agent policy, as its lifecycle is, so it may wait for approval.
  */
 
 import { Button } from "@cloudflare/kumo/components/button";
+import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
-import { ArrowCounterClockwiseIcon, CopyIcon, PlusIcon, TrashIcon } from "@phosphor-icons/react";
+import {
+	ArchiveIcon,
+	ArrowCounterClockwiseIcon,
+	ArrowUUpLeftIcon,
+	CopyIcon,
+	PlusIcon,
+	TrashIcon,
+} from "@phosphor-icons/react";
 import { Row, Stack, Text } from "@plovent/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
+import { Mono } from "../../components/cards.tsx";
 import { Confirm } from "../../components/confirm.tsx";
 import { FormPart } from "../../components/form-parts.tsx";
 import { NameDialog } from "../../components/name-form.tsx";
 import {
+	archiveExperiment,
 	changeExperiment,
 	duplicateExperiment,
 	type Experiment,
 	isApprovalAsked,
+	mayChange,
 	resetExperiment,
+	unarchiveExperiment,
 } from "../../lib/api.ts";
-import { eventNames, experiment as experimentQuery } from "../../lib/queries.ts";
+import {
+	eventNames,
+	experiment as experimentQuery,
+	flags as flagsQuery,
+} from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
 import { Approval } from "../errors/issue-actions.tsx";
 import { Outcome } from "../changes/outcome.tsx";
+import type { Rule } from "../flags/rules.ts";
 import type { Problems } from "./draft.ts";
-import { changeOf, type ExperimentEditDraft, editOf, type MetricSlot, newSlot } from "./edit.ts";
+import {
+	changeOf,
+	type ExperimentEditDraft,
+	editOf,
+	type MetricSlot,
+	newSlot,
+	type StatsDraft,
+} from "./edit.ts";
+import { HoldoutPicker, SharedLinks } from "./links.tsx";
 import { MetricForm } from "./metric-form.tsx";
 import { COOKIELESS, Variants } from "./new-experiment.tsx";
 
@@ -139,6 +165,21 @@ export function EditExperiment({
 					onChange={(secondary) => set({ secondary })}
 				/>
 			</Stack>
+			<Stack gap="s">
+				<Text weight="medium">Shared metrics</Text>
+				<SharedLinks links={edit.links} onChange={(links) => set({ links })} />
+			</Stack>
+			{edit.holdout !== null && (
+				<Row>
+					<HoldoutPicker value={edit.holdout} onChange={(holdout) => set({ holdout })} />
+				</Row>
+			)}
+			<Stats
+				stats={edit.stats}
+				variants={experiment.variants.map((variant) => variant.key)}
+				problems={shown}
+				onChange={(stats) => set({ stats })}
+			/>
 			<Row gap="s" flexWrap alignItems="start">
 				<Input
 					label="Smallest change worth seeing, %"
@@ -186,6 +227,141 @@ export function EditExperiment({
 				</Button>
 			</Row>
 			<Outcome data={save.data} error={save.error} conflict={CONFLICT} />
+		</Stack>
+	);
+}
+
+const METHODS = [
+	{ value: "bayesian", label: "Bayesian: the chance each variant wins" },
+	{ value: "frequentist", label: "Frequentist: p-values" },
+] as const;
+
+const DIFFERENCES = [
+	{ value: "relative", label: "Relative to the baseline, %" },
+	{ value: "absolute", label: "Absolute" },
+] as const;
+
+const DEFAULT_BASELINE = "default";
+
+/**
+ * How its results are worked out: a change restates every day so far, as
+ * its points keep sums, not statistics. CUPED of a metric it can't adjust
+ * is refused by the API, in its words.
+ */
+function Stats({
+	stats,
+	variants,
+	problems,
+	onChange,
+}: {
+	stats: StatsDraft;
+	variants: readonly string[];
+	problems: Problems;
+	onChange: (stats: StatsDraft) => void;
+}) {
+	const set = (change: Partial<StatsDraft>) => onChange({ ...stats, ...change });
+	// The API's own: `control` where there is one, else the first.
+	const first = variants.includes("control") ? "control" : (variants[0] ?? "");
+	const baselines = [
+		{ value: DEFAULT_BASELINE, label: first },
+		...variants.filter((key) => key !== first).map((key) => ({ value: key, label: key })),
+	];
+	return (
+		<Stack gap="s">
+			<Text weight="medium">How its results are worked out</Text>
+			<Row gap="s" flexWrap alignItems="start">
+				<Select
+					label="Method"
+					size="sm"
+					value={stats.method}
+					onValueChange={(next) => {
+						if (next === "bayesian" || next === "frequentist") set({ method: next });
+					}}
+					items={METHODS.map((one) => ({ value: one.value, label: one.label }))}
+				>
+					{METHODS.map((one) => (
+						<Select.Option key={one.value} value={one.value}>
+							{one.label}
+						</Select.Option>
+					))}
+				</Select>
+				{stats.method === "bayesian" ? (
+					<Input
+						label="Credible interval, %"
+						size="sm"
+						inputMode="decimal"
+						value={stats.ciLevel}
+						onChange={(event) => set({ ciLevel: event.target.value })}
+						error={problems.ciLevel}
+					/>
+				) : (
+					<Input
+						label="Significance level, alpha"
+						size="sm"
+						inputMode="decimal"
+						value={stats.alpha}
+						onChange={(event) => set({ alpha: event.target.value })}
+						error={problems.alpha}
+					/>
+				)}
+				<Select
+					label="Lift"
+					size="sm"
+					value={stats.difference}
+					onValueChange={(next) => {
+						if (next === "relative" || next === "absolute") set({ difference: next });
+					}}
+					items={DIFFERENCES.map((one) => ({ value: one.value, label: one.label }))}
+				>
+					{DIFFERENCES.map((one) => (
+						<Select.Option key={one.value} value={one.value}>
+							{one.label}
+						</Select.Option>
+					))}
+				</Select>
+				{variants.length > 0 && (
+					<Select
+						label="Against"
+						size="sm"
+						value={!stats.baseline || stats.baseline === first ? DEFAULT_BASELINE : stats.baseline}
+						onValueChange={(next) => {
+							if (typeof next === "string")
+								set({ baseline: next === DEFAULT_BASELINE ? "" : next });
+						}}
+						items={baselines}
+					>
+						{baselines.map((one) => (
+							<Select.Option key={one.value} value={one.value}>
+								{one.label}
+							</Select.Option>
+						))}
+					</Select>
+				)}
+			</Row>
+			<Row gap="s" flexWrap alignItems="start">
+				{stats.method === "frequentist" && (
+					<Checkbox
+						label="Sequential: valid however often it's looked at"
+						checked={stats.sequential}
+						onCheckedChange={(checked) => set({ sequential: checked })}
+					/>
+				)}
+				<Checkbox
+					label="CUPED: less noise, from each one's metric before they saw it"
+					checked={stats.cuped}
+					onCheckedChange={(checked) => set({ cuped: checked })}
+				/>
+				{stats.cuped && (
+					<Input
+						label="Days before, for CUPED"
+						size="sm"
+						inputMode="numeric"
+						value={stats.cupedDays}
+						onChange={(event) => set({ cupedDays: event.target.value })}
+						error={problems.cupedDays}
+					/>
+				)}
+			</Row>
 		</Stack>
 	);
 }
@@ -258,7 +434,8 @@ function Metrics({
 
 /**
  * What else is done to it: copied as a draft; made a draft again once
- * launched, its results starting over; or deleted.
+ * launched, its results starting over; archived once ended, or brought
+ * back; or deleted.
  */
 export function ExperimentActions({
 	experiment,
@@ -271,24 +448,61 @@ export function ExperimentActions({
 		<Row gap="xs" flexWrap alignItems="center">
 			<Duplicate experiment={experiment} />
 			{experiment.status !== "draft" && <Reset experiment={experiment} onChanged={onChanged} />}
+			{experiment.archived ? (
+				<Unarchive experiment={experiment} onChanged={onChanged} />
+			) : (
+				// The API archives one ended, and nothing else.
+				experiment.status === "stopped" && <Archive experiment={experiment} onChanged={onChanged} />
+			)}
 			<Delete experiment={experiment} />
 		</Row>
 	);
 }
 
-/** A draft copy, on the same flag, with its metrics and settings: opened once made. */
+/** Where the copy splits people: its source's rule, another flag's, or a new flag it makes. */
+const SAME = "same";
+const NEW = "new";
+
+/** Whether a flag has a split a copy can adopt: an experiment rule. */
+const splits = (flag: { filters: { rules: unknown } }) =>
+	(flag.filters.rules as Rule[]).some((rule) => rule.rule_type === "experiment");
+
+/**
+ * A draft copy, with its metrics and settings: on the same flag, one of the
+ * project's whose split it adopts as it is, or a new one made with its
+ * split (`feature_flag_key`); opened once made.
+ */
 function Duplicate({ experiment }: { experiment: Experiment }) {
 	const project = useProject();
 	const queryClient = useQueryClient();
 	const navigate = useNavigate();
 	const [naming, setNaming] = useState(false);
 	const [name, setName] = useState("");
+	const [onto, setOnto] = useState(SAME);
+	const [key, setKey] = useState("");
+	const { data: listed } = useQuery({
+		...flagsQuery(project.id),
+		enabled: naming && !experiment.external,
+		retry: false,
+	});
+	const others = (listed ?? []).filter(
+		(flag) => flag.key !== experiment.feature_flag_key && splits(flag),
+	);
+	const flagKey = onto === SAME ? undefined : onto === NEW ? key.trim() : onto;
 	const copy = useMutation({
-		mutationFn: (named: string) => duplicateExperiment(project.id, experiment.id, { name: named }),
+		mutationFn: (named: string) =>
+			duplicateExperiment(project.id, experiment.id, {
+				name: named,
+				...(flagKey ? { feature_flag_key: flagKey } : {}),
+			}),
 		onSuccess: async (answer) => {
 			setNaming(false);
 			if (isApprovalAsked(answer)) return;
-			await queryClient.invalidateQueries({ queryKey: ["experiments", project.id], exact: true });
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: ["experiments", project.id], exact: true }),
+				// A new flag may have been made for it.
+				queryClient.invalidateQueries({ queryKey: ["flags", project.id], exact: true }),
+			]);
 			await navigate({
 				to: "/experiments/$id",
 				params: { id: String(answer.id) },
@@ -296,6 +510,18 @@ function Duplicate({ experiment }: { experiment: Experiment }) {
 			});
 		},
 	});
+	const [problem, setProblem] = useState<string>();
+	const choices = [
+		{ value: SAME, label: `The same flag, ${experiment.feature_flag_key}` },
+		...others.map((flag) => ({ value: flag.key, label: flag.key })),
+		{ value: NEW, label: "A new flag it makes" },
+	];
+	const description =
+		onto === SAME
+			? `The copy is a draft on the same flag, ${experiment.feature_flag_key}, with the same metrics and settings: launching or ending either moves the flag for both.`
+			: onto === NEW
+				? "The copy is a draft on a new flag, made off with the same split, metrics and settings."
+				: `The copy is a draft on ${onto}, its split adopted as it is, with the same metrics and settings.`;
 	return (
 		<>
 			<Button
@@ -304,6 +530,9 @@ function Duplicate({ experiment }: { experiment: Experiment }) {
 				icon={<CopyIcon />}
 				onClick={() => {
 					setName(`${experiment.name} (Copy)`);
+					setOnto(SAME);
+					setKey(`${experiment.feature_flag_key}-copy`);
+					setProblem(undefined);
 					copy.reset();
 					setNaming(true);
 				}}
@@ -314,14 +543,155 @@ function Duplicate({ experiment }: { experiment: Experiment }) {
 				open={naming}
 				onOpenChange={setNaming}
 				title="Copy the experiment"
-				description={`The copy is a draft on the same flag, ${experiment.feature_flag_key}, with the same metrics and settings: launching or ending either moves the flag for both.`}
+				description={description}
 				value={name}
 				onChange={setName}
-				onSubmit={() => copy.mutate(name.trim())}
+				onSubmit={() => {
+					if (onto === NEW && !FLAG_KEY.test(key.trim())) {
+						setProblem("Letters, digits, _ and -");
+						return;
+					}
+					copy.mutate(name.trim());
+				}}
 				pending={copy.isPending}
 				error={copy.error}
-			/>
+			>
+				{/* Another service's flag is split there: its copy stays on it. */}
+				{!experiment.external && (
+					<Select
+						label="Its flag"
+						value={onto}
+						onValueChange={(next) => {
+							if (typeof next === "string") {
+								setOnto(next);
+								copy.reset();
+							}
+						}}
+						items={choices}
+					>
+						{choices.map((choice) => (
+							<Select.Option key={choice.value} value={choice.value}>
+								{choice.value === SAME || choice.value === NEW ? (
+									choice.label
+								) : (
+									<Mono>{choice.label}</Mono>
+								)}
+							</Select.Option>
+						))}
+					</Select>
+				)}
+				{onto === NEW && (
+					<Input
+						label="Its key"
+						value={key}
+						maxLength={400}
+						onChange={(event) => {
+							setKey(event.target.value);
+							setProblem(undefined);
+						}}
+						error={problem}
+					/>
+				)}
+			</NameDialog>
 			{copy.isSuccess && isApprovalAsked(copy.data) && <Approval asked={copy.data} />}
+		</>
+	);
+}
+
+/** A flag's key, as the API takes one (`local` aside, the API's to refuse). */
+const FLAG_KEY = /^[A-Za-z0-9_-]{1,400}$/;
+
+/**
+ * Archived, once ended: out of the list, kept as it is; with its flag
+ * turned off too where asked and the person may change flags, unless
+ * another live experiment reads it.
+ */
+function Archive({
+	experiment,
+	onChanged,
+}: {
+	experiment: Experiment;
+	onChanged: () => Promise<unknown>;
+}) {
+	const project = useProject();
+	const [asking, setAsking] = useState(false);
+	const [flagOff, setFlagOff] = useState(false);
+	const archive = useMutation({
+		mutationFn: () =>
+			archiveExperiment(project.id, experiment.id, flagOff ? { disable_feature_flag: true } : {}),
+		onSuccess: (answer) => {
+			if (!isApprovalAsked(answer)) setAsking(false);
+		},
+		onSettled: onChanged,
+	});
+	const flagOn = (experiment.feature_flag as { active?: boolean } | null)?.active === true;
+	return (
+		<>
+			<Button
+				size="sm"
+				variant="secondary"
+				icon={<ArchiveIcon />}
+				onClick={() => {
+					archive.reset();
+					setFlagOff(false);
+					setAsking(true);
+				}}
+			>
+				Archive it
+			</Button>
+			<Confirm
+				open={asking}
+				onOpenChange={setAsking}
+				title={`Archive ${experiment.name}?`}
+				description="It leaves the list of experiments, its results and verdict kept: find it under Archived, and bring it back from there."
+				notice={
+					<>
+						{flagOn && !experiment.external && mayChange("feature_flag:write") && (
+							<Checkbox
+								label={`Turn its flag, ${experiment.feature_flag_key}, off too, unless another experiment reads it`}
+								checked={flagOff}
+								onCheckedChange={(checked) => setFlagOff(checked)}
+							/>
+						)}
+						{archive.isSuccess && isApprovalAsked(archive.data) && (
+							<Approval asked={archive.data} />
+						)}
+					</>
+				}
+				action="Archive it"
+				pending={archive.isPending}
+				error={archive.error}
+				onConfirm={() => archive.mutate()}
+			/>
+		</>
+	);
+}
+
+/** Brought back from the archive, to the list. */
+function Unarchive({
+	experiment,
+	onChanged,
+}: {
+	experiment: Experiment;
+	onChanged: () => Promise<unknown>;
+}) {
+	const project = useProject();
+	const restore = useMutation({
+		mutationFn: () => unarchiveExperiment(project.id, experiment.id),
+		onSettled: onChanged,
+	});
+	return (
+		<>
+			<Button
+				size="sm"
+				variant="secondary"
+				icon={<ArrowUUpLeftIcon />}
+				loading={restore.isPending}
+				onClick={() => restore.mutate()}
+			>
+				Bring it back
+			</Button>
+			<Outcome data={restore.data} error={restore.error} />
 		</>
 	);
 }

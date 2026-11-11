@@ -6,7 +6,8 @@
  * the project's whose split it adopts, or another service's such as
  * Cloudflare Flagship's, with its variants and their shares. Its goal is its
  * primary metric; what must not get worse, its secondary metrics, which
- * guard each widening.
+ * guard each widening; the project's shared metrics it links, either; and,
+ * on a flag it makes, the holdout its rule names.
  */
 
 import { Button } from "@cloudflare/kumo/components/button";
@@ -41,6 +42,7 @@ import {
 	type Problems,
 } from "./draft.ts";
 import { EstimateShown } from "./estimate.tsx";
+import { HoldoutPicker, SharedLinks } from "./links.tsx";
 import { MetricForm, SecondaryMetrics } from "./metric-form.tsx";
 
 const MODES: ReadonlyArray<{ value: FlagMode; label: string }> = [
@@ -286,6 +288,18 @@ function NewExperimentForm({
 					onChange={(secondary) => set({ secondary })}
 				/>
 			</Stack>
+			<Stack gap="s">
+				<Text weight="medium">Shared metrics</Text>
+				<Text variant="small" tone="muted" wrap="pretty">
+					Measured the same way in every experiment linking them: a change to one reaches them all.
+				</Text>
+				<SharedLinks links={draft.links} onChange={(links) => set({ links })} />
+			</Stack>
+			{draft.flagMode === "new" && (
+				<Row>
+					<HoldoutPicker value={draft.holdout} onChange={(holdout) => set({ holdout })} />
+				</Row>
+			)}
 			<Stack gap="s">
 				<Text weight="medium">How it's sized</Text>
 				<Row gap="s" flexWrap alignItems="start">
