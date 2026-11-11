@@ -96,7 +96,9 @@ Other options:
   `heatmaps`, `deadClicks`, `tracingHeaders` and `identityCookie` extensions,
   from its `./errors`, `./flags`, `./replay`, `./autocapture`, `./heatmaps`,
   `./dead-clicks`, `./tracing` and `./cookie` entries. Each is installed
-  unless it is `false`. Tracing headers and the identity cookie are what the
+  unless it is `false`, and tracing headers, which only a server of the
+  site's own reads, are left out of a site with none (`server: false`)
+  unless `capture.tracing` asks. Tracing headers and the identity cookie are what the
   site's server knows its visitors by (below); the page starts as the visitor
   its server wrote into it, else as the cookie's, so a visitor keeps one id
   across the site's subdomains. Replay records only where

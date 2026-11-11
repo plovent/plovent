@@ -68,7 +68,7 @@ It reports each view beside itself, to `/_p/v`, for the project its tag names:
 
 `apiHost` is required: the client sends nothing anywhere it was not told to.
 Its API is `@posthog/browser`'s, so code written for one runs on the other.
-The script, about 28 KB gzipped, carries the client, and `plovent.errors()`,
+The script, about 30 KB gzipped, carries the client, and `plovent.errors()`,
 `plovent.flags()`, `plovent.sessionReplay()`, `plovent.autocapture()`,
 `plovent.heatmaps()`, `plovent.deadClicks()`, `plovent.tracingHeaders()` and
 `plovent.identityCookie()` for its `extensions`: each imports its module from
@@ -756,7 +756,14 @@ opt-out made under posthog-js (`__ph_opt_in_out_<project token>`) still holds.
 ```sh
 pnpm --filter @plovent/browser build   # dist/: ESM, CommonJS, one script, types
 pnpm vitest run --project browser             # the tests, some in jsdom
+pnpm --filter @plovent/browser test:mangled   # the tests, private names shortened as built
 ```
+
+The build shortens the classes' private members (`scripts/private-names.mjs`),
+as a site's bundler never does: a `private` or `protected` `_name` that no
+string, test or bundled dependency also names. A member a test reaches by its
+name (`vi.spyOn(x, "_flush")`) keeps it; `test:mangled` runs the tests as the
+build ships them, so one read around its class shows there.
 
 The tests are `@posthog/browser`'s and posthog-js's, ported case by case, plus
 `tests/plovent.spec.ts` and `tests/web/web.test.ts` for what this port

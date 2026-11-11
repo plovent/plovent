@@ -136,7 +136,9 @@ export interface CaptureOptions {
 	 * The visitor's distinct id, session id and window id on the page's own
 	 * requests (`x-plovent-*`), which `@plovent/worker` sets on the Worker's
 	 * spans for Cloudflare's Issues and traces: `@plovent/browser/tracing`,
-	 * on the page's own hostname by default. Default `true`.
+	 * on the page's own hostname by default. Default `true`, but for a site
+	 * with no server of its own (`server: false`), where nothing reads them,
+	 * whose pages carry none of it.
 	 */
 	tracing?: ExtensionSetting;
 	/**
@@ -424,7 +426,8 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 		autocapture: captureOptions?.autocapture ?? true,
 		heatmaps: captureOptions?.heatmaps ?? true,
 		deadClicks: captureOptions?.deadClicks ?? true,
-		tracing: captureOptions?.tracing ?? true,
+		// Read by the site's own server, so off where it has none.
+		tracing: captureOptions?.tracing ?? options.server !== false,
 		cookie: captureOptions?.cookie ?? true,
 		consent,
 		...(firstParty() ? { firstParty: firstParty() } : {}),

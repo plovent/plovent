@@ -9,7 +9,8 @@ The first release.
   never served; a chunk id in each chunk, as posthog-cli writes them; the release worked out
   from git and pinned in the entry chunks; and `@plovent/browser` started in every page, with
   errors, flags, replay, autocapture, heatmaps, dead clicks, tracing headers and the identity
-  cookie unless turned off.
+  cookie unless turned off; tracing headers, which only the site's own server reads, are left
+  out of a site with none (`server: false`).
 - **The site's server:** `virtual:plovent/server` gives `@plovent/worker` its options from the
   build, and `@plovent/vite/tanstack-start`'s `ploventRequest` runs it as TanStack Start's
   request middleware.
