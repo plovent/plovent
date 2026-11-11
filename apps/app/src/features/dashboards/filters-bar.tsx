@@ -2,8 +2,9 @@
  * A dashboard's own filters, above its tiles: what's on, said in a few
  * words; a window any viewer may look at it over instead, in the URL and
  * never saved; and, where the person holds `dashboard:write`, the filters
- * edited (its window, property filters and breakdown) and saved over every
- * insight on it.
+ * edited (its window, property filters, breakdown, interval and test
+ * accounts) and saved over every insight on it. The form is a tile's too
+ * (`tile-filters.tsx`), its choices then over the dashboard's.
  */
 
 import { Badge } from "@cloudflare/kumo/components/badge";
@@ -15,7 +16,7 @@ import { FunnelSimpleIcon, PlusIcon, XIcon } from "@phosphor-icons/react";
 import { Box, Row, Stack, Text } from "@plovent/ui";
 import { useMutation } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { Card } from "../../components/cards.tsx";
 import { PropertyPicker } from "../../components/property-picker.tsx";
@@ -33,6 +34,8 @@ import {
 	type FiltersDraft,
 	filterLabel,
 	filtersOf,
+	INTERVAL_LABELS,
+	INTERVALS,
 	NEW_FILTER,
 	OPERATORS,
 	type Operator,
@@ -68,6 +71,7 @@ export function FiltersBar({
 	dashboard: SavedDashboard;
 	changing: boolean;
 }) {
+	const project = useProject();
 	const { over } = route.useSearch();
 	const [editing, setEditing] = useState(false);
 	const said = describe(dashboard.filters);
@@ -92,7 +96,12 @@ export function FiltersBar({
 			}
 		>
 			{editing ? (
-				<FiltersForm dashboard={dashboard} onDone={() => setEditing(false)} />
+				<FiltersForm
+					saved={dashboard.filters}
+					layer="dashboard"
+					send={(filters) => changeDashboard(project.id, dashboard.id, { filters })}
+					onDone={() => setEditing(false)}
+				/>
 			) : (
 				<Stack gap="xs">
 					{said.length ? (
@@ -159,15 +168,37 @@ function ViewOver({ saved }: { saved: unknown }) {
 	);
 }
 
-/** The dashboard's filters edited, and saved whole. */
-function FiltersForm({ dashboard, onDone }: { dashboard: SavedDashboard; onDone: () => void }) {
+/** Whose filters a form edits: a dashboard's, over each insight's own, or a tile's, over the dashboard's. */
+export type Layer = "dashboard" | "tile";
+
+/** What a choice left unset says: the layer below's. */
+const BELOW: Record<Layer, string> = {
+	dashboard: "Each insight's own",
+	tile: "The dashboard's",
+};
+
+/** A layer's filters edited, and sent whole by `send`. */
+export function FiltersForm({
+	saved,
+	layer,
+	send,
+	onDone,
+	more,
+}: {
+	saved: Record<string, unknown>;
+	layer: Layer;
+	send: (filters: Record<string, unknown>) => Promise<unknown>;
+	onDone: () => void;
+	/** Beside Save and Cancel: a tile's Clear. */
+	more?: ReactNode;
+}) {
 	const project = useProject();
 	const refresh = useRefresh();
-	const [draft, setDraft] = useState<FiltersDraft>(() => draftOf(dashboard.filters));
+	const [draft, setDraft] = useState<FiltersDraft>(() => draftOf(saved));
 	const set = (change: Partial<FiltersDraft>) =>
 		setDraft((previous) => ({ ...previous, ...change }));
 	const save = useMutation({
-		mutationFn: () => changeDashboard(project.id, dashboard.id, { filters: filtersOf(draft) }),
+		mutationFn: () => send(filtersOf(draft)),
 		onSuccess: async (answer) => {
 			await refresh();
 			if (!isApprovalAsked(answer)) onDone();
@@ -177,7 +208,28 @@ function FiltersForm({ dashboard, onDone }: { dashboard: SavedDashboard; onDone:
 		set({ filters: draft.filters.map((one, i) => (i === at ? filter : one)) });
 	return (
 		<Stack gap="l">
-			<WindowChoice value={draft.range} onChange={(range) => set({ range })} />
+			<Row gap="xs" alignItems="end" flexWrap>
+				<WindowChoice layer={layer} value={draft.range} onChange={(range) => set({ range })} />
+				<Choice
+					label="Interval"
+					value={draft.interval}
+					items={[
+						{ value: "", label: BELOW[layer] },
+						...INTERVALS.map((interval) => ({ value: interval, label: INTERVAL_LABELS[interval] })),
+					]}
+					onChange={(interval) => set({ interval })}
+				/>
+				<Choice
+					label="Test accounts"
+					value={draft.testAccounts}
+					items={[
+						{ value: "", label: BELOW[layer] },
+						{ value: "out", label: "Left out" },
+						{ value: "in", label: "Kept in" },
+					]}
+					onChange={(testAccounts) => set({ testAccounts })}
+				/>
+			</Row>
 			<Stack gap="s">
 				<Text variant="small" weight="medium">
 					Property filters, all of which must hold
@@ -222,12 +274,13 @@ function FiltersForm({ dashboard, onDone }: { dashboard: SavedDashboard; onDone:
 			</Stack>
 			<BreakdownChoice
 				project={project.id}
+				layer={layer}
 				value={draft.breakdown}
 				onChange={(breakdown) => set({ breakdown })}
 			/>
-			{save.data && isApprovalAsked(save.data) && <Approval asked={save.data} />}
+			{isApprovalAsked(save.data) && <Approval asked={save.data} />}
 			{save.error && <Banner variant="error" title="Not saved" description={save.error.message} />}
-			<Row gap="xs">
+			<Row gap="xs" alignItems="center" flexWrap>
 				<Button size="sm" variant="ghost" disabled={save.isPending} onClick={onDone}>
 					Cancel
 				</Button>
@@ -240,15 +293,55 @@ function FiltersForm({ dashboard, onDone }: { dashboard: SavedDashboard; onDone:
 				>
 					Save filters
 				</Button>
+				{more}
 			</Row>
 		</Stack>
 	);
 }
 
+/** One choice of a few, the first the layer below's. */
+function Choice<T extends string>({
+	label,
+	value,
+	items,
+	onChange,
+}: {
+	label: string;
+	value: T;
+	items: ReadonlyArray<{ value: T; label: string }>;
+	onChange: (value: T) => void;
+}) {
+	// Base UI's select reads "" as nothing chosen: the layer below's is "below" here.
+	const shown = (one: T) => (one === "" ? "below" : one);
+	const options = items.map((item) => ({ value: shown(item.value), label: item.label }));
+	return (
+		<Slot narrow>
+			<Select
+				label={label}
+				size="sm"
+				value={shown(value)}
+				onValueChange={(next) => {
+					const item = items.find((one) => shown(one.value) === next);
+					if (item) onChange(item.value);
+				}}
+				items={options}
+			>
+				{options.map((item) => (
+					<Select.Option key={item.value} value={item.value}>
+						{item.label}
+					</Select.Option>
+				))}
+			</Select>
+		</Slot>
+	);
+}
+
 function WindowChoice({
+	layer,
 	value,
 	onChange,
 }: {
+	layer: Layer;
 	value: FiltersDraft["range"];
 	onChange: (value: FiltersDraft["range"]) => void;
 }) {
@@ -256,7 +349,7 @@ function WindowChoice({
 	const range = typeof value === "string" ? value : "";
 	const typed = range !== "" && !(WINDOW_CHOICES as readonly string[]).includes(range);
 	const items = [
-		{ value: "own", label: "Each insight's own" },
+		{ value: "own", label: BELOW[layer] },
 		...WINDOW_CHOICES.map((range) => ({ value: range, label: capital(rangeLabel(range)) })),
 		...(typed ? [{ value: range, label: capital(rangeLabel(range)) }] : []),
 		...(kept ? [{ value: "kept", label: capital(windowLabel(kept.kept)) }] : []),
@@ -348,7 +441,6 @@ function PropertyFilter({
 }
 
 const BREAKDOWNS = [
-	{ value: "own", label: "Each insight's own" },
 	{ value: "none", label: "None" },
 	{ value: "event", label: "By an event's property" },
 	{ value: "person", label: "By a person's property" },
@@ -356,16 +448,19 @@ const BREAKDOWNS = [
 
 function BreakdownChoice({
 	project,
+	layer,
 	value,
 	onChange,
 }: {
 	project: string;
+	layer: Layer;
 	value: BreakdownDraft;
 	onChange: (value: BreakdownDraft) => void;
 }) {
 	const kept = typeof value === "object" && "kept" in value ? value : null;
 	const one = typeof value === "object" && !("kept" in value) ? value : null;
 	const items = [
+		{ value: "own", label: BELOW[layer] },
 		...BREAKDOWNS,
 		...(kept
 			? [{ value: "kept", label: describe({ breakdowns: kept.kept })[0] ?? "As saved" }]

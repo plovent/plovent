@@ -3,9 +3,10 @@
  * tile's box at `sm`, `x`, `y`, `w` and `h`, as a dashboard's `PATCH` saves
  * it in the tile's `layouts`. Read, each tile is where it was saved, where
  * that box is whole and overlaps none before it; the rest are packed below.
- * Arranged, the tiles are a list in reading order, each at its size, packed
- * left to right, a row wrapping when the next doesn't fit: moved by swapping
- * places, resized by width and height.
+ * Arranged, a tile goes to any cell and any size, and the others move out
+ * of its way only where they'd overlap it, every tile then floated up as
+ * far as it goes: react-grid-layout's vertical compaction, as PostHog's
+ * dashboards arrange, without the library.
  */
 
 export const COLUMNS = 12;
@@ -17,7 +18,7 @@ export interface Box {
 	h: number;
 }
 
-/** A tile in an arrangement: its size, its place its order's. */
+/** A tile at its size, as packing takes it. */
 export interface Sized {
 	id: number;
 	w: number;
@@ -28,6 +29,9 @@ export interface Placed {
 	id: number;
 	box: Box;
 }
+
+/** The smallest a tile is made by hand: two columns, two rows. */
+export const LEAST = { w: 2, h: 2 } as const;
 
 /** The widths offered: a third, a half, or the whole row. */
 export const WIDTHS = [
@@ -106,88 +110,173 @@ export function placed(
 /** Reading order: top to bottom, then left to right. */
 const byReading = (a: Placed, b: Placed) => a.box.y - b.box.y || a.box.x - b.box.x || a.id - b.id;
 
-/** The tiles as an arrangement: in reading order, each at its size. */
-export const arrangementOf = (boxes: readonly Placed[]): Sized[] =>
-	[...boxes].sort(byReading).map(({ id, box }) => ({ id, w: box.w, h: box.h }));
+/** The tiles in reading order. */
+export const inReadingOrder = (boxes: readonly Placed[]): Placed[] => [...boxes].sort(byReading);
+
+/**
+ * Vertical compaction, react-grid-layout's: each tile, in reading order,
+ * floated up as far as it goes without overlapping one placed before it,
+ * and pushed below any it still overlaps.
+ */
+export function compact(boxes: readonly Placed[]): Placed[] {
+	const done: Placed[] = [];
+	for (const { id, box } of inReadingOrder(boxes)) {
+		let y = box.y;
+		const free = (at: number) => !done.some((one) => overlaps(one.box, { ...box, y: at }));
+		while (y > 0 && free(y - 1)) y--;
+		for (let hit = done.find((one) => overlaps(one.box, { ...box, y })); hit;) {
+			y = hit.box.y + hit.box.h;
+			hit = done.find((one) => overlaps(one.box, { ...box, y }));
+		}
+		done.push({ id, box: { ...box, y } });
+	}
+	return done;
+}
+
+/** A box made to lie on the grid: at least `least`, within the columns, never above the top. */
+function onGrid(box: Box, least: { w: number; h: number }): Box {
+	const w = Math.min(Math.max(Math.round(box.w), Math.min(least.w, COLUMNS)), COLUMNS);
+	const h = Math.max(Math.round(box.h), least.h);
+	const x = Math.min(Math.max(Math.round(box.x), 0), COLUMNS - w);
+	const y = Math.max(Math.round(box.y), 0);
+	return { x, y, w, h };
+}
+
+/**
+ * One tile put at `to`, the others moving out of its way: each it overlaps
+ * goes just above it where that is free (a tile dragged past another
+ * swaps with it), else just below it; then all compacted.
+ */
+function settle(boxes: readonly Placed[], id: number, to: Box): Placed[] {
+	const others = boxes.filter((one) => one.id !== id).map((one) => ({ ...one }));
+	if (others.length === boxes.length) return [...boxes];
+	const moved = { id, box: to };
+	for (const one of inReadingOrder(others)) {
+		if (!overlaps(one.box, to)) continue;
+		const above = { ...one.box, y: Math.max(to.y - one.box.h, 0) };
+		const free =
+			!overlaps(above, to) && others.every((other) => other === one || !overlaps(other.box, above));
+		one.box = free ? above : { ...one.box, y: to.y + to.h };
+	}
+	return compact([moved, ...others]);
+}
+
+/** The tile of that id's box, if it's there. */
+export const boxOf = (boxes: readonly Placed[], id: number) =>
+	boxes.find((one) => one.id === id)?.box;
+
+/** A tile dragged to a cell: `x` its first column, `y` its first row. */
+export function moveTile(boxes: readonly Placed[], id: number, to: { x: number; y: number }) {
+	const box = boxOf(boxes, id);
+	if (!box) return [...boxes];
+	return settle(boxes, id, onGrid({ ...box, ...to }, { w: 1, h: 1 }));
+}
+
+/**
+ * A tile resized, in columns and rows: at least two of each, moved left
+ * where it would run past the grid's edge.
+ */
+export function resizeTile(
+	boxes: readonly Placed[],
+	id: number,
+	size: Partial<Pick<Box, "w" | "h">>,
+) {
+	const box = boxOf(boxes, id);
+	if (!box) return [...boxes];
+	return settle(boxes, id, onGrid({ ...box, ...size }, LEAST));
+}
+
+/** Whether two arrangements put every tile in the same box. */
+export function same(a: readonly Placed[], b: readonly Placed[]) {
+	if (a.length !== b.length) return false;
+	return a.every(({ id, box }) => {
+		const other = boxOf(b, id);
+		return (
+			other !== undefined &&
+			other.x === box.x &&
+			other.y === box.y &&
+			other.w === box.w &&
+			other.h === box.h
+		);
+	});
+}
 
 export type Direction = "up" | "down" | "left" | "right";
 
-const swap = (tiles: readonly Sized[], a: number, b: number) => {
-	const next = [...tiles];
-	[next[a], next[b]] = [next[b] as Sized, next[a] as Sized];
-	return next;
-};
-
-/** The rows the packed tiles fall into, each its tiles' places in the arrangement. */
-function rowsOf(tiles: readonly Sized[]) {
-	const rows: { y: number; at: number[] }[] = [];
-	pack(tiles).forEach(({ box }, at) => {
-		const last = rows.at(-1);
-		if (last && last.y === box.y) last.at.push(at);
-		else rows.push({ y: box.y, at: [at] });
-	});
-	return rows;
-}
-
 /**
- * A tile moved one place: left and right swap it with the tile before or
- * after it; up and down with the tile above or below where it starts, or
- * that row's last. Unchanged where it can't go that way.
+ * A tile moved one step from the keyboard or its arrows: the least move
+ * that way that changes where anything is. Left and right a column at a
+ * time; up past the tile above it; down past the tile below. Unchanged
+ * where it can't go that way.
  */
-export function move(tiles: readonly Sized[], id: number, direction: Direction): Sized[] {
-	const at = tiles.findIndex((tile) => tile.id === id);
-	if (at < 0) return [...tiles];
-	if (direction === "left") return at > 0 ? swap(tiles, at, at - 1) : [...tiles];
-	if (direction === "right") return at < tiles.length - 1 ? swap(tiles, at, at + 1) : [...tiles];
-	const rows = rowsOf(tiles);
-	const row = rows.findIndex((one) => one.at.includes(at));
-	const other = rows[direction === "up" ? row - 1 : row + 1];
-	if (!other) return [...tiles];
-	const boxes = pack(tiles);
-	const x = boxes[at]?.box.x ?? 0;
-	const target =
-		other.at.find((one) => {
-			const box = boxes[one]?.box;
-			return box !== undefined && box.x <= x && x < box.x + box.w;
-		}) ?? (other.at.at(-1) as number);
-	return swap(tiles, at, target);
+export function step(boxes: readonly Placed[], id: number, direction: Direction): Placed[] {
+	const box = boxOf(boxes, id);
+	if (!box) return [...boxes];
+	const tries: { x: number; y: number }[] = [];
+	if (direction === "left") for (let x = box.x - 1; x >= 0; x--) tries.push({ x, y: box.y });
+	if (direction === "right")
+		for (let x = box.x + 1; x + box.w <= COLUMNS; x++) tries.push({ x, y: box.y });
+	if (direction === "up") for (let y = box.y - 1; y >= 0; y--) tries.push({ x: box.x, y });
+	if (direction === "down")
+		for (let y = box.y + 1; y <= bottomOf(boxes); y++) tries.push({ x: box.x, y });
+	for (const to of tries) {
+		const next = moveTile(boxes, id, to);
+		if (!same(next, boxes)) return next;
+	}
+	return [...boxes];
 }
 
 /** Whether a tile can move that way. */
-export const canMove = (tiles: readonly Sized[], id: number, direction: Direction) =>
-	move(tiles, id, direction).some((tile, at) => tile.id !== tiles[at]?.id);
-
-/** A tile dropped on another's place: before it where it came from below, after it from above. */
-export function moveTo(tiles: readonly Sized[], id: number, target: number): Sized[] {
-	const from = tiles.findIndex((tile) => tile.id === id);
-	const to = tiles.findIndex((tile) => tile.id === target);
-	if (from < 0 || to < 0 || from === to) return [...tiles];
-	const next = tiles.filter((tile) => tile.id !== id);
-	next.splice(to, 0, tiles[from] as Sized);
-	return next;
-}
-
-/** A tile resized: its width or its height. */
-export const resize = (
-	tiles: readonly Sized[],
-	id: number,
-	size: Partial<Pick<Sized, "w" | "h">>,
-): Sized[] => tiles.map((tile) => (tile.id === id ? { ...tile, ...size } : tile));
+export const canStep = (boxes: readonly Placed[], id: number, direction: Direction) =>
+	!same(step(boxes, id, direction), boxes);
 
 /**
- * What a dashboard's `PATCH` sends for an arrangement: each tile whose
- * packed box is not the one it has saved, at its new box.
+ * The grid's rows as drawn, for a pointer's place on them: each row's
+ * height in pixels, as far as they're drawn (a taller answer grows its
+ * row), the gap between rows, and the height of a row not drawn yet.
+ */
+export interface Rows {
+	heights: readonly number[];
+	gap: number;
+	least: number;
+}
+
+const heightOf = (rows: Rows, at: number) => rows.heights[at] ?? rows.least;
+
+/** Where row line `line` is, in pixels from the grid's top: line 0 its top. */
+export function lineTop(rows: Rows, line: number) {
+	let top = 0;
+	for (let at = 0; at < line; at++) top += heightOf(rows, at) + rows.gap;
+	return top;
+}
+
+/** The row line nearest a point `px` pixels from the grid's top. */
+export function nearestLine(rows: Rows, px: number) {
+	if (px <= 0) return 0;
+	let line = 0;
+	let top = 0;
+	for (;;) {
+		const next = top + Math.max(heightOf(rows, line) + rows.gap, 1);
+		if (px < (top + next) / 2) return line;
+		line++;
+		top = next;
+	}
+}
+
+/**
+ * What an arrangement's `PATCH` sends: each tile whose box is not the one it
+ * has saved, at its new box, in reading order.
  */
 export function layoutChanges(
 	tiles: ReadonlyArray<{ id: number; layouts: Record<string, unknown> }>,
-	arranged: readonly Sized[],
+	arranged: readonly Placed[],
 ): { id: number; layouts: { sm: Box } }[] {
 	const saved = new Map(tiles.map((tile) => [tile.id, savedBox(tile.layouts)]));
-	return pack(arranged).flatMap(({ id, box }) => {
+	return inReadingOrder(arranged).flatMap(({ id, box }) => {
 		const was = saved.get(id);
-		const same =
+		const unmoved =
 			was != null && was.x === box.x && was.y === box.y && was.w === box.w && was.h === box.h;
-		return same ? [] : [{ id, layouts: { sm: box } }];
+		return unmoved ? [] : [{ id, layouts: { sm: box } }];
 	});
 }
 

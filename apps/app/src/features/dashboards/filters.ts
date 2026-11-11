@@ -1,9 +1,11 @@
 /**
- * A dashboard's own filters (API.md §5.28), laid over every insight on it:
- * its window, its property filters and its breakdown, as a form edits them,
- * and said in a few words each. What the form can't say (a cohort's filter,
- * a group of them, several breakdowns, an interval) is kept as it was saved,
- * shown, and taken out whole.
+ * A dashboard's own filters (API.md §5.28), laid over every insight on it,
+ * and a tile's (`filters_overrides`), laid over the dashboard's for that
+ * tile alone: the window, property filters, a breakdown, the interval and
+ * whether test accounts are left out, as a form edits them, and said in a
+ * few words each. What the form can't say (a cohort's filter, a group of
+ * them, several breakdowns) is kept as it was saved, shown, and taken out
+ * whole.
  */
 
 import * as v from "valibot";
@@ -77,12 +79,29 @@ export interface WindowShape {
 	to?: string | number;
 }
 
+/** The intervals a layer may lay over a trend's, a funnel's, a stickiness' or a lifecycle's. */
+export const INTERVALS = ["hour", "day", "week", "month"] as const;
+export type Interval = (typeof INTERVALS)[number];
+
+export const INTERVAL_LABELS: Record<Interval, string> = {
+	hour: "Hourly",
+	day: "Daily",
+	week: "Weekly",
+	month: "Monthly",
+};
+
+/** Test accounts left out (`true`), kept in (`false`), or as the layer below says (`""`). */
+export type TestAccountsDraft = "" | "out" | "in";
+
 export interface FiltersDraft {
-	/** A range (`30d`); "" for each insight's own window; or a window the choices can't say, kept. */
+	/** A range (`30d`); "" for the layer below's window; or a window the choices can't say, kept. */
 	range: string | { kept: WindowShape };
 	filters: FilterDraft[];
 	breakdown: BreakdownDraft;
-	/** The rest of what was saved, sent back as it was: an interval, the test accounts, a breakdown's limit. */
+	/** An interval, or "" for the layer below's. */
+	interval: Interval | "";
+	testAccounts: TestAccountsDraft;
+	/** The rest of what was saved, sent back as it was: a breakdown's limit, say. */
 	rest: Record<string, unknown>;
 }
 
@@ -152,7 +171,8 @@ function breakdownDraftOf(breakdowns: unknown): BreakdownDraft {
 
 /** A dashboard's saved filters, as the form edits them. */
 export function draftOf(saved: Record<string, unknown>): FiltersDraft {
-	const { window, filters, breakdowns, ...rest } = saved;
+	const { window, filters, breakdowns, interval, filter_test_accounts, ...rest } = saved;
+	const known = (INTERVALS as readonly unknown[]).includes(interval);
 	return {
 		range:
 			window === undefined
@@ -160,7 +180,16 @@ export function draftOf(saved: Record<string, unknown>): FiltersDraft {
 				: (rangeOfWindow(window) ?? { kept: (isRecord(window) ? window : {}) as WindowShape }),
 		filters: Array.isArray(filters) ? filters.map(filterDraftOf) : [],
 		breakdown: breakdownDraftOf(breakdowns),
-		rest,
+		interval: known ? (interval as Interval) : "",
+		testAccounts:
+			filter_test_accounts === true ? "out" : filter_test_accounts === false ? "in" : "",
+		rest: {
+			...rest,
+			...(interval === undefined || known ? {} : { interval }),
+			...(typeof filter_test_accounts === "boolean" || filter_test_accounts === undefined
+				? {}
+				: { filter_test_accounts }),
+		},
 	};
 }
 
@@ -213,7 +242,16 @@ export function filtersOf(draft: FiltersDraft): Record<string, unknown> {
 			: { window: typeof range === "string" ? { from: `-${range}` } : range.kept }),
 		...(filters.length ? { filters } : {}),
 		...(breakdowns === undefined ? {} : { breakdowns }),
+		...(draft.interval === "" ? {} : { interval: draft.interval }),
+		...(draft.testAccounts === "" ? {} : { filter_test_accounts: draft.testAccounts === "out" }),
 	};
+}
+
+/** A tile's own filters said as its note: "Last 7 days · By $os · this tile"; null for none. */
+export function tileNote(overrides: Record<string, unknown>): string | null {
+	const said = describe(overrides).map((one) => one.replace(/^The last /, "Last "));
+	if (overrides.ignore_dashboard_filters === true) said.push("Dashboard's filters left out");
+	return said.length ? [...said, "this tile"].join(" · ") : null;
 }
 
 /** A range said as a window: "the last 30 days". */
@@ -274,7 +312,12 @@ export function describe(saved: Record<string, unknown>): string[] {
 				: `By ${saved.breakdowns.map(breakdownName).join(", ")}`,
 		);
 	}
-	if (typeof saved.interval === "string") said.push(`By ${saved.interval}`);
+	if (typeof saved.interval === "string")
+		said.push(
+			(INTERVALS as readonly string[]).includes(saved.interval)
+				? INTERVAL_LABELS[saved.interval as Interval]
+				: `By ${saved.interval}`,
+		);
 	if (saved.filter_test_accounts === true) said.push("Test accounts left out");
 	if (saved.filter_test_accounts === false) said.push("Test accounts kept in");
 	return said;

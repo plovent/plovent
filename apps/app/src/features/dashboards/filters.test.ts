@@ -1,12 +1,27 @@
 import { describe as group, expect, it } from "vitest";
 
-import { complete, DashboardSearch, describe, draftOf, filtersOf, NEW_FILTER } from "./filters.ts";
+import {
+	complete,
+	DashboardSearch,
+	describe,
+	draftOf,
+	filtersOf,
+	NEW_FILTER,
+	tileNote,
+} from "./filters.ts";
 import * as v from "valibot";
 
 group("draftOf and filtersOf", () => {
 	it("say nothing for none", () => {
 		const draft = draftOf({});
-		expect(draft).toEqual({ range: "", filters: [], breakdown: undefined, rest: {} });
+		expect(draft).toEqual({
+			range: "",
+			filters: [],
+			breakdown: undefined,
+			interval: "",
+			testAccounts: "",
+			rest: {},
+		});
 		expect(filtersOf(draft)).toEqual({});
 	});
 
@@ -41,15 +56,26 @@ group("draftOf and filtersOf", () => {
 				{ type: "event", property: "$os" },
 				{ type: "person", property: "plan" },
 			],
-			interval: "week",
-			filter_test_accounts: true,
+			breakdown_limit: 5,
 		};
 		const draft = draftOf(saved);
 		expect(draft.range).toEqual({ kept: saved.window });
 		expect(draft.filters.every((filter) => filter.kind === "kept")).toBe(true);
 		expect(draft.breakdown).toEqual({ kept: saved.breakdowns });
-		expect(draft.rest).toEqual({ interval: "week", filter_test_accounts: true });
+		expect(draft.rest).toEqual({ breakdown_limit: 5 });
 		expect(filtersOf(draft)).toEqual(saved);
+	});
+
+	it("edit the interval and the test accounts, each the layer below's when unset", () => {
+		const draft = draftOf({ interval: "week", filter_test_accounts: true });
+		expect(draft.interval).toBe("week");
+		expect(draft.testAccounts).toBe("out");
+		expect(filtersOf(draft)).toEqual({ interval: "week", filter_test_accounts: true });
+		expect(filtersOf({ ...draft, interval: "month", testAccounts: "in" })).toEqual({
+			interval: "month",
+			filter_test_accounts: false,
+		});
+		expect(filtersOf({ ...draft, interval: "", testAccounts: "" })).toEqual({});
 	});
 
 	it("clear the insights' breakdowns with none, and type a number compared as one", () => {
@@ -99,6 +125,20 @@ group("describe", () => {
 			"No breakdown",
 		]);
 		expect(describe({})).toEqual([]);
+		expect(describe({ interval: "week", filter_test_accounts: false })).toEqual([
+			"Weekly",
+			"Test accounts kept in",
+		]);
+	});
+});
+
+group("tileNote", () => {
+	it("says a tile's own filters, as its", () => {
+		expect(tileNote({ window: { from: "-7d" } })).toBe("Last 7 days · this tile");
+		expect(tileNote({ window: { from: "-7d" }, interval: "day" })).toBe(
+			"Last 7 days · Daily · this tile",
+		);
+		expect(tileNote({})).toBeNull();
 	});
 });
 

@@ -2,10 +2,12 @@
  * Saved insights and dashboards, in the app's router, against a stand-in of
  * the API: the insights listed; a dashboard's tiles at their saved boxes,
  * each insight answered with the dashboard's filters laid over it (and a
- * window a viewer picked) and a text's markdown shown; a tile taken off, a
- * note added and changed, the tiles arranged, the filters edited, the
- * dashboard renamed and duplicated, and a change held for approval said;
- * a dashboard made and opened.
+ * window a viewer picked) and a text's markdown shown; a tile taken off
+ * once confirmed, a note added and changed, the tiles arranged by buttons,
+ * keys, a pointer's drag and a corner's resize, a tile's own filters set
+ * and cleared, the dashboard's filters edited, interval and test accounts
+ * included, the dashboard renamed and duplicated, and a change held for
+ * approval said; a dashboard made and opened.
  */
 
 import { act } from "react";
@@ -121,9 +123,45 @@ const answer = (sent: Sent) => {
 
 let unmount: (() => void) | undefined;
 
+/** A tile's menu opened, and one of its items chosen. */
+async function fromMenu(tile: string, item: string) {
+	await click(button(`${tile}: more`));
+	const found = [...document.body.querySelectorAll('[role="menuitem"]')].find(
+		(one) => one.textContent?.trim() === item,
+	);
+	if (!found) throw new Error(`no "${item}" in ${tile}'s menu: ${document.body.textContent}`);
+	await click(found as HTMLElement);
+}
+
+/** A select's trigger, by its name. */
+const triggerOf = (label: string) =>
+	document.body.querySelector(`[role="combobox"][aria-label="${label}"]`) as HTMLElement;
+
+/** A select opened, and one of its options chosen. */
+async function pick(label: string, option: string) {
+	await click(triggerOf(label));
+	const found = [...document.body.querySelectorAll('[role="option"]')].find(
+		(one) => one.textContent?.trim() === option,
+	);
+	if (!found) throw new Error(`no "${option}" in ${label}: ${document.body.textContent}`);
+	await click(found as HTMLElement);
+}
+
+/** What a tile says. */
+const tileText = (tile: number) =>
+	document.body.querySelector(`[data-tile="${tile}"]`)?.textContent;
+
+/** Settles until `check` holds, as a change read afresh can take a while on a loaded machine. */
+async function until(check: () => boolean) {
+	for (let i = 0; i < 100 && !check(); i++) await settle(1);
+}
+
+const dialogOpen = () => document.body.querySelector('[role="dialog"]') !== null;
+
 afterEach(() => {
 	unmount?.();
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 });
 
 test("lists the saved insights by name and kind", async () => {
@@ -151,9 +189,13 @@ test("shows a dashboard's tiles, answered on it, and takes one off", async () =>
 	expect(app.host.textContent).toContain("Firefox");
 	expect(app.host.textContent).toContain("Read with the release notes.");
 	expect(app.host.querySelector("strong")?.textContent).toBe("release notes");
-	const offs = [...app.host.querySelectorAll('button[aria-label="Take it off the dashboard"]')];
-	expect(offs).toHaveLength(2);
-	await click(offs[0] as HTMLElement);
+	// Each tile's menu offers to take it off; nothing goes until it's confirmed.
+	await fromMenu("Note", "Take it off the dashboard");
+	await click(button("Cancel"));
+	await fromMenu("Browsers", "Take it off the dashboard");
+	expect(bodiesOf(app.sent, "POST", "/dashboards/4/delete_tile")).toEqual([]);
+	expect(document.body.textContent).toContain("Take Browsers off the dashboard?");
+	await click(button("Take it off"));
 	expect(app.sent).toContainEqual({
 		method: "POST",
 		path: "/dashboards/4/delete_tile",
@@ -240,6 +282,72 @@ test("arranges the tiles by their buttons and sizes, and saves the boxes that ch
 	expect(app.host.textContent).not.toContain("Arranging the tiles");
 });
 
+/** A pointer pressed on a handle, moved by `dx` and `dy`, and let go of (or Escape pressed). */
+async function drag(handle: HTMLElement, dx: number, dy: number, end: "up" | "escape" = "up") {
+	const at = (type: string, x: number, y: number) =>
+		new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, pointerId: 1, button: 0 });
+	act(() => {
+		handle.dispatchEvent(at("pointerdown", 100, 100));
+	});
+	act(() => {
+		handle.dispatchEvent(at("pointermove", 100 + dx / 2, 100 + dy / 2));
+	});
+	act(() => {
+		handle.dispatchEvent(at("pointermove", 100 + dx, 100 + dy));
+	});
+	act(() => {
+		handle.dispatchEvent(
+			end === "up"
+				? at("pointerup", 100 + dx, 100 + dy)
+				: new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+		);
+	});
+	await settle();
+}
+
+test("drags a tile to any cell and resizes one from its corner, the others moving out of the way", async () => {
+	// The grid 1,200 pixels wide: a column every 101⅓, with its 16-pixel gap; a row every 72.
+	vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+		this: HTMLElement,
+	) {
+		return DOMRect.fromRect({ width: this.classList.contains("dashboard-grid") ? 1200 : 0 });
+	});
+	const app = await renderApp("/dashboards/4", answer);
+	unmount = app.unmount;
+	await click(button("Arrange"));
+	const handle = () => app.host.querySelector('[data-arrange="8:handle"]') as HTMLElement;
+	const corner = () => app.host.querySelector('[data-arrange="7:resize"]') as HTMLElement;
+	// The note dragged six columns right and five rows up: Browsers moves down out of its way.
+	await drag(handle(), 608, -360);
+	expect(boxOf(app.host, 8)).toEqual([7, 1, 6, 2]);
+	expect(boxOf(app.host, 7)).toEqual([1, 3, 12, 5]);
+	expect(app.host.textContent).toContain("Note moved: row 1, column 7 of 12.");
+	expect(document.activeElement).toBe(handle());
+	// Browsers dragged by its corner six columns narrower: it rises beside the note.
+	await drag(corner(), -608, 0);
+	expect(boxOf(app.host, 7)).toEqual([1, 1, 6, 5]);
+	expect(app.host.textContent).toContain("Browsers is now 6 columns wide and 5 rows high.");
+	// Escape puts a tile back where the drag began.
+	await drag(handle(), -608, 0, "escape");
+	expect(boxOf(app.host, 8)).toEqual([7, 1, 6, 2]);
+	// The corner from the keyboard: a row taller.
+	act(() => {
+		corner().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+	});
+	await settle();
+	expect(boxOf(app.host, 7)).toEqual([1, 1, 6, 6]);
+	expect(document.activeElement).toBe(corner());
+	await click(button("Save the layout"));
+	expect(bodiesOf(app.sent, "PATCH", "/dashboards/4")).toEqual([
+		{
+			tiles: [
+				{ id: 7, layouts: { sm: { x: 0, y: 0, w: 6, h: 6 } } },
+				{ id: 8, layouts: { sm: { x: 6, y: 0, w: 6, h: 2 } } },
+			],
+		},
+	]);
+});
+
 test("says a change held for approval", async () => {
 	const app = await renderApp("/dashboards/4", (sent) =>
 		sent.method === "PATCH" && sent.path === "/dashboards/4"
@@ -266,7 +374,7 @@ test("adds a note below the tiles, and changes one", async () => {
 		{ body: "# Launch week", layouts: { sm: { x: 0, y: 7, w: 6, h: 3 } } },
 	]);
 	expect(app.host.textContent).not.toContain("A new note");
-	await click(button("Edit the note"));
+	await fromMenu("Note", "Edit the note");
 	const field = app.host.querySelector("textarea") as HTMLTextAreaElement;
 	expect(field.value).toBe("Read with the **release notes**.");
 	type(field, "Read with the changelog.");
@@ -324,6 +432,62 @@ test("shows the dashboard's filters, edits them, and views it over another windo
 				filters: [{ type: "event", key: "$browser", operator: "exact", value: "Firefox" }],
 			},
 		},
+	]);
+});
+
+test("sets a tile's own filters from its menu, says them on it, and clears them once confirmed", async () => {
+	let overrides: Record<string, unknown> = {};
+	const app = await renderApp("/dashboards/4", (sent) => {
+		if (sent.method === "GET" && sent.path === "/dashboards/4") {
+			const [insightTile, note] = DASHBOARD.tiles;
+			return Response.json({
+				...DASHBOARD,
+				tiles: [{ ...insightTile, filters_overrides: overrides }, note],
+			});
+		}
+		if (sent.method === "PATCH" && sent.path === "/dashboards/4") {
+			const tile = (sent.body as { tiles: { filters_overrides: Record<string, unknown> | null }[] })
+				.tiles[0];
+			overrides = tile?.filters_overrides ?? {};
+		}
+		return answer(sent);
+	});
+	unmount = app.unmount;
+	await fromMenu("Browsers", "Filters for this tile");
+	expect(document.body.textContent).toContain("Filters for Browsers");
+	// Each choice unset is the dashboard's.
+	expect(triggerOf("Window").textContent).toContain("The dashboard's");
+	await pick("Window", "The last 7 days");
+	await pick("Interval", "Weekly");
+	await click(button("Save filters"));
+	expect(bodiesOf(app.sent, "PATCH", "/dashboards/4")).toEqual([
+		{ tiles: [{ id: 7, filters_overrides: { window: { from: "-7d" }, interval: "week" } }] },
+	]);
+	await until(() => !dialogOpen());
+	expect(dialogOpen()).toBe(false);
+	expect(tileText(7)).toContain("Last 7 days · Weekly · this tile");
+	// Cleared: asked again in place first.
+	await fromMenu("Browsers", "Filters for this tile");
+	await click(button("Clear this tile's filters"));
+	expect(bodiesOf(app.sent, "PATCH", "/dashboards/4")).toHaveLength(1);
+	await click(button("Clear them"));
+	expect(bodiesOf(app.sent, "PATCH", "/dashboards/4")[1]).toEqual({
+		tiles: [{ id: 7, filters_overrides: null }],
+	});
+	await until(() => !dialogOpen());
+	expect(tileText(7)).not.toContain("this tile");
+});
+
+test("sets the dashboard's interval and test accounts", async () => {
+	const app = await renderApp("/dashboards/4", answer);
+	unmount = app.unmount;
+	await click(button("Edit filters"));
+	expect(triggerOf("Interval").textContent).toContain("Each insight's own");
+	await pick("Interval", "Daily");
+	await pick("Test accounts", "Left out");
+	await click(button("Save filters"));
+	expect(bodiesOf(app.sent, "PATCH", "/dashboards/4")).toEqual([
+		{ filters: { interval: "day", filter_test_accounts: true } },
 	]);
 });
 

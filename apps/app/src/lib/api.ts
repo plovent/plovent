@@ -858,7 +858,8 @@ export interface TileBox {
 
 /**
  * Renames or describes a dashboard, replaces its filters, sets its tiles'
- * boxes (`tiles`, each merged over the tile's own layouts), or deletes it
+ * boxes (`tiles`, each merged over the tile's own layouts) or a tile's own
+ * filters (`filters_overrides`, replaced; `null` clears them), or deletes it
  * (`deleted`), its insights kept.
  */
 export const changeDashboard = (
@@ -869,7 +870,11 @@ export const changeDashboard = (
 		description?: string;
 		deleted?: boolean;
 		filters?: Record<string, unknown>;
-		tiles?: { id: number; layouts: { sm: TileBox } }[];
+		tiles?: {
+			id: number;
+			layouts?: { sm: TileBox };
+			filters_overrides?: Record<string, unknown> | null;
+		}[];
 	},
 ) => call<Changed<SavedDashboard>>(`/dashboards/${id}`, { project, body: change, method: "PATCH" });
 

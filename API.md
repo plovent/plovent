@@ -6852,17 +6852,24 @@ view alone, kept in the URL as `?over=30d`, never saved), a text tile's
 markdown drawn as elements (never HTML; links to `http(s):` and `mailto:`
 alone). Since 2026-11-10 too: its filters said in a few words and edited
 (`PATCH …/{id}` `filters`: the window, property filters on events' and
-people's properties, and one breakdown or none; what the form can't say,
-a cohort's filter or several breakdowns, kept as saved and taken out
-whole); renamed and described in place (`name`, `description`); its tiles
-arranged, moved up, down, left or right by buttons, the arrow keys from a
-tile's handle, or dragged onto another's place, and sized small, medium or
-large and short, medium or tall, packed left to right and saved as each
-moved tile's box (`PATCH …/{id}` `tiles`, `[{"id", "layouts": {"sm"}}]`);
-an insight put on it (`create_insight_tile`), a note written
+people's properties, one breakdown or none, the `interval` and
+`filter_test_accounts`; what the form can't say, a cohort's filter or
+several breakdowns, kept as saved and taken out whole); renamed and
+described in place (`name`, `description`); its tiles arranged on a wide
+screen as react-grid-layout's vertical compaction arranges them, without
+it: a tile dragged by its handle to any cell (the pointer held), the
+others moved out of its way only where they'd overlap it and every tile
+floated up, or moved up, down, left or right by buttons or the arrow keys
+from its handle; resized from its corner in grid units, by dragging or the
+arrow keys, or sized small, medium or large and short, medium or tall; and
+saved as each moved tile's box (`PATCH …/{id}` `tiles`, `[{"id",
+"layouts": {"sm"}}]`); a tile's own filters, from its menu, edited with
+the dashboard's form, said on the tile ("Last 7 days · this tile") and
+cleared once confirmed (`tiles`, `[{"id", "filters_overrides"}]`, `null`
+clearing); an insight put on it (`create_insight_tile`), a note written
 (`create_text_tile`, `body` and its box below the rest) or changed
-(`update_text_tile`, `tile_id` and `body`), a tile taken off
-(`delete_tile`), the dashboard duplicated (`POST /v0/dashboards` with
+(`update_text_tile`, `tile_id` and `body`), a tile taken off once
+confirmed (`delete_tile`), the dashboard duplicated (`POST /v0/dashboards` with
 `use_dashboard`, and `duplicate_tiles` for copies of its insights), and
 deleted. Changes go with a token of
 their own (`purpose: "app_change"`) carrying the person's `insight:write`
