@@ -115,6 +115,20 @@ Where it goes on WordPress, Webflow, Shopify, Ghost, Squarespace, Wix, Framer, N
 
 `apiHost` is your deployment's URL with `/posthog`, or `https://<your domain>/_p` where your domain serves capture: through [/start's capture Worker](/docs/start#serving-capture-from-your-domain), or a [proxy of your own](/docs/platforms#a-proxy-of-your-own) on Vercel, Netlify, nginx or another Cloudflare account, which passes each visitor's address and place on with a proxy secret. A plain rewrite, which can't, would make every visitor look like one. Each extension loads its own module from beside the script, so keep the version pinned. jsDelivr is a third party: it sees each visitor's address, and your deployment's privacy notice does not name it. To keep it out, serve the same files, `dist/plovent-*.min.*` from the `@plovent/browser` package, from your own site, and point the tag at them. This path uploads no source maps.
 
+## Page views alone
+
+If your site needs page views, visitors and where they came from, and nothing that happens in the page, it doesn't need the browser client. Set `capture: "beacon"` in the Vite plugin's or the Astro integration's options:
+
+```ts title="vite.config.ts"
+plovent({ capture: "beacon" });
+```
+
+Each page then loads a beacon of 558 bytes gzipped instead of the client. It reports each view to your site's own server: as the page loads, as a single-page app moves to another page, and as a page comes back from the browser's back-forward cache. Prerendered Astro pages count too. Your site's Worker records each view without cookies, as the client counts a visitor before consent. The deployment works out who visited for the day from their address and browser, so nothing is kept on the visitor's device and no banner is needed for it. The Worker needs its way to the deployment, as for [capture from your own domain](#your-sites-server): the service binding, or a proxy secret on another account.
+
+`capture: "server"` puts no script in your pages at all. Your site's server records each page it renders. That misses what it doesn't render: a TanStack Start site's own navigations after the first page, and Astro's prerendered pages. The build warns of both.
+
+Errors, recordings, flags, experiments, clicks and your own events all need the client. To get them, leave `capture` as it is; switching later is the setting and a deploy.
+
 ## From your code
 
 The Vite plugin and the Astro integration hand your code the page's client as `virtual:plovent/client`: a promise in the browser, `undefined` on a server and where capture is off. Flags, an experiment's variant and errors you catch are its extensions, found by names `@plovent/browser` exports, so add it as your own dependency: `pnpm add @plovent/browser`.
