@@ -139,3 +139,16 @@ export function retentionSearchOf(question: Record<string, unknown>): RetentionS
 		periods: periods as (typeof COUNTS)[number],
 	};
 }
+
+/**
+ * The cohorts from the first anyone is in: periods before then, such as those
+ * before capture began, are left off, while an empty one after it is a real
+ * zero and stays. None where no cohort has anyone.
+ */
+export function fromFirst(cohorts: readonly Cohort[]): Cohort[] {
+	let first: string | undefined;
+	for (const cohort of cohorts) {
+		if (cohort.persons > 0 && (first === undefined || cohort.period < first)) first = cohort.period;
+	}
+	return first === undefined ? [] : cohorts.filter((cohort) => cohort.period >= first);
+}

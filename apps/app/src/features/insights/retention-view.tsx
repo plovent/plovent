@@ -11,7 +11,7 @@ import { SeriesChart } from "../../components/series-chart.tsx";
 import { Nothing } from "../../components/states.tsx";
 import type { AnswerTo } from "../../lib/api.ts";
 import { formatPercent, formatPeriodTitle, type Interval } from "../../lib/format.ts";
-import { curveOf, type RetentionQuestion } from "./retention.ts";
+import { curveOf, fromFirst, type RetentionQuestion } from "./retention.ts";
 
 const NAMES: Record<Interval, string> = { hour: "Hour", day: "Day", week: "Week", month: "Month" };
 
@@ -25,8 +25,8 @@ export function RetentionView({
 	/** On a dashboard's tile: the curve alone. */
 	compact?: boolean;
 }) {
-	const cohorts = data.results?.cohorts ?? [];
-	if (!cohorts.some((cohort) => cohort.persons > 0)) {
+	const cohorts = fromFirst(data.results?.cohorts ?? []);
+	if (!cohorts.length) {
 		return (
 			<Nothing
 				title="No one to follow"

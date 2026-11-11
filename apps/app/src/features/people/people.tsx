@@ -186,7 +186,7 @@ function PeopleTable({
 		) : (
 			<Nothing
 				title="No people yet"
-				description="People appear once your sites send events: identify someone to name them."
+				description="Anonymous visitors are counted in your analytics but kept off this list. Someone appears here once your site identifies them, at sign-up or sign-in."
 			/>
 		);
 	}
