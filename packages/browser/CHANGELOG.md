@@ -22,3 +22,6 @@ The first release.
   `window.plovent` and loads each extension's module from beside itself as a page installs it.
 - **A page view's properties from its request** (`./page-view`, `pageViewProperties`), named
   as the web context names them, for a server that records page views itself.
+- **A page-view beacon** (`./beacon`, `pageviewBeacon`), under a kilobyte: a page's views, and
+  nothing else, reported to the site's own server, single-page navigations and the back-forward
+  cache included.

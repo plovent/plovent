@@ -17,10 +17,10 @@ visitors a request served. This package tells it, and links back:
 - **The Ray ID.** Each response names its request's Ray ID in
   `Server-Timing`, which a session recording's network capture keeps, so a
   failed request in a recording leads to what Cloudflare kept of it.
-- **Page views without a script** (`pageviews: true`). For a site whose
-  pages run no capture script, each page served is a cookieless
-  `$pageview`, sent to Plovent from the site's server: the web analytics a
-  page's own script would send, at no cost to the page.
+- **Page views without the browser library** (`pageviews`). For a site
+  that wants its web analytics and no more, each page's view is a cookieless
+  `$pageview` recorded by the site's own server: as a script of under a
+  kilobyte reports it, or with no script at all, as each page is served.
 
 [`@plovent/astro`](https://www.npmjs.com/package/@plovent/astro) adds it as
 middleware, and [`@plovent/vite`](https://www.npmjs.com/package/@plovent/vite)
@@ -282,21 +282,37 @@ does, is told of the new one through `derive(page, response)`
 (`@plovent/vite/tanstack-start` passes TanStack's
 `transferResponseBodyOwnership`).
 
-## Page views without a script
+## Page views without the browser library
 
-With `pageviews: true`, `handle` records each page it serves as a
-`$pageview`, for a site whose pages run no capture script:
-`@plovent/astro`'s and `@plovent/vite`'s `capture: "server"` turn it on and
-leave the script out. A page that runs the browser library's capture as
-well would be counted twice.
+`pageviews` records page views on the site's own server, each a cookieless
+`$pageview`, for a site that wants its web analytics and no capture script
+in its pages: `@plovent/astro`'s and `@plovent/vite`'s `capture: "beacon"`
+and `capture: "server"` set it up. A page that runs the browser library's
+capture as well would be counted twice.
 
-- **What is a view** (`wantsPageview`): a `GET` for the page itself
+- **`"beacon"`: each page reports its own view** to the first-party path's
+  `/v` (`pageviewBeacon`), with `@plovent/browser/beacon`'s script, under a
+  kilobyte: its URL, referrer, title, screen and viewport. Every view, a
+  single-page app's own navigations, a page shown again from the
+  back-forward cache and a prerendered page once shown among them, whether
+  this Worker served the page or not, as a static page from the Worker's
+  assets is not. Only a page of the site's own, whose host is the one the
+  beacon came to, is taken; anything else is answered 400. Crawlers that run
+  no JavaScript send none.
+- **`"requests"` (or `true`): each page this serves** is a view, with no
+  script in the page at all (`wantsPageview`): a `GET` for the page itself
   (`Sec-Fetch-Dest: document`, or an `Accept` of `text/html` from a browser
   that sends no fetch metadata), answered with a 2xx and HTML. Not a page
   loaded in a frame, a redirect, an error page, or a prefetch or prerender
   (`Sec-Purpose`, and the older `Purpose`, `X-Purpose` and `X-Moz`), which
-  may never be seen. Cloudflare's Speed Brain prefetches so, and never on a
-  route that runs a Worker.
+  may never be seen. Its title is read from the head as the page streams
+  past (`HTMLRewriter`; at most 5 seconds' wait, else none). It cannot see
+  a single-page app's own navigations, which ask the server for no page (a
+  TanStack Start site's views after the first, an Astro site's with its
+  client router), a page restored from the back-forward cache, a
+  prerendered page later shown, or any page served without running the
+  Worker: a static page from a Worker's assets, and an Astro site's
+  prerendered pages, which Astro serves without its middleware.
 - **Cookieless.** The event names no one: posthog-js's sentinel,
   `$posthog_cookieless`, and `$cookieless_mode: true`, as the browser
   library sends a visitor's events before they may be kept on their device.
@@ -308,29 +324,23 @@ well would be counted twice.
   (`consent: false`), a no in the consent cookie records nothing.
 - **What it carries**, named as the browser library's web context names
   them (`pageViewProperties` from `@plovent/browser/page-view`): the page's
-  URL, host and path; its title, read from the head as the page streams
-  past (`HTMLRewriter`; at most 5 seconds' wait, else none); the referrer
-  and referring domain (`$direct` for none), the URL's campaign parameters
-  and a search engine's keyword; the browser, its version, the system and
-  device, from the user agent; the language asked for first; and the time
-  zone Cloudflare placed the visitor in. `$lib` is `plovent-worker`. What
-  only the page knows is not there: its screen and viewport, how far it was
-  scrolled, how long it was viewed, and the page before it.
+  URL, host and path, and its title; the referrer and referring domain
+  (`$direct` for none), the URL's campaign parameters and a search engine's
+  keyword; the browser, its version, the system and device, from the user
+  agent; the language asked for first; the time zone Cloudflare placed the
+  visitor in; and, from a beacon, the screen and viewport. `$lib` is
+  `plovent-worker`. Not how far the page was scrolled, how long it was
+  viewed, or the page before it.
 - **How it goes:** to the deployment's `/posthog/batch/`, as first-party
   capture does, through `binding`, else over the internet with
   `proxySecret`, with the visitor's address, user agent and where
   Cloudflare placed them, so it is counted, located and filtered for bots
-  as theirs, once the page has been served (`waitUntil`). Never over the
-  internet without the secret, where the deployment would take the site's
-  Worker for every visitor; with neither, it says what to set, once, and
-  sends nothing. The page is served whatever happens.
-- **What it cannot see.** A single-page app's own navigations, which ask
-  the server for no page: a TanStack Start site's views after the first,
-  or an Astro site's with its client router; a page restored from the
-  back-forward cache; a prerendered page later shown; and any page served
-  without running the Worker, as a static page from a Worker's assets is
-  unless `assets.run_worker_first` names it. Clicks, errors, recordings and
-  everything else that happens in the page need the browser library.
+  as theirs, once the page or beacon has been answered (`waitUntil`). Never
+  over the internet without the secret, where the deployment would take the
+  site's Worker for every visitor; with neither, it says what to set, once,
+  and sends nothing. The page is served whatever happens.
+- **What needs the browser library:** clicks, errors, recordings, flags in
+  the page, and everything else that happens in it.
 
 ## The Ray ID and the trace id
 
@@ -366,7 +376,7 @@ replay reads them. `serverTiming: false` turns both off.
 | `derive` | Told of a page whose body writing the bootstrap replaced |
 | `firstParty` | Capture served at `/_p`, or `{ path }`, and passed on to the deployment: through `binding`, else over the internet with `proxySecret`. Default on where either is set; `false` turns it off. With neither, it answers 503, saying what to set |
 | `proxySecret` | A proxy secret (`capture:proxy`), for capture over the internet where no binding reaches, with each visitor's address and place: `env`'s `PLOVENT_PROXY_SECRET` by default. The deployment is `host`, else `env`'s `PLOVENT_HOST` |
-| `pageviews` | Each page served recorded as a cookieless `$pageview`, for pages that run no capture script (above), sent as first-party capture is. Default off |
+| `pageviews` | Page views recorded here, each a cookieless `$pageview`, for pages that run no capture script (above): `"beacon"` as each page reports its own, `"requests"` (or `true`) as each is served. Default off |
 
 Bundled into a Worker with everything it imports, the deployment's own flag
 evaluation among them, it weighs about 74 KB gzipped (measured 2026-11-10).

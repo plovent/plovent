@@ -39,7 +39,7 @@ const INTEGRATION = join(PACKAGE, "src", "index.ts");
 const PROJECT_TOKEN = "phc_fixture_astro_token";
 const BUILD_TIMEOUT = 180_000;
 
-function astroSite(): Record<string, string> {
+function astroSite(integration = "plovent()"): Record<string, string> {
 	return {
 		".gitignore": "node_modules\ndist\n.astro\n.wrangler\n",
 		"package.json": JSON.stringify({
@@ -57,7 +57,7 @@ function astroSite(): Record<string, string> {
 import { defineConfig } from "astro/config";
 import plovent from ${JSON.stringify(INTEGRATION)};
 
-export default defineConfig({ adapter: cloudflare(), integrations: [plovent()] });
+export default defineConfig({ adapter: cloudflare(), integrations: [${integration}] });
 `,
 		"src/pages/index.astro": `---
 const title = "Fixture";
@@ -264,4 +264,75 @@ describe("an Astro site on Cloudflare", () => {
 		expect(frame).toMatchObject({ resolved: true, line: 1 });
 		expect(String(frame.source)).toMatch(/\/src\/explode\.ts$/u);
 	});
+});
+
+describe("an Astro site that wants its page views alone", () => {
+	let dir: string;
+	let run: BuildRun;
+
+	beforeAll(async () => {
+		ensureBrowserBuilt();
+		dir = await writeProject(
+			astroSite(`plovent({ capture: "beacon", sourcemaps: false })`),
+			join(PACKAGE, "node_modules"),
+		);
+		run = await runNode(ASTRO, ["build"], dir, {
+			PLOVENT_HOST: "https://plovent.example.com",
+			PLOVENT_PROJECT_TOKEN: PROJECT_TOKEN,
+			ASTRO_TELEMETRY_DISABLED: "1",
+		});
+	}, BUILD_TIMEOUT);
+
+	afterAll(async () => {
+		if (dir) await removeProject(dir);
+	});
+
+	it("gives every page the beacon alone, and the server records the views it reports", async () => {
+		expect(run.code, run.output).toBe(0);
+		const read = async (root: string) => {
+			const files = (await filesUnder(join(dir, "dist", root))).filter((file) =>
+				/\.m?js$/u.test(file),
+			);
+			return (
+				await Promise.all(files.map((file) => readFile(join(dir, "dist", root, file), "utf8")))
+			).join("\n");
+		};
+		const client = await read("client");
+		expect(client).toContain("/_p/v");
+		expect(client).toContain("sendBeacon");
+		expect(client).not.toContain("plovent-browser");
+		const html = await readFile(join(dir, "dist", "client", "small", "index.html"), "utf8");
+		expect(html).toMatch(/<script type="module"/u);
+		const server = await read("server");
+		expect(server).toMatch(/"?pageviews"?:\s*"beacon"/u);
+		expect(server).toContain("plovent-worker");
+	});
+
+	it(
+		"takes a static page's beacon in the built Worker's middleware",
+		async () => {
+			const { unstable_startWorker } = await import("wrangler");
+			const worker = await unstable_startWorker({
+				config: join(dir, "dist", "server", "wrangler.json"),
+				dev: { server: { port: 0 }, inspector: false, logLevel: "error" },
+			} as Parameters<typeof unstable_startWorker>[0]);
+			try {
+				await worker.ready;
+				const beacon = (page: string) =>
+					worker.fetch("http://localhost/_p/v", {
+						method: "POST",
+						// As a browser's beacon comes: Astro refuses a cross-site text POST (`checkOrigin`).
+						headers: { "content-type": "text/plain;charset=UTF-8", origin: "http://localhost" },
+						body: JSON.stringify({ u: page, r: "", t: "Small" }),
+					});
+				// Answered by the middleware, which records it behind the answer.
+				expect((await beacon("http://localhost/small/")).status).toBe(204);
+				// Another site's page is no view of this one.
+				expect((await beacon("https://elsewhere.example.org/")).status).toBe(400);
+			} finally {
+				await worker.dispose();
+			}
+		},
+		BUILD_TIMEOUT,
+	);
 });

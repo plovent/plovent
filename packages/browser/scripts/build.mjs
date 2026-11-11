@@ -40,6 +40,8 @@
  *   page-view .mjs/.cjs             a page view's properties from its request,
  *                                   for a server that records page views itself
  *                                   (`@plovent/worker`'s `pageviews`)
+ *   beacon .mjs/.cjs                a page's views reported to that server, and
+ *                                   nothing else, in under a kilobyte
  *   plovent-browser.min.js          one minified script for a <script> tag,
  *                                   which sets `window.plovent` (src/script.ts):
  *                                   the client, and `errors`, `flags`,
@@ -91,8 +93,10 @@ const entryPoints = {
 	// The consent banner, loaded only where a visitor is asked; and the privacy notice.
 	consent: "src/consent-ui/index.ts",
 	privacy: "src/privacy/index.ts",
-	// A page view's properties from its request, for a server that records page views itself.
+	// A page view's properties from its request, for a server that records page views itself;
+	// and the beacon that reports a page's views to it, for a page that runs nothing else.
 	"page-view": "src/web/request-context.ts",
+	beacon: "src/beacon.ts",
 };
 const shared = {
 	absWorkingDir: ROOT,

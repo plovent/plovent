@@ -42,11 +42,29 @@ nothing says so when this one does (the Vite plugin's README has why, and
 how to revoke it). A site that sends a Content-Security-Policy adds the
 deployment's origin to `connect-src`.
 
+## Page views alone
+
+For a site that wants its web analytics and no more, `plovent({ capture:
+"beacon" })` gives each page a page-view beacon of 558 bytes gzipped in place
+of the client, and the site's middleware records each view it reports,
+cookieless, prerendered pages among them: Astro serves those from the
+Worker's assets, without its middleware, but their beacons come to the
+Worker. The middleware needs its way to the deployment: `server.binding` on
+the deployment's own account, else the Worker's `PLOVENT_PROXY_SECRET`. See
+the Vite plugin's README, "Page views alone".
+
+`capture: "server"` puts no script in pages at all, and counts only the pages
+Astro renders on request (`export const prerender = false`, or `output:
+"server"`): the build warns that a site with prerendered pages goes
+uncounted.
+
 ## Where it differs from the Vite plugin alone
 
 - **The client starts from a page script** (`injectScript("page", …)`),
   bundled with each page's own scripts, in `astro dev` too, where it starts
-  opted out. `capture.inject: false` leaves it to you.
+  opted out. `capture.inject: false` leaves it to you. With `capture:
+  "beacon"`, the page script is the beacon; with `capture: "server"`, there
+  is none.
 - **Source maps**: Astro writes the client's `build.sourcemap` itself, so the
   integration reads what the site's own config asked for (`vite.build.
   sourcemap`), and turns hidden maps on when it asked for nothing.

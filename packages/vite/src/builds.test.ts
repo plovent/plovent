@@ -9,6 +9,7 @@
 
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { identityCookieName, serializeIdentityCookie } from "@plovent/browser/cookie";
 import { createChunkIdSnippet } from "./chunk-ids.ts";
@@ -577,6 +578,58 @@ describe("a plain Vite page", () => {
 		expect(frame).toMatchObject({ resolved: true, line: 1 });
 		expect(String(frame.source)).toMatch(/\/src\/explode\.ts$/u);
 	});
+});
+
+describe("a page that wants its page views alone", () => {
+	const dirs: string[] = [];
+
+	afterAll(async () => {
+		for (const dir of dirs) await removeProject(dir);
+	});
+
+	/** The page's built JavaScript, and how much of it a browser downloads, gzipped. */
+	async function built(capture: string) {
+		const dir = await writeProject(
+			spaSite(`plovent({ capture: ${JSON.stringify(capture)}, sourcemaps: false })`),
+			NODE_MODULES,
+		);
+		dirs.push(dir);
+		const run = await build(dir, {
+			PLOVENT_HOST: "https://plovent.example.com",
+			PLOVENT_PROJECT_TOKEN: PROJECT_TOKEN,
+		});
+		expect(run.code, run.output).toBe(0);
+		const files = (await filesUnder(join(dir, "dist"))).filter((file) => file.endsWith(".js"));
+		const code = (
+			await Promise.all(files.map((file) => readFile(join(dir, "dist", file), "utf8")))
+		).join("\n");
+		return { code, gzipped: gzipSync(code).length };
+	}
+
+	it(
+		"reports each view with the beacon alone, under a kilobyte, and none of the browser library",
+		async () => {
+			const { code, gzipped } = await built("beacon");
+			expect(code).toContain("/_p/v");
+			expect(code).toContain("sendBeacon");
+			expect(code).not.toContain("plovent-browser");
+			expect(code).not.toContain(PROJECT_TOKEN);
+			// The page's own code, the beacon and the release: a kilobyte and a half, all told.
+			expect(gzipped).toBeLessThan(1_536);
+		},
+		BUILD_TIMEOUT,
+	);
+
+	it(
+		"puts nothing of Plovent's in the page where the server records each view",
+		async () => {
+			const { code } = await built("server");
+			expect(code).not.toContain("/_p/v");
+			expect(code).not.toContain("plovent-browser");
+			expect(code).not.toContain("sendBeacon");
+		},
+		BUILD_TIMEOUT,
+	);
 });
 
 describe("a page with a web worker, and a plugin that drops a script's map", () => {

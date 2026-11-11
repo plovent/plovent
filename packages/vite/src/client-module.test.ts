@@ -3,6 +3,8 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import {
+	BEACON_GLOBAL,
+	beaconClientModule,
 	bootstrapModule,
 	browserClientModule,
 	type ClientConfig,
@@ -309,6 +311,38 @@ describe("the browser's client module", () => {
 		});
 		expect(exports.plovent).toBeUndefined();
 		expect(calls).toEqual([]);
+	});
+});
+
+describe("the page-view beacon's module", () => {
+	it("starts the beacon once per page, at the site's own path, and gives no client", async () => {
+		const started: unknown[] = [];
+		const window: Record<string, unknown> = {};
+		const code = beaconClientModule("/stats/v", false);
+		expect(code).toContain('from "@plovent/browser/beacon"');
+		expect(code).not.toMatch(/@plovent\/browser["/](?!beacon)/u);
+		const globals = {
+			window,
+			pageviewBeacon: (options: unknown) => {
+				started.push(options);
+				return () => {};
+			},
+		};
+		const exports = await run(code, globals);
+		await run(code, globals);
+		expect(exports.plovent).toBeUndefined();
+		expect(started).toEqual([{ path: "/stats/v" }]);
+		expect(typeof window[BEACON_GLOBAL]).toBe("function");
+	});
+
+	it("starts nothing in `vite dev`, or where there is no window", async () => {
+		expect(beaconClientModule("/_p/v", true)).not.toContain("pageviewBeacon");
+		const started: unknown[] = [];
+		await run(beaconClientModule("/_p/v", false), {
+			window: undefined,
+			pageviewBeacon: (options: unknown) => started.push(options),
+		});
+		expect(started).toEqual([]);
 	});
 });
 

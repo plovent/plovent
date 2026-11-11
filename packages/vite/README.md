@@ -80,6 +80,9 @@ the client itself is bundled into the site's own scripts.
 
 Other options:
 
+- `capture: "beacon"` or `capture: "server"`: page views alone, recorded by
+  the site's own server, with no browser library in the page. See
+  [Page views alone](#page-views-alone).
 - `capture: false`: start the client yourself.
 - `capture.inject: false`: import `virtual:plovent/client` yourself.
 - `capture.dev: true`: send events from `vite dev` (by default the client
@@ -119,6 +122,37 @@ Other options:
 - `sourcemaps.failOnError: true`: fail the build when the upload fails. By
   default it warns; either way the maps are deleted as above, and that
   build's frames do not resolve to their source.
+
+## Page views alone
+
+For a site that wants its web analytics and no more, the site's own server
+records each page view, cookieless, and the page loads none of
+`@plovent/browser`'s client:
+
+- **`capture: "beacon"`**: each page reports its own views to the site's
+  server with `@plovent/browser/beacon`, 558 bytes gzipped (472 with
+  Brotli): its URL, referrer, title, screen and viewport, as it loads, as a
+  single-page app moves to another path, and as it is shown again from the
+  back-forward cache. It reports to the first-party path's `/v` (`/_p/v`),
+  where `@plovent/worker` records it (`pageviews: "beacon"`). Static pages
+  count too, served by the Worker or not. Nothing starts in `vite dev`.
+- **`capture: "server"`**: no script at all. The site's server records each
+  page it serves (`pageviews: "requests"`), and so misses what it does not
+  serve: a single-page app's own navigations (TanStack Start's after a
+  visit's first, which the build warns of), a page restored from the
+  back-forward cache, and a page from the Worker's static assets.
+
+Either way each view is a cookieless `$pageview`: the deployment works out
+who it is for the day from the visitor's address and user agent, as for the
+browser library's events before consent, so nothing is kept on the visitor's
+device. The server sends it to the deployment as first-party capture goes,
+so it needs the way there: `server.binding` on the deployment's own account,
+else the Worker's `PLOVENT_PROXY_SECRET` (below); `vite dev` warns without
+either. `virtual:plovent/client` gives `plovent` undefined in the browser
+too, and the server starts no client: no flags written into pages and no
+consent to ask, though a no in the consent cookie (`__ph_opt_in_out_<project
+token>=0`) records nothing. What happens in the page — clicks, errors,
+recordings, flags — needs the browser library: leave `capture` as it is.
 
 ## The site's server
 
@@ -403,8 +437,8 @@ an unchanged chunk is one set across releases.
 
 - `virtual:plovent/server` — the site's server's `@plovent/worker` options,
   from the build: `{ projectToken, host, release, bootstrap, serverTiming,
-  consent }`, or null in the client and with `server: false`. The public token
-  only: never the API token.
+  binding, firstParty, consent, pageviews }`, or null in the client and with
+  `server: false`. The public token only: never the API token.
 - `virtual:plovent/consent` — the banner, `<plovent-consent>`
   (`defineConsentElement`, `mountConsent`, `openConsent`), and `options`, the
   plugin's for it: for a page that places it itself. In a server, the options
@@ -445,7 +479,11 @@ code and one detector. Tracing headers add about 1.2 KB and the identity
 cookie about 1.4 KB at page load, about 39 KB in all with the other six. Turn
 off what a site does not use. Consent handling adds about 4 KB to the core;
 the banner, about 3 KB, loads only where a visitor is asked. The site's server
-adds `@plovent/worker`, about 3.7 KB gzipped, to the Worker.
+adds `@plovent/worker` to the Worker.
+
+With `capture: "beacon"`, a page loads the beacon alone: 558 bytes gzipped,
+1.1 KB minified. The tests' page, its own script and Vite's module preload
+included, is under 1.5 KB gzipped in all. With `capture: "server"`, nothing.
 
 ## Tests
 

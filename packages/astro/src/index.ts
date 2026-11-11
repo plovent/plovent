@@ -3,7 +3,8 @@
  * `@plovent/vite`'s plugin to Astro's Vite build, so the client's source maps
  * are uploaded for error tracking and the release goes with its exceptions,
  * and starts Plovent's browser client, `@plovent/browser`, in every page with
- * a page script (`injectScript`).
+ * a page script (`injectScript`): or, with `capture: "beacon"`, only a
+ * page-view beacon of under a kilobyte, whose views the site's server records.
  * Astro's server environments, the Worker's among them, get the release, and
  * Plovent's middleware (`@plovent/astro/middleware`): the visitor set on each
  * request's span for Cloudflare's Issues and traces, a returning visitor's
@@ -27,10 +28,20 @@ export default function plovent(options: PloventOptions = {}): AstroIntegration 
 	return {
 		name: "@plovent/astro",
 		hooks: {
-			"astro:config:setup": ({ config, updateConfig, injectScript, addMiddleware }) => {
+			"astro:config:setup": ({ config, updateConfig, injectScript, addMiddleware, logger }) => {
 				const capture = options.capture;
+				// A page script for the client, or for the page-view beacon; none where the server
+				// records each page it serves.
 				const injects =
-					capture !== false && (typeof capture !== "object" || capture.inject !== false);
+					capture !== false &&
+					capture !== "server" &&
+					(typeof capture !== "object" || capture.inject !== false);
+				// Astro serves a prerendered page from the Worker's assets, without its middleware.
+				if (capture === "server" && config.output !== "server") {
+					logger.warn(
+						`capture: "server" counts the pages Astro renders on request, and this site's prerendered pages are served without its middleware, so they go uncounted. capture: "beacon" counts every page, with a script of under a kilobyte.`,
+					);
+				}
 				updateConfig({
 					vite: {
 						plugins: [

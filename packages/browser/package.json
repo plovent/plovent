@@ -101,6 +101,11 @@
       "import": "./dist/privacy.mjs",
       "require": "./dist/privacy.cjs"
     },
+    "./beacon": {
+      "types": "./dist/beacon.d.ts",
+      "import": "./dist/beacon.mjs",
+      "require": "./dist/beacon.cjs"
+    },
     "./page-view": {
       "types": "./dist/web/request-context.d.ts",
       "import": "./dist/page-view.mjs",

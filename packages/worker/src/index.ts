@@ -57,12 +57,13 @@
  *   policy of `connect-src 'self'`. The deployment is told it is the
  *   visitor's, and where Cloudflare placed them, so it is limited and
  *   located as one sent to it directly.
- * - **Page views without a script** (`pageviews`). For a site whose pages
- *   run no capture script, each page served is a cookieless `$pageview`,
- *   sent to the deployment the way first-party capture goes, with the page,
- *   its title as it streams past, the referrer, campaign and browser its
- *   request names: the web analytics a page's own script would have sent,
- *   but its screen and scroll, at no cost to the page.
+ * - **Page views without the browser library** (`pageviews`). For a site
+ *   that wants its web analytics and no more, each page's view is a
+ *   cookieless `$pageview` recorded here and sent to the deployment the way
+ *   first-party capture goes: as the page's own beacon of under a kilobyte
+ *   reports it (`"beacon"`, `pageviewBeacon`), or with no script at all, as
+ *   each page is served (`"requests"`, `wantsPageview`), with the page, its
+ *   title, the referrer, campaign and browser.
  *
  * `handle(request, next, options)` does all of it around a handler, as
  * `@plovent/astro`'s middleware and `@plovent/vite/tanstack-start`'s do; each
@@ -289,16 +290,24 @@ export interface WorkerOptions {
 	 */
 	proxySecret?: string | undefined;
 	/**
-	 * Each page's view recorded here, on the site's server, for a site whose
-	 * pages run no capture script: a `$pageview` for every page this serves
-	 * (`wantsPageview`), counted cookieless, as the browser library counts a
-	 * visitor before consent. It goes to the deployment as first-party capture
-	 * does, through `binding`, else over the internet with `proxySecret`,
-	 * with the visitor's address and place; with neither, nothing is sent,
-	 * said once. Default off. A page whose script captures too would be
-	 * counted twice: this is for pages without one.
+	 * Page views recorded here, on the site's server, for a site whose pages
+	 * run no capture script: each a `$pageview`, counted cookieless, as the
+	 * browser library counts a visitor before consent, and sent to the
+	 * deployment as first-party capture goes, through `binding`, else over
+	 * the internet with `proxySecret`, with the visitor's address and place;
+	 * with neither, nothing is sent, said once.
+	 *
+	 * - `"beacon"`: each view as its page reports it to the first-party path's
+	 *   `/v` (`pageviewBeacon`), from `@plovent/browser/beacon`'s script of
+	 *   under a kilobyte: every page, a single-page app's own navigations, a
+	 *   page restored from the back-forward cache and one prerendered then
+	 *   shown among them, whether or not this Worker served it.
+	 * - `"requests"`, or `true`: each page this serves (`wantsPageview`), with
+	 *   no script in the page at all.
+	 *
+	 * Default off. A page whose own script captures as well is counted twice.
 	 */
-	pageviews?: boolean | undefined;
+	pageviews?: boolean | "requests" | "beacon" | undefined;
 }
 
 /** Where a site serves its visitors' capture from its own address, unless it says. */
@@ -508,6 +517,82 @@ export async function proxyCapture(
 	return response;
 }
 
+/** Where a page's beacon reports its view, below the first-party path: `/_p/v`. */
+export const BEACON_PATH = "/v";
+
+/** The most of a beacon read: a page's URL, referrer and title are no more. */
+const BEACON_MAX_BYTES = 16_384;
+
+/** The first-party path as named, whether or not capture is served there: `/_p` unless said. */
+function firstPartyBase(options: Pick<WorkerOptions, "firstParty">): string {
+	const path =
+		(typeof options.firstParty === "object" && options.firstParty.path) || FIRST_PARTY_PATH;
+	const trimmed = path.replace(/^\/+|\/+$/gu, "");
+	return trimmed ? `/${trimmed}` : FIRST_PARTY_PATH;
+}
+
+/** A screen's or viewport's side in CSS pixels, where it is one. */
+const side = (value: unknown): number | undefined =>
+	typeof value === "number" && Number.isInteger(value) && value > 0 && value < 100_000
+		? value
+		: undefined;
+
+/**
+ * A page's view as its own beacon reports it (`@plovent/browser/beacon`),
+ * `POST <first-party path>/v`, where `pageviews` is `"beacon"`: recorded as a
+ * view this Worker served would be (`recordPageview`), from the visitor's own
+ * request, with the page, referrer and title the beacon names and the screen
+ * and viewport it measured. Only a page of the site's own, whose host is the
+ * one the beacon came to. Answered at once, 204, the view recorded behind
+ * it; 400 for what is no beacon. Undefined for any other request.
+ */
+export async function pageviewBeacon(
+	request: Request,
+	options: WorkerOptions,
+	at: number = Date.now(),
+): Promise<Response | undefined> {
+	if (options.pageviews !== "beacon" || request.method !== "POST") return undefined;
+	const url = new URL(request.url);
+	if (url.pathname !== `${firstPartyBase(options)}${BEACON_PATH}`) return undefined;
+	let body: Record<string, unknown> | undefined;
+	let page: URL | undefined;
+	try {
+		const text = await request.text();
+		const parsed: unknown = text.length <= BEACON_MAX_BYTES ? JSON.parse(text) : undefined;
+		if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+			body = parsed as Record<string, unknown>;
+			page = typeof body.u === "string" ? new URL(body.u) : undefined;
+		}
+	} catch {
+		body = undefined;
+	}
+	if (!body || !page || page.host !== url.host || !/^https?:$/u.test(page.protocol)) {
+		return new Response(null, { status: 400 });
+	}
+	const measured: Record<string, number> = {};
+	const [screenWidth, screenHeight] = Array.isArray(body.s) ? (body.s as unknown[]) : [];
+	const [viewportWidth, viewportHeight] = Array.isArray(body.v) ? (body.v as unknown[]) : [];
+	for (const [name, value] of [
+		["$screen_width", screenWidth],
+		["$screen_height", screenHeight],
+		["$viewport_width", viewportWidth],
+		["$viewport_height", viewportHeight],
+	] as const) {
+		const measure = side(value);
+		if (measure !== undefined) measured[name] = measure;
+	}
+	inBackground(
+		recordPageview(request, options, at, {
+			url: page.href,
+			referrer: typeof body.r === "string" ? body.r : null,
+			title: typeof body.t === "string" ? body.t.slice(0, 1000) : undefined,
+			measured,
+		}),
+		options,
+	);
+	return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+}
+
 /** The library a page view recorded here names, as its `$lib`. */
 export const PAGEVIEW_LIBRARY = "plovent-worker";
 
@@ -629,14 +714,26 @@ function uuidv7(at: number): string {
 	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+/** What was seen of a page that was viewed: from its request, or from its own beacon. */
+interface PageSeen {
+	/** The page's URL. */
+	readonly url: string;
+	/** Where the visitor came from: the page's referrer. */
+	readonly referrer: string | null | undefined;
+	/** Its title: as its page said, or as its HTML streams past. */
+	readonly title: string | Promise<string | undefined> | undefined;
+	/** What only the page measures, as the web context names it: its screen and viewport. */
+	readonly measured?: Readonly<Record<string, number>> | undefined;
+}
+
 /**
  * The page's view, sent to the deployment as its `/posthog/batch/` once the
- * page's title has streamed past (or `TITLE_WAIT_MS` has): a cookieless
+ * page's title is known (as it streams past, at most `TITLE_WAIT_MS`): a cookieless
  * `$pageview` (posthog-js's sentinel and `$cookieless_mode`), whose distinct
  * id and session the deployment works out from the visitor's address and
  * user agent, as for the browser library's cookieless events, with the page,
- * referrer, campaign and browser the request names (`pageViewProperties`),
- * at the time the request came. It goes as first-party capture does
+ * referrer, campaign and browser (`pageViewProperties`), at the time the page
+ * was asked for or said it was seen. It goes as first-party capture does
  * (`captureRoute`), with the visitor's headers, address and place, so the
  * deployment counts, places and filters it as the visitor's; where nothing
  * reaches the deployment it is said once, and nothing sent.
@@ -645,7 +742,7 @@ async function recordPageview(
 	request: Request,
 	options: WorkerOptions,
 	at: number,
-	title: Promise<string | undefined>,
+	seen: PageSeen,
 ): Promise<void> {
 	const secret = options.proxySecret ?? (await envString("PLOVENT_PROXY_SECRET", options.env));
 	const route = await captureRoute(options, secret);
@@ -656,22 +753,27 @@ async function recordPageview(
 		);
 		return;
 	}
-	const named = await new Promise<string | undefined>((resolve) => {
-		AbortSignal.timeout(TITLE_WAIT_MS).addEventListener("abort", () => resolve(undefined), {
-			once: true,
-		});
-		title.then(resolve, () => resolve(undefined));
-	});
+	const title = seen.title;
+	const named =
+		typeof title === "object"
+			? await new Promise<string | undefined>((resolve) => {
+					AbortSignal.timeout(TITLE_WAIT_MS).addEventListener("abort", () => resolve(undefined), {
+						once: true,
+					});
+					title.then(resolve, () => resolve(undefined));
+				})
+			: title;
 	const cf = (request as { cf?: Record<string, unknown> }).cf;
 	const properties = {
 		...pageViewProperties({
-			url: request.url,
-			referrer: request.headers.get("referer"),
+			url: seen.url,
+			referrer: seen.referrer,
 			userAgent: request.headers.get("user-agent"),
 			acceptLanguage: request.headers.get("accept-language"),
 			timezone: typeof cf?.timezone === "string" ? cf.timezone : undefined,
 			title: named,
 		}),
+		...seen.measured,
 		$lib: PAGEVIEW_LIBRARY,
 		$cookieless_mode: true,
 		$process_person_profile: false,
@@ -1713,6 +1815,9 @@ export async function handle(
 	given: WorkerOptions,
 ): Promise<Response> {
 	const started = Date.now();
+	// A page's view, as its beacon reports it, where the site's server records them.
+	const reported = await pageviewBeacon(request, given, started).catch(() => undefined);
+	if (reported) return reported;
 	// The visitors' capture, where the site serves it: passed on, and nothing else done.
 	const captured = await proxyCapture(request, given).catch(() => undefined);
 	if (captured) return captured;
@@ -1779,7 +1884,7 @@ export async function handle(
 		// library counts anyone it may not yet keep. Where the site handles consent itself, a no
 		// in the consent cookie is left alone, as the library without consent handling leaves it.
 		if (
-			given.pageviews === true &&
+			(given.pageviews === true || given.pageviews === "requests") &&
 			page &&
 			wantsPageview(request, served) &&
 			!(
@@ -1788,7 +1893,14 @@ export async function handle(
 		) {
 			const titled = withTitle(response);
 			response = titled.response;
-			inBackground(recordPageview(request, given, started, titled.title), given);
+			inBackground(
+				recordPageview(request, given, started, {
+					url: request.url,
+					referrer: request.headers.get("referer"),
+					title: titled.title,
+				}),
+				given,
+			);
 		}
 		if (options.serverTiming !== false) {
 			response = withRayTiming(request, response, traceId);

@@ -302,3 +302,113 @@ describe("a page's view recorded on the site's server", () => {
 		expect(await response.text()).toBe(PAGE);
 	});
 });
+
+describe("a page's view reported by its beacon", () => {
+	const beacon = (body: unknown, url = "https://shop.example.com/_p/v", headers = {}) => {
+		const request = new Request(url, {
+			method: "POST",
+			body: typeof body === "string" ? body : JSON.stringify(body),
+			headers: {
+				"content-type": "text/plain;charset=UTF-8",
+				"sec-fetch-dest": "empty",
+				"user-agent": CHROME,
+				"accept-language": "fr-FR,fr;q=0.9",
+				"cf-connecting-ip": "198.51.100.4",
+				referer: "https://shop.example.com/pricing",
+				...headers,
+			},
+		});
+		Object.defineProperty(request, "cf", { value: { country: "FR", timezone: "Europe/Paris" } });
+		return request;
+	};
+	const options = (fetch: typeof globalThis.fetch): WorkerOptions => ({
+		projectToken: TOKEN,
+		host: "https://plovent.example.com",
+		pageviews: "beacon",
+		fetch,
+		...quiet,
+	});
+
+	it("records the page it names, its referrer, title, screen and viewport, as the visitor's", async () => {
+		const { fetch, views } = deployment();
+		const next = vi.fn(() => html());
+		const response = await handle(
+			beacon({
+				u: "https://shop.example.com/pricing?utm_medium=social",
+				r: "https://news.ycombinator.com/",
+				t: "Pricing",
+				s: [1512, 982],
+				v: [1280, 720],
+			}),
+			next,
+			options(fetch),
+		);
+		expect(response.status).toBe(204);
+		expect(next).not.toHaveBeenCalled();
+		await settle();
+		const [view] = views();
+		expect(view?.headers.get("cf-connecting-ip")).toBe("198.51.100.4");
+		const body = (await view?.json()) as { batch: Array<{ properties: Record<string, unknown> }> };
+		expect(body.batch[0]?.properties).toMatchObject({
+			$current_url: "https://shop.example.com/pricing?utm_medium=social",
+			$pathname: "/pricing",
+			$referrer: "https://news.ycombinator.com/",
+			$referring_domain: "news.ycombinator.com",
+			utm_medium: "social",
+			title: "Pricing",
+			$screen_width: 1512,
+			$screen_height: 982,
+			$viewport_width: 1280,
+			$viewport_height: 720,
+			$browser_language: "fr-FR",
+			$timezone: "Europe/Paris",
+			$cookieless_mode: true,
+		});
+	});
+
+	it("takes it at the site's own first-party path", async () => {
+		const { fetch, views } = deployment();
+		const response = await handle(
+			beacon({ u: "https://shop.example.com/" }, "https://shop.example.com/stats/v"),
+			() => html(),
+			{ ...options(fetch), firstParty: { path: "/stats/" } },
+		);
+		expect(response.status).toBe(204);
+		await settle();
+		expect(views()).toHaveLength(1);
+	});
+
+	it("refuses what is no beacon, or names another site's page", async () => {
+		const { fetch, views } = deployment();
+		for (const body of [
+			"not json",
+			"[]",
+			{ r: "https://example.com/" },
+			{ u: "https://elsewhere.example.org/" },
+			{ u: "javascript:alert(1)" },
+			"x".repeat(20_000),
+		]) {
+			const response = await handle(beacon(body), () => html(), options(fetch));
+			expect(response.status).toBe(400);
+		}
+		await settle();
+		expect(views()).toHaveLength(0);
+	});
+
+	it("records no page request where the beacon reports views, and takes no beacon where it does not", async () => {
+		const { fetch, views } = deployment();
+		await handle(pageRequest("https://shop.example.com/pricing"), () => html(), options(fetch));
+		await settle();
+		expect(views()).toHaveLength(0);
+		// In "requests" mode, the beacon's path is first-party capture's, passed on as it is.
+		const response = await handle(beacon({ u: "https://shop.example.com/" }), () => html(), {
+			...options(fetch),
+			pageviews: "requests",
+			binding: undefined,
+			firstParty: true,
+		});
+		await settle();
+		expect(response.status).toBe(200);
+		expect(views()).toHaveLength(0);
+	});
+});

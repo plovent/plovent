@@ -12,3 +12,6 @@ The first release.
   page, and the Ray ID in `Server-Timing`.
 - **Components** for what a site shows of consent: `ConsentBanner`, `PrivacyChoices` and
   `PrivacyNotice`.
+- **Page views alone:** `capture: "beacon"` gives each page a page-view beacon of under a
+  kilobyte in place of the client, prerendered pages among them, whose views the site's
+  middleware records cookieless; `capture: "server"` puts no script in pages at all.

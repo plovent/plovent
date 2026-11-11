@@ -13,7 +13,7 @@ The first release.
   never waits on the deployment; else asked of `/flags` for at most 150 ms.
 - **Consent read as the browser library keeps it:** the visitor's answer, Global Privacy
   Control as a no, and whether they must be asked, by their country and the project's rule.
-- **Page views without a script** (`pageviews: true`): each page served, a cookieless
-  `$pageview` sent to the deployment as first-party capture goes, with the page, its title as it
-  streams past, the referrer, campaign and browser its request names; for a site whose pages
-  run no capture script.
+- **Page views without the browser library** (`pageviews`): each a cookieless `$pageview`
+  recorded by the site's own server and sent to the deployment as first-party capture goes, as
+  the page's own beacon of under a kilobyte reports it (`"beacon"`), or as each page is served,
+  with no script at all (`"requests"`).

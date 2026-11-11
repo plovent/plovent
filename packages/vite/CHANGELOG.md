@@ -15,3 +15,6 @@ The first release.
   request middleware.
 - **Consent and privacy,** handled by default: the banner only where a visitor must be asked,
   and `ConsentBanner`, `PrivacyChoices` and `PrivacyNotice` for React (`@plovent/vite/react`).
+- **Page views alone:** `capture: "beacon"` (a page-view beacon of under a kilobyte, a
+  single-page app's own navigations included) and `capture: "server"` (no script at all), each
+  view recorded cookieless by the site's own server, with no browser library in the page.

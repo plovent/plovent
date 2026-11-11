@@ -36,6 +36,8 @@ export const PRIVACY_ID = "virtual:plovent/privacy";
 export const BOOTSTRAP_GLOBAL = "__PLOVENT_BOOTSTRAP__";
 /** Where the page keeps its one client, however many bundles import the module. */
 export const CLIENT_GLOBAL = "__plovent";
+/** Where the page keeps its one page-view beacon, however many bundles import the module. */
+export const BEACON_GLOBAL = "__ploventBeacon";
 
 /** The release as code sees it: no token, no URL, nothing a page may not show. */
 export interface PublicRelease {
@@ -98,6 +100,29 @@ export function serverClientModule(): string {
 /** Where capture cannot start: the module is there, and starts nothing. */
 export function inertClientModule(): string {
 	return serverClientModule();
+}
+
+/**
+ * Where the site's own server records page views from each page's beacon
+ * (`capture: "beacon"`): `@plovent/browser/beacon`, reporting each view to
+ * `path` (the site's first-party path's `/v`), started once per page, and no
+ * client: `plovent` is undefined in the browser too. Nothing starts in
+ * `vite dev` (`quiet`), as the client sends nothing there.
+ */
+export function beaconClientModule(path: string, quiet: boolean): string {
+	const start = quiet
+		? []
+		: [
+				`import { pageviewBeacon } from "@plovent/browser/beacon";`,
+				`const g = typeof window === "undefined" ? undefined : window;`,
+				`if (g && !g.${BEACON_GLOBAL}) g.${BEACON_GLOBAL} = pageviewBeacon({ path: ${JSON.stringify(path)} });`,
+			];
+	return [
+		...start,
+		`export const plovent = undefined;`,
+		`export { release } from ${JSON.stringify(RELEASE_ID)};`,
+		"",
+	].join("\n");
 }
 
 /** Each extension: the setting that turns it on, and where `@plovent/browser` keeps it. */
@@ -310,6 +335,10 @@ export interface ServerConfig {
 	binding?: string;
 	/** Consent as the site's browser library handles it: where it asks, or `false`. */
 	consent?: false | { ask: "auto" | "required" | "none" };
+	/** Where the site serves capture: `@plovent/worker`'s `firstParty`. */
+	firstParty?: boolean | { path?: string };
+	/** Page views recorded by the site's server: from each page's beacon, or as each page is served. */
+	pageviews?: "beacon" | "requests";
 }
 
 /**

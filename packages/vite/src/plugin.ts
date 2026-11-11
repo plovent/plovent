@@ -47,6 +47,7 @@ import {
 } from "./chunk-ids.ts";
 import {
 	type BannerOptions,
+	beaconClientModule,
 	BOOTSTRAP_ID,
 	bootstrapModule,
 	browserClientModule,
@@ -245,8 +246,21 @@ export interface PloventOptions {
 	projectToken?: string;
 	/** For a deployment serving several projects, which one uploads go to. Default `PLOVENT_PROJECT`. */
 	project?: string;
-	/** Capture in the browser with `@plovent/browser`. `false` to start it yourself. */
-	capture?: boolean | CaptureOptions;
+	/**
+	 * Capture in the browser with `@plovent/browser`. `false` to start it
+	 * yourself. For a site that wants its web analytics and no more, page
+	 * views recorded by the site's own server instead, each cookieless, with
+	 * no browser library in the page (`server` must be on, and reach the
+	 * deployment: a `binding`, or the Worker's `PLOVENT_PROXY_SECRET`):
+	 *
+	 * - `"beacon"`: each page reports its own views with
+	 *   `@plovent/browser/beacon`, under a kilobyte, a single-page app's own
+	 *   navigations and a static page among them.
+	 * - `"server"`: no script at all; the server records each page it serves,
+	 *   and so misses what it does not serve: a single-page app's own
+	 *   navigations, and a page served from the Worker's static assets.
+	 */
+	capture?: boolean | "beacon" | "server" | CaptureOptions;
 	/** Source maps uploaded for error tracking. `false` to leave the build's maps alone. */
 	sourcemaps?: boolean | SourcemapOptions;
 	release?: ReleaseOptions;
@@ -378,8 +392,15 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			: typeof options.sourcemaps === "object"
 				? options.sourcemaps
 				: {};
+	/** Page views recorded by the site's own server, with no browser library: from each page's beacon, or as each is served. */
+	const pageviews =
+		options.capture === "beacon"
+			? ("beacon" as const)
+			: options.capture === "server"
+				? ("requests" as const)
+				: undefined;
 	const captureOptions =
-		options.capture === false
+		options.capture === false || pageviews
 			? undefined
 			: typeof options.capture === "object"
 				? options.capture
@@ -444,8 +465,26 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			...(serverOptions.firstParty !== undefined ? { firstParty: serverOptions.firstParty } : {}),
 			// The site's server decides as its pages do, and tells each page what it decided.
 			...(captureOptions ? { consent: consent ? { ask: consent.ask } : (false as const) } : {}),
+			// Page views recorded here, cookieless: no client to start with flags or a decision,
+			// and no consent to ask for, but a no its consent cookie keeps.
+			...(pageviews
+				? {
+						pageviews,
+						...(serverOptions.bootstrap === undefined ? { bootstrap: false } : {}),
+						consent: false as const,
+					}
+				: {}),
 		};
 	};
+	/** Where a page's beacon reports its views: the site's first-party path's `/v`, as `@plovent/worker` takes them. */
+	const beaconPath = () => {
+		const named = typeof serverOptions?.firstParty === "object" && serverOptions.firstParty.path;
+		const trimmed = (named || "/_p").replace(/^\/+|\/+$/gu, "");
+		return `/${trimmed || "_p"}/v`;
+	};
+	/** Whether each page starts something: the client, or the page-view beacon. */
+	const injects = () =>
+		(captureOptions !== undefined && captureOptions.inject !== false) || pageviews === "beacon";
 
 	const publicRelease = (): PublicRelease | undefined =>
 		release && {
@@ -484,6 +523,30 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 					"no-proxy-secret",
 					`Plovent: capture at ${served} has no service binding, and no PLOVENT_PROXY_SECRET in .dev.vars or .env, so it answers 503. Bind the deployment (server: { binding: "PLOVENT" }) on its own account; on another, issue a proxy secret (POST /v0/tokens with "scopes": ["capture:proxy"]) and set it: \`wrangler secret put PLOVENT_PROXY_SECRET\`, and in .dev.vars for development.`,
 				);
+			if (pageviews) {
+				const mode = options.capture as string;
+				if (!serverOptions) {
+					warnOnce(
+						"pageviews-no-server",
+						`Plovent: capture: "${mode}" records page views in the site's own server, which server: false leaves out, so nothing is recorded.`,
+					);
+				} else if (command === "serve" && !serverOptions.binding && !proxySecretSet(root, env)) {
+					warnOnce(
+						"pageviews-no-route",
+						`Plovent: page views have no way to the deployment: no service binding, and no PLOVENT_PROXY_SECRET in .dev.vars or .env. Bind the deployment (server: { binding: "PLOVENT" }) on its own account; on another, issue a proxy secret (POST /v0/tokens with "scopes": ["capture:proxy"]) and set it: \`wrangler secret put PLOVENT_PROXY_SECRET\`, and in .dev.vars for development.`,
+					);
+				}
+				// A single-page app asks its server for a visit's first page only.
+				if (
+					pageviews === "requests" &&
+					config.plugins.some((plugin) => /^tanstack-[a-z-]*start/u.test(plugin.name))
+				) {
+					warnOnce(
+						"pageviews-spa",
+						`Plovent: capture: "server" counts the pages the site's server serves, and TanStack Start serves a visit's first alone: its own navigations go uncounted. capture: "beacon" counts them, with a script of under a kilobyte.`,
+					);
+				}
+			}
 			if (command !== "build" || !sourcemapOptions) return;
 			if (!host() || !(sourcemapOptions.apiToken ?? env.PLOVENT_API_TOKEN)) {
 				const asked = options.sourcemaps !== undefined;
@@ -570,6 +633,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 				return serverModule(isClient(this.environment) ? null : serverConfig());
 			if (id !== `\0${CLIENT_ID}`) return null;
 			if (!isClient(this.environment)) return serverClientModule();
+			if (pageviews === "beacon") return beaconClientModule(beaconPath(), command === "serve");
 			if (!captureOptions) return inertClientModule();
 			const origin = host();
 			const token = options.projectToken ?? env.PLOVENT_PROJECT_TOKEN;
@@ -602,7 +666,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			// Before Vite's own pass, which bundles a page's module scripts: this one with them.
 			order: "pre",
 			handler() {
-				if (!captureOptions || captureOptions.inject === false || hints.injectsCapture) return;
+				if (!injects() || hints.injectsCapture) return;
 				return [
 					{
 						tag: "script",
@@ -615,7 +679,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 		},
 
 		transform(code, id) {
-			if (command !== "build" || !captureOptions || captureOptions.inject === false) return null;
+			if (command !== "build" || !injects()) return null;
 			if (hints.injectsCapture || !isClient(this.environment)) return null;
 			if (id.startsWith("\0") || /\.html(?:$|\?)/u.test(id)) return null;
 			if (!this.getModuleInfo(id)?.isEntry) return null;
