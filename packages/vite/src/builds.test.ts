@@ -613,7 +613,8 @@ describe("a page that wants its page views alone", () => {
 			expect(code).toContain("/_p/v");
 			expect(code).toContain("sendBeacon");
 			expect(code).not.toContain("plovent-browser");
-			expect(code).not.toContain(PROJECT_TOKEN);
+			// Its views name the project, public as it is, for a site whose views the deployment records.
+			expect(code).toContain(PROJECT_TOKEN);
 			// The page's own code, the beacon and the release: a kilobyte and a half, all told.
 			expect(gzipped).toBeLessThan(1_536);
 		},

@@ -301,6 +301,8 @@ describe("an Astro site that wants its page views alone", () => {
 		expect(client).toContain("/_p/v");
 		expect(client).toContain("sendBeacon");
 		expect(client).not.toContain("plovent-browser");
+		// Each view names the project, for a site whose views the deployment records.
+		expect(client).toContain(PROJECT_TOKEN);
 		const html = await readFile(join(dir, "dist", "client", "small", "index.html"), "utf8");
 		expect(html).toMatch(/<script type="module"/u);
 		const server = await read("server");

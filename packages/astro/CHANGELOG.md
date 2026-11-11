@@ -14,4 +14,5 @@ The first release.
   `PrivacyNotice`.
 - **Page views alone:** `capture: "beacon"` gives each page a page-view beacon of under a
   kilobyte in place of the client, prerendered pages among them, whose views the site's
-  middleware records cookieless; `capture: "server"` puts no script in pages at all.
+  middleware records cookieless, or, for a static site, the deployment at the domain's `/_p`;
+  `capture: "server"` puts no script in pages at all.

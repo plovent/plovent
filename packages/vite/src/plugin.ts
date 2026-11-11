@@ -249,16 +249,22 @@ export interface PloventOptions {
 	/**
 	 * Capture in the browser with `@plovent/browser`. `false` to start it
 	 * yourself. For a site that wants its web analytics and no more, page
-	 * views recorded by the site's own server instead, each cookieless, with
-	 * no browser library in the page (`server` must be on, and reach the
-	 * deployment: a `binding`, or the Worker's `PLOVENT_PROXY_SECRET`):
+	 * views recorded on a server instead, each cookieless, with no browser
+	 * library in the page:
 	 *
 	 * - `"beacon"`: each page reports its own views with
 	 *   `@plovent/browser/beacon`, under a kilobyte, a single-page app's own
-	 *   navigations and a static page among them.
-	 * - `"server"`: no script at all; the server records each page it serves,
-	 *   and so misses what it does not serve: a single-page app's own
-	 *   navigations, and a page served from the Worker's static assets.
+	 *   navigations and a static page among them, to `/_p/v` on the site's
+	 *   domain: recorded by the site's own server (`server` on, reaching the
+	 *   deployment: a `binding`, or the Worker's `PLOVENT_PROXY_SECRET`), or,
+	 *   for a site with none (`server: false`, a static site), by the
+	 *   deployment, whose capture Worker serves the domain's `/_p` ("Serve
+	 *   capture from your domain" on /start), for the project
+	 *   `PLOVENT_PROJECT_TOKEN` names.
+	 * - `"server"`: no script at all; the site's own server records each page
+	 *   it serves (`server` must be on, and reach the deployment), and so
+	 *   misses what it does not serve: a single-page app's own navigations,
+	 *   and a page served from the Worker's static assets.
 	 */
 	capture?: boolean | "beacon" | "server" | CaptureOptions;
 	/** Source maps uploaded for error tracking. `false` to leave the build's maps alone. */
@@ -525,11 +531,18 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 				);
 			if (pageviews) {
 				const mode = options.capture as string;
-				if (!serverOptions) {
+				if (pageviews === "beacon" && !(options.projectToken ?? env.PLOVENT_PROJECT_TOKEN)) {
 					warnOnce(
-						"pageviews-no-server",
-						`Plovent: capture: "${mode}" records page views in the site's own server, which server: false leaves out, so nothing is recorded.`,
+						"pageviews-no-token",
+						`Plovent: capture: "beacon" has no PLOVENT_PROJECT_TOKEN, so its views name no project: only the site's own server can record them. Set it for a site the deployment serves /_p for ("Serve capture from your domain" on /start).`,
 					);
+				}
+				if (!serverOptions) {
+					if (pageviews === "requests")
+						warnOnce(
+							"pageviews-no-server",
+							`Plovent: capture: "${mode}" records page views in the site's own server, which server: false leaves out, so nothing is recorded.`,
+						);
 				} else if (command === "serve" && !serverOptions.binding && !proxySecretSet(root, env)) {
 					warnOnce(
 						"pageviews-no-route",
@@ -633,7 +646,12 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 				return serverModule(isClient(this.environment) ? null : serverConfig());
 			if (id !== `\0${CLIENT_ID}`) return null;
 			if (!isClient(this.environment)) return serverClientModule();
-			if (pageviews === "beacon") return beaconClientModule(beaconPath(), command === "serve");
+			if (pageviews === "beacon")
+				return beaconClientModule(
+					beaconPath(),
+					command === "serve",
+					options.projectToken ?? env.PLOVENT_PROJECT_TOKEN,
+				);
 			if (!captureOptions) return inertClientModule();
 			const origin = host();
 			const token = options.projectToken ?? env.PLOVENT_PROJECT_TOKEN;

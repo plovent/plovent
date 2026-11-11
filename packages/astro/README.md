@@ -45,13 +45,15 @@ deployment's origin to `connect-src`.
 ## Page views alone
 
 For a site that wants its web analytics and no more, `plovent({ capture:
-"beacon" })` gives each page a page-view beacon of 558 bytes gzipped in place
-of the client, and the site's middleware records each view it reports,
+"beacon" })` gives each page a page-view beacon of about 640 bytes gzipped in
+place of the client, and the site's middleware records each view it reports,
 cookieless, prerendered pages among them: Astro serves those from the
 Worker's assets, without its middleware, but their beacons come to the
 Worker. The middleware needs its way to the deployment: `server.binding` on
-the deployment's own account, else the Worker's `PLOVENT_PROXY_SECRET`. See
-the Vite plugin's README, "Page views alone".
+the deployment's own account, else the Worker's `PLOVENT_PROXY_SECRET`. A
+static site, with no adapter, has the deployment record them instead, once
+"Serve capture from your domain" on /start serves its domain's `/_p`. See the
+Vite plugin's README, "Page views alone".
 
 `capture: "server"` puts no script in pages at all, and counts only the pages
 Astro renders on request (`export const prerender = false`, or `output:

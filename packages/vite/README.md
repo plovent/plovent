@@ -81,8 +81,8 @@ the client itself is bundled into the site's own scripts.
 Other options:
 
 - `capture: "beacon"` or `capture: "server"`: page views alone, recorded by
-  the site's own server, with no browser library in the page. See
-  [Page views alone](#page-views-alone).
+  the site's own server, or for a static site by the deployment, with no
+  browser library in the page. See [Page views alone](#page-views-alone).
 - `capture: false`: start the client yourself.
 - `capture.inject: false`: import `virtual:plovent/client` yourself.
 - `capture.dev: true`: send events from `vite dev` (by default the client
@@ -130,12 +130,16 @@ records each page view, cookieless, and the page loads none of
 `@plovent/browser`'s client:
 
 - **`capture: "beacon"`**: each page reports its own views to the site's
-  server with `@plovent/browser/beacon`, 558 bytes gzipped (472 with
-  Brotli): its URL, referrer, title, screen and viewport, as it loads, as a
-  single-page app moves to another path, and as it is shown again from the
-  back-forward cache. It reports to the first-party path's `/v` (`/_p/v`),
-  where `@plovent/worker` records it (`pageviews: "beacon"`). Static pages
-  count too, served by the Worker or not. Nothing starts in `vite dev`.
+  server with `@plovent/browser/beacon`, about 640 bytes gzipped (550 with
+  Brotli): its URL, referrer, title, time zone, screen and viewport, and the
+  project's token (`PLOVENT_PROJECT_TOKEN`, public as it is), as it loads,
+  as a single-page app moves to another path, and as it is shown again from
+  the back-forward cache. It reports to the first-party path's `/v`
+  (`/_p/v`), where `@plovent/worker` records it (`pageviews: "beacon"`).
+  Static pages count too, served by the Worker or not. A static site with
+  no Worker of its own (`server: false`) has the deployment record them, by
+  the token, once "Serve capture from your domain" on /start puts its
+  capture Worker on the domain's `/_p`. Nothing starts in `vite dev`.
 - **`capture: "server"`**: no script at all. The site's server records each
   page it serves (`pageviews: "requests"`), and so misses what it does not
   serve: a single-page app's own navigations (TanStack Start's after a
@@ -483,8 +487,8 @@ off what a site does not use. Consent handling adds about 4 KB to the core;
 the banner, about 3 KB, loads only where a visitor is asked. The site's server
 adds `@plovent/worker` to the Worker.
 
-With `capture: "beacon"`, a page loads the beacon alone: 558 bytes gzipped,
-1.1 KB minified. The tests' page, its own script and Vite's module preload
+With `capture: "beacon"`, a page loads the beacon alone: about 640 bytes
+gzipped with the project's token, 1.2 KB minified. The tests' page, its own script and Vite's module preload
 included, is under 1.5 KB gzipped in all. With `capture: "server"`, nothing.
 
 ## Tests

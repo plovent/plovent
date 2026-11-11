@@ -336,6 +336,18 @@ describe("the page-view beacon's module", () => {
 		expect(typeof window[BEACON_GLOBAL]).toBe("function");
 	});
 
+	it("names the project where its token is known, for the deployment to record a static site's views by", async () => {
+		const started: unknown[] = [];
+		await run(beaconClientModule("/_p/v", false, "phc_site"), {
+			window: {},
+			pageviewBeacon: (options: unknown) => {
+				started.push(options);
+				return () => {};
+			},
+		});
+		expect(started).toEqual([{ path: "/_p/v", token: "phc_site" }]);
+	});
+
 	it("starts nothing in `vite dev`, or where there is no window", async () => {
 		expect(beaconClientModule("/_p/v", true)).not.toContain("pageviewBeacon");
 		const started: unknown[] = [];

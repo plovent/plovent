@@ -105,19 +105,23 @@ export function inertClientModule(): string {
 }
 
 /**
- * Where the site's own server records page views from each page's beacon
- * (`capture: "beacon"`): `@plovent/browser/beacon`, reporting each view to
- * `path` (the site's first-party path's `/v`), started once per page, and no
- * client: `plovent` is undefined in the browser too. Nothing starts in
- * `vite dev` (`quiet`), as the client sends nothing there.
+ * Where page views are recorded from each page's beacon (`capture:
+ * "beacon"`): `@plovent/browser/beacon`, reporting each view to `path` (the
+ * site's first-party path's `/v`), with the project's `token` where it is
+ * known, started once per page, and no client: `plovent` is undefined in the
+ * browser too. The site's own server records them, its own project's; a site
+ * with none has them recorded by the deployment, which serves `/_p` on its
+ * domain, and goes by the token. Nothing starts in `vite dev` (`quiet`), as
+ * the client sends nothing there.
  */
-export function beaconClientModule(path: string, quiet: boolean): string {
+export function beaconClientModule(path: string, quiet: boolean, token?: string): string {
+	const options = token ? { path, token } : { path };
 	const start = quiet
 		? []
 		: [
 				`import { pageviewBeacon } from "@plovent/browser/beacon";`,
 				`const g = typeof window === "undefined" ? undefined : window;`,
-				`if (g && !g.${BEACON_GLOBAL}) g.${BEACON_GLOBAL} = pageviewBeacon({ path: ${JSON.stringify(path)} });`,
+				`if (g && !g.${BEACON_GLOBAL}) g.${BEACON_GLOBAL} = pageviewBeacon(${JSON.stringify(options)});`,
 			];
 	return [
 		...start,
