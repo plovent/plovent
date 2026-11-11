@@ -762,11 +762,10 @@ describe("browser-next session state", () => {
 			copiedTab.values.set(key, value);
 		}
 		Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: copiedTab });
+		// A duplicated tab is a navigation of its own, not a reload.
 		Object.defineProperty(globalThis, "performance", {
 			configurable: true,
-			get() {
-				throw new Error("performance unavailable");
-			},
+			value: { now: () => Date.now(), getEntriesByType: () => [{ type: "navigate" }] },
 		});
 		const duplicate = await createPostHog({
 			projectToken: "ph_test",
@@ -905,30 +904,7 @@ describe("browser-next session state", () => {
 		expect(getter).not.toHaveBeenCalled();
 	});
 
-	it("falls back to memory without leaving tab markers when lifecycle registration fails", async () => {
-		const local = new MemoryStorage();
-		const tab = new MemoryStorage();
-		setDefaultStorage(local, tab);
-		Object.defineProperty(globalThis, "addEventListener", {
-			configurable: true,
-			value: () => {
-				throw new Error("listener");
-			},
-		});
-		const posthog = await createPostHog({
-			projectToken: "ph_test",
-			navigator: false,
-			fetch: false,
-		});
-
-		await posthog.capture("safe");
-
-		expect(posthog.session.windowId).not.toBe("");
-		expect(tab.values.has(WINDOW_KEY)).toBe(false);
-		expect(tab.values.has(PRIMARY_WINDOW_KEY)).toBe(false);
-	});
-
-	it("contains default tab-storage and lifecycle-listener failures", async () => {
+	it("contains default tab-storage failures", async () => {
 		const local = new MemoryStorage();
 		const tab: StorageLike = {
 			getItem() {
@@ -942,12 +918,6 @@ describe("browser-next session state", () => {
 			},
 		};
 		setDefaultStorage(local, tab);
-		Object.defineProperty(globalThis, "addEventListener", {
-			configurable: true,
-			value: () => {
-				throw new Error("listener");
-			},
-		});
 		const posthog = await createPostHog({
 			projectToken: "ph_test",
 			navigator: false,

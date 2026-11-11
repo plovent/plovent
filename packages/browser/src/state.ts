@@ -638,12 +638,7 @@ export class BrowserState {
 		} catch {
 			// What cannot be removed is no longer read.
 		}
-		let windowStorage: StorageLike | undefined;
-		try {
-			windowStorage = this._windowStorage ?? this._windowStorageFactory?.();
-		} catch {
-			windowStorage = undefined;
-		}
+		const windowStorage = this._windowStorage ?? this._windowStorageFactory?.();
 		for (const key of [this._windowKey, this._primaryWindowKey]) {
 			try {
 				windowStorage?.removeItem(key);
@@ -984,12 +979,7 @@ export class BrowserState {
 			};
 		}
 
-		let storage: StorageLike | undefined;
-		try {
-			storage = this._cookieless ? undefined : this._windowStorageFactory?.();
-		} catch {
-			storage = undefined;
-		}
+		const storage = this._cookieless ? undefined : this._windowStorageFactory?.();
 		let lastWindowId: string | null = null;
 		let primaryWindowExists: string | null = null;
 		try {
@@ -1015,15 +1005,11 @@ export class BrowserState {
 			return;
 		}
 		this._windowStorageInitialized = true;
-		if (storageResolved) {
-			this._windowStorage = preparedStorage;
-		} else {
-			try {
-				this._windowStorage = this._cookieless ? undefined : this._windowStorageFactory?.();
-			} catch {
-				this._windowStorage = undefined;
-			}
-		}
+		this._windowStorage = storageResolved
+			? preparedStorage
+			: this._cookieless
+				? undefined
+				: this._windowStorageFactory?.();
 		const lastWindowId = this._windowRead(this._windowKey);
 		const primaryWindowExists = this._windowRead(this._primaryWindowKey);
 		if (lastWindowId && (!primaryWindowExists || this._isReload())) {
@@ -1034,47 +1020,28 @@ export class BrowserState {
 		if (!this._windowStorage) {
 			return;
 		}
-		try {
+		// `pagehide` beside `beforeunload`, where browser-next listens for `unload`: it fires
+		// wherever `unload` does, and costs the page nothing. An `unload` listener keeps a
+		// page out of Chrome's and Firefox's back-forward caches, and in Firefox (154) gets
+		// the page's first `pagehide` listener cut short, with no exception to catch, as the
+		// visitor leaves for another site or closes the tab: the web context's `$pageleave`
+		// was lost so.
+		for (const event of ["beforeunload", "pagehide"]) {
 			// oxlint-disable-next-line posthog-js/no-add-event-listener
-			globalThis.addEventListener("beforeunload", this._beforeUnload);
-			this._windowListenerInstalled = true;
-		} catch {
-			// Try the pagehide fallback, which Firefox's reloads fire too.
+			globalThis.addEventListener?.(event, this._beforeUnload);
 		}
-		// `pagehide`, where browser-next listens for `unload`: it fires wherever
-		// `unload` does, and costs the page nothing. An `unload` listener keeps a
-		// page out of Chrome's and Firefox's back-forward caches, and in Firefox
-		// (154) gets the page's first `pagehide` listener cut short, with no
-		// exception to catch, as the visitor leaves for another site or closes
-		// the tab: the web context's `$pageleave` was lost so.
-		try {
-			// oxlint-disable-next-line posthog-js/no-add-event-listener
-			globalThis.addEventListener("pagehide", this._beforeUnload);
-			this._windowListenerInstalled = true;
-		} catch {
-			// beforeunload remains available when pagehide registration fails.
-		}
-		if (this._windowListenerInstalled) {
-			this._windowSet(this._primaryWindowKey, "1");
-		} else {
-			this._windowRemove(this._windowKey);
-			this._windowRemove(this._primaryWindowKey);
-			this._windowStorage = undefined;
-		}
+		this._windowListenerInstalled = true;
+		this._windowSet(this._primaryWindowKey, "1");
 	}
 
 	private _isReload(): boolean {
-		try {
-			return (
-				(
-					globalThis.performance?.getEntriesByType("navigation")[0] as
-						| PerformanceNavigationTiming
-						| undefined
-				)?.type === "reload"
-			);
-		} catch {
-			return false;
-		}
+		return (
+			(
+				globalThis.performance?.getEntriesByType?.("navigation")[0] as
+					| PerformanceNavigationTiming
+					| undefined
+			)?.type === "reload"
+		);
 	}
 
 	private _setWindowId(windowId: string): void {
@@ -1098,11 +1065,7 @@ export class BrowserState {
 			return;
 		}
 		for (const event of ["beforeunload", "pagehide"]) {
-			try {
-				globalThis.removeEventListener(event, this._beforeUnload);
-			} catch {
-				// Listener cleanup is best effort.
-			}
+			globalThis.removeEventListener?.(event, this._beforeUnload);
 		}
 		this._windowListenerInstalled = false;
 	}

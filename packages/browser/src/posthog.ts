@@ -122,71 +122,34 @@ const isNonEmptyString = (value: unknown): value is string =>
 	typeof value === "string" && value.trim().length > 0;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
-const normalizeHost = (host: string): string => {
-	let end = host.length;
-	while (end > 0 && host.charCodeAt(end - 1) === 47) {
-		end--;
+const normalizeHost = (host: string): string => host.replace(/\/+$/, "");
+
+/** What `read` gives, or nothing where it throws: a page's options may be anything. */
+const attempt = <T>(read: () => T): T | undefined => {
+	try {
+		return read();
+	} catch {
+		return undefined;
 	}
-	return end === host.length ? host : host.slice(0, end);
 };
+
 /**
  * The configured API origin, or '' when there is none or it is not an http(s)
  * URL. There is deliberately no default: this client never sends to a host it
  * was not given.
  */
-const resolveApiHost = (read: () => unknown): string => {
-	try {
-		const value = read();
-		if (typeof value !== "string" || !value.trim()) {
-			return "";
-		}
-		const host = normalizeHost(value.trim());
-		const protocol = new URL(host).protocol;
-		return protocol === "https:" || protocol === "http:" ? host : "";
-	} catch {
-		return "";
-	}
-};
-const reportMissingApiHost = (): void => {
-	try {
-		globalThis.console?.error?.(
-			"[plovent] apiHost is required: the URL of your Plovent deployment, such as https://ingest.example.com. Nothing will be captured or sent.",
-		);
-	} catch {
-		// Logging must not affect the host application.
-	}
-};
+const resolveApiHost = (value: unknown): string =>
+	(typeof value === "string" &&
+		attempt(() => {
+			const host = normalizeHost(value.trim());
+			return /^https?:$/.test(new URL(host).protocol) ? host : "";
+		})) ||
+	"";
 const PERSON_PROFILES = ["identified_only", "always", "never"] as const;
-const readPersonProfiles = (read: () => unknown): PersonProfiles => {
-	try {
-		const value = read();
-		return PERSON_PROFILES.includes(value as PersonProfiles)
-			? (value as PersonProfiles)
-			: "identified_only";
-	} catch {
-		return "identified_only";
-	}
-};
-const readBoolean = (read: () => unknown): boolean | undefined => {
-	try {
-		const value = read();
-		return typeof value === "boolean" ? value : undefined;
-	} catch {
-		return undefined;
-	}
-};
+const readBoolean = (value: unknown): boolean | undefined =>
+	typeof value === "boolean" ? value : undefined;
 const ALWAYS_COOKIELESS =
 	'Consent opt in/out is not valid with cookielessMode: "always" and is ignored.';
-const eventDate = (timestamp: Date | undefined): Date => {
-	try {
-		if (timestamp instanceof Date && Number.isFinite(timestamp.getTime())) {
-			return timestamp;
-		}
-	} catch {
-		// A hostile timestamp falls back to now, as eventTimestamp does.
-	}
-	return new Date();
-};
 
 const isValidDistinctId = (value: unknown): value is string =>
 	isNonEmptyString(value) &&
@@ -198,17 +161,13 @@ const isValidDistinctId = (value: unknown): value is string =>
  * The visitor a server chose for this page (`bootstrap`): a valid distinct id,
  * and whether it is an identified one. Anything else is no bootstrap.
  */
-const readBootstrap = (read: () => unknown): BootstrapIdentity | undefined => {
-	try {
+const readBootstrap = (read: () => unknown): BootstrapIdentity | undefined =>
+	attempt(() => {
 		const value = read();
-		if (!isRecord(value) || !isValidDistinctId(value.distinctId)) {
-			return undefined;
-		}
-		return { distinctId: value.distinctId, isIdentified: value.isIdentified === true };
-	} catch {
-		return undefined;
-	}
-};
+		return isRecord(value) && isValidDistinctId(value.distinctId)
+			? { distinctId: value.distinctId, isIdentified: value.isIdentified === true }
+			: undefined;
+	});
 
 /**
  * The bootstrap option as the state reads it: a function stays one, read
@@ -216,32 +175,18 @@ const readBootstrap = (read: () => unknown): BootstrapIdentity | undefined => {
  * only then.
  */
 const bootstrapSource = (
-	read: () => unknown,
-): BootstrapIdentity | (() => BootstrapIdentity | undefined) | undefined => {
-	let value: unknown;
-	try {
-		value = read();
-	} catch {
-		return undefined;
-	}
-	if (typeof value === "function") {
-		return () => readBootstrap(() => (value as () => BootstrapOption | null | undefined)());
-	}
-	return readBootstrap(() => value);
-};
+	value: unknown,
+): BootstrapIdentity | (() => BootstrapIdentity | undefined) | undefined =>
+	typeof value === "function"
+		? () => readBootstrap(value as () => BootstrapOption | null | undefined)
+		: readBootstrap(() => value);
 
 /** A page's bootstrap that says whether consent is required for the visitor, as `@plovent/worker` writes it. */
-const bootstrapRequired = (read: () => unknown): boolean | undefined => {
-	try {
-		const value = read();
+const bootstrapRequired = (value: unknown): boolean | undefined =>
+	attempt(() => {
 		const consent = isRecord(value) ? value.consent : undefined;
-		return isRecord(consent) && typeof consent.required === "boolean"
-			? consent.required
-			: undefined;
-	} catch {
-		return undefined;
-	}
-};
+		return isRecord(consent) ? readBoolean(consent.required) : undefined;
+	});
 
 const deepFreeze = <T>(value: T): T => {
 	if (value && typeof value === "object") {
@@ -249,48 +194,6 @@ const deepFreeze = <T>(value: T): T => {
 		Object.freeze(value);
 	}
 	return value;
-};
-
-const getDefaultFetch = (): BrowserFetch | undefined => {
-	try {
-		return globalThis.fetch?.bind(globalThis);
-	} catch {
-		return undefined;
-	}
-};
-
-const getDefaultNavigator = (): BrowserNavigator | undefined => {
-	try {
-		return globalThis.navigator;
-	} catch {
-		return undefined;
-	}
-};
-
-const eventTimestamp = (timestamp: Date | undefined): string => {
-	try {
-		return (timestamp ?? new Date()).toISOString();
-	} catch {
-		return new Date().toISOString();
-	}
-};
-
-const utf8Bytes = (value: string): number => {
-	let bytes = 0;
-	for (let index = 0; index < value.length; index++) {
-		const code = value.charCodeAt(index);
-		if (code < 0x80) {
-			bytes++;
-		} else if (code < 0x800) {
-			bytes += 2;
-		} else if (code >= 0xd800 && code <= 0xdbff && value.charCodeAt(index + 1) >= 0xdc00) {
-			bytes += 4;
-			index++;
-		} else {
-			bytes += 3;
-		}
-	}
-	return bytes;
 };
 
 /** Module-private client; the top-level factory owns its initialization. */
@@ -317,6 +220,8 @@ class PostHogBrowserClient implements PostHog {
 	private readonly _carryPublisher: Publisher<void>;
 	private readonly _consentPublisher: Publisher<ConsentChange>;
 	private readonly _consentStatusPublisher: Publisher<ConsentStatus>;
+	/** Every publisher above, disposed together at shutdown. */
+	private readonly _publishers: Disposable[] = [];
 	// what consent last allowed, so that extensions hear of a change once
 	private _consentAllowsCapture: boolean | undefined;
 	private _consentCookieless: boolean | undefined;
@@ -383,64 +288,56 @@ class PostHogBrowserClient implements PostHog {
 	}
 
 	private constructor(options: CorePostHogOptions, capture: CaptureSink) {
-		let projectToken = "";
-		try {
-			projectToken = options.projectToken ?? "";
-		} catch {
-			// An unavailable token disables capture and requests.
-		}
+		// An unavailable token disables capture and requests.
+		const projectToken = attempt(() => options.projectToken) ?? "";
 		this.projectToken = projectToken;
 		this._capturePageview = !!(options.capturePageview ?? true);
-		this._personProfiles = readPersonProfiles(() => options.personProfiles);
+		const personProfiles = attempt(() => options.personProfiles);
+		this._personProfiles = PERSON_PROFILES.includes(personProfiles as PersonProfiles)
+			? (personProfiles as PersonProfiles)
+			: "identified_only";
 		this.logger = createLogger("[plovent]", options.debug ?? false);
 		if (!projectToken) {
 			this.logger.error("A project token is required");
 		}
-		const apiHost = resolveApiHost(() => options.apiHost);
+		const apiHost = resolveApiHost(attempt(() => options.apiHost));
 		if (!apiHost) {
-			reportMissingApiHost();
+			// Said whether or not `debug` is on: nothing is sent until it is fixed.
+			globalThis.console?.error?.(
+				"[plovent] apiHost is required: the URL of your Plovent deployment, such as https://ingest.example.com. Nothing will be captured or sent.",
+			);
 		}
-		const initialPersonProperties = options.initialPersonProperties;
-		try {
-			this.initialPersonProperties = initialPersonProperties
-				? deepFreeze(JSON.parse(JSON.stringify(initialPersonProperties)) as Record<string, unknown>)
-				: Object.freeze({});
-		} catch {
-			this.initialPersonProperties = Object.freeze({});
-		}
-		this._remoteConfigPublisher = new Publisher((error) =>
-			this.logger.error("A remote configuration listener failed", error),
-		);
-		this._eventPublisher = new Publisher((error) =>
-			this.logger.error("An event listener failed", error),
-		);
-		this._identifyPublisher = new Publisher((error) =>
-			this.logger.error("An identify listener failed", error),
-		);
-		this._groupPublisher = new Publisher((error) =>
-			this.logger.error("A group listener failed", error),
-		);
-		this._resetPublisher = new Publisher((error) =>
-			this.logger.error("A reset listener failed", error),
-		);
-		this._carryPublisher = new Publisher((error) =>
-			this.logger.error("A carry listener failed", error),
-		);
-		this._newSessionPublisher = new Publisher((error) =>
-			this.logger.error("A session listener failed", error),
-		);
-		this._consentPublisher = new Publisher((error) =>
-			this.logger.error("A consent listener failed", error),
-		);
-		this._consentStatusPublisher = new Publisher((error) =>
-			this.logger.error("A consent listener failed", error),
-		);
+		this.initialPersonProperties =
+			attempt(() =>
+				deepFreeze(
+					JSON.parse(JSON.stringify(options.initialPersonProperties ?? {})) as Record<
+						string,
+						unknown
+					>,
+				),
+			) ?? Object.freeze({});
+		const publisher = <T>(what: string): Publisher<T> => {
+			const created = new Publisher<T>((error) =>
+				this.logger.error(`A ${what} listener failed`, error),
+			);
+			this._publishers.push(created);
+			return created;
+		};
+		this._remoteConfigPublisher = publisher("remote configuration");
+		this._eventPublisher = publisher("event");
+		this._identifyPublisher = publisher("identify");
+		this._groupPublisher = publisher("group");
+		this._resetPublisher = publisher("reset");
+		this._carryPublisher = publisher("carry");
+		this._newSessionPublisher = publisher("session");
+		this._consentPublisher = publisher("consent");
+		this._consentStatusPublisher = publisher("consent");
 
 		const browserNavigator: BrowserNavigator | undefined =
-			options.navigator === false ? undefined : (options.navigator ?? getDefaultNavigator());
+			options.navigator === false ? undefined : (options.navigator ?? globalThis.navigator);
 		this._browserNavigator = browserNavigator;
 		const browserFetch: BrowserFetch | undefined =
-			options.fetch === false ? undefined : (options.fetch ?? getDefaultFetch());
+			options.fetch === false ? undefined : (options.fetch ?? globalThis.fetch?.bind(globalThis));
 		this._blocked =
 			!projectToken ||
 			!apiHost ||
@@ -454,8 +351,9 @@ class PostHogBrowserClient implements PostHog {
 		this._consentSetting = readConsentSetting(() => options.consent);
 		this._cookielessMode = readCookielessMode(() => options.cookielessMode);
 		this._consentManaged = this._consentSetting !== undefined || this._cookielessMode !== undefined;
-		this._optOutByDefault = readBoolean(() => options.optOutByDefault) ?? false;
-		const respectDnt = readBoolean(() => options.respectDnt) ?? this._consentSetting !== undefined;
+		this._optOutByDefault = readBoolean(attempt(() => options.optOutByDefault)) ?? false;
+		const respectDnt =
+			readBoolean(attempt(() => options.respectDnt)) ?? this._consentSetting !== undefined;
 		// Global Privacy Control is a no wherever Plovent's consent handling is on.
 		this._signal = privacySignal(browserNavigator, {
 			gpc: respectDnt || this._consentSetting !== undefined,
@@ -467,7 +365,8 @@ class PostHogBrowserClient implements PostHog {
 		} else if (this._consentSetting === "auto") {
 			const remote = remoteConsentOf(options.remoteConfig);
 			const page =
-				readBoolean(() => options.consentRequired) ?? bootstrapRequired(() => options.bootstrap);
+				readBoolean(attempt(() => options.consentRequired)) ??
+				bootstrapRequired(attempt(() => options.bootstrap));
 			if (remote) {
 				this._required = remote.required;
 				this._country = remote.country;
@@ -477,13 +376,8 @@ class PostHogBrowserClient implements PostHog {
 				this._requiredFrom = "page";
 			}
 		}
-		let consentPersistence: CorePostHogOptions["consentPersistence"];
-		try {
-			consentPersistence = options.consentPersistence;
-		} catch {
-			consentPersistence = undefined;
-		}
-		consentPersistence ??= this._consentSetting ? "cookie" : "storage";
+		const consentPersistence =
+			attempt(() => options.consentPersistence) ?? (this._consentSetting ? "cookie" : "storage");
 		const consentStorage =
 			this._blocked || options.storage === false
 				? undefined
@@ -509,7 +403,7 @@ class PostHogBrowserClient implements PostHog {
 			onConsentChange: (consent) => {
 				this._syncMode(consent);
 			},
-			bootstrap: bootstrapSource(() => options.bootstrap),
+			bootstrap: bootstrapSource(attempt(() => options.bootstrap)),
 			// A client handling consent keeps nothing on the device until it may.
 			persist: !this._consentManaged,
 		});
@@ -772,7 +666,10 @@ class PostHogBrowserClient implements PostHog {
 		const context: EventPropertyContext = {
 			event,
 			uuid,
-			timestamp: eventDate(timestamp),
+			// A hostile or invalid timestamp is now, as the event's own is.
+			timestamp:
+				attempt(() => (Number.isFinite(timestamp?.getTime()) ? timestamp : undefined)) ??
+				new Date(),
 			sessionId: session.sessionId,
 			windowId: session.windowId,
 			...(newSessionReason ? { newSessionReason } : {}),
@@ -866,11 +763,11 @@ class PostHogBrowserClient implements PostHog {
 			event,
 			distinct_id: distinctId,
 			properties: messageProperties,
-			timestamp: eventTimestamp(timestamp),
+			timestamp: attempt(() => (timestamp ?? new Date()).toISOString()) ?? new Date().toISOString(),
 		};
 		let bytes: number;
 		try {
-			bytes = utf8Bytes(JSON.stringify(message));
+			bytes = new Blob([JSON.stringify(message)]).size;
 		} catch (error) {
 			this.logger.error("The finalized event could not be measured", error);
 			return undefined;
@@ -922,40 +819,19 @@ class PostHogBrowserClient implements PostHog {
 		}
 		const previousDistinctId = this._state.distinctId;
 		const wasIdentified = this._state.isIdentified;
-		const captureOptions: CaptureOptions = {};
-		if (set) {
-			captureOptions.set = set;
-		}
-		if (setOnce) {
-			captureOptions.setOnce = setOnce;
-		}
+		const captureOptions: CaptureOptions = {
+			...(set ? { set } : {}),
+			...(setOnce ? { setOnce } : {}),
+		};
 		const hasPersonProperties = !!set || !!setOnce;
-
-		if (distinctId === previousDistinctId) {
-			if (!wasIdentified) {
-				this._state.identify(distinctId);
-				this._identifyPublisher.publish({
-					distinctId,
-					previousDistinctId,
-					wasIdentified,
-					set,
-					setOnce,
-				});
-				this.capture("$set", null, { set: set ?? {}, setOnce: setOnce ?? {} });
-			} else if (hasPersonProperties) {
-				this._identifyPublisher.publish({
-					distinctId,
-					previousDistinctId,
-					wasIdentified,
-					set,
-					setOnce,
-				});
-				this.capture("$set", null, captureOptions);
-			}
+		const same = distinctId === previousDistinctId;
+		// The same person again, with nothing new to say of them, is nothing.
+		if (same && wasIdentified && !hasPersonProperties) {
 			return;
 		}
-
-		this._state.identify(distinctId);
+		if (!same || !wasIdentified) {
+			this._state.identify(distinctId);
+		}
 		this._identifyPublisher.publish({
 			distinctId,
 			previousDistinctId,
@@ -963,7 +839,9 @@ class PostHogBrowserClient implements PostHog {
 			set,
 			setOnce,
 		});
-		if (!wasIdentified) {
+		if (same && !wasIdentified) {
+			this.capture("$set", null, { set: set ?? {}, setOnce: setOnce ?? {} });
+		} else if (!wasIdentified) {
 			this.capture("$identify", { $anon_distinct_id: previousDistinctId }, captureOptions);
 		} else if (hasPersonProperties) {
 			this.capture("$set", null, captureOptions);
@@ -1331,13 +1209,9 @@ class PostHogBrowserClient implements PostHog {
 				this._decideRequired(undefined);
 			}
 		};
-		try {
-			// oxlint-disable-next-line posthog-js/no-add-event-listener
-			globalThis.addEventListener("pagehide", onHide, { capture: true });
-			this._pagehideListener = onHide;
-		} catch {
-			// Remote config, or its timeout, decides.
-		}
+		// oxlint-disable-next-line posthog-js/no-add-event-listener
+		globalThis.addEventListener?.("pagehide", onHide, { capture: true });
+		this._pagehideListener = onHide;
 		void this.getRemoteConfig();
 	}
 
@@ -1390,15 +1264,10 @@ class PostHogBrowserClient implements PostHog {
 	}
 
 	private _removePagehideListener(): void {
-		const listener = this._pagehideListener;
-		this._pagehideListener = undefined;
-		if (listener) {
-			try {
-				globalThis.removeEventListener("pagehide", listener, { capture: true });
-			} catch {
-				// Listener cleanup is best effort.
-			}
+		if (this._pagehideListener) {
+			globalThis.removeEventListener?.("pagehide", this._pagehideListener, { capture: true });
 		}
+		this._pagehideListener = undefined;
 	}
 
 	/**
@@ -1490,22 +1359,11 @@ class PostHogBrowserClient implements PostHog {
 			let cancelWait: (() => void) | undefined;
 			const timeoutResult = new Promise<undefined>((resolve) => {
 				cancelWait = () => {
-					if (timeout !== undefined) {
-						try {
-							globalThis.clearTimeout(timeout);
-						} catch {
-							// Resolving the wait remains authoritative.
-						}
-						timeout = undefined;
-					}
+					clearTimeout(timeout);
 					resolve(undefined);
 				};
 				this._cancelRemoteConfigWait = cancelWait;
-				try {
-					timeout = globalThis.setTimeout(cancelWait, this._remoteConfigTimeoutMs);
-				} catch {
-					cancelWait();
-				}
+				timeout = setTimeout(cancelWait, this._remoteConfigTimeoutMs);
 			});
 			this._remoteConfigPromise = Promise.race([
 				Promise.resolve().then(() => {
@@ -1545,13 +1403,7 @@ class PostHogBrowserClient implements PostHog {
 					return undefined;
 				})
 				.finally(() => {
-					if (timeout !== undefined) {
-						try {
-							globalThis.clearTimeout(timeout);
-						} catch {
-							// Promise settlement remains authoritative.
-						}
-					}
+					clearTimeout(timeout);
 					if (this._cancelRemoteConfigWait === cancelWait) {
 						this._cancelRemoteConfigWait = undefined;
 					}
@@ -1575,16 +1427,8 @@ class PostHogBrowserClient implements PostHog {
 			const captureFlush = this._captureSink?.flush("shutdown") ?? Promise.resolve();
 			this._closing = true;
 			this._removePageviewListener();
-			try {
-				this._consentObservation.dispose();
-			} catch {
-				// Fresh consent reads remain authoritative while delivery finishes.
-			}
-			try {
-				this._cancelRemoteConfigWait?.();
-			} catch {
-				// Shutdown remains bounded when timer cleanup is hostile.
-			}
+			this._consentObservation.dispose();
+			this._cancelRemoteConfigWait?.();
 			// Nothing more is held: what waited for consent goes on, and finds the client closing.
 			this._removePagehideListener();
 			this._held = [];
@@ -1606,18 +1450,13 @@ class PostHogBrowserClient implements PostHog {
 				Number.isFinite(shutdownTimeoutMs) ? shutdownTimeoutMs : DEFAULT_SHUTDOWN_TIMEOUT_MS,
 			),
 		);
-		let timer: ReturnType<typeof globalThis.setTimeout> | undefined;
+		let timer: ReturnType<typeof setTimeout> | undefined;
 		let timedOut = false;
 		const timeout = new Promise<void>((resolve) => {
-			try {
-				timer = globalThis.setTimeout(() => {
-					timedOut = true;
-					resolve();
-				}, timeoutMs);
-			} catch {
+			timer = setTimeout(() => {
 				timedOut = true;
 				resolve();
-			}
+			}, timeoutMs);
 		});
 
 		try {
@@ -1637,15 +1476,9 @@ class PostHogBrowserClient implements PostHog {
 			const cleanup = this._registry
 				.dispose()
 				.catch((error) => this.logger.error("Failed to dispose extensions", error));
-			this._remoteConfigPublisher.dispose();
-			this._eventPublisher.dispose();
-			this._identifyPublisher.dispose();
-			this._groupPublisher.dispose();
-			this._resetPublisher.dispose();
-			this._carryPublisher.dispose();
-			this._newSessionPublisher.dispose();
-			this._consentPublisher.dispose();
-			this._consentStatusPublisher.dispose();
+			for (const publisher of this._publishers) {
+				publisher.dispose();
+			}
 			this._dynamicEventProperties.splice(0);
 			await Promise.race([cleanup, timeout]);
 			if (timedOut) {
@@ -1654,13 +1487,7 @@ class PostHogBrowserClient implements PostHog {
 		} catch (error) {
 			this.logger.error("PostHog shutdown failed", error);
 		} finally {
-			if (timer !== undefined) {
-				try {
-					globalThis.clearTimeout(timer);
-				} catch {
-					// Detached cleanup remains inert after disposal.
-				}
-			}
+			clearTimeout(timer);
 		}
 	}
 
@@ -1674,16 +1501,8 @@ class PostHogBrowserClient implements PostHog {
 			return;
 		}
 
-		let document: Document | undefined;
-		let visibility: DocumentVisibilityState | undefined;
-		try {
-			document = globalThis.document;
-			visibility = document?.visibilityState;
-		} catch {
-			this._removePageviewListener();
-			this._initialPageviewPending = false;
-			return;
-		}
+		const document = globalThis.document;
+		const visibility = document?.visibilityState;
 		if (!document || visibility === undefined) {
 			this._removePageviewListener();
 			this._initialPageviewPending = false;
@@ -1696,14 +1515,8 @@ class PostHogBrowserClient implements PostHog {
 			if (!this._pageviewListener) {
 				const listener = (): void => this._startInitialPageview();
 				this._pageviewListener = [document, listener];
-				try {
-					// oxlint-disable-next-line posthog-js/no-add-event-listener
-					document.addEventListener("visibilitychange", listener);
-				} catch {
-					this._removePageviewListener();
-					this._initialPageviewPending = false;
-					return;
-				}
+				// oxlint-disable-next-line posthog-js/no-add-event-listener
+				document.addEventListener("visibilitychange", listener);
 			}
 			return;
 		}
@@ -1716,15 +1529,8 @@ class PostHogBrowserClient implements PostHog {
 	}
 
 	private _removePageviewListener(): void {
-		const listener = this._pageviewListener;
+		this._pageviewListener?.[0].removeEventListener("visibilitychange", this._pageviewListener[1]);
 		this._pageviewListener = undefined;
-		if (listener) {
-			try {
-				listener[0].removeEventListener("visibilitychange", listener[1]);
-			} catch {
-				// Listener cleanup is best effort.
-			}
-		}
 	}
 
 	private _observeConsent(
@@ -1740,153 +1546,80 @@ class PostHogBrowserClient implements PostHog {
 				this._syncMode();
 			}
 		};
-		const storageListener = (event: Event): void => {
-			try {
-				const storageEvent = event as StorageEvent;
-				if (
-					storageEvent.storageArea === storage &&
-					(storageEvent.key === null || storageEvent.key === this._state.consentKey)
-				) {
-					if (!this._disposed) {
-						this._state.observeConsent(storageEvent.newValue);
+		const listeners: Array<[EventTarget | undefined, string, (event: Event) => void]> = [];
+		// An answer kept in a cookie changes in another tab without an event: it is read
+		// again whenever this tab is shown, and on each capture.
+		if (this._consentManaged) {
+			listeners.push([
+				globalThis.document,
+				"visibilitychange",
+				() => {
+					if (globalThis.document?.visibilityState === "visible") {
+						refresh();
 					}
-				}
-			} catch {
-				// Malformed browser events do not change consent.
-			}
-		};
-		const localListener = (event: Event): void => {
-			try {
+				},
+			]);
+		}
+		if (observeNativeStorage) {
+			listeners.push([
+				globalThis,
+				"storage",
+				(event) => {
+					const { storageArea, key, newValue } = event as StorageEvent;
+					if (
+						storageArea === storage &&
+						(key === null || key === this._state.consentKey) &&
+						!this._disposed
+					) {
+						this._state.observeConsent(newValue);
+					}
+				},
+			]);
+		}
+		// Another client on the page, which said so with an event of its own.
+		listeners.push([
+			globalThis,
+			CONSENT_CHANGE_EVENT,
+			(event) => {
 				if ((event as CustomEvent<unknown>).detail === this._state.consentKey) {
 					refresh();
 				}
-			} catch {
-				// Malformed SDK events do not change consent.
-			}
-		};
-		let adapter: Disposable | undefined;
-		let storageListening = false;
-		let localListening = false;
-		let visibilityListening = false;
-		// An answer kept in a cookie changes in another tab without an event: it is read
-		// again whenever this tab is shown, and on each capture.
-		const visibilityListener = (): void => {
-			try {
-				if (globalThis.document?.visibilityState === "visible") {
-					refresh();
-				}
-			} catch {
-				// Fresh reads remain authoritative.
-			}
-		};
-		if (this._consentManaged) {
-			try {
-				globalThis.document?.addEventListener("visibilitychange", visibilityListener);
-				visibilityListening = true;
-			} catch {
-				// Fresh reads remain authoritative when visibility is unavailable.
-			}
-		}
-		if (observeNativeStorage) {
-			try {
-				// oxlint-disable-next-line posthog-js/no-add-event-listener
-				globalThis.addEventListener("storage", storageListener);
-				storageListening = true;
-			} catch {
-				// Fresh reads remain authoritative when event observation is unavailable.
-			}
-		}
-		try {
+			},
+		]);
+		for (const [target, event, listener] of listeners) {
 			// oxlint-disable-next-line posthog-js/no-add-event-listener
-			globalThis.addEventListener(CONSENT_CHANGE_EVENT, localListener);
-			localListening = true;
-		} catch {
-			// Fresh reads remain authoritative when event observation is unavailable.
+			target?.addEventListener?.(event, listener);
 		}
+		let adapter: Disposable | undefined;
 		try {
-			adapter = storage?.subscribe?.(this._state.consentKey, refresh);
+			adapter = storage.subscribe?.(this._state.consentKey, refresh);
 		} catch {
 			// Plain and failing adapters fall back to fresh reads.
 		}
 		return {
 			dispose: () => {
-				if (storageListening) {
-					try {
-						globalThis.removeEventListener("storage", storageListener);
-					} catch {
-						// Listener cleanup is best effort.
-					}
-					storageListening = false;
-				}
-				if (localListening) {
-					try {
-						globalThis.removeEventListener(CONSENT_CHANGE_EVENT, localListener);
-					} catch {
-						// Listener cleanup is best effort.
-					}
-					localListening = false;
+				for (const [target, event, listener] of listeners.splice(0)) {
+					target?.removeEventListener?.(event, listener);
 				}
 				try {
 					adapter?.dispose();
 				} catch {
 					// Adapter cleanup is best effort.
 				}
-				if (visibilityListening) {
-					try {
-						globalThis.document?.removeEventListener("visibilitychange", visibilityListener);
-					} catch {
-						// Listener cleanup is best effort.
-					}
-					visibilityListening = false;
-				}
+				adapter = undefined;
 			},
 		};
 	}
 
 	private _dispatchConsentChange(): void {
-		try {
-			globalThis.dispatchEvent(
-				new CustomEvent(CONSENT_CHANGE_EVENT, { detail: this._state.consentKey }),
-			);
-		} catch {
-			// Fresh reads remain authoritative when same-document notification is unavailable.
-		}
+		globalThis.dispatchEvent?.(
+			new CustomEvent(CONSENT_CHANGE_EVENT, { detail: this._state.consentKey }),
+		);
 	}
 
 	private _createExtensionClient(extensionName: string): BrowserClient {
 		const host = this;
-		const logger = this.logger.createLogger(extensionName);
-		const kv = this._state.keyValueStore(
-			extensionName,
-			() => !this._closing && !this._disposed && this._state.prepare(),
-		);
-
-		return {
-			get distinctId() {
-				return host.distinctId;
-			},
-			get anonymousId() {
-				return host.anonymousId;
-			},
-			get deviceId() {
-				return host.deviceId;
-			},
-			get library() {
-				return host.library;
-			},
-			get initialPersonProperties() {
-				return host.initialPersonProperties;
-			},
-			get groups() {
-				return host.groups;
-			},
-			get session() {
-				return host.session;
-			},
-			touchSession: (timestamp) => host.touchSession(timestamp),
-			get canCapture() {
-				return host.canCapture;
-			},
+		const client: Record<string, unknown> = {
 			get persistent() {
 				return host._state.persistent;
 			},
@@ -1902,23 +1635,44 @@ class PostHogBrowserClient implements PostHog {
 				if (token) host._carryPublisher.publish(undefined);
 			},
 			onCookielessCarry: host._carryPublisher.listener,
-			capture: (event, properties, options) => host.capture(event, properties, options),
-			registerDynamicEventProperties: (producer) => host.registerDynamicEventProperties(producer),
-			getExtension: (name) => host.getExtension(name),
-			get projectToken() {
-				return host.projectToken;
-			},
-			sendRequest: (path, init) => host.sendRequest(path, init),
-			isIngestionEndpoint: (url) => host._isIngestionEndpoint(url),
+			isIngestionEndpoint: (url: string) => host._isIngestionEndpoint(url),
 			onRemoteConfig: host.onRemoteConfig,
 			onEvent: host.onEvent,
 			onIdentify: host.onIdentify,
 			onGroup: host.onGroup,
 			onReset: host.onReset,
 			onConsentChange: host._consentPublisher.listener,
-			kv,
-			logger,
+			kv: this._state.keyValueStore(
+				extensionName,
+				() => !this._closing && !this._disposed && this._state.prepare(),
+			),
+			logger: this.logger.createLogger(extensionName),
 		};
+		// Read from the client each time, and called through it, so it sees what the client does now.
+		for (const name of [
+			"distinctId",
+			"anonymousId",
+			"deviceId",
+			"library",
+			"initialPersonProperties",
+			"groups",
+			"session",
+			"canCapture",
+			"projectToken",
+		] as const) {
+			Object.defineProperty(client, name, { enumerable: true, get: () => host[name] });
+		}
+		for (const name of [
+			"touchSession",
+			"capture",
+			"registerDynamicEventProperties",
+			"getExtension",
+			"sendRequest",
+		] as const) {
+			client[name] = (...args: unknown[]) =>
+				(host[name] as (...args: unknown[]) => unknown)(...args);
+		}
+		return client as unknown as BrowserClient;
 	}
 
 	_canDeliver(): boolean {

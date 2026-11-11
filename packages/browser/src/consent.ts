@@ -84,27 +84,21 @@ export interface OptInOptions {
 const CONSENT_SETTINGS: readonly ConsentSetting[] = ["auto", "required", "none"];
 const COOKIELESS_MODES: readonly CookielessMode[] = ["always", "on_reject"];
 
-export const readConsentSetting = (read: () => unknown): ConsentSetting | undefined => {
-	try {
-		const value = read();
-		return CONSENT_SETTINGS.includes(value as ConsentSetting)
-			? (value as ConsentSetting)
-			: undefined;
-	} catch {
-		return undefined;
-	}
-};
+/** One of `values`, as `read` gives it, else undefined, as where it throws. */
+const oneOf =
+	<T>(values: readonly T[]) =>
+	(read: () => unknown): T | undefined => {
+		try {
+			const value = read();
+			return values.includes(value as T) ? (value as T) : undefined;
+		} catch {
+			return undefined;
+		}
+	};
 
-export const readCookielessMode = (read: () => unknown): CookielessMode | undefined => {
-	try {
-		const value = read();
-		return COOKIELESS_MODES.includes(value as CookielessMode)
-			? (value as CookielessMode)
-			: undefined;
-	} catch {
-		return undefined;
-	}
-};
+export const readConsentSetting = oneOf(CONSENT_SETTINGS);
+
+export const readCookielessMode = oneOf(COOKIELESS_MODES);
 
 /** @posthog/core's `isYesLike`: `true`, `1`, `"1"`, `"true"` and `"yes"`, a string's case aside. */
 export const isYesLike = (value: unknown): boolean => {
@@ -204,21 +198,12 @@ export interface ConsentCookieOptions {
 }
 
 const pageDocument = (): CookieJar | undefined => {
-	try {
-		const document = (globalThis as { document?: { cookie?: unknown } }).document;
-		return document && typeof document.cookie === "string" ? (document as CookieJar) : undefined;
-	} catch {
-		return undefined;
-	}
+	const document = (globalThis as { document?: { cookie?: unknown } }).document;
+	return typeof document?.cookie === "string" ? (document as CookieJar) : undefined;
 };
 
-const pageLocation = (): { hostname?: string; protocol?: string } | undefined => {
-	try {
-		return (globalThis as { location?: { hostname?: string; protocol?: string } }).location;
-	} catch {
-		return undefined;
-	}
-};
+const pageLocation = (): { hostname?: string; protocol?: string } | undefined =>
+	(globalThis as { location?: { hostname?: string; protocol?: string } }).location;
 
 /**
  * The visitor's answer kept in a first-party cookie, as posthog-js keeps it

@@ -27,11 +27,14 @@ const names = await privateNames(ROOT, esbuild, {
 });
 const mangleProps = new RegExp(`^(?:${names.join("|")})$`);
 const tsconfigRaw = readFileSync(`${ROOT}/tsconfig.json`, "utf8");
+// A test's bracketed member names (`client["_state"]`) are shortened too, as the source's are.
+const mangleQuoted = (file: string): boolean => file.includes("/tests/");
 let mangleCache: Record<string, string | false> = {};
 for (const file of files) {
 	const result = await esbuild.transform(readFileSync(file, "utf8"), {
 		loader: "ts",
 		mangleProps,
+		mangleQuoted: mangleQuoted(file),
 		mangleCache,
 		tsconfigRaw,
 	});
@@ -51,6 +54,7 @@ export default mergeConfig(
 					const result = await esbuild.transform(code, {
 						loader: "ts",
 						mangleProps,
+						mangleQuoted: mangleQuoted(file),
 						mangleCache,
 						tsconfigRaw,
 						sourcemap: true,

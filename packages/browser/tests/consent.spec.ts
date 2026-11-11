@@ -624,32 +624,6 @@ describe("portable consent persistence", () => {
 		add.mockRestore();
 	});
 
-	it("falls back to a fresh read when CustomEvent is unavailable", async () => {
-		const storage = new MemoryStorage();
-		const requests: SentRequest[] = [];
-		const first = await createPostHog({
-			projectToken: "ph_test",
-			storage,
-			navigator: false,
-			fetch: createFetch(requests),
-			extensions: [bufferedAnalytics()],
-		});
-		const second = await createPostHog({
-			projectToken: "ph_test",
-			storage,
-			navigator: false,
-			fetch: false,
-		});
-		await first.capture("private");
-		delete (globalThis as Record<string, unknown>).CustomEvent;
-
-		expect(() => second.optOut()).not.toThrow();
-		expect(first.hasOptedOut()).toBe(true);
-		second.optIn();
-		await first.flush();
-		expect(requests).toHaveLength(0);
-	});
-
 	it("observes adapter mutation promptly and plain adapters at the next gated operation", async () => {
 		const observable = new ObservableStorage();
 		const observableRequests: SentRequest[] = [];
@@ -1258,32 +1232,6 @@ describe("portable consent persistence", () => {
 
 		await expect(result).resolves.toEqual({});
 		expect(loader).toHaveBeenCalledTimes(1);
-	});
-
-	it("contains browser listener registration and cleanup failures", async () => {
-		Object.defineProperty(globalThis, "addEventListener", {
-			configurable: true,
-			writable: true,
-			value: () => {
-				throw new Error("registration failed");
-			},
-		});
-		Object.defineProperty(globalThis, "removeEventListener", {
-			configurable: true,
-			writable: true,
-			value: () => {
-				throw new Error("cleanup failed");
-			},
-		});
-
-		const posthog = await createPostHog({
-			projectToken: "ph_test",
-			storage: new MemoryStorage(),
-			navigator: false,
-			fetch: false,
-		});
-		expect(() => posthog.optOut()).not.toThrow();
-		await expect(posthog.dispose()).resolves.toBeUndefined();
 	});
 
 	it("removes observations before waiting for extension disposal", async () => {

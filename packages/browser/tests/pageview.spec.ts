@@ -298,29 +298,8 @@ describe("browser-next initial pageview", () => {
 		expect(posthog.session).toEqual({ sessionId: "", windowId: "", sessionStartTimestamp: 0 });
 	});
 
-	it("contains missing and hostile document capabilities", async () => {
+	it("contains a missing document", async () => {
 		delete (globalThis as Record<string, unknown>).document;
-		await expect(
-			createPostHog({ projectToken: "ph_test", storage: false, navigator: false, fetch: false }),
-		).resolves.toBeDefined();
-
-		Object.defineProperty(globalThis, "document", {
-			configurable: true,
-			get() {
-				throw new Error("document failed");
-			},
-		});
-		await expect(
-			createPostHog({ projectToken: "ph_test", storage: false, navigator: false, fetch: false }),
-		).resolves.toBeDefined();
-
-		const hostile = {
-			visibilityState: "hidden",
-			addEventListener: () => {
-				throw new Error("listener failed");
-			},
-		};
-		Object.defineProperty(globalThis, "document", { configurable: true, value: hostile });
 		await expect(
 			createPostHog({ projectToken: "ph_test", storage: false, navigator: false, fetch: false }),
 		).resolves.toBeDefined();
@@ -351,28 +330,6 @@ describe("browser-next initial pageview", () => {
 		);
 		expect(addSecond.mock.calls.filter(([event]) => event === "visibilitychange")).toHaveLength(1);
 		expect(observed).toEqual(["$pageview"]);
-	});
-
-	it("removes an old hidden listener when document access later fails", async () => {
-		const document = new TestDocument("hidden");
-		const remove = vi.spyOn(document, "removeEventListener");
-		setDocument(document);
-		await createPostHog({
-			projectToken: "ph_test",
-			storage: false,
-			navigator: false,
-			fetch: false,
-		});
-		Object.defineProperty(globalThis, "document", {
-			configurable: true,
-			get() {
-				throw new Error("document failed");
-			},
-		});
-
-		document.dispatchEvent(new Event("visibilitychange"));
-
-		expect(remove.mock.calls.filter(([event]) => event === "visibilitychange")).toHaveLength(1);
 	});
 
 	it("buffers the initial pageview without configured delivery", async () => {
