@@ -2,18 +2,21 @@ import { Button } from "@cloudflare/kumo/components/button";
 import { Empty } from "@cloudflare/kumo/components/empty";
 import { ArrowClockwiseIcon, WarningCircleIcon } from "@phosphor-icons/react";
 import { QueryErrorResetBoundary } from "@tanstack/react-query";
+import { useRouterState } from "@tanstack/react-router";
 import { Component, type ReactNode, Suspense } from "react";
 
 /**
  * Where a question's answer goes: its placeholder until the first answer,
  * and its failure, with Try again, in its place, so one question failing
- * leaves the rest of the screen.
+ * leaves the rest of the screen. A failure is asked again once the address
+ * changes, as another project or range does, not only from Try again.
  */
 export function Asked({ fallback, children }: { fallback: ReactNode; children: ReactNode }) {
+	const at = useRouterState({ select: (state) => state.location.href });
 	return (
 		<QueryErrorResetBoundary>
 			{({ reset }) => (
-				<Catch onReset={reset}>
+				<Catch onReset={reset} at={at}>
 					<Suspense fallback={fallback}>{children}</Suspense>
 				</Catch>
 			)}
@@ -54,13 +57,23 @@ export function Failed({ error, retry }: { error: Error; retry: () => void }) {
 
 /** Catches a card's failure, so one question failing leaves the rest of the screen. */
 class Catch extends Component<
-	{ children: ReactNode; onReset: () => void },
+	{ children: ReactNode; onReset: () => void; at: string },
 	{ error: Error | null }
 > {
 	override state = { error: null as Error | null };
 
 	static getDerivedStateFromError(error: unknown) {
 		return { error: error instanceof Error ? error : new Error(String(error)) };
+	}
+
+	override componentDidUpdate(previous: { at: string }) {
+		if (this.state.error && previous.at !== this.props.at) {
+			this.props.onReset();
+			// react-error-boundary's resetKeys, as it does it: the queries' reset
+			// must come before the children ask again, which a derived state can't order.
+			// oxlint-disable-next-line react/no-did-update-set-state
+			this.setState({ error: null });
+		}
 	}
 
 	override render() {
