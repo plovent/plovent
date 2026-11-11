@@ -25,3 +25,5 @@ The first release.
 - **A page-view beacon** (`./beacon`, `pageviewBeacon`), under a kilobyte: a page's views, and
   nothing else, reported to the site's own server, single-page navigations and the back-forward
   cache included.
+- **Replay on demand** (`./on-demand`, `sessionReplay`): its entry loaded only where the
+  project records sessions, about 1 KB at page load in its place.

@@ -19,9 +19,9 @@
  * autocapture, heatmaps and dead clicks as off.
  */
 
-import type { BrowserClient } from "./browser-client.ts";
 import type { Autocapture, AutocaptureOptions } from "./autocapture/index.ts";
-import type { Client, Disposable, Extension } from "./common/index.ts";
+import { beside } from "./beside.ts";
+import type { Disposable } from "./common/index.ts";
 import type { DeadClicks, DeadClicksOptions } from "./dead-clicks/index.ts";
 import type { Errors, ErrorsOptions } from "./errors/index.ts";
 import type { FeatureFlags, FlagsCallback, FlagsOptions } from "./flags/index.ts";
@@ -43,64 +43,6 @@ export const HeatmapsExtension = "heatmaps";
 export const DeadClicksExtension = "deadClicks";
 export const TracingHeadersExtension = "tracingHeaders";
 export const IdentityCookie = "identityCookie";
-
-/**
- * A stand-in for an extension whose module loads from beside the script as
- * the client sets it up. Until then, `before` answers, and what it queued with
- * `later` runs on the extension once it has loaded.
- */
-function beside<E extends Extension>(
-	name: string,
-	load: () => Promise<E>,
-	before: (later: (action: (extension: E) => void) => void) => Partial<E>,
-): E {
-	let inner: E | undefined;
-	let disposed = false;
-	const queued: Array<(extension: E) => void> = [];
-	const early = before((action) => {
-		if (inner) {
-			action(inner);
-		} else {
-			queued.push(action);
-		}
-	});
-	const own: Extension = {
-		name,
-		setup: async (client: Client) => {
-			const extension = await load();
-			if (disposed) {
-				return;
-			}
-			await extension.setup(client as BrowserClient);
-			inner = extension;
-			for (const action of queued.splice(0)) {
-				try {
-					action(extension);
-				} catch {
-					// what was asked of it early must not stop the rest
-				}
-			}
-		},
-		dispose: () => {
-			disposed = true;
-			queued.length = 0;
-			inner?.dispose?.();
-		},
-	};
-	return new Proxy(own, {
-		get(target, property, receiver) {
-			if (property in target) {
-				return Reflect.get(target, property, receiver);
-			}
-			const source: object = inner ?? early;
-			const value = Reflect.get(source, property);
-			return typeof value === "function" ? value.bind(source) : value;
-		},
-		has(target, property) {
-			return property in target || property in (inner ?? early);
-		},
-	}) as unknown as E;
-}
 
 /** Exception capture, from `plovent-errors.min.mjs`. */
 export const errors = (options?: ErrorsOptions): Errors =>

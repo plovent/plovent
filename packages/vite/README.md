@@ -463,9 +463,11 @@ tests' page), with `capture: false` against the default and no extensions:
 first event. The plugin's own module is a few hundred bytes of it.
 
 The extensions add, gzipped, measured bundled and minified with esbuild: errors about
-2 KB, flags about 6 KB and replay about 5 KB at page load, and autocapture,
-heatmaps and dead clicks about 1 KB each, about 15 KB the six together, with
-the core and web context about 36 KB in all. The rest loads only when used:
+2 KB, flags about 6 KB and replay about 1 KB at page load, and autocapture,
+heatmaps and dead clicks about 1 KB each, about 11 KB the six together, with
+the core and web context about 37 KB in all (measured 2026-11-10). Replay's
+entry, about 4 KB more, loads only where the project records sessions
+(`@plovent/browser/on-demand`). The rest loads only when used:
 errors' processing, the stack parsers with it, about 6 KB when the page is
 next idle or on the first exception; replay's recorder, about 38 KB, once a
 session is recorded, and each of its parts only where the recording uses it

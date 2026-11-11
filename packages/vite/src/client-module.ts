@@ -21,8 +21,10 @@
  * replay, autocapture, heatmaps and dead clicks are `@plovent/browser`
  * extensions, each installed unless its setting is `false`
  * (`clientExtensions`); what each does beyond a small entry loads only once
- * it is on (replay's recorder once a session is recorded, autocapture's once
- * the deployment lets it, heatmaps' and dead clicks' where it records them).
+ * it is on (replay's entry itself only where the project records sessions,
+ * `@plovent/browser/on-demand`, and its recorder once a session is recorded;
+ * autocapture's once the deployment lets it, heatmaps' and dead clicks'
+ * where it records them).
  */
 
 export const CLIENT_ID = "virtual:plovent/client";
@@ -132,8 +134,8 @@ const EXTENSIONS = [
 	{ setting: "errors", make: "errors", from: "@plovent/browser/errors" },
 	// Starts from the page's bootstrap (`bootstrapModule`), so nothing flickers.
 	{ setting: "flags", make: "flags", from: "@plovent/browser/flags" },
-	// Its recorder loads lazily, once a session is recorded.
-	{ setting: "replay", make: "sessionReplay", from: "@plovent/browser/replay" },
+	// Its entry loads only where the project records sessions, its recorder once a session is.
+	{ setting: "replay", make: "sessionReplay", from: "@plovent/browser/on-demand" },
 	// What captures loads once the deployment's remote config lets it.
 	{ setting: "autocapture", make: "autocapture", from: "@plovent/browser/autocapture" },
 	// The collector loads only where the deployment records heatmaps.

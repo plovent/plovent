@@ -42,6 +42,8 @@
  *                                   (`@plovent/worker`'s `pageviews`)
  *   beacon .mjs/.cjs                a page's views reported to that server, and
  *                                   nothing else, in under a kilobyte
+ *   on-demand .mjs/.cjs             `sessionReplay`, whose entry is a chunk loaded
+ *                                   only where the project records sessions
  *   plovent-browser.min.js          one minified script for a <script> tag,
  *                                   which sets `window.plovent` (src/script.ts):
  *                                   the client, and `errors`, `flags`,
@@ -97,6 +99,8 @@ const entryPoints = {
 	// and the beacon that reports a page's views to it, for a page that runs nothing else.
 	"page-view": "src/web/request-context.ts",
 	beacon: "src/beacon.ts",
+	// Extensions whose entries load only once the project turns them on: replay's.
+	"on-demand": "src/on-demand.ts",
 };
 const shared = {
 	absWorkingDir: ROOT,

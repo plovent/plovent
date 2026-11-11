@@ -18,3 +18,5 @@ The first release.
 - **Page views alone:** `capture: "beacon"` (a page-view beacon of under a kilobyte, a
   single-page app's own navigations included) and `capture: "server"` (no script at all), each
   view recorded cookieless by the site's own server, with no browser library in the page.
+- **Replay's entry loads only where the project records sessions** (`@plovent/browser/on-demand`):
+  about 4 KB gzipped less at page load for a project that records none.

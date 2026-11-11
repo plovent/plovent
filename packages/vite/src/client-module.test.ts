@@ -129,7 +129,8 @@ describe("the browser's client module", () => {
 		const code = browserClientModule(CONFIG);
 		expect(code).toContain('import { errors } from "@plovent/browser/errors";');
 		expect(code).toContain('import { flags } from "@plovent/browser/flags";');
-		expect(code).toContain('import { sessionReplay } from "@plovent/browser/replay";');
+		// Replay's entry itself loads only where the project records sessions.
+		expect(code).toContain('import { sessionReplay } from "@plovent/browser/on-demand";');
 		expect(code).toContain('import { autocapture } from "@plovent/browser/autocapture";');
 		expect(code).toContain('import { heatmaps } from "@plovent/browser/heatmaps";');
 		expect(code).toContain('import { deadClicks } from "@plovent/browser/dead-clicks";');
