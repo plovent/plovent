@@ -312,7 +312,8 @@ browser-next's `flags.ts`, MIT, at `524cc47`), with posthog-js's tests:
   `{ send_event: false }`, on `getFeatureFlag`, `getFeatureFlagValue` and
   `isFeatureEnabled` alike (where both are given, `sendEvent` holds);
   `getFeatureFlagPayload` and `getAllFeatureFlags` never report.
-- **When it asks:** on setup; after `identify`, `group` and `reset`, and
+- **When it asks:** on setup, unless the page's server evaluated the flags
+  for this visitor (below); after `identify`, `group` and `reset`, and
   `setPersonPropertiesForFlags` and `setGroupPropertiesForFlags`, which add
   properties `/flags` evaluates with before ingestion has them; on
   `reloadFeatureFlags()`, which resolves once the answer is in; and every
@@ -321,8 +322,13 @@ browser-next's `flags.ts`, MIT, at `524cc47`), with posthog-js's tests:
 - **Kept** with the client's state, so the next page starts with the last
   answer; with `storage: false`, in memory only.
 
-It adds about 6 KB gzipped to the client. Not here: posthog-js's early
-access features, survey flags and the toolbar's overrides.
+It adds about 4 KB gzipped to the client at load. What asks `/flags` and
+keeps the answer current, its retry, circuit breaker and refresh with it,
+about 2.5 KB more, is a chunk loaded only once the page must ask: at once on
+a page with nothing to read, otherwise when the visitor changes, a refresh
+falls due or the site asks. A page whose server evaluated its flags for the
+visitor may never load it. Not here: posthog-js's early access features,
+survey flags and the toolbar's overrides.
 
 ### A server-rendered page
 

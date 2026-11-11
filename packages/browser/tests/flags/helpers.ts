@@ -6,7 +6,12 @@
  * Changed for Plovent: answers are `/flags` v3's (`record`, `answer`).
  */
 
-import { type FeatureFlagsConfig, FeatureFlagsCore } from "../../src/flags/feature-flags.ts";
+import {
+	type FeatureFlagsConfig,
+	FeatureFlagsCore,
+	loadRemote,
+} from "../../src/flags/feature-flags.ts";
+import type { FlagsRemote } from "../../src/flags/remote.ts";
 import type { FlagRecord, FlagsResponse, FlagValue } from "../../src/flags/types.ts";
 import {
 	createTestClient,
@@ -19,7 +24,6 @@ export type MutableConfig = { -readonly [K in keyof FeatureFlagsConfig]: Feature
 export function createConfig(overrides: Partial<FeatureFlagsConfig> = {}): MutableConfig {
 	return {
 		bootstrap: {},
-		remoteRequestsDisabled: false,
 		featureFlagsDisabled: false,
 		deduplicateCallsPerSession: false,
 		idleRefreshBackoff: false,
@@ -39,6 +43,32 @@ export function createFlagsClient(options: TestClientOptions = {}): TestClient {
 	vi.spyOn(client, "capture").mockImplementation(() => {});
 	vi.spyOn(client, "sendRequest").mockResolvedValue({ statusCode: 200, json: {} });
 	return client;
+}
+
+// The remote half loaded before any test runs, as a page that has asked once has it: from then on
+// a reload is asked at once, as it was before the half was split off. `remote.spec.ts` tests a
+// page before it loads.
+await loadRemote();
+
+/** The remote half's state some tests set up or read. */
+export interface RemoteInternals {
+	ask(): void;
+	_consecutiveStatusZeroFailures: number;
+	_onOnline: () => void;
+	_dueRefreshIntervalMs: number | undefined;
+	_refreshInterval: ReturnType<typeof setInterval> | undefined;
+}
+
+/** The remote half of `flags`, started where nothing has needed it yet. */
+export function remoteOf(flags: FeatureFlagsCore): RemoteInternals {
+	const internals = flags as unknown as {
+		_remote: FlagsRemote | undefined;
+		_withRemote(use: () => void): boolean;
+	};
+	if (!internals._remote && !internals._withRemote(() => {})) {
+		throw new Error("The remote half cannot start before setup");
+	}
+	return internals._remote as unknown as RemoteInternals;
 }
 
 const extensions: FeatureFlagsCore[] = [];

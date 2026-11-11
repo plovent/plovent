@@ -18,7 +18,11 @@
  *                                   stack parsers, a chunk it imports when the
  *                                   page is idle or on the first exception
  *   flags .mjs/.cjs                 feature flags from `/flags` v3, and
- *                                   `fetchFlags` for a server rendering a page
+ *                                   `fetchFlags` for a server rendering a page;
+ *                                   in ESM what asks `/flags` and refreshes
+ *                                   is a chunk it imports only once the page
+ *                                   must ask, which a page its server
+ *                                   evaluated flags for may never do
  *   autocapture .mjs/.cjs           clicks, changes and submits as `$autocapture`,
  *                                   and rage clicks; in ESM what captures is a
  *                                   chunk it imports once the project lets it
@@ -166,6 +170,7 @@ const BESIDE = {
 	"src/errors/index.ts": "plovent-errors.min.mjs",
 	"src/errors/processing.ts": "plovent-errors-processing.min.mjs",
 	"src/flags/index.ts": "plovent-flags.min.mjs",
+	"src/flags/remote.ts": "plovent-flags-remote.min.mjs",
 	"src/replay/index.ts": "plovent-replay.min.mjs",
 	"src/replay/recorder.ts": "plovent-recorder.min.mjs",
 	"src/replay/console-capture.ts": "plovent-replay-console.min.mjs",

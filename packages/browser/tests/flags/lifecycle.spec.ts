@@ -23,7 +23,7 @@ import {
 	PERSISTENCE_FEATURE_FLAG_REQUEST_ID,
 	PERSISTENCE_MINIMAL_FLAG_CALLED_EVENTS,
 } from "../../src/flags/feature-flags.ts";
-import { answer, createConfig, createFlagsClient, record } from "./helpers.ts";
+import { answer, createConfig, createFlagsClient, record, remoteOf } from "./helpers.ts";
 
 const context = {
 	event: "test",
@@ -56,6 +56,9 @@ describe("FeatureFlagsCore extension lifecycle", () => {
 		expect(addWindowListener).not.toHaveBeenCalled();
 		expect(addDocumentListener).not.toHaveBeenCalled();
 		void featureFlags.setup(client);
+		// Its remote half, which listens, starts with the first request.
+		expect(addWindowListener).not.toHaveBeenCalled();
+		featureFlags.ensureFlagsLoaded();
 		expect(addWindowListener).toHaveBeenCalledWith("online", expect.any(Function), {
 			passive: true,
 		});
@@ -273,7 +276,7 @@ describe("FeatureFlagsCore extension lifecycle", () => {
 			for (let i = 0; i < 20; i++) {
 				vi.advanceTimersByTime(maxIdleRefreshIntervalMs);
 			}
-			expect(featureFlags["_dueRefreshIntervalMs"]).toBe(maxIdleRefreshIntervalMs);
+			expect(remoteOf(featureFlags)._dueRefreshIntervalMs).toBe(maxIdleRefreshIntervalMs);
 
 			const refreshCount = reloadFeatureFlags.mock.calls.length;
 			vi.advanceTimersByTime(maxIdleRefreshIntervalMs);
@@ -387,8 +390,9 @@ describe("FeatureFlagsCore extension lifecycle", () => {
 				});
 
 				await noDocumentFeatureFlags.setup(client);
+				noDocumentFeatureFlags.ensureFlagsLoaded();
 
-				expect(noDocumentFeatureFlags["_refreshInterval"]).toBeUndefined();
+				expect(remoteOf(noDocumentFeatureFlags)._refreshInterval).toBeUndefined();
 				noDocumentFeatureFlags.dispose();
 			} finally {
 				vi.stubGlobal("document", originalDocument);
@@ -460,7 +464,7 @@ describe("FeatureFlagsCore extension lifecycle", () => {
 		const requestError = new Error("request failed");
 		vi.mocked(client.sendRequest).mockRejectedValue(requestError);
 
-		featureFlags._callFlagsEndpoint();
+		remoteOf(featureFlags).ask();
 
 		await vi.waitFor(() => {
 			expect(scopedError).toHaveBeenCalledWith("Feature flag request failed", requestError);
@@ -501,7 +505,7 @@ describe("FeatureFlagsCore extension lifecycle", () => {
 		).toBeUndefined();
 		expect(client.kv.get(ENABLED_FEATURE_FLAGS)).toEqual({ "persisted-flag": true });
 
-		featureFlags._callFlagsEndpoint();
+		remoteOf(featureFlags).ask();
 		await vi.waitFor(() => {
 			expect(
 				featureFlags.getFeatureFlagValue("bootstrap-flag", { sendEvent: false }),
@@ -521,7 +525,7 @@ describe("FeatureFlagsCore extension lifecycle", () => {
 			statusCode: 200,
 			json: answer({ "remote-flag": true }),
 		});
-		featureFlags._callFlagsEndpoint();
+		remoteOf(featureFlags).ask();
 		await vi.waitFor(() => {
 			expect(featureFlags.getFeatureFlagValue("remote-flag", { sendEvent: false })).toBe(true);
 		});
@@ -542,7 +546,7 @@ describe("FeatureFlagsCore extension lifecycle", () => {
 		void featureFlags.setup(client);
 
 		expect(client.kv.get(ENABLED_FEATURE_FLAGS)).toEqual({ "bootstrap-flag": true });
-		featureFlags._callFlagsEndpoint();
+		remoteOf(featureFlags).ask();
 		await vi.waitFor(() => {
 			expect(client.kv.get(PERSISTENCE_FEATURE_FLAG_ERRORS)).toEqual([
 				FeatureFlagError.apiError(0),
@@ -694,7 +698,7 @@ describe("FeatureFlagsCore extension lifecycle", () => {
 		const featureFlags = new FeatureFlagsCore({ get: () => config });
 		void featureFlags.setup(client);
 
-		expect(featureFlags._callFlagsEndpoint()).toBeUndefined();
+		expect(remoteOf(featureFlags).ask()).toBeUndefined();
 
 		expect(client.sendRequest).toHaveBeenCalledWith(
 			"/flags/?v=3",
@@ -730,7 +734,7 @@ describe("FeatureFlagsCore extension lifecycle", () => {
 		const featureFlags = new FeatureFlagsCore({ get: () => createConfig() });
 		void featureFlags.setup(client);
 
-		featureFlags._callFlagsEndpoint();
+		remoteOf(featureFlags).ask();
 		client.distinctId = "identified-id";
 		featureFlags.setAnonymousDistinctId("anonymous-id");
 		featureFlags.reloadFeatureFlags();
@@ -761,7 +765,7 @@ describe("FeatureFlagsCore extension lifecycle", () => {
 		const featureFlags = new FeatureFlagsCore({ get: () => createConfig() });
 		void featureFlags.setup(client);
 
-		featureFlags._callFlagsEndpoint();
+		remoteOf(featureFlags).ask();
 		client.distinctId = "identified-id";
 		featureFlags.setAnonymousDistinctId("anonymous-id");
 		featureFlags.reloadFeatureFlags();
@@ -797,7 +801,7 @@ describe("FeatureFlagsCore extension lifecycle", () => {
 		const callback = vi.fn();
 		featureFlags.onFeatureFlags(callback);
 
-		featureFlags._callFlagsEndpoint();
+		remoteOf(featureFlags).ask();
 		client.distinctId = "reset-id";
 		featureFlags.reset();
 		featureFlags.reloadFeatureFlags();
@@ -832,7 +836,7 @@ describe("FeatureFlagsCore extension lifecycle", () => {
 		const callback = vi.fn();
 		featureFlags.onFeatureFlags(callback);
 
-		featureFlags._callFlagsEndpoint();
+		remoteOf(featureFlags).ask();
 		featureFlags.reloadFeatureFlags();
 		vi.advanceTimersByTime(5);
 		featureFlags.reset();
@@ -841,7 +845,7 @@ describe("FeatureFlagsCore extension lifecycle", () => {
 
 		expect(client.sendRequest).toHaveBeenCalledTimes(1);
 		expect(callback).not.toHaveBeenCalled();
-		expect(featureFlags["_consecutiveStatusZeroFailures"]).toBe(0);
+		expect(remoteOf(featureFlags)._consecutiveStatusZeroFailures).toBe(0);
 		featureFlags.dispose();
 	});
 
@@ -853,7 +857,8 @@ describe("FeatureFlagsCore extension lifecycle", () => {
 		const callback = vi.fn();
 		featureFlags.onFeatureFlags(callback);
 
-		featureFlags._callFlagsEndpoint();
+		const remote = remoteOf(featureFlags);
+		remote.ask();
 		featureFlags.reloadFeatureFlags();
 		vi.advanceTimersByTime(5);
 		featureFlags.dispose();
@@ -864,7 +869,7 @@ describe("FeatureFlagsCore extension lifecycle", () => {
 		expect(client.sendRequest).toHaveBeenCalledTimes(1);
 		expect(callback).not.toHaveBeenCalled();
 		expect(featureFlags.getFeatureFlagValue("stale", { sendEvent: false })).toBeUndefined();
-		expect(featureFlags["_consecutiveStatusZeroFailures"]).toBe(0);
+		expect(remote._consecutiveStatusZeroFailures).toBe(0);
 	});
 
 	it("waits for asynchronous persistence initialization before hydrating state", async () => {

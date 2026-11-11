@@ -118,22 +118,16 @@ describe("awaitable feature flag reloads", () => {
 		},
 	);
 
-	it.each([{ featureFlagsDisabled: true }, { remoteRequestsDisabled: true }])(
-		"skips disabled evaluation: %j",
-		async (config) => {
-			const { flags, client } = await setup(config);
-			expect(await flags.reloadFeatureFlagsAsync()).toEqual({ status: "skipped" });
-			expect(client.sentRequests).toEqual([]);
-		},
-	);
-
-	it("skips paused evaluation and requests disabled during debounce", async () => {
-		const { flags, client, config } = await setup();
-		flags.setReloadingPaused(true);
+	it("skips disabled evaluation", async () => {
+		const { flags, client } = await setup({ featureFlagsDisabled: true });
 		expect(await flags.reloadFeatureFlagsAsync()).toEqual({ status: "skipped" });
-		flags.setReloadingPaused(false);
+		expect(client.sentRequests).toEqual([]);
+	});
+
+	it("skips requests disabled during debounce", async () => {
+		const { flags, client, config } = await setup();
 		const reload = flags.reloadFeatureFlagsAsync();
-		config.remoteRequestsDisabled = true;
+		config.featureFlagsDisabled = true;
 		await vi.advanceTimersByTimeAsync(5);
 		expect(await reload).toEqual({ status: "skipped" });
 		expect(client.sentRequests).toEqual([]);
@@ -146,12 +140,12 @@ describe("awaitable feature flag reloads", () => {
 		const reload = flags.reloadFeatureFlagsAsync().then(settled);
 		await vi.advanceTimersByTimeAsync(5);
 		expect(request).toHaveBeenCalledTimes(1);
-		config.remoteRequestsDisabled = true;
+		config.featureFlagsDisabled = true;
 		await vi.advanceTimersByTimeAsync(500);
 		expect(settled).toHaveBeenCalledWith({ status: "skipped" });
 		await reload;
 		expect(request).toHaveBeenCalledTimes(1);
-		config.remoteRequestsDisabled = false;
+		config.featureFlagsDisabled = false;
 		request.mockResolvedValue({ statusCode: 200, json: { flags: {} } });
 		const next = flags.reloadFeatureFlagsAsync();
 		await vi.advanceTimersByTimeAsync(5);

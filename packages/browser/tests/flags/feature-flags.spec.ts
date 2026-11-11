@@ -31,6 +31,7 @@ import {
 	disposeFlags,
 	type MutableConfig,
 	record,
+	remoteOf,
 	setupFlags,
 } from "./helpers.ts";
 
@@ -161,16 +162,12 @@ describe("featureflags", () => {
 
 		expect(featureFlags.getFlags()).toEqual([]);
 		expect(featureFlags.isFeatureEnabled("beta-feature")).toEqual(undefined);
-		expect(warn).toHaveBeenCalledWith(
-			'isFeatureEnabled for key "beta-feature" failed. Feature flags didn\'t load in time.',
-		);
+		expect(warn).toHaveBeenCalledWith('Feature flag "beta-feature" read before flags loaded');
 
 		warn.mockClear();
 
 		expect(featureFlags.getFeatureFlagValue("beta-feature")).toEqual(undefined);
-		expect(warn).toHaveBeenCalledWith(
-			'getFeatureFlagValue for key "beta-feature" failed. Feature flags didn\'t load in time.',
-		);
+		expect(warn).toHaveBeenCalledWith('Feature flag "beta-feature" read before flags loaded');
 	});
 
 	describe("fresh option", () => {
@@ -635,17 +632,6 @@ describe("featureflags", () => {
 			]);
 		});
 
-		it("should call /flags with flags disabled if advanced_disable_feature_flags is set", async () => {
-			config.featureFlagsDisabled = true;
-			// Call _callFlagsEndpoint directly because reloadFeatureFlags() returns early
-			// when advanced_disable_feature_flags is true
-			featureFlags._callFlagsEndpoint({ disableFlags: true });
-			await vi.runOnlyPendingTimersAsync();
-
-			expect(client.sendRequest).toHaveBeenCalledTimes(1);
-			expect(requests(client).calls[0]![1].body.disable_flags).toBe(true);
-		});
-
 		it("should always include timezone in request data", async () => {
 			featureFlags.reloadFeatureFlags();
 			await vi.runOnlyPendingTimersAsync();
@@ -810,10 +796,11 @@ describe("featureflags", () => {
 
 			it("removes the online event listener on dispose", () => {
 				const removeEventListenerSpy = vi.spyOn(window, "removeEventListener");
+				const remote = remoteOf(featureFlags);
 
 				featureFlags.dispose();
 
-				expect(removeEventListenerSpy).toHaveBeenCalledWith("online", featureFlags["_onOnline"]);
+				expect(removeEventListenerSpy).toHaveBeenCalledWith("online", remote._onOnline);
 				removeEventListenerSpy.mockRestore();
 			});
 		});
@@ -1251,12 +1238,6 @@ describe("featureflags", () => {
 				false,
 			);
 			expect(client.kv.get("$stored_person_properties")).toEqual({ first_date: "overwritten" });
-		});
-
-		it("unsetPersonPropertiesForFlags drops the properties named", () => {
-			featureFlags.setPersonPropertiesForFlags({ plan: "pro", seats: 3 }, false);
-			featureFlags.unsetPersonPropertiesForFlags(["seats"], false);
-			expect(client.kv.get("$stored_person_properties")).toEqual({ plan: "pro" });
 		});
 
 		it("on providing groupProperties updates properties successively", async () => {

@@ -112,7 +112,6 @@ export const flags = (options: FlagsOptions = {}): FeatureFlags => {
 	}
 	const config: FeatureFlagsConfig = {
 		bootstrap: snapshot.bootstrap ?? NO_BOOTSTRAP,
-		remoteRequestsDisabled: false,
 		featureFlagsDisabled: snapshot.featureFlagEvaluation === false,
 		deduplicateCallsPerSession: snapshot.deduplicateCallsPerSession ?? false,
 		...(snapshot.cacheTtlMs === undefined ? {} : { cacheTtlMs: snapshot.cacheTtlMs }),
