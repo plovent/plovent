@@ -7,7 +7,8 @@
  * The app's own calls: the auth Worker signs a person in and, for each call the app makes, a token for
  * these routes alone, five minutes long, `purpose: "app"`, its audience
  * `/v0`, carrying the person's reads. It opens discovery (`GET /v0`), the
- * questions (`POST /v0/query`), and reading flags, experiments, event names,
+ * questions (`POST /v0/query`), and reading flags, experiments, their shared
+ * metrics and holdouts, event names,
  * annotations, the bot audit, people and cohorts, property names, SQL
  * (`POST /v0/sql`), saved insights, their answers, and dashboards, and who
  * made what (`GET /v0/principals`) (`APP_READS`),
@@ -17,10 +18,11 @@
  *
  * The app's changes: an issue's status, severity and diagnosis; a flag
  * turned on or off, made, changed, deleted or rolled out; an experiment
- * through its lifecycle; guardrails; a change put back and a change request
+ * through its lifecycle, archived, copied and brought back, and its shared
+ * metrics and holdouts; guardrails; a change put back and a change request
  * decided; cohorts and a static one's people; a person erased; and an
  * insight saved, changed or deleted, and a dashboard made, duplicated,
- * renamed, filtered, arranged or deleted, its insight and text tiles added,
+ * renamed, filtered, arranged, its tiles filtered on their own, or deleted, its insight and text tiles added,
  * a text changed and a tile taken off (`APP_CHANGES`), with a
  * token of their own, `purpose: "app_change"`, its audience `/v0`, carrying
  * the person's `error_tracking:write`, `feature_flag:write`,
