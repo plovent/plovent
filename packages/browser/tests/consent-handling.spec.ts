@@ -399,6 +399,77 @@ describe("consent handling", () => {
 			expect(event?.distinct_id).toBe(tabB.posthog.distinctId);
 		});
 
+		it("makes every open tab the same visitor at a yes kept in storage", async () => {
+			// Each tab reads its own copy of the device's storage, as Chrome keeps one per page:
+			// another tab's writes reach it in order, a while after, each heard as it arrives.
+			const device = new Map<string, string>();
+			type TabView = {
+				arriving: Array<[string, string | null]>;
+				getItem(key: string): string | null;
+				setItem(key: string, value: string): void;
+				removeItem(key: string): void;
+				subscribe(key: string, listener: () => void): { dispose(): void };
+				arrive(): void;
+			};
+			const views: TabView[] = [];
+			const tabView = (): TabView => {
+				const copy = new Map(device);
+				const arriving: Array<[string, string | null]> = [];
+				const listeners = new Map<string, Set<() => void>>();
+				const write = (key: string, value: string | null): void => {
+					if (value === null) {
+						copy.delete(key);
+						device.delete(key);
+					} else {
+						copy.set(key, value);
+						device.set(key, value);
+					}
+					for (const other of views) if (other !== view) other.arriving.push([key, value]);
+				};
+				const view = {
+					arriving,
+					getItem: (key: string) => copy.get(key) ?? null,
+					setItem: (key: string, value: string) => write(key, value),
+					removeItem: (key: string) => write(key, null),
+					subscribe: (key: string, listener: () => void) => {
+						const heard = listeners.get(key) ?? new Set();
+						listeners.set(key, heard.add(listener));
+						return { dispose: () => heard.delete(listener) };
+					},
+					/** Another tab's writes, one by one, each heard once it is in this tab's copy. */
+					arrive: (): void => {
+						for (const [key, value] of arriving.splice(0)) {
+							if (value === null) copy.delete(key);
+							else copy.set(key, value);
+							for (const listener of listeners.get(key) ?? []) listener();
+						}
+					},
+				};
+				views.push(view);
+				return view;
+			};
+			const storageA = tabView();
+			const storageB = tabView();
+			const options = { consent: "required", consentPersistence: "storage" } as const;
+			const tabA = await setup({ ...options, storage: storageA });
+			const tabB = await setup({ ...options, storage: storageB });
+
+			tabB.posthog.optIn({ captureEventName: false });
+			storageA.arrive();
+
+			expect(tabA.posthog.getConsent()).toMatchObject({ choice: "granted", mode: "full" });
+			expect(tabA.posthog.distinctId).toBe(tabB.posthog.distinctId);
+			tabA.posthog.capture("in_a");
+			tabB.posthog.capture("in_b");
+			const [inA, inB] = [await tabA.sent(), await tabB.sent()];
+			// The visit is carried once, by the tab the visitor said yes in.
+			expect(inA.map(({ event }) => event)).toEqual(["in_a"]);
+			expect(inB.map(({ event }) => event)).toEqual(["$cookieless_carried", "in_b"]);
+			expect(inA[0]?.distinct_id).toBe(inB[1]?.distinct_id);
+			storageB.arrive();
+			expect(JSON.parse(device.get(STATE_KEY) ?? "{}").distinctId).toBe(tabB.posthog.distinctId);
+		});
+
 		it("keeps the answer in a strictly necessary first-party cookie: a year, Lax, the whole site", async () => {
 			const writes: string[] = [];
 			const descriptor = Object.getOwnPropertyDescriptor(

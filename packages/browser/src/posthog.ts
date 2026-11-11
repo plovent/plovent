@@ -900,11 +900,25 @@ class PostHogBrowserClient implements PostHog {
 		}
 		this._optingIn = true;
 		try {
+			// Another tab hears of the yes by the answer's own write: the visitor the yes keeps is
+			// kept first, for that tab to take up, so every open tab goes on as one visitor.
+			if (
+				this._consentManaged &&
+				this._state.cookieless &&
+				this._computeMode("granted") === "full"
+			) {
+				this._state.seedVisitor();
+			}
 			if (this._state.optIn()) {
 				this._dispatchConsentChange();
 			}
 			this._syncMode();
 		} finally {
+			// Kept still where the yes keeps a visitor, whose switch, deferred while another
+			// change is applied, reads it back then; else not kept without one.
+			if (this._computeMode() !== "full") {
+				this._state.dropSeed();
+			}
 			this._optingIn = false;
 		}
 		// posthog-js's `$opt_in`, under the visitor the yes keeps.

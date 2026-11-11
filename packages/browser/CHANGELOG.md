@@ -21,6 +21,8 @@ The first release.
   cookie (`./cookie`).
 - **Consent:** cookieless counting until a visitor says yes, asked only where the law asks,
   with `<plovent-consent>` (`./consent`), and the deployment's privacy notice (`./privacy`).
+  Every tab open at a yes goes on as the same visitor, the answer kept in a cookie or in the
+  device's storage.
 - **Its classes' private members are shortened in the build** (`scripts/private-names.mjs`):
   a site's bundler shortens variables but never properties, and they were a sixth of the
   client. Only a `private` or `protected` `_name` that no string, test or bundled dependency

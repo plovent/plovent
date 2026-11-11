@@ -466,6 +466,8 @@ export class BrowserState {
 	/** Where state is kept now: the device's storage while it may be, else none. */
 	private _storage: StorageLike | undefined;
 	private _cookieless = false;
+	/** The visitor this tab kept ahead of a yes (`seedVisitor`), until the yes reads it back. */
+	private _seededDeviceId: string | undefined;
 
 	private readonly _deviceStorage: StorageLike | undefined;
 	private readonly _consentStorage: StorageLike | undefined;
@@ -561,6 +563,7 @@ export class BrowserState {
 		this._pendingSessionReason = undefined;
 		this._clearWindow(false);
 		this._loadState();
+		this._seededDeviceId = undefined;
 		if (options.carry) {
 			this._state.carry = { pending: true };
 			this._state.extensionData = {
@@ -578,17 +581,59 @@ export class BrowserState {
 	 */
 	hasStoredVisitor(): boolean {
 		const storage = this._deviceStorage;
-		let stored: string | null = null;
-		try {
-			stored = storage?.getItem(this._stateKey) ?? null;
-		} catch {
-			stored = null;
-		}
+		const own = this._storedVisitor();
 		return (
-			parseState(stored) !== undefined ||
+			(own !== undefined && own.deviceId !== this._seededDeviceId) ||
 			postHogJsVisitor(this._projectToken, storage) !== undefined ||
 			bootstrapState(this._readBootstrap()) !== undefined
 		);
+	}
+
+	/**
+	 * Keeps the visitor a yes is about to keep on the device ahead of the answer, where none is
+	 * kept: another tab hears of a yes by the answer's own write, and takes up the visitor it then
+	 * finds (each tab reads its own copy of the device's storage, which another tab's writes reach
+	 * in order), rather than make its own and leave the visitor two people. This tab reads it back
+	 * at the yes as the visitor it would have made then, carried from the visit all the same.
+	 */
+	seedVisitor(): void {
+		if (!this._cookieless || this._storedVisitor()) {
+			return;
+		}
+		const storage = this._deviceStorage;
+		const visitor =
+			postHogJsVisitor(this._projectToken, storage) ??
+			bootstrapState(this._readBootstrap()) ??
+			createInitialState();
+		try {
+			storage?.setItem(this._stateKey, JSON.stringify(visitor));
+			this._seededDeviceId = storage ? visitor.deviceId : undefined;
+		} catch {
+			// Another tab then makes its own visitor at the yes.
+		}
+	}
+
+	/** A visitor kept ahead of a yes that kept none after all: removed, where it is still the one kept. */
+	dropSeed(): void {
+		const seeded = this._seededDeviceId;
+		this._seededDeviceId = undefined;
+		if (seeded === undefined || !this._cookieless || this._storedVisitor()?.deviceId !== seeded) {
+			return;
+		}
+		try {
+			this._deviceStorage?.removeItem(this._stateKey);
+		} catch {
+			// What cannot be removed is a visitor without a yes, read back only after one.
+		}
+	}
+
+	/** This client's visitor as the device keeps it, read whether or not state is kept now. */
+	private _storedVisitor(): PersistedState | undefined {
+		try {
+			return parseState(this._deviceStorage?.getItem(this._stateKey) ?? null);
+		} catch {
+			return undefined;
+		}
 	}
 
 	/** The cookieless visit this visitor was carried from; undefined while cookieless. */
