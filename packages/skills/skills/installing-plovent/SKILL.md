@@ -22,7 +22,7 @@ from the site and its project, before choosing, and say which you chose:
 
 | The site needs | Set | The page loads |
 | --- | --- | --- |
-| Page views, visitors and where they came from, and nothing else: a blog, docs, a marketing site | `capture: "beacon"` | A beacon of 558 bytes gzipped, which reports each view to the site's own server |
+| Page views, visitors and where they came from, and nothing else: a blog, docs, a marketing site | `capture: "beacon"` | A beacon of about 640 bytes gzipped, which reports each view to the site's own server, or, for a static site, to the deployment at the domain's `/_p` |
 | Anything that happens in the page: its own events from code, errors, recordings, flags or experiments, autocapture, heatmaps, dead clicks | `capture` left as it is | The browser client, about 26 KB gzipped, and each feature's small entry, unless turned off (`capture.heatmaps: false`, …); replay's entry only where the project records sessions |
 | Page views from pages the server renders on each request, with no script at all | `capture: "server"` | Nothing. Not for TanStack Start, whose own navigations ask the server for no page, nor for Astro's prerendered pages, which Astro serves without its middleware: the build warns of both |
 
@@ -33,6 +33,12 @@ the deployment's own account, else the Worker's `PLOVENT_PROXY_SECRET`.
 `plovent` from `virtual:plovent/client` is then undefined in the browser
 too: nothing to call. Moving a site to the browser client later is the
 setting and a deploy.
+
+A static site, with no Worker of its own, takes `capture: "beacon"` with
+`server: false`: the deployment records its views, at the domain's `/_p`,
+which the person serves from /start ("Serve capture from your domain"), for
+the project `PLOVENT_PROJECT_TOKEN` names. A site with no build step takes
+the beacon's tag, `<script defer src="/_p/beacon.js" data-token="phc_…">`.
 
 Two whole sites ship with this skill, installed as it says: copy from them,
 and compare the site against them when something does not work. Plovent's

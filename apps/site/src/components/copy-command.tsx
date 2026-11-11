@@ -12,6 +12,8 @@ interface CopyCommandProps {
 	command: string;
 	/** A link to send rather than a command to run: no prompt, and said so. */
 	link?: boolean;
+	/** A line of code to paste rather than a command to run: no prompt, and said so. */
+	snippet?: boolean;
 	/**
 	 * A token to keep, not a command: no prompt, said so, never read out in
 	 * its label, and left out of the page's recordings and autocapture.
@@ -32,12 +34,13 @@ interface CopyCommandProps {
 export function CopyCommand({
 	command,
 	link = false,
+	snippet = false,
 	secret = false,
 	inset = false,
 	enter,
 	onCopy,
 }: CopyCommandProps) {
-	const noun = link ? "link" : secret ? "token" : "command";
+	const noun = link ? "link" : secret ? "token" : snippet ? "snippet" : "command";
 	const [state, setState] = useState<"copied" | "selected" | undefined>();
 	const [status, setStatus] = useState("");
 	const text = useRef<HTMLSpanElement>(null);
@@ -85,7 +88,7 @@ export function CopyCommand({
 			>
 				{/* Where there's too little room, the command ends in an ellipsis: the copy is still whole. */}
 				<span ref={text} className={cx("min-w-0", secret ? "break-all leading-snug" : "truncate")}>
-					{!link && !secret && <span className="text-accent">$ </span>}
+					{!link && !secret && !snippet && <span className="text-accent">$ </span>}
 					{command}
 				</span>
 				<span

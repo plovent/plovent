@@ -123,7 +123,15 @@ If your site needs page views, visitors and where they came from, and nothing th
 plovent({ capture: "beacon" });
 ```
 
-Each page then loads a beacon of 558 bytes gzipped instead of the client. It reports each view to your site's own server: as the page loads, as a single-page app moves to another page, and as a page comes back from the browser's back-forward cache. Prerendered Astro pages count too. Your site's Worker records each view without cookies, as the client counts a visitor before consent. The deployment works out who visited for the day from their address and browser, so nothing is kept on the visitor's device and no banner is needed for it. The Worker needs its way to the deployment, as for [capture from your own domain](#your-sites-server): the service binding, or a proxy secret on another account.
+Each page then loads a beacon of about 640 bytes gzipped instead of the client. It reports each view to your site's own server: as the page loads, as a single-page app moves to another page, and as a page comes back from the browser's back-forward cache. Prerendered Astro pages count too. Your site's Worker records each view without cookies, as the client counts a visitor before consent. The deployment works out who visited for the day from their address and browser, so nothing is kept on the visitor's device and no banner is needed for it. The Worker needs its way to the deployment, as for [capture from your own domain](#your-sites-server): the service binding, or a proxy secret on another account.
+
+A site with no Worker of its own, such as a static site whose domain is on Cloudflare, gets the same from one tag. Put the deployment's capture on your domain with **Serve capture from your domain** on [/start](/docs/start), then add the beacon's tag to your pages, with your project's token from your deployment's Install page:
+
+```html
+<script defer src="/_p/beacon.js" data-token="phc_…"></script>
+```
+
+The deployment then records each view, as your site's Worker would. A Vite or Astro site built with `capture: "beacon"` and `server: false` sends the same, with the token from `PLOVENT_PROJECT_TOKEN`. A site elsewhere can load the tag from the deployment itself, `https://<deployment>/posthog/beacon.js`; on your own domain, blockers that go by a list of analytics domains leave it alone.
 
 `capture: "server"` puts no script in your pages at all. Your site's server records each page it renders. That misses what it doesn't render: a TanStack Start site's own navigations after the first page, and Astro's prerendered pages. The build warns of both.
 

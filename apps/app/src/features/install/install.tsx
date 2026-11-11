@@ -35,6 +35,18 @@ export function Install() {
 							</Link>{" "}
 							has the Vite plugin, the Astro integration and a script tag.
 						</Text>
+						{project.token && (
+							<>
+								<Field
+									label="Page views alone: the beacon's tag"
+									value={`<script defer src="${new URL("/posthog/beacon.js", DEPLOYMENT).href}" data-token="${project.token}"></script>`}
+								/>
+								<Text variant="small" tone="muted">
+									Under a kilobyte, without cookies: page views, visitors and where they came from.
+									On a domain that serves capture at /_p, use src="/_p/beacon.js".
+								</Text>
+							</>
+						)}
 					</Stack>
 				</Card>
 				<Card title="Proxy secrets" wide>

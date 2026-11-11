@@ -29,6 +29,7 @@ import { AgentCopy } from "../../../components/agent-copy.tsx";
 import { type ButtonAction, ButtonList } from "../../../components/button.tsx";
 import { CopyCommand } from "../../../components/copy-command.tsx";
 import { Linked } from "../../../components/dashboard-link.tsx";
+import { ExternalLink } from "../../../components/external-link.tsx";
 import { SensitiveSwitch } from "../../../components/sensitive-switch.tsx";
 import { InstallCommand } from "../../../components/install-command.tsx";
 import { InstallDiagram } from "../../../components/install-diagram.tsx";
@@ -405,9 +406,11 @@ const SERVE_ERRORS: Record<string, string> = {
 /**
  * Serving a deployment's capture from one of the account's domains, for a
  * site with Plovent's script tag: its capture Worker on `<domain>/_p/*`
- * (installer/capture.ts). A site built with the Vite plugin or the Astro
- * integration and bound to the deployment serves `/_p` itself. Folded away
- * until it's done, or went wrong.
+ * (installer/capture.ts). Once served, the tags to use: the page-view
+ * beacon's, `/_p/beacon.js`, for page views alone, or the browser client's
+ * `apiHost`. A site built with the Vite plugin or the Astro integration and
+ * bound to the deployment serves `/_p` itself. Folded away until it's done,
+ * or went wrong.
  */
 function ServeCapture({
 	account,
@@ -423,6 +426,9 @@ function ServeCapture({
 	const [chosen, setChosen] = useState(deployments[0]?.name ?? "");
 	const [domain, setDomain] = useState("");
 	const failed = error ? SERVE_ERRORS[error] : undefined;
+	// Where its project's token is shown: the product's Install page, at the deployment's root.
+	const servedUrl = served && deployments.find((one) => one.name === served.name)?.url;
+	const installPage = servedUrl ? new URL("/install", servedUrl).href : undefined;
 	const [problem, setProblem] = useState(failed);
 	const submit = () => {
 		if (
@@ -453,9 +459,23 @@ function ServeCapture({
 					{served ? (
 						<Stack gap="s">
 							<Text as="p" wrap="pretty">
-								{served.name}'s capture is served at {served.at}. Point your script tag there:
+								{served.name}'s capture is served at {served.at}. For page views alone, give your
+								pages its beacon, under a kilobyte, with your project's token from{" "}
+								{installPage ? (
+									<ExternalLink href={installPage}>its Install page</ExternalLink>
+								) : (
+									"its Install page"
+								)}
+								:
 							</Text>
-							<CopyCommand command={`apiHost: "${served.at}"`} />
+							<CopyCommand
+								snippet
+								command={`<script defer src="${served.at}/beacon.js" data-token="phc_…"></script>`}
+							/>
+							<Text as="p" wrap="pretty">
+								Or, for everything else, point the browser client there:
+							</Text>
+							<CopyCommand snippet command={`apiHost: "${served.at}"`} />
 						</Stack>
 					) : (
 						<Text as="p" variant="small" tone="muted" wrap="pretty">
