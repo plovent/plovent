@@ -531,6 +531,36 @@ function firstPartyBase(options: Pick<WorkerOptions, "firstParty">): string {
 	return trimmed ? `/${trimmed}` : FIRST_PARTY_PATH;
 }
 
+/**
+ * A request's body as text, read no further than `max` bytes: undefined for
+ * one longer, which is no beacon, whatever its `Content-Length` says or does
+ * not say.
+ */
+async function boundedText(request: Request, max: number): Promise<string | undefined> {
+	const declared = Number(request.headers.get("content-length") ?? Number.NaN);
+	if (declared > max || !request.body) return declared > max ? undefined : "";
+	const reader = request.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let length = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		length += value.byteLength;
+		if (length > max) {
+			await reader.cancel().catch(() => undefined);
+			return undefined;
+		}
+		chunks.push(value);
+	}
+	const bytes = new Uint8Array(length);
+	let at = 0;
+	for (const chunk of chunks) {
+		bytes.set(chunk, at);
+		at += chunk.byteLength;
+	}
+	return new TextDecoder().decode(bytes);
+}
+
 /** A screen's or viewport's side in CSS pixels, where it is one. */
 const side = (value: unknown): number | undefined =>
 	typeof value === "number" && Number.isInteger(value) && value > 0 && value < 100_000
@@ -557,8 +587,8 @@ export async function pageviewBeacon(
 	let body: Record<string, unknown> | undefined;
 	let page: URL | undefined;
 	try {
-		const text = await request.text();
-		const parsed: unknown = text.length <= BEACON_MAX_BYTES ? JSON.parse(text) : undefined;
+		const text = await boundedText(request, BEACON_MAX_BYTES);
+		const parsed: unknown = text === undefined ? undefined : JSON.parse(text);
 		if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
 			body = parsed as Record<string, unknown>;
 			page = typeof body.u === "string" ? new URL(body.u) : undefined;

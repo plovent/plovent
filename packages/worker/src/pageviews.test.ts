@@ -366,6 +366,28 @@ describe("a page's view reported by its beacon", () => {
 		});
 	});
 
+	it("reads no further than a beacon's bound, whatever the request says of its length", async () => {
+		const { fetch, views } = deployment();
+		const endless = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				controller.enqueue(new Uint8Array(4096).fill(0x20));
+			},
+		});
+		const unbounded = new Request("https://shop.example.com/_p/v", {
+			method: "POST",
+			body: endless,
+			duplex: "half",
+		} as RequestInit);
+		Object.defineProperty(unbounded, "cf", { value: {} });
+		expect((await handle(unbounded, () => html(), options(fetch))).status).toBe(400);
+		const declared = beacon({ u: "https://shop.example.com/" }, undefined, {
+			"content-length": "100000",
+		});
+		expect((await handle(declared, () => html(), options(fetch))).status).toBe(400);
+		await settle();
+		expect(views()).toHaveLength(0);
+	});
+
 	it("takes it at the site's own first-party path", async () => {
 		const { fetch, views } = deployment();
 		const response = await handle(
