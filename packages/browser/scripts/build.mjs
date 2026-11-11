@@ -44,6 +44,12 @@
  *                                   nothing else, in under a kilobyte
  *   on-demand .mjs/.cjs             `sessionReplay`, whose entry is a chunk loaded
  *                                   only where the project records sessions
+ *   plovent-beacon.min.js           the beacon as a page's own <script> tag
+ *                                   (src/beacon-tag.ts), reporting beside itself
+ *                                   with its tag's `data-token`
+ *   beacon-script .mjs/.cjs         that script as text, `beaconScript`, for a
+ *                                   server to serve (the deployment's
+ *                                   `/posthog/beacon.js`)
  *   plovent-browser.min.js          one minified script for a <script> tag,
  *                                   which sets `window.plovent` (src/script.ts):
  *                                   the client, and `errors`, `flags`,
@@ -62,7 +68,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -179,6 +185,26 @@ await esbuild.build({
 	minify: true,
 	plugins: [besideTheScript],
 });
+// The beacon as a page's own script tag; and as text, for the deployment to serve it.
+await esbuild.build({
+	...shared,
+	entryPoints: [path.join(ROOT, "src", "beacon-tag.ts")],
+	outfile: path.join(DIST, "plovent-beacon.min.js"),
+	format: "iife",
+	minify: true,
+});
+const beaconTag = JSON.stringify(
+	readFileSync(path.join(DIST, "plovent-beacon.min.js"), "utf8").trim(),
+);
+writeFileSync(path.join(DIST, "beacon-script.mjs"), `export const beaconScript = ${beaconTag};\n`);
+writeFileSync(
+	path.join(DIST, "beacon-script.cjs"),
+	`"use strict";\nexports.beaconScript = ${beaconTag};\n`,
+);
+writeFileSync(
+	path.join(DIST, "beacon-script.d.ts"),
+	"/** The beacon as a page's own script tag, `plovent-beacon.min.js`: for a server to serve. */\nexport declare const beaconScript: string;\n",
+);
 for (const [source, file] of Object.entries(BESIDE)) {
 	await esbuild.build({
 		...shared,
@@ -199,7 +225,7 @@ const size = (file) => {
 };
 console.log(`Built @plovent/browser ${version}`);
 // The one script, and the modules beside it, each loaded only when a page installs or uses it.
-for (const file of ["plovent-browser.min.js", ...Object.values(BESIDE)]) {
+for (const file of ["plovent-browser.min.js", "plovent-beacon.min.js", ...Object.values(BESIDE)]) {
 	console.log(`  ${size(file)}`);
 }
 // The ES modules' entries, and the chunks they import dynamically: the recorder and its parts,

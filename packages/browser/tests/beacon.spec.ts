@@ -45,7 +45,7 @@ describe("a page's views, reported to the site's server", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("reports the page as it loads: its URL, referrer, title, screen and viewport", () => {
+	it("reports the page as it loads: its URL, referrer, title, time zone, screen and viewport", () => {
 		const reported = beacons();
 		restore = reported.restore;
 		stop = pageviewBeacon();
@@ -56,10 +56,20 @@ describe("a page's views, reported to the site's server", () => {
 					u: `${location.origin}/start`,
 					r: document.referrer,
 					t: "Start",
+					z: Intl.DateTimeFormat().resolvedOptions().timeZone,
 					s: [screen.width, screen.height],
 					v: [innerWidth, innerHeight],
 				},
 			},
+		]);
+	});
+
+	it("names the project where given a token, for the deployment to record it by", () => {
+		const reported = beacons();
+		restore = reported.restore;
+		stop = pageviewBeacon({ path: "https://shop.example/_p/v", token: "phc_shop" });
+		expect(reported.sent).toEqual([
+			{ path: "https://shop.example/_p/v", body: expect.objectContaining({ k: "phc_shop" }) },
 		]);
 	});
 
@@ -142,6 +152,54 @@ describe("a page's views, reported to the site's server", () => {
 			expect(reported.sent).toHaveLength(0);
 		} finally {
 			Object.defineProperty(navigator, "webdriver", { configurable: true, value: false });
+		}
+	});
+
+	it("as a script tag, reports beside itself, with its tag's token", async () => {
+		const reported = beacons();
+		restore = reported.restore;
+		const tag = document.createElement("script");
+		tag.src = "https://shop.example/_p/beacon.js?v=1";
+		tag.dataset.token = "phc_tagged";
+		Object.defineProperty(document, "currentScript", { configurable: true, value: tag });
+		const push = history.pushState;
+		const replace = history.replaceState;
+		try {
+			vi.resetModules();
+			await import("../src/beacon-tag.ts");
+			expect(reported.sent).toEqual([
+				{
+					path: "https://shop.example/_p/v",
+					body: expect.objectContaining({ k: "phc_tagged", u: `${location.origin}/start` }),
+				},
+			]);
+		} finally {
+			Object.defineProperty(document, "currentScript", { configurable: true, value: null });
+			// The tag's beacon runs for good: history put back as it was for the tests after.
+			history.pushState = push;
+			history.replaceState = replace;
+		}
+	});
+
+	it("as a script tag with no token, reports to the site's own server, naming no project", async () => {
+		const reported = beacons();
+		restore = reported.restore;
+		const tag = document.createElement("script");
+		tag.src = `${location.origin}/stats/beacon.js`;
+		Object.defineProperty(document, "currentScript", { configurable: true, value: tag });
+		const push = history.pushState;
+		const replace = history.replaceState;
+		try {
+			vi.resetModules();
+			await import("../src/beacon-tag.ts");
+			expect(reported.sent).toHaveLength(1);
+			expect(reported.sent[0]?.path).toBe(`${location.origin}/stats/v`);
+			expect(reported.sent[0]?.body).not.toHaveProperty("k");
+		} finally {
+			Object.defineProperty(document, "currentScript", { configurable: true, value: null });
+			// The tag's beacon runs for good: history put back as it was for the tests after.
+			history.pushState = push;
+			history.replaceState = replace;
 		}
 	});
 

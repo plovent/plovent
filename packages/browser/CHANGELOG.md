@@ -24,6 +24,10 @@ The first release.
   as the web context names them, for a server that records page views itself.
 - **A page-view beacon** (`./beacon`, `pageviewBeacon`), under a kilobyte: a page's views, and
   nothing else, reported to the site's own server, single-page navigations and the back-forward
-  cache included.
+  cache included; or, with the project's `token`, to the deployment, for a site with no server
+  of its own. Each names the browser's time zone. Its own script tag,
+  `dist/plovent-beacon.min.js` (`<script defer src="/_p/beacon.js" data-token="phc_…">`), and
+  that script as text for a server to serve (`./beacon-script`); `readBeacon` and `oneSite` in
+  `./page-view`, for the server that records its views.
 - **Replay on demand** (`./on-demand`, `sessionReplay`): its entry loaded only where the
   project records sessions, about 1 KB at page load in its place.

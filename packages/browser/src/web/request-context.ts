@@ -21,6 +21,10 @@
  * which a few browsers are told apart less well (desktop Brave reads as
  * Chrome). A cookie's click id (LinkedIn's `li_fat_id`) is not read either,
  * as the client reads none while capture is cookieless.
+ *
+ * And what a page's beacon (`@plovent/browser/beacon`) reports, read for the
+ * server that records its views (`readBeacon`): the site's own, or the
+ * deployment; the page's own screen, viewport and time zone among it.
  */
 
 import { CAMPAIGN_PARAMS } from "./event-properties.ts";
@@ -138,4 +142,92 @@ export function pageViewProperties(page: PageRequest): Record<string, unknown> {
 	});
 	if (typeof page.title === "string") properties.title = page.title;
 	return properties;
+}
+
+/** The most of a page's beacon a server reads: its page's URL, referrer and title are no more. */
+export const BEACON_MAX_BYTES = 16_384;
+
+/** The longest title a beacon's view keeps. */
+const TITLE_MAX = 1000;
+
+/** A page's view as its beacon reports it (`@plovent/browser/beacon`), read by the server that records it. */
+export interface BeaconView {
+	/**
+	 * The project's token, where the beacon names one (its script tag's
+	 * `data-token`): what a server taking several projects' views goes by. A
+	 * site's own server records its own project's.
+	 */
+	readonly token: string | undefined;
+	/** The page's URL: http or https. */
+	readonly url: URL;
+	/** The page's referrer, `document.referrer`: empty for none. */
+	readonly referrer: string;
+	/** The page's title, `document.title`. */
+	readonly title: string | undefined;
+	/** The browser's time zone, as the browser library's `$timezone` names it. */
+	readonly timezone: string | undefined;
+	/** What only the page measures: its screen and viewport, as the web context names them. */
+	readonly measured: Readonly<Record<string, number>>;
+}
+
+/** A screen's or viewport's side in CSS pixels, where it is one. */
+const side = (value: unknown): number | undefined =>
+	typeof value === "number" && Number.isInteger(value) && value > 0 && value < 100_000
+		? value
+		: undefined;
+
+/** A project token, as a beacon may carry one: printable ASCII, no space, short. */
+const TOKEN = /^[\x21-\x7e]{1,200}$/u;
+
+/** An IANA time zone's name, as `Intl` gives one: `Europe/Paris`, `America/Argentina/Buenos_Aires`, `UTC`. */
+const TIME_ZONE = /^[A-Za-z0-9_+\-/]{1,64}$/u;
+
+/**
+ * A beacon's body, as `pageviewBeacon` sends it, read: undefined for one
+ * that is no beacon's, whose page is no http or https URL. What else it
+ * says that is not what it should be is left out.
+ */
+export function readBeacon(text: string): BeaconView | undefined {
+	let body: Record<string, unknown>;
+	let url: URL;
+	try {
+		const parsed: unknown = JSON.parse(text);
+		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
+		body = parsed as Record<string, unknown>;
+		if (typeof body.u !== "string") return undefined;
+		url = new URL(body.u);
+	} catch {
+		return undefined;
+	}
+	if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+	const measured: Record<string, number> = {};
+	const [screenWidth, screenHeight] = Array.isArray(body.s) ? (body.s as unknown[]) : [];
+	const [viewportWidth, viewportHeight] = Array.isArray(body.v) ? (body.v as unknown[]) : [];
+	for (const [name, value] of [
+		["$screen_width", screenWidth],
+		["$screen_height", screenHeight],
+		["$viewport_width", viewportWidth],
+		["$viewport_height", viewportHeight],
+	] as const) {
+		const measure = side(value);
+		if (measure !== undefined) measured[name] = measure;
+	}
+	return {
+		token: typeof body.k === "string" && TOKEN.test(body.k) ? body.k : undefined,
+		url,
+		referrer: typeof body.r === "string" ? body.r : "",
+		title: typeof body.t === "string" ? body.t.slice(0, TITLE_MAX) : undefined,
+		timezone: typeof body.z === "string" && TIME_ZONE.test(body.z) ? body.z : undefined,
+		measured,
+	};
+}
+
+/**
+ * Whether two hosts are one site's: the same, or the same but for one's
+ * `www.`. A beacon's page and where it reported to, or the page that sent it
+ * (`Origin`), are held to it.
+ */
+export function oneSite(host: string, other: string): boolean {
+	const bare = (name: string) => name.toLowerCase().replace(/^www\./u, "");
+	return bare(host) === bare(other);
 }

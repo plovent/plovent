@@ -116,6 +116,11 @@
       "import": "./dist/page-view.mjs",
       "require": "./dist/page-view.cjs"
     },
+    "./beacon-script": {
+      "types": "./dist/beacon-script.d.ts",
+      "import": "./dist/beacon-script.mjs",
+      "require": "./dist/beacon-script.cjs"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {

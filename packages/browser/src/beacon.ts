@@ -1,11 +1,13 @@
 /**
  * `@plovent/browser/beacon`: a page's views, and nothing else, reported to
- * the site's own server, which records each as a cookieless `$pageview`
- * (`@plovent/worker`'s `pageviews: "beacon"`). Under a kilobyte, for a site
- * that wants its web analytics and no more: no client, no storage, no
- * cookie, no id of any kind. The server works out who the visitor is for the
- * day from their address and user agent, as for the browser library's
- * cookieless events.
+ * the site's own server (`@plovent/worker`'s `pageviews: "beacon"`), or to
+ * the deployment, as its `/posthog/v`, which a site serves from its own
+ * domain as `/_p/v` (the capture Worker "Serve capture from your domain" on
+ * /start puts there, or a proxy); either records each as a cookieless
+ * `$pageview`. Under a kilobyte, for a site that wants its web analytics and
+ * no more: no client, no storage, no cookie, no id of any kind. The server
+ * works out who the visitor is for the day from their address and user
+ * agent, as for the browser library's cookieless events.
  *
  * A view is reported:
  * - as the page loads, or, for a page prerendered in case it was shown,
@@ -18,15 +20,22 @@
  *
  * Each names the page's URL, its referrer (`document.referrer`, which a
  * single-page app's own navigations keep, as the web context's tab does),
- * its title, and the screen and viewport, sent with `navigator.sendBeacon`,
+ * its title, the browser's time zone, the screen and viewport, and the
+ * project's token where one is given, sent with `navigator.sendBeacon`,
  * else a `keepalive` fetch. A browser driven by automation
  * (`navigator.webdriver`) reports nothing, as the browser library's bot
  * filter sends nothing for it.
  */
 
 export interface BeaconOptions {
-	/** Where the site's server takes page views: its first-party path's `/v`. Default `/_p/v`. */
+	/** Where page views go: the first-party path's `/v`, or a URL. Default `/_p/v`. */
 	readonly path?: string;
+	/**
+	 * The project's token, sent with each view: what the deployment, which
+	 * takes several projects' views, records it by. A site's own server
+	 * records its own project's, whatever a view names.
+	 */
+	readonly token?: string | undefined;
 }
 
 /** How long after a single-page app's navigation its view is reported, so its new title is read. */
@@ -47,10 +56,13 @@ export function pageviewBeacon(options: BeaconOptions = {}): () => void {
 	const report = (): void => {
 		if (reported === location.pathname) return;
 		reported = location.pathname;
+		// What is undefined, a token not given, JSON leaves out.
 		const body = JSON.stringify({
+			k: options.token,
 			u: location.href,
 			r: document.referrer,
 			t: document.title,
+			z: Intl.DateTimeFormat().resolvedOptions().timeZone,
 			s: [page.screen.width, page.screen.height],
 			v: [page.innerWidth, page.innerHeight],
 		});

@@ -12,7 +12,13 @@ import {
 	getSearchInfo,
 } from "../../src/web/event-properties.ts";
 import { globals } from "../../src/web/globals.ts";
-import { languageOf, pageViewProperties } from "../../src/web/request-context.ts";
+import {
+	BEACON_MAX_BYTES,
+	languageOf,
+	oneSite,
+	pageViewProperties,
+	readBeacon,
+} from "../../src/web/request-context.ts";
 
 const CHROME_MAC =
 	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -138,5 +144,84 @@ describe("a page view's properties from its request", () => {
 		expect(languageOf("*")).toBeUndefined();
 		expect(languageOf("")).toBeUndefined();
 		expect(languageOf(null)).toBeUndefined();
+	});
+});
+
+describe("a page's beacon, as the server that records it reads it", () => {
+	const sent = (body: Record<string, unknown>) => JSON.stringify(body);
+
+	it("reads the page, its referrer, title, time zone, measures and the project it names", () => {
+		const view = readBeacon(
+			sent({
+				k: "phc_shop",
+				u: URL_WITH_CAMPAIGN,
+				r: GOOGLE_REFERRER,
+				t: "Pricing",
+				z: "America/Argentina/Buenos_Aires",
+				s: [1440, 900],
+				v: [1280, 720],
+			}),
+		);
+		expect(view).toEqual({
+			token: "phc_shop",
+			url: new URL(URL_WITH_CAMPAIGN),
+			referrer: GOOGLE_REFERRER,
+			title: "Pricing",
+			timezone: "America/Argentina/Buenos_Aires",
+			measured: {
+				$screen_width: 1440,
+				$screen_height: 900,
+				$viewport_width: 1280,
+				$viewport_height: 720,
+			},
+		});
+	});
+
+	it("names no project for a beacon that names none, and leaves out what is not what it should be", () => {
+		const view = readBeacon(
+			sent({
+				k: "has space",
+				u: "https://shop.example.com/",
+				r: 7,
+				t: "x".repeat(2000),
+				z: "<script>",
+				s: [0, -3],
+				v: ["1280", 1.5],
+			}),
+		);
+		expect(view).toMatchObject({
+			token: undefined,
+			referrer: "",
+			timezone: undefined,
+			measured: {},
+		});
+		expect(view?.title).toHaveLength(1000);
+		expect(readBeacon(sent({ u: "https://shop.example.com/" }))?.token).toBeUndefined();
+	});
+
+	it("is no beacon whose page is no http or https URL, or that is no JSON object", () => {
+		for (const text of [
+			"",
+			"null",
+			"[]",
+			"not json",
+			sent({}),
+			sent({ u: 3 }),
+			sent({ u: "not a url" }),
+			sent({ u: "javascript:alert(1)" }),
+			sent({ u: "file:///etc/passwd" }),
+		]) {
+			expect(readBeacon(text)).toBeUndefined();
+		}
+		expect(BEACON_MAX_BYTES).toBe(16_384);
+	});
+
+	it("holds a page and where it reported to to one site: the same host, but for www.", () => {
+		expect(oneSite("shop.example.com", "shop.example.com")).toBe(true);
+		expect(oneSite("www.shop.example.com", "shop.example.com")).toBe(true);
+		expect(oneSite("Shop.Example.com", "www.shop.example.com")).toBe(true);
+		expect(oneSite("blog.shop.example.com", "shop.example.com")).toBe(false);
+		expect(oneSite("shop.example.com:8443", "shop.example.com")).toBe(false);
+		expect(oneSite("evil.example", "shop.example.com")).toBe(false);
 	});
 });

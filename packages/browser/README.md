@@ -54,6 +54,15 @@ A CDN is a third party, which sees each visitor's address and which the
 deployment's privacy notice does not name; the same files served from the
 site itself keep it out.
 
+For page views alone, the beacon has a tag of its own, `plovent-beacon.min.js`
+(about 650 bytes gzipped), which a deployment serves as `/posthog/beacon.js`,
+and so a site's domain as `/_p/beacon.js` where its capture is served there.
+It reports each view beside itself, to `/_p/v`, for the project its tag names:
+
+```html
+<script defer src="/_p/beacon.js" data-token="phc_…"></script>
+```
+
 `apiHost` is required: the client sends nothing anywhere it was not told to.
 Its API is `@posthog/browser`'s, so code written for one runs on the other.
 The script, about 28 KB gzipped, carries the client, and `plovent.errors()`,
@@ -92,8 +101,9 @@ loaded, replay as waiting, and autocapture, heatmaps and dead clicks as off.
 | `@plovent/browser/consent`   | `<plovent-consent>`, the consent banner: `mountConsent()`, `openConsent()`. The client's `consentBanner()` loads it only where it is needed |
 | `@plovent/browser/privacy`   | The deployment's privacy notice: `fetchPrivacyNotice()`, and `noticeHtml()` to render it into a page; safe on a server |
 | `@plovent/browser/on-demand` | `sessionReplay()`, its entry loaded only where the project's remote config records sessions or the page asks it to record: for a page that installs replay whatever its project uses |
-| `@plovent/browser/beacon`    | `pageviewBeacon()`: a page's views, and nothing else, reported to the site's own server (`@plovent/worker`'s `pageviews: "beacon"`), in under a kilobyte |
-| `@plovent/browser/page-view` | `pageViewProperties()`: a page view's properties from the page's request, named as the web context names them, for a server that records page views itself (`@plovent/worker`'s `pageviews`); safe on a server |
+| `@plovent/browser/beacon`    | `pageviewBeacon()`: a page's views, and nothing else, reported to the site's own server (`@plovent/worker`'s `pageviews: "beacon"`) or, with the project's `token`, to the deployment (`/posthog/v`, a domain's `/_p/v`), in under a kilobyte |
+| `@plovent/browser/page-view` | `pageViewProperties()`: a page view's properties from the page's request, named as the web context names them, for a server that records page views itself (`@plovent/worker`'s `pageviews`); `readBeacon()`, a beacon's body read, and `oneSite()`; safe on a server |
+| `@plovent/browser/beacon-script` | `beaconScript`: the beacon as a page's own script tag, `plovent-beacon.min.js`, as text, for a server to serve it (the deployment's `/posthog/beacon.js`) |
 
 ## Session replay
 
