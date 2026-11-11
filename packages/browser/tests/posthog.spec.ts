@@ -596,6 +596,10 @@ describe("@posthog/browser core", () => {
 
 	it("uses the bounded sender retry budget before disposal purges undelivered work", async () => {
 		vi.useFakeTimers();
+		// Backoff's jitter at its midpoint: 3, 6 and 12 s before the fourth attempt, inside the
+		// 30 s a shutdown waits. At its far end the three waits pass 30 s, and the shutdown rightly
+		// ends first: unpinned, about one run in 400 saw three attempts.
+		const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
 		try {
 			const fetch = vi.fn<BrowserFetch>().mockResolvedValue(new Response("{}", { status: 503 }));
 			const posthog = await createPostHogWithAnalytics({
@@ -622,6 +626,7 @@ describe("@posthog/browser core", () => {
 			expect(fetch).toHaveBeenCalledTimes(4);
 			expect(disposalSettled).toBe(true);
 		} finally {
+			random.mockRestore();
 			vi.useRealTimers();
 		}
 	});
