@@ -393,6 +393,10 @@ a binding or with the proxy secret, and the page served whatever happens.
 the bootstrap written into a streamed page's head, under a CSP nonce,
 within its timeout, a page view's title read as its page streams past, a
 Worker's own handler around a page, and the attributes on a real span.
+`conformance/plovent-worker-pageviews.test.ts` records page views, as each
+page is served and as its beacon reports it, against Plovent's own router
+and ingest: each counted cookieless, one visitor and session across pages,
+and the same visitor as the browser library's cookieless events.
 `conformance/plovent-cloudflare-issues.test.ts` follows a signed-in
 visitor's anonymous id from a Cloudflare occurrence to their person, and
 through an erasure. `conformance/plovent-worker-bootstrap.test.ts` runs a
