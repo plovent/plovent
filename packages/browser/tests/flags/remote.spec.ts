@@ -177,6 +177,8 @@ describe("the flags' remote half", () => {
 	});
 
 	it("settles what waited as an error where it could not load", async () => {
+		// Real timers: nothing here waits on one, and the failed import is not held up by faked ones.
+		vi.useRealTimers();
 		failLoad = true;
 		const { FeatureFlagsCore } = await freshPage();
 		const error = vi.fn();

@@ -38,23 +38,17 @@ const summarizeCapture = (
 	messages: readonly AnalyticsMessage[],
 	outcomes: Readonly<Record<string, CaptureOutcome>>,
 ): CaptureSummary => {
-	const results: Record<string, CaptureOutcome> = {};
-	for (const [uuid, outcome] of Object.entries(outcomes)) {
-		Object.defineProperty(results, uuid, {
-			enumerable: true,
-			value: Object.freeze({ ...outcome }),
-		});
-	}
-	const persisted = messages.reduce((count, message) => {
-		const result = Object.hasOwn(outcomes, message.uuid)
-			? outcomes[message.uuid]?.result
-			: undefined;
-		return count + (result === "ok" || result === "warning" ? 1 : 0);
-	}, 0);
-	const submitted = messages.length;
-	const notPersisted = Math.max(0, submitted - persisted);
+	// Each result an own property, even for a UUID such as `__proto__`.
+	const results = Object.fromEntries(
+		Object.entries(outcomes).map(([uuid, outcome]) => [uuid, Object.freeze({ ...outcome })]),
+	);
+	const persisted = messages.filter(({ uuid }) => {
+		const result = Object.hasOwn(outcomes, uuid) ? outcomes[uuid]?.result : undefined;
+		return result === "ok" || result === "warning";
+	}).length;
+	const notPersisted = messages.length - persisted;
 	return Object.freeze({
-		submitted,
+		submitted: messages.length,
 		notPersisted,
 		allPersisted: notPersisted === 0,
 		results: Object.freeze(results),
@@ -65,62 +59,54 @@ const observeLifecycle = (
 	context: AnalyticsDeliveryContext,
 	setOnline: (online: boolean) => void,
 ): Disposable => {
-	let teardownEvent: "pagehide" | "unload" = "unload";
-	try {
-		if ("onpagehide" in globalThis) {
-			teardownEvent = "pagehide";
-		}
-	} catch {
-		// Unload remains the compatibility fallback.
-	}
-	const listeners: Array<[string, EventListener]> = [];
-	const invoke = (callback: () => void): void => {
-		try {
-			callback();
-		} catch (error) {
+	const listeners = (
+		[
+			[
+				"online",
+				() => {
+					setOnline(true);
+					context.retryNow();
+				},
+			],
+			[
+				"offline",
+				() => {
+					setOnline(false);
+					context.pause();
+				},
+			],
+			[
+				// Unload remains the fallback where there is no pagehide.
+				"onpagehide" in globalThis ? "pagehide" : "unload",
+				() => {
+					if (context.canRetry()) {
+						context.teardown(CAPTURE_V1_TEARDOWN_BUDGET_BYTES);
+					}
+				},
+			],
+		] as const
+	).map(([event, callback]): [string, () => void] => [
+		event,
+		() => {
 			try {
-				context.reportFailure(error);
-			} catch {
-				// Lifecycle failures must not escape into the host page.
+				callback();
+			} catch (error) {
+				try {
+					context.reportFailure(error);
+				} catch {
+					// Lifecycle failures must not escape into the host page.
+				}
 			}
-		}
-	};
-	const register = (event: string, listener: EventListener): void => {
-		try {
-			// oxlint-disable-next-line posthog-js/no-add-event-listener
-			globalThis.addEventListener(event, listener);
-			listeners.push([event, listener]);
-		} catch {
-			// Explicit flush and queue retention remain available without lifecycle events.
-		}
-	};
-	register("online", () =>
-		invoke(() => {
-			setOnline(true);
-			context.retryNow();
-		}),
-	);
-	register("offline", () =>
-		invoke(() => {
-			setOnline(false);
-			context.pause();
-		}),
-	);
-	register(teardownEvent, () =>
-		invoke(() => {
-			if (context.canRetry()) {
-				context.teardown(CAPTURE_V1_TEARDOWN_BUDGET_BYTES);
-			}
-		}),
-	);
+		},
+	]);
+	for (const [event, listener] of listeners) {
+		// oxlint-disable-next-line posthog-js/no-add-event-listener
+		globalThis.addEventListener?.(event, listener);
+	}
 	return {
 		dispose: () => {
 			for (const [event, listener] of listeners.splice(0)) {
-				try {
-					globalThis.removeEventListener(event, listener);
-				} catch {
-					// Listener cleanup is best effort.
-				}
+				globalThis.removeEventListener?.(event, listener);
 			}
 		},
 	};
@@ -145,37 +131,18 @@ export const createAnalyticsDelivery: AnalyticsDeliveryFactory = (
 		pause: () => lane.pause(),
 		teardown: (maxBytes) => lane.teardown(maxBytes),
 	};
-	let remoteConfigSubscription: Disposable | undefined;
-	let lifecycleSubscription: Disposable | undefined;
 	let compressionEnabled = false;
 	let online = true;
 	const immediateControllers = new Set<AbortController>();
 	const keepalive = new KeepaliveLedger();
-	const dispose = (): Promise<void> => {
-		const disposal = lane.dispose();
-		compressionEnabled = false;
-		online = true;
-		for (const controller of immediateControllers) {
-			try {
-				controller.abort();
-			} catch {
-				// The client delivery gate still prevents future retries.
-			}
-		}
-		immediateControllers.clear();
-		lifecycleSubscription?.dispose();
-		lifecycleSubscription = undefined;
-		remoteConfigSubscription?.dispose();
-		remoteConfigSubscription = undefined;
-		return disposal;
-	};
-	remoteConfigSubscription = client.onRemoteConfig((result) => {
+	const remoteConfigSubscription = client.onRemoteConfig((result) => {
 		try {
 			compressionEnabled = result.ok && result.config.supportedCompression.includes("gzip-js");
 		} catch {
 			compressionEnabled = false;
 		}
 	});
+	let lifecycleSubscription: Disposable | undefined;
 	try {
 		online = isOnline(context);
 		lifecycleSubscription = observeLifecycle(context, (value) => {
@@ -184,67 +151,48 @@ export const createAnalyticsDelivery: AnalyticsDeliveryFactory = (
 	} catch (error) {
 		context.reportFailure(error);
 	}
+	const send = (
+		messages: readonly AnalyticsMessage[],
+		canContinue: () => boolean,
+		signal: AbortSignal | undefined,
+	) =>
+		sendCaptureV1Batches(context.runtime, [...messages], context.libraryVersion, {
+			canRetry: () => canContinue() && context.canRetry() && online,
+			compressionEnabled,
+			keepalive,
+			...(signal ? { signal } : {}),
+		});
 	const delivery: AnalyticsDelivery = {
 		batchSize: CAPTURE_V1_MAX_BATCH_EVENTS,
 		flushAt: options.flushAt,
 		flushInterval: options.flushInterval,
 		canDeliver: () => !!context.runtime[2] && online && context.canRetry(),
-		async deliver(events, delivery) {
-			const canRetry = (): boolean => delivery.canContinue() && context.canRetry() && online;
-			if (!canRetry()) {
+		async deliver(events, { canContinue, signal }) {
+			if (!(canContinue() && context.canRetry() && online)) {
 				return { retry: events };
 			}
-			const result = await sendCaptureV1Batches(
-				context.runtime,
-				[...events],
-				context.libraryVersion,
-				{
-					canRetry,
-					compressionEnabled,
-					keepalive,
-					...(delivery.signal ? { signal: delivery.signal } : {}),
-				},
-			);
-			const retry = events.filter((event) => result.retryMessages.includes(event));
+			const result = await send(events, canContinue, signal);
 			if (result.error || result.statusCode >= 400) {
 				context.reportFailure(result.error ?? result.statusCode);
 			}
+			const retry = events.filter((event) => result.retryMessages.includes(event));
 			return retry.length ? { retry } : undefined;
 		},
 		async deliverImmediate(messages, immediateCanContinue) {
-			let controller: AbortController | undefined;
+			const controller = new AbortController();
+			immediateControllers.add(controller);
 			try {
-				controller = new AbortController();
-				immediateControllers.add(controller);
-			} catch {
-				// Delivery still observes consent and disposal before each retry.
-			}
-			try {
-				const canRetry = (): boolean =>
-					!controller?.signal.aborted &&
-					(immediateCanContinue?.() ?? true) &&
-					context.canRetry() &&
-					online;
-				const result = await sendCaptureV1Batches(
-					context.runtime,
-					[...messages],
-					context.libraryVersion,
-					{
-						canRetry,
-						compressionEnabled,
-						keepalive,
-						...(controller ? { signal: controller.signal } : {}),
-					},
+				const result = await send(
+					messages,
+					() => !controller.signal.aborted && (immediateCanContinue?.() ?? true),
+					controller.signal,
 				);
 				const summary = summarizeCapture(messages, result.outcomes);
-				if (result.terminalError !== undefined) {
-					return captureFailure(result.terminalError, summary);
-				}
-				return summary;
+				return result.terminalError === undefined
+					? summary
+					: captureFailure(result.terminalError, summary);
 			} finally {
-				if (controller) {
-					immediateControllers.delete(controller);
-				}
+				immediateControllers.delete(controller);
 			}
 		},
 		teardown(events, maxBytes) {
@@ -261,13 +209,30 @@ export const createAnalyticsDelivery: AnalyticsDeliveryFactory = (
 					onError: context.reportFailure,
 				},
 			);
-			if (result.overflow.length) {
+			const skipped = result.overflow.length;
+			if (skipped) {
 				context.reportWarning(
-					`Analytics teardown skipped ${result.overflow.length} event${result.overflow.length === 1 ? "" : "s"} outside the keepalive budget`,
+					`Analytics teardown skipped ${skipped} event${skipped === 1 ? "" : "s"} outside the keepalive budget`,
 				);
 			}
 		},
 	};
 	lane.attach(delivery);
-	return { flush: () => lane.flush(), deliverImmediate: delivery.deliverImmediate, dispose };
+	return {
+		flush: () => lane.flush(),
+		deliverImmediate: delivery.deliverImmediate,
+		dispose: () => {
+			const disposal = lane.dispose();
+			compressionEnabled = false;
+			online = true;
+			for (const controller of immediateControllers) {
+				controller.abort();
+			}
+			immediateControllers.clear();
+			lifecycleSubscription?.dispose();
+			lifecycleSubscription = undefined;
+			remoteConfigSubscription.dispose();
+			return disposal;
+		},
+	};
 };
