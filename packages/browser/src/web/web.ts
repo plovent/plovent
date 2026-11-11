@@ -5,7 +5,8 @@
  * - Every event carries the page, device and browser context of posthog-js's
  *   `getEventProperties`, the tab's campaign parameters, search keyword and
  *   referrer, the session's entry URL and referrer as `$session_entry_*`, and
- *   the current pageview's id.
+ *   the current pageview's id. The browser, system and device are named by
+ *   the deployment, from `$raw_user_agent` and the page's `$browser_hints`.
  * - A `$pageview` also carries the page's `title` and `$prev_pageview_*`:
  *   the previous page's path, how long it was viewed and how far it was
  *   scrolled.
@@ -174,7 +175,6 @@ export const webAnalytics = (options: WebAnalyticsOptions = {}): WebAnalyticsExt
 					...getEventProperties(
 						config.mask_personal_data_properties,
 						config.custom_personal_data_properties,
-						undefined,
 						config.disable_capture_url_hashes,
 					),
 					...tab.properties(),

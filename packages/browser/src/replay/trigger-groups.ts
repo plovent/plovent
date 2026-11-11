@@ -11,7 +11,10 @@
  * a part of the recorder of its own (parts.ts), loaded only where remote config
  * sends trigger groups, so that a project without them never downloads it.
  *
- * Changed for Plovent: as triggers.ts and strategies.ts are.
+ * Changed for Plovent: as triggers.ts and strategies.ts are. And a condition
+ * on the browser, system or device (`$browser`, `$os`, `$device_type` and the
+ * rest), which this client's events leave to the deployment to name, is
+ * matched against this page's, worked out here only where one asks.
  */
 
 import type {
@@ -22,6 +25,9 @@ import type {
 	Logger,
 } from "../common/index.ts";
 import { propertyComparisons } from "../errors/property-matching.ts";
+import { getBrowserHints } from "../web/event-properties.ts";
+import { globals } from "../web/globals.ts";
+import { USER_AGENT_PROPERTIES, userAgentProperties } from "../web/user-agent-properties.ts";
 import type { ReplayConfig } from "./config.ts";
 import { sampleOnProperty } from "./sampling.ts";
 import {
@@ -276,6 +282,18 @@ export function triggerGroupsMatchSessionRecordingStatus(
 // shared map-level matcher used by survey event filters.
 const NEGATIVE_OPERATORS: ReadonlySet<string> = new Set(["is_not", "not_icontains", "not_regex"]);
 
+/** The browser, system and device the deployment will name this page's events with. */
+function browserHere(): Record<string, unknown> {
+	const userAgent = globals.userAgent;
+	const screen = globals.window?.screen;
+	return userAgent
+		? userAgentProperties(userAgent, getBrowserHints() ?? {}, {
+				width: screen?.width,
+				height: screen?.height,
+			})
+		: {};
+}
+
 /**
  * Evaluate trigger property filters (WHERE clauses) against event and person properties.
  * All filters must match (implicit AND). Returns true if no filters are present.
@@ -289,9 +307,19 @@ export function matchTriggerPropertyFilters(
 		return true;
 	}
 
+	let named: Record<string, unknown> | undefined;
 	return filters.every((filter) => {
 		const source = filter.type === "person" ? personProperties : eventProperties;
-		const propertyValue = source?.[filter.key];
+		let propertyValue = source?.[filter.key];
+		// The browser, system and device are the deployment's to name: this page's, where a condition asks.
+		if (
+			propertyValue === undefined &&
+			filter.type !== "person" &&
+			USER_AGENT_PROPERTIES.has(filter.key)
+		) {
+			named ??= browserHere();
+			propertyValue = named[filter.key];
+		}
 		const operator = filter.operator || "exact";
 
 		// Missing or null property: for negative operators, absence counts as a

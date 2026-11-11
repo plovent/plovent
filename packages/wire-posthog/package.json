@@ -11,6 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@plovent/browser": "workspace:*",
     "@plovent/schema": "workspace:*"
   }
 }

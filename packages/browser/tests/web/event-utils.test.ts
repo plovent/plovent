@@ -2,11 +2,16 @@
 /*
  * Ported from PostHog (Apache-2.0, (c) PostHog Inc.), commit
  * dea3a53a4094c7bef72ab60f0e365a68000dfd75: posthog-js packages/browser/src/__tests__/utils/event-utils.test.ts.
+ *
+ * Changed for Plovent: the browser, system and device are the deployment's to
+ * name, from the page's user agent and hints, so they are read here as it
+ * reads them (`named`); and posthog-js's opt-in Google Search App detection,
+ * which this client never turned on, is not asked for.
  */
 
 import type { MockInstance } from "vitest";
 import {
-	getBrowserDetectionHints,
+	getBrowserHints,
 	getBrowserLanguage,
 	getBrowserLanguagePrefix,
 	getEventProperties,
@@ -15,6 +20,18 @@ import {
 } from "../../src/web/event-properties.ts";
 import { globals } from "../../src/web/globals.ts";
 import { isUndefined } from "../../src/web/helpers.ts";
+import { userAgentProperties } from "../../src/web/user-agent-properties.ts";
+
+/** A page's event as the deployment names it: its browser, system and device from its user agent and hints. */
+const named = (properties: Record<string, any>): Record<string, any> => ({
+	...properties,
+	...(properties["$raw_user_agent"]
+		? userAgentProperties(properties["$raw_user_agent"], properties["$browser_hints"] ?? {}, {
+				width: properties["$screen_width"],
+				height: properties["$screen_height"],
+			})
+		: {}),
+});
 
 describe(`event-utils`, () => {
 	afterEach(() => vi.restoreAllMocks());
@@ -74,7 +91,7 @@ describe(`event-utils`, () => {
 				vi.spyOn(globals, "location", "get").mockReturnValue({
 					href: "https://www.example.com/path?gclid=12345#section",
 				} as Location);
-				const properties = getEventProperties(false, undefined, undefined, disableCaptureUrlHashes);
+				const properties = getEventProperties(false, undefined, disableCaptureUrlHashes);
 				expect(properties["$current_url"]).toEqual(expectedUrl);
 			},
 		);
@@ -97,9 +114,15 @@ describe(`event-utils`, () => {
 			[androidUA + " LinkedInApp/2.295.106", "LinkedIn", "2.295.106", undefined, "Chrome", 120],
 			[androidUA + " [LinkedInApp]", "LinkedIn", undefined, undefined, "Chrome", 120],
 			[androidUA + " [FBAN/FB4A;FBAV/440.0.0;]", "Facebook", "440.0.0", undefined, "Chrome", 120],
-			[iosUA + " [FBIOS;FBAV/440.0.0;]", "Facebook", "440.0.0", undefined, "Facebook Mobile", null],
-			[androidUA + " GSA/315.0.1", "Google", "315.0.1", false, "Chrome", 120],
-			[androidUA + " GSA/315.0.1", "Google", "315.0.1", true, "Google Search App", 315],
+			[
+				iosUA + " [FBIOS;FBAV/440.0.0;]",
+				"Facebook",
+				"440.0.0",
+				undefined,
+				"Facebook Mobile",
+				undefined,
+			],
+			[androidUA + " GSA/315.0.1", "Google", "315.0.1", undefined, "Chrome", 120],
 			[
 				androidUA + " musical_ly_2022803040 app_version/28.3.4",
 				"TikTok",
@@ -120,9 +143,9 @@ describe(`event-utils`, () => {
 			],
 		])(
 			"adds app properties for %s without changing browser attribution",
-			(ua, app, version, gsa, browser, browserVersion) => {
+			(ua, app, version, _gsa, browser, browserVersion) => {
 				vi.spyOn(globals, "userAgent", "get").mockReturnValue(ua);
-				const properties = getEventProperties(false, undefined, gsa);
+				const properties = named(getEventProperties());
 				expect(properties["$webview_app"]).toBe(app);
 				if (version) {
 					expect(properties["$webview_app_version"]).toBe(version);
@@ -138,7 +161,7 @@ describe(`event-utils`, () => {
 			"omits unknown app properties for %s",
 			(ua) => {
 				vi.spyOn(globals, "userAgent", "get").mockReturnValue(ua);
-				const properties = getEventProperties();
+				const properties = named(getEventProperties());
 				expect(properties).not.toHaveProperty("$webview_app");
 				expect(properties).not.toHaveProperty("$webview_app_version");
 			},
@@ -211,7 +234,7 @@ describe(`event-utils`, () => {
 			mockNavigator({ platform: "Android" }, 5);
 			mockScreen(1280, 800);
 
-			const properties = getEventProperties();
+			const properties = named(getEventProperties());
 			expect(properties["$device_type"]).toBe("Tablet");
 		});
 
@@ -219,7 +242,7 @@ describe(`event-utils`, () => {
 			mockNavigator({ platform: "Android" }, 5);
 			mockScreen(412, 915);
 
-			const properties = getEventProperties();
+			const properties = named(getEventProperties());
 			expect(properties["$device_type"]).toBe("Mobile");
 		});
 
@@ -228,33 +251,33 @@ describe(`event-utils`, () => {
 			// 1200x800 physical pixels at 2x DPR = 600x400 dp, short side 400dp = phone
 			mockScreen(1200, 800, 2);
 
-			const properties = getEventProperties();
+			const properties = named(getEventProperties());
 			expect(properties["$device_type"]).toBe("Mobile");
 		});
 
 		it("should remain Desktop when Client Hints platform is not Android", () => {
 			mockNavigator({ platform: "Linux" }, 0);
 
-			const properties = getEventProperties();
+			const properties = named(getEventProperties());
 			expect(properties["$device_type"]).toBe("Desktop");
 		});
 
 		it("should remain Desktop when maxTouchPoints is 0", () => {
 			mockNavigator({ platform: "Android" }, 0);
 
-			const properties = getEventProperties();
+			const properties = named(getEventProperties());
 			expect(properties["$device_type"]).toBe("Desktop");
 		});
 
 		it("should remain Desktop when userAgentData is unavailable", () => {
 			mockNavigator(undefined, 5);
 
-			const properties = getEventProperties();
+			const properties = named(getEventProperties());
 			expect(properties["$device_type"]).toBe("Desktop");
 		});
 	});
 
-	describe("getBrowserDetectionHints", () => {
+	describe("getBrowserHints", () => {
 		const originalBrave = Object.getOwnPropertyDescriptor(window.navigator, "brave");
 
 		afterEach(() => {
@@ -265,9 +288,9 @@ describe(`event-utils`, () => {
 			}
 		});
 
-		it("returns empty hints when navigator.brave is absent", () => {
+		it("says nothing of Brave when navigator.brave is absent", () => {
 			delete (window.navigator as any).brave;
-			expect(getBrowserDetectionHints()).toEqual({});
+			expect(getBrowserHints()?.brave).toBeUndefined();
 		});
 
 		it("flags brave when navigator.brave exists", () => {
@@ -275,7 +298,7 @@ describe(`event-utils`, () => {
 				value: { isBrave: () => Promise.resolve(true) },
 				configurable: true,
 			});
-			expect(getBrowserDetectionHints()).toEqual({ brave: true });
+			expect(getBrowserHints()).toMatchObject({ brave: true });
 		});
 	});
 
@@ -298,16 +321,16 @@ describe(`event-utils`, () => {
 
 		it("reports $browser as Brave when navigator.brave exists, even on a Chrome UA", () => {
 			Object.defineProperty(window.navigator, "brave", { value: {}, configurable: true });
-			const properties = getEventProperties();
+			const properties = named(getEventProperties());
 			expect(properties["$browser"]).toBe("Brave");
-			// Desktop Brave has no UA version marker, so honest null beats a
-			// Chrome version stamped under `Brave`.
-			expect(properties["$browser_version"]).toBeNull();
+			// Desktop Brave has no UA version marker, so none beats a Chrome
+			// version stamped under `Brave`.
+			expect(properties).not.toHaveProperty("$browser_version");
 		});
 
 		it("reports $browser as Chrome when navigator.brave is absent", () => {
 			delete (window.navigator as any).brave;
-			const properties = getEventProperties();
+			const properties = named(getEventProperties());
 			expect(properties["$browser"]).toBe("Chrome");
 			expect(properties["$browser_version"]).toBe(120.0);
 		});

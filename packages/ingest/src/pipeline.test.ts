@@ -2066,3 +2066,41 @@ describe("a project sampling its visitors past its budget", () => {
 		expect(emitted.every((event) => event.sample_interval === null)).toBe(true);
 	});
 });
+
+describe("the browser, system and device Plovent's browser client leaves to the deployment", () => {
+	const CHROME_MAC =
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
+	it("are named from its user agent and hints before anything reads the event, and the hints never kept", async () => {
+		const ctx = deps();
+		await ingest(
+			payload([
+				pageview("a", {
+					$raw_user_agent: CHROME_MAC,
+					$browser_hints: { vendor: "Google Inc." },
+					$screen_width: 1440,
+					$screen_height: 900,
+				}),
+			]),
+			ctx.deps,
+		);
+		const [stored] = ctx.emitted;
+		expect(stored).toMatchObject({ browser: "Chrome", os: "Mac OS X", device_type: "Desktop" });
+		const properties = JSON.parse(stored?.properties ?? "{}") as Record<string, unknown>;
+		expect(properties).toMatchObject({ $browser_version: 120, $os_version: "10.15.7" });
+		expect(properties).not.toHaveProperty("$browser_hints");
+		// Copied onto the person, as PostHog copies a page's browser.
+		const ops = ctx.people.calls[0]?.steps[0]?.ops;
+		expect(ops?.set).toMatchObject({ $browser: "Chrome", $os: "Mac OS X" });
+		expect(ops?.set_once).toMatchObject({ $initial_browser: "Chrome", $initial_os: "Mac OS X" });
+	});
+
+	it("keeps what an event names of itself, as posthog-js's do", async () => {
+		const ctx = deps();
+		await ingest(
+			payload([pageview("a", { $raw_user_agent: CHROME_MAC, $browser: "Safari", $os: "iOS" })]),
+			ctx.deps,
+		);
+		expect(ctx.emitted[0]).toMatchObject({ browser: "Safari", os: "iOS" });
+	});
+});

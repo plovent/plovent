@@ -18,6 +18,7 @@ import {
 	oneSite,
 	pageViewProperties,
 	readBeacon,
+	userAgentProperties,
 } from "../../src/web/request-context.ts";
 
 const CHROME_MAC =
@@ -59,8 +60,14 @@ describe("a page view's properties from its request", () => {
 	it("names the page, browser, system and device as the web context does", () => {
 		for (const userAgent of [CHROME_MAC, IPHONE_INSTAGRAM]) {
 			onPage(URL_WITH_CAMPAIGN, GOOGLE_REFERRER, userAgent);
+			const page = getEventProperties();
 			const fromPage = {
-				...getEventProperties(),
+				...page,
+				// The browser, system and device, as the deployment names a page's events.
+				...userAgentProperties(page.$raw_user_agent, page.$browser_hints ?? {}, {
+					width: page.$screen_width,
+					height: page.$screen_height,
+				}),
 				...getCampaignParams(undefined, false, undefined, false),
 				...getSearchInfo(),
 				...getReferrerInfo(),

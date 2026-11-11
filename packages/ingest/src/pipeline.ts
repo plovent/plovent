@@ -35,6 +35,7 @@ import {
 	personStep,
 	type WireEvent,
 	type WirePayload,
+	withBrowserNamed,
 	withoutPersonProcessing,
 	withoutPersonUpdates,
 } from "@plovent/wire-posthog";
@@ -278,7 +279,11 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 	// had asked for no person, before anything else looks at it — PostHog
 	// applies the same rewrite in preprocessing.
 	const optedOut = tenant.person_processing_opt_out === true;
-	const given = optedOut ? payload.events.map(withoutPersonProcessing) : payload.events;
+	// The browser, system and device Plovent's browser client leaves to the
+	// deployment, named from its user agent and hints before anything reads the
+	// event: cookieless mode removes the user agent once it has hashed it.
+	const named = payload.events.map(withBrowserNamed);
+	const given = optedOut ? named.map(withoutPersonProcessing) : named;
 	const stepOptions = { lastSeen: tenant.person_last_seen_at_enabled === true };
 
 	const touchesBefore = deps.people.touches;

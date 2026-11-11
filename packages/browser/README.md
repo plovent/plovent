@@ -10,10 +10,13 @@ The port adds what a website needs and `@posthog/browser` leaves out, taken
 from posthog-js:
 
 - every event carries posthog-js's page, device and browser context
-  (`$current_url`, `$host`, `$pathname`, `$browser`, `$os`, `$device_type`,
-  `$screen_*`, `$viewport_*`, `$timezone`, `$browser_language`, …), the tab's
-  referrer, search keyword and campaign parameters, and the session's
-  `$session_entry_*`;
+  (`$current_url`, `$host`, `$pathname`, `$screen_*`, `$viewport_*`,
+  `$timezone`, `$browser_language`, …), the tab's referrer, search keyword and
+  campaign parameters, and the session's `$session_entry_*`. The browser,
+  system and device (`$browser`, `$os`, `$device_type` and the rest) are left
+  to the deployment, which names them from `$raw_user_agent` and the few
+  hints only the page knows (`$browser_hints`: `navigator.vendor`, Brave, and
+  an Android tablet's touch points), so no page carries the 5 KB of detection;
 - a `$pageview` carries its `title` and the previous page's `$prev_pageview_*`,
   and a single-page app's navigation is a `$pageview`
   (`capturePageview: 'history_change'`, the default);

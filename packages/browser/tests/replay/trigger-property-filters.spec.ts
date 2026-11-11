@@ -14,6 +14,10 @@
 
 import { propertyComparisons } from "../../src/errors/property-matching.ts";
 import { matchTriggerPropertyFilters } from "../../src/replay/trigger-groups.ts";
+import { globals } from "../../src/web/globals.ts";
+
+const CHROME_MAC =
+	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
 describe("property utils", () => {
 	describe("propertyComparisons", () => {
@@ -73,6 +77,40 @@ describe("property utils", () => {
 					undefined,
 				),
 			).toBe(false);
+		});
+
+		it("matches the browser, system and device against this page's, which its events leave to the deployment", () => {
+			vi.spyOn(globals, "userAgent", "get").mockReturnValue(CHROME_MAC);
+			try {
+				expect(
+					matchTriggerPropertyFilters(
+						[
+							{ key: "$browser", value: "Chrome", operator: "exact" },
+							{ key: "$os", value: "Mac OS X", operator: "exact" },
+							{ key: "$device_type", value: "Desktop", operator: "exact" },
+						],
+						{ $current_url: "https://example.com/" },
+						undefined,
+					),
+				).toBe(true);
+				expect(
+					matchTriggerPropertyFilters(
+						[{ key: "$browser", value: "Safari", operator: "exact" }],
+						{},
+						undefined,
+					),
+				).toBe(false);
+				// What an event names of itself still wins.
+				expect(
+					matchTriggerPropertyFilters(
+						[{ key: "$browser", value: "Safari", operator: "exact" }],
+						{ $browser: "Safari" },
+						undefined,
+					),
+				).toBe(true);
+			} finally {
+				vi.restoreAllMocks();
+			}
 		});
 
 		it("can match person properties", () => {

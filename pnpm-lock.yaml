@@ -1530,6 +1530,9 @@ importers:
 
   packages/wire-posthog:
     dependencies:
+      '@plovent/browser':
+        specifier: workspace:*
+        version: link:../browser
       '@plovent/schema':
         specifier: workspace:*
         version: link:../schema

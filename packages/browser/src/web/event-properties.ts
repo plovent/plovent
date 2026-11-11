@@ -9,28 +9,15 @@
  * names the library in the PostHog-Sdk-Info header, which the server puts on
  * every event, and every event has its own uuid and timestamp. The initial
  * person props posthog-js derives from the same information are not sent yet.
+ * Nor are the browser, system and device: the deployment names them from the
+ * user agent and the page's hints (`getBrowserHints`), so no page carries the
+ * detection (user-agent-properties.ts).
  */
 
 import { globals } from "./globals.ts";
-import {
-	each,
-	extend,
-	isNull,
-	isUndefined,
-	stripEmptyProperties,
-	stripUrlHash,
-} from "./helpers.ts";
+import { each, extend, isNull, stripEmptyProperties, stripUrlHash } from "./helpers.ts";
 import { convertToURL, getCookieValue, getQueryParam, maskQueryParams } from "./request-utils.ts";
-import {
-	type BrowserDetectionHints,
-	type BrowserDetectionOptions,
-	detectBrowser,
-	detectBrowserVersion,
-	detectDevice,
-	detectDeviceType,
-	detectOS,
-} from "./user-agent.ts";
-import { detectWebviewApp } from "./webview-app.ts";
+import { BROWSER_HINTS, type BrowserHints } from "./browser-hints.ts";
 
 const URL_REGEX_PREFIX = "https?://(.*)";
 
@@ -275,68 +262,58 @@ export function getTimezoneOffset(): number | undefined {
  * Chromium-based and exposes `navigator.brave` rather than a UA marker. (Brave
  * on iOS is picked up by its `Brave/` UA marker, so it needs no hint.)
  */
-export function getBrowserDetectionHints(): BrowserDetectionHints {
-	const nav = globals.navigator as Record<string, any> | undefined;
-	return nav?.brave ? { brave: true } : {};
+/**
+ * What the page can tell of its browser that its user agent does not say
+ * (`BrowserHints`), for the deployment to name the browser, system and device
+ * by: `navigator.vendor`, Brave's `navigator.brave`, and for Android, whose
+ * tablets can ask for desktop sites, Client Hints' platform with the touch
+ * points and pixel ratio. Undefined where the page has none of them.
+ */
+export function getBrowserHints(): BrowserHints | undefined {
+	const navigator = globals.navigator as (Navigator & Record<string, any>) | undefined;
+	if (!navigator) {
+		return undefined;
+	}
+	const hints: { -readonly [Key in keyof BrowserHints]: BrowserHints[Key] } = {};
+	if (navigator.vendor) {
+		hints.vendor = String(navigator.vendor);
+	}
+	if (navigator.brave) {
+		hints.brave = true;
+	}
+	if (navigator.userAgentData?.platform === "Android") {
+		hints.platform = "Android";
+		hints.touch = navigator.maxTouchPoints;
+		const dpr = globals.window?.devicePixelRatio;
+		if (dpr !== undefined) {
+			hints.dpr = dpr;
+		}
+	}
+	return Object.keys(hints).length > 0 ? hints : undefined;
 }
 
-/** The page, device and browser context posthog-js puts on every event. */
+/**
+ * The page, device and browser context posthog-js puts on every event, but
+ * for the browser, system and device, which the deployment names from
+ * `$raw_user_agent` and the page's `$browser_hints` (user-agent-properties.ts).
+ */
 export function getEventProperties(
 	maskPersonalDataProperties?: boolean,
 	customPersonalDataProperties?: string[],
-	detectGoogleSearchApp?: boolean,
 	disableCaptureUrlHashes = false,
 ): Record<string, any> {
 	const userAgent = globals.userAgent;
 	if (!userAgent) {
 		return {};
 	}
-	const navigator = globals.navigator as (Navigator & Record<string, any>) | undefined;
 	const window = globals.window;
 	const location = globals.location;
 	const paramsToMask = maskPersonalDataProperties
 		? [...PERSONAL_DATA_CAMPAIGN_PARAMS, ...(customPersonalDataProperties || [])]
 		: [];
-	const [osName, osVersion] = detectOS(userAgent);
-	const [webviewApp, webviewAppVersion] = detectWebviewApp(userAgent);
-	const browserHints = getBrowserDetectionHints();
-	const browserOptions: BrowserDetectionOptions = {};
-	if (!isUndefined(detectGoogleSearchApp)) {
-		browserOptions.detectGoogleSearchApp = detectGoogleSearchApp;
-	}
-
-	type DeviceDetectionOptions = NonNullable<Parameters<typeof detectDeviceType>[1]>;
-	const deviceOptions: DeviceDetectionOptions = {};
-	const userAgentDataPlatform = navigator?.userAgentData?.platform;
-	const maxTouchPoints = navigator?.maxTouchPoints;
-	const screenWidth = window?.screen?.width;
-	const screenHeight = window?.screen?.height;
-	const devicePixelRatio = window?.devicePixelRatio;
-	if (!isUndefined(userAgentDataPlatform)) {
-		deviceOptions.userAgentDataPlatform = userAgentDataPlatform;
-	}
-	if (!isUndefined(maxTouchPoints)) {
-		deviceOptions.maxTouchPoints = maxTouchPoints;
-	}
-	if (!isUndefined(screenWidth)) {
-		deviceOptions.screenWidth = screenWidth;
-	}
-	if (!isUndefined(screenHeight)) {
-		deviceOptions.screenHeight = screenHeight;
-	}
-	if (!isUndefined(devicePixelRatio)) {
-		deviceOptions.devicePixelRatio = devicePixelRatio;
-	}
 
 	return extend(
 		stripEmptyProperties({
-			$os: osName,
-			$os_version: osVersion,
-			$browser: detectBrowser(userAgent, navigator?.vendor, browserHints, browserOptions),
-			$webview_app: webviewApp,
-			$webview_app_version: webviewAppVersion,
-			$device: detectDevice(userAgent),
-			$device_type: detectDeviceType(userAgent, deviceOptions),
 			$timezone: getTimezone(),
 			$timezone_offset: getTimezoneOffset(),
 		}),
@@ -349,12 +326,7 @@ export function getEventProperties(
 			$host: location?.host,
 			$pathname: location?.pathname,
 			$raw_user_agent: userAgent.length > 1000 ? userAgent.substring(0, 997) + "..." : userAgent,
-			$browser_version: detectBrowserVersion(
-				userAgent,
-				navigator?.vendor,
-				browserHints,
-				browserOptions,
-			),
+			[BROWSER_HINTS]: getBrowserHints(),
 			$browser_language: getBrowserLanguage(),
 			$browser_language_prefix: getBrowserLanguagePrefix(),
 			$screen_height: window?.screen.height,

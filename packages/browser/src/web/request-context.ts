@@ -28,16 +28,15 @@
  */
 
 import { CAMPAIGN_PARAMS } from "./event-properties.ts";
-import { stripEmptyProperties } from "./helpers.ts";
 import { getQueryParam } from "./request-utils.ts";
-import {
-	detectBrowser,
-	detectBrowserVersion,
-	detectDevice,
-	detectDeviceType,
-	detectOS,
-} from "./user-agent.ts";
-import { detectWebviewApp } from "./webview-app.ts";
+import { userAgentProperties } from "./user-agent-properties.ts";
+
+export {
+	BROWSER_HINTS,
+	type BrowserHints,
+	USER_AGENT_PROPERTIES,
+	userAgentProperties,
+} from "./user-agent-properties.ts";
 
 /** What a server knows of a page view from the page's request. */
 export interface PageRequest {
@@ -103,22 +102,7 @@ export function pageViewProperties(page: PageRequest): Record<string, unknown> {
 	const properties: Record<string, unknown> = {};
 	const userAgent = page.userAgent ?? "";
 	if (userAgent) {
-		const [os, osVersion] = detectOS(userAgent);
-		const [webviewApp, webviewAppVersion] = detectWebviewApp(userAgent);
-		Object.assign(
-			properties,
-			stripEmptyProperties({
-				$os: os,
-				$os_version: osVersion,
-				$browser: detectBrowser(userAgent, undefined),
-				$webview_app: webviewApp,
-				$webview_app_version: webviewAppVersion,
-				$device: detectDevice(userAgent),
-				$device_type: detectDeviceType(userAgent),
-			}),
-		);
-		const version = detectBrowserVersion(userAgent, undefined);
-		if (version !== null) properties.$browser_version = version;
+		Object.assign(properties, userAgentProperties(userAgent));
 		properties.$raw_user_agent =
 			userAgent.length > 1000 ? `${userAgent.substring(0, 997)}...` : userAgent;
 	}

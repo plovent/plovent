@@ -6,7 +6,9 @@ The first release.
 
 - **The client:** a port of PostHog's next browser client, `@posthog/browser`, speaking
   Capture V1, so only the events that did not land are sent again. Every event carries
-  posthog-js's page, device and campaign context; a single-page app's navigation is a
+  posthog-js's page, device and campaign context, but for the browser, system and device,
+  which the deployment names from the user agent and the page's `$browser_hints`, so no page
+  carries the detection (a Plovent deployment from 2026-11-11 on); a single-page app's navigation is a
   `$pageview`, and a page hidden for good sends `$pageleave`. An anonymous visitor makes no
   person until they are identified. `apiHost` is required: it sends nothing anywhere it was
   not told to.

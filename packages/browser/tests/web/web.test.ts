@@ -8,6 +8,7 @@
 import type { CaptureV1Event } from "../../src/capture-v1.ts";
 import { createPostHog } from "../../src/index.ts";
 import type { PostHogOptions } from "../../src/types.ts";
+import { userAgentProperties } from "../../src/web/user-agent-properties.ts";
 import { createFetch, MemoryStorage, type SentRequest } from "../helpers.ts";
 
 const HOST = "https://ingest.example.com";
@@ -58,11 +59,6 @@ describe("every event", () => {
 			$host: "localhost:3000",
 			$pathname: "/",
 			$raw_user_agent: CHROME_MAC,
-			$browser: "Chrome",
-			$browser_version: 120,
-			$os: "Mac OS X",
-			$os_version: "10.15.7",
-			$device_type: "Desktop",
 			$browser_language: navigator.language,
 			$browser_language_prefix: navigator.language.split("-")[0],
 			$screen_height: screen.height,
@@ -83,6 +79,17 @@ describe("every event", () => {
 		for (const legacy of ["$lib", "$lib_version", "$insert_id", "$time", "token"]) {
 			expect(event?.properties).not.toHaveProperty(legacy);
 		}
+		// The deployment names the browser, system and device from the user agent and the page's hints.
+		for (const derived of ["$browser", "$browser_version", "$os", "$os_version", "$device_type"]) {
+			expect(event?.properties).not.toHaveProperty(derived);
+		}
+		expect(userAgentProperties(CHROME_MAC, event?.properties.$browser_hints ?? {})).toMatchObject({
+			$browser: "Chrome",
+			$browser_version: 120,
+			$os: "Mac OS X",
+			$os_version: "10.15.7",
+			$device_type: "Desktop",
+		});
 		await posthog.shutdown();
 	});
 
