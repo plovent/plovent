@@ -20,11 +20,12 @@
  * - A server-rendered page's bootstrap applies only while the client is the
  *   visitor it was evaluated for (`FlagsBootstrap.distinctId`).
  * - What asks `/flags` and keeps the answer current, its retry, circuit
- *   breaker and refresh, is a module of its own (`remote.ts`) that this one
- *   imports only once the page must ask: a page whose server evaluated its
- *   flags for this visitor reads them at once, and asks only when the
- *   visitor changes, a refresh falls due or the site asks it to, which many
- *   pages never do.
+ *   breaker and refresh, is a module of its own (`remote.ts`).
+ *   `@plovent/browser/flags` bundles it (`bundleRemote`); without it, as
+ *   `@plovent/browser/on-demand`'s `flags`, this one imports it only once the
+ *   page must ask: a page whose server evaluated its flags for this visitor
+ *   reads them at once, and asks only when the visitor changes, a refresh
+ *   falls due or the site asks it to.
  * - Not ported: early access features and survey flags (both parked on
  *   Plovent since 2026-10-08), client-side overrides (they serve PostHog's
  *   toolbar), remote config payloads, posthog-js's cross-tab persistence hook
@@ -216,6 +217,11 @@ let remoteLoading: Promise<typeof import("./remote.ts")> | undefined;
 /** Load the remote half (`remote.ts`), once for the page. */
 export const loadRemote = (): Promise<typeof import("./remote.ts")> =>
 	(remoteLoading ??= import("./remote.ts").then((module) => (remoteModule = module)));
+/** The remote half, bundled with the page by `@plovent/browser/flags`: there from the start. */
+export const bundleRemote = (module: typeof import("./remote.ts")): void => {
+	remoteModule = module;
+	remoteLoading ??= Promise.resolve(module);
+};
 
 /** Something waiting for the remote half, and how it is told it never will: reset, or no remote half. */
 interface Waiting {

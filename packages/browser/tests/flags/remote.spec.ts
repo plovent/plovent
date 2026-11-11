@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 /*
  * The flags' remote half (`src/flags/remote.ts`), which asks `/flags` and
- * refreshes, loaded only once the page must ask: never on a page whose
- * server evaluated its flags for this visitor until the visitor changes or a
- * refresh falls due, and at once on a page with nothing to read.
+ * refreshes. `@plovent/browser/flags` bundles it, so a page with nothing to
+ * read asks at once; `FeatureFlagsCore` on its own, as
+ * `@plovent/browser/on-demand`'s `flags` has it, loads it only once the page
+ * must ask: never on a page whose server evaluated its flags for this visitor
+ * until the visitor changes or a refresh falls due, and at once on a page
+ * with nothing to read.
  */
 
 import type { FlagsBootstrap } from "../../src/flags/types.ts";
@@ -25,6 +28,13 @@ async function freshPage(): Promise<Core> {
 		return importOriginal();
 	});
 	return import("../../src/flags/feature-flags.ts");
+}
+
+/** A page that imports `entry` first, as a site does, then the core it shares. */
+async function pageImporting(entry: string): Promise<Core> {
+	const core = await freshPage();
+	await import(/* @vite-ignore */ entry);
+	return core;
 }
 
 /** What a server that rendered the page for `visitor` wrote for it. */
@@ -49,6 +59,33 @@ afterEach(() => {
 });
 
 describe("the flags' remote half", () => {
+	it("comes with @plovent/browser/flags: loaded with the page, a page with nothing to read asks at once", async () => {
+		const { FeatureFlagsCore } = await pageImporting("../../src/flags/index.ts");
+		expect(loads).toHaveBeenCalledTimes(1);
+		const client = createFlagsClient();
+		vi.mocked(client.sendRequest).mockResolvedValue({
+			statusCode: 200,
+			json: answer({ hero: "a" }),
+		});
+		const flags = new FeatureFlagsCore({ get: () => createConfig() });
+		await flags.setup(client);
+		// Asked before the page could have fetched another file: no load is waited on.
+		const reload = flags.reloadFeatureFlagsAsync();
+		flags.ensureFlagsLoaded();
+		await vi.advanceTimersByTimeAsync(10);
+		expect(client.sendRequest).toHaveBeenCalledTimes(1);
+		expect(await reload).toEqual({ status: "loaded" });
+		expect(loads).toHaveBeenCalledTimes(1);
+		flags.dispose();
+	});
+
+	it("is left to load once a page must ask by @plovent/browser/on-demand's flags", async () => {
+		await pageImporting("../../src/on-demand.ts");
+		const { flags } = await import("../../src/on-demand.ts");
+		expect(flags().name).toBe("featureFlags");
+		expect(loads).not.toHaveBeenCalled();
+	});
+
 	it("is not loaded where the page's server evaluated the flags for this visitor", async () => {
 		const { FeatureFlagsCore } = await freshPage();
 		const client = createFlagsClient({ distinctId: "visitor-1" });

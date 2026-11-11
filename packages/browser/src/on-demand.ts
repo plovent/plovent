@@ -13,6 +13,12 @@
  *   `$recording_status`, `awaiting_config` and then, where the project
  *   records no sessions, `disabled`; a `stopRecording` asked for meanwhile is
  *   kept for it.
+ * - `flags`: feature flags, what asks `/flags` and refreshes them loaded only
+ *   once the page must ask: at once on a page with nothing to read, else when
+ *   the visitor changes, a refresh falls due or the site asks. For a site
+ *   whose server writes every visitor's flags into the page; on any other
+ *   page `@plovent/browser/flags`, which bundles that part, asks one
+ *   download sooner.
  */
 
 import { beside } from "./beside.ts";
@@ -78,3 +84,5 @@ export function onDemandReplay(
 /** Session replay, its entry loaded only where the project records sessions. */
 export const sessionReplay = (options: SessionReplayOptions = {}): SessionReplayExtension =>
 	onDemandReplay(options, async () => (await import("./replay/index.ts")).sessionReplay(options));
+
+export { flags } from "./flags/extension.ts";

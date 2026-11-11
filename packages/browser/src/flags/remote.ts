@@ -1,7 +1,9 @@
 /*
  * The half of the feature flags that asks `/flags` and keeps the answer
  * current: the request, its retry, the status-0 circuit breaker, the reloads
- * waiting on it, and the periodic refresh. `FeatureFlagsCore`
+ * waiting on it, and the periodic refresh. `@plovent/browser/flags` bundles
+ * it, so a page that must ask as it loads asks at once; with
+ * `@plovent/browser/on-demand`'s `flags`, `FeatureFlagsCore`
  * (`feature-flags.ts`) imports it only once the page must ask, so a page
  * whose server evaluated its flags, which may never ask, loads none of it.
  *

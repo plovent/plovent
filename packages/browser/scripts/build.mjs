@@ -170,7 +170,6 @@ const BESIDE = {
 	"src/errors/index.ts": "plovent-errors.min.mjs",
 	"src/errors/processing.ts": "plovent-errors-processing.min.mjs",
 	"src/flags/index.ts": "plovent-flags.min.mjs",
-	"src/flags/remote.ts": "plovent-flags-remote.min.mjs",
 	"src/replay/index.ts": "plovent-replay.min.mjs",
 	"src/replay/recorder.ts": "plovent-recorder.min.mjs",
 	"src/replay/console-capture.ts": "plovent-replay-console.min.mjs",

@@ -14,7 +14,8 @@ The first release.
   not told to.
 - **Extensions, each its own entry, each loading what does the work only when it is needed:**
   error tracking (`./errors`), feature flags from `/flags` v3 with `fetchFlags` for a server
-  rendering the page (`./flags`), whose requests and refresh load only once the page must ask,
+  rendering the page (`./flags`), and `flags` from `./on-demand`, whose requests and refresh
+  load only once a page must ask, for a site whose server writes every visitor's flags,
   session replay with rrweb's recorder (`./replay`),
   autocapture with rage clicks (`./autocapture`), heatmaps (`./heatmaps`), dead clicks
   (`./dead-clicks`), tracing headers for the site's own server (`./tracing`) and the identity

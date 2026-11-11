@@ -322,13 +322,15 @@ browser-next's `flags.ts`, MIT, at `524cc47`), with posthog-js's tests:
 - **Kept** with the client's state, so the next page starts with the last
   answer; with `storage: false`, in memory only.
 
-It adds about 4 KB gzipped to the client at load. What asks `/flags` and
-keeps the answer current, its retry, circuit breaker and refresh with it,
-about 2.5 KB more, is a chunk loaded only once the page must ask: at once on
-a page with nothing to read, otherwise when the visitor changes, a refresh
-falls due or the site asks. A page whose server evaluated its flags for the
-visitor may never load it. Not here: posthog-js's early access features,
-survey flags and the toolbar's overrides.
+It adds about 6 KB gzipped to the client at load, what asks `/flags` and
+keeps the answer current (its retry, circuit breaker and refresh) included,
+so a page with nothing to read asks at once rather than after one more
+download: a first visit is such a page on every site, a server writing only a
+returning visitor's flags. For a site whose server writes every visitor's
+flags, `flags` from `@plovent/browser/on-demand` leaves that part, about
+2.5 KB, to load only once a page must ask: when the visitor changes, a
+refresh falls due or the site asks. Not here: posthog-js's early access
+features, survey flags and the toolbar's overrides.
 
 ### A server-rendered page
 
