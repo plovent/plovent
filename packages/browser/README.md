@@ -68,7 +68,7 @@ It reports each view beside itself, to `/_p/v`, for the project its tag names:
 
 `apiHost` is required: the client sends nothing anywhere it was not told to.
 Its API is `@posthog/browser`'s, so code written for one runs on the other.
-The script, about 30 KB gzipped, carries the client, and `plovent.errors()`,
+The script, about 29 KB gzipped, carries the client, and `plovent.errors()`,
 `plovent.flags()`, `plovent.sessionReplay()`, `plovent.autocapture()`,
 `plovent.heatmaps()`, `plovent.deadClicks()`, `plovent.tracingHeaders()` and
 `plovent.identityCookie()` for its `extensions`: each imports its module from
