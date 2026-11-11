@@ -1,15 +1,19 @@
 /**
  * The keyboard's way around: ⌘K (Ctrl+K) opens a palette of every screen,
- * the ranges, a range typed (`6h`, `2w`) and the projects; `g` then a
+ * the ranges, a range typed (`6h`, `2w`), the projects, and once something
+ * is typed, the saved insights and dashboards by name, read only while the
+ * palette is open; `g` then a
  * screen's letter goes straight there; `?` lists the keys. Never while
  * typing in a field, and none of it animates: it's for doing things fast.
  */
 
 import { CommandPalette } from "@cloudflare/kumo/components/command-palette";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
+import { dashboards, insights } from "../lib/queries.ts";
 import { RANGES, rangeOf, TYPED_RANGE } from "../lib/search.ts";
 
 export interface Screen {
@@ -44,10 +48,13 @@ const typing = (event: KeyboardEvent) => {
 
 export function Commands({
 	screens,
+	project,
 	projects,
 	onProject,
 }: {
 	screens: readonly Screen[];
+	/** The project whose insights and dashboards it finds. */
+	project: string;
 	projects: readonly { id: string; name: string }[];
 	onProject: (id: string) => void;
 }) {
@@ -55,6 +62,9 @@ export function Commands({
 	const [open, setOpen] = useState(false);
 	const [keys, setKeys] = useState(false);
 	const [search, setSearch] = useState("");
+	// Read once the palette opens, never before: most visits never open it.
+	const saved = useQuery({ ...insights(project), enabled: open });
+	const boards = useQuery({ ...dashboards(project), enabled: open });
 
 	useEffect(() => {
 		let pendingG = 0;
@@ -139,6 +149,38 @@ export function Commands({
 						},
 					]
 				: []),
+			...(typed
+				? [
+						{
+							id: "insights",
+							label: "Insight",
+							items: (saved.data ?? []).map((one) => ({
+								id: `insight:${one.id}`,
+								title: one.name || one.derived_name || "Untitled insight",
+								run: () =>
+									void navigate({
+										to: "/insights/$id",
+										params: { id: String(one.id) },
+										search: (previous) => previous,
+									}),
+							})),
+						},
+						{
+							id: "dashboards",
+							label: "Dashboard",
+							items: (boards.data ?? []).map((one) => ({
+								id: `dashboard:${one.id}`,
+								title: one.name || "Untitled dashboard",
+								run: () =>
+									void navigate({
+										to: "/dashboards/$id",
+										params: { id: String(one.id) },
+										search: (previous) => previous,
+									}),
+							})),
+						},
+					]
+				: []),
 		];
 		// A typed range is offered whatever it matches; the rest by their words.
 		return all
@@ -171,7 +213,7 @@ export function Commands({
 				getSelectableItems={(all) => all.flatMap((group) => group.items)}
 				onSelect={(command: Command) => choose(command)}
 			>
-				<CommandPalette.Input placeholder="Go to a screen, a range such as 6h or 2w, a project…" />
+				<CommandPalette.Input placeholder="Go to a screen, an insight, a dashboard, a range such as 6h or 2w…" />
 				<CommandPalette.List>
 					<CommandPalette.Results>
 						{(group: Group) => (
@@ -200,7 +242,10 @@ export function Commands({
 					<div className="flex flex-col gap-4 p-6">
 						<Dialog.Title>Keys</Dialog.Title>
 						<dl className="flex flex-col gap-2 text-sm">
-							<Key keys="⌘K, Ctrl+K" what="Go anywhere: a screen, a range, a project" />
+							<Key
+								keys="⌘K, Ctrl+K"
+								what="Go anywhere: a screen, an insight, a dashboard, a range, a project"
+							/>
 							{screens.map((screen) => (
 								<Key key={screen.href} keys={`g ${screen.key}`} what={screen.label} />
 							))}

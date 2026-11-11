@@ -134,6 +134,7 @@ function Root() {
 			<Outlet />
 			<Commands
 				screens={SCREENS}
+				project={project.id}
 				projects={projects.map((p) => ({ id: p.id, name: p.name ?? p.id }))}
 				onProject={chooseProject}
 			/>
