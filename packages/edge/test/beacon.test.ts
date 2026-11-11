@@ -45,6 +45,8 @@ function deployment() {
 		sink,
 		meter: new NoopMeter(),
 		clock: { now: () => Date.now() },
+		// Where Cloudflare placed the visitor's request.
+		geo: { country: "FR", region: "Île-de-France", city: "Paris" },
 	};
 	const call = (request: Request) =>
 		handleRequest(request, {
@@ -116,6 +118,10 @@ describe("a page's views, as its beacon reports them to the deployment", () => {
 			utm_source: "launch",
 			browser: "Chrome",
 			os: "Mac OS X",
+			// Counted without cookies, so placed in its country alone.
+			country: "FR",
+			region: null,
+			city: null,
 		});
 		const properties = JSON.parse(stored?.properties ?? "{}") as Record<string, unknown>;
 		expect(properties).toMatchObject({

@@ -127,9 +127,8 @@ function deployment() {
 
 /**
  * A visitor's batch, as a proxy passes it on: posthog-js's cookieless page
- * view, which is hashed by address and never placed (PostHog strips a
- * cookieless event's address before GeoIP), and an identified visitor's
- * event, which is placed.
+ * view, which is hashed by address and placed in its country alone, and an
+ * identified visitor's event, which is placed.
  */
 function capture(token: string, headers: Record<string, string>): Request {
 	const now = Date.now();
@@ -199,6 +198,11 @@ describe("a trusted proxy's capture", () => {
 		expect(first?.distinct_id).toMatch(/^cookieless_/);
 		expect(second?.distinct_id).toMatch(/^cookieless_/);
 		expect(first?.distinct_id).not.toBe(second?.distinct_id);
+		// Counted without cookies, each is placed in their country, and no closer.
+		expect([first, second].map((event) => [event?.country, event?.region, event?.city])).toEqual([
+			["FR", null, null],
+			["US", null, null],
+		]);
 		const placed = sink.events.filter((event) => event.event === "signed_up");
 		expect(placed.map((event) => [event.country, event.city])).toEqual([
 			["FR", "Paris"],

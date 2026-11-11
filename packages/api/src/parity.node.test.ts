@@ -460,7 +460,7 @@ function events(): Row[] {
 			utm_term: null,
 			utm_content: null,
 			decision_id: i % 8 === 0 ? `dec${i % 3}` : null,
-			// Where Cloudflare placed the request: none for some, as for one sent cookieless.
+			// Where Cloudflare placed the request: none for some, as for one it could not place.
 			country: i % 4 === 3 ? null : (["CA", "DE", "FR"][i % 4] as string),
 			region: i % 4 === 3 ? null : (["Ontario", "Berlin", "Île-de-France"][i % 4] as string),
 			city: i % 4 === 3 ? null : (["Toronto", "Berlin", "Paris"][i % 4] as string),

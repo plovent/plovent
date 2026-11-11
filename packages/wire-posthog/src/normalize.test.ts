@@ -85,12 +85,19 @@ describe("what ingest moves out of properties", () => {
 			region: null,
 			city: null,
 		});
-		// One sent cookieless is placed nowhere: PostHog strips its address before GeoIP.
+		// One sent cookieless is placed in its country alone, never its region or city.
 		expect(event({ $cookieless_mode: true })).toMatchObject({
-			country: null,
+			country: "CA",
 			region: null,
 			city: null,
 		});
+		expect(
+			normalize(
+				{ event: "e", distinct_id: "d", properties: { $cookieless_mode: true } },
+				CTX,
+				false,
+			),
+		).toMatchObject({ country: null, region: null, city: null });
 	});
 
 	it("and nothing else: an ordinary property stays in the JSON", () => {

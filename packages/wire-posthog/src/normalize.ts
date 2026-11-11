@@ -81,8 +81,11 @@ export function normalize(
 	// PostHog's GeoIP transformation leaves alone an event that asks it to.
 	// Server SDKs ask by default: their requests come from a server, whose
 	// location is not the user's; what such an event says of its own is kept.
-	// Nor does it place an event sent cookieless, whose address PostHog strips
-	// before any transformation runs.
+	// An event sent cookieless is placed in its country alone, as cookieless
+	// analytics count visitors by country: never its region or city, which
+	// with the day's hash would say more of one visitor. (PostHog places it
+	// nowhere, having stripped its address before GeoIP; Cloudflare placed it
+	// without one.)
 	const geo = props.$geoip_disable
 		? {
 				country: held(props.$geoip_country_code),
@@ -90,7 +93,7 @@ export function normalize(
 				city: held(props.$geoip_city_name),
 			}
 		: props[COOKIELESS_MODE_PROPERTY]
-			? NO_GEO
+			? { ...NO_GEO, country: ctx.geo.country }
 			: ctx.geo;
 
 	return {
