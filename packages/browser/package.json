@@ -101,6 +101,11 @@
       "import": "./dist/privacy.mjs",
       "require": "./dist/privacy.cjs"
     },
+    "./page-view": {
+      "types": "./dist/web/request-context.d.ts",
+      "import": "./dist/page-view.mjs",
+      "require": "./dist/page-view.cjs"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {

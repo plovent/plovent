@@ -20,3 +20,5 @@ The first release.
   with `<plovent-consent>` (`./consent`), and the deployment's privacy notice (`./privacy`).
 - **One script for a `<script>` tag,** `dist/plovent-browser.min.js`, which sets
   `window.plovent` and loads each extension's module from beside itself as a page installs it.
+- **A page view's properties from its request** (`./page-view`, `pageViewProperties`), named
+  as the web context names them, for a server that records page views itself.

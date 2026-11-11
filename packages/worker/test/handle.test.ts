@@ -377,3 +377,71 @@ describe("capture from the site's own address, in workerd", () => {
 		expect(await response?.text()).toContain("PLOVENT_PROXY_SECRET");
 	});
 });
+
+describe("a page's view recorded on the site's server", () => {
+	const viewed = () => {
+		const sent: Array<Record<string, unknown>> = [];
+		const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const request = new Request(input, init);
+			if (new URL(request.url).pathname === "/posthog/batch/") sent.push(await request.json());
+			return Response.json({ status: 1 });
+		}) as typeof globalThis.fetch;
+		return { sent, fetch };
+	};
+	const titled = (title: string) =>
+		new Response(
+			`<!doctype html><html><head><meta charset=utf-8><title>${title}</title></head><body><svg><title>Logo</title></svg>Hi</body></html>`,
+			{ headers: { "content-type": "text/html; charset=utf-8" } },
+		);
+
+	it("carries the page's title, read from its head as it streams, and serves the page unchanged", async () => {
+		const { sent, fetch } = viewed();
+		const response = await handle(
+			navigation({ "sec-fetch-dest": "document" }),
+			() => titled("Fish &amp; Chips\n  &#8212; Menu"),
+			{
+				projectToken: TOKEN,
+				host: "https://plovent.example.com",
+				pageviews: true,
+				fetch,
+				bootstrap: false,
+				consent: { ask: "none" },
+			},
+		);
+		expect(await response.text()).toBe(
+			"<!doctype html><html><head><meta charset=utf-8><title>Fish &amp; Chips\n  &#8212; Menu</title></head><body><svg><title>Logo</title></svg>Hi</body></html>",
+		);
+		await settle();
+		const batch = sent[0]?.batch as
+			| Array<{ event: string; properties: Record<string, unknown> }>
+			| undefined;
+		const event = batch?.[0];
+		expect(event?.event).toBe("$pageview");
+		expect(event?.properties.title).toBe("Fish & Chips — Menu");
+		expect(event?.properties.$pathname).toBe("/");
+	});
+
+	it("goes without a title for a page with none", async () => {
+		const { sent, fetch } = viewed();
+		const response = await handle(
+			navigation({ "sec-fetch-dest": "document" }),
+			() =>
+				new Response("<!doctype html><p>No head", {
+					headers: { "content-type": "text/html" },
+				}),
+			{
+				projectToken: TOKEN,
+				host: "https://plovent.example.com",
+				pageviews: true,
+				fetch,
+				bootstrap: false,
+				consent: { ask: "none" },
+			},
+		);
+		await response.text();
+		await settle();
+		const batch = sent[0]?.batch as Array<{ properties: Record<string, unknown> }> | undefined;
+		const event = batch?.[0];
+		expect(event?.properties).not.toHaveProperty("title");
+	});
+});

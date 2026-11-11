@@ -37,6 +37,9 @@
  *                                   a visitor must be asked or opens their choices
  *   privacy .mjs/.cjs               the deployment's privacy notice, fetched and
  *                                   rendered for a page, on a server too
+ *   page-view .mjs/.cjs             a page view's properties from its request,
+ *                                   for a server that records page views itself
+ *                                   (`@plovent/worker`'s `pageviews`)
  *   plovent-browser.min.js          one minified script for a <script> tag,
  *                                   which sets `window.plovent` (src/script.ts):
  *                                   the client, and `errors`, `flags`,
@@ -88,6 +91,8 @@ const entryPoints = {
 	// The consent banner, loaded only where a visitor is asked; and the privacy notice.
 	consent: "src/consent-ui/index.ts",
 	privacy: "src/privacy/index.ts",
+	// A page view's properties from its request, for a server that records page views itself.
+	"page-view": "src/web/request-context.ts",
 };
 const shared = {
 	absWorkingDir: ROOT,

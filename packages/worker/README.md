@@ -17,6 +17,10 @@ visitors a request served. This package tells it, and links back:
 - **The Ray ID.** Each response names its request's Ray ID in
   `Server-Timing`, which a session recording's network capture keeps, so a
   failed request in a recording leads to what Cloudflare kept of it.
+- **Page views without a script** (`pageviews: true`). For a site whose
+  pages run no capture script, each page served is a cookieless
+  `$pageview`, sent to Plovent from the site's server: the web analytics a
+  page's own script would send, at no cost to the page.
 
 [`@plovent/astro`](https://www.npmjs.com/package/@plovent/astro) adds it as
 middleware, and [`@plovent/vite`](https://www.npmjs.com/package/@plovent/vite)
@@ -278,6 +282,56 @@ does, is told of the new one through `derive(page, response)`
 (`@plovent/vite/tanstack-start` passes TanStack's
 `transferResponseBodyOwnership`).
 
+## Page views without a script
+
+With `pageviews: true`, `handle` records each page it serves as a
+`$pageview`, for a site whose pages run no capture script:
+`@plovent/astro`'s and `@plovent/vite`'s `capture: "server"` turn it on and
+leave the script out. A page that runs the browser library's capture as
+well would be counted twice.
+
+- **What is a view** (`wantsPageview`): a `GET` for the page itself
+  (`Sec-Fetch-Dest: document`, or an `Accept` of `text/html` from a browser
+  that sends no fetch metadata), answered with a 2xx and HTML. Not a page
+  loaded in a frame, a redirect, an error page, or a prefetch or prerender
+  (`Sec-Purpose`, and the older `Purpose`, `X-Purpose` and `X-Moz`), which
+  may never be seen. Cloudflare's Speed Brain prefetches so, and never on a
+  route that runs a Worker.
+- **Cookieless.** The event names no one: posthog-js's sentinel,
+  `$posthog_cookieless`, and `$cookieless_mode: true`, as the browser
+  library sends a visitor's events before they may be kept on their device.
+  The deployment works out their distinct id and session from a daily
+  salted hash of their address and user agent (API.md §5.46), as for those
+  events, so nothing is written on the visitor's device and no banner is
+  needed for it. A visitor who said no is counted the same way, as the
+  library counts them, where Plovent handles consent; where the site does
+  (`consent: false`), a no in the consent cookie records nothing.
+- **What it carries**, named as the browser library's web context names
+  them (`pageViewProperties` from `@plovent/browser/page-view`): the page's
+  URL, host and path; its title, read from the head as the page streams
+  past (`HTMLRewriter`; at most 5 seconds' wait, else none); the referrer
+  and referring domain (`$direct` for none), the URL's campaign parameters
+  and a search engine's keyword; the browser, its version, the system and
+  device, from the user agent; the language asked for first; and the time
+  zone Cloudflare placed the visitor in. `$lib` is `plovent-worker`. What
+  only the page knows is not there: its screen and viewport, how far it was
+  scrolled, how long it was viewed, and the page before it.
+- **How it goes:** to the deployment's `/posthog/batch/`, as first-party
+  capture does, through `binding`, else over the internet with
+  `proxySecret`, with the visitor's address, user agent and where
+  Cloudflare placed them, so it is counted, located and filtered for bots
+  as theirs, once the page has been served (`waitUntil`). Never over the
+  internet without the secret, where the deployment would take the site's
+  Worker for every visitor; with neither, it says what to set, once, and
+  sends nothing. The page is served whatever happens.
+- **What it cannot see.** A single-page app's own navigations, which ask
+  the server for no page: a TanStack Start site's views after the first,
+  or an Astro site's with its client router; a page restored from the
+  back-forward cache; a prerendered page later shown; and any page served
+  without running the Worker, as a static page from a Worker's assets is
+  unless `assets.run_worker_first` names it. Clicks, errors, recordings and
+  everything else that happens in the page need the browser library.
+
 ## The Ray ID and the trace id
 
 `withRayTiming(request, response, traceId?)` appends `cf-ray;desc="<Ray ID>"`
@@ -312,18 +366,23 @@ replay reads them. `serverTiming: false` turns both off.
 | `derive` | Told of a page whose body writing the bootstrap replaced |
 | `firstParty` | Capture served at `/_p`, or `{ path }`, and passed on to the deployment: through `binding`, else over the internet with `proxySecret`. Default on where either is set; `false` turns it off. With neither, it answers 503, saying what to set |
 | `proxySecret` | A proxy secret (`capture:proxy`), for capture over the internet where no binding reaches, with each visitor's address and place: `env`'s `PLOVENT_PROXY_SECRET` by default. The deployment is `host`, else `env`'s `PLOVENT_HOST` |
+| `pageviews` | Each page served recorded as a cookieless `$pageview`, for pages that run no capture script (above), sent as first-party capture is. Default off |
 
-It weighs about 3.7 KB gzipped in the Worker.
+Bundled into a Worker with everything it imports, the deployment's own flag
+evaluation among them, it weighs about 74 KB gzipped (measured 2026-11-10).
 
 ## Tests
 
 `src/index.test.ts` runs in Node: the visitor from headers and cookies,
 posthog-js's included, an opted-out visitor as no one, the span's
 attributes, which take random ids only and never an email, the Ray ID and
-the bootstrap's request. `test/handle.test.ts` runs in workerd
-(`@cloudflare/vitest-pool-workers`): the bootstrap written into a streamed
-page's head, under a CSP nonce, within its timeout, a Worker's own handler
-around a page, and the attributes on a real span.
+the bootstrap's request. `src/pageviews.test.ts` runs in Node too: which
+responses are page views, the cookieless `$pageview` sent for one, through
+a binding or with the proxy secret, and the page served whatever happens.
+`test/handle.test.ts` runs in workerd (`@cloudflare/vitest-pool-workers`):
+the bootstrap written into a streamed page's head, under a CSP nonce,
+within its timeout, a page view's title read as its page streams past, a
+Worker's own handler around a page, and the attributes on a real span.
 `conformance/plovent-cloudflare-issues.test.ts` follows a signed-in
 visitor's anonymous id from a Cloudflare occurrence to their person, and
 through an erasure. `conformance/plovent-worker-bootstrap.test.ts` runs a

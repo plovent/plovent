@@ -57,6 +57,12 @@
  *   policy of `connect-src 'self'`. The deployment is told it is the
  *   visitor's, and where Cloudflare placed them, so it is limited and
  *   located as one sent to it directly.
+ * - **Page views without a script** (`pageviews`). For a site whose pages
+ *   run no capture script, each page served is a cookieless `$pageview`,
+ *   sent to the deployment the way first-party capture goes, with the page,
+ *   its title as it streams past, the referrer, campaign and browser its
+ *   request names: the web analytics a page's own script would have sent,
+ *   but its screen and scroll, at no cost to the page.
  *
  * `handle(request, next, options)` does all of it around a handler, as
  * `@plovent/astro`'s middleware and `@plovent/vite/tanstack-start`'s do; each
@@ -71,6 +77,7 @@
 
 import { type IdentityCookie, liveSessionOf, readIdentityCookie } from "@plovent/browser/cookie";
 import { bootstrapScript, fetchFlags } from "@plovent/browser/flags";
+import { pageViewProperties } from "@plovent/browser/page-view";
 import {
 	type LocalFeed,
 	localFlags,
@@ -281,6 +288,17 @@ export interface WorkerOptions {
 	 * else `env`'s `PLOVENT_HOST`. Never sent anywhere but the deployment.
 	 */
 	proxySecret?: string | undefined;
+	/**
+	 * Each page's view recorded here, on the site's server, for a site whose
+	 * pages run no capture script: a `$pageview` for every page this serves
+	 * (`wantsPageview`), counted cookieless, as the browser library counts a
+	 * visitor before consent. It goes to the deployment as first-party capture
+	 * does, through `binding`, else over the internet with `proxySecret`,
+	 * with the visitor's address and place; with neither, nothing is sent,
+	 * said once. Default off. A page whose script captures too would be
+	 * counted twice: this is for pages without one.
+	 */
+	pageviews?: boolean | undefined;
 }
 
 /** Where a site serves its visitors' capture from its own address, unless it says. */
@@ -359,6 +377,84 @@ async function envString(
 	return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 }
 
+/** How a visitor's capture reaches the deployment, where it can. */
+interface CaptureRoute {
+	/** What sends it: undefined where nothing reaches the deployment. */
+	readonly send: typeof fetch | undefined;
+	/** The deployment: `host`, else `env`'s `PLOVENT_HOST`. */
+	readonly host: string | undefined;
+	/** The proxy secret, where it goes over the internet with one. */
+	readonly secret: string | undefined;
+}
+
+/**
+ * The way a visitor's capture takes to the deployment: through the service
+ * binding where the Worker has it (`fetch`, where given without a proxy
+ * secret, for tests); else over the internet, where the deployment trusts
+ * the site's proxy secret; else none.
+ */
+async function captureRoute(
+	options: Pick<WorkerOptions, "binding" | "fetch" | "env" | "host">,
+	secret: string | undefined,
+): Promise<CaptureRoute> {
+	const bound = options.binding ? await bindingFetch(options.binding, options.env) : undefined;
+	const host = options.host ?? (await envString("PLOVENT_HOST", options.env));
+	const overInternet = !bound && secret !== undefined && host !== undefined;
+	const send = bound
+		? (options.fetch ?? bound)
+		: overInternet
+			? (options.fetch ?? globalThis.fetch)
+			: options.fetch;
+	return { send, host, secret: overInternet ? secret : undefined };
+}
+
+/** What to set, where `what` has no way to the deployment. */
+function noRoute(
+	what: string,
+	options: Pick<WorkerOptions, "binding">,
+	host: string | undefined,
+): string {
+	return `Plovent: ${what} has no way to the deployment: ${
+		options.binding
+			? `this Worker has no service binding \`${options.binding}\` (\`"services": [{ "binding": "${options.binding}", "service": "<the deployment's Worker>", "entrypoint": "Site" }]\` in wrangler.jsonc, on the deployment's account)`
+			: "bind the deployment's `Site` entrypoint (`server: { binding: \"PLOVENT\" }`, on the deployment's account)"
+	}, or, on any other account, set PLOVENT_PROXY_SECRET (a proxy secret: POST /v0/tokens with "scopes": ["capture:proxy"]) as a secret${host ? "" : " and PLOVENT_HOST to the deployment's URL"}`;
+}
+
+/**
+ * A visitor's request headers as the deployment takes a proxied visitor's:
+ * the site's cookies and any `Authorization` left behind, where Cloudflare
+ * placed them in `x-plovent-visitor`, and, over the internet (`secret`),
+ * the secret and their address in place of Cloudflare's own headers, which
+ * there describe this Worker's request rather than theirs.
+ */
+function visitorHeaders(request: Request, secret: string | undefined): Headers {
+	const headers = new Headers(request.headers);
+	headers.delete("cookie");
+	headers.delete("authorization");
+	// A proxy's headers are the site's to set, never its visitor's.
+	headers.delete(PROXY_HEADER);
+	headers.delete(CLIENT_IP_HEADER);
+	const cf = (request as { cf?: Record<string, unknown> }).cf;
+	const place: Record<string, unknown> = Object.fromEntries(
+		PLACE_KEYS.flatMap((key) => (cf?.[key] === undefined ? [] : [[key, cf[key]]])),
+	);
+	const verdict = botVerdictOf(cf);
+	if (verdict) place.botManagement = verdict;
+	headers.set(VISITOR_HEADER, encodeURIComponent(JSON.stringify(place)));
+	if (secret !== undefined) {
+		const address = request.headers.get("cf-connecting-ip");
+		// Named first, then deleted: deleting while iterating `Headers` skips names.
+		const hops = Array.from(headers.keys()).filter(
+			(name) => name.startsWith("cf-") || name === "x-forwarded-for" || name === "x-real-ip",
+		);
+		for (const name of hops) headers.delete(name);
+		headers.set(PROXY_HEADER, secret);
+		if (address) headers.set(CLIENT_IP_HEADER, address);
+	}
+	return headers;
+}
+
 /**
  * A visitor's capture, sent to the site's own address under `firstParty`'s
  * path, passed on to the deployment as its `/posthog/…`; undefined for any
@@ -380,52 +476,18 @@ export async function proxyCapture(
 	if (!path) return undefined;
 	const url = new URL(request.url);
 	if (url.pathname !== path && !url.pathname.startsWith(`${path}/`)) return undefined;
-	const bound = options.binding ? await bindingFetch(options.binding, options.env) : undefined;
-	const host = options.host ?? (await envString("PLOVENT_HOST", options.env));
-	// The binding where the Worker has it; else the internet, where the deployment trusts the secret.
-	const overInternet = !bound && secret !== undefined && host !== undefined;
-	const send = bound
-		? (options.fetch ?? bound)
-		: overInternet
-			? (options.fetch ?? globalThis.fetch)
-			: options.fetch;
-	if (!send) {
-		const missing = `Plovent: capture at ${path} has no way to the deployment: ${
-			options.binding
-				? `this Worker has no service binding \`${options.binding}\` (\`"services": [{ "binding": "${options.binding}", "service": "<the deployment's Worker>", "entrypoint": "Site" }]\` in wrangler.jsonc, on the deployment's account)`
-				: "bind the deployment's `Site` entrypoint (`server: { binding: \"PLOVENT\" }`, on the deployment's account)"
-		}, or, on any other account, set PLOVENT_PROXY_SECRET (a proxy secret: POST /v0/tokens with "scopes": ["capture:proxy"]) as a secret${host ? "" : " and PLOVENT_HOST to the deployment's URL"}`;
-		warnOnce(`first-party:${options.binding ?? ""}:${host ?? ""}`, missing);
+	const route = await captureRoute(options, secret);
+	if (!route.send) {
+		const missing = noRoute(`capture at ${path}`, options, route.host);
+		warnOnce(`first-party:${options.binding ?? ""}:${route.host ?? ""}`, missing);
 		return new Response(missing, { status: 503, headers: { "content-type": "text/plain" } });
 	}
+	const send = route.send;
 	const target = new URL(
 		`/posthog${url.pathname.slice(path.length)}${url.search}`,
-		host ?? "https://deployment.invalid",
+		route.host ?? "https://deployment.invalid",
 	);
-	const headers = new Headers(request.headers);
-	headers.delete("cookie");
-	headers.delete("authorization");
-	// A proxy's headers are the site's to set, never its visitor's.
-	headers.delete(PROXY_HEADER);
-	headers.delete(CLIENT_IP_HEADER);
-	const cf = (request as { cf?: Record<string, unknown> }).cf;
-	const place: Record<string, unknown> = Object.fromEntries(
-		PLACE_KEYS.flatMap((key) => (cf?.[key] === undefined ? [] : [[key, cf[key]]])),
-	);
-	const verdict = botVerdictOf(cf);
-	if (verdict) place.botManagement = verdict;
-	headers.set(VISITOR_HEADER, encodeURIComponent(JSON.stringify(place)));
-	if (overInternet) {
-		const address = request.headers.get("cf-connecting-ip");
-		// Cloudflare's own headers describe this Worker's request, not the visitor's: the deployment's are set anew.
-		// Named first, then deleted: deleting while iterating `Headers` skips names.
-		const hops = Array.from(headers.keys()).filter(
-			(name) => name.startsWith("cf-") || name === "x-forwarded-for" || name === "x-real-ip",
-		);
-		for (const name of hops) headers.delete(name);
-		headers.set(PROXY_HEADER, secret);
-		if (address) headers.set(CLIENT_IP_HEADER, address);
-	}
+	const headers = visitorHeaders(request, route.secret);
 	const bodied = request.method !== "GET" && request.method !== "HEAD";
 	let answered: Response;
 	try {
@@ -444,6 +506,208 @@ export async function proxyCapture(
 	const response = new Response(answered.body, answered);
 	response.headers.delete("set-cookie");
 	return response;
+}
+
+/** The library a page view recorded here names, as its `$lib`. */
+export const PAGEVIEW_LIBRARY = "plovent-worker";
+
+/** How long a page view waits for its page's title to stream past before it goes without. */
+const TITLE_WAIT_MS = 5_000;
+
+/**
+ * Whether a request asks for a page only in case it is shown: a link's
+ * prefetch, or a prerender (`Sec-Purpose`, and the older `Purpose`,
+ * `X-Purpose` and `X-Moz`). Cloudflare's Speed Brain prefetches so.
+ */
+const isSpeculative = (request: Request): boolean =>
+	["sec-purpose", "purpose", "x-purpose", "x-moz"].some((name) =>
+		/prefetch|prerender|preview/iu.test(request.headers.get(name) ?? ""),
+	);
+
+/**
+ * Whether a response is a page's view to record (`pageviews`): a `GET` for
+ * the page itself (`Sec-Fetch-Dest: document`, or, from a browser that
+ * sends no fetch metadata, an `Accept` of `text/html`), answered with HTML
+ * and a 2xx, and not a prefetch or prerender, which may never be seen. A
+ * page loaded inside a frame, a redirect and an error page are no views.
+ */
+export function wantsPageview(request: Request, response: Response): boolean {
+	if (request.method !== "GET") return false;
+	const destination = request.headers.get("sec-fetch-dest");
+	const navigation =
+		destination !== null
+			? destination === "document"
+			: (request.headers.get("accept") ?? "").includes("text/html");
+	if (!navigation || isSpeculative(request)) return false;
+	if (response.status < 200 || response.status >= 300) return false;
+	if (response.status === 204 || response.status === 206) return false;
+	return /^\s*(text\/html|application\/xhtml\+xml)\b/iu.test(
+		response.headers.get("content-type") ?? "",
+	);
+}
+
+const NAMED_ENTITIES: Readonly<Record<string, string>> = {
+	amp: "&",
+	lt: "<",
+	gt: ">",
+	quot: '"',
+	apos: "'",
+	nbsp: " ",
+};
+
+/** A title's text as `document.title` reads it: its character references decoded, its whitespace collapsed. */
+export function titleText(raw: string): string {
+	return (
+		raw
+			.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/giu, (whole, name: string) => {
+				if (name.startsWith("#")) {
+					const code = /^#x/iu.test(name)
+						? Number.parseInt(name.slice(2), 16)
+						: Number.parseInt(name.slice(1), 10);
+					return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+				}
+				return NAMED_ENTITIES[name.toLowerCase()] ?? whole;
+			})
+			// ASCII whitespace only, as the HTML standard strips and collapses a title's: not `trim()`'s.
+			.replace(/[\t\n\f\r ]+/gu, " ")
+			.replace(/^ | $/gu, "")
+	);
+}
+
+/**
+ * The page's title, read from its HTML as it streams past (the head's
+ * `<title>`), where the runtime has `HTMLRewriter`; else, or for a page with
+ * none, undefined.
+ */
+function withTitle(response: Response): { response: Response; title: Promise<string | undefined> } {
+	const Rewriter = (globalThis as { HTMLRewriter?: typeof HTMLRewriter }).HTMLRewriter;
+	if (!Rewriter || !response.body) return { response, title: Promise.resolve(undefined) };
+	let settle!: (title: string | undefined) => void;
+	const title = new Promise<string | undefined>((resolve) => {
+		settle = resolve;
+	});
+	let text = "";
+	let read = false;
+	const finish = (value: string | undefined): void => {
+		if (read) return;
+		read = true;
+		settle(value);
+	};
+	try {
+		const rewritten = new Rewriter()
+			.on("head > title", {
+				text(chunk) {
+					if (read) return;
+					text += chunk.text;
+					if (chunk.lastInTextNode) finish(titleText(text));
+				},
+			})
+			.onDocument({
+				end() {
+					finish(text ? titleText(text) : undefined);
+				},
+			})
+			.transform(response);
+		return { response: rewritten, title };
+	} catch {
+		return { response, title: Promise.resolve(undefined) };
+	}
+}
+
+/** A version 7 UUID for `at`, as the browser library makes an event's. */
+function uuidv7(at: number): string {
+	const bytes = new Uint8Array(16);
+	crypto.getRandomValues(bytes);
+	let time = at;
+	for (let index = 5; index >= 0; index--) {
+		bytes[index] = time % 256;
+		time = Math.floor(time / 256);
+	}
+	bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x70;
+	bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+	const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/**
+ * The page's view, sent to the deployment as its `/posthog/batch/` once the
+ * page's title has streamed past (or `TITLE_WAIT_MS` has): a cookieless
+ * `$pageview` (posthog-js's sentinel and `$cookieless_mode`), whose distinct
+ * id and session the deployment works out from the visitor's address and
+ * user agent, as for the browser library's cookieless events, with the page,
+ * referrer, campaign and browser the request names (`pageViewProperties`),
+ * at the time the request came. It goes as first-party capture does
+ * (`captureRoute`), with the visitor's headers, address and place, so the
+ * deployment counts, places and filters it as the visitor's; where nothing
+ * reaches the deployment it is said once, and nothing sent.
+ */
+async function recordPageview(
+	request: Request,
+	options: WorkerOptions,
+	at: number,
+	title: Promise<string | undefined>,
+): Promise<void> {
+	const secret = options.proxySecret ?? (await envString("PLOVENT_PROXY_SECRET", options.env));
+	const route = await captureRoute(options, secret);
+	if (!route.send) {
+		warnOnce(
+			`pageviews:${options.binding ?? ""}:${route.host ?? ""}`,
+			noRoute("page views", options, route.host),
+		);
+		return;
+	}
+	const named = await new Promise<string | undefined>((resolve) => {
+		AbortSignal.timeout(TITLE_WAIT_MS).addEventListener("abort", () => resolve(undefined), {
+			once: true,
+		});
+		title.then(resolve, () => resolve(undefined));
+	});
+	const cf = (request as { cf?: Record<string, unknown> }).cf;
+	const properties = {
+		...pageViewProperties({
+			url: request.url,
+			referrer: request.headers.get("referer"),
+			userAgent: request.headers.get("user-agent"),
+			acceptLanguage: request.headers.get("accept-language"),
+			timezone: typeof cf?.timezone === "string" ? cf.timezone : undefined,
+			title: named,
+		}),
+		$lib: PAGEVIEW_LIBRARY,
+		$cookieless_mode: true,
+		$process_person_profile: false,
+		token: options.projectToken,
+	};
+	const headers = visitorHeaders(request, route.secret);
+	// What described the page's own request means nothing to the deployment's capture.
+	for (const name of Array.from(headers.keys())) {
+		if (
+			name.startsWith("if-") ||
+			name.startsWith("content-") ||
+			name === "range" ||
+			name === "accept"
+		) {
+			headers.delete(name);
+		}
+	}
+	headers.set("content-type", "application/json");
+	await route.send(
+		new Request(new URL("/posthog/batch/", route.host ?? "https://deployment.invalid"), {
+			method: "POST",
+			headers,
+			body: JSON.stringify({
+				api_key: options.projectToken,
+				batch: [
+					{
+						event: "$pageview",
+						distinct_id: COOKIELESS_SENTINEL,
+						uuid: uuidv7(at),
+						timestamp: new Date(at).toISOString(),
+						properties,
+					},
+				],
+			}),
+		}),
+	);
 }
 
 // Remove C0 controls, DEL, and C1 controls from the ids, as posthog-node does
@@ -1510,6 +1774,21 @@ export async function handle(
 	try {
 		if (flags) {
 			response = injectBootstrap(response, flags, options.nonce);
+		}
+		// The page's view, where the site's server records them: cookieless, as the browser
+		// library counts anyone it may not yet keep. Where the site handles consent itself, a no
+		// in the consent cookie is left alone, as the library without consent handling leaves it.
+		if (
+			given.pageviews === true &&
+			page &&
+			wantsPageview(request, served) &&
+			!(
+				given.consent === false && optedOut(request.headers.get("cookie") ?? "", given.projectToken)
+			)
+		) {
+			const titled = withTitle(response);
+			response = titled.response;
+			inBackground(recordPageview(request, given, started, titled.title), given);
 		}
 		if (options.serverTiming !== false) {
 			response = withRayTiming(request, response, traceId);

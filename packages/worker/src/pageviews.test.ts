@@ -1,0 +1,304 @@
+/**
+ * Page views recorded on the site's server (`pageviews`): which responses
+ * are views, the cookieless `$pageview` each sends to the deployment's
+ * `/posthog/batch/`, the way it takes there, and the page served unchanged
+ * whatever happens. The title read from a streamed page is workerd's
+ * (`HTMLRewriter`): test/handle.test.ts.
+ */
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+	CLIENT_IP_HEADER,
+	forgetConsentRequirements,
+	handle,
+	PAGEVIEW_LIBRARY,
+	PROXY_HEADER,
+	settle,
+	titleText,
+	VISITOR_HEADER,
+	type WorkerOptions,
+	wantsPageview,
+} from "./index.ts";
+
+const TOKEN = "phc_pageviews";
+const CHROME =
+	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const PAGE = "<!doctype html><html><head><title>Pricing</title></head><body>hi</body></html>";
+
+const html = (status = 200, type = "text/html; charset=utf-8") =>
+	new Response(status === 204 ? null : PAGE, { status, headers: { "content-type": type } });
+
+const pageRequest = (
+	url = "https://shop.example.com/pricing?utm_source=newsletter",
+	headers: Record<string, string> = {},
+	init: { method?: string; cf?: Record<string, unknown> } = {},
+) => {
+	const request = new Request(url, {
+		method: init.method ?? "GET",
+		headers: {
+			"sec-fetch-dest": "document",
+			accept: "text/html,application/xhtml+xml",
+			"user-agent": CHROME,
+			"accept-language": "en-GB,en;q=0.9",
+			referer: "https://www.google.com/",
+			"cf-connecting-ip": "203.0.113.7",
+			cookie: "session=secret",
+			...headers,
+		},
+	});
+	Object.defineProperty(request, "cf", {
+		value: init.cf ?? { country: "GB", city: "London", timezone: "Europe/London", asn: 2856 },
+	});
+	return request;
+};
+
+/** The deployment: what it was sent, and an answer for each. */
+function deployment() {
+	const sent: Request[] = [];
+	const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		sent.push(new Request(input, init));
+		return Response.json({ status: 1 });
+	}) as typeof globalThis.fetch;
+	return {
+		fetch,
+		/** The page views it was sent. */
+		views: () => sent.filter((request) => new URL(request.url).pathname === "/posthog/batch/"),
+	};
+}
+
+const quiet: Partial<WorkerOptions> = {
+	bootstrap: false,
+	serverTiming: false,
+	tracing: null,
+	consent: { ask: "none" },
+};
+
+afterEach(() => {
+	forgetConsentRequirements();
+	vi.restoreAllMocks();
+});
+
+describe("which responses are page views", () => {
+	it("is a GET for the page itself, answered with HTML and a 2xx", () => {
+		expect(wantsPageview(pageRequest(), html())).toBe(true);
+		expect(wantsPageview(pageRequest(), html(200, "application/xhtml+xml"))).toBe(true);
+		// From a browser that sends no fetch metadata, by what it accepts.
+		const plain = pageRequest(undefined, { "sec-fetch-dest": "" });
+		plain.headers.delete("sec-fetch-dest");
+		expect(wantsPageview(plain, html())).toBe(true);
+	});
+
+	it("is not a frame's page, a fetch, a prefetch or prerender, a POST, a redirect or an error", () => {
+		expect(wantsPageview(pageRequest(undefined, { "sec-fetch-dest": "iframe" }), html())).toBe(
+			false,
+		);
+		expect(wantsPageview(pageRequest(undefined, { "sec-fetch-dest": "empty" }), html())).toBe(
+			false,
+		);
+		expect(wantsPageview(pageRequest(undefined, { "sec-purpose": "prefetch" }), html())).toBe(
+			false,
+		);
+		expect(
+			wantsPageview(pageRequest(undefined, { "sec-purpose": "prefetch;prerender" }), html()),
+		).toBe(false);
+		expect(wantsPageview(pageRequest(undefined, { purpose: "prefetch" }), html())).toBe(false);
+		expect(wantsPageview(pageRequest(undefined, { "x-moz": "prefetch" }), html())).toBe(false);
+		expect(wantsPageview(pageRequest(undefined, {}, { method: "POST" }), html())).toBe(false);
+		expect(wantsPageview(pageRequest(), html(301))).toBe(false);
+		expect(wantsPageview(pageRequest(), html(404))).toBe(false);
+		expect(wantsPageview(pageRequest(), html(500))).toBe(false);
+		expect(wantsPageview(pageRequest(), html(204))).toBe(false);
+		expect(wantsPageview(pageRequest(), html(200, "application/json"))).toBe(false);
+		const json = pageRequest(undefined, { accept: "application/json" });
+		json.headers.delete("sec-fetch-dest");
+		expect(wantsPageview(json, html())).toBe(false);
+	});
+});
+
+describe("a title as document.title reads it", () => {
+	it("decodes character references and collapses whitespace", () => {
+		expect(
+			titleText("  Fish &amp; Chips\n\t&#8212; &#x2014; &lt;b&gt; &quot;x&quot; &apos;y&#39; "),
+		).toBe("Fish & Chips — — <b> \"x\" 'y'");
+		expect(titleText("&nbsp;&unknown; &#0; &#x110000;")).toBe(" &unknown; &#0; &#x110000;");
+	});
+});
+
+describe("a page's view recorded on the site's server", () => {
+	it("sends a cookieless $pageview to the deployment, with the page, referrer and browser, as the visitor's", async () => {
+		const { fetch, views } = deployment();
+		const before = Date.now();
+		const response = await handle(pageRequest(), () => html(), {
+			projectToken: TOKEN,
+			host: "https://plovent.example.com",
+			pageviews: true,
+			fetch,
+			...quiet,
+		});
+		expect(response.status).toBe(200);
+		expect(await response.text()).toBe(PAGE);
+		await settle();
+		const [view] = views();
+		expect(view?.method).toBe("POST");
+		expect(view?.url).toBe("https://plovent.example.com/posthog/batch/");
+		expect(view?.headers.get("content-type")).toBe("application/json");
+		// The visitor's, as first-party capture passes theirs on: never the site's cookies.
+		expect(view?.headers.get("cookie")).toBeNull();
+		expect(view?.headers.get("user-agent")).toBe(CHROME);
+		expect(view?.headers.get("cf-connecting-ip")).toBe("203.0.113.7");
+		expect(JSON.parse(decodeURIComponent(view?.headers.get(VISITOR_HEADER) ?? ""))).toEqual({
+			country: "GB",
+			city: "London",
+			timezone: "Europe/London",
+			asn: 2856,
+		});
+		const body = (await view?.json()) as {
+			api_key: string;
+			batch: Array<Record<string, unknown> & { properties: Record<string, unknown> }>;
+		};
+		expect(body.api_key).toBe(TOKEN);
+		expect(body.batch).toHaveLength(1);
+		const [event] = body.batch;
+		expect(event).toMatchObject({ event: "$pageview", distinct_id: "$posthog_cookieless" });
+		expect(event?.uuid).toMatch(
+			/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+		);
+		expect(Date.parse(String(event?.timestamp))).toBeGreaterThanOrEqual(before - 1);
+		expect(event?.properties).toMatchObject({
+			$current_url: "https://shop.example.com/pricing?utm_source=newsletter",
+			$host: "shop.example.com",
+			$pathname: "/pricing",
+			$referrer: "https://www.google.com/",
+			$referring_domain: "www.google.com",
+			$search_engine: "google",
+			utm_source: "newsletter",
+			$browser: "Chrome",
+			$os: "Mac OS X",
+			$device_type: "Desktop",
+			$raw_user_agent: CHROME,
+			$browser_language: "en-GB",
+			$timezone: "Europe/London",
+			$lib: PAGEVIEW_LIBRARY,
+			$cookieless_mode: true,
+			$process_person_profile: false,
+			token: TOKEN,
+		});
+		// Node has no HTMLRewriter: no title, and the page's body untouched.
+		expect(event?.properties).not.toHaveProperty("title");
+	});
+
+	it("goes over the internet with the proxy secret where no binding reaches, the visitor's address in its own header", async () => {
+		const { fetch, views } = deployment();
+		vi.stubGlobal("fetch", fetch);
+		try {
+			await handle(
+				pageRequest(undefined, { "cf-ray": "abc-LHR", "x-forwarded-for": "10.0.0.1" }),
+				() => html(),
+				{
+					projectToken: TOKEN,
+					host: "https://plovent.example.com",
+					pageviews: true,
+					proxySecret: "phs_secret",
+					firstParty: false,
+					...quiet,
+				},
+			);
+			await settle();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+		const [view] = views();
+		expect(view?.headers.get(PROXY_HEADER)).toBe("phs_secret");
+		expect(view?.headers.get(CLIENT_IP_HEADER)).toBe("203.0.113.7");
+		// Cloudflare's headers there would describe the Worker's own request.
+		expect(view?.headers.get("cf-connecting-ip")).toBeNull();
+		expect(view?.headers.get("cf-ray")).toBeNull();
+		expect(view?.headers.get("x-forwarded-for")).toBeNull();
+	});
+
+	it("records nothing unless asked, nor for what is no view", async () => {
+		const { fetch, views } = deployment();
+		const options = { projectToken: TOKEN, host: "https://plovent.example.com", fetch, ...quiet };
+		await handle(pageRequest(), () => html(), options);
+		await handle(pageRequest(undefined, { "sec-purpose": "prefetch" }), () => html(), {
+			...options,
+			pageviews: true,
+		});
+		await handle(pageRequest(), () => html(404), { ...options, pageviews: true });
+		await handle(
+			pageRequest("https://shop.example.com/api/cart", {
+				"sec-fetch-dest": "empty",
+				accept: "*/*",
+			}),
+			() => Response.json({}),
+			{ ...options, pageviews: true },
+		);
+		await settle();
+		expect(views()).toHaveLength(0);
+	});
+
+	it("counts a visitor who said no, cookieless, where Plovent handles consent; not where the site does", async () => {
+		const { fetch, views } = deployment();
+		const said = { cookie: `__ph_opt_in_out_${TOKEN}=0` };
+		const options = {
+			projectToken: TOKEN,
+			host: "https://plovent.example.com",
+			pageviews: true,
+			fetch,
+			bootstrap: false,
+			serverTiming: false,
+			tracing: null,
+		} as const;
+		await handle(pageRequest(undefined, said), () => html(), {
+			...options,
+			consent: { ask: "none" },
+		});
+		await settle();
+		expect(views()).toHaveLength(1);
+		await handle(pageRequest(undefined, said), () => html(), { ...options, consent: false });
+		await settle();
+		expect(views()).toHaveLength(1);
+		// Global Privacy Control alone: the library without consent handling ignores it.
+		await handle(pageRequest(undefined, { "sec-gpc": "1" }), () => html(), {
+			...options,
+			consent: false,
+		});
+		await settle();
+		expect(views()).toHaveLength(2);
+	});
+
+	it("says once where it has no way to the deployment, and serves the page all the same", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		const options = {
+			projectToken: TOKEN,
+			host: "https://plovent.example.com",
+			pageviews: true,
+			env: {},
+			...quiet,
+		};
+		const first = await handle(pageRequest(), () => html(), options);
+		await handle(pageRequest(), () => html(), options);
+		await settle();
+		expect(first.status).toBe(200);
+		expect(await first.text()).toBe(PAGE);
+		const said = warn.mock.calls.filter(([message]) => String(message).includes("page views"));
+		expect(said).toHaveLength(1);
+		expect(String(said[0]?.[0])).toContain("PLOVENT_PROXY_SECRET");
+	});
+
+	it("serves the page whatever the deployment answers", async () => {
+		const failing = (async () => {
+			throw new Error("down");
+		}) as typeof globalThis.fetch;
+		const response = await handle(pageRequest(), () => html(), {
+			projectToken: TOKEN,
+			host: "https://plovent.example.com",
+			pageviews: true,
+			fetch: failing,
+			...quiet,
+		});
+		await settle();
+		expect(response.status).toBe(200);
+		expect(await response.text()).toBe(PAGE);
+	});
+});

@@ -91,6 +91,7 @@ loaded, replay as waiting, and autocapture, heatmaps and dead clicks as off.
 | `@plovent/browser/cookie`    | `identityCookie()`: the visitor and session in a first-party cookie, for the site's server; `readIdentityCookie()` |
 | `@plovent/browser/consent`   | `<plovent-consent>`, the consent banner: `mountConsent()`, `openConsent()`. The client's `consentBanner()` loads it only where it is needed |
 | `@plovent/browser/privacy`   | The deployment's privacy notice: `fetchPrivacyNotice()`, and `noticeHtml()` to render it into a page; safe on a server |
+| `@plovent/browser/page-view` | `pageViewProperties()`: a page view's properties from the page's request, named as the web context names them, for a server that records page views itself (`@plovent/worker`'s `pageviews`); safe on a server |
 
 ## Session replay
 
