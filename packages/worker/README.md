@@ -292,13 +292,17 @@ capture as well would be counted twice.
 
 - **`"beacon"`: each page reports its own view** to the first-party path's
   `/v` (`pageviewBeacon`), with `@plovent/browser/beacon`'s script, under a
-  kilobyte: its URL, referrer, title, screen and viewport. Every view, a
-  single-page app's own navigations, a page shown again from the
+  kilobyte: its URL, referrer, title, time zone, screen and viewport. Every
+  view, a single-page app's own navigations, a page shown again from the
   back-forward cache and a prerendered page once shown among them, whether
   this Worker served the page or not, as a static page from the Worker's
   assets is not. Only a page of the site's own, whose host is the one the
-  beacon came to, is taken; anything else is answered 400. Crawlers that run
-  no JavaScript send none.
+  beacon came to, sent from a page of the site (its `Origin`), is taken,
+  the one host or the other with or without `www.`; anything else is
+  answered 400. It is recorded for this Worker's project, whatever project
+  the beacon names. Crawlers that run no JavaScript send none. A site with
+  no Worker of its own has the deployment record its beacon's views instead
+  (`/posthog/v`, API.md §5.46).
 - **`"requests"` (or `true`): each page this serves** is a view, with no
   script in the page at all (`wantsPageview`): a `GET` for the page itself
   (`Sec-Fetch-Dest: document`, or an `Accept` of `text/html` from a browser
@@ -312,7 +316,9 @@ capture as well would be counted twice.
   client router), a page restored from the back-forward cache, a
   prerendered page later shown, or any page served without running the
   Worker: a static page from a Worker's assets, and an Astro site's
-  prerendered pages, which Astro serves without its middleware.
+  prerendered pages, which Astro serves without its middleware. A beacon's
+  report is answered 204 and dropped, not passed on to the deployment,
+  which would count it again.
 - **Cookieless.** The event names no one: posthog-js's sentinel,
   `$posthog_cookieless`, and `$cookieless_mode: true`, as the browser
   library sends a visitor's events before they may be kept on their device.
@@ -321,16 +327,19 @@ capture as well would be counted twice.
   events, so nothing is written on the visitor's device and no banner is
   needed for it. A visitor who said no is counted the same way, as the
   library counts them, where Plovent handles consent; where the site does
-  (`consent: false`), a no in the consent cookie records nothing.
+  (`consent: false`), a no in the consent cookie records nothing, from a
+  page served or from its beacon.
 - **What it carries**, named as the browser library's web context names
   them (`pageViewProperties` from `@plovent/browser/page-view`): the page's
   URL, host and path, and its title; the referrer and referring domain
   (`$direct` for none), the URL's campaign parameters and a search engine's
   keyword; the browser, its version, the system and device, from the user
-  agent; the language asked for first; the time zone Cloudflare placed the
-  visitor in; and, from a beacon, the screen and viewport. `$lib` is
-  `plovent-worker`. Not how far the page was scrolled, how long it was
-  viewed, or the page before it.
+  agent; the language asked for first; the browser's time zone from a
+  beacon, else the one Cloudflare placed the visitor in; and, from a beacon,
+  the screen and viewport. `$lib` is `plovent-worker` for a page served,
+  `plovent-beacon` for a beacon's view, as the deployment names those it
+  records. Not how far the page was scrolled, how long it was viewed, or the
+  page before it.
 - **How it goes:** to the deployment's `/posthog/batch/`, as first-party
   capture does, through `binding`, else over the internet with
   `proxySecret`, with the visitor's address, user agent and where

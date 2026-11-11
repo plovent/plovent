@@ -15,5 +15,7 @@ The first release.
   Control as a no, and whether they must be asked, by their country and the project's rule.
 - **Page views without the browser library** (`pageviews`): each a cookieless `$pageview`
   recorded by the site's own server and sent to the deployment as first-party capture goes, as
-  the page's own beacon of under a kilobyte reports it (`"beacon"`), or as each page is served,
-  with no script at all (`"requests"`).
+  the page's own beacon of under a kilobyte reports it (`"beacon"`), only from a page of the site
+  (its `Origin`) and named `$lib: "plovent-beacon"`, or as each page is served, with no script at
+  all (`"requests"`), which answers a beacon and drops it rather than pass it on to be counted
+  again.

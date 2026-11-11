@@ -63,6 +63,8 @@ function deployment() {
 		fetch,
 		/** The page views it was sent. */
 		views: () => sent.filter((request) => new URL(request.url).pathname === "/posthog/batch/"),
+		/** Everything it was sent. */
+		sent: () => sent,
 	};
 }
 
@@ -329,14 +331,17 @@ describe("a page's view reported by its beacon", () => {
 		...quiet,
 	});
 
-	it("records the page it names, its referrer, title, screen and viewport, as the visitor's", async () => {
+	it("records the page it names, its referrer, title, time zone, screen and viewport, as the visitor's", async () => {
 		const { fetch, views } = deployment();
 		const next = vi.fn(() => html());
 		const response = await handle(
 			beacon({
+				// Another project's token, as a tag may name: this Worker's own records it.
+				k: "phc_someone_else",
 				u: "https://shop.example.com/pricing?utm_medium=social",
 				r: "https://news.ycombinator.com/",
 				t: "Pricing",
+				z: "America/Toronto",
 				s: [1512, 982],
 				v: [1280, 720],
 			}),
@@ -348,8 +353,14 @@ describe("a page's view reported by its beacon", () => {
 		await settle();
 		const [view] = views();
 		expect(view?.headers.get("cf-connecting-ip")).toBe("198.51.100.4");
-		const body = (await view?.json()) as { batch: Array<{ properties: Record<string, unknown> }> };
+		const body = (await view?.json()) as {
+			api_key: string;
+			batch: Array<{ properties: Record<string, unknown> }>;
+		};
+		expect(body.api_key).toBe(TOKEN);
 		expect(body.batch[0]?.properties).toMatchObject({
+			$lib: "plovent-beacon",
+			token: TOKEN,
 			$current_url: "https://shop.example.com/pricing?utm_medium=social",
 			$pathname: "/pricing",
 			$referrer: "https://news.ycombinator.com/",
@@ -361,7 +372,8 @@ describe("a page's view reported by its beacon", () => {
 			$viewport_width: 1280,
 			$viewport_height: 720,
 			$browser_language: "fr-FR",
-			$timezone: "Europe/Paris",
+			// The browser's own, as the browser library's is, over where Cloudflare placed them.
+			$timezone: "America/Toronto",
 			$cookieless_mode: true,
 		});
 	});
@@ -400,7 +412,7 @@ describe("a page's view reported by its beacon", () => {
 		expect(views()).toHaveLength(1);
 	});
 
-	it("refuses what is no beacon, or names another site's page", async () => {
+	it("refuses what is no beacon, names another site's page, or another site's page sent", async () => {
 		const { fetch, views } = deployment();
 		for (const body of [
 			"not json",
@@ -413,16 +425,46 @@ describe("a page's view reported by its beacon", () => {
 			const response = await handle(beacon(body), () => html(), options(fetch));
 			expect(response.status).toBe(400);
 		}
+		const sentElsewhere = beacon({ u: "https://shop.example.com/" }, undefined, {
+			origin: "https://elsewhere.example.org",
+		});
+		expect((await handle(sentElsewhere, () => html(), options(fetch))).status).toBe(400);
+		await settle();
+		expect(views()).toHaveLength(0);
+	});
+
+	it("takes the site's page from its other host, www. or not, as its page sends it", async () => {
+		const { fetch, views } = deployment();
+		const response = await handle(
+			beacon({ u: "https://www.shop.example.com/" }, undefined, {
+				origin: "https://www.shop.example.com",
+			}),
+			() => html(),
+			options(fetch),
+		);
+		expect(response.status).toBe(204);
+		await settle();
+		expect(views()).toHaveLength(1);
+	});
+
+	it("records no view of a visitor whose consent cookie says no, where the site handles consent", async () => {
+		const { fetch, views } = deployment();
+		const said = beacon({ u: "https://shop.example.com/" }, undefined, {
+			cookie: `__ph_opt_in_out_${TOKEN}=0`,
+		});
+		const response = await handle(said, () => html(), { ...options(fetch), consent: false });
+		expect(response.status).toBe(204);
 		await settle();
 		expect(views()).toHaveLength(0);
 	});
 
 	it("records no page request where the beacon reports views, and takes no beacon where it does not", async () => {
-		const { fetch, views } = deployment();
+		const { fetch, views, sent } = deployment();
 		await handle(pageRequest("https://shop.example.com/pricing"), () => html(), options(fetch));
 		await settle();
 		expect(views()).toHaveLength(0);
-		// In "requests" mode, the beacon's path is first-party capture's, passed on as it is.
+		// In "requests" mode, every page served is recorded: a beacon is answered and dropped, never
+		// passed on with first-party capture, as the deployment would record it again.
 		const response = await handle(beacon({ u: "https://shop.example.com/" }), () => html(), {
 			...options(fetch),
 			pageviews: "requests",
@@ -430,7 +472,8 @@ describe("a page's view reported by its beacon", () => {
 			firstParty: true,
 		});
 		await settle();
-		expect(response.status).toBe(200);
+		expect(response.status).toBe(204);
 		expect(views()).toHaveLength(0);
+		expect(sent()).toHaveLength(0);
 	});
 });

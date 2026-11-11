@@ -78,7 +78,12 @@
 
 import { type IdentityCookie, liveSessionOf, readIdentityCookie } from "@plovent/browser/cookie";
 import { bootstrapScript, fetchFlags } from "@plovent/browser/flags";
-import { pageViewProperties } from "@plovent/browser/page-view";
+import {
+	BEACON_MAX_BYTES,
+	oneSite,
+	pageViewProperties,
+	readBeacon,
+} from "@plovent/browser/page-view";
 import {
 	type LocalFeed,
 	localFlags,
@@ -303,7 +308,8 @@ export interface WorkerOptions {
 	 *   page restored from the back-forward cache and one prerendered then
 	 *   shown among them, whether or not this Worker served it.
 	 * - `"requests"`, or `true`: each page this serves (`wantsPageview`), with
-	 *   no script in the page at all.
+	 *   no script in the page at all. A beacon's report is then answered and
+	 *   dropped, not passed on to the deployment, which would count it again.
 	 *
 	 * Default off. A page whose own script captures as well is counted twice.
 	 */
@@ -520,9 +526,6 @@ export async function proxyCapture(
 /** Where a page's beacon reports its view, below the first-party path: `/_p/v`. */
 export const BEACON_PATH = "/v";
 
-/** The most of a beacon read: a page's URL, referrer and title are no more. */
-const BEACON_MAX_BYTES = 16_384;
-
 /** The first-party path as named, whether or not capture is served there: `/_p` unless said. */
 function firstPartyBase(options: Pick<WorkerOptions, "firstParty">): string {
 	const path =
@@ -561,70 +564,92 @@ async function boundedText(request: Request, max: number): Promise<string | unde
 	return new TextDecoder().decode(bytes);
 }
 
-/** A screen's or viewport's side in CSS pixels, where it is one. */
-const side = (value: unknown): number | undefined =>
-	typeof value === "number" && Number.isInteger(value) && value > 0 && value < 100_000
-		? value
-		: undefined;
+/** Whether a request is a page's beacon, `POST <first-party path>/v`. */
+function isBeacon(request: Request, options: Pick<WorkerOptions, "firstParty">): boolean {
+	return (
+		request.method === "POST" &&
+		new URL(request.url).pathname === `${firstPartyBase(options)}${BEACON_PATH}`
+	);
+}
+
+/** An `Origin`'s host; empty for one that is none. */
+function originHost(origin: string): string {
+	try {
+		return new URL(origin).host;
+	} catch {
+		return "";
+	}
+}
 
 /**
  * A page's view as its own beacon reports it (`@plovent/browser/beacon`),
  * `POST <first-party path>/v`, where `pageviews` is `"beacon"`: recorded as a
  * view this Worker served would be (`recordPageview`), from the visitor's own
- * request, with the page, referrer and title the beacon names and the screen
- * and viewport it measured. Only a page of the site's own, whose host is the
- * one the beacon came to. Answered at once, 204, the view recorded behind
- * it; 400 for what is no beacon. Undefined for any other request.
+ * request, with the page, referrer, title and time zone the beacon names and
+ * the screen and viewport it measured, for this Worker's project whatever
+ * project the beacon names. Only a page of the site's own, whose host is the
+ * one the beacon came to, sent from a page of the site (its `Origin`), but
+ * for one's `www.` (`oneSite`). Answered at once, 204, the view recorded
+ * behind it; 400 for what is no beacon. Where the site handles consent
+ * itself (`consent: false`), a visitor whose consent cookie says no is
+ * answered and not recorded, as a page they are served is not. Where
+ * `pageviews` is `"requests"`, every page served is recorded already: a
+ * beacon is answered, 204, and dropped. Undefined for any other request.
  */
 export async function pageviewBeacon(
 	request: Request,
 	options: WorkerOptions,
 	at: number = Date.now(),
 ): Promise<Response | undefined> {
-	if (options.pageviews !== "beacon" || request.method !== "POST") return undefined;
-	const url = new URL(request.url);
-	if (url.pathname !== `${firstPartyBase(options)}${BEACON_PATH}`) return undefined;
-	let body: Record<string, unknown> | undefined;
-	let page: URL | undefined;
+	const answered = () =>
+		new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+	if (!isBeacon(request, options)) return undefined;
+	if (options.pageviews === true || options.pageviews === "requests") {
+		await request.body?.cancel().catch(() => undefined);
+		return answered();
+	}
+	if (options.pageviews !== "beacon") return undefined;
+	const host = new URL(request.url).host;
+	let view: ReturnType<typeof readBeacon>;
 	try {
 		const text = await boundedText(request, BEACON_MAX_BYTES);
-		const parsed: unknown = text === undefined ? undefined : JSON.parse(text);
-		if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-			body = parsed as Record<string, unknown>;
-			page = typeof body.u === "string" ? new URL(body.u) : undefined;
-		}
+		view = text === undefined ? undefined : readBeacon(text);
 	} catch {
-		body = undefined;
+		view = undefined;
 	}
-	if (!body || !page || page.host !== url.host || !/^https?:$/u.test(page.protocol)) {
+	const origin = request.headers.get("origin");
+	if (
+		!view ||
+		!oneSite(view.url.host, host) ||
+		(origin !== null && origin !== "null" && !oneSite(originHost(origin), view.url.host))
+	) {
 		return new Response(null, { status: 400 });
 	}
-	const measured: Record<string, number> = {};
-	const [screenWidth, screenHeight] = Array.isArray(body.s) ? (body.s as unknown[]) : [];
-	const [viewportWidth, viewportHeight] = Array.isArray(body.v) ? (body.v as unknown[]) : [];
-	for (const [name, value] of [
-		["$screen_width", screenWidth],
-		["$screen_height", screenHeight],
-		["$viewport_width", viewportWidth],
-		["$viewport_height", viewportHeight],
-	] as const) {
-		const measure = side(value);
-		if (measure !== undefined) measured[name] = measure;
+	if (
+		options.consent === false &&
+		optedOut(request.headers.get("cookie") ?? "", options.projectToken)
+	) {
+		return answered();
 	}
 	inBackground(
 		recordPageview(request, options, at, {
-			url: page.href,
-			referrer: typeof body.r === "string" ? body.r : null,
-			title: typeof body.t === "string" ? body.t.slice(0, 1000) : undefined,
-			measured,
+			url: view.url.href,
+			referrer: view.referrer,
+			title: view.title,
+			timezone: view.timezone,
+			measured: view.measured,
+			library: BEACON_LIBRARY,
 		}),
 		options,
 	);
-	return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+	return answered();
 }
 
-/** The library a page view recorded here names, as its `$lib`. */
+/** The library a page view recorded here names, as its `$lib`: one this Worker served. */
 export const PAGEVIEW_LIBRARY = "plovent-worker";
+
+/** The library a view its page's beacon reported names, as its `$lib`, as the deployment's do. */
+export const BEACON_LIBRARY = "plovent-beacon";
 
 /** How long a page view waits for its page's title to stream past before it goes without. */
 const TITLE_WAIT_MS = 5_000;
@@ -752,8 +777,12 @@ interface PageSeen {
 	readonly referrer: string | null | undefined;
 	/** Its title: as its page said, or as its HTML streams past. */
 	readonly title: string | Promise<string | undefined> | undefined;
+	/** The browser's time zone, as its page said: else where Cloudflare placed the visitor. */
+	readonly timezone?: string | undefined;
 	/** What only the page measures, as the web context names it: its screen and viewport. */
 	readonly measured?: Readonly<Record<string, number>> | undefined;
+	/** What saw it, as its `$lib`: this Worker, unless said. */
+	readonly library?: string | undefined;
 }
 
 /**
@@ -800,11 +829,11 @@ async function recordPageview(
 			referrer: seen.referrer,
 			userAgent: request.headers.get("user-agent"),
 			acceptLanguage: request.headers.get("accept-language"),
-			timezone: typeof cf?.timezone === "string" ? cf.timezone : undefined,
+			timezone: seen.timezone ?? (typeof cf?.timezone === "string" ? cf.timezone : undefined),
 			title: named,
 		}),
 		...seen.measured,
-		$lib: PAGEVIEW_LIBRARY,
+		$lib: seen.library ?? PAGEVIEW_LIBRARY,
 		$cookieless_mode: true,
 		$process_person_profile: false,
 		token: options.projectToken,
