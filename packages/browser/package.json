@@ -131,7 +131,8 @@
     "prepack": "node scripts/build.mjs && node ../../scripts/package-notices.mjs copy",
     "postpack": "node ../../scripts/package-notices.mjs remove",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:mangled": "vitest run -c vitest.mangled.config.ts"
   },
   "devDependencies": {
     "@rrweb/record": "catalog:",

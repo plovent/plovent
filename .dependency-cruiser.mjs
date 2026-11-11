@@ -39,8 +39,9 @@ export default {
 			severity: "error",
 			comment:
 				"This package imports an npm package its package.json doesn't list. It works only by accident of hoisting; add it (as catalog:) to the package that imports it.",
-			// Vitest's configs, `vitest.workers.config.ts` too, run under the root's vitest.
-			from: { pathNot: "(^|/)vitest(\\.workers)?\\.config\\.ts$" },
+			// Vitest's configs, `vitest.workers.config.ts` and `vitest.mangled.config.ts` too, run
+			// under the root's vitest.
+			from: { pathNot: "(^|/)vitest(\\.workers|\\.mangled)?\\.config\\.ts$" },
 			to: {
 				dependencyTypes: ["npm-no-pkg", "npm-unknown"],
 				// A peer is declared: the site installs it (React, for `@plovent/vite/react`).

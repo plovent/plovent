@@ -73,6 +73,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import * as esbuild from "esbuild";
+import { privateNames } from "./private-names.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = path.join(ROOT, "dist");
@@ -117,10 +118,34 @@ const shared = {
 	logLevel: "warning",
 };
 
+/*
+ * The classes' private members, their names shortened (esbuild's
+ * mangleProps, private-names.mjs): the client's `_admitCapture`s and
+ * `_observeConsent`s were a sixth of it. One cache across every build here,
+ * so a name is shortened alike in each.
+ */
+const mangleProps = new RegExp(
+	`^(?:${(
+		await privateNames(ROOT, esbuild, {
+			...shared,
+			entryPoints,
+			outdir: DIST,
+			format: "esm",
+			splitting: true,
+		})
+	).join("|")})$`,
+);
+let mangleCache = {};
+/** An esbuild build, its private names shortened as every other build's are. */
+const build = async (options) => {
+	const result = await esbuild.build({ ...shared, ...options, mangleProps, mangleCache });
+	mangleCache = result.mangleCache ?? mangleCache;
+	return result;
+};
+
 rmSync(DIST, { recursive: true, force: true });
 
-await esbuild.build({
-	...shared,
+await build({
 	entryPoints,
 	outdir: DIST,
 	format: "esm",
@@ -128,8 +153,7 @@ await esbuild.build({
 	outExtension: { ".js": ".mjs" },
 	chunkNames: "chunks/[name]-[hash]",
 });
-await esbuild.build({
-	...shared,
+await build({
 	entryPoints,
 	outdir: DIST,
 	format: "cjs",
@@ -176,8 +200,7 @@ const besideTheScript = {
 		});
 	},
 };
-await esbuild.build({
-	...shared,
+await build({
 	entryPoints: [path.join(ROOT, "src", "script.ts")],
 	outfile: path.join(DIST, "plovent-browser.min.js"),
 	format: "iife",
@@ -186,8 +209,7 @@ await esbuild.build({
 	plugins: [besideTheScript],
 });
 // The beacon as a page's own script tag; and as text, for the deployment to serve it.
-await esbuild.build({
-	...shared,
+await build({
 	entryPoints: [path.join(ROOT, "src", "beacon-tag.ts")],
 	outfile: path.join(DIST, "plovent-beacon.min.js"),
 	format: "iife",
@@ -206,8 +228,7 @@ writeFileSync(
 	"/** The beacon as a page's own script tag, `plovent-beacon.min.js`: for a server to serve. */\nexport declare const beaconScript: string;\n",
 );
 for (const [source, file] of Object.entries(BESIDE)) {
-	await esbuild.build({
-		...shared,
+	await build({
 		entryPoints: [path.join(ROOT, source)],
 		outfile: path.join(DIST, file),
 		format: "esm",

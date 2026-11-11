@@ -20,6 +20,11 @@ The first release.
   cookie (`./cookie`).
 - **Consent:** cookieless counting until a visitor says yes, asked only where the law asks,
   with `<plovent-consent>` (`./consent`), and the deployment's privacy notice (`./privacy`).
+- **Its classes' private members are shortened in the build** (`scripts/private-names.mjs`):
+  a site's bundler shortens variables but never properties, and they were a sixth of the
+  client. Only a `private` or `protected` `_name` that no string, test or bundled dependency
+  also names, alike across every file the build writes; `pnpm test:mangled` runs the tests
+  with them shortened.
 - **One script for a `<script>` tag,** `dist/plovent-browser.min.js`, which sets
   `window.plovent` and loads each extension's module from beside itself as a page installs it.
 - **A page view's properties from its request** (`./page-view`, `pageViewProperties`), named
