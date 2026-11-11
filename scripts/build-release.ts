@@ -138,7 +138,8 @@ async function bundle(
 	let text = typeof part === "string" ? part : ((await part?.text()) ?? "{}");
 	for (const [made, placeholder] of swaps) text = text.replaceAll(made, placeholder);
 	const metadata = JSON.parse(text) as Record<string, unknown>;
-	const key = app === "edge-self" ? "edge" : "auth";
+	// Each Worker's files under a folder of its own: auth's and capture's main modules are both `index.js`.
+	const key = app === "edge-self" ? "edge" : app;
 	const modules: ReleaseFile[] = [];
 	for (const [name, value] of form) {
 		if (name === "metadata" || typeof value === "string") continue;
