@@ -3,12 +3,7 @@
  * dea3a53a4094c7bef72ab60f0e365a68000dfd75:
  * posthog-js packages/browser-next/src/capture-v1.ts.
  *
- * Changed for Plovent: the PostHog-Sdk-Info header names this library, and a
- * request is sent keepalive where it fits a shared budget (`KeepaliveLedger`).
- * Written smaller on 2026-11-11, as each page loads it with its first event:
- * the same requests, retries, timeouts, compression and outcomes, held to
- * the same tests, without the guards upstream keeps around clocks, timers
- * and listeners a browser does not throw from.
+ * Changed for Plovent: the PostHog-Sdk-Info header names this library.
  */
 
 import { type AnalyticsMessage, MAX_ANALYTICS_BATCH_EVENTS } from "./analytics-internal.ts";
@@ -19,13 +14,13 @@ import type { RequestRuntime } from "./request.ts";
 import { LIBRARY_NAME } from "./version.ts";
 
 const RETRYABLE_STATUSES = [408, 500, 502, 503, 504];
-const OUTCOME_RESULTS = ["ok", "warning", "drop", "retry"];
 
 export const CAPTURE_V1_MAX_BATCH_EVENTS = MAX_ANALYTICS_BATCH_EVENTS;
 export const CAPTURE_V1_BATCH_TARGET_BYTES = 5 * 1024 * 1024;
 export const CAPTURE_V1_COMPRESSION_THRESHOLD_BYTES = 1024;
 /** Conservative share of the browser's aggregate 64 KiB keepalive body quota. */
 export const CAPTURE_V1_TEARDOWN_BUDGET_BYTES = Math.floor(64 * 1024 * 0.8);
+const DEFAULT_COMPRESSION_TIMEOUT_MS = 1_000;
 
 export type CaptureV1Message = AnalyticsMessage;
 
@@ -133,9 +128,8 @@ export class KeepaliveLedger {
 			return undefined;
 		}
 		this._bytes += bytes;
-		const carried = this._carried;
 		for (const message of messages) {
-			carried.set(message, (carried.get(message) ?? 0) + 1);
+			this._carried.set(message, (this._carried.get(message) ?? 0) + 1);
 		}
 		let released = false;
 		return () => {
@@ -145,11 +139,11 @@ export class KeepaliveLedger {
 			released = true;
 			this._bytes -= bytes;
 			for (const message of messages) {
-				const count = (carried.get(message) ?? 1) - 1;
+				const count = (this._carried.get(message) ?? 1) - 1;
 				if (count > 0) {
-					carried.set(message, count);
+					this._carried.set(message, count);
 				} else {
-					carried.delete(message);
+					this._carried.delete(message);
 				}
 			}
 		};
@@ -182,27 +176,8 @@ export interface CaptureV1TeardownResult {
 
 type AttemptResult = [CaptureV1Result, PreparedCaptureV1Event[], Response | undefined];
 
-/** A sender's options, each settled to what it will use. */
-interface Settled {
-	readonly now: () => number;
-	readonly remaining: () => number;
-	readonly maxAttempts: number;
-	readonly initialDelayMs: number;
-	readonly maxBackoffMs: number;
-	readonly requestTimeoutMs: number;
-	readonly compressionThresholdBytes: number;
-	readonly compressionTimeoutMs: number;
-	readonly options: CaptureV1SenderOptions;
-}
-
-const captureError = (what: string): Error => new Error(`Capture V1 ${what}`);
-const cancellationError = (): Error => captureError("retry was cancelled");
-const budgetError = (): Error => captureError("exhausted its elapsed retry budget");
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** An own property, even for a UUID such as `__proto__`. */
 const setOutcome = (
 	target: Record<string, CaptureV1Outcome>,
 	uuid: string,
@@ -224,8 +199,6 @@ const mergeOutcomes = (
 	}
 };
 const eventIds = (events: { uuid: string }[]): string[] => events.map(({ uuid }) => uuid);
-const sources = (events: PreparedCaptureV1Event[]): CaptureV1Message[] =>
-	events.map(({ source }) => source);
 const failedResult = (
 	events: { uuid: string }[],
 	error: unknown,
@@ -267,74 +240,91 @@ const prepareEvents = (messages: CaptureV1Message[]): PreparedCaptureV1Event[] =
 const serializeEnvelope = (createdAt: string, events: PreparedCaptureV1Event[]): string =>
 	`{"created_at":${JSON.stringify(createdAt)},"batch":[${events.map(({ json }) => json).join(",")}]}`;
 
-/**
- * The events in requests of at most `maxBatchEvents` and, but for one event
- * alone, `targetBatchBytes`, in order; and where `budget` is given, only as
- * many as fit it, the rest left over.
- */
 const partitionEvents = (
 	events: PreparedCaptureV1Event[],
 	createdAt: string,
 	maxBatchEvents: number,
 	targetBatchBytes: number,
-	budget = Number.POSITIVE_INFINITY,
-): [batches: [PreparedCaptureV1Event[], number][], over: PreparedCaptureV1Event[]] => {
-	const batches: [PreparedCaptureV1Event[], number][] = [];
+): PreparedCaptureV1Event[][] => {
+	const batches: PreparedCaptureV1Event[][] = [];
 	const emptyBytes = utf8Bytes(serializeEnvelope(createdAt, []));
 	let batch: PreparedCaptureV1Event[] = [];
 	let bytes = emptyBytes;
-	for (let index = 0; index < events.length; index++) {
-		const event = events[index]!;
-		let next = bytes + event.bytes + (batch.length ? 1 : 0);
-		if (
-			batch.length &&
-			(batch.length >= maxBatchEvents || next > targetBatchBytes || next > budget)
-		) {
-			batches.push([batch, bytes]);
-			budget -= bytes;
+
+	for (const event of events) {
+		const addedBytes = event.bytes + (batch.length ? 1 : 0);
+		if (batch.length && (batch.length >= maxBatchEvents || bytes + addedBytes > targetBatchBytes)) {
+			batches.push(batch);
 			batch = [];
 			bytes = emptyBytes;
-			next = bytes + event.bytes;
-		}
-		if (next > budget) {
-			return [batches, events.slice(index)];
 		}
 		batch.push(event);
-		bytes = next;
+		bytes += event.bytes + (batch.length > 1 ? 1 : 0);
 	}
 	if (batch.length) {
-		batches.push([batch, bytes]);
+		batches.push(batch);
 	}
-	return [batches, []];
+	return batches;
 };
 
 let gzipCrcTable: number[] | undefined;
 const gzipCrc32 = (bytes: Uint8Array): number => {
-	gzipCrcTable ??= Array.from({ length: 256 }, (_, value) => {
-		for (let bit = 0; bit < 8; bit++) {
-			value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
-		}
-		return value >>> 0;
-	});
-	let crc = -1;
+	if (!gzipCrcTable) {
+		gzipCrcTable = Array.from({ length: 256 }, (_, value) => {
+			let crc = value;
+			for (let bit = 0; bit < 8; bit++) {
+				crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
+			}
+			return crc >>> 0;
+		});
+	}
+	let crc = 0xffffffff;
 	for (const byte of bytes) {
 		crc = gzipCrcTable[(crc ^ byte) & 0xff]! ^ (crc >>> 8);
 	}
-	return (crc ^ -1) >>> 0;
+	return (crc ^ 0xffffffff) >>> 0;
 };
 
-/** The browser's own gzip, checked against what it was given; nothing where it fails or errs. */
 const nativeGzip = async (payload: string): Promise<Blob | undefined> => {
 	try {
-		const input = new TextEncoder().encode(payload);
-		const compressed = await new Response(
-			new Blob([input]).stream().pipeThrough(new CompressionStream("gzip")),
-		).blob();
+		const CompressionStreamConstructor = globalThis.CompressionStream;
+		const TextEncoderConstructor = globalThis.TextEncoder;
+		const ResponseConstructor = globalThis.Response;
+		if (
+			typeof CompressionStreamConstructor !== "function" ||
+			typeof TextEncoderConstructor !== "function" ||
+			typeof ResponseConstructor !== "function"
+		) {
+			return undefined;
+		}
+
+		const input = new TextEncoderConstructor().encode(payload);
+		const stream = new CompressionStreamConstructor("gzip");
+		const writer = stream.writable.getWriter();
+		const write = writer
+			.write(input)
+			.then(() => writer.close())
+			.catch(async (error) => {
+				try {
+					await writer.abort(error);
+				} catch {
+					// Preserve the original compression failure.
+				}
+				throw error;
+			});
+		const compressed = await Promise.all([
+			new ResponseConstructor(stream.readable).blob(),
+			write,
+		]).then(([blob]) => blob);
 		if (compressed.size < 18) {
 			return undefined;
 		}
-		const header = new Uint8Array(await compressed.slice(0, 3).arrayBuffer());
-		const trailer = new DataView(await compressed.slice(-8).arrayBuffer());
+		const [headerBuffer, trailerBuffer] = await Promise.all([
+			compressed.slice(0, 3).arrayBuffer(),
+			compressed.slice(compressed.size - 8).arrayBuffer(),
+		]);
+		const header = new Uint8Array(headerBuffer);
+		const trailer = new DataView(trailerBuffer);
 		return header[0] === 0x1f &&
 			header[1] === 0x8b &&
 			header[2] === 0x08 &&
@@ -347,26 +337,52 @@ const nativeGzip = async (payload: string): Promise<Blob | undefined> => {
 	}
 };
 
-/** What `work` gives, or nothing where it fails, `timeoutMs` passes or `signal` aborts first. */
-const within = <T>(
-	work: () => Promise<T>,
+const compressWithDeadline = async (
+	payload: string,
 	timeoutMs: number,
 	signal: AbortSignal | undefined,
-): Promise<T | undefined> =>
-	new Promise((resolve) => {
-		const end = (value?: T): void => {
-			clearTimeout(timer);
-			signal?.removeEventListener("abort", stop);
-			resolve(value);
-		};
-		const stop = (): void => end();
-		const timer = setTimeout(stop, timeoutMs);
-		signal?.addEventListener("abort", stop, { once: true });
-		if (signal?.aborted) {
-			stop();
+	compress: (payload: string) => Promise<Blob | undefined>,
+): Promise<Blob | undefined> => {
+	let timer: number | undefined;
+	let onAbort: (() => void) | undefined;
+	const operation = Promise.resolve()
+		.then(() => compress(payload))
+		.catch(() => undefined);
+	const interrupted = new Promise<undefined>((resolve) => {
+		try {
+			timer = globalThis.setTimeout(resolve, timeoutMs);
+		} catch {
+			resolve(undefined);
+			return;
 		}
-		Promise.resolve().then(work).then(end, stop);
+		if (signal) {
+			onAbort = () => resolve(undefined);
+			try {
+				// oxlint-disable-next-line posthog-js/no-add-event-listener
+				signal.addEventListener("abort", onAbort, { once: true });
+				if (signal.aborted) {
+					onAbort();
+				}
+			} catch {
+				onAbort = undefined;
+			}
+		}
 	});
+	try {
+		return await Promise.race([operation, interrupted]);
+	} finally {
+		if (timer !== undefined) {
+			globalThis.clearTimeout(timer);
+		}
+		if (onAbort) {
+			try {
+				signal?.removeEventListener("abort", onAbort);
+			} catch {
+				// Listener cleanup is best effort for injected signals.
+			}
+		}
+	}
+};
 
 const cancelResponseBody = (response: Response | undefined): void => {
 	try {
@@ -385,24 +401,27 @@ const coerceBoolean = (value: unknown): boolean | undefined => {
 	if (typeof value === "number" && Number.isFinite(value)) {
 		return value !== 0;
 	}
-	const normalized = typeof value === "string" ? value.trim().toLowerCase() : undefined;
-	return normalized === "true" || normalized === "1"
-		? true
-		: normalized === "false" || normalized === "0"
-			? false
-			: undefined;
+	if (typeof value === "string") {
+		const normalized = value.trim().toLowerCase();
+		if (normalized === "true" || normalized === "1") {
+			return true;
+		}
+		if (normalized === "false" || normalized === "0") {
+			return false;
+		}
+	}
+	return undefined;
 };
-
-const OPTION_SENTINELS = [
-	["$cookieless_mode", "cookieless_mode"],
-	["$ignore_sent_at", "disable_skew_correction"],
-	["$process_person_profile", "process_person_profile"],
-] as const;
 
 export const buildCaptureV1Event = (message: CaptureV1Message): CaptureV1Event => {
 	const properties = { ...message.properties };
 	const options: CaptureV1EventOptions = {};
-	for (const [property, option] of OPTION_SENTINELS) {
+	const optionSentinels = [
+		["$cookieless_mode", "cookieless_mode"],
+		["$ignore_sent_at", "disable_skew_correction"],
+		["$process_person_profile", "process_person_profile"],
+	] as const;
+	for (const [property, option] of optionSentinels) {
 		const value = coerceBoolean(properties[property]);
 		if (value !== undefined) {
 			options[option] = value;
@@ -412,19 +431,16 @@ export const buildCaptureV1Event = (message: CaptureV1Message): CaptureV1Event =
 	if (typeof properties.$product_tour_id === "string") {
 		options.product_tour_id = properties.$product_tour_id;
 	}
+	delete properties.$product_tour_id;
+
 	const sessionId = properties.$session_id;
 	const windowId = properties.$window_id;
-	for (const key of [
-		"$product_tour_id",
-		"$session_id",
-		"$window_id",
-		"$lib",
-		"$lib_version",
-		"token",
-		"distinct_id",
-	]) {
-		delete properties[key];
-	}
+	delete properties.$session_id;
+	delete properties.$window_id;
+	delete properties.$lib;
+	delete properties.$lib_version;
+	delete properties.token;
+	delete properties.distinct_id;
 
 	return {
 		event: message.event,
@@ -458,51 +474,34 @@ const isoNow = (now: () => number): string => {
 const parseRetryAfter = (response: Response | undefined, now: () => number): number | undefined => {
 	try {
 		const raw = response?.headers.get("Retry-After")?.trim();
-		const delay = !raw
-			? undefined
-			: /^\d+$/.test(raw)
-				? Number(raw) * 1_000
-				: Date.parse(raw) - safeNow(now);
-		return delay !== undefined && Number.isFinite(delay) && delay > 0 ? delay : undefined;
+		if (!raw) {
+			return undefined;
+		}
+		if (/^\d+$/.test(raw)) {
+			const milliseconds = Number(raw) * 1_000;
+			return Number.isFinite(milliseconds) && milliseconds > 0 ? milliseconds : undefined;
+		}
+		const delay = Date.parse(raw) - safeNow(now);
+		return delay > 0 ? delay : undefined;
 	} catch {
 		return undefined;
 	}
 };
 
 const numberOption = (value: number | undefined, fallback: number, minimum: number): number =>
-	Math.max(minimum, Math.floor(Number.isFinite(value) ? value! : fallback));
+	Math.max(minimum, Number.isFinite(value) ? value! : fallback);
 
-/** How long the elapsed budget, `maxElapsedMs` from now, has left. */
-const remainingFrom = (options: CaptureV1SenderOptions): (() => number) => {
-	const elapsedNow = options.elapsedNow ?? (() => globalThis.performance?.now() ?? Date.now());
-	const maxElapsedMs = numberOption(options.maxElapsedMs, 60_000, 1);
-	const startedAt = safeNow(elapsedNow);
-	return () => maxElapsedMs - Math.max(0, safeNow(elapsedNow) - startedAt);
-};
-
-// Defaults: 4 attempts, 3s initial delay, 30s backoff, 10s request timeout, 60s total.
-const settle = (options: CaptureV1SenderOptions): Settled => ({
-	now: options.now ?? Date.now,
-	remaining: remainingFrom(options),
-	maxAttempts: numberOption(options.maxAttempts, 4, 1),
-	initialDelayMs: numberOption(options.initialRetryDelayMs, 3_000, 0),
-	maxBackoffMs: numberOption(options.maxBackoffMs, 30_000, 0),
-	requestTimeoutMs: numberOption(options.requestTimeoutMs, 10_000, 1),
-	compressionThresholdBytes: numberOption(
-		options.compressionThresholdBytes,
-		CAPTURE_V1_COMPRESSION_THRESHOLD_BYTES,
-		0,
-	),
-	compressionTimeoutMs: numberOption(options.compressionTimeoutMs, 1_000, 1),
-	options,
-});
-
-const retryDelay = (attempt: number, sending: Settled, retryAfterMs?: number): number => {
-	const { initialDelayMs, maxBackoffMs } = sending;
+const retryDelay = (
+	attempt: number,
+	initialDelayMs: number,
+	maxBackoffMs: number,
+	random: () => number,
+	retryAfterMs?: number,
+): number => {
 	const exponential = Math.min(initialDelayMs * 2 ** (attempt - 1), maxBackoffMs);
 	let randomValue = 0.5;
 	try {
-		const candidate = (sending.options.random ?? Math.random)();
+		const candidate = random();
 		if (Number.isFinite(candidate)) {
 			randomValue = Math.max(0, Math.min(1, candidate));
 		}
@@ -515,6 +514,7 @@ const retryDelay = (attempt: number, sending: Settled, retryAfterMs?: number): n
 		: Math.max(jittered, Math.min(retryAfterMs, maxBackoffMs));
 };
 
+const cancellationError = (): Error => new Error("Capture V1 retry was cancelled");
 const canContinue = (check: (() => boolean) | undefined): boolean => {
 	try {
 		return check?.() ?? true;
@@ -531,48 +531,48 @@ const waitForRetry = async (
 	if (signal?.aborted) {
 		throw cancellationError();
 	}
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	let onAbort: (() => void) | undefined;
-	try {
-		await Promise.race([
-			sleep
-				? sleep(delayMs)
-				: new Promise<void>((resolve) => {
-						timer = setTimeout(resolve, delayMs);
-					}),
-			new Promise<never>((_resolve, reject) => {
-				onAbort = () => reject(cancellationError());
-				signal?.addEventListener("abort", onAbort, { once: true });
-			}),
-		]);
-	} finally {
-		clearTimeout(timer);
-		if (onAbort) {
-			signal?.removeEventListener("abort", onAbort);
-		}
+	if (!signal && sleep) {
+		return sleep(delayMs);
 	}
-};
 
-const captureHeaders = (
-	runtime: RequestRuntime,
-	libraryVersion: string,
-	attempt: number,
-	requestId: string,
-	now: () => number,
-): Record<string, string> => ({
-	"Content-Type": "application/json",
-	Authorization: `Bearer ${runtime[1]}`,
-	"PostHog-Sdk-Info": `${LIBRARY_NAME}/${libraryVersion}`,
-	"PostHog-Attempt": String(attempt),
-	"PostHog-Request-Id": requestId,
-	"PostHog-Request-Timestamp": isoNow(now),
-});
+	let timer: ReturnType<typeof globalThis.setTimeout> | undefined;
+	let onAbort: (() => void) | undefined;
+	const wait = sleep
+		? sleep(delayMs)
+		: new Promise<void>((resolve) => {
+				timer = globalThis.setTimeout(resolve, delayMs);
+			});
+	if (!signal) {
+		return wait;
+	}
 
-const newRequestId = (generate: (() => string) | undefined, createdAt: string): string => {
+	const cancelled = new Promise<never>((_resolve, reject) => {
+		onAbort = () => {
+			if (timer !== undefined) {
+				globalThis.clearTimeout(timer);
+			}
+			reject(cancellationError());
+		};
+		try {
+			// oxlint-disable-next-line posthog-js/no-add-event-listener
+			signal.addEventListener("abort", onAbort, { once: true });
+			if (signal.aborted) {
+				onAbort();
+			}
+		} catch {
+			onAbort = undefined;
+		}
+	});
 	try {
-		return (generate ?? createId)();
-	} catch {
-		return `capture-${createdAt}`;
+		await (onAbort ? Promise.race([wait, cancelled]) : wait);
+	} finally {
+		if (onAbort) {
+			try {
+				signal.removeEventListener("abort", onAbort);
+			} catch {
+				// Listener cleanup is best effort for injected signals.
+			}
+		}
 	}
 };
 
@@ -583,89 +583,144 @@ const attemptOnce = async (
 	createdAt: string,
 	requestId: string,
 	attempt: number,
-	sending: Settled,
+	now: () => number,
+	timeoutMs: number,
+	remainingTime: () => number,
+	compressionEnabled: boolean,
+	compressionThresholdBytes: number,
+	compressionTimeoutMs: number,
+	compress: (payload: string) => Promise<Blob | undefined>,
+	signal: AbortSignal | undefined,
+	continuationCheck: (() => boolean) | undefined,
+	keepalive: KeepaliveLedger | undefined,
 ): Promise<AttemptResult> => {
-	const { options } = sending;
-	const { signal } = options;
-	const stopped = (): boolean => !!signal?.aborted || !canContinue(options.canRetry);
-	if (stopped()) {
+	if (signal?.aborted || !canContinue(continuationCheck)) {
 		return [failedResult(events, cancellationError()), events, undefined];
 	}
 	const body = serializeEnvelope(createdAt, events);
-	const bodyBytes = utf8Bytes(body);
-	const headers = captureHeaders(runtime, libraryVersion, attempt, requestId, sending.now);
+	const headers: Record<string, string> = {
+		"Content-Type": "application/json",
+		Authorization: `Bearer ${runtime[1]}`,
+		"PostHog-Sdk-Info": `${LIBRARY_NAME}/${libraryVersion}`,
+		"PostHog-Attempt": String(attempt),
+		"PostHog-Request-Id": requestId,
+		"PostHog-Request-Timestamp": isoNow(now),
+	};
 	let requestBody: BodyInit = body;
-	if (options.compressionEnabled && bodyBytes >= sending.compressionThresholdBytes) {
-		const compressed = await within(
-			() => (options.compress ?? nativeGzip)(body),
-			Math.max(1, Math.min(sending.compressionTimeoutMs, sending.remaining())),
+	if (compressionEnabled && utf8Bytes(body) >= compressionThresholdBytes) {
+		const compressed = await compressWithDeadline(
+			body,
+			Math.max(1, Math.min(compressionTimeoutMs, remainingTime())),
 			signal,
+			compress,
 		);
-		if (stopped()) {
+		if (signal?.aborted || !canContinue(continuationCheck)) {
 			return [failedResult(events, cancellationError()), events, undefined];
 		}
-		if (compressed && compressed.size < bodyBytes) {
+		if (compressed && compressed.size < utf8Bytes(body)) {
 			requestBody = compressed;
 			headers["Content-Encoding"] = "gzip";
 		}
 	}
 
-	const remaining = sending.remaining();
-	if (remaining <= 0) {
-		return [failedResult(events, budgetError()), events, undefined];
+	let controller: AbortController | undefined;
+	try {
+		controller = new AbortController();
+	} catch {
+		// The deadline race still bounds injected Fetch implementations without AbortController.
 	}
-	const timeoutMs = Math.max(1, Math.min(sending.requestTimeoutMs, remaining));
 
-	// The request stops once it times out or the lane cancels it: the race below settles
-	// with why first, and then Fetch is aborted and any response's body cancelled, so a
-	// Fetch that ignores its signal still ends here.
-	const controller = new AbortController();
+	const requestInit: RequestInit = {
+		method: "POST",
+		credentials: "omit",
+		headers,
+		body: requestBody,
+		...(controller ? { signal: controller.signal } : {}),
+	};
+	const remainingAfterSetup = remainingTime();
+	if (remainingAfterSetup <= 0) {
+		return [
+			failedResult(events, new Error("Capture V1 exhausted its elapsed retry budget")),
+			events,
+			undefined,
+		];
+	}
+	const attemptTimeoutMs = Math.max(1, Math.min(timeoutMs, remainingAfterSetup));
+
 	let response: Response | undefined;
-	let phase = "waiting for response headers";
-	let stop!: (error: Error) => void;
-	const ended = new Promise<never>((_resolve, reject) => {
-		stop = (error) => {
+	let timer: ReturnType<typeof globalThis.setTimeout> | undefined;
+	let onAbort: (() => void) | undefined;
+	let interrupted = false;
+	let timedOut = false;
+	let timeoutPhase = "waiting for response headers";
+	const deadline = new Promise<never>((_resolve, reject) => {
+		timer = globalThis.setTimeout(() => {
+			timedOut = true;
+			const error = new Error(
+				`Capture V1 request timed out ${timeoutPhase} after ${attemptTimeoutMs}ms`,
+			);
+			defineErrorName(error, "AbortError");
+			// Reject first so this error wins if an abort-aware Fetch rejects synchronously.
 			reject(error);
-			controller.abort(error);
+			try {
+				controller?.abort(error);
+			} catch {
+				// The deadline race remains authoritative when abort throws.
+			}
+			cancelResponseBody(response);
+		}, attemptTimeoutMs);
+	});
+
+	const cancelled = new Promise<never>((_resolve, reject) => {
+		if (!signal) {
+			return;
+		}
+		onAbort = () => {
+			interrupted = true;
+			const error = cancellationError();
+			reject(error);
+			try {
+				controller?.abort(error);
+			} catch {
+				// The cancellation race remains authoritative when abort throws.
+			}
 			cancelResponseBody(response);
 		};
+		try {
+			// oxlint-disable-next-line posthog-js/no-add-event-listener
+			signal.addEventListener("abort", onAbort, { once: true });
+			if (signal.aborted) {
+				onAbort();
+			}
+		} catch {
+			onAbort = undefined;
+		}
 	});
-	const timer = setTimeout(() => {
-		const error = captureError(`request timed out ${phase} after ${timeoutMs}ms`);
-		defineErrorName(error, "AbortError");
-		stop(error);
-	}, timeoutMs);
-	const onAbort = (): void => stop(cancellationError());
-	signal?.addEventListener("abort", onAbort, { once: true });
 
 	// Sent keepalive where it fits, the browser finishes this request should
 	// the page close while it is in flight, and teardown leaves its events out.
-	const release = options.keepalive?.reserve(
-		typeof requestBody === "string" ? bodyBytes : (requestBody as Blob).size,
-		sources(events),
+	const release = keepalive?.reserve(
+		typeof requestBody === "string" ? utf8Bytes(requestBody) : (requestBody as Blob).size,
+		events.map(({ source }) => source),
 	);
+	if (release) {
+		requestInit.keepalive = true;
+	}
 
 	let text: string;
 	try {
-		const fetchPromise = runtime[2]!(`${runtime[0].api}/i/v1/analytics/events`, {
-			method: "POST",
-			credentials: "omit",
-			headers,
-			body: requestBody,
-			signal: controller.signal,
-			...(release ? { keepalive: true } : {}),
-		});
+		const fetchPromise = runtime[2]!(`${runtime[0].api}/i/v1/analytics/events`, requestInit);
 		void fetchPromise.then(
-			(late) => {
-				if (controller.signal.aborted && !response) {
-					cancelResponseBody(late);
+			(lateResponse) => {
+				if ((timedOut || interrupted) && !response) {
+					cancelResponseBody(lateResponse);
 				}
 			},
 			() => {},
 		);
-		response = await Promise.race([fetchPromise, ended]);
-		phase = "while reading the response body";
-		text = await Promise.race([response.text(), ended]);
+		response = await Promise.race([fetchPromise, deadline, cancelled]);
+		timeoutPhase = "while reading the response body";
+		text = await Promise.race([response.text(), deadline, cancelled]);
 	} catch (error) {
 		const status = response?.status ?? 0;
 		const retryEvents =
@@ -675,24 +730,36 @@ const attemptOnce = async (
 		return [failedResult(retryEvents, error, status), retryEvents, response];
 	} finally {
 		release?.();
-		clearTimeout(timer);
-		signal?.removeEventListener("abort", onAbort);
+		if (timer !== undefined) {
+			globalThis.clearTimeout(timer);
+		}
+		if (onAbort) {
+			try {
+				signal?.removeEventListener("abort", onAbort);
+			} catch {
+				// Listener cleanup is best effort for injected signals.
+			}
+		}
 	}
 
 	const status = response.status;
+	const retryableStatus = RETRYABLE_STATUSES.includes(status);
+
 	let json: unknown;
-	try {
-		json = text ? JSON.parse(text) : undefined;
-	} catch {
-		json = undefined;
+	if (text) {
+		try {
+			json = JSON.parse(text);
+		} catch {
+			json = undefined;
+		}
 	}
 	if (status < 200 || status >= 300) {
-		const retryEvents = RETRYABLE_STATUSES.includes(status) ? events : [];
 		const suffix = text ? `: ${text.slice(0, 512)}` : "";
+		const retryEvents = retryableStatus ? events : [];
 		return [
 			failedResult(
 				retryEvents,
-				captureError(`request failed with HTTP ${status}${suffix}`),
+				new Error(`Capture V1 request failed with HTTP ${status}${suffix}`),
 				status,
 			),
 			retryEvents,
@@ -700,32 +767,42 @@ const attemptOnce = async (
 		];
 	}
 
-	const results = isRecord(json) ? (json.results === undefined ? {} : json.results) : undefined;
-	if (!isRecord(results)) {
+	if (!isRecord(json) || (json.results !== undefined && !isRecord(json.results))) {
 		return [
-			failedResult([], captureError(`returned an unparseable ${status} response body`), status),
+			failedResult(
+				[],
+				new Error(`Capture V1 returned an unparseable ${status} response body`),
+				status,
+			),
 			[],
 			response,
 		];
 	}
 
+	const results = isRecord(json.results) ? json.results : {};
 	const retryEvents: PreparedCaptureV1Event[] = [];
 	const drops: CaptureV1Drop[] = [];
 	const outcomes: Record<string, CaptureV1Outcome> = {};
 	for (const prepared of events) {
 		const outcome = Object.hasOwn(results, prepared.uuid) ? results[prepared.uuid] : undefined;
-		if (!isRecord(outcome) || !OUTCOME_RESULTS.includes(outcome.result as string)) {
+		if (
+			!isRecord(outcome) ||
+			!["ok", "warning", "drop", "retry"].includes(String(outcome.result))
+		) {
 			continue;
 		}
-		const details = typeof outcome.details === "string" ? { details: outcome.details } : {};
-		setOutcome(outcomes, prepared.uuid, {
+		const parsed: CaptureV1Outcome = {
 			result: outcome.result as CaptureV1OutcomeStatus,
-			...details,
-		});
-		if (outcome.result === "retry") {
+			...(typeof outcome.details === "string" ? { details: outcome.details } : {}),
+		};
+		setOutcome(outcomes, prepared.uuid, parsed);
+		if (parsed.result === "retry") {
 			retryEvents.push(prepared);
-		} else if (outcome.result === "drop") {
-			drops.push({ uuid: prepared.uuid, ...details });
+		} else if (parsed.result === "drop") {
+			drops.push({
+				uuid: prepared.uuid,
+				...(parsed.details === undefined ? {} : { details: parsed.details }),
+			});
 		}
 	}
 
@@ -749,9 +826,30 @@ export const sendCaptureV1Batch = async (
 		return failedResult(messages, new Error("Fetch is not available"));
 	}
 
-	const sending = settle(options);
-	const createdAt = options.createdAt ?? isoNow(sending.now);
-	const requestId = newRequestId(options.generateRequestId, createdAt);
+	const now = options.now ?? Date.now;
+	const random = options.random ?? Math.random;
+	// Defaults: 4 attempts, 3s initial delay, 30s backoff, 10s request timeout, 60s total.
+	const maxAttempts = Math.floor(numberOption(options.maxAttempts, 4, 1));
+	const initialDelayMs = numberOption(options.initialRetryDelayMs, 3_000, 0);
+	const maxBackoffMs = numberOption(options.maxBackoffMs, 30_000, 0);
+	const requestTimeoutMs = Math.floor(numberOption(options.requestTimeoutMs, 10_000, 1));
+	const maxElapsedMs = Math.floor(numberOption(options.maxElapsedMs, 60_000, 1));
+	const compressionThresholdBytes = Math.floor(
+		numberOption(options.compressionThresholdBytes, CAPTURE_V1_COMPRESSION_THRESHOLD_BYTES, 0),
+	);
+	const compressionTimeoutMs = Math.floor(
+		numberOption(options.compressionTimeoutMs, DEFAULT_COMPRESSION_TIMEOUT_MS, 1),
+	);
+	const elapsedNow = options.elapsedNow ?? (() => globalThis.performance?.now() ?? Date.now());
+	const startedAt = safeNow(elapsedNow);
+	const remainingTime = (): number => maxElapsedMs - Math.max(0, safeNow(elapsedNow) - startedAt);
+	let requestId: string;
+	try {
+		requestId = (options.generateRequestId ?? createId)();
+	} catch {
+		requestId = `capture-${isoNow(now)}`;
+	}
+	const createdAt = options.createdAt ?? isoNow(now);
 
 	let pending: PreparedCaptureV1Event[];
 	try {
@@ -778,9 +876,10 @@ export const sendCaptureV1Batch = async (
 		}
 		return latest;
 	};
-	for (let attempt = 1; ; attempt++) {
-		if (sending.remaining() <= 0) {
-			return finish(budgetError());
+	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+		const remainingBeforeAttempt = remainingTime();
+		if (remainingBeforeAttempt <= 0) {
+			return finish(new Error("Capture V1 exhausted its elapsed retry budget"));
 		}
 
 		let retryEvents: PreparedCaptureV1Event[];
@@ -793,7 +892,16 @@ export const sendCaptureV1Batch = async (
 				createdAt,
 				requestId,
 				attempt,
-				sending,
+				now,
+				requestTimeoutMs,
+				remainingTime,
+				options.compressionEnabled ?? false,
+				compressionThresholdBytes,
+				compressionTimeoutMs,
+				options.compress ?? nativeGzip,
+				options.signal,
+				options.canRetry,
+				options.keepalive,
 			);
 		} catch (error) {
 			latest = failedResult(pending, error);
@@ -805,21 +913,28 @@ export const sendCaptureV1Batch = async (
 			latest.drops = drops;
 			latest.outcomes = outcomes;
 			if (drops.length) {
-				latest.error ??= captureError("dropped one or more events");
+				latest.error ??= new Error("Capture V1 dropped one or more events");
 			}
 			return latest;
 		}
 		pending = retryEvents;
-		if (attempt >= sending.maxAttempts) {
-			return finish(latest.error ?? captureError("exhausted its retry budget"));
-		}
-		if (!canContinue(options.canRetry)) {
-			return finish(cancellationError(), true);
+		if (attempt === maxAttempts) {
+			return finish(latest.error ?? new Error("Capture V1 exhausted its retry budget"));
 		}
 
-		const delay = retryDelay(attempt, sending, parseRetryAfter(response, sending.now));
-		if (delay >= sending.remaining()) {
-			return finish(budgetError());
+		if (!canContinue(options.canRetry)) {
+			return finish(new Error("Capture V1 retry was cancelled"), true);
+		}
+
+		const delay = retryDelay(
+			attempt,
+			initialDelayMs,
+			maxBackoffMs,
+			random,
+			parseRetryAfter(response, now),
+		);
+		if (delay >= remainingTime()) {
+			return finish(new Error("Capture V1 exhausted its elapsed retry budget"));
 		}
 		try {
 			await waitForRetry(delay, options.sleep, options.signal);
@@ -830,12 +945,17 @@ export const sendCaptureV1Batch = async (
 			return finish(error, true);
 		}
 	}
+
+	latest.retry = eventIds(pending);
+	latest.drops = drops;
+	latest.outcomes = outcomes;
+	return latest;
 };
 
 /**
- * Partitions one admitted FIFO slice by event count and exact uncompressed
- * Capture V1 envelope bytes, as many as fit `maxBytes`, and sends each
- * request keepalive at once, for a page being closed: nothing waits on them.
+ * Greedily partitions one admitted FIFO slice by event count and exact uncompressed
+ * Capture V1 envelope bytes, then sends each logical request in order. The byte
+ * target is soft: one admitted event is always allowed to form a request by itself.
  */
 export const sendCaptureV1TeardownBatches = (
 	runtime: RequestRuntime,
@@ -844,65 +964,106 @@ export const sendCaptureV1TeardownBatches = (
 	options: CaptureV1TeardownOptions = {},
 ): CaptureV1TeardownResult => {
 	const result: CaptureV1TeardownResult = { attempted: [], overflow: [], bytes: 0 };
-	const report = (error: unknown): void => {
-		try {
-			options.onError?.(error);
-		} catch {
-			// Reporting must not affect teardown.
-		}
-	};
 	if (messages.length === 0 || !canContinue(options.canContinue)) {
 		return result;
 	}
 	const fetch = runtime[2];
 	if (!fetch) {
-		report(new Error("Fetch is not available"));
+		try {
+			options.onError?.(new Error("Fetch is not available"));
+		} catch {
+			// Reporting must not affect teardown.
+		}
 		return result;
 	}
 
 	const now = options.now ?? Date.now;
-	const createdAt = isoNow(now);
-	let batches: [PreparedCaptureV1Event[], number][];
-	let over: PreparedCaptureV1Event[];
+	let remaining = Math.max(
+		0,
+		Math.floor(
+			Number.isFinite(options.maxBytes) ? options.maxBytes! : CAPTURE_V1_TEARDOWN_BUDGET_BYTES,
+		),
+	);
+	let prepared: PreparedCaptureV1Event[];
 	try {
-		[batches, over] = partitionEvents(
-			prepareEvents(messages),
-			createdAt,
-			CAPTURE_V1_MAX_BATCH_EVENTS,
-			CAPTURE_V1_BATCH_TARGET_BYTES,
-			numberOption(options.maxBytes, CAPTURE_V1_TEARDOWN_BUDGET_BYTES, 0),
-		);
+		prepared = prepareEvents(messages);
 	} catch (error) {
-		report(error);
+		try {
+			options.onError?.(error);
+		} catch {
+			// Reporting must not affect teardown.
+		}
 		return result;
 	}
 
-	for (const [batch, bytes] of batches) {
-		if (!canContinue(options.canContinue)) {
-			return result;
+	for (let index = 0; index < prepared.length && canContinue(options.canContinue);) {
+		const createdAt = isoNow(now);
+		const batch: PreparedCaptureV1Event[] = [];
+		let body = serializeEnvelope(createdAt, batch);
+		let bodyBytes = utf8Bytes(body);
+
+		while (index + batch.length < prepared.length && batch.length < CAPTURE_V1_MAX_BATCH_EVENTS) {
+			const candidate = prepared[index + batch.length]!;
+			const candidateBody = serializeEnvelope(createdAt, [...batch, candidate]);
+			const candidateBytes = utf8Bytes(candidateBody);
+			if (
+				candidateBytes > remaining ||
+				(batch.length > 0 && candidateBytes > CAPTURE_V1_BATCH_TARGET_BYTES)
+			) {
+				break;
+			}
+			batch.push(candidate);
+			body = candidateBody;
+			bodyBytes = candidateBytes;
 		}
-		result.bytes += bytes;
-		result.attempted.push(...sources(batch));
+
+		if (batch.length === 0) {
+			result.overflow.push(...prepared.slice(index).map(({ source }) => source));
+			break;
+		}
+
+		remaining -= bodyBytes;
+		result.bytes += bodyBytes;
+		result.attempted.push(...batch.map(({ source }) => source));
+		index += batch.length;
+		let requestId: string;
+		try {
+			requestId = (options.generateRequestId ?? createId)();
+		} catch {
+			requestId = `capture-${createdAt}`;
+		}
+		const headers: Record<string, string> = {
+			"Content-Type": "application/json",
+			Authorization: `Bearer ${runtime[1]}`,
+			"PostHog-Sdk-Info": `${LIBRARY_NAME}/${libraryVersion}`,
+			"PostHog-Attempt": "1",
+			"PostHog-Request-Id": requestId,
+			"PostHog-Request-Timestamp": isoNow(now),
+		};
 		try {
 			const request = fetch(`${runtime[0].api}/i/v1/analytics/events`, {
 				method: "POST",
 				credentials: "omit",
-				headers: captureHeaders(
-					runtime,
-					libraryVersion,
-					1,
-					newRequestId(options.generateRequestId, createdAt),
-					now,
-				),
-				body: serializeEnvelope(createdAt, batch),
+				headers,
+				body,
 				keepalive: true,
 			});
-			void Promise.resolve(request).then(cancelResponseBody, report);
+			void Promise.resolve(request).then(cancelResponseBody, (error) => {
+				try {
+					options.onError?.(error);
+				} catch {
+					// Reporting must not affect teardown.
+				}
+			});
 		} catch (error) {
-			report(error);
+			try {
+				options.onError?.(error);
+			} catch {
+				// Reporting must not affect teardown.
+			}
 		}
 	}
-	result.overflow.push(...sources(over));
+
 	return result;
 };
 
@@ -917,7 +1078,11 @@ export const sendCaptureV1Batches = async (
 	}
 
 	const now = options.now ?? Date.now;
-	const remainingTime = remainingFrom(options);
+	const elapsedNow = options.elapsedNow ?? (() => globalThis.performance?.now() ?? Date.now());
+	const maxElapsedMs = Math.floor(numberOption(options.maxElapsedMs, 60_000, 1));
+	const startedAt = safeNow(elapsedNow);
+	const remainingTime = (): number => maxElapsedMs - Math.max(0, safeNow(elapsedNow) - startedAt);
+	const partitionCreatedAt = isoNow(now);
 	let events: PreparedCaptureV1Event[];
 	try {
 		events = prepareEvents(messages);
@@ -925,12 +1090,13 @@ export const sendCaptureV1Batches = async (
 		return { ...failedResult(messages, error), retryMessages: messages };
 	}
 
-	const [batches] = partitionEvents(
-		events,
-		isoNow(now),
+	const maxBatchEvents = Math.floor(
 		numberOption(options.maxBatchEvents, CAPTURE_V1_MAX_BATCH_EVENTS, 1),
+	);
+	const targetBatchBytes = Math.floor(
 		numberOption(options.targetBatchBytes, CAPTURE_V1_BATCH_TARGET_BYTES, 1),
 	);
+	const batches = partitionEvents(events, partitionCreatedAt, maxBatchEvents, targetBatchBytes);
 	const aggregate: CaptureV1BatchesResult = {
 		statusCode: 204,
 		retry: [],
@@ -940,29 +1106,41 @@ export const sendCaptureV1Batches = async (
 	};
 
 	for (let index = 0; index < batches.length; index++) {
-		const batch = batches[index]![0];
 		const remaining = remainingTime();
 		const cancelled = !canContinue(options.canRetry) || options.signal?.aborted;
 		if (cancelled || remaining <= 0) {
-			const unsent = batches.slice(index).flatMap(([unsentBatch]) => unsentBatch);
+			const unsent = batches.slice(index).flat();
 			aggregate.retry.push(...eventIds(unsent));
-			aggregate.retryMessages.push(...sources(unsent));
-			const terminalError = cancelled ? cancellationError() : budgetError();
+			aggregate.retryMessages.push(...unsent.map(({ source }) => source));
+			const terminalError = new Error(
+				cancelled
+					? "Capture V1 retry was cancelled"
+					: "Capture V1 exhausted its elapsed retry budget",
+			);
 			aggregate.error ??= terminalError;
 			aggregate.terminalError ??= terminalError;
 			return aggregate;
 		}
 
-		const result = await sendCaptureV1Batch(runtime, sources(batch), libraryVersion, {
-			...options,
-			createdAt: isoNow(now),
-			prepared: batch,
-			maxElapsedMs: remaining,
-		});
+		const batch = batches[index]!;
+		const createdAt = isoNow(now);
+		const result = await sendCaptureV1Batch(
+			runtime,
+			batch.map(({ source }) => source),
+			libraryVersion,
+			{
+				...options,
+				createdAt,
+				prepared: batch,
+				maxElapsedMs: remaining,
+			},
+		);
 		aggregate.statusCode = result.statusCode;
 		aggregate.retry.push(...result.retry);
 		const retryIds = new Set(result.retry);
-		aggregate.retryMessages.push(...sources(batch.filter(({ uuid }) => retryIds.has(uuid))));
+		aggregate.retryMessages.push(
+			...batch.filter(({ uuid }) => retryIds.has(uuid)).map(({ source }) => source),
+		);
 		aggregate.drops.push(...result.drops);
 		mergeOutcomes(aggregate.outcomes, result.outcomes);
 		if (result.error !== undefined) {
