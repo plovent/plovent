@@ -11702,6 +11702,46 @@ is counted with no identifier from the device:
   for each. Without `COOKIELESS`, every cookieless event is dropped: stored,
   they would all be one visitor, the sentinel.
 
+**A page's beacon: `POST /posthog/v` [built 2026-11-11].** A page's views
+from `@plovent/browser/beacon` (under a kilobyte), for a site with no server
+of its own that records them: a static site whose domain's `/_p` is served
+by the deployment's capture Worker ("Serve capture from your domain" on
+/start, apps/capture) or passed on by a proxy of its own, as any capture
+is, or a page sending here directly. The beacon's script, for the page's own
+tag, is `GET /posthog/beacon.js` (the domain's `/_p/beacon.js`), cached for
+a day:
+
+```html
+<script defer src="/_p/beacon.js" data-token="phc_…"></script>
+```
+
+- **On the wire**: `text/plain` JSON of at most 16 KB, as
+  `navigator.sendBeacon` sends it, else a `keepalive` fetch: `k` the project
+  token (the tag's `data-token`), `u` the page's URL (http or https), `r` its
+  referrer, `t` its title (its first 1,000 characters kept), `z` the
+  browser's time zone, and `s` and `v` the screen's and viewport's width and
+  height. A field that is not what it should be is left out, and anything
+  else is ignored.
+- **Taken as a batch of one cookieless `$pageview` sent to `/batch/`**, from
+  the request's visitor, so all of the above holds: the sentinel, the hash
+  and the session, and the project's rate limits, quota and bot filter. Its
+  properties are the web context's (`pageViewProperties`): `$current_url`,
+  `$host`, `$pathname` and the URL's campaign; `$referrer`,
+  `$referring_domain` and a search engine's keyword; `$browser`, `$os`,
+  `$device_type` and the rest from the `User-Agent`; `$browser_language`
+  from `Accept-Language`; `$timezone`; `title`; `$screen_width`,
+  `$screen_height`, `$viewport_width` and `$viewport_height`; `$lib:
+  "plovent-beacon"`; and `$process_person_profile: false`. Answered as
+  `/batch/` answers.
+- **Refused, 400**: a body that is no beacon or is over 16 KB, one that names
+  no project, and one a page of another site sent: its `Origin`, where it
+  has one, must be the page's host, with or without `www.`. An unknown token
+  is a 401, as for any batch, and anything but a `POST` a 405.
+- **A site's own Worker** with `@plovent/worker`'s `pageviews: "beacon"`
+  takes its pages' beacons at `/_p/v` itself, and records each for its own
+  project whatever `k` names; with `pageviews: "requests"` it answers a
+  beacon 204 and drops it, as it records every page it serves already.
+
 **An experiment and its cookieless visitors [built 2026-10-14].** A saved
 experiment's `cookieless` (§5.39) says how it treats them, and its
 questions ask with it (§5.18); changed at any time, from then on.

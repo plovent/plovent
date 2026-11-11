@@ -1,11 +1,13 @@
 /**
- * Page views recorded by the site's own server (`@plovent/worker`'s
- * `pageviews`), end to end against Plovent's own router and ingest: each is
- * taken, counted cookieless under the day's hash of the visitor's address and
- * user agent, the same visitor and session from one page to the next, and the
- * same visitor as the browser library's cookieless events from that browser.
- * As each page is served (`"requests"`), and as each page's beacon reports it
- * (`"beacon"`).
+ * Page views recorded on a server, end to end against Plovent's own router
+ * and ingest: each is taken, counted cookieless under the day's hash of the
+ * visitor's address and user agent, the same visitor and session from one
+ * page to the next, and the same visitor as the browser library's cookieless
+ * events from that browser. By the site's own server (`@plovent/worker`'s
+ * `pageviews`), as each page is served (`"requests"`) and as each page's
+ * beacon reports it (`"beacon"`); and, for a static site, by the deployment,
+ * from the beacon's own script tag, through the capture Worker /start puts on
+ * the site's domain (apps/capture).
  */
 
 import { describe, expect, it } from "vitest";
@@ -13,6 +15,7 @@ import { MemorySink, NoopMeter } from "../packages/adapters/src/index.ts";
 import { MemoryCookielessStore } from "../packages/cookieless/src/portable.ts";
 import { handleRequest } from "../packages/edge/src/index.ts";
 import type { IngestDeps } from "../packages/ingest/src/index.ts";
+import capture from "../apps/capture/src/index.ts";
 import { MemoryPersonObjects, PersonLayer } from "../packages/person/src/portable.ts";
 import { handle, settle, type WorkerOptions } from "../packages/worker/src/index.ts";
 
@@ -221,5 +224,111 @@ describe("page views recorded by the site's own server", () => {
 		expect(signedUp?.distinct_id).toBe(view?.distinct_id);
 		expect(view?.session_id).toBeTruthy();
 		expect(signedUp?.session_id).toBe(view?.session_id);
+	});
+});
+
+describe("a static site's page views, through the capture Worker on its domain", () => {
+	/** The capture Worker on the site's `/_p/*`, bound to the deployment's `Site` entrypoint. */
+	const onDomain = (deployed: ReturnType<typeof deployment>) => (request: Request) =>
+		capture.fetch(request as Parameters<typeof capture.fetch>[0], {
+			PLOVENT: { fetch: deployed.fetch } as unknown as Fetcher,
+			CAPTURE_PATH: "/_p",
+		});
+
+	it("serves the beacon's script for the page's tag, from the site's own domain", async () => {
+		const deployed = deployment();
+		const served = await onDomain(deployed)(fromVisitor(`${SITE}/_p/beacon.js`));
+		expect(served.status).toBe(200);
+		expect(served.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
+		const script = await served.text();
+		expect(script).toContain("currentScript");
+		expect(script).toContain("sendBeacon");
+	});
+
+	it("counts each view the tag's beacon reports, for the project its tag names, as the browser library's visitor", async () => {
+		const deployed = deployment();
+		const send = onDomain(deployed);
+		const reported = (page: string, referrer: string) =>
+			send(
+				fromVisitor(
+					`${SITE}/_p/v`,
+					{
+						method: "POST",
+						body: JSON.stringify({
+							k: TOKEN,
+							u: `${SITE}${page}`,
+							r: referrer,
+							t: "Docs",
+							z: "UTC",
+							s: [1440, 900],
+							v: [1280, 720],
+						}),
+					},
+					{ "content-type": "text/plain;charset=UTF-8", origin: SITE },
+				),
+			);
+		expect((await reported("/docs?utm_source=launch", "https://www.google.com/")).status).toBe(200);
+		expect((await reported("/docs/install", `${SITE}/docs`)).status).toBe(200);
+		// An event as the browser library sends one before consent, from the same browser.
+		await deployed.fetch(
+			new Request(`${HOST}/posthog/e/`, {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					"user-agent": AGENT,
+					"cf-connecting-ip": VISITOR_ADDRESS,
+				},
+				body: JSON.stringify({
+					api_key: TOKEN,
+					event: "signed_up",
+					distinct_id: "$posthog_cookieless",
+					properties: {
+						$cookieless_mode: true,
+						$host: "shop.example.test",
+						$raw_user_agent: AGENT,
+					},
+				}),
+			}),
+		);
+		await until(() => deployed.events().length >= 3);
+		const [first, second, signedUp] = deployed.events();
+		expect([first?.event, second?.event]).toEqual(["$pageview", "$pageview"]);
+		expect(first?.distinct_id).toMatch(/^cookieless_/u);
+		expect(second?.distinct_id).toBe(first?.distinct_id);
+		expect(signedUp?.distinct_id).toBe(first?.distinct_id);
+		expect(second?.session_id).toBe(first?.session_id);
+		expect(signedUp?.session_id).toBe(first?.session_id);
+		expect(first).toMatchObject({
+			lib: "plovent-beacon",
+			pathname: "/docs",
+			utm_source: "launch",
+			referring_domain: "www.google.com",
+			browser: "Chrome",
+		});
+		expect(propertiesOf(first)).toMatchObject({
+			title: "Docs",
+			$search_engine: "google",
+			$screen_width: 1440,
+		});
+	});
+
+	it("refuses a view that names no project, and one another site's page sent", async () => {
+		const deployed = deployment();
+		const send = onDomain(deployed);
+		const body = (extra: Record<string, unknown>) =>
+			JSON.stringify({ u: `${SITE}/`, r: "", t: "Home", ...extra });
+		const named = await send(
+			fromVisitor(`${SITE}/_p/v`, { method: "POST", body: body({}) }, { origin: SITE }),
+		);
+		expect(named.status).toBe(400);
+		const elsewhere = await send(
+			fromVisitor(
+				`${SITE}/_p/v`,
+				{ method: "POST", body: body({ k: TOKEN }) },
+				{ origin: "https://elsewhere.example.org" },
+			),
+		);
+		expect(elsewhere.status).toBe(400);
+		expect(deployed.events()).toHaveLength(0);
 	});
 });

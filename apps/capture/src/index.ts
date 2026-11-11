@@ -4,7 +4,10 @@
  * site that isn't a Worker of its own with Plovent's middleware (which
  * serves `/_p` itself). Each request is passed on through the service
  * binding to the deployment's `Site` entrypoint, as the visitor's, with
- * where Cloudflare placed them (`proxyCapture`, API.md §5.46).
+ * where Cloudflare placed them (`proxyCapture`, API.md §5.46): the browser
+ * client's capture, and the page-view beacon's, its script for the page's
+ * tag (`/_p/beacon.js`) and each view it reports (`/_p/v`), which the
+ * deployment records for the project the tag names.
  */
 
 import { proxyCapture } from "@plovent/worker";

@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@plovent/browser": "workspace:*",
     "@plovent/cookieless": "workspace:*",
     "@plovent/flags": "workspace:*",
     "@plovent/ingest": "workspace:*",

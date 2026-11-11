@@ -110,6 +110,7 @@ import {
 	screenEvent,
 	senderOf,
 } from "./bots.ts";
+import { BEACON_PATH, BEACON_SCRIPT_PATH, beaconBatch, beaconScriptResponse } from "./beacon.ts";
 import type { IngestLimits, RateLimited } from "./limits.ts";
 import { handleRecordings, type RecordingsPort } from "./recordings.ts";
 import { handleScript, isScriptPath, type ScriptFetcher } from "./scripts.ts";
@@ -317,6 +318,13 @@ export async function handleRequest(request: Request, options: EdgeOptions): Pro
 	if (CAPTURE_PATHS.has(path)) {
 		return handleCapture(request, options, V0_AI_PATHS.has(path) ? AI_LIMITS : ANALYTICS_LIMITS);
 	}
+
+	// A page's view as its beacon reports it, taken as the batch it is (beacon.ts); and its script.
+	if (path === BEACON_PATH) {
+		const batch = await beaconBatch(request);
+		return batch instanceof Response ? batch : handleCapture(batch, options, ANALYTICS_LIMITS);
+	}
+	if (path === BEACON_SCRIPT_PATH) return beaconScriptResponse(request);
 
 	if (OTLP_PATHS.has(path)) return handleOtlp(request, options);
 
