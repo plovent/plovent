@@ -10,7 +10,7 @@
 
 import type { Logger } from "../common/index.ts";
 import { globals } from "./globals.ts";
-import { clampToRange, extend, isUndefined } from "./helpers.ts";
+import { extend, isUndefined } from "./helpers.ts";
 import type { ScrollContext } from "./scroll-manager.ts";
 
 export interface PageViewEventProperties {
@@ -189,16 +189,13 @@ export class PageViewManager {
 				lastContentY = Math.ceil(lastContentY);
 				maxContentY = Math.ceil(maxContentY);
 
-				// if the maximum scroll height is near 0, then the percentage is 1
-				const logger = this._logger;
-				const lastScrollPercentage =
-					maxScrollHeight <= 1 ? 1 : clampToRange(lastScrollY / maxScrollHeight, 0, 1, logger);
-				const maxScrollPercentage =
-					maxScrollHeight <= 1 ? 1 : clampToRange(maxScrollY / maxScrollHeight, 0, 1, logger);
-				const lastContentPercentage =
-					maxContentHeight <= 1 ? 1 : clampToRange(lastContentY / maxContentHeight, 0, 1, logger);
-				const maxContentPercentage =
-					maxContentHeight <= 1 ? 1 : clampToRange(maxContentY / maxContentHeight, 0, 1, logger);
+				// A share of a height, between 0 and 1; of one near 0, all of it.
+				const share = (part: number, whole: number): number =>
+					whole <= 1 || Number.isNaN(part / whole) ? 1 : Math.min(1, Math.max(0, part / whole));
+				const lastScrollPercentage = share(lastScrollY, maxScrollHeight);
+				const maxScrollPercentage = share(maxScrollY, maxScrollHeight);
+				const lastContentPercentage = share(lastContentY, maxContentHeight);
+				const maxContentPercentage = share(maxContentY, maxContentHeight);
 
 				properties = extend(properties, {
 					$prev_pageview_last_scroll: lastScrollY,
