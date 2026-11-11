@@ -8,7 +8,7 @@
 
 import { afterEach, expect, test, vi } from "vitest";
 
-import { button, click, renderApp, type Sent, settle, type } from "../../lib/stand-in.tsx";
+import { button, click, renderApp, type Sent, settle, type, until } from "../../lib/stand-in.tsx";
 
 const experimentOf = (more: Record<string, unknown> = {}) => ({
 	id: 7,
@@ -208,6 +208,7 @@ test("copies it as a draft, and opens the copy", async () => {
 	expect(name.value).toBe("Checkout v2 (Copy)");
 	const save = [...document.body.querySelectorAll('button[type="submit"]')].at(-1) as HTMLElement;
 	await click(save);
+	await until(() => app.sent.some((one) => one.path === "/experiments/7/duplicate"));
 	expect(app.sent).toContainEqual({
 		method: "POST",
 		path: "/experiments/7/duplicate",
@@ -222,11 +223,19 @@ async function choose(label: string, option: string) {
 	const trigger = document.body.querySelector(`[role="combobox"][aria-label="${label}"]`);
 	if (!trigger) throw new Error(`no select "${label}" in: ${document.body.textContent}`);
 	await click(trigger as HTMLElement);
-	const found = [...document.body.querySelectorAll('[role="option"]')].find(
-		(one) => one.textContent?.trim() === option,
-	);
+	const option_ = () =>
+		[...document.body.querySelectorAll('[role="option"]')].find(
+			(one) => one.textContent?.trim() === option,
+		);
+	await until(() => option_() !== undefined);
+	const found = option_();
 	if (!found) throw new Error(`no option "${option}" in: ${document.body.textContent}`);
+	// What it offered, read while open: once chosen, the list may be gone.
+	const offered = [...document.body.querySelectorAll('[role="option"]')].map(
+		(one) => one.textContent,
+	);
 	await click(found as HTMLElement);
+	return offered;
 }
 
 /** The checkbox of these words. */
@@ -243,14 +252,13 @@ test("copies it onto another flag whose split it adopts", async () => {
 	const app = await renderApp("/experiments/7", standIn({}));
 	unmount = app.unmount;
 	await click(button("Copy it"));
-	await choose("Its flag", "checkout-v3");
+	const offered = await choose("Its flag", "checkout-v3");
 	// A flag with no split isn't offered.
-	expect(
-		[...document.body.querySelectorAll('[role="option"]')].map((one) => one.textContent),
-	).toEqual(["The same flag, checkout-v2", "checkout-v3", "A new flag it makes"]);
+	expect(offered).toEqual(["The same flag, checkout-v2", "checkout-v3", "A new flag it makes"]);
 	expect(document.body.textContent).toContain("its split adopted as it is");
 	const save = [...document.body.querySelectorAll('button[type="submit"]')].at(-1) as HTMLElement;
 	await click(save);
+	await until(() => app.sent.some((one) => one.path === "/experiments/7/duplicate"));
 	expect(app.sent).toContainEqual({
 		method: "POST",
 		path: "/experiments/7/duplicate",

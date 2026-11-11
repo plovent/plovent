@@ -35,6 +35,11 @@ export async function settle(times = 8) {
 	for (let i = 0; i < times; i++) await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 }
 
+/** Settles until `ready` holds, as a test under load may need more turns than settle's. */
+export async function until(ready: () => boolean, turns = 100) {
+	for (let i = 0; i < turns && !ready(); i++) await settle(1);
+}
+
 export async function renderApp(path: string, answer: Answer) {
 	Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 	const sent: Sent[] = [];
