@@ -11755,6 +11755,20 @@ their country, which Cloudflare places; unknown, as
   and cut as above, as it opts out of selling and sharing (California's
   CCPA), not of a site counting its own visits; Brave and DuckDuckGo send it
   by default.
+- **Unless the project takes it as one** [built 2026-11-12]:
+  `consent_privacy_signal` `refuse` (`count` unless set) makes Global
+  Privacy Control a no where the visitor would be asked, as the GDPR lets a
+  person object "by automated means" (Art. 21(5)), which a Berlin court held
+  of Do Not Track (LG Berlin, 16 O 420/19, 2023), though none has ruled on
+  analytics. Elsewhere it is counted still. Remote config's `consent.rule`
+  carries it as `signal`. The browser library holds a visitor with the
+  signal until the deployment says what it means, and sends nothing where
+  it is a no (Do Not Track too, where it respects that). A site's Worker
+  records nothing of `Sec-GPC: 1` there, and the deployment drops a
+  cookieless event whose request says it, from the browser, a beacon or a
+  site's Worker (`cookieless_privacy_signal`). The pages served still
+  count them, as no one. The privacy notice says so
+  (`facts.consent.privacy_signal`: `nothing_where_asked`).
 
 This is what Plovent does, not legal advice: a site's own counsel decides
 what its visitors need.
@@ -11831,7 +11845,8 @@ a day:
   names the project), and one that comes anyway is answered as taken and
   recorded nowhere: the deployment reads the consent cookie, where the
   beacon came to the site's own domain with it. Global Privacy Control is
-  no such no: a beacon keeps nothing of anyone.
+  no such no, a beacon keeping nothing of anyone, unless the project takes
+  it as one where the visitor would be asked (`consent_privacy_signal`).
 - **The site's own events [built 2026-11-11]**: `e` its name, which
   `capture(name, properties)` (the tag's `window.plovent.capture`) or a
   click on an element, or inside one, carrying `data-plovent-event` gives,

@@ -18,6 +18,7 @@ import {
 	consentRuleOf,
 	type CookielessPolicy,
 	cookielessDistinctId,
+	type PrivacySignalRule,
 	cookielessProcessor,
 	countryCode,
 	namedCountry,
@@ -25,6 +26,7 @@ import {
 	networkOf,
 	openCarry,
 	sealCarry,
+	sendsPrivacySignal,
 	type VisitorNetwork,
 	visitorCountry,
 } from "@plovent/cookieless/portable";
@@ -419,6 +421,8 @@ function clientOf(request: Request, options: EdgeOptions): RequestSource["client
 		ip: request.headers.get("cf-connecting-ip"),
 		userAgent: request.headers.get("user-agent"),
 		network: options.network !== undefined ? options.network : networkOf(request.cf),
+		// A site's own server passes its visitor's on (`@plovent/worker`'s `visitorHeaders`).
+		signal: sendsPrivacySignal(request.headers),
 	};
 }
 
@@ -469,7 +473,13 @@ interface RequestSource {
 	 * its day's salt says to anyway where that salt was made before
 	 * addresses were grouped (`@plovent/cookieless`'s `HashScheme`).
 	 */
-	client: { ip: string | null; userAgent: string | null; network?: VisitorNetwork | null };
+	client: {
+		ip: string | null;
+		userAgent: string | null;
+		network?: VisitorNetwork | null;
+		/** Whether the visitor's browser sends its privacy signal; absent from a batch queued before, as none. */
+		signal?: boolean;
+	};
 }
 
 /**
@@ -1094,6 +1104,8 @@ interface Published {
 	/** The project's `consent_required` and `consent_required_unknown_country` (API.md §5.46). */
 	consentRequired: ConsentRequired;
 	consentRequiredUnknownCountry: boolean;
+	/** The project's `consent_privacy_signal`. */
+	consentPrivacySignal: PrivacySignalRule;
 }
 
 const NOTHING_PUBLISHED: Published = {
@@ -1107,6 +1119,7 @@ const NOTHING_PUBLISHED: Published = {
 	// Consent's defaults: the default countries, and an unknown country asked.
 	consentRequired: null,
 	consentRequiredUnknownCountry: true,
+	consentPrivacySignal: "count",
 };
 
 async function publishedOf(
@@ -1133,6 +1146,7 @@ async function publishedOf(
 			capturePerformance: definitions.capturePerformance === true,
 			consentRequired: definitions.consentRequired ?? null,
 			consentRequiredUnknownCountry: definitions.consentRequiredUnknownCountry !== false,
+			consentPrivacySignal: definitions.consentPrivacySignal === "refuse" ? "refuse" : "count",
 		};
 	} catch {
 		return { ...NOTHING_PUBLISHED, suppressionRules };
@@ -1577,7 +1591,11 @@ function configFor(
 		},
 		consent: {
 			...consentFor(country, published.consentRequired, published.consentRequiredUnknownCountry),
-			rule: consentRuleOf(published.consentRequired, published.consentRequiredUnknownCountry),
+			rule: consentRuleOf(
+				published.consentRequired,
+				published.consentRequiredUnknownCountry,
+				published.consentPrivacySignal,
+			),
 		},
 	};
 }

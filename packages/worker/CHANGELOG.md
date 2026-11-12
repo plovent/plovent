@@ -21,7 +21,8 @@ The first release.
   counted again. Either way the beacon's own events (`capture`, a click's `data-plovent-event`)
   are recorded under their names, their properties beside the page's, the beacon's id their
   uuid. A visitor who said no (the consent cookie) is never recorded, whoever handles consent;
-  Global Privacy Control is recorded cookieless, as anyone is.
+  Global Privacy Control is recorded cookieless, as anyone is, unless the project takes it as a
+  no where the visitor would be asked (`consent_privacy_signal`, its rule as kept).
 - **Pages served, for everyone** (`servedPages`, on unless `false`): each page served counted
   at the deployment as a plain number by page, day and country, a visitor who said no among
   them, with nothing of them kept, so that the analytics' gap is seen.

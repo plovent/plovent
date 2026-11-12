@@ -13,7 +13,9 @@
 import {
 	type CookielessMode,
 	DEFAULT_COOKIELESS_MODE,
+	DEFAULT_PRIVACY_SIGNAL,
 	DEFAULT_STRICT_COUNTING,
+	type PrivacySignalRule,
 	type StrictCounting,
 } from "@plovent/cookieless/portable";
 import {
@@ -92,6 +94,8 @@ export interface ProjectSettings {
 	consent_strict_countries: string[] | null;
 	/** How a strict country's visitors are counted before a yes: each event on its own, or not at all. */
 	consent_strict_counting: StrictCounting;
+	/** What a browser's privacy signal means where consent is asked: counted cookieless, or a no (§5.46). */
+	consent_privacy_signal: PrivacySignalRule;
 	/** Who runs the site, as its privacy notice names them; null for the deployment's, if any (§5.46). */
 	privacy_controller: string | null;
 	/** How to reach them about privacy, an email address or a URL; null for the deployment's, if any. */
@@ -305,6 +309,7 @@ export function consentSettingsOf(
 	| "consent_required_unknown_country"
 	| "consent_strict_countries"
 	| "consent_strict_counting"
+	| "consent_privacy_signal"
 > {
 	const mode = stored.cookieless_server_hash_mode;
 	const required = stored.consent_required;
@@ -324,6 +329,8 @@ export function consentSettingsOf(
 			: null,
 		consent_strict_counting:
 			stored.consent_strict_counting === "none" ? "none" : DEFAULT_STRICT_COUNTING,
+		consent_privacy_signal:
+			stored.consent_privacy_signal === "refuse" ? "refuse" : DEFAULT_PRIVACY_SIGNAL,
 	};
 }
 
@@ -414,6 +421,7 @@ export function changedSettings(kept: ProjectSettings, change: Change): ProjectS
 					? null
 					: [...new Set(change.consent_strict_countries)],
 		consent_strict_counting: change.consent_strict_counting ?? kept.consent_strict_counting,
+		consent_privacy_signal: change.consent_privacy_signal ?? kept.consent_privacy_signal,
 		privacy_controller:
 			change.privacy_controller === undefined ? kept.privacy_controller : change.privacy_controller,
 		privacy_contact:

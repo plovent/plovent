@@ -112,6 +112,7 @@ const CONSENT_DEFAULTS = {
 	consent_required_unknown_country: true,
 	consent_strict_countries: null,
 	consent_strict_counting: "pages",
+	consent_privacy_signal: "count",
 	privacy_controller: null,
 	privacy_contact: null,
 };
@@ -224,6 +225,18 @@ describe("the project's settings", () => {
 		});
 	});
 
+	it("say what a browser's privacy signal means where consent is asked: counted, unless the project takes it as a no", async () => {
+		const { call } = await project([]);
+		expect((await call("GET", "/v0/project/settings")).body).toMatchObject({
+			consent_privacy_signal: "count",
+		});
+		const set = await call("PATCH", "/v0/project/settings", { consent_privacy_signal: "refuse" });
+		expect(set.body).toMatchObject({ consent_privacy_signal: "refuse" });
+		// Another setting's change keeps it.
+		const kept = await call("PATCH", "/v0/project/settings", { consent_strict_counting: "none" });
+		expect(kept.body).toMatchObject({ consent_privacy_signal: "refuse" });
+	});
+
 	it("say where counting without cookies before a yes is contested, and how it is counted there", async () => {
 		const { call } = await project([]);
 		const set = await call("PATCH", "/v0/project/settings", {
@@ -242,6 +255,7 @@ describe("the project's settings", () => {
 		for (const [body, attr] of [
 			[{ consent_strict_countries: ["de"] }, "consent_strict_countries[0]"],
 			[{ consent_strict_counting: "visitors" }, "consent_strict_counting"],
+			[{ consent_privacy_signal: "ignore" }, "consent_privacy_signal"],
 		] as const) {
 			const got = await call("PATCH", "/v0/project/settings", body);
 			expect(got.status, JSON.stringify(got.body)).toBe(400);

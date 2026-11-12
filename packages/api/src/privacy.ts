@@ -89,8 +89,13 @@ export interface PrivacyNotice {
 			after_no: "nothing";
 			/** Whether the pages the site's server serves are counted as plain numbers, for everyone. */
 			pages_served: boolean;
-			/** With the browser's Global Privacy Control: counted as before a yes, never asked; nothing where nothing is. */
-			privacy_signal: "cookieless" | "nothing";
+			/**
+			 * With the browser's Global Privacy Control: never asked, and counted as
+			 * before a yes; nothing where nothing is; or, where the project takes
+			 * it as a no (`consent_privacy_signal: "refuse"`), nothing where the
+			 * visitor would be asked, and counted as before a yes elsewhere.
+			 */
+			privacy_signal: "cookieless" | "nothing" | "nothing_where_asked";
 			/** Where counting without cookies is itself contested, and how visits there are counted before a yes. */
 			strict_countries: string[];
 			strict_counting: "pages" | "none";
@@ -262,10 +267,14 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 				? " A visitor whose country cannot be told is asked."
 				: " A visitor whose country cannot be told is not asked."
 			: "";
+	const refusesSignal = settings.consent_privacy_signal === "refuse";
+	const signal = refusesSignal
+		? "If your browser sends Global Privacy Control, you are not asked and nothing is stored on your device: where you would be asked, it is taken as declining, and nothing is collected; elsewhere, your visits are counted without cookies."
+		: "If your browser sends Global Privacy Control, you are not asked and nothing is stored on your device, and your visits are counted without cookies, as before you agree.";
 	const before =
 		mode === 0
 			? "Until you agree, nothing is collected. If you decline, nothing is collected either."
-			: "Until you agree, your visits are counted without cookies or anything else stored on your device, as the next section says. If you decline, nothing more is collected. If your browser sends Global Privacy Control, you are not asked and nothing is stored on your device, and your visits are counted without cookies, as before you agree.";
+			: `Until you agree, your visits are counted without cookies or anything else stored on your device, as the next section says. If you decline, nothing more is collected. ${signal}`;
 	const consent: PrivacySection = {
 		id: "consent",
 		heading: "Consent",
@@ -428,7 +437,8 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 				before_consent: mode === 0 ? "nothing" : "cookieless",
 				after_no: "nothing",
 				pages_served: facts.pages_served === true,
-				privacy_signal: mode === 0 ? "nothing" : "cookieless",
+				privacy_signal:
+					mode === 0 ? "nothing" : refusesSignal ? "nothing_where_asked" : "cookieless",
 				strict_countries: strictCountries,
 				strict_counting: strictCounting,
 			},

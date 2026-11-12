@@ -1028,6 +1028,7 @@ async function localFlags(request: Request, env: ApiEnv, options: ApiOptions): P
 			consent: consentRuleOf(
 				definitions.consentRequired ?? null,
 				definitions.consentRequiredUnknownCountry,
+				definitions.consentPrivacySignal,
 			),
 		}),
 	);
@@ -3219,6 +3220,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			parsed.output.consent_required_unknown_country !== undefined ||
 			parsed.output.consent_strict_countries !== undefined ||
 			parsed.output.consent_strict_counting !== undefined ||
+			parsed.output.consent_privacy_signal !== undefined ||
 			changesReplay(parsed.output)
 		) {
 			await forgetDefinitions(projectOf(a.env), a.options.flagsCache);

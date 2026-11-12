@@ -173,6 +173,20 @@ describe("a visit before a yes, where the visitor must be asked", () => {
 		expect(sink.events[1]?.url).toBe(`${SITE}/pricing`);
 	});
 
+	it("is not counted with Global Privacy Control where the visitor is asked and the project takes it as a no, and is elsewhere", async () => {
+		const asked = deployment("FR", { privacySignal: "refuse" });
+		expect((await asked.call(beacon(view(), { "sec-gpc": "1" }))).status).toBe(200);
+		expect(asked.sink.events).toHaveLength(0);
+		// Without the signal, counted as any.
+		await asked.call(beacon(view()));
+		expect(asked.sink.events).toHaveLength(1);
+		// Where no one is asked, the signal is counted, cookieless.
+		const elsewhere = deployment("US", { privacySignal: "refuse" });
+		await elsewhere.call(beacon(view(), { "sec-gpc": "1" }));
+		expect(elsewhere.sink.events).toHaveLength(1);
+		expect(elsewhere.sink.events[0]?.distinct_id).toMatch(/^cookieless_/u);
+	});
+
 	it("is placed in the visitor's time zone by Cloudflare where the beacon names none", async () => {
 		const { call, sink } = deployment("US");
 		const sent = beacon({ k: TOKEN, u: `${SITE}/pricing`, r: "", t: "Pricing" });

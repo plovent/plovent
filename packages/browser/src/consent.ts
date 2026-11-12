@@ -160,6 +160,12 @@ export interface ConsentPolicy {
 	readonly setting: ConsentSetting | undefined;
 	readonly cookieless: CookielessMode | undefined;
 	readonly optOutByDefault: boolean;
+	/**
+	 * What the browser's privacy signal means where consent is required, the
+	 * project's (`consent_privacy_signal`, remote config's `consent.rule`):
+	 * counted cookieless, or a no; undefined until the deployment says.
+	 */
+	readonly signal?: "count" | "refuse" | undefined;
 }
 
 /**
@@ -187,8 +193,9 @@ export const STRICT_PROPERTIES: readonly string[] = [
  * visitor answers. With `consent`: a yes is full, the visitor's own no
  * captures nothing (unless `cookielessMode: "on_reject"` asks for cookieless
  * after it), a no that is only their browser's signal (`signalOnly`) is
- * cookieless, and no answer yet cookieless where consent is required and
- * full where it is not.
+ * cookieless, unless the project takes it as a no where consent is required
+ * (`policy.signal`), which waits to hear it there; and no answer yet
+ * cookieless where consent is required and full where it is not.
  */
 export function captureModeOf(
 	policy: ConsentPolicy,
@@ -204,10 +211,12 @@ export function captureModeOf(
 	}
 	if (choice === "denied") {
 		// The visitor's own no is counted no more, where Plovent asks: only posthog-js's `on_reject`
-		// asks otherwise. Their browser's signal alone keeps nothing, asks nothing, and counts them.
-		return policy.setting !== undefined && policy.cookieless !== "on_reject" && !signalOnly
-			? "off"
-			: "cookieless";
+		// asks otherwise. Their browser's signal alone keeps nothing, asks nothing, and counts them,
+		// unless the project takes it as a no where consent is required: until it says, nothing goes.
+		if (policy.setting === undefined || policy.cookieless === "on_reject") return "cookieless";
+		if (!signalOnly) return "off";
+		if (required === false || policy.signal === "count") return "cookieless";
+		return policy.signal === "refuse" && required ? "off" : "waiting";
 	}
 	if (policy.setting !== undefined) {
 		return required === undefined ? "waiting" : required ? "cookieless" : "full";
@@ -275,10 +284,15 @@ export function consentCookieStore(options: ConsentCookieOptions = {}): StorageL
 	};
 }
 
-/** The deployment's word on consent for this visitor, from remote config's `consent`. */
+/**
+ * The deployment's word on consent for this visitor, from remote config's
+ * `consent`: whether they must be asked, by their country; and what their
+ * browser's privacy signal means where they must be, the project's rule's
+ * `signal`, counted where a deployment from before says none.
+ */
 export function remoteConsentOf(
 	config: unknown,
-): { required: boolean; country: string | null } | undefined {
+): { required: boolean; country: string | null; signal: "count" | "refuse" } | undefined {
 	if (typeof config !== "object" || config === null) {
 		return undefined;
 	}
@@ -286,13 +300,18 @@ export function remoteConsentOf(
 	if (typeof consent !== "object" || consent === null) {
 		return undefined;
 	}
-	const { required, country } = consent as { required?: unknown; country?: unknown };
+	const { required, country, rule } = consent as {
+		required?: unknown;
+		country?: unknown;
+		rule?: { signal?: unknown } | null;
+	};
 	if (typeof required !== "boolean") {
 		return undefined;
 	}
 	return {
 		required,
 		country: typeof country === "string" && /^[A-Z]{2}$/.test(country) ? country : null,
+		signal: rule?.signal === "refuse" ? "refuse" : "count",
 	};
 }
 

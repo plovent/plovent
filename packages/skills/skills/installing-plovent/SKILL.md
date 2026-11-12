@@ -407,7 +407,8 @@ Leave it on. With `capture.consent: "auto"`, the default:
 - everyone else is captured as before, and may opt out;
 - after a no, nothing is sent and the visitor is not asked again;
 - Global Privacy Control means nothing kept and never asked, but still
-  counted cookieless, as one who has not answered.
+  counted cookieless, as one who has not answered, unless the project sets
+  `consent_privacy_signal: "refuse"`: then a no where consent is asked.
 
 Add a way to change the answer, as the law asks it be as easy to change as
 to give: a "Privacy choices" button in the footer (`<PrivacyChoices />` from

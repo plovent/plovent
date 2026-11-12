@@ -2718,6 +2718,7 @@ function cookielessOf(
 					unknownCountry: set.consentRequiredUnknownCountry ?? true,
 					strictCountries: set.consentStrictCountries ?? STRICT_COUNTRIES,
 					strictCounting: set.consentStrictCounting ?? "pages",
+					privacySignal: set.consentPrivacySignal ?? "count",
 				};
 			},
 			...(FLAGS

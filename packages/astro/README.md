@@ -131,8 +131,9 @@ uncounted.
 The integration handles consent as the Vite plugin does (`capture.consent`,
 `"auto"` by default; see its README): a visitor whose country requires it is
 counted cookieless and asked with `<plovent-consent>`, which loads only then;
-everyone else is captured as before. Global Privacy Control is a no
-everywhere. Three components place what a site shows:
+everyone else is captured as before. Global Privacy Control keeps nothing
+and is never asked: counted cookieless, unless the project takes it as a no
+where consent is asked. Three components place what a site shows:
 
 ```astro
 ---

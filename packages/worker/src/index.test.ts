@@ -593,7 +593,9 @@ describe("handle", () => {
 
 describe("consent", () => {
 	/** The deployment: remote config's `consent`, its rule among it, as API.md §5.46 has it; none from an older one. */
-	const deployment = (rule: { required: boolean | string[]; unknown_country: boolean } | null) => {
+	const deployment = (
+		rule: { required: boolean | string[]; unknown_country: boolean; signal?: string } | null,
+	) => {
 		const asked: string[] = [];
 		const fetch = vi.fn(async (input: RequestInfo | URL) => {
 			const url = new URL(input instanceof Request ? input.url : input.toString());
@@ -758,6 +760,28 @@ describe("consent", () => {
 		expect(
 			visitorOf(request({ "x-plovent-distinct-id": "$posthog_cookieless" }), TOKEN, NOW),
 		).toBeUndefined();
+	});
+
+	it("records no view of a visitor with Global Privacy Control where they are asked and the project takes it as a no, and does elsewhere", async () => {
+		const { fetch, asked } = deployment({ ...NOT_US, signal: "refuse" });
+		const options = {
+			projectToken: TOKEN,
+			host: HOST,
+			fetch,
+			pageviews: true,
+			bootstrap: false,
+			serverTiming: false,
+			tracing: null,
+		} as const;
+		await known(options);
+		const views = () => asked.filter((path) => path.startsWith("/posthog/batch"));
+		await handle(page({ "sec-gpc": "1", "cf-ipcountry": "DE" }), html, options);
+		await settle();
+		expect(views()).toHaveLength(0);
+		// Where no one is asked, the signal is counted, cookieless.
+		await handle(page({ "sec-gpc": "1", "cf-ipcountry": "US" }), html, options);
+		await settle();
+		expect(views()).toHaveLength(1);
 	});
 
 	it("names no one a browser's Global Privacy Control speaks for, nor reads their cookie", async () => {

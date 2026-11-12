@@ -248,6 +248,16 @@ describe("the privacy notice", () => {
 		);
 		expect(answer.facts.consent).toMatchObject({ pages_served: true });
 		expect(consent).toContain("If your browser sends Global Privacy Control, you are not asked");
+		expect(consent).toContain("your visits are counted without cookies, as before you agree");
+		expect(answer.facts.consent).toMatchObject({ privacy_signal: "cookieless" });
+		// Taken as a no where visitors are asked, the project says so.
+		expect((await settings({ consent_privacy_signal: "refuse" })).status).toBe(200);
+		const refusing = await notice();
+		expect(refusing.facts.consent).toMatchObject({ privacy_signal: "nothing_where_asked" });
+		expect(refusing.sections.find(({ id }) => id === "consent")?.paragraphs.join("\n")).toContain(
+			"where you would be asked, it is taken as declining, and nothing is collected; elsewhere, your visits are counted without cookies",
+		);
+		expect((await settings({ consent_privacy_signal: "count" })).status).toBe(200);
 		expect(answer.facts.retention).toEqual([
 			{ data: "events", days: null },
 			{ data: "people", days: null },

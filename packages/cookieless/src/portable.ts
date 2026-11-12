@@ -10,6 +10,7 @@ export type {
 	ConsentRequired,
 	ConsentRule,
 	CookielessPolicy,
+	PrivacySignalRule,
 	StrictCounting,
 } from "./consent.ts";
 export {
@@ -18,11 +19,13 @@ export {
 	consentRuleOf,
 	cookielessTreatment,
 	DEFAULT_COOKIELESS_POLICY,
+	DEFAULT_PRIVACY_SIGNAL,
 	DEFAULT_STRICT_COUNTING,
 	STRICT_COUNTRIES,
 	countryCode,
 	namedCountry,
 	readConsentRule,
+	sendsPrivacySignal,
 	visitorCountry,
 } from "./consent.ts";
 export type { CookielessFlagsId, CookielessFlagsInput } from "./flags.ts";

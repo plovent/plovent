@@ -671,7 +671,10 @@ library does, not legal advice.
   counting needs where consent is asked. Global Privacy Control is an
   opt-out of selling and sharing (California's CCPA, and the states that
   follow it), not of a site counting its own visits; Brave and DuckDuckGo
-  send it by default. The visitor's own no stops capture. Without `consent`, `respectDnt: true` makes both
+  send it by default. A project that takes it as a no where consent is
+  asked (`consent_privacy_signal: "refuse"`, which remote config carries)
+  has nothing sent there: the client holds such a visitor's events until
+  the deployment says, then drops or sends them. The visitor's own no stops capture. Without `consent`, `respectDnt: true` makes both
   an opt-out, as posthog-js's `respect_dnt` does.
 - **The answer** is kept in a first-party cookie, `__ph_opt_in_out_<token>`,
   `1` or `0`: `SameSite=Lax`, a year, `Secure` on https, and shared across
@@ -700,7 +703,7 @@ What is kept when:
 | The visitor's state (localStorage) | — | kept | removed | — |
 | The tab's window and campaign data (sessionStorage) | — | kept | removed | — |
 | The identity cookie (`identityCookie()`) | — | kept, with the sealed visit a yes carried | removed | — |
-| Events | cookieless, cut to what counting needs | with the visitor | none | cookieless, cut where consent is asked |
+| Events | cookieless, cut to what counting needs | with the visitor | none | cookieless, cut where consent is asked; none there where the project refuses it |
 
 ### The banner
 

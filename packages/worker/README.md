@@ -333,7 +333,9 @@ capture as well would be counted twice.
   never recorded, from a page served or from its beacon, whoever handles
   consent; one whose browser sends Global Privacy Control is recorded as
   anyone is, cookieless, as it opts out of selling and sharing, not of a
-  site counting its own visits.
+  site counting its own visits, unless the project takes it as a no where
+  they would be asked (`consent_privacy_signal: "refuse"`, its rule as
+  remote config carries it), when nothing is recorded.
 - **What it carries**, named as the browser library's web context names
   them (`pageViewProperties` from `@plovent/browser/page-view`): the page's
   URL, host and path, and its title; the referrer and referring domain

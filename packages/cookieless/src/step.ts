@@ -137,6 +137,12 @@ export interface CookielessContext {
 	 * or session; `none`, none kept.
 	 */
 	unlinked?: StrictCounting | null | undefined;
+	/**
+	 * Where the visitor must be asked, their browser sends its privacy
+	 * signal, and the project takes it as a no (`consent_privacy_signal`):
+	 * none kept.
+	 */
+	refused?: boolean | undefined;
 }
 
 /** One cookieless event, read and hashed, waiting for its id and session. */
@@ -255,6 +261,11 @@ async function processBatch(
 		}
 		if (context.mode === 1 && name === "$identify") {
 			outcomes[index] = dropped("cookieless_stateless_identify");
+			continue;
+		}
+		// A browser's privacy signal the project takes as a no, where the visitor must be asked.
+		if (context.refused) {
+			outcomes[index] = dropped("cookieless_privacy_signal");
 			continue;
 		}
 		// A strict country: not counted, or each event on its own, hashed from nothing.
@@ -623,14 +634,16 @@ export interface CookielessProcessorOptions {
 	timezone(project: string): string;
 	/**
 	 * The request: its `cf-connecting-ip`, `User-Agent` and network
-	 * (`CookielessContext.network`), and the visitor's country, by which they
-	 * are asked or not and may be in a strict country: unknown, null.
+	 * (`CookielessContext.network`), the visitor's country, by which they
+	 * are asked or not and may be in a strict country: unknown, null; and
+	 * whether their browser sends its privacy signal (`sendsPrivacySignal`).
 	 */
 	request: {
 		ip: string | null;
 		userAgent: string | null;
 		network?: VisitorNetwork | null | undefined;
 		country?: string | null | undefined;
+		signal?: boolean | undefined;
 	};
 	/** Where the batch's ingestion warnings go, off the response path; none recorded without it. */
 	warn?: (project: string, warnings: IngestionWarning[]) => void;
@@ -668,7 +681,11 @@ export function cookielessProcessor(options: CookielessProcessorOptions): Cookie
 					network: options.request.network ?? null,
 					sentAt,
 					now,
-					...cookielessTreatment(options.request.country ?? null, policy),
+					...cookielessTreatment(
+						options.request.country ?? null,
+						policy,
+						options.request.signal === true,
+					),
 				},
 				options.store,
 			);

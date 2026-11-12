@@ -642,7 +642,7 @@ export async function pageviewBeacon(
 	) {
 		return new Response(null, { status: 400 });
 	}
-	if (saysNo(request, options.projectToken)) {
+	if (saysNo(request, options)) {
 		return answered();
 	}
 	inBackground(
@@ -1029,6 +1029,8 @@ export interface ConsentRuleOf {
 	readonly required: boolean | readonly string[];
 	/** Whether a visitor whose country is unknown is asked. */
 	readonly unknown_country: boolean;
+	/** What a browser's privacy signal means where a visitor is asked: counted unless `refuse`. */
+	readonly signal?: "count" | "refuse";
 }
 
 /** What a project's remote config says that the site's server keeps. */
@@ -1440,13 +1442,22 @@ export async function consentOf(
 
 /**
  * Whether a visitor said no, whoever handles consent: the consent cookie
- * says so (`optedOut`). Nothing of theirs is recorded here. Global Privacy
- * Control is no such no: a view recorded here keeps nothing on the device,
- * and is counted as the browser library counts a visitor with it,
- * cookieless.
+ * says so (`optedOut`); or their browser's Global Privacy Control
+ * (`Sec-GPC: 1`) does, where they must be asked and the project takes it as
+ * a no (`consent_privacy_signal: "refuse"`, its rule as kept here, which the
+ * deployment holds a view to as well). Nothing of theirs is recorded here.
+ * Elsewhere the signal is no such no: a view recorded here keeps nothing on
+ * the device, and is counted as the browser library counts a visitor with
+ * it, cookieless.
  */
-function saysNo(request: Request, projectToken: string): boolean {
-	return optedOut(request.headers.get("cookie") ?? "", projectToken);
+function saysNo(
+	request: Request,
+	options: Pick<WorkerOptions, "host" | "projectToken" | "fetch" | "waitUntil">,
+): boolean {
+	if (optedOut(request.headers.get("cookie") ?? "", options.projectToken)) return true;
+	if (request.headers.get("sec-gpc")?.trim() !== "1") return false;
+	const rule = projectConfig(options).config?.rule;
+	return rule?.signal === "refuse" && requiredFor(rule, countryOf(request));
 }
 
 /**
@@ -2019,7 +2030,7 @@ export async function handle(
 			(given.pageviews === true || given.pageviews === "requests") &&
 			page &&
 			wantsPageview(request, served) &&
-			!saysNo(request, given.projectToken)
+			!saysNo(request, given)
 		) {
 			const titled = withTitle(response);
 			response = titled.response;

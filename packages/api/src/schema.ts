@@ -5975,6 +5975,12 @@ const SettingsFields = {
 			"How a visitor in a strict country is counted before a yes: `pages`, unless set, each event on its own, with no visitor or session, so page views and events are counted and visitors are not; or `none`, not at all",
 		),
 	),
+	consent_privacy_signal: v.pipe(
+		v.picklist(["count", "refuse"]),
+		v.description(
+			"What a browser's privacy signal (Global Privacy Control, `Sec-GPC: 1`) means where consent is asked (API.md §5.46): `count`, unless set, counted without cookies as a visitor who has not answered, never asked; or `refuse`, a no, nothing captured but the pages served. Elsewhere it is always counted, as it opts out of selling and sharing, not of a site counting its visits",
+		),
+	),
 	privacy_controller: v.pipe(
 		v.nullable(
 			v.pipe(
@@ -6368,6 +6374,7 @@ export const ProjectSettingsRequest = v.pipe(
 		consent_required_unknown_country: v.optional(SettingsFields.consent_required_unknown_country),
 		consent_strict_countries: v.optional(SettingsFields.consent_strict_countries),
 		consent_strict_counting: v.optional(SettingsFields.consent_strict_counting),
+		consent_privacy_signal: v.optional(SettingsFields.consent_privacy_signal),
 		privacy_controller: v.optional(SettingsFields.privacy_controller),
 		privacy_contact: v.optional(SettingsFields.privacy_contact),
 		agent_writes: v.optional(AgentWritesChange),

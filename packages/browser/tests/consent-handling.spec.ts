@@ -58,8 +58,10 @@ const kept = () => ({
 const NOTHING = { cookies: [], local: [], session: [] };
 
 interface Deployment {
-	/** Remote config's `consent`; undefined answers without one. */
-	consent?: { required: boolean; country: string | null } | undefined;
+	/** Remote config's `consent`, and its rule where said; undefined answers without one. */
+	consent?:
+		| { required: boolean; country: string | null; rule?: Record<string, unknown> }
+		| undefined;
 	/** Answer remote config only when this resolves. */
 	hold?: Promise<void>;
 	/** Fail remote config. */
@@ -577,6 +579,81 @@ describe("consent handling", () => {
 				navigator: navigatorWith({ globalPrivacyControl: true }),
 			});
 			expect(gpc.posthog.getConsent()).toMatchObject({ choice: "denied", signal: "gpc" });
+		});
+
+		describe("where the project takes Global Privacy Control as a no (`consent_privacy_signal`)", () => {
+			const refusing = (required: boolean, country: string) => ({
+				consent: { required, country, rule: { signal: "refuse" } },
+			});
+
+			it("sends nothing of a visitor with it who would be asked, nor keeps anything, nor asks", async () => {
+				const { posthog, sent } = await setup(
+					{
+						consent: "auto",
+						capturePageview: true,
+						navigator: navigatorWith({ globalPrivacyControl: true }),
+					},
+					refusing(true, "FR"),
+				);
+				posthog.capture("before_it_knows");
+				await settled(posthog);
+				expect(posthog.getConsent()).toMatchObject({
+					choice: "denied",
+					signal: "gpc",
+					required: true,
+					mode: "off",
+					ask: false,
+				});
+				posthog.capture("after");
+				expect(await sent()).toEqual([]);
+				expect(kept()).toEqual(NOTHING);
+			});
+
+			it("counts one with it cookieless where no one would ask them", async () => {
+				const { posthog, sent } = await setup(
+					{
+						consent: "auto",
+						capturePageview: true,
+						navigator: navigatorWith({ globalPrivacyControl: true }),
+					},
+					refusing(false, "US"),
+				);
+				await settled(posthog);
+				expect(posthog.getConsent()).toMatchObject({ signal: "gpc", mode: "cookieless" });
+				const [pageview] = await sent();
+				expect(pageview?.distinct_id).toBe("$posthog_cookieless");
+			});
+
+			it("holds what one with it captured until the deployment says what it means, then counts it where the project does", async () => {
+				let answer!: () => void;
+				const hold = new Promise<void>((resolve) => {
+					answer = resolve;
+				});
+				const { posthog, sent } = await setup(
+					{ consent: "required", navigator: navigatorWith({ globalPrivacyControl: true }) },
+					{ consent: { required: true, country: "FR", rule: { signal: "count" } }, hold },
+				);
+				posthog.capture("early");
+				expect(posthog.getConsent()).toMatchObject({ signal: "gpc", mode: "waiting" });
+				expect(await sent()).toEqual([]);
+				answer();
+				await settled(posthog);
+				expect(posthog.getConsent()).toMatchObject({ mode: "cookieless" });
+				const events = await sent();
+				expect(events.map(({ event }) => event)).toEqual(["early"]);
+				expect(events[0]?.distinct_id).toBe("$posthog_cookieless");
+			});
+
+			it("counts one with it cookieless where the deployment says nothing of it, as a deployment from before", async () => {
+				const { posthog, sent } = await setup(
+					{ consent: "required", navigator: navigatorWith({ globalPrivacyControl: true }) },
+					{ consent: { required: true, country: "FR" } },
+				);
+				posthog.capture("counted");
+				await settled(posthog);
+				expect(posthog.getConsent()).toMatchObject({ mode: "cookieless" });
+				expect((await sent()).map(({ event }) => event)).toEqual(["counted"]);
+			});
 		});
 
 		describe("as posthog-js's respect_dnt has it, without consent handling", () => {

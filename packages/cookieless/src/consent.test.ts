@@ -4,8 +4,13 @@ import { describe, expect, it } from "vitest";
 import {
 	CONSENT_COUNTRIES,
 	consentFor,
+	consentRuleOf,
+	cookielessTreatment,
 	countryCode,
+	DEFAULT_COOKIELESS_POLICY,
 	namedCountry,
+	readConsentRule,
+	sendsPrivacySignal,
 	visitorCountry,
 } from "./consent.ts";
 
@@ -69,5 +74,40 @@ describe("whether to ask", () => {
 	it("asks in the project's own countries, which replace the default list", () => {
 		expect(consentFor("BR", ["BR", "CA"])).toEqual({ required: true, country: "BR" });
 		expect(consentFor("DE", ["BR", "CA"])).toEqual({ required: false, country: "DE" });
+	});
+});
+
+describe("a browser's privacy signal", () => {
+	const refusing = { ...DEFAULT_COOKIELESS_POLICY, privacySignal: "refuse" as const };
+
+	it("is Global Privacy Control's `Sec-GPC: 1`", () => {
+		expect(sendsPrivacySignal(new Headers({ "sec-gpc": "1" }))).toBe(true);
+		expect(sendsPrivacySignal(new Headers({ "sec-gpc": "0" }))).toBe(false);
+		expect(sendsPrivacySignal(new Headers())).toBe(false);
+	});
+
+	it("is counted unless the project takes it as a no, and then only where the visitor is asked", () => {
+		expect(cookielessTreatment("FR", DEFAULT_COOKIELESS_POLICY, true).refused).toBe(false);
+		expect(cookielessTreatment("FR", refusing, true).refused).toBe(true);
+		expect(cookielessTreatment(null, refusing, true).refused).toBe(true);
+		expect(cookielessTreatment("US", refusing, true).refused).toBe(false);
+		expect(cookielessTreatment("FR", refusing, false).refused).toBe(false);
+		// Where no one is asked, no one refuses.
+		expect(cookielessTreatment("FR", { ...refusing, required: false }, true).refused).toBe(false);
+	});
+
+	it("rides in the project's rule, counted where a rule from before says nothing", () => {
+		expect(consentRuleOf(null, true, "refuse")).toMatchObject({ signal: "refuse" });
+		expect(consentRuleOf(null, true)).toMatchObject({ signal: "count" });
+		expect(readConsentRule({ required: ["FR"], unknown_country: true, signal: "refuse" })).toEqual({
+			required: ["FR"],
+			unknown_country: true,
+			signal: "refuse",
+		});
+		expect(readConsentRule({ required: true, unknown_country: false })).toEqual({
+			required: true,
+			unknown_country: false,
+			signal: "count",
+		});
 	});
 });

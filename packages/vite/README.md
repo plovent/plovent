@@ -154,7 +154,8 @@ browser library's events before consent, so nothing is kept on the visitor's
 device. Where a visitor would be asked for consent, only what counting needs
 is kept, and in Germany each view on its own; a visitor who said no is not
 counted, and one whose browser sends Global Privacy Control is counted
-cookieless as anyone is (API.md §5.46). The server sends it to the deployment as first-party capture goes,
+cookieless as anyone is, unless the project takes it as a no where they
+would be asked (API.md §5.46). The server sends it to the deployment as first-party capture goes,
 so it needs the way there: `server.binding` on the deployment's own account,
 else the Worker's `PLOVENT_PROXY_SECRET` (below); `vite dev` warns without
 either. `virtual:plovent/client` gives `plovent` undefined in the browser
@@ -280,10 +281,11 @@ Plovent handles consent for the site, by default (`capture.consent:
   but the answer. They are asked with a small banner. Everyone else is
   captured as before, keeping the identity cookie, and can opt out from the
   site's "Privacy choices".
-- **Global Privacy Control** is a no everywhere: the visitor is counted
-  cookieless and not asked.
+- **Global Privacy Control** keeps nothing and is never asked: the visitor
+  is counted cookieless, unless the project takes it as a no where they
+  would be asked (`consent_privacy_signal: "refuse"`), which counts nothing.
 - **A yes** keeps the visitor from then on, replay and the identity cookie
-  included; **a no** keeps them cookieless, and removes what was kept.
+  included; **a no** stops capture, and removes what was kept.
 
 `"required"` asks everyone; `"none"` asks no one, but still honours an
 opt-out and Global Privacy Control; `false` leaves consent to the app.

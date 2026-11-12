@@ -64,7 +64,18 @@ describe("remote config's consent", () => {
 		const ask = await edgeWith();
 		const answer = await ask(CONFIG, { country: "US" });
 		const { rule } = ((await answer.json()) as { consent: { rule: unknown } }).consent;
-		expect(rule).toEqual({ required: [...CONSENT_COUNTRIES], unknown_country: true });
+		expect(rule).toEqual({
+			required: [...CONSENT_COUNTRIES],
+			unknown_country: true,
+			signal: "count",
+		});
+	});
+
+	it("says in its rule what a browser's privacy signal means where a visitor is asked, as the project set it", async () => {
+		const ask = await edgeWith({ consent_privacy_signal: "refuse" });
+		const answer = await ask(CONFIG, { country: "FR" });
+		const { rule } = ((await answer.json()) as { consent: { rule: { signal: unknown } } }).consent;
+		expect(rule.signal).toBe("refuse");
 	});
 
 	it("asks in the EU, the EEA, the UK and Switzerland by default, and not elsewhere", async () => {

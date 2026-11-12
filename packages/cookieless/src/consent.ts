@@ -107,10 +107,24 @@ export function consentFor(
 }
 
 /**
+ * What a browser's privacy signal (Global Privacy Control, `Sec-GPC: 1`)
+ * means where a visitor must be asked, by the project's
+ * `consent_privacy_signal`: `count`, counted without cookies as one who has
+ * not answered, never asked; or `refuse`, a no, nothing counted but the
+ * pages served. Elsewhere it is always counted: it opts out of selling and
+ * sharing (California's CCPA), not of a site counting its own visits.
+ */
+export type PrivacySignalRule = "count" | "refuse";
+
+/** Counted, until the project says. */
+export const DEFAULT_PRIVACY_SIGNAL: PrivacySignalRule = "count";
+
+/**
  * The project's rule, whole, as remote config's `consent.rule` and the local
  * flags feed carry it (API.md §5.46): `required`, `true` for everywhere,
  * `false` for nowhere, or the countries asked, the default list written out;
- * and `unknown_country`, whether a visitor whose country is unknown is asked.
+ * `unknown_country`, whether a visitor whose country is unknown is asked;
+ * and `signal`, what a browser's privacy signal means where they are.
  * Not secret: it is the law's map, as the project reads it. A site's own
  * server keeps it, and decides for each visitor's country itself
  * (`consentFor`), never asking per country.
@@ -118,30 +132,39 @@ export function consentFor(
 export interface ConsentRule {
 	required: boolean | string[];
 	unknown_country: boolean;
+	signal: PrivacySignalRule;
 }
 
 /** The rule from the project's settings: null for `CONSENT_COUNTRIES`. */
 export function consentRuleOf(
 	required: ConsentRequired | undefined,
 	unknownCountry: boolean | undefined,
+	signal: PrivacySignalRule = DEFAULT_PRIVACY_SIGNAL,
 ): ConsentRule {
 	return {
 		required: typeof required === "boolean" ? required : [...(required ?? CONSENT_COUNTRIES)],
 		unknown_country: unknownCountry ?? true,
+		signal,
 	};
 }
 
-/** A rule as the wire carries it; null for anything that is not one. */
+/** A rule as the wire carries it; null for anything that is not one. One from before `signal` counts it. */
 export function readConsentRule(value: unknown): ConsentRule | null {
 	if (value === null || typeof value !== "object") return null;
-	const { required, unknown_country: unknown } = value as Record<string, unknown>;
+	const { required, unknown_country: unknown, signal: said } = value as Record<string, unknown>;
 	if (typeof unknown !== "boolean") return null;
-	if (typeof required === "boolean") return { required, unknown_country: unknown };
+	const signal: PrivacySignalRule = said === "refuse" ? "refuse" : DEFAULT_PRIVACY_SIGNAL;
+	if (typeof required === "boolean") return { required, unknown_country: unknown, signal };
 	if (!Array.isArray(required)) return null;
 	const countries = required.map(countryCode);
 	return countries.every((code): code is string => code !== null)
-		? { required: countries, unknown_country: unknown }
+		? { required: countries, unknown_country: unknown, signal }
 		: null;
+}
+
+/** Whether a request's browser sends its privacy signal: Global Privacy Control's `Sec-GPC: 1`. */
+export function sendsPrivacySignal(headers: Headers): boolean {
+	return headers.get("sec-gpc")?.trim() === "1";
 }
 
 /**
@@ -172,6 +195,8 @@ export interface CookielessPolicy {
 	strictCountries: readonly string[];
 	/** `consent_strict_counting`. */
 	strictCounting: StrictCounting;
+	/** `consent_privacy_signal`. */
+	privacySignal: PrivacySignalRule;
 }
 
 /** A project's policy until it sets any of it. */
@@ -180,23 +205,29 @@ export const DEFAULT_COOKIELESS_POLICY: CookielessPolicy = {
 	unknownCountry: true,
 	strictCountries: STRICT_COUNTRIES,
 	strictCounting: DEFAULT_STRICT_COUNTING,
+	privacySignal: DEFAULT_PRIVACY_SIGNAL,
 };
 
 /**
  * How a visitor's cookieless events are kept, by their country: cut to
  * what counting needs where they must be asked (`minimize`: the page's
  * address without its query, the referrer's site alone, no campaign, and
- * nothing read of the device); and, in a strict country, with no visitor or
- * not at all (`unlinked`). A visitor of unknown country is in no strict
+ * nothing read of the device); in a strict country, with no visitor or not
+ * at all (`unlinked`); and not at all where they must be asked and their
+ * browser sends its privacy signal (`signalled`) to a project that takes it
+ * as a no (`refused`). A visitor of unknown country is in no strict
  * country, and is asked as the project says.
  */
 export function cookielessTreatment(
 	country: string | null,
 	policy: CookielessPolicy,
-): { minimize: boolean; unlinked: StrictCounting | null } {
+	signalled = false,
+): { minimize: boolean; unlinked: StrictCounting | null; refused: boolean } {
+	const required = consentFor(country, policy.required, policy.unknownCountry).required;
 	return {
-		minimize: consentFor(country, policy.required, policy.unknownCountry).required,
+		minimize: required,
 		unlinked:
 			country !== null && policy.strictCountries.includes(country) ? policy.strictCounting : null,
+		refused: required && signalled && policy.privacySignal === "refuse",
 	};
 }

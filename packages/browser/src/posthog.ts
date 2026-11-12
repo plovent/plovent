@@ -271,6 +271,8 @@ class PostHogBrowserClient implements PostHog {
 	private _required: boolean | undefined;
 	/** Who said so: the setting, the page's server, or the deployment, which has the last word. */
 	private _requiredFrom: "setting" | "page" | "remote" | undefined;
+	/** What the browser's privacy signal means where consent is required, as the deployment said: unknown until it does. */
+	private _signalRule: "count" | "refuse" | undefined;
 	private _country: string | null | undefined;
 	private _mode: CaptureMode = "full";
 	private _syncingMode = false;
@@ -360,6 +362,7 @@ class PostHogBrowserClient implements PostHog {
 			gpc: respectDnt || this._consentSetting !== undefined,
 			dnt: respectDnt,
 		});
+		this._signalRule = remoteConsentOf(options.remoteConfig)?.signal;
 		if (this._consentSetting === "required" || this._consentSetting === "none") {
 			this._required = this._consentSetting === "required";
 			this._requiredFrom = "setting";
@@ -1037,6 +1040,7 @@ class PostHogBrowserClient implements PostHog {
 				setting: this._consentSetting,
 				cookieless: this._cookielessMode,
 				optOutByDefault: this._optOutByDefault,
+				signal: this._signalRule,
 			},
 			this._choiceOf(consent),
 			this._required,
@@ -1240,12 +1244,20 @@ class PostHogBrowserClient implements PostHog {
 		void this.getRemoteConfig();
 	}
 
-	/** Whether consent is required, from the deployment: unknown is required, as a visitor it cannot place is. */
+	/**
+	 * Whether consent is required, from the deployment: unknown is required, as
+	 * a visitor it cannot place is. And what the browser's privacy signal means
+	 * where it is: unknown is counted, as the deployment still keeps nothing
+	 * the project refuses.
+	 */
 	private _decideRequired(config: unknown): void {
+		const remote = remoteConsentOf(config);
+		const rule = this._signalRule;
+		this._signalRule = remote?.signal ?? rule ?? "count";
 		if (this._consentSetting !== "auto") {
+			if (this._signal !== undefined && this._signalRule !== rule) this._syncMode();
 			return;
 		}
-		const remote = remoteConsentOf(config);
 		if (remote) {
 			if (this._requiredFrom === "page" && this._required !== remote.required) {
 				// A configuration to fix, so said whether or not `debug` is on.

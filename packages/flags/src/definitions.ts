@@ -142,6 +142,8 @@ export interface Definitions {
 	consentStrictCountries?: string[];
 	/** The project's `consent_strict_counting`; absent for `pages`. */
 	consentStrictCounting?: "pages" | "none";
+	/** The project's `consent_privacy_signal`; absent for `count`. */
+	consentPrivacySignal?: "count" | "refuse";
 	/**
 	 * The running experiments' treatment of cookieless visitors, by the id
 	 * their rule carries, which `/flags` reads (API.md §5.46); absent in a copy
@@ -295,6 +297,7 @@ function consentDefinitionsOf(
 	| "consentRequiredUnknownCountry"
 	| "consentStrictCountries"
 	| "consentStrictCounting"
+	| "consentPrivacySignal"
 > {
 	const mode = settings.cookieless_server_hash_mode;
 	const required = settings.consent_required;
@@ -319,6 +322,9 @@ function consentDefinitionsOf(
 			: {}),
 		...(settings.consent_strict_counting === "none"
 			? { consentStrictCounting: "none" as const }
+			: {}),
+		...(settings.consent_privacy_signal === "refuse"
+			? { consentPrivacySignal: "refuse" as const }
 			: {}),
 	};
 }
