@@ -173,7 +173,7 @@ export const ROWS: ReadonlyArray<Row> = [
 			Mixpanel: { mark: "no" },
 			Heap: { mark: "no", text: "first-party cookies" },
 		},
-		note: "Plovent asks only where the visitor's country requires consent and counts by a daily salted hash until a yes. PostHog's cookieless_mode counts always, or only after a no; on_reject captures nothing until an answer. Contentsquare, not Heap, offers cookieless analytics on Enterprise.",
+		note: "Plovent asks only where the visitor's country requires consent, counts by a daily salted hash until a yes, keeping only what counting needs, and never counts a no. PostHog's cookieless_mode counts always, or only after a no; on_reject captures nothing until an answer. Contentsquare, not Heap, offers cookieless analytics on Enterprise.",
 	},
 	{
 		group: "Product",
@@ -529,7 +529,7 @@ export const FAQ: ReadonlyArray<{ q: string; a: string; source: string }> = [
 	},
 	{
 		q: "Do I need a cookie banner?",
-		a: "Plovent handles consent by default with the Vite plugin and the Astro integration: it asks only where the visitor's country requires it (by default the EU, the EEA, the UK, Switzerland, and anyone it cannot place), and counts visitors without cookies, by a hash whose salt is deleted after the day, until they say yes. The banner ships with the client, and the deployment writes a privacy notice from what it does.",
+		a: "Plovent handles consent by default with the Vite plugin and the Astro integration: it asks only where the visitor's country requires it (by default the EU, the EEA, the UK, Switzerland, and anyone it cannot place). Until a visitor says yes, it counts them without cookies, by a hash whose salt is deleted after the day, keeping only what counting needs: no query strings, campaign tags or device details, and in Germany no visitor id at all. Visitors who say no aren't counted. Whether that counting needs consent too varies by country, so check what your site needs. The banner ships with the client, and the deployment writes a privacy notice from what it does.",
 		source: "packages/browser/README.md#consent-and-privacy; API.md §5.46",
 	},
 	{

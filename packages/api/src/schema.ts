@@ -5941,6 +5941,27 @@ const SettingsFields = {
 			"Whether a visitor whose country is unknown is asked, under the default countries or a list: true unless set",
 		),
 	),
+	consent_strict_countries: v.pipe(
+		v.nullable(
+			list(
+				v.pipe(
+					v.string(),
+					v.regex(/^[A-Z]{2}$/, "a country is its ISO 3166-1 alpha-2 code, upper case"),
+				),
+				0,
+				300,
+			),
+		),
+		v.description(
+			"Where regulators read the consent rule strictly enough that counting without cookies before a yes is itself contested (API.md §5.46): a visitor there who has not said yes is counted as `consent_strict_counting` says. Null, unless set, for Germany; `[]` for nowhere; or the countries, by ISO 3166-1 alpha-2 code, which replace it",
+		),
+	),
+	consent_strict_counting: v.pipe(
+		v.picklist(["pages", "none"]),
+		v.description(
+			"How a visitor in a strict country is counted before a yes: `pages`, unless set, each event on its own, with no visitor or session, so page views and events are counted and visitors are not; or `none`, not at all",
+		),
+	),
 	privacy_controller: v.pipe(
 		v.nullable(
 			v.pipe(
@@ -6332,6 +6353,8 @@ export const ProjectSettingsRequest = v.pipe(
 		cookieless_server_hash_mode: v.optional(SettingsFields.cookieless_server_hash_mode),
 		consent_required: v.optional(SettingsFields.consent_required),
 		consent_required_unknown_country: v.optional(SettingsFields.consent_required_unknown_country),
+		consent_strict_countries: v.optional(SettingsFields.consent_strict_countries),
+		consent_strict_counting: v.optional(SettingsFields.consent_strict_counting),
 		privacy_controller: v.optional(SettingsFields.privacy_controller),
 		privacy_contact: v.optional(SettingsFields.privacy_contact),
 		agent_writes: v.optional(AgentWritesChange),

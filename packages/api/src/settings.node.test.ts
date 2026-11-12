@@ -110,6 +110,8 @@ const CONSENT_DEFAULTS = {
 	cookieless_server_hash_mode: 2,
 	consent_required: null,
 	consent_required_unknown_country: true,
+	consent_strict_countries: null,
+	consent_strict_counting: "pages",
 	privacy_controller: null,
 	privacy_contact: null,
 };
@@ -220,6 +222,31 @@ describe("the project's settings", () => {
 			test_account_filters: [],
 			path_cleaning_filters: cleaning,
 		});
+	});
+
+	it("say where counting without cookies before a yes is contested, and how it is counted there", async () => {
+		const { call } = await project([]);
+		const set = await call("PATCH", "/v0/project/settings", {
+			consent_strict_countries: ["AT", "DE", "AT"],
+			consent_strict_counting: "none",
+		});
+		expect(set.body).toMatchObject({
+			consent_strict_countries: ["AT", "DE"],
+			consent_strict_counting: "none",
+		});
+		const reset = await call("PATCH", "/v0/project/settings", { consent_strict_countries: null });
+		expect(reset.body).toMatchObject({
+			consent_strict_countries: null,
+			consent_strict_counting: "none",
+		});
+		for (const [body, attr] of [
+			[{ consent_strict_countries: ["de"] }, "consent_strict_countries[0]"],
+			[{ consent_strict_counting: "visitors" }, "consent_strict_counting"],
+		] as const) {
+			const got = await call("PATCH", "/v0/project/settings", body);
+			expect(got.status, JSON.stringify(got.body)).toBe(400);
+			expect(got.body.attr).toBe(attr);
+		}
 	});
 
 	it("refuse what a question could not read", async () => {

@@ -16,8 +16,10 @@ import {
 	type ConsentRequired,
 	consentFor,
 	consentRuleOf,
+	type CookielessPolicy,
 	cookielessDistinctId,
 	cookielessProcessor,
+	countryCode,
 	namedCountry,
 	carryKeyFor,
 	networkOf,
@@ -258,6 +260,12 @@ export interface CookielessOptions {
 	mode(project: string): Promise<CookielessMode>;
 	/** A project's time zone, for a visitor whose own is unknown. */
 	timezone(project: string): string;
+	/**
+	 * A project's consent settings, which say how a visitor's cookieless events
+	 * are kept by their country (`CookielessPolicy`); throws where they cannot
+	 * be read. Without it, the defaults.
+	 */
+	policy?(project: string): Promise<CookielessPolicy>;
 	/** Where ingestion warnings go, off the response path. */
 	warn?: (project: string, warnings: IngestionWarning[]) => void;
 }
@@ -527,7 +535,14 @@ function depsFrom(source: RequestSource, given: IngestDeps, options: EdgeOptions
 			store: cookieless.store,
 			mode: (project) => cookieless.mode(project),
 			timezone: (project) => cookieless.timezone(project),
-			request: source.client,
+			...(cookieless.policy
+				? {
+						policy: (project: string) =>
+							(cookieless.policy as NonNullable<CookielessOptions["policy"]>)(project),
+					}
+				: {}),
+			// Placed by Cloudflare, as the batch's events are.
+			request: { ...source.client, country: countryCode(deps.geo?.country) },
 			...(cookieless.warn ? { warn: cookieless.warn } : {}),
 		}),
 	};

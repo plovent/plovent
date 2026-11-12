@@ -8,7 +8,12 @@
 
 import { MemorySink, NoopMeter, StaticTenantResolver } from "@plovent/adapters";
 import { beaconScript } from "@plovent/browser/beacon-script";
-import { forgetKeptSalts, objectCookielessStore } from "@plovent/cookieless";
+import {
+	type CookielessPolicy,
+	DEFAULT_COOKIELESS_POLICY,
+	forgetKeptSalts,
+	objectCookielessStore,
+} from "@plovent/cookieless";
 import type { IngestDeps, PersonRef } from "@plovent/ingest";
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -24,8 +29,12 @@ const ADDRESS = "203.0.113.42";
 let projects = 0;
 beforeEach(() => forgetKeptSalts());
 
-/** A deployment counting cookieless visitors, its events in memory. */
-function deployment() {
+/**
+ * A deployment counting cookieless visitors, its events in memory, its
+ * visitors placed in `country` (where consent is asked unless `US`), its
+ * project's consent settings `policy`.
+ */
+function deployment(country = "US", policy: Partial<CookielessPolicy> = {}) {
 	const sink = new MemorySink();
 	const project = `beacon-${++projects}-${Math.floor(Math.random() * 1e9)}`;
 	const deps: IngestDeps = {
@@ -46,7 +55,7 @@ function deployment() {
 		meter: new NoopMeter(),
 		clock: { now: () => Date.now() },
 		// Where Cloudflare placed the visitor's request.
-		geo: { country: "FR", region: "Île-de-France", city: "Paris" },
+		geo: { country, region: null, city: null },
 	};
 	const call = (request: Request) =>
 		handleRequest(request, {
@@ -55,6 +64,7 @@ function deployment() {
 				store: objectCookielessStore(env.COOKIELESS),
 				mode: async () => 2,
 				timezone: () => "UTC",
+				policy: async () => ({ ...DEFAULT_COOKIELESS_POLICY, ...policy }),
 			},
 			// A visitor's request, read for bots by the project's filter, as the deployment's are.
 			bots: { visitor: true },
@@ -94,6 +104,81 @@ const view = (extra: Record<string, unknown> = {}) => ({
 	s: [1440, 900],
 	v: [1280, 720],
 	...extra,
+});
+
+describe("a visit before a yes, where the visitor must be asked", () => {
+	it("is cut to what counting needs: the page without its query, the referrer's site, no campaign, nothing of the device", async () => {
+		const { call, sink } = deployment("FR");
+		await call(beacon(view()));
+		await call(beacon(view({ e: "signup", p: { plan: "pro", utm_source: "mail" } })));
+		const [viewed, signedUp] = sink.events;
+		expect(sink.events).toHaveLength(2);
+		for (const stored of [viewed, signedUp]) {
+			expect(stored).toMatchObject({
+				url: `${SITE}/pricing`,
+				pathname: "/pricing",
+				referrer: "https://news.example.org",
+				referring_domain: "news.example.org",
+				country: "FR",
+			});
+			expect(stored?.distinct_id).toMatch(/^cookieless_/u);
+			expect(stored?.session_id).toBeTruthy();
+			expect(stored?.utm_source ?? null).toBeNull();
+			const properties = JSON.parse(stored?.properties ?? "{}") as Record<string, unknown>;
+			for (const gone of ["utm_source", "$screen_width", "$viewport_height", "$timezone"]) {
+				expect(properties).not.toHaveProperty(gone);
+			}
+		}
+		expect(signedUp?.distinct_id).toBe(viewed?.distinct_id);
+		expect(JSON.parse(signedUp?.properties ?? "{}")).toMatchObject({ plan: "pro" });
+	});
+
+	it("is counted event by event, with no visitor or session, in a strict country", async () => {
+		const { call, sink } = deployment("DE");
+		await call(beacon(view()));
+		await call(beacon(view({ u: `${SITE}/docs?ref=x` })));
+		const [first, second] = sink.events;
+		expect(sink.events).toHaveLength(2);
+		expect(first?.distinct_id).toMatch(/^cookieless_unlinked_/u);
+		expect(second?.distinct_id).toMatch(/^cookieless_unlinked_/u);
+		expect(second?.distinct_id).not.toBe(first?.distinct_id);
+		expect(first?.session_id || null).toBeNull();
+		expect(second?.url).toBe(`${SITE}/docs`);
+		expect(JSON.parse(first?.properties ?? "{}")).toMatchObject({ $cookieless_unlinked: true });
+	});
+
+	it("is not counted at all in a strict country where the project says so, nor in one it names", async () => {
+		const none = deployment("DE", { strictCounting: "none" });
+		expect((await none.call(beacon(view()))).status).toBe(200);
+		expect(none.sink.events).toHaveLength(0);
+		const named = deployment("AT", { strictCountries: ["AT"], strictCounting: "none" });
+		await named.call(beacon(view()));
+		expect(named.sink.events).toHaveLength(0);
+		// Germany is the default's, not a list's that leaves it out.
+		const listed = deployment("DE", { strictCountries: [] });
+		await listed.call(beacon(view()));
+		expect(listed.sink.events[0]?.distinct_id).not.toMatch(/^cookieless_unlinked_/u);
+	});
+
+	it("is not counted where the visitor said no, by the project's consent cookie or Global Privacy Control", async () => {
+		const { call, sink } = deployment("FR");
+		expect((await call(beacon(view(), { cookie: `__ph_opt_in_out_${TOKEN}=0` }))).status).toBe(200);
+		expect((await call(beacon(view(), { "sec-gpc": "1" }))).status).toBe(200);
+		expect(sink.events).toHaveLength(0);
+		// Another project's no is not this one's.
+		await call(beacon(view(), { cookie: "__ph_opt_in_out_phc_other=0" }));
+		expect(sink.events).toHaveLength(1);
+	});
+
+	it("is placed in the visitor's time zone by Cloudflare where the beacon names none", async () => {
+		const { call, sink } = deployment("US");
+		const sent = beacon({ k: TOKEN, u: `${SITE}/pricing`, r: "", t: "Pricing" });
+		Object.defineProperty(sent, "cf", { value: { timezone: "America/Chicago" } });
+		await call(sent);
+		expect(JSON.parse(sink.events[0]?.properties ?? "{}")).toMatchObject({
+			$timezone: "America/Chicago",
+		});
+	});
 });
 
 describe("a site's own events, as its beacon reports them to the deployment", () => {
@@ -180,7 +265,7 @@ describe("a page's views, as its beacon reports them to the deployment", () => {
 			browser: "Chrome",
 			os: "Mac OS X",
 			// Counted without cookies, so placed in its country alone.
-			country: "FR",
+			country: "US",
 			region: null,
 			city: null,
 		});

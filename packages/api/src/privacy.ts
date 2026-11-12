@@ -8,7 +8,11 @@
  * as Markdown or HTML, or to render itself from JSON.
  */
 
-import { CONSENT_COUNTRIES, type CookielessMode } from "@plovent/cookieless/portable";
+import {
+	CONSENT_COUNTRIES,
+	type CookielessMode,
+	STRICT_COUNTRIES,
+} from "@plovent/cookieless/portable";
 import { privacyContactKind, type RecordingRetention } from "@plovent/schema";
 import type { ProjectSettings } from "./settings.ts";
 
@@ -79,6 +83,11 @@ export interface PrivacyNotice {
 			countries: string[];
 			unknown_country_required: boolean;
 			before_consent: "cookieless" | "nothing";
+			/** After a no, or a browser's Global Privacy Control: nothing. */
+			after_no: "nothing";
+			/** Where counting without cookies is itself contested, and how visits there are counted before a yes. */
+			strict_countries: string[];
+			strict_counting: "pages" | "none";
 		};
 		cookie: {
 			name: string;
@@ -169,6 +178,8 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 			: required === false
 				? false
 				: settings.consent_required_unknown_country;
+	const strictCountries = settings.consent_strict_countries ?? [...STRICT_COUNTRIES];
+	const strictCounting = settings.consent_strict_counting;
 	const masking = settings.session_recording_masking_config;
 	const recordings = facts.recordings;
 
@@ -247,8 +258,8 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 			: "";
 	const before =
 		mode === 0
-			? "Until you agree, nothing is collected."
-			: "Until you agree, and if you decline, your visits are counted without cookies or anything else stored on your device, as the next section says.";
+			? "Until you agree, nothing is collected. If you decline, or your browser sends Global Privacy Control, nothing is collected either."
+			: "Until you agree, your visits are counted without cookies or anything else stored on your device, as the next section says. If you decline, or your browser sends Global Privacy Control, nothing more is collected.";
 	const consent: PrivacySection = {
 		id: "consent",
 		heading: "Consent",
@@ -288,7 +299,13 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 					paragraphs: [
 						"Before you agree, a visit is counted under a daily id instead: a one-way hash of your connection's address, your browser's user agent and the site's domain, keyed with a random salt that is new every day. The address and the user agent are used for the hash and never stored.",
 						`${mode === 2 ? "A visit ends after 30 minutes without activity. " : "All of a day's visits count as one. "}Each day's salt is deleted once that day has ended everywhere in the world and three days have passed, after which the id cannot be traced back to an address. The next day, you are counted as someone new.`,
-					],
+						"Where you are asked, what is kept of a visit before you agree is cut to what counting needs: the page's address without its query, the site you came from without the rest of its address, no campaign or search terms, and nothing read from your device, such as its screen size or time zone.",
+						strictCountries.length === 0
+							? null
+							: strictCounting === "none"
+								? `In ${listed(strictCountries)}, nothing is counted until you agree.`
+								: `In ${listed(strictCountries)}, visits before you agree are counted page by page instead, with no daily id, so that no visitor is made of them.`,
+					].filter((paragraph): paragraph is string => paragraph !== null),
 				};
 
 	// How long it is kept: as the daily job and R2's lifecycle delete it (API.md §3.10, §5.8).
@@ -398,6 +415,9 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 				countries,
 				unknown_country_required: unknownAsked,
 				before_consent: mode === 0 ? "nothing" : "cookieless",
+				after_no: "nothing",
+				strict_countries: strictCountries,
+				strict_counting: strictCounting,
 			},
 			cookie: {
 				name: cookieName,

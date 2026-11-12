@@ -158,6 +158,9 @@ describe("the privacy notice", () => {
 			countries: expect.arrayContaining(["DE", "GB", "CH", "NO"]),
 			unknown_country_required: true,
 			before_consent: "nothing",
+			after_no: "nothing",
+			strict_countries: ["DE"],
+			strict_counting: "pages",
 		});
 		expect(answer.facts.cookieless).toBeNull();
 		expect(answer.sections.map((section) => section.id)).toEqual([
@@ -231,6 +234,14 @@ describe("the privacy notice", () => {
 			before_consent: "cookieless",
 		});
 		expect(answer.facts.cookieless).toEqual({ mode: "stateless", salt_deleted_after_hours: 108 });
+		// Cut to what counting needs where visitors are asked; Germany, by default, page by page.
+		const counting = answer.sections.find(({ id }) => id === "cookieless")?.paragraphs.join("\n");
+		expect(counting).toContain("the page's address without its query");
+		expect(counting).toContain("In `DE`, visits before you agree are counted page by page");
+		const consent = answer.sections.find(({ id }) => id === "consent")?.paragraphs.join("\n");
+		expect(consent).toContain(
+			"If you decline, or your browser sends Global Privacy Control, nothing more is collected.",
+		);
 		expect(answer.facts.retention).toEqual([
 			{ data: "events", days: null },
 			{ data: "people", days: null },

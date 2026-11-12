@@ -53,6 +53,9 @@ function deployment() {
 		sink,
 		meter: new NoopMeter(),
 		clock: { now: () => Date.now() },
+		// Where Cloudflare placed the visitor, as edge-self's deps say for each request: the
+		// US, where no one is asked, so a view is kept whole (API.md §5.46).
+		geo: { country: "US", region: null, city: null },
 	};
 	const cookieless = {
 		store: new MemoryCookielessStore(),

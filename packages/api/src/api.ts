@@ -3209,6 +3209,8 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			parsed.output.cookieless_server_hash_mode !== undefined ||
 			parsed.output.consent_required !== undefined ||
 			parsed.output.consent_required_unknown_country !== undefined ||
+			parsed.output.consent_strict_countries !== undefined ||
+			parsed.output.consent_strict_counting !== undefined ||
 			changesReplay(parsed.output)
 		) {
 			await forgetDefinitions(projectOf(a.env), a.options.flagsCache);

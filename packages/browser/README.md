@@ -606,8 +606,19 @@ consentBanner(plovent, { privacyUrl: "/privacy" });
 ```
 
 `consent` turns on Plovent's consent handling, which asks a visitor only
-where the law asks for it, and keeps nothing on the device of one who has
-not said yes. `@plovent/vite` and `@plovent/astro` turn it on for you.
+where the law asks for it, keeps nothing on the device of one who has not
+said yes, and counts nothing of one who said no. `@plovent/vite` and
+`@plovent/astro` turn it on for you.
+
+Whether counting without cookies before a yes needs consent itself depends
+on the country, and is disputed: EU regulators apply the device rule
+(ePrivacy Art. 5(3)) to recognizing a device and to scripts reading it
+(the EDPB's Guidelines 2/2023), France's CNIL exempts audience measurement
+that meets its conditions, and Germany's regulators read it strictly. So
+where a visitor is asked, what is counted before a yes is cut to what
+counting needs, and in Germany, unless the project says otherwise, it is
+counted page by page with no visitor id (API.md §5.46). This is what the
+library does, not legal advice.
 
 - **Cookieless until a yes.** Before the visitor agrees, events go out in
   PostHog's cookieless mode: posthog-js's sentinel for a distinct id,
@@ -615,12 +626,17 @@ not said yes. `@plovent/vite` and `@plovent/astro` turn it on for you.
   `$cookieless_mode` property, which Capture V1 sends as the option, as
   posthog-js does; stored events carry `$cookieless_mode: true`), no
   device, session or window id, and the page's
-  host, user agent and time zone, which Plovent hashes with a salt it
-  deletes after the day (API.md §5.46). The visitor is counted, by a daily
-  id no one can reverse, and nothing is read from or written to their device
-  but the answer's cookie. Replay does not record, the identity cookie is not
-  set, tracing headers carry no id, and flags are asked for the sentinel,
-  which Plovent evaluates as the day's hash, and kept in memory only.
+  host and user agent, which Plovent hashes with a salt it deletes after
+  the day (API.md §5.46). The visitor is counted, by a daily id no one can
+  reverse, and nothing is written to their device but the answer's cookie.
+  Where they are asked, an event names nothing the page reads of the
+  device (no screen, viewport or time zone), and the deployment keeps the
+  page's address without its query, the referrer's site alone, and no
+  campaign; in a strict country (`consent_strict_countries`, Germany unless
+  set) it keeps each event on its own, with no visitor or session, or none
+  at all. Replay does not record, the identity cookie is not set, tracing
+  headers carry no id, and flags are asked for the sentinel, which Plovent
+  evaluates as the day's hash, and kept in memory only.
 - **Asked only where required.** `"auto"` asks where the visitor's country
   requires consent, as the deployment's remote config says
   (`consent.required`): by default the EU, the EEA, the UK and Switzerland,
@@ -642,14 +658,15 @@ not said yes. `@plovent/vite` and `@plovent/astro` turn it on for you.
   cookieless, before the yes, so that an experiment counting visit days
   counts it once. posthog-js resets instead, and its visitor's buckets can
   move (API.md §5.46).
-- **A no** (`optOut()`) keeps capture cookieless, and forgets what was kept:
-  the client's state, its tab's window and campaign data, the identity
-  cookie, and a recording held for the next page. What was captured under
-  the yes still goes. `resetConsent()` forgets the answer, so the visitor is
-  asked again.
+- **A no** (`optOut()`) stops capture: nothing more is sent, not even
+  cookieless. It forgets what was kept: the client's state, its tab's
+  window and campaign data, the identity cookie, and a recording held for
+  the next page. What was captured under the yes still goes, as it was
+  collected with consent. `resetConsent()` forgets the answer, so the
+  visitor is asked again.
 - **Global Privacy Control** is a no wherever consent is handled, and so is
-  Do Not Track unless `respectDnt: false`. The visitor is not asked; their
-  choices, opened, say why. Without `consent`, `respectDnt: true` makes both
+  Do Not Track unless `respectDnt: false`: nothing is captured. The visitor
+  is not asked; their choices, opened, say why. Without `consent`, `respectDnt: true` makes both
   an opt-out, as posthog-js's `respect_dnt` does.
 - **The answer** is kept in a first-party cookie, `__ph_opt_in_out_<token>`,
   `1` or `0`: `SameSite=Lax`, a year, `Secure` on https, and shared across
@@ -667,7 +684,8 @@ not said yes. `@plovent/vite` and `@plovent/astro` turn it on for you.
 them now. `onConsent(listener)` hears each change. posthog-js's own modes are
 there too: `cookielessMode: "always"` keeps nothing ever, and `"on_reject"`
 captures nothing until an answer, cookieless after a no (and before an
-answer, with `optOutByDefault`).
+answer, with `optOutByDefault`), as posthog-js's do: with Plovent's `consent`
+as well, `"on_reject"` is the one way to count a no.
 
 What is kept when:
 
@@ -677,7 +695,7 @@ What is kept when:
 | The visitor's state (localStorage) | — | kept | removed |
 | The tab's window and campaign data (sessionStorage) | — | kept | removed |
 | The identity cookie (`identityCookie()`) | — | kept, with the sealed visit a yes carried | removed |
-| Events | cookieless | with the visitor | cookieless |
+| Events | cookieless, cut to what counting needs | with the visitor | none |
 
 ### The banner
 

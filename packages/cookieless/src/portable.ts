@@ -5,11 +5,21 @@
 
 export type { CarriedVisit } from "./carry.ts";
 export { carryKeyFor, decodeCarryKey, encodeCarryKey, openCarry, sealCarry } from "./carry.ts";
-export type { ConsentAnswer, ConsentRequired, ConsentRule } from "./consent.ts";
+export type {
+	ConsentAnswer,
+	ConsentRequired,
+	ConsentRule,
+	CookielessPolicy,
+	StrictCounting,
+} from "./consent.ts";
 export {
 	CONSENT_COUNTRIES,
 	consentFor,
 	consentRuleOf,
+	cookielessTreatment,
+	DEFAULT_COOKIELESS_POLICY,
+	DEFAULT_STRICT_COUNTING,
+	STRICT_COUNTRIES,
 	countryCode,
 	namedCountry,
 	readConsentRule,

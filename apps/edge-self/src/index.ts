@@ -95,8 +95,10 @@ import {
 import {
 	CookielessDO,
 	DEFAULT_COOKIELESS_MODE,
+	DEFAULT_COOKIELESS_POLICY,
 	networkOf,
 	objectCookielessStore,
+	STRICT_COUNTRIES,
 } from "@plovent/cookieless";
 import { DedupeDO, dedupeObjectsOf, objectDeduplicator } from "@plovent/dedupe";
 import {
@@ -2696,6 +2698,17 @@ function cookielessOf(
 					? ((await definitions(project, Date.now())).cookielessMode ?? DEFAULT_COOKIELESS_MODE)
 					: DEFAULT_COOKIELESS_MODE,
 			timezone: (project) => projectZone(varsOf(env, project)),
+			// Where its visitors are asked, and its strict countries, as the project set them (§5.46).
+			policy: async (project) => {
+				if (!definitions) return DEFAULT_COOKIELESS_POLICY;
+				const set = await definitions(project, Date.now());
+				return {
+					required: set.consentRequired ?? null,
+					unknownCountry: set.consentRequiredUnknownCountry ?? true,
+					strictCountries: set.consentStrictCountries ?? STRICT_COUNTRIES,
+					strictCounting: set.consentStrictCounting ?? "pages",
+				};
+			},
 			...(FLAGS
 				? {
 						warn: (project, warnings) =>

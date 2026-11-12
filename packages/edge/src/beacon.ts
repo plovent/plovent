@@ -26,7 +26,7 @@ import {
 	pageViewProperties,
 	readBeacon,
 } from "@plovent/browser/page-view";
-import { COOKIELESS_SENTINEL, errorResponse } from "@plovent/wire-posthog";
+import { COOKIELESS_SENTINEL, corsHeaders, errorResponse } from "@plovent/wire-posthog";
 
 /** Where a page's beacon reports its view: `/posthog/v`, a site's `/_p/v`. */
 export const BEACON_PATH = "/v";
@@ -67,6 +67,30 @@ async function boundedText(request: Request, max: number): Promise<string | unde
 	return new TextDecoder().decode(bytes);
 }
 
+/** posthog-js's "no", as the browser library keeps it: `0`, `false` or `no` (@posthog/core's `isNoLike`). */
+const NO = new Set(["0", "false", "no"]);
+
+/**
+ * Whether the visitor said no to the project (its consent cookie,
+ * `__ph_opt_in_out_<token>`, sent where the beacon goes to the site's own
+ * domain), or their browser says no for them (Global Privacy Control's
+ * `Sec-GPC: 1`): nothing of theirs is recorded.
+ */
+function saidNo(request: Request, token: string): boolean {
+	if (request.headers.get("sec-gpc")?.trim() === "1") return true;
+	const name = `__ph_opt_in_out_${token}=`;
+	for (const cookie of (request.headers.get("cookie") ?? "").split(";")) {
+		const kept = cookie.trim();
+		if (!kept.startsWith(name)) continue;
+		try {
+			if (NO.has(decodeURIComponent(kept.slice(name.length)).trim().toLowerCase())) return true;
+		} catch {
+			// A value that is no answer.
+		}
+	}
+	return false;
+}
+
 /** An `Origin`'s host; undefined for one that is none. */
 function originHost(origin: string): string | undefined {
 	try {
@@ -82,7 +106,9 @@ function originHost(origin: string): string | undefined {
  * answer for what is none. Refused, 400: what is no beacon (an event named
  * as the deployment's own among it), one longer than a beacon is, one that
  * names no project, and one a page of another site sent (its `Origin`,
- * which a page cannot change, not the page's or `www.` the other).
+ * which a page cannot change, not the page's or `www.` the other). One from
+ * a visitor who said no, by the project's consent cookie or Global Privacy
+ * Control, is answered as taken and recorded nowhere.
  */
 export async function beaconBatch(request: Request): Promise<Request | Response> {
 	if (request.method !== "POST") return errorResponse(request, 405, "Method not allowed");
@@ -96,13 +122,21 @@ export async function beaconBatch(request: Request): Promise<Request | Response>
 	if (origin && origin !== "null" && !oneSite(originHost(origin) ?? "", view.url.host)) {
 		return errorResponse(request, 400, "A beacon reports a page of the site that sent it");
 	}
+	// Answered as taken, and nothing recorded, where the visitor said no.
+	if (saidNo(request, view.token)) {
+		return new Response(JSON.stringify({ status: "Ok" }), {
+			headers: { "content-type": "application/json", ...corsHeaders(request) },
+		});
+	}
+	const placed = (request as { cf?: { timezone?: unknown } }).cf?.timezone;
 	const properties = {
 		...pageViewProperties({
 			url: view.url.href,
 			referrer: view.referrer,
 			userAgent: request.headers.get("user-agent"),
 			acceptLanguage: request.headers.get("accept-language"),
-			timezone: view.timezone,
+			// The page's own, from an older beacon; else where Cloudflare placed the visitor.
+			timezone: view.timezone ?? (typeof placed === "string" ? placed : undefined),
 			title: view.title,
 		}),
 		...view.measured,

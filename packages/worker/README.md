@@ -324,11 +324,14 @@ capture as well would be counted twice.
   library sends a visitor's events before they may be kept on their device.
   The deployment works out their distinct id and session from a daily
   salted hash of their address and user agent (API.md §5.46), as for those
-  events, so nothing is written on the visitor's device and no banner is
-  needed for it. A visitor who said no is counted the same way, as the
-  library counts them, where Plovent handles consent; where the site does
-  (`consent: false`), a no in the consent cookie records nothing, from a
-  page served or from its beacon.
+  events, so nothing is written on the visitor's device. Where the visitor
+  must be asked, it keeps only what counting needs (the page without its
+  query, the referrer's site, no campaign), and in a strict country
+  (Germany unless the project says) each view on its own, with no visitor,
+  or none. Whether such counting needs consent itself depends on the
+  country (API.md §5.46). A visitor who said no, by the consent cookie or
+  Global Privacy Control, is never recorded, from a page served or from its
+  beacon, whoever handles consent.
 - **What it carries**, named as the browser library's web context names
   them (`pageViewProperties` from `@plovent/browser/page-view`): the page's
   URL, host and path, and its title; the referrer and referring domain

@@ -138,6 +138,10 @@ export interface Definitions {
 	consentRequired?: boolean | string[] | null;
 	/** The project's `consent_required_unknown_country`; absent for true. */
 	consentRequiredUnknownCountry?: boolean;
+	/** The project's `consent_strict_countries`, as set; absent for the default, Germany. */
+	consentStrictCountries?: string[];
+	/** The project's `consent_strict_counting`; absent for `pages`. */
+	consentStrictCounting?: "pages" | "none";
 	/**
 	 * The running experiments' treatment of cookieless visitors, by the id
 	 * their rule carries, which `/flags` reads (API.md §5.46); absent in a copy
@@ -284,7 +288,14 @@ async function readDefinitions(
 /** Cookieless mode's and consent's settings, those the project has set (API.md §5.46). */
 function consentDefinitionsOf(
 	settings: Readonly<Record<string, unknown>>,
-): Pick<Definitions, "cookielessMode" | "consentRequired" | "consentRequiredUnknownCountry"> {
+): Pick<
+	Definitions,
+	| "cookielessMode"
+	| "consentRequired"
+	| "consentRequiredUnknownCountry"
+	| "consentStrictCountries"
+	| "consentStrictCounting"
+> {
 	const mode = settings.cookieless_server_hash_mode;
 	const required = settings.consent_required;
 	return {
@@ -298,6 +309,16 @@ function consentDefinitionsOf(
 				: {}),
 		...(typeof settings.consent_required_unknown_country === "boolean"
 			? { consentRequiredUnknownCountry: settings.consent_required_unknown_country }
+			: {}),
+		...(Array.isArray(settings.consent_strict_countries)
+			? {
+					consentStrictCountries: settings.consent_strict_countries.filter(
+						(code): code is string => typeof code === "string",
+					),
+				}
+			: {}),
+		...(settings.consent_strict_counting === "none"
+			? { consentStrictCounting: "none" as const }
 			: {}),
 	};
 }

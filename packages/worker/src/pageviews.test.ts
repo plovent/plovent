@@ -239,7 +239,7 @@ describe("a page's view recorded on the site's server", () => {
 		expect(views()).toHaveLength(0);
 	});
 
-	it("counts a visitor who said no, cookieless, where Plovent handles consent; not where the site does", async () => {
+	it("counts no visitor who said no, by the consent cookie or Global Privacy Control, whoever handles consent", async () => {
 		const { fetch, views } = deployment();
 		const said = { cookie: `__ph_opt_in_out_${TOKEN}=0` };
 		const options = {
@@ -251,22 +251,22 @@ describe("a page's view recorded on the site's server", () => {
 			serverTiming: false,
 			tracing: null,
 		} as const;
-		await handle(pageRequest(undefined, said), () => html(), {
-			...options,
-			consent: { ask: "none" },
-		});
+		for (const consent of [{ ask: "none" } as const, false as const]) {
+			await handle(pageRequest(undefined, said), () => html(), { ...options, consent });
+			await handle(pageRequest(undefined, { "sec-gpc": "1" }), () => html(), {
+				...options,
+				consent,
+			});
+		}
 		await settle();
-		expect(views()).toHaveLength(1);
-		await handle(pageRequest(undefined, said), () => html(), { ...options, consent: false });
-		await settle();
-		expect(views()).toHaveLength(1);
-		// Global Privacy Control alone: the library without consent handling ignores it.
-		await handle(pageRequest(undefined, { "sec-gpc": "1" }), () => html(), {
+		expect(views()).toHaveLength(0);
+		// Another project's no is not this one's.
+		await handle(pageRequest(undefined, { cookie: "__ph_opt_in_out_phc_other=0" }), () => html(), {
 			...options,
 			consent: false,
 		});
 		await settle();
-		expect(views()).toHaveLength(2);
+		expect(views()).toHaveLength(1);
 	});
 
 	it("says once where it has no way to the deployment, and serves the page all the same", async () => {

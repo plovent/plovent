@@ -20,4 +20,5 @@ The first release.
   all (`"requests"`), which answers a beacon's view and drops it rather than pass it on to be
   counted again. Either way the beacon's own events (`capture`, a click's `data-plovent-event`)
   are recorded under their names, their properties beside the page's, the beacon's id their
-  uuid.
+  uuid. A visitor who said no (the consent cookie) or whose browser sends Global Privacy
+  Control is never recorded, whoever handles consent.

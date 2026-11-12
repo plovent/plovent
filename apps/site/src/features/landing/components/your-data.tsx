@@ -22,9 +22,9 @@ export function YourData() {
 				</Cell>
 				<Cell title="Fewer cookie banners">
 					<Text as="p">
-						Before consent, visits are counted without cookies, by a hash whose salt is deleted each
-						day. The prompt shows only where the visitor&apos;s country requires one, and the
-						privacy notice is written from your real settings.
+						The prompt shows only where the visitor&apos;s country requires one. Before a yes,
+						visits are counted without cookies and cut to what counting needs, and a no is never
+						counted. The privacy notice is written from your real settings.
 					</Text>
 				</Cell>
 			</CellGrid>

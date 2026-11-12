@@ -10,7 +10,12 @@
  * checked, and fetched before a question that reads one.
  */
 
-import { type CookielessMode, DEFAULT_COOKIELESS_MODE } from "@plovent/cookieless/portable";
+import {
+	type CookielessMode,
+	DEFAULT_COOKIELESS_MODE,
+	DEFAULT_STRICT_COUNTING,
+	type StrictCounting,
+} from "@plovent/cookieless/portable";
 import {
 	type AgentCallsSettings,
 	agentCallsSettingsOf,
@@ -80,6 +85,13 @@ export interface ProjectSettings {
 	consent_required: boolean | string[] | null;
 	/** Whether a visitor whose country is unknown is asked, under the default or a list. */
 	consent_required_unknown_country: boolean;
+	/**
+	 * Where even counting without cookies before a yes is contested: null for
+	 * the default, Germany, or these countries (§5.46).
+	 */
+	consent_strict_countries: string[] | null;
+	/** How a strict country's visitors are counted before a yes: each event on its own, or not at all. */
+	consent_strict_counting: StrictCounting;
 	/** Who runs the site, as its privacy notice names them; null for the deployment's, if any (§5.46). */
 	privacy_controller: string | null;
 	/** How to reach them about privacy, an email address or a URL; null for the deployment's, if any. */
@@ -288,10 +300,15 @@ export function consentSettingsOf(
 	stored: Readonly<Record<string, unknown>>,
 ): Pick<
 	ProjectSettings,
-	"cookieless_server_hash_mode" | "consent_required" | "consent_required_unknown_country"
+	| "cookieless_server_hash_mode"
+	| "consent_required"
+	| "consent_required_unknown_country"
+	| "consent_strict_countries"
+	| "consent_strict_counting"
 > {
 	const mode = stored.cookieless_server_hash_mode;
 	const required = stored.consent_required;
+	const strict = stored.consent_strict_countries;
 	return {
 		cookieless_server_hash_mode:
 			mode === 0 || mode === 1 || mode === 2 ? mode : DEFAULT_COOKIELESS_MODE,
@@ -302,6 +319,11 @@ export function consentSettingsOf(
 					? [...new Set(required.filter((code): code is string => typeof code === "string"))]
 					: null,
 		consent_required_unknown_country: stored.consent_required_unknown_country !== false,
+		consent_strict_countries: Array.isArray(strict)
+			? [...new Set(strict.filter((code): code is string => typeof code === "string"))]
+			: null,
+		consent_strict_counting:
+			stored.consent_strict_counting === "none" ? "none" : DEFAULT_STRICT_COUNTING,
 	};
 }
 
@@ -385,6 +407,13 @@ export function changedSettings(kept: ProjectSettings, change: Change): ProjectS
 					: [...new Set(change.consent_required)],
 		consent_required_unknown_country:
 			change.consent_required_unknown_country ?? kept.consent_required_unknown_country,
+		consent_strict_countries:
+			change.consent_strict_countries === undefined
+				? kept.consent_strict_countries
+				: change.consent_strict_countries === null
+					? null
+					: [...new Set(change.consent_strict_countries)],
+		consent_strict_counting: change.consent_strict_counting ?? kept.consent_strict_counting,
 		privacy_controller:
 			change.privacy_controller === undefined ? kept.privacy_controller : change.privacy_controller,
 		privacy_contact:

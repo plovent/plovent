@@ -7,8 +7,11 @@
  * - **cookieless**: PostHog's cookieless mode. Nothing is kept on the device,
  *   and events carry posthog-js's sentinel as their distinct id with
  *   `$cookieless_mode: true`, so the deployment counts them by a daily hash of
- *   who sent them (API.md §5.46).
- * - **off**: nothing is captured.
+ *   who sent them (API.md §5.46). Where consent is required, or not known not
+ *   to be, an event names nothing the page reads of the device: no screen,
+ *   viewport or time zone (`STRICT_PROPERTIES`).
+ * - **off**: nothing is captured: with Plovent's consent handling, a visitor
+ *   who said no, or whose browser says no for them.
  * - **waiting**: the client does not yet know whether this visitor must be
  *   asked (`consent: "auto"` before remote config says), so it holds what is
  *   captured, stores nothing, and decides once it knows.
@@ -156,13 +159,31 @@ export interface ConsentPolicy {
 }
 
 /**
+ * What a cookieless event leaves out where consent is required: what the
+ * page reads of the device, which EU regulators count as access to it
+ * (ePrivacy Art. 5(3); the EDPB's Guidelines 2/2023): the screen, the
+ * viewport and the time zone. The deployment hashes the day by the
+ * project's time zone instead.
+ */
+export const STRICT_PROPERTIES: readonly string[] = [
+	"$screen_height",
+	"$screen_width",
+	"$viewport_height",
+	"$viewport_width",
+	"$timezone",
+	"$timezone_offset",
+];
+
+/**
  * How a consent-handling client captures, from its policy, the visitor's
  * answer, and whether consent is required for them (undefined while
  * unknown). posthog-js's `cookieless_mode` without `consent`: `always` is
  * cookieless whatever the answer; `on_reject` is cookieless after a no, and
  * while unanswered with `optOutByDefault`, else captures nothing until the
- * visitor answers. With `consent`: a yes is full, a no cookieless, and no
- * answer yet cookieless where consent is required and full where it is not.
+ * visitor answers. With `consent`: a yes is full, a no captures nothing
+ * (unless `cookielessMode: "on_reject"` asks for cookieless after it), and
+ * no answer yet cookieless where consent is required and full where it is
+ * not.
  */
 export function captureModeOf(
 	policy: ConsentPolicy,
@@ -176,7 +197,8 @@ export function captureModeOf(
 		return "full";
 	}
 	if (choice === "denied") {
-		return "cookieless";
+		// A no is counted no more, where Plovent asks: only posthog-js's `on_reject` asks otherwise.
+		return policy.setting !== undefined && policy.cookieless !== "on_reject" ? "off" : "cookieless";
 	}
 	if (policy.setting !== undefined) {
 		return required === undefined ? "waiting" : required ? "cookieless" : "full";

@@ -58,6 +58,7 @@ import {
 	COOKIELESS_PROPERTY,
 	type CookielessMode,
 	cookielessContext,
+	STRICT_PROPERTIES,
 	type OptInOptions,
 	type PrivacySignal,
 	privacySignal,
@@ -735,6 +736,14 @@ class PostHogBrowserClient implements PostHog {
 		for (const [key, value] of Object.entries(hashed)) {
 			if (messageProperties[key] === undefined) messageProperties[key] = value;
 			if (observedProperties[key] === undefined) observedProperties[key] = value;
+		}
+		// Before a yes where Plovent asks for one, or may: nothing the page read of the device.
+		// posthog-js's own `cookielessMode` sends what it hashes, as posthog-js does.
+		if (cookieless && this._consentSetting !== undefined && this._required !== false) {
+			for (const key of STRICT_PROPERTIES) {
+				delete messageProperties[key];
+				delete observedProperties[key];
+			}
 		}
 		// Sent only where the page shows any: the deployment's bot filter weighs them (API.md §4.9).
 		this._botSignals ??= botSignals(this._browserNavigator);
@@ -1690,7 +1699,13 @@ class PostHogBrowserClient implements PostHog {
 	}
 
 	_canDeliver(): boolean {
-		return !this._disposed && !this._blocked && this._capturing();
+		// After a no, nothing more is captured, but what was captured under the yes still goes,
+		// as it was lawfully collected and posthog-js sends it (`_transition`).
+		return (
+			!this._disposed &&
+			!this._blocked &&
+			(this._capturing() || (this._consentManaged && this._choiceOf() === "denied"))
+		);
 	}
 
 	/** Whether a URL is under one of the configured hosts, each with its path. */

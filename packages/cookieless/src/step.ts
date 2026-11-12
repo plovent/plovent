@@ -58,6 +58,12 @@ import {
 	toYYYYMMDDInTimezoneSafe,
 	unpadded,
 } from "./hash.ts";
+import {
+	type CookielessPolicy,
+	cookielessTreatment,
+	DEFAULT_COOKIELESS_POLICY,
+	type StrictCounting,
+} from "./consent.ts";
 import { type HashScheme, inputsForHash, type VisitorNetwork } from "./identity.ts";
 import type { Track, Tracked } from "./state.ts";
 
@@ -119,6 +125,17 @@ export interface CookielessContext {
 	/** The batch's `sent_at`, which corrects each event's clock. */
 	sentAt: string | number | null;
 	now: number;
+	/**
+	 * Where the visitor must be asked and has not said yes: each event cut to
+	 * what counting needs (`minimized`), after it is hashed.
+	 */
+	minimize?: boolean | undefined;
+	/**
+	 * In a country whose regulators read the rule strictly
+	 * (`consent_strict_countries`): `pages`, each event kept with no visitor
+	 * or session; `none`, none kept.
+	 */
+	unlinked?: StrictCounting | null | undefined;
 }
 
 /** One cookieless event, read and hashed, waiting for its id and session. */
@@ -239,6 +256,18 @@ async function processBatch(
 			outcomes[index] = dropped("cookieless_stateless_identify");
 			continue;
 		}
+		// A strict country: not counted, or each event on its own, hashed from nothing.
+		if (context.unlinked === "none") {
+			outcomes[index] = dropped("cookieless_strict_country");
+			continue;
+		}
+		if (context.unlinked === "pages") {
+			outcomes[index] =
+				name === "$identify"
+					? dropped("cookieless_unlinked_identify")
+					: { kind: "kept", event: finished(unlinkedEvent(wire), context) };
+			continue;
+		}
 		const userAgent = text(properties.$raw_user_agent) ?? text(context.userAgent);
 		const ip = text(context.ip);
 		const host = text(properties.$host) ?? hostOf(properties.$current_url);
@@ -316,7 +345,7 @@ async function processBatch(
 			);
 			outcomes[event.index] = {
 				kind: "kept",
-				event: rewritten(event, hashToDistinctId(event.base), session),
+				event: finished(rewritten(event, hashToDistinctId(event.base), session), context),
 			};
 		}
 		return outcomes;
@@ -365,10 +394,158 @@ async function processBatch(
 					);
 		outcomes[event.index] = {
 			kind: "kept",
-			event: rewritten(event, hashToDistinctId(hash), session),
+			event: finished(rewritten(event, hashToDistinctId(hash), session), context),
 		};
 	}
 	return outcomes;
+}
+
+/** An event as it is kept: cut to what counting needs where the visitor must be asked. */
+function finished(wire: WireEvent, context: CookielessContext): WireEvent {
+	return context.minimize ? minimized(wire) : wire;
+}
+
+/**
+ * An event counted on its own, in a strict country: no device, session or
+ * window; an anonymous one under an id of its own, which no other event
+ * shares, so that no visitor is made of it, and no person; marked
+ * `$cookieless_unlinked`. One under an id the site gave (identified before
+ * consent) keeps it. Then stripped of what a hash would have read.
+ */
+function unlinkedEvent(wire: WireEvent): WireEvent {
+	const {
+		$distinct_id: _given,
+		$device_id: _device,
+		$session_id: _session,
+		$window_id: _window,
+		...rest
+	} = recordOf(wire.properties);
+	const properties: Record<string, unknown> = {
+		...rest,
+		$cookieless_unlinked: true,
+		$process_person_profile: false,
+	};
+	const out: WireEvent = { ...wire, uuid: text(wire.uuid) ?? crypto.randomUUID(), properties };
+	if (extractDistinctId(wire) === COOKIELESS_SENTINEL) {
+		const distinctId = `cookieless_unlinked_${crypto.randomUUID()}`;
+		out.distinct_id = distinctId;
+		if (properties.distinct_id !== undefined) properties.distinct_id = distinctId;
+	}
+	return stripPIIProperties(out);
+}
+
+/**
+ * The campaign parameters the browser library reads from a page's address
+ * (`CAMPAIGN_PARAMS` in @plovent/browser's web context), and a search's
+ * keyword (`ph_keyword`).
+ */
+const CAMPAIGN = new Set([
+	"utm_source",
+	"utm_medium",
+	"utm_campaign",
+	"utm_content",
+	"utm_term",
+	"gad_source",
+	"mc_cid",
+	"gclid",
+	"gclsrc",
+	"dclid",
+	"gbraid",
+	"wbraid",
+	"fbclid",
+	"msclkid",
+	"twclid",
+	"li_fat_id",
+	"igshid",
+	"ttclid",
+	"rdt_cid",
+	"epik",
+	"qclid",
+	"sccid",
+	"oppref",
+	"irclid",
+	"_kx",
+	"ph_keyword",
+]);
+
+/** What a page reads of the device, as the web context names it without its `$`. */
+const DEVICE = new Set([
+	"screen_height",
+	"screen_width",
+	"viewport_height",
+	"viewport_width",
+	"timezone",
+	"timezone_offset",
+]);
+
+/** Addresses of the page, kept without their query; of where the visitor came from, as its site. */
+const PAGES = new Set(["current_url", "session_entry_url"]);
+const REFERRERS = new Set(["referrer", "session_entry_referrer"]);
+
+/** A page's address without its query or fragment; anything else as it was. */
+function pageOnly(value: unknown): unknown {
+	if (typeof value !== "string") return value;
+	try {
+		const url = new URL(value);
+		return url.origin === "null" ? value : `${url.origin}${url.pathname}`;
+	} catch {
+		return value;
+	}
+}
+
+/** A referrer as the site it came from; `$direct` and anything else as it was. */
+function siteOnly(value: unknown): unknown {
+	if (typeof value !== "string") return value;
+	try {
+		const url = new URL(value);
+		return url.origin === "null" ? value : url.origin;
+	} catch {
+		return value;
+	}
+}
+
+/** Properties cut to what counting needs, `$initial_` ones as theirs; anything but an object as it was. */
+function minimizedRecord(value: unknown): unknown {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
+	const kept: Record<string, unknown> = {};
+	for (const [key, item] of Object.entries(value)) {
+		const initial = key.startsWith("$initial_");
+		const bare = initial
+			? key.slice("$initial_".length)
+			: key.startsWith("$")
+				? key.slice(1)
+				: undefined;
+		if (CAMPAIGN.has(initial ? (bare as string) : key)) continue;
+		if (bare !== undefined && DEVICE.has(bare)) continue;
+		kept[key] =
+			bare !== undefined && PAGES.has(bare)
+				? pageOnly(item)
+				: bare !== undefined && REFERRERS.has(bare)
+					? siteOnly(item)
+					: item;
+	}
+	return kept;
+}
+
+/**
+ * An event cut to what counting needs, where the visitor must be asked and
+ * has not said yes (CNIL's audience-measurement conditions; ePrivacy Art.
+ * 5(3) as the EDPB reads it): the page's address without its query, the
+ * referrer as its site, no campaign or search keyword, and nothing read of
+ * the device (screen, viewport, time zone), in its properties and in what
+ * it sets of a person, `$initial_` ones included. A copy.
+ */
+export function minimized(wire: WireEvent): WireEvent {
+	const properties = minimizedRecord(recordOf(wire.properties)) as Record<string, unknown>;
+	if (properties.$set !== undefined) properties.$set = minimizedRecord(properties.$set);
+	if (properties.$set_once !== undefined)
+		properties.$set_once = minimizedRecord(properties.$set_once);
+	const out: WireEvent = { ...wire, properties };
+	if (wire.$set !== undefined) out.$set = minimizedRecord(wire.$set) as WireEvent["$set"];
+	if (wire.$set_once !== undefined) {
+		out.$set_once = minimizedRecord(wire.$set_once) as WireEvent["$set_once"];
+	}
+	return out;
 }
 
 /**
@@ -434,13 +611,24 @@ export interface CookielessProcessorOptions {
 	store: CookielessStore;
 	/** The project's `cookieless_server_hash_mode`; throws where it cannot be read, failing closed. */
 	mode(project: string): Promise<CookielessMode>;
+	/**
+	 * The project's consent settings (`CookielessPolicy`): where its visitors
+	 * must be asked, and its strict countries. Throws where they cannot be
+	 * read, failing closed. Without it, the defaults.
+	 */
+	policy?(project: string): Promise<CookielessPolicy>;
 	/** The project's time zone. */
 	timezone(project: string): string;
-	/** The request: its `cf-connecting-ip`, `User-Agent` and network (`CookielessContext.network`). */
+	/**
+	 * The request: its `cf-connecting-ip`, `User-Agent` and network
+	 * (`CookielessContext.network`), and the visitor's country, by which they
+	 * are asked or not and may be in a strict country: unknown, null.
+	 */
 	request: {
 		ip: string | null;
 		userAgent: string | null;
 		network?: VisitorNetwork | null | undefined;
+		country?: string | null | undefined;
 	};
 	/** Where the batch's ingestion warnings go, off the response path; none recorded without it. */
 	warn?: (project: string, warnings: IngestionWarning[]) => void;
@@ -452,8 +640,10 @@ export function cookielessProcessor(options: CookielessProcessorOptions): Cookie
 		async process(tenant, events, sentAt, now) {
 			const project = tenant.project_id;
 			let mode: CookielessMode;
+			let policy: CookielessPolicy;
 			try {
 				mode = await options.mode(project);
+				policy = options.policy ? await options.policy(project) : DEFAULT_COOKIELESS_POLICY;
 			} catch (error) {
 				console.error(
 					"cookieless mode unread",
@@ -476,6 +666,7 @@ export function cookielessProcessor(options: CookielessProcessorOptions): Cookie
 					network: options.request.network ?? null,
 					sentAt,
 					now,
+					...cookielessTreatment(options.request.country ?? null, policy),
 				},
 				options.store,
 			);

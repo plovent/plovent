@@ -4219,7 +4219,7 @@ tracking fetches a script's source map from, each a host, such as
 `cdn.example.com`, or `*.` before a domain for the domain and every host
 under it, at most 50, each kept once in lower case; empty, for the site of
 the page each exception came from (§5.22). An agent may set it;
-`source_map_hosts: ["https://cdn.example.com"]` is refused, a host not a URL. And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, how each guardrail is judged and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; and `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked. And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
+`source_map_hosts: ["https://cdn.example.com"]` is refused, a host not a URL. And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, how each guardrail is judged and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked; `consent_strict_countries`, Plovent's own, null until set: where counting without cookies before a yes is itself contested, null for Germany, `[]` for nowhere, or a list of country codes, upper case, which replaces it; and `consent_strict_counting`, Plovent's own, `pages` until set: how a visitor there is counted before a yes, each event on its own with no visitor or session (`pages`), or not at all (`none`). And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
 
 ```json
 {
@@ -11439,7 +11439,9 @@ carries, beside PostHog's fields, which have no `consent`:
     that.
 - **The client's part.** Where `required` is true: start cookieless — send
   events as below, write no cookie and no storage — and ask; on a yes,
-  capture with the cookie from then on; on a no, stay cookieless. Where it
+  capture with the cookie from then on; on a no, or Global Privacy
+  Control, capture nothing more (what was captured under the yes still
+  goes) [changed 2026-11-11: a no was counted cookieless]. Where it
   is false: capture with the cookie, and offer an opt-out. A visitor's own
   earlier answer wins over both.
 - **A site's own server asks with `?country=`.** Rendering a page, a
@@ -11702,6 +11704,49 @@ is counted with no identifier from the device:
   for each. Without `COOKIELESS`, every cookieless event is dropped: stored,
   they would all be one visitor, the sentinel.
 
+**Before a yes, where the visitor is asked: cut to what counting needs
+[built 2026-11-11].** Whether counting without cookies needs consent itself
+is disputed, and depends on the country. EU regulators apply ePrivacy Art.
+5(3) to recognizing a device by its traits (the Article 29 Working Party's
+Opinion 9/2014) and to a script that has the browser send what it reads of
+the device (the EDPB's Guidelines 2/2023, v2.0, ¶33); France's CNIL exempts
+audience measurement on conditions (anonymous statistics for the site
+alone, no campaign ids, the referrer cut to its site, the screen size
+minimized); Germany's DSK counts a script reading the device as access, and
+visitor counting as not necessary in itself (OH Digitale Dienste v1.2, ¶24
+and ¶90). The EU's Digital Omnibus would exempt aggregated audience
+measurement, but is not adopted. So, for a cookieless event (one sent
+before a yes) from a visitor who must be asked (`consent_required`, by
+their country, which Cloudflare places; unknown, as
+`consent_required_unknown_country` says):
+
+- **The browser library sends nothing it reads of the device**: no
+  `$screen_*`, `$viewport_*`, `$timezone` or `$timezone_offset`; the day is
+  hashed by the project's time zone. The beacon sends none for anyone.
+- **Ingest keeps only what counting needs**, after hashing: `$current_url`
+  (and `$session_entry_url`, `$initial_current_url`) without its query or
+  fragment; `$referrer` (and `$session_entry_referrer`,
+  `$initial_referrer`) as its origin, `$direct` as it was; no campaign
+  parameter (the `utm_` five, `gad_source`, `mc_cid`, the click ids the
+  browser library reads, `$initial_` ones too) or search keyword
+  (`ph_keyword`); and no screen, viewport or time zone, whatever sent them.
+  `$pathname`, `$host`, `$referring_domain` and `$search_engine` stay.
+- **In a strict country** (`consent_strict_countries`, Germany unless set),
+  with `consent_strict_counting` `pages`, unless set: each event is kept on
+  its own, under a distinct id no other event shares
+  (`cookieless_unlinked_<uuid>`), with no device, session or person, marked
+  `$cookieless_unlinked: true`, an `$identify` dropped; so page views and
+  events are counted, and visitors and sessions are not (a question's
+  unique visitors counts each such event as one). With `none`, none is
+  kept. An event under an id the site gave (identified before consent)
+  keeps it.
+- **A no is counted no more**: the browser library sends nothing after a no
+  or Global Privacy Control, the beacon neither, and a site's Worker and the
+  deployment's beacon record nothing of a request carrying either.
+
+This is what Plovent does, not legal advice: a site's own counsel decides
+what its visitors need.
+
 **A page's beacon: `POST /posthog/v` [built 2026-11-11].** A page's views,
 and the site's own events, from `@plovent/browser/beacon` (under a
 kilobyte), for a site with no server of its own that records them: a static site whose domain's `/_p` is served
@@ -11719,11 +11764,19 @@ a day:
   `keepalive` fetch, with the site's cookies only where it goes to the site
   itself (`credentials: "same-origin"`): `k` the project token (the tag's
   `data-token`), `u` the page's URL (http or https), `r` its referrer, `t`
-  its title (its first 1,000 characters kept), `z` the browser's time zone,
-  `s` and `v` the screen's and viewport's width and height, and `i` the
-  beacon's own id for what it sent (a UUID, from `crypto.randomUUID`, so
-  none on a page that is not secure). A field that is not what it should
-  be is left out, and anything else is ignored.
+  its title (its first 1,000 characters kept), and `i` the beacon's own id
+  for what it sent (a UUID, from `crypto.randomUUID`, so none on a page
+  that is not secure). Nothing the page would read of the device: the
+  visitor's time zone is where Cloudflare placed them (`request.cf`), and
+  their screen and viewport go unsaid [changed 2026-11-11]; `z`, and `s`
+  and `v` the screen's and viewport's width and height, are still read
+  from an older beacon. A field that is not what it should be is left out,
+  and anything else is ignored. A beacon is not sent for a visitor who
+  said no to the project (its consent cookie at `0`, read where the beacon
+  names the project), nor where the browser sends Global Privacy Control,
+  and one that comes anyway is answered as taken and recorded nowhere: the
+  deployment reads `Sec-GPC: 1` and the consent cookie, where the beacon
+  came to the site's own domain with it.
 - **The site's own events [built 2026-11-11]**: `e` its name, which
   `capture(name, properties)` (the tag's `window.plovent.capture`) or a
   click on an element, or inside one, carrying `data-plovent-event` gives,
@@ -11911,7 +11964,8 @@ where visits are counted before consent, `retention`, `processor`,
 **strong**, and links to http(s) pages and `mailto:` addresses), a list one
 `- ` item a line — and the `facts` they are written from: `collected`,
 `consent` (`required_in`, `countries`, `unknown_country_required`,
-`before_consent`), `cookie`, `consent_cookie`, `cookieless`, `retention`,
+`before_consent`, `after_no` (`nothing`), `strict_countries`,
+`strict_counting`), `cookie`, `consent_cookie`, `cookieless`, `retention`,
 `processor`, `destinations`, `controller` (`name`, `contact`,
 `contact_kind`: `email` or `url`, each null where unsaid) and `missing`
 (`privacy_controller`, `privacy_contact`: what the site should still set).

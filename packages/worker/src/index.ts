@@ -596,9 +596,9 @@ function originHost(origin: string): string {
  * project the beacon names. Only a page of the site's own, whose host is the
  * one the beacon came to, sent from a page of the site (its `Origin`), but
  * for one's `www.` (`oneSite`). Answered at once, 204, the view recorded
- * behind it; 400 for what is no beacon. Where the site handles consent
- * itself (`consent: false`), a visitor whose consent cookie says no is
- * answered and not recorded, as a page they are served is not. Where
+ * behind it; 400 for what is no beacon. A visitor who said no (the consent
+ * cookie, or Global Privacy Control) is answered and not recorded, as a
+ * page they are served is not, whoever handles consent. Where
  * `pageviews` is `"requests"`, every page served is recorded already: a
  * beacon's view is answered, 204, and dropped. An event of the site's own
  * the beacon reports (`capture`, a click's `data-plovent-event`) is recorded
@@ -633,10 +633,7 @@ export async function pageviewBeacon(
 	) {
 		return new Response(null, { status: 400 });
 	}
-	if (
-		options.consent === false &&
-		optedOut(request.headers.get("cookie") ?? "", options.projectToken)
-	) {
+	if (saysNo(request, options.projectToken)) {
 		return answered();
 	}
 	inBackground(
@@ -1395,6 +1392,18 @@ export async function consentOf(
 }
 
 /**
+ * Whether a visitor said no, whoever handles consent: the consent cookie
+ * says so (`optedOut`), or their browser does (Global Privacy Control's
+ * `Sec-GPC: 1`). Nothing of theirs is recorded here.
+ */
+function saysNo(request: Request, projectToken: string): boolean {
+	return (
+		request.headers.get("sec-gpc")?.trim() === "1" ||
+		optedOut(request.headers.get("cookie") ?? "", projectToken)
+	);
+}
+
+/**
  * Whether posthog-js's consent cookie says the visitor opted out: where a site
  * keeps consent in a cookie (`opt_out_capturing_persistence_type: 'cookie'`),
  * under its default name, `__ph_opt_in_out_<token>` (posthog-js, MIT, (c)
@@ -1958,15 +1967,13 @@ export async function handle(
 			response = injectBootstrap(response, flags, options.nonce);
 		}
 		// The page's view, where the site's server records them: cookieless, as the browser
-		// library counts anyone it may not yet keep. Where the site handles consent itself, a no
-		// in the consent cookie is left alone, as the library without consent handling leaves it.
+		// library counts anyone it may not yet keep, and never a visitor who said no (the consent
+		// cookie, or Global Privacy Control), as the library counts them no more.
 		if (
 			(given.pageviews === true || given.pageviews === "requests") &&
 			page &&
 			wantsPageview(request, served) &&
-			!(
-				given.consent === false && optedOut(request.headers.get("cookie") ?? "", given.projectToken)
-			)
+			!saysNo(request, given.projectToken)
 		) {
 			const titled = withTitle(response);
 			response = titled.response;

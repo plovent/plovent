@@ -399,10 +399,14 @@ Leave it on. With `capture.consent: "auto"`, the default:
 - a visitor whose country requires consent (by default the EU, the EEA,
   the UK and Switzerland, and anyone Plovent cannot place, as the project's
   settings decide) is counted cookieless until they say yes, with nothing
-  read from or written to their device but their answer, and asked by a
-  small banner, `<plovent-consent>`, whose code loads only then;
+  written to their device but their answer and only what counting needs
+  kept (no query strings, campaign tags or screen and time zone), and asked
+  by a small banner, `<plovent-consent>`, whose code loads only then; in
+  Germany (`consent_strict_countries`), each event is counted on its own,
+  with no visitor id, or not at all (`consent_strict_counting: "none"`);
 - everyone else is captured as before, and may opt out;
-- Global Privacy Control is a no everywhere: counted cookieless, not asked.
+- a no, and Global Privacy Control everywhere, is counted no more: nothing
+  is sent, and the visitor is not asked again.
 
 Add a way to change the answer, as the law asks it be as easy to change as
 to give: a "Privacy choices" button in the footer (`<PrivacyChoices />` from
@@ -423,8 +427,10 @@ say: ask the site's owner, and set `privacy_controller` (a name) and
 notice says `the site`, and an uploading build warns.
 
 `"required"` asks everyone; `"none"` asks no one; `false` leaves consent to
-the app. Say once, plainly, when it matters: these defaults follow the
-common reading of the EU's rules, and are not legal advice.
+the app. Say once, plainly, when it matters: whether counting without
+cookies before a yes needs consent itself is disputed and varies by country
+(API.md §5.46); these defaults are a careful reading, not legal advice, and
+the site's owner decides with their counsel.
 
 ## 10. Using it from code
 

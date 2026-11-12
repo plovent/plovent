@@ -26,16 +26,22 @@
  *
  * Each names the page's URL, its referrer (`document.referrer`, which a
  * single-page app's own navigations keep, as the web context's tab does),
- * its title, the browser's time zone, the screen and viewport, the
- * project's token where one is given, and an id of its own, sent with a
+ * its title, the project's token where one is given, and an id of its own,
+ * and nothing it would read of the device (no screen, viewport or time
+ * zone, which EU regulators count as access to it: the server places the
+ * visitor's time zone from their request), sent with a
  * `keepalive` fetch, the site's own cookies with it where it goes to the
  * site (a consent cookie its server reads), none elsewhere. A send that
  * fails, or that the server could not take (a 5xx or 429), is sent once
  * more a few seconds later while the page is open, under the same id, so
  * the deployment counts it once. Nothing is kept for later: what has not
- * gone when the page closes is lost. A browser driven by automation
- * (`navigator.webdriver`) reports nothing, as the browser library's bot
- * filter sends nothing for it.
+ * gone when the page closes is lost. Nothing is reported for a visitor who
+ * said no (the browser library's consent cookie, `__ph_opt_in_out_<token>`
+ * at `0`, read where the beacon names its project), whose browser says no
+ * for them (Global Privacy Control), or whose browser is driven by
+ * automation (`navigator.webdriver`), as the browser library's bot filter
+ * sends nothing for it; the server that records it refuses the first two
+ * as well.
  */
 
 export interface BeaconOptions {
@@ -87,12 +93,16 @@ export function capture(event: string, properties?: Readonly<Record<string, unkn
 export function pageviewBeacon(options: BeaconOptions = {}): () => void {
 	const path = options.path ?? "/_p/v";
 	const page = typeof window === "undefined" ? undefined : window;
-	if (!page || page.navigator.webdriver) return () => {};
+	const browser = page?.navigator as (Navigator & { globalPrivacyControl?: boolean }) | undefined;
+	if (!page || browser?.webdriver || browser?.globalPrivacyControl) return () => {};
 	const { history, location, document } = page;
 	let reported: string | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
+	// A no the visitor gave the browser library, read at each send: it may come after the page loads.
+	const refused = `; __ph_opt_in_out_${options.token}=0;`;
 	const send = (own?: Own): void => {
+		if (options.token && `; ${document.cookie};`.includes(refused)) return;
 		// One id for the send and its retry, for the deployment to count once: none outside a secure page.
 		const id = page.crypto?.randomUUID?.();
 		// What is undefined, a token not given, JSON leaves out.
@@ -103,9 +113,6 @@ export function pageviewBeacon(options: BeaconOptions = {}): () => void {
 			u: location.href,
 			r: document.referrer,
 			t: document.title,
-			z: Intl.DateTimeFormat().resolvedOptions().timeZone,
-			s: [page.screen.width, page.screen.height],
-			v: [page.innerWidth, page.innerHeight],
 		});
 		// The site's cookies only where it goes to the site's own server, which reads a consent cookie.
 		const post = (): Promise<void> =>

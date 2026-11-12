@@ -318,7 +318,7 @@ describe("consent handling", () => {
 			expect(kept().local).toEqual([STATE_KEY]);
 		});
 
-		it("a later no makes capture cookieless and forgets what the device kept, the identity cookie included", async () => {
+		it("a later no captures nothing more and forgets what the device kept, the identity cookie included", async () => {
 			const { posthog, sent } = await setup({
 				consent: "none",
 				extensions: [
@@ -335,17 +335,16 @@ describe("consent handling", () => {
 			posthog.optOut();
 			expect(posthog.getConsent()).toMatchObject({
 				choice: "denied",
-				mode: "cookieless",
+				mode: "off",
 				ask: false,
 			});
 			expect(kept()).toEqual({ cookies: [CONSENT_COOKIE], local: [], session: [] });
 			expect(document.cookie).toContain(`${CONSENT_COOKIE}=0`);
 
+			// A no is counted no more, not even cookieless.
 			posthog.capture("after_no");
 			const events = await sent();
-			expect(events.map(({ event }) => event)).toEqual(["while_kept", "after_no"]);
-			expect(events[1]).toMatchObject({ distinct_id: "$posthog_cookieless" });
-			expect(events[1]?.properties.$session_entry_url).toBeUndefined();
+			expect(events.map(({ event }) => event)).toEqual(["while_kept"]);
 			expect(kept()).toEqual({ cookies: [CONSENT_COOKIE], local: [], session: [] });
 		});
 
@@ -385,8 +384,40 @@ describe("consent handling", () => {
 			posthog.optOut();
 			expect(heard.map(({ choice, mode }) => `${choice}/${mode}`)).toEqual([
 				"granted/full",
-				"denied/cookieless",
+				"denied/off",
 			]);
+		});
+
+		it("names nothing the page reads of the device before a yes where one is required", async () => {
+			const { posthog, sent } = await setup({
+				consent: "required",
+				extensions: [createAnalytics({ flushAt: 1, flushInterval: 0 }), webAnalytics()],
+			});
+			posthog.capture("before");
+			posthog.optIn({ captureEventName: false });
+			posthog.capture("after");
+			const events = await sent();
+			const before = events.find(({ event }) => event === "before");
+			const after = events.find(({ event }) => event === "after");
+			expect(before?.distinct_id).toBe("$posthog_cookieless");
+			for (const key of ["$screen_width", "$viewport_height", "$timezone", "$timezone_offset"]) {
+				expect(before?.properties).not.toHaveProperty(key);
+				expect(after?.properties).toHaveProperty(key);
+			}
+			// What the deployment hashes the visitor by still goes: the page's host and user agent.
+			expect(before?.properties.$host).toBe(location.host);
+			expect(typeof before?.properties.$raw_user_agent).toBe("string");
+		});
+
+		it("names what the page reads of the device where no yes is required", async () => {
+			const { posthog, sent } = await setup({
+				consent: "none",
+				extensions: [createAnalytics({ flushAt: 1, flushInterval: 0 }), webAnalytics()],
+			});
+			posthog.capture("open");
+			const [event] = await sent();
+			expect(event?.properties).toHaveProperty("$screen_width");
+			expect(event?.properties).toHaveProperty("$timezone");
 		});
 
 		it("reads an answer given in another tab", async () => {
@@ -498,7 +529,7 @@ describe("consent handling", () => {
 	});
 
 	describe("the browser's own no", () => {
-		it("takes Global Privacy Control as a no wherever consent is handled, asks nothing, and keeps nothing", async () => {
+		it("takes Global Privacy Control as a no wherever consent is handled, asks nothing, keeps nothing and counts nothing", async () => {
 			const { posthog, sent } = await setup({
 				consent: "none",
 				navigator: navigatorWith({ globalPrivacyControl: true }),
@@ -506,16 +537,15 @@ describe("consent handling", () => {
 			expect(posthog.getConsent()).toMatchObject({
 				choice: "denied",
 				signal: "gpc",
-				mode: "cookieless",
+				mode: "off",
 				ask: false,
 			});
 			expect(posthog.hasOptedOut()).toBe(true);
 			// A yes cannot outweigh it, as posthog-js's DNT check comes first.
 			posthog.optIn({ captureEventName: false });
-			expect(posthog.getConsent()).toMatchObject({ mode: "cookieless", signal: "gpc" });
+			expect(posthog.getConsent()).toMatchObject({ mode: "off", signal: "gpc" });
 			posthog.capture("signal");
-			const [event] = await sent();
-			expect(event?.distinct_id).toBe("$posthog_cookieless");
+			expect(await sent()).toEqual([]);
 			expect(kept().local).toEqual([]);
 		});
 

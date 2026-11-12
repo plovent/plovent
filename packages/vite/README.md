@@ -151,7 +151,9 @@ records each page view, cookieless, and the page loads none of
 Either way each view is a cookieless `$pageview`: the deployment works out
 who it is for the day from the visitor's address and user agent, as for the
 browser library's events before consent, so nothing is kept on the visitor's
-device. The server sends it to the deployment as first-party capture goes,
+device. Where a visitor would be asked for consent, only what counting needs
+is kept, and in Germany each view on its own; a visitor who said no, or
+whose browser sends Global Privacy Control, is not counted (API.md §5.46). The server sends it to the deployment as first-party capture goes,
 so it needs the way there: `server.binding` on the deployment's own account,
 else the Worker's `PLOVENT_PROXY_SECRET` (below); `vite dev` warns without
 either. `virtual:plovent/client` gives `plovent` undefined in the browser

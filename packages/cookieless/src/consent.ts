@@ -143,3 +143,60 @@ export function readConsentRule(value: unknown): ConsentRule | null {
 		? { required: countries, unknown_country: unknown }
 		: null;
 }
+
+/**
+ * Where regulators read the rule strictly enough that counting without
+ * cookies before a yes is itself contested: Germany, whose DSK counts a
+ * script reading the device as access to it and visitor counting as not
+ * necessary in itself (OH Digitale Dienste v1.2, ¶24 and ¶90). A project's
+ * `consent_strict_countries` replaces the list.
+ */
+export const STRICT_COUNTRIES: readonly string[] = ["DE"];
+
+/**
+ * How a visitor in a strict country is counted before a yes: each event
+ * on its own, with no visitor or session (`pages`), or not at all (`none`).
+ */
+export type StrictCounting = "pages" | "none";
+
+/** Each event on its own, until the project says. */
+export const DEFAULT_STRICT_COUNTING: StrictCounting = "pages";
+
+/** What cookieless counting reads of a project's consent settings (`step.ts`). */
+export interface CookielessPolicy {
+	/** `consent_required`: where a visitor must be asked. */
+	required: ConsentRequired;
+	/** `consent_required_unknown_country`. */
+	unknownCountry: boolean;
+	/** `consent_strict_countries`, written out. */
+	strictCountries: readonly string[];
+	/** `consent_strict_counting`. */
+	strictCounting: StrictCounting;
+}
+
+/** A project's policy until it sets any of it. */
+export const DEFAULT_COOKIELESS_POLICY: CookielessPolicy = {
+	required: null,
+	unknownCountry: true,
+	strictCountries: STRICT_COUNTRIES,
+	strictCounting: DEFAULT_STRICT_COUNTING,
+};
+
+/**
+ * How a visitor's cookieless events are kept, by their country: cut to
+ * what counting needs where they must be asked (`minimize`: the page's
+ * address without its query, the referrer's site alone, no campaign, and
+ * nothing read of the device); and, in a strict country, with no visitor or
+ * not at all (`unlinked`). A visitor of unknown country is in no strict
+ * country, and is asked as the project says.
+ */
+export function cookielessTreatment(
+	country: string | null,
+	policy: CookielessPolicy,
+): { minimize: boolean; unlinked: StrictCounting | null } {
+	return {
+		minimize: consentFor(country, policy.required, policy.unknownCountry).required,
+		unlinked:
+			country !== null && policy.strictCountries.includes(country) ? policy.strictCounting : null,
+	};
+}

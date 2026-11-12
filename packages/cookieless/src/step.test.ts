@@ -32,6 +32,7 @@ import {
 	type CookielessMode,
 	type CookielessStore,
 	cookielessProcessor,
+	minimized,
 } from "./step.ts";
 
 const now = new Date("2025-01-10T11:00:00Z");
@@ -793,5 +794,62 @@ describe("the scheme of the day's salt", () => {
 				),
 			),
 		);
+	});
+});
+
+describe("an event cut to what counting needs, before a yes where one is asked", () => {
+	it("keeps the page without its query, the referrer's site, and no campaign, keyword or device", () => {
+		const wire: WireEvent = {
+			event: "$pageview",
+			distinct_id: "cookieless_abc",
+			properties: {
+				$current_url: "https://shop.example/pricing?utm_source=mail&id=7#top",
+				$pathname: "/pricing",
+				$host: "shop.example",
+				$referrer: "https://www.google.com/search?q=private+words",
+				$referring_domain: "www.google.com",
+				$search_engine: "google",
+				ph_keyword: "private words",
+				utm_source: "mail",
+				gclid: "abc123",
+				$screen_width: 1440,
+				$viewport_height: 720,
+				$timezone: "Europe/Paris",
+				$timezone_offset: -60,
+				// A site's own property of that name is the site's.
+				timezone: "kept",
+				$set_once: {
+					$initial_current_url: "https://shop.example/?utm_campaign=autumn",
+					$initial_referrer: "https://news.example.org/item?id=9",
+					$initial_utm_campaign: "autumn",
+					$initial_referring_domain: "news.example.org",
+				},
+			},
+		};
+		const out = minimized(wire);
+		expect(out.properties).toEqual({
+			$current_url: "https://shop.example/pricing",
+			$pathname: "/pricing",
+			$host: "shop.example",
+			$referrer: "https://www.google.com",
+			$referring_domain: "www.google.com",
+			$search_engine: "google",
+			timezone: "kept",
+			$set_once: {
+				$initial_current_url: "https://shop.example/",
+				$initial_referrer: "https://news.example.org",
+				$initial_referring_domain: "news.example.org",
+			},
+		});
+		// A copy: what it was given is left as it was.
+		expect(wire.properties?.utm_source).toBe("mail");
+	});
+
+	it("leaves a direct visit and an address that is none as they were", () => {
+		const out = minimized({
+			event: "$pageview",
+			properties: { $referrer: "$direct", $current_url: "not a url" },
+		});
+		expect(out.properties).toEqual({ $referrer: "$direct", $current_url: "not a url" });
 	});
 });

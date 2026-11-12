@@ -49,7 +49,7 @@ describe("a page's views, reported to the site's server", () => {
 		document.body.innerHTML = "";
 	});
 
-	it("reports the page as it loads: its URL, referrer, title, time zone, screen and viewport, and an id of its own", () => {
+	it("reports the page as it loads: its URL, referrer and title, and an id of its own, and nothing of the device", () => {
 		const reported = beacons();
 		stop = pageviewBeacon();
 		expect(reported.sent).toEqual([
@@ -60,13 +60,43 @@ describe("a page's views, reported to the site's server", () => {
 					u: `${location.origin}/start`,
 					r: document.referrer,
 					t: "Start",
-					z: Intl.DateTimeFormat().resolvedOptions().timeZone,
-					s: [screen.width, screen.height],
-					v: [innerWidth, innerHeight],
 				},
 				init: expect.objectContaining({ method: "POST", keepalive: true }),
 			},
 		]);
+	});
+
+	it("reports nothing for a visitor whose browser says no for them (Global Privacy Control)", () => {
+		const reported = beacons();
+		Object.defineProperty(navigator, "globalPrivacyControl", { configurable: true, value: true });
+		try {
+			stop = pageviewBeacon();
+			capture("signup");
+			expect(reported.sent).toHaveLength(0);
+		} finally {
+			Object.defineProperty(navigator, "globalPrivacyControl", {
+				configurable: true,
+				value: undefined,
+			});
+		}
+	});
+
+	it("reports nothing more once the visitor has said no to the project, read at each send", () => {
+		const reported = beacons();
+		stop = pageviewBeacon({ token: "phc_shop" });
+		document.cookie = "__ph_opt_in_out_phc_shop=0; path=/";
+		try {
+			capture("after_no");
+			expect(reported.sent.map(({ body }) => body.e)).toEqual([undefined]);
+			// Another project's no is not this one's.
+			document.cookie = "__ph_opt_in_out_phc_shop=1; path=/";
+			document.cookie = "__ph_opt_in_out_phc_other=0; path=/";
+			capture("after_yes");
+			expect(reported.sent.map(({ body }) => body.e)).toEqual([undefined, "after_yes"]);
+		} finally {
+			document.cookie = "__ph_opt_in_out_phc_shop=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
+			document.cookie = "__ph_opt_in_out_phc_other=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
+		}
 	});
 
 	it("sends the site's cookies to the site's own server only, where its consent cookie is read", () => {
