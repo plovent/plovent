@@ -393,7 +393,7 @@ replay reads them. `serverTiming: false` turns both off.
 | `firstParty` | Capture served at `/_p`, or `{ path }`, and passed on to the deployment: through `binding`, else over the internet with `proxySecret`. Default on where either is set; `false` turns it off. With neither, it answers 503, saying what to set |
 | `proxySecret` | A proxy secret (`capture:proxy`), for capture over the internet where no binding reaches, with each visitor's address and place: `env`'s `PLOVENT_PROXY_SECRET` by default. The deployment is `host`, else `env`'s `PLOVENT_HOST` |
 | `pageviews` | Page views recorded here, each a cookieless `$pageview`, for pages that run no capture script (above): `"beacon"` as each page reports its own, `"requests"` (or `true`) as each is served; the beacon's own events recorded either way. Default off |
-| `servedPages` | Each page served counted at the deployment as a plain number by page, day and country, for everyone, a visitor who said no among them, with nothing of the visitor kept (`POST /posthog/served`, read back as `web_served`, API.md §5.46). `false` to count none. On unless set, where there is a way to the deployment |
+| `servedPages` | Each page served counted at the deployment as a plain number by page, day and country, for everyone, a visitor who said no among them, with nothing of the visitor kept (`POST /posthog/served`, read back as `web_served`, API.md §5.46). `false` to count none. On unless set, where there is a way to the deployment. A site with no such Worker, a static one's, is counted by Cloudflare instead, where its project names the host |
 
 Bundled into a Worker with everything it imports, the deployment's own flag
 evaluation among them, it weighs about 74 KB gzipped (measured 2026-11-10).

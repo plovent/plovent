@@ -44,12 +44,14 @@ export interface Project {
 	 */
 	events_retention_days?: number;
 	/**
-	 * The Cloudflare zones its site is served from, by id, and the hosts of
-	 * them that are its site where not all of them: what the AI bots report
-	 * reads Cloudflare's requests of (API.md §5.49). Its entry's
-	 * `cloudflare_zones` and `cloudflare_hosts`; where the deployment lists
-	 * no projects, `CLOUDFLARE_ZONES` and `CLOUDFLARE_HOSTS`, comma-separated.
-	 * Absent, the report is the visits sent back alone.
+	 * The Cloudflare zones its site is served from, by id, and the hosts its
+	 * site is served on: what is read of Cloudflare's own analytics of it.
+	 * The AI bots report reads the zones (API.md §5.49), each narrowed to
+	 * the hosts where it names them; pages served (§5.46), Core Web Vitals
+	 * (§5.50) and Turnstile (§4.9) read the hosts alone, of the account,
+	 * which needs no zone. Its entry's `cloudflare_zones` and
+	 * `cloudflare_hosts`; where the deployment lists no projects,
+	 * `CLOUDFLARE_ZONES` and `CLOUDFLARE_HOSTS`, comma-separated.
 	 */
 	cloudflare_zones?: string[];
 	cloudflare_hosts?: string[];
@@ -180,7 +182,7 @@ function cloudflareOf(value: unknown, named: string, kind: "zones" | "hosts"): s
 	return listed;
 }
 
-/** A project's zones and hosts, as `Project` keeps them: none where it names no zone. */
+/** A project's zones and hosts, as `Project` keeps them: hosts need no zone, as the account's analytics are read by host. */
 function zonesOf(
 	zones: unknown,
 	hosts: unknown,
@@ -188,9 +190,6 @@ function zonesOf(
 ): Pick<Project, "cloudflare_zones" | "cloudflare_hosts"> {
 	const ids = cloudflareOf(zones, at.zones, "zones");
 	const names = cloudflareOf(hosts, at.hosts, "hosts");
-	if (names.length > 0 && ids.length === 0) {
-		throw new Error(`${at.hosts} names hosts, but ${at.zones} names no zone they are in`);
-	}
 	return {
 		...(ids.length > 0 ? { cloudflare_zones: ids } : {}),
 		...(names.length > 0 ? { cloudflare_hosts: names } : {}),

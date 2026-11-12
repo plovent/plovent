@@ -774,22 +774,59 @@ export function turnstileReaderOf(
 	);
 }
 
+// ---------------------------------------------------------------------------
+// Pages served
+
 /**
- * Pages served (`web_served`, API.md §5.46): each page a site's own server
- * served, counted as a plain number by `@plovent/worker` into the
- * deployment's `PAGE_TALLIES` dataset (Workers Analytics Engine), for
- * everyone, a visitor who said no among them: index the project, blobs its
- * host, path and the visitor's country. Read with Analytics Engine's SQL
- * API (`POST /accounts/<id>/analytics_engine/sql`, plain SQL, JSON),
- * counted as `SUM(_sample_interval)`, as sampling asks; the dataset keeps
- * three months. The credential is `ACCOUNT_ANALYTICS_TOKEN` (Account
- * Analytics Read), the account `R2_SQL_ACCOUNT_ID`'s, the dataset
- * `PAGE_TALLIES_DATASET`.
+ * Pages served (`web_served`, API.md §5.46): each page a site served,
+ * counted as a plain number for everyone, a visitor who said no among them,
+ * by one of two counters, chosen by host without being told:
+ *
+ * - **The site's own Worker** (`@plovent/worker`'s `servedPages`), into the
+ *   deployment's `PAGE_TALLIES` dataset (Workers Analytics Engine): index
+ *   the project, blobs its host, path and the visitor's country. Read with
+ *   Analytics Engine's SQL API (`POST /accounts/<id>/analytics_engine/sql`,
+ *   plain SQL, JSON), counted as `SUM(_sample_interval)`, as sampling asks;
+ *   the dataset keeps three months. A host it counted any page of in the
+ *   window is read from it alone.
+ * - **Cloudflare, which serves the site**, for each of the project's
+ *   `cloudflare_hosts` no Worker counted: a static site's, a Pages
+ *   project's, any whose pages no Worker of Plovent's sees. Read from the
+ *   account's `httpRequestsAdaptiveGroups` (GraphQL Analytics API), the
+ *   requests of every zone in it by host, which Account Analytics Read
+ *   reads with no zone's permission and no zone's id: a page served is a
+ *   `GET` from a real client (`requestSource: "eyeball"`) answered 200 with
+ *   HTML over HTTP/2 or HTTP/3, as every browser reaches Cloudflare, which
+ *   leaves out many scripts (Python's and Node's own clients, not Go's); Cloudflare's verified bots are left out, and
+ *   the user agents the deployment's bot filter names (`isBotAgent`),
+ *   read first by user agent. What it cannot see, a request's other
+ *   headers and its network, a Worker reads, so it counts more of the bots
+ *   that pass for browsers. Its counts are Cloudflare's, adaptively
+ *   sampled; it keeps at least 31 days on every plan, as `settings` says.
+ *
+ * The credential is `ACCOUNT_ANALYTICS_TOKEN` (Account Analytics Read), the
+ * account `R2_SQL_ACCOUNT_ID`'s, the dataset `PAGE_TALLIES_DATASET`.
  */
 export interface ServedEnv {
 	ACCOUNT_ANALYTICS_TOKEN?: string;
 	R2_SQL_ACCOUNT_ID?: string;
 	PAGE_TALLIES_DATASET?: string;
+	CLOUDFLARE_HOSTS?: string;
+}
+
+/** What counted a host's pages: the site's own Worker, or Cloudflare, which serves it. */
+export type ServedSource = "worker" | "cloudflare";
+
+/** What Cloudflare said of the hosts no Worker counted, and why it said nothing where it did not. */
+export interface CloudflareServed {
+	status: ReadStatus;
+	detail: string | null;
+	/** The hosts read of Cloudflare: the project's that no Worker counted. */
+	hosts: string[];
+	/** The part of the window read, epoch ms: null where none was. */
+	read: { from: number; to: number } | null;
+	/** Whether a read came back with as many groups as it may, or more bots than are left out by name. */
+	truncated: boolean;
 }
 
 /** Pages served in a window: in all, by day in the project's zone, by page and by country. */
@@ -800,6 +837,10 @@ export interface ServedRead {
 	days: Array<{ day: string; pages: number }>;
 	paths: Array<{ host: string; path: string; pages: number }>;
 	countries: Array<{ country: string | null; pages: number }>;
+	/** Each host counted, and by what. */
+	sources: Array<{ host: string; source: ServedSource; pages: number }>;
+	/** Cloudflare's part, where the project names hosts no Worker counted; null where it names none. */
+	cloudflare: CloudflareServed | null;
 }
 
 /** Reads a window's pages served, its days in `zone` (an IANA name). */
@@ -815,8 +856,366 @@ const ZONE_NAME = /^[A-Za-z0-9_+\-/]{1,64}$/;
 /** The most pages and countries a window names. */
 const SERVED_ROWS = 50;
 
+/** The dataset Cloudflare's count of a host's pages is read from, at the account. */
+export const SERVED_DATASET = "httpRequestsAdaptiveGroups";
+
+/** The most of the bots' user agents a read leaves out by name: the most frequent. */
+export const SERVED_BOT_AGENTS = 500;
+
+/** The most paths and countries read of Cloudflare a span, before the window's are cut to `SERVED_ROWS`. */
+const SERVED_GROUPS = 1000;
+
+/** The most spans a window is split into: Cloudflare keeps a month or so. */
+const SERVED_SPANS = 40;
+
+/** Spans asked in one request. */
+const SERVED_SPANS_A_REQUEST = 4;
+
 /** A time as Analytics Engine's `toDateTime` reads one, in UTC. */
 const aeTime = (date: Date) => date.toISOString().slice(0, 19).replace("T", " ");
+
+/** A count, rounded: from a number or a numeric string, else none. */
+const countOf = (value: unknown) => Math.round(numeric(value) ?? 0);
+
+/** A country as Cloudflare places a visitor: two letters, else unknown. */
+const countryOf = (value: unknown): string | null =>
+	typeof value === "string" && /^[A-Z]{2}$/.test(value) && value !== "XX" && value !== "T1"
+		? value
+		: null;
+
+/** The day an instant falls on in `zone`, `YYYY-MM-DD`. */
+function dayIn(zone: string): (ms: number) => string {
+	const format = new Intl.DateTimeFormat("en-CA", {
+		timeZone: zone,
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+	});
+	return (ms) => format.format(new Date(ms));
+}
+
+/**
+ * A page served, as Cloudflare's requests say one: a real client's `GET`,
+ * answered 200 with HTML, over HTTP/2 or HTTP/3, no verified bot's, of the
+ * hosts named, and none of `bots`' user agents.
+ */
+function servedFilter(
+	hosts: readonly string[],
+	span: { from: number; to: number },
+	bots: readonly string[],
+): string {
+	// Both bounds are kept, to the second.
+	return [
+		`datetime_geq: ${literal(graphqlTime(span.from))}`,
+		`datetime_leq: ${literal(graphqlTime(span.to - 1000))}`,
+		`requestSource: "eyeball"`,
+		`verifiedBotCategory: ""`,
+		`clientRequestHTTPMethodName: "GET"`,
+		`edgeResponseStatus: 200`,
+		`edgeResponseContentTypeName: "html"`,
+		`clientRequestHTTPProtocol_in: ["HTTP/2", "HTTP/3"]`,
+		`clientRequestHTTPHost_in: ${list(hosts)}`,
+		...(bots.length > 0 ? [`userAgent_notin: ${list(bots)}`] : []),
+	].join(", ");
+}
+
+const accountQuery = (account: string, reads: readonly string[]) => `{
+  viewer {
+    accounts(filter: { accountTag: ${literal(account)} }) {
+      ${reads.join("\n      ")}
+    }
+  }
+}`;
+
+/** The user agents of the hosts' pages served, a span each: the bots among them are left out after. */
+export function servedAgentsQuery(
+	account: string,
+	hosts: readonly string[],
+	spans: ReadonlyArray<{ from: number; to: number }>,
+	limit: number,
+	first = 0,
+): string {
+	return accountQuery(
+		account,
+		spans.map(
+			(span, i) =>
+				`a${first + i}: ${SERVED_DATASET}(limit: ${limit}, orderBy: [count_DESC], filter: { ${servedFilter(hosts, span, [])} }) { count dimensions { userAgent } }`,
+		),
+	);
+}
+
+/** The hosts' pages served, a span each: by host and hour, by host and path, and by host and country. */
+export function servedPagesQuery(
+	account: string,
+	hosts: readonly string[],
+	spans: ReadonlyArray<{ from: number; to: number }>,
+	limit: number,
+	bots: readonly string[],
+	first = 0,
+): string {
+	const groups = Math.min(limit, SERVED_GROUPS);
+	return accountQuery(
+		account,
+		spans.flatMap((span, i) => {
+			const filter = servedFilter(hosts, span, bots);
+			const read = (alias: string, size: number, dimensions: string) =>
+				`${alias}${first + i}: ${SERVED_DATASET}(limit: ${size}, orderBy: [count_DESC], filter: { ${filter} }) { count dimensions { ${dimensions} } }`;
+			return [
+				read("d", limit, "clientRequestHTTPHost datetimeHour"),
+				read("p", groups, "clientRequestHTTPHost clientRequestPath"),
+				read("c", groups, "clientRequestHTTPHost clientCountryName"),
+			];
+		}),
+	);
+}
+
+/** What was read of one counter: its pages by host and day, by host and path, by host and country. */
+interface Counted {
+	days: Map<string, Map<string, number>>;
+	paths: Map<string, number>;
+	countries: Map<string, number>;
+}
+
+const counted = (): Counted => ({ days: new Map(), paths: new Map(), countries: new Map() });
+
+const add = (map: Map<string, number>, key: string, pages: number) =>
+	map.set(key, (map.get(key) ?? 0) + pages);
+
+/** Two keys in one: a host and its path or country. */
+const pair = (host: string, rest: string) => `${host}\n${rest}`;
+const unpair = (key: string): [string, string] => {
+	const at = key.indexOf("\n");
+	return [key.slice(0, at), key.slice(at + 1)];
+};
+
+/** Cloudflare's count of the hosts' pages served over a window. Never throws: a refusal is its `detail`. */
+export async function readCloudflareServed(
+	scope: { account: string; hosts: readonly string[]; token: string },
+	window: TimeWindow,
+	now: number,
+	zone: string,
+	fetcher: Fetcher,
+	isBotAgent: ((userAgent: string) => boolean) | undefined,
+): Promise<{ part: CloudflareServed; counted: Counted }> {
+	const hosts = [...scope.hosts];
+	const none = (status: ReadStatus, detail: string) => ({
+		part: { status, detail, hosts, read: null, truncated: false },
+		counted: counted(),
+	});
+	try {
+		const limits = await limitsOf(fetcher, scope.token, scope.account, SERVED_DATASET);
+		if (limits.enabled === false) {
+			return none(
+				"unavailable",
+				"Cloudflare does not offer the account's requests by host on its plan",
+			);
+		}
+		const kept = keptWindow(window, now, limits);
+		if (kept.from >= kept.to) {
+			return none(
+				"unavailable",
+				`Cloudflare keeps ${daysOf(kept.keeps ?? 0)} of the account's requests on its plan, and the window ended before that`,
+			);
+		}
+		const length = (limits.maxDuration ?? DAY_SECONDS) * 1000;
+		const spans: Array<{ from: number; to: number }> = [];
+		for (let at = kept.from; at < kept.to && spans.length < SERVED_SPANS; at += length) {
+			spans.push({ from: at, to: Math.min(at + length, kept.to) });
+		}
+		const limit = Math.min(limits.maxPageSize ?? 10_000, 10_000);
+		let truncated = false;
+		// The bots among the hosts' user agents, the most frequent first: left out by name.
+		const bots: string[] = [];
+		if (isBotAgent) {
+			const agents = new Map<string, number>();
+			for (let i = 0; i < spans.length; i += SERVED_SPANS_A_REQUEST) {
+				const read = await askAccount(
+					fetcher,
+					scope.token,
+					servedAgentsQuery(
+						scope.account,
+						hosts,
+						spans.slice(i, i + SERVED_SPANS_A_REQUEST),
+						limit,
+						i,
+					),
+				);
+				for (const [alias, value] of Object.entries(read)) {
+					if (!/^a\d+$/.test(alias)) continue;
+					const groups = groupsOf(value);
+					if (groups.length >= limit) truncated = true;
+					for (const group of groups) {
+						const agent = group.dimensions?.userAgent;
+						if (typeof agent === "string") add(agents, agent, countOf(group.count));
+					}
+				}
+			}
+			const named = [...agents].filter(([agent]) => isBotAgent(agent)).sort((a, b) => b[1] - a[1]);
+			if (named.length > SERVED_BOT_AGENTS) truncated = true;
+			bots.push(...named.slice(0, SERVED_BOT_AGENTS).map(([agent]) => agent));
+		}
+		const into = counted();
+		const day = dayIn(zone);
+		for (let i = 0; i < spans.length; i += SERVED_SPANS_A_REQUEST) {
+			const read = await askAccount(
+				fetcher,
+				scope.token,
+				servedPagesQuery(
+					scope.account,
+					hosts,
+					spans.slice(i, i + SERVED_SPANS_A_REQUEST),
+					limit,
+					bots,
+					i,
+				),
+			);
+			for (const [alias, value] of Object.entries(read)) {
+				const kind = /^([dpc])\d+$/.exec(alias)?.[1];
+				if (!kind) continue;
+				const groups = groupsOf(value);
+				if (groups.length >= (kind === "d" ? limit : Math.min(limit, SERVED_GROUPS))) {
+					truncated = true;
+				}
+				for (const group of groups) {
+					const dimensions = group.dimensions ?? {};
+					const host =
+						typeof dimensions.clientRequestHTTPHost === "string"
+							? dimensions.clientRequestHTTPHost.toLowerCase()
+							: "";
+					const pages = countOf(group.count);
+					if (host === "" || pages === 0) continue;
+					if (kind === "d") {
+						const hour = Date.parse(String(dimensions.datetimeHour ?? ""));
+						if (Number.isNaN(hour)) continue;
+						const days = into.days.get(host) ?? new Map<string, number>();
+						add(days, day(hour), pages);
+						into.days.set(host, days);
+					} else if (kind === "p") {
+						const path = dimensions.clientRequestPath;
+						if (typeof path === "string" && path !== "") add(into.paths, pair(host, path), pages);
+					} else {
+						add(into.countries, pair(host, countryOf(dimensions.clientCountryName) ?? ""), pages);
+					}
+				}
+			}
+		}
+		const read = { from: kept.from, to: kept.to };
+		const detail = kept.cut
+			? `Cloudflare keeps ${daysOf(kept.keeps ?? 0)} of the account's requests on its plan: its count is from ${new Date(kept.from).toISOString()} on`
+			: truncated
+				? "Cloudflare gave as many groups as a read may, or more bots than are left out by name: the rarest pages and countries may be missing, or a few bots counted"
+				: null;
+		return {
+			part: { status: kept.cut ? "partial" : "ok", detail, hosts, read, truncated },
+			counted: into,
+		};
+	} catch (error) {
+		if (!(error instanceof Refused)) throw error;
+		return none("unavailable", error.message);
+	}
+}
+
+/** What the site's own Workers counted, as Analytics Engine answers: by host and day, by page, by country. */
+async function readWorkerServed(
+	scope: { account: string; dataset: string; project: string; token: string },
+	window: TimeWindow,
+	zone: string,
+	fetcher: Fetcher,
+): Promise<{ status: "ok"; counted: Counted } | { status: "unavailable"; detail: string }> {
+	const { account, dataset, project, token } = scope;
+	const where = `WHERE index1 = '${project}' AND timestamp >= toDateTime('${aeTime(window.from)}') AND timestamp < toDateTime('${aeTime(window.to)}')`;
+	const sql = async (text: string): Promise<Array<Record<string, unknown>>> => {
+		const response = await fetcher(
+			`https://api.cloudflare.com/client/v4/accounts/${account}/analytics_engine/sql`,
+			{ method: "POST", headers: { authorization: `Bearer ${token}` }, body: text },
+		);
+		if (!response.ok) throw new Error(`Analytics Engine answered ${response.status}`);
+		const body = (await response.json()) as { data?: unknown };
+		return Array.isArray(body.data) ? (body.data as Array<Record<string, unknown>>) : [];
+	};
+	try {
+		const [days, paths, countries] = await Promise.all([
+			sql(
+				`SELECT blob1 AS host, toStartOfInterval(timestamp, INTERVAL '1' DAY, '${zone}') AS day, SUM(_sample_interval) AS pages FROM ${dataset} ${where} GROUP BY host, day ORDER BY day ASC`,
+			),
+			sql(
+				`SELECT blob1 AS host, blob2 AS path, SUM(_sample_interval) AS pages FROM ${dataset} ${where} GROUP BY host, path ORDER BY pages DESC LIMIT ${SERVED_ROWS}`,
+			),
+			sql(
+				`SELECT blob1 AS host, blob3 AS country, SUM(_sample_interval) AS pages FROM ${dataset} ${where} GROUP BY host, country ORDER BY pages DESC LIMIT ${SERVED_ROWS}`,
+			),
+		]);
+		const into = counted();
+		for (const row of days) {
+			const host = String(row.host ?? "");
+			const map = into.days.get(host) ?? new Map<string, number>();
+			add(map, String(row.day ?? "").slice(0, 10), countOf(row.pages));
+			into.days.set(host, map);
+		}
+		for (const row of paths) {
+			add(into.paths, pair(String(row.host ?? ""), String(row.path ?? "")), countOf(row.pages));
+		}
+		for (const row of countries) {
+			const country = typeof row.country === "string" ? row.country : "";
+			add(into.countries, pair(String(row.host ?? ""), country), countOf(row.pages));
+		}
+		return { status: "ok", counted: into };
+	} catch (error) {
+		return {
+			status: "unavailable",
+			detail: `Analytics Engine was not read (${error instanceof Error ? error.message : "error"})`,
+		};
+	}
+}
+
+/** The window's pages served of what each counter counted: its Worker's hosts, then Cloudflare's. */
+function servedOf(worker: Counted, cloudflare: Counted, cloudflareHosts: readonly string[]) {
+	const days = new Map<string, number>();
+	const sources: ServedRead["sources"] = [];
+	const total = (map: Map<string, number> | undefined) =>
+		[...(map ?? new Map<string, number>()).values()].reduce((all, pages) => all + pages, 0);
+	for (const [host, map] of worker.days) {
+		for (const [day, pages] of map) add(days, day, pages);
+		sources.push({ host, source: "worker", pages: total(map) });
+	}
+	for (const host of cloudflareHosts) {
+		const map = cloudflare.days.get(host);
+		for (const [day, pages] of map ?? []) add(days, day, pages);
+		sources.push({ host, source: "cloudflare", pages: total(map) });
+	}
+	const kept = new Set(cloudflareHosts);
+	const paths = [
+		...[...worker.paths].map(([key, pages]) => ({ key, pages })),
+		...[...cloudflare.paths]
+			.filter(([key]) => kept.has(unpair(key)[0]))
+			.map(([key, pages]) => ({ key, pages })),
+	]
+		.sort((a, b) => b.pages - a.pages)
+		.slice(0, SERVED_ROWS)
+		.map(({ key, pages }) => {
+			const [host, path] = unpair(key);
+			return { host, path, pages };
+		});
+	const countries = new Map<string, number>();
+	for (const [key, pages] of worker.countries) add(countries, unpair(key)[1], pages);
+	for (const [key, pages] of cloudflare.countries) {
+		const [host, country] = unpair(key);
+		if (kept.has(host)) add(countries, country, pages);
+	}
+	const byDay = [...days]
+		.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+		.map(([day, pages]) => ({ day, pages }));
+	return {
+		pages: byDay.reduce((all, row) => all + row.pages, 0),
+		days: byDay,
+		paths,
+		countries: [...countries]
+			.sort((a, b) => b[1] - a[1])
+			.slice(0, SERVED_ROWS)
+			.map(([country, pages]) => ({ country: country === "" ? null : country, pages })),
+		sources: sources.sort((a, b) => b.pages - a.pages),
+	};
+}
 
 /** What is read where the deployment cannot: none of it, and why. */
 const servedNone = (status: ReadStatus, detail: string): ServedRead => ({
@@ -826,9 +1225,14 @@ const servedNone = (status: ReadStatus, detail: string): ServedRead => ({
 	days: [],
 	paths: [],
 	countries: [],
+	sources: [],
+	cloudflare: null,
 });
 
-/** The project's pages served reader (§5.46): kept in the location's cache as the others are. */
+/**
+ * The project's pages served reader (§5.46), kept in the location's cache
+ * as the others are, but for a part that failed, read again next time.
+ */
 export function servedReaderOf(
 	env: ServedEnv,
 	deps: CrawlerDeps,
@@ -837,84 +1241,70 @@ export function servedReaderOf(
 ): ServedReader {
 	return async (window, zone) => {
 		const token = env.ACCOUNT_ANALYTICS_TOKEN;
-		const account = env.R2_SQL_ACCOUNT_ID;
+		const account = (env.R2_SQL_ACCOUNT_ID ?? "").trim().toLowerCase();
 		const dataset = env.PAGE_TALLIES_DATASET;
-		if (!token || !account || !dataset) {
+		const hosts = listOf(env.CLOUDFLARE_HOSTS).filter((host) => HOST.test(host));
+		if (!token || !ACCOUNT_ID.test(account)) {
 			return servedNone(
 				"not_configured",
-				"pages served are read with ACCOUNT_ANALYTICS_TOKEN (Account Analytics Read), R2_SQL_ACCOUNT_ID and PAGE_TALLIES_DATASET, the PAGE_TALLIES binding's dataset",
+				"pages served are read with ACCOUNT_ANALYTICS_TOKEN (Account Analytics Read) at R2_SQL_ACCOUNT_ID's account: a site's Worker's count from PAGE_TALLIES_DATASET, the PAGE_TALLIES binding's dataset, and Cloudflare's of the project's other `cloudflare_hosts`",
 			);
 		}
-		if (!ACCOUNT_ID.test(account) || !DATASET.test(dataset) || !PROJECT.test(project)) {
+		const workerReady = dataset !== undefined && DATASET.test(dataset) && PROJECT.test(project);
+		if (!workerReady && hosts.length === 0) {
 			return servedNone(
 				"not_configured",
-				"R2_SQL_ACCOUNT_ID, PAGE_TALLIES_DATASET or the project's id is not one",
+				"no counter of pages served is set: a site's Worker's needs PAGE_TALLIES_DATASET, the PAGE_TALLIES binding's dataset; Cloudflare's needs the hosts the project's site is served on, its PROJECTS entry's `cloudflare_hosts` (CLOUDFLARE_HOSTS where the deployment lists no projects)",
 			);
 		}
 		const tz = ZONE_NAME.test(zone) ? zone : "UTC";
 		const at = now();
-		const key = `web-served:${account}:${dataset}:${project}:${tz}:${window.from.getTime()}:${window.to.getTime()}`;
+		const key = `web-served:${account}:${dataset ?? ""}:${project}:${hosts.join(",")}:${tz}:${window.from.getTime()}:${window.to.getTime()}`;
 		const kept = (await deps.cache?.get(key)) as ServedRead | null | undefined;
 		if (kept) return kept;
 		const fetcher = deps.fetch ?? ((url: string, init: RequestInit) => fetch(url, init));
-		const where = `WHERE index1 = '${project}' AND timestamp >= toDateTime('${aeTime(window.from)}') AND timestamp < toDateTime('${aeTime(window.to)}')`;
-		const sql = async (text: string): Promise<Array<Record<string, unknown>>> => {
-			const response = await fetcher(
-				`https://api.cloudflare.com/client/v4/accounts/${account}/analytics_engine/sql`,
-				{ method: "POST", headers: { authorization: `Bearer ${token}` }, body: text },
-			);
-			if (!response.ok) throw new Error(`Analytics Engine answered ${response.status}`);
-			const body = (await response.json()) as { data?: unknown };
-			return Array.isArray(body.data) ? (body.data as Array<Record<string, unknown>>) : [];
-		};
-		const number = (value: unknown) => {
-			const n = Number(value);
-			return Number.isFinite(n) ? Math.round(n) : 0;
-		};
-		try {
-			const [days, paths, countries] = await Promise.all([
-				sql(
-					`SELECT toStartOfInterval(timestamp, INTERVAL '1' DAY, '${tz}') AS day, SUM(_sample_interval) AS pages FROM ${dataset} ${where} GROUP BY day ORDER BY day ASC`,
-				),
-				sql(
-					`SELECT blob1 AS host, blob2 AS path, SUM(_sample_interval) AS pages FROM ${dataset} ${where} GROUP BY host, path ORDER BY pages DESC LIMIT ${SERVED_ROWS}`,
-				),
-				sql(
-					`SELECT blob3 AS country, SUM(_sample_interval) AS pages FROM ${dataset} ${where} GROUP BY country ORDER BY pages DESC LIMIT ${SERVED_ROWS}`,
-				),
-			]);
-			const byDay = days.map((row) => ({
-				day: String(row.day ?? "").slice(0, 10),
-				pages: number(row.pages),
-			}));
-			const answer: ServedRead = {
-				status: "ok",
-				detail: null,
-				pages: byDay.reduce((all, row) => all + row.pages, 0),
-				days: byDay,
-				paths: paths.map((row) => ({
-					host: String(row.host ?? ""),
-					path: String(row.path ?? ""),
-					pages: number(row.pages),
-				})),
-				countries: countries.map((row) => ({
-					country: typeof row.country === "string" && row.country !== "" ? row.country : null,
-					pages: number(row.pages),
-				})),
-			};
-			if (deps.cache) {
-				await deps.cache.put(
-					key,
-					answer,
-					window.to.getTime() > at ? FRESH_SECONDS : SETTLED_SECONDS,
-				);
-			}
-			return answer;
-		} catch (error) {
-			return servedNone(
-				"unavailable",
-				`Analytics Engine was not read (${error instanceof Error ? error.message : "error"})`,
-			);
+		const [worker, cloudflare] = await Promise.all([
+			workerReady
+				? readWorkerServed({ account, dataset, project, token }, window, tz, fetcher)
+				: Promise.resolve(null),
+			hosts.length > 0
+				? readCloudflareServed({ account, hosts, token }, window, at, tz, fetcher, deps.isBotAgent)
+				: Promise.resolve(null),
+		]);
+		const workerCounted = worker?.status === "ok" ? worker.counted : counted();
+		// A host the site's Worker counted a page of is its alone; Cloudflare's count is of the rest.
+		const workerHosts = new Set(
+			[...workerCounted.days]
+				.filter(([, days]) => [...days.values()].some((n) => n > 0))
+				.map(([host]) => host),
+		);
+		const rest = hosts.filter((host) => !workerHosts.has(host));
+		const cloudflarePart: CloudflareServed | null =
+			cloudflare && rest.length > 0 ? { ...cloudflare.part, hosts: rest } : null;
+		const read = cloudflarePart?.status === "ok" || cloudflarePart?.status === "partial";
+		const served = servedOf(
+			workerCounted,
+			read && cloudflare ? cloudflare.counted : counted(),
+			read ? rest : [],
+		);
+		const failed = [
+			...(worker?.status === "unavailable" ? [worker.detail] : []),
+			...(cloudflarePart?.status === "unavailable" ? [cloudflarePart.detail ?? ""] : []),
+		];
+		const nothingRead = worker?.status !== "ok" && !read;
+		const status: ReadStatus = nothingRead
+			? "unavailable"
+			: failed.length > 0 || cloudflarePart?.status === "partial"
+				? "partial"
+				: "ok";
+		const detail =
+			[...failed, ...(cloudflarePart?.status === "partial" ? [cloudflarePart.detail ?? ""] : [])]
+				.filter(Boolean)
+				.join("; ") || null;
+		const answer: ServedRead = { status, detail, ...served, cloudflare: cloudflarePart };
+		if (deps.cache && failed.length === 0) {
+			await deps.cache.put(key, answer, window.to.getTime() > at ? FRESH_SECONDS : SETTLED_SECONDS);
 		}
+		return answer;
 	};
 }

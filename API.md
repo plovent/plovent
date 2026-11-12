@@ -11775,8 +11775,10 @@ what its visitors need.
 
 **Pages served, for everyone [built 2026-11-12].** What the analytics count
 falls short of what a site serves: a visitor who said no is counted no
-more, and one whose page runs no script never was. So a site's own server
-counts each page it serves as a plain number, whoever asked for it:
+more, and one whose page runs no script never was. So each page a site
+serves is counted as a plain number, whoever asked for it, by whichever of
+two counters sees it, chosen by host with nothing to set: the site's own
+Worker, or else Cloudflare, which serves it:
 
 - **Counted by `@plovent/worker`** (`servedPages`, on unless `false`, where
   the Worker has a way to the deployment): each page that is a page view
@@ -11801,19 +11803,49 @@ counts each page it serves as a plain number, whoever asked for it:
   `<name>_page_tallies` with `_` for the name's `-`: the example config's,
   and every install and update from /start. Unbound, a count is taken and
   kept nowhere.
+- **Or counted by Cloudflare, which serves the site [built 2026-11-12]**,
+  for each of the project's `cloudflare_hosts` whose pages no Worker
+  counted in the window: a static site's, a Pages project's, any served
+  without `@plovent/worker`'s count. A host the Worker counted any page of
+  in the window is its alone. Read from the account's
+  `httpRequestsAdaptiveGroups` (GraphQL Analytics API), the requests of
+  every zone of the account by host, with the analytics token's Account
+  Analytics Read alone: no zone's id and no zone's permission, as a zone's
+  own dataset would need. A page served is a `GET` from a real client
+  (`requestSource: "eyeball"`) answered 200 with HTML over HTTP/2 or
+  HTTP/3, as every current browser reaches Cloudflare and many scripts do
+  not (Python's and Node's own clients, unlike Go's or curl), by no bot
+  Cloudflare verified; and the user agents the project's
+  bot filter names a bot's, or none, are left out by name, read first by
+  user agent (the 500 most frequent). Cloudflare's account dataset gives
+  no other header and no network on its plans below Enterprise, so more
+  of the bots that pass for browsers are counted than the Worker counts:
+  on a small site, most of what it counts can be bots. Its counts are
+  Cloudflare's, adaptively sampled, kept at least 31 days on every plan,
+  as its `settings` say; a window reaching further is read from where it
+  keeps (`partial`).
 - **Asked as `web_served`** (`POST /v0/query`, `query:read`, never saved):
   `{"kind": "web_served", "window": {…}, "timezone": …}`, the window `-7d`
-  unless said. Read with Analytics Engine's SQL API, with
-  `ACCOUNT_ANALYTICS_TOKEN` (Account Analytics Read) at `R2_SQL_ACCOUNT_ID`,
-  from `PAGE_TALLIES_DATASET`, each count weighted by its
-  `_sample_interval`. Answers `results`: `status` (`ok`, `not_configured`
-  with what to set in `detail`, `unavailable` with why), `pages` in all,
-  `days` (`day`, `YYYY-MM-DD` in the zone, and `pages`), the 50 most served
-  `paths` (`host`, `path`, `pages`), and `countries` (`country`, null for
-  unknown, and `pages`); and `meta` (`window`, `timezone`). A single-page
-  app's own navigations, which its server never serves, are not among
-  them, and a page served from static assets without the Worker neither.
-- **Said in the privacy notice** where `PAGE_TALLIES` is bound: `consent`'s
+  unless said. The Worker's count is read with Analytics Engine's SQL API,
+  with `ACCOUNT_ANALYTICS_TOKEN` (Account Analytics Read) at
+  `R2_SQL_ACCOUNT_ID`, from `PAGE_TALLIES_DATASET`, each count weighted by
+  its `_sample_interval`; Cloudflare's with the same token, of the
+  project's `cloudflare_hosts`, and its hours placed in the zone's days.
+  Answers `results`: `status` (`ok`; `partial` where Cloudflare keeps less
+  of the window, or one counter could not be read, with why in `detail`;
+  `not_configured` with what to set; `unavailable` with why), `pages` in
+  all, `days` (`day`, `YYYY-MM-DD` in the zone, and `pages`), the 50 most
+  served `paths` (`host`, `path`, `pages`), `countries` (`country`, null
+  for unknown, and `pages`), `sources` (each host counted, `source`
+  `worker` or `cloudflare`, and its `pages`), and `cloudflare` (its
+  `status`, `detail`, the `hosts` it was read for, the part of the window
+  `read`, and `truncated`; null where the Worker counted every host the
+  project names); and `meta` (`window`, `timezone`). A single-page app's
+  own navigations, which its server never serves, are not among them. Kept
+  in the location's cache as answers are (§3.8), but for a counter that
+  could not be read.
+- **Said in the privacy notice** where `PAGE_TALLIES` is bound, or the
+  project names its hosts and the analytics token is set: `consent`'s
   paragraphs, and `facts.consent.pages_served`.
 
 **A page's beacon: `POST /posthog/v` [built 2026-11-11].** A page's views,

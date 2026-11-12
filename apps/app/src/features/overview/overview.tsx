@@ -115,11 +115,13 @@ function Overviewed() {
 }
 
 /**
- * Every page the site's own server served, counted as a plain number for
- * everyone, a visitor who said no among them (`web_served`): beside the
- * page views the analytics counted, so that their gap is seen. Only where
- * the deployment counts them and has some for the range; a single-page
- * app's own navigations, which its server never serves, are not among them.
+ * Every page the site served, counted as a plain number for everyone, a
+ * visitor who said no among them (`web_served`), by its own Worker or by
+ * Cloudflare, which serves it: beside the page views the analytics
+ * counted, so that their gap is seen. Only where the deployment counts
+ * them and has some for the range, a range older than Cloudflare keeps
+ * among them (`partial`); a single-page app's own navigations, which its
+ * server never serves, are not among them.
  */
 function ServedKpi() {
 	const project = useProject();
@@ -131,7 +133,8 @@ function ServedKpi() {
 		enabled: asks,
 	});
 	const results = data?.results;
-	if (!asks || !results || results.status !== "ok" || results.pages === 0) return null;
+	if (!asks || !results || (results.status !== "ok" && results.status !== "partial")) return null;
+	if (results.pages === 0) return null;
 	return <Kpi label="Pages served, everyone" value={formatCount(results.pages)} />;
 }
 

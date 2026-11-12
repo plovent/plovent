@@ -43,11 +43,12 @@
     // a minute, over INGEST_RATE_LIMIT and INGEST_CLIENT_RATE_LIMIT; each a
     // positive whole number, or false for none. And `bot_filter` over
     // BOT_FILTER (API.md §4.9).
-    // `cloudflare_zones`, the ids of the Cloudflare zones a site is served from
-    // (a zone's overview shows it), and `cloudflare_hosts` where a zone serves
-    // more than the site: what the AI bots report reads (API.md §5.49), each
-    // project's own. Without PROJECTS, CLOUDFLARE_ZONES and CLOUDFLARE_HOSTS,
-    // comma-separated.
+    // `cloudflare_hosts`, the hosts a site is served on: what is read of
+    // Cloudflare's own analytics of it, each project's own (pages served of a
+    // host no Worker counts, API.md §5.46; Core Web Vitals, §5.50; Turnstile,
+    // §4.9); and `cloudflare_zones`, the ids of the zones it is served from (a
+    // zone's overview shows it), for the AI bots report (§5.49). Without
+    // PROJECTS, CLOUDFLARE_HOSTS and CLOUDFLARE_ZONES, comma-separated.
     "PROJECTS": [{ "id": "default", "token": "{{project_token}}" }],
 
     // The parked products this deployment offers (API.md §3.12; ROADMAP.md,

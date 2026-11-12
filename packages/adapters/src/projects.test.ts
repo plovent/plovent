@@ -209,7 +209,12 @@ describe("StaticProjectRegistry", () => {
 		expect(refused({ cloudflare_zones: [zone], cloudflare_hosts: ["https://x.com"] })).toThrow(
 			"is not a host",
 		);
-		expect(refused({ cloudflare_hosts: ["x.com"] })).toThrow("names no zone");
+		// Hosts alone: the account's analytics are read by host, with no zone's id.
+		expect(
+			StaticProjectRegistry.fromVars({
+				PROJECTS: [{ ...SITES[0], cloudflare_hosts: ["x.com"] }],
+			}).byId("shop"),
+		).toMatchObject({ cloudflare_hosts: ["x.com"] });
 	});
 
 	it("takes each project's bot filter over the deployment's, and refuses one it doesn't know", async () => {

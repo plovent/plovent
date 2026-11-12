@@ -1,10 +1,11 @@
 /**
- * The `web_served` question (API.md §5.46): the pages a site's own server
- * served in a window, counted as plain numbers for everyone, a visitor who
- * said no among them, beside what the analytics counted. Read from the
- * deployment's `PAGE_TALLIES` dataset (`servedReaderOf`); nothing in it
- * tells one visitor from another, so it answers by page, day and country,
- * never by visitor.
+ * The `web_served` question (API.md §5.46): the pages a site served in a
+ * window, counted as plain numbers for everyone, a visitor who said no
+ * among them, beside what the analytics counted. Read by host from what
+ * counted it (`servedReaderOf`): the site's own Worker, into the
+ * deployment's `PAGE_TALLIES` dataset, or else Cloudflare, which serves
+ * it. Nothing in either tells one visitor from another, so it answers by
+ * page, day and country, never by visitor.
  */
 
 import type { ServedRead } from "./account-analytics.ts";
@@ -20,6 +21,8 @@ const UNREAD: ServedRead = {
 	days: [],
 	paths: [],
 	countries: [],
+	sources: [],
+	cloudflare: null,
 };
 
 export async function askWebServed(

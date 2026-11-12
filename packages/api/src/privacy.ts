@@ -284,7 +284,7 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 			"Your answer is kept in a cookie of its own, so that you are not asked again.",
 			...(facts.pages_served
 				? [
-						"Whatever you answer, the site's own server counts the pages it sends you, as plain numbers by page, day and country, so that the site knows how many pages it served. Nothing that tells you apart is kept with them: no id, no address and nothing about your browser or device.",
+						"Whatever you answer, the pages the site sends you are counted, by its own server or by Cloudflare, which serves it, as plain numbers by page, day and country, so that the site knows how many pages it served. Nothing that tells you apart is kept with them: no id, no address and nothing about your browser or device.",
 					]
 				: []),
 		],

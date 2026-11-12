@@ -117,6 +117,7 @@ import {
 	type RateLimitBinding,
 	type ServedPage,
 	shareLimiter,
+	userAgentReason,
 } from "@plovent/edge";
 import { GroupDO, GroupLayer, type GroupStream, groupCell, groupProperties } from "@plovent/group";
 import { r2ObjectStore, RestCatalog, tableFiles } from "@plovent/iceberg";
@@ -2681,7 +2682,10 @@ function privacyFactsOf(env: Env, project: string, records: boolean): PrivacyFac
 		heatmaps: settings.heatmaps_opt_in === true && env.HEATMAPS !== undefined,
 		dead_clicks: settings.capture_dead_clicks === true,
 		cookieless: env.COOKIELESS !== undefined,
-		pages_served: env.PAGE_TALLIES !== undefined,
+		// Counted by the site's Worker into PAGE_TALLIES, or read of Cloudflare for the hosts named.
+		pages_served:
+			env.PAGE_TALLIES !== undefined ||
+			(Boolean(env.ACCOUNT_ANALYTICS_TOKEN) && (entry?.cloudflare_hosts ?? []).length > 0),
 		events_retention_days: entry?.events_retention_days ?? null,
 		heatmaps_retention_days: daysOf(env.HEATMAPS_RETENTION_DAYS, HEATMAPS_RETENTION_DAYS),
 		location: env.DATA_LOCATION?.trim() || null,
@@ -2928,8 +2932,13 @@ const worker = {
 			definitionCache: cacheApiEndpointCache(caches.default),
 			// What PostHog's SDKs fetch prompts by, a minute (API.md §5.42).
 			promptCache: cacheApiEndpointCache(caches.default),
-			// What Cloudflare said of AI bots' requests, as long as an answer keeps (API.md §5.49).
-			crawlers: { cache: cacheApiEndpointCache(caches.default) },
+			// What Cloudflare said of AI bots' requests, as long as an answer keeps (API.md §5.49);
+			// and the bots' user agents, as the bot filter reads them, left out of the pages it
+			// counted served (§5.46): a browser always names itself.
+			crawlers: {
+				cache: cacheApiEndpointCache(caches.default),
+				isBotAgent: (agent) => agent.trim() === "" || userAgentReason(agent) !== null,
+			},
 			// What a share link shows, a minute; its views held to their rates (§5.47).
 			shareCache: cacheApiEndpointCache(caches.default),
 			...(env.INGEST_RATE ? { shareLimiter: shareLimiter(env.INGEST_RATE) } : {}),

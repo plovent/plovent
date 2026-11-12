@@ -2613,8 +2613,9 @@ export const AiEvaluationSummary = v.strictObject({
 });
 
 /**
- * The pages a site's own server served (§5.46): plain numbers, for
- * everyone, by day, page and country, from the deployment's `PAGE_TALLIES`.
+ * The pages a site served (§5.46): plain numbers, for everyone, by day,
+ * page and country, each host's from its own Worker's count in the
+ * deployment's `PAGE_TALLIES`, or else Cloudflare's, which serves it.
  */
 export const WebServed = v.strictObject({
 	kind: v.literal("web_served"),
@@ -7435,6 +7436,32 @@ export const WebServedAnswer = v.object({
 			days: v.array(v.object({ day: v.string(), pages: v.number() })),
 			paths: v.array(v.object({ host: v.string(), path: v.string(), pages: v.number() })),
 			countries: v.array(v.object({ country: v.nullable(v.string()), pages: v.number() })),
+			sources: v.pipe(
+				v.array(
+					v.object({
+						host: v.string(),
+						source: v.picklist(["worker", "cloudflare"]),
+						pages: v.number(),
+					}),
+				),
+				v.description(
+					"Each host counted, and by what: `worker`, the site's own Worker, for a host it counted a page of in the window; `cloudflare`, Cloudflare's own count, for each of the project's other `cloudflare_hosts`",
+				),
+			),
+			cloudflare: v.pipe(
+				v.nullable(
+					v.object({
+						status: v.picklist(["ok", "partial", "not_configured", "unavailable"]),
+						detail: v.nullable(v.string()),
+						hosts: v.array(v.string()),
+						read: v.nullable(v.object({ from: v.number(), to: v.number() })),
+						truncated: v.boolean(),
+					}),
+				),
+				v.description(
+					"Cloudflare's part: the hosts it was read for, what of the window it keeps, and why it was not read; null where every host the project names was counted by its Worker",
+				),
+			),
 		}),
 	),
 	meta: v.object({

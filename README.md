@@ -252,7 +252,7 @@ pnpm --filter @plovent/auth exec wrangler secret bulk ../../infra/.env.my-ploven
 | `ERASURE_TOKEN` | edge-self | The daily job's report of the erasures it did (API.md §8) |
 | `ENCRYPTION_KEY` | edge-self | 32 random bytes in base64, which seal destinations' secrets and integrations' keys (`packages/secrets`) |
 | `MCP_STATE_SECRET` | edge-self | Signs change requests' state at `/v0/mcp`; `ADMIN_TOKEN` does until it is set (API.md §5.45) |
-| `ACCOUNT_ANALYTICS_TOKEN` | edge-self, optional | A Cloudflare API token with Account Analytics Read, with which the health check counts the rows Pipelines dropped (API.md §4.8); and with Analytics Read on the zones the projects name in `cloudflare_zones`, the requests AI bots made of them (API.md §5.49) |
+| `ACCOUNT_ANALYTICS_TOKEN` | edge-self, optional | A Cloudflare API token with Account Analytics Read, with which the health check counts the rows Pipelines dropped (API.md §4.8), and pages served are read, a site's Worker's count and Cloudflare's of the hosts the projects name in `cloudflare_hosts` that no Worker counts (API.md §5.46); and with Analytics Read on the zones the projects name in `cloudflare_zones`, the requests AI bots made of them (API.md §5.49) |
 | `BETTER_AUTH_SECRET` | auth | 32 random bytes or more: Better Auth's own |
 
 `wrangler secret bulk` makes a Worker, empty, where there is none yet (in a

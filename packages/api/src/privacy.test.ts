@@ -244,7 +244,7 @@ describe("the privacy notice", () => {
 		const consent = answer.sections.find(({ id }) => id === "consent")?.paragraphs.join("\n");
 		expect(consent).toContain("If you decline, nothing more is collected.");
 		expect(consent).toContain(
-			"Whatever you answer, the site's own server counts the pages it sends you",
+			"Whatever you answer, the pages the site sends you are counted, by its own server or by Cloudflare, which serves it",
 		);
 		expect(answer.facts.consent).toMatchObject({ pages_served: true });
 		expect(consent).toContain("If your browser sends Global Privacy Control, you are not asked");

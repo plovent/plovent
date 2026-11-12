@@ -79,6 +79,13 @@ export interface CrawlerDeps {
 	fetch?: Fetcher;
 	/** Where a location keeps what was read: the Cache API. Without it, every question asks. */
 	cache?: EndpointCache;
+	/**
+	 * Whether a user agent is a bot's, as the deployment's bot filter reads
+	 * one (`userAgentReason` in `@plovent/edge`): pages served that Cloudflare
+	 * counted are read without them (API.md §5.46). Without it, only
+	 * Cloudflare's verified bots are left out.
+	 */
+	isBotAgent?: (userAgent: string) => boolean;
 }
 
 /** What the reader needs of the deployment's vars. */

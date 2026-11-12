@@ -43,6 +43,7 @@ A static site, with no Worker of its own, takes `capture: "beacon"` with
 which the person serves from /start ("Serve capture from your domain"), for
 the project `PLOVENT_PROJECT_TOKEN` names. A site with no build step takes
 the beacon's tag, `<script defer src="/_p/beacon.js" data-token="phc_…">`.
+Its pages served are Cloudflare's count, where the project names its hosts.
 
 Two whole sites ship with this skill, installed as it says: copy from them,
 and compare the site against them when something does not work. Plovent's
