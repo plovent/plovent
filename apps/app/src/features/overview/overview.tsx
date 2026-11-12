@@ -135,7 +135,37 @@ function ServedKpi() {
 	const results = data?.results;
 	if (!asks || !results || (results.status !== "ok" && results.status !== "partial")) return null;
 	if (results.pages === 0) return null;
-	return <Kpi label="Pages served, everyone" value={formatCount(results.pages)} />;
+	return (
+		<Kpi
+			label="Pages served, everyone"
+			value={formatCount(results.pages)}
+			note={servedNote(results.sources)}
+		/>
+	);
+}
+
+/**
+ * Where the pages served were counted, said under the number: Cloudflare's
+ * count, for a site no Worker counts, leaves in the bots that pass for
+ * browsers, which a Worker's screen reads from headers Cloudflare's count
+ * doesn't keep. Each host's counter and pages in the tooltip.
+ */
+function servedNote(
+	sources: ReadonlyArray<{ host: string; source: "worker" | "cloudflare"; pages: number }>,
+): { text: string; title: string } {
+	const title = sources
+		.map(
+			(one) =>
+				`${one.host}: ${formatCount(one.pages)}, ${one.source === "worker" ? "the site's Worker" : "Cloudflare"}`,
+		)
+		.join("\n");
+	const cloudflare = sources.filter((one) => one.source === "cloudflare" && one.pages > 0).length;
+	if (cloudflare === 0) return { text: "Counted by the site's Worker", title };
+	const text =
+		cloudflare === sources.filter((one) => one.pages > 0).length
+			? "Cloudflare's count, bots posing as browsers included"
+			: "Partly Cloudflare's count, bots posing as browsers included";
+	return { text, title };
 }
 
 function KpiPlaceholders() {

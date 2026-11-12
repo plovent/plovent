@@ -51,11 +51,14 @@ export function Kpi({
 	change,
 	increaseIsBad,
 	against,
+	note,
 	selected,
 	onSelect,
 }: {
 	label: string;
 	value: ReactNode;
+	/** What the number is, where its label can't say: where it came from, what it leaves in. */
+	note?: { text: string; title?: string };
 	/** Whether the chart below shows it, where it can. */
 	selected?: boolean;
 	/** Charts it, where it can be charted: the card is then a button. */
@@ -93,6 +96,11 @@ export function Kpi({
 								{Math.abs(change)}%<span className="sr-only"> against {against}</span>
 							</>
 						)}
+					</span>
+				)}
+				{note && (
+					<span className="text-sm text-kumo-subtle" title={note.title}>
+						{note.text}
 					</span>
 				)}
 			</LayerCard.Primary>
