@@ -31,7 +31,8 @@ describe("a carried visit", () => {
 		const token = await sealCarry(k, "default", { hash: "abc123", held: [] });
 		expect(await openCarry(k, "app", token)).toBeNull();
 		expect(await openCarry(key(), "default", token)).toBeNull();
-		const flipped = `${token.slice(0, -2)}${token.endsWith("A") ? "B" : "A"}${token.slice(-1)}`;
+		// The character flipped is the one replaced: one already an "A" became itself, 1 run in 64.
+		const flipped = `${token.slice(0, -2)}${token.at(-2) === "A" ? "B" : "A"}${token.slice(-1)}`;
 		expect(await openCarry(k, "default", flipped)).toBeNull();
 		for (const junk of ["", "c2.", "c2.!!!", "c1.abc", "v1.abc", "not a token"]) {
 			expect(await openCarry(k, "default", junk)).toBeNull();
