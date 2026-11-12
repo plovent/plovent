@@ -23,8 +23,9 @@
  * as the client reads none while capture is cookieless.
  *
  * And what a page's beacon (`@plovent/browser/beacon`) reports, read for the
- * server that records its views (`readBeacon`): the site's own, or the
- * deployment; the page's own screen, viewport and time zone among it.
+ * server that records its views and the site's own events (`readBeacon`):
+ * the site's own, or the deployment; the page's own screen, viewport and
+ * time zone among it.
  */
 
 import { CAMPAIGN_PARAMS } from "./event-properties.ts";
@@ -128,14 +129,24 @@ export function pageViewProperties(page: PageRequest): Record<string, unknown> {
 	return properties;
 }
 
-/** The most of a page's beacon a server reads: its page's URL, referrer and title are no more. */
+/** The most of a page's beacon a server reads: its page's URL, referrer, title and an event's properties are no more. */
 export const BEACON_MAX_BYTES = 16_384;
 
 /** The longest title a beacon's view keeps. */
 const TITLE_MAX = 1000;
 
-/** A page's view as its beacon reports it (`@plovent/browser/beacon`), read by the server that records it. */
+/** A page's view, or an event of its own, as its beacon reports it (`@plovent/browser/beacon`), read by the server that records it. */
 export interface BeaconView {
+	/** The site's own event the beacon reports: undefined for the page's view, a `$pageview`. */
+	readonly event: string | undefined;
+	/**
+	 * The event's properties, as the page named them: strings, finite
+	 * numbers, booleans and null; none whose name starts with `$`, which are
+	 * the deployment's. Empty for a view.
+	 */
+	readonly properties: Readonly<Record<string, string | number | boolean | null>>;
+	/** The beacon's own id for what it sent, the same in a retry of it: the event's uuid. */
+	readonly id: string | undefined;
 	/**
 	 * The project's token, where the beacon names one (its script tag's
 	 * `data-token`): what a server taking several projects' views goes by. A
@@ -166,10 +177,42 @@ const TOKEN = /^[\x21-\x7e]{1,200}$/u;
 /** An IANA time zone's name, as `Intl` gives one: `Europe/Paris`, `America/Argentina/Buenos_Aires`, `UTC`. */
 const TIME_ZONE = /^[A-Za-z0-9_+\-/]{1,64}$/u;
 
+/** An event's id, as a beacon sends one: a UUID, read in lower case. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+
+/** The longest name a site's own event, or one of its properties, may have. */
+const NAME_MAX = 200;
+
+/** A site's own event's name: not empty, not too long, and not the deployment's (`$`). */
+const ownName = (name: unknown): name is string =>
+	typeof name === "string" && name !== "" && name.length <= NAME_MAX && !name.startsWith("$");
+
+/** An event's properties as a beacon names them, kept where each is a plain value under a name of the site's own. */
+function ownProperties(value: unknown): Record<string, string | number | boolean | null> {
+	const kept: Record<string, string | number | boolean | null> = {};
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return kept;
+	for (const [name, property] of Object.entries(value)) {
+		if (!ownName(name)) continue;
+		if (
+			property === null ||
+			typeof property === "string" ||
+			typeof property === "boolean" ||
+			(typeof property === "number" && Number.isFinite(property))
+		) {
+			kept[name] = property;
+		}
+	}
+	return kept;
+}
+
 /**
  * A beacon's body, as `pageviewBeacon` sends it, read: undefined for one
- * that is no beacon's, whose page is no http or https URL. What else it
- * says that is not what it should be is left out.
+ * that is no beacon's, whose page is no http or https URL, or whose event
+ * has a name no site's own event may have (empty, longer than 200, or
+ * starting with `$`, which are the deployment's). What else it says that is
+ * not what it should be is left out: an id that is no UUID, and a property
+ * whose name starts with `$` or that is not a string, finite number,
+ * boolean or null.
  */
 export function readBeacon(text: string): BeaconView | undefined {
 	let body: Record<string, unknown>;
@@ -184,6 +227,9 @@ export function readBeacon(text: string): BeaconView | undefined {
 		return undefined;
 	}
 	if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+	if (body.e !== undefined && !ownName(body.e)) return undefined;
+	const event = body.e as string | undefined;
+	const id = typeof body.i === "string" ? body.i.toLowerCase() : undefined;
 	const measured: Record<string, number> = {};
 	const [screenWidth, screenHeight] = Array.isArray(body.s) ? (body.s as unknown[]) : [];
 	const [viewportWidth, viewportHeight] = Array.isArray(body.v) ? (body.v as unknown[]) : [];
@@ -197,6 +243,9 @@ export function readBeacon(text: string): BeaconView | undefined {
 		if (measure !== undefined) measured[name] = measure;
 	}
 	return {
+		event,
+		properties: event === undefined ? {} : ownProperties(body.p),
+		id: id !== undefined && UUID.test(id) ? id : undefined,
 		token: typeof body.k === "string" && TOKEN.test(body.k) ? body.k : undefined,
 		url,
 		referrer: typeof body.r === "string" ? body.r : "",

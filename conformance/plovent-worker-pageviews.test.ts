@@ -242,7 +242,7 @@ describe("a static site's page views, through the capture Worker on its domain",
 		expect(served.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
 		const script = await served.text();
 		expect(script).toContain("currentScript");
-		expect(script).toContain("sendBeacon");
+		expect(script).toContain("keepalive");
 	});
 
 	it("counts each view the tag's beacon reports, for the project its tag names, as the browser library's visitor", async () => {

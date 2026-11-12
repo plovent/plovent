@@ -299,7 +299,7 @@ describe("an Astro site that wants its page views alone", () => {
 		};
 		const client = await read("client");
 		expect(client).toContain("/_p/v");
-		expect(client).toContain("sendBeacon");
+		expect(client).toContain("keepalive");
 		expect(client).not.toContain("plovent-browser");
 		// Each view names the project, for a site whose views the deployment records.
 		expect(client).toContain(PROJECT_TOKEN);

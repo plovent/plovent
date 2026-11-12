@@ -1,11 +1,11 @@
 /**
- * `@plovent/browser/beacon`: a page's views, and nothing else, reported to
- * the site's own server (`@plovent/worker`'s `pageviews: "beacon"`), or to
- * the deployment, as its `/posthog/v`, which a site serves from its own
- * domain as `/_p/v` (the capture Worker "Serve capture from your domain" on
- * /start puts there, or a proxy); either records each as a cookieless
- * `$pageview`. Under a kilobyte, for a site that wants its web analytics and
- * no more: no client, no storage, no cookie, no id of any kind. The server
+ * `@plovent/browser/beacon`: a page's views and its own events, and nothing
+ * else, reported to the site's own server (`@plovent/worker`'s `pageviews`),
+ * or to the deployment, as its `/posthog/v`, which a site serves from its
+ * own domain as `/_p/v` (the capture Worker "Serve capture from your domain"
+ * on /start puts there, or a proxy); either records each as a cookieless
+ * event. Under a kilobyte, for a site that wants its web analytics and no
+ * more: no client, no storage, no cookie, no id of any kind. The server
  * works out who the visitor is for the day from their address and user
  * agent, as for the browser library's cookieless events.
  *
@@ -18,11 +18,22 @@
  * - when the page is shown again from the back-forward cache (`pageshow`),
  *   which asks the server for nothing.
  *
+ * An event of the site's own is reported by `capture`, or by a click on an
+ * element, or inside one, that names it: `data-plovent-event="signup"`, its
+ * properties from its `data-plovent-prop-*` attributes
+ * (`data-plovent-prop-plan="pro"` is `plan: "pro"`). A name may not start
+ * with `$`, nor a property's, which the server refuses and leaves out.
+ *
  * Each names the page's URL, its referrer (`document.referrer`, which a
  * single-page app's own navigations keep, as the web context's tab does),
- * its title, the browser's time zone, the screen and viewport, and the
- * project's token where one is given, sent with `navigator.sendBeacon`,
- * else a `keepalive` fetch. A browser driven by automation
+ * its title, the browser's time zone, the screen and viewport, the
+ * project's token where one is given, and an id of its own, sent with a
+ * `keepalive` fetch, the site's own cookies with it where it goes to the
+ * site (a consent cookie its server reads), none elsewhere. A send that
+ * fails, or that the server could not take (a 5xx or 429), is sent once
+ * more a few seconds later while the page is open, under the same id, so
+ * the deployment counts it once. Nothing is kept for later: what has not
+ * gone when the page closes is lost. A browser driven by automation
  * (`navigator.webdriver`) reports nothing, as the browser library's bot
  * filter sends nothing for it.
  */
@@ -38,12 +49,40 @@ export interface BeaconOptions {
 	readonly token?: string | undefined;
 }
 
+/** An event of the site's own: its name, and its properties. */
+interface Own {
+	readonly e: string;
+	readonly p?: Readonly<Record<string, unknown>> | undefined;
+}
+
 /** How long after a single-page app's navigation its view is reported, so its new title is read. */
 const SETTLE_MS = 100;
 
+/** How long after a failed send it is sent again, once. */
+const RETRY_MS = 3_000;
+
+/** The attribute that names a click's event, and the prefix its properties' attributes share. */
+const EVENT_ATTRIBUTE = "data-plovent-event";
+const PROPERTY_PREFIX = "data-plovent-prop-";
+
+/** What the page's beacon sends with: the one started, while it runs. */
+let sending: ((own?: Own) => void) | undefined;
+
+/**
+ * Reports an event of the site's own, as the page's beacon reports its
+ * views: once, cookieless, with the page it happened on. A name starting
+ * with `$` is the deployment's, and refused; a property whose name does,
+ * left out, as is one that is not a string, number, boolean or null.
+ * Nothing happens where no beacon runs.
+ */
+export function capture(event: string, properties?: Readonly<Record<string, unknown>>): void {
+	sending?.({ e: event, p: properties });
+}
+
 /**
  * Reports the page's views to the site's own server, from now until the
- * returned function is called. Does nothing outside a browser.
+ * returned function is called, and what `capture` and its clicks name.
+ * Does nothing outside a browser.
  */
 export function pageviewBeacon(options: BeaconOptions = {}): () => void {
 	const path = options.path ?? "/_p/v";
@@ -53,11 +92,13 @@ export function pageviewBeacon(options: BeaconOptions = {}): () => void {
 	let reported: string | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
-	const report = (): void => {
-		if (reported === location.pathname) return;
-		reported = location.pathname;
+	const send = (own?: Own): void => {
+		// One id for the send and its retry, for the deployment to count once: none outside a secure page.
+		const id = page.crypto?.randomUUID?.();
 		// What is undefined, a token not given, JSON leaves out.
 		const body = JSON.stringify({
+			...own,
+			i: id,
 			k: options.token,
 			u: location.href,
 			r: document.referrer,
@@ -66,14 +107,21 @@ export function pageviewBeacon(options: BeaconOptions = {}): () => void {
 			s: [page.screen.width, page.screen.height],
 			v: [page.innerWidth, page.innerHeight],
 		});
-		try {
-			if (page.navigator.sendBeacon?.(path, body)) return;
-		} catch {
-			// A beacon refused: a fetch, then.
-		}
-		void fetch(path, { method: "POST", body, keepalive: true, credentials: "omit" }).catch(
-			() => {},
-		);
+		// The site's cookies only where it goes to the site's own server, which reads a consent cookie.
+		const post = (): Promise<void> =>
+			fetch(path, { method: "POST", body, keepalive: true, credentials: "same-origin" }).then(
+				(answer) => {
+					if (answer.status > 499 || answer.status === 429) throw answer;
+				},
+			);
+		post().catch(() => {
+			if (id) setTimeout(() => post().catch(() => {}), RETRY_MS);
+		});
+	};
+	const report = (): void => {
+		if (reported === location.pathname) return;
+		reported = location.pathname;
+		send();
 	};
 	const later = (): void => {
 		clearTimeout(timer);
@@ -83,6 +131,18 @@ export function pageviewBeacon(options: BeaconOptions = {}): () => void {
 		if (!event.persisted) return;
 		reported = undefined;
 		report();
+	};
+	const clicked = (event: Event): void => {
+		const named = (event.target as Element | null)?.closest?.(`[${EVENT_ATTRIBUTE}]`);
+		const name = named?.getAttribute(EVENT_ATTRIBUTE);
+		if (!named || !name) return;
+		const properties: Record<string, string> = {};
+		for (const { name: attribute, value } of named.attributes) {
+			if (attribute.startsWith(PROPERTY_PREFIX)) {
+				properties[attribute.slice(PROPERTY_PREFIX.length)] = value;
+			}
+		}
+		send({ e: name, p: properties });
 	};
 
 	const push = history.pushState;
@@ -99,6 +159,9 @@ export function pageviewBeacon(options: BeaconOptions = {}): () => void {
 	history.replaceState = replaced;
 	page.addEventListener("popstate", later);
 	page.addEventListener("pageshow", restored);
+	// Before the page's own handlers, so a click that leaves the page, or stops there, still says so.
+	document.addEventListener("click", clicked, true);
+	sending = send;
 	const prerendering = (document as { prerendering?: boolean }).prerendering === true;
 	if (prerendering) {
 		document.addEventListener("prerenderingchange", report, { once: true });
@@ -113,6 +176,8 @@ export function pageviewBeacon(options: BeaconOptions = {}): () => void {
 		if (history.replaceState === replaced) history.replaceState = replace;
 		page.removeEventListener("popstate", later);
 		page.removeEventListener("pageshow", restored);
+		document.removeEventListener("click", clicked, true);
 		document.removeEventListener("prerenderingchange", report);
+		if (sending === send) sending = undefined;
 	};
 }

@@ -36,7 +36,12 @@ The first release.
 - **A page-view beacon** (`./beacon`, `pageviewBeacon`), under a kilobyte: a page's views, and
   nothing else, reported to the site's own server, single-page navigations and the back-forward
   cache included; or, with the project's `token`, to the deployment, for a site with no server
-  of its own. Each names the browser's time zone. Its own script tag,
+  of its own. Each names the browser's time zone. The site's own events go the same way,
+  cookieless: `capture(name, properties)` (the tag's `window.plovent.capture`, with a stub for
+  calls made before it loads), or a click on an element carrying `data-plovent-event` and its
+  `data-plovent-prop-*`; a name or property starting with `$` is the deployment's. Each send
+  that fails, or that the server could not take, goes once more under the same id, which the
+  deployment counts once. Its own script tag,
   `dist/plovent-beacon.min.js` (`<script defer src="/_p/beacon.js" data-token="phc_…">`), and
   that script as text for a server to serve (`./beacon-script`); `readBeacon` and `oneSite` in
   `./page-view`, for the server that records its views.

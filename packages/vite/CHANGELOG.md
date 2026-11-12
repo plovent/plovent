@@ -20,6 +20,7 @@ The first release.
   single-page app's own navigations included) and `capture: "server"` (no script at all), each
   view recorded cookieless by the site's own server, with no browser library in the page; or, for
   a static site with `capture: "beacon"`, by the deployment at the domain's `/_p`, for the
-  project the beacon names.
+  project the beacon names. `capture` from `virtual:plovent/client` sends an event of the
+  site's own in every mode: through the client, or with `capture: "beacon"`, the beacon.
 - **Replay's entry loads only where the project records sessions** (`@plovent/browser/on-demand`):
   about 4 KB gzipped less at page load for a project that records none.

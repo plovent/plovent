@@ -170,6 +170,9 @@ describe("a page's beacon, as the server that records it reads it", () => {
 			}),
 		);
 		expect(view).toEqual({
+			event: undefined,
+			properties: {},
+			id: undefined,
 			token: "phc_shop",
 			url: new URL(URL_WITH_CAMPAIGN),
 			referrer: GOOGLE_REFERRER,
@@ -221,6 +224,52 @@ describe("a page's beacon, as the server that records it reads it", () => {
 			expect(readBeacon(text)).toBeUndefined();
 		}
 		expect(BEACON_MAX_BYTES).toBe(16_384);
+	});
+
+	it("reads an event of the site's own: its name, its plain properties under names of the site's own, and its id", () => {
+		const view = readBeacon(
+			sent({
+				e: "signup",
+				p: {
+					plan: "pro",
+					seats: 3,
+					trial: false,
+					coupon: null,
+					$set: { email: "a@b.example" },
+					$current_url: "https://elsewhere.example/",
+					nested: { a: 1 },
+					list: [1, 2],
+					[`k${"x".repeat(200)}`]: "too long a name",
+				},
+				i: "0192F0C4-7A1B-4C3D-8E9F-A0B1C2D3E4F5",
+				u: "https://shop.example.com/pricing",
+			}),
+		);
+		expect(view).toMatchObject({
+			event: "signup",
+			properties: { plan: "pro", seats: 3, trial: false, coupon: null },
+			id: "0192f0c4-7a1b-4c3d-8e9f-a0b1c2d3e4f5",
+		});
+		expect(Object.keys(view?.properties ?? {})).toEqual(["plan", "seats", "trial", "coupon"]);
+	});
+
+	it("reads a view's properties as none, and an id that is no UUID as none", () => {
+		const view = readBeacon(
+			sent({ p: { plan: "pro" }, i: "not-a-uuid", u: "https://shop.example.com/" }),
+		);
+		expect(view).toMatchObject({ event: undefined, properties: {}, id: undefined });
+		expect(
+			readBeacon(sent({ e: "signup", p: "plan=pro", u: "https://shop.example.com/" }))?.properties,
+		).toEqual({});
+	});
+
+	it("is no beacon whose event has a name the site's own may not: empty, too long, the deployment's, or none", () => {
+		for (const e of ["", "$pageview", "$identify", "$exception", "x".repeat(201), 7, null, {}]) {
+			expect(readBeacon(sent({ e, u: "https://shop.example.com/" }))).toBeUndefined();
+		}
+		expect(
+			readBeacon(sent({ e: "x".repeat(200), u: "https://shop.example.com/" }))?.event,
+		).toHaveLength(200);
 	});
 
 	it("holds a page and where it reported to to one site: the same host, but for www.", () => {

@@ -17,5 +17,7 @@ The first release.
   recorded by the site's own server and sent to the deployment as first-party capture goes, as
   the page's own beacon of under a kilobyte reports it (`"beacon"`), only from a page of the site
   (its `Origin`) and named `$lib: "plovent-beacon"`, or as each page is served, with no script at
-  all (`"requests"`), which answers a beacon and drops it rather than pass it on to be counted
-  again.
+  all (`"requests"`), which answers a beacon's view and drops it rather than pass it on to be
+  counted again. Either way the beacon's own events (`capture`, a click's `data-plovent-event`)
+  are recorded under their names, their properties beside the page's, the beacon's id their
+  uuid.

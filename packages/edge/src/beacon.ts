@@ -13,7 +13,10 @@
  * serves (`@plovent/worker`'s `pageviews`), as a batch sent to `/batch/`:
  * cookieless, its visitor and session worked out from their address and user
  * agent; with the page, referrer, campaign and browser (`pageViewProperties`)
- * and what only the page measured; and for the project the beacon names.
+ * and what only the page measured; and for the project the beacon names. An
+ * event of the site's own (`capture`, a click's `data-plovent-event`) goes
+ * the same way under its own name, its properties beside the page's, and the
+ * beacon's id as its uuid, so a retry of it is dropped as a copy.
  */
 
 import { beaconScript } from "@plovent/browser/beacon-script";
@@ -74,11 +77,12 @@ function originHost(origin: string): string | undefined {
 }
 
 /**
- * A page's beacon as the batch its view is ingested as: the request, its
- * visitor's headers and place kept, its body that batch; or the answer for
- * what is none. Refused, 400: what is no beacon, one longer than a beacon
- * is, one that names no project, and one a page of another site sent (its
- * `Origin`, which a page cannot change, not the page's or `www.` the other).
+ * A page's beacon as the batch its view, or its event, is ingested as: the
+ * request, its visitor's headers and place kept, its body that batch; or the
+ * answer for what is none. Refused, 400: what is no beacon (an event named
+ * as the deployment's own among it), one longer than a beacon is, one that
+ * names no project, and one a page of another site sent (its `Origin`,
+ * which a page cannot change, not the page's or `www.` the other).
  */
 export async function beaconBatch(request: Request): Promise<Request | Response> {
 	if (request.method !== "POST") return errorResponse(request, 405, "Method not allowed");
@@ -102,6 +106,7 @@ export async function beaconBatch(request: Request): Promise<Request | Response>
 			title: view.title,
 		}),
 		...view.measured,
+		...view.properties,
 		$lib: BEACON_LIBRARY,
 		$cookieless_mode: true,
 		$process_person_profile: false,
@@ -115,7 +120,14 @@ export async function beaconBatch(request: Request): Promise<Request | Response>
 		headers,
 		body: JSON.stringify({
 			api_key: view.token,
-			batch: [{ event: "$pageview", distinct_id: COOKIELESS_SENTINEL, properties }],
+			batch: [
+				{
+					event: view.event ?? "$pageview",
+					distinct_id: COOKIELESS_SENTINEL,
+					...(view.id ? { uuid: view.id } : {}),
+					properties,
+				},
+			],
 		}),
 	});
 }

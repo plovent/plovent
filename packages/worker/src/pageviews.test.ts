@@ -458,6 +458,85 @@ describe("a page's view reported by its beacon", () => {
 		expect(views()).toHaveLength(0);
 	});
 
+	it("records an event of the site's own under its name, its properties beside the page's, the beacon's id its uuid", async () => {
+		const { fetch, views } = deployment();
+		const id = "0192f0c4-7a1b-4c3d-8e9f-a0b1c2d3e4f5";
+		const response = await handle(
+			beacon({
+				e: "signup",
+				p: { plan: "pro", $set: { email: "a@b.example" } },
+				i: id,
+				u: "https://shop.example.com/pricing",
+				t: "Pricing",
+			}),
+			() => html(),
+			options(fetch),
+		);
+		expect(response.status).toBe(204);
+		await settle();
+		const body = (await views()[0]?.json()) as {
+			batch: Array<{ event: string; uuid: string; properties: Record<string, unknown> }>;
+		};
+		expect(body.batch[0]).toMatchObject({ event: "signup", uuid: id });
+		expect(body.batch[0]?.properties).toMatchObject({
+			plan: "pro",
+			$pathname: "/pricing",
+			$lib: "plovent-beacon",
+			$cookieless_mode: true,
+		});
+		expect(body.batch[0]?.properties).not.toHaveProperty("$set");
+	});
+
+	it("records the site's own events where every page served is counted, and drops only the views", async () => {
+		const { fetch, views } = deployment();
+		const requests = { ...options(fetch), pageviews: "requests" as const };
+		const viewed = await handle(beacon({ u: "https://shop.example.com/" }), () => html(), requests);
+		const signedUp = await handle(
+			beacon({ e: "signup", u: "https://shop.example.com/" }),
+			() => html(),
+			requests,
+		);
+		expect([viewed.status, signedUp.status]).toEqual([204, 204]);
+		await settle();
+		const recorded = await Promise.all(
+			views().map(
+				async (view) =>
+					((await view.json()) as { batch: Array<{ event: string }> }).batch[0]?.event,
+			),
+		);
+		expect(recorded).toEqual(["signup"]);
+		// Another site's page is refused still, the view a request recorded or not.
+		const elsewhere = await handle(
+			beacon({ e: "signup", u: "https://evil.example/" }),
+			() => html(),
+			requests,
+		);
+		expect(elsewhere.status).toBe(400);
+	});
+
+	it("records no event of a visitor whose consent cookie says no, where the site handles consent", async () => {
+		const { fetch, views } = deployment();
+		const said = beacon({ e: "signup", u: "https://shop.example.com/" }, undefined, {
+			cookie: `__ph_opt_in_out_${TOKEN}=0`,
+		});
+		const response = await handle(said, () => html(), { ...options(fetch), consent: false });
+		expect(response.status).toBe(204);
+		await settle();
+		expect(views()).toHaveLength(0);
+	});
+
+	it("refuses an event named as the deployment's own", async () => {
+		const { fetch, views } = deployment();
+		const response = await handle(
+			beacon({ e: "$identify", u: "https://shop.example.com/" }),
+			() => html(),
+			options(fetch),
+		);
+		expect(response.status).toBe(400);
+		await settle();
+		expect(views()).toHaveLength(0);
+	});
+
 	it("records no page request where the beacon reports views, and takes no beacon where it does not", async () => {
 		const { fetch, views, sent } = deployment();
 		await handle(pageRequest("https://shop.example.com/pricing"), () => html(), options(fetch));

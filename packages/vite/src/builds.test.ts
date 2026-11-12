@@ -611,7 +611,7 @@ describe("a page that wants its page views alone", () => {
 		async () => {
 			const { code, gzipped } = await built("beacon");
 			expect(code).toContain("/_p/v");
-			expect(code).toContain("sendBeacon");
+			expect(code).toContain("keepalive");
 			expect(code).not.toContain("plovent-browser");
 			// Its views name the project, public as it is, for a site whose views the deployment records.
 			expect(code).toContain(PROJECT_TOKEN);
@@ -627,7 +627,7 @@ describe("a page that wants its page views alone", () => {
 			const { code } = await built("server");
 			expect(code).not.toContain("/_p/v");
 			expect(code).not.toContain("plovent-browser");
-			expect(code).not.toContain("sendBeacon");
+			expect(code).not.toContain("keepalive");
 		},
 		BUILD_TIMEOUT,
 	);

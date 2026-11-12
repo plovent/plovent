@@ -11702,9 +11702,9 @@ is counted with no identifier from the device:
   for each. Without `COOKIELESS`, every cookieless event is dropped: stored,
   they would all be one visitor, the sentinel.
 
-**A page's beacon: `POST /posthog/v` [built 2026-11-11].** A page's views
-from `@plovent/browser/beacon` (under a kilobyte), for a site with no server
-of its own that records them: a static site whose domain's `/_p` is served
+**A page's beacon: `POST /posthog/v` [built 2026-11-11].** A page's views,
+and the site's own events, from `@plovent/browser/beacon` (under a
+kilobyte), for a site with no server of its own that records them: a static site whose domain's `/_p` is served
 by the deployment's capture Worker ("Serve capture from your domain" on
 /start, apps/capture) or passed on by a proxy of its own, as any capture
 is, or a page sending here directly. The beacon's script, for the page's own
@@ -11715,17 +11715,36 @@ a day:
 <script defer src="/_p/beacon.js" data-token="phc_…"></script>
 ```
 
-- **On the wire**: `text/plain` JSON of at most 16 KB, as
-  `navigator.sendBeacon` sends it, else a `keepalive` fetch: `k` the project
-  token (the tag's `data-token`), `u` the page's URL (http or https), `r` its
-  referrer, `t` its title (its first 1,000 characters kept), `z` the
-  browser's time zone, and `s` and `v` the screen's and viewport's width and
-  height. A field that is not what it should be is left out, and anything
-  else is ignored.
-- **Taken as a batch of one cookieless `$pageview` sent to `/batch/`**, from
-  the request's visitor, so all of the above holds: the sentinel, the hash
-  and the session, and the project's rate limits, quota and bot filter. Its
-  properties are the web context's (`pageViewProperties`): `$current_url`,
+- **On the wire**: `text/plain` JSON of at most 16 KB, sent by a
+  `keepalive` fetch, with the site's cookies only where it goes to the site
+  itself (`credentials: "same-origin"`): `k` the project token (the tag's
+  `data-token`), `u` the page's URL (http or https), `r` its referrer, `t`
+  its title (its first 1,000 characters kept), `z` the browser's time zone,
+  `s` and `v` the screen's and viewport's width and height, and `i` the
+  beacon's own id for what it sent (a UUID, from `crypto.randomUUID`, so
+  none on a page that is not secure). A field that is not what it should
+  be is left out, and anything else is ignored.
+- **The site's own events [built 2026-11-11]**: `e` its name, which
+  `capture(name, properties)` (the tag's `window.plovent.capture`) or a
+  click on an element, or inside one, carrying `data-plovent-event` gives,
+  and `p` its properties (the element's `data-plovent-prop-*`). A name is 1
+  to 200 characters and never starts with `$`, which are the deployment's
+  (`$pageview`, `$identify`, `$exception`, `$set` and the rest): a beacon
+  naming one is refused, 400. Of `p`, a property is kept where its name is
+  the site's own (not `$`, at most 200 characters) and its value a string,
+  a finite number, a boolean or null; the rest are left out. Without `e` a
+  beacon is the page's view.
+- **Sent again once**: where the fetch failed, or was answered 5xx or 429,
+  the beacon sends the same body again 3 seconds later, while the page is
+  open, and only where it has an id: the event's `uuid` is that id, so the
+  deduplicator (`Deduplicator`, keyed by the daily hash) drops the copy of
+  one that had landed. Nothing is stored for later.
+- **Taken as a batch of one cookieless event sent to `/batch/`**, a
+  `$pageview`, or the site's own under its name, its uuid the beacon's id
+  where it gave one, from the request's visitor, so all of the above holds:
+  the sentinel, the hash and the session, and the project's rate limits,
+  quota and bot filter. Its properties are the web context's
+  (`pageViewProperties`), then an event's own: `$current_url`,
   `$host`, `$pathname` and the URL's campaign; `$referrer`,
   `$referring_domain` and a search engine's keyword; `$browser`, `$os`,
   `$device_type` and the rest from the `User-Agent`; `$browser_language`
@@ -11740,7 +11759,11 @@ a day:
 - **A site's own Worker** with `@plovent/worker`'s `pageviews: "beacon"`
   takes its pages' beacons at `/_p/v` itself, and records each for its own
   project whatever `k` names; with `pageviews: "requests"` it answers a
-  beacon 204 and drops it, as it records every page it serves already.
+  beacon's view 204 and drops it, as it records every page it serves
+  already, and records the site's own events as `"beacon"` does.
+- **What it cannot do**, being cookieless and keeping nothing: identify a
+  visitor (`$identify` is refused), read flags, or follow a visitor past the
+  day, so a funnel or retention over days does not join their days.
 
 **An experiment and its cookieless visitors [built 2026-10-14].** A saved
 experiment's `cookieless` (§5.39) says how it treats them, and its

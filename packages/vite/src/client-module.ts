@@ -96,7 +96,7 @@ export function releaseModule(release: PublicRelease | undefined): string {
 
 /** The server's: nothing starts, and nothing of the browser library is imported. */
 export function serverClientModule(): string {
-	return `export const plovent = undefined;\nexport { release } from ${JSON.stringify(RELEASE_ID)};\n`;
+	return `export const plovent = undefined;\nexport function capture() {}\nexport { release } from ${JSON.stringify(RELEASE_ID)};\n`;
 }
 
 /** Where capture cannot start: the module is there, and starts nothing. */
@@ -111,15 +111,17 @@ export function inertClientModule(): string {
  * known, started once per page, and no client: `plovent` is undefined in the
  * browser too. The site's own server records them, its own project's; a site
  * with none has them recorded by the deployment, which serves `/_p` on its
- * domain, and goes by the token. Nothing starts in `vite dev` (`quiet`), as
- * the client sends nothing there.
+ * domain, and goes by the token. `capture` sends the site's own events the
+ * same way, cookieless. Nothing starts in `vite dev` (`quiet`), as the
+ * client sends nothing there.
  */
 export function beaconClientModule(path: string, quiet: boolean, token?: string): string {
 	const options = token ? { path, token } : { path };
 	const start = quiet
-		? []
+		? [`export function capture() {}`]
 		: [
 				`import { pageviewBeacon } from "@plovent/browser/beacon";`,
+				`export { capture } from "@plovent/browser/beacon";`,
 				`const g = typeof window === "undefined" ? undefined : window;`,
 				`if (g && !g.${BEACON_GLOBAL}) g.${BEACON_GLOBAL} = pageviewBeacon(${JSON.stringify(options)});`,
 			];
@@ -219,6 +221,8 @@ export function browserClientModule(config: ClientConfig): string {
 		// Unless the app names its own. What the page's server decided of consent, the client starts with.
 		`const started = g && (g.${CLIENT_GLOBAL} ??= createPostHog({ bootstrap: ${bootstrap},${consent ? " consentRequired: b && b.consent ? b.consent.required : undefined," : ""}${config.firstParty ? ` apiHost: g.location.origin + ${JSON.stringify(config.firstParty)},` : ""} ...${JSON.stringify(options)}, extensions: [${installs.join(", ")}] }));`,
 		`export const plovent = started;`,
+		// The site's own event, as the beacon's `capture` reads: the client's, once it has started.
+		`export function capture(event, properties) { if (started) Promise.resolve(started).then((client) => client.capture(event, properties)).catch(() => {}); }`,
 		// The banner, loaded only where a visitor must be asked, or opens their choices.
 		...(banner
 			? [

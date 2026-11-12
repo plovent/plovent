@@ -96,6 +96,67 @@ const view = (extra: Record<string, unknown> = {}) => ({
 	...extra,
 });
 
+describe("a site's own events, as its beacon reports them to the deployment", () => {
+	const ID = "0192f0c4-7a1b-4c3d-8e9f-a0b1c2d3e4f5";
+
+	it("takes each under its own name, its properties beside the page's, as the visitor and session of the page's views", async () => {
+		const { call, sink } = deployment();
+		await call(beacon(view()));
+		const answered = await call(
+			beacon(
+				view({
+					e: "signup",
+					p: {
+						plan: "pro",
+						seats: 3,
+						$set: { email: "a@b.example" },
+						$current_url: "https://x.example/",
+					},
+					i: ID,
+				}),
+			),
+		);
+		expect(answered.status).toBe(200);
+		const [viewed, signedUp] = sink.events;
+		expect(sink.events).toHaveLength(2);
+		expect(signedUp).toMatchObject({
+			event: "signup",
+			event_id: ID,
+			lib: "plovent-beacon",
+			url: `${SITE}/pricing?utm_source=launch`,
+			pathname: "/pricing",
+		});
+		expect(signedUp?.distinct_id).toBe(viewed?.distinct_id);
+		expect(signedUp?.session_id).toBe(viewed?.session_id);
+		const properties = JSON.parse(signedUp?.properties ?? "{}") as Record<string, unknown>;
+		expect(properties).toMatchObject({
+			plan: "pro",
+			seats: 3,
+			$cookieless_mode: true,
+			title: "Pricing",
+		});
+		expect(properties).not.toHaveProperty("$set");
+		expect(JSON.stringify(signedUp)).not.toContain("x.example");
+	});
+
+	it("keeps a view's own uuid where the beacon gave one, and makes one where it gave none", async () => {
+		const { call, sink } = deployment();
+		await call(beacon(view({ i: ID })));
+		await call(beacon(view()));
+		expect(sink.events[0]?.event_id).toBe(ID);
+		expect(sink.events[1]?.event_id).toMatch(/^[0-9a-f-]{36}$/u);
+		expect(sink.events[1]?.event_id).not.toBe(ID);
+	});
+
+	it("refuses an event named as the deployment's own, or with no name", async () => {
+		const { call, sink } = deployment();
+		for (const e of ["$identify", "$pageview", ""]) {
+			expect((await call(beacon(view({ e })))).status).toBe(400);
+		}
+		expect(sink.events).toHaveLength(0);
+	});
+});
+
 describe("a page's views, as its beacon reports them to the deployment", () => {
 	it("takes each as a cookieless page view, for the project the beacon names", async () => {
 		const { call, sink } = deployment();

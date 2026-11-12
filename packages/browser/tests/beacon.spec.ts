@@ -2,34 +2,38 @@
 /**
  * `@plovent/browser/beacon`: a page's views reported to the site's own
  * server, as the page loads, as a single-page app moves to another path, and
- * as the page is shown again from the back-forward cache; nothing from a
- * browser driven by automation.
+ * as the page is shown again from the back-forward cache; the site's own
+ * events, by `capture` and by a click on what names one; each sent once
+ * more, under its id, where the send failed; nothing from a browser driven
+ * by automation.
  */
 
-import { pageviewBeacon } from "../src/beacon.ts";
+import { capture, pageviewBeacon } from "../src/beacon.ts";
 
-type Sent = { path: string; body: Record<string, unknown> };
+type Sent = { path: string; body: Record<string, unknown>; init: RequestInit };
 
-function beacons(): { sent: Sent[]; restore: () => void } {
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/** Every send, by the page's fetch, answered as `answer` says (204 unless). */
+function beacons(
+	answer: (sent: Sent) => Response | Promise<Response> = () => new Response(null, { status: 204 }),
+): {
+	sent: Sent[];
+} {
 	const sent: Sent[] = [];
-	const original = navigator.sendBeacon;
-	Object.defineProperty(navigator, "sendBeacon", {
-		configurable: true,
-		value: (path: string, body: string) => {
-			sent.push({ path, body: JSON.parse(body) as Record<string, unknown> });
-			return true;
-		},
+	vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+		const one = { path, body: JSON.parse(String(init.body)) as Record<string, unknown>, init };
+		sent.push(one);
+		return answer(one);
 	});
-	return {
-		sent,
-		restore: () =>
-			Object.defineProperty(navigator, "sendBeacon", { configurable: true, value: original }),
-	};
+	return { sent };
 }
+
+/** What a send says of its page, as the tests read it: its URL, title and event. */
+const page = ({ body }: Sent) => [new URL(String(body.u)).pathname, body.t, body.e];
 
 describe("a page's views, reported to the site's server", () => {
 	let stop: (() => void) | undefined;
-	let restore: (() => void) | undefined;
 
 	beforeEach(() => {
 		history.replaceState(null, "", "/start");
@@ -39,20 +43,20 @@ describe("a page's views, reported to the site's server", () => {
 	afterEach(() => {
 		stop?.();
 		stop = undefined;
-		restore?.();
-		restore = undefined;
+		vi.unstubAllGlobals();
 		vi.useRealTimers();
 		vi.restoreAllMocks();
+		document.body.innerHTML = "";
 	});
 
-	it("reports the page as it loads: its URL, referrer, title, time zone, screen and viewport", () => {
+	it("reports the page as it loads: its URL, referrer, title, time zone, screen and viewport, and an id of its own", () => {
 		const reported = beacons();
-		restore = reported.restore;
 		stop = pageviewBeacon();
 		expect(reported.sent).toEqual([
 			{
 				path: "/_p/v",
 				body: {
+					i: expect.stringMatching(UUID),
 					u: `${location.origin}/start`,
 					r: document.referrer,
 					t: "Start",
@@ -60,23 +64,31 @@ describe("a page's views, reported to the site's server", () => {
 					s: [screen.width, screen.height],
 					v: [innerWidth, innerHeight],
 				},
+				init: expect.objectContaining({ method: "POST", keepalive: true }),
 			},
 		]);
 	});
 
+	it("sends the site's cookies to the site's own server only, where its consent cookie is read", () => {
+		const reported = beacons();
+		stop = pageviewBeacon();
+		expect(reported.sent[0]?.init.credentials).toBe("same-origin");
+	});
+
 	it("names the project where given a token, for the deployment to record it by", () => {
 		const reported = beacons();
-		restore = reported.restore;
 		stop = pageviewBeacon({ path: "https://shop.example/_p/v", token: "phc_shop" });
 		expect(reported.sent).toEqual([
-			{ path: "https://shop.example/_p/v", body: expect.objectContaining({ k: "phc_shop" }) },
+			expect.objectContaining({
+				path: "https://shop.example/_p/v",
+				body: expect.objectContaining({ k: "phc_shop" }),
+			}),
 		]);
 	});
 
 	it("reports a single-page app's move to another path once its title has followed, and not a change of query alone", () => {
 		vi.useFakeTimers();
 		const reported = beacons();
-		restore = reported.restore;
 		stop = pageviewBeacon({ path: "/stats/v" });
 		history.pushState(null, "", "/pricing");
 		document.title = "Pricing";
@@ -92,7 +104,6 @@ describe("a page's views, reported to the site's server", () => {
 	it("reports going back, and a page shown again from the back-forward cache", () => {
 		vi.useFakeTimers();
 		const reported = beacons();
-		restore = reported.restore;
 		stop = pageviewBeacon();
 		history.pushState(null, "", "/next");
 		vi.advanceTimersByTime(100);
@@ -114,7 +125,6 @@ describe("a page's views, reported to the site's server", () => {
 
 	it("waits for a prerendered page to be shown", () => {
 		const reported = beacons();
-		restore = reported.restore;
 		Object.defineProperty(document, "prerendering", { configurable: true, value: true });
 		try {
 			stop = pageviewBeacon();
@@ -126,92 +136,242 @@ describe("a page's views, reported to the site's server", () => {
 		}
 	});
 
-	it("goes by fetch, with no cookies, where a beacon is refused", () => {
-		Object.defineProperty(navigator, "sendBeacon", { configurable: true, value: () => false });
-		const fetched = vi.fn(async () => new Response(null, { status: 204 }));
-		vi.stubGlobal("fetch", fetched);
-		try {
-			stop = pageviewBeacon();
-			expect(fetched).toHaveBeenCalledWith(
-				"/_p/v",
-				expect.objectContaining({ method: "POST", keepalive: true, credentials: "omit" }),
-			);
-		} finally {
-			vi.unstubAllGlobals();
-			Object.defineProperty(navigator, "sendBeacon", { configurable: true, value: undefined });
-		}
-	});
-
-	it("reports nothing from a browser driven by automation", () => {
+	it("reports nothing from a browser driven by automation, its own events included", () => {
 		const reported = beacons();
-		restore = reported.restore;
 		Object.defineProperty(navigator, "webdriver", { configurable: true, value: true });
 		try {
 			stop = pageviewBeacon();
 			history.pushState(null, "", "/elsewhere");
+			capture("signup");
 			expect(reported.sent).toHaveLength(0);
 		} finally {
 			Object.defineProperty(navigator, "webdriver", { configurable: true, value: false });
 		}
 	});
 
-	it("as a script tag, reports beside itself, with its tag's token", async () => {
-		const reported = beacons();
-		restore = reported.restore;
-		const tag = document.createElement("script");
-		tag.src = "https://shop.example/_p/beacon.js?v=1";
-		tag.dataset.token = "phc_tagged";
-		Object.defineProperty(document, "currentScript", { configurable: true, value: tag });
-		const push = history.pushState;
-		const replace = history.replaceState;
-		try {
-			vi.resetModules();
-			await import("../src/beacon-tag.ts");
-			expect(reported.sent).toEqual([
-				{
-					path: "https://shop.example/_p/v",
-					body: expect.objectContaining({ k: "phc_tagged", u: `${location.origin}/start` }),
-				},
-			]);
-		} finally {
-			Object.defineProperty(document, "currentScript", { configurable: true, value: null });
-			// The tag's beacon runs for good: history put back as it was for the tests after.
-			history.pushState = push;
-			history.replaceState = replace;
-		}
-	});
-
-	it("as a script tag with no token, reports to the site's own server, naming no project", async () => {
-		const reported = beacons();
-		restore = reported.restore;
-		const tag = document.createElement("script");
-		tag.src = `${location.origin}/stats/beacon.js`;
-		Object.defineProperty(document, "currentScript", { configurable: true, value: tag });
-		const push = history.pushState;
-		const replace = history.replaceState;
-		try {
-			vi.resetModules();
-			await import("../src/beacon-tag.ts");
-			expect(reported.sent).toHaveLength(1);
-			expect(reported.sent[0]?.path).toBe(`${location.origin}/stats/v`);
-			expect(reported.sent[0]?.body).not.toHaveProperty("k");
-		} finally {
-			Object.defineProperty(document, "currentScript", { configurable: true, value: null });
-			// The tag's beacon runs for good: history put back as it was for the tests after.
-			history.pushState = push;
-			history.replaceState = replace;
-		}
-	});
-
 	it("puts history back as it found it once stopped", () => {
 		const push = history.pushState;
 		const replace = history.replaceState;
-		const reported = beacons();
-		restore = reported.restore;
+		beacons();
 		const end = pageviewBeacon();
 		expect(history.pushState).not.toBe(push);
 		end();
 		expect(history.pushState).toBe(push);
 		expect(history.replaceState).toBe(replace);
+	});
+});
+
+describe("the site's own events", () => {
+	let stop: (() => void) | undefined;
+
+	beforeEach(() => {
+		history.replaceState(null, "", "/pricing");
+		document.title = "Pricing";
+	});
+
+	afterEach(() => {
+		stop?.();
+		stop = undefined;
+		vi.unstubAllGlobals();
+		vi.useRealTimers();
+		document.body.innerHTML = "";
+	});
+
+	it("reports what capture names, with the page it happened on, each with an id of its own", () => {
+		const reported = beacons();
+		stop = pageviewBeacon({ token: "phc_shop" });
+		capture("signup", { plan: "pro", seats: 3 });
+		expect(reported.sent.map(page)).toEqual([
+			["/pricing", "Pricing", undefined],
+			["/pricing", "Pricing", "signup"],
+		]);
+		expect(reported.sent[1]?.body).toEqual(
+			expect.objectContaining({ e: "signup", p: { plan: "pro", seats: 3 }, k: "phc_shop" }),
+		);
+		expect(reported.sent[1]?.body.i).not.toBe(reported.sent[0]?.body.i);
+	});
+
+	it("sends nothing where no beacon runs, nor once it has stopped", () => {
+		const reported = beacons();
+		capture("early");
+		stop = pageviewBeacon();
+		stop();
+		stop = undefined;
+		capture("late");
+		expect(reported.sent.map(page)).toEqual([["/pricing", "Pricing", undefined]]);
+	});
+
+	it("reports a click on what names an event, or inside it, its properties from its attributes", () => {
+		const reported = beacons();
+		document.body.innerHTML = `
+			<button data-plovent-event="signup" data-plovent-prop-plan="pro" data-plovent-prop-seat-count="3" data-role="cta"><span id="inner">Start</span></button>
+			<button id="plain">Nothing</button>
+			<a data-plovent-event="" id="unnamed">No name</a>`;
+		stop = pageviewBeacon();
+		document.getElementById("inner")?.click();
+		document.getElementById("plain")?.click();
+		document.getElementById("unnamed")?.click();
+		expect(reported.sent.map(({ body }) => [body.e, body.p])).toEqual([
+			[undefined, undefined],
+			["signup", { plan: "pro", "seat-count": "3" }],
+		]);
+	});
+
+	it("reports a click the page's own handler stops before it reaches the document", () => {
+		const reported = beacons();
+		document.body.innerHTML = `<button data-plovent-event="buy" id="buy">Buy</button>`;
+		document.getElementById("buy")?.addEventListener("click", (event) => event.stopPropagation());
+		stop = pageviewBeacon();
+		document.getElementById("buy")?.click();
+		expect(reported.sent.map(({ body }) => body.e)).toEqual([undefined, "buy"]);
+	});
+
+	it("listens for clicks no more once stopped", () => {
+		const reported = beacons();
+		document.body.innerHTML = `<button data-plovent-event="buy" id="buy">Buy</button>`;
+		const end = pageviewBeacon();
+		end();
+		document.getElementById("buy")?.click();
+		expect(reported.sent).toHaveLength(1);
+	});
+});
+
+describe("a send that failed", () => {
+	let stop: (() => void) | undefined;
+
+	beforeEach(() => {
+		history.replaceState(null, "", "/start");
+		vi.useFakeTimers();
+	});
+
+	afterEach(() => {
+		stop?.();
+		stop = undefined;
+		vi.unstubAllGlobals();
+		vi.useRealTimers();
+	});
+
+	it("is sent once more a few seconds later, under the same id, where the network failed", async () => {
+		let failing = true;
+		const reported = beacons(async () => {
+			if (failing) throw new TypeError("Failed to fetch");
+			return new Response(null, { status: 204 });
+		});
+		stop = pageviewBeacon();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(reported.sent).toHaveLength(1);
+		failing = false;
+		await vi.advanceTimersByTimeAsync(3_000);
+		expect(reported.sent).toHaveLength(2);
+		expect(reported.sent[1]?.body).toEqual(reported.sent[0]?.body);
+	});
+
+	it("is sent once more where the server could not take it, and no more than once", async () => {
+		const reported = beacons(() => new Response(null, { status: 503 }));
+		stop = pageviewBeacon();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(reported.sent).toHaveLength(2);
+		expect(reported.sent[1]?.body.i).toBe(reported.sent[0]?.body.i);
+	});
+
+	it("is not sent again where the server refused it, nor where it was taken", async () => {
+		const answers = [400, 204];
+		const reported = beacons(() => new Response(null, { status: answers.shift() ?? 204 }));
+		stop = pageviewBeacon();
+		capture("signup");
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(reported.sent).toHaveLength(2);
+	});
+
+	it("is not sent again where it has no id to be counted once by, on a page that is not secure", async () => {
+		const own = Object.getOwnPropertyDescriptor(window.crypto, "randomUUID");
+		Object.defineProperty(window.crypto, "randomUUID", { configurable: true, value: undefined });
+		try {
+			const reported = beacons(() => new Response(null, { status: 503 }));
+			stop = pageviewBeacon();
+			await vi.advanceTimersByTimeAsync(10_000);
+			expect(reported.sent).toHaveLength(1);
+			expect(reported.sent[0]?.body).not.toHaveProperty("i");
+		} finally {
+			if (own) Object.defineProperty(window.crypto, "randomUUID", own);
+			else delete (window.crypto as { randomUUID?: unknown }).randomUUID;
+		}
+	});
+});
+
+describe("the beacon as a script tag", () => {
+	const push = history.pushState;
+	const replace = history.replaceState;
+
+	beforeEach(() => {
+		history.replaceState(null, "", "/start");
+		document.title = "Start";
+	});
+
+	afterEach(() => {
+		Object.defineProperty(document, "currentScript", { configurable: true, value: null });
+		// The tag's beacon runs for good: history put back as it was for the tests after.
+		history.pushState = push;
+		history.replaceState = replace;
+		delete (window as { plovent?: unknown }).plovent;
+		vi.unstubAllGlobals();
+	});
+
+	async function tagged(src: string, token?: string): Promise<void> {
+		const tag = document.createElement("script");
+		tag.src = src;
+		if (token) tag.dataset.token = token;
+		Object.defineProperty(document, "currentScript", { configurable: true, value: tag });
+		vi.resetModules();
+		await import("../src/beacon-tag.ts");
+	}
+
+	it("reports beside itself, with its tag's token", async () => {
+		const reported = beacons();
+		await tagged("https://shop.example/_p/beacon.js?v=1", "phc_tagged");
+		expect(reported.sent).toEqual([
+			expect.objectContaining({
+				path: "https://shop.example/_p/v",
+				body: expect.objectContaining({ k: "phc_tagged", u: `${location.origin}/start` }),
+			}),
+		]);
+	});
+
+	it("with no token, reports to the site's own server, naming no project", async () => {
+		const reported = beacons();
+		await tagged(`${location.origin}/stats/beacon.js`);
+		expect(reported.sent).toHaveLength(1);
+		expect(reported.sent[0]?.path).toBe(`${location.origin}/stats/v`);
+		expect(reported.sent[0]?.body).not.toHaveProperty("k");
+	});
+
+	it("takes the page's events as window.plovent.capture, and sends those its stub kept before it ran", async () => {
+		const reported = beacons();
+		// As the stub a page pastes keeps each call's `arguments`.
+		const stub = {
+			q: [] as unknown[][],
+			capture(...args: unknown[]) {
+				this.q.push(args);
+			},
+		};
+		(window as { plovent?: unknown }).plovent = stub;
+		stub.capture("early", { from: "stub" });
+		await tagged("https://shop.example/_p/beacon.js", "phc_tagged");
+		(window as unknown as { plovent: { capture: (event: string) => void } }).plovent.capture(
+			"later",
+		);
+		expect(reported.sent.map(({ body }) => [body.e, body.p])).toEqual([
+			[undefined, undefined],
+			["early", { from: "stub" }],
+			["later", undefined],
+		]);
+	});
+
+	it("leaves the browser library's own window.plovent as it is", async () => {
+		beacons();
+		const library = { createPostHog: () => undefined };
+		(window as { plovent?: unknown }).plovent = library;
+		await tagged("https://shop.example/_p/beacon.js", "phc_tagged");
+		expect((window as { plovent?: unknown }).plovent).toBe(library);
 	});
 });

@@ -317,7 +317,7 @@ capture as well would be counted twice.
   prerendered page later shown, or any page served without running the
   Worker: a static page from a Worker's assets, and an Astro site's
   prerendered pages, which Astro serves without its middleware. A beacon's
-  report is answered 204 and dropped, not passed on to the deployment,
+  view is answered 204 and dropped, not passed on to the deployment,
   which would count it again.
 - **Cookieless.** The event names no one: posthog-js's sentinel,
   `$posthog_cookieless`, and `$cookieless_mode: true`, as the browser
@@ -385,7 +385,7 @@ replay reads them. `serverTiming: false` turns both off.
 | `derive` | Told of a page whose body writing the bootstrap replaced |
 | `firstParty` | Capture served at `/_p`, or `{ path }`, and passed on to the deployment: through `binding`, else over the internet with `proxySecret`. Default on where either is set; `false` turns it off. With neither, it answers 503, saying what to set |
 | `proxySecret` | A proxy secret (`capture:proxy`), for capture over the internet where no binding reaches, with each visitor's address and place: `env`'s `PLOVENT_PROXY_SECRET` by default. The deployment is `host`, else `env`'s `PLOVENT_HOST` |
-| `pageviews` | Page views recorded here, each a cookieless `$pageview`, for pages that run no capture script (above): `"beacon"` as each page reports its own, `"requests"` (or `true`) as each is served. Default off |
+| `pageviews` | Page views recorded here, each a cookieless `$pageview`, for pages that run no capture script (above): `"beacon"` as each page reports its own, `"requests"` (or `true`) as each is served; the beacon's own events recorded either way. Default off |
 
 Bundled into a Worker with everything it imports, the deployment's own flag
 evaluation among them, it weighs about 74 KB gzipped (measured 2026-11-10).

@@ -415,12 +415,17 @@ export const snippetChecks: Array<{ name: string; run: () => string[] | Promise<
 		name: "script tag",
 		run: () => {
 			const exported = sourceExports(join(ROOT, "packages/browser/src/script.ts"));
+			// The beacon's tag (src/beacon-tag.ts) sets `window.plovent` to `{ capture }` alone.
+			const beacon = new Set(["capture"]);
 			const problems: string[] = [];
 			for (const { where, block } of snippets((lang) => lang === "html")) {
+				const ofBeacon = /beacon\.js/u.test(block.text);
 				for (const match of block.text.matchAll(/(?<![\w./-])plovent\s*\.\s*(\w+)\s*\(/gu)) {
 					const name = match[1] as string;
-					if (!exported.has(name)) {
-						problems.push(`${where}: \`plovent.${name}\` is not in the browser script's exports`);
+					if (ofBeacon ? !beacon.has(name) : !exported.has(name)) {
+						problems.push(
+							`${where}: \`plovent.${name}\` is not in the ${ofBeacon ? "beacon's" : "browser script's"} exports`,
+						);
 					}
 				}
 			}

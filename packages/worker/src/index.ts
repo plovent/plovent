@@ -63,7 +63,9 @@
  *   first-party capture goes: as the page's own beacon of under a kilobyte
  *   reports it (`"beacon"`, `pageviewBeacon`), or with no script at all, as
  *   each page is served (`"requests"`, `wantsPageview`), with the page, its
- *   title, the referrer, campaign and browser.
+ *   title, the referrer, campaign and browser. The beacon's own events
+ *   (`capture`, a click's `data-plovent-event`) are recorded the same way,
+ *   whichever records the views.
  *
  * `handle(request, next, options)` does all of it around a handler, as
  * `@plovent/astro`'s middleware and `@plovent/vite/tanstack-start`'s do; each
@@ -308,8 +310,12 @@ export interface WorkerOptions {
 	 *   page restored from the back-forward cache and one prerendered then
 	 *   shown among them, whether or not this Worker served it.
 	 * - `"requests"`, or `true`: each page this serves (`wantsPageview`), with
-	 *   no script in the page at all. A beacon's report is then answered and
+	 *   no script in the page at all. A beacon's view is then answered and
 	 *   dropped, not passed on to the deployment, which would count it again.
+	 *
+	 * Either way, an event of the site's own that a page's beacon reports
+	 * (`capture`, a click's `data-plovent-event`) is recorded here as a view
+	 * is, under its own name, its properties beside the page's.
 	 *
 	 * Default off. A page whose own script captures as well is counted twice.
 	 */
@@ -594,7 +600,10 @@ function originHost(origin: string): string {
  * itself (`consent: false`), a visitor whose consent cookie says no is
  * answered and not recorded, as a page they are served is not. Where
  * `pageviews` is `"requests"`, every page served is recorded already: a
- * beacon is answered, 204, and dropped. Undefined for any other request.
+ * beacon's view is answered, 204, and dropped. An event of the site's own
+ * the beacon reports (`capture`, a click's `data-plovent-event`) is recorded
+ * either way, under its name, with the beacon's id as its uuid. Undefined
+ * for any other request.
  */
 export async function pageviewBeacon(
 	request: Request,
@@ -604,11 +613,8 @@ export async function pageviewBeacon(
 	const answered = () =>
 		new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
 	if (!isBeacon(request, options)) return undefined;
-	if (options.pageviews === true || options.pageviews === "requests") {
-		await request.body?.cancel().catch(() => undefined);
-		return answered();
-	}
-	if (options.pageviews !== "beacon") return undefined;
+	const served = options.pageviews === true || options.pageviews === "requests";
+	if (!served && options.pageviews !== "beacon") return undefined;
 	const host = new URL(request.url).host;
 	let view: ReturnType<typeof readBeacon>;
 	try {
@@ -617,6 +623,8 @@ export async function pageviewBeacon(
 	} catch {
 		view = undefined;
 	}
+	// Every page served is counted already: its beacon's view, or what is none, answered and dropped.
+	if (served && view?.event === undefined) return answered();
 	const origin = request.headers.get("origin");
 	if (
 		!view ||
@@ -639,6 +647,9 @@ export async function pageviewBeacon(
 			timezone: view.timezone,
 			measured: view.measured,
 			library: BEACON_LIBRARY,
+			event: view.event,
+			properties: view.properties,
+			id: view.id,
 		}),
 		options,
 	);
@@ -771,6 +782,12 @@ function uuidv7(at: number): string {
 
 /** What was seen of a page that was viewed: from its request, or from its own beacon. */
 interface PageSeen {
+	/** The site's own event its beacon reported: else the page's view, a `$pageview`. */
+	readonly event?: string | undefined;
+	/** That event's properties, as its page named them. */
+	readonly properties?: Readonly<Record<string, string | number | boolean | null>> | undefined;
+	/** The beacon's id for it, the same in a retry of it: else one made here. */
+	readonly id?: string | undefined;
 	/** The page's URL. */
 	readonly url: string;
 	/** Where the visitor came from: the page's referrer. */
@@ -833,6 +850,7 @@ async function recordPageview(
 			title: named,
 		}),
 		...seen.measured,
+		...seen.properties,
 		$lib: seen.library ?? PAGEVIEW_LIBRARY,
 		$cookieless_mode: true,
 		$process_person_profile: false,
@@ -859,9 +877,9 @@ async function recordPageview(
 				api_key: options.projectToken,
 				batch: [
 					{
-						event: "$pageview",
+						event: seen.event ?? "$pageview",
 						distinct_id: COOKIELESS_SENTINEL,
-						uuid: uuidv7(at),
+						uuid: seen.id ?? uuidv7(at),
 						timestamp: new Date(at).toISOString(),
 						properties,
 					},

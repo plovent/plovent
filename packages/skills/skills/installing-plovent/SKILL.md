@@ -22,8 +22,8 @@ from the site and its project, before choosing, and say which you chose:
 
 | The site needs | Set | The page loads |
 | --- | --- | --- |
-| Page views, visitors and where they came from, and nothing else: a blog, docs, a marketing site | `capture: "beacon"` | A beacon of about 640 bytes gzipped, which reports each view to the site's own server, or, for a static site, to the deployment at the domain's `/_p` |
-| Anything that happens in the page: its own events from code, errors, recordings, flags or experiments, autocapture, heatmaps, dead clicks | `capture` left as it is | The browser client, about 26 KB gzipped, and each feature's small entry, unless turned off (`capture.heatmaps: false`, …); replay's entry only where the project records sessions |
+| Page views, visitors and where they came from, and a few events of the site's own at most (a signup, a download): a blog, docs, a marketing site | `capture: "beacon"` | A beacon of under a kilobyte gzipped, which reports each view and event to the site's own server, or, for a static site, to the deployment at the domain's `/_p` |
+| Anything more that happens in the page: identified visitors, errors, recordings, flags or experiments, autocapture, heatmaps, dead clicks, or funnels that follow a visitor over days | `capture` left as it is | The browser client, about 26 KB gzipped, and each feature's small entry, unless turned off (`capture.heatmaps: false`, …); replay's entry only where the project records sessions |
 | Page views from pages the server renders on each request, with no script at all | `capture: "server"` | Nothing. Not for TanStack Start, whose own navigations ask the server for no page, nor for Astro's prerendered pages, which Astro serves without its middleware: the build warns of both |
 
 With `"beacon"` or `"server"`, the site's server records each view,
@@ -31,8 +31,12 @@ cookieless, and sends it to the deployment as first-party capture goes: it
 needs the service binding (`server: { binding: "PLOVENT" }`, section 6) on
 the deployment's own account, else the Worker's `PLOVENT_PROXY_SECRET`.
 `plovent` from `virtual:plovent/client` is then undefined in the browser
-too: nothing to call. Moving a site to the browser client later is the
-setting and a deploy.
+too. With `"beacon"`, `capture(name, properties)` from it sends an event of
+the site's own, cookieless, as the beacon sends a view, and a click on an
+element carrying `data-plovent-event="signup"` (its properties in
+`data-plovent-prop-*`) sends one with no code at all; a name starting with
+`$` is refused. The same `capture` goes through the client once the site
+moves to it, which is the setting and a deploy.
 
 A static site, with no Worker of its own, takes `capture: "beacon"` with
 `server: false`: the deployment records its views, at the domain's `/_p`,

@@ -26,6 +26,13 @@ declare module "virtual:plovent/client" {
 	 * configured.
 	 */
 	export const plovent: Promise<PostHog> | undefined;
+	/**
+	 * An event of the site's own: the client's `capture`, once it has
+	 * started; with `capture: "beacon"`, sent by the page's beacon,
+	 * cookieless, once (a name starting with `$` refused, and a property's
+	 * left out). Nothing on a server, nor where capture is off.
+	 */
+	export function capture(event: string, properties?: Record<string, unknown>): void;
 	export { release } from "virtual:plovent/release";
 }
 

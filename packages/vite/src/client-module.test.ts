@@ -104,6 +104,22 @@ describe("the browser's client module", () => {
 		expect(second.plovent).toBe(first.plovent);
 	});
 
+	it("sends the site's own event through the client, once it has started", async () => {
+		const captured: unknown[] = [];
+		const createPostHog = () =>
+			Promise.resolve({
+				capture: (event: string, properties: unknown) => captured.push([event, properties]),
+			});
+		const exports = await run(browserClientModule(CONFIG), {
+			window: {},
+			createPostHog,
+			...EXTENSIONS,
+		});
+		(exports.capture as (event: string, properties?: unknown) => void)("signup", { plan: "pro" });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(captured).toEqual([["signup", { plan: "pro" }]]);
+	});
+
 	it("sends to the page's own origin where the site's server serves capture, unless the app says", async () => {
 		const sent = async (config: ClientConfig) => {
 			const calls: Record<string, unknown>[] = [];
@@ -348,6 +364,15 @@ describe("the page-view beacon's module", () => {
 		expect(started).toEqual([{ path: "/_p/v", token: "phc_site" }]);
 	});
 
+	it("gives the beacon's capture for the site's own events; one that sends nothing in `vite dev`", async () => {
+		expect(beaconClientModule("/_p/v", false)).toContain(
+			'export { capture } from "@plovent/browser/beacon";',
+		);
+		const quiet = await run(beaconClientModule("/_p/v", true), {});
+		expect(typeof quiet.capture).toBe("function");
+		expect(() => (quiet.capture as (event: string) => void)("signup")).not.toThrow();
+	});
+
 	it("starts nothing in `vite dev`, or where there is no window", async () => {
 		expect(beaconClientModule("/_p/v", true)).not.toContain("pageviewBeacon");
 		const started: unknown[] = [];
@@ -363,6 +388,8 @@ describe("the server's modules", () => {
 	it("import nothing of the browser library", () => {
 		expect(serverClientModule()).not.toContain("@plovent/browser");
 		expect(serverClientModule()).toContain("export const plovent = undefined;");
+		// The site's own events go nowhere on a server, its calls harmless.
+		expect(serverClientModule()).toContain("export function capture() {}");
 	});
 
 	it("give the release as JSON, or null", () => {
