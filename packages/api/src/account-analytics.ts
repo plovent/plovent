@@ -773,3 +773,148 @@ export function turnstileReaderOf(
 		(scope, window, at, fetcher) => readTurnstile(scope, window, at, fetcher),
 	);
 }
+
+/**
+ * Pages served (`web_served`, API.md §5.46): each page a site's own server
+ * served, counted as a plain number by `@plovent/worker` into the
+ * deployment's `PAGE_TALLIES` dataset (Workers Analytics Engine), for
+ * everyone, a visitor who said no among them: index the project, blobs its
+ * host, path and the visitor's country. Read with Analytics Engine's SQL
+ * API (`POST /accounts/<id>/analytics_engine/sql`, plain SQL, JSON),
+ * counted as `SUM(_sample_interval)`, as sampling asks; the dataset keeps
+ * three months. The credential is `ACCOUNT_ANALYTICS_TOKEN` (Account
+ * Analytics Read), the account `R2_SQL_ACCOUNT_ID`'s, the dataset
+ * `PAGE_TALLIES_DATASET`.
+ */
+export interface ServedEnv {
+	ACCOUNT_ANALYTICS_TOKEN?: string;
+	R2_SQL_ACCOUNT_ID?: string;
+	PAGE_TALLIES_DATASET?: string;
+}
+
+/** Pages served in a window: in all, by day in the project's zone, by page and by country. */
+export interface ServedRead {
+	status: ReadStatus;
+	detail: string | null;
+	pages: number;
+	days: Array<{ day: string; pages: number }>;
+	paths: Array<{ host: string; path: string; pages: number }>;
+	countries: Array<{ country: string | null; pages: number }>;
+}
+
+/** Reads a window's pages served, its days in `zone` (an IANA name). */
+export type ServedReader = (window: TimeWindow, zone: string) => Promise<ServedRead>;
+
+/** A dataset's name, as Analytics Engine takes one. */
+const DATASET = /^[A-Za-z0-9_]{1,64}$/;
+/** A project's id, as the dataset is indexed by it: nothing that could close a string. */
+const PROJECT = /^[A-Za-z0-9_.:-]{1,96}$/;
+/** An IANA zone's name. */
+const ZONE_NAME = /^[A-Za-z0-9_+\-/]{1,64}$/;
+
+/** The most pages and countries a window names. */
+const SERVED_ROWS = 50;
+
+/** A time as Analytics Engine's `toDateTime` reads one, in UTC. */
+const aeTime = (date: Date) => date.toISOString().slice(0, 19).replace("T", " ");
+
+/** What is read where the deployment cannot: none of it, and why. */
+const servedNone = (status: ReadStatus, detail: string): ServedRead => ({
+	status,
+	detail,
+	pages: 0,
+	days: [],
+	paths: [],
+	countries: [],
+});
+
+/** The project's pages served reader (§5.46): kept in the location's cache as the others are. */
+export function servedReaderOf(
+	env: ServedEnv,
+	deps: CrawlerDeps,
+	now: () => number,
+	project: string,
+): ServedReader {
+	return async (window, zone) => {
+		const token = env.ACCOUNT_ANALYTICS_TOKEN;
+		const account = env.R2_SQL_ACCOUNT_ID;
+		const dataset = env.PAGE_TALLIES_DATASET;
+		if (!token || !account || !dataset) {
+			return servedNone(
+				"not_configured",
+				"pages served are read with ACCOUNT_ANALYTICS_TOKEN (Account Analytics Read), R2_SQL_ACCOUNT_ID and PAGE_TALLIES_DATASET, the PAGE_TALLIES binding's dataset",
+			);
+		}
+		if (!ACCOUNT_ID.test(account) || !DATASET.test(dataset) || !PROJECT.test(project)) {
+			return servedNone(
+				"not_configured",
+				"R2_SQL_ACCOUNT_ID, PAGE_TALLIES_DATASET or the project's id is not one",
+			);
+		}
+		const tz = ZONE_NAME.test(zone) ? zone : "UTC";
+		const at = now();
+		const key = `web-served:${account}:${dataset}:${project}:${tz}:${window.from.getTime()}:${window.to.getTime()}`;
+		const kept = (await deps.cache?.get(key)) as ServedRead | null | undefined;
+		if (kept) return kept;
+		const fetcher = deps.fetch ?? ((url: string, init: RequestInit) => fetch(url, init));
+		const where = `WHERE index1 = '${project}' AND timestamp >= toDateTime('${aeTime(window.from)}') AND timestamp < toDateTime('${aeTime(window.to)}')`;
+		const sql = async (text: string): Promise<Array<Record<string, unknown>>> => {
+			const response = await fetcher(
+				`https://api.cloudflare.com/client/v4/accounts/${account}/analytics_engine/sql`,
+				{ method: "POST", headers: { authorization: `Bearer ${token}` }, body: text },
+			);
+			if (!response.ok) throw new Error(`Analytics Engine answered ${response.status}`);
+			const body = (await response.json()) as { data?: unknown };
+			return Array.isArray(body.data) ? (body.data as Array<Record<string, unknown>>) : [];
+		};
+		const number = (value: unknown) => {
+			const n = Number(value);
+			return Number.isFinite(n) ? Math.round(n) : 0;
+		};
+		try {
+			const [days, paths, countries] = await Promise.all([
+				sql(
+					`SELECT toStartOfInterval(timestamp, INTERVAL '1' DAY, '${tz}') AS day, SUM(_sample_interval) AS pages FROM ${dataset} ${where} GROUP BY day ORDER BY day ASC`,
+				),
+				sql(
+					`SELECT blob1 AS host, blob2 AS path, SUM(_sample_interval) AS pages FROM ${dataset} ${where} GROUP BY host, path ORDER BY pages DESC LIMIT ${SERVED_ROWS}`,
+				),
+				sql(
+					`SELECT blob3 AS country, SUM(_sample_interval) AS pages FROM ${dataset} ${where} GROUP BY country ORDER BY pages DESC LIMIT ${SERVED_ROWS}`,
+				),
+			]);
+			const byDay = days.map((row) => ({
+				day: String(row.day ?? "").slice(0, 10),
+				pages: number(row.pages),
+			}));
+			const answer: ServedRead = {
+				status: "ok",
+				detail: null,
+				pages: byDay.reduce((all, row) => all + row.pages, 0),
+				days: byDay,
+				paths: paths.map((row) => ({
+					host: String(row.host ?? ""),
+					path: String(row.path ?? ""),
+					pages: number(row.pages),
+				})),
+				countries: countries.map((row) => ({
+					country: typeof row.country === "string" && row.country !== "" ? row.country : null,
+					pages: number(row.pages),
+				})),
+			};
+			if (deps.cache) {
+				await deps.cache.put(
+					key,
+					answer,
+					window.to.getTime() > at ? FRESH_SECONDS : SETTLED_SECONDS,
+				);
+			}
+			return answer;
+		} catch (error) {
+			return servedNone(
+				"unavailable",
+				`Analytics Engine was not read (${error instanceof Error ? error.message : "error"})`,
+			);
+		}
+	};
+}

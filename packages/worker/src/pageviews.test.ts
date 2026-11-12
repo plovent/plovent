@@ -239,7 +239,7 @@ describe("a page's view recorded on the site's server", () => {
 		expect(views()).toHaveLength(0);
 	});
 
-	it("counts no visitor who said no, by the consent cookie or Global Privacy Control, whoever handles consent", async () => {
+	it("counts no visitor who said no by the consent cookie, whoever handles consent, and one with Global Privacy Control cookieless", async () => {
 		const { fetch, views } = deployment();
 		const said = { cookie: `__ph_opt_in_out_${TOKEN}=0` };
 		const options = {
@@ -253,20 +253,23 @@ describe("a page's view recorded on the site's server", () => {
 		} as const;
 		for (const consent of [{ ask: "none" } as const, false as const]) {
 			await handle(pageRequest(undefined, said), () => html(), { ...options, consent });
-			await handle(pageRequest(undefined, { "sec-gpc": "1" }), () => html(), {
-				...options,
-				consent,
-			});
 		}
 		await settle();
 		expect(views()).toHaveLength(0);
+		// Global Privacy Control is an opt-out of selling and sharing: the view keeps nothing anyway.
+		await handle(pageRequest(undefined, { "sec-gpc": "1" }), () => html(), {
+			...options,
+			consent: false,
+		});
+		await settle();
+		expect(views()).toHaveLength(1);
 		// Another project's no is not this one's.
 		await handle(pageRequest(undefined, { cookie: "__ph_opt_in_out_phc_other=0" }), () => html(), {
 			...options,
 			consent: false,
 		});
 		await settle();
-		expect(views()).toHaveLength(1);
+		expect(views()).toHaveLength(2);
 	});
 
 	it("says once where it has no way to the deployment, and serves the page all the same", async () => {
@@ -302,6 +305,54 @@ describe("a page's view recorded on the site's server", () => {
 		await settle();
 		expect(response.status).toBe(200);
 		expect(await response.text()).toBe(PAGE);
+	});
+});
+
+describe("each page served, counted as a number", () => {
+	const counted = (sent: Request[]) =>
+		sent.filter((request) => new URL(request.url).pathname === "/posthog/served");
+	const options = (fetch: typeof globalThis.fetch): WorkerOptions => ({
+		projectToken: TOKEN,
+		host: "https://plovent.example.com",
+		fetch,
+		...quiet,
+	});
+
+	it("counts each page served, a visitor who said no among them, by its host and path alone", async () => {
+		const { fetch, sent } = deployment();
+		await handle(
+			pageRequest("https://shop.example.com/pricing?utm_source=mail"),
+			() => html(),
+			options(fetch),
+		);
+		await handle(
+			pageRequest("https://shop.example.com/docs", { cookie: `__ph_opt_in_out_${TOKEN}=0` }),
+			() => html(),
+			options(fetch),
+		);
+		await settle();
+		const pages = counted(sent());
+		expect(pages).toHaveLength(2);
+		expect(await Promise.all(pages.map((request) => request.json()))).toEqual([
+			{ api_key: TOKEN, host: "shop.example.com", path: "/pricing" },
+			{ api_key: TOKEN, host: "shop.example.com", path: "/docs" },
+		]);
+		// The visitor's headers go for the bot filter and their place, their cookies left behind.
+		expect(pages[1]?.headers.get("cookie")).toBeNull();
+		expect(pages[0]?.headers.get("user-agent")).toBe(CHROME);
+	});
+
+	it("counts nothing that is no page view, nor anything where told not to", async () => {
+		const { fetch, sent } = deployment();
+		await handle(
+			pageRequest(undefined, { "sec-purpose": "prefetch" }),
+			() => html(),
+			options(fetch),
+		);
+		await handle(pageRequest(), () => html(404), options(fetch));
+		await handle(pageRequest(), () => html(), { ...options(fetch), servedPages: false });
+		await settle();
+		expect(counted(sent())).toHaveLength(0);
 	});
 });
 
@@ -553,6 +604,7 @@ describe("a page's view reported by its beacon", () => {
 		await settle();
 		expect(response.status).toBe(204);
 		expect(views()).toHaveLength(0);
-		expect(sent()).toHaveLength(0);
+		// The page served before it was counted as a number; the beacon was sent nowhere.
+		expect(sent().map((request) => new URL(request.url).pathname)).toEqual(["/posthog/served"]);
 	});
 });

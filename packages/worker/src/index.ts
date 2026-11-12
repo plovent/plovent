@@ -320,6 +320,15 @@ export interface WorkerOptions {
 	 * Default off. A page whose own script captures as well is counted twice.
 	 */
 	pageviews?: boolean | "requests" | "beacon" | undefined;
+	/**
+	 * Each page this serves (`wantsPageview`) counted at the deployment as a
+	 * plain number by page, day and country, for everyone: a visitor who said
+	 * no, one whose browser sends Global Privacy Control, and one whose page
+	 * runs no script among them (`countServed`, API.md §5.46). No id, no hash,
+	 * nothing read of the device, nothing kept of the visitor. `false` to
+	 * count none. On unless set, wherever there is a way to the deployment.
+	 */
+	servedPages?: boolean | undefined;
 }
 
 /** Where a site serves its visitors' capture from its own address, unless it says. */
@@ -597,8 +606,8 @@ function originHost(origin: string): string {
  * one the beacon came to, sent from a page of the site (its `Origin`), but
  * for one's `www.` (`oneSite`). Answered at once, 204, the view recorded
  * behind it; 400 for what is no beacon. A visitor who said no (the consent
- * cookie, or Global Privacy Control) is answered and not recorded, as a
- * page they are served is not, whoever handles consent. Where
+ * cookie) is answered and not recorded, as a page they are served is not,
+ * whoever handles consent. Where
  * `pageviews` is `"requests"`, every page served is recorded already: a
  * beacon's view is answered, 204, and dropped. An event of the site's own
  * the beacon reports (`capture`, a click's `data-plovent-event`) is recorded
@@ -651,6 +660,44 @@ export async function pageviewBeacon(
 		options,
 	);
 	return answered();
+}
+
+/** Where a page served is counted at the deployment, below its PostHog prefix. */
+export const SERVED_PATH = "/posthog/served";
+
+/**
+ * A page this Worker served, counted at the deployment (`SERVED_PATH`): its
+ * host and path, and nothing else of it. The visitor's headers go with it
+ * only for the deployment to leave bots out and place the count in a
+ * country, as a proxied visitor's capture goes (`visitorHeaders`, their
+ * cookies left behind), and are kept nowhere. Where nothing reaches the
+ * deployment, nothing is said: page views and capture say it.
+ */
+async function countServed(request: Request, options: WorkerOptions): Promise<void> {
+	const secret = options.proxySecret ?? (await envString("PLOVENT_PROXY_SECRET", options.env));
+	const route = await captureRoute(options, secret);
+	if (!route.send) return;
+	const url = new URL(request.url);
+	const headers = visitorHeaders(request, route.secret);
+	// What described the page's own request means nothing to the count.
+	for (const name of Array.from(headers.keys())) {
+		if (
+			name.startsWith("if-") ||
+			name.startsWith("content-") ||
+			name === "range" ||
+			name === "accept"
+		) {
+			headers.delete(name);
+		}
+	}
+	headers.set("content-type", "application/json");
+	await route.send(
+		new Request(new URL(SERVED_PATH, route.host ?? "https://deployment.invalid"), {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ api_key: options.projectToken, host: url.host, path: url.pathname }),
+		}),
+	);
 }
 
 /** The library a page view recorded here names, as its `$lib`: one this Worker served. */
@@ -1393,14 +1440,13 @@ export async function consentOf(
 
 /**
  * Whether a visitor said no, whoever handles consent: the consent cookie
- * says so (`optedOut`), or their browser does (Global Privacy Control's
- * `Sec-GPC: 1`). Nothing of theirs is recorded here.
+ * says so (`optedOut`). Nothing of theirs is recorded here. Global Privacy
+ * Control is no such no: a view recorded here keeps nothing on the device,
+ * and is counted as the browser library counts a visitor with it,
+ * cookieless.
  */
 function saysNo(request: Request, projectToken: string): boolean {
-	return (
-		request.headers.get("sec-gpc")?.trim() === "1" ||
-		optedOut(request.headers.get("cookie") ?? "", projectToken)
-	);
+	return optedOut(request.headers.get("cookie") ?? "", projectToken);
 }
 
 /**
@@ -1968,7 +2014,7 @@ export async function handle(
 		}
 		// The page's view, where the site's server records them: cookieless, as the browser
 		// library counts anyone it may not yet keep, and never a visitor who said no (the consent
-		// cookie, or Global Privacy Control), as the library counts them no more.
+		// cookie), as the library counts them no more.
 		if (
 			(given.pageviews === true || given.pageviews === "requests") &&
 			page &&
@@ -1985,6 +2031,11 @@ export async function handle(
 				}),
 				given,
 			);
+		}
+		// Every page served, counted as a plain number for everyone, a no included: nothing of them
+		// is kept, so the analytics' gap is seen rather than guessed.
+		if (given.servedPages !== false && page && wantsPageview(request, served)) {
+			inBackground(countServed(request, given), given);
 		}
 		if (options.serverTiming !== false) {
 			response = withRayTiming(request, response, traceId);

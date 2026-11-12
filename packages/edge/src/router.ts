@@ -113,6 +113,7 @@ import {
 	senderOf,
 } from "./bots.ts";
 import { BEACON_PATH, BEACON_SCRIPT_PATH, beaconBatch, beaconScriptResponse } from "./beacon.ts";
+import { SERVED_PATH, type ServedCounter, servedPage } from "./served.ts";
 import type { IngestLimits, RateLimited } from "./limits.ts";
 import { handleRecordings, type RecordingsPort } from "./recordings.ts";
 import { handleScript, isScriptPath, type ScriptFetcher } from "./scripts.ts";
@@ -218,6 +219,14 @@ export interface EdgeOptions {
 	 * addresses for its own project alone.
 	 */
 	proxiedFor?: string;
+	/**
+	 * The request is a visitor's, passed on by their site's own server through
+	 * the `Site` entrypoint or with a proxy secret: what may count a page served
+	 * (`served.ts`).
+	 */
+	passedOn?: boolean;
+	/** Where pages served are counted (`served.ts`): absent, each is taken and counted nowhere. */
+	served?: ServedCounter;
 	/**
 	 * The rate limits capture, flags and replay are held to (API.md §3.10),
 	 * where the deployment has bound them: `rateLimits` over Workers Rate
@@ -333,6 +342,8 @@ export async function handleRequest(request: Request, options: EdgeOptions): Pro
 		return batch instanceof Response ? batch : handleCapture(batch, options, ANALYTICS_LIMITS);
 	}
 	if (path === BEACON_SCRIPT_PATH) return beaconScriptResponse(request);
+	// A page a site's own server served, counted as a number (served.ts).
+	if (path === SERVED_PATH) return servedPage(request, options);
 
 	if (OTLP_PATHS.has(path)) return handleOtlp(request, options);
 

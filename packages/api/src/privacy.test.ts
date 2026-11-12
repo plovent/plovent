@@ -24,6 +24,7 @@ const EVERYTHING: PrivacyFacts = {
 	heatmaps: true,
 	dead_clicks: true,
 	cookieless: true,
+	pages_served: true,
 	events_retention_days: null,
 	heatmaps_retention_days: 90,
 	location: "the EU (R2 location hint eeur)",
@@ -159,6 +160,8 @@ describe("the privacy notice", () => {
 			unknown_country_required: true,
 			before_consent: "nothing",
 			after_no: "nothing",
+			pages_served: false,
+			privacy_signal: "nothing",
 			strict_countries: ["DE"],
 			strict_counting: "pages",
 		});
@@ -239,9 +242,12 @@ describe("the privacy notice", () => {
 		expect(counting).toContain("the page's address without its query");
 		expect(counting).toContain("In `DE`, visits before you agree are counted page by page");
 		const consent = answer.sections.find(({ id }) => id === "consent")?.paragraphs.join("\n");
+		expect(consent).toContain("If you decline, nothing more is collected.");
 		expect(consent).toContain(
-			"If you decline, or your browser sends Global Privacy Control, nothing more is collected.",
+			"Whatever you answer, the site's own server counts the pages it sends you",
 		);
+		expect(answer.facts.consent).toMatchObject({ pages_served: true });
+		expect(consent).toContain("If your browser sends Global Privacy Control, you are not asked");
 		expect(answer.facts.retention).toEqual([
 			{ data: "events", days: null },
 			{ data: "people", days: null },

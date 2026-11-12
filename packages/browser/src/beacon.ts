@@ -37,11 +37,11 @@
  * the deployment counts it once. Nothing is kept for later: what has not
  * gone when the page closes is lost. Nothing is reported for a visitor who
  * said no (the browser library's consent cookie, `__ph_opt_in_out_<token>`
- * at `0`, read where the beacon names its project), whose browser says no
- * for them (Global Privacy Control), or whose browser is driven by
- * automation (`navigator.webdriver`), as the browser library's bot filter
- * sends nothing for it; the server that records it refuses the first two
- * as well.
+ * at `0`, read where the beacon names its project), which the server that
+ * records it refuses as well, or whose browser is driven by automation
+ * (`navigator.webdriver`), as the browser library's bot filter sends
+ * nothing for it. Global Privacy Control is no such no: the beacon keeps
+ * nothing and reads nothing of the device for anyone.
  */
 
 export interface BeaconOptions {
@@ -93,8 +93,7 @@ export function capture(event: string, properties?: Readonly<Record<string, unkn
 export function pageviewBeacon(options: BeaconOptions = {}): () => void {
 	const path = options.path ?? "/_p/v";
 	const page = typeof window === "undefined" ? undefined : window;
-	const browser = page?.navigator as (Navigator & { globalPrivacyControl?: boolean }) | undefined;
-	if (!page || browser?.webdriver || browser?.globalPrivacyControl) return () => {};
+	if (!page || page.navigator.webdriver) return () => {};
 	const { history, location, document } = page;
 	let reported: string | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;

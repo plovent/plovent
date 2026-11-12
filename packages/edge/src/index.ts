@@ -22,6 +22,7 @@ export {
 	shareLimiter,
 } from "./limits.ts";
 export { RECORDING_LIMITS, type RecordingsPort } from "./recordings.ts";
+export { SERVED_PATH, type ServedCounter, type ServedPage } from "./served.ts";
 /** The most events one request may carry (API.md §3.10). */
 export { MAX_BATCH_EVENTS } from "@plovent/wire-posthog";
 export type {

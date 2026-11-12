@@ -179,6 +179,8 @@ describe("consent", () => {
 		const options = {
 			projectToken: TOKEN,
 			host: "https://plovent.example.com",
+			// What is asked, without the page served counted after it.
+			servedPages: false,
 			fetch: async (input: RequestInfo | URL) => {
 				const url = new URL(input instanceof Request ? input.url : input.toString());
 				asked.push(url.pathname + url.search);

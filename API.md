@@ -2159,7 +2159,7 @@ One question per request, as `{"kind": …}`.
 - **Kinds:** `trend`, `funnel`, `funnel_correlation` (§5.33), `retention`,
   `stickiness`, `lifecycle`, `paths` (Journeys) and `paths_v1`,
   `web_overview`, `web_stats`, `web_ai_bots` (§5.49), `web_vitals`
-  (§5.50), the
+  (§5.50), `web_served` (§5.46), the
   heatmaps', the experiments', `events`, `persons`, `recordings`,
   `actors`, and AI
   observability's `ai_traces`, `ai_trace`, `ai_sessions` and `ai_users`
@@ -11439,9 +11439,12 @@ carries, beside PostHog's fields, which have no `consent`:
     that.
 - **The client's part.** Where `required` is true: start cookieless — send
   events as below, write no cookie and no storage — and ask; on a yes,
-  capture with the cookie from then on; on a no, or Global Privacy
-  Control, capture nothing more (what was captured under the yes still
-  goes) [changed 2026-11-11: a no was counted cookieless]. Where it
+  capture with the cookie from then on; on the visitor's own no, capture
+  nothing more (what was captured under the yes still goes) [changed
+  2026-11-11: a no was counted cookieless]; with Global Privacy Control
+  (or Do Not Track, where respected), keep nothing and never ask, but count
+  cookieless, as before an answer: it opts out of selling and sharing
+  (CCPA), not of a site counting its own visits [2026-11-12]. Where it
   is false: capture with the cookie, and offer an opt-out. A visitor's own
   earlier answer wins over both.
 - **A site's own server asks with `?country=`.** Rendering a page, a
@@ -11740,12 +11743,58 @@ their country, which Cloudflare places; unknown, as
   unique visitors counts each such event as one). With `none`, none is
   kept. An event under an id the site gave (identified before consent)
   keeps it.
-- **A no is counted no more**: the browser library sends nothing after a no
-  or Global Privacy Control, the beacon neither, and a site's Worker and the
-  deployment's beacon record nothing of a request carrying either.
+- **A no is counted no more**: the browser library sends nothing after the
+  visitor's own no, the beacon neither, and a site's Worker and the
+  deployment's beacon record nothing of a request whose consent cookie says
+  it. Global Privacy Control is not that no: such a visitor keeps nothing
+  and is never asked, and is counted as one who has not answered, cookieless
+  and cut as above, as it opts out of selling and sharing (California's
+  CCPA), not of a site counting its own visits; Brave and DuckDuckGo send it
+  by default.
 
 This is what Plovent does, not legal advice: a site's own counsel decides
 what its visitors need.
+
+**Pages served, for everyone [built 2026-11-12].** What the analytics count
+falls short of what a site serves: a visitor who said no is counted no
+more, and one whose page runs no script never was. So a site's own server
+counts each page it serves as a plain number, whoever asked for it:
+
+- **Counted by `@plovent/worker`** (`servedPages`, on unless `false`, where
+  the Worker has a way to the deployment): each page that is a page view
+  (`wantsPageview`: a `GET` for the page itself, 2xx HTML, not a frame, a
+  prefetch or a prerender) is posted, after the response, to
+  `POST /posthog/served` as `{"api_key", "host", "path"}`: the path without
+  its query. With it go the visitor's headers, their cookies left behind,
+  only so that the deployment can leave a bot's page out and place the
+  count in a country.
+- **Taken only from a site's own server**: through the `Site` entrypoint,
+  or with a proxy secret for the token's project; from the internet, 403.
+  401 for a token no project has, 400 for what is no count, 405 for
+  anything but a `POST`; answered 204, counted or not.
+- **Counted with nothing of the visitor**: a bot's page (the project's bot
+  filter, read of the request as of a browser's) is left out; the rest are
+  written to the deployment's `PAGE_TALLIES` dataset (Workers Analytics
+  Engine), index the project, blobs the host, the path and the visitor's
+  country (empty where unknown), double 1. No id, no hash, no address, no
+  user agent: nothing that tells one visitor from another, so it is
+  answered by page, day and country, never by visitor. Kept three months,
+  as Analytics Engine keeps a dataset. Unbound, a count is taken and kept
+  nowhere.
+- **Asked as `web_served`** (`POST /v0/query`, `query:read`, never saved):
+  `{"kind": "web_served", "window": {…}, "timezone": …}`, the window `-7d`
+  unless said. Read with Analytics Engine's SQL API, with
+  `ACCOUNT_ANALYTICS_TOKEN` (Account Analytics Read) at `R2_SQL_ACCOUNT_ID`,
+  from `PAGE_TALLIES_DATASET`, each count weighted by its
+  `_sample_interval`. Answers `results`: `status` (`ok`, `not_configured`
+  with what to set in `detail`, `unavailable` with why), `pages` in all,
+  `days` (`day`, `YYYY-MM-DD` in the zone, and `pages`), the 50 most served
+  `paths` (`host`, `path`, `pages`), and `countries` (`country`, null for
+  unknown, and `pages`); and `meta` (`window`, `timezone`). A single-page
+  app's own navigations, which its server never serves, are not among
+  them, and a page served from static assets without the Worker neither.
+- **Said in the privacy notice** where `PAGE_TALLIES` is bound: `consent`'s
+  paragraphs, and `facts.consent.pages_served`.
 
 **A page's beacon: `POST /posthog/v` [built 2026-11-11].** A page's views,
 and the site's own events, from `@plovent/browser/beacon` (under a
@@ -11773,10 +11822,10 @@ a day:
   from an older beacon. A field that is not what it should be is left out,
   and anything else is ignored. A beacon is not sent for a visitor who
   said no to the project (its consent cookie at `0`, read where the beacon
-  names the project), nor where the browser sends Global Privacy Control,
-  and one that comes anyway is answered as taken and recorded nowhere: the
-  deployment reads `Sec-GPC: 1` and the consent cookie, where the beacon
-  came to the site's own domain with it.
+  names the project), and one that comes anyway is answered as taken and
+  recorded nowhere: the deployment reads the consent cookie, where the
+  beacon came to the site's own domain with it. Global Privacy Control is
+  no such no: a beacon keeps nothing of anyone.
 - **The site's own events [built 2026-11-11]**: `e` its name, which
   `capture(name, properties)` (the tag's `window.plovent.capture`) or a
   click on an element, or inside one, carrying `data-plovent-event` gives,
@@ -11964,7 +12013,8 @@ where visits are counted before consent, `retention`, `processor`,
 **strong**, and links to http(s) pages and `mailto:` addresses), a list one
 `- ` item a line — and the `facts` they are written from: `collected`,
 `consent` (`required_in`, `countries`, `unknown_country_required`,
-`before_consent`, `after_no` (`nothing`), `strict_countries`,
+`before_consent`, `after_no` (`nothing`), `privacy_signal` (`cookieless`,
+or `nothing` where nothing is counted before consent), `strict_countries`,
 `strict_counting`), `cookie`, `consent_cookie`, `cookieless`, `retention`,
 `processor`, `destinations`, `controller` (`name`, `contact`,
 `contact_kind`: `email` or `url`, each null where unsaid) and `missing`

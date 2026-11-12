@@ -175,6 +175,8 @@
     // The rollup job's R2 SQL connection. The token is a secret:
     //   wrangler secret put R2_SQL_TOKEN
     "R2_SQL_ACCOUNT_ID": "00000000000000000000000000000000",
+    // PAGE_TALLIES' dataset by name, which the SQL API reads pages served from (API.md §5.46).
+    "PAGE_TALLIES_DATASET": "plovent_test_page_tallies",
     "R2_SQL_BUCKET": "plovent-test",
     // Ninety minutes: just past the oldest events already in the table. Every
     // slice the job walks costs an R2 SQL query billed at the 10 MB minimum
@@ -492,6 +494,8 @@
   "analytics_engine_datasets": [
     { "binding": "ERROR_COUNTS", "dataset": "plovent_test_error_counts" },
     { "binding": "PRODUCT_METRICS", "dataset": "plovent_test_product_metrics" },
+    // Each page a site's own server served, a plain number: project, host, path, country.
+    { "binding": "PAGE_TALLIES", "dataset": "plovent_test_page_tallies" },
   ],
   "queues": {
     "producers": [

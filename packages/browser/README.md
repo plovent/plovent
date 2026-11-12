@@ -607,7 +607,7 @@ consentBanner(plovent, { privacyUrl: "/privacy" });
 
 `consent` turns on Plovent's consent handling, which asks a visitor only
 where the law asks for it, keeps nothing on the device of one who has not
-said yes, and counts nothing of one who said no. `@plovent/vite` and
+said yes, and counts nothing of one who said no themselves. `@plovent/vite` and
 `@plovent/astro` turn it on for you.
 
 Whether counting without cookies before a yes needs consent itself depends
@@ -665,8 +665,13 @@ library does, not legal advice.
   collected with consent. `resetConsent()` forgets the answer, so the
   visitor is asked again.
 - **Global Privacy Control** is a no wherever consent is handled, and so is
-  Do Not Track unless `respectDnt: false`: nothing is captured. The visitor
-  is not asked; their choices, opened, say why. Without `consent`, `respectDnt: true` makes both
+  Do Not Track unless `respectDnt: false`: nothing is kept on the device and
+  the visitor is not asked (their choices, opened, say why), but they are
+  counted cookieless, as a visitor who has not answered is, cut to what
+  counting needs where consent is asked. Global Privacy Control is an
+  opt-out of selling and sharing (California's CCPA, and the states that
+  follow it), not of a site counting its own visits; Brave and DuckDuckGo
+  send it by default. The visitor's own no stops capture. Without `consent`, `respectDnt: true` makes both
   an opt-out, as posthog-js's `respect_dnt` does.
 - **The answer** is kept in a first-party cookie, `__ph_opt_in_out_<token>`,
   `1` or `0`: `SameSite=Lax`, a year, `Secure` on https, and shared across
@@ -689,13 +694,13 @@ as well, `"on_reject"` is the one way to count a no.
 
 What is kept when:
 
-| | Before an answer, where asked | After a yes, or where no one is asked | After a no, or Global Privacy Control |
-| --- | --- | --- | --- |
-| The answer's cookie | — | `1`, after a yes | `0`, after a no; nothing for a signal |
-| The visitor's state (localStorage) | — | kept | removed |
-| The tab's window and campaign data (sessionStorage) | — | kept | removed |
-| The identity cookie (`identityCookie()`) | — | kept, with the sealed visit a yes carried | removed |
-| Events | cookieless, cut to what counting needs | with the visitor | none |
+| | Before an answer, where asked | After a yes, or where no one is asked | After a no | With Global Privacy Control |
+| --- | --- | --- | --- | --- |
+| The answer's cookie | — | `1`, after a yes | `0` | — |
+| The visitor's state (localStorage) | — | kept | removed | — |
+| The tab's window and campaign data (sessionStorage) | — | kept | removed | — |
+| The identity cookie (`identityCookie()`) | — | kept, with the sealed visit a yes carried | removed | — |
+| Events | cookieless, cut to what counting needs | with the visitor | none | cookieless, cut where consent is asked |
 
 ### The banner
 

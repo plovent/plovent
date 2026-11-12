@@ -23,10 +23,11 @@ The first release.
 - **Consent:** cookieless counting until a visitor says yes, asked only where the law asks,
   with `<plovent-consent>` (`./consent`), and the deployment's privacy notice (`./privacy`).
   Every tab open at a yes goes on as the same visitor, the answer kept in a cookie or in the
-  device's storage. A no, or Global Privacy Control, is counted no more: nothing is sent, not
-  even cookieless (what was captured under a yes still goes). Before a yes where one is asked,
-  an event names nothing the page reads of the device (no screen, viewport or time zone), and
-  the beacon reads none for anyone and sends nothing for a no.
+  device's storage. A visitor's own no is counted no more: nothing is sent, not even cookieless
+  (what was captured under a yes still goes); Global Privacy Control keeps nothing and asks
+  nothing, but is counted cookieless. Before a yes where one is asked, an event names nothing
+  the page reads of the device (no screen, viewport or time zone), and the beacon reads none
+  for anyone and sends nothing for a no.
 - **Its classes' private members are shortened in the build** (`scripts/private-names.mjs`):
   a site's bundler shortens variables but never properties, and they were a sixth of the
   client. Only a `private` or `protected` `_name` that no string, test or bundled dependency

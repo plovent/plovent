@@ -551,7 +551,13 @@ import type { EvaluationRoute, EvaluationsDeps } from "./evaluationroutes.ts";
 import { type Health, healthJson } from "./health.ts";
 import { type CrawlerDeps, crawlerReaderOf } from "./crawlers.ts";
 import { askWebAiBots } from "./aibots.ts";
-import { type TurnstileRead, turnstileReaderOf, vitalsReaderOf } from "./account-analytics.ts";
+import {
+	servedReaderOf,
+	type TurnstileRead,
+	turnstileReaderOf,
+	vitalsReaderOf,
+} from "./account-analytics.ts";
+import { askWebServed } from "./webserved.ts";
 import { askWebVitals } from "./webvitals.ts";
 import * as evaluationsApi from "./evaluations.ts";
 import * as evaluationBackfillsApi from "./evaluationbackfills.ts";
@@ -1398,6 +1404,8 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			if (question.kind === "web_ai_bots") return json(await askWebAiBots(question, asking));
 			// Core Web Vitals by path (§5.50): answered by `webvitals.ts`, Cloudflare Web Analytics asked beside.
 			if (question.kind === "web_vitals") return json(await askWebVitals(question, asking));
+			// Pages served, for everyone (§5.46): answered by `webserved.ts` from Analytics Engine.
+			if (question.kind === "web_served") return json(await askWebServed(question, asking));
 			return json(await ask(question, asking));
 		},
 	}),
@@ -4107,6 +4115,10 @@ export async function askSaved(
 	if (question.kind === "web_vitals") {
 		throw invalid("invalid_value", "`web_vitals` is asked, never saved", "kind");
 	}
+	// Its counts are Analytics Engine's, read now (§5.46).
+	if (question.kind === "web_served") {
+		throw invalid("invalid_value", "`web_served` is asked, never saved", "kind");
+	}
 	const now = options.now ?? Date.now;
 	const meter = checkMeter(checking);
 	return heldToBudget(checking, async () =>
@@ -4349,6 +4361,7 @@ function answering(env: ApiEnv, options: ApiOptions, now: () => number): Answeri
 		...(options.build ? { build: options.build } : {}),
 		crawlers: crawlerReaderOf(env, options.crawlers ?? {}, now),
 		vitals: vitalsReaderOf(env, options.crawlers ?? {}, now),
+		served: servedReaderOf(env, options.crawlers ?? {}, now, projectOf(env)),
 		firstEvent: (events) =>
 			firstEventOf(engine, engineKey(env, options), now(), events, {
 				...options.build,
@@ -4670,6 +4683,8 @@ async function project({ env, options, caller, store, project: chosen }: Asked) 
 			ai_bots: query,
 			// Core Web Vitals by path beside conversion (§5.50), `web_vitals`: the same.
 			web_vitals: query,
+			// Pages served, for everyone (§5.46), `web_served`: the same.
+			web_served: query,
 			// The bot filter's audit (§4.9), `GET /v0/bots`, by bot and network: the usage objects bound.
 			bots: options.bots !== undefined,
 			exports: query && hasParser() && options.exports !== undefined,

@@ -162,7 +162,7 @@ import { askExperiment, askExperimentExposures } from "./experiments.ts";
 import { askJourneys } from "./journeys.ts";
 import { askHeatmapEvents, askPageHeatmap, askScrollDepth } from "./heatmaps.ts";
 import type { CrawlerReader } from "./crawlers.ts";
-import type { VitalsReader } from "./account-analytics.ts";
+import type { ServedReader, VitalsReader } from "./account-analytics.ts";
 import type { Scope } from "./scopes.ts";
 import { refuseRemovedRevenueKind, seriesCurrency, type TrendRates } from "./revenue.ts";
 import type { ProjectSettings } from "./settings.ts";
@@ -257,6 +257,11 @@ export interface Answering {
 	 * deployment reads none.
 	 */
 	vitals?: VitalsReader;
+	/**
+	 * The pages the project's site served, counted for everyone, for
+	 * `web_served` (§5.46): absent where the deployment counts none.
+	 */
+	served?: ServedReader;
 }
 
 /**
@@ -295,6 +300,7 @@ const KINDS = new Set([
 	"web_stats",
 	"web_ai_bots",
 	"web_vitals",
+	"web_served",
 	"heatmap",
 	"scroll_depth",
 	"heatmap_events",
@@ -398,7 +404,8 @@ export type WholeQuestion = Exclude<
 			| "ai_evaluation_runs"
 			| "ai_evaluation_summary"
 			| "web_ai_bots"
-			| "web_vitals";
+			| "web_vitals"
+			| "web_served";
 	}
 >;
 

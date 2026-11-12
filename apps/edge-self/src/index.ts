@@ -115,6 +115,7 @@ import {
 	MAX_BATCH_EVENTS,
 	rateLimits,
 	type RateLimitBinding,
+	type ServedPage,
 	shareLimiter,
 } from "@plovent/edge";
 import { GroupDO, GroupLayer, type GroupStream, groupCell, groupProperties } from "@plovent/group";
@@ -1997,6 +1998,15 @@ interface Env {
 	 * Cloudflare"), for Cloudflare's Monitors and Custom Dashboards: optional.
 	 */
 	PRODUCT_METRICS?: AnalyticsEngineDataset;
+	/**
+	 * Where each page a site's own server served is counted (API.md §5.46):
+	 * index the project, blobs its host, path and the visitor's country,
+	 * double 1. Read back by `PAGE_TALLIES_DATASET`'s name, with
+	 * `ACCOUNT_ANALYTICS_TOKEN`. Unbound, pages served are counted nowhere.
+	 */
+	PAGE_TALLIES?: AnalyticsEngineDataset;
+	/** `PAGE_TALLIES`' dataset, by name, for the SQL API that reads it. */
+	PAGE_TALLIES_DATASET?: string;
 	/** `1`: the ingest lab's arms, named by `X-Plovent-Lab-Arm` (lab.ts). Never on a real deployment. */
 	LAB_ARMS?: string;
 	/** The ingest lab's buffer, for arms f and g (lab-buffer.ts). */
@@ -2671,6 +2681,7 @@ function privacyFactsOf(env: Env, project: string, records: boolean): PrivacyFac
 		heatmaps: settings.heatmaps_opt_in === true && env.HEATMAPS !== undefined,
 		dead_clicks: settings.capture_dead_clicks === true,
 		cookieless: env.COOKIELESS !== undefined,
+		pages_served: env.PAGE_TALLIES !== undefined,
 		events_retention_days: entry?.events_retention_days ?? null,
 		heatmaps_retention_days: daysOf(env.HEATMAPS_RETENTION_DAYS, HEATMAPS_RETENTION_DAYS),
 		location: env.DATA_LOCATION?.trim() || null,
@@ -3141,6 +3152,20 @@ const worker = {
 			// A trusted proxy's, held to its secret's project (§5.46).
 			...(proxiedProject(request) !== undefined
 				? { proxiedFor: proxiedProject(request) as string }
+				: {}),
+			// A visitor's request their site's own server passed on, which may count a page served.
+			...(cf !== request.cf ? { passedOn: true } : {}),
+			...(env.PAGE_TALLIES
+				? {
+						served: {
+							count: (page: ServedPage) =>
+								(env.PAGE_TALLIES as AnalyticsEngineDataset).writeDataPoint({
+									indexes: [page.project],
+									blobs: [page.host, page.path, page.country ?? ""],
+									doubles: [1],
+								}),
+						},
+					}
 				: {}),
 			// Bots, by each project's filter (API.md §4.9): a site's own server's request read
 			// for its events alone; a visitor's their site passed on with their Cloudflare verdict.

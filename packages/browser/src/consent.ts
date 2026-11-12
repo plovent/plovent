@@ -11,7 +11,11 @@
  *   to be, an event names nothing the page reads of the device: no screen,
  *   viewport or time zone (`STRICT_PROPERTIES`).
  * - **off**: nothing is captured: with Plovent's consent handling, a visitor
- *   who said no, or whose browser says no for them.
+ *   who said no. A browser's own no (Global Privacy Control, Do Not Track)
+ *   is cookieless instead: nothing kept and nothing asked, but counted as a
+ *   visitor who has not answered is. Global Privacy Control is an opt-out of
+ *   selling and sharing (California's CCPA, and the states that follow it),
+ *   not of a site counting its own visits.
  * - **waiting**: the client does not yet know whether this visitor must be
  *   asked (`consent: "auto"` before remote config says), so it holds what is
  *   captured, stores nothing, and decides once it knows.
@@ -180,15 +184,17 @@ export const STRICT_PROPERTIES: readonly string[] = [
  * unknown). posthog-js's `cookieless_mode` without `consent`: `always` is
  * cookieless whatever the answer; `on_reject` is cookieless after a no, and
  * while unanswered with `optOutByDefault`, else captures nothing until the
- * visitor answers. With `consent`: a yes is full, a no captures nothing
- * (unless `cookielessMode: "on_reject"` asks for cookieless after it), and
- * no answer yet cookieless where consent is required and full where it is
- * not.
+ * visitor answers. With `consent`: a yes is full, the visitor's own no
+ * captures nothing (unless `cookielessMode: "on_reject"` asks for cookieless
+ * after it), a no that is only their browser's signal (`signalOnly`) is
+ * cookieless, and no answer yet cookieless where consent is required and
+ * full where it is not.
  */
 export function captureModeOf(
 	policy: ConsentPolicy,
 	choice: ConsentChoice,
 	required: boolean | undefined,
+	signalOnly = false,
 ): CaptureMode {
 	if (policy.cookieless === "always") {
 		return "cookieless";
@@ -197,8 +203,11 @@ export function captureModeOf(
 		return "full";
 	}
 	if (choice === "denied") {
-		// A no is counted no more, where Plovent asks: only posthog-js's `on_reject` asks otherwise.
-		return policy.setting !== undefined && policy.cookieless !== "on_reject" ? "off" : "cookieless";
+		// The visitor's own no is counted no more, where Plovent asks: only posthog-js's `on_reject`
+		// asks otherwise. Their browser's signal alone keeps nothing, asks nothing, and counts them.
+		return policy.setting !== undefined && policy.cookieless !== "on_reject" && !signalOnly
+			? "off"
+			: "cookieless";
 	}
 	if (policy.setting !== undefined) {
 		return required === undefined ? "waiting" : required ? "cookieless" : "full";

@@ -160,14 +160,17 @@ describe("a visit before a yes, where the visitor must be asked", () => {
 		expect(listed.sink.events[0]?.distinct_id).not.toMatch(/^cookieless_unlinked_/u);
 	});
 
-	it("is not counted where the visitor said no, by the project's consent cookie or Global Privacy Control", async () => {
+	it("is not counted where the visitor said no by the project's consent cookie, and is with Global Privacy Control", async () => {
 		const { call, sink } = deployment("FR");
 		expect((await call(beacon(view(), { cookie: `__ph_opt_in_out_${TOKEN}=0` }))).status).toBe(200);
-		expect((await call(beacon(view(), { "sec-gpc": "1" }))).status).toBe(200);
 		expect(sink.events).toHaveLength(0);
 		// Another project's no is not this one's.
 		await call(beacon(view(), { cookie: "__ph_opt_in_out_phc_other=0" }));
 		expect(sink.events).toHaveLength(1);
+		// Global Privacy Control opts out of selling and sharing: counted, cookieless, cut as any.
+		await call(beacon(view(), { "sec-gpc": "1" }));
+		expect(sink.events).toHaveLength(2);
+		expect(sink.events[1]?.url).toBe(`${SITE}/pricing`);
 	});
 
 	it("is placed in the visitor's time zone by Cloudflare where the beacon names none", async () => {

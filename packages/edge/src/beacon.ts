@@ -41,7 +41,7 @@ export const BEACON_LIBRARY = "plovent-beacon";
 const SCRIPT_CACHE = "public, max-age=86400";
 
 /** A body as text, read no further than `max` bytes: undefined for one longer, whatever it says it is. */
-async function boundedText(request: Request, max: number): Promise<string | undefined> {
+export async function boundedText(request: Request, max: number): Promise<string | undefined> {
 	const declared = Number(request.headers.get("content-length") ?? Number.NaN);
 	if (declared > max) return undefined;
 	if (!request.body) return "";
@@ -73,11 +73,10 @@ const NO = new Set(["0", "false", "no"]);
 /**
  * Whether the visitor said no to the project (its consent cookie,
  * `__ph_opt_in_out_<token>`, sent where the beacon goes to the site's own
- * domain), or their browser says no for them (Global Privacy Control's
- * `Sec-GPC: 1`): nothing of theirs is recorded.
+ * domain): nothing of theirs is recorded. Global Privacy Control is no such
+ * no: a beacon keeps nothing on the device, and is counted cookieless.
  */
 function saidNo(request: Request, token: string): boolean {
-	if (request.headers.get("sec-gpc")?.trim() === "1") return true;
 	const name = `__ph_opt_in_out_${token}=`;
 	for (const cookie of (request.headers.get("cookie") ?? "").split(";")) {
 		const kept = cookie.trim();
@@ -107,8 +106,8 @@ function originHost(origin: string): string | undefined {
  * as the deployment's own among it), one longer than a beacon is, one that
  * names no project, and one a page of another site sent (its `Origin`,
  * which a page cannot change, not the page's or `www.` the other). One from
- * a visitor who said no, by the project's consent cookie or Global Privacy
- * Control, is answered as taken and recorded nowhere.
+ * a visitor who said no, by the project's consent cookie, is answered as
+ * taken and recorded nowhere.
  */
 export async function beaconBatch(request: Request): Promise<Request | Response> {
 	if (request.method !== "POST") return errorResponse(request, 405, "Method not allowed");

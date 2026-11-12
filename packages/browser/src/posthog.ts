@@ -1040,6 +1040,8 @@ class PostHogBrowserClient implements PostHog {
 			},
 			this._choiceOf(consent),
 			this._required,
+			// A no that is only the browser's signal, the visitor's own answer not a no.
+			this._signal !== undefined && (consent ?? this._state.consent) !== "denied",
 		);
 	}
 

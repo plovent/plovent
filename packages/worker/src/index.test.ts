@@ -720,6 +720,8 @@ describe("consent", () => {
 			host: HOST,
 			fetch,
 			tracing: null,
+			// What is asked, without the page served counted after it.
+			servedPages: false,
 		});
 		const text = await response.text();
 		if (typeof HTMLRewriter !== "undefined") {

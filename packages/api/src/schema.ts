@@ -2612,6 +2612,17 @@ export const AiEvaluationSummary = v.strictObject({
 	),
 });
 
+/**
+ * The pages a site's own server served (§5.46): plain numbers, for
+ * everyone, by day, page and country, from the deployment's `PAGE_TALLIES`.
+ */
+export const WebServed = v.strictObject({
+	kind: v.literal("web_served"),
+	window: v.optional(Window),
+	timezone: v.optional(name(64)),
+	dry_run: v.optional(v.boolean()),
+});
+
 export const Question = v.variant("kind", [
 	Trend,
 	Funnel,
@@ -2625,6 +2636,7 @@ export const Question = v.variant("kind", [
 	WebStats,
 	WebAiBots,
 	WebVitals,
+	WebServed,
 	Heatmap,
 	ScrollDepth,
 	HeatmapEvents,
@@ -2722,6 +2734,7 @@ export type WebOverviewQuestion = v.InferOutput<typeof WebOverview>;
 export type WebStatsQuestion = v.InferOutput<typeof WebStats>;
 export type WebAiBotsQuestion = v.InferOutput<typeof WebAiBots>;
 export type WebVitalsQuestion = v.InferOutput<typeof WebVitals>;
+export type WebServedQuestion = v.InferOutput<typeof WebServed>;
 export type HeatmapQuestion = v.InferOutput<typeof Heatmap>;
 export type ScrollDepthQuestion = v.InferOutput<typeof ScrollDepth>;
 export type HeatmapEventsQuestion = v.InferOutput<typeof HeatmapEvents>;
@@ -7403,6 +7416,24 @@ export const WebVitalsRowAnswer = v.object({
 		v.nullable(v.number()),
 		v.description("Conversions of its sessions, 0 to 1; null without a goal or a session"),
 	),
+});
+
+export const WebServedAnswer = v.object({
+	kind: v.literal("web_served"),
+	results: v.nullable(
+		v.object({
+			status: v.picklist(["ok", "partial", "not_configured", "unavailable"]),
+			detail: v.nullable(v.string()),
+			pages: v.number(),
+			days: v.array(v.object({ day: v.string(), pages: v.number() })),
+			paths: v.array(v.object({ host: v.string(), path: v.string(), pages: v.number() })),
+			countries: v.array(v.object({ country: v.nullable(v.string()), pages: v.number() })),
+		}),
+	),
+	meta: v.object({
+		window: v.object({ from: v.string(), to: v.string() }),
+		timezone: v.string(),
+	}),
 });
 
 export const WebVitalsAnswer = v.object({

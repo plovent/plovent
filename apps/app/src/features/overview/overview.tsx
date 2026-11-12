@@ -1,9 +1,8 @@
 /**
  * After install, the first screen: how many came, from where, to what, on
  * what, and which AI companies read it. Every figure is a question to the
- * deployment's API (web_overview, web_stats, a trend, web_vitals and
- * web_ai_bots), so
- * each card loads, fails and retries on its own.
+ * deployment's API (web_overview, web_served, web_stats, a trend, web_vitals
+ * and web_ai_bots), so each card loads, fails and retries on its own.
  */
 
 import { Link } from "@cloudflare/kumo/components/link";
@@ -26,7 +25,7 @@ import {
 	type Interval,
 	notesOn,
 } from "../../lib/format.ts";
-import { answer, notes } from "../../lib/queries.ts";
+import { answer, discovery, notes } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
 import { AiBotsCard } from "./ai-bots.tsx";
 import { FirstSteps, useFirstEvent } from "./first-steps.tsx";
@@ -115,6 +114,27 @@ function Overviewed() {
 	);
 }
 
+/**
+ * Every page the site's own server served, counted as a plain number for
+ * everyone, a visitor who said no among them (`web_served`): beside the
+ * page views the analytics counted, so that their gap is seen. Only where
+ * the deployment counts them and has some for the range; a single-page
+ * app's own navigations, which its server never serves, are not among them.
+ */
+function ServedKpi() {
+	const project = useProject();
+	const { from } = useRange();
+	const { data: found } = useQuery(discovery());
+	const asks = found?.features.web_served === true;
+	const { data } = useQuery({
+		...answer(project.id, { kind: "web_served", window: { from } }),
+		enabled: asks,
+	});
+	const results = data?.results;
+	if (!asks || !results || results.status !== "ok" || results.pages === 0) return null;
+	return <Kpi label="Pages served, everyone" value={formatCount(results.pages)} />;
+}
+
 function KpiPlaceholders() {
 	return (
 		<KpiRow>
@@ -159,6 +179,7 @@ function Figures({ charted, onChart }: { charted: Charted; onChart: (key: Charte
 						/>
 					);
 				})}
+				<ServedKpi />
 			</KpiRow>
 			{none && (
 				<Card title="Nothing yet" wide>

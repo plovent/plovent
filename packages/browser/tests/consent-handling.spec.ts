@@ -529,7 +529,7 @@ describe("consent handling", () => {
 	});
 
 	describe("the browser's own no", () => {
-		it("takes Global Privacy Control as a no wherever consent is handled, asks nothing, keeps nothing and counts nothing", async () => {
+		it("takes Global Privacy Control as a no wherever consent is handled: asks nothing, keeps nothing, and counts the visitor cookieless", async () => {
 			const { posthog, sent } = await setup({
 				consent: "none",
 				navigator: navigatorWith({ globalPrivacyControl: true }),
@@ -537,16 +537,28 @@ describe("consent handling", () => {
 			expect(posthog.getConsent()).toMatchObject({
 				choice: "denied",
 				signal: "gpc",
-				mode: "off",
+				mode: "cookieless",
 				ask: false,
 			});
 			expect(posthog.hasOptedOut()).toBe(true);
 			// A yes cannot outweigh it, as posthog-js's DNT check comes first.
 			posthog.optIn({ captureEventName: false });
-			expect(posthog.getConsent()).toMatchObject({ mode: "off", signal: "gpc" });
+			expect(posthog.getConsent()).toMatchObject({ mode: "cookieless", signal: "gpc" });
 			posthog.capture("signal");
-			expect(await sent()).toEqual([]);
+			const [event] = await sent();
+			expect(event?.distinct_id).toBe("$posthog_cookieless");
 			expect(kept().local).toEqual([]);
+		});
+
+		it("counts nothing more of a visitor with Global Privacy Control who says no themselves", async () => {
+			const { posthog, sent } = await setup({
+				consent: "required",
+				navigator: navigatorWith({ globalPrivacyControl: true }),
+			});
+			posthog.optOut();
+			expect(posthog.getConsent()).toMatchObject({ choice: "denied", mode: "off" });
+			posthog.capture("after_their_no");
+			expect(await sent()).toEqual([]);
 		});
 
 		it("takes Do Not Track as a no with consent handling, unless told not to", async () => {

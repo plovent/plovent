@@ -301,6 +301,7 @@ describe("the OpenAPI document", () => {
 			"trend",
 			"web_ai_bots",
 			"web_overview",
+			"web_served",
 			"web_stats",
 			"web_vitals",
 		];

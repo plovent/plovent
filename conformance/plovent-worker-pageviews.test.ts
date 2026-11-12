@@ -13,7 +13,7 @@
 import { describe, expect, it } from "vitest";
 import { MemorySink, NoopMeter } from "../packages/adapters/src/index.ts";
 import { MemoryCookielessStore } from "../packages/cookieless/src/portable.ts";
-import { handleRequest } from "../packages/edge/src/index.ts";
+import { handleRequest, type ServedPage } from "../packages/edge/src/index.ts";
 import type { IngestDeps } from "../packages/ingest/src/index.ts";
 import capture from "../apps/capture/src/index.ts";
 import { MemoryPersonObjects, PersonLayer } from "../packages/person/src/portable.ts";
@@ -57,6 +57,8 @@ function deployment() {
 		// US, where no one is asked, so a view is kept whole (API.md §5.46).
 		geo: { country: "US", region: null, city: null },
 	};
+	// Each page the site's server served, as the deployment counts it: what was counted, nothing else.
+	const served: ServedPage[] = [];
 	const cookieless = {
 		store: new MemoryCookielessStore(),
 		mode: async () => 2 as const,
@@ -65,7 +67,14 @@ function deployment() {
 	const answered: number[] = [];
 	// The service binding: the site's Worker's request, as it sends it.
 	const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-		const response = await handleRequest(new Request(input, init), { deps, cookieless });
+		// Through the binding, as edge-self marks it: a visitor's request their site passed on.
+		const response = await handleRequest(new Request(input, init), {
+			deps,
+			cookieless,
+			passedOn: true,
+			served: { count: (page) => served.push(page) },
+			bots: { visitor: true },
+		});
 		answered.push(response.status);
 		return response;
 	}) as typeof globalThis.fetch;
@@ -73,6 +82,7 @@ function deployment() {
 		fetch,
 		answered,
 		events: () => sink.events as unknown as Stored[],
+		served,
 	};
 }
 
@@ -130,6 +140,25 @@ const site = (fetch: typeof globalThis.fetch, pageviews: WorkerOptions["pageview
 		consent: false,
 	}) satisfies WorkerOptions;
 
+describe("pages served, counted as numbers", () => {
+	it("counts each page the site's server served, a visitor who said no among them, with nothing of them", async () => {
+		const deployed = deployment();
+		const options = site(deployed.fetch, "beacon");
+		await handle(page("/pricing?utm_source=mail"), () => html("Pricing"), options);
+		const said = page("/docs");
+		said.headers.set("cookie", "__ph_opt_in_out_" + TOKEN + "=0");
+		await handle(said, () => html("Docs"), options);
+		await settle();
+		await until(() => deployed.served.length >= 2);
+		expect(deployed.served).toEqual([
+			{ project: PROJECT, host: new URL(SITE).host, path: "/pricing", country: "US" },
+			{ project: PROJECT, host: new URL(SITE).host, path: "/docs", country: "US" },
+		]);
+		// Nothing of either was recorded as an event: the beacon's mode records no page served.
+		expect(deployed.events()).toHaveLength(0);
+	});
+});
+
 describe("page views recorded by the site's own server", () => {
 	it("counts each page served as the visitor's, cookieless, one visitor and session across pages", async () => {
 		const deployed = deployment();
@@ -138,7 +167,8 @@ describe("page views recorded by the site's own server", () => {
 		await handle(page("/pricing", `${SITE}/`), () => html("Pricing"), options);
 		await settle();
 		await until(() => deployed.events().length >= 2);
-		expect(deployed.answered.every((status) => status === 200)).toBe(true);
+		// Each page view's batch taken, and each page served counted, 204.
+		expect(deployed.answered.every((status) => status === 200 || status === 204)).toBe(true);
 		const [first, second] = deployed.events();
 		expect([first?.event, second?.event]).toEqual(["$pageview", "$pageview"]);
 		// The day's hash, never the sentinel, and the same visitor on both pages.

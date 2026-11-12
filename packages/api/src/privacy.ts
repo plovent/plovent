@@ -26,6 +26,8 @@ export interface PrivacyFacts {
 	dead_clicks: boolean;
 	/** Whether cookieless counting runs: the `COOKIELESS` object bound. */
 	cookieless: boolean;
+	/** Whether the pages a site's server serves are counted as plain numbers: `PAGE_TALLIES` bound. */
+	pages_served?: boolean;
 	/**
 	 * Days the project's events are kept from the day they arrived, which the
 	 * daily job deletes them after (API.md §3.10): its `events_retention_days`
@@ -83,8 +85,12 @@ export interface PrivacyNotice {
 			countries: string[];
 			unknown_country_required: boolean;
 			before_consent: "cookieless" | "nothing";
-			/** After a no, or a browser's Global Privacy Control: nothing. */
+			/** After the visitor's own no: nothing. */
 			after_no: "nothing";
+			/** Whether the pages the site's server serves are counted as plain numbers, for everyone. */
+			pages_served: boolean;
+			/** With the browser's Global Privacy Control: counted as before a yes, never asked; nothing where nothing is. */
+			privacy_signal: "cookieless" | "nothing";
 			/** Where counting without cookies is itself contested, and how visits there are counted before a yes. */
 			strict_countries: string[];
 			strict_counting: "pages" | "none";
@@ -258,8 +264,8 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 			: "";
 	const before =
 		mode === 0
-			? "Until you agree, nothing is collected. If you decline, or your browser sends Global Privacy Control, nothing is collected either."
-			: "Until you agree, your visits are counted without cookies or anything else stored on your device, as the next section says. If you decline, or your browser sends Global Privacy Control, nothing more is collected.";
+			? "Until you agree, nothing is collected. If you decline, nothing is collected either."
+			: "Until you agree, your visits are counted without cookies or anything else stored on your device, as the next section says. If you decline, nothing more is collected. If your browser sends Global Privacy Control, you are not asked and nothing is stored on your device, and your visits are counted without cookies, as before you agree.";
 	const consent: PrivacySection = {
 		id: "consent",
 		heading: "Consent",
@@ -267,6 +273,11 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 			`${where}${unknown}`,
 			before,
 			"Your answer is kept in a cookie of its own, so that you are not asked again.",
+			...(facts.pages_served
+				? [
+						"Whatever you answer, the site's own server counts the pages it sends you, as plain numbers by page, day and country, so that the site knows how many pages it served. Nothing that tells you apart is kept with them: no id, no address and nothing about your browser or device.",
+					]
+				: []),
 		],
 	};
 
@@ -416,6 +427,8 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 				unknown_country_required: unknownAsked,
 				before_consent: mode === 0 ? "nothing" : "cookieless",
 				after_no: "nothing",
+				pages_served: facts.pages_served === true,
+				privacy_signal: mode === 0 ? "nothing" : "cookieless",
 				strict_countries: strictCountries,
 				strict_counting: strictCounting,
 			},

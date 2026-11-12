@@ -405,8 +405,11 @@ Leave it on. With `capture.consent: "auto"`, the default:
   Germany (`consent_strict_countries`), each event is counted on its own,
   with no visitor id, or not at all (`consent_strict_counting: "none"`);
 - everyone else is captured as before, and may opt out;
-- a no, and Global Privacy Control everywhere, is counted no more: nothing
-  is sent, and the visitor is not asked again.
+- a no is counted no more: nothing is sent, and the visitor is not asked
+  again;
+- Global Privacy Control is a no to keeping anything and to being asked, not
+  to being counted: such a visitor is counted cookieless, as one who has not
+  answered.
 
 Add a way to change the answer, as the law asks it be as easy to change as
 to give: a "Privacy choices" button in the footer (`<PrivacyChoices />` from

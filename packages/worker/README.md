@@ -329,9 +329,11 @@ capture as well would be counted twice.
   query, the referrer's site, no campaign), and in a strict country
   (Germany unless the project says) each view on its own, with no visitor,
   or none. Whether such counting needs consent itself depends on the
-  country (API.md §5.46). A visitor who said no, by the consent cookie or
-  Global Privacy Control, is never recorded, from a page served or from its
-  beacon, whoever handles consent.
+  country (API.md §5.46). A visitor who said no, by the consent cookie, is
+  never recorded, from a page served or from its beacon, whoever handles
+  consent; one whose browser sends Global Privacy Control is recorded as
+  anyone is, cookieless, as it opts out of selling and sharing, not of a
+  site counting its own visits.
 - **What it carries**, named as the browser library's web context names
   them (`pageViewProperties` from `@plovent/browser/page-view`): the page's
   URL, host and path, and its title; the referrer and referring domain
@@ -389,6 +391,7 @@ replay reads them. `serverTiming: false` turns both off.
 | `firstParty` | Capture served at `/_p`, or `{ path }`, and passed on to the deployment: through `binding`, else over the internet with `proxySecret`. Default on where either is set; `false` turns it off. With neither, it answers 503, saying what to set |
 | `proxySecret` | A proxy secret (`capture:proxy`), for capture over the internet where no binding reaches, with each visitor's address and place: `env`'s `PLOVENT_PROXY_SECRET` by default. The deployment is `host`, else `env`'s `PLOVENT_HOST` |
 | `pageviews` | Page views recorded here, each a cookieless `$pageview`, for pages that run no capture script (above): `"beacon"` as each page reports its own, `"requests"` (or `true`) as each is served; the beacon's own events recorded either way. Default off |
+| `servedPages` | Each page served counted at the deployment as a plain number by page, day and country, for everyone, a visitor who said no among them, with nothing of the visitor kept (`POST /posthog/served`, read back as `web_served`, API.md §5.46). `false` to count none. On unless set, where there is a way to the deployment |
 
 Bundled into a Worker with everything it imports, the deployment's own flag
 evaluation among them, it weighs about 74 KB gzipped (measured 2026-11-10).

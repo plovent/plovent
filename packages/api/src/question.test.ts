@@ -86,7 +86,7 @@ describe("reading a question", () => {
 			code: "invalid_value",
 			attr: "kind",
 			detail:
-				"`kind` must be one of `trend`, `funnel`, `funnel_correlation`, `retention`, `stickiness`, `lifecycle`, `paths`, `paths_v1`, `web_overview`, `web_stats`, `web_ai_bots`, `web_vitals`, `heatmap`, `scroll_depth`, `heatmap_events`, `experiment`, `experiment_exposures`, `error_issues`, `error_issue_breakdowns`, `error_issue_releases`, `error_issue_correlation`, `events`, `persons`, `recordings`, `actors`, `ai_traces`, `ai_trace`, `ai_sessions`, `ai_users`, `ai_evaluation_runs` or `ai_evaluation_summary`",
+				"`kind` must be one of `trend`, `funnel`, `funnel_correlation`, `retention`, `stickiness`, `lifecycle`, `paths`, `paths_v1`, `web_overview`, `web_stats`, `web_ai_bots`, `web_vitals`, `web_served`, `heatmap`, `scroll_depth`, `heatmap_events`, `experiment`, `experiment_exposures`, `error_issues`, `error_issue_breakdowns`, `error_issue_releases`, `error_issue_correlation`, `events`, `persons`, `recordings`, `actors`, `ai_traces`, `ai_trace`, `ai_sessions`, `ai_users`, `ai_evaluation_runs` or `ai_evaluation_summary`",
 		});
 		expect(refusal({ ...TREND, series: [] })).toMatchObject({
 			attr: "series",

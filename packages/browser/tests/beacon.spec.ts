@@ -66,13 +66,13 @@ describe("a page's views, reported to the site's server", () => {
 		]);
 	});
 
-	it("reports nothing for a visitor whose browser says no for them (Global Privacy Control)", () => {
+	it("reports a visitor whose browser sends Global Privacy Control, as it keeps nothing of anyone", () => {
 		const reported = beacons();
 		Object.defineProperty(navigator, "globalPrivacyControl", { configurable: true, value: true });
 		try {
 			stop = pageviewBeacon();
 			capture("signup");
-			expect(reported.sent).toHaveLength(0);
+			expect(reported.sent.map(({ body }) => body.e)).toEqual([undefined, "signup"]);
 		} finally {
 			Object.defineProperty(navigator, "globalPrivacyControl", {
 				configurable: true,
