@@ -105,6 +105,7 @@ import {
 	PERSON,
 	personJoins,
 	projectArrivalWhere,
+	someone,
 	unique,
 	weight,
 	windowScanOf,
@@ -652,6 +653,11 @@ function exposureSql(scope: ExperimentScope, b: Built, reading: Reading): string
 		`e.timestamp >= ${timestamp(scope.from)}`,
 		`e.timestamp <= ${timestamp(scope.to)}`,
 	];
+	// No one (`personOf`), an event kept on its own, is exposed: nothing links it to the rest.
+	if (scope.group === undefined) {
+		reading.columns.add("person_key");
+		parts.push(someone("e"));
+	}
 	if (scope.everyone !== undefined && flagCalls(scope)) {
 		// Every call of the flag, whatever it answered and whyever: eligible traffic, unsplit.
 		parts.push(`e.event = ${literal(scope.exposure?.event ?? "$feature_flag_called")}`);

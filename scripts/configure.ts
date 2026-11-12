@@ -85,6 +85,11 @@ export interface Deployment {
 	jurisdiction?: Jurisdiction;
 	/** Where its buckets were placed, `--location`. */
 	location?: LocationHint;
+	/**
+	 * What its Analytics Engine datasets' names start with: its name, `_` for
+	 * `-`, as the SQL API reads a dataset as a table, unless given.
+	 */
+	datasetPrefix?: string;
 }
 
 /** Each jurisdiction as the privacy notice names it. */
@@ -126,6 +131,7 @@ export function fill(example: string, deployment: Deployment): string {
 		project_token: deployment.projectToken,
 		image: deployment.image,
 		d1_id: deployment.d1Id,
+		dataset_prefix: deployment.datasetPrefix ?? deployment.name.replaceAll("-", "_"),
 	};
 	const unknown = new Set<string>();
 	// The example's own note on its placeholders is the example's alone.

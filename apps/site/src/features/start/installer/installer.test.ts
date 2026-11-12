@@ -36,6 +36,11 @@ const RELEASE: Release = {
 				{ type: "pipelines", name: "PERSONS", stream: "{{stream:PERSONS}}" },
 				{ type: "queue", name: "INGEST_QUEUE", queue_name: "{{name}}-ingest" },
 				{ type: "queue", name: "DESTINATIONS_QUEUE", queue_name: "{{queue}}" },
+				{
+					type: "analytics_engine",
+					name: "PAGE_TALLIES",
+					dataset: "{{datasetPrefix}}_page_tallies",
+				},
 				{ type: "r2_bucket", name: "TABLES", bucket_name: "{{bucket}}" },
 				{ type: "service", name: "AUTH", service: "{{authName}}" },
 				{
@@ -956,6 +961,10 @@ describe("an install, against a stand-in Cloudflare", () => {
 		// The queue its capture sends to, bound by the name the install gave it.
 		expect(bindings.find((binding) => binding.name === "INGEST_QUEUE")?.queue_name).toBe(
 			"acme-ingest",
+		);
+		// Pages served, in a dataset of its own, named as a table's (`partsOf`'s `datasets`).
+		expect(bindings.find((binding) => binding.name === "PAGE_TALLIES")?.dataset).toBe(
+			"acme_page_tallies",
 		);
 		expect([...cloudflare.made.routes]).toEqual(["acme", "acme-auth"]);
 		expect(cloudflare.made.applications).toEqual([

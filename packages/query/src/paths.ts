@@ -43,6 +43,7 @@ import {
 	personJoins,
 	personsNowCte,
 	sideScans,
+	someone,
 	unique,
 	weight,
 	windowScanOf,
@@ -254,7 +255,8 @@ function pathsBuilt(
 		step = `CASE ${cases.join(" ")} ELSE ${step} END`;
 	}
 
-	const where = [windowSql(query.window, b, "e.")];
+	// No one's events (`personOf`) make no path: each was kept on its own.
+	const where = [windowSql(query.window, b, "e."), someone("e")];
 	const types = query.include_event_types ?? [];
 	if (types.length > 0) {
 		// PostHog's: `sql` keeps no events to itself, so with another type it keeps that type's.

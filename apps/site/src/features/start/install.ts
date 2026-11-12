@@ -111,6 +111,8 @@ export function partsOf(name: string) {
 		auth: `${name}-auth`,
 		database: `${name}-auth`,
 		streams: Object.keys(released).map((table) => `${id}_${table}`),
+		/** What its Analytics Engine datasets' names start with: a table's name to the SQL API, so no `-`. */
+		datasets: id,
 		bucket: `${name}-events`,
 		/** Capture's batches, on their way to ingest, and those ingest gave up on. */
 		ingestQueue: `${name}-ingest`,

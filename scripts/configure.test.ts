@@ -66,16 +66,31 @@ describe("the examples", () => {
 		// So is its email, either Worker's: a sender on a domain it onboarded, off in the example.
 		delete expected.vars.EMAIL_FROM;
 		delete (expected as Partial<Config> & { send_email?: unknown }).send_email;
-		// And its Analytics Engine datasets, off in the example: its errors' backstop, and pages
-		// served, which it reads back by the dataset's name.
-		delete (expected as Partial<Config> & { analytics_engine_datasets?: unknown })
-			.analytics_engine_datasets;
-		delete expected.vars.PAGE_TALLIES_DATASET;
+		// And the Analytics Engine datasets off in the example: its errors' backstop and product
+		// metrics. Pages served is on in both, its dataset named alike.
+		const datasets = expected as Config & {
+			analytics_engine_datasets?: Array<{ binding: string; dataset: string }>;
+		};
+		datasets.analytics_engine_datasets = datasets.analytics_engine_datasets?.filter(
+			(one) => one.binding === "PAGE_TALLIES",
+		);
 		expect(written(configs.edge)).toEqual(expected);
 		const expectedAuth = structuredClone(auth);
 		delete expectedAuth.vars.EMAIL_FROM;
 		delete (expectedAuth as Partial<Config> & { send_email?: unknown }).send_email;
 		expect(written(configs.auth)).toEqual(expectedAuth);
+	});
+
+	it("name a deployment's datasets as the SQL API reads a table, with `_` for its name's `-`", () => {
+		const shop = written(
+			configsFor({ ...TEST, name: "my-shop" }, examples, null).edge,
+		) as Config & {
+			analytics_engine_datasets: Array<{ binding: string; dataset: string }>;
+		};
+		expect(shop.analytics_engine_datasets).toEqual([
+			{ binding: "PAGE_TALLIES", dataset: "my_shop_page_tallies" },
+		]);
+		expect(shop.vars.PAGE_TALLIES_DATASET).toBe("my_shop_page_tallies");
 	});
 
 	it("hold no value of the test deployment's own", () => {

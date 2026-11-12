@@ -46,7 +46,14 @@ export type {
 	PersonVersion,
 	Properties,
 } from "./person.ts";
-export { personKeyFor, startOfHour } from "./person.ts";
+export {
+	isUnlinked,
+	NO_PERSON_ID,
+	NO_PERSON_KEY,
+	personKeyFor,
+	startOfHour,
+	UNLINKED_PREFIX,
+} from "./person.ts";
 export { storedJson } from "./stored-json.ts";
 
 export type { Price } from "./pricing.ts";

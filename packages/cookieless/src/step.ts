@@ -38,6 +38,7 @@ import {
 	IngestionWarningLimiter,
 	type IngestionWarningType,
 	ingestionWarning,
+	UNLINKED_PREFIX,
 } from "@plovent/schema";
 import {
 	COOKIELESS_SENTINEL,
@@ -407,10 +408,11 @@ function finished(wire: WireEvent, context: CookielessContext): WireEvent {
 
 /**
  * An event counted on its own, in a strict country: no device, session or
- * window; an anonymous one under an id of its own, which no other event
- * shares, so that no visitor is made of it, and no person; marked
- * `$cookieless_unlinked`. One under an id the site gave (identified before
- * consent) keeps it. Then stripped of what a hash would have read.
+ * window; an anonymous one under an id of its own (`UNLINKED_PREFIX`), which
+ * no other event shares, so that no visitor is made of it, and which ingest
+ * gives no person (`NO_PERSON_ID`); marked `$cookieless_unlinked`. One under
+ * an id the site gave (identified before consent) keeps it. Then stripped of
+ * what a hash would have read.
  */
 function unlinkedEvent(wire: WireEvent): WireEvent {
 	const {
@@ -427,7 +429,7 @@ function unlinkedEvent(wire: WireEvent): WireEvent {
 	};
 	const out: WireEvent = { ...wire, uuid: text(wire.uuid) ?? crypto.randomUUID(), properties };
 	if (extractDistinctId(wire) === COOKIELESS_SENTINEL) {
-		const distinctId = `cookieless_unlinked_${crypto.randomUUID()}`;
+		const distinctId = `${UNLINKED_PREFIX}${crypto.randomUUID()}`;
 		out.distinct_id = distinctId;
 		if (properties.distinct_id !== undefined) properties.distinct_id = distinctId;
 	}

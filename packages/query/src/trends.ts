@@ -95,8 +95,10 @@ import {
 	overridesSince,
 	PERSON,
 	personJoins,
+	personOf,
 	personsNowCte,
 	sideScans,
+	someone,
 	unique,
 	weight,
 	windowScanOf,
@@ -713,7 +715,8 @@ function eventsBranch(
 		where.push(`e.event = ${literal(series.event)}`);
 		columns.add("event");
 	}
-	if (needsPerson && series.group) where.push(`${actorOf(ctx, series)} IS NOT NULL`);
+	// An actor that is none is left out: an event of no group, or of no one (`personOf`).
+	if (needsPerson) where.push(`${actorOf(ctx, series)} IS NOT NULL`);
 	const filters = allOf(query.filters, series.filters);
 	if (filters) {
 		where.push(filterSql(filters, row));
@@ -1061,7 +1064,7 @@ function rollupBranch(
 	if (query.interval !== "total")
 		select.push(`${indexSql(ctx, query.interval, "r.day", "UTC")} AS idx`);
 	if (needsPerson) {
-		select.push("coalesce(ov.person_key, r.person_key) AS person");
+		select.push(`${personOf("r")} AS person`);
 		select.push(`${weight("r")} AS w`);
 	}
 	if (counted) select.push("r.events");
@@ -1074,9 +1077,10 @@ function rollupBranch(
 	const join = needsPerson
 		? "\n    LEFT JOIN overrides ov ON r.person_key = ov.from_person_key"
 		: "";
+	// No one's rows, an event kept on its own, are counted among events but are no person.
 	const rows = `${name} AS (
     SELECT ${select.join(", ")}
-    FROM ${name}_rolled r${join}
+    FROM ${name}_rolled r${join}${needsPerson ? `\n    WHERE ${someone("r")}` : ""}
 )`;
 	return {
 		ctes: [rolled.cte, rows],
@@ -1129,10 +1133,11 @@ function zonedRollupBranch(
 	const rows = `${name} AS (
     SELECT ${select.join(", ")}
     FROM (
-        SELECT coalesce(ov.person_key, r.person_key) AS person, ${weight("r")} AS w,
+        SELECT ${personOf("r")} AS person, ${weight("r")} AS w,
             unnest(${ctx.dialect.array("r.first_ts", "r.last_ts")}) AS ts
         FROM ${name}_rolled r
         LEFT JOIN overrides ov ON r.person_key = ov.from_person_key
+        WHERE ${someone("r")}
     ) t
     WHERE ts >= ${timestampOf(window.from.getTime())} AND ts < ${timestampOf(window.to.getTime())}
 )`;

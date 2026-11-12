@@ -168,6 +168,31 @@ export interface PersonVersion {
 }
 
 /**
+ * What starts the distinct id of an event kept on its own: a visitor's,
+ * before they agree, in a country that reads the cookie rule strictly
+ * (`@plovent/cookieless`'s strict counting, `pages`). Each such event is
+ * given one of its own, `cookieless_unlinked_<uuid>`, so nothing links it to
+ * another.
+ */
+export const UNLINKED_PREFIX = "cookieless_unlinked_";
+
+/** Whether a distinct id is an event's kept on its own (`UNLINKED_PREFIX`). */
+export function isUnlinked(distinctId: string): boolean {
+	return distinctId.startsWith(UNLINKED_PREFIX);
+}
+
+/**
+ * The person of every event kept on its own: no one. Sharing it, such
+ * events count as no visitor, and what is kept by person (the rollup, a
+ * person's first events) holds one row for all of them rather than one
+ * each; questions read its key, `NO_PERSON_KEY`, as no person at all.
+ */
+export const NO_PERSON_ID = "00000000-0000-0000-0000-000000000000";
+
+/** `personKeyFor(NO_PERSON_ID)`: the key a question reads as no person. */
+export const NO_PERSON_KEY = "0000000000000000";
+
+/**
  * The short key a person is grouped by, in every table a query aggregates.
  *
  * **Never change this.** It is a column of an immutable stream schema and the

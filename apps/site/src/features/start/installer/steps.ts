@@ -665,6 +665,7 @@ export function fillOf(context: StepContext): Fill {
 		authUrl: `https://${parts.worker}.${subdomain}.workers.dev`,
 		bucket: parts.bucket,
 		queue: parts.queue,
+		datasetPrefix: parts.datasets,
 		database: made.databaseId ?? "",
 		databaseName: parts.database,
 		projectToken: kept.projectToken ?? "",

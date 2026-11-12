@@ -11737,12 +11737,16 @@ their country, which Cloudflare places; unknown, as
 - **In a strict country** (`consent_strict_countries`, Germany unless set),
   with `consent_strict_counting` `pages`, unless set: each event is kept on
   its own, under a distinct id no other event shares
-  (`cookieless_unlinked_<uuid>`), with no device, session or person, marked
-  `$cookieless_unlinked: true`, an `$identify` dropped; so page views and
-  events are counted, and visitors and sessions are not (a question's
-  unique visitors counts each such event as one). With `none`, none is
-  kept. An event under an id the site gave (identified before consent)
-  keeps it.
+  (`cookieless_unlinked_<uuid>`), with no device or session, marked
+  `$cookieless_unlinked: true`, an `$identify` dropped. Ingest gives it no
+  person: every such event has `person_id`
+  `00000000-0000-0000-0000-000000000000`, which questions read as no one,
+  and none is looked up. So page views and events are counted, and visitors
+  and sessions are not: unique users, active users, users' first events,
+  counts per user, funnels, retention, stickiness, paths, journeys,
+  cohorts and experiment exposures leave them out, from the raw events and
+  the rollup alike [built 2026-11-12]. With `none`, none is kept. An event
+  under an id the site gave (identified before consent) keeps it.
 - **A no is counted no more**: the browser library sends nothing after the
   visitor's own no, the beacon neither, and a site's Worker and the
   deployment's beacon record nothing of a request whose consent cookie says
@@ -11779,8 +11783,10 @@ counts each page it serves as a plain number, whoever asked for it:
   country (empty where unknown), double 1. No id, no hash, no address, no
   user agent: nothing that tells one visitor from another, so it is
   answered by page, day and country, never by visitor. Kept three months,
-  as Analytics Engine keeps a dataset. Unbound, a count is taken and kept
-  nowhere.
+  as Analytics Engine keeps a dataset. Bound in every deployment, as
+  `<name>_page_tallies` with `_` for the name's `-`: the example config's,
+  and every install and update from /start. Unbound, a count is taken and
+  kept nowhere.
 - **Asked as `web_served`** (`POST /v0/query`, `query:read`, never saved):
   `{"kind": "web_served", "window": {…}, "timezone": …}`, the window `-7d`
   unless said. Read with Analytics Engine's SQL API, with

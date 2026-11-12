@@ -41,6 +41,7 @@ import {
 	personJoins,
 	personsNowCte,
 	sideScans,
+	someone,
 	unique,
 	weight,
 	windowScanOf,
@@ -199,6 +200,8 @@ function journeyed(input: JourneysQuery, given: BuildOptions): Journeyed {
 	const where = [
 		windowSql(query.window, b, "e."),
 		`e.event IN (${query.sources.map((source) => literal(source.event)).join(", ")})`,
+		// No one's events (`personOf`) make no journey: each was kept on its own.
+		someone("e"),
 	];
 	if (query.filters) {
 		where.push(filterSql(query.filters, row));

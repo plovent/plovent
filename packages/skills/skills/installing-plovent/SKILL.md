@@ -405,11 +405,9 @@ Leave it on. With `capture.consent: "auto"`, the default:
   Germany (`consent_strict_countries`), each event is counted on its own,
   with no visitor id, or not at all (`consent_strict_counting: "none"`);
 - everyone else is captured as before, and may opt out;
-- a no is counted no more: nothing is sent, and the visitor is not asked
-  again;
-- Global Privacy Control is a no to keeping anything and to being asked, not
-  to being counted: such a visitor is counted cookieless, as one who has not
-  answered.
+- after a no, nothing is sent and the visitor is not asked again;
+- Global Privacy Control means nothing kept and never asked, but still
+  counted cookieless, as one who has not answered.
 
 Add a way to change the answer, as the law asks it be as easy to change as
 to give: a "Privacy choices" button in the footer (`<PrivacyChoices />` from
@@ -430,10 +428,9 @@ say: ask the site's owner, and set `privacy_controller` (a name) and
 notice says `the site`, and an uploading build warns.
 
 `"required"` asks everyone; `"none"` asks no one; `false` leaves consent to
-the app. Say once, plainly, when it matters: whether counting without
-cookies before a yes needs consent itself is disputed and varies by country
-(API.md §5.46); these defaults are a careful reading, not legal advice, and
-the site's owner decides with their counsel.
+the app. Say once, plainly, when it matters: whether cookieless counting
+needs consent varies by country (API.md §5.46); these defaults are a
+careful reading, not legal advice, and the site's owner decides.
 
 ## 10. Using it from code
 

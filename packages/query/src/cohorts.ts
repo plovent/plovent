@@ -22,7 +22,7 @@
  * (`cohortScans`) where it counts the rest.
  */
 
-import { arrivalWhere, projectWhere, windowScanOf } from "./common.ts";
+import { arrivalWhere, projectWhere, someone, windowScanOf } from "./common.ts";
 import { type Dialect, literal, timestamp } from "./dialect.ts";
 import {
 	type FilterNode,
@@ -180,6 +180,8 @@ function eventRows(
 	const grouped = groupTypesOf(filterProperties(filters));
 	const aliases = groupAliases(grouped);
 	if (filters) where.push(sql(filters, { dialect: t.dialect, events: "e.", groups: aliases }));
+	// No one's events make no member.
+	where.push(someone("e"));
 	return `(SELECT coalesce(ov.person_key, e.person_key) AS key, e.timestamp AS ts
         FROM ${t.catalog.events} e
         LEFT JOIN ${overrides(t)} ov ON e.person_key = ov.from_person_key${groupJoins(t, grouped, aliases, "e.")}

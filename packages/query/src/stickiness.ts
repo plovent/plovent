@@ -42,8 +42,10 @@ import {
 	PERSON,
 	periodIndexSql,
 	personJoins,
+	personOf,
 	personsNowCte,
 	sideScans,
+	someone,
 	unique,
 	weight,
 	windowScanOf,
@@ -240,10 +242,9 @@ function eventRows(
 		: series.group
 			? groupKeySql(series.group, "e.", dialect)
 			: PERSON;
-	if (series.sql) {
-		where.push(`${actor} IS NOT NULL`);
-		for (const column of series.sql.columns) columns.add(column);
-	}
+	// An actor that is none is left out: a value of none, or an event of no one (`personOf`).
+	if (series.sql || !series.group) where.push(`${actor} IS NOT NULL`);
+	if (series.sql) for (const column of series.sql.columns) columns.add(column);
 	// People as they are now, only where a filter reads a person property.
 	const now = current && filterProperties(filters).some((p) => p.type === "person");
 	const grouped = groupTypesOf(filterProperties(filters));
@@ -384,10 +385,11 @@ export function stickinessQuery(input: StickinessQuery, given: BuildOptions): Qu
 			ctes.push(
 				rows.cte,
 				`${name} AS (
-    SELECT coalesce(ov.person_key, r.person_key) AS person, ${periodOf("r.day", "UTC")} AS idx,
+    SELECT ${personOf("r")} AS person, ${periodOf("r.day", "UTC")} AS idx,
         r.events / ${weight("r")} AS c, ${weight("r")} AS w
     FROM ${name}_rolled r
     LEFT JOIN overrides ov ON r.person_key = ov.from_person_key
+    WHERE ${someone("r")}
 )`,
 			);
 			scans.push(...rows.scans);

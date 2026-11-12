@@ -37,6 +37,7 @@
  * tables, so a read that forgot would answer one project with another's.
  */
 
+import { NO_PERSON_KEY } from "@plovent/schema";
 import { ARRIVAL_SKEW_MS, catalogOf, DATED_AHEAD_MS, RAW_LAG_MS } from "./catalog.ts";
 import type { ChannelRule } from "./channels.ts";
 import type { RevenueReads } from "./person-revenue.ts";
@@ -346,8 +347,20 @@ export function personsNowCte(t: Tables): string {
 export const ONCE =
 	"QUALIFY row_number() OVER (PARTITION BY e.event_id ORDER BY e.__ingest_ts) = 1";
 
-/** The person an events row belongs to, through `overrides`. */
-export const PERSON = "coalesce(ov.person_key, e.person_key)";
+/**
+ * The person a row of `alias` belongs to, through `overrides`; null for an
+ * event of no one (`NO_PERSON_KEY`: one a strict country kept on its own,
+ * before consent), which a count of people leaves out, a join on a person
+ * never matches, and a question that follows people drops (`IS NOT NULL`).
+ */
+export const personOf = (alias: string): string =>
+	`nullif(coalesce(ov.person_key, ${alias}.person_key), '${NO_PERSON_KEY}')`;
+
+/** The person an events row belongs to, through `overrides`: `personOf` the row `e`. */
+export const PERSON = personOf("e");
+
+/** That a row of `alias` is someone's: not an event of no one (`personOf`). */
+export const someone = (alias: string): string => `${alias}.person_key <> '${NO_PERSON_KEY}'`;
 
 /** The joins that give `PERSON`, and `p.properties` when people are read as they are now. */
 export function personJoins(catalog: Catalog, current: boolean): string {

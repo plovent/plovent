@@ -1262,7 +1262,8 @@ function funnelBuilt(
 		read(query.filters);
 		where.push(filterSql(query.filters, row));
 	}
-	if (query.aggregation || byValue) where.push(`${actor} IS NOT NULL`);
+	// An actor that is none is left out: an event of no group, a value of none, or of no one (`personOf`).
+	where.push(`${actor} IS NOT NULL`);
 
 	// A strict funnel reads every event; another, those its steps and exclusions can be.
 	const names = strict ? null : namesOf([...query.steps, ...exclusions]);

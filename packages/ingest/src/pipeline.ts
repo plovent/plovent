@@ -18,6 +18,8 @@ import {
 	type HeatmapRow,
 	IDENTITY_EVENTS,
 	isGroupSet,
+	isUnlinked,
+	NO_PERSON_ID,
 	personKeyFor,
 	type PersonStep,
 	rollupAheadOf,
@@ -549,8 +551,13 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 
 		// A personless event beside personful ones, or on its own, takes the
 		// visitor's person if there is one — and no snapshot. Without one, it
-		// takes the id the visitor would get, and no creation time.
-		const derived = person ? null : await personIdFor(tenant.project_id, distinctId);
+		// takes the id the visitor would get, and no creation time; an event
+		// kept on its own, no one's (`NO_PERSON_ID`), so it is no visitor.
+		const derived = person
+			? null
+			: isUnlinked(distinctId)
+				? NO_PERSON_ID
+				: await personIdFor(tenant.project_id, distinctId);
 		for (const [index, event] of events.entries()) {
 			if (readsOnly[index]) {
 				// PostHog's createEvent for a person it only read: the person and a
@@ -1069,8 +1076,9 @@ function prepareGroup(
 	// A distinct id the protocol turned person processing off for — v1's
 	// known-bad ids such as "null" — goes without a person and without a
 	// lookup, identity events included: PostHog's force_disable_person_processing,
-	// which unlike an event's own request drops nothing.
-	const forced = payload.force_personless?.has(distinctId) === true;
+	// which unlike an event's own request drops nothing. So does an event kept
+	// on its own (`isUnlinked`), whose id no person can have.
+	const forced = payload.force_personless?.has(distinctId) === true || isUnlinked(distinctId);
 	const kept = forced ? wires : wires.filter((wire) => !isContradictoryPersonless(wire));
 
 	// Which events go without a person: those that asked, and — for a project

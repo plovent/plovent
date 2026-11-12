@@ -316,7 +316,8 @@ export function firstRows(asked: FirstsAsked, given: BuildOptions, name: string)
 			readsNow(asked.among) ||
 			(asked.current && partitioned.some((property) => property.type === "person"));
 		const actor = asked.actor ?? PERSON;
-		const acting = asked.actor ? [`${asked.actor} IS NOT NULL`] : [];
+		// An actor that is none is left out: an event of no group, or of no one (`personOf`).
+		const acting = [`${actor} IS NOT NULL`];
 		const first = `${name}_first AS (
     SELECT ${actor} AS person${partition ? `, ${partition.sql} AS v` : ""}, min(e.timestamp) AS first_ts
     FROM ${catalog.events} e${personJoins(catalog, amongNow)}${joinGroups(amongGroups)}

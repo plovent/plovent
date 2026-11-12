@@ -25,6 +25,7 @@ import {
 	personJoins,
 	personsNowCte,
 	sideScans,
+	someone,
 	unique,
 	weight,
 	windowScanOf,
@@ -328,6 +329,8 @@ export function heatmapQuery(input: HeatmapQuery, given: BuildOptions): QueryPla
 		where.push("e.session_id IS NOT NULL", "e.session_id <> ''");
 		columns.add("session_id");
 	}
+	// No one (`personOf`), an event kept on its own, is a person in a cell.
+	if (unique_) where.push(someone("e"));
 	const now = current && read.some((property) => property.type === "person");
 	const tested = filterReadsPerson(query.filters);
 	const persons = unique_ || now || tested;

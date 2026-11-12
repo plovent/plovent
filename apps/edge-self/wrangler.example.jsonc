@@ -175,6 +175,8 @@
     // The rollup job's R2 SQL connection. The token is a secret:
     //   wrangler secret put R2_SQL_TOKEN
     "R2_SQL_ACCOUNT_ID": "{{account_id}}",
+    // PAGE_TALLIES' dataset by name, which the SQL API reads pages served from (API.md §5.46).
+    "PAGE_TALLIES_DATASET": "{{dataset_prefix}}_page_tallies",
     "R2_SQL_BUCKET": "{{bucket}}",
     // How far back the rollup job starts, the first time: an hour unless set.
     // Every slice it walks costs an R2 SQL query billed at the 10 MB minimum
@@ -492,17 +494,22 @@
   // deploy that binds it, so its two entries stay commented out until then.
   // Made once, then uncommented:
   //   wrangler queues create {{name}}-evaluations
-  // Each project's exceptions counted into Workers Analytics Engine (API.md
-  // §5.22, the urgent errors path's step 13): optional, a backstop a
-  // Cloudflare Monitor can alert on should Plovent's own error path stall.
-  // The dataset is made by its first write.
+  // Workers Analytics Engine datasets, each made by its first write, its
+  // name the deployment's with `_` for `-`, as the SQL API names a table.
+  // Each page a site's own server served, a plain number: project, host,
+  // path, country (API.md §5.46, "Pages served, for everyone"), read back by
+  // PAGE_TALLIES_DATASET with ACCOUNT_ANALYTICS_TOKEN.
+  // Each project's exceptions counted (API.md §5.22, the urgent errors
+  // path's step 13): optional, a backstop a Cloudflare Monitor can alert on
+  // should Plovent's own error path stall.
   // And what each ingest batch stored, by project, event, host, SDK, release,
   // flag and variant (API.md "Product metrics at Cloudflare"): optional, for
   // Cloudflare's Monitors and Custom Dashboards, which list every dataset.
-  // "analytics_engine_datasets": [
-  //   { "binding": "ERROR_COUNTS", "dataset": "{{name}}_error_counts" },
-  //   { "binding": "PRODUCT_METRICS", "dataset": "{{name}}_product_metrics" },
-  // ],
+  "analytics_engine_datasets": [
+    { "binding": "PAGE_TALLIES", "dataset": "{{dataset_prefix}}_page_tallies" },
+    // { "binding": "ERROR_COUNTS", "dataset": "{{dataset_prefix}}_error_counts" },
+    // { "binding": "PRODUCT_METRICS", "dataset": "{{dataset_prefix}}_product_metrics" },
+  ],
   "queues": {
     "producers": [
       { "binding": "INGEST_QUEUE", "queue": "{{name}}-ingest" },

@@ -146,6 +146,7 @@ describe("what an install makes", () => {
 				"acme_analytics_console_logs",
 				"acme_analytics_heatmaps",
 			],
+			datasets: "acme_analytics",
 			bucket: "acme-analytics-events",
 			ingestQueue: "acme-analytics-ingest",
 			urgentQueue: "acme-analytics-ingest-urgent",

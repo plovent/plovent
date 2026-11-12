@@ -65,8 +65,10 @@ import {
 	overridesSince,
 	PERSON,
 	personJoins,
+	personOf,
 	personsNowCte,
 	sideScans,
+	someone,
 	unique,
 	weight,
 	windowScanOf,
@@ -459,10 +461,11 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 			);
 			ctes.push(rolled.cte);
 			ctes.push(`rows AS (
-    SELECT coalesce(ov.person_key, r.person_key) AS person, ${index("r.day", "UTC")} AS idx,
+    SELECT ${personOf("r")} AS person, ${index("r.day", "UTC")} AS idx,
         ${is(query.target)} AS t, ${is(query.returning)} AS r, ${ROLLED_WEIGHT} AS w
     FROM rolled r
     LEFT JOIN overrides ov ON r.person_key = ov.from_person_key
+    WHERE ${someone("r")}
 )`);
 			scans = rolled.scans;
 			rolledWindow = rolled.window;
@@ -481,11 +484,12 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 			ctes.push(`rows AS (
     SELECT person, ${index("ts", query.zone)} AS idx, t, r, w
     FROM (
-        SELECT coalesce(ov.person_key, r.person_key) AS person, ${ROLLED_WEIGHT} AS w,
+        SELECT ${personOf("r")} AS person, ${ROLLED_WEIGHT} AS w,
             unnest(${dialect.array("r.first_ts", "r.last_ts")}) AS ts,
             ${is(query.target)} AS t, ${is(query.returning)} AS r
         FROM rolled r
         LEFT JOIN overrides ov ON r.person_key = ov.from_person_key
+        WHERE ${someone("r")}
     ) x
     WHERE ts >= ${timestamp(query.window.from)} AND ts < ${timestamp(query.window.to)}
 )`);
@@ -511,7 +515,8 @@ function retentionParts(input: RetentionQuery, given: BuildOptions, ts: boolean)
 		const where = [
 			windowSql(query.window, b, "e."),
 			readsTarget ? `((${target}) OR (${returning}))` : `(${returning})`,
-			...(query.aggregation ? [`${actor} IS NOT NULL`] : []),
+			// An actor that is none is left out: an event of no group, or of no one (`personOf`).
+			`${actor} IS NOT NULL`,
 		];
 		if (query.aggregation) columns.add("groups");
 		if (query.filters) {

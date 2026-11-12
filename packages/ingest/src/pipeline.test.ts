@@ -1,9 +1,16 @@
-import type { Event, PersonStep, RollupRow } from "@plovent/schema";
+import {
+	type Event,
+	NO_PERSON_ID,
+	NO_PERSON_KEY,
+	type PersonStep,
+	type RollupRow,
+	UNLINKED_PREFIX,
+} from "@plovent/schema";
 import type { WirePayload } from "@plovent/wire-posthog";
 import { beforeEach, describe, expect, it } from "vitest";
 import { personIdFor } from "./identity.ts";
 import { applyPersonSteps } from "./person-ops.ts";
-import { IngestError, ingest } from "./pipeline.ts";
+import { IngestError, ingest, rollupRows } from "./pipeline.ts";
 import { keepsVisitor } from "./sampling.ts";
 import type {
 	Deduplicator,
@@ -885,6 +892,26 @@ describe("for a protocol that answers per event", () => {
 			["$identify", expected, "propertyless"],
 		]);
 		expect(JSON.parse(ctx.emitted[0]?.properties ?? "{}").$set).toBeUndefined();
+	});
+
+	// A strict country's events before consent, each under an id of its own:
+	// no one's, so they are no visitor, and the rollup holds one row for them.
+	it("gives events kept on their own no person, and looks none up", async () => {
+		const ids = ["7d3e", "7d3f"].map(
+			(tail) => `${UNLINKED_PREFIX}0192f3a1-5b2c-${tail}-8f40-a1b2c3d4e5f6`,
+		);
+		const kept = { $process_person_profile: false, $cookieless_unlinked: true };
+		await ingest(
+			payload(ids.map((id, i) => withUuid(`u${i}`, plain("$pageview", id, kept)))),
+			ctx.deps,
+		);
+		expect(ctx.people.calls).toEqual([]);
+		expect(ctx.people.lookups).toEqual([]);
+		expect(
+			ctx.emitted.map((e) => [e.distinct_id, e.person_id, e.person_key, e.person_mode]),
+		).toEqual(ids.map((id) => [id, NO_PERSON_ID, NO_PERSON_KEY, "propertyless"]));
+		const rows = rollupRows(ctx.emitted, 0);
+		expect(rows.map((row) => [row.person_key, row.events])).toEqual([[NO_PERSON_KEY, 2]]);
 	});
 
 	it("says what became of each event, by its uuid", async () => {

@@ -50,6 +50,8 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 /** The made-up deployment a release is built for, each value one no real one has. */
 const NAME = "zzrelease";
 const SUBDOMAIN = "zzsubdomain";
+/** Its Analytics Engine datasets' prefix: its name made a table's, apart from it, so it is filled apart. */
+const DATASETS = "zzdatasets";
 const ACCOUNT = "f00dfacef00dfacef00dfacef00dface";
 const PROJECT_TOKEN = `phc_${"Z".repeat(32)}`;
 const DATABASE = "00000000-0000-4000-8000-0000000000d1";
@@ -63,6 +65,7 @@ function placeholders(streams: ReadonlyMap<string, string>): [string, string][] 
 		[PROJECT_TOKEN, "{{projectToken}}"],
 		[DATABASE, "{{database}}"],
 		[SUBDOMAIN, "{{subdomain}}"],
+		[DATASETS, "{{datasetPrefix}}"],
 		[NAME, "{{name}}"],
 	];
 }
@@ -184,7 +187,7 @@ async function bundle(
 		delete metadata.assets;
 		result.assets = { files, config: { ...assets?.config, ...serving, ...config } };
 	}
-	const left = /\{\{[^}]*\}\}|zzrelease|zzsubdomain/u.exec(
+	const left = /\{\{[^}]*\}\}|zzrelease|zzsubdomain|zzdatasets/u.exec(
 		JSON.stringify(metadata).replaceAll(/\{\{[a-zA-Z_:]+\}\}/gu, ""),
 	);
 	if (left) throw new Error(`${app}'s metadata still names ${left[0]}`);
@@ -217,6 +220,7 @@ async function main() {
 		image,
 		d1Id: DATABASE,
 		streams,
+		datasetPrefix: DATASETS,
 	};
 	const configs = configsFor(
 		deployment,

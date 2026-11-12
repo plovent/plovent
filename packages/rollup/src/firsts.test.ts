@@ -101,6 +101,7 @@ describe.skipIf(!hasDuckDb())("the first-seen table's ledger", () => {
 		]
 			.map((c) => `CAST(NULL AS VARCHAR) AS ${c}`)
 			.join(", ");
+		// A person's key is `a` and fifteen hex digits: sixteen zeros are no one's (NO_PERSON_KEY).
 		const row = (id: string, name: string, ts: string, arrived: string, key: string) =>
 			`SELECT ${id} AS event_id, 'p' AS project_id, ${name} AS event, ${ts} AS timestamp,
 			        ${arrived} AS ingested_at, 'd-' || ${key} AS distinct_id, 'person-' || ${key} AS person_id,
@@ -115,7 +116,7 @@ describe.skipIf(!hasDuckDb())("the first-seen table's ledger", () => {
 				"CASE i % 3 WHEN 0 THEN '$pageview' WHEN 1 THEN 'click' ELSE 'signup' END",
 				"TIMESTAMP '2026-09-20 10:00:00' + to_seconds(i * 37)",
 				"TIMESTAMP '2026-09-20 10:00:00' + to_seconds(i * 37 + (i % 5) * 60)",
-				"printf('%016x', i % 20)",
+				"printf('a%015x', i % 20)",
 			)} FROM range(0, 1000) t(i)`,
 			// Person 1's first click, twice in its millisecond, arriving together.
 			`${row(
@@ -123,7 +124,7 @@ describe.skipIf(!hasDuckDb())("the first-seen table's ledger", () => {
 				"'click'",
 				"TIMESTAMP '2026-09-20 10:00:00' + to_seconds(1 * 37)",
 				"TIMESTAMP '2026-09-20 10:00:00' + to_seconds(1 * 37 + 60)",
-				"printf('%016x', 1)",
+				"printf('a%015x', 1)",
 			)}`,
 		];
 		if (options.late) {
@@ -134,7 +135,7 @@ describe.skipIf(!hasDuckDb())("the first-seen table's ledger", () => {
 					"CASE i % 3 WHEN 0 THEN '$pageview' WHEN 1 THEN 'click' ELSE 'signup' END",
 					"TIMESTAMP '2026-09-20 09:00:00' + to_seconds(i * 60)",
 					"TIMESTAMP '2026-09-20 15:10:00' + to_seconds(i)",
-					"printf('%016x', i % 20)",
+					"printf('a%015x', i % 20)",
 				)} FROM range(0, ${options.late}) t(i)`,
 			);
 		}

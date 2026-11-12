@@ -10,7 +10,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { personKeyFor } from "./person.ts";
+import { isUnlinked, NO_PERSON_ID, NO_PERSON_KEY, personKeyFor } from "./person.ts";
 
 describe("personKeyFor", () => {
 	it("folds a UUID to the bytes DuckDB folds it to", () => {
@@ -77,5 +77,17 @@ describe("personKeyFor", () => {
 			),
 		);
 		expect(keys.size).toBe(1000);
+	});
+});
+
+describe("no person", () => {
+	it("is the key questions read as no one", () => {
+		expect(personKeyFor(NO_PERSON_ID)).toBe(NO_PERSON_KEY);
+	});
+
+	it("is what an event kept on its own is given, by its distinct id", () => {
+		expect(isUnlinked("cookieless_unlinked_0192f3a1-5b2c-7d3e-8f40-a1b2c3d4e5f6")).toBe(true);
+		expect(isUnlinked("user-42")).toBe(false);
+		expect(isUnlinked("$posthog_cookieless")).toBe(false);
 	});
 });
