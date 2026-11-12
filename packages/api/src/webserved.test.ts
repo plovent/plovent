@@ -231,6 +231,7 @@ describe("pages served of a host no Worker counted, read of Cloudflare", () => {
 			put: async (key: string) => {
 				put.push(key);
 			},
+			drop: async () => {},
 		};
 		const read = await servedReaderOf(
 			HOSTS,
@@ -327,7 +328,13 @@ describe("pages served of a host no Worker counted, read of Cloudflare", () => {
 		expect(cut.cloudflare?.read?.from).toBe(Date.parse("2026-11-09T00:01:00Z"));
 
 		const put: string[] = [];
-		const cache = { get: async () => null, put: async (key: string) => void put.push(key) };
+		const cache = {
+			get: async () => null,
+			put: async (key: string) => {
+				put.push(key);
+			},
+			drop: async () => {},
+		};
 		const refused = await servedReaderOf(
 			HOSTS,
 			{ fetch: cloudflare({ refuse: true }).fetch, isBotAgent, cache },
