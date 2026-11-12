@@ -11759,8 +11759,8 @@ their country, which Cloudflare places; unknown, as
   `consent_privacy_signal` `refuse` (`count` unless set) makes Global
   Privacy Control a no where the visitor would be asked, as the GDPR lets a
   person object "by automated means" (Art. 21(5)), which a Berlin court held
-  of Do Not Track (LG Berlin, 16 O 420/19, 2023), though none has ruled on
-  analytics. Elsewhere it is counted still. Remote config's `consent.rule`
+  of Do Not Track (LG Berlin, 16 O 420/19, 24 August 2023, not final),
+  though none has ruled on analytics. Elsewhere it is counted still. Remote config's `consent.rule`
   carries it as `signal`. The browser library holds a visitor with the
   signal until the deployment says what it means, and sends nothing where
   it is a no (Do Not Track too, where it respects that). A site's Worker
