@@ -12,6 +12,18 @@ Each exposure is a `$feature_flag_called`, sent once per person, flag and
 variant, over Plovent's own Capture V1 (`fetch` alone, so it runs in Workers,
 Node and Bun).
 
+```sh
+pnpm add @plovent/openfeature
+```
+
+It has no dependencies of its own. Its hook is typed by `@openfeature/core`
+(1.12 or later), a peer the OpenFeature SDKs ask for as well; the SDKs
+themselves (`@openfeature/server-sdk` 1.23, `@openfeature/web-sdk` 1.10, or
+later) are peers only a site that uses the hook needs. `withExposures` is
+typed by the binding's methods, declared here (`FlagshipBinding`): a Worker's
+`env.FLAGS` is one, what comes back is typed as what was given, and the
+package's declarations need none of the Workers runtime's types.
+
 ## In a Worker, with the Flagship binding
 
 The binding's calls skip OpenFeature, so wrap the binding:
@@ -19,8 +31,16 @@ The binding's calls skip OpenFeature, so wrap the binding:
 ```ts
 import { withExposures } from "@plovent/openfeature";
 
+interface Env {
+	FLAGS: Flagship;
+	PLOVENT_TOKEN: string;
+}
+
+/** Yours: the id this person's other events carry. */
+declare function userIdOf(request: Request): Promise<string>;
+
 export default {
-	async fetch(request: Request, env: Env, ctx: ExecutionContext) {
+	async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
 		const flags = withExposures(env.FLAGS, {
 			host: "https://analytics.example.com",
 			token: env.PLOVENT_TOKEN,
@@ -28,7 +48,7 @@ export default {
 		});
 		const user = { targetingKey: await userIdOf(request) };
 		const checkout = await flags.getStringValue("checkout", "control", user);
-		// …
+		return new Response(checkout === "treatment" ? "The new checkout" : "The checkout");
 	},
 };
 ```
@@ -39,16 +59,26 @@ nothing.
 
 ## With an OpenFeature SDK
 
-Add the hook to the API, a client or a provider:
+Add the hook to the API, a client or a provider. Here with Flagship's own
+provider:
 
 ```ts
-import { OpenFeature } from "@openfeature/server-sdk";
 import { FlagshipServerProvider } from "@cloudflare/flagship/server";
+import { OpenFeature } from "@openfeature/server-sdk";
 import { exposureHook } from "@plovent/openfeature";
 
-const exposures = exposureHook({ host: "https://analytics.example.com", token: "phc_…" });
+/** Yours: the Worker's bindings. */
+declare const env: { FLAGS: Flagship; PLOVENT_TOKEN: string };
+
+const exposures = exposureHook({
+	host: "https://analytics.example.com",
+	token: env.PLOVENT_TOKEN,
+});
 await OpenFeature.setProviderAndWait(new FlagshipServerProvider({ binding: env.FLAGS }));
 OpenFeature.addHooks(exposures);
+
+const user = { targetingKey: "user-42" };
+const checkout = await OpenFeature.getClient().getStringValue("checkout", "control", user);
 // At shutdown, or where there is no `waitUntil`:
 await exposures.flush();
 ```

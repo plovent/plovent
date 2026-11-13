@@ -17,4 +17,11 @@ export {
 	type Sending,
 	SPLIT,
 } from "./exposure.ts";
-export { BINDING_PROVIDER, withExposures } from "./flagship.ts";
+export {
+	BINDING_PROVIDER,
+	type FlagshipBinding,
+	type FlagshipContext,
+	type FlagshipContextValue,
+	type FlagshipDetails,
+	withExposures,
+} from "./flagship.ts";

@@ -28,12 +28,14 @@ const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
 /** Where the docs show a site how to install Plovent and use it from code. */
 export const SNIPPET_DOCS = [
 	"packages/skills/skills/installing-plovent/SKILL.md",
+	"packages/skills/skills/running-measured-changes/SKILL.md",
 	"apps/site/content/docs/install.mdx",
 	"apps/site/content/docs/platforms.mdx",
 	"packages/vite/README.md",
 	"packages/astro/README.md",
 	"packages/browser/README.md",
 	"packages/worker/README.md",
+	"packages/openfeature/README.md",
 	"README.md",
 ];
 

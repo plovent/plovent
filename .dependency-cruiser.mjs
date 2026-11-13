@@ -180,7 +180,7 @@ export default {
 		tsPreCompilationDeps: true,
 		enhancedResolveOptions: {
 			exportsFields: ["exports"],
-			// `@plovent/source`: where a site-facing package (vite, astro, worker) names its
+			// `@plovent/source`: where a site-facing package (vite, astro, worker, openfeature) names its
 			// source, ahead of the built declarations its `types` give, so the graph is of the
 			// source, and needs no build.
 			conditionNames: ["@plovent/source", "import", "require", "node", "default", "types"],

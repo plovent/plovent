@@ -1,12 +1,55 @@
 {
   "name": "@plovent/openfeature",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
+  "description": "Experiments on flags Plovent does not keep: Cloudflare Flagship's Workers binding, or any OpenFeature provider, decides who sees which variant, and each of those decisions is sent to Plovent as an exposure for its experiment questions to measure.",
+  "keywords": [
+    "analytics",
+    "cloudflare",
+    "experiments",
+    "feature-flags",
+    "flagship",
+    "openfeature",
+    "plovent"
+  ],
+  "homepage": "https://plovent-site.example.workers.dev/docs",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/plovent/plovent.git",
+    "directory": "packages/openfeature"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "NOTICE"
+  ],
   "type": "module",
+  "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "@plovent/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "publishConfig": {
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./package.json": "./package.json"
+    },
+    "access": "public"
   },
   "scripts": {
+    "build": "node ../../scripts/build-package.mjs",
+    "prepack": "node ../../scripts/build-package.mjs && node ../../scripts/package-notices.mjs copy",
+    "postpack": "node ../../scripts/package-notices.mjs remove",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
@@ -16,5 +59,18 @@
     "@openfeature/server-sdk": "catalog:",
     "@openfeature/web-sdk": "catalog:",
     "@plovent/wire-posthog": "workspace:*"
+  },
+  "peerDependencies": {
+    "@openfeature/core": "^1.12.0",
+    "@openfeature/server-sdk": "^1.23.0",
+    "@openfeature/web-sdk": "^1.10.0"
+  },
+  "peerDependenciesMeta": {
+    "@openfeature/server-sdk": {
+      "optional": true
+    },
+    "@openfeature/web-sdk": {
+      "optional": true
+    }
   }
 }

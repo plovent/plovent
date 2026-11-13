@@ -36,7 +36,8 @@ export interface CaptureOptions {
 }
 
 export const SDK_NAME = "plovent-openfeature";
-export const SDK_VERSION = "0.0.0";
+/** The package's version (package.json), as each send names it. */
+export const SDK_VERSION = "0.1.0";
 
 /** Capture V1's path under a deployment (API.md §2). */
 export const CAPTURE_PATH = "/posthog/i/v1/analytics/events";

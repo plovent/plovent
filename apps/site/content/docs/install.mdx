@@ -210,6 +210,28 @@ Turn on traces and Issues in your site's `wrangler.jsonc`, so Cloudflare keeps w
 
 **Workers Paid** is the deployment's: its Pipelines and its daily job's Container need it. Your site can be on any plan.
 
+## Flags kept in Cloudflare Flagship
+
+Where your flags are in [Cloudflare Flagship](https://developers.cloudflare.com/flagship/), or behind any OpenFeature provider, keep them there. `@plovent/openfeature` sends Plovent each evaluation a random split decided, as an exposure, and an experiment made with `"external": true` measures what those people did next.
+
+```sh
+pnpm add @plovent/openfeature
+```
+
+```ts
+import { withExposures } from "@plovent/openfeature";
+
+// In your Worker's `fetch(request, env, ctx)`: `env.FLAGS` is the Flagship binding.
+const flags = withExposures(env.FLAGS, {
+	host: env.PLOVENT_HOST,
+	token: env.PLOVENT_PROJECT_TOKEN,
+	waitUntil: (promise) => ctx.waitUntil(promise),
+});
+const variant = await flags.getStringValue("checkout", "control", { targetingKey: userId });
+```
+
+`targetingKey` must be the id the person's other events carry, or an exposure cannot be joined to what they did next. With an OpenFeature SDK in place of the binding, add `exposureHook(…)` to it; its [README](https://www.npmjs.com/package/@plovent/openfeature) has both.
+
 ## Content-Security-Policy
 
 If your site sends one, the client needs to reach where it sends its events and asks for its settings and flags. Where your site's server serves them at `/_p`, as it does with a binding, that is your own origin, and `connect-src 'self'` already allows it. Otherwise add your deployment's origin:

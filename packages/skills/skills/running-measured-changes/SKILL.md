@@ -149,7 +149,22 @@ OpenFeature hook) so each evaluation reaches Plovent, then make the
 experiment with `"external": true`, the flag's `variants` and its rollout's
 `weights`. Its verdict reads as one on Plovent's flag would; widening and
 rolling back happen in Flagship, by you or the person, since the ladder and
-guardrails below drive Plovent's own flags alone. Otherwise:
+guardrails below drive Plovent's own flags alone.
+
+```ts
+import { withExposures } from "@plovent/openfeature";
+
+// In the Worker's `fetch(request, env, ctx)`: `env.FLAGS` is the Flagship binding.
+const flags = withExposures(env.FLAGS, {
+	host: env.PLOVENT_HOST,
+	token: env.PLOVENT_PROJECT_TOKEN,
+	waitUntil: (promise) => ctx.waitUntil(promise),
+});
+// The id the site's other events carry for this person.
+const variant = await flags.getStringValue("checkout", "control", { targetingKey: userId });
+```
+
+Otherwise:
 
 Make the flag at the ladder's first rung, or at 0% to deploy dark. Give the
 pull request as the change's link, so the record joins code to rollout.
@@ -313,6 +328,11 @@ What may come back, and what to do:
   recorded as theirs.
 - **403 `agent_guardrail_breached`:** a guardrail rolled the change back. Do
   not widen it again: see step 7.
+- **403 `agent_guardrail_unwatched`:** the flag's rules give the exceptions
+  guardrail nothing to compare (a rule whose misses `continue` past targeting
+  or onto another rule, or no rollout rule at all), so the widening would go
+  unwatched. Make the rule's misses `return_default`, or name an alert as
+  the flag's guardrail, or leave it to a person.
 
 ## 6. Read the verdict, not an early significance
 

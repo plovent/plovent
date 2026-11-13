@@ -3,7 +3,8 @@ import { OpenFeature, type Hook as ServerHook } from "@openfeature/server-sdk";
 import type { Hook as WebHook } from "@openfeature/web-sdk";
 import { readV1Batch, readV1Context } from "@plovent/wire-posthog";
 import { describe, expect, it } from "vitest";
-import { CAPTURE_PATH, CaptureClient, CaptureError } from "./capture.ts";
+import manifest from "../package.json" with { type: "json" };
+import { CAPTURE_PATH, CaptureClient, CaptureError, SDK_VERSION } from "./capture.ts";
 import { type Evaluation, exposureHook, exposureOf } from "./exposure.ts";
 import { BINDING_PROVIDER, withExposures } from "./flagship.ts";
 
@@ -137,6 +138,19 @@ describe("CaptureClient", () => {
 		expect(events[0]?.properties).toMatchObject({ plan: "pro", $lib: "plovent-openfeature" });
 	});
 
+	it("names itself to Plovent by the package's own version", async () => {
+		const { requests, fetch } = recording();
+		const client = new CaptureClient({ host: HOST, token: TOKEN, fetch });
+		client.capture({ event: "signup", distinct_id: "user-42", properties: {} });
+		await client.flush();
+		expect(SDK_VERSION).toBe(manifest.version);
+		expect(requests[0]?.headers.get("PostHog-Sdk-Info")).toBe(
+			`plovent-openfeature/${manifest.version}`,
+		);
+		const [event] = await decoded(requests[0] as Request);
+		expect(event?.properties).toMatchObject({ $lib_version: manifest.version });
+	});
+
 	it("hands a Worker its send to wait for", async () => {
 		const { requests, fetch } = recording();
 		const waited: Array<Promise<unknown>> = [];
@@ -230,6 +244,32 @@ describe("exposureHook", () => {
 });
 
 describe("withExposures", () => {
+	it("takes the Workers runtime's own binding and gives back what it was given, a newer binding's other members with it", async () => {
+		const { fetch } = recording();
+		const client = new CaptureClient({ host: HOST, token: TOKEN, fetch });
+		// `env.FLAGS`, as `@cloudflare/workers-types` types it: taken, and what comes back is one.
+		const given: Flagship = binding({ theme: { value: "dark", variant: "dark", reason: "SPLIT" } });
+		const flags: Flagship = withExposures(given, { client });
+		expect(await flags.getStringValue("theme", "light", { targetingKey: "user-1" })).toBe("dark");
+		expect(Object.keys(flags).sort()).toEqual(Object.keys(given).sort());
+
+		// A binding with more than this package wraps: the rest answers as the binding's own does,
+		// asked of the binding itself, which a method that keeps private state needs.
+		class Newer {
+			#asked = 0;
+			readonly region = "weur";
+			evaluations(): number {
+				return ++this.#asked;
+			}
+		}
+		const newer = Object.assign(new Newer(), given);
+		const wrapped = withExposures(newer, { client });
+		expect(wrapped.evaluations()).toBe(1);
+		expect(wrapped.evaluations()).toBe(2);
+		expect(wrapped.region).toBe("weur");
+		expect(await wrapped.getStringValue("theme", "light", { targetingKey: "user-2" })).toBe("dark");
+	});
+
 	it("records the binding's splits and answers as the binding does", async () => {
 		const { requests, fetch } = recording();
 		const client = new CaptureClient({ host: HOST, token: TOKEN, fetch });
