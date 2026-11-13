@@ -162,6 +162,177 @@ describe("the API's paths", () => {
 	});
 });
 
+describe("a NUL in what a request sends (§3.6)", () => {
+	// U+0000 in a name or a value would go on into the SQL a question becomes. It is
+	// refused where the request is read, whichever field holds it, and nothing is asked.
+	const NUL = "\u0000";
+	const asking = () => {
+		const { plans, run } = engine();
+		const api = setup({ options: { tokens: new MemoryTokenStore(), now: () => NOW, engine: run } });
+		return { plans, ...api };
+	};
+
+	it("is refused in a question's body, with the field it was in, and Basin SQL is asked nothing", async () => {
+		const { plans, call } = asking();
+		const trend = { kind: "trend", series: [{ event: "$pageview" }] };
+		const cases: Array<[Record<string, unknown>, string]> = [
+			// An event's name, a filter's value and its key, one value of several, a breakdown's property.
+			[{ kind: "trend", series: [{ event: `sign${NUL}up` }] }, "series[0].event"],
+			[
+				{ ...trend, filters: [{ type: "event", key: "$browser", value: `Chro${NUL}me` }] },
+				"filters[0].value",
+			],
+			[
+				{ ...trend, filters: [{ type: "person", key: `pl${NUL}an`, value: "pro" }] },
+				"filters[0].key",
+			],
+			[
+				{ ...trend, filters: [{ type: "event", key: "plan", value: ["free", `pr${NUL}o`] }] },
+				"filters[0].value[1]",
+			],
+			[{ ...trend, breakdowns: [{ type: "event", property: NUL }] }, "breakdowns[0].property"],
+			[
+				{ ...trend, series: [{ event: "a", filters: [{ type: "event", key: "k", value: NUL }] }] },
+				"series[0].filters[0].value",
+			],
+			// Every kind of question is read by the same reader.
+			[{ kind: "funnel", steps: [{ event: "a" }, { event: `b${NUL}` }] }, "steps[1].event"],
+			[{ kind: "events", event: `a${NUL}` }, "event"],
+			[{ kind: "persons", search: NUL }, "search"],
+			// A field the contract does not name is refused for its NUL first.
+			[{ ...trend, comment: NUL }, "comment"],
+		];
+		for (const [body, attr] of cases) {
+			const refused = await call("POST", "/v0/query", { token: ADMIN, body });
+			expect([attr, refused.status]).toEqual([attr, 400]);
+			expect(refused.body).toEqual({
+				type: "validation_error",
+				code: "invalid_value",
+				detail: `\`${attr}\` holds a NUL character (U+0000), which nothing sent here may hold`,
+				attr,
+			});
+		}
+		expect(plans).toEqual([]);
+		// The same question without one is answered.
+		expect((await call("POST", "/v0/query", { token: ADMIN, body: trend })).status).toBe(200);
+		expect(plans.length).toBeGreaterThan(0);
+	});
+
+	it("is refused in SQL's body as in any other: its query and its variables' values", async () => {
+		const { plans, call } = asking();
+		const cases: Array<[Record<string, unknown>, string]> = [
+			[{ query: `SELECT '${NUL}'` }, "query"],
+			[{ query: "SELECT :name", variables: { name: `a${NUL}b` } }, "variables.name"],
+			[
+				{ query: "SELECT 1 WHERE 'a' IN (:names)", variables: { names: ["a", NUL] } },
+				"variables.names[1]",
+			],
+		];
+		for (const [body, attr] of cases) {
+			const refused = await call("POST", "/v0/sql", { token: ADMIN, body });
+			expect([attr, refused.status]).toEqual([attr, 400]);
+			expect(refused.body).toMatchObject({ type: "validation_error", code: "invalid_value", attr });
+		}
+		expect(plans).toEqual([]);
+	});
+
+	it("is refused in a field's name, said by what holds the field, and never said back", async () => {
+		const { call } = asking();
+		const refused = await call("POST", "/v0/query", {
+			token: ADMIN,
+			body: { kind: "trend", series: [{ event: "a", [`ev${NUL}ent`]: "b" }] },
+		});
+		expect(refused.status).toBe(400);
+		expect(refused.body).toEqual({
+			type: "validation_error",
+			code: "invalid_value",
+			detail:
+				"a field's name in `series[0]` holds a NUL character (U+0000), which nothing sent here may hold",
+			attr: "series[0]",
+		});
+	});
+
+	it("is refused where Basin SQL would be asked, for what no body's check reads: a GET's parameters", async () => {
+		const { plans, call } = asking();
+		// Each becomes SQL, a literal's character; none of it leaves for the engine.
+		for (const path of [
+			"/v0/properties/values?key=%00",
+			"/v0/properties/values?key=%24browser&search=Chro%00me",
+			"/v0/properties/values?key=%24browser&event=sign%00up",
+			"/v0/properties?event=sign%00up",
+		]) {
+			const refused = await call("GET", path, { token: ADMIN });
+			expect([path, refused.status]).toEqual([path, 400]);
+			expect(refused.body).toEqual({
+				type: "validation_error",
+				code: "invalid_value",
+				detail:
+					"a name or a value this question reads by holds a NUL character (U+0000), in the request's URL or in what it names: Basin SQL is asked nothing that holds one",
+			});
+		}
+		expect(plans).toEqual([]);
+		// `%2500` is the text `%00`, a name like any other, and is asked.
+		expect((await call("GET", "/v0/properties/values?key=%2500", { token: ADMIN })).status).toBe(
+			200,
+		);
+		expect(plans.length).toBeGreaterThan(0);
+	});
+
+	it("is refused in a list's cursor, whose last row's values the next page's SQL holds", async () => {
+		const { plans, call } = asking();
+		const body = { kind: "events", limit: 1 };
+		// The question's fingerprint, as a cursor carries it: read from one the API made.
+		const { run } = engine([
+			{ c0: "u1", __ts: "2026-09-24 11:00:00", __id: "e1", __at: "2026-09-24 11:00:01" },
+			{ c0: "u2", __ts: "2026-09-24 10:00:00", __id: "e2", __at: "2026-09-24 10:00:01" },
+		]);
+		const made = setup({
+			options: { tokens: new MemoryTokenStore(), now: () => NOW, engine: run },
+		});
+		const first = await made.call("POST", "/v0/query", {
+			token: ADMIN,
+			body: { ...body, columns: ["uuid"] },
+		});
+		const cursor = at(first.body, "results.next_cursor") as string;
+		expect(cursor).toEqual(expect.any(String));
+		const decoded = JSON.parse(atob(cursor.replaceAll("-", "+").replaceAll("_", "/"))) as {
+			a: unknown[];
+		};
+		const forged = btoa(JSON.stringify({ ...decoded, a: [decoded.a[0], `e${NUL}`, decoded.a[2]] }))
+			.replaceAll("+", "-")
+			.replaceAll("/", "_")
+			.replace(/=+$/, "");
+		const refused = await call("POST", "/v0/query", {
+			token: ADMIN,
+			body: { ...body, columns: ["uuid"], cursor: forged },
+		});
+		expect(refused.status).toBe(400);
+		expect(refused.body).toMatchObject({ code: "invalid_value", attr: "cursor" });
+		expect(String(at(refused.body, "detail"))).toContain("NUL");
+		expect(plans).toEqual([]);
+	});
+
+	it("is refused for a call made in-process too, as the MCP server makes a tool's", async () => {
+		const { plans, run } = engine();
+		const tokens = new MemoryTokenStore();
+		const response = await handleApi(
+			new Request("https://example.com/v0/query", {
+				method: "POST",
+				headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" },
+				body: JSON.stringify({ kind: "trend", series: [{ event: `a${NUL}` }] }),
+			}),
+			ENV,
+			{ tokens, now: () => NOW, engine: run, via: { via: "mcp", tool: "query", client: "test" } },
+		);
+		expect(response?.status).toBe(400);
+		expect(await response?.json()).toMatchObject({
+			code: "invalid_value",
+			attr: "series[0].event",
+		});
+		expect(plans).toEqual([]);
+	});
+});
+
 describe("the table the API routes by", () => {
 	const path = (operation: Operation) => operation.path.replace("{id}", "some-id");
 
@@ -3526,6 +3697,45 @@ describe("a trend", () => {
 			body: { ...body, refresh: true },
 		});
 		expect(at(fresh.body, "meta.cached")).toBe(false);
+	});
+
+	it("is not answered from before an erasure: its key carries the project's erasure epoch", async () => {
+		const { run } = engine(rows);
+		const cache = new MemoryQueryCache();
+		let epoch: string | null = "1";
+		const { call } = setup({
+			options: {
+				tokens: new MemoryTokenStore(),
+				now: () => NOW,
+				engine: run,
+				cache,
+				erasureEpoch: async () => epoch,
+			},
+		});
+		// A settled window, which keeps for an hour: nothing but the epoch asks it again in time.
+		const body = { kind: "trend", window, series: [{ event: "$pageview" }] };
+		const cached = async (more: Record<string, unknown> = {}) =>
+			at(
+				(await call("POST", "/v0/query", { token: ADMIN, body: { ...body, ...more } })).body,
+				"meta.cached",
+			);
+		expect(await cached()).toBe(false);
+		expect(await cached()).toBe(true);
+		// A person it counted is erased: the epoch moves once they are hidden, and the same
+		// question is the engine's to answer again.
+		epoch = "2";
+		expect(await cached()).toBe(false);
+		expect(await cached()).toBe(true);
+		// A refresh keeps its answer under the epoch it read before asking.
+		expect(await cached({ refresh: true })).toBe(false);
+		expect(await cached()).toBe(true);
+		// The epoch unreadable, nothing is read or kept: asked each time.
+		epoch = null;
+		expect(await cached()).toBe(false);
+		expect(await cached()).toBe(false);
+		// And what was kept under the epoch before is still not what the next one reads.
+		epoch = "3";
+		expect(await cached()).toBe(false);
 	});
 
 	it("says what is not built yet, and where, rather than answering a different question", async () => {

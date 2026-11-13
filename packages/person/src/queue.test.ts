@@ -337,6 +337,7 @@ describe("the queue's schema", () => {
 				{ version: 4, name: "erased" },
 				{ version: 5, name: "distinct ids" },
 				{ version: 6, name: "tombstones" },
+				{ version: 7, name: "epochs" },
 			]);
 			// Made before projects were kept: none, so whose they are is not guessed.
 			expect(sql.exec("SELECT count(*) AS n FROM requests WHERE project IS NULL").one()).toEqual({
@@ -681,5 +682,60 @@ describe("erased ids' marks", () => {
 			).toEqual([key(1)]);
 			expect(await state.storage.getAlarm()).toBe(soon + HOUR);
 		});
+	});
+});
+
+describe("a project's erasure epoch", () => {
+	// What the answers a location keeps are keyed by (`epoch.ts`): it has to
+	// move whenever the tables lose a person, and never come back to a value
+	// an answer was kept under.
+	it("is 0 until something of the project is erased, and each project's its own", async () => {
+		expect(await queue.epochOf("shop")).toBe(0);
+		await queue.enqueue(people(1), NOW, [], "shop");
+		expect(await queue.epochOf("shop")).toBe(NOW);
+		expect(await queue.epochOf("blog")).toBe(0);
+	});
+
+	it("moves when an erasure is recorded, when a hiding is committed and when the batch is done", async () => {
+		const id = await queue.enqueue(people(2), NOW, [], "shop");
+		const recorded = await queue.epochOf("shop");
+		// The route's hiding committed, seconds on; the second hiding, minutes on.
+		expect(await queue.moveEpoch("shop", NOW + 4_000)).toBe(NOW + 4_000);
+		expect(await queue.moveEpoch("shop", LATER + 1)).toBe(LATER + 1);
+		const hidden = await queue.epochOf("shop");
+		expect(hidden).toBeGreaterThan(recorded);
+		// A batch that could not take it leaves the epoch where it was.
+		expect(await queue.complete([id], "{}", LATER + HOUR)).toBe(0);
+		expect(await queue.epochOf("shop")).toBe(hidden);
+		await queue.wiped(id, people(2));
+		expect(await queue.complete([id], "{}", LATER + HOUR)).toBe(1);
+		expect(await queue.epochOf("shop")).toBe(LATER + HOUR);
+		// Another project's answers are none of it.
+		expect(await queue.epochOf("blog")).toBe(0);
+	});
+
+	it("only rises: two moves in a millisecond are two epochs, and a clock gone back is passed", async () => {
+		const first = await queue.moveEpoch("shop", NOW);
+		const second = await queue.moveEpoch("shop", NOW);
+		const third = await queue.moveEpoch("shop", NOW - HOUR);
+		expect([first, second, third]).toEqual([NOW, NOW + 1, NOW + 2]);
+		expect(await queue.epochOf("shop")).toBe(NOW + 2);
+	});
+
+	it("moves every project's for a request that names none, past each one's own", async () => {
+		await queue.moveEpoch("shop", NOW + 5);
+		await queue.moveEpoch("blog", NOW);
+		// One made before requests said whose they were: anyone's answers may hold its person.
+		const id = await queue.enqueue(people(1), NOW);
+		expect(await queue.epochOf("shop")).toBe(NOW + 6);
+		expect(await queue.epochOf("blog")).toBe(NOW + 6);
+		expect(await queue.epochOf("never-erased")).toBe(NOW + 6);
+		// And a project's own move after it is past it too.
+		expect(await queue.moveEpoch("blog", NOW)).toBe(NOW + 7);
+		expect(await queue.epochOf("shop")).toBe(NOW + 6);
+		await queue.wiped(id, people(1));
+		await queue.complete([id], "{}", LATER);
+		expect(await queue.epochOf("shop")).toBe(LATER);
+		expect(await queue.epochOf("blog")).toBe(LATER);
 	});
 });

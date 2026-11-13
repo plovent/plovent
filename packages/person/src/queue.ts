@@ -86,6 +86,18 @@
  * after `REWIPE_AFTER_MS`, and what it stored lands before the batch takes
  * the request, which waits for that wipe.
  *
+ * ## The erasure epoch
+ *
+ * An answer a location keeps — a count, a list of people — would outlive the
+ * person in it: its SQL is the same before and after they are hidden. So
+ * each project has an epoch here, a number that only rises, in the key of
+ * every answer kept (`epoch.ts`): it moves when an erasure is recorded, when
+ * each hiding of it has been committed (`moveEpoch`, as the route and the
+ * second hiding call it), and when the batch has taken it out of the files
+ * (`complete`), and an answer kept under an epoch before is never read again.
+ * Moved after a hiding, never only before: an answer computed while the
+ * tables still showed the person is under the epoch from before the move.
+ *
  * ## Its schema
  *
  * Kept as migrations, in order (`MIGRATIONS`), each applied once, in one
@@ -499,7 +511,23 @@ export const MIGRATIONS: readonly QueueMigration[] = [
 			);
 		},
 	},
+	{
+		version: 7,
+		name: "epochs",
+		// Each project's erasure epoch, which the answers a location keeps are
+		// keyed by (`epoch.ts`): one row a project, and one under
+		// `EVERY_PROJECT` for the requests made before they said whose they
+		// were, which move every project's.
+		apply(sql) {
+			sql.exec(
+				"CREATE TABLE IF NOT EXISTS epochs (project TEXT PRIMARY KEY, epoch INTEGER NOT NULL) WITHOUT ROWID",
+			);
+		},
+	},
 ];
+
+/** The row of `epochs` that is every project's: a request that names none moves it. No project's id is empty. */
+const EVERY_PROJECT = "";
 
 /**
  * Of requests `r`, those of these projects, as a condition and what it
@@ -568,7 +596,9 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 	 * still to wipe, and the alarm wipes whatever the route leaves. No batch
 	 * takes it, nor hides it again, for minutes yet. Kept as its project's,
 	 * which is whose status shows it and whose run takes it. With `rewipeAt`,
-	 * every object is wiped again then, and no batch takes it before.
+	 * every object is wiped again then, and no batch takes it before. Its
+	 * project's erasure epoch moves with it: from here on, no answer a
+	 * location kept before is read (`moveEpoch`).
 	 */
 	async enqueue(
 		personIds: string[],
@@ -590,6 +620,7 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 			);
 			this.write(IDS, id, personIds);
 			this.write(HOURS, id, hours);
+			this.moved(project, now);
 		});
 		await this.wake(Date.now() + WIPE_GRACE_MS);
 		return id;
@@ -902,7 +933,9 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 	 * are still being wiped stays outstanding, as no batch should have it.
 	 * What each erased by is kept as tombstones for `keepMs`, hashes alone
 	 * (`tombstoneDays`: the tables' week of snapshots unless said), for a
-	 * restore that brings its rows back; nothing of one not done here.
+	 * restore that brings its rows back; nothing of one not done here. Each
+	 * one's project's erasure epoch moves: the batch took out of the files
+	 * what no hiding had reached.
 	 */
 	async complete(
 		ids: string[],
@@ -914,12 +947,13 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 		const sql = this.sql;
 		const completed = this.ctx.storage.transactionSync(() => {
 			let completed = 0;
+			const projects = new Set<string | null>();
 			for (const id of ids) {
 				const done = sql
-					.exec<{ requested_at: number }>(
+					.exec<{ requested_at: number; project: string | null }>(
 						`UPDATE requests AS r SET completed_at = ?, report = ?
 						 WHERE r.id = ? AND r.completed_at IS NULL AND NOT ${UNWIPED}
-						 RETURNING requested_at`,
+						 RETURNING requested_at, project`,
 						now,
 						report,
 						id,
@@ -927,17 +961,78 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 					.toArray()[0];
 				if (done === undefined) continue;
 				completed++;
+				projects.add(done.project);
 				// Before it forgets whom it was for: what it erased by, and what it reached.
 				if (keepMs > 0) this.entomb(id, arrivedBy(done.requested_at), now + keepMs);
 				sql.exec("DELETE FROM erasure_ids WHERE request = ?", id);
 				sql.exec("DELETE FROM erasure_hours WHERE request = ?", id);
 				sql.exec("DELETE FROM erasure_distinct_ids WHERE request = ?", id);
 			}
+			for (const project of projects) this.moved(project, now);
 			return completed;
 		});
 		// The alarm comes back for them once they have had their days.
 		if (completed > 0 && keepMs > 0) await this.wake(now + keepMs);
 		return completed;
+	}
+
+	/**
+	 * Moves a project's erasure epoch, and answers what it is now: called
+	 * once a hiding of one of its erasures has been committed, so that an
+	 * answer computed while the tables still showed the person, kept under the
+	 * epoch before, is never read again (`epoch.ts`). A request that names no
+	 * project moves every project's.
+	 */
+	async moveEpoch(project: string | null, now: number): Promise<number> {
+		this.ensureSchema();
+		return this.ctx.storage.transactionSync(() => this.moved(project, now));
+	}
+
+	/**
+	 * A project's erasure epoch: the later of its own and every project's, 0
+	 * where nothing of either was ever erased. It only rises.
+	 */
+	async epochOf(project: string): Promise<number> {
+		this.ensureSchema();
+		return this.epoch(project);
+	}
+
+	private epoch(project: string): number {
+		return (
+			this.sql
+				.exec<{ epoch: number | null }>(
+					"SELECT max(epoch) AS epoch FROM epochs WHERE project IN (?, ?)",
+					project,
+					EVERY_PROJECT,
+				)
+				.toArray()[0]?.epoch ?? 0
+		);
+	}
+
+	/**
+	 * A project's epoch moved to `now`, or one past what its readers have
+	 * seen where the clock has not passed that: two moves in a millisecond
+	 * are two epochs, and none comes round again. Every project's is moved
+	 * past each one's own, so each sees it move. Answers the epoch after.
+	 * A time that is none moves it by one: it is moved inside the recording
+	 * of a request, which nothing here may fail.
+	 */
+	private moved(project: string | null, now: number): number {
+		const key = project ?? EVERY_PROJECT;
+		const seen =
+			key === EVERY_PROJECT
+				? (this.sql
+						.exec<{ epoch: number | null }>("SELECT max(epoch) AS epoch FROM epochs")
+						.toArray()[0]?.epoch ?? 0)
+				: this.epoch(key);
+		const next = Math.max(Number.isFinite(now) ? Math.floor(now) : 0, seen + 1);
+		this.sql.exec(
+			`INSERT INTO epochs (project, epoch) VALUES (?, ?)
+			 ON CONFLICT (project) DO UPDATE SET epoch = excluded.epoch`,
+			key,
+			next,
+		);
+		return next;
 	}
 
 	/** A request's person ids as tombstones, reaching what arrived by `at` and kept until `until`: a part a statement. */
@@ -1193,7 +1288,8 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 	}
 
 	// Safe to run twice, so the runtime's automatic retries may run them again where it cannot
-	// tell a call arrived: reads, lists added to (kept once each), and objects marked wiped.
+	// tell a call arrived: reads, lists added to (kept once each), objects marked wiped, and an
+	// epoch moved, which moved twice is only moved.
 	// Not the rest: `enqueue` makes an id, `markErased` appends marks, `claim` and
 	// `dueForRehide` hand out once, `release` and `complete` count only their first run.
 	static {
@@ -1211,6 +1307,8 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 			this.prototype.tombstones,
 			this.prototype.batchIds,
 			this.prototype.summary,
+			this.prototype.moveEpoch,
+			this.prototype.epochOf,
 		);
 	}
 }

@@ -28,6 +28,14 @@
  * time. A window that runs up to now gains rows on every roll, so its answer
  * keeps only until the next one. `ttlFor` draws that line, and the caller's
  * clock decides it rather than a guess baked into the key.
+ *
+ * ## What is not in the SQL
+ *
+ * A row can leave a settled window after all: a person erased is hidden from
+ * every table at once, and the SQL that counted them is the same SQL after.
+ * So a key may carry more than its question (`QueryCache.keyed`): the
+ * project's erasure epoch (`epochCache`), which moves when an erasure hides
+ * its person, and with it every answer kept before is out of reach.
  */
 
 import { RAW_LAG_MS } from "./catalog.ts";
@@ -43,6 +51,59 @@ import type { QueryEngine, QueryPlan, QueryResult } from "./types.ts";
 export interface QueryCache {
 	get(key: string): Promise<QueryResult | null>;
 	put(key: string, value: QueryResult, ttl_seconds: number): Promise<void>;
+	/**
+	 * The key an answer is kept under here, from its question's own
+	 * (`keyFor`): asked once a question and before the engine is, so whatever
+	 * else the key carries was read before the answer was computed, never
+	 * after. Null: nothing is read or kept for this question. Absent, the
+	 * question's key is the whole of it.
+	 */
+	keyed?(key: string): Promise<string | null>;
+}
+
+/**
+ * `cache`, each key carrying an epoch: an answer is kept under the epoch read
+ * before it was computed, and read only under the same one, so once the epoch
+ * moves nothing kept before it is reached again. What a project's erasures
+ * move (`erasureEpoch` in `@plovent/person`): an answer that counted or
+ * listed a person is gone with them, its hour or its five minutes unspent.
+ *
+ * `epoch` is asked for each question, those asked at once sharing one read.
+ * Where it answers null, or cannot be read, the question is neither read
+ * from the cache nor kept in it: an answer nobody can vouch for is asked
+ * again, never served. And a key that did not come from `keyed` is neither
+ * read nor written, so nothing kept here goes around the epoch.
+ */
+export function epochCache(cache: QueryCache, epoch: () => Promise<string | null>): QueryCache {
+	let reading: Promise<string | null> | null = null;
+	const read = (): Promise<string | null> => {
+		reading ??= epoch()
+			.catch((error: unknown) => {
+				console.error(
+					"query cache's epoch unreadable",
+					error instanceof Error ? error.message : "error",
+				);
+				return null;
+			})
+			.finally(() => {
+				reading = null;
+			});
+		return reading;
+	};
+	const issued = new Set<string>();
+	return {
+		get: async (key) => (issued.has(key) ? cache.get(key) : null),
+		put: async (key, value, ttl_seconds) => {
+			if (issued.has(key)) await cache.put(key, value, ttl_seconds);
+		},
+		async keyed(key) {
+			const at = await read();
+			if (at === null) return null;
+			const own = await digestOf(`${at}\u0000${key}`);
+			issued.add(own);
+			return own;
+		},
+	};
 }
 
 export interface CachedEngineOptions {
@@ -128,10 +189,17 @@ function windowEndOf(plan: QueryPlan): number | null {
 	return latest;
 }
 
-/** A stable key for a plan. The SQL is the question; nothing else decides it. */
+/**
+ * A stable key for a plan. The SQL is the question; nothing else decides it,
+ * though a cache may key what it keeps by more (`QueryCache.keyed`).
+ */
 export async function keyFor(plan: QueryPlan): Promise<string> {
-	const bytes = new TextEncoder().encode(`${plan.source}\u0000${plan.sql}`);
-	const digest = await crypto.subtle.digest("SHA-256", bytes);
+	return digestOf(`${plan.source}\u0000${plan.sql}`);
+}
+
+/** SHA-256 of a text, as hex: what a key is. */
+async function digestOf(text: string): Promise<string> {
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
 	return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -160,8 +228,15 @@ export class CachedEngine implements QueryEngine {
 	}
 
 	async run(plan: QueryPlan): Promise<QueryResult> {
-		const key = await keyFor(plan);
+		// Before the engine is asked: what the key carries was read before the answer was.
+		const key = await this.keyOf(plan);
 		const now = this.options.now?.() ?? Date.now();
+		// Nothing may be kept for it: the engine answers, and its answer is not kept.
+		if (key === null) {
+			this.misses++;
+			const result = await this.inner.run(plan);
+			return { ...result, computed_at: result.computed_at ?? now, cached: false };
+		}
 
 		let hit: QueryResult | null = null;
 		if (!this.options.bypass) {
@@ -183,6 +258,22 @@ export class CachedEngine implements QueryEngine {
 
 		this.misses++;
 		return this.store(key, plan, await this.inner.run(plan), now);
+	}
+
+	/**
+	 * The key a plan's answer is kept under: its own, or what the cache makes
+	 * of it (`QueryCache.keyed`); null where the cache keeps nothing for it, or
+	 * could not say, which costs the question its cache and nothing else.
+	 */
+	private async keyOf(plan: QueryPlan): Promise<string | null> {
+		const own = await keyFor(plan);
+		if (!this.cache.keyed) return own;
+		try {
+			return await this.cache.keyed(own);
+		} catch (error) {
+			console.error("query cache's key unreadable", error);
+			return null;
+		}
 	}
 
 	/** Whether to check this hit against the engine. See `verify_fraction`. */

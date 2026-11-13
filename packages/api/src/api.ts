@@ -29,6 +29,7 @@ import {
 	type Coverage,
 	type RevenueReads,
 	type DerivedTable,
+	epochCache,
 	firstEventPlan,
 	knownZone,
 	type LateIndex,
@@ -286,6 +287,7 @@ import {
 	readNotebookBody,
 	updateNotebook,
 } from "./notebooks.ts";
+import { nulFreeEngine } from "./nul.ts";
 import {
 	createPlaylist,
 	listPlaylists,
@@ -716,6 +718,15 @@ export interface ApiOptions {
 	engine?: QueryEngine;
 	/** Where answers are kept. */
 	cache?: QueryCache;
+	/**
+	 * The project's erasure epoch (§3.8), which every answer kept is keyed by
+	 * beside its question: in `cache`, and an endpoint's in `endpointCache`.
+	 * It moves when an erasure hides its person, and nothing kept before is
+	 * read again. Null where it cannot be read: the question is asked afresh
+	 * and its answer not kept. A deployment that keeps answers and erases
+	 * people gives it; without it they are keyed by their question alone.
+	 */
+	erasureEpoch?: () => Promise<string | null>;
 	/** The location's cache, for verified tokens. */
 	tokenCache?: Cache;
 	/** In place of the `TOKENS` object, for tests. */
@@ -907,12 +918,32 @@ export const DEFAULT_HOURLY_BYTES = 20_000_000_000;
 /** A question is small. This is room for a long funnel of long names. */
 export const MAX_BODY_BYTES = 64 * 1024;
 
-/** Handles a request under `/v0`, or returns null for any other path. */
+/**
+ * Whether a path is the API's, one `handleApi` answers: `/v0` and under it,
+ * and PostHog's paths answered as its own — posthog-cli's error tracking
+ * (§5.22), the server SDKs' flag definitions (§3.1) and their prompts
+ * (§5.42). What a deployment hands its recorder of REST requests for
+ * (§5.48), so a call by PostHog's path is recorded as the same call by
+ * `/v0`'s is.
+ */
+export function isApiPath(pathname: string): boolean {
+	const path = pathname.replace(/\/+$/, "") || "/";
+	return (
+		path === "/v0" ||
+		path.startsWith("/v0/") ||
+		path === "/posthog/flags/definitions" ||
+		symbols.isPostHogPath(path) ||
+		promptsApi.sdkPromptsRoute(path) !== null
+	);
+}
+
+/** Handles a request to one of the API's paths (`isApiPath`), or returns null for any other. */
 export async function handleApi(
 	request: Request,
 	env: ApiEnv,
 	options: ApiOptions = {},
 ): Promise<Response | null> {
+	if (!isApiPath(new URL(request.url).pathname)) return null;
 	// PostHog's paths posthog-cli calls, as this API's own (§5.22).
 	const posthog = await symbols.fromPostHogPath(request);
 	const asked = posthog ?? request;
@@ -921,7 +952,6 @@ export async function handleApi(
 	const definitions = path === "/posthog/flags/definitions";
 	// PostHog's prompt fetch, at the path its SDKs ask (§5.42).
 	const prompts = promptsApi.sdkPromptsRoute(path);
-	if (!definitions && !prompts && path !== "/v0" && !path.startsWith("/v0/")) return null;
 	// A REST request recorded as a tool call is (§5.48): where the deployment
 	// hands a recorder, and never one asked in-process, as the MCP server's
 	// are, with their caller or `via`: those are their tool call's.
@@ -932,6 +962,8 @@ export async function handleApi(
 	let response: Response;
 	let thrownCode: string | null = null;
 	try {
+		// A server's feeds — its prompts, its flags, PostHog's definitions — are no operation:
+		// its SDK's poll, on a timer, and no agent's call, so none leaves a record (§5.48).
 		if (prompts) response = await promptsForSdk(asked, env, options, prompts);
 		// A site's own server's flags, asked as `/flags/definitions` is (§5.46).
 		else if (path === "/v0/flags/local") response = await localFlags(asked, env, options);
@@ -4345,13 +4377,26 @@ export async function surveyTasks(
 	return report;
 }
 
+/**
+ * Where a request's answers are kept: the deployment's cache, each key
+ * carrying the project's erasure epoch where it gives one (§3.8), so an
+ * answer kept before an erasure hid its person is not read after. Every
+ * question's answer and every list's page kept goes through it
+ * (`Answering.cache`): there is no other way to the cache from a question.
+ */
+function answersKept(cache: QueryCache, epoch: ApiOptions["erasureEpoch"]): QueryCache {
+	return epoch ? epochCache(cache, epoch) : cache;
+}
+
 function answering(env: ApiEnv, options: ApiOptions, now: () => number): Answering {
-	const engine = engineOf(env, options);
-	if (!engine) {
+	const found = engineOf(env, options);
+	if (!found) {
 		throw notConfigured(
 			"questions need R2 SQL: set R2_SQL_ACCOUNT_ID, R2_SQL_BUCKET and R2_SQL_TOKEN",
 		);
 	}
+	// Asked nothing that holds a NUL, whichever way the request's values came (`nul.ts`, §3.6).
+	const engine = nulFreeEngine(found);
 	const fraction = Number(env.QUERY_CACHE_VERIFY_FRACTION ?? 0);
 	const page = options.recordingPage;
 	return {
@@ -4363,7 +4408,7 @@ function answering(env: ApiEnv, options: ApiOptions, now: () => number): Answeri
 		zone: zoneOf(env),
 		maxBytes: maxBytesOf(env),
 		verify_fraction: Number.isFinite(fraction) ? Math.min(1, Math.max(0, fraction)) : 0,
-		...(options.cache ? { cache: options.cache } : {}),
+		...(options.cache ? { cache: answersKept(options.cache, options.erasureEpoch) } : {}),
 		...(options.random ? { random: options.random } : {}),
 		...(options.waitUntil ? { waitUntil: options.waitUntil } : {}),
 		...(options.rollup_covers ? { rollup_covers: options.rollup_covers } : {}),
@@ -5414,6 +5459,8 @@ function endpointRunning(a: Asked): RunDeps {
 	return {
 		store: libraryOf(a),
 		cache: a.options.endpointCache,
+		// What its kept answers are keyed by, beside what was asked (§3.8).
+		...(a.options.erasureEpoch ? { epoch: a.options.erasureEpoch } : {}),
 		project: projectOf(a.env),
 		zone: clock().zone?.name ?? "UTC",
 		clock,

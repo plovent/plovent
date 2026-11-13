@@ -11,14 +11,23 @@
 import { runDurableObjectAlarm } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { type IngestDeps, ingest, personIdFor } from "@plovent/ingest";
+import {
+	CachedEngine,
+	epochCache,
+	MemoryQueryCache,
+	type QueryEngine,
+	type QueryPlan,
+} from "@plovent/query";
 import { personKeyFor } from "@plovent/schema";
 import type { WireEvent } from "@plovent/wire-posthog";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { personCell } from "./pool.ts";
 import { erasePerson, erasureStatus, handleErasure, rehideTick, requestErasure } from "./erase.ts";
 import { ErasedGate, erasedKey } from "./erased.ts";
+import { erasureEpoch } from "./epoch.ts";
 import { type ErasedPage, IN_FLIGHT_MS } from "./queue.ts";
 import { __clearLocalCache, DOPersonResolver } from "./resolver.ts";
+import { memoryCache } from "../test/cache.ts";
 
 const TOKEN = "phc_erasure";
 const SECRET = "erasure_secret_token";
@@ -605,5 +614,173 @@ describe("an erasure behind the ingest queue", () => {
 		await requestErasure(queueEnv(), user, { now: () => now });
 		expect(((await queue().erasedAfter(0, now)) as ErasedPage).marks).toEqual([]);
 		expect((await queue().claim(now + IN_FLIGHT_MS)).requests).toHaveLength(1);
+	});
+});
+
+describe("the answers a location kept before an erasure", () => {
+	// Each is keyed by the project's erasure epoch (`epoch.ts`), so what has
+	// to hold is that the epoch moves, and when: an answer kept under one from
+	// before is never read again.
+	let queueName = "";
+	let now = 0;
+	const namespace = (stub: () => unknown) =>
+		({
+			idFromName: () => env.ERASURE_QUEUE.idFromName(queueName),
+			get: stub,
+		}) as unknown as DurableObjectNamespace<import("./queue.ts").ErasureDO>;
+	const queue = () => env.ERASURE_QUEUE.get(env.ERASURE_QUEUE.idFromName(queueName));
+	const queueEnv = () => ({
+		PERSON: env.PERSON,
+		PROJECT_ID: project,
+		ERASURE_QUEUE: namespace(queue),
+	});
+	beforeEach(() => {
+		queueName = `queue-${project}`;
+		now = Date.now();
+	});
+
+	it("are asked of the engine again: a count kept a moment before does not outlive the person in it", async () => {
+		const { user } = await identified();
+		const cache = memoryCache();
+		// A location's kept answers, keyed as the API keys them: by the question, and the epoch.
+		const answers = new MemoryQueryCache();
+		const epoch = erasureEpoch(project, { cache, source: queue });
+		// The tables, as far as this goes: two people until the hiding is committed, then one.
+		let hidden = false;
+		let asked = 0;
+		const engine: QueryEngine = {
+			run: async () => {
+				asked++;
+				return { rows: [{ people: hidden ? 1 : 2 }] };
+			},
+		};
+		// A window long settled: an answer the cache keeps for its hour.
+		const plan: QueryPlan = {
+			sql: "SELECT count(DISTINCT person_key) AS people FROM events WHERE timestamp < TIMESTAMP '2026-01-01 00:00:00.000'",
+			reads: [],
+			tables: [],
+			source: "raw",
+		};
+		const ask = () => new CachedEngine(engine, epochCache(answers, epoch)).run(plan);
+
+		expect(await ask()).toMatchObject({ cached: false, rows: [{ people: 2 }] });
+		expect(await ask()).toMatchObject({ cached: true, rows: [{ people: 2 }] });
+		expect(asked).toBe(1);
+
+		await requestErasure(queueEnv(), user, {
+			now: () => now,
+			cache,
+			hide: async () => {
+				hidden = true;
+				return {};
+			},
+		});
+
+		// The same question, the same SQL, the same location, a moment on: not the answer kept.
+		expect(await ask()).toMatchObject({ cached: false, rows: [{ people: 1 }] });
+		expect(asked).toBe(2);
+		expect(await ask()).toMatchObject({ cached: true, rows: [{ people: 1 }] });
+	});
+
+	it("are out of reach once its hiding is committed: here at once, anywhere once the epoch is read", async () => {
+		const { user } = await identified();
+		const cache = memoryCache();
+		const read = erasureEpoch(project, { cache, source: queue });
+		// What this location keys its answers by, read a moment before the erasure.
+		expect(await read()).toBe("0");
+		// And what a question asked while the tables are still being hidden is keyed by.
+		let during = -1;
+		const hide = async () => {
+			during = await queue().epochOf(project);
+			return {};
+		};
+
+		await requestErasure(queueEnv(), user, { now: () => now, hide, cache });
+
+		// Moved as the request was recorded, before anything was touched; and again past the
+		// hiding, so what was computed while the tables still showed them is left behind too.
+		const after = await queue().epochOf(project);
+		expect(during).toBe(now);
+		expect(after).toBeGreaterThan(during);
+		// Here, the copy read a moment ago is replaced: the next question reads the move.
+		expect(await read()).toBe(String(after));
+		// A location that has no copy yet reads it from the object.
+		expect(await erasureEpoch(project, { cache: memoryCache(), source: queue })()).toBe(
+			String(after),
+		);
+	});
+
+	it("are left behind again by the second hiding, and by the batch", async () => {
+		const { user } = await identified();
+		const cache = memoryCache();
+		const hide = async () => ({});
+		await requestErasure(queueEnv(), user, { now: () => now, hide });
+		const hidden = await queue().epochOf(project);
+
+		// What landed since is hidden an hour's cron later: an answer kept between the two may hold it.
+		expect(await rehideTick(queueEnv(), hide, now + IN_FLIGHT_MS, { cache })).toBe(1);
+		const again = await queue().epochOf(project);
+		expect(again).toBe(now + IN_FLIGHT_MS);
+		expect(again).toBeGreaterThan(hidden);
+		expect(await erasureEpoch(project, { cache, source: queue })()).toBe(String(again));
+
+		// And the batch takes out of the files what no hiding reached.
+		const done = now + 2 * IN_FLIGHT_MS;
+		const claim = await queue().claim(done);
+		expect(
+			await queue().complete(
+				claim.requests.map((request) => request.id),
+				"{}",
+				done,
+			),
+		).toBe(1);
+		expect(await queue().epochOf(project)).toBe(done);
+	});
+
+	it("are out of reach in the location that took it where no queue keeps an epoch", async () => {
+		const { user } = await identified();
+		const cache = memoryCache();
+		const read = erasureEpoch(project, { cache });
+		const before = await read();
+		expect(before).toMatch(/^m-/);
+		await requestErasure({ PERSON: env.PERSON, PROJECT_ID: project }, user, { cache });
+		const after = await read();
+		expect(after).toMatch(/^m-/);
+		expect(after).not.toBe(before);
+	});
+
+	it("still erases where the epoch cannot be moved, and drops the copy here for the object to answer", async () => {
+		const { user } = await identified();
+		const cache = memoryCache();
+		const read = erasureEpoch(project, { cache, source: queue });
+		expect(await read()).toBe("0");
+		// The object takes the request and then cannot be asked to move its epoch.
+		const overloaded = () =>
+			new Proxy(queue(), {
+				get(stub, name) {
+					if (name === "moveEpoch")
+						return async () => {
+							throw new Error("the object is overloaded");
+						};
+					const value = Reflect.get(stub, name) as unknown;
+					if (typeof value !== "function" || typeof name !== "string" || name === "then")
+						return value;
+					// Called by name: a stub's methods are RPC, and know no `apply`.
+					return (...args: unknown[]) =>
+						(stub as unknown as Record<string, (...a: unknown[]) => unknown>)[name]?.(...args);
+				},
+			});
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const body = await requestErasure(
+			{ PERSON: env.PERSON, PROJECT_ID: project, ERASURE_QUEUE: namespace(overloaded) },
+			user,
+			{ now: () => now, cache },
+		);
+		expect(error).toHaveBeenCalledWith("erasure epoch not moved", "Error");
+		error.mockRestore();
+		expect(body.request_id).toEqual(expect.any(String));
+		expect((await described(user)).person).toBeNull();
+		// The move its recording made is what the next question here reads.
+		expect(await read()).toBe(String(now));
 	});
 });

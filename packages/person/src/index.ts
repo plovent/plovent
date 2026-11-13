@@ -66,6 +66,14 @@ export {
 	REWIPE_AFTER_MS,
 } from "./erased.ts";
 export {
+	EPOCH_FRESH_MS,
+	type EpochOptions,
+	type EpochSource,
+	epochMoved,
+	erasureEpoch,
+	LOCAL_EPOCH_SECONDS,
+} from "./epoch.ts";
+export {
 	type ErasedRecordings,
 	eraseRecordings,
 	type HideDeps,

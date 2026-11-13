@@ -2280,6 +2280,30 @@ describe.skipIf(!hasDuckDb())("the answer cache, and the definition's (Plovent's
 		variables: { e: { type: "string", default: "$pageview" } },
 	});
 
+	it("refuses a NUL in a run's input, a POST's body or a GET's parameters, saying where (§3.6)", async () => {
+		const p = project();
+		await create(p, { name: "nul", query: BY_EVENT });
+		const posted = await run(p, "nul", { variables: { e: "page\u0000view" } });
+		expect(posted.status).toBe(400);
+		expect(posted.body).toMatchObject({
+			type: "validation_error",
+			code: "invalid_value",
+			attr: "variables.e",
+		});
+		// A GET's `variables` is JSON in a parameter: the run's body all the same.
+		const variables = encodeURIComponent(JSON.stringify({ e: "page\u0000view" }));
+		const got = await p.call("GET", `/v0/endpoints/nul/run?variables=${variables}`);
+		expect(got.status).toBe(400);
+		expect(got.body).toMatchObject({
+			type: "validation_error",
+			code: "invalid_value",
+			attr: "variables.e",
+		});
+		// Without one, the same run is answered.
+		const fine = encodeURIComponent(JSON.stringify({ e: "$pageview" }));
+		expect((await p.call("GET", `/v0/endpoints/nul/run?variables=${fine}`)).status).toBe(200);
+	});
+
 	it("keeps an answer a set of variables, a window and a page", async () => {
 		const p = project();
 		await create(p, { name: "keyed", query: BY_EVENT });
@@ -2302,6 +2326,40 @@ describe.skipIf(!hasDuckDb())("the answer cache, and the definition's (Plovent's
 		expect(metaOf((await run(p, "fresh")).body).cached).toBe(true);
 		await p.call("PATCH", "/v0/endpoints/fresh", { data_freshness_seconds: 900 });
 		expect(metaOf((await run(p, "fresh")).body).cached).toBe(false);
+	});
+
+	it("keeps no answer past an erasure, whatever its freshness: one kept under the epoch before is asked again", async () => {
+		// A week's freshness, the longest: nothing but the epoch would ask this again in time.
+		let epoch: string | null = "1";
+		let reads = 0;
+		const p = project({
+			erasureEpoch: async () => {
+				reads++;
+				return epoch;
+			},
+		});
+		await create(p, { name: "erased", query: BY_EVENT, data_freshness_seconds: 604_800 });
+		expect(metaOf((await run(p, "erased")).body).cached).toBe(false);
+		p.travel("2026-01-13T12:00:00Z");
+		expect(metaOf((await run(p, "erased")).body).cached).toBe(true);
+		// A person in that count is erased: the project's epoch moves once they are hidden.
+		epoch = "2";
+		const after = await run(p, "erased");
+		expect(metaOf(after.body)).toMatchObject({
+			cached: false,
+			computed_at: "2026-01-13T12:00:00Z",
+		});
+		expect(metaOf((await run(p, "erased")).body).cached).toBe(true);
+		// Where the epoch cannot be read, the run is asked and its answer not kept.
+		epoch = null;
+		expect(metaOf((await run(p, "erased")).body).cached).toBe(false);
+		expect(metaOf((await run(p, "erased")).body).cached).toBe(false);
+		epoch = "2";
+		expect(metaOf((await run(p, "erased")).body).cached).toBe(true);
+		// A dry run keeps and reads nothing, and asks no epoch.
+		const before = reads;
+		await run(p, "erased", { dry_run: true });
+		expect(reads).toBe(before);
 	});
 
 	it("asks again with `refresh`, and keeps what it asked; a dry run is never kept", async () => {

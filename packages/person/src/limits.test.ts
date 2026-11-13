@@ -577,7 +577,8 @@ describe("an erasure past what one row holds", () => {
 		expect(row).toBeGreaterThan(2 * SQL_LIMITS.rowBytes);
 		expect(erased).toMatchObject({ objects_erased: 1, objects_left: IDS - WIPE_INLINE });
 		expect((await d.stub.describe()).person).toBeNull();
-		expect(route.calls).toMatchObject({ person: 3 + WIPE_INLINE, cache: FORGET_INLINE });
+		// The cache: their ids forgotten, and this location's copy of the erasure epoch replaced.
+		expect(route.calls).toMatchObject({ person: 3 + WIPE_INLINE, cache: FORGET_INLINE + 1 });
 		expect(route.subrequests).toBeLessThan(SUBREQUESTS / 4);
 		expect(route.calls.cache).toBeLessThanOrEqual(CACHE_CALLS);
 		// Basin SQL asked in statements a budget's size, the tables hidden whole.

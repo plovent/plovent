@@ -475,7 +475,7 @@ export {
 	ROLLUP_LAG_MS,
 } from "./catalog.ts";
 export type { CachedEngineOptions, QueryCache } from "./cache.ts";
-export { CachedEngine, keyFor, MemoryQueryCache, ttlFor } from "./cache.ts";
+export { CachedEngine, epochCache, keyFor, MemoryQueryCache, ttlFor } from "./cache.ts";
 export {
 	aggregateSlice,
 	eventCells,

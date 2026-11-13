@@ -38,6 +38,18 @@
  * at once. Every list goes to and from the queue in pages (`ERASURE_PAGE`),
  * whatever a person had.
  *
+ * ## What a location kept
+ *
+ * An answer in a location's cache, a count or a list of people, was computed
+ * before the erasure and would be read after it: its question has not
+ * changed. So every kept answer's key carries the project's erasure epoch
+ * (`epoch.ts`), and the epoch moves here: as the queue records the request,
+ * before anything is touched; again once the route's hiding is committed,
+ * so an answer computed while the tables still showed the person is left
+ * behind too, and this location's copy of the epoch is replaced there and
+ * then; and after the second hiding, and the batch (`ErasureDO.complete`).
+ * Without a queue the epoch is the location's own mark, replaced the same.
+ *
  * ## Capture behind a queue
  *
  * Where capture answers once a batch is queued, a batch can reach ingest
@@ -106,6 +118,7 @@ import {
 	inPool,
 	WIPE_CONCURRENCY,
 } from "./queue.ts";
+import { epochForgotten, epochMoved } from "./epoch.ts";
 import { erasedKey, REWIPE_AFTER_MS } from "./erased.ts";
 import { forgetCached, PERSON_CACHE_TTL_SECONDS } from "./resolver.ts";
 import { Allowance } from "./subrequests.ts";
@@ -400,6 +413,9 @@ export async function requestErasure(
 				distinctIds: erasure.distinct_ids,
 			})
 		: null;
+	// The hiding is committed: the project's epoch moves past it, so no location reads again
+	// an answer it computed while the tables still showed them, nor this one what it kept before.
+	await epochMovedSafely(queue, PROJECT_ID, options);
 	// Hidden, the events table has lost them already; without a queue, nothing
 	// will say when the tables do. Either way, counted again now.
 	if (hidden || !queue) await recountSafely(options, hours);
@@ -813,6 +829,29 @@ async function cohortsSafely(
 	}
 }
 
+/**
+ * A project's erasure epoch moved, a hiding of one of its erasures committed,
+ * and this location's copy of it replaced (`epoch.ts`): with the object's
+ * new one, or where no queue keeps one, a new mark of the location's own.
+ * Never fails an erasure: where the object cannot be asked, the copy here is
+ * dropped, and the next question reads the move its recording made. A
+ * request that names no project moves every project's, and each location
+ * reads that within its copy's minute.
+ */
+async function epochMovedSafely(
+	queue: DurableObjectStub<ErasureDO> | undefined,
+	project: string | null,
+	options: Pick<ErasureOptions, "cache" | "now">,
+): Promise<void> {
+	try {
+		const epoch = queue ? await queue.moveEpoch(project, options.now?.() ?? Date.now()) : null;
+		if (project !== null) await epochMoved(options.cache, project, epoch);
+	} catch (error) {
+		console.error("erasure epoch not moved", error instanceof Error ? error.name : "error");
+		if (project !== null) await epochForgotten(options.cache, project);
+	}
+}
+
 /** Hiding never fails an erasure: the objects are already wiped, and the batch still runs. */
 async function hideSafely(
 	hide: NonNullable<ErasureOptions["hide"]>,
@@ -837,13 +876,15 @@ async function hideSafely(
  * route hid them; all share the pass's `Allowance`. From the hourly cron.
  * Returns how many it hid. Only what the request reaches (`arrivedBy`): by
  * now the same visitor may be back, a new person under the same id, and
- * what they have sent since is neither hidden nor deleted.
+ * what they have sent since is neither hidden nor deleted. Each one's
+ * project's erasure epoch moves once it is hidden, as after the route's
+ * hiding: an answer kept between the two may hold what landed since.
  */
 export async function rehideTick(
 	env: Pick<ErasureEnv, "ERASURE_QUEUE">,
 	hide: NonNullable<ErasureOptions["hide"]>,
 	now: number = Date.now(),
-	options: Pick<ErasureOptions, "arrivals" | "recount" | "recordings"> = {},
+	options: Pick<ErasureOptions, "arrivals" | "recount" | "recordings" | "cache"> = {},
 ): Promise<number> {
 	const { ERASURE_QUEUE } = env;
 	if (!ERASURE_QUEUE) return 0;
@@ -871,6 +912,10 @@ export async function rehideTick(
 			projectId !== null && distinctIds.length > 0 ? { projectId, distinctIds } : undefined,
 			by,
 		);
+		await epochMovedSafely(queue, projectId, {
+			...(options.cache ? { cache: options.cache } : {}),
+			now: () => now,
+		});
 		if (hours.length > 0) {
 			await addHours(queue, request, hours);
 			await recountSafely(options, hours);

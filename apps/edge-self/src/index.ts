@@ -195,6 +195,7 @@ import {
 	ErasureDO,
 	type ErasureOptions,
 	eraseRecordings,
+	erasureEpoch,
 	erasureStatus,
 	handleErasure,
 	type HideDeps,
@@ -843,12 +844,30 @@ export const EvaluationBackfillsWorkflow = placed(
 	}),
 );
 
-/** What a project's question asked outside a request reads with: the query cache, the rollup's and late index's reports, the manifests, its flags object. */
+/**
+ * A project's erasure epoch, as every answer a location keeps is keyed by it
+ * (API.md §3.8): the location's copy, a minute old at most, else the erasure
+ * queue's object's; the location's own mark where no queue is bound
+ * (`erasureEpoch` in `@plovent/person`). An erasure moves it, and what was
+ * kept before is not read again.
+ */
+function erasureEpochOf(env: Env, project: string): () => Promise<string | null> {
+	const { ERASURE_QUEUE } = env;
+	return erasureEpoch(project, {
+		cache: cacheOf(env),
+		...(ERASURE_QUEUE
+			? { source: () => ERASURE_QUEUE.get(ERASURE_QUEUE.idFromName(ERASURE_QUEUE_NAME)) }
+			: {}),
+	});
+}
+
+/** What a project's question asked outside a request reads with: the query cache and the epoch its answers are keyed by, the rollup's and late index's reports, the manifests, its flags object. */
 function questionOptions(env: Env, project: string): ApiOptions {
 	const { ROLLUP_CURSOR, FLAGS } = env;
 	const files = pricing(env);
 	return {
 		cache: new CacheApiQueryCache({ cache: cacheOf(env) }),
+		erasureEpoch: erasureEpochOf(env, project),
 		// A parked product's questions refused here as in a request (API.md §3.12).
 		products: productsFor(env),
 		...(ROLLUP_CURSOR
@@ -3047,6 +3066,8 @@ const worker = {
 					cohortMembership: (personId, cohortId, member) =>
 						setCohortMembership(env.PERSON, personId, cohortId, member, project.id),
 				},
+				// What its kept answers are keyed by, so none outlives an erasure (§3.8).
+				erasureEpoch: erasureEpochOf(env, project.id),
 			};
 		};
 		const carrying = env.COOKIELESS ? objectCookielessStore(env.COOKIELESS) : undefined;
@@ -3058,7 +3079,8 @@ const worker = {
 			...(carrying?.carryKey
 				? { carryKey: () => (carrying.carryKey as () => Promise<Uint8Array>)() }
 				: {}),
-			// Colo-local and free: a reload is served from the colo that ran it.
+			// Colo-local and free: a reload is served from the colo that ran it. Each answer
+			// keyed by its project's erasure epoch too (`projectOptions`' `erasureEpoch`).
 			cache: new CacheApiQueryCache({ cache: cacheOf(env) }),
 			tokenCache: cacheOf(env),
 			// Endpoints' definitions a minute, and their answers their freshness (API.md §5.36).
@@ -3225,18 +3247,16 @@ const worker = {
 		}
 		// A REST request from the internet, recorded as a tool call is where a
 		// limited credential made it, or a full-access token where the project asks;
-		// never one through an entrypoint (§5.48). Only the API's paths: ingest's
-		// requests are spared the work.
-		const restCalls =
-			pathname === "/v0" || pathname.startsWith("/v0/")
-				? restCallsOf(
-						env,
-						request,
-						(promise) => ctx.waitUntil(promise),
-						toolFailuresOf(env),
-						failuresToTellOf(env),
-					)
-				: {};
+		// never one through an entrypoint (§5.48). Which paths is the recorder's to
+		// say, by the API's own list of them, PostHog's among them: a test of `/v0`
+		// here left posthog-cli's calls unrecorded. Ingest's requests are handed none.
+		const restCalls = restCallsOf(
+			env,
+			request,
+			(promise) => ctx.waitUntil(promise),
+			toolFailuresOf(env),
+			failuresToTellOf(env),
+		);
 		const api = await handleApi(request, apiEnv, { ...apiOptions, ...restCalls });
 		if (api) return api;
 
@@ -3570,7 +3590,12 @@ const worker = {
 		const hide = hider(env);
 		if (hide) {
 			const replay = replayOf(env);
-			const options = { ...recounting(env), ...(replay ? { recordings: replay.erase } : {}) };
+			// Its cache: each one's erasure epoch moves once it is hidden, and this location's copy with it.
+			const options = {
+				...recounting(env),
+				...(replay ? { recordings: replay.erase } : {}),
+				cache: cacheOf(env),
+			};
 			ctx.waitUntil(
 				run.part("rehide", rehideTick(env, hide, Date.now(), options)).catch((error: unknown) => {
 					console.error("erasures not hidden again", error instanceof Error ? error.name : "error");

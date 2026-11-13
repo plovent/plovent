@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it, vi } from "vitest";
-import { CachedEngine, keyFor, MemoryQueryCache, ttlFor } from "./cache.ts";
+import { CachedEngine, epochCache, keyFor, MemoryQueryCache, ttlFor } from "./cache.ts";
 import { QUANTIZE_MS, quantizeWindow } from "./catalog.ts";
 import { funnelQuery } from "./funnels.ts";
 import { type TrendQuery, trendQuery } from "./trends.ts";
@@ -367,5 +367,154 @@ describe("not trusting the cache", () => {
 		expect(cached.mismatches).toBe(0);
 		expect(error).toHaveBeenCalledWith("query cache verification could not run", expect.anything());
 		error.mockRestore();
+	});
+});
+
+describe("an epoch in the key", () => {
+	// What an erasure moves: an answer kept before it must not be read after,
+	// though its SQL, and so its own key, is the same.
+	const epochs = (start: string) => {
+		let at = start;
+		return {
+			read: async () => at,
+			move: (to: string) => {
+				at = to;
+			},
+		};
+	};
+
+	it("serves a repeat under the same epoch, and nothing kept before it moved", async () => {
+		const { inner, calls } = engine();
+		const epoch = epochs("1");
+		const cached = new CachedEngine(inner, epochCache(new MemoryQueryCache(), epoch.read));
+		const p = plan("SELECT count(*) FROM events WHERE ts < TIMESTAMP '2026-06-01 00:00:00.000'");
+
+		expect((await cached.run(p)).cached).toBe(false);
+		expect((await cached.run(p)).cached).toBe(true);
+		expect(calls()).toBe(1);
+
+		// A person in that count is erased: the same SQL, asked again of the engine.
+		epoch.move("2");
+		expect((await cached.run(p)).cached).toBe(false);
+		expect(calls()).toBe(2);
+		expect((await cached.run(p)).cached).toBe(true);
+		expect(calls()).toBe(2);
+	});
+
+	it("keys two projects' epochs apart in one cache", async () => {
+		const { inner, calls } = engine();
+		const store = new MemoryQueryCache();
+		const ours = epochs("1");
+		const theirs = epochs("1");
+		const p = plan("SELECT 1");
+		await new CachedEngine(inner, epochCache(store, ours.read)).run(p);
+		// The other project's erasure moves its own epoch, not ours.
+		theirs.move("2");
+		expect((await new CachedEngine(inner, epochCache(store, ours.read)).run(p)).cached).toBe(true);
+		expect((await new CachedEngine(inner, epochCache(store, theirs.read)).run(p)).cached).toBe(
+			false,
+		);
+		expect(calls()).toBe(2);
+	});
+
+	it("keeps an answer under the epoch read before the engine was asked", async () => {
+		// The epoch moves while the engine is answering: what it answers may hold
+		// the erased person, so it is kept where nobody reads after the move.
+		const epoch = epochs("1");
+		let calls = 0;
+		const inner: QueryEngine = {
+			run: async () => {
+				calls++;
+				if (calls === 1) epoch.move("2");
+				return { rows: [{ n: calls }] };
+			},
+		};
+		const store = new MemoryQueryCache();
+		const p = plan("SELECT 1");
+		await new CachedEngine(inner, epochCache(store, epoch.read)).run(p);
+		const after = await new CachedEngine(inner, epochCache(store, epoch.read)).run(p);
+		expect(after.cached).toBe(false);
+		expect(after.rows).toEqual([{ n: 2 }]);
+	});
+
+	it("does so for a refresh too, which reads nothing but still keeps its answer", async () => {
+		const epoch = epochs("1");
+		let calls = 0;
+		const inner: QueryEngine = {
+			run: async () => {
+				calls++;
+				if (calls === 1) epoch.move("2");
+				return { rows: [{ n: calls }] };
+			},
+		};
+		const store = new MemoryQueryCache();
+		const p = plan("SELECT 1");
+		await new CachedEngine(inner, epochCache(store, epoch.read), { bypass: true }).run(p);
+		const after = await new CachedEngine(inner, epochCache(store, epoch.read)).run(p);
+		expect(after.cached).toBe(false);
+		expect(calls).toBe(2);
+	});
+
+	it("neither reads nor keeps an answer where the epoch cannot be read", async () => {
+		const { inner, calls } = engine();
+		const store = new MemoryQueryCache();
+		const put = vi.spyOn(store, "put");
+		const get = vi.spyOn(store, "get");
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const unknown = new CachedEngine(
+			inner,
+			epochCache(store, async () => null),
+		);
+		const failing = new CachedEngine(
+			inner,
+			epochCache(store, async () => {
+				throw new Error("the object is away");
+			}),
+		);
+		const p = plan("SELECT 1");
+
+		for (const cached of [unknown, unknown, failing, failing]) {
+			const answer = await cached.run(p);
+			expect(answer.cached).toBe(false);
+			expect(answer.rows).toEqual([{ n: 1 }]);
+			expect(typeof answer.computed_at).toBe("number");
+		}
+		expect(calls()).toBe(4);
+		expect(put).not.toHaveBeenCalled();
+		expect(get).not.toHaveBeenCalled();
+		error.mockRestore();
+	});
+
+	it("reads and writes only keys it made, so nothing goes around the epoch", async () => {
+		const store = new MemoryQueryCache();
+		const epoch = epochs("1");
+		const scoped = epochCache(store, epoch.read);
+		const own = await keyFor(plan("SELECT 1"));
+		// The question's own key, as a caller that skipped `keyed` would use it.
+		await scoped.put(own, { rows: [{ n: 1 }] }, 60);
+		expect(await store.get(own)).toBeNull();
+		await store.put(own, { rows: [{ n: 1 }] }, 60);
+		expect(await scoped.get(own)).toBeNull();
+
+		const keyed = (await scoped.keyed?.(own)) as string;
+		expect(keyed).not.toBe(own);
+		await scoped.put(keyed, { rows: [{ n: 2 }] }, 60);
+		expect(await scoped.get(keyed)).toEqual({ rows: [{ n: 2 }] });
+	});
+
+	it("asks the epoch once for questions asked at once, and again for the next", async () => {
+		const { inner } = engine();
+		let reads = 0;
+		// Slow enough that the four are all waiting on it together.
+		const slow = async () => {
+			reads++;
+			await new Promise((resolve) => setTimeout(resolve, 25));
+			return "1";
+		};
+		const cached = new CachedEngine(inner, epochCache(new MemoryQueryCache(), slow));
+		await Promise.all([1, 2, 3, 4].map((n) => cached.run(plan(`SELECT ${n}`))));
+		expect(reads).toBe(1);
+		await cached.run(plan("SELECT 5"));
+		expect(reads).toBe(2);
 	});
 });

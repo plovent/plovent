@@ -41,6 +41,7 @@ import { refusalError } from "./drf.ts";
 import { EndpointChange, EndpointRequest, type VariableType } from "./endpointschema.ts";
 import { ApiError, invalid, json, missingScope, notConfigured, notFound } from "./errors.ts";
 import { problemOf } from "./issues.ts";
+import { refuseNul } from "./nul.ts";
 import { type Layer, type OverlayFilter, overlay, type QuestionJson } from "./overlay.ts";
 import { one, readParams } from "./params.ts";
 import { type Answering, readQuestion, type WholeQuestion } from "./question.ts";
@@ -647,6 +648,8 @@ export async function runInputOf(request: Request, url: URL, maxBody: number): P
 				if (value !== undefined) body[name] = value;
 			}
 		}
+		// A GET's parameters are the run's body, and held to what a body is: no NUL (`nul.ts`, §3.6).
+		refuseNul(body);
 		return body;
 	}
 	// A POST's `version`, `limit` and `offset` may be parameters too, as PostHog's: the body's first.
@@ -680,6 +683,13 @@ export async function runInputOf(request: Request, url: URL, maxBody: number): P
 export interface RunDeps {
 	store: LibraryClient;
 	cache: EndpointCache | undefined;
+	/**
+	 * The project's erasure epoch (§3.8), which an answer kept here is keyed
+	 * by beside what was asked: one kept before an erasure hid its person is
+	 * not read after it, whatever freshness its version keeps answers for.
+	 * Null where it cannot be read: the run is asked and its answer not kept.
+	 */
+	epoch?: () => Promise<string | null>;
 	project: string;
 	/** The project's time zone: an endpoint's dates are read in it unless its query names its own. */
 	zone: string;
@@ -895,6 +905,19 @@ export async function runEndpoint(name: string, raw: unknown, deps: RunDeps): Pr
 	}
 }
 
+/** The epoch a kept answer is keyed by; null where it cannot be read, a failed read among them. */
+async function epochOf(read: () => Promise<string | null>): Promise<string | null> {
+	try {
+		return await read();
+	} catch (error) {
+		console.error(
+			"an endpoint's erasure epoch unreadable",
+			error instanceof Error ? error.name : "error",
+		);
+		return null;
+	}
+}
+
 /** The answer a version gives a run: from the endpoint's cache, or asked and kept. */
 async function runVersion(
 	endpoint: StoredEndpoint,
@@ -916,20 +939,25 @@ async function runVersion(
 		? prepareSql(query as unknown as SqlDefinition, input, deps)
 		: prepareQuestion(query, input, deps);
 	const freshness = version.data_freshness_seconds;
-	const key = deps.cache
-		? `endpoint-answer:${await sha256(
-				canonical({
-					project: deps.project,
-					zone: deps.zone,
-					endpoint: endpoint.id,
-					version: version.version,
-					variables: prepared.key,
-					window: input.window ?? null,
-					limit: input.limit ?? null,
-					offset: input.offset ?? null,
-				}),
-			)}`
-		: null;
+	// The project's erasure epoch, read before the run is asked (§3.8): an answer kept under
+	// one from before an erasure is not read after it. Unreadable, nothing is read or kept.
+	const epoch = deps.cache && deps.epoch && !input.dry_run ? await epochOf(deps.epoch) : undefined;
+	const key =
+		deps.cache && epoch !== null
+			? `endpoint-answer:${await sha256(
+					canonical({
+						project: deps.project,
+						zone: deps.zone,
+						endpoint: endpoint.id,
+						version: version.version,
+						variables: prepared.key,
+						window: input.window ?? null,
+						limit: input.limit ?? null,
+						offset: input.offset ?? null,
+						...(epoch === undefined ? {} : { epoch }),
+					}),
+				)}`
+			: null;
 	const now = deps.now();
 	if (key && deps.cache && !input.refresh && !input.dry_run) {
 		const kept = (await deps.cache.get(key)) as { computed_at: number; answer: Json } | null;

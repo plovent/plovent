@@ -441,6 +441,31 @@ describe.skipIf(!hasDuckDb())("a trend's actors with their recordings", () => {
 			expect(asked).toHaveLength(4);
 		});
 
+		it("lists no one from before an erasure: a page of people is kept under the project's erasure epoch", async () => {
+			const asked: string[] = [];
+			const counting = {
+				run: (plan: QueryPlan) => {
+					asked.push(plan.sql);
+					return engine.run(plan);
+				},
+			} as unknown as DuckDbEngine;
+			const cache = new MemoryQueryCache(() => Date.parse(ASKED));
+			let epoch = "1";
+			const { call } = await setup(counting, ASKED, { cache, erasureEpoch: async () => epoch });
+			const body = { kind: "actors", question: views(), period: "2021-02-03T00:00:00Z" };
+			const cached = async () => ((await call(body)).body.meta as Json).cached;
+			expect(await cached()).toBe(false);
+			expect(await cached()).toBe(true);
+			expect(asked).toHaveLength(1);
+			// One of the people it lists is erased, and the epoch moves with their hiding: the
+			// page kept a moment ago, its five minutes unspent, is the engine's to list again.
+			epoch = "2";
+			expect(await cached()).toBe(false);
+			expect(asked).toHaveLength(2);
+			expect(await cached()).toBe(true);
+			expect(asked).toHaveLength(2);
+		});
+
 		it("prices the recordings lookup in a dry run, beside the page's own read", async () => {
 			// Every table one file, as API.md §3.9's tests have it.
 			const file = (columns: Record<string, number>) => ({
