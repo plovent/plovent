@@ -103,7 +103,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET`, `POST /v0/agent_gaps` | `activity_log:read`; any token to report one | The gaps agents reported, where Plovent fell short of what they needed, each told to the project's internal destinations (§5.48) **[built]** |
 | Principals | `GET /v0/principals?ids=…` | any token | Who made what: each id an object names its maker by, with the label it last wrote here with (§5.51) **[built]** |
 | | `POST /v0/approvals/{id}/approve`, `…/deny` | the write scope of what it changes: a survey's, a feature's or a cohort's their own; a person only | A request decided, once (§5.45) **[built]** |
-| | `GET /v0/flags/{key}/blast_radius`; `POST /v0/blast_radius` | `feature_flag:read` | Whom a flag reaches, rule by rule, and whom a condition would: PostHog's user blast radius, estimated (§5.45) **[built]** |
+| | `GET /v0/flags/{key}/blast_radius`; `POST /v0/blast_radius` | `feature_flag:read`; the second `query:read` too | Whom a flag reaches, rule by rule, and whom a condition would: PostHog's user blast radius, estimated (§5.45) **[built]** |
 | Guardrails | `GET`, `POST /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:read`, `experiment:read`; their writes to set | What guards a widening, its watch, and its rollback: checked as it widens, a breach put back as `system` (§5.45) **[built]** |
 | | `GET /posthog/flags/definitions?token=…` | `feature_flag:read` | The flags for server SDKs to evaluate themselves, at PostHog's path, where PostHog takes a personal API key (FLAGS.md §5) **[built]** |
 | | `GET /v0/flags/local?token=…` | `feature_flag:read`, or none through the deployment's `Site` entrypoint | The project's local flags feed: what a site's own server keeps to decide its pages' flags itself, as `/flags` would, with the project's carry key and consent rule (§5.46) **[built]** |
@@ -669,10 +669,13 @@ contract:
 - **Not every URL**: a list the library's own object answers, an insight's
   or a hog function's, takes a `search` holding one and answers it, as
   PostHog's does. It asks nothing of Basin SQL.
-- What is stored is not changed: an event captured with one in its name or
-  in a property's value is kept as it came (a distinct id's becomes U+FFFD
-  at ingest). A question finds it by the rest of the text, as `icontains`
-  does; it cannot name the NUL itself.
+- What is stored: an event's name and its distinct id have each NUL
+  replaced with U+FFFD at ingest, once, before anything reads them,
+  whatever sent the event (either protocol, a page's beacon, a batch sent
+  again from the queue), so every stored event can be asked for by its
+  name. PostHog keeps a name as it came, a difference. One in a property's
+  value is kept as it came: a question finds it by the rest of the text,
+  as `icontains` does; it cannot name the NUL itself.
 
 ### 3.7 Pages
 
@@ -963,6 +966,8 @@ included and a 10 MB minimum per query (`packages/query/src/budget.ts`). So:
 | A person's properties, and a group's | 512 KB in all (524,288 bytes), as their JSON is kept and stamped on events, in UTF-8. An event whose `$set`, `$set_once` or `$unset` would take a person past it changes nothing of them: the person stays as the event before left them, the event is stored all the same, stamped with them so, and `person_properties_size_violation` is recorded (§4.7). The events around it in the batch are judged each by itself. A new person whose first event's properties are past it is made without them. A `$groupidentify` that would take its group past it leaves the group as it was. One who held more before there was a cap (a row took 2 MB) keeps it and takes no more: a change that leaves them no larger than they were is taken, so an `$unset`, or a `$set` of something shorter, shrinks them, and under the cap they grow to it as anyone | PostHog's cap on a person's properties, in total across them, an update past it rejected whole and its event ingested. A group's grow the same way, one `$group_set` at a time, so they are held to the same; a group's refusal is recorded nowhere, a difference **[built]** |
 | What one request's events carry of their persons | 8 MB between them (`STAMPED_MAX_BYTES`), each event's counted as its row carries it: fifteen events of a person holding all they may, and far past a request's thousand events of a visitor of a few kilobytes. Past it, the request's later events that carry a person are not stored with it (`too_many`), and one that carries none is stored as ever; a request's first that carries one always is. Behind the ingest queue, which has answered the request by then, they are queued again as a batch of their own and stored from there, 8 MB a time. Ingested inline, once the rest is stored, capture answers 503 where the same batch sent again gets further, and 413 `maximum person snapshot size exceeded` where it would not; Capture V1 answers each such event `retry` (`not_persisted`), and OpenTelemetry 503 | Every row carries its person, so a thousand small events of one person holding all they may were half a gigabyte of rows from a request of a few kilobytes. 503 where the deduplicator answered and each stored event came with its own id, as every SDK's does: sent again, what was stored is dropped as copies and the rest are the ones stamped, so each send again stores a request's worth more while the deduplicator remembers the first, ten minutes: posthog-node's three, and the first seven of posthog-js's ten, whose wait doubles from three seconds. 413 where it did not, and the same events would be stamped and stored again and the rest never: posthog-node halves its batch on it and sends again, and posthog-js and posthog-python, which send nothing again on any 4xx, lose only what was not stored. PostHog's capture holds a request to no such limit, a difference **[built]** |
 | Persons one batch is ingested with | 8 MB between them, as their JSON (`PERSONS_MAX_CHARS`): over a queue consumer's batch of messages, or one request ingested inline. Each person's object is asked with room for 64 KB (`PERSON_ALLOW_CHARS`), which answers nothing longer and writes nothing where it would, then with what a person past that needs, where the batch has it, an eighth of its room kept for those within 64 KB. A visitor the batch has no room for has their events left for later, as above (`too_many`); a personless event of theirs, which only belongs to them, is stored | Read into objects a person takes three times their text, and a hundred asked for at once, each holding all they may, were an isolate's 128 MB before an event was stamped. A person past 64 KB is kept by no cache and asked of their object each time **[built]** |
+| Heatmap points an event, and a request | 500 from one event (`HEATMAP_POINTS_MAX`), and 8 MB as rows from one request (`HEATMAP_ROWS_MAX_BYTES`), each row counted as its page's URL, its visitor's id, its session's and its type, and 250 bytes, about what the stream is sent of it: the points past either are left out and recorded (`rejecting_heatmap_data_over_limit`, §4.7), the event taken (§5.17) | Each point is a row kept 90 days, with its page's URL whole: an event of a few megabytes held 150,000, and a few hundred points under a long URL are megabytes of rows from a request of kilobytes. Ten times the most a real page sent of 3,019 points measured on three sites, 34 an event. PostHog takes every point, a difference **[built]** |
+| What one invocation of the ingest queue's consumer asks | Cloudflare gives an invocation 10,000 subrequests, 1,000 of them Cache API calls, and a batch is up to 100 messages of up to 1,000 events: a call or more to each visitor's person, two to each object the deduplicator asks, one to each group written. A message is begun only where what it is likely to ask fits, with what the messages begun before it are likely to, in the 7,000 the invocation has for those (`likelyCalls`: its claims, two calls a visitor, four more an event that merges, one a group, one more a visitor where realtime cohorts are counted; its cookieless events one visitor, as its request's one address and user agent hash them): one that does not fit is left whole, a try, backing off as any retried message does. Which are begun is decided once every message is read, the most tried first and then as delivered, so one left before goes ahead of newer ones. The first message of an invocation is always begun, so a batch always moves. Under that estimate the count is the net: persons, claims and groups stop asking with 3,000 left (`CALLS_KEPT`), kept for what the events stored by then still need; the events not asked for are handed back and queued again, what was stored acknowledged (`too_many`, as above), and a message that neither stored an event nor sent a `$$heatmap`'s points is tried again, backing off. A merge is never begun without the calls to finish it (`MERGE_CALLS`, 24), and one committed moves its ids with what is kept, down to the last 500 (`CALLS_FLOOR`), left for the batch's own sends. The colo's cache is asked for persons 900 times at most (`PERSON_CACHE_CALLS`), and their objects after | Past its subrequests every call an invocation makes fails: a merge cut between its writes, a claim that fails open and its event stored twice, a batch that fails the same way each time it comes. Begun all at once on the count alone, each message took its claims first and none had a call left for its persons: a hundred messages of a hundred visitors stored a hundred events an invocation. What the caps hold of the rest, the stream's sends, the rollup's and heatmaps', the batches spilled and queued again, is 2,342 calls at every cap at once. Not counted: a project's destinations', evaluations' and realtime cohorts' calls, an event each, which have what is kept beyond that and whatever the persons did not ask with **[built]** |
 | Text kept from elsewhere | 10,000 characters: what Basin SQL or Stripe said, in an import's or a view's job, an import table's `latest_error`, a view's `latest_error` and `suspended.reason`, their log lines and the exchange rates' last error, cut ending `... (truncated)`; an alert check's labels, dates and error, each cut ending `...` where the check would pass what its row holds; a view's string watermark, its key's first 1,000 | Such text can be any length, a breakdown's value too, and one row holds 2 MB; PostHog keeps it whole in Postgres, and cuts a function's log lines at 10,000 (`MAX_LOG_LENGTH`) **[built]** |
 | Series in a trend | 10 | **[built]** |
 | Funnel steps | 20 | **[built]** |
@@ -990,7 +995,7 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
 | --- | --- | --- |
 | Events a request | 1,000 (`MAX_BATCH_EVENTS`), and `/s/`'s snapshots too. PostHog's capture counts only bytes; its one count is OpenTelemetry's 1,000 spans a request, and every SDK sends at most a few hundred a batch, posthog-js, posthog-node and `@plovent/browser` 100 | 413, which posthog-node answers by halving its batch; over Capture V1, `payload_too_large` |
 | Requests a minute a project, in each Cloudflare location | `INGEST_RATE_LIMIT`, 12,000 unless set; a project's own `rate_limit` in `PROJECTS` (§3.2), false for none | 429 with `Retry-After: 60`: capture's `rate limited`, as PostHog's capture answers its own limits; Capture V1's error `rate_limited`; `/flags`' PostHog's flags service's body, `{"type": "validation_error", "code": "rate_limit_exceeded", …}` |
-| Requests a minute from one client address to a project, in each location | `INGEST_CLIENT_RATE_LIMIT`, 1,200 unless set: twenty a second, a score of busy tabs behind one address (a tab sends about one a second at most); its own `client_rate_limit`. An IPv6 address counts by its /64. A request counts once for each 100 events it carries, or for each 250 KB of rows it makes where that is more (`ROW_BYTES_PER_UNIT`): its body as it is admitted, and what its events carry of their persons once they are stamped. So one address makes some 5 MB of rows a second at the default | The same |
+| Requests a minute from one client address to a project, in each location | `INGEST_CLIENT_RATE_LIMIT`, 1,200 unless set: twenty a second, a score of busy tabs behind one address (a tab sends about one a second at most); its own `client_rate_limit`. An IPv6 address counts by its /64. A request counts once for each 100 events it carries, or for each 250 KB of rows it makes where that is more (`ROW_BYTES_PER_UNIT`): its body as it is admitted, and what its events carry of their persons, and its heatmap points take as rows, once ingest has made them. So one address makes some 5 MB of rows a second at the default | The same |
 | What a project's events, recordings and AI evaluations may cost a calendar month (UTC) | `MONTHLY_BUDGET`, $100 unless set, in whole US dollars; its own `monthly_budget` in `PROJECTS`, false for none; over both, what `PATCH /v0/project/budget` sets | Told, as Cloudflare's budget alerts are: the hourly check says when the month passes 50, 80 and 100% of it, or is on pace to (§4.8). Past it, sampled, not refused: one visitor in 2 kept whole, each of their events counted twice, and one in twice as many for each further tenth spent, to one in 64; every question weighs what was kept |
 | Events a project takes a UTC day | `DAILY_EVENT_QUOTA` where set; its own `daily_event_quota`, false for none; else three times its budget's daily share of events, some 4.7 million at the default $100, and never under 1,000,000, a project with no budget's. And 8 KB of rows for each event of that quota (`QUOTA_BYTES_PER_EVENT`), some 37 GB a day at the default: a day past either is over it | As PostHog answers a project over its quota: capture takes and drops its events, `{"status": "Ok"}` over the first protocol, as PostHog's capture answers its billing limit so that no SDK sends them again; Capture V1 402 `billing_limit_exceeded`; OpenTelemetry 400; `/s/` 200 with `quota_limited: ["recordings"]`; remote config, and `/flags` asked for config, `quotaLimited: ["recordings"]` with `sessionRecording: false`, as PostHog's config says a project over its recordings quota |
 
@@ -1002,9 +1007,10 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
   events where a request carries a thousand. Against its address's limit
   it counts once for each 250 KB of rows too, where that is more: its
   body's bytes as it is admitted, and with them what its events carried of
-  their persons, which only ingest knows, and whose counts past what the
-  request was admitted for are taken from the address once they are
-  stamped. Nothing of that request is refused for them; the address's
+  their persons and what its heatmap points took as rows (§5.17), which
+  only ingest knows, and whose counts past what the request was admitted
+  for are taken from the address once they are made. Nothing of that
+  request is refused for them; the address's
   next are. A site's batch is far within the count it had: thirty events
   of a visitor of 3 KB are 90 KB of persons and some 30 KB of body, half a
   count's 250 KB, and a tab's twenty requests a minute stay twenty of its
@@ -1049,7 +1055,8 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
   medium site, which a project with no budget keeps: a budget set low, by
   an agent or by mistake, samples a site's visitors, and never refuses its
   real traffic. Bytes are held to it beside events: what the day's stored
-  events take as rows, their properties and their persons as stamped, is
+  events take as rows, their properties and their persons as stamped, and
+  the heatmap points kept with them (§5.17), is
   counted with them in the same object, and a day past 8 KB for each event
   of its quota (`QUOTA_BYTES_PER_EVENT`; 37 GB at the default's 4.7
   million) is over it as one past its events is, answered the same. A
@@ -1799,6 +1806,13 @@ its newer list asks, as this one asks none an API key can hold.
   - `person_tally_size_violation`, Plovent's: a count for a person's
     realtime cohorts (FLAGS.md §5) that would pass its tally's row,
     dropped, with the tally's `key`. PostHog has no tally, so no type.
+- **And `rejecting_heatmap_data_over_limit`**, Plovent's, category `size`,
+  severity `error`: the points of a heatmap left out past the five hundred
+  an event may carry, or the 8 MB of rows its request had room for (§5.17),
+  named after PostHog's warnings of the points its step leaves out, which
+  has no such limit. With the first such event's `eventUuid`, `distinctId`
+  and `session_id`, the points `kept` of it and `left_out`, and how many
+  `events` of its request were cut; its step `heatmaps`.
 - **And PostHog's cookieless types** (§5.46), each an event dropped, with
   its `eventUuid`, `event` and `distinctId`, category `event` and severity
   `error`, as PostHog's: `cookieless_team_disabled`, sent cookieless to a
@@ -4534,6 +4548,25 @@ organisation without limits, and posthog-js records:
   half up, so a point is a 16-pixel cell. A point that is not one is left
   out; an event without a viewport, or with a distinct id PostHog calls
   illegal, gives none.
+- **Five hundred points an event at most** (`HEATMAP_POINTS_MAX`), some
+  ten times what real pages send: posthog-js and `@plovent/browser` send
+  what a visitor did since their last flush, a point a click and one each
+  half second the pointer rests, tens of them, and neither caps what it
+  sends. An event's points past it are left out, in their order. And one
+  request's points take 8 MB as rows between them at most
+  (`HEATMAP_ROWS_MAX_BYTES`): a row carries its page's URL and its session
+  as sent, so five hundred points under a long URL are five hundred copies
+  of it. The points past that are left out too. Either is recorded,
+  `rejecting_heatmap_data_over_limit` (§4.7), and the event taken all the
+  same. PostHog takes every point, a difference.
+- **Their rows count where stored events' do** (§3.10): a row as its URL,
+  its visitor's id, its session's and its type, and 250 bytes for the rest,
+  toward its address's rate limit and the project's day. A project past its
+  day, of events or of bytes, takes no points. They are no events, and
+  count as none.
+- **An event's points are kept once it is stored**: one the stream did not
+  take, or handed back to come again (§3.10), comes with its points, and
+  they are sent, and counted, then. A `$$heatmap`'s are kept as it is read.
 - **`$heatmap_data` is taken off every event that is stored**, as
   PostHog's capture takes it.
 - **Sampled as their events are**: past the project's budget only the
@@ -5174,6 +5207,78 @@ it, before it is stored:
   `$issue_description`; its severity the event's `$issue_severity`, else
   the first severity rule's, else inferred from `$exception_level` and
   whether it was handled. A resolved issue reopens.
+- **New issues are held to 1,000 a project an hour** (since 2026-11-13;
+  `ERROR_TRACKING_NEW_ISSUES_PER_HOUR` sets another number, 0 turns the
+  limit off), Plovent's own: PostHog makes an issue for every fingerprint,
+  however many (cymbal's `issue_resolution.rs` at `de5c050`; it holds its
+  issue-created notices, drops exception events past a team's own rate
+  limits where it set any, and masks more of a message in `v2` so fewer
+  fork). Token buckets, as the notices' are, held where issues are made:
+  each of a project's 32 shards has its share of the hour, 31 (992 a
+  project), so no call is added on an exception's way, and a shard whose
+  fingerprints came a little faster than the rest's is past its share
+  before the project is. A share is two buckets: seven eighths of it,
+  27.125 an hour, are what fingerprints' own issues are made of (868 a
+  project), and an eighth, 3.875, what kinds are (124; below); neither
+  spends the other's. Each holds an hour's worth, so a shard makes 27
+  issues at once and 3 kinds from idle. The setting is divided by 32 and
+  rounded down, one a shard at least, so under 32 it is still 32 an hour;
+  and a bucket that earns less than one an hour holds one, so from idle
+  a shard makes an issue and a kind whatever the setting. An exception
+  whose fingerprint is new past the limit is stored as any other, under
+  its own fingerprint, and linked a step coarser:
+  - **to its kind's issue**: its type and its message's words, every
+    other token masked beyond what `v2` masks, so `Order ab3xK9 failed`
+    and `Order zQ81mT failed` are one issue, named by the type and
+    described `Order * failed`. A word is letters and the marks that
+    combine with them, in any script, an apostrophe or a hyphen between
+    them; a capital inside one makes it an id. The message is masked
+    whole, all an exception's value keeps of it (10,000 bytes, as
+    cymbal's), and then cut at 120 characters: an issue's description is
+    its first 255, and where that falls makes no two kinds of one. A site
+    whose messages each carry an id that is no number, hex id or quoted
+    text has them grouped so, counted and alerted on as any issue; an id
+    that reads as a word (`User jsmith not found`) is a kind of its own.
+    A kind's issue is a new issue too, made of the kinds' own bucket.
+  - **to the rest's issue**, `Exceptions past the hourly limit of new
+    issues`, where its kind's shard has no token for a kind either: one a
+    project, held to no limit, so nothing more is made. Its notices are
+    charged to no budget (below) and are never `first_party`, so start no
+    coding agent: they, and the issue in the list with what it counts,
+    are how a project hears it passed its limit. The Worker logs it once
+    an hour an isolate.
+  - **The limit is a rate, and stops no storm.** A bucket makes an issue
+    of each token as it is earned. While new fingerprints keep coming
+    faster than the limit, a project makes at most its limit of new
+    issues an hour for as long as they do, 868 of fingerprints' own and
+    124 kinds, and the rest's issue takes the remainder. So a site whose
+    every message carries an id gains 868 issues of one occurrence each
+    every hour that lasts, beside its kind's issue, which counts the
+    rest; and 124 kinds more where the id reads as a word. Nothing is
+    held beyond the buckets, so nothing waits on a storm's end: a
+    fingerprint refused has its own issue when it next occurs and its
+    shard has a token, which takes a shard 2.2 minutes to earn. A backlog
+    of errors that go on occurring, all new at once (a site's first day,
+    a release that changes every fingerprint), has its issues as the
+    buckets earn them: of 8,000, each occurring every two hours, about
+    1,700 after an hour, 5,980 after six, 7,900 after twelve and the last
+    within a day. And new errors that come steadily at 700 an hour are
+    refused none, but for a handful on one day in fifty; at 800, one in a
+    thousand takes its kind's issue until it next occurs, and at the
+    limit itself one in ten, the buckets earning 868 an hour for
+    fingerprints' own issues.
+  - **Nothing past the limit is dropped**, though a kind's issue or the
+    rest's be suppressed: what is linked to it is stored and counted, the
+    first time and delivered again, and the issue says nothing more while
+    it is.
+  - **Neither is merged away or split** (`400 past_limit`): the
+    exceptions linked to it are stored under their own fingerprints,
+    which a merge or a split would not move, so they would be left naming
+    an issue that is gone. Other issues are merged into one as into any.
+  No fingerprint past the limit is kept, so one seen again is given its
+  own issue once its shard has a token for one; what was linked before
+  stays where it was linked. A retry of an event is answered as its first
+  link was, for the two hours and the 50,000 events a shard remembers.
 - **Dropped**, unstored and answered as taken, where a suppression rule
   matches (at its `sampling_rate`), or the issue is suppressed.
 - **Kept** with what cymbal writes: `$exception_types`, `$exception_values`,
@@ -5184,8 +5289,9 @@ it, before it is stored:
   pipeline takes them off.
 - Should a shard fail, the batch's exceptions are stored as sent: their
   issues are lost, never the events. Should only the project's object fail
-  after, the issues stand, issue-created notices are not sent and the rest
-  go without the Worker's occurrences.
+  after, the issues stand, issue-created notices are not sent then (their
+  shards say them late, below) and the rest go without the Worker's
+  occurrences.
 
 **As it happens**, what PostHog's error tracking alerts ride on (cymbal's
 spike detection and notifications, and `lifecycle_events.py`, at PostHog
@@ -5198,7 +5304,8 @@ shard, and only when it reaches the threshold.
   `$error_tracking_issue_created`, at most 1,000 a project an hour, PostHog's
   token bucket refilling as the hour goes (`ERROR_TRACKING_NOTIFICATIONS_PER_HOUR`
   sets another number; 0 turns the limit off, as PostHog's does); past it,
-  the issue is made and nothing said.
+  the issue is made and nothing said. The rest's issue (above) is the
+  exception: it is said whatever the bucket holds.
 - **Reopened**: a resolved issue's next exception sends
   `$error_tracking_issue_reopened`, as does a person setting an issue that
   was not `active` to `active`, one at a time or in bulk. Never limited.
@@ -5236,6 +5343,17 @@ shard, and only when it reaches the threshold.
   `window_minutes` (1 to 10,080), each whole. It is judged in the same
   call that links the batch: a row an issue, its window's count and at
   most `visitors` of its visitors, dropped once its window has ended.
+  At most 1,000 a project an hour (since 2026-11-13; before, as many as
+  issues reached it), a token bucket of its own in the project's object,
+  as issue-created notices have and apart from theirs
+  (`ERROR_TRACKING_THRESHOLD_NOTIFICATIONS_PER_HOUR` sets another number,
+  0 turns the limit off): a window the bucket refuses is not said, nor
+  tried again, as an issue-created notice it refuses is not. Where the
+  project's object cannot be asked, an isolate says up to 100 an hour at
+  once, as all were before, and lets the rest go: said late by its shard
+  one would go without its exception, `first_party` false, and it is a
+  threshold that may start a coding agent. The rest's issue (above) is
+  never charged.
 - **First party**: whether the exception is the site's own code. True
   where its top in-app frame, the innermost frame its SDK marked in-app,
   was resolved through a symbol set uploaded to this project, named by the
@@ -5666,7 +5784,9 @@ once it publishes them (`research/follow-ups.md`).
   with `{"fingerprints": [{"fingerprint", "name"?, "description"?}]}` gives
   each its own new issue, `Untitled issue` unless named, and answers their
   ids. Their past occurrences move with them: questions read an issue's
-  fingerprints as they are now.
+  fingerprints as they are now. An issue that keeps exceptions past the
+  hourly limit of new issues, a kind's or the rest's (above), is neither
+  merged into another nor split: `400 past_limit`.
 - `POST /v0/error_tracking/issues/bulk` with `{"action": "set_status",
   "ids", "status"}` sets many at once.
 - `GET /v0/error_tracking/fingerprints?issue_id=…` lists an issue's
@@ -6146,7 +6266,28 @@ CDP worker runs one:
   are tried again as a fetch is; any other refusal is the run's error, its
   code in it.
 
-**Logs and metrics** are kept 90 days in a Durable Object per project:
+**Logs and metrics** are kept 90 days in a Durable Object per project.
+The logs are held as they are written (since 2026-11-13; before, a row a
+line for 90 days whatever their number, in the object that keeps the
+deliveries, masks and marks above, ten gigabytes in all): of a function's
+routine lines, `DEBUG` and `INFO`, its newest 10,000 are kept, counted
+and cut back once it has written a thousand more; every `WARN` and
+`ERROR` line is kept its 90 days; and the logs hold a gigabyte at most,
+each line counted as its text in UTF-8 and 200 bytes for the rest of its
+row, past which the function that holds the most gives up its oldest,
+routine lines before warnings and errors, until the table is a twentieth
+under. So a function that fails on every run, at any length, costs its
+own history and no other function's. A report deletes 20,000 lines at
+most, and 32 MiB of them; what it leaves, of a function's routine lines
+as of the table's bytes, its alarm goes on with a second later, ten
+times as much a run and the logs alone, until they are within. An object
+that kept logs before they were held reads them through once to know
+their bytes, 4 MiB of lines a report and ten times that a run of its
+alarm: until it has, the gigabyte is not held, and the routine lines and
+the 90 days are. It reads them through again where a version that keeps
+no count wrote lines after it (one put back, then this one again).
+PostHog keeps them in ClickHouse, unheld. The metrics count every run,
+whatever is kept of its lines:
 - `GET /v0/hog_functions/{id}/logs`: PostHog's `LogEntryMixin`, newest
   first, 50 unless `limit` (500 at most), the last 7 days unless `after`;
   `before`, `level` (comma-separated), `search`, `instance_id`. Secret
@@ -11573,6 +11714,20 @@ properties match them now, of all of them; its rollout is a share of those.
   `matched`, its `share` (0 while the flag is off or its experiment paused)
   and `reached`, an experiment's per variant; and the flag's `reached`, of
   `total`. The MCP server's `blast_radius` and `flag_blast_radius` tools.
+- **A condition of the asker's choosing needs `query:read` too**, since
+  2026-11-13: `POST /v0/blast_radius` counts people by whatever property it
+  is given, so `email` exactly someone's answers 1 or 0, a question about
+  people asked a count at a time. PostHog's asks the flags' scope alone, a
+  difference on purpose: a server library's key (`local_evaluation`,
+  `feature_flag:read` and nothing else) reads flags and asks nothing of
+  people here, and is answered 403 naming `query:read`. Every template that
+  holds the flags' read scope otherwise (`viewer`, `agent`, `analyst`,
+  `editor`) holds `query:read` and is answered as before. A flag's own
+  reach, `GET /v0/flags/{key}/blast_radius`, stays the flags': its
+  conditions are someone's who could write it, and are in the activity
+  record. Left: a credential that writes flags without `query:read`, which
+  no template is, still learns a condition's count by writing a flag with
+  it, from that flag's reach and its writes' dry runs.
 - **A dry run's `reach`:** the rollout, enable and disable writes, an
   experiment's rollout, a revert and a ship answer `{"available": true,
   "before", "after", "total"}`, an experiment's `variants` each before and
@@ -14663,7 +14818,7 @@ the extension.
 | `change_requests`, `change_request` | `GET /v0/approvals`, `/{id}` | `activity_log:read` |
 | `report_gap` | `POST /v0/agent_gaps` | any token |
 | `agent_gaps`, `agent_calls` | `GET /v0/agent_gaps`, `GET /v0/agent_calls` | `activity_log:read` |
-| `flag_blast_radius`, `blast_radius` | `GET /v0/flags/{key}/blast_radius`, `POST /v0/blast_radius` | `feature_flag:read` |
+| `flag_blast_radius`, `blast_radius` | `GET /v0/flags/{key}/blast_radius`, `POST /v0/blast_radius` | `feature_flag:read`; `blast_radius` needs `query:read` too |
 | `create_flag` | `POST /v0/flags`: a boolean flag, one rule for everyone at `rollout_percentage`, 0 unless said | `feature_flag:write` |
 | `set_flag_rollout`, `enable_flag`, `disable_flag` | `POST /v0/flags/{key}/rollout`, `/enable`, `/disable` | `feature_flag:write` |
 | `create_experiment` | `POST /v0/experiments` | `experiment:write` |
