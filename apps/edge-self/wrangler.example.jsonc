@@ -137,13 +137,20 @@
     // page, so anyone can send with it. With USAGE bound (below), each project
     // takes at most DAILY_EVENT_QUOTA events a UTC day where set (false for
     // none), else three times its MONTHLY_BUDGET's daily share, a million
-    // for a project with no budget, and is then answered as PostHog answers a project over
+    // for a project with no budget, and 8 KB of rows for each event of that
+    // (37 GB a day at the default), and is then answered as PostHog answers a project over
     // its quota: capture takes and drops its events, `/s/` and remote config
     // say recordings are quota limited. With INGEST_RATE (below), capture,
     // flags and replay take INGEST_RATE_LIMIT requests a minute a project in
     // each location, 12,000 unless set, and INGEST_CLIENT_RATE_LIMIT from each
     // client address, 1,200 unless set; a request over either is answered
-    // 429. A request of more than 1,000 events is refused 413.
+    // 429. A request counts once for each 100 events it carries, and against
+    // its address once for each 250 KB of rows where that is more, its
+    // events' persons among them: 5 MB of rows a second from one address at
+    // 1,200. A request of more than 1,000 events is refused 413, and its
+    // events carry 8 MB of their persons between them at most, the rest
+    // stored from the ingest queue a batch later. None of the three has a
+    // setting of its own: they follow these.
     // "DAILY_EVENT_QUOTA": 1000000,
     // What each project's stored events may cost a calendar month, in whole
     // US dollars, $100 unless set (false for none): the hourly check says when
@@ -547,12 +554,16 @@
       },
       // Its dead letters, kept in the bucket and sent again by the hourly
       // cron (dead-letters.ts); retried, backing off to an hour, where the
-      // bucket won't take one.
+      // bucket won't take one. And an hour on (retry_delay) where the Worker
+      // never answered for a batch at all, a crash or a limit: at once, its
+      // 100 retries would be spent in minutes and the batch gone, there
+      // being no queue behind this one.
       {
         "queue": "{{name}}-ingest-dlq",
         "max_batch_size": 100,
         "max_batch_timeout": 5,
         "max_retries": 100,
+        "retry_delay": 3600,
       },
       {
         "queue": "{{name}}-destinations",
@@ -563,12 +574,14 @@
       },
       // Its dead letters, kept in the bucket and queued again by the hourly
       // cron (destination-dead-letters.ts); retried, backing off to an hour,
-      // where the bucket won't take one.
+      // where the bucket won't take one, and an hour on where the Worker
+      // never answered, as the ingest queue's are.
       {
         "queue": "{{name}}-destinations-dlq",
         "max_batch_size": 100,
         "max_batch_timeout": 5,
         "max_retries": 100,
+        "retry_delay": 3600,
       },
       // PostHog's judge retry policy: three attempts in all, the consumer
       // choosing each delay (10 s doubling to 60 s, or a rate limit's own).

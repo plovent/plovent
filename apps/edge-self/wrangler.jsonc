@@ -532,12 +532,16 @@
       },
       // Its dead letters, kept in the bucket and sent again by the hourly
       // cron (dead-letters.ts); retried, backing off to an hour, where the
-      // bucket won't take one.
+      // bucket won't take one. And an hour on (retry_delay) where the Worker
+      // never answered for a batch at all, a crash or a limit: at once, its
+      // 100 retries would be spent in minutes and the batch gone, there
+      // being no queue behind this one.
       {
         "queue": "plovent-test-ingest-dlq",
         "max_batch_size": 100,
         "max_batch_timeout": 5,
         "max_retries": 100,
+        "retry_delay": 3600,
       },
       {
         "queue": "plovent-test-destinations",
@@ -548,12 +552,14 @@
       },
       // Its dead letters, kept in the bucket and queued again by the hourly
       // cron (destination-dead-letters.ts); retried, backing off to an hour,
-      // where the bucket won't take one.
+      // where the bucket won't take one, and an hour on where the Worker
+      // never answered, as the ingest queue's are.
       {
         "queue": "plovent-test-destinations-dlq",
         "max_batch_size": 100,
         "max_batch_timeout": 5,
         "max_retries": 100,
+        "retry_delay": 3600,
       },
       // PostHog's judge retry policy: three attempts in all, the consumer
       // choosing each delay (10 s doubling to 60 s, or a rate limit's own).

@@ -731,15 +731,13 @@ export async function healthOf(
 		problems.push({
 			code: "dead_letters",
 			subject: "ingest",
-			detail: `${dead.batches}${dead.truncated ? "+" : ""} batch${dead.batches === 1 ? "" : "es"} (${dead.events} events) the ingest queue gave up on, the oldest at ${
+			detail: `${dead.batches}${dead.truncated ? "+" : ""} batch${dead.batches === 1 ? "" : "es"} (${dead.events} events) the ingest queue gave up on, the oldest first dead at ${
 				dead.oldest_at === null ? "an unknown time" : iso(dead.oldest_at)
 			}, kept under ${DEAD_PREFIX} (${Object.entries(dead.by_reason)
 				.map(([reason, count]) => `${count} ${reason}`)
-				.join(", ")}): ${dead.to_replay} to be sent again by the hourly cron${
-				left > 0
-					? `, ${left} sent again as often as this version sends one, or unreadable, waiting for a new version`
-					: ""
-			}; each deleted ${dead.days} days after it died`,
+				.join(", ")}): ${dead.to_replay} to be sent again by the hourly cron, each when it is due${
+				left > 0 ? `, ${left} unreadable and never sent` : ""
+			}; each deleted ${dead.days} days after it first died`,
 		});
 	}
 	// One problem under one name while any is kept, however many: told of once, not each hour.
@@ -821,7 +819,6 @@ export function healthSources(
 					deadLetters: async () =>
 						deadLettersOf(
 							deadStoreOf(env.TABLES as R2Bucket),
-							CF_VERSION_METADATA?.id ?? null,
 							deadLetterDays(env.DEAD_LETTER_DAYS),
 						),
 				}

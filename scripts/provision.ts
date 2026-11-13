@@ -297,13 +297,20 @@ export const INGEST_EXPIRY = [
 ] as const;
 
 /**
- * And what the destinations queue leaves there: the messages it gave up on,
- * kept to be queued again, which the hourly cron deletes `DEAD_LETTER_DAYS`
- * after each first died; this at the most that may be, should the cron stop
- * (`DESTINATIONS_DEAD_PREFIX`, destination-dead-letters.ts). They hold
- * visitors' events as they were to be sent on.
+ * And what the destinations queue leaves there. An event too big for a
+ * queue message, kept until its invocation is run, which the consumer then
+ * deletes: this deletes one no message names any more, a day past the 4 its
+ * queue keeps a message and the 14 its dead-letter queue does, by when it
+ * is run or kept whole as a dead message (`DESTINATIONS_SPILL_PREFIX`,
+ * @plovent/destinations' dispatch.ts). And the messages the queue gave up
+ * on, kept to be queued again, which the hourly cron deletes
+ * `DEAD_LETTER_DAYS` after each first died; this at the most that may be,
+ * should the cron stop (`DESTINATIONS_DEAD_PREFIX`,
+ * destination-dead-letters.ts). Both hold visitors' events as they were to
+ * be sent on.
  */
 export const DESTINATIONS_EXPIRY = [
+	{ id: "destinations-spill", prefix: "destinations/spill/", days: 19 },
 	{ id: "destinations-dead", prefix: "destinations/dead/", days: 90 },
 ] as const;
 
@@ -557,7 +564,8 @@ ${Object.entries(RETENTION_DAYS)
 	.join("")}
 # What the ingest queue leaves in the bucket, visitors' events as they arrived:
 # an event too big for a queue message, kept until it is ingested, and a batch
-# the queue gave up on, kept to be sent again. And what the destinations queue
+# the queue gave up on, kept to be sent again. And the destinations queue's:
+# an event too big for a message, kept until it is sent on, and what the queue
 # gave up on, kept to be queued again (API.md §5.25). The Worker deletes each;
 # these delete what it left, should its cron stop (API.md §4.8).
 ${QUEUE_EXPIRY.map(

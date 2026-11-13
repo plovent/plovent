@@ -104,12 +104,13 @@ export interface Budget {
 
 /** Batches the ingest queue gave up on, as kept in the bucket (`apps/edge-self/src/dead-letters.ts`). */
 export interface DeadLetters {
-	/** How long each is kept, `DEAD_LETTER_DAYS`. */
+	/** How long each is kept from when it first died, `DEAD_LETTER_DAYS`. */
 	days: number;
 	batches: number;
 	events: number;
+	/** When the oldest first died. */
 	oldest_at: number | null;
-	/** Those still sent again on this version of the Worker. */
+	/** Those the hourly cron still sends again, each when it is due; the rest can't be read. */
 	to_replay: number;
 	/** By the error's name. */
 	by_reason: Record<string, number>;

@@ -240,7 +240,7 @@ describe("the daily backup's bucket", () => {
 		);
 	});
 
-	it("gives it the rule that deletes what the destinations queue gave up on, as the installer does, checked by verify.sh", () => {
+	it("gives it the rules that delete what the destinations queue leaves, as the installer does, checked by verify.sh", () => {
 		const script = provisionScript(null, null);
 		const worker = (file: string) =>
 			readFileSync(new URL(`../apps/edge-self/src/${file}`, import.meta.url), "utf8");
@@ -250,9 +250,26 @@ describe("the daily backup's bucket", () => {
 			worker("destination-dead-letters.ts"),
 		)?.[1];
 		const most = /export const MAX_DEAD_LETTER_DAYS = (\d+);/.exec(worker("dead-letters.ts"))?.[1];
+		// And where an invocation too big for a message keeps its event, a day past its queues' 4 and 14.
+		const spill = /export const DESTINATIONS_SPILL_PREFIX = "([^"]+)";/.exec(
+			readFileSync(new URL("../packages/destinations/src/dispatch.ts", import.meta.url), "utf8"),
+		)?.[1];
+		const kept = (name: string) =>
+			Number(new RegExp(`export const ${name} = (\\d+);`).exec(worker("dead-letters.ts"))?.[1]);
 		expect(DESTINATIONS_EXPIRY).toEqual([
+			{
+				id: "destinations-spill",
+				prefix: spill,
+				days: kept("INGEST_QUEUE_KEPT_DAYS") + kept("DEAD_LETTER_QUEUE_KEPT_DAYS") + 1,
+			},
 			{ id: "destinations-dead", prefix: dead, days: Number(most) },
 		]);
+		expect(script).toContain(
+			'run npx wrangler r2 bucket lifecycle add "$BUCKET" destinations-spill destinations/spill/ --expire-days 19 --force',
+		);
+		expect(release).toContain(
+			'{ id: "destinations-spill", prefix: "destinations/spill/", days: 19 }',
+		);
 		const add =
 			"wrangler r2 bucket lifecycle add plovent-events destinations-dead destinations/dead/ --expire-days 90 --force";
 		expect(script).toContain(
@@ -273,11 +290,12 @@ describe("the daily backup's bucket", () => {
 		const run = scripted({ "verify.sh": verifyScript(null) });
 		const ingest =
 			"name:    ingest-spill\\nprefix:  ingest/spill/\\nname:    ingest-dead\\nprefix:  ingest/dead/\\n";
-		const kept = run("verify.sh", [], {
-			LIFECYCLE: `${ingest}name:    destinations-dead\\nprefix:  destinations/dead/\\naction:  Expire objects after 90 days\\n`,
+		const all = run("verify.sh", [], {
+			LIFECYCLE: `${ingest}name:    destinations-spill\\nprefix:  destinations/spill/\\nname:    destinations-dead\\nprefix:  destinations/dead/\\naction:  Expire objects after 90 days\\n`,
 		});
-		expect(kept.out).toContain("destinations/dead/ expires");
-		expect(kept.out).not.toContain("NOTHING EXPIRES");
+		expect(all.out).toContain("destinations/spill/ expires");
+		expect(all.out).toContain("destinations/dead/ expires");
+		expect(all.out).not.toContain("NOTHING EXPIRES");
 		// A bucket made before the rule was, the ingest queue's on it: said, with the command, and the check fails.
 		const without = run("verify.sh", [], { LIFECYCLE: ingest, CATALOG_TOKEN: "t" });
 		expect(without.status).toBe(1);
@@ -286,6 +304,9 @@ describe("the daily backup's bucket", () => {
 			"NOTHING EXPIRES destinations/dead/, which holds visitors' events as they were to be sent on.",
 		);
 		expect(without.out).toContain(`npx ${add}`);
+		expect(without.out).toContain(
+			"npx wrangler r2 bucket lifecycle add plovent-events destinations-spill destinations/spill/ --expire-days 19 --force",
+		);
 	});
 
 	it("has its expiry checked by verify.sh, which fails without it", () => {

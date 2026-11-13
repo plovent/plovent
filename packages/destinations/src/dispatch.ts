@@ -67,6 +67,13 @@ export type DestinationMessage = InvocationMessage | OutcomeMessage;
 
 /** A Cloudflare Queue's limit is 128 KB a message; this leaves room for the envelope. */
 export const MAX_MESSAGE_BYTES = 120_000;
+/**
+ * Where in the bucket an invocation too big for a message keeps its event,
+ * by its project and its id, until it is run and reported: the consumer
+ * deletes it then, and the bucket's rule (`destinations-spill`) any that no
+ * message names any more.
+ */
+export const DESTINATIONS_SPILL_PREFIX = "destinations/spill/";
 /** And 100 messages, 256 KB, a batch. */
 const BATCH_MESSAGES = 100;
 const BATCH_BYTES = 240_000;
@@ -272,7 +279,7 @@ export async function queueable(
 			queued.push(invocation);
 			continue;
 		}
-		const key = `destinations/spill/${project}/${invocation.id}.json`;
+		const key = `${DESTINATIONS_SPILL_PREFIX}${project}/${invocation.id}.json`;
 		if (spill) {
 			await spill(key, JSON.stringify(invocation.globals));
 			const { globals: _globals, ...rest } = invocation;

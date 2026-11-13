@@ -21,7 +21,8 @@
  * - **Queued again** by the hourly cron, back onto the destinations queue,
  *   each message marked `replayed`: an hour after it died, then two, four,
  *   eight and sixteen hours after it died again, then a day, until its days
- *   are up. By time, not by the Worker's version: an outage that ends and a
+ *   are up, as capture's dead batches wait (`replayDueAt` in
+ *   dead-letters.ts). By time, not by the Worker's version: an outage that ends and a
  *   fix that deploys are met alike, and nothing waits for a deploy. A run
  *   spends `REPLAY_SUBREQUESTS` at most, the batch due longest first, and
  *   leaves the rest to the next. The consumer runs a replayed invocation
@@ -43,11 +44,12 @@
 
 import {
 	type DestinationMessage,
+	DESTINATIONS_SPILL_PREFIX,
 	MAX_MESSAGE_BYTES,
 	type Replayed,
 	sendAll,
 } from "@plovent/destinations";
-import type { Burial } from "./dead-letters.ts";
+import { type Burial, REPLAY_SUBREQUESTS, replayDueAt } from "./dead-letters.ts";
 import type { Spills } from "./ingest-queue.ts";
 
 /** Where a dead batch of the destinations queue's is kept in the bucket. */
@@ -59,25 +61,7 @@ export const DESTINATIONS_DEAD_LETTER_SUFFIX = "-destinations-dlq";
 /** The destinations consumer's `max_retries`, as wrangler.jsonc and the installer set it. */
 export const DESTINATIONS_RETRIES = 5;
 
-/**
- * What one hourly run may spend queueing dead batches again: each list,
- * read, write, send and ask is one. A tenth of an invocation's 10,000
- * subrequests, the cron having the rest of the hour's work to do; at four a
- * batch, some 250 batches, 25,000 messages, an hour.
- */
-export const REPLAY_SUBREQUESTS = 1_000;
-
-const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
-
-/**
- * When a batch kept at `deadAt`, queued again `replays` times before, is
- * next: an hour on, the wait doubling each time it dies again, to a day. Its
- * days end the tries: some 30 at the default 28, some 90 at the most.
- */
-export function replayDueAt(deadAt: number, replays: number): number {
-	return deadAt + Math.min(24, 2 ** Math.min(Math.max(0, replays), 5)) * HOUR_MS;
-}
 
 /** A message as its queue gave it up. */
 export interface DeadMessage {
@@ -570,7 +554,7 @@ export async function replayDestinationDeadLetters(
 				}
 				if (!spills) throw new Error("an invocation too big to queue, and no bucket for its event");
 				const { globals, ...rest } = marked;
-				const spilled = `destinations/spill/${letter.project}/${String(body.id)}.json`;
+				const spilled = `${DESTINATIONS_SPILL_PREFIX}${letter.project}/${String(body.id)}.json`;
 				spent++;
 				await spills.put(spilled, JSON.stringify(globals));
 				bodies.push({ ...rest, spilled });

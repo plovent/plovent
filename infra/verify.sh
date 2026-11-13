@@ -75,6 +75,13 @@ else
   echo "      npx wrangler r2 bucket lifecycle add $BUCKET ingest-dead ingest/dead/ --expire-days 90 --force"
   fail=1
 fi
+if echo "$INGEST_RULES" | grep -q "destinations/spill/"; then
+  echo "    destinations/spill/ expires"
+else
+  echo "    NOTHING EXPIRES destinations/spill/, which holds visitors' events as they were to be sent on. Put the rule on:"
+  echo "      npx wrangler r2 bucket lifecycle add $BUCKET destinations-spill destinations/spill/ --expire-days 19 --force"
+  fail=1
+fi
 if echo "$INGEST_RULES" | grep -q "destinations/dead/"; then
   echo "    destinations/dead/ expires"
 else

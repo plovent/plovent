@@ -36,7 +36,7 @@ interface Config {
 	d1_databases: Array<{ database_id: string }>;
 	queues: {
 		producers: Array<{ binding: string; queue: string }>;
-		consumers: Array<{ queue: string; dead_letter_queue?: string }>;
+		consumers: Array<{ queue: string; dead_letter_queue?: string; retry_delay?: number }>;
 	};
 	services: unknown;
 }
@@ -131,6 +131,11 @@ describe("the examples", () => {
 			["shop-destinations", "shop-destinations-dlq"],
 			["shop-destinations-dlq", undefined],
 		]);
+		// A dead-letter queue has none behind it: a batch its consumer never answered for waits an hour.
+		expect(
+			shop.queues.consumers.filter((one) => one.retry_delay !== undefined).map((one) => one.queue),
+		).toEqual(["shop-ingest-dlq", "shop-destinations-dlq"]);
+		expect(shop.queues.consumers.map((one) => one.retry_delay ?? 0)).toEqual([0, 0, 3600, 0, 3600]);
 		expect(shop.services).toEqual([{ binding: "AUTH", service: "shop-auth" }]);
 	});
 

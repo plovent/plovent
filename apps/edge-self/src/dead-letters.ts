@@ -17,13 +17,21 @@
  * - **Said**: an ingestion warning in its project (`batch_dead_lettered`,
  *   API.md §4.7), and a health problem every hour any are kept (§4.8), which
  *   the account's notification policy emails.
- * - **Sent again** by the hourly cron, back onto the ingest queue: up to
- *   `REPLAYS` times on one version of the Worker, and as many again on each
- *   new one, so one that fails for a bug is sent once its fix is deployed.
- *   What was stored of it the first time is a copy, which the daily job's
- *   copy repair removes.
- * - **Deleted** `DEAD_LETTER_DAYS` after it died, 28 unless set, sent again
- *   or not, by the hourly cron: it holds visitors' events, IP addresses and
+ * - **Sent again** by the hourly cron, back onto the ingest queue: an hour
+ *   after it died, then two, four, eight and sixteen hours after it died
+ *   again, then a day (`replayDueAt`), until its days are up. By time, not
+ *   by the Worker's version (three tries a version, before 2026-11-12): one
+ *   that died early in a long outage is tried again after it without a
+ *   deploy, and one failed by a bug within a day of its fix. A run spends
+ *   `REPLAY_SUBREQUESTS` at most, the batch due longest first, and leaves
+ *   the rest to the next. What was stored of it the first time is a copy,
+ *   which the daily job's copy repair removes.
+ * - **Deleted** `DEAD_LETTER_DAYS` after it first died, 28 unless set, sent
+ *   again or not, by the hourly cron: a batch sent again says when
+ *   (`Replayed.first_dead_at`), so one that dies again does not start its
+ *   days anew (it did before 2026-11-12, and a batch no deploy could store
+ *   never expired), and one delivered or dead again past them is neither
+ *   stored nor kept. It holds visitors' events, IP addresses and
  *   user agents, which PostHog's dead-letter table keeps 4 weeks
  *   (`posthog/clickhouse/dead_letter_queue.py`, its TTL). The bucket's
  *   lifecycle rule (`ingest-dead`) deletes any left at the most it may be
@@ -58,9 +66,6 @@ export const INGEST_RETRIES = 20;
 
 /** How the ingest queue's dead-letter queue is named: the deployment's name and this. */
 export const DEAD_LETTER_SUFFIX = "-ingest-dlq";
-
-/** How often a dead batch is sent again on one version of the Worker. */
-export const REPLAYS = 3;
 
 /** How long a dead batch is kept unless `DEAD_LETTER_DAYS` says: PostHog's 4 weeks. */
 export const DEFAULT_DEAD_LETTER_DAYS = 28;
@@ -108,20 +113,46 @@ export const DEAD_LETTER_QUEUE_KEPT_DAYS = 14;
 /**
  * How long a batch captured now could still reach ingest: waiting in the
  * ingest queue, then its dead-letter queue, then kept dead `days`
- * (`DEAD_LETTER_DAYS`) and sent again. An erased person's distinct ids are
- * marked that long, for ingest to drop such a batch's events of theirs
- * (`erasedFor` in @plovent/person).
+ * (`DEAD_LETTER_DAYS`) from when it first died, and sent again. No longer:
+ * one sent again and delivered past those days is not ingested
+ * (`DeadKeeper.spent`). An erased person's distinct ids are marked that
+ * long, for ingest to drop such a batch's events of theirs (`erasedFor` in
+ * @plovent/person).
  */
 export function inQueueMs(days: number): number {
 	return (INGEST_QUEUE_KEPT_DAYS + DEAD_LETTER_QUEUE_KEPT_DAYS + days) * DAY_MS;
 }
 
-/** Whether a kept batch has had its days. */
-const expired = (meta: DeadMeta, days: number, now: number) =>
-	now - Number(meta.dead_at) >= days * DAY_MS;
+/** When a kept batch first died: its own death, where it was kept before that was said. */
+const firstDeadAt = (meta: DeadMeta) => Number(meta.first_dead_at) || Number(meta.dead_at) || 0;
 
-/** The most dead batches the hourly cron sends again in one run. */
-export const REPLAY_LIMIT = 100;
+/** Whether a kept batch has had its days: counted from when it first died. */
+const expired = (meta: DeadMeta, days: number, now: number) =>
+	now - firstDeadAt(meta) >= days * DAY_MS;
+
+/** Whether what was sent again, and when it first died, says its days are up. */
+const spent = (replayed: Replayed | null | undefined, days: number, now: number) =>
+	replayed?.first_dead_at !== undefined && now - replayed.first_dead_at >= days * DAY_MS;
+
+const HOUR_MS = 3_600_000;
+
+/**
+ * When a batch kept at `deadAt`, sent again `replays` times before, is next:
+ * an hour on, the wait doubling each time it dies again, to a day. Its days
+ * end the tries: some 30 at the default 28, some 90 at the most. The
+ * destinations queue's dead messages wait as long (destination-dead-letters.ts).
+ */
+export function replayDueAt(deadAt: number, replays: number): number {
+	return deadAt + Math.min(24, 2 ** Math.min(Math.max(0, replays), 5)) * HOUR_MS;
+}
+
+/**
+ * What one hourly run may spend sending dead batches again: each list, read,
+ * write, send and delete is one. A tenth of an invocation's 10,000
+ * subrequests, the cron having the rest of the hour's work to do: at three a
+ * batch, some 330 an hour. The destinations queue's run has as much again.
+ */
+export const REPLAY_SUBREQUESTS = 1_000;
 
 /** A dead batch, as kept. */
 export interface DeadLetter {
@@ -129,6 +160,12 @@ export interface DeadLetter {
 	id: string;
 	/** Epoch ms. */
 	dead_at: number;
+	/**
+	 * When it first died, which its days are counted from however often it is
+	 * sent again and dies again. None on one kept before 2026-11-12: its own
+	 * death is its first.
+	 */
+	first_dead_at?: number;
 	/** How often the queue had delivered it. */
 	attempts: number;
 	step: Failure["step"];
@@ -137,7 +174,7 @@ export interface DeadLetter {
 	detail: string | null;
 	project: string | null;
 	events: number;
-	/** How often it was sent again, and on which version; none where never. */
+	/** How often it was sent again, and when it first died; none where never. */
 	replayed: Replayed | null;
 	/** The batch; null where it could never be read, its text in `raw`. */
 	batch: Stored | null;
@@ -147,13 +184,14 @@ export interface DeadLetter {
 /** What a dead batch's listing says without reading it: R2's custom metadata, all strings. */
 interface DeadMeta {
 	dead_at: string;
+	/** None on one kept before 2026-11-12, whose `dead_at` it is. */
+	first_dead_at?: string;
 	events: string;
 	reason: string;
 	project: string;
 	/** `1` where it can be sent again. */
 	replayable: string;
 	replays: string;
-	version: string;
 }
 
 /** Where dead batches are kept: the deployment's bucket. */
@@ -206,6 +244,12 @@ export interface Burial {
 		project: string,
 		distinctIds: readonly string[],
 	) => Promise<ReadonlyMap<string, number>>;
+	/**
+	 * `DEAD_LETTER_DAYS`: a batch sent again whose days ran out before it was
+	 * delivered, or before it died again, is neither ingested nor kept a
+	 * second time. Without it the hourly cron deletes it, within the hour.
+	 */
+	days?: number;
 }
 
 /** The distinct ids an event names: its own, the anonymous one it identifies, the one it aliases. */
@@ -262,7 +306,8 @@ export function deadKey(id: string, deadAt: number): string {
  * and how often it was tried. A spill it names is left for the caller to
  * delete once this is kept, the record holding its events. Without the
  * events of anyone erased since it was captured (`Burial.erased`): a batch
- * left with none is not kept at all.
+ * left with none is not kept at all. Nor is one sent again that dies again
+ * past its days (`Burial.days`), which are counted from its first death.
  */
 export async function bury(
 	burial: Burial,
@@ -275,16 +320,19 @@ export async function bury(
 	const project =
 		token && burial.projectOf ? await burial.projectOf(token).catch(() => null) : null;
 	const batch = whole ? await withoutErased(burial, project, whole) : null;
+	const was = message.body.replayed ?? null;
 	const letter: DeadLetter = {
 		id: message.id,
 		dead_at: now,
+		// One sent again before it said when it first died: this death is its first.
+		first_dead_at: was?.first_dead_at ?? now,
 		attempts: message.attempts,
 		step: failure.step,
 		reason: errorNameOf(failure.error),
 		detail: errorDetailOf(failure.error),
 		project,
 		events: batch?.payload.events.length ?? 0,
-		replayed: message.body.replayed ?? null,
+		replayed: was,
 		batch,
 		...(failure.raw === undefined ? {} : { raw: failure.raw }),
 	};
@@ -292,14 +340,19 @@ export async function bury(
 	if (whole && batch && whole.payload.events.length > 0 && batch.payload.events.length === 0) {
 		return letter;
 	}
+	// Dead again past its days: they are up, and it is not kept a second time.
+	if (burial.days !== undefined && spent(was, burial.days, now)) {
+		console.warn("dead letter: dead again past its days, not kept", message.id);
+		return letter;
+	}
 	await burial.store.put(deadKey(letter.id, now), JSON.stringify(letter), {
 		dead_at: String(now),
+		first_dead_at: String(letter.first_dead_at),
 		events: String(letter.events),
 		reason: letter.reason,
 		project: project ?? "",
 		replayable: batch ? "1" : "",
 		replays: String(letter.replayed?.count ?? 0),
-		version: letter.replayed?.version ?? "",
 	});
 	if (project && burial.warn) {
 		await burial
@@ -326,13 +379,21 @@ export async function bury(
 	return letter;
 }
 
-/** The ingest consumer's keeper: each message it gives up on buried, with why. */
+/**
+ * The ingest consumer's keeper: each message it gives up on buried, with
+ * why; and whether one sent again has had its days, where the burial says
+ * how many those are.
+ */
 export function keeperOf(burial: Burial): DeadKeeper {
+	const { days } = burial;
 	return {
 		retries: INGEST_RETRIES,
 		keep: async (message, batch, failure) => {
 			await bury(burial, message, batch, failure, Date.now());
 		},
+		...(days === undefined
+			? {}
+			: { spent: (replayed, now = Date.now()) => spent(replayed, days, now) }),
 	};
 }
 
@@ -392,25 +453,20 @@ export interface DeadLetters {
 	batches: number;
 	events: number;
 	oldest_at: number | null;
-	/** Those still to be sent again on this version; the rest wait for a new one, or can't be read. */
+	/** Those the hourly cron still sends again, each when it is due; the rest can't be read. */
 	to_replay: number;
 	by_reason: Record<string, number>;
 	/** Where there were more than `limit` to look through. */
 	truncated: boolean;
 }
 
-/** Whether a kept batch is sent again on `version`: not once it has had its `days`. */
-function replays(meta: DeadMeta, version: string | null, days: number, now: number): boolean {
-	if (meta.replayable !== "1") return false;
-	if (expired(meta, days, now)) return false;
-	if ((meta.version || null) !== version) return true;
-	return Number(meta.replays) < REPLAYS;
-}
+/** Whether a kept batch is still sent again: one that can be read, until it has had its `days`. */
+const replays = (meta: DeadMeta, days: number, now: number) =>
+	meta.replayable === "1" && !expired(meta, days, now);
 
 /** What is kept dead and not yet had its `days`, looking through at most `limit`. */
 export async function deadLettersOf(
 	store: DeadStore,
-	version: string | null,
 	days: number,
 	now = Date.now(),
 	limit = 10_000,
@@ -432,9 +488,9 @@ export async function deadLettersOf(
 			if (summary.batches === limit) return { ...summary, truncated: true };
 			summary.batches++;
 			summary.events += Number(meta.events) || 0;
-			const at = Number(meta.dead_at);
+			const at = firstDeadAt(meta);
 			if (at && (summary.oldest_at === null || at < summary.oldest_at)) summary.oldest_at = at;
-			if (replays(meta, version, days, now)) summary.to_replay++;
+			if (replays(meta, days, now)) summary.to_replay++;
 			const reason = meta.reason || "Error";
 			summary.by_reason[reason] = (summary.by_reason[reason] ?? 0) + 1;
 		}
@@ -444,54 +500,91 @@ export async function deadLettersOf(
 }
 
 /**
- * The hourly cron's: each kept batch past its `days` deleted, and up to
- * `limit` sent back onto the ingest queue, each deleted once it is there,
- * its replays counted on `version` in its message so that it comes back
- * counted should it die again.
+ * The hourly cron's: each kept batch past its `days` deleted, and those due
+ * sent back onto the ingest queue, the one due longest first, each deleted
+ * once it is there. It goes saying how often it was sent again and when it
+ * first died, so that it comes back counted, its days still running, should
+ * it die again. Stops once `budget` is spent (each list, read, write, send
+ * and delete is one), saying how many due were left for the next run, and
+ * looks through at most `limit`.
  */
 export async function replayDeadLetters(
 	store: DeadStore,
-	queues: readonly Queue<CaptureMessage>[],
+	queues: readonly Pick<Queue<CaptureMessage>, "send">[],
 	spills: Spills | undefined,
-	version: string | null,
 	days: number,
 	now = Date.now(),
-	limit = REPLAY_LIMIT,
-): Promise<{ replayed: number; failed: number; deleted: number }> {
-	let replayed = 0;
-	let failed = 0;
-	let deleted = 0;
+	budget = REPLAY_SUBREQUESTS,
+	limit = 10_000,
+): Promise<{ replayed: number; failed: number; deleted: number; left: number }> {
+	const done = { replayed: 0, failed: 0, deleted: 0, left: 0 };
+	let used = 0;
+	let looked = 0;
+	const over: string[] = [];
+	const due: { key: string; at: number }[] = [];
 	let cursor: string | undefined;
 	do {
+		used++;
 		const page = await store.list(cursor);
 		for (const { key, meta } of page.keys) {
-			if (expired(meta, days, now)) {
-				await store.delete(key);
-				deleted++;
-				continue;
-			}
-			if (replayed + failed === limit || !replays(meta, version, days, now)) continue;
-			try {
-				const text = await store.get(key);
-				if (text === null) continue;
-				const letter = JSON.parse(text) as DeadLetter;
-				if (!letter.batch) continue;
-				const was = letter.replayed;
-				const count = was && (was.version ?? null) === version ? was.count : 0;
-				await enqueue(queues, captured(letter.batch), spills, Math.random, undefined, {
-					count: count + 1,
-					...(version ? { version } : {}),
-				});
-				await store.delete(key);
-				replayed++;
-			} catch (error) {
-				failed++;
-				console.error("dead letter: not sent again", key, errorNameOf(error));
+			looked++;
+			if (expired(meta, days, now)) over.push(key);
+			else if (replays(meta, days, now)) {
+				const at = replayDueAt(Number(meta.dead_at) || 0, Number(meta.replays) || 0);
+				if (at <= now) due.push({ key, at });
 			}
 		}
 		cursor = page.cursor ?? undefined;
-	} while (cursor);
-	return { replayed, failed, deleted };
+	} while (cursor && looked < limit && used < budget);
+
+	// What has had its days goes first: it is visitors' data, sent again or not.
+	for (const key of over) {
+		if (used >= budget) break;
+		used++;
+		await store.delete(key);
+		done.deleted++;
+	}
+	// What sending one again spends is counted as it is spent: a send a message, a write a spill.
+	const counted = queues.map((queue) => ({
+		send: (...sent: Parameters<Queue<CaptureMessage>["send"]>) => {
+			used++;
+			return queue.send(...sent);
+		},
+	}));
+	const spilling: Spills | undefined = spills && {
+		put: (key, body) => {
+			used++;
+			return spills.put(key, body);
+		},
+		get: (key) => spills.get(key),
+		delete: (key) => spills.delete(key),
+	};
+	due.sort((a, b) => a.at - b.at);
+	for (const [index, { key }] of due.entries()) {
+		// A batch is a read, a send or more, and a delete: not begun on less.
+		if (used + 3 > budget) {
+			done.left = due.length - index;
+			break;
+		}
+		try {
+			used++;
+			const text = await store.get(key);
+			if (text === null) continue;
+			const letter = JSON.parse(text) as DeadLetter;
+			if (!letter.batch) continue;
+			await enqueue(counted, captured(letter.batch), spilling, Math.random, undefined, {
+				count: (letter.replayed?.count ?? 0) + 1,
+				first_dead_at: letter.first_dead_at ?? letter.dead_at,
+			});
+			used++;
+			await store.delete(key);
+			done.replayed++;
+		} catch (error) {
+			done.failed++;
+			console.error("dead letter: not sent again", key, errorNameOf(error));
+		}
+	}
+	return done;
 }
 
 /** Whether an event is one of `ids`': its distinct id, or the anonymous one it was identified from. */

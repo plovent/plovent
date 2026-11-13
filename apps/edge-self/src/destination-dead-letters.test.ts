@@ -32,11 +32,10 @@ import {
 	DESTINATIONS_DEAD_LETTER_SUFFIX,
 	DESTINATIONS_DEAD_PREFIX,
 	DESTINATIONS_RETRIES,
-	REPLAY_SUBREQUESTS,
 	replayDestinationDeadLetters,
-	replayDueAt,
 	scrubDestinationDeadLetters,
 } from "./destination-dead-letters.ts";
+import { REPLAY_SUBREQUESTS, replayDueAt } from "./dead-letters.ts";
 import { healthOf } from "./health.ts";
 
 const NOW = Date.parse("2026-11-12T12:00:00.000Z");
@@ -176,6 +175,10 @@ describe("the destinations queue's dead-letter queue, as a deployment is configu
 				?.split(/\n\s*\}/);
 			expect(own?.[0], file).toContain('"max_retries": 100,');
 			expect(own?.[0], file).not.toContain("dead_letter_queue");
+			// With none behind it, a batch the Worker never answered for is tried an hour on, not at once.
+			expect(own?.[0], file).toContain('"retry_delay": 3600,');
+			const ingest = config.split(`"queue": "${name}-ingest-dlq",`)[1]?.split(/\n\s*\}/);
+			expect(ingest?.[0], file).toContain('"retry_delay": 3600,');
 			// Made as the ingest queue's is, kept the 14 days a queue may keep a message.
 			expect(config, file).toContain(
 				`wrangler queues create ${name}${DESTINATIONS_DEAD_LETTER_SUFFIX} --message-retention-period-secs 1209600`,
