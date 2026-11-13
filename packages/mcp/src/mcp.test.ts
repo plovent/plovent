@@ -915,6 +915,18 @@ describe("saved insights and dashboards (API.md §5.28)", () => {
 		).not.toContain("dashboards");
 	});
 
+	it("offers a condition's reach only to a token that may ask questions too, a flag's own to the flags' scope", async () => {
+		const { mcp, issue } = setup({}, { flags: new MemoryFlagStore() });
+		// A server library's key, PostHog's `local_evaluation`: the flags' scope alone.
+		const flagsOnly = await listed(mcp, await issue(["feature_flag:read"]));
+		expect(flagsOnly).toContain("flag_blast_radius");
+		expect(flagsOnly).not.toContain("blast_radius");
+		expect(await listed(mcp, await issue(["query:read"]))).not.toContain("blast_radius");
+		expect(await listed(mcp, await issue(["feature_flag:read", "query:read"]))).toEqual(
+			expect.arrayContaining(["flag_blast_radius", "blast_radius"]),
+		);
+	});
+
 	it("answers as the API does, and sends the overrides as the JSON it reads", async () => {
 		const { mcp, issue } = setup({}, { library });
 		const token = await issue(["dashboard:read"]);

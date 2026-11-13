@@ -945,7 +945,7 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	},
 	blastRadius: {
 		summary:
-			"PostHog's user blast radius: how many people (or a group type's groups) a flag condition's properties match now, of all of them; with `rollout_percentage`, its share too",
+			"PostHog's user blast radius: how many people (or a group type's groups) a flag condition's properties match now, of all of them; with `rollout_percentage`, its share too. A count of people by a condition of the asker's choosing, so it needs `query:read` beside `feature_flag:read`, where PostHog's asks the flags' scope alone",
 		requestBody: { required: true, ...body("BlastRadiusRequest") },
 		responses: {
 			"200": answer("Its reach", "BlastRadius"),

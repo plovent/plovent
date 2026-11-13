@@ -821,6 +821,56 @@ describe.skipIf(!hasDuckDb())("Plovent's own", () => {
 		expect(String(body.detail)).toContain("not counted in a flag of people");
 	});
 
+	it("counts a condition of the asker's choosing only for one who may ask questions too", async () => {
+		const d = await deployment({ persons: tenGroups(10) });
+		const made = await d.call("POST", "/v0/flags", {
+			key: "beta",
+			filters: {
+				version: 2,
+				return_type: "boolean",
+				default_value: false,
+				rules: [
+					{
+						rule_type: "targeted_release",
+						targeting: { properties: [exact("group", ["0", "1"])] },
+						value: true,
+					},
+				],
+			},
+		});
+		expect(made.status, JSON.stringify(made.body)).toBe(201);
+		const token = async (scopes: string[]) => {
+			const issued = await d.call("POST", "/v0/tokens", { label: scopes.join(" "), scopes });
+			expect(issued.status, JSON.stringify(issued.body)).toBe(201);
+			return issued.body.token as string;
+		};
+		const body = { condition: { properties: [exact("group", ["0", "1", "2", "3"])] } };
+		// A server library's key, PostHog's `local_evaluation`: the flags' scope alone. Whether
+		// anyone holds a property is not its to ask, though PostHog's answers it that.
+		const flagsOnly = await token(["feature_flag:read"]);
+		const refused = await d.call("POST", "/v0/blast_radius", body, flagsOnly);
+		expect(refused.status, JSON.stringify(refused.body)).toBe(403);
+		expect(JSON.stringify(refused.body)).toContain("query:read");
+		// A flag someone wrote is the flags' to show, its reach among it.
+		const flags = await d.call("GET", "/v0/flags/beta/blast_radius", undefined, flagsOnly);
+		expect(flags.status, JSON.stringify(flags.body)).toBe(200);
+		expect(flags.body.total).toBe(10);
+		// Nor a question's scope without the flags'.
+		const questions = await d.call("POST", "/v0/blast_radius", body, await token(["query:read"]));
+		expect(questions.status).toBe(403);
+		const both = await d.call(
+			"POST",
+			"/v0/blast_radius",
+			body,
+			await token(["feature_flag:read", "query:read"]),
+		);
+		expect(both.status, JSON.stringify(both.body)).toBe(200);
+		expect({ affected: both.body.affected, total: both.body.total }).toEqual({
+			affected: 4,
+			total: 10,
+		});
+	});
+
 	it("answers a flag's reach rule by rule, and a dry run's before and after", async () => {
 		const d = await deployment({ persons: tenGroups(10) });
 		const made = await d.call("POST", "/v0/flags", {

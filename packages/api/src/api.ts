@@ -1633,15 +1633,20 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		const reach = await blastRadius.flagReach(reachPrepare(a), flag, a.now(), zoneOf(a.env));
 		return json({ key: flag.key, ...reach });
 	},
-	blastRadius: async (a) =>
-		json(
-			await blastRadius.conditionReachOf(
-				await readBody(a.request),
-				reachPrepare(a),
-				a.now(),
-				zoneOf(a.env),
+	// A count of people by any condition asked: a question's scope beside the flags' (`operations.ts`).
+	blastRadius: choosing({
+		read: () => null,
+		scope: () => "query:read",
+		handle: async (a) =>
+			json(
+				await blastRadius.conditionReachOf(
+					await readBody(a.request),
+					reachPrepare(a),
+					a.now(),
+					zoneOf(a.env),
+				),
 			),
-		),
+	}),
 	listApprovals: (a) => approvals.listRequests(approvalsAsked(a)),
 	approval: (a) => approvals.oneRequest(approvalsAsked(a)),
 	approveApproval: choosing({

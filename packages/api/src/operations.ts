@@ -162,7 +162,15 @@ export const OPERATIONS = [
 		path: "/v0/flags/{key}/blast_radius",
 		needs: "feature_flag:read",
 	},
-	{ id: "blastRadius", method: "POST", path: "/v0/blast_radius", needs: "feature_flag:read" },
+	// A condition of the asker's own choosing is a counting question about people, and needs the
+	// scope one needs: with the flags' alone, a server library's key could ask whether anyone
+	// has a given email. PostHog's asks the flags' scope only.
+	{
+		id: "blastRadius",
+		method: "POST",
+		path: "/v0/blast_radius",
+		needs: { scope: "feature_flag:read", and: ["query:read"] },
+	},
 	// The activity record of flags, experiments and cohorts, and putting a change back (§5.45).
 	{ id: "listActivity", method: "GET", path: "/v0/activity", needs: "activity_log:read" },
 	{ id: "activityEntry", method: "GET", path: "/v0/activity/{id}", needs: "activity_log:read" },

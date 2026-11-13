@@ -3239,6 +3239,8 @@ const FLAG_TOOLS: readonly Tool[] = [
 		description:
 			"PostHog's user blast radius: how many people (with `group_type_index`, a group type's groups) a flag condition's properties match now, of all of them, before a flag has it; with `rollout_percentage`, its share too. `condition.properties` are written as a flag rule's `targeting.properties`.",
 		scopes: ["feature_flag:read"],
+		// A count of people by any condition: a question's scope too, as the API asks both.
+		alsoScopes: ["query:read"],
 		feature: "flags",
 		inputSchema: standalone(COMPONENTS.BlastRadiusRequest),
 		outputSchema: answer("BlastRadius"),
