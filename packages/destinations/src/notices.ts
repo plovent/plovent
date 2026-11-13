@@ -23,7 +23,9 @@
  * Where it differs: PostHog's links point into its app, which Plovent does
  * not have, so a notice links only where Plovent serves a page — a change
  * request's approval page. Email is text, never HTML: what an event carries
- * is never markup in an inbox.
+ * is never markup in an inbox. Nor in a channel: Discord and Teams read a
+ * message as Markdown, so each value their texts render is escaped
+ * (`chatTemplate`), and a visitor's `[label](url)` is shown, not linked.
  *
  * A destination made from Discord's, Teams' or email's template that hears
  * exactly one of these events, its message not given, starts with the
@@ -116,6 +118,59 @@ export function emailMessage(spec: NoticeSpec, addresses: readonly string[]) {
 	};
 }
 
+/** A Hog string literal. */
+const hogString = (text: string) => `'${text.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
+
+/** What a chat channel's Markdown makes a link or a mention of, each escaped with a backslash; the backslash first. */
+const CHAT_ESCAPED = ["\\", "[", "]", "<"] as const;
+
+/**
+ * A Hog expression's text as a chat channel shows it, not as it reads it.
+ * Discord and Teams read a message as Markdown, and what an event carries is
+ * whatever a visitor sent — a breakdown's value, an answer's rows, an error's
+ * words — so `[approve here](https://evil.example)` would be a link in the
+ * team's channel, and `<@id>` a mention. A backslash before `[`, `]`, `<`
+ * and a backslash leaves each the character it is; a client that does not
+ * read the escape shows it, and still makes no link of it.
+ */
+function chatText(expression: string): string {
+	let text = `concat(${expression})`;
+	for (const char of CHAT_ESCAPED) {
+		text = `replaceAll(${text}, ${hogString(char)}, ${hogString(`\\${char}`)})`;
+	}
+	return text;
+}
+
+/**
+ * A notice's text for a chat channel: each `{…}` it renders escaped
+ * (`chatText`), the Markdown the notice itself writes left as it is.
+ */
+export function chatTemplate(template: string): string {
+	let out = "";
+	for (let at = 0; at < template.length;) {
+		if (template[at] !== "{") {
+			out += template[at++];
+			continue;
+		}
+		// To its closing brace: past any nested, and any inside a quoted string.
+		let depth = 0;
+		let quote = "";
+		let end = at;
+		for (; end < template.length; end++) {
+			const char = template[end] as string;
+			if (quote !== "") {
+				if (char === "\\") end++;
+				else if (char === quote) quote = "";
+			} else if (char === "'") quote = char;
+			else if (char === "{") depth++;
+			else if (char === "}" && --depth === 0) break;
+		}
+		out += `{${chatText(template.slice(at + 1, end))}}`;
+		at = end + 1;
+	}
+	return out;
+}
+
 /** A destination's inputs for one notice: its message, and where it goes. */
 export function noticeInputs(
 	spec: NoticeSpec,
@@ -126,12 +181,12 @@ export function noticeInputs(
 	if (target.type === "discord") {
 		return {
 			webhookUrl: { value: target.webhook_url },
-			content: { value: spec.discord ?? teamsText(spec) },
+			content: { value: chatTemplate(spec.discord ?? teamsText(spec)) },
 		};
 	}
 	return {
 		webhookUrl: { value: target.webhook_url },
-		text: { value: spec.teams ?? teamsText(spec) },
+		text: { value: chatTemplate(spec.teams ?? teamsText(spec)) },
 	};
 }
 

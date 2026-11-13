@@ -393,6 +393,7 @@ describe("a batch the queue delivers again", () => {
 		const object = new SqlDestinations(nodeSql(), () => NOW);
 		let reports = 0;
 		const flaky = {
+			// oxlint-disable-next-line typescript/no-misused-spread -- its fields alone; each method is bound below
 			...object,
 			admit: object.admit.bind(object),
 			reserve: object.reserve.bind(object),

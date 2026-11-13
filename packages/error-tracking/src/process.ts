@@ -145,6 +145,12 @@ interface Linkable {
 	index: number;
 	item: LinkItem;
 	build: (issueId: string) => Json;
+	/**
+	 * Whether its first exception's stack was sent raw, and so resolved here:
+	 * only then may its top frame say it is the site's own code. One sent
+	 * already resolved says of itself whatever its sender wrote.
+	 */
+	resolvedHere: boolean;
 }
 
 /**
@@ -281,6 +287,7 @@ export async function processExceptions(
 					...releaseOfItem(input.properties),
 				},
 				build: (issueId) => withFingerprint(base, fingerprint, issueId),
+				resolvedHere: sent.exceptions[0]?.stacktrace?.type === "raw",
 			});
 			const occurrence = occurrenceOf(input.properties, input.distinct_id);
 			if (Object.keys(occurrence).length > 0) {
@@ -304,10 +311,13 @@ export async function processExceptions(
 			const properties = one.build(outcome.issueId);
 			const occurredAt = (inputs[one.index] as ExceptionInput).timestamp;
 			// Whether it is the site's own code is asked only of an exception that set something
-			// off: no lookup is made for the rest.
+			// off: no lookup is made for the rest. And only of a stack resolved here, whose frames
+			// are this batch's own work: never of one sent resolved, by its frames' own word.
 			const notices = outcome.notices ?? [];
 			const firstParty =
-				notices.length > 0 ? await firstPartyOf(properties, uploadedOf(ctx.resolver)) : false;
+				notices.length > 0 && one.resolvedHere
+					? await firstPartyOf(properties, uploadedOf(ctx.resolver))
+					: false;
 			const lifecycle = [
 				...(outcome.held ?? []),
 				...notices.map((notice) =>

@@ -5,7 +5,7 @@
  * stored failure stands a day, and a fresh one is cached five minutes in
  * the isolate. A URL's set is fetched, and saved, bytes in R2 and a row in
  * the issues object, so it is fetched once. Parsed sets are kept in the
- * isolate while they fit.
+ * isolate while they fit, ten minutes each, and each project's are its own.
  *
  * A batch's sets are loaded within its budget, where it has one (the urgent
  * errors path's G3): a set still loading when it runs out is let finish
@@ -85,13 +85,37 @@ export const RELEASE_TTL_MS = 60_000;
 export const RESOLVED_FRAME_TTL_MS = 1_800_000;
 export const UNRESOLVED_FRAME_TTL_MS = 300_000;
 
-/** What outlives a batch in the isolate: parsed sets, failures, and frames. */
+/**
+ * How long an isolate keeps a parsed set before it is read again: a set
+ * deleted, or uploaded again under its chunk id, resolves nothing more past it.
+ */
+export const SYMBOL_SET_TTL_MS = 600_000;
+
+/** What an isolate keeps, whichever project's: one budget of bytes and of entries for all. */
+interface Kept {
+	sets: Map<string, { cache: SourceMapCache; until: number }>;
+	setBytes: number;
+	failures: Map<string, { error: JsResolveError; until: number }>;
+	frames: Map<string, { frames: ResolvedFrame[]; until: number }>;
+	releases: Map<string, { release: StoredRelease | null; until: number }>;
+}
+
+/**
+ * What outlives a batch in the isolate: parsed sets, failures, and frames.
+ * Each is its project's own (`of`): a chunk id, a script's URL and a raw
+ * frame's hash are whatever an event says, so one kept for every project
+ * would answer another project's event with this one's source.
+ */
 export class SymbolCaches {
-	private readonly sets = new Map<string, SourceMapCache>();
-	private setBytes = 0;
-	private readonly failures = new Map<string, { error: JsResolveError; until: number }>();
-	private readonly frames = new Map<string, { frames: ResolvedFrame[]; until: number }>();
-	private readonly releases = new Map<string, { release: StoredRelease | null; until: number }>();
+	private kept: Kept = {
+		sets: new Map(),
+		setBytes: 0,
+		failures: new Map(),
+		frames: new Map(),
+		releases: new Map(),
+	};
+	/** Before every key: whose entries these are. */
+	private scope = "";
 	private readonly maxSetBytes: number;
 	private readonly maxFrames: number;
 
@@ -100,69 +124,94 @@ export class SymbolCaches {
 		this.maxFrames = maxFrames;
 	}
 
-	set(key: string): SourceMapCache | undefined {
-		const found = this.sets.get(key);
-		if (found) {
-			// Least recently used last out: a hit moves it to the end.
-			this.sets.delete(key);
-			this.sets.set(key, found);
-		}
-		return found;
+	/**
+	 * These caches as one project's: what is kept through it is read through it
+	 * alone, and the isolate's one budget is shared by every project's.
+	 */
+	of(project: string): SymbolCaches {
+		const own = new SymbolCaches({ maxSetBytes: this.maxSetBytes, maxFrames: this.maxFrames });
+		own.kept = this.kept;
+		own.scope = `${this.scope}${project}\u0000`;
+		return own;
 	}
 
-	keepSet(key: string, cache: SourceMapCache) {
+	set(key: string, now: number): SourceMapCache | undefined {
+		const at = this.scope + key;
+		const found = this.kept.sets.get(at);
+		if (!found) return undefined;
+		this.kept.sets.delete(at);
+		if (found.until <= now) {
+			this.kept.setBytes -= found.cache.bytes;
+			return undefined;
+		}
+		// Least recently used last out: a hit moves it to the end.
+		this.kept.sets.set(at, found);
+		return found.cache;
+	}
+
+	keepSet(key: string, cache: SourceMapCache, now: number) {
 		if (cache.bytes > this.maxSetBytes) return;
-		this.sets.set(key, cache);
-		this.setBytes += cache.bytes;
-		for (const [oldest, kept] of this.sets) {
-			if (this.setBytes <= this.maxSetBytes) break;
-			this.sets.delete(oldest);
-			this.setBytes -= kept.bytes;
+		const at = this.scope + key;
+		// Counted once: each of a batch's frames keeps the set it waited for.
+		const before = this.kept.sets.get(at);
+		if (before) {
+			this.kept.sets.delete(at);
+			this.kept.setBytes -= before.cache.bytes;
+		}
+		this.kept.sets.set(at, { cache, until: now + SYMBOL_SET_TTL_MS });
+		this.kept.setBytes += cache.bytes;
+		for (const [oldest, kept] of this.kept.sets) {
+			if (this.kept.setBytes <= this.maxSetBytes) break;
+			this.kept.sets.delete(oldest);
+			this.kept.setBytes -= kept.cache.bytes;
 		}
 	}
 
 	failure(ref: string, now: number): JsResolveError | undefined {
-		const found = this.failures.get(ref);
+		const at = this.scope + ref;
+		const found = this.kept.failures.get(at);
 		if (found && found.until > now) return found.error;
-		if (found) this.failures.delete(ref);
+		if (found) this.kept.failures.delete(at);
 		return undefined;
 	}
 
 	keepFailure(ref: string, error: JsResolveError, now: number) {
-		if (this.failures.size >= this.maxFrames) this.failures.clear();
-		this.failures.set(ref, { error, until: now + NEGATIVE_TTL_MS });
+		if (this.kept.failures.size >= this.maxFrames) this.kept.failures.clear();
+		this.kept.failures.set(this.scope + ref, { error, until: now + NEGATIVE_TTL_MS });
 	}
 
 	forgetFailure(ref: string) {
-		this.failures.delete(ref);
+		this.kept.failures.delete(this.scope + ref);
 	}
 
 	frame(hash: string, now: number): ResolvedFrame[] | undefined {
-		const found = this.frames.get(hash);
+		const at = this.scope + hash;
+		const found = this.kept.frames.get(at);
 		if (found && found.until > now) return found.frames;
-		if (found) this.frames.delete(hash);
+		if (found) this.kept.frames.delete(at);
 		return undefined;
 	}
 
 	/** A release as last found by `key` (`id:`, `hash:` or `ref:`), null for none; undefined unknown. */
 	release(key: string, now: number): StoredRelease | null | undefined {
-		const found = this.releases.get(key);
+		const at = this.scope + key;
+		const found = this.kept.releases.get(at);
 		if (found && found.until > now) return found.release;
-		if (found) this.releases.delete(key);
+		if (found) this.kept.releases.delete(at);
 		return undefined;
 	}
 
 	keepRelease(key: string, release: StoredRelease | null, now: number) {
-		if (this.releases.size >= this.maxFrames) this.releases.clear();
-		this.releases.set(key, { release, until: now + RELEASE_TTL_MS });
+		if (this.kept.releases.size >= this.maxFrames) this.kept.releases.clear();
+		this.kept.releases.set(this.scope + key, { release, until: now + RELEASE_TTL_MS });
 	}
 
 	keepFrame(hash: string, frames: ResolvedFrame[], until: number) {
-		if (this.frames.size >= this.maxFrames) {
-			const oldest = this.frames.keys().next().value;
-			if (oldest !== undefined) this.frames.delete(oldest);
+		if (this.kept.frames.size >= this.maxFrames) {
+			const oldest = this.kept.frames.keys().next().value;
+			if (oldest !== undefined) this.kept.frames.delete(oldest);
 		}
-		this.frames.set(hash, { frames, until });
+		this.kept.frames.set(this.scope + hash, { frames, until });
 	}
 }
 
@@ -173,6 +222,12 @@ export interface ResolverOptions {
 	/** How scripts and maps are fetched; none fetched without it. */
 	fetch?: FetchContext;
 	caches?: SymbolCaches;
+	/**
+	 * The page the batch came from (`BatchContext.origin`), which `fetch`'s
+	 * guard holds its fetches to: what it held back is kept for that page
+	 * alone, so one page's refusal is never another's.
+	 */
+	origin?: string | null;
 	now?: () => number;
 	/**
 	 * How long the batch waits for its sets, from the resolver's making, and
@@ -248,6 +303,8 @@ export function symbolResolver(options: ResolverOptions): SourceMapResolver & {
 	const budget = options.budget;
 	const deadline = budget ? Date.now() + budget.ms : Number.POSITIVE_INFINITY;
 	const late = new Set<string>();
+	/** Where a URL's fetch held back for this batch's page is kept: apart from the set's own failures. */
+	const heldRef = (url: string) => `held:${options.origin ?? ""}\u0000${url}`;
 
 	/** A set's load, as far as the budget waits: past it, let finish after and kept for the next batch. */
 	async function inBudget(
@@ -268,7 +325,7 @@ export function symbolResolver(options: ResolverOptions): SourceMapResolver & {
 			budget.later(
 				work.then(
 					(cache) => {
-						if (!("kind" in cache)) caches.keepSet(key, cache);
+						if (!("kind" in cache)) caches.keepSet(key, cache, now());
 					},
 					(error: unknown) => console.error("a source map loaded after its batch failed", error),
 				),
@@ -329,9 +386,10 @@ export function symbolResolver(options: ResolverOptions): SourceMapResolver & {
 			},
 		});
 		// Held back by the project's hosts or its hour (API.md §5.22): said on the frame, kept in
-		// the isolate a few minutes, and never stored as the set's failure, so it is tried again.
+		// the isolate a few minutes for the page it was held for, and never stored as the set's
+		// failure, so it is tried again.
 		if (fetched.kind === "held") {
-			caches.keepFailure(url, fetched.error, t);
+			caches.keepFailure(heldRef(url), fetched.error, t);
 			return fetched.error;
 		}
 		if (fetched.kind !== "fetched" && fetched.kind !== "rescued") return fail(fetched);
@@ -405,6 +463,9 @@ export function symbolResolver(options: ResolverOptions): SourceMapResolver & {
 		if (ref.url === undefined) return missingChunk(ref.chunkId ?? "");
 		if (options.savedOnly) return { kind: "pending", ref: ref.url };
 		if (!options.fetch) return { kind: "no_sourcemap", url: ref.url };
+		// Held back for this page lately: not asked of its hosts and its hour again yet.
+		const held = caches.failure(heldRef(ref.url), t);
+		if (held) return held;
 		return fetchAndSave(ref.url);
 	}
 
@@ -425,7 +486,7 @@ export function symbolResolver(options: ResolverOptions): SourceMapResolver & {
 		},
 		async resolve(ref, line0, column): Promise<SourceLocation | JsResolveError> {
 			const key = cacheKey(ref);
-			let cache: SourceMapCache | JsResolveError | undefined = caches.set(key);
+			let cache: SourceMapCache | JsResolveError | undefined = caches.set(key, now());
 			if (!cache) {
 				let pending = loading.get(key);
 				if (!pending) {
@@ -435,7 +496,7 @@ export function symbolResolver(options: ResolverOptions): SourceMapResolver & {
 				const loaded = await inBudget(key, pending);
 				if (loaded === LATE) return { kind: "pending", ref: ref.url ?? ref.chunkId ?? "" };
 				cache = loaded;
-				if (!("kind" in cache)) caches.keepSet(key, cache);
+				if (!("kind" in cache)) caches.keepSet(key, cache, now());
 			}
 			if ("kind" in cache) return cache;
 			return locate(cache, line0, column);

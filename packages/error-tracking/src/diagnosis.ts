@@ -78,6 +78,13 @@ export interface Diagnosis {
 	 */
 	neurons?: number;
 	/**
+	 * Neurons counted against its day as it was claimed, before the model was
+	 * asked (`DIAGNOSIS_RESERVED_NEURONS`): given back as it is written, for
+	 * what it took. In the row of one being written only: never read out of
+	 * the store (`DiagnosisStore.diagnosis`), nor served.
+	 */
+	reserved?: number;
+	/**
 	 * The visitors' ids and sessions the model was shown, kept beside it (not
 	 * in it) so erasing one of them deletes it; never served.
 	 */
@@ -188,6 +195,14 @@ export const DEFAULT_DIAGNOSIS_CONFIG: DiagnosisConfig = {
 
 /** Workers AI's price of a neuron, in dollars: $0.011 a thousand (its pricing page, 2026-11-08). */
 export const USD_PER_NEURON = 0.011 / 1000;
+/**
+ * What a claimed diagnosis counts against its project's day until it is
+ * written: about the most one takes (30,000 tokens read and 8,000 written at
+ * GLM 4.7 Flash's price, 456 neurons). Counted as it is claimed, so diagnoses
+ * claimed together, none yet written, cannot pass `daily_neurons` between
+ * them; what it took is counted in its place when it is written.
+ */
+export const DIAGNOSIS_RESERVED_NEURONS = 500;
 /** The most a project's neurons may be set to a day: a million, $11. */
 export const MAX_DIAGNOSIS_DAILY_NEURONS = 1_000_000;
 
@@ -243,7 +258,7 @@ export type DiagnosisClaim =
 /** Why a diagnosis was not claimed: turned off, written for the incident, being written, past the day's count or its neurons. */
 export type DiagnosisRefusal = "disabled" | "written" | "running" | "over_limit" | "over_neurons";
 
-/** What a project's diagnoses took a UTC day. */
+/** What a project's diagnoses took a UTC day: its neurons with what those being written reserve. */
 export interface DiagnosisDay {
 	diagnoses: number;
 	neurons: number;
@@ -296,13 +311,18 @@ export function claimDiagnosis(
 	}
 	const day = dayOf(now);
 	if (tables.dayCount(day) >= config.daily_limit) return { claimed: false, reason: "over_limit" };
-	if (
-		config.provider === "workers_ai" &&
-		config.daily_neurons !== null &&
-		tables.dayNeurons(day) >= config.daily_neurons
-	) {
+	// One still said to be written is one whose Workflow died: what it reserved goes to
+	// the claim that takes its place, and does not stand in that claim's way.
+	const stale = before?.state === "running" ? before : null;
+	const given = stale?.reserved ?? 0;
+	const givenToday = stale && dayOf(stale.started_at) === day ? given : 0;
+	const metered = config.provider === "workers_ai" && config.daily_neurons !== null;
+	if (metered && tables.dayNeurons(day) - givenToday >= (config.daily_neurons as number)) {
 		return { claimed: false, reason: "over_neurons" };
 	}
+	if (stale && given > 0) tables.addNeurons(dayOf(stale.started_at), -given);
+	const reserved = metered ? DIAGNOSIS_RESERVED_NEURONS : 0;
+	if (reserved > 0) tables.addNeurons(day, reserved);
 	tables.countDay(day);
 	tables.pruneDays(day - DAYS_KEPT * DAY_MS);
 	tables.expire(now - DIAGNOSIS_KEPT_MS);
@@ -319,6 +339,7 @@ export function claimDiagnosis(
 		started_at: now,
 		finished_at: null,
 		cost_usd: null,
+		...(reserved > 0 ? { reserved } : {}),
 	});
 	tables.trim(MAX_DIAGNOSES);
 	return { claimed: true, config };
@@ -332,6 +353,12 @@ export const diagnosisModelOf = (config: DiagnosisConfig): string =>
 const docOf = (diagnosis: Diagnosis): Diagnosis => {
 	const { visitors: _, ...doc } = diagnosis;
 	return doc;
+};
+
+/** A diagnosis as it is read and written: without what its claim reserved, its row's own while it runs. */
+const unreserved = (diagnosis: Diagnosis): Diagnosis => {
+	const { reserved: _, ...read } = diagnosis;
+	return read;
 };
 
 export class MapDiagnosisTables implements DiagnosisTables {
@@ -625,12 +652,22 @@ export function diagnosisStore(
 		finishDiagnosis: async (diagnosis) =>
 			atomically(() => {
 				const kept = tables();
-				if (diagnosis.neurons) kept.addNeurons(dayOf(diagnosis.started_at), diagnosis.neurons);
 				const claimed = kept.diagnosis(diagnosis.issue_id);
-				if (claimed && claimed.started_at !== diagnosis.started_at) return;
-				kept.putDiagnosis(diagnosis);
+				const ours = claimed?.started_at === diagnosis.started_at;
+				// What it took, in place of what its claim reserved, which its row keeps while it is
+				// written; one said twice finds it written and counts nothing more, and one whose
+				// claim another took gave its reserve to that.
+				if (!(ours && claimed?.state !== "running")) {
+					const taken = (diagnosis.neurons ?? 0) - (ours ? (claimed?.reserved ?? 0) : 0);
+					if (taken !== 0) kept.addNeurons(dayOf(diagnosis.started_at), taken);
+				}
+				if (claimed && !ours) return;
+				kept.putDiagnosis(unreserved(diagnosis));
 			}),
-		diagnosis: async (issueId) => tables().diagnosis(issueId),
+		diagnosis: async (issueId) => {
+			const kept = tables().diagnosis(issueId);
+			return kept && unreserved(kept);
+		},
 		diagnosisDay: async (now) => {
 			const kept = tables();
 			const day = dayOf(now);
@@ -652,7 +689,21 @@ export function diagnosisStore(
 	};
 }
 
-const URL_PATTERN = /\b(?:https?|ftp|file|data|javascript):|\bwww\.[a-z0-9-]+\./i;
+/**
+ * Files' extensions that are no top-level domain, which a dotted name before
+ * a slash may end in and be no host: `Next.js/React`.
+ */
+const FILE_EXTENSIONS =
+	"js|jsx|mjs|cjs|ts|tsx|mts|cts|json|css|scss|html?|vue|svelte|astro|rb|go|kt|php|cs";
+/**
+ * A link: a scheme, `www.`, or a bare host with a path (`evil.example/fix`),
+ * a dotted name ending in letters and then a slash, which a chat or an
+ * agent's terminal would open as readily as one with its scheme.
+ */
+const URL_PATTERN = new RegExp(
+	String.raw`\b(?:https?|ftp|file|data|javascript):|\bwww\.[a-z0-9-]+\.|\b(?:[a-z0-9-]+\.)+(?!(?:${FILE_EXTENSIONS})\/)[a-z]{2,}\/`,
+	"i",
+);
 const COMMAND_PATTERN =
 	/(?:^|[\s`$;|&(])(?:curl|wget|rm\s+-|sudo|chmod|chown|bash\s+-c|sh\s+-c|powershell|eval\s*\(|npx\s|pnpm\s+dlx|pip\s+install|npm\s+install)\b/i;
 

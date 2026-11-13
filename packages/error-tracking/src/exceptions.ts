@@ -112,6 +112,8 @@ const DERIVED = [
 	"$exception_proposed_fingerprint",
 	"$exception_fingerprint_record",
 	"$exception_issue_id",
+	// Plovent's own: said only of a stack stored here while its map was loading.
+	"$exception_symbolication",
 ];
 
 /** Properties the parser reads for itself, which leave the passed-through ones. */
@@ -178,6 +180,20 @@ function readMechanism(value: unknown): Mechanism | undefined {
 	return mechanism;
 }
 
+/**
+ * A frame sent already resolved, as it is kept (Plovent's own; cymbal keeps
+ * it whole): without `junk_drawer`, where a frame resolved here keeps its raw
+ * frame, and without the words that say its map is still loading. Both are
+ * this deployment's marks: a stored stack is translated by them where it is
+ * read (`pending.ts`), and an exception is the site's own code by them
+ * (`firstPartyOf`). From a sender they would be whatever it wrote.
+ */
+function sentResolved(frame: Frame): Frame {
+	const { junk_drawer: _junk, ...kept } = frame;
+	if (pendingFrame(kept)) delete kept.resolve_failure;
+	return kept;
+}
+
 function readStacktrace(value: unknown): Stacktrace | undefined {
 	if (value === undefined || value === null) return undefined;
 	const object = map(value, "internally tagged enum Stacktrace");
@@ -185,7 +201,7 @@ function readStacktrace(value: unknown): Stacktrace | undefined {
 	const frames = list(object, "frames");
 	return type === "raw"
 		? { type, frames: frames.map(readRawFrame) }
-		: { type: "resolved", frames: frames.map(readFrame) };
+		: { type: "resolved", frames: frames.map((frame) => sentResolved(readFrame(frame))) };
 }
 
 function readException(value: unknown): Exception {

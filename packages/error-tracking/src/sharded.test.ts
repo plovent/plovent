@@ -7,7 +7,7 @@
  */
 
 import type { FilterNode } from "@plovent/query";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Diagnosis } from "./diagnosis.ts";
 import { uuidV7 } from "./exceptions.ts";
 import {
@@ -22,7 +22,7 @@ import {
 import { drainOutbox, NOTICE_GRACE_MS, NOTICE_KEPT_MS } from "./outbox.ts";
 import type { LinkItem, LinkOutcome } from "./process.ts";
 import { exceptionProcessor } from "./processor.ts";
-import { memoryShardedIssueStore } from "./sharded.ts";
+import { memoryShardedIssueStore, UNSETTLED_CREATED_AN_HOUR } from "./sharded.ts";
 import { issueIdIn, shardName, shardOf, slotOfFingerprint, slotOfIssue } from "./shards.ts";
 import { type IssueStore, memoryIssueStore } from "./store.ts";
 
@@ -211,6 +211,49 @@ describe("an issue's notices, kept in its shard's outbox", () => {
 		expect(kept(store)).toEqual([]);
 	});
 
+	it("said late by their shards where the project's budget could not be asked, never dropped", async () => {
+		// The project's object does not answer: a deploy, a reset, an overload.
+		let down = true;
+		const store = memoryShardedIssueStore({}, SHARDS, undefined, (project) => ({
+			...project,
+			settleNotices: async (asks, now) => {
+				if (down) throw new Error("the project's object did not answer");
+				return project.settleNotices(asks, now);
+			},
+		}));
+		const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+		const [a, b] = apart(2) as [string, string];
+		const linked = await store.link([item(a), item(b)], NOW);
+		// Not said now: its budget was not charged.
+		expect(linked.map((one) => one.created)).toEqual([true, true]);
+		expect(events(linked)).toEqual([[], []]);
+		// Nor let go: each waits in its shard's outbox, and is said a minute on.
+		expect(kept(store)).toHaveLength(2);
+		const sent: Array<{ event: string; properties: Record<string, unknown> }> = [];
+		for (const shard of store.shards) {
+			await drainOutbox(
+				shard.outbox,
+				async (event) => void sent.push(event),
+				NOW + NOTICE_GRACE_MS,
+			);
+		}
+		expect(sent.map((event) => event.event)).toEqual([ISSUE_CREATED, ISSUE_CREATED]);
+		expect(sent[0]?.properties).toMatchObject({ delivered_late: true });
+		expect(kept(store)).toEqual([]);
+
+		// A storm of new issues met meanwhile is still held: so many an hour, the rest let go.
+		const storm = Array.from({ length: UNSETTLED_CREATED_AN_HOUR + 20 }, (_, n) =>
+			item(`storm-${n}`),
+		);
+		await store.link(storm, NOW + 1000);
+		expect(kept(store)).toHaveLength(UNSETTLED_CREATED_AN_HOUR - 2);
+		quiet.mockRestore();
+
+		// Answering again, the budget is asked and charged as before.
+		down = false;
+		expect(events(await store.link([item("after")], NOW + 2000))).toEqual([[ISSUE_CREATED]]);
+	});
+
 	it("sent by their shard where no word came: as the notice says, or as the Worker made it", async () => {
 		const store = memoryShardedIssueStore({}, SHARDS);
 		const [a, b] = apart(2) as [string, string];
@@ -348,7 +391,7 @@ describe("merges and splits across shards", () => {
 			[
 				[a, 0],
 				[b, 1],
-			].sort(),
+			].sort(([one], [other]) => (String(one) < String(other) ? -1 : 1)),
 		);
 		expect(await store.overrides()).toEqual([{ fingerprint: b, issue_id: into }]);
 		// The fingerprint's own shard keeps where it went, and no issue of its own.

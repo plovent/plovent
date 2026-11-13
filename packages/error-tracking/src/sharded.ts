@@ -115,6 +115,13 @@ const ROUTES_KEPT = 10_000;
 /** How long a move waits for another to finish: tries a tenth of a second apart. */
 const MOVE_TRIES = 50;
 const MOVE_WAIT_MS = 100;
+/**
+ * The most issue-created notices an isolate leaves to their shards' outboxes
+ * an hour where the project's budget could not be asked: a tenth of the
+ * budget (`CREATED_NOTICES_PER_HOUR`), so a storm of new issues met while the
+ * project's object does not answer is still held.
+ */
+export const UNSETTLED_CREATED_AN_HOUR = 100;
 
 /**
  * What an isolate learned of a project's issues between calls: the shard of
@@ -128,6 +135,17 @@ const MOVE_WAIT_MS = 100;
 export class ShardMemory {
 	readonly routes = new Map<string, number>();
 	refillAt = 0;
+	/** Issue-created notices left to their outboxes in an hour, the budget not asked. */
+	private unsettled = { hour: 0, count: 0 };
+
+	/** Whether one more issue-created notice may be left unsettled this hour: `UNSETTLED_CREATED_AN_HOUR` at most. */
+	leaveUnsettled(now: number): boolean {
+		const hour = Math.floor(now / 3_600_000);
+		if (this.unsettled.hour !== hour) this.unsettled = { hour, count: 0 };
+		if (this.unsettled.count >= UNSETTLED_CREATED_AN_HOUR) return false;
+		this.unsettled.count++;
+		return true;
+	}
 
 	learn(fingerprint: string, slot: number, own: number): void {
 		if (slot === own) {
@@ -322,9 +340,12 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 	/**
 	 * The batch's notices settled with the project's object: issue-created
 	 * ones its budget refuses taken off, the Worker's occurrences joined to
-	 * the rest. Where it cannot be asked, issue-created notices are taken
-	 * off, as a budget not charged admits none, and the rest go unjoined:
-	 * the links are made, and stand.
+	 * the rest. Where it cannot be asked, issue-created notices are not said
+	 * now, as a budget not charged admits none, and the rest go unjoined: the
+	 * links are made, and stand. Those not said then are not lost: left in
+	 * their shards' outboxes, which say them a minute on (`outbox.ts`), up to
+	 * `UNSETTLED_CREATED_AN_HOUR` an isolate; past that they are let go, as
+	 * ones the budget refuses are.
 	 */
 	async function settle(
 		items: readonly LinkItem[],
@@ -345,14 +366,17 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 			};
 		});
 		let settled: NoticesSettled | null = null;
+		// The budget not asked, which is not the budget spent.
+		let unasked = false;
 		const spent = memory.refillAt > now && asks.every((ask) => !ask.others);
 		if (!spent) {
 			try {
 				settled = await project.settleNotices(asks, now);
 				memory.refillAt = settled.next_at ?? 0;
 			} catch (error) {
+				unasked = true;
 				console.error(
-					"a batch's issue notices were not settled; issue-created ones dropped",
+					"a batch's issue notices were not settled; issue-created ones are said late by their shards",
 					error,
 				);
 			}
@@ -365,7 +389,12 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 			if (asks[k]?.created) {
 				if (admitted > 0) admitted--;
 				else {
-					for (const notice of said) if (notice.event === ISSUE_CREATED) refused.push(notice.id);
+					for (const notice of said) {
+						if (notice.event !== ISSUE_CREATED) continue;
+						// Unasked, it stays in its shard's outbox, to be said late; refused, it is let go.
+						if (unasked && memory.leaveUnsettled(now)) continue;
+						refused.push(notice.id);
+					}
 					said = said.filter((notice) => notice.event !== ISSUE_CREATED);
 				}
 			}
@@ -724,6 +753,8 @@ export function memoryShardedIssueStore(
 	shards = 4,
 	/** Each shard's calls as the store makes them: a test's, to fail one. */
 	reach: (calls: ShardCalls, slot: number) => ShardCalls = (calls) => calls,
+	/** The project's object's calls as the store makes them: a test's, to fail one. */
+	reachProject: (calls: ProjectObject) => ProjectObject = (calls) => calls,
 ): IssueStore & {
 	shards: MemoryShard[];
 	project: { lifecycle: MapLifecycleTables; cloudflare: MapCloudflareTables };
@@ -771,6 +802,10 @@ export function memoryShardedIssueStore(
 		),
 	);
 	const another = () =>
-		shardedIssueStore({ project: own, shard: (slot) => calls[slot] as ShardCalls, shards });
+		shardedIssueStore({
+			project: reachProject(own),
+			shard: (slot) => calls[slot] as ShardCalls,
+			shards,
+		});
 	return { ...another(), shards: kept, project: { lifecycle, cloudflare }, another };
 }

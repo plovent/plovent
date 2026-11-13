@@ -8,10 +8,18 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { FetchContext } from "./fetcher.ts";
-import { PENDING_FAILURE } from "./frames.ts";
+import { PENDING_FAILURE, rawFrameHash, readRawFrame } from "./frames.ts";
 import { pendingTranslator } from "./pending.ts";
 import { processExceptions } from "./process.ts";
-import { frameCache, type SymbolBucket, SymbolCaches, symbolResolver } from "./resolver.ts";
+import { exceptionProcessor } from "./processor.ts";
+import {
+	frameCache,
+	SYMBOL_SET_TTL_MS,
+	type SymbolBucket,
+	SymbolCaches,
+	symbolResolver,
+} from "./resolver.ts";
+import { buildSourceMapCache } from "./smcache.ts";
 import { memoryIssueStore } from "./store.ts";
 import { writeSourceAndMap } from "./symboldata.ts";
 
@@ -653,5 +661,276 @@ describe("the batch's symbolication budget (the urgent errors path's G3)", () =>
 		expect(web.hits).toEqual([`GET ${URL_}`, `GET ${URL_}.map`]);
 		// The stored properties are left as they were.
 		expect(properties.$exception_symbolication).toBe("pending");
+	});
+
+	it("translates no frame whose id is not its own raw frame's hash: none is kept under another's id", async () => {
+		const { store, r2, resolverOf } = setup();
+		// The script's set, saved.
+		await resolverOf().resolve({ url: URL_ }, 0, 10);
+		const victim = await rawFrameHash(
+			readRawFrame({
+				platform: "web:javascript",
+				filename: URL_,
+				function: "t",
+				lineno: 1,
+				colno: 11,
+			}),
+		);
+		// As a table holds one stored before stacks sent resolved lost their marks: a frame
+		// naming another frame's id, and a raw frame of its own choosing.
+		const forged = {
+			$exception_symbolication: "pending",
+			$exception_list: [
+				{
+					type: "Error",
+					value: "wat",
+					stacktrace: {
+						type: "resolved",
+						frames: [
+							{
+								raw_id: `${victim}/0`,
+								mangled_name: "x",
+								in_app: true,
+								lang: "javascript",
+								resolved: false,
+								resolve_failure: `${PENDING_FAILURE}${URL_}`,
+								synthetic: false,
+								suspicious: false,
+								junk_drawer: {
+									raw_frame: { filename: URL_, function: "x", lineno: 1, colno: 10 },
+								},
+							},
+						],
+					},
+				},
+			],
+		};
+		const translate = pendingTranslator({ store, bucket: r2.symbols, now: () => NOW });
+		expect(await translate(forged)).toBe(forged);
+		expect(store.symbols.frames(victim)).toEqual([]);
+	});
+
+	it("keeps none of the deployment's marks on a stack sent already resolved", async () => {
+		const store = memoryIssueStore();
+		const [stored] = await processExceptions(
+			[
+				{
+					uuid: crypto.randomUUID(),
+					timestamp: NOW,
+					properties: {
+						$exception_symbolication: "pending",
+						$exception_list: [
+							{
+								type: "Error",
+								value: "wat",
+								stacktrace: {
+									type: "resolved",
+									frames: [
+										{
+											raw_id: `${"a".repeat(128)}/0`,
+											mangled_name: "x",
+											in_app: true,
+											lang: "javascript",
+											resolved: false,
+											resolve_failure: `${PENDING_FAILURE}${URL_}`,
+											junk_drawer: { raw_frame: { filename: URL_, function: "x" } },
+										},
+									],
+								},
+							},
+						],
+					},
+				},
+			],
+			{
+				rules: [],
+				resolver: { resolve: async () => ({ kind: "token_not_found" }) },
+				link: (items) => store.link(items, NOW),
+				now: NOW,
+			},
+		);
+		const properties = (stored as { properties: Record<string, unknown> }).properties;
+		expect(properties).not.toHaveProperty("$exception_symbolication");
+		const frame = (
+			properties.$exception_list as Array<{ stacktrace: { frames: Record<string, unknown>[] } }>
+		)[0]?.stacktrace.frames[0];
+		expect(frame).toMatchObject({ mangled_name: "x", resolved: false });
+		expect(frame).not.toHaveProperty("junk_drawer");
+		expect(frame).not.toHaveProperty("resolve_failure");
+	});
+});
+
+describe("what an isolate keeps is each project's own", () => {
+	const uploaded = (
+		store: ReturnType<typeof memoryIssueStore>,
+		r2: ReturnType<typeof bucket>,
+		ref: string,
+	) => {
+		const id = "0192d0a8-0000-7000-8000-0000000000f1";
+		store.symbols.putSet({
+			id,
+			ref,
+			storage_key: `symbolsets/${ref}`,
+			content_hash: "hash",
+			failure_reason: null,
+			release_id: null,
+			created_at: NOW,
+			last_used: NOW,
+			upload_token: null,
+			upload_expires: null,
+			upload_length: null,
+			download_token: null,
+			download_expires: null,
+		});
+		r2.objects.set(
+			`symbolsets/${ref}`,
+			writeSourceAndMap({ minifiedSource: SOURCE, sourcemap: MAP }),
+		);
+		return id;
+	};
+
+	it("a chunk id uploaded to one project resolves nothing for another in the same isolate", async () => {
+		const stores = { a: memoryIssueStore(), b: memoryIssueStore() };
+		const r2 = bucket();
+		uploaded(stores.a, r2, "chunk-a");
+		const processor = exceptionProcessor({
+			issues: (project) => stores[project as "a" | "b"],
+			symbols: { bucket: () => r2.symbols },
+			now: () => NOW,
+		});
+		const frameOf = async (project: string, name: string) => {
+			const [one] = await processor.process(project, [
+				{
+					uuid: crypto.randomUUID(),
+					timestamp: NOW,
+					properties: {
+						$exception_list: [
+							{
+								type: "Error",
+								value: "wat",
+								stacktrace: {
+									type: "raw",
+									frames: [
+										{
+											platform: "web:javascript",
+											function: name,
+											lineno: 1,
+											colno: 11,
+											chunk_id: "chunk-a",
+											in_app: true,
+										},
+									],
+								},
+							},
+						],
+					},
+				},
+			]);
+			return (
+				(one as { properties: Record<string, unknown> }).properties.$exception_list as Array<{
+					stacktrace: { frames: Array<Record<string, unknown>> };
+				}>
+			)[0]?.stacktrace.frames[0];
+		};
+		// The project's own exception: its map read, parsed and kept in the isolate, and its frame.
+		expect(await frameOf("a", "t")).toMatchObject({ resolved: true, resolved_name: "abcd" });
+		// Another project naming the same chunk id: the same frame, then one the isolate has not kept.
+		for (const name of ["t", "u"]) {
+			const frame = await frameOf("b", name);
+			expect(frame).toMatchObject({
+				resolved: false,
+				resolve_failure: "No sourcemap uploaded for chunk id: chunk-a",
+			});
+			expect(frame).not.toHaveProperty("resolved_name");
+			expect(frame).not.toHaveProperty("source");
+		}
+		// Nothing of the first project's source is kept for the second to read.
+		expect(stores.b.symbols.allFrames(10).filter((row) => row.resolved || row.context)).toEqual([]);
+		// And the first still reads its own, from the isolate.
+		expect(await frameOf("a", "u")).toMatchObject({ resolved: true, resolved_name: "abcd" });
+	});
+
+	it("one project's caches are not another's: sets, frames, releases and failures", () => {
+		const caches = new SymbolCaches();
+		const [a, b] = [caches.of("a"), caches.of("b")];
+		const set = buildSourceMapCache(SOURCE, MAP);
+		a.keepSet("chunk-id:x", set, NOW);
+		a.keepFrame("hash", [], NOW + 1);
+		a.keepRelease("ref:x", null, NOW);
+		a.keepFailure(URL_, { kind: "no_sourcemap", url: URL_ }, NOW);
+		expect(b.set("chunk-id:x", NOW)).toBeUndefined();
+		expect(b.frame("hash", NOW)).toBeUndefined();
+		expect(b.release("ref:x", NOW)).toBeUndefined();
+		expect(b.failure(URL_, NOW)).toBeUndefined();
+		expect(a.set("chunk-id:x", NOW)).toBe(set);
+		expect(a.frame("hash", NOW)).toEqual([]);
+		expect(a.release("ref:x", NOW)).toBeNull();
+		expect(a.failure(URL_, NOW)).toEqual({ kind: "no_sourcemap", url: URL_ });
+	});
+
+	it("a fetch held back for one page is not held back for another", async () => {
+		const { store, web } = setup();
+		const caches = new SymbolCaches();
+		const from = (origin: string, refused: string | undefined) =>
+			symbolResolver({
+				store,
+				fetch: {
+					...web.fetch,
+					guard: {
+						refuses: () => refused,
+						take: async () => Number.POSITIVE_INFINITY,
+						spent: async () => undefined,
+					},
+				},
+				caches,
+				origin,
+				now: () => NOW,
+			});
+		const held = { kind: "other", message: "Not fetched: not that page's site" };
+		expect(
+			await from("https://elsewhere.example", "not that page's site").resolve({ url: URL_ }, 0, 10),
+		).toEqual(held);
+		// Kept for that page a few minutes: its hosts and its hour are not asked again yet.
+		expect(
+			await from("https://elsewhere.example", undefined).resolve({ url: URL_ }, 0, 10),
+		).toEqual(held);
+		expect(web.hits).toEqual([]);
+		// The site's own page is not answered with it: its map is fetched.
+		expect(
+			await from("https://cdn.example.com", undefined).resolve({ url: URL_ }, 0, 10),
+		).toMatchObject({ line: 1 });
+		expect(web.hits).toEqual([`GET ${URL_}`, `GET ${URL_}.map`]);
+	});
+
+	it("reads a parsed set again past ten minutes, counted once: one deleted resolves nothing more", async () => {
+		const store = memoryIssueStore();
+		const r2 = bucket();
+		const id = uploaded(store, r2, "chunk-a");
+		let at = NOW;
+		const caches = new SymbolCaches();
+		const resolve = () =>
+			symbolResolver({ store, bucket: r2.symbols, caches, now: () => at }).resolve(
+				{ chunkId: "chunk-a" },
+				0,
+				10,
+			);
+		// A batch's frames each keep the set they waited for: its bytes are counted once.
+		const set = buildSourceMapCache(SOURCE, MAP);
+		const small = new SymbolCaches({ maxSetBytes: set.bytes });
+		small.keepSet("x", set, NOW);
+		small.keepSet("x", set, NOW);
+		expect(small.set("x", NOW)).toBe(set);
+
+		expect(await resolve()).toMatchObject({ line: 1 });
+		// Deleted, as `DELETE symbol_sets/{id}` deletes it: its row, and its file.
+		expect(await store.deleteSymbolSet(id)).toBe("symbolsets/chunk-a");
+		r2.objects.delete("symbolsets/chunk-a");
+		at = NOW + SYMBOL_SET_TTL_MS - 1;
+		expect(await resolve()).toMatchObject({ line: 1 });
+		at = NOW + SYMBOL_SET_TTL_MS;
+		expect(await resolve()).toEqual({
+			kind: "other",
+			message: "No sourcemap uploaded for chunk id: chunk-a",
+		});
 	});
 });

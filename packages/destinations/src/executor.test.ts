@@ -15,6 +15,7 @@ import { compileHog } from "@plovent/hog";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HOG_EXAMPLES, HOG_FILTERS_EXAMPLES, HOG_INPUTS_EXAMPLES } from "./examples.fixture.ts";
 import { type ExecutorDeps, executeFetch, executeStep, runInvocation } from "./executor.ts";
+import { attemptFetch, FETCH_MAX_RESPONSE_BYTES } from "./fetch.ts";
 import { EXTEND_OBJECT_KEY } from "./inputs.ts";
 import type {
 	FetchRequest,
@@ -471,6 +472,54 @@ describe("Hog Executor", () => {
 				{ status: 200, body: "Hello, world!" },
 			]);
 			expect(result.execResult).toEqual({ status: 200, body: "Hello, world!" });
+		});
+
+		it("reads a response to its limit and no further, however much is sent", async () => {
+			// A receiver that never stops answering: each chunk 64 KiB of JSON's opening.
+			let sent = 0;
+			const endless = () =>
+				new Response(
+					new ReadableStream<Uint8Array>({
+						pull(controller) {
+							sent += 1;
+							controller.enqueue(new Uint8Array(64 * 1024).fill(0x5b));
+						},
+					}),
+					{ status: 200 },
+				);
+			const request = { url: "https://example.com/test", method: "POST", headers: {} };
+			const read = await attemptFetch(
+				async () => endless(),
+				request,
+				undefined,
+				undefined,
+				100_000,
+			);
+			expect(read).toMatchObject({ status: 200, error: null, cut: true });
+			expect(read.text).toHaveLength(100_000);
+			// Two chunks reach the limit; the stream is cancelled, not read to its end.
+			expect(sent).toBeLessThan(8);
+			// A whole answer within it is as it came.
+			expect(
+				await attemptFetch(async () => new Response("ok"), request, undefined, undefined, 2),
+			).toMatchObject({ text: "ok" });
+			expect(
+				await attemptFetch(async () => new Response(null, { status: 204 }), request),
+			).toMatchObject({ status: 204, text: "" });
+
+			// The function resumes with what was read, as text, and its log says it was cut.
+			const fn = hogFunction();
+			const result = await executeFetch(
+				fn,
+				fetchInvocation(fn, { url: "https://example.com/test", method: "POST" }),
+				deps(async () => endless()),
+			);
+			expect(result.error).toBeUndefined();
+			const body = (result.execResult as { status: number; body: string }).body;
+			expect(body).toHaveLength(FETCH_MAX_RESPONSE_BYTES);
+			expect(result.logs.map((log) => `${log.level} ${log.message}`)).toEqual([
+				`warn The response was longer than ${FETCH_MAX_RESPONSE_BYTES} bytes: read to there, and the rest left unread.`,
+			]);
 		});
 
 		it("handles failure status and retries", async () => {

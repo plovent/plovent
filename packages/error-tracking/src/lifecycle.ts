@@ -1137,6 +1137,10 @@ export function topFrames(properties: Record<string, unknown>): TopFrame[] {
  * the script, not that the site did. A chunk id alone is not enough either:
  * a third-party bundle built with posthog-cli registers its chunks in the
  * same page-wide registry, under ids uploaded to its own project.
+ *
+ * Asked only of a stack resolved here, whose frames are the resolver's own
+ * work (`processExceptions`): a stack sent already resolved is never first
+ * party, as its frames would say of themselves whatever their sender wrote.
  */
 export async function firstPartyOf(
 	properties: Record<string, unknown>,

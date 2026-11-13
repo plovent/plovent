@@ -87,7 +87,7 @@ export function exceptionProcessor(options: ExceptionProcessorOptions) {
 		return gathering;
 	};
 	const now = options.now ?? (() => Date.now());
-	// The isolate's parsed sets, failures and frames, across batches.
+	// The isolate's parsed sets, failures and frames, across batches: each project reads its own.
 	const caches = new SymbolCaches();
 	// A batch's reads of a project's rules, one in flight: its messages start together.
 	const reading = new WeakMap<object, Map<string, Promise<StoredRule[]>>>();
@@ -123,6 +123,8 @@ export function exceptionProcessor(options: ExceptionProcessorOptions) {
 			const store = options.issues(project);
 			const symbols = options.symbols;
 			const guard = symbols?.guard ? await symbols.guard(project, context) : undefined;
+			// The project's own: what an isolate keeps for one never answers another's event.
+			const own = caches.of(project);
 			const resolver = symbols
 				? symbolResolver({
 						store,
@@ -130,7 +132,8 @@ export function exceptionProcessor(options: ExceptionProcessorOptions) {
 						...(symbols.fetch
 							? { fetch: guard ? { ...symbols.fetch, guard } : symbols.fetch }
 							: {}),
-						caches,
+						caches: own,
+						origin: context.origin,
 						now,
 						...(context.waitUntil
 							? {
@@ -150,7 +153,7 @@ export function exceptionProcessor(options: ExceptionProcessorOptions) {
 					: (items) => store.link(items, at),
 				now: at,
 				...(resolver
-					? { frames: frameCache(store, caches, now), symbolSetIdOf: resolver.symbolSetIdOf }
+					? { frames: frameCache(store, own, now), symbolSetIdOf: resolver.symbolSetIdOf }
 					: {}),
 			});
 			return processed.map((one) =>

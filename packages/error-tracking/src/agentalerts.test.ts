@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import { PAYLOADS } from "../../schema/src/injection.fixture.ts";
 import type { CloudflareOccurrenceRow } from "./cloudflare.ts";
 import { newIssueText, type ParsedException } from "./exceptions.ts";
+import type { SourceMapResolver } from "./frames.ts";
 import {
 	DEFAULT_THRESHOLD_CONFIG,
 	firstPartyOf,
@@ -20,7 +21,7 @@ import {
 	MAX_LIFECYCLE_EVENT_BYTES,
 	topFrames,
 } from "./lifecycle.ts";
-import type { LinkItem } from "./process.ts";
+import { type LinkItem, processExceptions } from "./process.ts";
 import { memoryIssueStore, SERVER_JOIN_MS } from "./store.ts";
 
 const at = (text: string) => Date.parse(text);
@@ -333,6 +334,78 @@ describe("first party: the top in-app frame resolved through a set the project u
 		expect(
 			await firstPartyOf(exceptionWith([mapped("chunk-app", "src/a.ts", 1, "a")]), undefined),
 		).toBe(false);
+	});
+
+	it("is never a stack sent already resolved, whatever its frames say of themselves", async () => {
+		const asked: string[] = [];
+		const resolver: SourceMapResolver = {
+			resolve: async () => ({
+				line: 2,
+				column: 4,
+				file: "src/main.ts",
+				scope: { kind: "named", name: "main" },
+			}),
+			uploaded: async (chunkId) => {
+				asked.push(chunkId);
+				return true;
+			},
+		};
+		const processed = async (properties: Record<string, unknown>) => {
+			const [one] = await processExceptions(
+				[{ uuid: crypto.randomUUID(), timestamp: NOW, properties }],
+				{
+					rules: [],
+					resolver,
+					now: NOW,
+					// Every link reaches its threshold: what its event says is what is read here.
+					link: async (items) =>
+						items.map((linked) => ({
+							issueId: linked.newIssueId,
+							suppressed: false,
+							notices: [notice()],
+						})),
+				},
+			);
+			if (one?.kind !== "processed") throw new Error("not processed");
+			return one;
+		};
+		// What anyone holding the project's public key may send: a "resolved" stack naming a chunk
+		// the project uploaded, its source and function whatever they wrote.
+		const forged = await processed(
+			exceptionWith([mapped("chunk-app", "src/auth/session.ts", 41, "whatever its sender wrote")]),
+		);
+		expect(forged.lifecycle?.[0]?.properties.first_party).toBe(false);
+		expect(asked).toEqual([]);
+		// Nor does it keep the raw frame a frame resolved here keeps.
+		expect(JSON.stringify(forged.properties.$exception_list)).not.toContain("junk_drawer");
+		// The same frame sent raw is resolved here, through the map uploaded under its chunk id.
+		const raw = await processed({
+			$exception_list: [
+				{
+					type: "TypeError",
+					value: "boom",
+					stacktrace: {
+						type: "raw",
+						frames: [
+							{
+								platform: "web:javascript",
+								filename: "https://site.test/a.js",
+								function: "t",
+								lineno: 1,
+								colno: 99,
+								chunk_id: "chunk-app",
+								in_app: true,
+							},
+						],
+					},
+				},
+			],
+		});
+		expect(raw.lifecycle?.[0]?.properties).toMatchObject({
+			first_party: true,
+			top_frames: [{ source: "src/main.ts", function: "main", resolved: true }],
+		});
+		expect(asked).toEqual(["chunk-app"]);
 	});
 });
 

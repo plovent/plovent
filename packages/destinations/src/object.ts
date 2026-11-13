@@ -1,7 +1,8 @@
 /**
  * What running a project's destinations leaves behind, in one Durable
  * Object per project: each function's health (`watcher.ts`), the masking
- * counters (`masking.ts`), its logs and its metrics, which PostHog keeps in
+ * counters (`masking.ts`) and what each counted invocation was answered, so a
+ * batch the queue delivers again is answered the same, its logs and its metrics, which PostHog keeps in
  * Redis and in ClickHouse's `log_entries` and `app_metrics2`. Logs and
  * metrics are kept 90 days, metrics in hours. And Plovent's own: the
  * deliveries a function with delivery limits made, kept as long as its
@@ -18,6 +19,7 @@ import { containsText, objectSql } from "@plovent/schema";
 import { retryable } from "cloudflare:durable-objects";
 import { DurableObject } from "cloudflare:workers";
 import { keptLogMessage } from "./logs.ts";
+import { allowedExecutions } from "./masking.ts";
 import type { DeliveryLimits, LogLevel, MetricKind, Timing } from "./types.ts";
 import { MAX_DELIVERY_PERIOD_HOURS } from "./validation.ts";
 import {
@@ -57,6 +59,14 @@ CREATE TABLE IF NOT EXISTS masks (
 	expires_at INTEGER NOT NULL,
 	PRIMARY KEY (function_id, hash)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS mask_admitted (
+	function_id TEXT NOT NULL,
+	invocation_id TEXT NOT NULL,
+	allowed INTEGER NOT NULL,
+	expires_at INTEGER NOT NULL,
+	PRIMARY KEY (function_id, invocation_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS mask_admitted_by_expiry ON mask_admitted (expires_at);
 CREATE TABLE IF NOT EXISTS logs (
 	function_id TEXT NOT NULL,
 	instance_id TEXT NOT NULL,
@@ -122,8 +132,21 @@ export interface MetricRow {
 export interface AdmitRequest {
 	/** The functions whose states are asked for. */
 	states: string[];
-	/** Masking counters to add to: each `increment` invocations of `hash` seen, counted for `ttl` seconds. */
-	masks: { functionId: string; hash: string; ttl: number; increment: number }[];
+	/**
+	 * Masking counters to add to: each `increment` invocations of `hash` seen,
+	 * counted for `ttl` seconds. Where it names them (`invocations`, their ids,
+	 * the same on the queue's retries, in order), each is counted once however
+	 * often its batch is delivered, and answered as it was the first time
+	 * (`Admitted.allowed`), by the masking's `threshold`.
+	 */
+	masks: {
+		functionId: string;
+		hash: string;
+		ttl: number;
+		increment: number;
+		threshold?: number | null;
+		invocations?: string[];
+	}[];
 }
 
 export interface Admitted {
@@ -131,6 +154,8 @@ export interface Admitted {
 	states: Record<string, WatcherFunctionState>;
 	/** Each mask's count after this batch's, in the request's order. */
 	counts: number[];
+	/** Whether each of a mask's `invocations` may run, in their order; none for a mask that named none. */
+	allowed?: boolean[][];
 }
 
 /** A delivery asked for: an invocation about to run, of a function with delivery limits. */
@@ -265,7 +290,9 @@ export class DestinationsState {
 	}
 
 	admit(request: AdmitRequest, now: number): Admitted {
-		const counts = request.masks.map(({ functionId, hash, ttl, increment }) => {
+		const allowed: boolean[][] = [];
+		const counts = request.masks.map((mask) => {
+			const { functionId, hash, ttl, increment, invocations } = mask;
 			const row = this.sql
 				.exec<{ count: number; expires_at: number }>(
 					"SELECT count, expires_at FROM masks WHERE function_id = ? AND hash = ?",
@@ -275,8 +302,17 @@ export class DestinationsState {
 				.toArray()[0];
 			// A counter lives from its first count for its TTL, as a key with `EXPIRE NX`.
 			const live = row && now < row.expires_at;
-			const count = (live ? row.count : 0) + increment;
 			const expiresAt = live ? row.expires_at : now + ttl * 1000;
+			// An invocation counted before, its batch delivered again: its answer then, and no
+			// count now. Counted again it would be past the first of its window, and masked.
+			const answers = new Map<string, boolean | null>();
+			for (const id of invocations ?? []) {
+				if (!answers.has(id)) answers.set(id, this.admittedBefore(functionId, id, now));
+			}
+			const fresh = invocations
+				? [...answers.values()].filter((answer) => answer === null).length
+				: increment;
+			const count = (live ? row.count : 0) + fresh;
 			this.sql.exec(
 				`INSERT INTO masks (function_id, hash, count, expires_at) VALUES (?, ?, ?, ?)
 				 ON CONFLICT (function_id, hash) DO UPDATE SET count = excluded.count, expires_at = excluded.expires_at`,
@@ -285,9 +321,38 @@ export class DestinationsState {
 				count,
 				expiresAt,
 			);
+			// The new ones' answers, the first of them allowed, kept as long as their counter.
+			let left = allowedExecutions(count, fresh, mask.threshold ?? null);
+			for (const [id, answer] of answers) {
+				if (answer !== null) continue;
+				const may = left-- > 0;
+				answers.set(id, may);
+				this.sql.exec(
+					`INSERT INTO mask_admitted (function_id, invocation_id, allowed, expires_at) VALUES (?, ?, ?, ?)
+					 ON CONFLICT (function_id, invocation_id) DO UPDATE SET allowed = excluded.allowed, expires_at = excluded.expires_at`,
+					functionId,
+					id,
+					may ? 1 : 0,
+					expiresAt,
+				);
+			}
+			allowed.push((invocations ?? []).map((id) => answers.get(id) === true));
 			return count;
 		});
-		return { states: this.watcher.effectiveStates(request.states), counts };
+		return { states: this.watcher.effectiveStates(request.states), counts, allowed };
+	}
+
+	/** Whether an invocation was allowed when its mask counted it, while that counter lives; null where it was not counted. */
+	private admittedBefore(functionId: string, invocationId: string, now: number): boolean | null {
+		const row = this.sql
+			.exec<{ allowed: number }>(
+				"SELECT allowed FROM mask_admitted WHERE function_id = ? AND invocation_id = ? AND expires_at > ?",
+				functionId,
+				invocationId,
+				now,
+			)
+			.toArray()[0];
+		return row ? row.allowed === 1 : null;
 	}
 
 	/**
@@ -489,6 +554,7 @@ export class DestinationsState {
 		this.sql.exec("DELETE FROM logs WHERE timestamp < ?", cutoff);
 		this.sql.exec("DELETE FROM metrics WHERE hour < ?", Math.floor(cutoff / HOUR_MS) * HOUR_MS);
 		this.sql.exec("DELETE FROM masks WHERE expires_at <= ?", now);
+		this.sql.exec("DELETE FROM mask_admitted WHERE expires_at <= ?", now);
 		this.sql.exec("DELETE FROM deliveries WHERE at <= ?", now - MAX_LOOK_BACK_MS);
 		this.sql.exec("DELETE FROM sent WHERE at <= ?", now - SENT_KEPT_MS);
 	}

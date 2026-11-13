@@ -42,6 +42,7 @@ export {
 	pendingFrame,
 	PLATFORMS,
 	type RawFrame,
+	rawFrameHash,
 	readRawFrame,
 	resolveFrame,
 	scriptUrl,

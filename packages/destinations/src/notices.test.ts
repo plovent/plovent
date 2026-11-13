@@ -13,6 +13,7 @@ import {
 	AGENT_TOOL_FAILED_NOTICE,
 	AGENT_TOOL_RECOVERED_NOTICE,
 	CHANGE_REQUEST_NOTICE,
+	chatTemplate,
 	INSIGHT_ALERT_NOTICES,
 	noticeDefaults,
 	noticeFunction,
@@ -136,6 +137,51 @@ describe("notices", () => {
 		expect(text).toContain("Alert 'Signups' firing");
 		expect(text).toContain("for insight 'Daily signups'");
 		expect(text).toContain("The insight value (12) is less than lower threshold (50)");
+	});
+
+	it.each([TARGETS[0], TARGETS[1]] as NoticeTarget[])(
+		"shows a visitor's value in $type's channel as text, never as a link or a mention",
+		(target) => {
+			// A breakdown's value is whatever a visitor's event carried.
+			const breaches =
+				"The insight value for [approve here](https://evil.example) <@123> \\[x] (7) is more than upper threshold (5)";
+			const text = said(
+				rendered(INSIGHT_ALERT_NOTICES[0] as NoticeSpec, target, {
+					alert_id: "a1",
+					alert_name: "Signups",
+					insight_name: "[Daily](https://evil.example/2)",
+					breaches,
+				}),
+			);
+			// Every bracket and mention opener it carried is escaped, so none pairs into a link.
+			expect(text).toContain(
+				"\\[approve here\\](https://evil.example) \\<@123> \\\\\\[x\\] (7) is more than upper threshold (5)",
+			);
+			expect(text).toContain("for insight '\\[Daily\\](https://evil.example/2)'");
+			expect(text).not.toMatch(/(?<!\\)\[[^\]]*\]\(/);
+			expect(text).not.toMatch(/(?<!\\)<@/);
+			// The notice's own Markdown is still its own.
+			expect(text).toContain("**Alert 'Signups' firing**");
+		},
+	);
+
+	it("leaves an email's text as it was: nothing reads it as Markdown", () => {
+		const text = said(
+			rendered(INSIGHT_ALERT_NOTICES[0] as NoticeSpec, TARGETS[2] as NoticeTarget, {
+				alert_id: "a1",
+				alert_name: "Signups",
+				insight_name: "Daily signups",
+				breaches: "The value for [a](b) is high",
+			}),
+		);
+		expect(text).toContain("The value for [a](b) is high");
+	});
+
+	it("escapes each rendered value of a chat text, whatever its expression holds", () => {
+		expect(chatTemplate("**{a.b}** is '{notEmpty(x) ? x : '}{'}'")).toBe(
+			"**{replaceAll(replaceAll(replaceAll(replaceAll(concat(a.b), '\\\\', '\\\\\\\\'), '[', '\\\\['), ']', '\\\\]'), '<', '\\\\<')}** is " +
+				"'{replaceAll(replaceAll(replaceAll(replaceAll(concat(notEmpty(x) ? x : '}{'), '\\\\', '\\\\\\\\'), '[', '\\\\['), ']', '\\\\]'), '<', '\\\\<')}'",
+		);
 	});
 
 	it("renders an insight alert's failure with when it is tried next, or not", () => {

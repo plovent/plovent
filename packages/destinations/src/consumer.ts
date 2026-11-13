@@ -9,7 +9,9 @@
  * and what the runs logged, counted and cost reported to the project's
  * object.
  *
- * A project whose batch fails as a whole is retried by the queue; one
+ * A project whose batch fails as a whole is retried by the queue, after a
+ * wait that doubles (`retryDelaySeconds`); its masking counts each invocation
+ * once, so one delivered again is answered as it was. One
  * invocation's failure is that invocation's, logged and counted. A coding
  * agent's alert, whose start has no idempotency key at Claude Code or Devin,
  * is marked in the object as it is sent and not sent again on a retry.
@@ -54,8 +56,19 @@ import { WatcherState } from "./watcher.ts";
 /** A queue's message, as a consumer is handed it. */
 export interface QueuedMessage {
 	readonly body: unknown;
+	/** How often it has been delivered, this time among them: Queues' `attempts`, 1 the first time. */
+	readonly attempts?: number;
 	ack(): void;
-	retry(): void;
+	retry(options?: { delaySeconds?: number }): void;
+}
+
+/**
+ * Seconds before a message's next try: doubling from 30, at most 15 minutes,
+ * so the consumer's 3 retries span three and a half minutes of a project's
+ * objects not answering, where tries at once would all meet the same failure.
+ */
+export function retryDelaySeconds(attempts = 1): number {
+	return Math.min(900, 30 * 2 ** Math.max(0, attempts - 1));
 }
 
 /**
@@ -302,7 +315,15 @@ async function consumeProject(
 	const deferred = new Set<InvocationMessage>();
 	const masks = new Map<
 		string,
-		{ functionId: string; hash: string; ttl: number; increment: number; threshold: number | null }
+		{
+			functionId: string;
+			hash: string;
+			ttl: number;
+			increment: number;
+			threshold: number | null;
+			/** Its invocations' ids, in order: counted once each, however often the queue delivers them. */
+			invocations: string[];
+		}
 	>();
 	for (const message of invocations) {
 		// Deleted or turned off since it was matched: nothing to run.
@@ -340,8 +361,10 @@ async function consumeProject(
 					ttl: maskTtl(fn.masking),
 					increment: 0,
 					threshold: fn.masking.threshold,
+					invocations: [],
 				};
 				mask.increment++;
+				mask.invocations.push(item.message.id);
 				masks.set(key, mask);
 				item.mask = { key, threshold: fn.masking.threshold };
 			}
@@ -359,6 +382,8 @@ async function consumeProject(
 						hash: mask.hash,
 						ttl: mask.ttl,
 						increment: mask.increment,
+						threshold: mask.threshold,
+						invocations: mask.invocations,
 					})),
 				})
 			: { states: {}, counts: [] };
@@ -368,6 +393,15 @@ async function consumeProject(
 			allowedExecutions(admitted.counts[index] ?? 0, mask.increment, mask.threshold),
 		]),
 	);
+	// Each invocation's own answer, where the object gives one: the same on every delivery of
+	// its batch, so one counted and not yet sent is not masked by its own count on a retry.
+	const answered = new Map<string, boolean>();
+	for (const [index, [key, mask]] of asked.entries()) {
+		const given = admitted.allowed?.[index];
+		if (given?.length !== mask.invocations.length) continue;
+		for (const [k, id] of mask.invocations.entries())
+			answered.set(`${key}:${id}`, given[k] === true);
+	}
 
 	const admittedRuns: Prepared[] = [];
 	for (const item of prepared) {
@@ -377,8 +411,9 @@ async function consumeProject(
 			continue;
 		}
 		if (item.mask) {
+			const answer = answered.get(`${item.mask.key}:${item.message.id}`);
 			const left = allowance.get(item.mask.key) ?? 0;
-			if (left <= 0) {
+			if (answer === undefined ? left <= 0 : !answer) {
 				count(item.fn.id, "other", "masked");
 				continue;
 			}
@@ -543,7 +578,9 @@ export async function consume(
 					"destination invocations not run",
 					error instanceof Error ? error.message : error,
 				);
-				for (const message of batch) message.retry();
+				for (const message of batch) {
+					message.retry({ delaySeconds: retryDelaySeconds(message.attempts) });
+				}
 			}
 		}),
 	);

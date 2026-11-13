@@ -10,6 +10,7 @@ import {
 	DEFAULT_DIAGNOSIS_MODEL,
 	type Diagnosis,
 	DIAGNOSIS_KEPT_MS,
+	DIAGNOSIS_RESERVED_NEURONS,
 	DIAGNOSIS_RUNNING_MS,
 	DIAGNOSIS_SCHEMA,
 	safeSummary,
@@ -271,7 +272,11 @@ describe.each(stores)("a project's diagnoses' neurons, in %s", (_, make) => {
 			finished_at: NOW,
 			neurons: 45,
 		});
-		expect(await store.diagnosisDay(NOW)).toEqual({ diagnoses: 3, neurons: 105 });
+		// What the two took, and what the claim still being written reserves.
+		expect(await store.diagnosisDay(NOW)).toEqual({
+			diagnoses: 3,
+			neurons: 105 + DIAGNOSIS_RESERVED_NEURONS,
+		});
 		expect(await store.claimDiagnosis(ask("c"), NOW)).toEqual({
 			claimed: false,
 			reason: "over_neurons",
@@ -282,6 +287,49 @@ describe.each(stores)("a project's diagnoses' neurons, in %s", (_, make) => {
 		expect(await store.claimDiagnosis(ask("d"), NOW)).toMatchObject({ claimed: true });
 		await store.updateDiagnosisConfig({ provider: "workers_ai", daily_neurons: null });
 		expect(await store.claimDiagnosis(ask("e"), NOW)).toMatchObject({ claimed: true });
+	});
+
+	it("reserves a claim's neurons until it is written, so a burst cannot pass the day's between them", async () => {
+		const store = make();
+		const ask = (issue: string) => ({
+			issue_id: issue,
+			incident_id: null,
+			by: "incident" as const,
+		});
+		// 2,500 a day unless set: five claimed at once, none written yet, and no sixth.
+		const burst = await Promise.all(
+			["a", "b", "c", "d", "e", "f", "g"].map((issue) => store.claimDiagnosis(ask(issue), NOW)),
+		);
+		expect(burst.map((claim) => claim.claimed)).toEqual([
+			true,
+			true,
+			true,
+			true,
+			true,
+			false,
+			false,
+		]);
+		expect(burst[5]).toEqual({ claimed: false, reason: "over_neurons" });
+		expect(await store.diagnosisDay(NOW)).toEqual({
+			diagnoses: 5,
+			neurons: 5 * DIAGNOSIS_RESERVED_NEURONS,
+		});
+		// Written, one counts what it took, once; what it reserved is its row's, never read out.
+		const a = (await store.diagnosis("a")) as Diagnosis;
+		expect(a).not.toHaveProperty("reserved");
+		const written = { ...a, state: "ready" as const, summary, finished_at: NOW, neurons: 150 };
+		await store.finishDiagnosis(written);
+		await store.finishDiagnosis(written);
+		expect(await store.diagnosis("a")).not.toHaveProperty("reserved");
+		expect(await store.diagnosisDay(NOW)).toEqual({
+			diagnoses: 5,
+			neurons: 4 * DIAGNOSIS_RESERVED_NEURONS + 150,
+		});
+		// So the day has room for another; one that failed before its model ran gives all of its back.
+		expect(await store.claimDiagnosis(ask("f"), NOW)).toMatchObject({ claimed: true });
+		const b = (await store.diagnosis("b")) as Diagnosis;
+		await store.finishDiagnosis({ ...b, state: "failed", reason: "unreached", finished_at: NOW });
+		expect((await store.diagnosisDay(NOW)).neurons).toBe(4 * DIAGNOSIS_RESERVED_NEURONS + 150);
 	});
 });
 
@@ -298,9 +346,16 @@ describe("what a model wrote, before it is kept", () => {
 			false,
 		);
 		expect(safeSummary({ ...summary, likely_cause: "Likely `rm -rf` in the build" })).toBe(false);
-		// A file and line, a path and a function are no links.
+		// A bare host with a path is a link too, without its scheme.
+		for (const bare of ["Apply the patch at evil.io/x", "See docs.evil.example/fix first"]) {
+			expect(safeSummary({ ...summary, suggested_next_step: bare })).toBe(false);
+		}
+		// A file and line, a path and a function are no links; nor a file's name before a slash.
 		expect(
 			safeSummary({ ...summary, what_happened: "src/checkout.ts:42 in submitOrder on /cart" }),
+		).toBe(true);
+		expect(
+			safeSummary({ ...summary, what_happened: "A Next.js/React page threw in utils.test.ts/…" }),
 		).toBe(true);
 	});
 

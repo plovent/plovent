@@ -21,6 +21,44 @@ describe("the destinations object", () => {
 		expect(state.admit({ states: [], masks: [mask] }, NOW + 60_000).counts).toEqual([2]);
 	});
 
+	it("counts a mask's invocation once, and answers it the same when its batch is delivered again", () => {
+		const state = tables();
+		const mask = { functionId: "f", hash: "h", ttl: 60, increment: 2, threshold: null };
+		const first = { ...mask, invocations: ["a", "b"] };
+		expect(state.admit({ states: [], masks: [first] }, NOW)).toMatchObject({
+			counts: [2],
+			allowed: [[true, false]],
+		});
+		// Delivered again, one more with them: the two counted are answered as they were.
+		const again = { ...mask, increment: 3, invocations: ["a", "b", "c"] };
+		expect(state.admit({ states: [], masks: [again] }, NOW + 1000)).toMatchObject({
+			counts: [3],
+			allowed: [[true, false, false]],
+		});
+		// With a threshold, as many of a batch as cross it, its first ones: the same again.
+		const every = { functionId: "g", hash: "h", ttl: 60, increment: 5, threshold: 2 };
+		const batch = { ...every, invocations: ["a", "b", "c", "d", "e"] };
+		expect(state.admit({ states: [], masks: [batch] }, NOW).allowed).toEqual([
+			[true, true, true, false, false],
+		]);
+		expect(state.admit({ states: [], masks: [batch] }, NOW + 1000)).toMatchObject({
+			counts: [5],
+			allowed: [[true, true, true, false, false]],
+		});
+		// Past its window a counter starts again, and what it answered is forgotten with it.
+		expect(
+			state.admit(
+				{ states: [], masks: [{ ...first, increment: 1, invocations: ["b"] }] },
+				NOW + 60_000,
+			),
+		).toMatchObject({ counts: [1], allowed: [[true]] });
+		// A mask that names no invocations is counted as it always was.
+		expect(state.admit({ states: [], masks: [{ ...mask, hash: "plain" }] }, NOW)).toMatchObject({
+			counts: [2],
+			allowed: [[]],
+		});
+	});
+
 	it("reads states as effective, healthy where nothing is kept", () => {
 		const state = tables();
 		state.setStatus("forced", WatcherState.forcefully_disabled);

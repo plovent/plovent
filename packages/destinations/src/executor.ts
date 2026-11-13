@@ -20,6 +20,7 @@ import {
 	type Fetcher,
 	fetchErrorDetail,
 	fetchRequest,
+	FETCH_MAX_RESPONSE_BYTES,
 	FETCH_RETRIES,
 	inputValue,
 	isNonFailureStatus,
@@ -347,6 +348,12 @@ export async function executeFetch(
 	result.invocation.timings.push({ kind: "async_function", duration_ms: fetched.durationMs });
 	result.invocation.attempts = invocation.attempts + 1;
 	const attempts = result.invocation.attempts;
+	if (fetched.cut) {
+		addLog(
+			"warn",
+			`The response was longer than ${FETCH_MAX_RESPONSE_BYTES} bytes: read to there, and the rest left unread.`,
+		);
+	}
 
 	if (fetched.status === null || fetched.status >= 400) {
 		const schema = fn.inputs_schema.find((item) => item.type === "non_failure_status_codes");

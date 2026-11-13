@@ -7,7 +7,7 @@
 
 import type { Event } from "@plovent/schema";
 import { describe, expect, it } from "vitest";
-import { type QueuedMessage, consume, testInvocation } from "./consumer.ts";
+import { type QueuedMessage, consume, retryDelaySeconds, testInvocation } from "./consumer.ts";
 import { type DestinationMessage, destinationDispatcher, matchEvents } from "./dispatch.ts";
 import type { FilterContext } from "./filters.ts";
 import { saveHogFunction, type StoredHogFunction } from "./hogfunction.ts";
@@ -92,15 +92,21 @@ const WEBHOOK = {
 	inputs: { url: { value: "https://hooks.example.com/{event.event}" }, token: { value: "s3cret" } },
 };
 
-function queued(messages: DestinationMessage[]) {
+function queued(messages: DestinationMessage[], attempts = 1) {
 	const acked: number[] = [];
 	const retried: number[] = [];
+	/** The wait each retry asked for, in seconds. */
+	const delays: Array<number | undefined> = [];
 	const batch: QueuedMessage[] = messages.map((body, index) => ({
 		body: structuredClone(body),
+		attempts,
 		ack: () => acked.push(index),
-		retry: () => retried.push(index),
+		retry: (options) => {
+			retried.push(index);
+			delays.push(options?.delaySeconds);
+		},
 	}));
-	return { batch, acked, retried };
+	return { batch, acked, retried, delays };
 }
 
 describe("matching events at ingest", () => {
@@ -210,6 +216,40 @@ describe("matching events at ingest", () => {
 			kind: "invocation",
 			spilled: expect.stringMatching(/^destinations\/spill\/p\//),
 		});
+		expect(spilled.size).toBe(1);
+	});
+
+	it("sizes messages in bytes, as the queue does: text that is more bytes than characters still fits its batch", async () => {
+		const fn = await destination({ ...WEBHOOK, filters: {} });
+		const sent: DestinationMessage[][] = [];
+		const spilled = new Map<string, string>();
+		let waiting: Promise<unknown> = Promise.resolve();
+		const dispatcher = destinationDispatcher({
+			definitions: async () => ({ destinations: [fn], groupTypes: {} }),
+			send: async (messages) => void sent.push(messages),
+			spill: async (key, body) => void spilled.set(key, body),
+			waitUntil: (promise) => {
+				waiting = promise;
+			},
+			project: () => ({ name: "p", siteUrl: "https://plovent.example" }),
+			now: () => NOW,
+		});
+		const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
+		// Each about 45,000 characters and 90,000 bytes; the last 70,000 characters, 140,000 bytes.
+		const text = (id: string, characters: number) =>
+			event({ event_id: id, properties: JSON.stringify({ text: "é".repeat(characters) }) });
+		dispatcher.dispatch("p", [
+			text("a", 45_000),
+			text("b", 45_000),
+			text("c", 45_000),
+			text("d", 70_000),
+		]);
+		await waiting;
+		// No batch past the queue's 256 KB, where three counted by characters would have gone as one.
+		expect(sent.map((batch) => batch.length)).toEqual([2, 2]);
+		for (const batch of sent) expect(bytes(batch)).toBeLessThan(256_000);
+		// And one past a message's 128 KB in bytes goes through R2, though under it in characters.
+		for (const message of sent.flat()) expect(bytes(message)).toBeLessThan(128_000);
 		expect(spilled.size).toBe(1);
 	});
 });
@@ -333,6 +373,57 @@ describe("consuming the queue", () => {
 		expect(totals).toMatchObject({ masked: 1, triggered: 2, succeeded: 2 });
 	});
 
+	it("answers a batch delivered again as the first time: one counted and not yet sent is not masked", async () => {
+		const fn = await destination({
+			...WEBHOOK,
+			masking: { ttl: 60, threshold: null, hash: "{person.id}" },
+			delivery_limits: { per_day: 10, per_subject: null },
+		});
+		const { object, fetched } = await setup([fn]);
+		const messages = matched([fn], [event(), event({ event_id: "e2" })]);
+		// The first delivery fails between its masks' counts and its runs.
+		let down = true;
+		const deps = {
+			functions: async () => [fn],
+			box: await secretBox(KEY),
+			destinations: () => ({
+				admit: object.admit.bind(object),
+				reserve: async (asks: Parameters<SqlDestinations["reserve"]>[0]) => {
+					if (down) throw new Error("down");
+					return object.reserve(asks);
+				},
+				sent: object.sent.bind(object),
+				markSent: object.markSent.bind(object),
+				report: object.report.bind(object),
+				statuses: object.statuses.bind(object),
+				setStatus: object.setStatus.bind(object),
+				logs: object.logs.bind(object),
+				metrics: object.metrics.bind(object),
+			}),
+			fetch: async (url: string, init?: RequestInit) => {
+				fetched.push({ url, init });
+				return new Response("{}", { status: 200 });
+			},
+			now: () => NOW,
+			wait: async () => undefined,
+			random: () => 0,
+		};
+		const first = queued(messages);
+		await consume(first.batch, deps);
+		expect(first.retried).toEqual([0, 1, 2]);
+		expect(fetched).toHaveLength(0);
+		down = false;
+		const again = queued(messages, 2);
+		await consume(again.batch, deps);
+		expect(again.acked).toEqual([0, 1, 2]);
+		// The first of its window is sent, as it would have been; the second is masked, once.
+		expect(fetched).toHaveLength(1);
+		const totals = Object.fromEntries(
+			object.state.metrics(fn.id, { breakdownBy: "name" }).map((row) => [row.breakdown, row.count]),
+		);
+		expect(totals).toMatchObject({ masked: 1, triggered: 1, succeeded: 1 });
+	});
+
 	it("retries a failing request, and counts the run failed after the last try", async () => {
 		const fn = await destination(WEBHOOK);
 		const { object, fetched, run } = await setup([fn], () => new Response("down", { status: 503 }));
@@ -353,9 +444,10 @@ describe("consuming the queue", () => {
 		expect(acked).toEqual([0, 1]);
 	});
 
-	it("retries the project's messages when its object fails", async () => {
+	it("retries the project's messages when its object fails, after a wait that doubles", async () => {
 		const fn = await destination(WEBHOOK);
-		const { batch, acked, retried } = queued(matched([fn]));
+		expect([1, 2, 3, 4, 9].map(retryDelaySeconds)).toEqual([30, 60, 120, 240, 900]);
+		const { batch, acked, retried, delays } = queued(matched([fn]), 2);
 		await consume(batch, {
 			functions: async () => [fn],
 			box: await secretBox(KEY),
@@ -376,6 +468,8 @@ describe("consuming the queue", () => {
 		});
 		expect(acked).toEqual([]);
 		expect(retried).toEqual([0, 1]);
+		// Their second delivery: a minute before the third.
+		expect(delays).toEqual([60, 60]);
 	});
 });
 

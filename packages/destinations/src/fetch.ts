@@ -4,7 +4,8 @@
  * request refused where it names no public HTTP host
  * (`common/utils/request.ts`), signed per Standard Webhooks
  * (`utils/standard-webhooks.ts`), sent with a 3-second limit and no redirects
- * followed, and its failure judged worth another attempt or not
+ * followed, its answer read to 1 MiB (Plovent's own limit: PostHog reads it
+ * whole), and its failure judged worth another attempt or not
  * (`utils/cdp-fetch.ts`, `services/hog-executor-async.service.ts`); or,
  * with Plovent's own `'retry': false`, sent once.
  *
@@ -358,15 +359,58 @@ export function backoffMs(attempt: number, random: () => number = Math.random): 
 	);
 }
 
+/**
+ * The most of a response's body a function is given: 1 MiB, the rest never
+ * read. Plovent's own: PostHog's CDP reads a response whole, in Node, where
+ * here one of any size, read whole and parsed, would take the consumer's
+ * memory and its batch, every project's in it, with it.
+ */
+export const FETCH_MAX_RESPONSE_BYTES = 1024 * 1024;
+
 export interface Fetched {
 	status: number | null;
 	text: string | null;
 	error: Error | null;
 	durationMs: number;
+	/** Set where the body was longer than the limit, and cut there. */
+	cut?: true;
 }
 
 /** The platform's fetch, as the executor calls it: tests give their own. */
 export type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
+
+/** A response's body as text, read as it streams and cut at `max` bytes: what is past them is never read. */
+export async function limitedText(
+	response: Response,
+	max: number,
+): Promise<{ text: string; cut: boolean }> {
+	const reader = response.body?.getReader();
+	if (!reader) return { text: "", cut: false };
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	let cut = false;
+	for (;;) {
+		const read = await reader.read();
+		if (read.done) break;
+		const room = max - total;
+		if (read.value.length > room) {
+			chunks.push(read.value.subarray(0, room));
+			total = max;
+			cut = true;
+			await reader.cancel().catch(() => undefined);
+			break;
+		}
+		chunks.push(read.value);
+		total += read.value.length;
+	}
+	const all = new Uint8Array(total);
+	let at = 0;
+	for (const chunk of chunks) {
+		all.set(chunk, at);
+		at += chunk.length;
+	}
+	return { text: new TextDecoder().decode(all), cut };
+}
 
 /** One attempt: refused, failed, or answered (`cdpTrackedFetch`). */
 export async function attemptFetch(
@@ -374,6 +418,7 @@ export async function attemptFetch(
 	request: { url: string; method: string; headers: Record<string, string>; body?: string },
 	clock: () => number = () => performance.now(),
 	timeoutMs = FETCH_TIMEOUT_MS,
+	maxResponseBytes = FETCH_MAX_RESPONSE_BYTES,
 ): Promise<Fetched> {
 	const start = clock();
 	try {
@@ -385,8 +430,14 @@ export async function attemptFetch(
 			redirect: "manual",
 			signal: AbortSignal.timeout(timeoutMs),
 		});
-		const text = await response.text();
-		return { status: response.status, text, error: null, durationMs: clock() - start };
+		const { text, cut } = await limitedText(response, maxResponseBytes);
+		return {
+			status: response.status,
+			text,
+			error: null,
+			durationMs: clock() - start,
+			...(cut ? { cut } : {}),
+		};
 	} catch (error) {
 		return {
 			status: null,

@@ -10,6 +10,11 @@
  * translated, as it would have been stored, and says so
  * (`$exception_symbolication: "translated"`). Nothing is fetched here: a
  * script whose map is not saved yet stays pending.
+ *
+ * Only the deployment's own pending frames are translated, and kept: a stack
+ * sent already resolved loses the mark and its `junk_drawer` as it is read
+ * (`exceptions.ts`), and a frame is translated only where its id is the hash
+ * of the raw frame it keeps, so none is kept under another frame's id.
  */
 
 import {
@@ -17,6 +22,7 @@ import {
 	frameSymbolRef,
 	PENDING_FAILURE,
 	type RawFrame,
+	rawFrameHash,
 	readRawFrame,
 	resolveFrame,
 } from "./frames.ts";
@@ -76,7 +82,7 @@ export function pendingTranslator(
 	return async (properties) => {
 		const list = properties.$exception_list;
 		if (!Array.isArray(list)) return properties;
-		const work: Array<{ at: [number, number]; hash: string; raw: RawFrame }> = [];
+		const marked: Array<{ at: [number, number]; hash: string; raw: RawFrame }> = [];
 		list.forEach((exception, e) => {
 			const stack = isRecord(exception) ? exception.stacktrace : undefined;
 			if (!isRecord(stack) || stack.type !== "resolved" || !Array.isArray(stack.frames)) return;
@@ -84,9 +90,16 @@ export function pendingTranslator(
 				if (!isRecord(frame) || !pending(frame) || typeof frame.raw_id !== "string") return;
 				const raw = rawOf(frame);
 				const hash = frame.raw_id.split("/")[0];
-				if (raw && hash) work.push({ at: [e, f], hash, raw });
+				if (raw && hash) marked.push({ at: [e, f], hash, raw });
 			});
 		});
+		// Only a frame whose id is its own raw frame's hash, as every frame resolved here is
+		// named: one naming another frame's id would be kept, resolved, as that frame.
+		const work = (
+			await Promise.all(
+				marked.map(async (one) => ((await rawFrameHash(one.raw)) === one.hash ? [one] : [])),
+			)
+		).flat();
 		if (work.length === 0) return properties;
 
 		const frames = frameCache(options.store, caches, now);

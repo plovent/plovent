@@ -51,6 +51,10 @@ export const MAX_MESSAGE_BYTES = 120_000;
 const BATCH_MESSAGES = 100;
 const BATCH_BYTES = 240_000;
 
+/** A message's size as the queue counts it: its JSON in UTF-8 bytes, not characters. */
+const bytesOf = (message: unknown): number =>
+	new TextEncoder().encode(JSON.stringify(message)).length;
+
 export interface DispatchDeps {
 	/** The project's functions that run, and its group types, from the definitions copy. */
 	definitions(
@@ -80,7 +84,7 @@ export async function sendAll(
 	let batch: DestinationMessage[] = [];
 	let bytes = 0;
 	for (const message of messages) {
-		const size = JSON.stringify(message).length;
+		const size = bytesOf(message);
 		if (batch.length > 0 && (batch.length >= BATCH_MESSAGES || bytes + size > BATCH_BYTES)) {
 			await send(batch);
 			batch = [];
@@ -238,7 +242,7 @@ export async function queueable(
 	const messages: DestinationMessage[] = [];
 	const queued: InvocationMessage[] = [];
 	for (const invocation of matched.invocations) {
-		const size = JSON.stringify(invocation).length;
+		const size = bytesOf(invocation);
 		if (size <= MAX_MESSAGE_BYTES) {
 			messages.push(invocation);
 			queued.push(invocation);
