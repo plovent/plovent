@@ -697,6 +697,17 @@ export const PENDING_FAILURE = "Source map still loading for: ";
 export const pendingFrame = (frame: Pick<Frame, "resolve_failure">): boolean =>
 	frame.resolve_failure?.startsWith(PENDING_FAILURE) === true;
 
+/** How a frame whose map's fetch was held back, by the project's hosts or its hour, says so (`fetcher.ts`). */
+export const HELD_FAILURE = "Not fetched: ";
+
+/**
+ * Whether a frame was left minified because its map's fetch was held back:
+ * kept nowhere, as one pending is. What held it back was that request's, the
+ * page it came from or the hour it came in, and is not the next request's.
+ */
+export const heldFrame = (frame: Pick<Frame, "resolve_failure">): boolean =>
+	frame.resolve_failure?.startsWith(HELD_FAILURE) === true;
+
 const jsErrorMessage = (
 	error: JsResolveError,
 	frame: { function: string; line: number; column: number },

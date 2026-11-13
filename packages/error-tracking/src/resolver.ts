@@ -433,6 +433,13 @@ export function symbolResolver(options: ResolverOptions): SourceMapResolver & {
 	/** `Saving::fetch` over `ChunkIdFetcher` over the provider, for one ref. */
 	async function load(ref: SymbolRef): Promise<SourceMapCache | JsResolveError> {
 		const t = now();
+		// A script named by its URL alone, its fetch held back for this page lately: its frames
+		// are kept nowhere (`heldFrame`), so nothing is asked of the project's object for each.
+		const heldLately =
+			ref.chunkId === undefined && ref.url !== undefined
+				? caches.failure(heldRef(ref.url), t)
+				: undefined;
+		if (heldLately) return heldLately;
 		const lookupRefs = [ref.chunkId, ref.url].filter((one): one is string => one !== undefined);
 		const asked = lookupRefs.filter((one) => !caches.failure(one, t));
 		// Every ref failed lately in this isolate: nothing to ask the project's object.

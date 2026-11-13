@@ -21,6 +21,7 @@ import {
 	type Frame,
 	type FrameCache,
 	frameSymbolRef,
+	heldFrame,
 	type RawFrame,
 	pendingFrame,
 	rawFrameHash,
@@ -327,8 +328,9 @@ export async function resolveExceptions(
 		const kept = cache?.get(hash);
 		if (kept) return kept;
 		const resolved = keptFrames(await resolveFrame(raw, resolver, hash, debugImages));
-		// One whose map is still loading is resolved again next time, from the map then loaded.
-		if (!resolved.some((one) => pendingFrame(one.frame))) {
+		// One whose map is still loading is resolved again next time, from the map then loaded;
+		// and one whose fetch was held back, as what held it, a page or an hour, is not the next's.
+		if (!resolved.some((one) => pendingFrame(one.frame) || heldFrame(one.frame))) {
 			cache?.put(hash, resolved, frameSymbolRef(raw, debugImages));
 		}
 		return resolved;

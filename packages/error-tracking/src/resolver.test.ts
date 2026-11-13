@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { FetchContext } from "./fetcher.ts";
 import { PENDING_FAILURE, rawFrameHash, readRawFrame } from "./frames.ts";
+import { sourceMapHosts } from "./hosts.ts";
 import { pendingTranslator } from "./pending.ts";
 import { processExceptions } from "./process.ts";
 import { exceptionProcessor } from "./processor.ts";
@@ -932,5 +933,145 @@ describe("what an isolate keeps is each project's own", () => {
 			kind: "other",
 			message: "No sourcemap uploaded for chunk id: chunk-a",
 		});
+	});
+});
+
+describe("a source map is fetched only from a host the project names as its own", () => {
+	const OWN = "https://cdn.example.com";
+
+	/** A deployment's projects, each with the hosts it names and its own hour of fetches. */
+	function deployment(
+		projects: Record<string, { listed?: string[]; served?: string[]; fetches?: number }>,
+	) {
+		const web = server(scriptAndMap);
+		const r2 = bucket();
+		const stores = new Map(Object.keys(projects).map((id) => [id, memoryIssueStore()]));
+		const left = new Map(Object.entries(projects).map(([id, one]) => [id, one.fetches ?? 100]));
+		const processor = exceptionProcessor({
+			issues: (project) => stores.get(project) as ReturnType<typeof memoryIssueStore>,
+			symbols: {
+				bucket: () => r2.symbols,
+				fetch: web.fetch,
+				// As the deployment's own guard: its hosts by project, its hour the project's own.
+				guard: async (project, context) => ({
+					refuses: sourceMapHosts(
+						projects[project]?.listed,
+						context.origin,
+						projects[project]?.served,
+					),
+					take: async () => {
+						const had = left.get(project) ?? 0;
+						left.set(project, had - 1);
+						return had > 0 ? 25_000_000 : null;
+					},
+					spent: async () => undefined,
+				}),
+			},
+			now: () => NOW,
+		});
+		const frameOf = async (project: string, origin: string | null, url = URL_) => {
+			const [one] = await processor.process(
+				project,
+				[
+					{
+						uuid: crypto.randomUUID(),
+						timestamp: NOW,
+						properties: {
+							$exception_list: [
+								{
+									type: "Error",
+									value: "wat",
+									stacktrace: {
+										type: "raw",
+										frames: [
+											{
+												platform: "web:javascript",
+												filename: url,
+												function: "t",
+												lineno: 1,
+												colno: 11,
+												in_app: true,
+											},
+										],
+									},
+								},
+							],
+						},
+					},
+				],
+				{ origin },
+			);
+			return (
+				(one as { properties: Record<string, unknown> }).properties.$exception_list as Array<{
+					stacktrace: { frames: Array<Record<string, unknown>> };
+				}>
+			)[0]?.stacktrace.frames[0];
+		};
+		return { web, stores, frameOf };
+	}
+
+	it("a project that names no host fetches nothing, and its frame says why", async () => {
+		const { web, stores, frameOf } = deployment({ shop: {} });
+		for (const origin of [OWN, null]) {
+			expect(await frameOf("shop", origin)).toMatchObject({
+				resolved: false,
+				resolve_failure:
+					"Not fetched: this project names no host of its own, so no source map is fetched for it: list its scripts' hosts in its source_map_hosts setting, or upload its source maps",
+			});
+		}
+		expect(web.hits).toEqual([]);
+		// Said on the frame, never kept as the set's failure, nor as the frame's own: naming the
+		// host is all it waits for.
+		expect(stores.get("shop")?.symbols.sets()).toEqual([]);
+		expect(stores.get("shop")?.symbols.allFrames(10)).toEqual([]);
+	});
+
+	it("a host the setting names is fetched from, for its own page and for a server's request", async () => {
+		const { web, frameOf } = deployment({ shop: { listed: ["cdn.example.com"] } });
+		expect(await frameOf("shop", OWN)).toMatchObject({ resolved: true, resolved_name: "abcd" });
+		expect(web.hits).toEqual([`GET ${URL_}`, `GET ${URL_}.map`]);
+		const server_ = deployment({ shop: { listed: ["*.example.com"] } });
+		expect(await server_.frameOf("shop", null)).toMatchObject({ resolved: true });
+	});
+
+	it("the hosts its site is served on are enough, with no setting", async () => {
+		const { web, frameOf } = deployment({ shop: { served: ["cdn.example.com"] } });
+		expect(await frameOf("shop", OWN)).toMatchObject({ resolved: true, resolved_name: "abcd" });
+		expect(web.hits).toHaveLength(2);
+	});
+
+	it("a forged Origin naming another site's host fetches nothing there, nor the project's own", async () => {
+		const { web, frameOf } = deployment({ shop: { listed: ["cdn.example.com"] } });
+		// Anyone holding the project's public token may say they came from anywhere.
+		expect(
+			await frameOf("shop", "https://victim.example", "https://victim.example/admin.js"),
+		).toMatchObject({
+			resolved: false,
+			resolve_failure:
+				"Not fetched: victim.example is not one of this project's hosts: list it in the project's source_map_hosts setting",
+		});
+		expect(await frameOf("shop", "https://victim.example")).toMatchObject({
+			resolved: false,
+			resolve_failure:
+				"Not fetched: the exception came from a page on victim.example, which is not one of this project's hosts: list it in the project's source_map_hosts setting",
+		});
+		expect(web.hits).toEqual([]);
+		// The site's own page is not held back by either.
+		expect(await frameOf("shop", OWN)).toMatchObject({ resolved: true });
+	});
+
+	it("each project's hour of fetches is its own", async () => {
+		const { web, frameOf } = deployment({
+			spent: { listed: ["cdn.example.com"], fetches: 0 },
+			shop: { listed: ["cdn.example.com"] },
+		});
+		expect(await frameOf("spent", OWN)).toMatchObject({
+			resolved: false,
+			resolve_failure:
+				"Not fetched: this project's source map fetches are spent for this hour; tried again after it",
+		});
+		expect(web.hits).toEqual([]);
+		expect(await frameOf("shop", OWN)).toMatchObject({ resolved: true });
+		expect(web.hits).toHaveLength(2);
 	});
 });

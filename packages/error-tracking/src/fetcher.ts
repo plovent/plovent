@@ -20,7 +20,7 @@
  * again later, never kept as the set's failure.
  */
 
-import type { JsResolveError } from "./frames.ts";
+import { HELD_FAILURE, type JsResolveError } from "./frames.ts";
 import { rustLines } from "./smcache.ts";
 
 /** cymbal's `sourcemap_max_response_bytes`. */
@@ -89,11 +89,11 @@ async function guarded(url: URL, ctx: FetchContext): Promise<number> {
 	const guard = ctx.guard;
 	if (!guard) return limit;
 	const why = guard.refuses(url);
-	if (why !== undefined) return hold(`Not fetched: ${why}`);
+	if (why !== undefined) return hold(`${HELD_FAILURE}${why}`);
 	const left = await guard.take();
 	if (left === null) {
 		return hold(
-			"Not fetched: this project's source map fetches are spent for this hour; tried again after it",
+			`${HELD_FAILURE}this project's source map fetches are spent for this hour; tried again after it`,
 		);
 	}
 	return Math.min(limit, left);

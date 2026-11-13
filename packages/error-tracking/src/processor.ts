@@ -45,7 +45,8 @@ export interface ExceptionProcessorOptions {
 
 /**
  * What a batch's request says of where it came from: the page, by its
- * `Origin`, whose site's scripts' maps may be fetched; null for a server's.
+ * `Origin`, which narrows where the project's maps may be fetched from to a
+ * page on its own hosts and never widens it (`hosts.ts`); null for a server's.
  */
 export interface BatchContext {
 	origin: string | null;
