@@ -44,11 +44,12 @@
  */
 
 import {
-	applyPersonOps,
 	applyPersonSteps,
 	initialProperties,
 	latest,
 	mergeProperties,
+	PERSON_PROPERTIES_MAX_BYTES,
+	propertiesBytes,
 	snapshot,
 } from "@plovent/ingest";
 import {
@@ -70,6 +71,7 @@ import {
 	storedJson,
 	type TallyCounts,
 	type TallyState,
+	utf8Bytes,
 	tidyTallies,
 } from "@plovent/schema";
 
@@ -166,13 +168,28 @@ export type ReadResult =
 	| { kind: "merged"; merged_into: string }
 	| { kind: "missing" };
 
+/**
+ * What each of a call's events is stamped with. Asked whole, one JSON an
+ * event (`snapshots_json`), as a caller from before `snapshot_of` reads them.
+ * Asked `compact`, each different one once, and which is each event's
+ * (`snapshot_of`, by its place in `snapshots_json`; under 0, the person as
+ * the call left them, `person.properties_json`, which is sent anyway): so a
+ * hundred events of a person none of them changed answer their properties
+ * once, where they answered them a hundred times, past what one answer may
+ * hold (Workers RPC's 32 MiB) long before a person held all they may.
+ */
+export interface Snapshots {
+	snapshots_json: string[];
+	snapshot_of?: number[];
+}
+
 export type ApplyResult =
-	| { kind: "person"; person: PersonState; snapshots_json: string[] }
+	| ({ kind: "person"; person: PersonState } & Snapshots)
 	| { kind: "merged"; merged_into: string }
 	| { kind: "missing" };
 
 export type EnsureResult =
-	| { kind: "person"; person: PersonState; snapshots_json: string[]; created: boolean }
+	| ({ kind: "person"; person: PersonState; created: boolean } & Snapshots)
 	| { kind: "elsewhere"; person_id: string };
 
 export type AbsorbResult =
@@ -298,6 +315,7 @@ export class PersonRecord {
 		stepsJson: string,
 		markIdentified: boolean,
 		addIdsJson: string,
+		compact = false,
 	): EnsureResult {
 		const steps = JSON.parse(stepsJson) as PersonStep[];
 		const home = this.home(distinctId);
@@ -308,11 +326,14 @@ export class PersonRecord {
 			// PostHog's createPerson: properties from the creating event, created at
 			// that event's time, and last seen in that hour whether or not the
 			// project records last-seen after that. A new person is always written.
-			const initial = initialProperties(first.ops);
+			// One whose first event's properties are past what a person holds is
+			// made without them: the event's own write refused, as any is.
+			const initial = born(initialProperties(first.ops));
 			const applied = applyPersonSteps(
 				rest.map((step) => step.ops),
-				initial,
+				initial.properties,
 				startOfHour(first.timestamp),
+				initial.bytes,
 			);
 			const made: PersonRow = {
 				project_id: projectId,
@@ -323,9 +344,8 @@ export class PersonRecord {
 				version: 0,
 				merged_into: null,
 			};
-			const row = fitted(made);
-			if (row !== made) this.droppedProperties(projectId, distinctId);
-			this.store.writePerson(row);
+			if (initial.refused || applied.refused > 0) this.droppedProperties(projectId, distinctId);
+			this.store.writePerson(made);
 			this.store.writeHome({
 				project_id: projectId,
 				distinct_id: distinctId,
@@ -333,11 +353,11 @@ export class PersonRecord {
 				version: 0,
 			});
 			this.store.addDistinctIds([distinctId, ...(JSON.parse(addIdsJson) as string[])]);
-			const snapshots = [snapshot(initial, first.ops), ...applied.snapshots];
+			const snapshots = [firstSnapshot(initial.properties, first.ops), ...applied.snapshots];
 			return {
 				kind: "person",
-				person: this.state(row),
-				snapshots_json: snapshots.map((s) => JSON.stringify(s)),
+				person: this.state(made),
+				...snapshotsOf(snapshots, applied.properties, made.properties_json, compact),
 				created: true,
 			};
 		}
@@ -348,13 +368,18 @@ export class PersonRecord {
 			throw new Error(`PersonDO ${this.id}: home points at a person that was never created`);
 		if (person.merged_into) return { kind: "elsewhere", person_id: person.merged_into };
 		return {
-			...this.applyHere(person, steps, markIdentified, addIdsJson, distinctId),
+			...this.applyHere(person, steps, markIdentified, addIdsJson, distinctId, compact),
 			created: false,
 		};
 	}
 
 	/** Events' property writes, on the person born here. */
-	apply(stepsJson: string, markIdentified: boolean, addIdsJson: string): ApplyResult {
+	apply(
+		stepsJson: string,
+		markIdentified: boolean,
+		addIdsJson: string,
+		compact = false,
+	): ApplyResult {
 		const person = this.store.readPerson();
 		if (!person) return { kind: "missing" };
 		if (person.merged_into) return { kind: "merged", merged_into: person.merged_into };
@@ -363,6 +388,8 @@ export class PersonRecord {
 			JSON.parse(stepsJson) as PersonStep[],
 			markIdentified,
 			addIdsJson,
+			undefined,
+			compact,
 		);
 	}
 
@@ -379,7 +406,7 @@ export class PersonRecord {
 	): CreateResult {
 		if (this.home(targetDistinctId)) return { kind: "exists" };
 		const step = JSON.parse(stepJson) as PersonStep;
-		const properties = initialProperties(step.ops);
+		const { properties, refused } = born(initialProperties(step.ops));
 		const made: PersonRow = {
 			project_id: projectId,
 			properties_json: storedJson(properties),
@@ -389,9 +416,8 @@ export class PersonRecord {
 			version: 0,
 			merged_into: null,
 		};
-		const row = fitted(made);
-		if (row !== made) this.droppedProperties(projectId, targetDistinctId);
-		this.store.writePerson(row);
+		if (refused) this.droppedProperties(projectId, targetDistinctId);
+		this.store.writePerson(made);
 		this.store.writeHome({
 			project_id: projectId,
 			distinct_id: targetDistinctId,
@@ -401,8 +427,8 @@ export class PersonRecord {
 		this.store.addDistinctIds([targetDistinctId, otherDistinctId]);
 		return {
 			kind: "created",
-			person: this.state(row),
-			snapshot_json: JSON.stringify(snapshot(properties, step.ops)),
+			person: this.state(made),
+			snapshot_json: JSON.stringify(firstSnapshot(properties, step.ops)),
 		};
 	}
 
@@ -481,11 +507,25 @@ export class PersonRecord {
 			};
 		}
 
-		const merged = mergeProperties(parse(source.properties_json), parse(person.properties_json));
-		const properties = applyPersonOps(step.ops, merged).properties;
+		// The two as one where that is no more than a person holds, or than this
+		// one held: else the survivor's properties stay as they were, as PostHog's
+		// person store leaves a write that fails its size check
+		// (`PersonPropertiesSizeViolationError`, never retried). The event's own
+		// write is then judged as any is, and the rest of the merge goes on.
+		const kept = parse(person.properties_json);
+		const keptBytes = utf8Bytes(person.properties_json);
+		const merged = mergeProperties(parse(source.properties_json), kept);
+		const mergedBytes = propertiesBytes(merged);
+		const joined = mergedBytes <= Math.max(PERSON_PROPERTIES_MAX_BYTES, keptBytes);
+		const applied = applyPersonSteps(
+			[step.ops],
+			joined ? merged : kept,
+			null,
+			joined ? mergedBytes : keptBytes,
+		);
 		const merging: PersonRow = {
 			...person,
-			properties_json: storedJson(properties),
+			properties_json: storedJson(applied.properties),
 			is_identified: true,
 			created_at: Math.min(person.created_at, source.created_at),
 			last_seen_at: latest(latest(person.last_seen_at, source.last_seen_at), step.ops.last_seen_at),
@@ -494,12 +534,9 @@ export class PersonRecord {
 			version: Math.max(person.version, source.version) + 1,
 			merged_into: null,
 		};
-		// A survivor past its row stays as it was, as PostHog's person store leaves a write
-		// that fails its size check (`PersonPropertiesSizeViolationError`, never retried);
-		// the rest of the merge goes on.
-		const row = fits(merging) ? merging : person;
-		if (row === merging) this.store.writePerson(row);
-		else this.droppedProperties(person.project_id);
+		if (!joined || applied.refused > 0) this.droppedProperties(person.project_id);
+		this.store.writePerson(merging);
+		const row = merging;
 		this.store.addDistinctIds(source.distinct_ids);
 		// PostHog moves the source's `cohortpeople` rows to the target on merge.
 		this.store.joinCohorts(source.static_cohorts ?? []);
@@ -514,7 +551,7 @@ export class PersonRecord {
 		return {
 			kind: "person",
 			person: this.state(row),
-			snapshot_json: JSON.stringify(snapshot(properties, step.ops)),
+			snapshot_json: JSON.stringify(applied.snapshots[0] ?? applied.properties),
 		};
 	}
 
@@ -733,36 +770,39 @@ export class PersonRecord {
 		markIdentified: boolean,
 		addIdsJson: string,
 		distinctId?: string,
-	): { kind: "person"; person: PersonState; snapshots_json: string[] } {
+		compact = false,
+	): { kind: "person"; person: PersonState } & Snapshots {
 		const stored = parse(person.properties_json);
+		// Each event's write past what the person may hold is refused there, whole, and said
+		// once: the person as the event before left them, and the event stamped with them so.
 		const applied = applyPersonSteps(
 			steps.map((step) => step.ops),
 			stored,
 			person.last_seen_at,
+			utf8Bytes(person.properties_json),
 		);
+		if (applied.refused > 0) this.droppedProperties(person.project_id, distinctId);
 		// Identification only ever turns on, and a change of it is always written.
 		const identified = person.is_identified || markIdentified;
 		let row = person;
+		let kept = stored;
 		if (applied.write || identified !== person.is_identified) {
-			const next: PersonRow = {
+			row = {
 				...person,
 				properties_json: storedJson(applied.properties),
 				is_identified: identified,
 				last_seen_at: applied.last_seen_at,
 				version: person.version + 1,
 			};
-			// Past its row, the write is dropped and the person kept as it was, as PostHog drops it.
-			if (fits(next)) {
-				row = next;
-				this.store.writePerson(row);
-			} else this.droppedProperties(person.project_id, distinctId);
+			kept = applied.properties;
+			this.store.writePerson(row);
 		}
 		const addIds = JSON.parse(addIdsJson) as string[];
 		if (addIds.length > 0) this.store.addDistinctIds(addIds);
 		return {
 			kind: "person",
 			person: this.state(row),
-			snapshots_json: applied.snapshots.map((s) => JSON.stringify(s)),
+			...snapshotsOf(applied.snapshots, kept, row.properties_json, compact),
 		};
 	}
 
@@ -791,29 +831,68 @@ export class PersonRecord {
 }
 
 /**
- * Whether a person's row fits a Durable Object's 2 MB, with room for the id
- * a merge writes into it: its properties are nearly all of it. PostHog
- * refuses a person's write past its own limit (`check_properties_size`, 640
- * KB as Postgres keeps them) and drops it with an ingestion warning
- * (`PersonPropertiesSizeViolationError`, caught and never retried in
- * `batch-writing-person-store.ts` at `019dfc5109`); here the row is the limit, and a write
- * past it is dropped as PostHog drops one, and said as PostHog says it
- * (`Dropped`, `person_properties_size_violation`).
+ * The most of a call's snapshots answered whole, as text, between those that
+ * differ: 4 MB, eight of a person holding all they may, some 1,400 of one
+ * holding 3 KB. An event past it is stamped with the person as the call left
+ * them, which costs nothing more to answer. Each event of a page view changes
+ * what its person shows (its URL, which is stamped and never written), so one
+ * distinct id's flood, gathered into one call, would answer its person once
+ * an event: more than the object, the answer or the Worker reading it holds.
  */
-function fits(row: PersonRow): boolean {
-	return (
-		rowBytes(
-			1,
-			row.project_id,
-			row.properties_json,
-			row.is_identified,
-			row.created_at,
-			row.last_seen_at ?? 0,
-			row.version,
-			row.merged_into ?? MERGED_INTO,
-			row.version,
-		) <= SQL_LIMITS.rowBytes
-	);
+export const SNAPSHOTS_MAX_CHARS = 4_000_000;
+
+/**
+ * A call's snapshots as it answers them (`Snapshots`): each different one
+ * as JSON once, up to `SNAPSHOTS_MAX_CHARS` between them; an event stamped
+ * with the person as kept, `kept`, or past that budget, answered as
+ * `keptJson`, the person's own, which the call answers anyway. Whole, an
+ * entry an event, where the caller did not ask them `compact`.
+ */
+function snapshotsOf(
+	snapshots: readonly Properties[],
+	kept: Properties,
+	keptJson: string,
+	compact: boolean,
+): Snapshots {
+	const texts: string[] = [];
+	const places = new Map<Properties, number>([[kept, -1]]);
+	let held = 0;
+	const of = snapshots.map((shown) => {
+		let place = places.get(shown);
+		if (place === undefined) {
+			const text = JSON.stringify(shown);
+			held += text.length;
+			place = held > SNAPSHOTS_MAX_CHARS ? -1 : texts.push(text) - 1;
+			places.set(shown, place);
+		}
+		return place;
+	});
+	return compact
+		? { snapshots_json: texts, snapshot_of: of }
+		: { snapshots_json: of.map((place) => (place < 0 ? keptJson : (texts[place] as string))) };
+}
+
+/**
+ * A new person's first properties as they can be kept: none of them, and
+ * the write said refused, where they are past what a person holds
+ * (`PERSON_PROPERTIES_MAX_BYTES`). Departure: PostHog's `PersonCreateService`
+ * refuses to make that person at all.
+ */
+function born(properties: Properties): { properties: Properties; bytes: number; refused: boolean } {
+	const bytes = propertiesBytes(properties);
+	return bytes <= PERSON_PROPERTIES_MAX_BYTES
+		? { properties, bytes, refused: false }
+		: { properties: {}, bytes: 2, refused: true };
+}
+
+/**
+ * What a new person's first event is stamped with: what it set laid over
+ * them, as any event's is (`snapshot`), unless that is past what a person
+ * holds, a write refused or denied: then the person as made.
+ */
+function firstSnapshot(properties: Properties, ops: PersonStep["ops"]): Properties {
+	const shown = snapshot(properties, ops);
+	return propertiesBytes(shown) <= PERSON_PROPERTIES_MAX_BYTES ? shown : properties;
 }
 
 /**
@@ -825,18 +904,6 @@ function fits(row: PersonRow): boolean {
  */
 export function tallyFits(key: string, states: readonly TallyState[]): boolean {
 	return rowBytes(key, JSON.stringify(states)) <= SQL_LIMITS.rowBytes;
-}
-
-/** As long as the id a merged-away person points at. */
-const MERGED_INTO = "00000000-0000-0000-0000-000000000000";
-
-/**
- * A new person as it can be kept: one whose first event's properties would
- * not fit its row is made without them. Departure: PostHog's
- * `PersonCreateService` refuses to make that person at all.
- */
-function fitted(row: PersonRow): PersonRow {
-	return fits(row) ? row : { ...row, properties_json: "{}" };
 }
 
 function parse(json: string): Properties {

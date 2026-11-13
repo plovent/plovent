@@ -15,6 +15,8 @@ import {
 	initialProperties,
 	latest,
 	mergeProperties,
+	PERSON_PROPERTIES_MAX_BYTES,
+	propertiesBytes,
 } from "./person-ops.ts";
 
 function ops(partial: Partial<PersonOps>): PersonOps {
@@ -309,6 +311,143 @@ describe("applyPersonSteps: snapshots", () => {
 
 // PostHog's last-seen scalar: computeOpsScalarUpdates and foldOps in
 // person-update.test.ts, and the batch store's write decision.
+// Plovent's own, to PostHog's figure: its docs cap a person's properties at 512 KB
+// in total, reject the update that would pass it whole, and store its event.
+describe("applyPersonSteps: a person's properties held to 512 KB", () => {
+	/** `{"a":"…"}`, as many bytes as kept. */
+	const holding = (bytes: number) => ({ a: "x".repeat(bytes - 8) });
+
+	it("takes a change to the cap exactly, and refuses the one a byte past it, whole", () => {
+		const stored = { plan: "pro" };
+		const fits = applyPersonSteps(
+			[ops({ set: holding(PERSON_PROPERTIES_MAX_BYTES - 13) })],
+			stored,
+		);
+		expect(propertiesBytes(fits.properties)).toBe(PERSON_PROPERTIES_MAX_BYTES);
+		expect(fits).toMatchObject({ refused: 0, write: true });
+
+		const over = applyPersonSteps(
+			[ops({ set: holding(PERSON_PROPERTIES_MAX_BYTES - 12) })],
+			stored,
+		);
+		expect(over).toMatchObject({ refused: 1, write: false });
+		expect(over.properties).toBe(stored);
+		// Stamped with the person as they were, the very object: no copy, nothing laid over.
+		expect(over.snapshots).toEqual([stored]);
+		expect(over.snapshots[0]).toBe(stored);
+
+		// Nothing of a refused event: not the small key beside the large one, nor its unset.
+		const whole = applyPersonSteps(
+			[
+				ops({
+					set: { ...holding(PERSON_PROPERTIES_MAX_BYTES), other: 1 },
+					set_once: { once: 1 },
+					unset: ["plan"],
+				}),
+			],
+			stored,
+		);
+		expect(whole).toMatchObject({ refused: 1, write: false });
+		expect(whole.properties).toBe(stored);
+	});
+
+	it("judges each event by itself: one refused, the ones around it taken", () => {
+		const applied = applyPersonSteps(
+			[
+				ops({ set: { first: 1 } }),
+				ops({ set: { blob: "x".repeat(600_000) }, force: true }),
+				ops({ set: { last: 1 } }),
+			],
+			{ plan: "pro" },
+		);
+		expect(applied.refused).toBe(1);
+		expect(applied.properties).toEqual({ plan: "pro", first: 1, last: 1 });
+		expect(applied.snapshots).toEqual([
+			{ plan: "pro", first: 1 },
+			{ plan: "pro", first: 1 },
+			{ plan: "pro", first: 1, last: 1 },
+		]);
+		expect(applied.snapshots[1]).toBe(applied.snapshots[0]);
+	});
+
+	it("counts bytes as kept, in UTF-8, by the stored size given or measured", () => {
+		const stored = { ...holding(PERSON_PROPERTIES_MAX_BYTES - 13), plan: "max" };
+		expect(propertiesBytes(stored)).toBe(PERSON_PROPERTIES_MAX_BYTES);
+		for (const bytes of [undefined, PERSON_PROPERTIES_MAX_BYTES]) {
+			const euro = (count: number) => ops({ set: { plan: "\u20ac".repeat(count) } });
+			// One character of three bytes for three of one: the same size. Two of them: three past.
+			expect(applyPersonSteps([euro(1)], stored, null, bytes).refused).toBe(0);
+			expect(applyPersonSteps([euro(2)], stored, null, bytes).refused).toBe(1);
+		}
+	});
+
+	it("lets one who held more keep it and shrink, and take no growth", () => {
+		const stored = { old: "x".repeat(1_000_000), older: "y".repeat(500_000) };
+		const more = applyPersonSteps([ops({ set: { more: 1 } })], stored);
+		expect(more).toMatchObject({ refused: 1, write: false });
+		// No larger than they were: replaced by as much, by less, or unset.
+		const same = applyPersonSteps([ops({ set: { older: "z".repeat(500_000) } })], stored);
+		expect(same).toMatchObject({ refused: 0, write: true });
+		const less = applyPersonSteps(
+			[ops({ set: { older: "short" } }), ops({ set: { added: "z".repeat(400_000) } })],
+			stored,
+		);
+		// What one event gave up, a later one of the same call may take, to what they held: no more.
+		expect(less.refused).toBe(0);
+		expect(Object.keys(less.properties)).toEqual(["old", "older", "added"]);
+		const unset = applyPersonSteps(
+			[ops({ unset: ["old"] }), ops({ set: { added: "z".repeat(900_000) } })],
+			stored,
+		);
+		expect(Object.keys(unset.properties)).toEqual(["older", "added"]);
+		expect(propertiesBytes(unset.properties)).toBeLessThan(propertiesBytes(stored));
+		// Under the cap by the next call, held to it as anyone.
+		const small = { older: "y".repeat(500_000) };
+		expect(applyPersonSteps([ops({ set: { added: "z".repeat(100_000) } })], small).refused).toBe(1);
+	});
+
+	it("lays what a denied event set over the person only where the two are within it", () => {
+		const stored = { plan: "pro" };
+		const denied = applyPersonSteps(
+			[
+				ops({ set: { blob: "x".repeat(600_000) }, denied: true }),
+				ops({ set: { seen: 1 }, denied: true }),
+			],
+			stored,
+		);
+		expect(denied).toMatchObject({ refused: 0, write: false });
+		expect(denied.snapshots).toEqual([{ plan: "pro" }, { plan: "pro", seen: 1 }]);
+	});
+});
+
+describe("applyPersonSteps: one snapshot for the events a person was the same after", () => {
+	it("stamps them with one object, the stored one where nothing changed, never a copy an event", () => {
+		const stored = { plan: "pro", $current_url: "/a" };
+		const applied = applyPersonSteps(
+			[
+				ops({}),
+				ops({ set: { plan: "pro" } }),
+				ops({ set: { $current_url: "/b" } }),
+				ops({}),
+				ops({ set_once: { plan: "free" } }),
+			],
+			stored,
+		);
+		expect(applied.snapshots[0]).toBe(stored);
+		expect(applied.snapshots[1]).toBe(stored);
+		expect(applied.snapshots[2]).toEqual({ plan: "pro", $current_url: "/b" });
+		expect(applied.snapshots[3]).toBe(applied.snapshots[2]);
+		expect(applied.snapshots[4]).toBe(applied.snapshots[2]);
+		expect(applied.properties).toBe(applied.snapshots[2]);
+		// A hundred events that change nothing: one object, and no size counted.
+		const many = applyPersonSteps(
+			Array.from({ length: 100 }, () => ops({})),
+			stored,
+		);
+		expect(new Set(many.snapshots)).toEqual(new Set([stored]));
+	});
+});
+
 describe("applyPersonSteps: last_seen_at", () => {
 	const hour = (iso: string) => Date.parse(iso);
 

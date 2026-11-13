@@ -515,6 +515,20 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		writing.map((one, index) => [one, written[index] as PersonOutcome]),
 	);
 
+	// A person's properties as stamped, one text for each snapshot however many
+	// events carry it: most of a visitor's events share one, the person layer
+	// answers those one object (`applyPersonSteps`), and a text an event of a
+	// person holding all they may is half a megabyte an event held at once.
+	const stamps = new Map<PersonRef["properties"], string>();
+	const stampOf = (properties: PersonRef["properties"]): string => {
+		let stamp = stamps.get(properties);
+		if (stamp === undefined) {
+			stamp = storedJson(properties);
+			stamps.set(properties, stamp);
+		}
+		return stamp;
+	};
+
 	for (const one of planned) {
 		const { group, known, events, personful } = one;
 		const { distinctId, kept, withoutPerson, readsOnly } = group;
@@ -545,7 +559,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 				const result = outcome.results[k];
 				if (!result) throw new Error("Person layer returned fewer results than events");
 				event.person_id = result.person_id;
-				event.person_properties = storedJson(result.properties);
+				event.person_properties = stampOf(result.properties);
 				event.person_created_at = result.created_at;
 			}
 			person = outcome.results[outcome.results.length - 1] ?? null;
@@ -566,7 +580,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 				// snapshot of it when there is one, the id it would get when not, and
 				// never an upgrade.
 				event.person_id = person?.person_id ?? (derived as string);
-				event.person_properties = person ? storedJson(person.properties) : "{}";
+				event.person_properties = person ? stampOf(person.properties) : "{}";
 				event.person_created_at = person?.created_at ?? null;
 				continue;
 			}

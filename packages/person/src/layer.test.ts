@@ -366,6 +366,89 @@ describe("PersonLayer's cache, in a project that records last-seen", () => {
 	});
 });
 
+describe("PersonLayer, a person's properties held to their cap", () => {
+	function setup() {
+		const dropped: string[] = [];
+		const memory = new MemoryPersonObjects({ dropped: (said) => dropped.push(said.type) });
+		const entries = new Map<string, CacheEntry>();
+		const cache: PersonCache = {
+			get: async (_project, distinctId) => entries.get(distinctId) ?? null,
+			set: (_project, distinctId, person) => void entries.set(distinctId, { person }),
+			delete: (_project, distinctId) => void entries.delete(distinctId),
+		};
+		const run = async (...steps: PersonStep[]) => {
+			const layer = new PersonLayer({ objects: memory.get, cache });
+			const outcome = await layer.process(PROJECT, "u", steps);
+			return { ...outcome, touches: layer.touches };
+		};
+		return { memory, dropped, entries, run };
+	}
+
+	it("answers the events a person was the same after with one object, read once: never a copy an event", async () => {
+		const { run, entries } = setup();
+		// From the object, which answers a snapshot once however many events are stamped with it.
+		const made = await run(step(null, { blob: "x".repeat(400_000) }), step(), step(), step());
+		const [first, ...rest] = made.results.map((result) => result.properties);
+		expect(first).toEqual({ blob: "x".repeat(400_000) });
+		for (const properties of rest) expect(properties).toBe(rest[0]);
+		// The person as stored, which the cache holds too: one reading of it for both.
+		expect(entries.get("u")?.person?.properties).toBe(rest[0]);
+
+		// From the cache, where nothing is worth a write: the cached person itself.
+		const again = await run(step(), step(), step(null, { blob: "x".repeat(400_000) }));
+		expect(again).toMatchObject({ cached: true, touches: 0 });
+		for (const result of again.results) expect(result.properties).toBe(rest[0]);
+	});
+
+	it("answers no more from the cache than an object would: past a few megabytes of snapshots, the person as stored", async () => {
+		const { run } = setup();
+		await run(step(null, { blob: "x".repeat(500_000), $current_url: "/" }));
+		// A flood of one visitor's page views: each changes what they show, none is worth a write.
+		const viewed = await run(
+			...Array.from({ length: 40 }, (_, i) => step(null, { $current_url: `/page/${i}` })),
+		);
+		expect(viewed).toMatchObject({ cached: true, touches: 0 });
+		const shown = viewed.results.map((result) => result.properties);
+		// Seven of half a megabyte each within 4 MB, each event's own; the rest share the stored one.
+		expect(new Set(shown.slice(0, 7)).size).toBe(7);
+		expect(shown.slice(0, 7).map((properties) => properties.$current_url)).toEqual(
+			Array.from({ length: 7 }, (_, i) => `/page/${i}`),
+		);
+		expect(new Set(shown.slice(7)).size).toBe(1);
+		expect(shown[7]?.$current_url).toBe("/");
+		// A person of a few kilobytes is answered each event's own, however many.
+		const small = setup();
+		await small.run(step(null, { plan: "pro", $current_url: "/" }));
+		const pages = await small.run(
+			...Array.from({ length: 500 }, (_, i) => step(null, { $current_url: `/page/${i}` })),
+		);
+		expect(new Set(pages.results.map((result) => result.properties.$current_url)).size).toBe(500);
+	});
+
+	it("says an update refused for size though the cache could have answered, and stamps its event with the person as they were", async () => {
+		const { run, dropped, memory } = setup();
+		await run(step(null, { plan: "pro", $current_url: "/a" }));
+		// A page's URL alone is worth no write, so the cache answers it: unless it is refused.
+		const viewed = await run(step(null, { $current_url: "/b" }));
+		expect(viewed).toMatchObject({ cached: true, touches: 0 });
+		const refused = await run(
+			step(null, { $current_url: "x".repeat(600_000) }),
+			step(null, { $current_url: "/c" }),
+		);
+		expect(refused).toMatchObject({ cached: false, touches: 1 });
+		expect(dropped).toEqual(["person_properties_size_violation"]);
+		// The refused event as the person stood; the next as ever.
+		expect(refused.results.map((result) => result.properties)).toEqual([
+			{ plan: "pro", $current_url: "/a" },
+			{ plan: "pro", $current_url: "/c" },
+		]);
+		expect(JSON.parse(memory.describe(await uuid("u")).person?.properties_json ?? "{}")).toEqual({
+			plan: "pro",
+			$current_url: "/a",
+		});
+	});
+});
+
 describe("MemoryPersonObjects", () => {
 	it("delivers each person's latest version after every call, as the alarm would", async () => {
 		const sent: PersonVersion[] = [];

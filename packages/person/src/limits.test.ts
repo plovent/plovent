@@ -1,17 +1,18 @@
-// A person's row within a Durable Object's 2 MB (`SQL_LIMITS`), on the real
-// object in workerd: a write whose properties would pass it is dropped and the
-// person kept as it was, as PostHog drops one past its own limit, rather than
-// failing the object's write. A local workerd takes rows to 2,200,000 bytes;
-// a person is held to the 2,000,000 Cloudflare promises. An erasure, though,
-// is never dropped: a person with more ids and hours than a row holds is
-// erased end to end. And each object's SQL here is held to Cloudflare's
-// limits, which a local workerd alone is not.
+// A person's properties within PostHog's 512 KB (`PERSON_PROPERTIES_MAX_BYTES`),
+// on the real object in workerd: an event's write that would take them past it
+// is refused whole and the person kept as they were, as PostHog rejects one,
+// and one who held more before there was a cap keeps it, shrinks, and takes no
+// growth. A tally's row is held to a Durable Object's 2 MB (`SQL_LIMITS`): a
+// local workerd takes rows to 2,200,000 bytes, Cloudflare promises 2,000,000.
+// An erasure, though, is never dropped: a person with more ids and hours than
+// a row holds is erased end to end. And each object's SQL here is held to
+// Cloudflare's limits, which a local workerd alone is not.
 
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { RestCatalog } from "@plovent/iceberg";
 import { emptyTable, MemoryCatalog, MemoryStore } from "@plovent/iceberg/testing";
-import { personIdFor } from "@plovent/ingest";
+import { PERSON_PROPERTIES_MAX_BYTES, personIdFor } from "@plovent/ingest";
 import type { QueryEngine } from "@plovent/query";
 import {
 	EVENTS_TABLE,
@@ -24,6 +25,7 @@ import {
 } from "@plovent/schema";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PersonDO } from "./do.ts";
+import { SNAPSHOTS_MAX_CHARS } from "./core.ts";
 import { personCell, poolName } from "./pool.ts";
 import {
 	erasureStatus,
@@ -56,8 +58,8 @@ async function objectFor(distinctId: string) {
 	};
 }
 
-function step(set: Record<string, unknown>): PersonStep {
-	const ops: PersonOps = { set, set_once: {}, unset: [], denied: false, force: false };
+function step(set: Record<string, unknown>, unset: string[] = []): PersonStep {
+	const ops: PersonOps = { set, set_once: {}, unset, denied: false, force: false };
 	return { timestamp: 1_700_000_000_000, ops, merge: null };
 }
 
@@ -67,21 +69,49 @@ const setting = (set: Record<string, unknown>) => JSON.stringify([step(set)]);
 const propertiesOf = (result: { kind: string; person?: { properties_json: string } }) =>
 	JSON.parse(result.person?.properties_json ?? "null") as Record<string, string> | null;
 
-describe("a person's row", () => {
-	it("keeps a person as it was where an update would pass 2 MB, and takes the next that fits", async () => {
+/** What a call's events were stamped with, whole: one an event. */
+const stampedOf = (result: { kind: string; snapshots_json?: string[] }) =>
+	(result.snapshots_json ?? []).map((json) => Object.keys(JSON.parse(json) as object));
+
+describe("a person's properties, held to PostHog's 512 KB", () => {
+	/** `{"a":"…"}`, as many bytes as kept: its eight of JSON and the rest of `x`. */
+	const holding = (bytes: number) => ({ a: "x".repeat(bytes - 8) });
+
+	it("takes a person to the cap exactly, and refuses a byte past it", async () => {
+		expect(PERSON_PROPERTIES_MAX_BYTES).toBe(512 * 1024);
 		const { stub } = await objectFor("visitor");
-		await stub.ensure(project, "visitor", setting({ a: "x".repeat(1_200_000) }), false, "[]");
-		// 2.1 MB together: within a local workerd's row, past Cloudflare's 2 MB.
+		await stub.ensure(project, "visitor", setting({ plan: "pro" }), false, "[]");
+		const full = await stub.apply(setting(holding(PERSON_PROPERTIES_MAX_BYTES - 13)), false, "[]");
+		const kept = full.kind === "person" ? full.person.properties_json : "";
+		expect(new TextEncoder().encode(kept).length).toBe(PERSON_PROPERTIES_MAX_BYTES);
+		// One character more of a value: past it, refused, and nothing of the person changed.
+		const over = await stub.apply(setting({ plan: "pro!" }), false, "[]");
+		expect(over.kind === "person" && over.person.properties_json).toBe(kept);
+		expect(over.kind === "person" && over.person.version).toBe(1);
+		// The same size, another value: taken.
+		const same = await stub.apply(setting({ plan: "max" }), false, "[]");
+		expect(propertiesOf(same)?.plan).toBe("max");
+		// Counted as kept, in UTF-8: two characters for three, and six bytes for three.
+		const wide = await stub.apply(setting({ plan: "\u20ac\u20ac" }), false, "[]");
+		expect(propertiesOf(wide)?.plan).toBe("max");
+		const narrow = await stub.apply(setting({ plan: "\u20ac" }), false, "[]");
+		expect(propertiesOf(narrow)?.plan).toBe("\u20ac");
+	});
+
+	it("refuses an update past it whole, stamps its event with the person as they were, and takes the next that fits", async () => {
+		const { stub } = await objectFor("visitor");
+		await stub.ensure(project, "visitor", setting(holding(300_000)), false, "[]");
+		// 600 KB together. The event's identification, which is no property, lands.
 		const over = await stub.ensure(
 			project,
 			"visitor",
-			setting({ b: "y".repeat(900_000) }),
+			setting({ b: "y".repeat(300_000) }),
 			true,
 			"[]",
 		);
 		expect(Object.keys(propertiesOf(over) ?? {})).toEqual(["a"]);
-		expect(over.kind === "person" && over.person.is_identified).toBe(false);
-		// Past any row: 3 MB, which the object itself would refuse.
+		expect(stampedOf(over)).toEqual([["a"]]);
+		expect(over.kind === "person" && over.person.is_identified).toBe(true);
 		const far = await stub.ensure(
 			project,
 			"visitor",
@@ -90,45 +120,192 @@ describe("a person's row", () => {
 			"[]",
 		);
 		expect(Object.keys(propertiesOf(far) ?? {})).toEqual(["a"]);
+		expect(stampedOf(far)).toEqual([["a"]]);
 		const fits = await stub.ensure(project, "visitor", setting({ d: "small" }), false, "[]");
 		expect(propertiesOf(fits)).toMatchObject({ d: "small" });
+		expect(stampedOf(fits)).toEqual([["a", "d"]]);
 		const stored = await stub.describe();
-		expect(stored.person?.version).toBe(1);
-		expect((stored.person?.properties_json.length ?? 0) < SQL_LIMITS.rowBytes).toBe(true);
+		expect(stored.person?.version).toBe(2);
 	});
 
-	it("makes a person whose first event's properties cannot fit without them", async () => {
+	it("refuses each event past it by itself, among a call's others", async () => {
+		const { stub } = await objectFor("visitor");
+		await stub.ensure(project, "visitor", setting({ plan: "pro" }), false, "[]");
+		const steps = [
+			step({ first: 1 }),
+			step({ blob: "x".repeat(600_000) }),
+			step({ last: 1 }),
+			// Unset in the same event as it is set past the cap: refused together.
+			step({ blob: "x".repeat(600_000) }, ["plan"]),
+		];
+		const applied = await stub.apply(JSON.stringify(steps), false, "[]");
+		expect(Object.keys(propertiesOf(applied) ?? {})).toEqual(["plan", "first", "last"]);
+		// Each stamped with the person after it, the refused ones as the event before left them.
+		expect(stampedOf(applied)).toEqual([
+			["plan", "first"],
+			["plan", "first"],
+			["plan", "first", "last"],
+			["plan", "first", "last"],
+		]);
+	});
+
+	it("makes a person whose first event's properties are past it without them", async () => {
 		const { stub } = await objectFor("visitor");
 		const made = await stub.ensure(
 			project,
 			"visitor",
-			setting({ a: "x".repeat(2_500_000) }),
+			JSON.stringify([step({ a: "x".repeat(600_000) }), step({ plan: "pro" })]),
 			false,
 			"[]",
 		);
 		expect(made).toMatchObject({ kind: "person", created: true });
-		expect(propertiesOf(made)).toEqual({});
+		expect(propertiesOf(made)).toEqual({ plan: "pro" });
+		expect(stampedOf(made)).toEqual([[], ["plan"]]);
 		expect(await stub.lookup("visitor")).toMatchObject({ kind: "person" });
 	});
 
-	it("keeps a merge's survivor as it was where the two would pass 2 MB, and merges the rest", async () => {
+	it("lets a person who held more before the cap keep it, shrink, and take no growth", async () => {
+		const { stub, pool, id } = await objectFor("visitor");
+		await stub.ensure(project, "visitor", setting({ plan: "pro" }), false, "[]");
+		// As a person written before there was a cap: 1.5 MB, which a row took.
+		const before = JSON.stringify({ old: "x".repeat(1_000_000), older: "y".repeat(500_000) });
+		await runInDurableObject(pool, (_object, state) => {
+			state.storage.sql.exec("UPDATE person SET properties = ? WHERE cell = ?", before, id);
+		});
+		const grown = await stub.apply(setting({ more: "z" }), false, "[]");
+		expect(grown.kind === "person" && grown.person.properties_json).toBe(before);
+		expect(stampedOf(grown)).toEqual([["old", "older"]]);
+		// No larger than they were: a value replaced by one as long, or shorter.
+		const replaced = await stub.apply(setting({ older: "z".repeat(500_000) }), false, "[]");
+		expect(propertiesOf(replaced)?.older?.[0]).toBe("z");
+		const shorter = await stub.apply(setting({ older: "short" }), false, "[]");
+		expect(propertiesOf(shorter)?.older).toBe("short");
+		// Shrunk, they are held to what they hold now: 1 MB, and nothing back on top of it.
+		const back = await stub.apply(setting({ older: "y".repeat(500_000) }), false, "[]");
+		expect(propertiesOf(back)?.older).toBe("short");
+		// An `$unset` takes them under the cap, and from there they grow to it as anyone.
+		const unset = await stub.apply(JSON.stringify([step({}, ["old"])]), false, "[]");
+		expect(Object.keys(propertiesOf(unset) ?? {})).toEqual(["older"]);
+		const again = await stub.apply(setting({ more: "z".repeat(400_000) }), false, "[]");
+		expect(Object.keys(propertiesOf(again) ?? {})).toEqual(["older", "more"]);
+		const past = await stub.apply(setting({ still: "z".repeat(200_000) }), false, "[]");
+		expect(Object.keys(propertiesOf(past) ?? {})).toEqual(["older", "more"]);
+	});
+
+	it("keeps a merge's survivor's properties where the two would pass it, and merges the rest", async () => {
 		const { stub } = await objectFor("survivor");
-		await stub.ensure(project, "survivor", setting({ a: "x".repeat(1_200_000) }), false, "[]");
+		await stub.ensure(project, "survivor", setting(holding(300_000)), false, "[]");
 		const source = {
 			person_id: await personIdFor(project, "merged"),
-			properties_json: JSON.stringify({ b: "y".repeat(1_200_000) }),
+			properties_json: JSON.stringify({ b: "y".repeat(300_000) }),
 			is_identified: false,
 			created_at: 1,
 			last_seen_at: null,
 			version: 3,
 			distinct_ids: ["merged"],
 		};
-		const absorbed = await stub.absorb(JSON.stringify(source), JSON.stringify(step({})));
+		const absorbed = await stub.absorb(
+			JSON.stringify(source),
+			JSON.stringify(step({ plan: "pro" })),
+		);
 		expect(absorbed.kind).toBe("person");
-		expect(Object.keys(propertiesOf(absorbed as never) ?? {})).toEqual(["a"]);
+		// The survivor's own, with what the merging event set; the source's left behind.
+		expect(Object.keys(propertiesOf(absorbed as never) ?? {})).toEqual(["a", "plan"]);
+		expect(
+			Object.keys(JSON.parse((absorbed as { snapshot_json: string }).snapshot_json) as object),
+		).toEqual(["a", "plan"]);
 		const stored = await stub.describe();
 		expect(stored.person?.distinct_ids.sort()).toEqual(["merged", "survivor"]);
-		expect(stored.person?.version).toBe(0);
+		// The merge itself landed: identified, the older of the two, a version past both.
+		expect(stored.person).toMatchObject({ is_identified: true, created_at: 1, version: 4 });
+		// Two that fit together are one.
+		const small = {
+			...source,
+			person_id: await personIdFor(project, "small"),
+			distinct_ids: ["s"],
+		};
+		const joined = await stub.absorb(
+			JSON.stringify({ ...small, properties_json: JSON.stringify({ c: "z" }) }),
+			JSON.stringify(step({})),
+		);
+		expect(Object.keys(propertiesOf(joined as never) ?? {})).toEqual(["c", "a", "plan"]);
+	});
+});
+
+describe("what a call's events are stamped with, as it answers them", () => {
+	const setting = (...sets: Record<string, unknown>[]) => JSON.stringify(sets.map((s) => step(s)));
+
+	it("answers a person no event changed once, in the person themselves, however many events", async () => {
+		const { stub } = await objectFor("visitor");
+		await stub.ensure(project, "visitor", setting({ blob: "x".repeat(500_000) }), false, "[]");
+		const events = Array.from({ length: 100 }, () => ({}));
+		const answered = await stub.apply(setting(...events), false, "[]", true);
+		// No snapshot at all: each event's is the person as stored, which the answer holds once.
+		expect(answered).toMatchObject({ kind: "person", snapshots_json: [] });
+		expect(answered.kind === "person" && answered.snapshot_of).toEqual(events.map(() => -1));
+		// Asked whole, as a caller from before does: one an event, each the person's.
+		const whole = await stub.apply(setting({}, {}), false, "[]");
+		expect(whole.kind === "person" && whole.snapshot_of).toBeUndefined();
+		expect(whole.kind === "person" && whole.snapshots_json).toEqual([
+			whole.kind === "person" && whole.person.properties_json,
+			whole.kind === "person" && whole.person.properties_json,
+		]);
+	});
+
+	it("answers each different snapshot once, and the events it is each one's", async () => {
+		const { stub } = await objectFor("visitor");
+		const made = await stub.ensure(
+			project,
+			"visitor",
+			setting({ plan: "free" }, {}, { plan: "pro" }, {}, {}),
+			false,
+			"[]",
+			true,
+		);
+		// The first event's, and the next's, the person as made; the last three's, as left.
+		expect(made.kind === "person" && made.snapshots_json.map((json) => JSON.parse(json))).toEqual([
+			{ plan: "free" },
+			{ plan: "free" },
+		]);
+		expect(made.kind === "person" && made.snapshot_of).toEqual([0, 1, -1, -1, -1]);
+		// What is stamped and never written, a page's URL once they have one, is a snapshot of its own.
+		await stub.apply(setting({ $current_url: "/" }), false, "[]", true);
+		const viewed = await stub.apply(
+			setting({ $current_url: "/a" }, {}, { $current_url: "/b" }),
+			false,
+			"[]",
+			true,
+		);
+		expect(viewed.kind === "person" && viewed.person.version).toBe(1);
+		expect(viewed.kind === "person" && JSON.parse(viewed.person.properties_json)).toEqual({
+			plan: "pro",
+			$current_url: "/",
+		});
+		expect(viewed.kind === "person" && viewed.snapshot_of).toEqual([0, 0, 1]);
+		expect(
+			viewed.kind === "person" &&
+				viewed.snapshots_json.map(
+					(json) => (JSON.parse(json) as { $current_url: string }).$current_url,
+				),
+		).toEqual(["/a", "/b"]);
+	});
+
+	it("answers no more than a few megabytes of them: past it, an event is stamped with the person as the call left them", async () => {
+		const { stub } = await objectFor("visitor");
+		await stub.ensure(project, "visitor", setting({ blob: "x".repeat(500_000) }), false, "[]");
+		// Each event changes what the person shows: 40 snapshots of half a megabyte each, 20 MB whole.
+		const pages = Array.from({ length: 40 }, (_, i) => ({ $current_url: `/page/${i}`, n: i }));
+		const answered = await stub.apply(setting(...pages), false, "[]", true);
+		if (answered.kind !== "person") throw new Error("no person");
+		const answeredChars = answered.snapshots_json.reduce((sum, json) => sum + json.length, 0);
+		expect(answeredChars).toBeLessThanOrEqual(SNAPSHOTS_MAX_CHARS);
+		expect(answered.snapshots_json).toHaveLength(7);
+		expect(answered.snapshot_of).toEqual([
+			...Array.from({ length: 7 }, (_, i) => i),
+			...Array.from({ length: 33 }, () => -1),
+		]);
+		// Every event's write landed: the person holds the last.
+		expect(propertiesOf(answered)).toMatchObject({ n: 39, $current_url: "/page/39" });
 	});
 });
 

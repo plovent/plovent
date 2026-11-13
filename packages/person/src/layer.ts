@@ -82,17 +82,19 @@ import {
 	personIdFor,
 } from "@plovent/ingest";
 import type { PersonStep, Properties } from "@plovent/schema";
-import type {
-	AbsorbResult,
-	ApplyResult,
-	AttachResult,
-	CreateResult,
-	EnsureResult,
-	LookupResult,
-	MergeAwayResult,
-	MoveResult,
-	PersonState,
-	ReadResult,
+import {
+	type AbsorbResult,
+	type ApplyResult,
+	type AttachResult,
+	type CreateResult,
+	type EnsureResult,
+	type LookupResult,
+	type MergeAwayResult,
+	type MoveResult,
+	type PersonState,
+	type ReadResult,
+	SNAPSHOTS_MAX_CHARS,
+	type Snapshots,
 } from "./core.ts";
 
 /** One identity object, however it is reached. */
@@ -105,8 +107,14 @@ export interface PersonObject {
 		stepsJson: string,
 		markIdentified: boolean,
 		addIdsJson: string,
+		compact?: boolean,
 	): Promise<EnsureResult>;
-	apply(stepsJson: string, markIdentified: boolean, addIdsJson: string): Promise<ApplyResult>;
+	apply(
+		stepsJson: string,
+		markIdentified: boolean,
+		addIdsJson: string,
+		compact?: boolean,
+	): Promise<ApplyResult>;
 	createForMerge(
 		projectId: string,
 		targetDistinctId: string,
@@ -234,8 +242,10 @@ export class PersonLayer implements PersonResolver {
 				cached.properties,
 				cached.last_seen_at ?? null,
 			);
-			if (!applied.write) {
-				const results = applied.snapshots.map((properties) => ({ ...cached, properties }));
+			// A write refused for size is the object's to refuse too, and to say.
+			if (!applied.write && applied.refused === 0) {
+				const shown = budgeted(applied.snapshots, cached.properties, applied.bytes);
+				const results = shown.map((properties) => ({ ...cached, properties }));
 				return { results, cached: true };
 			}
 		}
@@ -365,9 +375,9 @@ export class PersonLayer implements PersonResolver {
 			stepsJson,
 			markIdentified,
 			addIdsJson,
+			true,
 		);
-		if (home.kind === "person")
-			return { person: home.person, results: refs(home.person, home.snapshots_json) };
+		if (home.kind === "person") return { person: home.person, results: refs(home.person, home) };
 
 		const applied = await this.applyAt(
 			projectId,
@@ -402,9 +412,10 @@ export class PersonLayer implements PersonResolver {
 				stepsJson,
 				markIdentified,
 				addIdsJson,
+				true,
 			);
 			if (result.kind === "person")
-				return { person: result.person, results: refs(result.person, result.snapshots_json) };
+				return { person: result.person, results: refs(result.person, result) };
 			if (result.kind === "missing") return null;
 			target = result.merged_into;
 		}
@@ -539,7 +550,7 @@ export class PersonLayer implements PersonResolver {
 					personId,
 					applied: {
 						person: created.person,
-						results: refs(created.person, [created.snapshot_json]),
+						results: refs(created.person, { snapshots_json: [created.snapshot_json] }),
 					},
 					addIds: [],
 					attached: null,
@@ -615,7 +626,7 @@ export class PersonLayer implements PersonResolver {
 				else
 					absorbed = {
 						person: result.person,
-						results: refs(result.person, [result.snapshot_json]),
+						results: refs(result.person, { snapshots_json: [result.snapshot_json] }),
 					};
 			}
 
@@ -718,20 +729,64 @@ function mergeRequest(distinctId: string, step: PersonStep): MergeRequest | null
 	return { other, allowIdentified: step.merge.kind === "merge_dangerously" };
 }
 
+/**
+ * The cache's snapshots held to what an object answers (`SNAPSHOTS_MAX_CHARS`):
+ * the different ones up to that many bytes between them, each counted as the
+ * person's `bytes`; an event past it stamped with the person as stored, as
+ * an object stamps it. A page's URL changes what its person shows and is
+ * never written, so the cache answers a flood of one visitor's page views a
+ * snapshot each: of a person holding all they may, half a megabyte each.
+ */
+function budgeted(
+	snapshots: Properties[],
+	stored: Properties,
+	bytes: number | undefined,
+): Properties[] {
+	if (bytes === undefined) return snapshots;
+	const most = Math.floor(SNAPSHOTS_MAX_CHARS / Math.max(1, bytes));
+	const shown = new Set<Properties>();
+	return snapshots.map((snapshot) => {
+		if (snapshot === stored || shown.has(snapshot)) return snapshot;
+		if (shown.size >= most) return stored;
+		shown.add(snapshot);
+		return snapshot;
+	});
+}
+
 /** A person as stored, for the cache. */
 function stored(person: PersonState): PersonRef {
 	return {
 		person_id: person.person_id,
-		properties: parse(person.properties_json),
+		properties: kept(person),
 		created_at: person.created_at,
 		last_seen_at: person.last_seen_at,
 	};
 }
 
-function refs(person: PersonState, snapshots: string[]): PersonRef[] {
-	return snapshots.map((json) => ({
+/** A person's properties as stored, read once however many events and caches hold them. */
+const read = new WeakMap<PersonState, Properties>();
+
+function kept(person: PersonState): Properties {
+	let properties = read.get(person);
+	if (!properties) {
+		properties = parse(person.properties_json);
+		read.set(person, properties);
+	}
+	return properties;
+}
+
+/**
+ * Each event's person as it is stamped, from what an object answered
+ * (`Snapshots`): events it answered one snapshot for share its one object,
+ * read once, never a copy each, and those stamped with the person as stored
+ * share theirs. An answer from before `snapshot_of` holds one an event.
+ */
+function refs(person: PersonState, answered: Snapshots): PersonRef[] {
+	const shown = answered.snapshots_json.map((json) => parse(json));
+	const places = answered.snapshot_of ?? shown.map((_, place) => place);
+	return places.map((place) => ({
 		person_id: person.person_id,
-		properties: parse(json),
+		properties: place < 0 ? kept(person) : (shown[place] ?? {}),
 		created_at: person.created_at,
 	}));
 }

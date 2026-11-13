@@ -35,7 +35,25 @@
  * always written. That is why it has an hour's resolution.
  */
 
-import type { PersonOps, Properties } from "@plovent/schema";
+import { type PersonOps, type Properties, storedJson, utf8Bytes } from "@plovent/schema";
+
+/**
+ * The most a person's properties hold between them: 512 KB, PostHog's cap on
+ * a person's properties in total, measured as they are kept and stamped on
+ * an event, their JSON's UTF-8 bytes. An event whose `$set`, `$set_once` or
+ * `$unset` would take them past it changes nothing of them (`applyPersonSteps`),
+ * as PostHog rejects such an update whole, stores its event all the same and
+ * records `person_properties_size_violation`. A person who held more before
+ * there was a cap keeps it and takes no more: a change that leaves them no
+ * larger than they were is taken, so an `$unset`, or a `$set` of something
+ * smaller, shrinks them.
+ */
+export const PERSON_PROPERTIES_MAX_BYTES = 512 * 1024;
+
+/** Properties as they are kept, measured: their JSON's UTF-8 bytes. */
+export function propertiesBytes(properties: Properties): number {
+	return utf8Bytes(storedJson(properties));
+}
 
 /**
  * Properties that change often and are not worth a write on their own. PostHog's
@@ -81,7 +99,11 @@ export const FILTERED_PERSON_UPDATE_PROPERTIES: ReadonlySet<string> = new Set([
 ]);
 
 export interface AppliedSteps {
-	/** The properties each event is stamped with, in order. */
+	/**
+	 * The properties each event is stamped with, in order. Events the person
+	 * was the same after share one object, never a copy each: `stored` itself
+	 * where nothing has changed them.
+	 */
 	snapshots: Properties[];
 	/** Properties after every event, written or not. */
 	properties: Properties;
@@ -89,6 +111,13 @@ export interface AppliedSteps {
 	last_seen_at: number | null;
 	/** Whether the changes are worth writing. PostHog's `getPersonUpdateOutcome`. */
 	write: boolean;
+	/** How many events' changes were refused for size (`PERSON_PROPERTIES_MAX_BYTES`), each whole. */
+	refused: number;
+	/**
+	 * What `stored` takes as kept, in bytes: as given, or measured once an
+	 * event changed something; absent where none did, and nothing was measured.
+	 */
+	bytes?: number;
 }
 
 /**
@@ -96,11 +125,19 @@ export interface AppliedSteps {
  * `last_seen_at`, in order. Each is judged against the properties as the
  * previous one left them, as PostHog's batch store does; whether to write is
  * judged once, against what is stored, over everything the events changed.
+ *
+ * An event whose changes would take the properties past
+ * `PERSON_PROPERTIES_MAX_BYTES`, or past what was stored where that is more,
+ * is refused whole: the person stays as the event before left them, and it is
+ * stamped with them so. The events after it are judged as ever. `storedBytes`
+ * is `stored` as kept, in bytes, where the caller has its text: measured here
+ * where not, and only once an event changes something.
  */
 export function applyPersonSteps(
 	steps: PersonOps[],
 	stored: Properties,
 	storedLastSeenAt: number | null = null,
+	storedBytes?: number,
 ): AppliedSteps {
 	let current = stored;
 	let lastSeenAt = storedLastSeenAt;
@@ -108,10 +145,38 @@ export function applyPersonSteps(
 	const toUnset = new Set<string>();
 	let force = false;
 	const snapshots: Properties[] = [];
+	// What `current` takes as kept, or no less than it takes, and the most the
+	// person may hold: a change is measured whole only where what it adds, on
+	// top of what is held, could pass that. Neither is counted before an event
+	// changes something, so one that changes nothing costs nothing.
+	let held = storedBytes;
+	let was = storedBytes;
+	let most = 0;
+	let refused = 0;
+	const with_ = (adds: Properties): number => {
+		if (held === undefined) {
+			held = propertiesBytes(current);
+			was = held;
+		}
+		most ||= Math.max(PERSON_PROPERTIES_MAX_BYTES, held);
+		return held + utf8Bytes(JSON.stringify(adds));
+	};
 
 	for (const ops of steps) {
 		lastSeenAt = latest(lastSeenAt, ops.last_seen_at);
-		const refined = refine(ops, current);
+		let refined = refine(ops, current);
+		if (refined) {
+			const grown = with_(Object.fromEntries(refined.toSet));
+			if (grown <= most) held = grown;
+			else {
+				const exact = propertiesBytes(refined.properties);
+				if (exact <= most) held = exact;
+				else {
+					refined = null;
+					refused++;
+				}
+			}
+		}
 		if (refined) {
 			current = refined.properties;
 			for (const [key, value] of refined.toSet) {
@@ -124,7 +189,13 @@ export function applyPersonSteps(
 			}
 		}
 		force ||= ops.force;
-		snapshots.push(snapshot(current, ops));
+		// What the event set shows in the person already, unless its write was
+		// denied, refused, or unset again: then it is laid over them, where the
+		// two together are no more than the person may hold.
+		const laid = Object.entries(ops.set).some(
+			([key, value]) => !hasOwn(current, key) || current[key] !== value,
+		);
+		snapshots.push(laid && with_(ops.set) <= most ? snapshot(current, ops) : current);
 	}
 
 	return {
@@ -134,6 +205,8 @@ export function applyPersonSteps(
 		// A new last-seen hour is a change of the person, not of a property, so
 		// no filter applies to it.
 		write: lastSeenAt !== storedLastSeenAt || worthWriting(stored, toSet, toUnset, force),
+		refused,
+		...(was === undefined ? {} : { bytes: was }),
 	};
 }
 

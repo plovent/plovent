@@ -13,7 +13,7 @@
  * `ingestion-warning-types.ts`).
  *
  * Plovent records the two it drops for size: a person's properties that
- * would pass what the person's row holds, PostHog's
+ * would pass 512 KB in all, PostHog's limit and its
  * `person_properties_size_violation`, and a count for a person's realtime
  * cohorts that would pass its tally's row, which PostHog has no tally to
  * drop, so no type for: `person_tally_size_violation`, named after it. And

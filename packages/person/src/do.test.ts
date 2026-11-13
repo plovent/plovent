@@ -26,7 +26,13 @@ import {
 	seedTally,
 	setCohortMembership,
 } from "./people.ts";
-import { DOPersonResolver } from "./resolver.ts";
+import {
+	__clearLocalCache,
+	DOPersonResolver,
+	localCacheSize,
+	MAX_LOCAL_CHARS,
+	MAX_LOCAL_ENTRY_CHARS,
+} from "./resolver.ts";
 
 let project = "";
 let runs = 0;
@@ -907,5 +913,50 @@ describe("a pool", () => {
 			for (const id of user?.distinct_ids ?? [])
 				expect((await personByDistinctId(env.PERSON, project, id))?.id).toBe(user?.id);
 		}
+	}, 60_000);
+});
+
+describe("the persons an isolate keeps", () => {
+	const people = () => new DOPersonResolver({ namespace: env.PERSON, waitUntil: () => {} });
+	const set = (properties: Record<string, unknown>) => [step({ ops: ops({ set: properties }) })];
+
+	it("keeps none past a few dozen kilobytes, which are read from their object or the colo each time", async () => {
+		__clearLocalCache();
+		const resolver = people();
+		await resolver.process(project, "small", set({ plan: "pro" }));
+		const one = localCacheSize();
+		expect(one.entries).toBe(1);
+		expect(one.chars).toBeGreaterThan(0);
+		// Half a megabyte of a person: 5,000 of those kept would be twenty isolates' memory.
+		await resolver.process(project, "big", set({ blob: "x".repeat(500_000) }));
+		expect(localCacheSize()).toEqual(one);
+		// Answered all the same, from their object.
+		const again = await people().process(project, "big", [step()]);
+		expect(again.cached).toBe(false);
+		expect(String(again.results[0]?.properties.blob)).toHaveLength(500_000);
+		// One that grows past it is let go; one that shrinks back is kept again.
+		await resolver.process(project, "small", set({ blob: "x".repeat(MAX_LOCAL_ENTRY_CHARS) }));
+		expect(localCacheSize()).toEqual({ entries: 0, chars: 0 });
+		await resolver.process(project, "small", set({ blob: "x" }));
+		expect(localCacheSize().entries).toBe(1);
+	});
+
+	it("keeps no more than a sixth of an isolate's memory between them, the oldest let go first", async () => {
+		__clearLocalCache();
+		const resolver = people();
+		// Each just under what one may be: 270 of them are past the whole.
+		const each = { blob: "x".repeat(MAX_LOCAL_ENTRY_CHARS - 400) };
+		for (let i = 0; i < 270; i++) await resolver.process(project, `visitor-${i}`, set(each));
+		const kept = localCacheSize();
+		expect(kept.chars).toBeLessThanOrEqual(MAX_LOCAL_CHARS);
+		expect(kept.entries).toBeLessThan(270);
+		expect(kept.entries).toBeGreaterThan(240);
+		// The newest is answered from here, touching no object; the first was let go.
+		const newest = people();
+		expect((await newest.process(project, "visitor-269", [step()])).cached).toBe(true);
+		const oldest = people();
+		await oldest.process(project, "visitor-0", [step()]);
+		expect(oldest.touches).toBeGreaterThan(0);
+		__clearLocalCache();
 	}, 60_000);
 });

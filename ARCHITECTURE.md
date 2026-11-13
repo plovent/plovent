@@ -249,7 +249,9 @@ an exception can be ingested before an `$identify` sent with it; the person's
 override puts it on the identified person either way.
 
 Steps 3 to 6 then run in the queue's consumer, the same Worker, a batch of up
-to 100 messages at once, each ingested as its request would have been, on its
+to 100 messages at once (in slices, one after another, where they hold more
+than 16 MiB between them: batches spilled to the bucket, which are never all
+read at once), each ingested as its request would have been, on its
 clock: an event's time is corrected against when the edge took it, not when
 the queue let it go. What a consumer batch's messages share they share: the
 deduplicator's objects, its exceptions' links to their issues, one send to
@@ -448,9 +450,10 @@ of its own: 100 values bound to a statement, 32 arguments to a function, 100 KB
 a statement, 2 MB a row, 50 bytes a LIKE pattern. A long list is bound in parts
 or as one JSON array (`packages/schema/src/sql-limits.ts`); a document merged
 from many writes is weighed whole before each (`rowOverflow`), and a write past
-2 MB refused, or for a person or a tally dropped, as PostHog drops an oversized
-update, and listed as PostHog lists the drop, an ingestion warning (API.md
-§4.7); text a remote system or an event writes is cut where it is made; and
+2 MB refused, or for a tally dropped; a person's properties, and a group's, are
+held to PostHog's 512 KB, far within a row, an update past it refused whole as
+PostHog rejects one, and listed as PostHog lists it, an ingestion warning
+(API.md §3.10, §4.7); text a remote system or an event writes is cut where it is made; and
 the Node tests run on a `node:sqlite` held to the same limits
 (`packages/destinations/src/sql.fixture.ts`). A local workerd keeps looser ones
 of its own, 127 arguments and 2.2 MB rows, which neither it nor Miniflare can be

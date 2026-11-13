@@ -435,9 +435,10 @@ export interface HeldIssueEvents {
 
 /**
  * What error tracking is told of the request a batch came in: the page that
- * sent it, by the `Origin` a browser sets and a page cannot change, whose
- * site's scripts' source maps may be fetched (API.md §5.22). Null for a
- * server's request, which has none.
+ * sent it, by the `Origin` a browser sets and a page cannot change. It only
+ * narrows where source maps may be fetched from, the hosts the project names
+ * as its own (API.md §5.22): any other sender writes whatever `Origin` it
+ * likes. Null for a server's request, which has none.
  */
 export interface ExceptionContext {
 	origin: string | null;

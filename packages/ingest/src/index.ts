@@ -14,6 +14,8 @@ export {
 	initialProperties,
 	latest,
 	mergeProperties,
+	PERSON_PROPERTIES_MAX_BYTES,
+	propertiesBytes,
 	snapshot,
 } from "./person-ops.ts";
 export type { HeatmapDrop, HeatmapExtract, HeatmapSource, HeatmapWarning } from "./heatmaps.ts";

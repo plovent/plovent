@@ -17,13 +17,8 @@
  * steps/event-processing/process-groups-step.ts.
  */
 
-import {
-	type GroupVersion,
-	type Properties,
-	rowBytes,
-	SQL_LIMITS,
-	storedJson,
-} from "@plovent/schema";
+import { PERSON_PROPERTIES_MAX_BYTES } from "@plovent/ingest";
+import { type GroupVersion, type Properties, storedJson, utf8Bytes } from "@plovent/schema";
 
 /** The group, as its cell holds it (`cell.ts`). */
 export interface GroupRow {
@@ -100,9 +95,10 @@ export class GroupRecord {
 			version,
 			delivered_version: existing?.delivered_version ?? 0,
 		};
-		if (!fits(row)) {
-			// Past its row, a group is kept as it was, as PostHog drops a person's write past its
-			// limit; a new one is made without the properties.
+		if (!fits(row, existing)) {
+			// Past what it may hold, a group is kept as it was, the identify refused whole, as
+			// PostHog rejects a person's update past its limit; a new one is made without the
+			// properties.
 			if (existing) return { changed: false, version: existing.version };
 			row.properties = "{}";
 		}
@@ -136,20 +132,18 @@ export class GroupRecord {
 	}
 }
 
-/** Whether a group's row fits a Durable Object's 2 MB: its properties are nearly all of it. */
-function fits(row: GroupRow): boolean {
-	return (
-		rowBytes(
-			1,
-			row.project_id,
-			row.group_type,
-			row.group_key,
-			row.properties,
-			row.created_at,
-			row.version,
-			row.delivered_version,
-		) <= SQL_LIMITS.rowBytes
-	);
+/**
+ * Whether a group's properties are within what a person's are held to,
+ * `PERSON_PROPERTIES_MAX_BYTES`: PostHog's 512 KB for a person's, which a
+ * group's grow past as a person's did, one `$group_set` at a time. One that
+ * held more before there was a cap keeps it and takes no more: an identify
+ * that leaves it no larger than it was is taken, so a shorter value shrinks
+ * it. Its row, the properties and a few short columns, is then far within a
+ * Durable Object's 2 MB.
+ */
+function fits(row: GroupRow, was: GroupRow | null): boolean {
+	const most = Math.max(PERSON_PROPERTIES_MAX_BYTES, was ? utf8Bytes(was.properties) : 0);
+	return utf8Bytes(row.properties) <= most;
 }
 
 function parse(json: string): Properties {

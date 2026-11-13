@@ -7,7 +7,7 @@ import {
 	UNLINKED_PREFIX,
 } from "@plovent/schema";
 import type { WirePayload } from "@plovent/wire-posthog";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { isDistinctIdIllegal, personIdFor } from "./identity.ts";
 import { applyPersonSteps } from "./person-ops.ts";
 import { IngestError, ingest, rollupRows } from "./pipeline.ts";
@@ -305,6 +305,60 @@ describe("ingest", () => {
 			{ kind: "alias", other_distinct_id: "anon_1" },
 			{ kind: "merge_dangerously", other_distinct_id: "anon_2" },
 		]);
+	});
+
+	it("stamps the events a person was the same after with one text, written once: never a copy an event", async () => {
+		// Half a megabyte of a person: a text an event was 50 MB for a hundred, held at once.
+		const properties = { blob: "x".repeat(500_000) };
+		ctx.people.seed("big", "person_big", properties);
+		const written = vi.spyOn(JSON, "stringify");
+		try {
+			const events = [
+				...Array.from({ length: 50 }, () => plain("viewed", "big")),
+				// An AI event only reads its person, and is stamped with them too.
+				...Array.from({ length: 50 }, () => plain("$ai_generation", "big", { $ai_model: "m" })),
+			];
+			const result = await ingest(payload(events), ctx.deps);
+			expect(result.accepted).toBe(100);
+			expect(written.mock.calls.filter(([value]) => value === properties)).toHaveLength(1);
+		} finally {
+			written.mockRestore();
+		}
+		expect(ctx.emitted).toHaveLength(100);
+		expect(new Set(ctx.emitted.map((event) => event.person_properties)).size).toBe(1);
+		expect(ctx.emitted[0]?.person_properties).toHaveLength(500_011);
+		// A person an event changed is stamped as that event left them, as ever.
+		await ingest(
+			payload([plain("a", "big", { $set: { plan: "pro" } }), plain("b", "big")]),
+			ctx.deps,
+		);
+		expect(
+			ctx.emitted.slice(-2).map((event) => Object.keys(JSON.parse(event.person_properties))),
+		).toEqual([
+			["blob", "plan"],
+			["blob", "plan"],
+		]);
+	});
+
+	it("stores an event whose `$set` would take its person past their 512 KB, with the person as they were", async () => {
+		ctx.people.seed("u", "person_u", { plan: "pro" });
+		const result = await ingest(
+			payload([
+				plain("first", "u", { $set: { name: "Ada" } }),
+				plain("flood", "u", { $set: { blob: "x".repeat(600_000) } }),
+				plain("last", "u", { $set: { seen: true } }),
+			]),
+			ctx.deps,
+		);
+		// All three stored: the refusal is of the write, never of the event.
+		expect(result).toMatchObject({ accepted: 3, rejected: 0, dropped: 0 });
+		expect(ctx.emitted.map((event) => JSON.parse(event.person_properties))).toEqual([
+			{ plan: "pro", name: "Ada" },
+			{ plan: "pro", name: "Ada" },
+			{ plan: "pro", name: "Ada", seen: true },
+		]);
+		// The event keeps what it sent; only its person's copy of it is refused.
+		expect(JSON.parse(ctx.emitted[1]?.properties ?? "{}").$set.blob).toHaveLength(600_000);
 	});
 
 	it("reads an id to merge that cannot be written as text as any object's, an illegal one, and throws nothing", async () => {

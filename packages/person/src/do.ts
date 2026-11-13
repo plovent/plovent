@@ -232,6 +232,7 @@ export class PersonDO<Env extends PersonEnv = PersonEnv> extends DurableObject<E
 		stepsJson: string,
 		markIdentified: boolean,
 		addIdsJson: string,
+		compact?: boolean,
 	): Promise<EnsureResult> {
 		return this.deliverLater(
 			this.cell(cell, projectId).ensure(
@@ -240,6 +241,7 @@ export class PersonDO<Env extends PersonEnv = PersonEnv> extends DurableObject<E
 				stepsJson,
 				markIdentified,
 				addIdsJson,
+				compact,
 			),
 		);
 	}
@@ -249,8 +251,9 @@ export class PersonDO<Env extends PersonEnv = PersonEnv> extends DurableObject<E
 		stepsJson: string,
 		markIdentified: boolean,
 		addIdsJson: string,
+		compact?: boolean,
 	): Promise<ApplyResult> {
-		return this.deliverLater(this.cell(cell).apply(stepsJson, markIdentified, addIdsJson));
+		return this.deliverLater(this.cell(cell).apply(stepsJson, markIdentified, addIdsJson, compact));
 	}
 
 	async createForMerge(

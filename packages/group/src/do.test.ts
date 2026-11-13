@@ -248,7 +248,8 @@ describe("a pool", () => {
 	});
 
 	it("sends many groups' large properties in sends of 4 MB at most", async () => {
-		const groups = await neighbours(5);
+		// Each as much as a group holds, half a megabyte: ten are past one send.
+		const groups = await neighbours(10);
 		const pool = env.GROUP.getByName(poolName(project, (groups[0] as { id: string }).id));
 		const sends = await withStream(pool);
 		for (const { key, id } of groups)
@@ -256,11 +257,11 @@ describe("a pool", () => {
 				project,
 				"company",
 				key,
-				JSON.stringify({ notes: "x".repeat(1_500_000) }),
+				JSON.stringify({ notes: "x".repeat(500_000) }),
 				NOW,
 			);
 		expect(await runDurableObjectAlarm(pool)).toBe(true);
-		expect(sends.map((rows) => rows.length)).toEqual([2, 2, 1]);
+		expect(sends.map((rows) => rows.length)).toEqual([7, 3]);
 		for (const rows of sends) expect(JSON.stringify(rows).length).toBeLessThan(4_000_000);
 	});
 });

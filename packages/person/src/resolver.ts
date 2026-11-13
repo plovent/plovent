@@ -28,7 +28,32 @@ const CACHE_ORIGIN = "https://person.plovent.internal";
 
 /** Isolate-local. Bounded so a long-lived isolate cannot grow without limit. */
 const MAX_LOCAL_ENTRIES = 5_000;
-const local = new Map<string, { entry: CacheEntry; expires: number }>();
+
+/**
+ * And bounded by what its entries hold, each counted as its JSON's length:
+ * a person's properties may be half a megabyte, and 5,000 of those are twenty
+ * isolates' memory. One past `MAX_LOCAL_ENTRY_CHARS` is not kept here at all,
+ * and is read from the colo's cache each time; the rest are kept to
+ * `MAX_LOCAL_CHARS` between them, the oldest dropped first, an eighth of an
+ * isolate's 128 MB as text and some three times that read into objects.
+ */
+export const MAX_LOCAL_ENTRY_CHARS = 64_000;
+export const MAX_LOCAL_CHARS = 16_000_000;
+
+const local = new Map<string, { entry: CacheEntry; expires: number; chars: number }>();
+let localChars = 0;
+
+function forget(key: string): void {
+	const kept = local.get(key);
+	if (!kept) return;
+	local.delete(key);
+	localChars -= kept.chars;
+}
+
+/** What the isolate keeps, for tests: how many persons, and their JSON's length together. */
+export function localCacheSize(): { entries: number; chars: number } {
+	return { entries: local.size, chars: localChars };
+}
 
 export interface DOPersonResolverOptions {
 	namespace: DurableObjectNamespace<PersonDO>;
@@ -67,14 +92,15 @@ class TieredCache implements PersonCache {
 		const key = cacheKey(projectId, distinctId);
 		const hit = local.get(key);
 		if (hit && hit.expires > this.now()) return hit.entry;
-		if (hit) local.delete(key);
+		if (hit) forget(key);
 
 		if (!this.cache) return null;
 		const response = await this.cache.match(new Request(key));
 		if (!response) return null;
 		try {
-			const entry = (await response.json()) as CacheEntry;
-			this.remember(key, entry);
+			const text = await response.text();
+			const entry = JSON.parse(text) as CacheEntry;
+			this.remember(key, entry, text.length);
 			return entry;
 		} catch {
 			return null;
@@ -84,9 +110,10 @@ class TieredCache implements PersonCache {
 	set(projectId: string, distinctId: string, person: PersonRef | null): void {
 		const key = cacheKey(projectId, distinctId);
 		const entry: CacheEntry = { person };
-		this.remember(key, entry);
+		const text = JSON.stringify(entry);
+		this.remember(key, entry, text.length);
 		if (this.cache) {
-			const response = new Response(JSON.stringify(entry), {
+			const response = new Response(text, {
 				headers: {
 					"content-type": "application/json",
 					"cache-control": `max-age=${CACHE_TTL_SECONDS}`,
@@ -98,17 +125,21 @@ class TieredCache implements PersonCache {
 
 	delete(projectId: string, distinctId: string): void {
 		const key = cacheKey(projectId, distinctId);
-		local.delete(key);
+		forget(key);
 		if (this.cache) this.waitUntil(this.cache.delete(new Request(key)));
 	}
 
-	private remember(key: string, entry: CacheEntry): void {
-		if (local.size >= MAX_LOCAL_ENTRIES) {
-			// Cheapest eviction that cannot degenerate: drop the oldest insertion.
+	private remember(key: string, entry: CacheEntry, chars: number): void {
+		forget(key);
+		if (chars > MAX_LOCAL_ENTRY_CHARS) return;
+		// Cheapest eviction that cannot degenerate: drop the oldest insertion.
+		while (local.size >= MAX_LOCAL_ENTRIES || localChars + chars > MAX_LOCAL_CHARS) {
 			const oldest = local.keys().next();
-			if (!oldest.done) local.delete(oldest.value);
+			if (oldest.done) break;
+			forget(oldest.value);
 		}
-		local.set(key, { entry, expires: this.now() + CACHE_TTL_SECONDS * 1000 });
+		local.set(key, { entry, expires: this.now() + CACHE_TTL_SECONDS * 1000, chars });
+		localChars += chars;
 	}
 }
 
@@ -128,7 +159,7 @@ export async function forgetCached(
 	let calls = 0;
 	for (const distinctId of distinctIds) {
 		const key = cacheKey(projectId, distinctId);
-		local.delete(key);
+		forget(key);
 		if (cache && calls < limit) {
 			calls++;
 			await cache.delete(new Request(key));
@@ -146,4 +177,5 @@ function cacheKey(projectId: string, distinctId: string): string {
 /** Test seam: the isolate-local layer is module state by design. */
 export function __clearLocalCache(): void {
 	local.clear();
+	localChars = 0;
 }

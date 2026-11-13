@@ -37,8 +37,8 @@ function step(set: Record<string, unknown>, timestamp = 1_700_000_000_000): Pers
 	return { timestamp, ops, merge: null };
 }
 
-/** Properties past what one row holds, by themselves. */
-const TOO_BIG = { blob: "x".repeat(2_100_000) };
+/** Properties past what a person holds (`PERSON_PROPERTIES_MAX_BYTES`), by themselves. */
+const TOO_BIG = { blob: "x".repeat(600_000) };
 const setting = (set: Record<string, unknown>) => JSON.stringify([step(set)]);
 
 /** Events an hour ahead, each waiting in its tally: this many pass a row. */
@@ -82,7 +82,7 @@ describe("a person's write dropped for size", () => {
 		expect(dropped).toEqual([properties(id, "visitor")]);
 	});
 
-	it("says so for an update past the row, by the distinct id that sent it, or by none", async () => {
+	it("says so for an update past the cap, by the distinct id that sent it, or by none", async () => {
 		const { memory, dropped } = objects();
 		const id = await personIdFor(project, "visitor");
 		const object = memory.get(project, id);
@@ -95,9 +95,16 @@ describe("a person's write dropped for size", () => {
 		// A write that fits says nothing.
 		await object.apply(setting({ plan: "free" }), false, "[]");
 		expect(dropped).toHaveLength(2);
+		// Said once a call, however many of its events were refused, and the rest of them taken.
+		const several = JSON.stringify([step(TOO_BIG), step({ plan: "max" }), step(TOO_BIG)]);
+		const applied = await object.apply(several, false, "[]");
+		expect(dropped).toHaveLength(3);
+		expect(applied.kind === "person" && JSON.parse(applied.person.properties_json)).toEqual({
+			plan: "max",
+		});
 	});
 
-	it("says so for a merge's new person, and for a survivor its merge would take past the row", async () => {
+	it("says so for a merge's new person, and for a survivor its merge would take past the cap", async () => {
 		const { memory, dropped } = objects();
 		const target = await personIdFor(project, "user");
 		const created = await memory
@@ -110,10 +117,10 @@ describe("a person's write dropped for size", () => {
 		const survivor = await personIdFor(project, "survivor");
 		await memory
 			.get(project, survivor)
-			.ensure(project, "survivor", setting({ a: "x".repeat(1_200_000) }), false, "[]");
+			.ensure(project, "survivor", setting({ a: "x".repeat(300_000) }), false, "[]");
 		const source = {
 			person_id: await personIdFor(project, "merged"),
-			properties_json: JSON.stringify({ b: "y".repeat(1_200_000) }),
+			properties_json: JSON.stringify({ b: "y".repeat(300_000) }),
 			is_identified: false,
 			created_at: 1,
 			last_seen_at: null,

@@ -1,12 +1,13 @@
-// A group's row within a Durable Object's 2 MB (`SQL_LIMITS`), on the real
-// object in workerd: a `$groupidentify` whose properties would pass it leaves
-// the group as it was, rather than failing the object's write. A local
-// workerd takes rows to 2,200,000 bytes; a group is held to the 2,000,000
-// Cloudflare promises. And the object's SQL here is held to Cloudflare's
-// limits, which a local workerd alone is not.
+// A group's properties within what a person's are held to, PostHog's 512 KB
+// (`PERSON_PROPERTIES_MAX_BYTES`), on the real object in workerd: a
+// `$groupidentify` that would take them past it leaves the group as it was,
+// and one that held more before there was a cap keeps it, shrinks, and takes
+// no growth. And the object's SQL here is held to Cloudflare's limits, which
+// a local workerd alone is not.
 
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { PERSON_PROPERTIES_MAX_BYTES } from "@plovent/ingest";
 import { beforeEach, describe, expect, it } from "vitest";
 import { groupCell, groupIdFor, poolName } from "./pool.ts";
 
@@ -30,13 +31,12 @@ const propertiesOf = async (stub: Cell) =>
 	JSON.parse((await stub.describe()).group?.properties ?? "null") as Record<string, string> | null;
 const versionOf = async (stub: Cell) => (await stub.describe()).group?.version;
 
-describe("a group's row", () => {
-	it("keeps a group as it was where an identify would pass 2 MB, and takes the next that fits", async () => {
+describe("a group's properties, held to what a person's are", () => {
+	it("keeps a group as it was where an identify would pass the cap, and takes the next that fits", async () => {
 		const stub = await group();
-		expect(await identify(stub, { a: "x".repeat(1_200_000) })).toBe(true);
-		// 2.1 MB together: within a local workerd's row, past Cloudflare's 2 MB.
-		expect(await identify(stub, { b: "y".repeat(900_000) })).toBe(false);
-		// Past any row: 3 MB, which the object itself would refuse.
+		expect(await identify(stub, { a: "x".repeat(300_000) })).toBe(true);
+		// 600 KB together.
+		expect(await identify(stub, { b: "y".repeat(300_000) })).toBe(false);
 		expect(await identify(stub, { c: "z".repeat(1_800_000) })).toBe(false);
 		expect(Object.keys((await propertiesOf(stub)) ?? {})).toEqual(["a"]);
 		expect(await versionOf(stub)).toBe(1);
@@ -45,11 +45,41 @@ describe("a group's row", () => {
 		expect(await versionOf(stub)).toBe(2);
 	});
 
-	it("makes a group whose first properties cannot fit without them", async () => {
+	it("takes a group to the cap exactly, and refuses a byte past it", async () => {
 		const stub = await group();
-		expect(await identify(stub, { a: "x".repeat(2_500_000) })).toBe(true);
+		// `{"a":"…"}`: its eight bytes of JSON and the rest of `x`.
+		expect(await identify(stub, { a: "x".repeat(PERSON_PROPERTIES_MAX_BYTES - 8) })).toBe(true);
+		expect((await stub.describe()).group?.properties).toHaveLength(PERSON_PROPERTIES_MAX_BYTES);
+		expect(await identify(stub, { a: "x".repeat(PERSON_PROPERTIES_MAX_BYTES - 7) })).toBe(false);
+		expect(await versionOf(stub)).toBe(1);
+	});
+
+	it("makes a group whose first properties are past it without them", async () => {
+		const stub = await group();
+		expect(await identify(stub, { a: "x".repeat(600_000) })).toBe(true);
 		expect(await propertiesOf(stub)).toEqual({});
 		expect(await versionOf(stub)).toBe(1);
+	});
+
+	it("lets a group that held more before the cap keep it, shrink, and take no growth", async () => {
+		const stub = await group();
+		expect(await identify(stub, { plan: "pro" })).toBe(true);
+		// As a group written before there was a cap: 1.5 MB, which a row took.
+		const before = JSON.stringify({ notes: "x".repeat(1_000_000), more: "y".repeat(500_000) });
+		await runInDurableObject(await pool(), (_object, state) => {
+			state.storage.sql.exec("UPDATE grp SET properties = ?", before);
+		});
+		expect(await identify(stub, { added: "z" })).toBe(false);
+		expect((await stub.describe()).group?.properties).toBe(before);
+		// No larger than it was: a value replaced by a shorter one.
+		expect(await identify(stub, { more: "short" })).toBe(true);
+		expect((await propertiesOf(stub))?.more).toBe("short");
+		// Held now to what it holds, 1 MB, and under the cap once that is replaced too.
+		expect(await identify(stub, { more: "y".repeat(500_000) })).toBe(false);
+		expect(await identify(stub, { notes: "kept" })).toBe(true);
+		expect(await identify(stub, { added: "z".repeat(400_000) })).toBe(true);
+		expect(await identify(stub, { again: "z".repeat(200_000) })).toBe(false);
+		expect(Object.keys((await propertiesOf(stub)) ?? {})).toEqual(["notes", "more", "added"]);
 	});
 });
 
