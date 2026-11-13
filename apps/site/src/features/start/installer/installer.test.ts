@@ -1001,18 +1001,19 @@ describe("an install, against a stand-in Cloudflare", () => {
 				dead_letter_queue: "acme-ingest-dlq",
 				settings: { batch_size: 25, max_retries: 20, max_wait_time_ms: 0 },
 			},
+			// An hour between tries where the Worker never answered: no queue stands behind it.
 			{
 				queue: "acme-ingest-dlq",
 				script: "acme",
 				dead_letter_queue: null,
-				settings: { batch_size: 100, max_retries: 100, max_wait_time_ms: 5000 },
+				settings: { batch_size: 100, max_retries: 100, max_wait_time_ms: 5000, retry_delay: 3600 },
 			},
 			// The destinations queue's dead letters first, then its own consumer, which names them.
 			{
 				queue: "acme-destinations-dlq",
 				script: "acme",
 				dead_letter_queue: null,
-				settings: { batch_size: 100, max_retries: 100, max_wait_time_ms: 5000 },
+				settings: { batch_size: 100, max_retries: 100, max_wait_time_ms: 5000, retry_delay: 3600 },
 			},
 			{
 				queue: "acme-destinations",
@@ -1119,6 +1120,39 @@ describe("an install, against a stand-in Cloudflare", () => {
 		await run(begin(), cloudflare, { clock });
 		expect(cloudflare.calls.filter((call) => call.path === "/r2/buckets")).toHaveLength(3);
 		expect(clock.now).toBeGreaterThanOrEqual(2000 + 4000);
+	});
+
+	it("puts every rule its release lists on the bucket, beside Cloudflare's own", async () => {
+		const cloudflare = fakeCloudflare();
+		const release: Release = {
+			...RELEASE,
+			expiry: [
+				...RELEASE.expiry,
+				{ id: "destinations-dead", prefix: "destinations/dead/", days: 90 },
+				{ id: "destinations-spill", prefix: "destinations/spill/", days: 19 },
+			],
+		};
+		const state = begin();
+		await run(state, cloudflare, { release });
+		expect(finished(installOf(state))).toBe(true);
+		expect(
+			(
+				cloudflare.made.lifecycle.get("acme-events") as {
+					id: string;
+					conditions?: { prefix: string };
+					deleteObjectsTransition?: { condition: { maxAge: number } };
+				}[]
+			).map((rule) => [
+				rule.id,
+				rule.conditions?.prefix,
+				rule.deleteObjectsTransition?.condition.maxAge,
+			]),
+		).toEqual([
+			["default-multipart-abort", undefined, undefined],
+			["recordings-30d", "recordings/30d/", 30 * 86_400],
+			["destinations-dead", "destinations/dead/", 90 * 86_400],
+			["destinations-spill", "destinations/spill/", 19 * 86_400],
+		]);
 	});
 
 	it("waits out Cloudflare's rate limit for as long as it says, however often, rather than count tries", async () => {
@@ -2793,11 +2827,17 @@ describe("an update, against a stand-in Cloudflare", () => {
 			dead_letter_queue: null,
 			settings: { batch_size: 100, max_retries: 3, max_wait_time_ms: 2000 },
 		});
+		// And ingest's dead letters tried again at once, before they waited an hour.
+		Object.assign(
+			made.consumers.find((one) => one.queue_id === idOf("acme-ingest-dlq")) as object,
+			{ settings: { batch_size: 100, max_retries: 100, max_wait_time_ms: 5000 } },
+		);
 		const release: Release = {
 			...LATER,
 			expiry: [
 				...LATER.expiry,
 				{ id: "destinations-dead", prefix: "destinations/dead/", days: 90 },
+				{ id: "destinations-spill", prefix: "destinations/spill/", days: 19 },
 			],
 		};
 		const asItShouldBe = () => {
@@ -2812,19 +2852,24 @@ describe("an update, against a stand-in Cloudflare", () => {
 					settings: { batch_size: 100, max_retries: 5, max_wait_time_ms: 2000 },
 				},
 			]);
-			expect(consumerOf("acme-destinations-dlq")).toEqual([
-				{
-					script: "acme",
-					dead_letter_queue: null,
-					settings: { batch_size: 100, max_retries: 100, max_wait_time_ms: 5000 },
-				},
-			]);
-			expect(made.lifecycle.get("acme-events")).toContainEqual(
-				expect.objectContaining({
-					id: "destinations-dead",
-					conditions: { prefix: "destinations/dead/" },
-				}),
-			);
+			const deadLetters = {
+				script: "acme",
+				dead_letter_queue: null,
+				settings: { batch_size: 100, max_retries: 100, max_wait_time_ms: 5000, retry_delay: 3600 },
+			};
+			expect(consumerOf("acme-destinations-dlq")).toEqual([deadLetters]);
+			expect(consumerOf("acme-ingest-dlq")).toEqual([deadLetters]);
+			for (const [id, prefix, days] of [
+				["destinations-dead", "destinations/dead/", 90],
+				["destinations-spill", "destinations/spill/", 19],
+			] as const)
+				expect(made.lifecycle.get("acme-events")).toContainEqual(
+					expect.objectContaining({
+						id,
+						conditions: { prefix },
+						deleteObjectsTransition: { condition: { type: "Age", maxAge: days * 86_400 } },
+					}),
+				);
 			expect(made.queues.map((one) => one.queue_name).sort()).toEqual([
 				"acme-destinations",
 				"acme-destinations-dlq",

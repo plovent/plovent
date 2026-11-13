@@ -51,6 +51,7 @@ import {
 	consume,
 	consumeDestinations,
 	daily,
+	DEAD_LETTERS_CONSUMER,
 	EDGE_SECRETS,
 	fillOf,
 	FixFirst,
@@ -602,10 +603,8 @@ async function updateWorkers(context: StepContext) {
 	// An install made before the urgent queue has it from `prepare`, and its consumer here.
 	if (made.urgentQueueId)
 		await consume(api, made.urgentQueueId, parts.worker, URGENT_CONSUMER(parts));
-	await consume(api, made.deadLettersId, parts.worker, {
-		dead_letter_queue: null,
-		settings: { batch_size: 100, max_retries: 100, max_wait_time_ms: 5000 },
-	});
+	// Set again where it was made before dead letters waited an hour between tries.
+	await consume(api, made.deadLettersId, parts.worker, DEAD_LETTERS_CONSUMER, true);
 	// A deployment made before the destinations queue had dead letters has their queue from
 	// `prepare`; its consumer is set here, and the queue's own set again to name it.
 	await consumeDestinations(context);

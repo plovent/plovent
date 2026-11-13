@@ -908,6 +908,19 @@ export const URGENT_CONSUMER = (parts: { ingestDeadLetters: string }) => ({
 });
 
 /**
+ * A dead-letter queue's consumer, ingest's and the destinations' alike, as
+ * the wrangler config says: what it takes is kept in the bucket and sent
+ * again by the hourly cron, retried where the bucket won't take one; and an
+ * hour on (`retry_delay`) where the Worker never answered for a batch at
+ * all, as at once its hundred retries would be spent in minutes and the
+ * batch gone, there being no queue behind this one.
+ */
+export const DEAD_LETTERS_CONSUMER = {
+	dead_letter_queue: null,
+	settings: { batch_size: 100, max_retries: 100, max_wait_time_ms: 5000, retry_delay: 3600 },
+};
+
+/**
  * Registers a Worker as a queue's consumer, where it isn't already. One
  * there is left as it was set, unless `reset`: then one whose dead letters
  * or retries differ from `options` is set as they say, as a deployment made
@@ -919,7 +932,13 @@ export async function consume(
 	script: string,
 	options: {
 		dead_letter_queue: string | null;
-		settings: { batch_size: number; max_retries: number; max_wait_time_ms: number };
+		settings: {
+			batch_size: number;
+			max_retries: number;
+			max_wait_time_ms: number;
+			/** Seconds before a batch the Worker never answered for is sent again. */
+			retry_delay?: number;
+		};
 	},
 	reset = false,
 ) {
@@ -954,7 +973,8 @@ export async function consume(
  * isn't there: Cloudflare refuses a consumer one that isn't. The dead-letter
  * queue is `queue`'s to make; where the queues were made before it was, it
  * is made here. A deployment's consumer from before it, retried three times
- * with no dead letters, is set again.
+ * with no dead letters, is set again, as is a dead letters' consumer from
+ * before it waited an hour between tries.
  */
 export async function consumeDestinations({ api, install, made, save }: StepContext) {
 	const parts = partsOf(install.name);
@@ -967,10 +987,7 @@ export async function consumeDestinations({ api, install, made, save }: StepCont
 		);
 		await save();
 	}
-	await consume(api, made.destinationsDeadLettersId, parts.worker, {
-		dead_letter_queue: null,
-		settings: { batch_size: 100, max_retries: 100, max_wait_time_ms: 5000 },
-	});
+	await consume(api, made.destinationsDeadLettersId, parts.worker, DEAD_LETTERS_CONSUMER, true);
 	await consume(
 		api,
 		made.queueId,
@@ -1063,10 +1080,7 @@ async function workers(context: StepContext) {
 	}
 	// Its dead letters kept in the bucket and sent again by the hourly cron (dead-letters.ts).
 	if (!made.deadLettersConsumer) {
-		await consume(api, made.deadLettersId, parts.worker, {
-			dead_letter_queue: null,
-			settings: { batch_size: 100, max_retries: 100, max_wait_time_ms: 5000 },
-		});
+		await consume(api, made.deadLettersId, parts.worker, DEAD_LETTERS_CONSUMER, true);
 		made.deadLettersConsumer = true;
 		await save();
 	}
