@@ -390,12 +390,12 @@ document.getElementById("add-passkey").addEventListener("submit", async (e) => {
  * forgot, signed in by a link (`owner-link.ts`).
  */
 const passwordForm = (replace = false) =>
-	`<form id="set-password"><strong>Password</strong>${replace ? `<p class="muted">You signed in with a link: set a new password in place of the one you forgot. Your other sessions are signed out.</p>` : ""}<label for="pw">New password, 12 characters or more</label><input id="pw" name="password" type="password" autocomplete="new-password" minlength="12" required><button class="secondary">${replace ? "Replace password" : "Set password"}</button></form>`;
+	`<form id="set-password"><strong>Password</strong>${replace ? `<p class="muted">You signed in with a link: set a new password in place of the one you forgot. Your other sessions are signed out, and any assistant you let in must be let in again.</p>` : ""}<label for="pw">New password, 12 characters or more</label><input id="pw" name="password" type="password" autocomplete="new-password" minlength="12" required><button class="secondary">${replace ? "Replace password" : "Set password"}</button></form>`;
 const SET_PASSWORD_FORM = passwordForm();
 const SET_PASSWORD = `
 document.getElementById("set-password").addEventListener("submit", async (e) => { e.preventDefault(); try {
   const r = await call("/password", { password: new FormData(e.target).get("password") });
-  e.target.replaceChildren(Object.assign(document.createElement("p"), { textContent: r.replaced ? "Password replaced. Your other sessions are signed out." : "Password set." }));
+  e.target.replaceChildren(Object.assign(document.createElement("p"), { textContent: r.replaced ? "Password replaced. Your other sessions are signed out, and any assistant you let in must be let in again." : "Password set." }));
   done();
 } catch (err) { fail(err); } });`;
 
@@ -447,7 +447,8 @@ export async function account(request: Request, auth: Auth): Promise<Response> {
 	if (!session) return Response.redirect(new URL("/sign-in", request.url).toString(), 302);
 	const scopes = capOf((session.user as { scopes?: string }).scopes).filter((s) => s !== OFFLINE);
 	const projects = parseProjects((session.user as { projects?: unknown }).projects);
-	// People signed in as a token sign in again with it; anyone else, by their own ways in.
+	// People signed in as a token sign in again with it, and are offered no way in of their own,
+	// which would outlast it; anyone else, by their own ways in.
 	const asToken = signedInTokenOf(session.user.email) !== null;
 	const context = await auth.$context;
 	const ways = asToken ? null : await waysIn(context, session.user.id);
@@ -492,14 +493,14 @@ ${
 	ways
 		? `<div class="card"><form id="add-passkey"><strong>Passkey</strong><p class="muted">${passkeys === 0 ? "Sign in with your device." : passkeys === 1 ? "One added." : `${passkeys} added.`}</p><button class="secondary">Add a passkey</button></form>
 <div class="sep"></div>${password}</div>`
-		: `<form id="add-passkey"><strong>Passkey</strong><p class="muted">Sign in with your device.</p><button class="secondary">Add a passkey</button></form>`
+		: `<div class="card"><strong>Signed in as an API token</strong><p class="muted">You sign in again with the token, for as long as it lasts.</p></div>`
 }
 <div class="card"><strong>Acts on</strong><p class="muted">${escape(describeProjects(projects))}</p>
 <details><summary>May grant ${scopes.length === 1 ? "one scope" : `${scopes.length} scopes`}</summary><p class="muted scopes">${scopes.map((s) => `<code>${escape(s)}</code>`).join(" ") || "nothing"}</p></details></div>
 <div class="row"><a id="open" class="button secondary" href="/"${notSet ? " hidden" : ""}>Open Plovent</a><form id="sign-out"><button class="danger">Sign out</button></form></div>`,
 		`
 ${READY}
-${ADD_PASSKEY}
+${ways ? ADD_PASSKEY : ""}
 ${ways && (!ways.password || recovering) ? SET_PASSWORD : ""}
 document.getElementById("sign-out").addEventListener("submit", async (e) => { e.preventDefault(); try { await call("/sign-out", {}); location.href = "/sign-in"; } catch (err) { fail(err); } });`,
 	);
@@ -526,7 +527,7 @@ export function setup(): Response {
 		.join("");
 	return page(
 		"Make an account",
-		`<h1>Make an account</h1><p class="lead">Accounts are made by whoever holds a token that may manage tokens, one with <code>token:write</code>. Not <code>ADMIN_TOKEN</code>, which is for emergencies: issue a token with it (<code>POST /v0/tokens</code>), and use that.</p>
+		`<h1>Make an account</h1><p class="lead">Accounts are made by whoever holds a token that may manage tokens, one with <code>token:write</code>, which gives no scope it does not hold itself. Not <code>ADMIN_TOKEN</code>, which is for emergencies: issue a token with it (<code>POST /v0/tokens</code>), and use that.</p>
 <form id="make"><label for="admin">Token with <code>token:write</code></label><input id="admin" name="token" type="password" autocomplete="off" required>
 <label for="name">Name</label><input id="name" name="name" type="text" required>
 <label for="email">Email</label><input id="email" name="email" type="email" required>

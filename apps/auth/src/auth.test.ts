@@ -9,7 +9,7 @@ import { PRESETS, OAUTH_WRITES, READ_SCOPES } from "@plovent/api/scopes";
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { createLocalJWKSet, exportJWK, generateKeyPair, jwtVerify, SignJWT } from "jose";
 import type { Auth } from "./auth.ts";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 declare global {
 	namespace Cloudflare {
@@ -17,6 +17,7 @@ declare global {
 			AUTH_DB: D1Database;
 			TOKENS: Fetcher;
 			TEST_MIGRATIONS: import("cloudflare:test").D1Migration[];
+			EMAIL?: SendEmail;
 		}
 	}
 }
@@ -190,6 +191,10 @@ describe("the authorization server", () => {
 			code_challenge_methods_supported: expect.arrayContaining(["S256"]),
 		});
 		expect(metadata.client_id_metadata_document_supported).toBe(true);
+		// Which version answered, where it is bound: what a deploy's checks ask first (scripts/smoke.ts).
+		const version = (env as { CF_VERSION_METADATA?: { id: string } }).CF_VERSION_METADATA?.id;
+		expect(version).toEqual(expect.any(String));
+		expect(response.headers.get("x-plovent-version")).toBe(version);
 	});
 
 	it("ticks the viewer's reads and recordings on the consent page, and leaves the rest of people's data to be ticked", async () => {
@@ -536,6 +541,42 @@ describe("the authorization server", () => {
 			}),
 		);
 		expect(made.status).toBe(403);
+	});
+
+	it("gives an account no scope its maker's token does not hold itself, as the API issues no token more than its issuer has", async () => {
+		const account = (email: string, scopes: string[]) =>
+			SELF.fetch(
+				`${AUTH}/api/auth/accounts`,
+				json({
+					token: "flag-manager-token",
+					email,
+					name: "F",
+					password: "a-long-password-1",
+					scopes,
+				}),
+			);
+		// It manages tokens and changes flags: no read of people's data is its to give, named or by a preset.
+		for (const scopes of [["query:read"], ["analyst"], ["feature_flag:write", "person:read"]]) {
+			const refused = await account("beyond@example.com", scopes);
+			expect(refused.status, scopes.join(" ")).toBe(403);
+			expect(await refused.text(), scopes.join(" ")).toContain("That token does not hold");
+		}
+		const named = await account("beyond@example.com", [
+			"feature_flag:read",
+			"query:read",
+			"event:read",
+		]);
+		expect(((await named.json()) as { message: string }).message).toBe(
+			"That token does not hold query:read, event:read, so cannot give them.",
+		);
+		expect(await capOf("beyond@example.com")).toBeUndefined();
+		// What it holds it gives, and the read its write holds.
+		expect((await account("flags@example.com", ["feature_flag:write"])).status).toBe(200);
+		expect(await capOf("flags@example.com")).toBe(
+			"feature_flag:read feature_flag:write offline_access",
+		);
+		expect((await account("flag-reader@example.com", ["feature_flag:read"])).status).toBe(200);
+		expect(await capOf("flag-reader@example.com")).toBe("feature_flag:read offline_access");
 	});
 
 	it("issues a token bound to the MCP endpoint to an account, carrying what it consented to", async () => {
@@ -1598,5 +1639,194 @@ describe("passkeys", () => {
 			json({ response: await stranger.get(options) }),
 		);
 		expect(refused.status).not.toBe(200);
+	});
+
+	it("registers none to a person signed in as an API token, who is offered none: it would outlast the token", async () => {
+		const go = browser();
+		const signedIn = await go("/api/auth/sign-in/api-token", json({ token: "reader-token" }));
+		expect(signedIn.status, await signedIn.clone().text()).toBe(200);
+		// Refused as a password is, and in its words.
+		const options = await go("/api/auth/passkey/generate-register-options");
+		expect(options.status).toBe(403);
+		expect(((await options.json()) as { message: string }).message).toBe(
+			"Signed in as an API token, you sign in with the token.",
+		);
+		const device = await authenticator("auth.test", AUTH);
+		const registered = await go(
+			"/api/auth/passkey/verify-registration",
+			json({
+				response: await device.create({ challenge: "none-was-given", user: { id: "none" } }),
+				name: "Test device",
+			}),
+		);
+		expect(registered.status).toBe(403);
+		expect((await go("/api/auth/password", json({ password: "a-long-password-1" }))).status).toBe(
+			403,
+		);
+		expect(
+			await env.AUTH_DB.prepare(
+				"SELECT count(*) AS kept FROM passkey WHERE userId IN (SELECT id FROM user WHERE email = ?)",
+			)
+				.bind("token-t-reader@tokens.invalid")
+				.first("kept"),
+		).toBe(0);
+		// Their account page offers neither, and its script looks for neither: signing out still works.
+		const theirs = await (await go("/account")).text();
+		expect(theirs).toContain("Signed in as an API token");
+		expect(theirs).not.toContain('id="add-passkey"');
+		expect(theirs).not.toContain('id="set-password"');
+		expect(theirs).not.toContain('getElementById("add-passkey")');
+		expect(theirs).toContain('getElementById("sign-out")');
+
+		// An account's person is offered one as ever, and its registration begins.
+		const made = await SELF.fetch(
+			`${AUTH}/api/auth/accounts`,
+			json({
+				token: "owner-token",
+				email: "offered@example.com",
+				name: "Offered",
+				password: "another-long-password",
+				scopes: ["query:read"],
+			}),
+		);
+		expect(made.status, await made.clone().text()).toBe(200);
+		const account = browser();
+		await account(
+			"/api/auth/sign-in/email",
+			json({ email: "offered@example.com", password: "another-long-password" }),
+		);
+		const own = await (await account("/account")).text();
+		expect(own).toContain('id="add-passkey"');
+		expect(own).toContain('getElementById("add-passkey")');
+		expect((await account("/api/auth/passkey/generate-register-options")).status).toBe(200);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Better Auth's own routes this Worker leaves out.
+
+describe("unlinking an account", () => {
+	it("is not offered: unlinked from Access, someone it let in would be asked of it no more", async () => {
+		const email = "linked@example.com";
+		const made = await SELF.fetch(
+			`${AUTH}/api/auth/accounts`,
+			json({
+				token: "owner-token",
+				email,
+				name: "Linked",
+				password: "another-long-password",
+				scopes: ["query:read"],
+			}),
+		);
+		expect(made.status, await made.clone().text()).toBe(200);
+		const { user } = (await made.json()) as { user: { id: string } };
+		const go = browser();
+		const signedIn = await go(
+			"/api/auth/sign-in/email",
+			json({ email, password: "another-long-password" }),
+		);
+		expect(signedIn.status).toBe(200);
+		// Access's link beside their password, as someone Access vouched for who set one has.
+		const now = new Date().toISOString();
+		await env.AUTH_DB.prepare(
+			"INSERT INTO account (id, accountId, providerId, userId, refreshToken, createdAt, updatedAt) VALUES (?, ?, 'cloudflare-access', ?, ?, ?, ?)",
+		)
+			.bind("account-access-1", "access-sub-1", user.id, "refresh:access-sub-1", now, now)
+			.run();
+		const providers = async () =>
+			((await (await go("/api/auth/list-accounts")).json()) as { providerId: string }[])
+				.map((account) => account.providerId)
+				.sort();
+		expect(await providers()).toEqual(["cloudflare-access", "credential"]);
+
+		for (const path of ["/api/auth/unlink-account", "/api/auth/unlink-account/"]) {
+			const refused = await go(path, json({ accountId: "account-access-1" }));
+			expect(refused.status, path).toBe(404);
+		}
+		// Linked still, and the rest of their account as it was.
+		expect(await providers()).toEqual(["cloudflare-access", "credential"]);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Getting back in ends what the account's assistants were granted: whoever
+// knew the password forgotten may have let one in, and a refresh token renews
+// with no session.
+
+describe("a password replaced to get back in", () => {
+	it("ends its assistants' consents and tokens, so none goes on renewing, and nothing before it is replaced", async () => {
+		const email = "recovered@example.com";
+		const password = "another-long-password";
+		const made = await SELF.fetch(
+			`${AUTH}/api/auth/accounts`,
+			json({ token: "owner-token", email, name: "Recovered", password, scopes: ["query:read"] }),
+		);
+		expect(made.status, await made.clone().text()).toBe(200);
+		const { user } = (await made.json()) as { user: { id: string } };
+		// An assistant let in, staying connected.
+		const { status, body, clientId } = await authorize({
+			scope: "query:read offline_access",
+			signIn: (go, oauth_query) =>
+				go("/api/auth/sign-in/email", json({ email, password, oauth_query })),
+		});
+		expect(status, JSON.stringify(body)).toBe(200);
+		const renew = async (refreshToken: string) => {
+			const response = await SELF.fetch(`${AUTH}/api/auth/oauth2/token`, {
+				method: "POST",
+				headers: { "content-type": "application/x-www-form-urlencoded" },
+				body: new URLSearchParams({
+					grant_type: "refresh_token",
+					refresh_token: refreshToken,
+					client_id: clientId,
+					resource: RESOURCE,
+				}),
+			});
+			return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+		};
+		const kept = async () => {
+			const count = (table: string) =>
+				env.AUTH_DB.prepare(`SELECT count(*) AS kept FROM ${table} WHERE userId = ?`)
+					.bind(user.id)
+					.first("kept");
+			return {
+				consents: await count("oauthConsent"),
+				refreshTokens: await count("oauthRefreshToken"),
+				accessTokens: await count("oauthAccessToken"),
+			};
+		};
+		const first = await renew(body.refresh_token as string);
+		expect(first.status, JSON.stringify(first.body)).toBe(200);
+		expect(await kept()).toMatchObject({ consents: 1 });
+
+		// A recovery link, where email is off: the link is the answer.
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		const binding = env.EMAIL;
+		env.EMAIL = undefined;
+		let code = "";
+		try {
+			const asked = await SELF.fetch(
+				`${AUTH}/api/auth/recovery-link`,
+				json({ token: "admin-token", email }),
+			);
+			expect(asked.status, await asked.clone().text()).toBe(200);
+			const { url } = (await asked.json()) as { url: string };
+			code = url.slice(url.indexOf("#") + 1);
+		} finally {
+			env.EMAIL = binding;
+			errors.mockRestore();
+		}
+		const go = browser();
+		expect((await go("/api/auth/sign-in/owner-link", json({ code }))).status).toBe(200);
+		// Signed in to recover ends nothing by itself: the assistant renews still.
+		const second = await renew(first.body.refresh_token as string);
+		expect(second.status, JSON.stringify(second.body)).toBe(200);
+
+		const replaced = await go("/api/auth/password", json({ password: "a-new-long-password-1" }));
+		expect(await replaced.json()).toMatchObject({ replaced: true });
+		expect(await kept()).toEqual({ consents: 0, refreshTokens: 0, accessTokens: 0 });
+		const refused = await renew(second.body.refresh_token as string);
+		expect(refused.status).toBe(400);
+		expect(refused.body).toMatchObject({ error: "invalid_grant" });
+		expect(await (await go("/api/auth/agents")).json()).toEqual({ connected: 0 });
 	});
 });

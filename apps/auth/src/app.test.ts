@@ -15,6 +15,7 @@ declare global {
 	namespace Cloudflare {
 		interface Env {
 			AUTH_DB: D1Database;
+			TOKENS: Fetcher;
 			TEST_MIGRATIONS: import("cloudflare:test").D1Migration[];
 		}
 	}
@@ -144,6 +145,26 @@ describe("the app's page", () => {
 		expect(own.headers.get("location")).toBe(`${AUTH}/install?project=shop`);
 	});
 
+	it("sends them to the deployment's address alone, whatever host the path would name", async () => {
+		// A path that begins `//`, resolved against the address, would be another site's.
+		for (const path of ["//evil.example/x?y=1", "/\\evil.example/x", "///evil.example"]) {
+			const own = await SELF.fetch(`https://auth-worker.example.test${path}`, {
+				redirect: "manual",
+			});
+			expect(own.status, path).toBe(308);
+			const to = own.headers.get("location") as string;
+			expect(new URL(to).origin, to).toBe(AUTH);
+		}
+		const own = await SELF.fetch("https://auth-worker.example.test//evil.example/x?y=1", {
+			redirect: "manual",
+		});
+		expect(own.headers.get("location")).toBe(`${AUTH}//evil.example/x?y=1`);
+		// Which is no page of the deployment's, and sends no one on.
+		expect((await SELF.fetch(`${AUTH}//evil.example/x?y=1`, { redirect: "manual" })).status).toBe(
+			404,
+		);
+	});
+
 	it("is where signing in lands", async () => {
 		const signIn = await (await SELF.fetch(`${AUTH}/sign-in`)).text();
 		expect(signIn).toContain('fallback = "/"');
@@ -250,6 +271,117 @@ describe("the app's calls", () => {
 		expect((await go("/v0", post({}))).status).toBe(405);
 		const long = await go("/v0/query", post({ kind: "trend", pad: "x".repeat(70_000) }));
 		expect(long.status).toBe(413);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// A person signed in as an API token has the app only while the token lasts:
+// the API is asked again, by the token's id through its `Tokens` entrypoint,
+// at the page and at each of its calls; of anyone else, never.
+
+describe("a person signed in as an API token, in the app", () => {
+	const same = { "sec-fetch-site": "same-origin" };
+	const question = { kind: "web_overview", window: { from: "-7d" } };
+
+	/** Revokes a token, as `DELETE /v0/tokens/{id}` would: the stand-in's lever. */
+	const revoke = (id: string) =>
+		env.TOKENS.fetch(`https://tokens.internal/_test/revoke/${id}`, { method: "POST" });
+
+	const tokenPerson = (id: string) =>
+		env.AUTH_DB.prepare("SELECT id FROM user WHERE email = ?")
+			.bind(`token-${id}@tokens.invalid`)
+			.first();
+
+	/** A browser signed in as an API token. */
+	async function asToken(token: string) {
+		const go = browser();
+		const signed = await go("/api/auth/sign-in/api-token", post({ token }));
+		expect(signed.status, await signed.clone().text()).toBe(200);
+		return go;
+	}
+
+	/** The `Tokens` entrypoint as the Worker asks it, what it was asked kept, until `restore`. */
+	function watched() {
+		const real = env.TOKENS;
+		const asked: string[] = [];
+		env.TOKENS = {
+			fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+				asked.push(input instanceof Request ? input.url : String(input));
+				return real.fetch(input, init);
+			},
+		} as Fetcher;
+		return {
+			asked,
+			restore: () => {
+				env.TOKENS = real;
+			},
+		};
+	}
+
+	it("reads while the token lasts, the API asked again each time, and of an account's person never", async () => {
+		const tokens = watched();
+		try {
+			// An account's person: nothing of theirs is the API's to say, and it is not asked.
+			const account = await signedIn(["query:read"]);
+			expect((await account.go("/install")).status).toBe(200);
+			expect((await account.go("/v0", { headers: same })).status).toBe(200);
+			expect((await account.go("/v0/query", post(question, same))).status).toBe(200);
+			expect(tokens.asked).toEqual([]);
+
+			// A token's person: the page, and each call, while the API still has the token.
+			const go = await asToken("reader-token");
+			expect(tokens.asked).toEqual([]);
+			expect((await go("/install")).status).toBe(200);
+			const read = await go("/v0", { headers: same });
+			expect(read.status).toBe(200);
+			expect(((await read.json()) as Echo).received).toMatchObject({ method: "GET", path: "/v0" });
+			const asked = await go("/v0/query", post(question, same));
+			expect(asked.status).toBe(200);
+			expect(tokens.asked).toEqual(Array(3).fill("https://tokens.internal/t-reader"));
+		} finally {
+			tokens.restore();
+		}
+	});
+
+	it("is sent from the page to sign in again once the token is revoked, their person gone", async () => {
+		const go = await asToken("doomed-page-token");
+		expect((await go("/install?project=shop")).status).toBe(200);
+		await revoke("tok_d04");
+		const page = await go("/install?project=shop");
+		expect(page.status).toBe(302);
+		const location = new URL(page.headers.get("location") as string);
+		expect(location.pathname).toBe("/sign-in");
+		expect(location.searchParams.get("next")).toBe("/install?project=shop");
+		expect(await tokenPerson("tok_d04")).toBeNull();
+	});
+
+	it("reads nothing more once the token is revoked: refused as signed out, their person and session gone", async () => {
+		const go = await asToken("doomed-read-token");
+		expect((await go("/v0/query", post(question, same))).status).toBe(200);
+		await revoke("tok_d05");
+		const refused = await go("/v0/query", post(question, same));
+		expect(refused.status).toBe(401);
+		// As the app reads a sign-in that lapsed (`not_signed_in`), and sends them to sign in.
+		expect(await refused.json()).toMatchObject({
+			code: "not_signed_in",
+			detail: expect.stringContaining("revoked or has expired"),
+		});
+		expect(await tokenPerson("tok_d05")).toBeNull();
+		const after = await go("/v0", { headers: same });
+		expect(after.status).toBe(401);
+		expect(((await after.json()) as { detail: string }).detail).toBe("Sign in again");
+	});
+
+	it("reads nothing for now, and is kept, where the API cannot say whether the token lasts", async () => {
+		const go = await asToken("unanswered-token");
+		const refused = await go("/v0", { headers: same });
+		expect(refused.status).toBe(503);
+		expect(refused.headers.get("retry-after")).toBe("5");
+		expect(await refused.json()).toMatchObject({ code: "temporarily_unavailable" });
+		expect(await tokenPerson("tok_5e3")).not.toBeNull();
+		// The page holds nothing of the project's: served, its calls refused till the API answers.
+		expect((await go("/install")).status).toBe(200);
+		expect((await go("/v0/query", post(question, same))).status).toBe(503);
 	});
 });
 

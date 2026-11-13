@@ -37,13 +37,17 @@ page, `/approve`, is here too (API.md §5.45).
 
 - **An account**: email and password, and passkeys once added. Sign-up is
   closed: an account is made at `/setup` with a token that holds
-  `token:write`, given the most it may grant and the projects it acts on.
+  `token:write`, given the most it may grant and the projects it acts on:
+  no scope the token does not hold itself (403), as the API issues no token
+  more than its issuer has.
 - **Cloudflare Access**, as an OIDC provider, where it is set up
   (`scripts/setup-access.ts`): who passes is Access's to say, and their scopes
   and projects follow their IdP groups, asked again at every refresh. Its
   discovery document is kept in each isolate for an hour
   (`src/access-discovery.ts`), so a request asks Access nothing unless it
-  signs someone in; the ID token is checked against Access's JWKS.
+  signs someone in; the ID token is checked against Access's JWKS. Better
+  Auth's `/api/auth/unlink-account` is not offered (404): unlinked from
+  Access, someone it let in would be asked of it no more.
 - **The owner's link**: the install's done screen asks `POST
   /api/auth/owner-link` with `ADMIN_TOKEN` as the person opens their
   dashboard, making the deployment's first account, holding everything (a
@@ -62,7 +66,9 @@ page, `/approve`, is here too (API.md §5.45).
   of the owner's kind, goes to that address alone, signing in once within
   fifteen minutes, in which they may set a new password (their other
   sessions signed out) or add a passkey. The answer is `{ "sent": true }`
-  whether the account exists or not; an account is emailed one a minute at
+  whether the account exists or not, and as soon: an account's link is made
+  and sent after it (the request's `waitUntil`), so neither the answer nor
+  how long it took says who has one. An account is emailed one a minute at
   most, besides the `/sign-in/*` rate limit. Only where the Worker has email
   (an `EMAIL` binding and `EMAIL_FROM`, `wrangler.example.jsonc`): otherwise
   404, and not offered.
@@ -70,8 +76,9 @@ page, `/approve`, is here too (API.md §5.45).
   deployment without email, or a person who can't read theirs: `POST
   /api/auth/recovery-link` with `{ "token", "email" }` makes a link to
   `/welcome` as the owner's is, signing in once within fifteen minutes,
-  where they may set a new password (their other sessions signed out) or
-  add a passkey. Only `ADMIN_TOKEN` may ask, by whoever runs the
+  where they may set a new password (their other sessions signed out, and
+  what their assistants were granted ended with them: an agent is let in
+  again) or add a passkey. Only `ADMIN_TOKEN` may ask, by whoever runs the
   deployment: no other token, however much it holds.
   - **Where the Worker has email** (an `EMAIL` binding and `EMAIL_FROM`,
     `wrangler.example.jsonc`), the link is emailed to the account's own
@@ -88,7 +95,9 @@ page, `/approve`, is here too (API.md §5.45).
     account.
 - **An API token**: the person is signed in as the token, granting no more
   than it holds, for an hour at a time, with no refresh. The token is checked
-  by the API and never stored.
+  by the API and never stored. They add no passkey or password of their
+  own (403, and `/account` offers neither): either would sign them in once
+  the token no longer does.
 
 **Set up before going on.** Someone with no Access, passkey or password,
 as the owner is first signed in by their link, is held at `/account` until
@@ -100,8 +109,11 @@ have. People signed in as a token sign in with it and are never held.
 
 **Recovering.** Any of these links leaves the session recovering for
 fifteen minutes, in which `POST /api/auth/password` replaces a password
-forgotten (`{ "replaced": true }`) and signs out the account's other
-sessions; at other times a password, once set, is not set again (409).
+forgotten (`{ "replaced": true }`), signs out the account's other
+sessions, and ends what its assistants were granted, their consents and
+OAuth tokens, which a refresh would otherwise renew with no session: an
+assistant is let in again at its next sign-in. At other times a password,
+once set, is not set again (409).
 
 **Not `ADMIN_TOKEN`.** It is the deployment's break-glass credential (API.md
 §3.2): it never expires and reaches everything. Here it signs no one in
@@ -110,14 +122,18 @@ resort, a recovery link; for anything else, issue yourself a token with it
 (`POST /v0/tokens`, the `admin` template for everything) and use that.
 
 **A token sign-in lasts only while the token does.** Nothing of the token is
-kept, so before anything is granted to a person signed in as one — consent,
-a token issued or refreshed, an approval — the API is asked again, by the
-token's id, through the `TOKENS` service binding to the deployment's `Tokens`
-entrypoint. Revoked or expired since (revoking a token revokes the tokens it
-issued too), their person is deleted with their sessions, consents and OAuth
-tokens, and they are refused; the API unable to say, refused for now and
-kept. A JWT already issued lasts out its hour: the MCP endpoint checks keys,
-not people.
+kept, so before anything is granted or shown to a person signed in as one —
+consent, a token issued or refreshed, an approval, the app's page and each
+of its calls, a recordings page and what its player fetches — the API is
+asked again, by the token's id, through the `TOKENS` service binding to the
+deployment's `Tokens` entrypoint. Revoked or expired since (revoking a token
+revokes the tokens it issued too), their person is deleted with their
+sessions, consents and OAuth tokens, and they are refused (a page sends
+them to sign in again; a call answers 401, the app's `not_signed_in`); the
+API unable to say, refused for now (503) and kept. Anyone else is asked
+nothing more.
+A JWT already issued lasts out its hour: the MCP endpoint checks keys, not
+people.
 
 ## Rate limits
 

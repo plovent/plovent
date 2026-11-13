@@ -18,7 +18,9 @@
  *   password, as the welcome page asks them to, beside a passkey: a link
  *   signs in once, and they need a way back. A person signed in to recover,
  *   by an emailed link or a recovery link, replaces the one they forgot for
- *   `RECOVERING_MS`, and their other sessions end.
+ *   `RECOVERING_MS`, and their other sessions end, and with them what their
+ *   assistants were granted: their consents and OAuth tokens, which a
+ *   refresh would otherwise renew without a session.
  * - `POST /api/auth/recovery-link` gives an account a new link of the same
  *   kind, for a person who lost their passkey or password where the Worker
  *   has no email, or can't read theirs: asked with `ADMIN_TOKEN` alone, the deployment's
@@ -36,9 +38,10 @@
  *   address, a link of the same kind: a forgotten password or a lost
  *   passkey's way back, from the sign-in page, with no one else's help. Only
  *   to the account's own address, so asking for one takes over nothing. The
- *   answer is the same whether the account exists or not, one is sent an
- *   account a minute at most, besides `/sign-in/*`'s rate limit, and none
- *   where the Worker has no email.
+ *   answer is the same whether the account exists or not, and as soon: an
+ *   account's link is made and sent after it, the request waiting on that
+ *   alone (`later`). One is sent an account a minute at most, besides
+ *   `/sign-in/*`'s rate limit, and none where the Worker has no email.
  * - `GET /api/auth/agents` says how many agents the person signed in has
  *   let act for them, by consenting at `/consent`, for the app's first steps
  *   to tick connecting one.
@@ -198,6 +201,11 @@ export function ownerLink(
 	origin: string,
 	/** Emails an account about a recovery link made for it; null where email is off. */
 	mail: Mailer | null = null,
+	/**
+	 * Keeps alive what an endpoint does after it has answered: the request's
+	 * `waitUntil`. Without one, it is done before the answer.
+	 */
+	later?: (work: Promise<unknown>) => void,
 ): BetterAuthPlugin {
 	/** A link that signs a person in once within `LINK_MS`, its code kept by its hash. */
 	const linkFor = async (
@@ -367,22 +375,30 @@ export function ownerLink(
 					const adapter = ctx.context.internalAdapter;
 					const known = await adapter.findUserByEmail(ctx.body.email.toLowerCase());
 					if (!known || signedInTokenOf(known.user.email) !== null) return sent;
-					const last = await adapter.findVerificationValue(emailedOf(known.user.id));
-					if (last && new Date(last.expiresAt).getTime() > Date.now()) return sent;
-					await adapter.deleteVerificationByIdentifier(emailedOf(known.user.id));
-					await adapter.createVerificationValue({
-						identifier: emailedOf(known.user.id),
-						value: known.user.id,
-						expiresAt: new Date(Date.now() + EMAILED_EVERY_MS),
+					// And as soon either way: an account's link is made and sent after the answer, so
+					// how long the answer took says nothing of who has one either.
+					const work = (async () => {
+						const last = await adapter.findVerificationValue(emailedOf(known.user.id));
+						if (last && new Date(last.expiresAt).getTime() > Date.now()) return;
+						await adapter.deleteVerificationByIdentifier(emailedOf(known.user.id));
+						await adapter.createVerificationValue({
+							identifier: emailedOf(known.user.id),
+							value: known.user.id,
+							expiresAt: new Date(Date.now() + EMAILED_EVERY_MS),
+						});
+						const made = await linkFor(adapter, known.user);
+						const email = signInLinkEmail(origin, made.url, made.expires_at, "self");
+						if (!(await mail(known.user.email, email.subject, email.text))) {
+							// Spent: unsent, it signs no one in. Asked again after the minute, another.
+							await adapter.deleteVerificationByIdentifier(
+								await identifierOf(made.url.slice(made.url.indexOf("#") + 1)),
+							);
+						}
+					})().catch((error: unknown) => {
+						console.error(`plovent: a sign-in link asked for was not made: ${String(error)}`);
 					});
-					const made = await linkFor(adapter, known.user);
-					const email = signInLinkEmail(origin, made.url, made.expires_at, "self");
-					if (!(await mail(known.user.email, email.subject, email.text))) {
-						// Spent: unsent, it signs no one in. Asked again after the minute, another.
-						await adapter.deleteVerificationByIdentifier(
-							await identifierOf(made.url.slice(made.url.indexOf("#") + 1)),
-						);
-					}
+					if (later) later(work);
+					else await work;
 					return sent;
 				},
 			),
@@ -439,6 +455,15 @@ export function ownerLink(
 							.map((other) => other.token)
 							.filter((token) => token !== session.session.token);
 						if (others.length > 0) await adapter.deleteSessions(others);
+						// And what its assistants were granted, as a token's person's go
+						// (`recheckSignedIn`): whoever knew the password may have let one in, and a
+						// refresh token needs no session to go on renewing.
+						for (const model of ["oauthRefreshToken", "oauthAccessToken", "oauthConsent"]) {
+							await ctx.context.adapter.deleteMany({
+								model,
+								where: [{ field: "userId", value: session.user.id }],
+							});
+						}
 						return ctx.json({ ok: true, replaced: true });
 					}
 					// A first password spends the recovering mark too: it replaces nothing after.

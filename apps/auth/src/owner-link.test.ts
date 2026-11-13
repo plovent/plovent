@@ -5,13 +5,22 @@
  * for an unclaimed account, a new link; and the person, signed in, sets a
  * password once, and signs in with it after; the account page says they
  * have no way back in until they do, and holds them there till then.
- * Getting back in: a link emailed to whoever asks signs in once, and the
- * password forgotten is replaced, the account's other sessions signed out;
- * and a recovery link is ADMIN_TOKEN's alone, sent to the account.
+ * Getting back in: a link emailed to whoever asks signs in once, made and
+ * sent after the answer, and the password forgotten is replaced, the
+ * account's other sessions signed out; and a recovery link is ADMIN_TOKEN's
+ * alone, sent to the account.
  */
 
-import { applyD1Migrations, env, SELF } from "cloudflare:test";
+import {
+	applyD1Migrations,
+	createExecutionContext,
+	env,
+	SELF,
+	waitOnExecutionContext,
+} from "cloudflare:test";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import type { Env } from "./env.ts";
+import worker from "./index.ts";
 
 declare global {
 	namespace Cloudflare {
@@ -196,6 +205,24 @@ const session = async (go: ReturnType<typeof browser>) =>
 const signIn = (email: string, password: string) =>
 	browser()("/api/auth/sign-in/email", post({ email, password }));
 
+/**
+ * A link asked for by email, as the Worker answers a request: its answer,
+ * and `settled`, which waits for what the request went on doing after it
+ * (`ctx.waitUntil`).
+ */
+async function emailLink(to: string) {
+	const ctx = createExecutionContext();
+	const answer = await worker.fetch(
+		new Request(`${AUTH}/api/auth/sign-in/email-link`, {
+			...post({ email: to }),
+			headers: { "content-type": "application/json", origin: AUTH },
+		}),
+		env as unknown as Env,
+		ctx,
+	);
+	return { answer, settled: () => waitOnExecutionContext(ctx) };
+}
+
 describe("getting back in", () => {
 	it("by a recovery link, ADMIN_TOKEN's alone, sent to the account's own address and never to the asker", async () => {
 		const email = "mo@example.com";
@@ -294,7 +321,12 @@ describe("getting back in", () => {
 		const email = "pat@example.com";
 		const first = await account(email);
 		expect(await (await SELF.fetch(`${AUTH}/sign-in`)).text()).toContain("Email me a sign-in link");
-		const ask = (to: string) => browser()("/api/auth/sign-in/email-link", post({ email: to }));
+		/** Asked, and what the request went on doing after its answer done. */
+		const ask = async (to: string) => {
+			const { answer, settled } = await emailLink(to);
+			await settled();
+			return answer;
+		};
 		const sent = vi
 			.spyOn(env.EMAIL as SendEmail, "send")
 			.mockResolvedValue({ messageId: "test" } as never);
@@ -317,9 +349,25 @@ describe("getting back in", () => {
 			}
 			expect(sent).not.toHaveBeenCalled();
 
-			// The account's: emailed to it alone, the link in the email, not the answer.
-			const asked = await ask("PAT@example.com");
-			expect(await asked.json()).toEqual({ sent: true });
+			// The account's: the same answer, and as soon. Its email is held here until the answer
+			// has come, so an answer that waited on the link's making or its sending would not.
+			let deliver = () => {};
+			const held = new Promise<void>((resolve) => {
+				deliver = resolve;
+			});
+			sent.mockImplementationOnce(async () => {
+				await held;
+				return { messageId: "test" } as never;
+			});
+			const asked = await Promise.race([
+				emailLink("PAT@example.com"),
+				new Promise<null>((resolve) => setTimeout(() => resolve(null), 5_000)),
+			]);
+			deliver();
+			if (asked === null) throw new Error("the answer waited for the email to be sent");
+			expect(await asked.answer.json()).toEqual({ sent: true });
+			// Emailed to it alone after, the link in the email, not the answer.
+			await asked.settled();
 			expect(sent).toHaveBeenCalledTimes(1);
 			expect(message(0).to).toEqual([email]);
 			expect(message(0).text).toContain("the link you asked for");
@@ -365,6 +413,34 @@ describe("getting back in", () => {
 			);
 		} finally {
 			env.EMAIL = binding;
+		}
+	});
+
+	it("spends an emailed link whose email was not sent, after the same answer", async () => {
+		const email = "sam@example.com";
+		await account(email);
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		const sent = vi
+			.spyOn(env.EMAIL as SendEmail, "send")
+			.mockRejectedValue(new Error("E_SENDER_DOMAIN_NOT_AVAILABLE"));
+		try {
+			const { answer, settled } = await emailLink(email);
+			expect(answer.status).toBe(200);
+			expect(await answer.json()).toEqual({ sent: true });
+			await settled();
+			expect(sent).toHaveBeenCalledTimes(1);
+			const { text } = (sent.mock.calls[0]?.[0] as unknown as { text: string } | undefined) ?? {
+				text: "",
+			};
+			const unsent = /welcome#(\S+)/.exec(text)?.[1];
+			expect(unsent).toBeDefined();
+			expect((await browser()("/api/auth/sign-in/owner-link", post({ code: unsent }))).status).toBe(
+				401,
+			);
+			expect(errors.mock.calls.flat().join(" ")).toContain("was not sent");
+		} finally {
+			errors.mockRestore();
+			sent.mockRestore();
 		}
 	});
 });

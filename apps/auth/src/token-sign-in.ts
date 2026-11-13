@@ -11,9 +11,10 @@
  *   (`APP_WRITES`), which no grant carries.
  * - **Accounts, made by an admin.** Sign-up is closed: whoever holds a token
  *   that may manage tokens (`token:write`) makes an account, with an email,
- *   a password, the most it may grant, and the projects it acts on: the
- *   one the token acts on naming none, as a token the API issues does,
- *   unless it names some within the token's reach.
+ *   a password, the most it may grant (no scope the token does not hold
+ *   itself, as the API issues no token more than its issuer has), and the
+ *   projects it acts on: the one the token acts on naming none, as a token
+ *   the API issues does, unless it names some within the token's reach.
  *
  * Neither takes `ADMIN_TOKEN`. It is the deployment's break-glass
  * credential (API.md §3.2): it never expires and reaches everything, so it
@@ -23,9 +24,12 @@
  * Signed in as a token, a person acts on the token's projects, as the token
  * would (API.md §3.2). And only while the token lasts: since nothing of it is
  * kept, the API is asked again, by the token's id, before anything is granted
- * them — at consent, at each token issued and each refresh, and at each
- * approval (`recheckSignedIn`). A token revoked or expired since, their
- * person goes, and its sessions, grants and refresh tokens with it.
+ * or shown them — at consent, at each token issued and each refresh, at each
+ * approval, and at the app's page, each of its calls and the recordings
+ * pages (`recheckSignedIn`). A token revoked or expired since, their
+ * person goes, and its sessions, grants and refresh tokens with it. Nor do
+ * they add a way in of their own, a password or a passkey, which would sign
+ * them in when the token no longer does.
  *
  * A sign-in that creates a session also carries on any authorization the
  * person was in the middle of: the MCP plugin sees the session appear.
@@ -42,6 +46,7 @@ import { setSessionCookie } from "better-auth/cookies";
 import * as z from "zod";
 import { describeProjects, keptProjects, PROJECT, within } from "./projects.ts";
 import {
+	API_SCOPES,
 	APP_WRITES,
 	appWritesOf,
 	coveredBy,
@@ -160,6 +165,21 @@ export function tokenSignIn(
 						if (recheck !== "live") throw refusalOf(recheck);
 					}),
 				},
+				// A passkey, registered by a person signed in as a token: none, as no password is
+				// (`owner-link.ts`). It would sign them in after the token is revoked or has expired.
+				{
+					matcher: (ctx) =>
+						ctx.path === "/passkey/generate-register-options" ||
+						ctx.path === "/passkey/verify-registration",
+					handler: createAuthMiddleware(async (ctx) => {
+						const session = await getSessionFromCtx(ctx);
+						if (session && signedInTokenOf(session.user.email) !== null) {
+							throw new APIError("FORBIDDEN", {
+								message: "Signed in as an API token, you sign in with the token.",
+							});
+						}
+					}),
+				},
 			],
 		},
 		endpoints: {
@@ -259,6 +279,17 @@ export function tokenSignIn(
 							message: `That token does not hold ${lacking.join(" or ")}, so cannot give it.`,
 						});
 					}
+					// Nor any other scope by one without it, as the API issues no token more than its
+					// issuer has (`POST /v0/tokens`): a write holds its read, and `*` everything.
+					const held: readonly string[] = coveredBy(found.scopes);
+					const beyond = scopes.filter(
+						(scope) => (API_SCOPES as readonly string[]).includes(scope) && !held.includes(scope),
+					);
+					if (beyond.length > 0) {
+						throw new APIError("FORBIDDEN", {
+							message: `That token does not hold ${beyond.join(", ")}, so cannot give ${beyond.length === 1 ? "it" : "them"}.`,
+						});
+					}
 					// Never beyond the maker's: its own projects, or any where it acts on every one.
 					// Named none, one: the project the maker's token acts on naming none, as the
 					// API issues a token for the request's project. Not all the maker's.
@@ -309,6 +340,6 @@ export function tokenSignIn(
 /** `ADMIN_TOKEN`, refused: what to use instead. */
 function breakGlass(what: string): APIError {
 	return new APIError("FORBIDDEN", {
-		message: `ADMIN_TOKEN is the deployment's break-glass credential, and does not ${what} here. Issue yourself a token with it (POST /v0/tokens; "scopes": ["admin"] holds everything, and "token:write" makes accounts), and use that.`,
+		message: `ADMIN_TOKEN is the deployment's break-glass credential, and does not ${what} here. Issue yourself a token with it (POST /v0/tokens; "scopes": ["admin"] holds everything, and "token:write" makes accounts, of what the token holds itself), and use that.`,
 	});
 }

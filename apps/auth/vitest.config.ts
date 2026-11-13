@@ -74,6 +74,40 @@ const TOKENS: Record<
 		template: "custom",
 		limited: true,
 	},
+	// And those revoked once their person is in the app or watching a recording: one for each
+	// place that asks again, as the first to ask takes their person with it.
+	"doomed-page-token": {
+		id: "tok_d04",
+		label: "doomed at the app's page",
+		scopes: ["query:read"],
+		projects: ["*"],
+		template: "custom",
+		limited: true,
+	},
+	"doomed-read-token": {
+		id: "tok_d05",
+		label: "doomed at a read",
+		scopes: ["query:read"],
+		projects: ["*"],
+		template: "custom",
+		limited: true,
+	},
+	"doomed-watch-token": {
+		id: "tok_d06",
+		label: "doomed at a recording",
+		scopes: ["session_recording:read"],
+		projects: ["*"],
+		template: "custom",
+		limited: true,
+	},
+	"doomed-player-token": {
+		id: "tok_d07",
+		label: "doomed at the player",
+		scopes: ["session_recording:read"],
+		projects: ["*"],
+		template: "custom",
+		limited: true,
+	},
 	"unanswered-token": {
 		id: "tok_5e3",
 		label: "the API cannot say",
@@ -95,6 +129,15 @@ const TOKENS: Record<
 		label: "site admin",
 		scopes: ["token:write", "query:read"],
 		projects: ["site-b", "site-c"],
+		template: "custom",
+		limited: true,
+	},
+	// One that manages tokens and changes flags, and holds nothing else to give an account.
+	"flag-manager-token": {
+		id: "t-flag-manager",
+		label: "flag manager",
+		scopes: ["token:write", "feature_flag:write"],
+		projects: ["*"],
 		template: "custom",
 		limited: true,
 	},

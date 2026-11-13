@@ -18,6 +18,7 @@ declare global {
 		interface Env {
 			AUTH_DB: D1Database;
 			API: Fetcher;
+			TOKENS: Fetcher;
 			TEST_MIGRATIONS: import("cloudflare:test").D1Migration[];
 		}
 	}
@@ -195,6 +196,103 @@ describe("signing in to watch", () => {
 		expect(html).toContain("the project “site-a”");
 		expect(await received()).toEqual([]);
 		expect((await go(`/recordings/${KNOWN}?project=site-a`)).status).toBe(200);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// A person signed in as an API token watches only while the token lasts: the
+// API is asked again, by the token's id through its `Tokens` entrypoint, at
+// each page and each of the player's calls; of anyone else, never.
+
+describe("a person signed in as an API token, watching", () => {
+	/** Revokes a token, as `DELETE /v0/tokens/{id}` would: the stand-in's lever. */
+	const revoke = (id: string) =>
+		env.TOKENS.fetch(`https://tokens.internal/_test/revoke/${id}`, { method: "POST" });
+
+	const tokenPerson = (id: string) =>
+		env.AUTH_DB.prepare("SELECT id FROM user WHERE email = ?")
+			.bind(`token-${id}@tokens.invalid`)
+			.first();
+
+	/** A browser signed in as an API token. */
+	async function asToken(token: string) {
+		const go = browser();
+		const signed = await go("/api/auth/sign-in/api-token", post({ token }));
+		expect(signed.status, await signed.clone().text()).toBe(200);
+		return go;
+	}
+
+	it("watches while the token lasts, the API asked again each time, and of an account's person never", async () => {
+		const real = env.TOKENS;
+		const asked: string[] = [];
+		env.TOKENS = {
+			fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+				asked.push(input instanceof Request ? input.url : String(input));
+				return real.fetch(input, init);
+			},
+		} as Fetcher;
+		try {
+			const account = await signedIn([SCOPE]);
+			expect((await account.go(`/recordings/${KNOWN}?project=shop`)).status).toBe(200);
+			expect((await account.go(`/recordings/${KNOWN}/timeline?project=shop`)).status).toBe(200);
+			expect((await account.go("/recordings?project=shop")).status).toBe(200);
+			expect(asked).toEqual([]);
+
+			// A token on the `admin` template holds the scope, and acts on every project.
+			const go = await asToken("owner-token");
+			expect((await go(`/recordings/${KNOWN}?project=shop`)).status).toBe(200);
+			expect((await go(`/recordings/${KNOWN}/timeline?project=shop`)).status).toBe(200);
+			expect((await go("/recordings?project=shop")).status).toBe(200);
+			expect(asked).toEqual(Array(3).fill("https://tokens.internal/tok_0e1"));
+		} finally {
+			env.TOKENS = real;
+		}
+	});
+
+	it("is sent from a recording's page, and from the list, to sign in again once the token is revoked", async () => {
+		const go = await asToken("doomed-watch-token");
+		expect((await go(`/recordings/${KNOWN}?project=shop`)).status).toBe(200);
+		await received();
+		await revoke("tok_d06");
+		const page = await go(`/recordings/${KNOWN}?project=shop`);
+		expect(page.status).toBe(302);
+		const location = new URL(page.headers.get("location") as string);
+		expect(location.pathname).toBe("/sign-in");
+		expect(location.searchParams.get("next")).toBe(`/recordings/${KNOWN}?project=shop`);
+		// Their person went with the token, and their session: the list asks them to sign in too.
+		expect(await tokenPerson("tok_d06")).toBeNull();
+		expect((await go("/recordings?project=shop")).status).toBe(302);
+		// No token was made, and the API was never asked.
+		expect(await received()).toEqual([]);
+	});
+
+	it("is refused what the player fetches once the token is revoked", async () => {
+		const go = await asToken("doomed-player-token");
+		const blocks = `/recordings/${KNOWN}/snapshots?project=shop&start_blob_key=0&end_blob_key=1`;
+		expect((await go(blocks)).status).toBe(200);
+		await received();
+		await revoke("tok_d07");
+		const refused = await go(blocks);
+		expect(refused.status).toBe(401);
+		expect(((await refused.json()) as { detail: string }).detail).toContain(
+			"revoked or has expired",
+		);
+		expect(await tokenPerson("tok_d07")).toBeNull();
+		expect((await go(`/recordings/${KNOWN}/timeline?project=shop`)).status).toBe(401);
+		expect(await received()).toEqual([]);
+	});
+
+	it("watches nothing for now, and is kept, where the API cannot say whether the token lasts", async () => {
+		const go = await asToken("unanswered-token");
+		const page = await go(`/recordings/${KNOWN}?project=shop`);
+		expect(page.status).toBe(503);
+		expect(await page.text()).toContain("Try again shortly");
+		const data = await go(`/recordings/${KNOWN}/timeline?project=shop`);
+		expect(data.status).toBe(503);
+		expect(data.headers.get("retry-after")).toBe("5");
+		expect(((await data.json()) as { detail: string }).detail).toContain("could not be checked");
+		expect(await tokenPerson("tok_5e3")).not.toBeNull();
+		expect(await received()).toEqual([]);
 	});
 });
 

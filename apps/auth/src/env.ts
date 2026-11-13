@@ -14,6 +14,8 @@ export interface Env extends MailEnv {
 	ASSETS: Fetcher;
 	/** The deployment's Worker, which knows its API tokens. */
 	API: Fetcher;
+	/** Which version this is, where bound: named on the OAuth metadata, for a deploy's checks (scripts/smoke.ts). */
+	CF_VERSION_METADATA?: WorkerVersionMetadata;
 	/**
 	 * The deployment's Worker again, through its `Tokens` entrypoint: whether
 	 * the API token a person signed in with is still live, asked by its id at

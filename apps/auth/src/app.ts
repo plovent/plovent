@@ -15,6 +15,11 @@
  *   long, its audience `/v0`, `purpose: "app"`, carrying the person's reads
  *   and projects. The API takes it on those routes and nowhere else. The
  *   page never holds a token: its session cookie, same-site, is its sign-in.
+ * - A person signed in as an API token has the page and its calls only
+ *   while the token lasts (`recheckSignedIn`): revoked or expired since,
+ *   the page sends them to sign in again and a call is refused (401
+ *   `not_signed_in`); the API unable to say, a call is refused for now (503).
+ *   Anyone else is asked nothing more.
  * - Its writes have tokens of their own: the project's proxy secrets at
  *   `/v0/tokens`, for a person whose scopes allow it (`proxy-secrets.ts`),
  *   and an issue's status, severity and diagnosis and a flag's on or off
@@ -25,13 +30,14 @@
 import { APP_READS, callAt } from "@plovent/api/app-calls";
 import { READ_SCOPES } from "@plovent/api/scopes";
 
-import { type Auth, BASE_PATH } from "./auth.ts";
+import { type Auth, BASE_PATH, tokenFinder } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { SET_UP, notSetUp } from "./owner-link.ts";
 import { parseProjects } from "./projects.ts";
 import { change, changesOf, isChangeCall } from "./changes.ts";
 import { isProxySecretsCall, proxySecrets } from "./proxy-secrets.ts";
 import { capOf } from "./scopes.ts";
+import { recheckSignedIn } from "./token-sign-in.ts";
 
 const TOKEN_SECONDS = 300;
 /** Where the app's calls go: this origin's `/v0`, where the app asks by default. */
@@ -91,7 +97,12 @@ async function appToken(env: Env, auth: Auth, user: User): Promise<string> {
 
 const refusal = (detail: string, status: number, headers: Record<string, string> = {}) =>
 	Response.json(
-		{ type: "authentication_error", code: status === 401 ? "not_signed_in" : "refused", detail },
+		{
+			type: "authentication_error",
+			code:
+				status === 401 ? "not_signed_in" : status === 503 ? "temporarily_unavailable" : "refused",
+			detail,
+		},
 		{ status, headers: { "cache-control": "no-store", ...headers } },
 	);
 
@@ -121,7 +132,10 @@ export async function app(request: Request, env: Env, auth: Auth): Promise<Respo
 		return new Response(null, { status: 405, headers: { allow: "GET" } });
 	}
 	const session = await auth.api.getSession({ headers: request.headers });
-	if (!session) {
+	// Signed in as an API token since revoked: their session went with it, so sign in again.
+	// Where the API cannot say, the page is served, which holds nothing: its calls are refused.
+	const find = env.TOKENS ? tokenFinder(env.TOKENS) : null;
+	if (!session || (await recheckSignedIn(await auth.$context, session.user, find)) === "gone") {
 		const next = `${url.pathname}${url.search}`;
 		return Response.redirect(
 			new URL(`/sign-in?${new URLSearchParams({ next })}`, url).toString(),
@@ -187,6 +201,25 @@ async function call(request: Request, env: Env, auth: Auth, url: URL): Promise<R
 		return refusal(
 			"Finish setting up your sign-in first, at /account: a passkey or a password",
 			403,
+		);
+	}
+	// Signed in as an API token: only while the API still has it, as their changes are (`changes.ts`).
+	const signedIn = await recheckSignedIn(
+		await auth.$context,
+		session.user,
+		env.TOKENS ? tokenFinder(env.TOKENS) : null,
+	);
+	if (signedIn === "gone") {
+		return refusal(
+			"The API token you signed in with was revoked or has expired: sign in again",
+			401,
+		);
+	}
+	if (signedIn === "unknown") {
+		return refusal(
+			"The API token you signed in with could not be checked: try again shortly",
+			503,
+			{ "retry-after": "5" },
 		);
 	}
 	const headers = new Headers({

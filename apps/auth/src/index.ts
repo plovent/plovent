@@ -75,9 +75,10 @@ async function route(
 	ctx: ExecutionContext,
 ): Promise<Response> {
 	const home = new URL(env.AUTH_URL);
-	// Asked at this Worker's own address: the deployment's, the one people use.
+	// Asked at this Worker's own address: the deployment's, the one people use. The path put
+	// after its origin, never resolved against it: one that begins `//` would name another host.
 	if (url.origin !== home.origin) {
-		return Response.redirect(new URL(url.pathname + url.search, home).toString(), 308);
+		return Response.redirect(`${home.origin}${url.pathname}${url.search}`, 308);
 	}
 	const path = url.pathname;
 	// The app's files and the player's, asked through the binding, which comes to the code first.
@@ -89,7 +90,12 @@ async function route(
 		path === "/.well-known/oauth-authorization-server" ||
 		path === `/.well-known/oauth-authorization-server${BASE_PATH}`
 	) {
-		return json(await auth.api.getOAuthServerConfig({ headers: request.headers }));
+		const metadata = json(await auth.api.getOAuthServerConfig({ headers: request.headers }));
+		// Which version answered, for a deploy's checks before one takes traffic (scripts/smoke.ts):
+		// until a deploy has reached a location, the version before it answers there. An id opens nothing.
+		const version = env.CF_VERSION_METADATA?.id;
+		if (version) metadata.headers.set("x-plovent-version", version);
+		return metadata;
 	}
 	if (path === BASE_PATH || path.startsWith(`${BASE_PATH}/`)) return auth.handler(request);
 	// A change request's decision, posted from its approval page (API.md §5.45).

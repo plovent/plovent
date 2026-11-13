@@ -11,7 +11,8 @@
  * that resolves there cannot be reached; and before the request, the host's
  * answers are looked up over DNS-over-HTTPS and any special-use one refused,
  * as is a literal special-use address. Redirects are never followed, the
- * document is capped, and so is the wait.
+ * document is capped, read no further than its cap whatever length it says
+ * or goes on sending, and so is the wait.
  */
 
 import { isPublicRoutableHost } from "@better-auth/core/utils/host";
@@ -60,8 +61,41 @@ export async function fetchClientMetadataResource(
 	// Redirects go back to the caller, which refuses them.
 	if (response.status >= 300 && response.status < 400) return response;
 	const length = Number(response.headers.get("content-length") ?? 0);
-	if (length > MAX_BYTES) throw new TypeError("the client metadata document is too large");
-	const body = await response.arrayBuffer();
-	if (body.byteLength > MAX_BYTES) throw new TypeError("the client metadata document is too large");
-	return new Response(body, { status: response.status, headers: response.headers });
+	if (length > MAX_BYTES) {
+		await response.body?.cancel();
+		throw new TypeError("the client metadata document is too large");
+	}
+	return new Response(await capped(response), {
+		status: response.status,
+		headers: response.headers,
+	});
+}
+
+/**
+ * A response's body, read as it arrives and no further than `MAX_BYTES`:
+ * past that the read is cancelled, so a body with no length, or more than
+ * the one it said, is never held whole.
+ */
+async function capped(response: Response): Promise<Uint8Array<ArrayBuffer>> {
+	const reader = response.body?.getReader();
+	if (!reader) return new Uint8Array();
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		size += value.byteLength;
+		if (size > MAX_BYTES) {
+			await reader.cancel();
+			throw new TypeError("the client metadata document is too large");
+		}
+		chunks.push(value);
+	}
+	const body = new Uint8Array(size);
+	let at = 0;
+	for (const chunk of chunks) {
+		body.set(chunk, at);
+		at += chunk.byteLength;
+	}
+	return body;
 }

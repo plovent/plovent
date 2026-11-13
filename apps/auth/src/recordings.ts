@@ -18,7 +18,9 @@
  * audience) and `purpose: "recordings"`, carrying `session_recording:read`
  * and nothing more. The API takes it on a recording's routes and on the
  * recordings question, nowhere else. A person whose cap lacks that scope is
- * told so, and no token is made.
+ * told so, and no token is made. A person signed in as an API token watches
+ * only while the token lasts (`recheckSignedIn`): revoked or expired since,
+ * a page sends them to sign in again and the player's calls are refused.
  *
  * The page's one script is a module of this origin's, under the shell's CSP
  * and its nonce; nothing is evaluated. The recorded page is rebuilt in an
@@ -28,12 +30,13 @@
  * and nothing it could run.
  */
 
-import { type Auth, BASE_PATH } from "./auth.ts";
+import { type Auth, BASE_PATH, tokenFinder } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { escape, page } from "./pages.ts";
 import { SET_UP, notSetUp } from "./owner-link.ts";
 import { describeProjects, parseProjects } from "./projects.ts";
 import { capOf } from "./scopes.ts";
+import { recheckSignedIn } from "./token-sign-in.ts";
 
 /** What watching a recording needs: in the person's cap, and so in their token. */
 export const RECORDING_SCOPE = "session_recording:read";
@@ -126,13 +129,14 @@ async function detailOf(response: Response): Promise<string> {
 	return typeof body?.detail === "string" ? body.detail : `the API answered ${response.status}`;
 }
 
-const reply = (body: unknown, status: number) =>
+const reply = (body: unknown, status: number, headers: Record<string, string> = {}) =>
 	new Response(JSON.stringify(body), {
 		status,
 		headers: {
 			"content-type": "application/json",
 			"cache-control": "no-store",
 			"x-content-type-options": "nosniff",
+			...headers,
 		},
 	});
 
@@ -153,6 +157,7 @@ const withProject = (path: string, project: string | null) =>
  */
 async function viewer(
 	request: Request,
+	env: Env,
 	auth: Auth,
 	project: string | null,
 	back: string,
@@ -160,14 +165,14 @@ async function viewer(
 ): Promise<{ user: User } | { refused: Response }> {
 	const url = new URL(request.url);
 	const session = await auth.api.getSession({ headers: request.headers });
+	const toSignIn = () =>
+		Response.redirect(
+			new URL(`/sign-in?${new URLSearchParams({ next: back })}`, url).toString(),
+			302,
+		);
 	if (!session) {
 		if (asJson) return { refused: reply({ detail: "sign in to watch recordings" }, 401) };
-		return {
-			refused: Response.redirect(
-				new URL(`/sign-in?${new URLSearchParams({ next: back })}`, url).toString(),
-				302,
-			),
-		};
+		return { refused: toSignIn() };
 	}
 	// Held at their account until they can sign in again, and get back in (`notSetUp`).
 	if (await notSetUp(await auth.$context, session.user)) {
@@ -181,6 +186,34 @@ async function viewer(
 				),
 			};
 		return { refused: Response.redirect(new URL(SET_UP, url).toString(), 302) };
+	}
+	// Signed in as an API token: only while the API still has it, as an approval is decided.
+	const lasts = await recheckSignedIn(
+		await auth.$context,
+		session.user,
+		env.TOKENS ? tokenFinder(env.TOKENS) : null,
+	);
+	if (lasts === "gone") {
+		if (asJson)
+			return {
+				refused: reply(
+					{ detail: "the API token you signed in with was revoked or has expired: sign in again" },
+					401,
+				),
+			};
+		return { refused: toSignIn() };
+	}
+	if (lasts === "unknown") {
+		const detail = "the API token you signed in with could not be checked: try again shortly";
+		return {
+			refused: asJson
+				? reply({ detail }, 503, { "retry-after": "5" })
+				: view(
+						"Try again shortly",
+						`<h1>Try again shortly</h1><p class="lead">The API token you signed in with could not be checked just now.</p>`,
+						503,
+					),
+		};
 	}
 	const user = session.user as User;
 	const signedIn = `<p class="muted">Signed in as ${escape(user.name)}. <a href="/account">Your account</a></p>`;
@@ -295,6 +328,7 @@ async function recordingPage(
 ): Promise<Response> {
 	const seen = await viewer(
 		request,
+		env,
 		auth,
 		project,
 		withProject(`/recordings/${id}`, project),
@@ -400,7 +434,7 @@ async function recordingData(
 	if (site !== null && site !== "same-origin" && site !== "none") {
 		return reply({ detail: "a recording's data is fetched by its own page" }, 403);
 	}
-	const seen = await viewer(request, auth, project, "", true);
+	const seen = await viewer(request, env, auth, project, "", true);
 	if ("refused" in seen) return seen.refused;
 	let path = `/v0/recordings/${id}/${what === "cloudflare" ? "cloudflare" : "timeline"}`;
 	if (what === "snapshots") {
@@ -443,7 +477,14 @@ async function list(
 	project: string | null,
 ): Promise<Response> {
 	const url = new URL(request.url);
-	const seen = await viewer(request, auth, project, withProject("/recordings", project), false);
+	const seen = await viewer(
+		request,
+		env,
+		auth,
+		project,
+		withProject("/recordings", project),
+		false,
+	);
 	if ("refused" in seen) return seen.refused;
 	const asked = url.searchParams.get("window") ?? "";
 	const window = Object.hasOwn(WINDOWS, asked) ? asked : "7d";

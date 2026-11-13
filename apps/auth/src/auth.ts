@@ -125,9 +125,15 @@ export const REGISTRATIONS_PER_HOUR = 10;
  * Better Auth's options for this deployment: the Worker's, and the migrations'.
  * `discovery` is Access's discovery document as the request found it
  * (`access-discovery.ts`): null where Access could not be asked, which leaves
- * Access out; left out, Better Auth asks Access for it itself.
+ * Access out; left out, Better Auth asks Access for it itself. `ctx` is the
+ * request's, where there is one: what an endpoint does after it has answered
+ * is kept alive by its `waitUntil` (`owner-link.ts`).
  */
-export function authOptions(env: Env, discovery?: AccessDiscovery | null) {
+export function authOptions(
+	env: Env,
+	discovery?: AccessDiscovery | null,
+	ctx?: Pick<ExecutionContext, "waitUntil">,
+) {
 	const access = accessConfigured(env) && discovery !== null;
 	const find = env.TOKENS ? tokenFinder(env.TOKENS) : null;
 	return {
@@ -137,6 +143,9 @@ export function authOptions(env: Env, discovery?: AccessDiscovery | null) {
 		secret: env.BETTER_AUTH_SECRET,
 		database: env.AUTH_DB,
 		emailAndPassword: { enabled: true, disableSignUp: true },
+		// Better Auth's own, not this Worker's to offer: unlinked from Access, someone it let in
+		// would be asked of it no more at a refresh (`recheckAccess`), their scopes theirs for good.
+		disabledPaths: ["/unlink-account"],
 		// On wherever it runs (Better Auth turns it on only where NODE_ENV says production, which a
 		// Worker's never does), counted in D1 rather than each isolate's memory, by Cloudflare's address.
 		rateLimit: {
@@ -222,7 +231,12 @@ export function authOptions(env: Env, discovery?: AccessDiscovery | null) {
 					]
 				: []),
 			tokenSignIn(tokenChecker(env), find),
-			ownerLink(tokenChecker(env), env.AUTH_URL, mailerOf(env)),
+			ownerLink(
+				tokenChecker(env),
+				env.AUTH_URL,
+				mailerOf(env),
+				ctx ? (work) => ctx.waitUntil(work) : undefined,
+			),
 			mcp({
 				loginPage: "/sign-in",
 				consentPage: "/consent",
@@ -272,8 +286,11 @@ export function authOptions(env: Env, discovery?: AccessDiscovery | null) {
 	} satisfies BetterAuthOptions;
 }
 
-export const createAuth = (env: Env, discovery?: AccessDiscovery | null) =>
-	betterAuth(authOptions(env, discovery));
+export const createAuth = (
+	env: Env,
+	discovery?: AccessDiscovery | null,
+	ctx?: Pick<ExecutionContext, "waitUntil">,
+) => betterAuth(authOptions(env, discovery, ctx));
 export type Auth = ReturnType<typeof createAuth>;
 
 /**
@@ -295,7 +312,7 @@ export function authFor(
 	ctx?: Pick<ExecutionContext, "waitUntil">,
 	discovery?: AccessDiscovery | null,
 ): Auth {
-	const auth = createAuth(env, discovery);
+	const auth = createAuth(env, discovery, ctx);
 	ctx?.waitUntil(
 		auth.$context.then(
 			() => undefined,
