@@ -43,6 +43,7 @@ import {
 import { ApiError, invalid, json, notFound, tooLarge } from "./errors.ts";
 import { problemOf } from "./issues.ts";
 import { decodeKeyset, encodeKeyset } from "./keyset.ts";
+import { refuseNul } from "./nul.ts";
 import { one, readParams } from "./params.ts";
 import { readQuestion } from "./question.ts";
 import { wholeParam } from "./savedinsights.ts";
@@ -102,15 +103,22 @@ export function notebookJson(notebook: StoredNotebook) {
 const noNotebook = (shortId: string) =>
 	notFound(`there is no notebook with the short id ${shortId}`);
 
-/** A notebook's write: JSON of at most `MAX_NOTEBOOK_BODY_BYTES`, counted in bytes. */
+/**
+ * A notebook's write: JSON of at most `MAX_NOTEBOOK_BODY_BYTES`, counted in
+ * bytes, and holding no NUL, as no body does (`nul.ts`, §3.6): its queries
+ * are questions and SQL a client asks as written.
+ */
 export async function readNotebookBody(request: Request): Promise<unknown> {
 	const bytes = await request.arrayBuffer();
 	if (bytes.byteLength > MAX_NOTEBOOK_BODY_BYTES) throw tooLarge(MAX_NOTEBOOK_BODY_BYTES);
+	let body: unknown;
 	try {
-		return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+		body = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
 	} catch {
 		throw invalid("invalid_json", "the body is not JSON");
 	}
+	refuseNul(body);
+	return body;
 }
 
 /** PostHog's query nodes are PascalCase kinds: `InsightVizNode`, `HogQLQuery`, … */

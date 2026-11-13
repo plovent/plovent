@@ -306,6 +306,25 @@ describe.skipIf(!hasDuckDb())("an estimate over the project's events", () => {
 		);
 		expect(given.status, JSON.stringify(given.body)).toBe(200);
 	});
+
+	it("refuses a NUL in what it is sent, as every body is refused one (§3.6), before it measures anything", async () => {
+		const p = site();
+		for (const [body, attr] of [
+			[{ metric: SIGNUPS, traffic: { event: "$page\u0000view" } }, "traffic.event"],
+			[
+				{ metric: { ...SIGNUPS, steps: [{ event: "sign\u0000up" }] }, traffic: PRICING },
+				"metric.steps[0].event",
+			],
+		] as const) {
+			const refused = await p.call("POST", "/v0/experiments/estimate", body);
+			expect([attr, refused.status]).toEqual([attr, 400]);
+			expect(refused.body).toMatchObject({
+				type: "validation_error",
+				code: "invalid_value",
+				attr,
+			});
+		}
+	});
 });
 
 describe.skipIf(!hasDuckDb())("a kept experiment's estimate, and its create's and launch's", () => {

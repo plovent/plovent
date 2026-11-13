@@ -846,6 +846,24 @@ describe("PostHog's paths, as posthog-cli calls them", () => {
 		).toBe(401);
 	});
 
+	it("refuses a NUL in a body sent to PostHog's paths as to the API's own (§3.6)", async () => {
+		const { call } = project();
+		for (const prefix of ["/posthog/api/projects/1", "/api/environments/1", "/v0"]) {
+			const refused = await call(
+				"POST",
+				`${prefix}/error_tracking/symbol_sets/bulk_check_upload`,
+				{ symbol_sets: [{ chunk_id: "c\u0000", content_hash: "h" }] },
+				prefix === "/v0" ? undefined : `Bearer phx_${ADMIN}`,
+			);
+			expect([prefix, refused.status]).toEqual([prefix, 400]);
+			expect(refused.body).toMatchObject({
+				type: "validation_error",
+				code: "invalid_value",
+				attr: "symbol_sets[0].chunk_id",
+			});
+		}
+	});
+
 	it("reads nothing of a body before its credential is checked", async () => {
 		const { send } = project();
 		// A body with no end and no `Content-Length`, counted as it is read.

@@ -224,6 +224,43 @@ describe("the official client", () => {
 		expect(JSON.stringify(called.content)).toContain("series[0].math");
 		await client.close();
 	});
+
+	it("is refused a NUL in a tool's arguments as the API refuses one in any body (API.md §3.6): a tool error saying where, and nothing asked", async () => {
+		// No pattern in the tools' schemas says so: a tool's call is a request to the API, which does.
+		let asked = 0;
+		const { mcp } = setup(
+			{},
+			{
+				engine: {
+					run: async () => {
+						asked++;
+						return { rows: ROWS };
+					},
+				},
+			},
+		);
+		const client = await connected(mcp, { pin: MODERN });
+		for (const [name, args, attr] of [
+			["trend", { window: WINDOW, series: [{ event: "sign\u0000up" }] }, "series[0].event"],
+			[
+				"trend",
+				{
+					window: WINDOW,
+					series: [{ event: "$pageview" }],
+					filters: [{ type: "event", key: "$browser", value: "Chro\u0000me" }],
+				},
+				"filters[0].value",
+			],
+		] as const) {
+			const called = await client.callTool({ name, arguments: args });
+			expect(called.isError, attr).toBe(true);
+			const said = JSON.stringify(called.content);
+			expect(said).toContain(attr);
+			expect(said).toContain("NUL");
+		}
+		expect(asked).toBe(0);
+		await client.close();
+	});
 });
 
 // ---------------------------------------------------------------------------

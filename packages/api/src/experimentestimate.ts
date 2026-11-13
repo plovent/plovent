@@ -90,6 +90,7 @@ import { ApiError, invalid, json, notFound } from "./errors.ts";
 import type { EligibleAnswer } from "./experiments.ts";
 import { ExperimentEstimateRequest, SavedExperimentEstimateRequest } from "./experimentschema.ts";
 import { problemOf } from "./issues.ts";
+import { refuseNul } from "./nul.ts";
 import { readQuestion, type WholeQuestion } from "./question.ts";
 import type { ExperimentsAsked } from "./savedexperiments.ts";
 import { settingsOf } from "./settings.ts";
@@ -652,6 +653,9 @@ async function bodyOf(request: Request): Promise<Json> {
 	} catch {
 		throw invalid("invalid_json", "the body is not JSON");
 	}
+	// A NUL refused, as `noteBody` refuses one for every other body (`nul.ts`, §3.6): this
+	// reader hands its body to nothing that would.
+	refuseNul(body);
 	if (typeof body !== "object" || body === null || Array.isArray(body)) {
 		throw invalid("invalid_value", "the body must be a JSON object");
 	}

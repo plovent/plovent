@@ -847,6 +847,8 @@ async function runOne(chosen: Chosen, refresh: boolean, answering: Answering): P
 export function engineError(error: unknown): unknown {
 	// A question's failure carries its plan; a streamed answer's is the engine's own.
 	const cause = error instanceof AnswerError ? error.cause : error;
+	// Refused before the engine was asked, as SQL holding a NUL is (`nul.ts`): the API's own, as it is.
+	if (cause instanceof ApiError) return cause;
 	if (!(error instanceof AnswerError) && !(cause instanceof QueryError)) return error;
 	const sql = error instanceof AnswerError ? error.plan.sql : (cause as QueryError).sql;
 	if (cause instanceof QueryError && cause.status === 400) {

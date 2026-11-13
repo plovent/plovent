@@ -14,6 +14,7 @@
 
 import type { AgentCall } from "@plovent/library";
 import { ADMIN, type Caller, isLimited } from "./auth.ts";
+import { refuseNul } from "./nul.ts";
 
 /** At most this many names are kept, as a tool call's arguments' are. */
 const MOST_ARG_KEYS = 20;
@@ -55,11 +56,16 @@ const BODY_KEYS = new WeakMap<Request, string[]>();
  * operation's own reader parses it, so its record names them without
  * reading the body again. Never a value; nothing for a body that is not an
  * object.
+ *
+ * And, being where every reader hands a body it has parsed, where one
+ * holding a NUL is refused, once for every route (`nul.ts`, §3.6): after its
+ * names are noted, so the refused request's record still has them.
  */
 export function noteBody(request: Request, body: unknown): void {
 	if (body !== null && typeof body === "object" && !Array.isArray(body)) {
 		BODY_KEYS.set(request, Object.keys(body));
 	}
+	refuseNul(body);
 }
 
 /**

@@ -77,6 +77,7 @@ import {
 import { EVENTS_VIEW, personKeyFor } from "@plovent/schema";
 import { actionNamed, withAction } from "./actions.ts";
 import { invalid, notConfigured, notImplemented } from "./errors.ts";
+import { nulIn } from "./nul.ts";
 import { uuidOf } from "./surveys.ts";
 import { readable, readFilters, readOwnFilters } from "./filters.ts";
 import {
@@ -161,6 +162,14 @@ export function decodeCursor(text: string, kind: Cursor["k"], question: string):
 		throw invalid(
 			"invalid_value",
 			"`cursor` belongs to another question: ask the next page with the same question as the first",
+			"cursor",
+		);
+	}
+	// Its last row's values go into the next page's SQL: none with a NUL, as nothing sent does (§3.6).
+	if (nulIn(cursor.a) !== null) {
+		throw invalid(
+			"invalid_value",
+			"`cursor` holds a NUL character (U+0000), which nothing sent here may hold",
 			"cursor",
 		);
 	}
