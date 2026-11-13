@@ -626,6 +626,60 @@ describe("the authorization server", () => {
 		expect(JSON.stringify(body)).toContain("may not grant sql:read");
 	});
 
+	it("refuses a token for more than a person given full access and the app's own writes was named: they are not everything, which `admin` is by its name", async () => {
+		const account = (email: string, scopes: string[]) =>
+			SELF.fetch(
+				`${AUTH}/api/auth/accounts`,
+				json({ token: "owner-token", email, name: "T", password: "a-long-password-1", scopes }),
+			);
+		const as = (email: string) => (go: ReturnType<typeof browser>, oauth_query: string) =>
+			go("/api/auth/sign-in/email", json({ email, password: "a-long-password-1", oauth_query }));
+		// The three a cap was read as everything by, until 2026-11-12, beside one read.
+		const three = ["query:read", "full_access", "token:write", "project:write"];
+		expect((await account("three@example.com", three)).status).toBe(200);
+		expect(await capOf("three@example.com")).toBe(
+			"query:read project:read full_access token:write project:write offline_access",
+		);
+		const beyond = await authorize({
+			scope: "query:read sql:read",
+			signIn: as("three@example.com"),
+		});
+		expect(beyond.status).not.toBe(200);
+		expect(JSON.stringify(beyond.body)).toContain("may not grant sql:read");
+		const within = await authorize({
+			scope: "query:read full_access",
+			signIn: as("three@example.com"),
+		});
+		expect(within.status, JSON.stringify(within.body)).toBe(200);
+		// Signed in as an API token that holds the three, and not everything: the same.
+		const token = await authorize({
+			scope: "query:read sql:read",
+			signIn: (go, oauth_query) =>
+				go("/api/auth/sign-in/api-token", json({ token: "secrets-manager-token", oauth_query })),
+		});
+		expect(token.status).not.toBe(200);
+		expect(JSON.stringify(token.body)).toContain("may not grant sql:read");
+
+		// Everything, named by a token that holds it: stored marked, and any scope OAuth offers.
+		expect((await account("everything@example.com", ["admin"])).status).toBe(200);
+		expect(
+			String(await capOf("everything@example.com"))
+				.split(" ")
+				.slice(-2),
+		).toEqual(["*", "offline_access"]);
+		const any = await authorize({
+			scope: "query:read sql:read error_tracking:write",
+			signIn: as("everything@example.com"),
+		});
+		expect(any.status, JSON.stringify(any.body)).toBe(200);
+		// The mark is no scope: none is asked for by it, or carried.
+		expect(
+			String((await claims(any.body.access_token as string)).scope)
+				.split(" ")
+				.sort(),
+		).toEqual(["error_tracking:write", "query:read", "sql:read"]);
+	});
+
 	it("signs a person in as an API token, capped at what it holds and with no refresh", async () => {
 		const { status, body } = await authorize({
 			scope: "query:read",
@@ -641,6 +695,19 @@ describe("the authorization server", () => {
 		});
 		expect(beyond.status).not.toBe(200);
 		expect(JSON.stringify(beyond.body)).toContain("may not grant offline_access");
+		// Nor of a token that holds everything: every scope is its person's, and no refresh.
+		const all = (scope: string) =>
+			authorize({
+				scope,
+				signIn: (go, oauth_query) =>
+					go("/api/auth/sign-in/api-token", json({ token: "owner-token", oauth_query })),
+			});
+		const every = await all("query:read sql:read error_tracking:write");
+		expect(every.status, JSON.stringify(every.body)).toBe(200);
+		expect(every.body.refresh_token).toBeUndefined();
+		const kept = await all("query:read offline_access");
+		expect(kept.status).not.toBe(200);
+		expect(JSON.stringify(kept.body)).toContain("may not grant offline_access");
 	});
 
 	it("carries the projects of the token a person signed in as into every token issued them", async () => {
@@ -1253,6 +1320,52 @@ describe("Cloudflare Access, as a way in", () => {
 				ACCESS_GROUP_SCOPES: JSON.stringify({
 					analysts: "event:read",
 					admins: ["event:read", "person:read", "sql:read"],
+				}),
+			},
+		);
+	});
+
+	it("gives a person everything only where a group of theirs names it, never for what their groups come to together", async () => {
+		await withAccess(
+			async (auth) => {
+				// An editor's full access and the app's own writes, from two groups: the three a
+				// cap was read as everything by, until 2026-11-12. What the groups give, and no more.
+				const noor = { sub: "access-noor", email: "noor@example.com", groups: ["editors", "keys"] };
+				const got = await authorize({
+					scope: "query:read full_access",
+					signIn: throughAccess(auth, noor),
+				});
+				expect(got.status, JSON.stringify(got.body)).toBe(200);
+				expect(
+					String(await capOf(noor.email))
+						.split(" ")
+						.slice(-4),
+				).toEqual(["full_access", "offline_access", "token:write", "project:write"]);
+				// Destinations' write is beyond an editor, and so beyond them.
+				const beyond = await authorize({
+					scope: "query:read hog_function:write",
+					signIn: throughAccess(auth, noor),
+				});
+				expect(beyond.status).not.toBe(200);
+				expect(JSON.stringify(beyond.body)).toContain("may not grant hog_function:write");
+				// A group that is `admin`: everything, stored marked.
+				const olu = { sub: "access-olu", email: "olu@example.com", groups: ["owners"] };
+				const all = await authorize({
+					scope: "query:read hog_function:write",
+					signIn: throughAccess(auth, olu),
+				});
+				expect(all.status, JSON.stringify(all.body)).toBe(200);
+				expect(
+					String(await capOf(olu.email))
+						.split(" ")
+						.at(-1),
+				).toBe("*");
+			},
+			{
+				ACCESS_GROUP_SCOPES: JSON.stringify({
+					editors: "editor",
+					keys: "token:write project:write",
+					owners: "admin",
 				}),
 			},
 		);

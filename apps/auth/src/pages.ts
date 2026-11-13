@@ -538,6 +538,9 @@ export function setup(): Response {
 <span><code>${scope}</code><small>${escape(SETUP_DESCRIBED[scope] ?? "")}</small></span></label>`,
 		)
 		.join("");
+	// Everything is named, never come to by ticking each: `admin`, as the API's template is.
+	const everything = `<label class="scope"><input type="checkbox" name="scopes" value="admin">
+<span><code>admin</code><small>Everything: every scope above and any added later, and erasing people. Only a token that holds everything gives it; without it, an account holds exactly what is ticked</small></span></label>`;
 	return page(
 		"Make an account",
 		`<h1>Make an account</h1><p class="lead">Accounts are made by whoever holds a token that may manage tokens, one with <code>token:write</code>, which gives no scope it does not hold itself. Not <code>ADMIN_TOKEN</code>, which is for emergencies: issue a token with it (<code>POST /v0/tokens</code>), and use that.</p>
@@ -546,7 +549,7 @@ export function setup(): Response {
 <label for="email">Email</label><input id="email" name="email" type="email" required>
 <label for="pw">Password, at least 12 characters</label><input id="pw" name="password" type="password" autocomplete="new-password" minlength="12" required>
 <label for="projects">Projects: blank for the one the token acts on, the default unless it is limited to others; ids separated by spaces, or <code>*</code> for every one</label><input id="projects" name="projects" type="text" autocomplete="off">
-<p><strong>May grant</strong> <button type="button" class="secondary" data-preset="viewer">Viewer</button> <button type="button" class="secondary" data-preset="analyst">Analyst</button> <button type="button" class="secondary" data-preset="agent">Agent</button> <button type="button" class="secondary" data-preset="editor">Editor, full access</button></p>${boxes}<button>Make the account</button></form>`,
+<p><strong>May grant</strong> <button type="button" class="secondary" data-preset="viewer">Viewer</button> <button type="button" class="secondary" data-preset="analyst">Analyst</button> <button type="button" class="secondary" data-preset="agent">Agent</button> <button type="button" class="secondary" data-preset="editor">Editor, full access</button></p>${boxes}${everything}<button>Make the account</button></form>`,
 		`
 const form = document.getElementById("make");
 const PRESETS = ${JSON.stringify(presets)};

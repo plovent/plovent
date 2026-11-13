@@ -140,7 +140,7 @@ claude mcp add --transport http plovent https://<host>/v0/mcp --header "Authoriz
 It lasts 90 days. Or, with the auth Worker deployed, leave out the header,
 and the client signs a person in through it (OAuth): with an account (made
 at `<auth host>/setup` with a token holding `token:write` and each scope
-it gives), a passkey,
+it gives; everything, `admin`, only with one that holds everything), a passkey,
 Cloudflare Access (`scripts/setup-access.ts`) or an API token; the consent
 page ticks the `agent` template. The deployment serves Plovent's skills
 (`packages/skills/skills`) over MCP's Skills extension and the `skills`,

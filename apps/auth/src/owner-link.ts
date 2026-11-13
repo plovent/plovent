@@ -16,7 +16,10 @@
  *   server, log or referrer sees it but this Worker's page.
  * - `POST /api/auth/password` gives a person signed in without one a
  *   password, as the welcome page asks them to, beside a passkey: a link
- *   signs in once, and they need a way back. A person signed in to recover,
+ *   signs in once, and they need a way back. Only by a session begun within
+ *   the day, as a passkey is registered (Better Auth's `freshAge`; 403,
+ *   "Session is not fresh"): a session stolen and stale plants no way in,
+ *   and its person signs in again first. A person signed in to recover,
  *   by an emailed link or a recovery link, replaces the one they forgot for
  *   `RECOVERING_MS`, and their other sessions end, and with them what their
  *   assistants were granted: their consents and OAuth tokens, which a
@@ -56,14 +59,20 @@
  */
 
 import type { AuthContext, BetterAuthPlugin } from "better-auth";
-import { APIError, createAuthEndpoint, getSessionFromCtx } from "better-auth/api";
+import {
+	APIError,
+	createAuthEndpoint,
+	freshSessionMiddleware,
+	getSessionFromCtx,
+	sensitiveSessionMiddleware,
+} from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
 import * as z from "zod";
 
 import { ACCESS_PROVIDER, THROUGH_ACCESS } from "./access.ts";
 import type { Mailer } from "./notify.ts";
 import { keptProjects } from "./projects.ts";
-import { appWritesOf, coveredBy, FULL, OFFLINE } from "./scopes.ts";
+import { appWritesOf, coveredBy, EVERYTHING, FULL, OFFLINE } from "./scopes.ts";
 import { ADMIN_TOKEN_ID, signedInTokenOf, type TokenFound } from "./token-sign-in.ts";
 
 /** How long a link signs in for. */
@@ -284,11 +293,16 @@ export function ownerLink(
 					}
 					const fields = {
 						name: ctx.body.name,
-						// Everything the token holds, the app's own writes among it, full access with
-						// it, and a refresh token.
-						scopes: [...coveredBy(found.scopes), ...appWritesOf(found.scopes), FULL, OFFLINE].join(
-							" ",
-						),
+						// Everything, as the token holds it: marked so (`capOf`), with what it is in
+						// scopes today, full access and the app's own writes among them, and a
+						// refresh token.
+						scopes: [
+							...coveredBy(found.scopes),
+							FULL,
+							...appWritesOf(found.scopes),
+							EVERYTHING,
+							OFFLINE,
+						].join(" "),
 						...(found.projects ? { projects: keptProjects(found.projects) } : {}),
 					};
 					const user = known
@@ -452,10 +466,16 @@ export function ownerLink(
 			}),
 			setOwnPassword: createAuthEndpoint(
 				"/password",
-				{ method: "POST", body: z.object({ password: z.string().min(12).max(256) }) },
+				{
+					method: "POST",
+					body: z.object({ password: z.string().min(12).max(256) }),
+					// As a passkey is registered, by the same two: only by a session the database
+					// still has, begun within the day (Better Auth's `freshAge`), so one stolen
+					// and stale plants no way in of its own.
+					use: [sensitiveSessionMiddleware, freshSessionMiddleware],
+				},
 				async (ctx) => {
-					const session = await getSessionFromCtx(ctx);
-					if (!session) throw new APIError("UNAUTHORIZED", { message: "Sign in first." });
+					const { session } = ctx.context;
 					const adapter = ctx.context.internalAdapter;
 					// People signed in as a token are the token's, and sign in only as it.
 					if (signedInTokenOf(session.user.email) !== null) {

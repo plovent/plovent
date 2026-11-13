@@ -31,7 +31,7 @@ import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/a
 import { decodeJwt } from "jose";
 import type { Env } from "./env.ts";
 import { keptProjects, PROJECT } from "./projects.ts";
-import { CAP_SCOPES, NAMEABLE, OFFLINE, oauthScopes, parseScopes } from "./scopes.ts";
+import { CAP_SCOPES, EVERYTHING, NAMEABLE, OFFLINE, oauthScopes, parseScopes } from "./scopes.ts";
 
 export const ACCESS_PROVIDER = "cloudflare-access";
 
@@ -96,7 +96,12 @@ export function accessScopes(env: Env, groups: unknown): string {
 		...theirs.flatMap((group) => byGroup.get(group) ?? []),
 		OFFLINE,
 	]);
-	return CAP_SCOPES.filter((scope) => granted.has(scope)).join(" ");
+	// Everything, marked so (`capOf`), only where `ACCESS_SCOPES` or a group of theirs names it:
+	// never for what their groups come to together.
+	return [
+		...CAP_SCOPES.filter((scope) => granted.has(scope)),
+		...(granted.has(EVERYTHING) ? [EVERYTHING] : []),
+	].join(" ");
 }
 
 interface StoredAccount {

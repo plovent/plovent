@@ -7,7 +7,9 @@
 import { OAUTH_WRITES, PRESETS, READ_SCOPES } from "@plovent/api/scopes";
 import { describe, expect, it } from "vitest";
 import { accessProjects, accessScopes, groupProjects, groupScopes } from "./access.ts";
+import { changesOf } from "./changes.ts";
 import type { Env } from "./env.ts";
+import { CAP_SCOPES, capOf } from "./scopes.ts";
 
 const config = (vars: Partial<Env>) => vars as Env;
 
@@ -53,7 +55,8 @@ describe("what someone Access lets in may grant", () => {
 		expect(accessScopes(env, ["analysts"])).toBe([...READ_SCOPES, "offline_access"].join(" "));
 		// An admin's adds the writes OAuth offers, and no other, and full access to grant, which its
 		// template has (API.md §3.2, §5.45); an editor's the same, less destinations'. And the
-		// app's own writes, for the project's proxy secrets, which OAuth never offers (§8).
+		// app's own writes, for the project's proxy secrets, which OAuth never offers (§8). It is
+		// everything, and stored marked so (`capOf`).
 		expect(accessScopes(env, ["admins"])).toBe(
 			[
 				...READ_SCOPES,
@@ -62,6 +65,7 @@ describe("what someone Access lets in may grant", () => {
 				"offline_access",
 				"token:write",
 				"project:write",
+				"*",
 			].join(" "),
 		);
 		// The dashboards and LLM traces an assistant reads are among them.
@@ -74,6 +78,46 @@ describe("what someone Access lets in may grant", () => {
 			...OAUTH_WRITES.filter((scope) => scope !== "hog_function:write"),
 			"full_access",
 		]);
+	});
+
+	it("is everything only where ACCESS_SCOPES or a group of theirs names it, never for what their groups come to", () => {
+		const env = config({
+			ACCESS_GROUP_SCOPES: JSON.stringify({
+				editors: "editor",
+				keys: "token:write project:write",
+				owners: "admin",
+			}),
+		});
+		// An editor's full access and the app's own writes, from two groups: the three a cap was
+		// read as everything by until 2026-11-12. Theirs is what the groups give, and no more.
+		const both = accessScopes(env, ["editors", "keys"]);
+		expect(both).toBe(
+			[
+				...READ_SCOPES,
+				...OAUTH_WRITES.filter((scope) => scope !== "hog_function:write"),
+				"full_access",
+				"offline_access",
+				"token:write",
+				"project:write",
+			].join(" "),
+		);
+		expect(capOf(both)).toEqual(both.split(" "));
+		expect(changesOf({ scopes: both })).not.toContain("person:write");
+		// A group that is everything, by its name for it: marked, and so every scope there is.
+		for (const groups of [["owners"], ["keys", "owners"]]) {
+			const theirs = accessScopes(env, groups);
+			expect(theirs.split(" ").at(-1), groups.join(" ")).toBe("*");
+			expect(capOf(theirs), groups.join(" ")).toEqual(expect.arrayContaining([...CAP_SCOPES]));
+			expect(changesOf({ scopes: theirs }), groups.join(" ")).toContain("person:write");
+		}
+		// And everyone's share, where ACCESS_SCOPES names it.
+		expect(accessScopes(config({ ACCESS_SCOPES: "all_access" }), []).split(" ")).toContain("*");
+		expect(accessScopes(config({ ACCESS_SCOPES: "editor token:write project:write" }), [])).toBe(
+			both,
+		);
+		// The mark is no name: a group's is refused, and everyone's gives none.
+		expect(() => groupScopes({ ACCESS_GROUP_SCOPES: '{"owners": "*"}' })).toThrow("not among");
+		expect(accessScopes(config({ ACCESS_SCOPES: "*" }), []).split(" ")).not.toContain("*");
 	});
 
 	it("refuses ACCESS_GROUP_SCOPES it cannot read, or naming what is not a scope", () => {

@@ -7,6 +7,7 @@
  * what it was sent.
  */
 
+import { READ_SCOPES } from "@plovent/api/scopes";
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { createLocalJWKSet, jwtVerify } from "jose";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -812,5 +813,174 @@ describe("an account's app writes", () => {
 		const setup = await (await SELF.fetch(`${AUTH}/setup`)).text();
 		expect(setup).toMatch(/value="token:write" >/);
 		expect(setup).toMatch(/value="project:write" >/);
+	});
+});
+
+describe("a cap that holds everything, in the app", () => {
+	const same = { "sec-fetch-site": "same-origin", "x-plovent-project": "shop" };
+	const EVERY_CHANGE = [
+		"cohort:write",
+		"dashboard:write",
+		"error_tracking:write",
+		"experiment:write",
+		"feature_flag:write",
+		"full_access",
+		"insight:write",
+		"person:write",
+	];
+	/** The three a cap was read as everything by, until 2026-11-12, beside a read and a write. */
+	const THREE = ["query:read", "feature_flag:write", "full_access", "token:write", "project:write"];
+
+	type Go = ReturnType<typeof browser>;
+	/** What the token the app reads with carries, and the one it changes with. */
+	const reads = async (go: Go) => {
+		const read = await go("/v0", { headers: { "sec-fetch-site": "same-origin" } });
+		expect(read.status, await read.clone().text()).toBe(200);
+		const { token } = ((await read.json()) as Echo).received;
+		return String((await verified(token)).scope)
+			.split(" ")
+			.sort();
+	};
+	const changes = async (go: Go) => {
+		const changed = await go("/v0/persons/erase", post({ distinct_id: "anon-1" }, same));
+		expect(changed.status, await changed.clone().text()).toBe(200);
+		const { token } = ((await changed.json()) as Echo).received;
+		return String((await verified(token)).scope)
+			.split(" ")
+			.sort();
+	};
+	/** A person's cap, as it is stored; and stored as a deployment left it. */
+	const stored = async (where: string, value: string) =>
+		(
+			await env.AUTH_DB.prepare(`SELECT scopes FROM user WHERE ${where} = ?`)
+				.bind(value)
+				.first<{ scopes: string }>()
+		)?.scopes;
+	const store = (id: string, scopes: string) =>
+		env.AUTH_DB.prepare("UPDATE user SET scopes = ? WHERE id = ?").bind(scopes, id).run();
+
+	it("is not full access and the app's own writes: an account named them holds what it was named, in each token the app makes", async () => {
+		const { go, user } = await signedIn(THREE, ["shop"]);
+		expect(await stored("id", user.id)).toBe(
+			"query:read feature_flag:read project:read feature_flag:write full_access token:write project:write offline_access",
+		);
+		// Each write's read with it, as the API reads a write, and no other.
+		expect(await reads(go)).toEqual(["feature_flag:read", "project:read", "query:read"]);
+		// No issue's write, which it was never given, and no erasure.
+		expect(await changes(go)).toEqual(["feature_flag:write", "full_access"]);
+		expect(await (await go("/")).text()).toContain(
+			'<meta name="plovent-changes" content="feature_flag:write full_access" />',
+		);
+		// What the two are for is theirs still.
+		expect((await go("/v0/tokens", { headers: same })).status).toBe(200);
+		const account = await (await go("/account")).text();
+		expect(account).toContain("May grant 7 scopes");
+		expect(account).not.toContain("<code>person:write</code>");
+	});
+
+	it("is a person's signed in as an API token only where the token holds everything", async () => {
+		// Full access and both of the app's writes, and not everything: what the token holds.
+		const keeper = browser();
+		const signed = await keeper(
+			"/api/auth/sign-in/api-token",
+			post({ token: "secrets-manager-token" }),
+		);
+		expect(signed.status, await signed.clone().text()).toBe(200);
+		expect(await stored("email", "token-t-secrets-manager@tokens.invalid")).toBe(
+			"query:read feature_flag:read project:read feature_flag:write full_access token:write project:write",
+		);
+		expect(await reads(keeper)).toEqual(["feature_flag:read", "project:read", "query:read"]);
+		expect(await changes(keeper)).toEqual(["feature_flag:write", "full_access"]);
+		expect((await keeper("/v0/tokens", { headers: same })).status).toBe(200);
+
+		// A token on the `admin` template: everything, marked so.
+		const owner = browser();
+		expect(
+			(await owner("/api/auth/sign-in/api-token", post({ token: "owner-token" }))).status,
+		).toBe(200);
+		expect((await stored("email", "token-tok_0e1@tokens.invalid"))?.split(" ").slice(-4)).toEqual([
+			"full_access",
+			"token:write",
+			"project:write",
+			"*",
+		]);
+		expect(await reads(owner)).toEqual([...READ_SCOPES].sort());
+		expect(await changes(owner)).toEqual(EVERY_CHANGE);
+	});
+
+	it("is an account's where it is named, `admin`, by a token that holds everything, and no other's to give", async () => {
+		const { go, user } = await signedIn(["admin"], ["shop"]);
+		expect((await stored("id", user.id))?.split(" ").slice(-5)).toEqual([
+			"full_access",
+			"token:write",
+			"project:write",
+			"*",
+			"offline_access",
+		]);
+		expect(await reads(go)).toEqual([...READ_SCOPES].sort());
+		expect(await changes(go)).toEqual(EVERY_CHANGE);
+		// The mark is shown nowhere: the scopes it stands for are.
+		const account = await (await go("/account")).text();
+		expect(account).toContain("<code>person:write</code>");
+		expect(account).not.toContain("<code>*</code>");
+
+		// A token with full access and the app's writes gives what it holds, and not everything.
+		const make = (scopes: string[]) =>
+			SELF.fetch(
+				`${AUTH}/api/auth/accounts`,
+				post({
+					token: "secrets-manager-token",
+					email: `everything${++accounts}@example.com`,
+					name: "Everything",
+					password: "a-password-of-twelve",
+					scopes,
+				}),
+			);
+		for (const scopes of [["admin"], ["all_access"], ["query:read", "admin"]]) {
+			const refused = await make(scopes);
+			expect(refused.status, scopes.join(" ")).toBe(403);
+			expect(((await refused.json()) as { message: string }).message, scopes.join(" ")).toBe(
+				"That token does not hold everything, so cannot give it: name the scopes it holds.",
+			);
+		}
+		// Nor is the mark a name, whoever asks.
+		expect((await make(["query:read", "*"])).status).toBe(400);
+		const named = await make(THREE);
+		expect(named.status, await named.clone().text()).toBe(200);
+		const { id } = ((await named.json()) as { user: { id: string } }).user;
+		expect((await stored("id", id))?.split(" ")).not.toContain("*");
+		// `/setup` offers it by its name, unticked, beside the scopes.
+		const setup = await (await SELF.fetch(`${AUTH}/setup`)).text();
+		expect(setup).toContain('<input type="checkbox" name="scopes" value="admin">');
+	});
+
+	it("is kept by the owner and an `admin` stored before caps were marked, and by no one stored with less", async () => {
+		// The owner's cap as the owner's link stored it on 2026-11-11, and `/setup` an `admin`'s:
+		// every scope OAuth offered, the app's writes, full access after them.
+		const BEFORE =
+			"query:read event:read person:read sql:read feature_flag:read cohort:read action:read group:read session_recording:read project:read ingestion_warning:read heatmap:read survey:read early_access_feature:read experiment:read activity_log:read error_tracking:read llm_analytics:read evaluation:read llm_provider_key:read hog_function:read batch_export:read integration:read external_data_source:read insight:read dashboard:read alert:read subscription:read annotation:read notebook:read session_recording_playlist:read endpoint:read warehouse_view:read llm_skill:read llm_prompt:read annotation:write feature_flag:write experiment:write event_definition:write property_definition:write llm_skill:write hog_function:write insight:write alert:write survey:write early_access_feature:write cohort:write dashboard:write budget:write error_tracking:write token:write project:write full_access offline_access";
+		const { go, user } = await signedIn(["query:read"], ["shop"]);
+		await store(user.id, BEFORE);
+		expect(await reads(go)).toEqual([...READ_SCOPES].sort());
+		expect(await changes(go)).toEqual(EVERY_CHANGE);
+		expect((await go("/v0/tokens", { headers: same })).status).toBe(200);
+
+		// An editor's and the two, short of everything by destinations' write.
+		await store(user.id, BEFORE.replace(" hog_function:write", ""));
+		expect(await changes(go)).toEqual(EVERY_CHANGE.filter((scope) => scope !== "person:write"));
+		// A viewer's read and the three, as `/setup` stored them then: read as everything until
+		// 2026-11-12, and now as what was given.
+		const viewer = "query:read project:read token:write project:write full_access offline_access";
+		await store(user.id, viewer);
+		expect(await reads(go)).toEqual(["project:read", "query:read"]);
+		expect(await changes(go)).toEqual(["full_access"]);
+		// And put right by whoever runs the deployment: the mark, added to what is stored, as
+		// the README's statement adds it.
+		await env.AUTH_DB.prepare("UPDATE user SET scopes = scopes || ' *' WHERE id = ?")
+			.bind(user.id)
+			.run();
+		expect(await stored("id", user.id)).toBe(`${viewer} *`);
+		expect(await reads(go)).toEqual([...READ_SCOPES].sort());
+		expect(await changes(go)).toEqual(EVERY_CHANGE);
 	});
 });

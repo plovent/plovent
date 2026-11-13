@@ -141,6 +141,16 @@ const TOKENS: Record<
 		template: "custom",
 		limited: true,
 	},
+	// One with full access and both of the app's own writes, and not everything: what a cap
+	// holding everything is not told by.
+	"secrets-manager-token": {
+		id: "t-secrets-manager",
+		label: "secrets manager",
+		scopes: ["query:read", "feature_flag:write", "token:write", "project:write"],
+		projects: ["*"],
+		template: "custom",
+		limited: false,
+	},
 };
 
 /** Tokens revoked since: `GET /v0` no longer knows them, nor the `Tokens` entrypoint. */

@@ -21,6 +21,7 @@ import {
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { Env } from "./env.ts";
 import worker from "./index.ts";
+import { CAP_SCOPES, capOf } from "./scopes.ts";
 
 declare global {
 	namespace Cloudflare {
@@ -92,6 +93,15 @@ describe("the owner's link", () => {
 		expect(session.user.scopes.split(" ")).toEqual(
 			expect.arrayContaining(["query:read", "feature_flag:write", "full_access", "offline_access"]),
 		);
+		// Everything, stored marked so: every scope there is, erasure among them, and any added later.
+		expect(session.user.scopes.split(" ").slice(-5)).toEqual([
+			"full_access",
+			"token:write",
+			"project:write",
+			"*",
+			"offline_access",
+		]);
+		expect(capOf(session.user.scopes)).toEqual(expect.arrayContaining([...CAP_SCOPES]));
 		// Spent: not twice.
 		const again = await browser()("/api/auth/sign-in/owner-link", post({ code }));
 		expect(again.status).toBe(401);
@@ -102,6 +112,7 @@ describe("the owner's link", () => {
 
 		// The account page warns there is no way back in, and offers a password.
 		const before = await (await go("/account")).text();
+		expect(before).toContain("<code>person:write</code>");
 		expect(before).toContain('id="no-way-in"');
 		expect(before).toContain('id="set-password"');
 		const none = async () =>
@@ -137,6 +148,62 @@ describe("the owner's link", () => {
 			post({ email: "ada@example.com", password: "a-password-of-twelve" }),
 		);
 		expect(back.status, await back.clone().text()).toBe(200);
+	});
+
+	it("sets a first password only by a session begun within the day, as a passkey is registered", async () => {
+		const email = "stale@example.com";
+		const credentials = async () =>
+			(
+				await env.AUTH_DB.prepare(
+					"SELECT providerId FROM account WHERE userId = (SELECT id FROM user WHERE email = ?)",
+				)
+					.bind(email)
+					.all()
+			).results.length;
+		const messageOf = async (response: Response) =>
+			((await response.json()) as { message?: string }).message;
+
+		// Signed in by the owner's link, with no way in yet; and the session is kept, or stolen,
+		// past a day.
+		const stale = browser();
+		const code = await codeOf(await link("owner-token", email, "Stale"));
+		expect((await stale("/api/auth/sign-in/owner-link", post({ code }))).status).toBe(200);
+		const row = await env.AUTH_DB.prepare(
+			"SELECT id, createdAt FROM session WHERE userId = (SELECT id FROM user WHERE email = ?)",
+		)
+			.bind(email)
+			.first<{ id: string; createdAt: string | number }>();
+		const began = Date.now() - 25 * 60 * 60_000;
+		await env.AUTH_DB.prepare("UPDATE session SET createdAt = ? WHERE id = ?")
+			.bind(typeof row?.createdAt === "number" ? began : new Date(began).toISOString(), row?.id)
+			.run();
+		// Still a session: the account page answers, and says there is no way back in.
+		expect(await (await stale("/account")).text()).toContain('id="set-password"');
+
+		// It plants no way in: no password, as no passkey, and by the same answer.
+		const refused = await stale("/api/auth/password", post({ password: PASSWORD }));
+		expect(refused.status).toBe(403);
+		expect(await messageOf(refused)).toBe("Session is not fresh");
+		const passkey = await stale("/api/auth/passkey/generate-register-options");
+		expect(passkey.status).toBe(403);
+		expect(await messageOf(passkey)).toBe("Session is not fresh");
+		expect(await credentials()).toBe(0);
+		expect((await signIn(email, PASSWORD)).status).toBe(401);
+
+		// Signed in again, by a new link as the account is still no one's: set at once, as the
+		// welcome page asks, and a way in from then on.
+		const fresh = browser();
+		const again = await codeOf(await link("owner-token", email, "Stale"));
+		expect((await fresh("/api/auth/sign-in/owner-link", post({ code: again }))).status).toBe(200);
+		const set = await fresh("/api/auth/password", post({ password: PASSWORD }));
+		expect(set.status, await set.clone().text()).toBe(200);
+		expect(await credentials()).toBe(1);
+		expect((await signIn(email, PASSWORD)).status).toBe(200);
+		// The stale session is as it was: a password is there now, and it changes nothing.
+		expect(
+			(await stale("/api/auth/password", post({ password: "another-password!" }))).status,
+		).toBe(403);
+		expect((await signIn(email, PASSWORD)).status).toBe(200);
 	});
 
 	it("is ADMIN_TOKEN's only once someone has a way in, and never for a claimed account", async () => {

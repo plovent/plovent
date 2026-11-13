@@ -39,7 +39,9 @@ page, `/approve`, is here too (API.md §5.45).
   closed: an account is made at `/setup` with a token that holds
   `token:write`, given the most it may grant and the projects it acts on:
   no scope the token does not hold itself (403), as the API issues no token
-  more than its issuer has.
+  more than its issuer has. It holds exactly what it is given: everything
+  only by its name, `admin`, from a token that holds everything (A cap, and
+  everything, below).
 - **Cloudflare Access**, as an OIDC provider, where it is set up
   (`scripts/setup-access.ts`): who passes is Access's to say, and their scopes
   and projects follow their IdP groups, asked again at every refresh. Its
@@ -51,15 +53,17 @@ page, `/approve`, is here too (API.md §5.45).
   let in signs in through Access alone, twelve hours a session (below).
 - **The owner's link**: the install's done screen asks `POST
   /api/auth/owner-link` with `ADMIN_TOKEN` as the person opens their
-  dashboard, making the deployment's first account, holding everything (a
-  cap of full access and the app's own writes holds every scope added
-  since too: `capOf`, `src/scopes.ts`), for
+  dashboard, making the deployment's first account, holding everything,
+  stored marked so (A cap, and everything, below), for
   the email they signed in to Cloudflare with, and a link to `/welcome` that
   signs in once, within fifteen minutes. Its code rides in the fragment and
   is kept only as its hash, and is spent when the person presses Sign in
   there, never as the page loads: a mail scanner that opens a link and runs
   its page's scripts spends nothing. There they add a passkey or a password
-  (`POST /api/auth/password`). `ADMIN_TOKEN` makes it only while no one can
+  (`POST /api/auth/password`), either only by a session begun within the
+  day, as Better Auth holds a passkey's registration (403, "Session is not
+  fresh"): a session kept, or stolen, past a day plants no way in, and its
+  person signs in again first. `ADMIN_TOKEN` makes it only while no one can
   sign in by a password, a passkey or Access; a token with full access may
   make one at any time, for an account no one has a way into yet
   (`src/owner-link.ts`).
@@ -111,7 +115,9 @@ they add one: the app's page, the recordings
 pages, an approval and consenting to an assistant send them there, and the
 app's calls, its proxy secrets' and a decision are refused 403
 (`not_set_up`). The welcome and account pages show Open Plovent once they
-have. People signed in as a token sign in with it and are never held.
+have. Held there past a day from signing in, they add neither (above): they
+sign out and are sent a link again, by email or by whoever runs the
+deployment. People signed in as a token sign in with it and are never held.
 
 **Through Access alone.** While Access is set up for the deployment
 (`ACCESS_DISCOVERY_URL`, `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET`), an
@@ -153,6 +159,55 @@ sessions, and ends what its assistants were granted, their consents and
 OAuth tokens, which a refresh would otherwise renew with no session: an
 assistant is let in again at its next sign-in. At other times a password,
 once set, is not set again (409).
+
+**A cap, and everything.** A person's cap is the scopes stored for them
+(`user.scopes`, in D1), and they hold exactly those: a scope the API adds
+later reaches no one. But a cap given everything is stored with a mark, `*`,
+among its scopes, and holds every scope there is now, erasing a person in
+the app (`person:write`) among them (`capOf`, `src/scopes.ts`). The mark is
+no scope, and is stored only where everything was given:
+- by the owner's link;
+- to an account whose maker names `admin` (the last box at `/setup`; or
+  `all_access`) with a token that holds everything itself (`*`; 403
+  otherwise, and `*` is no name: 400);
+- to someone Access lets in, where `ACCESS_SCOPES` or a group of theirs
+  names `admin`;
+- to a person signed in as an API token that holds `*` with full access,
+  though never a refresh token, which a cap holds only where
+  `offline_access` is stored.
+
+Full access and the app's own writes (`token:write`, `project:write`) are
+not everything, however a cap comes by them: named at `/setup`, held by an
+API token, or what a person's Access groups come to together. Until
+2026-11-12 the three were read as everything, and gave every read and
+write, erasure among them.
+
+**Caps stored before 2026-11-12** carry no mark, and are read by what is
+stored. No migration, and nothing to run:
+- **The owner's**, from the owner's link since 2026-11-05, and an account
+  made `admin` since (`POST /api/auth/accounts`, or every box of `/setup`
+  ticked, which stored the same): everything, as before. Each was stored
+  with every scope there was then, ending `… token:write project:write
+  full_access offline_access`: the app's writes named before full access,
+  as nothing is stored now.
+- **Any other account**: exactly its scopes. One named full access and the
+  app's writes with less than every scope (a viewer's reads and the three,
+  say) reads and changes no further than them, and erases no one.
+- **Someone Access lets in, or signed in as an API token**: exactly their
+  scopes until they next sign in (an assistant's next refresh, for Access),
+  which stores them again, marked where everything is theirs. Till then
+  they erase no one.
+- An owner's from before 2026-11-05 never held the app's writes, and was
+  never read as everything.
+
+To give an account everything, whoever runs the deployment adds the mark
+to what is stored (an account's alone: Access and a token's sign-in store
+theirs again each time):
+
+```sh
+pnpm exec wrangler d1 execute <deployment>-auth --remote \
+  --command "UPDATE user SET scopes = scopes || ' *' WHERE email = 'ada@example.com'"
+```
 
 **Not `ADMIN_TOKEN`.** It is the deployment's break-glass credential (API.md
 §3.2): it never expires and reaches everything. Here it signs no one in
@@ -328,7 +383,9 @@ fonts under `/_app/`, kept a year, and the player's under `/assets/`.
   A cap holds those two, which OAuth never offers, where `/setup` names
   them, or `admin`, and its maker's token holds them; for the owner and
   someone signed in as a token, where the token holds them; for Access,
-  where `ACCESS_SCOPES` or a group gives them.
+  where `ACCESS_SCOPES` or a group gives them. Holding them, with full
+  access or without, is not holding everything (A cap, and everything,
+  above).
 - The deployment's own Worker sends a browser opening its `/` here; anything
   else asking it `/` is told its health, as before.
 

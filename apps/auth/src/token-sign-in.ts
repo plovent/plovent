@@ -50,6 +50,7 @@ import {
 	APP_WRITES,
 	appWritesOf,
 	coveredBy,
+	EVERYTHING,
 	FULL,
 	NAMEABLE,
 	OFFLINE,
@@ -212,8 +213,13 @@ export function tokenSignIn(
 					if (granted.length === 0) {
 						throw new APIError("FORBIDDEN", { message: "That token may not read anything." });
 					}
-					// And the app's own writes it holds, for the project's proxy secrets (API.md §8).
-					const scopes = [...granted, ...appWritesOf(found.scopes)];
+					// And the app's own writes it holds, for the project's proxy secrets (API.md §8);
+					// everything, marked so (`capOf`), only where the token holds it with full access.
+					const scopes = [
+						...granted,
+						...appWritesOf(found.scopes),
+						...(found.scopes.includes("*") && found.limited === false ? [EVERYTHING] : []),
+					];
 					const adapter = ctx.context.internalAdapter;
 					// One person per token, found again by it: the token's id, never the token.
 					const email = emailOf(found.id);
@@ -268,6 +274,14 @@ export function tokenSignIn(
 						throw new APIError("FORBIDDEN", {
 							message:
 								"That token is limited, so cannot give full access: name a template without it, or use a token with full access.",
+						});
+					}
+					// Everything is given only by a token that holds it: named (`admin`), it is every
+					// scope there is and will be, erasure among them (`capOf`).
+					if (scopes.includes(EVERYTHING) && !found.scopes.includes("*")) {
+						throw new APIError("FORBIDDEN", {
+							message:
+								"That token does not hold everything, so cannot give it: name the scopes it holds.",
 						});
 					}
 					// Nor the app's own writes by one without them: managing the project's proxy secrets.
