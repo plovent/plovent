@@ -33,6 +33,14 @@ import {
 	MAX_LOCAL_CHARS,
 	MAX_LOCAL_ENTRY_CHARS,
 } from "./resolver.ts";
+import {
+	Allowance,
+	CACHE_CALLS,
+	CALLS_KEPT,
+	MERGE_CALLS,
+	PERSON_CACHE_CALLS,
+	SUBREQUESTS,
+} from "./subrequests.ts";
 
 let project = "";
 let runs = 0;
@@ -1099,4 +1107,109 @@ describe("what a call holds of its persons, where its caller has room for only s
 		expect(grown.touches).toBeGreaterThan(0);
 		__clearLocalCache();
 	});
+});
+
+describe("an invocation that counts its subrequests", () => {
+	const set = (properties: Record<string, unknown>) => [step({ ops: ops({ set: properties }) })];
+	const counted = (left: number, keep: number, cache?: Cache) => {
+		const allowance = new Allowance(left);
+		const resolver = new DOPersonResolver({
+			namespace: env.PERSON,
+			waitUntil: () => {},
+			calls: { allowance, keep },
+			...(cache ? { cache } : {}),
+		});
+		return { allowance, resolver };
+	};
+
+	it("spends one for each object it asks, and asks none with no more than it keeps left", async () => {
+		__clearLocalCache();
+		const { allowance, resolver } = counted(10, 4);
+		const made = await resolver.process(project, "first", set({ plan: "pro" }));
+		expect(made.results[0]?.properties).toEqual({ plan: "pro" });
+		expect(10 - allowance.left).toBe(resolver.touches);
+		expect(resolver.touches).toBeGreaterThan(0);
+		// One the isolate holds is answered still, asking nothing.
+		const before = allowance.left;
+		expect((await resolver.process(project, "first", [step()])).cached).toBe(true);
+		expect(allowance.left).toBe(before);
+
+		// At what it keeps: a write is not begun, and nothing of it is written.
+		const out = counted(5, 4);
+		const later = await out.resolver.process(project, "second", set({ plan: "pro" }));
+		expect(later).toEqual({ results: [], cached: false, later: true });
+		expect(out.resolver.touches).toBe(0);
+		expect(out.allowance.left).toBe(5);
+		__clearLocalCache();
+		expect(
+			await new DOPersonResolver({ namespace: env.PERSON, waitUntil: () => {} }).lookup(
+				project,
+				"second",
+			),
+		).toBeNull();
+		// Nor a lookup: whose the id is is not said, rather than said to be no one's.
+		expect(await out.resolver.lookup(project, "first")).toEqual({
+			person_id: "",
+			properties: {},
+			created_at: 0,
+			later: true,
+		});
+	});
+
+	it("never begins a merge without the calls to finish it, and merges once it has them", async () => {
+		__clearLocalCache();
+		const plain = () => new DOPersonResolver({ namespace: env.PERSON, waitUntil: () => {} });
+		await plain().process(project, "user", set({ plan: "pro" }));
+		await plain().process(project, "anon", set({ seen: "once" }));
+		const identify = [step({ merge: { kind: "identify", other_distinct_id: "anon" } })];
+		__clearLocalCache();
+		// A call short of a merge's worth past what it keeps: stopped before the first lookup.
+		const short = counted(MERGE_CALLS + 100 - 1, 100);
+		expect(await short.resolver.process(project, "user", identify)).toEqual({
+			results: [],
+			cached: false,
+			later: true,
+		});
+		expect(short.resolver.touches).toBe(0);
+		const user = (await objectFor("user")).id;
+		expect((await plain().lookup(project, "anon"))?.person_id).not.toBe(user);
+		// With them, merged, each call counted.
+		__clearLocalCache();
+		const enough = counted(MERGE_CALLS + 100, 100);
+		const merged = await enough.resolver.process(project, "user", identify);
+		expect(merged.results[0]).toMatchObject({ person_id: user });
+		expect(merged.results[0]?.properties).toMatchObject({ plan: "pro", seen: "once" });
+		expect(MERGE_CALLS + 100 - enough.allowance.left).toBe(enough.resolver.touches);
+		expect(enough.resolver.touches).toBeLessThanOrEqual(MERGE_CALLS);
+		__clearLocalCache();
+		expect((await plain().lookup(project, "anon"))?.person_id).toBe(user);
+	});
+
+	it("asks the colo's cache within its share of the Cache API's calls, each a subrequest, and its objects after", async () => {
+		__clearLocalCache();
+		const asked = { match: 0, put: 0, delete: 0 };
+		const cache = {
+			match: async () => {
+				asked.match++;
+				return undefined;
+			},
+			put: async () => void asked.put++,
+			delete: async () => {
+				asked.delete++;
+				return true;
+			},
+		} as unknown as Cache;
+		const { allowance, resolver } = counted(SUBREQUESTS, CALLS_KEPT, cache);
+		// Each new visitor: the colo asked, then their object, then the colo told.
+		const visitors = PERSON_CACHE_CALLS / 2 + 20;
+		for (let n = 0; n < visitors; n++) {
+			await resolver.process(project, `visitor-${n}`, set({ n }));
+		}
+		expect(asked.match + asked.put + asked.delete).toBe(PERSON_CACHE_CALLS);
+		expect(PERSON_CACHE_CALLS).toBe(CACHE_CALLS - 100);
+		// Past it every visitor is made all the same, by their object alone.
+		expect(resolver.touches).toBeGreaterThanOrEqual(visitors);
+		expect(SUBREQUESTS - allowance.left).toBe(resolver.touches + PERSON_CACHE_CALLS);
+		__clearLocalCache();
+	}, 60_000);
 });

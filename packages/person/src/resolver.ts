@@ -7,6 +7,10 @@
  *   L2  Cache API           free, colo-local, survives isolate churn
  *   L3  PersonDO            billed — the number this design exists to keep low
  *
+ * An invocation that counts its subrequests (`DOPersonResolverOptions.calls`,
+ * an ingest queue's consumer) asks the colo's cache within its share of the
+ * Cache API's calls, and its objects only while it has calls to spare.
+ *
  * ## Staleness
  *
  * A cached distinct id → person goes stale when that person merges into
@@ -22,6 +26,7 @@ import type { PersonRef } from "@plovent/ingest";
 import type { PersonDO } from "./do.ts";
 import { personCell } from "./pool.ts";
 import { type CacheEntry, type PersonCache, PersonLayer } from "./layer.ts";
+import { Allowance, type Calls, PERSON_CACHE_CALLS } from "./subrequests.ts";
 
 const CACHE_TTL_SECONDS = 300;
 const CACHE_ORIGIN = "https://person.plovent.internal";
@@ -64,6 +69,13 @@ export interface DOPersonResolverOptions {
 	waitUntil: (promise: Promise<unknown>) => void;
 	cache?: Cache;
 	now?: () => number;
+	/**
+	 * The invocation's subrequests, where it counts them (`PersonLayerOptions.calls`):
+	 * the colo's cache is then asked `PERSON_CACHE_CALLS` times at most, each a
+	 * subrequest too, and past that, or with no more than `keep` left, a person
+	 * is asked of their object and kept in the isolate alone.
+	 */
+	calls?: Calls;
 }
 
 export class DOPersonResolver extends PersonLayer {
@@ -71,7 +83,8 @@ export class DOPersonResolver extends PersonLayer {
 		const now = options.now ?? (() => Date.now());
 		super({
 			objects: (projectId, personId) => personCell(options.namespace, projectId, personId),
-			cache: new TieredCache(options.waitUntil, options.cache, now),
+			cache: new TieredCache(options.waitUntil, options.cache, now, options.calls),
+			...(options.calls ? { calls: options.calls } : {}),
 		});
 	}
 }
@@ -80,15 +93,29 @@ class TieredCache implements PersonCache {
 	private readonly waitUntil: (promise: Promise<unknown>) => void;
 	private readonly cache: Cache | undefined;
 	private readonly now: () => number;
+	private readonly calls: Calls | undefined;
+	/** What is left of the invocation's Cache API calls for its persons. */
+	private readonly cacheCalls = new Allowance(PERSON_CACHE_CALLS);
 
 	constructor(
 		waitUntil: (promise: Promise<unknown>) => void,
 		cache: Cache | undefined,
 		now: () => number,
+		calls?: Calls,
 	) {
 		this.waitUntil = waitUntil;
 		this.cache = cache;
 		this.now = now;
+		this.calls = calls;
+	}
+
+	/** The colo's cache, where it may be asked once more: always, where the invocation counts no calls. */
+	private colo(): Cache | undefined {
+		if (!this.cache || !this.calls) return this.cache;
+		const { allowance, keep } = this.calls;
+		if (allowance.left <= keep || !this.cacheCalls.take(1)) return undefined;
+		allowance.spend(1);
+		return this.cache;
 	}
 
 	async get(projectId: string, distinctId: string): Promise<CacheEntry | null> {
@@ -97,8 +124,9 @@ class TieredCache implements PersonCache {
 		if (hit && hit.expires > this.now()) return hit.entry;
 		if (hit) forget(key);
 
-		if (!this.cache) return null;
-		const response = await this.cache.match(new Request(key));
+		const cache = this.colo();
+		if (!cache) return null;
+		const response = await cache.match(new Request(key));
 		if (!response) return null;
 		try {
 			const text = await response.text();
@@ -117,24 +145,27 @@ class TieredCache implements PersonCache {
 		const entry: CacheEntry = { person };
 		const text = JSON.stringify(entry);
 		this.remember(key, entry, text.length);
-		if (this.cache && text.length > MAX_LOCAL_ENTRY_CHARS) {
+		const cache = this.colo();
+		if (cache && text.length > MAX_LOCAL_ENTRY_CHARS) {
 			// What the colo held of them, smaller, is no longer who they are.
-			this.waitUntil(this.cache.delete(new Request(key)));
-		} else if (this.cache) {
+			this.waitUntil(cache.delete(new Request(key)));
+		} else if (cache) {
 			const response = new Response(text, {
 				headers: {
 					"content-type": "application/json",
 					"cache-control": `max-age=${CACHE_TTL_SECONDS}`,
 				},
 			});
-			this.waitUntil(this.cache.put(new Request(key), response));
+			this.waitUntil(cache.put(new Request(key), response));
 		}
 	}
 
 	delete(projectId: string, distinctId: string): void {
 		const key = cacheKey(projectId, distinctId);
 		forget(key);
-		if (this.cache) this.waitUntil(this.cache.delete(new Request(key)));
+		// Out of calls, the colo keeps what it had until it expires, as another colo does.
+		const cache = this.colo();
+		if (cache) this.waitUntil(cache.delete(new Request(key)));
 	}
 
 	private remember(key: string, entry: CacheEntry, chars: number): void {

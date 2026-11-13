@@ -17,6 +17,9 @@
  * `person_properties_size_violation`, and a count for a person's realtime
  * cohorts that would pass its tally's row, which PostHog has no tally to
  * drop, so no type for: `person_tally_size_violation`, named after it. And
+ * the points of a heatmap left out past what an event, or its request, may
+ * carry (`rejecting_heatmap_data_over_limit`, API.md §5.17), a limit PostHog
+ * has none of. And
  * PostHog's cookieless mode's (API.md §5.46): an event sent cookieless that
  * cannot be counted, its project's mode off or what it is hashed from
  * missing, under PostHog's own types. And a batch the ingest queue gave up
@@ -51,6 +54,9 @@ export const INGESTION_WARNING_TYPES = {
 	cookieless_missing_user_agent: { category: "event", severity: "error" },
 	cookieless_missing_ip: { category: "event", severity: "error" },
 	cookieless_missing_host: { category: "event", severity: "error" },
+	// Plovent's own, for a limit PostHog's heatmaps step has none of: an event's
+	// points past what one may carry, or what its request had room for, left out.
+	rejecting_heatmap_data_over_limit: { category: "size", severity: "error" },
 	// Plovent's own: kept, and sent again, so "warning" until it can't be.
 	batch_dead_lettered: { category: "event", severity: "warning" },
 	budget_reached: { category: "quota", severity: "warning" },

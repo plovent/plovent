@@ -29,6 +29,7 @@ export {
 	normalize,
 	personOps,
 	personStep,
+	withNameAskable,
 	withoutPersonProcessing,
 	withoutPersonUpdates,
 } from "./normalize.ts";

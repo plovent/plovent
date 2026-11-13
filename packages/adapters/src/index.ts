@@ -16,7 +16,13 @@ export {
 	toConsoleLogRecord,
 } from "./console-logs.ts";
 export type { HeatmapRecord } from "./heatmaps.ts";
-export { MemoryHeatmapSink, PipelinesHeatmapSink, toHeatmapRecord } from "./heatmaps.ts";
+export {
+	HEATMAP_SEND_BYTES,
+	HEATMAP_SEND_ROWS,
+	MemoryHeatmapSink,
+	PipelinesHeatmapSink,
+	toHeatmapRecord,
+} from "./heatmaps.ts";
 export { type Project, StaticProjectRegistry } from "./projects.ts";
 export type { RecordingBucket, RecordingRecord } from "./recordings.ts";
 export {

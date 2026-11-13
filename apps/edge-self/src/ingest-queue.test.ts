@@ -1,12 +1,26 @@
 import { type CapturedBatch, type EdgeOptions, handleRequest } from "@plovent/edge";
-import { MemoryPersonObjects, PersonLayer } from "@plovent/person";
+import {
+	Allowance,
+	CACHE_CALLS,
+	CALLS_KEPT,
+	MemoryPersonObjects,
+	PERSON_CACHE_CALLS,
+	PersonLayer,
+	SUBREQUESTS,
+} from "@plovent/person";
 import type { Event, PersonOverride, PersonStep } from "@plovent/schema";
 import {
+	HEATMAP_ROW_FIXED_BYTES,
+	HEATMAP_ROWS_MAX_BYTES,
 	type IngestDeps,
 	keepsVisitor,
+	PERSON_CONCURRENCY,
 	type PersonResolver,
+	STAMPED_MAX_BYTES,
 	type UsageRecord,
 } from "@plovent/ingest";
+import { HEATMAP_SEND_BYTES, HEATMAP_SEND_ROWS } from "@plovent/adapters";
+import { objectDeduplicator } from "@plovent/dedupe";
 import { describe, expect, it, vi } from "vitest";
 import {
 	backoffOf,
@@ -17,7 +31,10 @@ import {
 	ingestQueuesOf,
 	isCaptureBatch,
 	type IngestQueueEnv,
+	likelyCalls,
+	MERGING_CALLS,
 	MESSAGE_BYTES,
+	PERSON_CALLS,
 	messagesOf,
 	SLICE_BYTES,
 	SPILL_BYTES,
@@ -724,6 +741,31 @@ describe("capture behind a queue: consuming", () => {
 		expect(whole.people.calls).toEqual([]);
 	});
 
+	it("stores a queued event under its name with no NUL in it, a dead batch sent again as any", async () => {
+		const ingest = options();
+		const named = (name: string, from: number): CapturedBatch => {
+			const batch = captured(1, 0, "visitor", from);
+			return {
+				...batch,
+				payload: { ...batch.payload, events: [{ ...batch.payload.events[0], event: name }] },
+			};
+		};
+		const taken = fakeBatch([
+			named("visit\0ed", 0),
+			{
+				kind: "capture",
+				...stored(named("\0visited", 1)),
+				replayed: { count: 1, first_dead_at: RECEIVED },
+			},
+		]);
+		await consumeIngest(taken.batch, ingest.options);
+		expect(taken.fates).toEqual(["ack", "ack"]);
+		expect(ingest.stored.map((event) => event.event).sort()).toEqual([
+			"visit\uFFFDed",
+			"\uFFFDvisited",
+		]);
+	});
+
 	it("retries a message whose ingest threw, and drops one whose project is gone", async () => {
 		const error = vi.spyOn(console, "error").mockImplementation(() => {});
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -907,6 +949,56 @@ describe("capture behind a queue: what the limits leave for later", () => {
 		expect(big.stored).toHaveLength(stored + 2);
 	});
 
+	it("counts the rows a message's heatmap points make against its address too", async () => {
+		const charged: unknown[][] = [];
+		const ingest = options();
+		const rows: unknown[] = [];
+		ingest.options.deps.tenants = {
+			byToken: async () => ({ project_id: "p", enabled: true, quota: null, heatmaps_opt_in: true }),
+		};
+		ingest.options.deps.heatmaps = { emit: async (given) => void rows.push(...given) };
+		ingest.options.limits = {
+			admit: async () => null,
+			charge: async (tenant, ...rest) => {
+				charged.push([tenant.project_id, ...rest]);
+				return true;
+			},
+		};
+		// Five hundred points under a kilobyte of a URL: half a megabyte of rows from one small event.
+		const url = `https://shop.example/${"p".repeat(1_000 - 21)}`;
+		const points = Array.from({ length: 500 }, (_, i) => ({
+			x: i,
+			y: i,
+			target_fixed: false,
+			type: "click",
+		}));
+		const batch = from(captured(1), "198.51.100.30");
+		const heat: CapturedBatch = {
+			...batch,
+			payload: {
+				...batch.payload,
+				events: [
+					{
+						event: "$$heatmap",
+						uuid: uuid(0),
+						distinct_id: "visitor",
+						properties: {
+							$viewport_width: 1280,
+							$viewport_height: 720,
+							$heatmap_data: { [url]: points },
+						},
+					},
+				],
+			},
+		};
+		const taken = fakeBatch([heat]);
+		await consumeIngest(taken.batch, ingest.options);
+		expect(taken.fates).toEqual(["ack"]);
+		expect(rows).toHaveLength(500);
+		// Each row its URL, its visitor's id, no session, its type and 250: charged as stamped persons are.
+		expect(charged).toEqual([["p", "198.51.100.30", 500 * (1_000 + 7 + 0 + 5 + 250), 1, 0]]);
+	});
+
 	it("marks an hour of arrivals stored late, once, before its messages are acknowledged, and none stored in time", async () => {
 		const HOUR = 3_600_000;
 		const late = vi.fn(async (_hour: number) => {});
@@ -949,5 +1041,559 @@ describe("capture behind a queue: what the limits leave for later", () => {
 		await consumeIngest(unmarked.batch, ingest.options, undefined, undefined, undefined, failing);
 		expect(unmarked.fates).toEqual([`retry ${backoffOf(1)}`]);
 		error.mockRestore();
+	});
+});
+
+describe("capture behind a queue: an invocation's subrequests", () => {
+	/** Real persons in memory, their layer spending from the invocation's calls; and every event stored, by id. */
+	function world() {
+		const objects = new MemoryPersonObjects({});
+		const stored = new Map<string, number>();
+		const invocation = (left = SUBREQUESTS, keep = CALLS_KEPT) => {
+			const calls = { allowance: new Allowance(left), keep };
+			const people = new PersonLayer({ objects: objects.get, calls });
+			const ingest = options({}, people as unknown as ReturnType<typeof layer>);
+			ingest.options.deps.calls = calls;
+			const emit = ingest.options.deps.sink.emit.bind(ingest.options.deps.sink);
+			ingest.options.deps.sink = {
+				emit: async (events) => {
+					for (const event of events)
+						stored.set(event.event_id, (stored.get(event.event_id) ?? 0) + 1);
+					return emit(events);
+				},
+			};
+			return { calls, people, options: ingest.options };
+		};
+		return { stored, invocation };
+	}
+	/** A message of `visitors` new visitors, an event each. */
+	const crowd = (visitors: number, from: number): CapturedBatch => {
+		const batch = captured(0);
+		return {
+			...batch,
+			payload: {
+				...batch.payload,
+				events: Array.from({ length: visitors }, (_, i) => ({
+					event: "signed_up",
+					uuid: uuid(from + i),
+					distinct_id: `visitor-${from + i}`,
+					properties: { $set: { n: from + i } },
+				})),
+			},
+		};
+	};
+
+	/** A consumer batch whose messages' fates are kept each by its own message. */
+	const delivered = (bodies: (CapturedBatch | CaptureMessage)[], attempts = 1) => {
+		const { batch } = fakeBatch(bodies, attempts);
+		const fates: string[] = bodies.map(() => "");
+		for (const [i, message] of batch.messages.entries()) {
+			Object.assign(message, {
+				ack: () => void (fates[i] = "ack"),
+				retry: (options?: { delaySeconds?: number }) =>
+					void (fates[i] = `retry ${options?.delaySeconds ?? 0}`),
+			});
+		}
+		return { batch, fates };
+	};
+	/** `waiting` consumed an invocation at a time, each with its own calls, until none is left. */
+	async function drained(
+		waiting: (CapturedBatch | CaptureMessage)[],
+		invocation: () => ReturnType<ReturnType<typeof world>["invocation"]>,
+		each: (round: {
+			calls: { allowance: Allowance; keep: number };
+			people: PersonLayer;
+			fates: string[];
+		}) => void,
+		most = 12,
+	) {
+		let left = waiting;
+		let rounds = 0;
+		while (left.length > 0 && rounds < most) {
+			rounds++;
+			const { calls, people, options: with_ } = invocation();
+			const again: CapturedBatch[] = [];
+			const taken = delivered(left);
+			await consumeIngest(taken.batch, with_, undefined, undefined, undefined, {
+				again: async (batch) => void again.push(batch),
+			});
+			each({ calls, people, fates: taken.fates });
+			// A message not acknowledged comes again as it was; one that was, never.
+			left = [...again, ...left.filter((_, i) => taken.fates[i]?.startsWith("retry"))];
+		}
+		return { rounds, left };
+	}
+
+	it("says what a message is likely to ask: its claims, two calls a visitor, four more a merge, one a group, one more a visitor where cohorts are counted, two where it is spilled", async () => {
+		const ingest = options();
+		const batch = captured(0);
+		const events = [
+			{ event: "viewed", uuid: uuid(1), distinct_id: "a", properties: {} },
+			{ event: "viewed", uuid: uuid(2), distinct_id: "a", properties: {} },
+			{ event: "viewed", uuid: uuid(3), distinct_id: "b", properties: {} },
+			{
+				event: "$groupidentify",
+				uuid: uuid(4),
+				distinct_id: "b",
+				properties: { $group_type: "company", $group_key: "acme", $group_set: {} },
+			},
+			// Sent cookieless: hashed from the request's one address and user agent, one visitor.
+			...[5, 6, 7].map((n) => ({
+				event: "$pageview",
+				uuid: uuid(n),
+				distinct_id: "$posthog_cookieless",
+				properties: { $cookieless_mode: true },
+			})),
+		];
+		const message = { ...batch, payload: { ...batch.payload, events } };
+		// Two visitors and the cookieless one: six calls for their persons, one for the group.
+		expect(await likelyCalls(message, ingest.options.deps)).toBe(2 * 3 + 1);
+		expect([PERSON_CALLS, MERGING_CALLS]).toEqual([2, 4]);
+		// With a deduplicator: what it says for the events it can name, and one claim for the cookieless.
+		const claimed: number[] = [];
+		ingest.options.deps.dedupe = {
+			cost: (_tenant, asked) => {
+				claimed.push(asked.length);
+				return 6;
+			},
+			claim: async () => ({ copies: new Set<number>(), settle: async () => {} }),
+		};
+		expect(await likelyCalls(message, ingest.options.deps)).toBe(6 + 2 + 2 * 3 + 1);
+		expect(claimed).toEqual([4]);
+		// Where realtime cohorts are counted, a call more a visitor; spilled, its reading and deleting.
+		ingest.options.deps.tallies = { count: () => {} };
+		expect(await likelyCalls(message, ingest.options.deps)).toBe(8 + 6 + 1 + 3);
+		expect(await likelyCalls(message, ingest.options.deps, true)).toBe(8 + 6 + 1 + 3 + 2);
+		// An event that merges, an identify naming another id or an alias: four more each.
+		const merging = {
+			...batch,
+			payload: {
+				...batch.payload,
+				events: [
+					{
+						event: "$identify",
+						uuid: uuid(8),
+						distinct_id: "u",
+						properties: { $anon_distinct_id: "x" },
+					},
+					{ event: "$create_alias", uuid: uuid(9), distinct_id: "u", properties: { alias: "y" } },
+					{ event: "$identify", uuid: uuid(10), distinct_id: "u", properties: {} },
+				],
+			},
+		};
+		expect(await likelyCalls(merging, options().options.deps)).toBe(2 + 2 * 4);
+		expect(
+			await likelyCalls(
+				{ ...batch, payload: { ...batch.payload, events: [] } },
+				ingest.options.deps,
+			),
+		).toBe(0);
+	});
+
+	it("begins every one of a hundred cookieless messages, twenty events each or fifty: a browser's before consent", async () => {
+		for (const events of [20, 50]) {
+			const { invocation } = world();
+			const one = invocation();
+			// As the deployment binds them: a deduplicator's pool, and the cohorts' counter.
+			one.options.deps.dedupe = objectDeduplicator(
+				{
+					getByName: () => ({
+						claim: async (claims: unknown[]) => claims.map(() => "new"),
+						settle: async () => {},
+					}),
+				} as never,
+				{ objects: { by: "pool", objects: 64 }, late: "held" },
+			);
+			one.options.deps.tallies = { count: () => {} };
+			const batch = captured(0);
+			const messages = Array.from({ length: 100 }, (_, m) => ({
+				...batch,
+				payload: {
+					...batch.payload,
+					events: Array.from({ length: events }, (_, i) => ({
+						event: i === 0 ? "$pageview" : "$autocapture",
+						uuid: uuid(m * 100 + i),
+						distinct_id: "$posthog_cookieless",
+						properties: { $cookieless_mode: true, $process_person_profile: false },
+					})),
+				},
+			}));
+			// One visitor and one claim each, whatever it carries: five calls likely.
+			expect(await likelyCalls(messages[0] as CapturedBatch, one.options.deps)).toBe(2 + 2 + 1);
+			// All hundred begun, none left whole: 500 of the 7,000. (No cookieless
+			// mode is bound here to hash and keep them; being begun is what is held.)
+			const taken = delivered(messages);
+			await consumeIngest(taken.batch, one.options);
+			expect(taken.fates.every((fate) => fate === "ack")).toBe(true);
+		}
+	}, 60_000);
+
+	it("decides which are begun once every one is read, the most tried first and then as delivered: a spilled one is not behind those read sooner, nor one left before behind newer ones", async () => {
+		const w = world();
+		const { invocation } = w;
+		const spills = fakeSpills();
+		// A bucket's read answers a turn later than a message's own body does.
+		const read = spills.get.bind(spills);
+		spills.get = async (key) => {
+			await new Promise((done) => setTimeout(done, 0));
+			return read(key);
+		};
+		const spilled = async (batch: CapturedBatch): Promise<CaptureMessage> => {
+			const key = `${SPILL_PREFIX}${crypto.randomUUID()}.json`;
+			await spills.put(key, JSON.stringify(stored(batch)));
+			return { kind: "capture", spilled: key, bytes: 1_000_000 };
+		};
+		// First as delivered: a spilled batch of 500 visitors; then four of 1,000, likely 2,000 each.
+		const first = await spilled(crowd(500, 50_000));
+		const others = [0, 1, 2, 3].map((m) => crowd(1_000, m * 1_000));
+		const taken = delivered([first, ...others]);
+		await consumeIngest(taken.batch, invocation().options, spills);
+		// The spilled one begun first (1,002), then three that fit (7,002 is a call too many).
+		expect(taken.fates).toEqual([
+			"ack",
+			"ack",
+			"ack",
+			`retry ${backoffOf(1)}`,
+			`retry ${backoffOf(1)}`,
+		]);
+		expect(w.stored.has(uuid(50_000))).toBe(true);
+
+		// Left once, the two come again among fresh ones, and go first: on their second try.
+		const fresh = [4, 5, 6].map((m) => crowd(1_000, m * 1_000));
+		const { batch } = fakeBatch([...fresh, others[2] as CapturedBatch, others[3] as CapturedBatch]);
+		const fates: string[] = ["", "", "", "", ""];
+		for (const [i, message] of batch.messages.entries()) {
+			Object.assign(message, {
+				attempts: i >= 3 ? 2 : 1,
+				ack: () => void (fates[i] = "ack"),
+				retry: (given?: { delaySeconds?: number }) =>
+					void (fates[i] = `retry ${given?.delaySeconds ?? 0}`),
+			});
+		}
+		await consumeIngest(batch, invocation().options, spills);
+		expect(fates).toEqual(["ack", `retry ${backoffOf(1)}`, `retry ${backoffOf(1)}`, "ack", "ack"]);
+		expect(w.stored.has(uuid(2_000))).toBe(true);
+		expect(w.stored.has(uuid(3_000))).toBe(true);
+	}, 60_000);
+
+	it("counts a merge in what a message is likely to ask: forty messages of a hundred identifies, each merging a person, none begun without calls for it", async () => {
+		const { stored, invocation } = world();
+		// Each anonymous id a person already; each identify merges it into a new user's.
+		const seed = invocation(1_000_000, 0);
+		const anonymous = Array.from({ length: 40 }, (_, m) => {
+			const batch = captured(0);
+			return {
+				...batch,
+				payload: {
+					...batch.payload,
+					events: Array.from({ length: 100 }, (_, i) => ({
+						event: "seen",
+						uuid: uuid(900_000 + m * 100 + i),
+						distinct_id: `anon-${m}-${i}`,
+						properties: { $set: { a: 1 } },
+					})),
+				},
+			};
+		});
+		for (const batch of anonymous) {
+			await consumeIngest(delivered([batch]).batch, seed.options);
+		}
+		expect(stored.size).toBe(4_000);
+		const identifies = Array.from({ length: 40 }, (_, m) => {
+			const batch = captured(0);
+			return {
+				...batch,
+				payload: {
+					...batch.payload,
+					events: Array.from({ length: 100 }, (_, i) => ({
+						event: "$identify",
+						uuid: uuid(m * 100 + i),
+						distinct_id: `user-${m}-${i}`,
+						properties: { $anon_distinct_id: `anon-${m}-${i}`, $set: { plan: "pro" } },
+					})),
+				},
+			};
+		});
+		// Two calls a visitor and four a merge: 600 a message, eleven to an invocation.
+		expect(await likelyCalls(identifies[0] as CapturedBatch, invocation().options.deps)).toBe(600);
+		const begun: number[] = [];
+		const { left } = await drained(identifies, invocation, ({ calls, people, fates }) => {
+			const acked = fates.filter((fate) => fate === "ack").length;
+			begun.push(acked);
+			// Every message begun stored whole, within what the invocation keeps: none handed back.
+			expect(
+				fates.filter((fate) => fate !== "ack").every((fate) => fate === `retry ${backoffOf(1)}`),
+			).toBe(true);
+			expect(calls.allowance.left).toBeGreaterThanOrEqual(CALLS_KEPT);
+			// Some four or five calls an identify, as measured.
+			expect(people.touches / (acked * 100)).toBeGreaterThan(3);
+			expect(people.touches / (acked * 100)).toBeLessThan(6);
+		});
+		expect(begun).toEqual([11, 11, 11, 7]);
+		expect(left).toEqual([]);
+		expect(stored.size).toBe(8_000);
+		expect([...stored.values()].every((times) => times === 1)).toBe(true);
+	}, 120_000);
+
+	it("begins the messages whose likely calls fit in what the invocation has for them, and leaves the rest whole, backing off: every event stored once, a batch at a time", async () => {
+		const { stored, invocation } = world();
+		// Ten messages of 1,000 new visitors each: likely 2,000 calls each, 7,000 to ask with.
+		const waiting = Array.from({ length: 10 }, (_, m) => crowd(1_000, m * 1_000));
+		const begun: number[] = [];
+		const { rounds, left } = await drained(waiting, invocation, ({ calls, people, fates }) => {
+			// Three fit, and are stored whole with a call a visitor; the others are not begun.
+			begun.push(fates.filter((fate) => fate === "ack").length);
+			expect(people.touches).toBe(1_000 * (begun.at(-1) as number));
+			expect(calls.allowance.left).toBe(SUBREQUESTS - people.touches);
+			expect(
+				fates.filter((fate) => fate !== "ack").every((fate) => fate === `retry ${backoffOf(1)}`),
+			).toBe(true);
+		});
+		expect(begun).toEqual([3, 3, 3, 1]);
+		expect(rounds).toBe(4);
+		expect(left).toEqual([]);
+		expect(stored.size).toBe(10_000);
+		expect([...stored.values()].every((times) => times === 1)).toBe(true);
+	}, 60_000);
+
+	it("spends no claim on a message it does not begin: a hundred messages of a hundred visitors, a deduplicator's pool beside the persons", async () => {
+		const { stored, invocation } = world();
+		// The deduplicator as the deployment binds it, its objects answering every event new.
+		const asked = { claim: 0, settle: 0 };
+		const namespace = {
+			getByName: () => ({
+				claim: async (claims: unknown[]) => {
+					asked.claim++;
+					return claims.map(() => "new");
+				},
+				settle: async () => void asked.settle++,
+			}),
+		};
+		const dedupe = objectDeduplicator(namespace as never, {
+			objects: { by: "pool", objects: 64 },
+			late: "held",
+		});
+		const bound = () => {
+			const one = invocation();
+			one.options.deps.dedupe = dedupe;
+			return one;
+		};
+		const waiting = Array.from({ length: 100 }, (_, m) => crowd(100, m * 100));
+		const storedBy: number[] = [];
+		let before = 0;
+		const { rounds, left } = await drained(waiting, bound, ({ calls, people, fates }) => {
+			const acked = fates.filter((fate) => fate === "ack").length;
+			storedBy.push(stored.size - before);
+			before = stored.size;
+			// Every message begun is stored whole: no event handed back, no message tried again for it.
+			expect(stored.size % 100).toBe(0);
+			expect(storedBy.at(-1)).toBe(acked * 100);
+			expect(people.touches).toBe(acked * 100);
+			// Its claims and their settling, and none for a message left whole.
+			expect(asked.claim + asked.settle).toBeLessThanOrEqual(acked * 2 * 64);
+			expect(asked.claim).toBe(asked.settle);
+			expect(calls.allowance.left).toBeGreaterThanOrEqual(CALLS_KEPT);
+			asked.claim = 0;
+			asked.settle = 0;
+		});
+		// Some 300 calls likely a message, a hundred of them its claims: 23 to an invocation.
+		expect(storedBy[0]).toBeGreaterThanOrEqual(2_200);
+		expect(storedBy[0]).toBeLessThanOrEqual(2_400);
+		expect(rounds).toBeLessThanOrEqual(5);
+		expect(left).toEqual([]);
+		expect(stored.size).toBe(10_000);
+		expect([...stored.values()].every((times) => times === 1)).toBe(true);
+	}, 60_000);
+
+	it("always begins an invocation's first message, and under the estimate stops asking with what it keeps left: the rest of its events queued again", async () => {
+		const { stored, invocation } = world();
+		// One message of 1,000 visitors, likely 2,000 calls, and 600 to ask with.
+		const first = invocation(CALLS_KEPT + 600);
+		const again: CapturedBatch[] = [];
+		const taken = delivered([crowd(1_000, 0), crowd(10, 1_000)]);
+		await consumeIngest(taken.batch, first.options, undefined, undefined, undefined, {
+			again: async (batch) => void again.push(batch),
+		});
+		// Begun though it does not fit, and stored as far as its calls went, a hundred writes
+		// at once each making the call it began with; the second left whole.
+		expect(taken.fates).toEqual(["ack", `retry ${backoffOf(1)}`]);
+		expect(first.calls.allowance.left).toBeGreaterThanOrEqual(CALLS_KEPT - PERSON_CONCURRENCY);
+		expect(stored.size).toBeGreaterThanOrEqual(598);
+		expect(stored.size).toBeLessThanOrEqual(600 + PERSON_CONCURRENCY);
+		expect(again).toHaveLength(1);
+		expect(again[0]?.payload.events).toHaveLength(1_000 - stored.size);
+		// What was queued again is stored by an invocation with calls for it: each event once.
+		const next = delivered([again[0] as CapturedBatch, crowd(10, 1_000)]);
+		await consumeIngest(next.batch, invocation().options);
+		expect(next.fates).toEqual(["ack", "ack"]);
+		expect(stored.size).toBe(1_010);
+		expect([...stored.values()].every((times) => times === 1)).toBe(true);
+	});
+
+	it("queues again what was handed back of a message whose `$$heatmap`'s points were sent, though no event of it was stored: the points sent once, with no deduplicator to drop them", async () => {
+		const { stored, invocation } = world();
+		const rows = new Map<string, number>();
+		const heat = (left?: number) => {
+			const one = invocation(left);
+			one.options.deps.tenants = {
+				byToken: async () => ({
+					project_id: "p",
+					enabled: true,
+					quota: null,
+					heatmaps_opt_in: true,
+				}),
+			};
+			one.options.deps.heatmaps = {
+				emit: async (given) => {
+					for (const row of given) {
+						const key = `${row.type} ${row.current_url}`;
+						rows.set(key, (rows.get(key) ?? 0) + 1);
+					}
+				},
+			};
+			return one;
+		};
+		const view = { $session_id: "s", $viewport_width: 1440, $viewport_height: 900 };
+		const batch = captured(0);
+		const message: CapturedBatch = {
+			...batch,
+			payload: {
+				...batch.payload,
+				events: [
+					{
+						event: "$pageview",
+						uuid: uuid(1),
+						distinct_id: "v",
+						properties: {
+							...view,
+							$current_url: "https://site.test/p",
+							$prev_pageview_pathname: "/prev",
+							$prev_pageview_max_scroll: 100,
+							$heatmap_data: {
+								"https://site.test/hm": [{ x: 1, y: 2, target_fixed: false, type: "click" }],
+							},
+						},
+					},
+					{
+						event: "$$heatmap",
+						uuid: uuid(2),
+						distinct_id: "v",
+						properties: {
+							...view,
+							$heatmap_data: {
+								"https://site.test/own": [{ x: 1, y: 2, target_fixed: false, type: "click" }],
+							},
+						},
+					},
+				],
+			},
+		};
+		// A call too few to ask the visitor's person: the page view is handed back.
+		const again: CapturedBatch[] = [];
+		const hooks = { again: async (given: CapturedBatch) => void again.push(given) };
+		const first = delivered([message]);
+		await consumeIngest(
+			first.batch,
+			heat(CALLS_KEPT + 1).options,
+			undefined,
+			undefined,
+			undefined,
+			hooks,
+		);
+		// Acknowledged, not tried again whole: its `$$heatmap`'s point is sent, and would be again.
+		expect(first.fates).toEqual(["ack"]);
+		expect(Object.fromEntries(rows)).toEqual({ "click https://site.test/own": 1 });
+		expect(again).toHaveLength(1);
+		expect(again[0]?.payload.events.map((event) => event.event)).toEqual(["$pageview"]);
+		expect(stored.size).toBe(0);
+		// The page view comes again by itself, with its points, and is stored: each point once.
+		const second = delivered([again[0] as CapturedBatch]);
+		await consumeIngest(second.batch, heat().options, undefined, undefined, undefined, hooks);
+		expect(second.fates).toEqual(["ack"]);
+		expect([...stored.values()]).toEqual([1]);
+		expect(Object.fromEntries(rows)).toEqual({
+			"click https://site.test/own": 1,
+			"click https://site.test/hm": 1,
+			"scrolldepth https://site.test/prev": 1,
+		});
+		expect(again).toHaveLength(1);
+	});
+
+	it("tries a message left whole again as any is, backing off, and keeps it dead with why on its last try", async () => {
+		const { stored, invocation } = world();
+		// Four messages likely 2,000 calls each: the fourth does not fit, on its third try.
+		const taken = delivered(
+			[0, 1, 2, 3].map((m) => crowd(1_000, m * 1_000)),
+			3,
+		);
+		await consumeIngest(taken.batch, invocation().options);
+		expect(taken.fates).toEqual(["ack", "ack", "ack", `retry ${backoffOf(3)}`]);
+		expect(backoffOf(3)).toBe(8);
+		expect(stored.size).toBe(3_000);
+
+		const kept: string[] = [];
+		const dead: DeadKeeper = {
+			retries: 20,
+			keep: async (_message, _batch, failure) => void kept.push((failure.error as Error).name),
+		};
+		const last = delivered(
+			[4, 5, 6, 7].map((m) => crowd(1_000, m * 1_000)),
+			21,
+		);
+		await consumeIngest(last.batch, invocation().options, undefined, dead);
+		expect(last.fates).toEqual(["ack", "ack", "ack", "ack"]);
+		expect(kept).toEqual(["NoCalls"]);
+		expect(stored.size).toBe(6_000);
+	}, 60_000);
+
+	it("keeps enough of an invocation for what its batch's caps let the rest ask, at every cap at once", async () => {
+		// The consumer's batch, as the deployment's configuration sets it.
+		const { readFileSync } = await import("node:fs");
+		const { fileURLToPath } = await import("node:url");
+		const config = readFileSync(
+			fileURLToPath(new URL("../wrangler.example.jsonc", import.meta.url).href),
+			"utf8",
+		);
+		const batch = /"queue": "\{\{name\}\}-ingest",\s*"max_batch_size": (\d+)/.exec(config);
+		const messages = Number(batch?.[1]);
+		expect(messages).toBe(100);
+		expect(SUBREQUESTS).toBe(10_000);
+		expect(CACHE_CALLS).toBe(1_000);
+		const SEND = HEATMAP_SEND_BYTES;
+		expect(SEND).toBe(4_000_000);
+		// Every message a batch spilled to the bucket, at the most one is: read, and deleted.
+		const spills = 2 * messages;
+		// The stream's sends: every message's rows at the most it may hold, the batch as it
+		// came and what its events carry of their persons, 4 MB a send, a send more a slice.
+		const rows = messages * (SPILL_BYTES + STAMPED_MAX_BYTES);
+		const slices = Math.ceil((messages * SPILL_BYTES) / SLICE_BYTES);
+		const stream = Math.ceil(rows / SEND) + slices;
+		// The rollup's, one a message; heatmaps', a request's 8 MB of rows 5,000 a send
+		// at their smallest, 250 bytes each, and one more.
+		const rollup = messages;
+		const points = HEATMAP_ROWS_MAX_BYTES / HEATMAP_ROW_FIXED_BYTES;
+		const heatmaps = messages * (Math.ceil(points / HEATMAP_SEND_ROWS) + 1);
+		// What was handed back queued again, itself spilled; and a message kept dead, with its warning.
+		const again = 2 * messages;
+		const dead = 2 * messages;
+		// An hour marked late a slice, and the day's usage, the definitions, the erased ids' marks.
+		const marks = 2 * slices + 10;
+		const rest = spills + stream + rollup + heatmaps + again + dead + marks;
+		expect({ spills, stream, rollup, heatmaps, again, dead, marks, rest }).toEqual({
+			spills: 200,
+			stream: 656,
+			rollup: 100,
+			heatmaps: 800,
+			again: 200,
+			dead: 200,
+			marks: 186,
+			rest: 2_342,
+		});
+		// Kept from the persons, the claims and the groups: that, with some over for what no
+		// cap holds, a project's destinations, evaluations and realtime cohorts, which also
+		// have whatever of the 7,000 the persons did not ask with.
+		expect(CALLS_KEPT).toBe(3_000);
+		expect(rest).toBeLessThanOrEqual(CALLS_KEPT - 500);
+		expect(PERSON_CACHE_CALLS).toBeLessThan(CACHE_CALLS);
 	});
 });

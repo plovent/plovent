@@ -111,4 +111,13 @@ export {
 	type TombstonePage,
 	visitorKeyFor,
 } from "./queue.ts";
-export { Allowance, CACHE_CALLS, SUBREQUESTS } from "./subrequests.ts";
+export type { Calls } from "./subrequests.ts";
+export {
+	Allowance,
+	CACHE_CALLS,
+	CALLS_FLOOR,
+	CALLS_KEPT,
+	MERGE_CALLS,
+	PERSON_CACHE_CALLS,
+	SUBREQUESTS,
+} from "./subrequests.ts";

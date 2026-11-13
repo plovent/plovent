@@ -9,7 +9,7 @@ import {
 	type PersonVersion,
 	startOfHour,
 } from "@plovent/schema";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	ATTACH_CONCURRENCY,
 	type CacheEntry,
@@ -18,6 +18,7 @@ import {
 	type PersonObject,
 } from "./layer.ts";
 import { MemoryPersonObjects } from "./memory.ts";
+import { Allowance, CALLS_FLOOR, MERGE_CALLS } from "./subrequests.ts";
 
 const PROJECT = "races";
 
@@ -535,6 +536,104 @@ describe("PersonLayer, a person's properties held to their cap", () => {
 			plan: "pro",
 			$current_url: "/a",
 		});
+	});
+});
+
+describe("PersonLayer, in an invocation that counts its subrequests", () => {
+	/** Person `a`, and person `b0` holding `ids` ids in all, `b1`… attached by identifies. */
+	async function two(ids: number) {
+		const memory = new MemoryPersonObjects({});
+		const plain = () => new PersonLayer({ objects: memory.get });
+		await plain().process(PROJECT, "a", [step(null, { who: "a" })]);
+		await plain().process(PROJECT, "b0", [step(null, { who: "b" })]);
+		await plain().process(
+			PROJECT,
+			"b0",
+			Array.from({ length: ids - 1 }, (_, i) => identify(`b${i + 1}`)),
+		);
+		const homeOf = async (distinctId: string) =>
+			memory.describe(await uuid(distinctId)).home?.person_id ?? null;
+		const a = await homeOf("a");
+		const b = await homeOf("b0");
+		const homes = async () => Promise.all(Array.from({ length: ids }, (_, i) => homeOf(`b${i}`)));
+		return { memory, a, b, homes };
+	}
+
+	it("moves every id of a merge it has committed, with what the invocation keeps: none left on the person merged away", async () => {
+		const { memory, a, b, homes } = await two(25);
+		expect((await homes()).every((home) => home === b)).toBe(true);
+		// A merge's worth of calls past what is kept, and no more: fewer than the ids to
+		// move. What is kept is well above the floor, as an invocation's is.
+		const keep = CALLS_FLOOR + 500;
+		const calls = { allowance: new Allowance(keep + MERGE_CALLS), keep };
+		const counted = new PersonLayer({ objects: memory.get, calls });
+		const outcome = await counted.process(PROJECT, "a", [dangerously("b0")]);
+		expect(outcome.later).toBeUndefined();
+		expect(outcome.results[0]?.person_id).toBe(a);
+		// All twenty-five at the survivor, the moves spent from what was kept.
+		expect((await homes()).filter((home) => home !== a)).toEqual([]);
+		expect(calls.allowance.left).toBeLessThan(keep);
+		expect(keep + MERGE_CALLS - calls.allowance.left).toBe(counted.touches);
+	});
+
+	it("leaves a committed merge's last homes only at the invocation's floor, and says whose and how many", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { memory, a, b, homes } = await two(60);
+		// Begun with a merge's worth past what is kept; some thirty calls above the floor.
+		const keep = CALLS_FLOOR + 6;
+		const calls = { allowance: new Allowance(CALLS_FLOOR + 6 + MERGE_CALLS), keep };
+		const counted = new PersonLayer({ objects: memory.get, calls });
+		const outcome = await counted.process(PROJECT, "a", [dangerously("b0")]);
+		// Merged, and answered so: the source's own id and the first of the rest moved.
+		expect(outcome.results[0]?.person_id).toBe(a);
+		const at = await homes();
+		const left = at.filter((home) => home === b).length;
+		expect(at[0]).toBe(a);
+		expect(left).toBeGreaterThan(0);
+		expect(left).toBeLessThan(60);
+		// Stopped at the floor, not past it: the call that follows the survivor, and no more.
+		expect(calls.allowance.left).toBeGreaterThanOrEqual(CALLS_FLOOR - 1);
+		expect(warn).toHaveBeenCalledTimes(1);
+		expect(warn.mock.calls[0]?.[1]).toEqual({ project: PROJECT, source: b, survivor: a, left });
+		// Each left is moved when it is next looked up, as any home on a person merged away.
+		const plain = new PersonLayer({ objects: memory.get });
+		const last = at.lastIndexOf(b);
+		expect((await plain.lookup(PROJECT, `b${last}`))?.person_id).toBe(a);
+		expect((await homes())[last]).toBe(a);
+		warn.mockRestore();
+	});
+
+	it("begins no run of attaches without the calls for all of it: a merge at a time, never past what it keeps", async () => {
+		const memory = new MemoryPersonObjects({});
+		await new PersonLayer({ objects: memory.get }).process(PROJECT, "user", [step(null, { n: 1 })]);
+		// Fifty ids with no person, each identified as the user's: a lookup and an attach each.
+		const run = Array.from({ length: 50 }, (_, i) => identify(`anon-${i}`));
+		const keep = 100;
+		const calls = { allowance: new Allowance(keep + MERGE_CALLS + 30), keep };
+		const counted = new PersonLayer({ objects: memory.get, calls });
+		const outcome = await counted.process(PROJECT, "user", run);
+		// Not all fifty: the events come again, and what was attached is the user's and listed.
+		expect(outcome).toEqual({ results: [], cached: false, later: true });
+		expect(calls.allowance.left).toBeGreaterThanOrEqual(keep);
+		const user = await uuid("user");
+		const homeOf = async (distinctId: string) =>
+			memory.describe(await uuid(distinctId)).home?.person_id ?? null;
+		const attached: string[] = [];
+		for (let i = 0; i < 50; i++) {
+			if ((await homeOf(`anon-${i}`)) === user) attached.push(`anon-${i}`);
+		}
+		expect(attached.length).toBeGreaterThan(0);
+		expect(attached.length).toBeLessThan(50);
+		expect(memory.describe(user).person?.distinct_ids).toEqual(expect.arrayContaining(attached));
+		// With calls for the run, all fifty at once.
+		const enough = { allowance: new Allowance(keep + 2 * 50 + MERGE_CALLS + 10), keep };
+		const whole = await new PersonLayer({ objects: memory.get, calls: enough }).process(
+			PROJECT,
+			"user",
+			run,
+		);
+		expect(whole.results).toHaveLength(50);
+		for (let i = 0; i < 50; i++) expect(await homeOf(`anon-${i}`)).toBe(user);
 	});
 });
 

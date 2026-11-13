@@ -171,6 +171,20 @@ export function extractDistinctId(wire: WireEvent): string {
 	return cutToCharacters(asString.replaceAll("\0", "\uFFFD").trim(), MAX_DISTINCT_ID_LENGTH);
 }
 
+/**
+ * The event with any NUL in its name replaced by U+FFFD, as its distinct
+ * id's is (`extractDistinctId`); the event itself where its name holds none.
+ * Basin SQL is asked nothing that holds a NUL (API.md §3.6), so an event
+ * stored under such a name could never be asked for by it. Ingest does this
+ * once, before anything reads the name. A departure: PostHog keeps the name
+ * as it came.
+ */
+export function withNameAskable(wire: WireEvent): WireEvent {
+	return typeof wire.event === "string" && wire.event.includes("\0")
+		? { ...wire, event: wire.event.replaceAll("\0", "\uFFFD") }
+		: wire;
+}
+
 /** At most `max` characters — code points, never half of a surrogate pair. */
 function cutToCharacters(value: string, max: number): string {
 	if (value.length <= max) return value;

@@ -250,6 +250,12 @@ describe("a site's own events, as its beacon reports them to the deployment", ()
 		expect(sink.events[1]?.event_id).not.toBe(ID);
 	});
 
+	it("stores one whose name holds a NUL under the name without it, as any event's is", async () => {
+		const { call, sink } = deployment();
+		expect((await call(beacon(view({ e: "sign\0up" })))).status).toBe(200);
+		expect(sink.events.map((event) => event.event)).toEqual(["sign\uFFFDup"]);
+	});
+
 	it("refuses an event named as the deployment's own, or with no name", async () => {
 		const { call, sink } = deployment();
 		for (const e of ["$identify", "$pageview", ""]) {

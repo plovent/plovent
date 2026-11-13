@@ -191,6 +191,16 @@ export function objectDeduplicator(
 	const answerMs = options.answerMs ?? ANSWER_MS;
 	const late = options.late ?? "new";
 	return {
+		// A claim and its settling, each object asked: what `claim` below asks, counted first.
+		cost(tenant: Tenant, events: readonly WireEvent[]): number {
+			const names = new Set<string>();
+			for (const wire of events) {
+				const distinctId = extractDistinctId(wire);
+				if (distinctId === "" || dedupeKey(wire, distinctId) === null) continue;
+				names.add(dedupeObjectName(objects, tenant.project_id, distinctId));
+			}
+			return 2 * names.size;
+		},
 		async claim(tenant: Tenant, events: readonly WireEvent[]): Promise<DedupeClaim> {
 			const asked = new Map<string, Asked>();
 			for (const [index, wire] of events.entries()) {

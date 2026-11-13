@@ -189,6 +189,9 @@ import {
 	utcDay,
 } from "@plovent/evaluations";
 import {
+	Allowance,
+	type Calls,
+	CALLS_KEPT,
 	DOPersonResolver,
 	ErasedGate,
 	ERASURE_QUEUE_NAME,
@@ -214,6 +217,7 @@ import {
 	tombstoneDays,
 	seedTally,
 	setCohortMembership,
+	SUBREQUESTS,
 } from "@plovent/person";
 import {
 	arrivalHours,
@@ -2518,7 +2522,7 @@ type Definitions = (project: string, now: number) => ReturnType<typeof definitio
  * object's alarm (lab.ts). As a request has it, less what only a request
  * says: its location (a handed-off batch brings its own) and its limits.
  */
-export function ingestOptionsOf(env: Env, ctx: ExecutionContext): EdgeOptions {
+export function ingestOptionsOf(env: Env, ctx: ExecutionContext, calls?: Calls): EdgeOptions {
 	const { FLAGS } = env;
 	// Read once a project for the whole invocation: a consumer batch's
 	// messages, ingested at once, each read them twice (cookieless mode,
@@ -2536,7 +2540,7 @@ export function ingestOptionsOf(env: Env, ctx: ExecutionContext): EdgeOptions {
 			}
 		: undefined;
 	return {
-		deps: ingestDepsOf(env, ctx, definitions, exceptionsOf(env), undefined),
+		deps: ingestDepsOf(env, ctx, definitions, exceptionsOf(env), undefined, calls),
 		...cookielessOf(env, ctx, definitions),
 	};
 }
@@ -2547,7 +2551,12 @@ export function ingestOptionsOf(env: Env, ctx: ExecutionContext): EdgeOptions {
  * storing, so this one is tried again rather than stored twice.
  */
 function consumerOptionsOf(env: Env, ctx: ExecutionContext): EdgeOptions {
-	const options = ingestOptionsOf(env, ctx);
+	// A batch's messages share one invocation's subrequests: its persons, its
+	// deduplicator and its groups stop asking with `CALLS_KEPT` of them left.
+	const options = ingestOptionsOf(env, ctx, {
+		allowance: new Allowance(SUBREQUESTS),
+		keep: CALLS_KEPT,
+	});
 	const { DEDUPE, ERASURE_QUEUE, INGEST_RATE } = env;
 	return {
 		...options,
@@ -2651,6 +2660,7 @@ function ingestDepsOf(
 	definitions: Definitions | undefined,
 	errorTracking: ReturnType<typeof exceptionsOf>,
 	cf: IncomingRequestCfProperties | undefined,
+	calls?: Calls,
 ): IngestDeps {
 	const { FLAGS, DESTINATIONS_QUEUE, DESTINATIONS, TABLES } = env;
 	const quotas = quotasOf(env);
@@ -2666,7 +2676,10 @@ function ingestDepsOf(
 			// Colo-local, free, and survives isolate churn. The layer that
 			// keeps most events off the Durable Object entirely.
 			cache: cacheOf(env),
+			...(calls ? { calls } : {}),
 		}),
+		// The invocation's subrequests, where it counts them: the queue's consumer (§3.10).
+		...(calls ? { calls } : {}),
 		...(env.DEDUPE
 			? {
 					dedupe: objectDeduplicator(env.DEDUPE, {
@@ -2732,6 +2745,23 @@ function ingestDepsOf(
 		// dashboards then read raw events, which is slower and correct.
 		...(env.ROLLUP ? { rollup: new PipelinesRollupSink({ stream: env.ROLLUP }) } : {}),
 		...(env.HEATMAPS ? { heatmaps: new PipelinesHeatmapSink(env.HEATMAPS) } : {}),
+		// Ingest's own ingestion warnings (a heatmap's points left out, §5.17), kept in the
+		// project's flags object as a person's are (§4.7), off the response path.
+		...(FLAGS
+			? {
+					warn: (project, warnings) =>
+						ctx.waitUntil(
+							objectFlagStore(FLAGS, project)
+								.recordIngestionWarnings(warnings, Date.now())
+								.catch((error: unknown) =>
+									console.error(
+										"ingest warnings unrecorded",
+										error instanceof Error ? error.message : "error",
+									),
+								),
+						),
+				}
+			: {}),
 		...(errorTracking ? { exceptions: errorTracking } : {}),
 		// An issue made, reopened or spiking, told to the project's internal
 		// destinations as it happens (API.md §5.22), off the response path.

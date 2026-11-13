@@ -395,6 +395,19 @@ describe("the request read for bots", () => {
 		});
 	});
 
+	it("shows an event's name as ingest stores it, a NUL in it replaced, by either protocol", async () => {
+		for (const sent of [v0, v1]) {
+			const c = capture({}, { visitor: true });
+			await handleRequest(sent([browserEvent("visit\0ed", GOOGLEBOT)], GOOGLEBOT), c.inline);
+			expect(c.tallies()[0]?.samples[0]).toMatchObject({ event: "visit\uFFFDed" });
+			// And a bot's event that is only marked is stored under the same name.
+			const marking = capture({ bot_filter: "mark" }, { visitor: true });
+			await handleRequest(sent([browserEvent("visit\0ed", GOOGLEBOT)], GOOGLEBOT), marking.inline);
+			expect(marking.names()).toEqual(["visit\uFFFDed"]);
+			expect(marking.tallies()[0]?.samples[0]).toMatchObject({ event: "visit\uFFFDed" });
+		}
+	});
+
 	it("is not read of a site's own server", async () => {
 		const c = capture({}, { visitor: false, cloudflare: { score: 1, verifiedBot: true } });
 		await handleRequest(v0([browserEvent("$pageview", CHROME)], CHROME, {}), c.inline);

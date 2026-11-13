@@ -1,6 +1,6 @@
 import { EVENTS_VIEW, HELD_PROPERTIES } from "@plovent/schema";
 import { describe, expect, it } from "vitest";
-import { normalize } from "./normalize.ts";
+import { normalize, withNameAskable } from "./normalize.ts";
 
 const CTX = {
 	project_id: "p",
@@ -130,5 +130,26 @@ describe("what ingest moves out of properties", () => {
 			"$exception_list",
 			"$set",
 		]);
+	});
+});
+
+describe("an event's name, as it can be asked for", () => {
+	it("has every NUL replaced with U+FFFD, and nothing else of the event changed", () => {
+		const wire = { event: "sign\0up\0", distinct_id: "d", properties: { plan: "p\0ro" } };
+		const askable = withNameAskable(wire);
+		expect(askable).toEqual({ ...wire, event: "sign\uFFFDup\uFFFD" });
+		expect(askable.properties).toBe(wire.properties);
+		// Stored under it, as any name is.
+		expect(normalize(askable, CTX, false).event).toBe("sign\uFFFDup\uFFFD");
+		// Again, it is as it was: once is enough, and twice is the same.
+		expect(withNameAskable(askable)).toBe(askable);
+	});
+
+	it("is the event itself where its name holds none, or is no text", () => {
+		const named = { event: "$pageview", distinct_id: "d" };
+		expect(withNameAskable(named)).toBe(named);
+		const unnamed = { event: 7 as unknown as string, distinct_id: "d" };
+		expect(withNameAskable(unnamed)).toBe(unnamed);
+		expect(normalize(unnamed, CTX, false).event).toBe("$unknown");
 	});
 });

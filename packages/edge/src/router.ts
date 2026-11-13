@@ -97,6 +97,7 @@ import {
 	V1Error,
 	type V1Outcome,
 	type WireEvent,
+	withNameAskable,
 	v1ErrorResponse,
 	v1Preflight,
 	v1Response,
@@ -695,28 +696,30 @@ async function handleCapture(
 }
 
 /**
- * What a request's events carried of their persons, counted against its
- * address's rate limit once ingest has stamped them (API.md §3.10): capture
- * knows a request's own bytes as it admits it, never those, and a few small
- * events of a person holding all they may are megabytes of rows. `admitted`
- * is the request as `overRate` counted it. Nothing of this request is
- * refused for it; the address's next ones are, while it is past its limit.
- * Behind the queue the consumer charges it (ingest-queue.ts).
+ * What a request's events carried of their persons, and what its heatmap
+ * points took as rows, counted against its address's rate limit once ingest
+ * has made them (API.md §3.10): capture knows a request's own bytes as it
+ * admits it, never those, and a few small events of a person holding all
+ * they may are megabytes of rows, as a few hundred points under one long URL
+ * are. `admitted` is the request as `overRate` counted it. Nothing of this
+ * request is refused for it; the address's next ones are, while it is past
+ * its limit. Behind the queue the consumer charges it (ingest-queue.ts).
  */
 async function chargeStamped(
 	request: Request,
 	options: EdgeOptions,
 	token: string | null,
-	result: Pick<IngestResult, "stamped_bytes">,
+	result: Pick<IngestResult, "stamped_bytes" | "heatmap_bytes">,
 	admitted: { events: readonly unknown[]; bytes: number },
 ): Promise<void> {
-	if (!options.limits?.charge || !token || result.stamped_bytes <= 0) return;
+	const made = result.stamped_bytes + result.heatmap_bytes;
+	if (!options.limits?.charge || !token || made <= 0) return;
 	const tenant = await options.deps.tenants.byToken(token);
 	if (!tenant) return;
 	await options.limits.charge(
 		tenant,
 		clientAddress(request),
-		result.stamped_bytes,
+		made,
 		admitted.events.length,
 		admitted.bytes,
 	);
@@ -914,7 +917,8 @@ function botSample(
 		at: Date.now(),
 		verdict,
 		reasons: [...reasons],
-		event: shown(wire.event, 200),
+		// As ingest names the event it stores, where it stores it: no NUL in it.
+		event: shown(withNameAskable(wire).event, 200),
 		lib: shown(properties.$lib, 100),
 		user_agent: shown(properties.$raw_user_agent, 500) ?? shown(read.userAgent, 500),
 		host: shown(properties.$host, 200),

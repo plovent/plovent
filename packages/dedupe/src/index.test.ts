@@ -121,6 +121,40 @@ describe("a pool of objects", () => {
 		expect(dedupePoolFor(10_000_000)).toBe(4_096);
 	});
 
+	it("says what claiming a batch costs before it claims: two calls an object it asks, none for an event it cannot claim", async () => {
+		const asked: string[] = [];
+		const namespace = {
+			getByName: (name: string) => {
+				const stub = env.DEDUPE.getByName(name);
+				return {
+					claim: (...args: Parameters<typeof stub.claim>) => {
+						asked.push(`claim ${name}`);
+						return stub.claim(...args);
+					},
+					settle: (...args: Parameters<typeof stub.settle>) => {
+						asked.push(`settle ${name}`);
+						return stub.settle(...args);
+					},
+				};
+			},
+		} as unknown as typeof env.DEDUPE;
+		const one = tenant();
+		// Forty visitors over a pool of four, and an event with no id or time, never a copy.
+		const events = [
+			...Array.from({ length: 40 }, (_, i) => event(i, `visitor-${i}`)),
+			{ event: "e", distinct_id: "nobody", properties: {} },
+		];
+		const pooled = objectDeduplicator(namespace, { objects: { by: "pool", objects: 4 } });
+		expect(pooled.cost?.(one, events)).toBe(8);
+		const claim = await pooled.claim(one, events);
+		await claim.settle(new Set());
+		expect(asked).toHaveLength(8);
+		// A visitor's own object each: two a visitor.
+		const own = objectDeduplicator(namespace);
+		expect(own.cost?.(one, events)).toBe(80);
+		expect(own.cost?.(one, [])).toBe(0);
+	});
+
 	it("spreads visitors over the pool, a visitor's events named by the visitor alone", () => {
 		const pool = { by: "pool", objects: 8 } as const;
 		const all = new Set(

@@ -58,9 +58,10 @@
  * Events ingest hands back, their persons more than one request's events are
  * stamped with or than the batch has room for (`too_many`), are queued again
  * as a batch of their own once the message has stored the rest, and the
- * message acknowledged (`ConsumerHooks.again`); one that stored nothing is
- * tried again instead, backing off, so nothing goes round without getting
- * anywhere. What a message's events carried of their persons is counted
+ * message acknowledged (`ConsumerHooks.again`); one that stored nothing,
+ * and sent no `$$heatmap`'s points, which coming again whole would send
+ * again, is tried again instead, backing off, so nothing goes round without
+ * getting anywhere. What a message's events carried of their persons is counted
  * against its address's rate limit here, where it is known
  * (`IngestLimits.charge`), and an address found past its limit has its
  * messages held back a minute at a time: the limit's counters are a
@@ -68,6 +69,24 @@
  * stored for more than `STORED_LATE_MS` after, a backlog's or a dead batch's,
  * is marked for the rollup's ledgers to count again (`ConsumerHooks.late`),
  * before its message is acknowledged.
+ *
+ * An invocation has 10,000 subrequests, and a batch of a hundred messages of
+ * a thousand events each can ask far more: a call or more to each visitor's
+ * person, two to each object the deduplicator asks, one to each group. So
+ * where the deployment counts them (`IngestDeps.calls`), a message is begun
+ * only where what it is likely to ask (`likelyCalls`) fits in what the
+ * invocation has for those, all but what it keeps for the rest
+ * (`CALLS_KEPT`), with what the messages begun before it are likely to: one
+ * that does not fit is left whole, a try, backing off, to an invocation
+ * with room. Begun all at once on what was left, each took its claims
+ * first and none had a call for its persons. Which are begun is decided
+ * once every message of a slice is read, the most tried first and then as
+ * they were delivered, so one left before is not left again behind newer
+ * ones, nor a spilled one behind those read sooner. The first message of an
+ * invocation is always begun, so a batch always moves. Under the estimate
+ * the count itself is the net: those stop asking once the invocation has
+ * only what it keeps, the events not asked for handed back and queued
+ * again, as those past the byte limits are, what was stored acknowledged.
  *
  * Where `PRODUCT_METRICS` is bound, what the batch stored is counted into it
  * once the batch is done (`@plovent/ingest`'s `product-metrics.ts`): by
@@ -94,7 +113,8 @@ import {
 	SinkGathering,
 } from "@plovent/ingest";
 import { STORED_LATE_MS } from "@plovent/rollup/portable";
-import type { WirePayload } from "@plovent/wire-posthog";
+import { IDENTITY_EVENTS } from "@plovent/schema";
+import { extractDistinctId, isCookieless, mergeOf, type WirePayload } from "@plovent/wire-posthog";
 
 /**
  * What an error says, logged before the error itself: Workers Logs kept only
@@ -443,6 +463,68 @@ const HOUR_MS = 3_600_000;
 const heldBack = new Map<string, number>();
 const HELD_ADDRESSES = 1_000;
 
+/** Calls a visitor's person is likely asked with: a lookup or a write, and where they live. */
+export const PERSON_CALLS = 2;
+
+/**
+ * Calls an event that merges is likely to add to its visitor's: the other
+ * id looked up, and attached or merged away and taken in. Measured, a
+ * hundred identifies each merging a person of its own asked 4.3 calls an
+ * identify in all.
+ */
+export const MERGING_CALLS = 4;
+
+/**
+ * What a message is likely to ask of its invocation's subrequests, counted
+ * as it is begun: the deduplicator's calls for its events, `PERSON_CALLS`
+ * for each visitor it names, `MERGING_CALLS` more for each event that merges
+ * (`mergeOf`), a call for each group it writes, one more a visitor where the
+ * deployment counts events for realtime cohorts (`IngestDeps.tallies`, a
+ * call a person, counted nowhere else), and its spilled batch's reading and
+ * deleting. A message's cookieless events are one visitor and one claim:
+ * they are hashed from its request's one address and user agent, and every
+ * visitor is cookieless before consent, a browser's twenty events a request.
+ * An estimate: a visitor the isolate holds asks nothing.
+ */
+export async function likelyCalls(
+	batch: CapturedBatch,
+	deps: EdgeOptions["deps"],
+	spilled = false,
+): Promise<number> {
+	const visitors = new Set<string>();
+	const claimed: WireEvent[] = [];
+	let cookieless = false;
+	let merges = 0;
+	let groups = 0;
+	for (const wire of batch.payload.events) {
+		if (wire.event === IDENTITY_EVENTS.groupIdentify) groups++;
+		if (mergeOf(wire)) merges++;
+		if (isCookieless(wire)) {
+			cookieless = true;
+			continue;
+		}
+		claimed.push(wire);
+		const distinctId = extractDistinctId(wire);
+		if (distinctId !== "") visitors.add(distinctId);
+	}
+	const persons = visitors.size + (cookieless ? 1 : 0);
+	let claims = deps.dedupe && cookieless ? 2 : 0;
+	const token = payloadToken(batch.payload);
+	if (token && deps.dedupe?.cost && claimed.length > 0) {
+		// A project that can't be read now is ingest's to refuse, or to try again.
+		const tenant = await deps.tenants.byToken(token).catch(() => null);
+		if (tenant) claims += deps.dedupe.cost(tenant, claimed);
+	}
+	return (
+		claims +
+		PERSON_CALLS * persons +
+		MERGING_CALLS * merges +
+		groups +
+		(deps.tallies ? persons : 0) +
+		(spilled ? 2 : 0)
+	);
+}
+
 /**
  * The ingest queue's consumer: a batch's messages ingested at once, or in
  * slices where they hold more than `SLICE_BYTES` between them, each as
@@ -469,9 +551,16 @@ export async function consumeIngest(
 	const counted = metrics ? new ProductMetrics() : null;
 	const sink = counted ? counted.tap(options.deps.sink) : options.deps.sink;
 	const now = hooks.now ?? (() => Date.now());
+	// The invocation's subrequests, where the deployment counts them: what its persons,
+	// claims and groups may ask with, what the messages begun are likely to, and how many are.
+	const calls = options.deps.calls;
+	const room = calls ? calls.allowance.left - calls.keep : 0;
+	let likely = 0;
+	let begun = 0;
 	const retry = (message: Message<CaptureMessage>) =>
 		message.retry({ delaySeconds: backoffOf(message.attempts) });
-	// What a message's events carried of their persons, charged to its address: held back once past its limit.
+	// What a message's events carried of their persons, and its heatmap points took as
+	// rows, charged to its address: held back once past its limit.
 	const charge = async (
 		message: Message<CaptureMessage>,
 		taken: CapturedBatch,
@@ -479,23 +568,18 @@ export async function consumeIngest(
 		key: string | null,
 	): Promise<void> => {
 		const token = payloadToken(taken.payload);
-		if (!options.limits?.charge || !key || !token || result.stamped_bytes <= 0) return;
+		const made = result.stamped_bytes + result.heatmap_bytes;
+		if (!options.limits?.charge || !key || !token || made <= 0) return;
 		// A spilled batch was admitted for its bytes; one in a message, for its events.
 		const spilled = "spilled" in message.body ? (message.body.bytes ?? 0) : 0;
 		const events = taken.payload.events.length;
 		// Within what it was admitted for, as nearly every message is: nothing to ask.
-		if (countsOf(events, spilled + result.stamped_bytes) <= countsOf(events, spilled)) return;
+		if (countsOf(events, spilled + made) <= countsOf(events, spilled)) return;
 		try {
 			const tenant = await options.deps.tenants.byToken(token);
 			const within =
 				!tenant ||
-				(await options.limits.charge(
-					tenant,
-					addressOf(taken.client.ip),
-					result.stamped_bytes,
-					events,
-					spilled,
-				));
+				(await options.limits.charge(tenant, addressOf(taken.client.ip), made, events, spilled));
 			if (within) return;
 			heldBack.delete(key);
 			heldBack.set(key, now() + RATE_PERIOD_SECONDS * 1000);
@@ -523,9 +607,17 @@ export async function consumeIngest(
 	};
 	const lastTry = (message: Message<CaptureMessage>) =>
 		dead !== undefined && message.attempts > dead.retries;
+	/** A message read, with what it is likely to ask: ready to be begun. */
+	interface Ready {
+		message: Message<CaptureMessage>;
+		body: Stored;
+		taken: CapturedBatch;
+		/** Its address's key among those held back, where it has one. */
+		key: string | null;
+		asks: number;
+	}
 	// A slice's messages at once, sharing what a batch can share between them.
 	const ingestSlice = async (messages: readonly Message<CaptureMessage>[]): Promise<void> => {
-		const people = new PersonGathering(options.deps.people, messages.length);
 		const shared: EdgeOptions = {
 			...options,
 			batch: {},
@@ -537,10 +629,14 @@ export async function consumeIngest(
 			if (!hooks.late || now() - received <= STORED_LATE_MS) return undefined;
 			const hour = Math.floor(received / HOUR_MS) * HOUR_MS;
 			let mark = marks.get(hour);
-			if (!mark) marks.set(hour, (mark = hooks.late(hour)));
+			if (!mark) {
+				calls?.allowance.spend(1);
+				marks.set(hour, (mark = hooks.late(hour)));
+			}
 			return mark;
 		};
-		const ingestMessage = async (message: Message<CaptureMessage>, index: number) => {
+		// A message read and made ready, or dealt with where it is not to be ingested: null.
+		const ready = async (message: Message<CaptureMessage>): Promise<Ready | null> => {
 			let body: Stored | null = null;
 			try {
 				// Sent again, and delivered past its days (its queue held it meanwhile): not stored now.
@@ -549,9 +645,10 @@ export async function consumeIngest(
 					message.ack();
 					const spilled = "spilled" in message.body ? message.body.spilled : null;
 					if (spilled && spills) await spills.delete(spilled).catch(() => {});
-					return;
+					return null;
 				}
 				try {
+					if ("spilled" in message.body) calls?.allowance.spend(1);
 					body = await batchOf(message.body, spills);
 				} catch (error) {
 					if (!(error instanceof SyntaxError)) throw error;
@@ -559,13 +656,13 @@ export async function consumeIngest(
 					const key = "spilled" in message.body ? message.body.spilled : null;
 					const raw = key && spills ? ((await spills.get(key)) ?? undefined) : undefined;
 					await buryOrRetry(message, null, { step: "spill", error, raw });
-					return;
+					return null;
 				}
 				if (!body) {
 					// Read, ingested and deleted by an earlier delivery, whose acknowledgement was lost.
 					console.warn("ingest queue: a spilled batch is gone", message.id);
 					message.ack();
-					return;
+					return null;
 				}
 				const taken = captured(body);
 				// Its address past its limit by what its events carry: not now.
@@ -573,12 +670,52 @@ export async function consumeIngest(
 				const key =
 					address === null ? null : `${payloadToken(taken.payload) ?? ""}\u0000${address}`;
 				if (key !== null && (heldBack.get(key) ?? 0) > now()) {
-					if (!lastTry(message)) return message.retry({ delaySeconds: RATE_PERIOD_SECONDS });
+					if (!lastTry(message)) {
+						message.retry({ delaySeconds: RATE_PERIOD_SECONDS });
+						return null;
+					}
 					const error = new Error("its address is past its rate limit by what its events carry");
 					error.name = "RateLimited";
 					await buryOrRetry(message, body, { step: "ingest", error });
-					return;
+					return null;
 				}
+				const asks = calls ? await likelyCalls(taken, options.deps, "spilled" in message.body) : 0;
+				return { message, body, taken, key, asks };
+			} catch (error) {
+				console.error("ingest queue: ingest failed:", said(error), error);
+				if (lastTry(message) && body) await buryOrRetry(message, body, { step: "ingest", error });
+				else retry(message);
+				return null;
+			}
+		};
+		// Which are begun, once every one is read: in the slice's order, the most tried
+		// first. What one is likely to ask, with what those begun before it are, past
+		// what the invocation has for them, or past what it has left: left whole to
+		// another, a try of its own, backing off. The first is always begun, so a batch
+		// moves.
+		const begins: Ready[] = [];
+		for (const one of await Promise.all(messages.map(ready))) {
+			if (!one) continue;
+			if (calls) {
+				const fits = likely + one.asks <= room && calls.allowance.left - one.asks >= calls.keep;
+				if (begun > 0 && !fits) {
+					if (!lastTry(one.message)) {
+						retry(one.message);
+						continue;
+					}
+					const error = new Error("its invocation had too few subrequests left to begin it");
+					error.name = "NoCalls";
+					await buryOrRetry(one.message, one.body, { step: "ingest", error });
+					continue;
+				}
+				likely += one.asks;
+			}
+			begun++;
+			begins.push(one);
+		}
+		const people = new PersonGathering(options.deps.people, begins.length);
+		const ingestReady = async ({ message, body, taken, key }: Ready, index: number) => {
+			try {
 				const result = await ingestCaptured(taken, {
 					...shared,
 					deps: { ...shared.deps, people: people.of(index) },
@@ -594,9 +731,12 @@ export async function consumeIngest(
 					return;
 				}
 				if (result.again.length > 0) {
-					// Queued again where the message stored something; where it stored
-					// nothing, or there is nowhere to queue them, it comes again whole.
-					if (!hooks.again || result.accepted === 0) {
+					// Queued again where the message got somewhere, an event stored or a
+					// `$$heatmap`'s points sent, which coming again whole would send again;
+					// where it got nowhere, or there is nowhere to queue them, it comes
+					// again whole.
+					const moved = result.accepted > 0 || result.heatmap_bytes > 0;
+					if (!hooks.again || !moved) {
 						if (!lastTry(message)) return retry(message);
 						const error = new Error(
 							`${result.again.length} events carry more than there was room for`,
@@ -605,6 +745,7 @@ export async function consumeIngest(
 						await buryOrRetry(message, body, { step: "ingest", error });
 						return;
 					}
+					calls?.allowance.spend(1);
 					await hooks.again(
 						{ ...taken, payload: { ...taken.payload, events: result.again, bytes: 0 } },
 						message.body.replayed,
@@ -634,16 +775,21 @@ export async function consumeIngest(
 				}
 				console.error("ingest queue: ingest failed:", said(error), error);
 				// What it stored before it failed may be late too: marked where that can be.
-				if (body) await storedLate(body.received)?.catch(() => {});
-				if (lastTry(message) && body) await buryOrRetry(message, body, { step: "ingest", error });
+				await storedLate(body.received)?.catch(() => {});
+				if (lastTry(message)) await buryOrRetry(message, body, { step: "ingest", error });
 				else retry(message);
 			} finally {
 				people.done(index);
 			}
 		};
-		await Promise.all(messages.map(ingestMessage));
+		await Promise.all(begins.map(ingestReady));
 	};
+	// Where which are begun is decided, the most tried first, and then as they were
+	// delivered: one left before goes ahead of those that have not been.
+	const ordered = calls
+		? [...batch.messages].sort((a, b) => b.attempts - a.attempts)
+		: batch.messages;
 	// One slice after another, each done, and what it held let go, before the next is read.
-	for (const messages of slicesOf(batch.messages)) await ingestSlice(messages);
+	for (const messages of slicesOf(ordered)) await ingestSlice(messages);
 	if (counted && metrics) counted.flush(metrics);
 }

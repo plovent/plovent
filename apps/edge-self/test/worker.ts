@@ -63,6 +63,7 @@ export class TestLabBufferDO extends LabBufferObject {
 			again: [],
 			advances: false,
 			stamped_bytes: 0,
+			heatmap_bytes: 0,
 			outcomes,
 		};
 	}

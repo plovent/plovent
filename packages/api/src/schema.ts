@@ -5310,7 +5310,7 @@ export const IngestionWarnings = v.object({
 				type: v.pipe(
 					v.string(),
 					v.description(
-						"PostHog's type: `person_properties_size_violation`, its cookieless mode's `cookieless_*`; or Plovent's `person_tally_size_violation`, its counterpart for a realtime cohort's count, `batch_dead_lettered`, a batch the ingest queue gave up on, kept and sent again by the hourly cron, and `budget_reached` and `budget_projected`, a project's month past a share of its budget or on pace to pass it",
+						"PostHog's type: `person_properties_size_violation`, its cookieless mode's `cookieless_*`; or Plovent's `person_tally_size_violation`, its counterpart for a realtime cohort's count, `rejecting_heatmap_data_over_limit`, a heatmap's points left out past what an event or its request may carry, `batch_dead_lettered`, a batch the ingest queue gave up on, kept and sent again by the hourly cron, and `budget_reached` and `budget_projected`, a project's month past a share of its budget or on pace to pass it",
 					),
 				),
 				lastSeen: v.pipe(v.string(), v.description("Its newest warning's time")),

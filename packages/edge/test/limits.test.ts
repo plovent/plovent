@@ -416,6 +416,58 @@ describe("a request over its rate limit", () => {
 		expect(held.counts.get("c:p:203.0.113.7#0")).toBe(2);
 	});
 
+	it("charges an address the rows its heatmap points make, as it does its events' persons", async () => {
+		const held = binding();
+		const rows: unknown[] = [];
+		const options = {
+			deps: {
+				...deps({ tenant: { heatmaps_opt_in: true } }),
+				heatmaps: { emit: async (given: unknown[]) => void rows.push(...given) },
+			},
+			limits: rateLimits(held, { project: false, client: 100, random: () => 0 }),
+		};
+		const points = (url: string, count: number) =>
+			new Request(`${ORIGIN}/batch/`, {
+				method: "POST",
+				headers: { "cf-connecting-ip": "203.0.113.7" },
+				body: JSON.stringify({
+					api_key: TOKEN,
+					batch: [
+						{
+							event: "$$heatmap",
+							distinct_id: "visitor",
+							properties: {
+								$session_id: "session",
+								$viewport_width: 1280,
+								$viewport_height: 720,
+								$heatmap_data: {
+									[url]: Array.from({ length: count }, (_, i) => ({
+										x: i,
+										y: i,
+										target_fixed: false,
+										type: "click",
+									})),
+								},
+							},
+						},
+					],
+				}),
+			});
+		// A page's own: thirty points under its URL, some 9 KB of rows. The request's one count.
+		expect((await handleRequest(points("https://shop.example/pricing", 30), options)).status).toBe(
+			200,
+		);
+		expect(rows).toHaveLength(30);
+		expect(held.counts.get("c:p:203.0.113.7#0")).toBe(1);
+		// Five hundred points under 4 KB of a URL: 2 MB of rows from 25 KB of request. Nine counts, less its one.
+		const long = `https://shop.example/${"p".repeat(4_000 - 21)}`;
+		expect((await handleRequest(points(long, 500), options)).status).toBe(200);
+		expect(rows).toHaveLength(530);
+		const each = 4_000 + "visitor".length + "session".length + "click".length + 250;
+		expect(Math.ceil((500 * each) / ROW_BYTES_PER_UNIT)).toBe(9);
+		expect(held.counts.get("c:p:203.0.113.7#0")).toBe(1 + 1 + 8);
+	});
+
 	it("is not counted where the token names no project, which is refused as before", async () => {
 		const held = binding(0);
 		const limits = rateLimits(held, { project: 100, client: 100 });

@@ -2025,6 +2025,72 @@ describe("error tracking: `$exception` events", () => {
 	});
 });
 
+describe("an exception handed back to come again", () => {
+	const exception = (uuid: string, properties: Record<string, unknown>) => ({
+		event: "$exception",
+		uuid,
+		properties: { distinct_id: "u", ...properties },
+	});
+
+	it("keeps what its link set off for when it returns: held, then sent once it is stored, never let go", async () => {
+		const ctx = deps();
+		const told = (uuid: string) => ({
+			event: "$error_tracking_issue_created",
+			uuid,
+			distinct_id: `issue-${uuid}`,
+			timestamp: "2026-09-17T11:59:00.000Z",
+			properties: {},
+		});
+		// As error tracking answers: what a link set off the first time, and the
+		// retry of an exception it holds a notice for with that again.
+		const linked = new Set<string>();
+		const holding = new Map<string, ReturnType<typeof told>[]>();
+		ctx.deps.exceptions = {
+			process: async (_project, events) =>
+				events.map((one) => {
+					const first = !linked.has(one.uuid);
+					linked.add(one.uuid);
+					const lifecycle = first ? [told(`n-${one.uuid}`)] : (holding.get(one.uuid) ?? []);
+					return { kind: "processed" as const, properties: one.properties, lifecycle };
+				}),
+		};
+		const sent: string[] = [];
+		const gone: string[] = [];
+		ctx.deps.issueEvents = {
+			dispatch: (_project, events) => {
+				for (const one of events) holding.delete(one.uuid.slice(2));
+				sent.push(...events.map((one) => one.uuid));
+			},
+			hold: (_project, some) => {
+				for (const { exception, events } of some) {
+					holding.set(exception, events as ReturnType<typeof told>[]);
+				}
+			},
+			letGo: (_project, events) => void gone.push(...events.map((one) => one.uuid)),
+		};
+		// Its visitor's person not asked for this time, the invocation out of calls.
+		const real = ctx.people.process.bind(ctx.people);
+		let asked = false;
+		ctx.people.process = async (project, distinctId, steps) =>
+			asked ? real(project, distinctId, steps) : { results: [], cached: false, later: true };
+		const first = await ingest(payload([exception("e-1", { $exception_list: [] })]), ctx.deps);
+		expect(first).toMatchObject({ accepted: 0, too_many: 1 });
+		expect(first.outcomes.get("e-1")).toBe("too_many");
+		// Held under the exception it comes again as, and nothing said or let go yet.
+		expect([...holding.keys()]).toEqual(["e-1"]);
+		expect(first.again.map((wire) => wire.uuid)).toEqual(["e-1"]);
+		expect(sent).toEqual([]);
+		expect(gone).toEqual([]);
+		// It comes again: stored, and what was held is sent, once.
+		asked = true;
+		const second = await ingest(payload(first.again), ctx.deps);
+		expect(second).toMatchObject({ accepted: 1, too_many: 0 });
+		expect(sent).toEqual(["n-e-1"]);
+		expect(gone).toEqual([]);
+		expect(holding.size).toBe(0);
+	});
+});
+
 describe("the deduplicator", () => {
 	const withUuid = (uuid: string, event: ReturnType<typeof plain>) => ({ ...event, uuid });
 
@@ -2363,5 +2429,158 @@ describe("the browser, system and device Plovent's browser client leaves to the 
 			ctx.deps,
 		);
 		expect(ctx.emitted[0]).toMatchObject({ browser: "Safari", os: "iOS" });
+	});
+});
+
+describe("an event whose name holds a NUL", () => {
+	it("is stored, counted, claimed and handed on under the name with U+FFFD in its place, so it can be asked for by it", async () => {
+		const ctx = deps();
+		const claimed: unknown[] = [];
+		const rolled: RollupRow[] = [];
+		const tallied: string[] = [];
+		const dispatched: string[] = [];
+		ctx.deps.dedupe = {
+			claim: async (_tenant, events) => {
+				claimed.push(...events.map((event) => event.event));
+				return { copies: new Set<number>(), settle: async () => {} };
+			},
+		};
+		ctx.deps.rollup = { emit: async (rows) => void rolled.push(...rows) };
+		ctx.deps.tallies = { count: (_project, events) => tallied.push(...events.map((e) => e.event)) };
+		ctx.deps.destinations = {
+			dispatch: (_project, events) => dispatched.push(...events.map((e) => e.event)),
+		};
+		const sent = [plain("sign\0up", "u"), plain("signup", "u"), plain("\0", "u")];
+		const result = await ingest(payload(sent), ctx.deps);
+		expect(result).toMatchObject({ accepted: 3, dropped: 0 });
+		const names = ["sign\uFFFDup", "signup", "\uFFFD"];
+		expect(ctx.emitted.map((event) => event.event)).toEqual(names);
+		expect(claimed).toEqual(names);
+		expect(tallied).toEqual(names);
+		expect(dispatched).toEqual(names);
+		expect(rolled.map((row) => row.event).sort()).toEqual([...names].sort());
+		// No name anywhere it went holds one; what was sent is not changed.
+		expect([...claimed, ...tallied, ...dispatched].join("")).not.toContain("\0");
+		expect(sent[0]?.event).toBe("sign\0up");
+	});
+
+	it("is the one event it would be without it: an identity event's name with one is no identity event", async () => {
+		const ctx = deps();
+		await ingest(payload([plain("$identify\0", "u", { $anon_distinct_id: "anon" })]), ctx.deps);
+		expect(ctx.emitted.map((event) => event.event)).toEqual(["$identify\uFFFD"]);
+		expect(ctx.people.calls.flatMap((call) => call.steps.map((step) => step.merge))).toEqual([
+			null,
+		]);
+	});
+});
+
+describe("an invocation that counts its subrequests", () => {
+	/** What it has left, as `@plovent/person`'s `Allowance` keeps it. */
+	const allowance = (left: number) => ({
+		left,
+		take(n: number) {
+			if (n > this.left) return false;
+			this.left -= n;
+			return true;
+		},
+		spend(n: number) {
+			this.left = Math.max(0, this.left - n);
+		},
+	});
+	const uuid = (n: number) => `0199a1b2-0000-7000-8000-${String(n).padStart(12, "0")}`;
+
+	it("takes the deduplicator's calls before it claims, and leaves a request it cannot claim whole", async () => {
+		const ctx = deps();
+		const claimed: number[] = [];
+		ctx.deps.dedupe = {
+			// Two an object it asks, here one a visitor: the claim and its settling.
+			cost: (_tenant, events) => 2 * new Set(events.map((e) => e.properties?.distinct_id)).size,
+			claim: async (_tenant, events) => {
+				claimed.push(events.length);
+				return { copies: new Set<number>(), settle: async () => {} };
+			},
+		};
+		const sent = [0, 1, 2].map((n) => ({ ...plain("viewed", `v${n}`), uuid: uuid(n) }));
+		// Six calls to claim three visitors, and ten kept: with sixteen left, taken and stored.
+		const calls = { allowance: allowance(16), keep: 10 };
+		ctx.deps.calls = calls;
+		expect(await ingest(payload(sent), ctx.deps)).toMatchObject({ accepted: 3, too_many: 0 });
+		expect(claimed).toEqual([3]);
+		expect(calls.allowance.left).toBe(10);
+		// A call short: nothing claimed, nothing asked of a person, nothing stored, all handed back.
+		const short = { allowance: allowance(15), keep: 10 };
+		ctx.deps.calls = short;
+		const again = [3, 4, 5].map((n) => ({ ...plain("viewed", `w${n}`), uuid: uuid(n) }));
+		const touched = ctx.people.touches;
+		const left = await ingest(payload(again), ctx.deps);
+		expect(left).toMatchObject({ accepted: 0, too_many: 3, unsent: 0, dropped: 0 });
+		expect(left.again).toEqual(again);
+		expect([3, 4, 5].map((n) => left.outcomes.get(uuid(n)))).toEqual([
+			"too_many",
+			"too_many",
+			"too_many",
+		]);
+		expect(claimed).toEqual([3]);
+		expect(ctx.people.touches).toBe(touched);
+		expect(ctx.emitted).toHaveLength(3);
+		expect(short.allowance.left).toBe(15);
+		expect(ctx.usage).toHaveLength(1);
+	});
+
+	it("stores no event whose person it had no calls left to ask, and stores the rest", async () => {
+		const ctx = deps();
+		// The layer's answer for a visitor it could not ask: no results, to come again.
+		const real = ctx.people.process.bind(ctx.people);
+		ctx.people.process = async (project, distinctId, steps) =>
+			distinctId === "unasked"
+				? { results: [], cached: false, later: true }
+				: real(project, distinctId, steps);
+		const lookup = ctx.people.lookup.bind(ctx.people);
+		ctx.people.lookup = async (project, distinctId) =>
+			distinctId === "unread"
+				? { person_id: "", properties: {}, created_at: 0, later: true }
+				: lookup(project, distinctId);
+		const sent = [
+			{ ...plain("viewed", "asked"), uuid: uuid(0) },
+			{ ...plain("viewed", "unasked"), uuid: uuid(1) },
+			{ ...plain("clicked", "unasked"), uuid: uuid(2) },
+			{ ...plain("viewed", "unread", { $process_person_profile: false }), uuid: uuid(3) },
+			{ ...plain("viewed", "anon", { $process_person_profile: false }), uuid: uuid(4) },
+		];
+		const result = await ingest(payload(sent), ctx.deps);
+		expect(result).toMatchObject({ accepted: 2, too_many: 3 });
+		expect(ctx.emitted.map((event) => event.distinct_id)).toEqual(["asked", "anon"]);
+		// In their order, as they came: sent again, they are asked for again.
+		expect(result.again).toEqual([sent[1], sent[2], sent[3]]);
+		// Never stored as no one's: the one not looked up has no person id to be stored under.
+		expect(ctx.emitted.some((event) => event.person_id === "")).toBe(false);
+		// Nor counted as answered from cache, or as a visitor going without a person: only
+		// the one that was looked up is.
+		expect(result).toMatchObject({ cache_hits: 0, personless: 1 });
+	});
+
+	it("takes a call for each group it writes, and leaves the event of one it has none for", async () => {
+		const ctx = deps();
+		const written: string[] = [];
+		ctx.deps.groups = {
+			identify: async (_project, _type, key) => void written.push(key),
+		} as IngestDeps["groups"];
+		const group = (key: string, n: number) => ({
+			event: "$groupidentify",
+			uuid: uuid(n),
+			properties: {
+				distinct_id: "u",
+				$group_type: "company",
+				$group_key: key,
+				$group_set: { plan: "pro" },
+			},
+		});
+		ctx.deps.calls = { allowance: allowance(11), keep: 10 };
+		const sent = [group("acme", 0), group("globex", 1), { ...plain("viewed", "u"), uuid: uuid(2) }];
+		const result = await ingest(payload(sent), ctx.deps);
+		expect(written).toEqual(["acme"]);
+		expect(result).toMatchObject({ accepted: 2, too_many: 1 });
+		expect(result.again).toEqual([sent[1]]);
+		expect(ctx.emitted.map((event) => event.event)).toEqual(["$groupidentify", "viewed"]);
 	});
 });

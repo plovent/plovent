@@ -294,9 +294,13 @@ export class PersonGathering {
 							);
 						}
 						const outcome = await this.within(piece);
-						if (outcome.over !== undefined) {
-							// No room for its person: nor are the pieces after it written before it.
-							const over = { results: [], cached: false, over: outcome.over };
+						if (outcome.over !== undefined || outcome.later) {
+							// No room for its person, or no calls left to ask them: nor are
+							// the pieces after it written before it.
+							const over: PersonOutcome =
+								outcome.over === undefined
+									? { results: [], cached: false, later: true }
+									: { results: [], cached: false, over: outcome.over };
 							const parts = pieces.slice(index).flatMap((left) => left.parts);
 							for (const part of parts) part.asked.outcomes[part.slot] = over;
 							this.settle(parts, null);
@@ -343,7 +347,8 @@ export class PersonGathering {
 				throw error;
 			}
 			this.release(allow, outcome.over === undefined ? (outcome.bytes ?? 0) : 0);
-			if (outcome.over === undefined || asks >= PERSON_ASKS) return outcome;
+			// Out of calls to ask with is no matter of room: asked again in another invocation.
+			if (outcome.over === undefined || outcome.later || asks >= PERSON_ASKS) return outcome;
 			const rest = this.budget - this.spare - this.held - this.reserved;
 			allow = Math.max(outcome.over, asks + 1 < PERSON_ASKS ? allow * 2 : rest);
 		}
@@ -409,7 +414,7 @@ export class PersonGathering {
 				throw error;
 			}
 			this.release(allow, person?.over === undefined ? (person?.bytes ?? 0) : 0);
-			if (person?.over === undefined || asks >= PERSON_ASKS) return person;
+			if (person?.over === undefined || person.later || asks >= PERSON_ASKS) return person;
 			if (!(await this.room(person.over, true))) return person;
 			allow = person.over;
 		}

@@ -17,6 +17,8 @@ import {
 	groupKeyOf,
 	type HeatmapRow,
 	IDENTITY_EVENTS,
+	ingestionWarning,
+	IngestionWarningLimiter,
 	isGroupSet,
 	isUnlinked,
 	NO_PERSON_ID,
@@ -39,10 +41,17 @@ import {
 	type WireEvent,
 	type WirePayload,
 	withBrowserNamed,
+	withNameAskable,
 	withoutPersonProcessing,
 	withoutPersonUpdates,
 } from "@plovent/wire-posthog";
-import { carriesHeatmapData, heatmapRows, withoutHeatmapData } from "./heatmaps.ts";
+import {
+	carriesHeatmapData,
+	HEATMAP_ROWS_MAX_BYTES,
+	type HeatmapWarning,
+	heatmapRows,
+	withoutHeatmapData,
+} from "./heatmaps.ts";
 import { personIdFor } from "./identity.ts";
 import { PERSON_WAIT_MS, PersonGathering } from "./person-gathering.ts";
 import { keepsEvent, sampleOf, UNSAMPLED_EVENTS } from "./sampling.ts";
@@ -73,6 +82,9 @@ export const STAMPED_MAX_BYTES = 8_000_000;
 
 /** posthog-js's heatmap points: PostHog's taxonomy's internal carrier, never an event. */
 const HEATMAP_EVENT = "$$heatmap";
+
+/** Warnings an isolate has produced, an hour a project and type: PostHog's limiter. */
+const warned = new IngestionWarningLimiter();
 
 /**
  * A personless event whose distinct id already had a person, created longer
@@ -137,6 +149,8 @@ export interface IngestResult {
 	advances: boolean;
 	/** The bytes of their persons the events sent to the sink carry between them. */
 	stamped_bytes: number;
+	/** What the heatmap points kept take as rows (`heatmapRowBytes`): none where none were sent on. */
+	heatmap_bytes: number;
 	/** Each event's fate, by its uuid: for protocols that answer per event. */
 	outcomes: Map<string, EventOutcome>;
 	/** Where the batch's time went, for a `Server-Timing` header (EdgeOptions.serverTiming). */
@@ -185,7 +199,8 @@ export class IngestError extends Error {
  * exceptions are stored as sent, as before it existed: their issues are
  * lost, never the events. PostHog's pipeline also takes `$set` and
  * `$set_once` off them, which person processing never reads for an
- * exception.
+ * exception. Each is a copy of what came, one sent without a uuid given
+ * one: `replaced` is told of each, for what is kept by the event itself.
  */
 async function withExceptionsProcessed(
 	wires: readonly WireEvent[],
@@ -194,6 +209,7 @@ async function withExceptionsProcessed(
 	context: Parameters<typeof normalize>[1],
 	outcomes: Map<string, EventOutcome>,
 	lifecycle: Map<string, IssueLifecycleEvent[]>,
+	replaced?: (from: WireEvent, to: WireEvent) => void,
 ): Promise<WireEvent[]> {
 	const processor = deps.exceptions;
 	const out = [...wires];
@@ -205,6 +221,7 @@ async function withExceptionsProcessed(
 			typeof wire.uuid === "string" && wire.uuid !== "" ? wire.uuid : crypto.randomUUID();
 		const named = { ...wire, uuid };
 		out[index] = named;
+		replaced?.(wire, named);
 		places.push(index);
 		const read = normalize(named, context, true);
 		return [
@@ -237,7 +254,9 @@ async function withExceptionsProcessed(
 			lifecycle.set(wire.uuid as string, [...result.lifecycle]);
 		}
 		const { $set: _set, $set_once: _setOnce, ...properties } = result.properties;
-		out[index] = { ...wire, properties };
+		const made = { ...wire, properties };
+		out[index] = made;
+		replaced?.(wire, made);
 	}
 	return out.filter((_, index) => !dropped.has(index));
 }
@@ -247,8 +266,10 @@ async function withExceptionsProcessed(
  * destinations once the sink has answered for the exception (the urgent
  * errors path's step 4): sent where it was stored, so no alert names an
  * event the table never holds; held for the retry where the sink did not
- * take it; let go where it never can be stored. One whose outcome nothing
- * says is sent, as before.
+ * take it, or where it was handed back to come again (`too_many`), since
+ * the retry's link is one made before and sets nothing off again; let go
+ * where it never can be stored. One whose outcome nothing says is sent, as
+ * before.
  */
 function dispatchLifecycle(
 	deps: IngestDeps,
@@ -263,13 +284,22 @@ function dispatchLifecycle(
 	const gone: IssueLifecycleEvent[] = [];
 	for (const [exception, events] of lifecycle) {
 		const outcome = outcomes.get(exception);
-		if (outcome === "unsent") held.push({ exception, events });
+		if (outcome === "unsent" || outcome === "too_many") held.push({ exception, events });
 		else if (outcome === undefined || outcome === "stored") send.push(...events);
 		else gone.push(...events);
 	}
 	if (send.length > 0) dispatcher.dispatch(projectId, send);
 	if (held.length > 0) dispatcher.hold(projectId, held);
 	if (gone.length > 0) dispatcher.letGo(projectId, gone);
+}
+
+/**
+ * Takes `n` of the invocation's subrequests where it has them to spare, more
+ * than it keeps (`IngestDeps.calls`): always, where it counts none.
+ */
+function takes(calls: IngestDeps["calls"], n: number): boolean {
+	if (!calls) return true;
+	return calls.allowance.left - n >= calls.keep && calls.allowance.take(n);
 }
 
 /** The project token a payload is sent under: its envelope's, else its first event's. */
@@ -305,6 +335,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 			again: [],
 			advances: false,
 			stamped_bytes: 0,
+			heatmap_bytes: 0,
 			outcomes: new Map(),
 		};
 	}
@@ -323,10 +354,13 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 	// had asked for no person, before anything else looks at it — PostHog
 	// applies the same rewrite in preprocessing.
 	const optedOut = tenant.person_processing_opt_out === true;
-	// The browser, system and device Plovent's browser client leaves to the
-	// deployment, named from its user agent and hints before anything reads the
-	// event: cookieless mode removes the user agent once it has hashed it.
-	const named = payload.events.map(withBrowserNamed);
+	// An event's name without a NUL, here and nowhere after: every event stored
+	// comes through this, whatever sent it, and nothing before this keeps a
+	// name. Then the browser, system and device Plovent's browser client leaves
+	// to the deployment, named from its user agent and hints before anything
+	// reads the event: cookieless mode removes the user agent once it has
+	// hashed it.
+	const named = payload.events.map((wire) => withBrowserNamed(withNameAskable(wire)));
 	const given = optedOut ? named.map(withoutPersonProcessing) : named;
 	const stepOptions = { lastSeen: tenant.person_last_seen_at_enabled === true };
 
@@ -391,6 +425,33 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 	// (`Deduplicator`): dropped before anything is made of it, and the client
 	// told it was taken, as it was. After cookieless mode, whose daily hash is
 	// the distinct id the deduplicator keys a visitor by.
+	// Its calls taken before any is made, where the invocation counts its
+	// subrequests: without them nothing of the request is stored, and it comes
+	// again whole, rather than be stored unclaimed and stored again.
+	const claims = deps.calls && deps.dedupe?.cost ? deps.dedupe.cost(tenant, admitted) : 0;
+	if (claims > 0 && !takes(deps.calls, claims)) {
+		for (const wire of payload.events) {
+			if (typeof wire.uuid === "string" && wire.uuid !== "") outcomes.set(wire.uuid, "too_many");
+		}
+		return {
+			accepted: 0,
+			rejected: 0,
+			dropped: 0,
+			do_touches: people.touches - touchesBefore,
+			cache_hits: 0,
+			duplicates: 0,
+			personless: 0,
+			over_limit: false,
+			unsent: 0,
+			too_big: 0,
+			too_many: payload.events.length,
+			again: [...payload.events],
+			advances: false,
+			stamped_bytes: 0,
+			heatmap_bytes: 0,
+			outcomes,
+		};
+	}
 	const claiming = performance.now();
 	const claim = await claimOf(admitted, deps, tenant);
 	const dedupeMs = performance.now() - claiming;
@@ -409,38 +470,97 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 	// Heatmaps (`heatmaps.ts`): a `$$heatmap` is points, never an event, and
 	// any other event is stored without the points it carries, as PostHog's
 	// capture splits them off. The points, and page views' scroll depths, are
-	// kept where the project has heatmaps on and the deployment their table.
+	// kept where the project has heatmaps on and the deployment their table:
+	// a `$$heatmap`'s as it is read, an event's once the event is stored
+	// (`carried`), so one handed back to come again has its points sent, and
+	// counted, the once it is stored.
 	const keepsHeatmaps = tenant.heatmaps_opt_in === true && deps.heatmaps !== undefined;
 	const points: HeatmapRow[] = [];
+	// What the `$$heatmap`s' rows take; and with the events', what the request's
+	// are held to between them (`HEATMAP_ROWS_MAX_BYTES`).
+	let ownBytes = 0;
+	let pointsBytes = 0;
+	// Each other event's rows, and the points taken off it, to hand back with:
+	// by the event itself as it goes on, which error tracking alone replaces
+	// (`rekeyed`), since two may come under one uuid and one under none.
+	const carried = new Map<WireEvent, { rows: HeatmapRow[]; bytes: number }>();
+	const taken = new Map<WireEvent, unknown>();
+	const rekeyed = (from: WireEvent, to: WireEvent): void => {
+		const rows = carried.get(from);
+		if (rows) {
+			carried.delete(from);
+			carried.set(to, rows);
+		}
+		if (taken.has(from)) {
+			taken.set(to, taken.get(from));
+			taken.delete(from);
+		}
+	};
+	// Its events whose points were cut, for that or for `HEATMAP_POINTS_MAX`.
+	const cut: HeatmapWarning[] = [];
 	const wireEvents: WireEvent[] = [];
 	for (const wire of fresh) {
 		const properties = asRecord(wire.properties);
 		const isPoints = wire.event === HEATMAP_EVENT;
+		const stripped = isPoints ? wire : withoutHeatmapData(wire);
 		let kept = false;
 		if (keepsHeatmaps && (isPoints || carriesHeatmapData(properties))) {
 			const read = normalize(wire, context, true);
-			const extracted = heatmapRows({
-				project_id: tenant.project_id,
-				distinct_id: read.distinct_id,
-				timestamp: read.timestamp,
-				event_id: read.event_id,
-				properties,
-			});
+			const extracted = heatmapRows(
+				{
+					project_id: tenant.project_id,
+					distinct_id: read.distinct_id,
+					timestamp: read.timestamp,
+					event_id: read.event_id,
+					properties,
+				},
+				HEATMAP_ROWS_MAX_BYTES - pointsBytes,
+			);
 			if ("rows" in extracted) {
+				pointsBytes += extracted.bytes;
 				// Each point stands for as many as its event does: its visitor's, kept one in `sample`.
 				if (sample > 1 && !(typeof wire.event === "string" && UNSAMPLED_EVENTS.has(wire.event))) {
 					for (const row of extracted.rows) row.sample_interval = sample;
 				}
-				// One at a time: spread, an event's points are as many arguments to one
-				// call, and past some 120,000 of them the call throws.
-				for (const row of extracted.rows) points.push(row);
-				for (const warning of extracted.warnings) console.warn("heatmap data left out", warning);
+				if (isPoints) {
+					ownBytes += extracted.bytes;
+					// One at a time: spread, an event's points are as many arguments to one
+					// call, and past some 120,000 of them the call throws.
+					for (const row of extracted.rows) points.push(row);
+				} else if (extracted.rows.length > 0) {
+					carried.set(stripped, { rows: extracted.rows, bytes: extracted.bytes });
+				}
+				for (const warning of extracted.warnings) {
+					if (warning.type === "rejecting_heatmap_data_over_limit") cut.push(warning);
+					else console.warn("heatmap data left out", warning);
+				}
 				kept = true;
 			}
 		}
-		if (!isPoints) wireEvents.push(withoutHeatmapData(wire));
-		else if (!kept) refuse(wire);
+		if (!isPoints) {
+			wireEvents.push(stripped);
+			if (stripped !== wire) taken.set(stripped, properties.$heatmap_data);
+		} else if (!kept) refuse(wire);
 		else if (typeof wire.uuid === "string" && wire.uuid !== "") outcomes.set(wire.uuid, "stored");
+	}
+	// Points left out past what an event or the request may carry (API.md
+	// §5.17): said once an hour a project from each isolate, as PostHog's
+	// limiter says a warning that keeps happening, in the log and where the
+	// deployment keeps ingestion warnings (§4.7). The first event's, and how
+	// many of the request's were cut.
+	const first = cut[0];
+	if (first && warned.admit(`${tenant.project_id}\u0000${first.type}`, Date.now())) {
+		const fields = { ...first.details, events: cut.length };
+		console.warn("heatmap data left out", { type: first.type, details: fields });
+		deps.warn?.(tenant.project_id, [
+			ingestionWarning(
+				"rejecting_heatmap_data_over_limit",
+				fields,
+				"ingest",
+				"heatmaps",
+				Date.now(),
+			),
+		]);
 	}
 	let rejected = 0;
 	let dropped = cookieless.dropped.length + erased.dropped.length + sampledOut;
@@ -460,6 +580,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 			context,
 			outcomes,
 			lifecycle,
+			rekeyed,
 		);
 		wireEvents.splice(0, wireEvents.length, ...processed);
 		dropped += before - wireEvents.length;
@@ -489,9 +610,12 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		await inFlight(reads, lookupConcurrency(deps), async (group) => {
 			prefetched.set(group.distinctId, await people.lookup(tenant.project_id, group.distinctId));
 		});
-		// A lookup that touched no object was answered from cache. Concurrency
-		// costs the per-visitor attribution, not the count.
-		cacheHits += reads.length - (people.touches - before);
+		// A lookup that touched no object was answered from cache: but for one not
+		// asked at all, the invocation out of calls (`later`). Concurrency costs
+		// the per-visitor attribution, not the count.
+		let unasked = 0;
+		for (const person of prefetched.values()) if (person?.later) unasked++;
+		cacheHits += reads.length - unasked - (people.touches - before);
 	}
 
 	// Each visitor's events made ready, and the person steps they write, before
@@ -587,16 +711,25 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		return stamp.text;
 	};
 
-	// An event to send again goes as ingest left it, its heat points taken once
-	// already: but one sent cookieless as it came, since what it is hashed from
-	// was stripped of it here, and it is hashed again.
+	// An event to send again goes as ingest left it, with the heat points taken
+	// off it, which are kept only once it is stored: and one sent cookieless
+	// as it came, since what it is hashed from was stripped of it here, and it
+	// is hashed again.
 	const asSent = (wire: WireEvent): WireEvent => {
 		const came =
 			typeof wire.uuid === "string"
 				? payload.events.find((event) => event.uuid === wire.uuid)
 				: undefined;
-		return came && isCookieless(came) ? came : wire;
+		if (came && isCookieless(came)) return came;
+		return taken.has(wire)
+			? {
+					...wire,
+					properties: { ...asRecord(wire.properties), $heatmap_data: taken.get(wire) },
+				}
+			: wire;
 	};
+	// Each event sent to the sink, and what it was read from: for its heat points.
+	const readFrom = new Map<Event, WireEvent>();
 
 	for (const one of planned) {
 		const { group, known, events, personful } = one;
@@ -614,18 +747,27 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 			if (known === undefined) {
 				const before = people.touches;
 				person = await people.lookup(tenant.project_id, distinctId);
-				// A lookup that touched nothing was answered from cache.
-				if (people.touches === before) cacheHits++;
+				// A lookup that touched nothing was answered from cache, where it was answered.
+				if (people.touches === before && !person?.later) cacheHits++;
 			} else {
 				person = known;
 			}
-			personless++;
+			// Not looked up, the invocation out of calls to ask with: whose they
+			// are is not known, so none of them is stored now, nor their visitor
+			// counted as going without a person.
+			if (person?.later) {
+				for (const event of events) tooMany.add(event);
+				person = null;
+			} else {
+				personless++;
+			}
 		} else {
 			const outcome = personOutcomes.get(one) as PersonOutcome;
 			if (outcome.cached) cacheHits++;
 			// More of the visitor's person than the batch had room for
-			// (`PersonGathering`): none of their events is stored now, in their order.
-			const over = outcome.over !== undefined;
+			// (`PersonGathering`), or no calls left to ask them: none of their
+			// events is stored now, in their order.
+			const over = outcome.over !== undefined || outcome.later === true;
 			if (over) for (const event of events) tooMany.add(event);
 			for (const [k, index] of (over ? [] : personful).entries()) {
 				const event = events[index] as Event;
@@ -702,6 +844,13 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 				const groupType = typeof properties.$group_type === "string" ? properties.$group_type : "";
 				const groupKey = groupKeyOf(properties.$group_key);
 				if (deps.groups && !withoutPerson[index] && groupType !== "" && groupKey !== "") {
+					// A call to the group's object, taken first where the invocation counts
+					// its subrequests: without one the event comes again, its group unwritten.
+					if (!takes(deps.calls, 1)) {
+						outcomes.set(event.event_id, "too_many");
+						again.push(asSent(kept[index] as WireEvent));
+						continue;
+					}
 					await deps.groups.identify(
 						tenant.project_id,
 						groupType,
@@ -712,6 +861,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 				}
 			}
 			out.push(event);
+			readFrom.set(event, kept[index] as WireEvent);
 		}
 	}
 
@@ -810,6 +960,21 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 
 	// Heatmap points, off the response path, as the rollup's are: once the
 	// batch is settled, so a batch the client sends again sends them once.
+	// The `$$heatmap`s', and those of the events that were stored: one not
+	// stored now, unsent or handed back, comes again with its points, and they
+	// are sent then. What they take as rows is counted as stored events' is,
+	// below.
+	let heatmapBytes = 0;
+	if (settled && deps.heatmaps) {
+		heatmapBytes = ownBytes;
+		for (const event of stored) {
+			const from = readFrom.get(event);
+			const own = from ? carried.get(from) : undefined;
+			if (!own) continue;
+			heatmapBytes += own.bytes;
+			for (const row of own.rows) points.push(row);
+		}
+	}
 	if (points.length > 0 && settled && deps.heatmaps) {
 		const sending = deps.heatmaps.emit(points).catch((error: unknown) => {
 			console.error("heatmap rows not delivered", error);
@@ -842,8 +1007,9 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		if (named.length > 0) deps.groupTypes.see(tenant.project_id, named);
 	}
 
-	// The stored rows as the stream took them: each event's properties and its person's.
-	let rowBytes = 0;
+	// The stored rows as the stream took them: each event's properties and its
+	// person's, and the heatmap points' rows kept with them.
+	let rowBytes = heatmapBytes;
 	for (const event of stored) {
 		rowBytes += utf8Bytes(event.properties) + (stampedOn.get(event) ?? 0);
 	}
@@ -870,6 +1036,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		again,
 		advances,
 		stamped_bytes: stamped,
+		heatmap_bytes: heatmapBytes,
 		outcomes,
 		timings: { dedupe: dedupeMs, sink: sinkMs, total: performance.now() - started },
 	};

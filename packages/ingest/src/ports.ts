@@ -9,6 +9,7 @@
 import type {
 	Event,
 	HeatmapRow,
+	IngestionWarning,
 	PersonStep,
 	Properties,
 	RecordingRetention,
@@ -195,6 +196,12 @@ export interface PersonRef {
 	 * the layer says: none for one the isolate held already.
 	 */
 	bytes?: number;
+	/**
+	 * Set where the person was not looked up, the invocation having too few
+	 * subrequests left to ask: no one's, with no id, and the event not stored
+	 * now (`too_many`).
+	 */
+	later?: true;
 }
 
 export interface PersonOutcome {
@@ -213,6 +220,12 @@ export interface PersonOutcome {
 	over?: number;
 	/** What the results hold of their persons, as the layer counts it, where it does. */
 	bytes?: number;
+	/**
+	 * Set where the invocation had too few subrequests left to ask the
+	 * events' persons, or to finish a merge it would have begun: no results,
+	 * and the events come again (`too_many`).
+	 */
+	later?: true;
 }
 
 /**
@@ -321,8 +334,9 @@ export interface UsageRecord {
 	do_touches: number;
 	/**
 	 * The stored events' rows as sent to the stream, in bytes: each event's
-	 * properties and its person's as stamped. What the daily quota's bytes
-	 * hold (API.md §3.10).
+	 * properties and its person's as stamped, and the heatmap points kept
+	 * with them (`heatmapRowBytes`). What the daily quota's bytes hold
+	 * (API.md §3.10).
 	 */
 	row_bytes?: number;
 	/** A recording's blocks written (API.md §3.10). */
@@ -454,8 +468,9 @@ export interface IssueLifecycleDispatcher {
 	/** Sent: each set off by an exception the sink stored. */
 	dispatch(projectId: string, events: readonly IssueLifecycleEvent[]): void;
 	/**
-	 * Held for each exception's retry, as the sink did not take it: error
-	 * tracking answers the retry with them again, to be sent once stored.
+	 * Held for each exception's retry, as the sink did not take it or it was
+	 * handed back to come again: error tracking answers the retry with them
+	 * again, to be sent once stored.
 	 */
 	hold(projectId: string, held: readonly HeldIssueEvents[]): void;
 	/** Let go unsent: set off by exceptions that will never be stored. */
@@ -562,6 +577,22 @@ export interface DedupeClaim {
  */
 export interface Deduplicator {
 	claim(tenant: Tenant, events: readonly WireEvent[]): Promise<DedupeClaim>;
+	/**
+	 * The subrequests claiming `events` and settling the claim take between
+	 * them, where it knows: an invocation that counts its own
+	 * (`IngestDeps.calls`) takes them before it claims, and stores nothing of a
+	 * request it cannot claim.
+	 */
+	cost?(tenant: Tenant, events: readonly WireEvent[]): number;
+}
+
+/** What an invocation has left of its subrequests (`@plovent/person`'s `Allowance`). */
+export interface CallsLeft {
+	readonly left: number;
+	/** Takes `n` where they are left, and says so; takes nothing where not. */
+	take(n: number): boolean;
+	/** Counts `n` made whether or not they were left. */
+	spend(n: number): void;
 }
 
 /**
@@ -604,6 +635,21 @@ export interface IngestDeps {
 	erased?: ErasedIds;
 	/** Where error tracking's internal events go, if the deployment runs destinations. */
 	issueEvents?: IssueLifecycleDispatcher;
+	/**
+	 * The invocation's subrequests, where it counts them: an ingest queue's
+	 * consumer, whose batch of messages share one invocation's 10,000 (API.md
+	 * §3.10). The deduplicator's calls and each group's are taken from it
+	 * before they are made, while more than `keep` are left: without them a
+	 * request is left whole, or an event of a group, to come again
+	 * (`too_many`). The person layer spends from the same.
+	 */
+	calls?: { allowance: CallsLeft; keep: number };
+	/**
+	 * Where ingest's own ingestion warnings go (API.md §4.7), off the response
+	 * path: a heatmap's points left out past what an event or its request may
+	 * carry. Without it they are said in the log alone.
+	 */
+	warn?: (project: string, warnings: IngestionWarning[]) => void;
 	meter: Meter;
 	clock: Clock;
 	/** Geo from the Cloudflare request object. Absent in tests and in Node. */

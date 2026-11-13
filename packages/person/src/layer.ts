@@ -96,6 +96,7 @@ import {
 	SNAPSHOTS_MAX_CHARS,
 	type Snapshots,
 } from "./core.ts";
+import { type Calls, CALLS_FLOOR, MERGE_CALLS } from "./subrequests.ts";
 
 /** One identity object, however it is reached. */
 export interface PersonObject {
@@ -156,6 +157,13 @@ export interface PersonCache {
 export interface PersonLayerOptions {
 	objects: PersonObjects;
 	cache?: PersonCache;
+	/**
+	 * The invocation's subrequests, where it counts them (an ingest queue's
+	 * consumer): every object call is spent from it, and none is started with
+	 * fewer than `keep` left. A distinct id's events are then answered `later`,
+	 * nothing of a merge begun, and come again in an invocation with more.
+	 */
+	calls?: Calls;
 }
 
 /** PostHog retries a merge that keeps meeting a changed world, then drops it. */
@@ -232,12 +240,22 @@ interface Room {
 	moved: Set<string>;
 }
 
-/** A call stopped because it would hold more of persons than it may: `chars`, what it would have. */
+/**
+ * A call stopped because it would hold more of persons than it may: `chars`,
+ * what it would have. Or, `later`, because the invocation has too few
+ * subrequests left to ask their objects (`PersonLayerOptions.calls`).
+ */
 class Over extends Error {
 	readonly chars: number;
-	constructor(chars: number) {
-		super("more of a person than the caller has room for");
+	readonly later: boolean;
+	constructor(chars: number, later = false) {
+		super(
+			later
+				? "too few subrequests left to ask a person"
+				: "more of a person than the caller has room for",
+		);
 		this.chars = chars;
+		this.later = later;
 	}
 }
 
@@ -253,10 +271,22 @@ export class PersonLayer implements PersonResolver {
 
 	private readonly objects: PersonObjects;
 	private readonly cache: PersonCache | undefined;
+	private readonly calls: Calls | undefined;
 
 	constructor(options: PersonLayerOptions) {
 		this.objects = options.objects;
 		this.cache = options.cache;
+		this.calls = options.calls;
+	}
+
+	/** Whether the invocation has `n` calls to ask with, past what it keeps: always, where it counts none. */
+	private has(n: number): boolean {
+		return !this.calls || this.calls.allowance.left - n >= this.calls.keep;
+	}
+
+	/** Stops the call (`Over`, `later`) where the invocation has not `n` calls to ask with. */
+	private asks(n: number): void {
+		if (!this.has(n)) throw new Over(0, true);
 	}
 
 	async process(
@@ -280,7 +310,9 @@ export class PersonLayer implements PersonResolver {
 				for (const id of room.moved) this.cache.delete(projectId, id);
 				if (room.held > 0) this.cache.delete(projectId, distinctId);
 			}
-			return { results: [], cached: false, over: error.chars };
+			return error.later
+				? { results: [], cached: false, later: true }
+				: { results: [], cached: false, over: error.chars };
 		}
 	}
 
@@ -325,6 +357,8 @@ export class PersonLayer implements PersonResolver {
 		let pending: PersonStep[] = [];
 
 		const run = async (batch: PersonStep[], markIdentified: boolean, addIds: string[]) => {
+			// A write is a call or two, its person's home and where they live.
+			this.asks(2);
 			const applied = await this.applySteps(
 				projectId,
 				distinctId,
@@ -349,6 +383,8 @@ export class PersonLayer implements PersonResolver {
 			if (pending.length > 0) await run(pending, false, []);
 			pending = [];
 
+			// A merge is never begun without the calls to finish it.
+			this.asks(MERGE_CALLS);
 			// A run of merges of ids with no person into the event's: attached at once.
 			const attachedRun = await this.attachRun(projectId, distinctId, steps, merges, index, room);
 			if (attachedRun) {
@@ -405,6 +441,8 @@ export class PersonLayer implements PersonResolver {
 		const entry = this.cache ? await this.cache.get(projectId, distinctId) : null;
 		if (entry)
 			return entry.person && entry.chars ? { ...entry.person, bytes: entry.chars } : entry.person;
+		// Too few calls left to ask: not known now, and no one's until it is asked again.
+		if (!this.has(2)) return { person_id: "", properties: {}, created_at: 0, later: true };
 		const found = await this.find(projectId, distinctId, allow);
 		// More than the caller has room for: who they are, without their properties, and not cached so.
 		if (found?.over !== undefined) return { ...stored(found.person), over: found.over };
@@ -555,6 +593,8 @@ export class PersonLayer implements PersonResolver {
 		const others = [
 			...new Set(merges.slice(from, end).map((merge) => (merge as MergeRequest).other)),
 		];
+		// A lookup and an attach each, and the write: without the calls for all of it, a merge at a time.
+		if (!this.has(2 * others.length + MERGE_CALLS)) return null;
 		const found = new Map<string, LookupResult>();
 		await eachAtOnce(others, ATTACH_CONCURRENCY, async (other) => {
 			const homeId = await personIdFor(projectId, other);
@@ -786,8 +826,21 @@ export class PersonLayer implements PersonResolver {
 			// target in mergeAway's write; the rest move from the source.
 			const ids = away.source.distinct_ids;
 			const bornHere = away.moved_home?.distinct_id;
-			for (const id of ids) {
+			for (const [at, id] of ids.entries()) {
 				if (id === bornHere && survivor === intoId) continue;
+				// The merge is committed, so its moves spend what the invocation keeps,
+				// down to its floor. Past that the rest stay on the person merged away,
+				// each moved when it is next looked up, and said here.
+				if (this.calls && this.calls.allowance.left <= CALLS_FLOOR) {
+					const left = ids.slice(at).filter((rest) => rest !== bornHere || survivor !== intoId);
+					console.warn("person merge: homes left on the person merged away", {
+						project: projectId,
+						source: sourceId,
+						survivor,
+						left: left.length,
+					});
+					break;
+				}
 				await this.repairHome(projectId, id, id === bornHere ? intoId : sourceId, survivor);
 			}
 
@@ -866,6 +919,7 @@ export class PersonLayer implements PersonResolver {
 	/** Every object call is a billed Durable Object request, so every one is counted. */
 	private object(projectId: string, personId: string): PersonObject {
 		this.touches++;
+		this.calls?.allowance.spend(1);
 		return this.objects(projectId, personId);
 	}
 }

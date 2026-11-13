@@ -19,7 +19,15 @@ export {
 	snapshot,
 } from "./person-ops.ts";
 export type { HeatmapDrop, HeatmapExtract, HeatmapSource, HeatmapWarning } from "./heatmaps.ts";
-export { carriesHeatmapData, heatmapRows, withoutHeatmapData } from "./heatmaps.ts";
+export {
+	carriesHeatmapData,
+	HEATMAP_POINTS_MAX,
+	HEATMAP_ROW_FIXED_BYTES,
+	HEATMAP_ROWS_MAX_BYTES,
+	heatmapRowBytes,
+	heatmapRows,
+	withoutHeatmapData,
+} from "./heatmaps.ts";
 export type { EventOutcome, IngestResult, IngestTimings } from "./pipeline.ts";
 export {
 	groupTypesNamed,
@@ -57,6 +65,7 @@ export type {
 	Clock,
 	CookielessOutcome,
 	CookielessProcessor,
+	CallsLeft,
 	DedupeClaim,
 	Deduplicator,
 	ErasedIds,

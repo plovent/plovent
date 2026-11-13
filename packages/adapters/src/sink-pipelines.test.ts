@@ -1,5 +1,6 @@
-import type { Event } from "@plovent/schema";
-import { describe, expect, it } from "vitest";
+import type { Event, HeatmapRow } from "@plovent/schema";
+import { describe, expect, it, vi } from "vitest";
+import { HEATMAP_SEND_BYTES, type HeatmapRecord, PipelinesHeatmapSink } from "./heatmaps.ts";
 import {
 	chunkRecords,
 	type EventRecord,
@@ -289,5 +290,68 @@ describe("PipelinesSink, for an event too big for any request", () => {
 		expect(sizes).toHaveLength(1);
 		expect(sizes[0]).toBeGreaterThan(4_900_000);
 		expect(sizes[0]).toBeLessThanOrEqual(5_000_000);
+	});
+});
+
+describe("PipelinesHeatmapSink", () => {
+	const row = (url: string, n: number): HeatmapRow => ({
+		project_id: "p",
+		session_id: "session",
+		distinct_id: "visitor",
+		timestamp: Date.parse("2026-11-13T00:00:00Z"),
+		x: n,
+		y: n,
+		scale_factor: 16,
+		viewport_width: 80,
+		viewport_height: 45,
+		pointer_target_fixed: false,
+		current_url: url,
+		type: "click",
+		sample_interval: null,
+	});
+	const sent = () => {
+		const sends: HeatmapRecord[][] = [];
+		const sink = new PipelinesHeatmapSink({ send: async (records) => void sends.push(records) });
+		return { sink, sends };
+	};
+	const bytesOf = (records: HeatmapRecord[]) =>
+		new TextEncoder().encode(JSON.stringify(records)).length;
+
+	it("sends a page's points in one send, and none for none", async () => {
+		const { sink, sends } = sent();
+		await sink.emit([]);
+		await sink.emit(Array.from({ length: 30 }, (_, n) => row("https://shop.example/pricing", n)));
+		expect(sends.map((records) => records.length)).toEqual([30]);
+		expect(sends[0]?.[0]?.timestamp).toBe("2026-11-13T00:00:00.000Z");
+	});
+
+	it("cuts its sends by what they take, each within the stream's request: a request's 8 MB of rows under a long URL", async () => {
+		const { sink, sends } = sent();
+		// 778 rows of 10 KB each, what ingest keeps of one request's points at most: 8 MB.
+		const long = `https://shop.example/${"p".repeat(10_000)}`;
+		await sink.emit(Array.from({ length: 778 }, (_, n) => row(long, n)));
+		expect(sends.length).toBe(3);
+		expect(sends.reduce((sum, records) => sum + records.length, 0)).toBe(778);
+		for (const records of sends) expect(bytesOf(records)).toBeLessThanOrEqual(HEATMAP_SEND_BYTES);
+		// And by their number where they are small: 5,000 a send.
+		const small = sent();
+		await small.sink.emit(
+			Array.from({ length: 12_000 }, (_, n) => row("https://shop.example/", n)),
+		);
+		expect(small.sends.map((records) => records.length)).toEqual([5_000, 5_000, 2_000]);
+	});
+
+	it("leaves out a row no send could carry, and sends the rest", async () => {
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const { sink, sends } = sent();
+		const huge = `https://shop.example/${"p".repeat(HEATMAP_SEND_BYTES)}`;
+		await sink.emit([
+			row("https://shop.example/a", 1),
+			row(huge, 2),
+			row("https://shop.example/b", 3),
+		]);
+		expect(sends.flat().map((record) => record.x)).toEqual([1, 3]);
+		expect(error).toHaveBeenCalledTimes(1);
+		error.mockRestore();
 	});
 });

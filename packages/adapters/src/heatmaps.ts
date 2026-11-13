@@ -4,8 +4,11 @@
  * bare number as seconds, milliseconds or microseconds by its magnitude.
  *
  * A row is about 300 bytes of JSON, and a page's points come a flush at a
- * time, every five seconds, so a request carries tens or hundreds. posthog-js
- * caps none, so a request is sent in chunks well inside the stream's 5 MB.
+ * time, every five seconds, so a request carries tens or hundreds. A row
+ * carries its page's URL whole, though, and ingest keeps a request's rows to
+ * megabytes (`HEATMAP_ROWS_MAX_BYTES`), not to a count: so a request is sent
+ * in chunks by what they take, well inside the stream's 5 MB, where chunks of
+ * 5,000 rows under a long URL were past it, and refused whole.
  */
 
 import type { HeatmapSink } from "@plovent/ingest";
@@ -28,8 +31,11 @@ export interface HeatmapRecord extends Record<string, unknown> {
 	sample_interval: number | null;
 }
 
-/** Rows a send carries at most: a few megabytes, well inside the stream's 5 MB. */
-const ROWS_PER_SEND = 5_000;
+/** Rows a send carries at most, and their JSON's bytes: well inside the stream's 5 MB. */
+export const HEATMAP_SEND_ROWS = 5_000;
+export const HEATMAP_SEND_BYTES = 4_000_000;
+
+const encoder = new TextEncoder();
 
 export function toHeatmapRecord(row: HeatmapRow): HeatmapRecord {
 	return { ...row, timestamp: new Date(row.timestamp).toISOString() };
@@ -43,9 +49,26 @@ export class PipelinesHeatmapSink implements HeatmapSink {
 	}
 
 	async emit(rows: HeatmapRow[]): Promise<void> {
-		for (let i = 0; i < rows.length; i += ROWS_PER_SEND) {
-			await this.stream.send(rows.slice(i, i + ROWS_PER_SEND).map(toHeatmapRecord));
+		let chunk: HeatmapRecord[] = [];
+		let bytes = 0;
+		for (const row of rows) {
+			const record = toHeatmapRecord(row);
+			// Its JSON and the comma after it, as the stream receives them.
+			const size = encoder.encode(JSON.stringify(record)).length + 1;
+			if (size > HEATMAP_SEND_BYTES) {
+				// A page's URL of megabytes: no send would carry the row, and none is asked to.
+				console.error("heatmap row too big to send", size);
+				continue;
+			}
+			if (chunk.length >= HEATMAP_SEND_ROWS || bytes + size > HEATMAP_SEND_BYTES) {
+				await this.stream.send(chunk);
+				chunk = [];
+				bytes = 0;
+			}
+			chunk.push(record);
+			bytes += size;
 		}
+		if (chunk.length > 0) await this.stream.send(chunk);
 	}
 }
 
