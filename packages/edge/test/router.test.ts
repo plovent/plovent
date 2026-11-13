@@ -353,6 +353,92 @@ describe("v0, for an event of a shape no SDK sends", () => {
 	});
 });
 
+describe("a request whose events would carry more of their persons than one may", () => {
+	// A megabyte of a person as stamped: eight events of theirs are the 8 MB a request's may carry.
+	const big = { blob: "x".repeat(1_000_000 - 11) };
+	const withBig = (emitted: string[]): IngestDeps => {
+		const given = deps({ emitted });
+		given.people.process = async (_project, distinctId, steps) => ({
+			results: steps.map(() => ({
+				person_id: `person_${distinctId}`,
+				properties: big,
+				created_at: 0,
+			})),
+			cached: false,
+		});
+		return given;
+	};
+	const uuid = (n: number) => `0199a1b2-0000-7000-8000-${String(n).padStart(12, "0")}`;
+	const events = (count: number) =>
+		Array.from({ length: count }, (_, n) => ({
+			event: "e",
+			uuid: uuid(n),
+			distinct_id: "x",
+			properties: {},
+		}));
+	const v0 = (count: number) =>
+		new Request("https://ingest.example.test/posthog/batch/", {
+			method: "POST",
+			body: JSON.stringify({ api_key: TOKEN, batch: events(count) }),
+		});
+
+	/** A deduplicator that remembers: what one request stored is a copy in the next. */
+	const remembering = (): IngestDeps["dedupe"] => {
+		const taken = new Set<string>();
+		return {
+			claim: async (_tenant, wires) => {
+				const copies = new Set<number>();
+				for (const [index, wire] of wires.entries()) {
+					if (taken.has(wire.uuid ?? "")) copies.add(index);
+				}
+				return {
+					copies,
+					settle: async (released) => {
+						for (const [index, wire] of wires.entries()) {
+							if (!copies.has(index) && !released.has(index)) taken.add(wire.uuid ?? "");
+						}
+					},
+				};
+			},
+		};
+	};
+
+	it("v0: answers 503 where the deduplicator answered, so the same batch sent again stores the rest", async () => {
+		const emitted: string[] = [];
+		const given = { ...withBig(emitted), dedupe: remembering() };
+		const over = await handleRequest(v0(10), { deps: given });
+		expect(over.status).toBe(503);
+		expect(emitted).toHaveLength(8);
+		// As posthog-js sends it again: the eight stored are copies, the two past it are stamped and stored.
+		expect((await handleRequest(v0(10), { deps: given })).status).toBe(200);
+		expect(emitted).toHaveLength(10);
+	});
+
+	it("v0: without a deduplicator, stores the events within it and answers 413, as for an event too big, so a server SDK halves its batch", async () => {
+		const emitted: string[] = [];
+		expect((await handleRequest(v0(8), { deps: withBig(emitted) })).status).toBe(200);
+		expect(emitted).toHaveLength(8);
+		const over = await handleRequest(v0(10), { deps: withBig(emitted) });
+		expect(over.status).toBe(413);
+		expect(await over.text()).toBe("maximum person snapshot size exceeded");
+		// The first eight of the ten stored; the two past it are the SDK's to send again.
+		expect(emitted).toHaveLength(16);
+		// Halved, as posthog-node sends it next, it is within it.
+		expect((await handleRequest(v0(5), { deps: withBig(emitted) })).status).toBe(200);
+	});
+
+	it("v1: answers 200, the events past it asked for again by themselves", async () => {
+		const emitted: string[] = [];
+		const response = await handleRequest(v1Request(events(10)), { deps: withBig(emitted) });
+		expect(response.status).toBe(200);
+		const results = await resultsOf(response);
+		expect(emitted).toHaveLength(8);
+		expect(results[uuid(7)]).toEqual({ result: "ok" });
+		expect(results[uuid(8)]).toEqual({ result: "retry", details: "not_persisted" });
+		expect(results[uuid(9)]).toEqual({ result: "retry", details: "not_persisted" });
+	});
+});
+
 // PostHog's v1 takes gzip, deflate, brotli and zstd (rust/capture/src/v1/util.rs).
 // A Worker's DecompressionStream takes only the first two, so these run the
 // other two through workerd's `node:zlib`, as a deployed Worker does.

@@ -8,12 +8,14 @@
 import type { IngestDeps, PersonOutcome, PersonRef, Tenant } from "@plovent/ingest";
 import { describe, expect, it } from "vitest";
 import {
+	addressOf,
 	clientAddress,
 	EVENTS_PER_UNIT,
 	handleRequest,
 	RATE_UNIT,
 	type RateLimitBinding,
 	rateLimits,
+	ROW_BYTES_PER_UNIT,
 	shareLimiter,
 } from "../src/index.ts";
 
@@ -37,7 +39,13 @@ function binding(limit = RATE_UNIT) {
 const TENANT: Tenant = { project_id: "p", enabled: true, quota: null };
 
 function deps(
-	options: { tenant?: Partial<Tenant>; emitted?: string[]; exceptions?: unknown[] } = {},
+	options: {
+		tenant?: Partial<Tenant>;
+		emitted?: string[];
+		exceptions?: unknown[];
+		/** Every visitor's person, as their events are stamped with them. */
+		person?: Record<string, unknown>;
+	} = {},
 ): IngestDeps {
 	return {
 		tenants: {
@@ -48,7 +56,7 @@ function deps(
 			process: async (_project, distinctId, steps): Promise<PersonOutcome> => ({
 				results: steps.map(() => ({
 					person_id: `person_${distinctId}`,
-					properties: {},
+					properties: options.person ?? {},
 					created_at: 0,
 				})),
 				cached: false,
@@ -182,6 +190,64 @@ describe("rateLimits", () => {
 		expect(held.counts.get("p:p#0")).toBe(11);
 	});
 
+	it("counts a request's own bytes against its address beside its events: once for each 250 KB, where that is more", async () => {
+		expect(ROW_BYTES_PER_UNIT).toBe(250_000);
+		const held = binding(10_000);
+		const limits = rateLimits(held, { project: 100, client: 100, random: always });
+		const address = "c:p:203.0.113.7#0";
+		// A browser's batch: tens of events, tens of kilobytes. Once, as it was.
+		expect(await limits.admit(TENANT, capture(1), 30, 90_000)).toBeNull();
+		expect(held.counts.get(address)).toBe(1);
+		// A unit exactly is one; a byte past it, two.
+		await limits.admit(TENANT, capture(1), 1, ROW_BYTES_PER_UNIT);
+		await limits.admit(TENANT, capture(1), 1, ROW_BYTES_PER_UNIT + 1);
+		expect(held.counts.get(address)).toBe(1 + 1 + 2);
+		// The largest body capture takes, 8 MiB, though it carries a few events: 34.
+		await limits.admit(TENANT, capture(1), 16, 8 * 1024 * 1024);
+		expect(held.counts.get(address)).toBe(4 + 34);
+		// A thousand small events count by their number, as they did: 10.
+		await limits.admit(TENANT, capture(1), 1_000, 35_000);
+		expect(held.counts.get(address)).toBe(38 + 10);
+		// The project's limit counts requests and events only, as it did.
+		expect(held.counts.get("p:p#0")).toBe(1 + 1 + 1 + 1 + 10);
+	});
+
+	it("charges an address what its events carried of their persons, after the fact: the counts they add to what the request was admitted for", async () => {
+		const held = binding();
+		const limits = rateLimits(held, { project: 100, client: 100, random: always });
+		const address = addressOf("203.0.113.7");
+		const key = "c:p:203.0.113.7#0";
+		// A site's batch, thirty events of a 3 KB person in a 30 KB body: its one count covers them.
+		expect(await limits.charge?.(TENANT, address, 90_000, 30, 30_000)).toBe(true);
+		// Up to a unit of rows between body and persons, nothing; a byte past it, one more.
+		expect(await limits.charge?.(TENANT, address, ROW_BYTES_PER_UNIT - 30_000, 30, 30_000)).toBe(
+			true,
+		);
+		expect(held.counts.size).toBe(0);
+		expect(await limits.charge?.(TENANT, address, ROW_BYTES_PER_UNIT - 29_999, 30, 30_000)).toBe(
+			true,
+		);
+		expect(held.counts.get(key)).toBe(1);
+		// What one request may be stamped with, 8 MB, by a few events: 32 counts, less the one it had.
+		expect(await limits.charge?.(TENANT, address, 8_000_000, 16)).toBe(true);
+		expect(held.counts.get(key)).toBe(1 + 31);
+		// A thousand events were admitted for ten counts: 2.5 MB of rows are theirs already.
+		expect(await limits.charge?.(TENANT, address, 2_500_000, 1_000)).toBe(true);
+		expect(held.counts.get(key)).toBe(32);
+		expect([...held.counts.keys()]).toEqual([key]);
+		// Past the address's limit, false: its next requests are refused, as any over it.
+		expect(await limits.charge?.(TENANT, address, 8_000_000, 16)).toBe(true);
+		expect(await limits.charge?.(TENANT, address, 8_000_000, 16)).toBe(true);
+		expect(await limits.charge?.(TENANT, address, 8_000_000, 16)).toBe(false);
+		expect(await limits.admit(TENANT, capture(1), 1)).toEqual({ scope: "client", retryAfter: 60 });
+		// No address, a site's own server's, or no limit for clients: never counted.
+		const none = binding();
+		const unlimited = rateLimits(none, { client: false });
+		expect(await limits.charge?.(TENANT, null, 8_000_000, 16)).toBe(true);
+		expect(await unlimited.charge?.(TENANT, address, 8_000_000, 16)).toBe(true);
+		expect(none.counts.size).toBe(0);
+	});
+
 	it("holds a limit under a unit by counting each request more than once", async () => {
 		const held = binding();
 		const limits = rateLimits(held, { project: 50, client: false, random: always });
@@ -308,6 +374,46 @@ describe("a request over its rate limit", () => {
 			limits: full(),
 		});
 		expect(response.status).toBe(429);
+	});
+
+	it("is what an address comes to whose few events carry megabytes of their persons: charged once stamped, refused the next time", async () => {
+		// A megabyte of a person: a request's eight events carry 8 MB of them, what one may.
+		const person = { blob: "x".repeat(1_000_000 - 11) };
+		const held = binding();
+		const options = () => ({
+			deps: deps({ person }),
+			limits: rateLimits(held, { project: false, client: 100, random: () => 0 }),
+		});
+		const limits = options();
+		// Each: one count as it is admitted, 32 more once its rows are known. Three are 99 of the 100.
+		for (let n = 0; n < 3; n++) {
+			expect((await handleRequest(capture(8), limits)).status).toBe(200);
+		}
+		expect(held.counts.get("c:p:203.0.113.7#0")).toBe(3 * 33);
+		// The fourth is admitted on the last unit, stored, and takes the address past its limit.
+		expect((await handleRequest(capture(8), limits)).status).toBe(200);
+		const refused = await handleRequest(capture(1), limits);
+		expect(refused.status).toBe(429);
+		// Over Capture V1 the same charge.
+		const v1Held = binding();
+		const over = {
+			deps: deps({ person }),
+			limits: rateLimits(v1Held, { project: false, client: 100, random: () => 0 }),
+		};
+		expect((await handleRequest(v1(8), over)).status).toBe(200);
+		expect(v1Held.counts.get("c:p:203.0.113.7#0")).toBe(33);
+	});
+
+	it("charges a site's batch nothing more than it did: thirty events of a visitor of 3 KB are a request, once", async () => {
+		const held = binding();
+		const limits = {
+			deps: deps({ person: { plan: "pro", notes: "x".repeat(3_000) } }),
+			limits: rateLimits(held, { project: false, client: 100, random: () => 0 }),
+		};
+		// Two requests of thirty events: 90 KB of their person each, within the count each was admitted for.
+		expect((await handleRequest(capture(30), limits)).status).toBe(200);
+		expect((await handleRequest(capture(30), limits)).status).toBe(200);
+		expect(held.counts.get("c:p:203.0.113.7#0")).toBe(2);
 	});
 
 	it("is not counted where the token names no project, which is refused as before", async () => {

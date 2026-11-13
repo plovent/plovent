@@ -81,6 +81,14 @@ export interface CountsStore {
 	recordCountsChecked(agreed: number[], mended: number[], now: number): Promise<void>;
 	/** Hours an erasure took events from: checked again, whatever they were. */
 	markCountsDirty(hours: number[]): Promise<void>;
+	/**
+	 * Hours of arrival whose events were stored long after they arrived, a
+	 * queue's backlog or a dead batch sent again (`STORED_LATE_MS`): checked
+	 * again once those have landed, as an hour mended is. One that has not
+	 * been written is left: it is counted when it is. `RollupDO` marks the
+	 * first-seen and revenue tables' ledgers in the same call.
+	 */
+	markStoredLate(hours: number[], now: number): Promise<void>;
 	/** Whether every hour of these arrivals was checked and agreed. */
 	countsCover(arrived: { from: number; to: number }): Promise<Coverage>;
 }
@@ -119,6 +127,15 @@ const DEFAULTS = {
 	max_hours: 7 * 24,
 	max_checks: 48,
 };
+
+/**
+ * How long after it arrived an event may be stored and still be counted by
+ * its hour's first check: `settle_ms`, which each ledger here waits before it
+ * writes an hour, checking it `landed_ms` after, when what was stored by then
+ * has landed. An hour of one stored later is marked (`markStoredLate`) by the
+ * ingest queue's consumer.
+ */
+export const STORED_LATE_MS = DEFAULTS.settle_ms;
 
 const floorHour = (at: number) => Math.floor(at / HOUR_MS) * HOUR_MS;
 
@@ -418,6 +435,14 @@ export class MemoryCountsStore implements CountsStore {
 			if (!this.written.has(hour)) continue;
 			this.verified.delete(hour);
 			this.written.set(hour, 0);
+		}
+	}
+
+	async markStoredLate(hours: number[], now: number): Promise<void> {
+		for (const hour of hours) {
+			if (!this.written.has(hour)) continue;
+			this.verified.delete(hour);
+			this.written.set(hour, now);
 		}
 	}
 

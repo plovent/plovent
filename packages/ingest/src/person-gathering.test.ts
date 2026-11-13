@@ -1,7 +1,13 @@
 import type { Event, PersonStep } from "@plovent/schema";
 import type { WirePayload } from "@plovent/wire-posthog";
 import { describe, expect, it } from "vitest";
-import { PersonGathering, piecesOf } from "./person-gathering.ts";
+import {
+	PERSON_ALLOW_CHARS,
+	PERSON_CONCURRENCY,
+	PersonGathering,
+	PERSONS_MAX_CHARS,
+	piecesOf,
+} from "./person-gathering.ts";
 import { applyPersonSteps } from "./person-ops.ts";
 import { ingest } from "./pipeline.ts";
 import type { IngestDeps, PersonOutcome, PersonRef, PersonResolver } from "./ports.ts";
@@ -266,5 +272,183 @@ describe("one distinct id's many merges", () => {
 		// The first piece always starts: a batch makes progress however late.
 		expect(told.map((one) => one.status)).toEqual(["fulfilled", "rejected"]);
 		expect(layer.calls).toHaveLength(1);
+	});
+});
+
+/**
+ * A person layer whose persons each hold what `sizes` says, answering as the
+ * real one does a caller with room for only so much: `over`, and nothing
+ * written, past it. It keeps what its answers hold between them, and the
+ * most that ever was with every call in flight answering all it may.
+ */
+class Sized implements PersonResolver {
+	readonly asked: { distinctId: string; allow: number | undefined }[] = [];
+	touches = 0;
+	held = 0;
+	inFlight = 0;
+	most = { held: 0, inFlight: 0 };
+	private reserved = 0;
+	private readonly sizes: (distinctId: string) => number;
+
+	constructor(sizes: (distinctId: string) => number) {
+		this.sizes = sizes;
+	}
+
+	private async answer<T>(distinctId: string, allow: number | undefined, whole: () => T, over: T) {
+		this.asked.push({ distinctId, allow });
+		const size = this.sizes(distinctId);
+		this.reserved += allow ?? size;
+		this.inFlight++;
+		this.most.inFlight = Math.max(this.most.inFlight, this.inFlight);
+		this.most.held = Math.max(this.most.held, this.held + this.reserved);
+		await new Promise((done) => setTimeout(done, 1));
+		this.inFlight--;
+		this.reserved -= allow ?? size;
+		if (allow !== undefined && size > allow) return over;
+		this.held += size;
+		return whole();
+	}
+
+	process(_project: string, distinctId: string, steps: PersonStep[], allow?: number) {
+		const size = this.sizes(distinctId);
+		const person = { person_id: `person_${distinctId}`, created_at: NOW, properties: { size } };
+		return this.answer<PersonOutcome>(
+			distinctId,
+			allow,
+			() => ({ results: steps.map(() => person), cached: false, bytes: size }),
+			{ results: [], cached: false, over: size },
+		);
+	}
+
+	lookup(_project: string, distinctId: string, allow?: number) {
+		const size = this.sizes(distinctId);
+		const person = { person_id: `person_${distinctId}`, created_at: NOW };
+		return this.answer<PersonRef | null>(
+			distinctId,
+			allow,
+			() => ({ ...person, properties: { size }, bytes: size }),
+			{ ...person, properties: {}, over: size },
+		);
+	}
+}
+
+describe("what a consumer batch holds of its persons", () => {
+	const one = (distinctId: string) => [{ distinctId, steps: [step({ seen: true })] }];
+
+	it("asks each with room for a small person, and one past that again with what it says it needs", async () => {
+		expect([PERSONS_MAX_CHARS, PERSON_ALLOW_CHARS]).toEqual([8_000_000, 64_000]);
+		const layer = new Sized((id) => (id === "big" ? 500_000 : 2_000));
+		const gathering = new PersonGathering(layer, 1, 1_000);
+		const outcomes = await gathering.of(0).processAll?.("p", [...one("small"), ...one("big")]);
+		expect(outcomes?.map((outcome) => outcome.results[0]?.properties)).toEqual([
+			{ size: 2_000 },
+			{ size: 500_000 },
+		]);
+		expect(layer.asked).toEqual([
+			{ distinctId: "small", allow: 64_000 },
+			{ distinctId: "big", allow: 64_000 },
+			{ distinctId: "big", allow: 500_000 },
+		]);
+		expect(gathering.calls).toBe(3);
+	});
+
+	it("holds 8 MB of them at most, an eighth kept for the small: fourteen persons of half a megabyte are stored, and the rest handed back to come again", async () => {
+		// Forty visitors, an event each, each a person holding all they may: 20 MB between them.
+		const layer = new Sized((id) => (id.startsWith("v") ? 500_000 : 2_000));
+		const uuid = (n: number) => `0199a1b2-0000-7000-8000-${String(n).padStart(12, "0")}`;
+		const events = Array.from({ length: 40 }, (_, n) => setting(`v${n}`, { n }, uuid(n)));
+		const gathering = new PersonGathering(layer, 1, 1_000);
+		const emitted: Event[] = [];
+		const result = await ingest(payloadOf(events), depsOf(gathering.of(0), emitted));
+		// At the boundary: fourteen are the 7 MB the big ones may have, the fifteenth is past it.
+		expect(result).toMatchObject({ accepted: 14, too_many: 26, unsent: 0 });
+		expect(emitted).toHaveLength(14);
+		expect(result.again).toHaveLength(26);
+		expect(new Set(result.again.map((event) => result.outcomes.get(event.uuid as string)))).toEqual(
+			new Set(["too_many"]),
+		);
+		expect(layer.held).toBe(7_000_000);
+		// The batch's other visitors, of a few kilobytes, have room still: all ten are stored.
+		const small = Array.from({ length: 10 }, (_, n) => setting(`s${n}`, { n }, uuid(100 + n)));
+		expect(await ingest(payloadOf(small), depsOf(gathering.of(0), emitted))).toMatchObject({
+			accepted: 10,
+			too_many: 0,
+		});
+		gathering.done(0);
+		// Never more held than the budget, counting every call in flight as answering all it may.
+		expect(layer.most.held).toBeLessThanOrEqual(PERSONS_MAX_CHARS);
+
+		// What was handed back, in a batch of its own with room: fourteen more, and so on to the end.
+		const next = new PersonGathering(layer, 1, 1_000);
+		const again = await ingest(payloadOf(result.again), depsOf(next.of(0), emitted));
+		expect(again).toMatchObject({ accepted: 14, too_many: 12 });
+		const last = new PersonGathering(layer, 1, 1_000);
+		expect(await ingest(payloadOf(again.again), depsOf(last.of(0), emitted))).toMatchObject({
+			accepted: 12,
+			too_many: 0,
+		});
+		expect(new Set(emitted.map((event) => event.distinct_id)).size).toBe(50);
+	});
+
+	it("leaves a site's batch as it was: a hundred visitors of 3 KB, all at once, in one call each", async () => {
+		const layer = new Sized(() => 3_000);
+		const gathering = new PersonGathering(layer, 1, 1_000);
+		const work = Array.from({ length: 100 }, (_, n) => ({
+			distinctId: `v${n}`,
+			steps: [step({ seen: true })],
+		}));
+		const outcomes = await gathering.of(0).processAll?.("p", work);
+		expect(outcomes?.every((outcome) => outcome.results.length === 1)).toBe(true);
+		expect(gathering.calls).toBe(100);
+		expect(layer.most.inFlight).toBe(PERSON_CONCURRENCY);
+		expect(layer.held).toBe(300_000);
+	});
+
+	it("asks a person the batch has no room for no more than three times, and those after it wait their turn", async () => {
+		// One that needs more each time it is asked: over, and nothing more asked of it.
+		let size = 100_000;
+		const growing = new Sized(() => (size *= 3));
+		const gathering = new PersonGathering(growing, 1, 1_000);
+		const outcomes = await gathering.of(0).processAll?.("p", one("grows"));
+		expect(outcomes?.[0]).toMatchObject({ results: [], over: expect.any(Number) });
+		expect(growing.asked).toHaveLength(3);
+	});
+
+	it("looks a person up within its room: whole where there is room for them, and without their properties where there is not", async () => {
+		const layer = new Sized((id) => (id.startsWith("big") ? 500_000 : 2_000));
+		const gathering = new PersonGathering(layer, 1, 1_000, 100, 100, 60_000, 600_000);
+		const people = gathering.of(0);
+		expect(await people.lookup("p", "small")).toMatchObject({ properties: { size: 2_000 } });
+		// The first big one is asked again with room for them; the second has none left.
+		expect(await people.lookup("p", "big-1")).toMatchObject({ properties: { size: 500_000 } });
+		expect(await people.lookup("p", "big-2")).toMatchObject({ properties: {}, over: 500_000 });
+		expect(layer.asked.map((ask) => ask.allow)).toEqual([64_000, 64_000, 500_000, 64_000]);
+		// With nothing left for even a small one, each is asked with room for none of them.
+		const full = new PersonGathering(layer, 1, 1_000, 100, 100, 60_000, 1_000);
+		expect(await full.of(0).lookup("p", "small")).toMatchObject({ properties: {}, over: 2_000 });
+		expect(layer.asked.at(-1)).toEqual({ distinctId: "small", allow: 0 });
+		expect(layer.most.held).toBeLessThanOrEqual(600_000);
+	});
+
+	it("stores a person's events that only belong to them, and hands back the one stamped with them, where there is no room", async () => {
+		const layer = new Sized(() => 500_000);
+		const gathering = new PersonGathering(layer, 1, 1_000, 100, 100, 60_000, 100_000);
+		const emitted: Event[] = [];
+		const personless = {
+			event: "viewed",
+			uuid: "0199a1b2-0000-7000-8000-000000000001",
+			properties: { distinct_id: "big", $process_person_profile: false },
+		};
+		const reader = {
+			event: "$ai_generation",
+			uuid: "0199a1b2-0000-7000-8000-000000000002",
+			properties: { distinct_id: "big", $ai_model: "m" },
+		};
+		const result = await ingest(payloadOf([personless, reader]), depsOf(gathering.of(0), emitted));
+		expect(result).toMatchObject({ accepted: 1, too_many: 1 });
+		expect(result.again).toEqual([reader]);
+		expect(emitted.map((event) => [event.event, event.person_id])).toEqual([
+			["viewed", "person_big"],
+		]);
 	});
 });

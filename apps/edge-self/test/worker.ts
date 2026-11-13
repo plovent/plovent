@@ -59,6 +59,10 @@ export class TestLabBufferDO extends LabBufferObject {
 			over_limit: false,
 			unsent,
 			too_big: 0,
+			too_many: 0,
+			again: [],
+			advances: false,
+			stamped_bytes: 0,
 			outcomes,
 		};
 	}

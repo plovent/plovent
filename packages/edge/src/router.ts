@@ -116,7 +116,7 @@ import {
 } from "./bots.ts";
 import { BEACON_PATH, BEACON_SCRIPT_PATH, beaconBatch, beaconScriptResponse } from "./beacon.ts";
 import { SERVED_PATH, type ServedCounter, servedPage } from "./served.ts";
-import type { IngestLimits, RateLimited } from "./limits.ts";
+import { clientAddress, type IngestLimits, type RateLimited } from "./limits.ts";
 import { handleRecordings, type RecordingsPort } from "./recordings.ts";
 import { handleScript, isScriptPath, type ScriptFetcher } from "./scripts.ts";
 import { v2Details, v3Records } from "./records.ts";
@@ -581,11 +581,12 @@ async function overRate(
 	token: string | null,
 	events: number,
 	wires: readonly WireEvent[] = [],
+	bytes = 0,
 ): Promise<RateLimited | null> {
 	if (!options.limits || !token) return null;
 	const tenant = await options.deps.tenants.byToken(token);
 	if (!tenant?.enabled) return null;
-	const limited = await options.limits.admit(tenant, request, events);
+	const limited = await options.limits.admit(tenant, request, events, bytes);
 	// Counted in the project's audit, where the deployment keeps one: what was refused, and why.
 	if (limited && options.bots && events > 0) {
 		const reason: BotReason = limited.scope === "client" ? "rate_client" : "rate_project";
@@ -620,6 +621,7 @@ async function handleCapture(
 			payloadToken(payload),
 			payload.events.length,
 			payload.events,
+			payload.bytes,
 		);
 		if (limited) return rateLimited(request, limited.retryAfter);
 		const handoff = handoffOf(request, options);
@@ -647,6 +649,7 @@ async function handleCapture(
 		);
 		if (events.length === 0 && payload.events.length > 0) return captureOk(request);
 		const result = await ingest({ ...payload, events }, depsFor(request, options));
+		await chargeStamped(request, options, payloadToken(payload), result, payload);
 
 		// Over its daily quota (API.md §3.10): taken and dropped, as PostHog's
 		// capture answers a billing limit, so no SDK sends it again.
@@ -667,10 +670,54 @@ async function handleCapture(
 			return errorResponse(request, 413, "maximum event size exceeded");
 		}
 
+		// Past what one request's events carry of their persons between them
+		// (`STAMPED_MAX_BYTES`), after the events within it are stored. Where the
+		// same batch sent again gets further (`advances`: the deduplicator drops
+		// what was stored, and the rest are the ones stamped), the 503 every SDK
+		// sends again: posthog-js ten times, posthog-python and posthog-node
+		// three, each a request's worth more. Where it would not, the same
+		// events stored again and the rest never, the 413 of an event too big:
+		// posthog-node halves its batch until each half is within it;
+		// posthog-js and posthog-python send no status below 500 again, so they
+		// keep what was stored and stop.
+		if (result.too_many > 0) {
+			return result.advances
+				? errorResponse(request, 503, "Temporarily unavailable")
+				: errorResponse(request, 413, "maximum person snapshot size exceeded");
+		}
+
 		return timed(captureOk(request), result, options);
 	} catch (error) {
 		return toResponse(request, error);
 	}
+}
+
+/**
+ * What a request's events carried of their persons, counted against its
+ * address's rate limit once ingest has stamped them (API.md §3.10): capture
+ * knows a request's own bytes as it admits it, never those, and a few small
+ * events of a person holding all they may are megabytes of rows. `admitted`
+ * is the request as `overRate` counted it. Nothing of this request is
+ * refused for it; the address's next ones are, while it is past its limit.
+ * Behind the queue the consumer charges it (ingest-queue.ts).
+ */
+async function chargeStamped(
+	request: Request,
+	options: EdgeOptions,
+	token: string | null,
+	result: Pick<IngestResult, "stamped_bytes">,
+	admitted: { events: readonly unknown[]; bytes: number },
+): Promise<void> {
+	if (!options.limits?.charge || !token || result.stamped_bytes <= 0) return;
+	const tenant = await options.deps.tenants.byToken(token);
+	if (!tenant) return;
+	await options.limits.charge(
+		tenant,
+		clientAddress(request),
+		result.stamped_bytes,
+		admitted.events.length,
+		admitted.bytes,
+	);
 }
 
 /**
@@ -923,7 +970,14 @@ async function handleV1Capture(
 		const batch = await readV1Batch(request, context, aiOnly ? V1_AI_LIMITS : V1_LIMITS);
 		const events = aiOnly ? onlyAiEvents(batch.events) : batch.events;
 		const kept = events.flatMap((event) => (event.wire ? [event.wire] : []));
-		const limited = await overRate(request, options, context.token, events.length, kept);
+		const limited = await overRate(
+			request,
+			options,
+			context.token,
+			events.length,
+			kept,
+			batch.bytes,
+		);
 		if (limited) {
 			throw new V1Error(
 				"rate_limited",
@@ -989,6 +1043,11 @@ async function handleV1Capture(
 							depsFor(request, options),
 						)
 					: undefined;
+			if (result)
+				await chargeStamped(request, options, context.token, result, {
+					events,
+					bytes: batch.bytes,
+				});
 			if (result?.over_limit) {
 				throw new V1Error(
 					"billing_limit_exceeded",
@@ -1028,6 +1087,9 @@ function afterIngest(validated: V1Outcome, outcome: EventOutcome | undefined): V
 	if (outcome === "unsent") return { result: "retry", details: "not_persisted" };
 	// Too big to ever store: as PostHog answers an event its broker refuses.
 	if (outcome === "too_big") return { result: "drop", details: "event_too_big" };
+	// Past what one request's events carry of their persons: asked for again, by
+	// itself, as Capture V1 can ask, and stored by the request that brings it.
+	if (outcome === "too_many") return { result: "retry", details: "not_persisted" };
 	// An identity event that asked for no person is dropped in ingestion, as
 	// PostHog's is (`normalize-process-person-flag-step.ts`), after its capture
 	// has answered `ok`: server SDKs send exactly that for `identify()` without
@@ -1664,8 +1726,11 @@ async function handleOtlp(request: Request, options: EdgeOptions): Promise<Respo
 		if (result.over_limit) return otlpRejected(request, "quota exceeded");
 
 		// The exporter sends the whole export again. Spans that did land come
-		// back under the same event ids, and event_id deduplicates them.
-		if (result.unsent > 0) return errorResponse(request, 503, "Temporarily unavailable");
+		// back under the same event ids, and event_id deduplicates them. So too
+		// where its spans carried more of their persons than one request's may
+		// (`too_many`): the rest are stored the next time, a request's worth.
+		if (result.unsent + result.too_many > 0)
+			return errorResponse(request, 503, "Temporarily unavailable");
 
 		// A span too big to store is shed and the export still succeeds, as
 		// PostHog sheds one past its size ceiling: refusing would make the

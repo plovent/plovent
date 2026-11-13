@@ -473,6 +473,19 @@ export class RollupDO
 		});
 	}
 
+	async markStoredLate(hours: number[], now: number): Promise<void> {
+		this.ensureSchema();
+		const sql = this.sql;
+		// All three ledgers', in one write: the hours each has written, no others.
+		this.ctx.storage.transactionSync(() => {
+			for (const hour of hours) {
+				for (const table of ["counts_hours", "firsts_hours", "revenue_hours"]) {
+					sql.exec(`UPDATE ${table} SET verified = 0, written_at = ? WHERE hour = ?`, now, hour);
+				}
+			}
+		});
+	}
+
 	async countsCover(arrived: { from: number; to: number }): Promise<Coverage> {
 		this.ensureSchema();
 		const first =
@@ -941,6 +954,7 @@ export class RollupDO
 			this.prototype.countsDue,
 			this.prototype.recordCountsChecked,
 			this.prototype.markCountsDirty,
+			this.prototype.markStoredLate,
 			this.prototype.countsCover,
 			this.prototype.describeCounts,
 			this.prototype.firstsState,

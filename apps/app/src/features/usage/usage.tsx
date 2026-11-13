@@ -1,7 +1,8 @@
 /**
  * What the project spends against its limits, and when it reaches them at
  * its pace: the month's spend against its budget, by what it went on, and
- * today's events against the daily quota (API.md §3.10). Told, not refused:
+ * today's events, and their rows' bytes, against the daily quota (API.md
+ * §3.10). Told, not refused:
  * past the budget the deployment keeps one visitor in some, and past the
  * quota it stores nothing more that day. And what of it bots took, where
  * the deployment keeps the bot filter's audit (§4.9, `bots-card.tsx`).
@@ -14,7 +15,7 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { Card, Facts } from "../../components/cards.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked, Nothing } from "../../components/states.tsx";
-import { formatCount } from "../../lib/format.ts";
+import { formatBytes, formatCount } from "../../lib/format.ts";
 import { usage } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
 import { BotsCard } from "./bots-card.tsx";
@@ -66,6 +67,8 @@ function Limits() {
 			<DayCard
 				quota={limits.daily_event_quota}
 				today={limits.events_today}
+				byteQuota={limits.daily_byte_quota ?? null}
+				bytesToday={limits.bytes_today ?? null}
 				over={limits.over_quota}
 				now={now}
 			/>
@@ -157,17 +160,24 @@ function budgetSaid(reached: NonNullable<ReturnType<typeof budgetReached>>, samp
 function DayCard({
 	quota,
 	today,
+	byteQuota,
+	bytesToday,
 	over,
 	now,
 }: {
 	quota: number | null;
 	today: number | null;
+	/** The day's rows against their bytes, where the deployment counts them. */
+	byteQuota: number | null;
+	bytesToday: number | null;
 	over: boolean;
 	now: number;
 }) {
 	if (quota === null || today === null)
 		return <Card title="Today">This project has no daily quota.</Card>;
 	const reached = quotaReached(today, quota, now);
+	// Over by its data alone, its events still under: said, or the meter above reads as room left.
+	const byData = over && today < quota && byteQuota !== null && (bytesToday ?? 0) >= byteQuota;
 	return (
 		<Card
 			title="Today"
@@ -183,13 +193,22 @@ function DayCard({
 					value={Math.min(100, (today / quota) * 100)}
 					customValue={`${formatCount(today)} of ${formatCount(quota)}`}
 				/>
-				{reached && (
+				{byteQuota !== null && bytesToday !== null && (
+					<Meter
+						label="Data of the daily quota"
+						value={Math.min(100, (bytesToday / byteQuota) * 100)}
+						customValue={`${formatBytes(bytesToday)} of ${formatBytes(byteQuota)}`}
+					/>
+				)}
+				{(over || reached) && (
 					<Text as="p" variant="small" wrap="pretty">
-						{over || reached.kind === "reached"
-							? "The quota is reached: events past it aren't stored until midnight UTC."
-							: reached.kind === "on"
-								? `At today's pace the quota is reached ${when.format(reached.at)}, and events past it aren't stored until midnight UTC.`
-								: "At today's pace the day stays under its quota."}
+						{byData
+							? "The quota is reached by the data today's events carry: events past it aren't stored until midnight UTC."
+							: over || reached?.kind === "reached"
+								? "The quota is reached: events past it aren't stored until midnight UTC."
+								: reached?.kind === "on"
+									? `At today's pace the quota is reached ${when.format(reached.at)}, and events past it aren't stored until midnight UTC.`
+									: "At today's pace the day stays under its quota."}
 					</Text>
 				)}
 			</Stack>

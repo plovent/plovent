@@ -32,10 +32,13 @@ const MAX_LOCAL_ENTRIES = 5_000;
 /**
  * And bounded by what its entries hold, each counted as its JSON's length:
  * a person's properties may be half a megabyte, and 5,000 of those are twenty
- * isolates' memory. One past `MAX_LOCAL_ENTRY_CHARS` is not kept here at all,
- * and is read from the colo's cache each time; the rest are kept to
- * `MAX_LOCAL_CHARS` between them, the oldest dropped first, an eighth of an
- * isolate's 128 MB as text and some three times that read into objects.
+ * isolates' memory. One past `MAX_LOCAL_ENTRY_CHARS` is kept by neither
+ * cache, and is asked of its object each time: so a cached person is always
+ * small, and what a call holds of the others is what it asked their objects
+ * for (`allow`), where a hundred read from the colo's cache at once were an
+ * isolate's memory. The rest are kept to `MAX_LOCAL_CHARS` between them, the
+ * oldest dropped first, an eighth of an isolate's 128 MB as text and some
+ * three times that read into objects.
  */
 export const MAX_LOCAL_ENTRY_CHARS = 64_000;
 export const MAX_LOCAL_CHARS = 16_000_000;
@@ -99,9 +102,11 @@ class TieredCache implements PersonCache {
 		if (!response) return null;
 		try {
 			const text = await response.text();
+			// Kept before no cache kept one so big: not read into an object.
+			if (text.length > MAX_LOCAL_ENTRY_CHARS) return null;
 			const entry = JSON.parse(text) as CacheEntry;
 			this.remember(key, entry, text.length);
-			return entry;
+			return { person: entry.person, chars: text.length };
 		} catch {
 			return null;
 		}
@@ -112,7 +117,10 @@ class TieredCache implements PersonCache {
 		const entry: CacheEntry = { person };
 		const text = JSON.stringify(entry);
 		this.remember(key, entry, text.length);
-		if (this.cache) {
+		if (this.cache && text.length > MAX_LOCAL_ENTRY_CHARS) {
+			// What the colo held of them, smaller, is no longer who they are.
+			this.waitUntil(this.cache.delete(new Request(key)));
+		} else if (this.cache) {
 			const response = new Response(text, {
 				headers: {
 					"content-type": "application/json",

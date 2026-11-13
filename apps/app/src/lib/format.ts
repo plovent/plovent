@@ -5,6 +5,19 @@ const percent = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
 /** A count: in full below 100,000, compact above. */
 export const formatCount = (n: number) => (n < 100_000 ? count.format(n) : compact.format(n));
 
+const units = ["B", "KB", "MB", "GB", "TB"];
+
+/** Bytes as a person reads them: 8.3 MB. */
+export function formatBytes(bytes: number) {
+	let n = bytes;
+	let unit = 0;
+	while (n >= 1000 && unit < units.length - 1) {
+		n /= 1000;
+		unit++;
+	}
+	return `${unit === 0 ? n : n.toFixed(n < 10 ? 1 : 0)} ${units[unit]}`;
+}
+
 /** Seconds as a duration a person reads: 42s, 3m 05s, 1h 02m. */
 export function formatDuration(seconds: number) {
 	const s = Math.round(seconds);

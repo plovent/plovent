@@ -9,8 +9,8 @@ import { Stack, Text } from "@plovent/ui";
 import { RowsTable } from "../../components/rows-table.tsx";
 import { Nothing } from "../../components/states.tsx";
 import type { SqlAnswered } from "../../lib/api.ts";
-import { formatCount } from "../../lib/format.ts";
-import { cellText, formatBytes, formatCost } from "./sql.ts";
+import { formatBytes, formatCount } from "../../lib/format.ts";
+import { cellText, formatCost } from "./sql.ts";
 
 export function SqlView({ data, compact = false }: { data: SqlAnswered; compact?: boolean }) {
 	const results = data.results;

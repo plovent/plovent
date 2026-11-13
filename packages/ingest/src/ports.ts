@@ -185,6 +185,16 @@ export interface PersonRef {
 	 * checks an event's against it to tell whether the event needs a write.
 	 */
 	last_seen_at?: number | null;
+	/**
+	 * Set on a person looked up whose properties are more than the caller had
+	 * room for (`allow`): their length, and `properties` empty, not theirs.
+	 */
+	over?: number;
+	/**
+	 * What looking the person up read of them, as their JSON's length, where
+	 * the layer says: none for one the isolate held already.
+	 */
+	bytes?: number;
 }
 
 export interface PersonOutcome {
@@ -195,6 +205,14 @@ export interface PersonOutcome {
 	results: PersonRef[];
 	/** Answered from cache, with no Durable Object touched. */
 	cached: boolean;
+	/**
+	 * Set where the events' persons would be more than the caller had room
+	 * for (`allow`): how much, and no results. The events are not stored now
+	 * (`too_many`), and come again.
+	 */
+	over?: number;
+	/** What the results hold of their persons, as the layer counts it, where it does. */
+	bytes?: number;
 }
 
 /**
@@ -234,7 +252,18 @@ export interface PersonWork {
 }
 
 export interface PersonResolver {
-	process(projectId: string, distinctId: string, steps: PersonStep[]): Promise<PersonOutcome>;
+	/**
+	 * `allow` is the most the outcome may hold of the events' persons, as
+	 * their JSON's length, where the caller has room for only so much
+	 * (`PersonGathering`): past it the outcome is `over`, nothing of the write
+	 * that would pass it made.
+	 */
+	process(
+		projectId: string,
+		distinctId: string,
+		steps: PersonStep[],
+		allow?: number,
+	): Promise<PersonOutcome>;
 	/**
 	 * Every distinct id's steps of one batch at once, each outcome in its
 	 * place. Optional: without it, ingest calls `process` for each, one after
@@ -248,7 +277,7 @@ export interface PersonResolver {
 	 * `fetchForChecking`, for personless events. Creates nothing, and caches
 	 * the answer either way.
 	 */
-	lookup(projectId: string, distinctId: string): Promise<PersonRef | null>;
+	lookup(projectId: string, distinctId: string, allow?: number): Promise<PersonRef | null>;
 	/**
 	 * Durable Object touches this resolver has made, cumulative. A resolver is
 	 * created per request. The ratio of this to events is the number the cost
@@ -290,6 +319,12 @@ export interface UsageRecord {
 	events: number;
 	bytes_in: number;
 	do_touches: number;
+	/**
+	 * The stored events' rows as sent to the stream, in bytes: each event's
+	 * properties and its person's as stamped. What the daily quota's bytes
+	 * hold (API.md §3.10).
+	 */
+	row_bytes?: number;
 	/** A recording's blocks written (API.md §3.10). */
 	recording_blocks?: number;
 	/** Their bytes as written times the months they are kept: what R2 bills them for. */

@@ -25,6 +25,7 @@ import {
 	sampleFor,
 	FLUSH_MS,
 	hourOf,
+	QUOTA_BYTES_PER_EVENT,
 	MemoryUsageStore,
 	sourceMapBudget,
 	utcDay,
@@ -196,6 +197,54 @@ describe("DailyQuotas", () => {
 		expect((await tenants.byToken("phc_p"))?.quota?.events_remaining).toBe(70);
 	});
 
+	it("holds a day's rows to 8 KB for each event of its quota: over that, over its quota, though its events are few", async () => {
+		expect(QUOTA_BYTES_PER_EVENT).toBe(8_000);
+		const { store, tenants, meter, settle, advance } = setup({ daily_event_quota: 100 });
+		const rows = (events: number, row_bytes: number) => ({ ...stored(events), row_bytes });
+		const quota = async () => {
+			const tenant = await tenants.byToken("phc_p");
+			await settle();
+			return tenant?.quota;
+		};
+		// A hundred events' worth of bytes is 800 KB. Ten events of 79,999 bytes each: a byte under.
+		meter.record("p", rows(10, 799_999));
+		await settle();
+		expect(await quota()).toEqual({ events_remaining: 90, over_limit: false });
+		expect(store.calls).toContain(`addEvents ${utcDay(DAY)} 10 bytes 799999`);
+		// One byte more, counted here and not yet added: over, with eleven of its hundred events taken.
+		meter.record("p", rows(1, 1));
+		expect(await quota()).toEqual({ events_remaining: 0, over_limit: true });
+		advance(FLUSH_MS);
+		meter.record("p", rows(1, 10));
+		await settle();
+		expect(store.rows.get(utcDay(DAY))).toBe(800_010);
+		expect(await quota()).toEqual({ events_remaining: 0, over_limit: true });
+		// The next day begins again.
+		advance(24 * 3_600_000);
+		expect((await quota())?.over_limit).toBe(false);
+	});
+
+	it("hears the day's bytes another isolate added, as it hears its events", async () => {
+		const { store, tenants, settle, advance } = setup({ daily_event_quota: 100 });
+		store.days.set(utcDay(DAY), 5);
+		store.rows.set(utcDay(DAY), 900_000);
+		await tenants.byToken("phc_p");
+		await settle();
+		expect((await tenants.byToken("phc_p"))?.quota).toEqual({
+			events_remaining: 0,
+			over_limit: true,
+		});
+		// A site's day is nowhere near it: a hundred events of 4 KB each are half its bytes.
+		const site = setup({ daily_event_quota: 100 });
+		site.meter.record("p", { ...stored(99), row_bytes: 99 * 4_000 });
+		await site.settle();
+		expect((await site.tenants.byToken("phc_p"))?.quota).toEqual({
+			events_remaining: 1,
+			over_limit: false,
+		});
+		advance(0);
+	});
+
 	it("begins again when the UTC day turns", async () => {
 		const { tenants, meter, settle, advance } = setup({ daily_event_quota: 10 });
 		meter.record("p", stored(10));
@@ -269,6 +318,15 @@ describe("DailyQuotas", () => {
 		await settle();
 		meter.record("p", stored(2));
 		expect(await quotas.today("p")).toBe(6);
+	});
+
+	it("says a project's rows' bytes so far: its object's, and what this isolate has not added yet", async () => {
+		const { quotas, meter, settle } = setup({ daily_event_quota: 100 });
+		expect(await quotas.bytesToday("p")).toBe(0);
+		meter.record("p", { ...stored(4), row_bytes: 12_000 });
+		await settle();
+		meter.record("p", { ...stored(2), row_bytes: 500 });
+		expect(await quotas.bytesToday("p")).toBe(12_500);
 	});
 });
 

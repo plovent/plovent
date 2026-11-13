@@ -17,7 +17,13 @@
  *   minute counts each twice against a key of a hundred;
  * - **a request of many events** counts once for each `EVENTS_PER_UNIT` it
  *   carries, so that the limit holds events where a request carries a
- *   thousand. A browser's batch, a hundred at most, counts once.
+ *   thousand. A browser's batch, a hundred at most, counts once;
+ * - **a request of many bytes** counts, against its address's limit, once
+ *   for each `ROW_BYTES_PER_UNIT` of rows it makes where that is more: its
+ *   own body as it is admitted, and with it what its events carried of their
+ *   persons once they are stamped, which only ingest knows: what that adds
+ *   to its count is taken from the address then (`charge`), for its next
+ *   requests to be held to.
  *
  * ## What it is not
  *
@@ -67,6 +73,21 @@ export const DEFAULT_CLIENT_RATE_LIMIT = 1_200;
 /** Events one count of a request covers: a browser's whole batch. */
 export const EVENTS_PER_UNIT = 100;
 
+/**
+ * Bytes of rows one count covers, against an address's limit: 250 KB, so a
+ * hundred events of 2.5 KB each, an event and its person as posthog-js sends
+ * them, count as they did, once; and an address at `DEFAULT_CLIENT_RATE_LIMIT`
+ * makes 300 MB of rows a minute at most, 5 MB a second, where a thousand
+ * small events of one person holding all they may were half a gigabyte a
+ * request.
+ */
+export const ROW_BYTES_PER_UNIT = 250_000;
+
+/** What a request of `events` events and `bytes` of rows counts against its address's limit. */
+export function countsOf(events: number, bytes = 0): number {
+	return Math.max(1, Math.ceil(events / EVENTS_PER_UNIT), Math.ceil(bytes / ROW_BYTES_PER_UNIT));
+}
+
 /** A request refused: by the project's limit or the client's, and when to try again, in seconds. */
 export interface RateLimited {
 	scope: "project" | "client";
@@ -75,7 +96,28 @@ export interface RateLimited {
 
 /** What holds the routes to their limits: whether a request may go on, or why not. */
 export interface IngestLimits {
-	admit(tenant: Tenant, request: Request, events: number): Promise<RateLimited | null>;
+	/** `bytes` is the request's body as decoded, where it carries events: counted beside them. */
+	admit(
+		tenant: Tenant,
+		request: Request,
+		events: number,
+		bytes?: number,
+	): Promise<RateLimited | null>;
+	/**
+	 * What a request's events carried of their persons once stamped, `stamped`
+	 * bytes, counted against its address's limit after the fact: as many
+	 * counts as they add to what its `events` and `bytes` were admitted for,
+	 * none where those cover them. False once the address is past its limit.
+	 * `address` is `addressOf`'s; null, a site's own server's, is never
+	 * counted.
+	 */
+	charge?(
+		tenant: Tenant,
+		address: string | null,
+		stamped: number,
+		events: number,
+		bytes?: number,
+	): Promise<boolean>;
 }
 
 export interface RateLimitsOptions {
@@ -102,15 +144,16 @@ export function rateLimits(
 	const project = options.project ?? DEFAULT_RATE_LIMIT;
 	const client = options.client ?? DEFAULT_CLIENT_RATE_LIMIT;
 	return {
-		async admit(tenant, request, events) {
+		async admit(tenant, request, events, bytes = 0) {
 			const counts = Math.max(1, Math.ceil(events / EVENTS_PER_UNIT));
 			// The client first: an address over its own limit spends nothing of the project's.
 			const address = clientAddress(request);
 			const perClient = tenant.client_rate_limit ?? client;
+			const ofClient = countsOf(events, bytes);
 			if (
 				address !== null &&
 				perClient !== false &&
-				!(await take(binding, `c:${tenant.project_id}:${address}`, perClient, counts, random))
+				!(await take(binding, `c:${tenant.project_id}:${address}`, perClient, ofClient, random))
 			) {
 				return { scope: "client", retryAfter: RATE_PERIOD_SECONDS };
 			}
@@ -122,6 +165,14 @@ export function rateLimits(
 				return { scope: "project", retryAfter: RATE_PERIOD_SECONDS };
 			}
 			return null;
+		},
+		async charge(tenant, address, stamped, events, bytes = 0) {
+			const perClient = tenant.client_rate_limit ?? client;
+			if (address === null || perClient === false || !(stamped > 0)) return true;
+			const counts = countsOf(events, bytes + stamped) - countsOf(events, bytes);
+			return (
+				counts <= 0 || take(binding, `c:${tenant.project_id}:${address}`, perClient, counts, random)
+			);
 		},
 	};
 }
@@ -173,7 +224,12 @@ async function take(
  * a site's own Worker through a service binding.
  */
 export function clientAddress(request: Request): string | null {
-	const ip = request.headers.get("cf-connecting-ip")?.trim();
+	return addressOf(request.headers.get("cf-connecting-ip"));
+}
+
+/** An address as its key, as `clientAddress` reads a request's: for one kept with a queued batch. */
+export function addressOf(given: string | null | undefined): string | null {
+	const ip = given?.trim();
 	if (!ip) return null;
 	if (!ip.includes(":")) return ip;
 	const hextets = expandIpv6(ip);

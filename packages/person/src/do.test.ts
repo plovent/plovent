@@ -960,3 +960,143 @@ describe("the persons an isolate keeps", () => {
 		__clearLocalCache();
 	}, 60_000);
 });
+
+describe("what a call holds of its persons, where its caller has room for only so much", () => {
+	const people = () => new DOPersonResolver({ namespace: env.PERSON, waitUntil: () => {} });
+	const set = (properties: Record<string, unknown>) => [step({ ops: ops({ set: properties }) })];
+	const ROOM = 64_000;
+
+	it("stops a write whose answer is past it, writing nothing, and says how much; asked with room for it, it lands", async () => {
+		__clearLocalCache();
+		await people().process(project, "big", set({ blob: "x".repeat(100_000) }));
+		const stopped = await people().process(project, "big", set({ plan: "pro" }), ROOM);
+		expect(stopped.results).toEqual([]);
+		// The person as the write would leave them, whom the event is stamped with.
+		const over = stopped.over as number;
+		expect(over).toBe(JSON.stringify({ blob: "x".repeat(100_000), plan: "pro" }).length);
+		const { stub } = await objectFor("big");
+		const kept = await stub.read();
+		expect(
+			kept.kind === "person" && [kept.person.version, kept.person.properties_json.length],
+		).toEqual([0, over - ',"plan":"pro"'.length]);
+		// A character short of it, still; with it, written, and stamped whole.
+		expect((await people().process(project, "big", set({ plan: "pro" }), over - 1)).over).toBe(
+			over,
+		);
+		const landed = await people().process(project, "big", set({ plan: "pro" }), over);
+		expect(landed.over).toBeUndefined();
+		expect(landed.bytes).toBe(over);
+		expect(landed.results[0]?.properties).toMatchObject({ plan: "pro" });
+		// A person within it is answered as ever, and how much of them is said:
+		// the person as made, and their first event's snapshot of them.
+		const small = await people().process(project, "small", set({ plan: "free" }), ROOM);
+		expect(small.results[0]?.properties).toEqual({ plan: "free" });
+		expect(small.bytes).toBe(2 * '{"plan":"free"}'.length);
+	});
+
+	it("makes no one whose first event is past it", async () => {
+		__clearLocalCache();
+		const first = set({ blob: "x".repeat(100_000) });
+		const stopped = await people().process(project, "new", first, ROOM);
+		expect(stopped).toMatchObject({ results: [], over: expect.any(Number) });
+		expect(await people().lookup(project, "new")).toBeNull();
+		const made = await people().process(project, "new", first, stopped.over);
+		expect(String(made.results[0]?.properties.blob)).toHaveLength(100_000);
+	});
+
+	it("counts each different snapshot a call answers, not the person alone", async () => {
+		__clearLocalCache();
+		await people().process(project, "pages", set({ blob: "x".repeat(20_000) }));
+		// Four pages of a person of 20 KB: each event's snapshot is its own, and 80 KB between them.
+		const pages = [1, 2, 3, 4].flatMap((n) => set({ $current_url: `/page/${n}` }));
+		const stopped = await people().process(project, "pages", pages, ROOM);
+		expect(stopped.results).toEqual([]);
+		expect(stopped.over).toBeGreaterThan(80_000);
+		const landed = await people().process(project, "pages", pages, stopped.over);
+		expect(landed.results.map((result) => result.properties.$current_url)).toEqual([
+			"/page/1",
+			"/page/2",
+			"/page/3",
+			"/page/4",
+		]);
+	});
+
+	it("looks a person up without their properties past it, and keeps no such answer", async () => {
+		__clearLocalCache();
+		await people().process(project, "big", set({ blob: "x".repeat(100_000) }));
+		const kept = localCacheSize();
+		const slim = await people().lookup(project, "big", ROOM);
+		expect(slim).toMatchObject({ properties: {}, over: '{"blob":""}'.length + 100_000 });
+		expect(slim?.person_id).toBe((await objectFor("big")).id);
+		expect(localCacheSize()).toEqual(kept);
+		const whole = await people().lookup(project, "big");
+		expect(whole?.over).toBeUndefined();
+		expect(String(whole?.properties.blob)).toHaveLength(100_000);
+	});
+
+	it("stops before a merge whose persons are past it, merging nothing; with room, merges", async () => {
+		__clearLocalCache();
+		await people().process(project, "user", set({ blob: "x".repeat(100_000) }));
+		await people().process(project, "anon", set({ seen: "once" }));
+		const identify = [
+			step({
+				merge: { kind: "identify", other_distinct_id: "anon" },
+				ops: ops({ set: { plan: "pro" } }),
+			}),
+		];
+		const stopped = await people().process(project, "user", identify, ROOM);
+		expect(stopped.results).toEqual([]);
+		expect(stopped.over).toBeGreaterThan(200_000);
+		// Two persons still.
+		const user = (await objectFor("user")).id;
+		expect((await people().lookup(project, "anon"))?.person_id).not.toBe(user);
+		const merged = await people().process(project, "user", identify, stopped.over);
+		expect(merged.over).toBeUndefined();
+		expect(merged.results[0]).toMatchObject({ person_id: user });
+		expect(merged.results[0]?.properties).toMatchObject({ plan: "pro", seen: "once" });
+		expect(merged.bytes).toBeLessThanOrEqual(stopped.over as number);
+		__clearLocalCache();
+		expect((await people().lookup(project, "anon"))?.person_id).toBe(user);
+		// Two small persons merge within what any call has room for.
+		await people().process(project, "a", set({ a: 1 }));
+		await people().process(project, "b", set({ b: 2 }));
+		const small = await people().process(
+			project,
+			"a",
+			[step({ merge: { kind: "identify", other_distinct_id: "b" } })],
+			ROOM,
+		);
+		expect(small.results[0]?.properties).toMatchObject({ a: 1, b: 2 });
+	});
+
+	it("keeps a person past what the isolate keeps out of the colo's cache too, so a cached one is always small", async () => {
+		__clearLocalCache();
+		const cache = await caches.open(`persons-${project}`);
+		const pending: Promise<unknown>[] = [];
+		const withCache = () =>
+			new DOPersonResolver({
+				namespace: env.PERSON,
+				waitUntil: (promise) => void pending.push(promise),
+				cache,
+			});
+		await withCache().process(project, "small", set({ plan: "pro" }));
+		await withCache().process(project, "big", set({ blob: "x".repeat(100_000) }));
+		await Promise.all(pending);
+		__clearLocalCache();
+		// The small one from the colo, no object touched; the big one from its object, each time.
+		const small = withCache();
+		expect((await small.process(project, "small", [step()])).cached).toBe(true);
+		expect(small.touches).toBe(0);
+		const big = withCache();
+		expect((await big.process(project, "big", [step()], ROOM)).over).toBeGreaterThan(100_000);
+		expect(big.touches).toBeGreaterThan(0);
+		// One that grows past it leaves the colo's cache.
+		await withCache().process(project, "small", set({ blob: "x".repeat(MAX_LOCAL_ENTRY_CHARS) }));
+		await Promise.all(pending);
+		__clearLocalCache();
+		const grown = withCache();
+		await grown.process(project, "small", [step()]);
+		expect(grown.touches).toBeGreaterThan(0);
+		__clearLocalCache();
+	});
+});

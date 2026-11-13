@@ -99,6 +99,17 @@ export const BUDGET_MARKS = [50, 80, 100] as const;
 export const FLUSH_MS = 10_000;
 
 /**
+ * The bytes of rows a day's quota takes for each of its events: 8 KB, six
+ * times a posthog-js event with its person as sent to the stream (1,354
+ * bytes, DESIGN.md), so a day's rows are held to its events' quota times
+ * this, 37 GB at the default budget, and a project over either is over its
+ * quota. The count of events alone let 4.6 million of a person holding all
+ * they may through a day, 2.3 TB. It follows the project's budget and
+ * `daily_event_quota` as the events' does, and has no setting of its own.
+ */
+export const QUOTA_BYTES_PER_EVENT = 8_000;
+
+/**
  * Days the object keeps what capture left out, marked or refused as bots'
  * or over a rate limit (API.md §4.9): about three months, for an owner to
  * find a day their numbers fell and see why.
@@ -154,6 +165,8 @@ export interface UsageStore {
 		spend?: Spend,
 		sampledOut?: number,
 		bots?: BotTally,
+		/** The stored events' rows, in bytes as sent to the stream. */
+		bytes?: number,
 	): Promise<DayTotal>;
 	/**
 	 * A UTC day's events taken: those stored, and those dropped as their
@@ -300,6 +313,8 @@ export interface DayTotal {
 	sample: number;
 	/** The budget the hourly check held the day to, null for none; absent before it has. */
 	budget?: number | null;
+	/** The day's rows, in bytes as sent to the stream: what the quota's bytes hold. */
+	bytes?: number;
 }
 
 /** What a project kept besides events, which its budget counts (API.md §3.10). */
@@ -324,6 +339,10 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS days (
 	day TEXT PRIMARY KEY,
 	events INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS day_bytes (
+	day TEXT PRIMARY KEY,
+	bytes INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS months (
 	month TEXT PRIMARY KEY,
@@ -435,10 +454,12 @@ export class UsageDO<Env = unknown> extends DurableObject<Env> {
 		spend: Spend = NO_SPEND,
 		sampledOut = 0,
 		bots?: BotTally,
+		bytes = 0,
 	): Promise<DayTotal> {
 		const sql = this.sql;
 		const added = Math.max(0, Math.round(events));
 		const dropped = Math.max(0, Math.round(sampledOut));
+		const rows = Number.isFinite(bytes) && bytes > 0 ? Math.round(bytes) : 0;
 		const kept = (value: number) => (Number.isFinite(value) && value > 0 ? value : 0);
 		const month = day.slice(0, 7);
 		return this.ctx.storage.transactionSync(() => {
@@ -472,16 +493,37 @@ export class UsageDO<Env = unknown> extends DurableObject<Env> {
 					dropped,
 				);
 			}
+			if (rows > 0) {
+				sql.exec(
+					`INSERT INTO day_bytes (day, bytes) VALUES (?, ?)
+					 ON CONFLICT (day) DO UPDATE SET bytes = bytes + excluded.bytes`,
+					day,
+					rows,
+				);
+			}
 			if (bots) this.addBots(day, bots);
 			const oldest = utcDay(Date.parse(`${day}T00:00:00Z`) - DAYS_KEPT * DAY_MS);
 			sql.exec("DELETE FROM days WHERE day < ?", oldest);
+			sql.exec("DELETE FROM day_bytes WHERE day < ?", oldest);
 			sql.exec("DELETE FROM samples WHERE day < ?", oldest);
 			const oldestMonth = monthsBefore(month, MONTHS_KEPT);
 			sql.exec("DELETE FROM months WHERE month < ?", oldestMonth);
 			sql.exec("DELETE FROM told WHERE month < ?", oldestMonth);
 			const sampled = this.sampledOf(day);
-			return { events: total + sampled.dropped + this.botsDroppedOf(day), ...heldOf(sampled) };
+			return {
+				events: total + sampled.dropped + this.botsDroppedOf(day),
+				...heldOf(sampled),
+				...this.bytesOf(day),
+			};
 		});
+	}
+
+	/** A UTC day's rows, in bytes, where it has any counted. */
+	private bytesOf(day: string): { bytes?: number } {
+		const bytes = this.sql
+			.exec<{ bytes: number }>("SELECT bytes FROM day_bytes WHERE day = ?", day)
+			.toArray()[0]?.bytes;
+		return bytes ? { bytes } : {};
 	}
 
 	/**
@@ -701,7 +743,11 @@ export class UsageDO<Env = unknown> extends DurableObject<Env> {
 	}
 
 	async day(day: string): Promise<DayTotal> {
-		return { events: await this.events(day), ...heldOf(this.sampledOf(day)) };
+		return {
+			events: await this.events(day),
+			...heldOf(this.sampledOf(day)),
+			...this.bytesOf(day),
+		};
 	}
 
 	async sample(day: string, n: number, budget?: number | null): Promise<number> {
@@ -817,8 +863,8 @@ export function objectUsage(
 ): UsageStore {
 	const stub = () => namespace.getByName(`usage:${project}`);
 	return {
-		addEvents: (day, events, spend, sampledOut, bots) =>
-			stub().addEvents(day, events, spend, sampledOut, bots),
+		addEvents: (day, events, spend, sampledOut, bots, bytes) =>
+			stub().addEvents(day, events, spend, sampledOut, bots, bytes),
 		day: (day) => stub().day(day),
 		sample: (day, n, budget) => stub().sample(day, n, budget),
 		events: (day) => stub().events(day),
@@ -867,9 +913,17 @@ export class MemoryUsageStore implements UsageStore {
 		};
 	}
 
+	/** Each day's rows, in bytes. */
+	readonly rows = new Map<string, number>();
+
 	async day(day: string): Promise<DayTotal> {
 		this.calls.push(`day ${day}`);
-		return { events: this.taken(day), ...this.held(day) };
+		return { events: this.taken(day), ...this.held(day), ...this.bytesOf(day) };
+	}
+
+	private bytesOf(day: string): { bytes?: number } {
+		const bytes = this.rows.get(day);
+		return bytes ? { bytes } : {};
 	}
 
 	async sample(day: string, n: number, budget?: number | null): Promise<number> {
@@ -886,14 +940,16 @@ export class MemoryUsageStore implements UsageStore {
 		spend?: Spend,
 		sampledOut = 0,
 		bots?: BotTally,
+		bytes = 0,
 	): Promise<DayTotal> {
 		const tallied = bots
 			? ` bots ${bots.counts.map((c) => `${c.verdict}:${c.reason}:${c.events}`).join(",")}`
 			: "";
 		this.calls.push(
-			`addEvents ${day} ${events}${spend ? ` ${JSON.stringify(spend)}` : ""}${sampledOut > 0 ? ` dropped ${sampledOut}` : ""}${tallied}`,
+			`addEvents ${day} ${events}${spend ? ` ${JSON.stringify(spend)}` : ""}${sampledOut > 0 ? ` dropped ${sampledOut}` : ""}${tallied}${bytes > 0 ? ` bytes ${bytes}` : ""}`,
 		);
 		this.days.set(day, (this.days.get(day) ?? 0) + events);
+		if (bytes > 0) this.rows.set(day, (this.rows.get(day) ?? 0) + bytes);
 		if (bots) this.botTallies.push({ day, bots });
 		if (sampledOut > 0) this.dropped.set(day, (this.dropped.get(day) ?? 0) + sampledOut);
 		if (spend) {
@@ -905,7 +961,7 @@ export class MemoryUsageStore implements UsageStore {
 				ai_usd: kept.ai_usd + spend.ai_usd,
 			});
 		}
-		return { events: this.taken(day), ...this.held(day) };
+		return { events: this.taken(day), ...this.held(day), ...this.bytesOf(day) };
 	}
 
 	async events(day: string): Promise<number> {
@@ -1152,6 +1208,9 @@ interface Day {
 	total: number | null;
 	/** Counted here and not yet added to the object. */
 	pending: number;
+	/** The object's rows' bytes when last heard, and those counted here and not yet added. */
+	totalBytes: number | null;
+	bytes: number;
 	/** Taken and dropped here, their visitors sampled out, and not yet added: the quota's too. */
 	dropped: number;
 	/** And what else was kept, the same. */
@@ -1214,6 +1273,8 @@ export class DailyQuotas {
 			day: today,
 			total: null,
 			pending: 0,
+			totalBytes: null,
+			bytes: 0,
 			dropped: 0,
 			spend: { ...NO_SPEND },
 			bots: new Map(),
@@ -1269,6 +1330,7 @@ export class DailyQuotas {
 				const day = this.dayOf(project);
 				if (bots) addTally(day, bots);
 				day.pending += Math.max(0, usage.events);
+				day.bytes += Math.max(0, usage.row_bytes ?? 0);
 				day.dropped += Math.max(0, dropped);
 				day.spend.blocks += Math.max(0, blocks);
 				day.spend.byte_months += Math.max(0, byteMonths);
@@ -1282,10 +1344,12 @@ export class DailyQuotas {
 	/** What this isolate counted of a project's day, added to its object. */
 	private async flush(project: string, day: Day): Promise<void> {
 		const taken = day.pending;
+		const bytes = day.bytes;
 		const dropped = day.dropped;
 		const spent = day.spend;
 		const bots = tallyOf(day);
 		day.pending = 0;
+		day.bytes = 0;
 		day.dropped = 0;
 		day.spend = { ...NO_SPEND };
 		day.bots = new Map();
@@ -1298,17 +1362,30 @@ export class DailyQuotas {
 		try {
 			const spends = spent.blocks > 0 || spent.byte_months > 0 || spent.ai_usd > 0;
 			const store = this.options.store(project);
-			const total = bots
-				? await store.addEvents(day.day, taken, spent, dropped, bots)
-				: dropped > 0
-					? await store.addEvents(day.day, taken, spent, dropped)
-					: await store.addEvents(day.day, taken, ...(spends ? [spent] : []));
+			// The rows' bytes last, and only where there are any: an add without says what it said.
+			const total =
+				bytes > 0
+					? await store.addEvents(
+							day.day,
+							taken,
+							bots || dropped > 0 || spends ? spent : undefined,
+							dropped,
+							bots,
+							bytes,
+						)
+					: bots
+						? await store.addEvents(day.day, taken, spent, dropped, bots)
+						: dropped > 0
+							? await store.addEvents(day.day, taken, spent, dropped)
+							: await store.addEvents(day.day, taken, ...(spends ? [spent] : []));
 			day.total = total.events;
+			if (total.bytes !== undefined) day.totalBytes = total.bytes;
 			day.sample = total.sample;
 			if (total.budget !== undefined) day.budget = total.budget;
 		} catch (error) {
 			// Counted again with the next: a call that failed added nothing.
 			day.pending += taken;
+			day.bytes += bytes;
 			day.dropped += dropped;
 			day.spend.blocks += spent.blocks;
 			day.spend.byte_months += spent.byte_months;
@@ -1328,6 +1405,7 @@ export class DailyQuotas {
 			const total = await this.options.store(project).day(day.day);
 			// The object's only grows: never taken back to what an earlier answer said.
 			day.total = Math.max(day.total ?? 0, total.events);
+			if (total.bytes !== undefined) day.totalBytes = Math.max(day.totalBytes ?? 0, total.bytes);
 			day.sample = Math.max(day.sample, total.sample);
 			if (total.budget !== undefined) day.budget = total.budget;
 		} catch (error) {
@@ -1364,10 +1442,14 @@ export class DailyQuotas {
 				if (quota === null) return { ...tenant, ...sampled, quota: null };
 				// Taken, not only stored: a visitor sampled out, or a bot left out, cost a Worker too.
 				const used = (day.total ?? 0) + day.pending + day.dropped + day.botsDropped;
+				// And its rows' bytes, held to as many events' worth (`QUOTA_BYTES_PER_EVENT`):
+				// over either, the project is over its quota, and answered so.
+				const usedBytes = (day.totalBytes ?? 0) + day.bytes;
+				const over = used >= quota || usedBytes >= quota * QUOTA_BYTES_PER_EVENT;
 				return {
 					...tenant,
 					...sampled,
-					quota: { events_remaining: Math.max(0, quota - used), over_limit: used >= quota },
+					quota: { events_remaining: over ? 0 : Math.max(0, quota - used), over_limit: over },
 				};
 			},
 		};
@@ -1378,6 +1460,13 @@ export class DailyQuotas {
 		const day = this.dayOf(project);
 		const total = await this.options.store(project).events(day.day);
 		return total + day.pending + day.dropped + day.botsDropped;
+	}
+
+	/** And its rows' bytes so far, the same way: what the quota's bytes are held against. */
+	async bytesToday(project: string): Promise<number> {
+		const day = this.dayOf(project);
+		const total = await this.options.store(project).day(day.day);
+		return (total.bytes ?? 0) + day.bytes;
 	}
 }
 

@@ -23,6 +23,8 @@ import {
 	SPILL_BYTES,
 	SPILL_PREFIX,
 	type Spills,
+	type DeadKeeper,
+	type Replayed,
 	type Stored,
 	slicesOf,
 	stored,
@@ -756,5 +758,196 @@ describe("capture behind a queue: consuming", () => {
 		expect([1, 2, 3, 8, 9, 20].map(backoffOf)).toEqual([2, 4, 8, 256, 300, 300]);
 		const total = Array.from({ length: 20 }, (_, i) => backoffOf(i + 1)).reduce((a, b) => a + b);
 		expect(Math.round(total / 60)).toBe(69);
+	});
+});
+
+describe("capture behind a queue: what the limits leave for later", () => {
+	/** A person layer whose every person holds `properties`, or is more than a caller with room says it has. */
+	function holding(properties: Record<string, unknown>, over?: number): ReturnType<typeof layer> {
+		const calls: { distinctId: string; steps: PersonStep[] }[] = [];
+		return {
+			calls,
+			touches: 0,
+			process: async (_project, distinctId, steps, allow) => {
+				calls.push({ distinctId, steps });
+				return over !== undefined && allow !== undefined
+					? { results: [], cached: false, over }
+					: {
+							results: steps.map(() => ({
+								person_id: `p_${distinctId}`,
+								properties,
+								created_at: 0,
+							})),
+							cached: false,
+						};
+			},
+			lookup: async () => null,
+		};
+	}
+	const from = (batch: CapturedBatch, ip: string, received = RECEIVED): CapturedBatch => ({
+		...batch,
+		client: { ...batch.client, ip },
+		received,
+	});
+	// `{"blob":"…"}`, a megabyte as stamped: eight events of this person are the 8 MB a request may carry.
+	const megabyte = { blob: "x".repeat(1_000_000 - 11) };
+
+	it("queues again, as a batch of their own, the events a message's ingest handed back, and acknowledges it", async () => {
+		const ingest = options({}, holding(megabyte));
+		const again: { batch: CapturedBatch; replayed: Replayed | undefined }[] = [];
+		const hooks = {
+			again: async (batch: CapturedBatch, replayed?: Replayed) =>
+				void again.push({ batch, replayed }),
+		};
+		const replayed: Replayed = { count: 2, first_dead_at: RECEIVED };
+		const taken = fakeBatch([
+			{ kind: "capture", ...stored(from(captured(10), "198.51.100.1")), replayed },
+		]);
+		await consumeIngest(taken.batch, ingest.options, undefined, undefined, undefined, hooks);
+		// Eight stored, the 8 MB exactly; the ninth and tenth queued again, the message done.
+		expect(ingest.stored.map((event) => event.event_id)).toEqual(
+			[0, 1, 2, 3, 4, 5, 6, 7].map(uuid),
+		);
+		expect(taken.fates).toEqual(["ack"]);
+		expect(again).toHaveLength(1);
+		expect(again[0]?.batch.payload.events.map((event) => event.uuid)).toEqual([uuid(8), uuid(9)]);
+		// As the request they came in: its address, its clock, its dead batch's count; its bytes counted once.
+		expect(again[0]?.batch).toMatchObject({
+			client: { ip: "198.51.100.1" },
+			received: RECEIVED,
+			payload: { token: TOKEN, bytes: 0 },
+		});
+		expect(again[0]?.replayed).toEqual(replayed);
+		// Delivered again, they are stored: a request of their own.
+		const next = fakeBatch([again[0]?.batch as CapturedBatch]);
+		await consumeIngest(next.batch, ingest.options, undefined, undefined, undefined, hooks);
+		expect(ingest.stored).toHaveLength(10);
+		expect(next.fates).toEqual(["ack"]);
+		expect(again).toHaveLength(1);
+	});
+
+	it("tries a message again whole where there is nowhere to queue what was handed back, or it stored nothing", async () => {
+		// No hook: the message comes again, and what it stored is a copy then.
+		const unhooked = options({}, holding(megabyte));
+		const whole = fakeBatch([from(captured(10), "198.51.100.2")]);
+		await consumeIngest(whole.batch, unhooked.options);
+		expect(unhooked.stored).toHaveLength(8);
+		expect(whole.fates).toEqual([`retry ${backoffOf(1)}`]);
+
+		// No room for its person at all: nothing stored, so nothing queued again to go round.
+		const none = options({}, holding({}, 9_000_000));
+		const again = vi.fn(async () => {});
+		const stuck = fakeBatch([from(captured(3), "198.51.100.3")], 2);
+		await consumeIngest(stuck.batch, none.options, undefined, undefined, undefined, { again });
+		expect(none.stored).toEqual([]);
+		expect(stuck.fates).toEqual([`retry ${backoffOf(2)}`]);
+		expect(again).not.toHaveBeenCalled();
+
+		// On its last try it is kept dead, with why.
+		const kept: { name: string; message: string }[] = [];
+		const dead: DeadKeeper = {
+			retries: 20,
+			keep: async (_message, _batch, failure) => {
+				const error = failure.error as Error;
+				kept.push({ name: error.name, message: error.message });
+			},
+		};
+		const last = fakeBatch([from(captured(3), "198.51.100.3")], 21);
+		await consumeIngest(last.batch, none.options, undefined, dead, undefined, { again });
+		expect(last.fates).toEqual(["ack"]);
+		expect(kept).toEqual([
+			{ name: "TooMany", message: "3 events carry more than there was room for" },
+		]);
+	});
+
+	it("counts what a message's events carried of their persons against its address, and holds the address's messages back once it is past its limit", async () => {
+		const charged: unknown[][] = [];
+		let within = true;
+		const limited = (people: ReturnType<typeof layer>) => {
+			const ingest = options({}, people);
+			ingest.options.limits = {
+				admit: async () => null,
+				charge: async (tenant, ...rest) => {
+					charged.push([tenant.project_id, ...rest]);
+					return within;
+				},
+			};
+			return ingest;
+		};
+		let now = RECEIVED;
+		const hooks = { now: () => now };
+		const run = async (ingest: ReturnType<typeof options>, batch: CapturedBatch, attempts = 1) => {
+			const taken = fakeBatch([batch], attempts);
+			await consumeIngest(taken.batch, ingest.options, undefined, undefined, undefined, hooks);
+			return taken.fates;
+		};
+		const big = limited(holding(megabyte));
+		// Four events of a megabyte each: charged as stamped, with what the message was admitted for.
+		expect(await run(big, from(captured(4), "198.51.100.10"))).toEqual(["ack"]);
+		expect(charged).toEqual([["p", "198.51.100.10", 4_000_000, 4, 0]]);
+		// A site's message, its events within what it was admitted for: the limit is not asked.
+		const small = limited(holding({ plan: "pro", notes: "x".repeat(3_000) }));
+		expect(await run(small, from(captured(30), "198.51.100.10"))).toEqual(["ack"]);
+		expect(charged).toHaveLength(1);
+
+		// Past its limit: this message is stored, and the address's next held back a minute, unread.
+		within = false;
+		expect(await run(big, from(captured(1, 0, "visitor", 10), "198.51.100.10"))).toEqual(["ack"]);
+		const stored = big.stored.length;
+		expect(await run(big, from(captured(1, 0, "visitor", 11), "198.51.100.10"))).toEqual([
+			"retry 60",
+		]);
+		expect(big.stored).toHaveLength(stored);
+		expect(charged).toHaveLength(2);
+		// Another address is not held, nor this one a minute on.
+		within = true;
+		expect(await run(big, from(captured(1, 0, "visitor", 12), "198.51.100.11"))).toEqual(["ack"]);
+		now += 60_000;
+		expect(await run(big, from(captured(1, 0, "visitor", 13), "198.51.100.10"))).toEqual(["ack"]);
+		expect(big.stored).toHaveLength(stored + 2);
+	});
+
+	it("marks an hour of arrivals stored late, once, before its messages are acknowledged, and none stored in time", async () => {
+		const HOUR = 3_600_000;
+		const late = vi.fn(async (_hour: number) => {});
+		const ingest = options();
+		const at = (minutes: number) => ({ late, now: () => RECEIVED + minutes * 60_000 });
+		// Within a quarter of an hour of arriving: its hour's first check counts it.
+		const timely = fakeBatch([from(captured(1), "198.51.100.20")]);
+		await consumeIngest(timely.batch, ingest.options, undefined, undefined, undefined, at(15));
+		expect(late).not.toHaveBeenCalled();
+		expect(timely.fates).toEqual(["ack"]);
+		// A backlog two days on: two messages of one hour and one of the next, each hour once.
+		const backlog = fakeBatch([
+			from(captured(1, 0, "a", 1), "198.51.100.20"),
+			from(captured(1, 0, "b", 2), "198.51.100.20", RECEIVED + 10 * 60_000),
+			from(captured(1, 0, "c", 3), "198.51.100.20", RECEIVED + HOUR),
+		]);
+		await consumeIngest(
+			backlog.batch,
+			ingest.options,
+			undefined,
+			undefined,
+			undefined,
+			at(2 * 24 * 60),
+		);
+		expect(late.mock.calls.map(([hour]) => hour).sort((a, b) => a - b)).toEqual([
+			RECEIVED,
+			RECEIVED + HOUR,
+		]);
+		expect(backlog.fates).toEqual(["ack", "ack", "ack"]);
+		// A minute past the quarter hour is late already; one stored again, a copy, is marked all the same.
+		late.mockClear();
+		const copy = fakeBatch([from(captured(1, 0, "a", 1), "198.51.100.20")]);
+		await consumeIngest(copy.batch, ingest.options, undefined, undefined, undefined, at(16));
+		expect(late).toHaveBeenCalledTimes(1);
+
+		// Where the mark is not made, its messages come again rather than go uncounted.
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const failing = { late: async () => Promise.reject(new Error("rollup down")), now: at(60).now };
+		const unmarked = fakeBatch([from(captured(1, 0, "d", 4), "198.51.100.20")]);
+		await consumeIngest(unmarked.batch, ingest.options, undefined, undefined, undefined, failing);
+		expect(unmarked.fates).toEqual([`retry ${backoffOf(1)}`]);
+		error.mockRestore();
 	});
 });

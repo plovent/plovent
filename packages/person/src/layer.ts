@@ -99,8 +99,8 @@ import {
 
 /** One identity object, however it is reached. */
 export interface PersonObject {
-	lookup(distinctId: string): Promise<LookupResult>;
-	read(): Promise<ReadResult>;
+	lookup(distinctId: string, allow?: number): Promise<LookupResult>;
+	read(allow?: number): Promise<ReadResult>;
 	ensure(
 		projectId: string,
 		distinctId: string,
@@ -108,12 +108,14 @@ export interface PersonObject {
 		markIdentified: boolean,
 		addIdsJson: string,
 		compact?: boolean,
+		allow?: number,
 	): Promise<EnsureResult>;
 	apply(
 		stepsJson: string,
 		markIdentified: boolean,
 		addIdsJson: string,
 		compact?: boolean,
+		allow?: number,
 	): Promise<ApplyResult>;
 	createForMerge(
 		projectId: string,
@@ -130,9 +132,14 @@ export interface PersonObject {
 /** The cell named by a person id, in its project's pools. */
 export type PersonObjects = (projectId: string, personId: string) => PersonObject;
 
-/** A cached answer: the person, or the knowledge that there is none. */
+/**
+ * A cached answer: the person, or the knowledge that there is none. `chars`
+ * is its JSON's length where answering it read it into an object (the colo's
+ * cache): none where the isolate held it already, which costs a call nothing.
+ */
 export interface CacheEntry {
 	person: PersonRef | null;
+	chars?: number;
 }
 
 /**
@@ -207,7 +214,39 @@ interface MergeOutcome {
 interface Found {
 	person: PersonState;
 	homeVersion: number;
+	/** The person's properties' length, where they are past what was asked for and not here. */
+	over?: number;
 }
+
+/**
+ * What one call may hold of persons where its caller says (`allow`, as an
+ * object counts it: `OverResult`), and what it holds so far. Each object is
+ * asked with what is left and writes nothing past it; a merge, whose objects
+ * are not asked so, stops before it starts where what it will answer is past
+ * it. Never stopped between a merge's writes.
+ */
+interface Room {
+	allow: number | undefined;
+	held: number;
+	/** Distinct ids whose person the call changed, so their cache entries are stale. */
+	moved: Set<string>;
+}
+
+/** A call stopped because it would hold more of persons than it may: `chars`, what it would have. */
+class Over extends Error {
+	readonly chars: number;
+	constructor(chars: number) {
+		super("more of a person than the caller has room for");
+		this.chars = chars;
+	}
+}
+
+const left = (room: Room): number | undefined =>
+	room.allow === undefined ? undefined : Math.max(0, room.allow - room.held);
+
+/** What an object's answer holds of its person: the person as stored, and each snapshot. */
+const answered = (person: PersonState, snapshots: readonly string[]): number =>
+	snapshots.reduce((chars, text) => chars + text.length, person.properties_json.length);
 
 export class PersonLayer implements PersonResolver {
 	touches = 0;
@@ -224,9 +263,33 @@ export class PersonLayer implements PersonResolver {
 		projectId: string,
 		distinctId: string,
 		steps: PersonStep[],
+		allow?: number,
 	): Promise<PersonOutcome> {
 		if (steps.length === 0) return { results: [], cached: false };
+		const room: Room = { allow, held: 0, moved: new Set() };
+		try {
+			return { ...(await this.processIn(projectId, distinctId, steps, room)), bytes: room.held };
+		} catch (error) {
+			if (!(error instanceof Over)) throw error;
+			// What the steps before it wrote stays written, and is applied again when
+			// the events come again, as any retried message's are; what the caches
+			// hold of whom they changed is forgotten.
+			// The event's own id among them, where it was attached: no answer
+			// replaces what is kept of it here, as one does where the call ends.
+			if (this.cache) {
+				for (const id of room.moved) this.cache.delete(projectId, id);
+				if (room.held > 0) this.cache.delete(projectId, distinctId);
+			}
+			return { results: [], cached: false, over: error.chars };
+		}
+	}
 
+	private async processIn(
+		projectId: string,
+		distinctId: string,
+		steps: PersonStep[],
+		room: Room,
+	): Promise<PersonOutcome> {
 		const merges = steps.map((step) => mergeRequest(distinctId, step));
 		const entry = this.cache ? await this.cache.get(projectId, distinctId) : null;
 		const cached = entry?.person ?? null;
@@ -245,13 +308,18 @@ export class PersonLayer implements PersonResolver {
 			// A write refused for size is the object's to refuse too, and to say.
 			if (!applied.write && applied.refused === 0) {
 				const shown = budgeted(applied.snapshots, cached.properties, applied.bytes);
+				// The cached person where the cache read them for this, and each other snapshot.
+				const others = new Set(shown).size - (shown.includes(cached.properties) ? 1 : 0);
+				const chars = (entry?.chars ?? 0) + others * (applied.bytes ?? 0);
+				if (room.allow !== undefined && chars > room.allow) throw new Over(chars);
+				room.held = chars;
 				const results = shown.map((properties) => ({ ...cached, properties }));
 				return { results, cached: true };
 			}
 		}
 
 		const results: PersonRef[] = [];
-		const moved = new Set<string>();
+		const moved = room.moved;
 		let personId = cached?.person_id ?? null;
 		let latest: PersonState | null = null;
 		let pending: PersonStep[] = [];
@@ -264,6 +332,7 @@ export class PersonLayer implements PersonResolver {
 				batch,
 				markIdentified,
 				addIds,
+				room,
 			);
 			personId = applied.person.person_id;
 			latest = applied.person;
@@ -281,7 +350,7 @@ export class PersonLayer implements PersonResolver {
 			pending = [];
 
 			// A run of merges of ids with no person into the event's: attached at once.
-			const attachedRun = await this.attachRun(projectId, distinctId, steps, merges, index);
+			const attachedRun = await this.attachRun(projectId, distinctId, steps, merges, index, room);
 			if (attachedRun) {
 				for (const id of attachedRun.moved) moved.add(id);
 				if (attachedRun.taken > 0 && attachedRun.applied) {
@@ -293,7 +362,7 @@ export class PersonLayer implements PersonResolver {
 				}
 			}
 
-			const outcome = await this.merge(projectId, distinctId, merge, step);
+			const outcome = await this.merge(projectId, distinctId, merge, step, room);
 			for (const id of outcome.moved) moved.add(id);
 			if (outcome.applied) {
 				personId = outcome.applied.person.person_id;
@@ -305,7 +374,12 @@ export class PersonLayer implements PersonResolver {
 			// person it now belongs to, which is marked identified whatever the
 			// merge's outcome. PostHog sets that flag before merging.
 			personId = outcome.personId;
-			await run([step], true, outcome.addIds);
+			try {
+				await run([step], true, outcome.addIds);
+			} catch (error) {
+				if (error instanceof Over) await this.list(projectId, personId, outcome.addIds, room);
+				throw error;
+			}
 			const attached = outcome.attached;
 			if (attached && personId !== attached.person_id) {
 				// The person it was attached to merged away before the writes landed.
@@ -327,15 +401,18 @@ export class PersonLayer implements PersonResolver {
 		return { results, cached: false };
 	}
 
-	async lookup(projectId: string, distinctId: string): Promise<PersonRef | null> {
+	async lookup(projectId: string, distinctId: string, allow?: number): Promise<PersonRef | null> {
 		const entry = this.cache ? await this.cache.get(projectId, distinctId) : null;
-		if (entry) return entry.person;
-		const found = await this.find(projectId, distinctId);
+		if (entry)
+			return entry.person && entry.chars ? { ...entry.person, bytes: entry.chars } : entry.person;
+		const found = await this.find(projectId, distinctId, allow);
+		// More than the caller has room for: who they are, without their properties, and not cached so.
+		if (found?.over !== undefined) return { ...stored(found.person), over: found.over };
 		const person = found ? stored(found.person) : null;
 		// Cached either way: an anonymous visitor's next batch in this colo costs
 		// nothing.
 		this.cache?.set(projectId, distinctId, person);
-		return person;
+		return person && found ? { ...person, bytes: found.person.properties_json.length } : person;
 	}
 
 	/**
@@ -350,12 +427,20 @@ export class PersonLayer implements PersonResolver {
 		steps: PersonStep[],
 		markIdentified: boolean,
 		addIds: string[],
+		room: Room,
 	): Promise<Applied> {
 		const stepsJson = JSON.stringify(steps);
 		const addIdsJson = JSON.stringify(addIds);
 
 		if (hint) {
-			const applied = await this.applyAt(projectId, hint, stepsJson, markIdentified, addIdsJson);
+			const applied = await this.applyAt(
+				projectId,
+				hint,
+				stepsJson,
+				markIdentified,
+				addIdsJson,
+				room,
+			);
 			if (applied) {
 				// Followed through a merge: if the id's home still names the old
 				// person, point it at the one the writes landed on.
@@ -376,8 +461,13 @@ export class PersonLayer implements PersonResolver {
 			markIdentified,
 			addIdsJson,
 			true,
+			left(room),
 		);
-		if (home.kind === "person") return { person: home.person, results: refs(home.person, home) };
+		if (home.kind === "over") throw new Over(room.held + home.chars);
+		if (home.kind === "person") {
+			room.held += answered(home.person, home.snapshots_json);
+			return { person: home.person, results: refs(home.person, home) };
+		}
 
 		const applied = await this.applyAt(
 			projectId,
@@ -385,6 +475,7 @@ export class PersonLayer implements PersonResolver {
 			stepsJson,
 			markIdentified,
 			addIdsJson,
+			room,
 		);
 		if (!applied)
 			throw new Error(
@@ -405,6 +496,7 @@ export class PersonLayer implements PersonResolver {
 		stepsJson: string,
 		markIdentified: boolean,
 		addIdsJson: string,
+		room: Room,
 	): Promise<Applied | null> {
 		let target = personId;
 		for (let hop = 0; hop < MAX_HOPS; hop++) {
@@ -413,9 +505,13 @@ export class PersonLayer implements PersonResolver {
 				markIdentified,
 				addIdsJson,
 				true,
+				left(room),
 			);
-			if (result.kind === "person")
+			if (result.kind === "over") throw new Over(room.held + result.chars);
+			if (result.kind === "person") {
+				room.held += answered(result.person, result.snapshots_json);
 				return { person: result.person, results: refs(result.person, result) };
+			}
 			if (result.kind === "missing") return null;
 			target = result.merged_into;
 		}
@@ -445,12 +541,14 @@ export class PersonLayer implements PersonResolver {
 		steps: readonly PersonStep[],
 		merges: readonly (MergeRequest | null)[],
 		from: number,
+		room: Room,
 	): Promise<{ taken: number; applied: Applied | null; moved: string[] } | null> {
 		let end = from;
 		while (end < steps.length && end - from < ATTACH_RUN && merges[end]) end++;
 		if (end - from < 2) return null;
 
-		const into = await this.find(projectId, target);
+		// Who each id's person is, never what they hold: asked with room for none of it.
+		const into = await this.find(projectId, target, 0);
 		if (!into) return null;
 		const personId = into.person.person_id;
 
@@ -460,7 +558,7 @@ export class PersonLayer implements PersonResolver {
 		const found = new Map<string, LookupResult>();
 		await eachAtOnce(others, ATTACH_CONCURRENCY, async (other) => {
 			const homeId = await personIdFor(projectId, other);
-			found.set(other, await this.object(projectId, homeId).lookup(other));
+			found.set(other, await this.object(projectId, homeId).lookup(other, 0));
 		});
 
 		// The merges this can take: up to the first whose other id has another person.
@@ -499,14 +597,21 @@ export class PersonLayer implements PersonResolver {
 
 		const listed = [...attached];
 		if (taken === 0 && listed.length === 0) return null;
-		const applied = await this.applySteps(
-			projectId,
-			target,
-			personId,
-			steps.slice(from, from + taken),
-			true,
-			listed,
-		);
+		let applied: Applied;
+		try {
+			applied = await this.applySteps(
+				projectId,
+				target,
+				personId,
+				steps.slice(from, from + taken),
+				true,
+				listed,
+				room,
+			);
+		} catch (error) {
+			if (error instanceof Over) await this.list(projectId, personId, listed, room);
+			throw error;
+		}
 		// The person merged away before the writes landed: the ids follow it.
 		if (applied.person.person_id !== personId) {
 			for (const id of listed)
@@ -515,12 +620,33 @@ export class PersonLayer implements PersonResolver {
 		return { taken, applied, moved: listed };
 	}
 
+	/**
+	 * Ids attached to a person, listed on them where the call stops for room
+	 * (`Over`) before the write that would have listed them. An id's home is
+	 * written when it is attached, and the events that come again find it one
+	 * person and attach nothing, so nothing later would list it: and an
+	 * erasure reaches a person's ids by their list. No step is applied, and
+	 * the person, answered whole whatever the caller's room, is let go at once.
+	 */
+	private async list(
+		projectId: string,
+		personId: string | null,
+		ids: readonly string[],
+		room: Room,
+	): Promise<void> {
+		if (!personId || ids.length === 0) return;
+		for (const id of ids) room.moved.add(id);
+		const unheld: Room = { allow: undefined, held: 0, moved: room.moved };
+		await this.applyAt(projectId, personId, "[]", false, JSON.stringify(ids), unheld);
+	}
+
 	/** PostHog's mergeSingle. See the table at the top of this file. */
 	private async merge(
 		projectId: string,
 		target: string,
 		request: MergeRequest,
 		step: PersonStep,
+		room: Room,
 	): Promise<MergeOutcome> {
 		const other = request.other;
 		const targetHome = await personIdFor(projectId, target);
@@ -528,12 +654,17 @@ export class PersonLayer implements PersonResolver {
 		const stepJson = JSON.stringify(step);
 
 		for (let attempt = 0; attempt < MAX_MERGE_ATTEMPTS; attempt++) {
+			// Who they are and how much each holds, without it: a merge reads no properties here.
 			const [source, into] = await Promise.all([
-				this.find(projectId, other),
-				this.find(projectId, target),
+				this.find(projectId, other, 0),
+				this.find(projectId, target, 0),
 			]);
 
 			if (!source && !into) {
+				// The person the event makes, and its snapshot of them: no more than it
+				// carries, twice. Past what the call may hold, no one is made.
+				if (room.allow !== undefined && room.held + 2 * stepJson.length > room.allow)
+					throw new Over(room.held + 2 * stepJson.length);
 				const created = await this.object(projectId, targetHome).createForMerge(
 					projectId,
 					target,
@@ -546,6 +677,7 @@ export class PersonLayer implements PersonResolver {
 				// The other id got a person of its own meanwhile; the next attempt
 				// sees two persons and merges them.
 				if (!attached.attached) continue;
+				room.held += created.snapshot_json.length;
 				return {
 					personId,
 					applied: {
@@ -606,6 +738,13 @@ export class PersonLayer implements PersonResolver {
 			// PostHog's rule against fusing two real users who shared a browser.
 			if (source.person.is_identified && !request.allowIdentified) return unmerged;
 
+			// What merging answers: the source whole, then the survivor holding both
+			// and the event's snapshot of them. Past what the call may hold, it
+			// stops before anything is merged.
+			const both = held(source) + held(into) + stepJson.length;
+			if (room.allow !== undefined && room.held + held(source) + 2 * both > room.allow)
+				throw new Over(room.held + held(source) + 2 * both);
+
 			const away = await this.object(projectId, sourceId).mergeAway(
 				intoId,
 				request.allowIdentified,
@@ -623,11 +762,14 @@ export class PersonLayer implements PersonResolver {
 				const result = await this.object(projectId, survivor).absorb(sourceJson, stepJson);
 				if (result.kind === "missing") throw new Error(`Merge target ${survivor} does not exist`);
 				if (result.kind === "merged") survivor = result.merged_into;
-				else
+				else {
+					// Its snapshot alone: of the persons a call's merges answer, only the last is kept.
+					room.held += result.snapshot_json.length;
 					absorbed = {
 						person: result.person,
 						results: refs(result.person, { snapshots_json: [result.snapshot_json] }),
 					};
+				}
 			}
 
 			// Move the source's distinct ids. Its own id already moved to the
@@ -666,23 +808,25 @@ export class PersonLayer implements PersonResolver {
 	}
 
 	/** The person a distinct id belongs to, following merges. Null if none. Reads only, unless repairing. */
-	private async find(projectId: string, distinctId: string): Promise<Found | null> {
+	private async find(projectId: string, distinctId: string, allow?: number): Promise<Found | null> {
 		const homeId = await personIdFor(projectId, distinctId);
-		const home = await this.object(projectId, homeId).lookup(distinctId);
+		const home = await this.object(projectId, homeId).lookup(distinctId, allow);
 		if (home.kind === "none") return null;
-		if (home.kind === "person") return { person: home.person, homeVersion: home.home_version };
+		if (home.kind === "person")
+			return { person: home.person, homeVersion: home.home_version, ...overOf(home) };
 
 		let personId = home.person_id;
 		for (let hop = 0; hop < MAX_HOPS; hop++) {
-			const read = await this.object(projectId, personId).read();
+			const read = await this.object(projectId, personId).read(allow);
 			if (read.kind === "person") {
 				if (personId === home.person_id)
-					return { person: read.person, homeVersion: home.home_version };
+					return { person: read.person, homeVersion: home.home_version, ...overOf(read) };
 				// The home pointed at a person merged away since: repair it.
 				const moved = await this.repairHome(projectId, distinctId, home.person_id, personId);
 				return {
 					person: read.person,
 					homeVersion: moved.changed ? moved.version : home.home_version,
+					...overOf(read),
 				};
 			}
 			if (read.kind === "missing") {
@@ -715,6 +859,12 @@ export class PersonLayer implements PersonResolver {
 		return this.objects(projectId, personId);
 	}
 }
+
+const overOf = (read: { over?: number }): { over?: number } =>
+	read.over === undefined ? {} : { over: read.over };
+
+/** How much a found person holds, read whole or not. */
+const held = (found: Found): number => found.over ?? found.person.properties_json.length;
 
 /**
  * The merge an event asks for, or null — including when PostHog would refuse

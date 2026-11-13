@@ -26,6 +26,26 @@ describe("UsageDO", () => {
 		expect(await usage.events(day)).toBe(125);
 	});
 
+	it("adds each batch's rows to its day in bytes, and says them with the day's total", async () => {
+		const usage = objectUsage(env.USAGE, project());
+		const day = utcDay(HOUR);
+		expect(await usage.addEvents(day, 10, undefined, 0, undefined, 40_000)).toEqual({
+			events: 10,
+			sample: 1,
+			bytes: 40_000,
+		});
+		// One without bytes adds none, and the day says what it had.
+		expect(await usage.addEvents(day, 5)).toEqual({ events: 15, sample: 1, bytes: 40_000 });
+		expect(await usage.addEvents(day, 1, undefined, 0, undefined, 2_500.4)).toMatchObject({
+			bytes: 42_500,
+		});
+		expect(await usage.day(day)).toEqual({ events: 16, sample: 1, bytes: 42_500 });
+		// Another day has none, and says none; and they go with their day, past the 92 kept.
+		expect(await usage.day("2026-10-17")).toEqual({ events: 0, sample: 1 });
+		await usage.addEvents("2027-06-01", 1);
+		expect(await usage.day(day)).toEqual({ events: 0, sample: 1 });
+	});
+
 	it("forgets days past the bot audit's 92, which reads their totals", async () => {
 		const usage = objectUsage(env.USAGE, project());
 		await usage.addEvents("2026-07-01", 9);

@@ -20,6 +20,15 @@
  * A distinct id's lookups (personless events) are shared while one is in
  * flight, so one id's anonymous storm reads its person once too.
  *
+ * What the batch's ingests hold of their persons between them is held to
+ * `PERSONS_MAX_CHARS`: each call says how much it has room for
+ * (`PERSON_ALLOW_CHARS`, then what a person past that needs, where the batch
+ * has it), the person's object answers no more, and a distinct id the batch
+ * has no room for is answered `over`, its events not stored now and handed
+ * back to come again. Persons are read into objects three times their text,
+ * and a hundred calls at once each answering a person holding all they may
+ * were an isolate's memory before any event was stamped.
+ *
  * Gathered only within one invocation, as `SinkGathering` is: one consumer
  * batch's ingests, never across requests, whose promises one may not settle
  * for another in Workers.
@@ -60,6 +69,38 @@ export const PERSON_WRITE_MERGES = 100;
  * a batch of their own, and what landed is acknowledged.
  */
 export const PERSON_WRITE_FOR_MS = 12 * 60_000;
+
+/**
+ * The most a batch's ingests hold of their persons between them, as their
+ * JSON's length: as much as one request's events may be stamped with
+ * (`STAMPED_MAX_BYTES`), more than any one person's answer, so a message
+ * alone always stores something, and some 32 MB of an isolate's 128 once
+ * read into objects and stamped. Counted as the person layer counts it
+ * (`PersonOutcome.bytes`): what its objects and the colo's cache answered,
+ * never what the isolate held already.
+ */
+export const PERSONS_MAX_CHARS = 8_000_000;
+
+/**
+ * What a call may hold of its persons unless the batch gives it more: 64 KB,
+ * which nearly every person is far within (a browser's is 1–3 KB), and which
+ * `PERSON_CONCURRENCY` calls at once keep within `PERSONS_MAX_CHARS`.
+ */
+export const PERSON_ALLOW_CHARS = 64_000;
+
+/**
+ * How often a write is asked: with the usual room, then with what it says it
+ * needs, then with all the batch can give, since what a run of merges needs
+ * is only known a merge at a time.
+ */
+export const PERSON_ASKS = 3;
+
+/**
+ * The share of the batch's room kept from persons past `PERSON_ALLOW_CHARS`:
+ * an eighth, so a batch they have filled still has some for the rest, who
+ * are nearly everyone and a few kilobytes each.
+ */
+const SPARE_SHARE = 8;
 
 interface Asked {
 	message: number;
@@ -132,6 +173,13 @@ export class PersonGathering {
 	private asked: Asked[] = [];
 	private timer: ReturnType<typeof setTimeout> | null = null;
 	private readonly lookups = new Map<string, Promise<PersonRef | null>>();
+	private readonly budget: number;
+	private readonly spare: number;
+	private readonly allow: number;
+	/** What the batch's settled calls hold of their persons, and what those in flight may yet. */
+	private held = 0;
+	private reserved = 0;
+	private waiting: (() => void)[] = [];
 
 	constructor(
 		people: PersonResolver,
@@ -140,8 +188,13 @@ export class PersonGathering {
 		concurrency = PERSON_CONCURRENCY,
 		merges = PERSON_WRITE_MERGES,
 		writeForMs = PERSON_WRITE_FOR_MS,
+		budget = PERSONS_MAX_CHARS,
+		allow = PERSON_ALLOW_CHARS,
 	) {
 		this.people = people;
+		this.budget = budget;
+		this.spare = Math.floor(budget / SPARE_SHARE);
+		this.allow = allow;
 		this.merges = Math.max(1, merges);
 		this.until = Date.now() + writeForMs;
 		this.running = messages;
@@ -240,12 +293,15 @@ export class PersonGathering {
 								`${pieces.length - index} pieces of ${write.distinctId}'s writes left for a later batch`,
 							);
 						}
-						this.calls++;
-						const outcome = await this.people.process(
-							piece.projectId,
-							piece.distinctId,
-							piece.steps,
-						);
+						const outcome = await this.within(piece);
+						if (outcome.over !== undefined) {
+							// No room for its person: nor are the pieces after it written before it.
+							const over = { results: [], cached: false, over: outcome.over };
+							const parts = pieces.slice(index).flatMap((left) => left.parts);
+							for (const part of parts) part.asked.outcomes[part.slot] = over;
+							this.settle(parts, null);
+							break;
+						}
 						for (const part of piece.parts) {
 							part.asked.outcomes[part.slot] = {
 								results: outcome.results.slice(part.from, part.to),
@@ -269,6 +325,52 @@ export class PersonGathering {
 		);
 	}
 
+	/**
+	 * One piece written within the batch's room: asked with room for a small
+	 * person, then with what it says it needs where the batch has that; `over`
+	 * where it has not, or where it needs more each time it is asked.
+	 */
+	private async within(piece: Write): Promise<PersonOutcome> {
+		let allow = this.allow;
+		for (let asks = 1; ; asks++) {
+			if (!(await this.room(allow, asks > 1))) return { results: [], cached: false, over: allow };
+			let outcome: PersonOutcome;
+			try {
+				this.calls++;
+				outcome = await this.people.process(piece.projectId, piece.distinctId, piece.steps, allow);
+			} catch (error) {
+				this.release(allow, 0);
+				throw error;
+			}
+			this.release(allow, outcome.over === undefined ? (outcome.bytes ?? 0) : 0);
+			if (outcome.over === undefined || asks >= PERSON_ASKS) return outcome;
+			const rest = this.budget - this.spare - this.held - this.reserved;
+			allow = Math.max(outcome.over, asks + 1 < PERSON_ASKS ? allow * 2 : rest);
+		}
+	}
+
+	/**
+	 * Room for `chars` more of persons, reserved: waited for while calls in
+	 * flight may yet give some of theirs back, false where the batch has none.
+	 * A person past the usual (`big`) is kept out of the share spared the rest.
+	 */
+	private async room(chars: number, big = false): Promise<boolean> {
+		const most = this.budget - (big ? this.spare : 0);
+		while (this.held + this.reserved + chars > most) {
+			if (this.reserved === 0) return false;
+			await new Promise<void>((freed) => this.waiting.push(freed));
+		}
+		this.reserved += chars;
+		return true;
+	}
+
+	/** A call over: what it reserved given back, and what it holds counted. */
+	private release(reserved: number, held: number): void {
+		this.reserved -= reserved;
+		this.held += held;
+		for (const freed of this.waiting.splice(0)) freed();
+	}
+
 	/** Parts' messages told, each once all of its distinct ids are written. */
 	private settle(parts: readonly Part[], error: { reason: unknown } | null): void {
 		for (const { asked } of parts) {
@@ -283,10 +385,33 @@ export class PersonGathering {
 		const key = `${projectId}\u0000${distinctId}`;
 		const inFlight = this.lookups.get(key);
 		if (inFlight) return inFlight;
-		const read = this.people.lookup(projectId, distinctId);
+		const read = this.looked(projectId, distinctId);
 		this.lookups.set(key, read);
 		const forget = () => this.lookups.delete(key);
 		read.then(forget, forget);
 		return read;
+	}
+
+	/**
+	 * A person looked up within the batch's room: without their properties
+	 * (`PersonRef.over`) where they are past what a call has room for and the
+	 * batch has none for them, which an event that only belongs to them never
+	 * needed.
+	 */
+	private async looked(projectId: string, distinctId: string): Promise<PersonRef | null> {
+		let allow = (await this.room(this.allow)) ? this.allow : 0;
+		for (let asks = 1; ; asks++) {
+			let person: PersonRef | null;
+			try {
+				person = await this.people.lookup(projectId, distinctId, allow);
+			} catch (error) {
+				this.release(allow, 0);
+				throw error;
+			}
+			this.release(allow, person?.over === undefined ? (person?.bytes ?? 0) : 0);
+			if (person?.over === undefined || asks >= PERSON_ASKS) return person;
+			if (!(await this.room(person.over, true))) return person;
+			allow = person.over;
+		}
 	}
 }

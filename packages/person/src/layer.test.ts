@@ -282,6 +282,62 @@ describe("PersonLayer, many identifies of new ids into one person", () => {
 		expect((await w.describe("main")).person?.distinct_ids.sort()).toEqual(["main", ...ids].sort());
 	});
 
+	it("lists the ids it attached on their person where the call stops for room before the write that would", async () => {
+		const w = world();
+		await w.process("main", step(null, { blob: "x".repeat(100_000) }));
+		const main = await uuid("main");
+		const ids = anons(4);
+		const layer = new PersonLayer({ objects: w.objects });
+		// The person is more than the caller has room for: no event's write lands.
+		const stopped = await layer.process(PROJECT, "main", identifies(ids), 64_000);
+		expect(stopped).toMatchObject({ results: [], over: expect.any(Number) });
+		expect((await w.describe("main")).person?.properties_json).not.toContain('"n"');
+		// But the ids were attached by then, and an erasure goes by the person's list of them.
+		for (const id of ids) expect(await w.homeOf(id)).toBe(main);
+		expect((await w.describe("main")).person?.distinct_ids.sort()).toEqual(["main", ...ids].sort());
+		// Asked again with room, the events' writes land, the ids listed once.
+		const landed = await layer.process(PROJECT, "main", identifies(ids), stopped.over);
+		expect(landed.results.map((r) => r.properties.n)).toEqual(ids.map((_, i) => i));
+		expect((await w.describe("main")).person?.distinct_ids.sort()).toEqual(["main", ...ids].sort());
+	});
+
+	it("lists one id it attached, a merge alone, where the call stops for room", async () => {
+		const w = world();
+		await w.process("main", step(null, { blob: "x".repeat(100_000) }));
+		const main = await uuid("main");
+		const layer = new PersonLayer({ objects: w.objects });
+		const stopped = await layer.process(PROJECT, "main", [identify("anon-solo")], 64_000);
+		expect(stopped).toMatchObject({ results: [], over: expect.any(Number) });
+		expect(await w.homeOf("anon-solo")).toBe(main);
+		expect((await w.describe("main")).person?.distinct_ids.sort()).toEqual(["anon-solo", "main"]);
+		// And the other way round: the event's id attached to the other's person.
+		await w.process("known", step(null, { blob: "y".repeat(100_000) }));
+		const other = await layer.process(PROJECT, "fresh", [identify("known")], 64_000);
+		expect(other).toMatchObject({ results: [], over: expect.any(Number) });
+		expect(await w.homeOf("fresh")).toBe(await uuid("known"));
+		expect((await w.describe("known")).person?.distinct_ids.sort()).toEqual(["fresh", "known"]);
+	});
+
+	it("forgets what the cache held of an id it attached, the event's own among them, where the call stops for room", async () => {
+		const w = world();
+		await w.process("known", step(null, { blob: "y".repeat(100_000) }));
+		const entries = new Map<string, CacheEntry>();
+		const cache: PersonCache = {
+			get: async (_project, distinctId) => entries.get(distinctId) ?? null,
+			set: (_project, distinctId, person) => void entries.set(distinctId, { person }),
+			delete: (_project, distinctId) => void entries.delete(distinctId),
+		};
+		const layer = new PersonLayer({ objects: w.objects, cache });
+		// Looked up before it had a person: kept as having none.
+		expect(await layer.lookup(PROJECT, "fresh")).toBeNull();
+		expect(entries.get("fresh")).toEqual({ person: null });
+		const stopped = await layer.process(PROJECT, "fresh", [identify("known")], 64_000);
+		expect(stopped.over).toBeGreaterThan(64_000);
+		// Attached to the other's person by then, so no longer no one.
+		expect(entries.has("fresh")).toBe(false);
+		expect((await layer.lookup(PROJECT, "fresh"))?.person_id).toBe(await uuid("known"));
+	});
+
 	it("moves them on when the person merges away before their writes land", async () => {
 		const w = world();
 		await w.process("main", step());

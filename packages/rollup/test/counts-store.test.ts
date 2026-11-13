@@ -36,6 +36,14 @@ async function walk(store: CountsStore) {
 	// An erasure: checked again, at once.
 	await store.markCountsDirty([T0 + HOUR, T0 + 99 * HOUR]);
 	seen.push(await cover(T0, T0 + 6 * HOUR), await store.countsDue(0, 10));
+	// Events stored late: checked again once they have landed, and an hour never written left.
+	await store.recordCountsChecked([T0 + HOUR], [], T0 + 10 * HOUR);
+	await store.markStoredLate([T0 + 4 * HOUR, T0 + 99 * HOUR], T0 + 11 * HOUR);
+	seen.push(
+		await store.countsDue(T0 + 11 * HOUR - 1, 10),
+		await store.countsDue(T0 + 11 * HOUR, 10),
+	);
+	seen.push(await cover(T0, T0 + 6 * HOUR));
 	return seen;
 }
 
@@ -58,6 +66,41 @@ describe("RollupDO as the count table's ledger", () => {
 		expect(expected[9]).toMatchObject({ covered: false, up_to: T0 + 6 * HOUR });
 		expect(expected[10]).toMatchObject({ covered: false, up_to: T0 + HOUR });
 		expect(expected[11]).toEqual([T0 + HOUR]);
+		expect(expected[12]).toEqual([]);
+		expect(expected[13]).toEqual([T0 + 4 * HOUR]);
+		expect(expected[14]).toMatchObject({ covered: false, up_to: T0 + 4 * HOUR });
+	});
+
+	it("marks an hour whose events were stored late on all three ledgers, and says no check ran", async () => {
+		const stub = object();
+		const hours = [T0, T0 + HOUR];
+		const range = { from: T0, to: T0 + 2 * HOUR };
+		await stub.recordCountsWritten(range, T0, T0 + 3 * HOUR);
+		await stub.recordFirstsWritten(range, T0, T0 + 3 * HOUR);
+		await stub.recordRevenueWritten(range, T0, ["purchase"], T0 + 3 * HOUR);
+		await stub.recordCountsChecked(hours, [], T0 + 4 * HOUR);
+		await stub.recordFirstsChecked(hours, [], T0 + 4 * HOUR);
+		await stub.recordRevenueChecked(hours, [], T0 + 4 * HOUR);
+		const due = async (landedBefore: number) => [
+			await stub.countsDue(landedBefore, 10),
+			await stub.firstsDue(landedBefore, 10),
+			await stub.revenueDue(landedBefore, 10),
+		];
+		expect(await due(T0 + 99 * HOUR)).toEqual([[], [], []]);
+
+		// A batch taken in the second hour, stored two days on.
+		const stored = T0 + 48 * HOUR;
+		await stub.markStoredLate([T0 + HOUR], stored);
+		// Not before what was stored has landed; then each ledger, that hour alone.
+		expect(await due(stored - 1)).toEqual([[], [], []]);
+		expect(await due(stored)).toEqual([[T0 + HOUR], [T0 + HOUR], [T0 + HOUR]]);
+		expect(await stub.countsCover(range)).toMatchObject({ covered: false, up_to: T0 + HOUR });
+		expect(await stub.firstsCover()).toMatchObject({ covered: false, up_to: T0 + HOUR });
+		expect(await stub.revenueCover()).toMatchObject({ covered: false, up_to: T0 + HOUR });
+		// The ledgers' own runs are what `checked_at` tells of.
+		expect((await stub.countsState())?.checked_at).toBe(T0 + 4 * HOUR);
+		expect((await stub.firstsState())?.checked_at).toBe(T0 + 4 * HOUR);
+		expect((await stub.revenueState())?.checked_at).toBe(T0 + 4 * HOUR);
 	});
 
 	it("answers the query route's coverage for the count table", async () => {

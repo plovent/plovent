@@ -627,6 +627,10 @@ export interface IngestLimitsFacts {
 	daily_event_quota: number | null;
 	/** What it has taken today, sampled-out visitors' events among them, as the deployment has counted it; null where nothing counts. */
 	events_today: number | null;
+	/** The bytes of rows it stores a UTC day, held beside its events; null for no quota, absent where the deployment says none. */
+	daily_byte_quota?: number | null;
+	/** What its stored events have taken as rows today, in bytes; null where nothing counts. */
+	bytes_today?: number | null;
 	/** What its events may cost a month before its owner is told, in US dollars; null for none. */
 	monthly_budget: number | null;
 	/** One visitor in how many it keeps today, past its budget: 1 for all; null where nothing counts. */
@@ -4642,12 +4646,14 @@ async function ingestFacts(
 ): Promise<(IngestLimitsFacts & { over_quota: boolean }) | null> {
 	try {
 		const facts = await read();
+		// Over by its events, or by its rows' bytes: capture answers either the same (§3.10).
+		const over = (taken: number | null | undefined, quota: number | null | undefined) =>
+			typeof quota === "number" && typeof taken === "number" && taken >= quota;
 		return {
 			...facts,
 			over_quota:
-				facts.daily_event_quota !== null &&
-				facts.events_today !== null &&
-				facts.events_today >= facts.daily_event_quota,
+				over(facts.events_today, facts.daily_event_quota) ||
+				over(facts.bytes_today, facts.daily_byte_quota),
 		};
 	} catch (error) {
 		console.error("ingest limits unread", error instanceof Error ? error.message : "error");

@@ -55,6 +55,20 @@
  * after which Queues would move it to the dead-letter queue, it is kept
  * dead instead, with why (dead-letters.ts), and sent again from there.
  *
+ * Events ingest hands back, their persons more than one request's events are
+ * stamped with or than the batch has room for (`too_many`), are queued again
+ * as a batch of their own once the message has stored the rest, and the
+ * message acknowledged (`ConsumerHooks.again`); one that stored nothing is
+ * tried again instead, backing off, so nothing goes round without getting
+ * anywhere. What a message's events carried of their persons is counted
+ * against its address's rate limit here, where it is known
+ * (`IngestLimits.charge`), and an address found past its limit has its
+ * messages held back a minute at a time: the limit's counters are a
+ * location's, and capture's are seldom this one's. And an hour of arrivals
+ * stored for more than `STORED_LATE_MS` after, a backlog's or a dead batch's,
+ * is marked for the rollup's ledgers to count again (`ConsumerHooks.late`),
+ * before its message is acknowledged.
+ *
  * Where `PRODUCT_METRICS` is bound, what the batch stored is counted into it
  * once the batch is done (`@plovent/ingest`'s `product-metrics.ts`): by
  * project, event, host, SDK and, for exceptions and flag calls, release, flag
@@ -62,14 +76,24 @@
  * Dashboards. It never holds or fails a message.
  */
 
-import { type CapturedBatch, type EdgeOptions, ingestCaptured } from "@plovent/edge";
+import {
+	addressOf,
+	countsOf,
+	type CapturedBatch,
+	type EdgeOptions,
+	ingestCaptured,
+	RATE_PERIOD_SECONDS,
+} from "@plovent/edge";
 import {
 	IngestError,
+	type IngestResult,
 	type MetricsDataset,
+	payloadToken,
 	PersonGathering,
 	ProductMetrics,
 	SinkGathering,
 } from "@plovent/ingest";
+import { STORED_LATE_MS } from "@plovent/rollup/portable";
 import type { WirePayload } from "@plovent/wire-posthog";
 
 /**
@@ -126,11 +150,23 @@ export interface DeadKeeper {
 	/** The consumer's `max_retries`: on the try past them, a message is kept rather than moved on. */
 	retries: number;
 	keep(message: Message<CaptureMessage>, batch: Stored | null, failure: Failure): Promise<void>;
+	/**
+	 * Whether a batch sent again has had its days, counted from its first
+	 * death (`DEAD_LETTER_DAYS`): delivered past them, it is not ingested.
+	 */
+	spent?(replayed: Replayed | undefined, now?: number): boolean;
 }
 
-/** How often a dead batch was sent again (dead-letters.ts), on which version of the Worker. */
+/**
+ * How often a dead batch was sent again (dead-letters.ts), and when it first
+ * died, epoch ms, which its days are counted from however often it dies
+ * again: none on one sent again before 2026-11-12, whose next death is taken
+ * as its first. `version`, the Worker's that sent it, is what tries were
+ * counted by until then; it is no longer said, nor read.
+ */
 export interface Replayed {
 	count: number;
+	first_dead_at?: number;
 	version?: string;
 }
 
@@ -226,14 +262,14 @@ export function messagesOf(batch: CapturedBatch, limit = MESSAGE_BYTES): Capture
  * rule would ever delete it. A dead batch sent again says so, in `replayed`.
  */
 export async function enqueue(
-	queues: readonly Queue<CaptureMessage>[],
+	queues: readonly Pick<Queue<CaptureMessage>, "send">[],
 	batch: CapturedBatch,
 	spills?: Spills,
 	random = Math.random,
 	limit = MESSAGE_BYTES,
 	replayed?: Replayed,
 ): Promise<void> {
-	const queue = queues[Math.floor(random() * queues.length)] as Queue<CaptureMessage>;
+	const queue = queues[Math.floor(random() * queues.length)] as Pick<Queue<CaptureMessage>, "send">;
 	const again = replayed ? { replayed } : {};
 	await Promise.all(
 		messagesOf(batch, limit).map(async (part) => {
@@ -379,6 +415,34 @@ export function slicesOf<M extends { body: CaptureMessage }>(
 	return slices;
 }
 
+/** What the consumer does beside ingesting, each where the deployment gives it. */
+export interface ConsumerHooks {
+	/**
+	 * Events ingest handed back (`IngestResult.again`), as a batch of their
+	 * own to queue again: `replayed` as the message they came in was.
+	 */
+	again?(batch: CapturedBatch, replayed?: Replayed): Promise<void>;
+	/**
+	 * An hour of arrivals, epoch ms, that events were stored for more than
+	 * `STORED_LATE_MS` after: once a slice of messages, before any of that
+	 * hour's is acknowledged.
+	 */
+	late?(hour: number): Promise<void>;
+	/** The clock, where it is not the isolate's. */
+	now?: () => number;
+}
+
+const HOUR_MS = 3_600_000;
+
+/**
+ * Addresses found past their rate limit by what their events carried of
+ * their persons, by project token, and until when: this isolate's, the
+ * newest `HELD_ADDRESSES`. A limit's counters are a location's, so capture,
+ * at the visitor's, seldom sees what is charged here.
+ */
+const heldBack = new Map<string, number>();
+const HELD_ADDRESSES = 1_000;
+
 /**
  * The ingest queue's consumer: a batch's messages ingested at once, or in
  * slices where they hold more than `SLICE_BYTES` between them, each as
@@ -388,8 +452,11 @@ export function slicesOf<M extends { body: CaptureMessage }>(
  * threw. `options` is ingest's outside a request (`ingestOptionsOf`), with
  * the deduplicator answering `held` for a copy still being stored. With
  * `dead`, a message on its last try, or whose spilled events can't be
- * read, is kept dead, with why, rather than moved on unexplained. With
+ * read, is kept dead, with why, rather than moved on unexplained; and one
+ * sent again that comes past its days is dropped, not ingested. With
  * `metrics`, what the batch stored is counted into it once all is done.
+ * `hooks` are what it does with events handed back and hours stored late;
+ * `options.limits`, where given, what its addresses are held to.
  */
 export async function consumeIngest(
 	batch: MessageBatch<CaptureMessage>,
@@ -397,11 +464,46 @@ export async function consumeIngest(
 	spills?: Spills,
 	dead?: DeadKeeper,
 	metrics?: MetricsDataset,
+	hooks: ConsumerHooks = {},
 ): Promise<void> {
 	const counted = metrics ? new ProductMetrics() : null;
 	const sink = counted ? counted.tap(options.deps.sink) : options.deps.sink;
+	const now = hooks.now ?? (() => Date.now());
 	const retry = (message: Message<CaptureMessage>) =>
 		message.retry({ delaySeconds: backoffOf(message.attempts) });
+	// What a message's events carried of their persons, charged to its address: held back once past its limit.
+	const charge = async (
+		message: Message<CaptureMessage>,
+		taken: CapturedBatch,
+		result: IngestResult,
+		key: string | null,
+	): Promise<void> => {
+		const token = payloadToken(taken.payload);
+		if (!options.limits?.charge || !key || !token || result.stamped_bytes <= 0) return;
+		// A spilled batch was admitted for its bytes; one in a message, for its events.
+		const spilled = "spilled" in message.body ? (message.body.bytes ?? 0) : 0;
+		const events = taken.payload.events.length;
+		// Within what it was admitted for, as nearly every message is: nothing to ask.
+		if (countsOf(events, spilled + result.stamped_bytes) <= countsOf(events, spilled)) return;
+		try {
+			const tenant = await options.deps.tenants.byToken(token);
+			const within =
+				!tenant ||
+				(await options.limits.charge(
+					tenant,
+					addressOf(taken.client.ip),
+					result.stamped_bytes,
+					events,
+					spilled,
+				));
+			if (within) return;
+			heldBack.delete(key);
+			heldBack.set(key, now() + RATE_PERIOD_SECONDS * 1000);
+			if (heldBack.size > HELD_ADDRESSES) heldBack.delete(heldBack.keys().next().value as string);
+		} catch (error) {
+			console.warn("ingest queue: an address's rows were not counted:", said(error));
+		}
+	};
 	// Kept dead, then its spill deleted; where it can't be kept, moved on to the dead-letter queue.
 	const buryOrRetry = async (
 		message: Message<CaptureMessage>,
@@ -429,9 +531,26 @@ export async function consumeIngest(
 			batch: {},
 			deps: { ...options.deps, sink: new SinkGathering(sink) },
 		};
+		// Each hour of arrivals this slice stores late, marked once: its messages wait on it.
+		const marks = new Map<number, Promise<void>>();
+		const storedLate = (received: number): Promise<void> | undefined => {
+			if (!hooks.late || now() - received <= STORED_LATE_MS) return undefined;
+			const hour = Math.floor(received / HOUR_MS) * HOUR_MS;
+			let mark = marks.get(hour);
+			if (!mark) marks.set(hour, (mark = hooks.late(hour)));
+			return mark;
+		};
 		const ingestMessage = async (message: Message<CaptureMessage>, index: number) => {
 			let body: Stored | null = null;
 			try {
+				// Sent again, and delivered past its days (its queue held it meanwhile): not stored now.
+				if (dead?.spent?.(message.body.replayed)) {
+					console.warn("ingest queue: a dead batch sent again past its days, dropped", message.id);
+					message.ack();
+					const spilled = "spilled" in message.body ? message.body.spilled : null;
+					if (spilled && spills) await spills.delete(spilled).catch(() => {});
+					return;
+				}
 				try {
 					body = await batchOf(message.body, spills);
 				} catch (error) {
@@ -448,16 +567,48 @@ export async function consumeIngest(
 					message.ack();
 					return;
 				}
-				const result = await ingestCaptured(captured(body), {
+				const taken = captured(body);
+				// Its address past its limit by what its events carry: not now.
+				const address = addressOf(taken.client.ip);
+				const key =
+					address === null ? null : `${payloadToken(taken.payload) ?? ""}\u0000${address}`;
+				if (key !== null && (heldBack.get(key) ?? 0) > now()) {
+					if (!lastTry(message)) return message.retry({ delaySeconds: RATE_PERIOD_SECONDS });
+					const error = new Error("its address is past its rate limit by what its events carry");
+					error.name = "RateLimited";
+					await buryOrRetry(message, body, { step: "ingest", error });
+					return;
+				}
+				const result = await ingestCaptured(taken, {
 					...shared,
 					deps: { ...shared.deps, people: people.of(index) },
 				});
+				// Marked before it is acknowledged, whatever it stored now: a try before this may have.
+				await storedLate(taken.received);
+				await charge(message, taken, result, key);
 				if (result.unsent > 0) {
 					if (!lastTry(message)) return retry(message);
 					const error = new Error(`${result.unsent} events unsent to the stream`);
 					error.name = "Unsent";
 					await buryOrRetry(message, body, { step: "ingest", error });
 					return;
+				}
+				if (result.again.length > 0) {
+					// Queued again where the message stored something; where it stored
+					// nothing, or there is nowhere to queue them, it comes again whole.
+					if (!hooks.again || result.accepted === 0) {
+						if (!lastTry(message)) return retry(message);
+						const error = new Error(
+							`${result.again.length} events carry more than there was room for`,
+						);
+						error.name = "TooMany";
+						await buryOrRetry(message, body, { step: "ingest", error });
+						return;
+					}
+					await hooks.again(
+						{ ...taken, payload: { ...taken.payload, events: result.again, bytes: 0 } },
+						message.body.replayed,
+					);
 				}
 				message.ack();
 				const spilled = "spilled" in message.body ? message.body.spilled : null;
@@ -482,6 +633,8 @@ export async function consumeIngest(
 					return;
 				}
 				console.error("ingest queue: ingest failed:", said(error), error);
+				// What it stored before it failed may be late too: marked where that can be.
+				if (body) await storedLate(body.received)?.catch(() => {});
 				if (lastTry(message) && body) await buryOrRetry(message, body, { step: "ingest", error });
 				else retry(message);
 			} finally {

@@ -34,6 +34,7 @@ import {
 	type RecordingRecord,
 	type RollupRecord,
 	PipelinesSink,
+	QUOTA_BYTES_PER_EVENT,
 	sourceMapBudget,
 	StaticProjectRegistry,
 	UsageDO,
@@ -344,6 +345,7 @@ import { labIngestOptions, labOf } from "./lab.ts";
 import {
 	type CaptureMessage,
 	consumeIngest,
+	enqueue,
 	handoffOf,
 	ingestQueuesOf,
 	isCaptureBatch,
@@ -959,8 +961,10 @@ function issueEventsOf(env: Env, ctx: ExecutionContext): Pick<IngestDeps, "issue
 						),
 					);
 				}
+				// Once: its shard's alarm, sending one whose word here was lost, makes the same
+				// invocations, by their ids, and the consumer runs each once (§5.25).
 				ctx.waitUntil(
-					Promise.allSettled(sent.map((event) => events.emit(project, event))).then(
+					Promise.allSettled(sent.map((event) => events.emit(project, event, { once: true }))).then(
 						async (results) => {
 							const unsent = sent.filter((_, k) => results[k]?.status === "rejected");
 							for (const result of results) {
@@ -1074,8 +1078,9 @@ function evaluationCapture(env: Env, ctx: ExecutionContext) {
 			},
 			ingestDepsOf(env, ctx, definitions, exceptionsOf(env), undefined),
 		);
-		if (ingested.unsent > 0)
-			throw new Error(`${ingested.unsent} $ai_evaluation events did not land`);
+		// Not sent, or carrying more of their persons than one ingest stamps: the run comes again.
+		if (ingested.unsent + ingested.too_many > 0)
+			throw new Error(`${ingested.unsent + ingested.too_many} $ai_evaluation events did not land`);
 		// What their model calls cost the deployment, toward the project's monthly budget
 		// (API.md §3.10): none on the project's own key, which its provider bills.
 		const usd = events.reduce((sum, event) => {
@@ -1164,7 +1169,8 @@ function cloudflareCapture(env: Env, ctx: ExecutionContext, project: ApiProject)
 			},
 			ingestDepsOf(env, ctx, definitions, exceptionsOf(env), undefined),
 		);
-		if (ingested.unsent > 0) throw new Error(`${ingested.unsent} Cloudflare events did not land`);
+		if (ingested.unsent + ingested.too_many > 0)
+			throw new Error(`${ingested.unsent + ingested.too_many} Cloudflare events did not land`);
 	};
 }
 
@@ -1722,12 +1728,15 @@ function budgetsOf(env: Env): BudgetSource | undefined {
 function limitsOf(env: Env, request: Request): { limits?: IngestLimits } {
 	const { INGEST_RATE } = env;
 	if (!INGEST_RATE || SITE_REQUESTS.has(request)) return {};
-	return {
-		limits: rateLimits(INGEST_RATE, {
-			project: countOf(env.INGEST_RATE_LIMIT, DEFAULT_RATE_LIMIT),
-			client: countOf(env.INGEST_CLIENT_RATE_LIMIT, DEFAULT_CLIENT_RATE_LIMIT),
-		}),
-	};
+	return { limits: rateLimitsOf(env, INGEST_RATE) };
+}
+
+/** The deployment's rate limits, held on `binding`. */
+function rateLimitsOf(env: Env, binding: RateLimitBinding): IngestLimits {
+	return rateLimits(binding, {
+		project: countOf(env.INGEST_RATE_LIMIT, DEFAULT_RATE_LIMIT),
+		client: countOf(env.INGEST_CLIENT_RATE_LIMIT, DEFAULT_CLIENT_RATE_LIMIT),
+	});
 }
 
 /**
@@ -1753,6 +1762,8 @@ async function ingestFactsOf(env: Env, project: ApiProject): Promise<IngestLimit
 	return {
 		daily_event_quota: quota,
 		events_today: quotas && quota !== null ? await quotas.today(project.id) : null,
+		daily_byte_quota: quota === null ? null : quota * QUOTA_BYTES_PER_EVENT,
+		bytes_today: quotas && quota !== null ? await quotas.bytesToday(project.id) : null,
 		monthly_budget: budget,
 		sample: env.USAGE
 			? (await objectUsage(env.USAGE, project.id).day(utcDay(Date.now()))).sample
@@ -2518,9 +2529,11 @@ export function ingestOptionsOf(env: Env, ctx: ExecutionContext): EdgeOptions {
  */
 function consumerOptionsOf(env: Env, ctx: ExecutionContext): EdgeOptions {
 	const options = ingestOptionsOf(env, ctx);
-	const { DEDUPE, ERASURE_QUEUE } = env;
+	const { DEDUPE, ERASURE_QUEUE, INGEST_RATE } = env;
 	return {
 		...options,
+		// What an address's events carry of their persons is counted where it is known, here.
+		...(INGEST_RATE ? { limits: rateLimitsOf(env, INGEST_RATE) } : {}),
 		deps: {
 			...options.deps,
 			...(DEDUPE
@@ -2561,6 +2574,8 @@ function burialOf(env: Env, options: EdgeOptions): Burial | null {
 	return {
 		store: deadStoreOf(env.TABLES),
 		projectOf: async (token) => (await options.deps.tenants.byToken(token))?.project_id ?? null,
+		// One sent again that comes, or dies again, past its days is neither stored nor kept (§4.8).
+		days: deadLetterDaysAtLeast(env.DEAD_LETTER_DAYS),
 		// A batch that dies after its person's erasure is kept without their events (§7.4).
 		...(ERASURE_QUEUE
 			? {
@@ -3347,12 +3362,32 @@ const worker = {
 		if (isCaptureBatch(batch)) {
 			const options = consumerOptionsOf(env, ctx);
 			const burial = burialOf(env, options);
+			const spills = env.TABLES ? spillsOf(env.TABLES) : undefined;
+			const queues = ingestQueuesOf(env);
+			const { ROLLUP_CURSOR } = env;
 			await consumeIngest(
 				batch as MessageBatch<CaptureMessage>,
 				options,
-				env.TABLES ? spillsOf(env.TABLES) : undefined,
+				spills,
 				burial ? keeperOf(burial) : undefined,
 				env.PRODUCT_METRICS,
+				{
+					// Events whose persons were more than one request carries or the batch
+					// had room for: on the queue again, a batch of their own.
+					...(queues.length > 0
+						? {
+								again: (again, replayed) =>
+									enqueue(queues, again, spills, undefined, undefined, replayed),
+							}
+						: {}),
+					// An hour stored for long after it arrived: counted again by the rollup's ledgers.
+					...(ROLLUP_CURSOR
+						? {
+								late: (hour) =>
+									reconcileStore({ ROLLUP_CURSOR }).markStoredLate([hour], Date.now()),
+							}
+						: {}),
+				},
 			);
 			return;
 		}
@@ -3616,13 +3651,12 @@ const worker = {
 								deadStoreOf(env.TABLES as R2Bucket),
 								ingestQueuesOf(env),
 								spills,
-								env.CF_VERSION_METADATA?.id ?? null,
 								deadLetterDays(env.DEAD_LETTER_DAYS),
 							))(),
 					)
 					.then(
 						(sent) => {
-							if (sent.replayed + sent.failed + sent.deleted > 0)
+							if (sent.replayed + sent.failed + sent.deleted + sent.left > 0)
 								console.log("dead letters", JSON.stringify(sent));
 						},
 						(error: unknown) => {
@@ -4066,9 +4100,10 @@ function hider(env: Env): ErasureOptions["hide"] | undefined {
 		...(offers(products, "revenue_analytics") ? [] : [REVENUE_EVENTS_TABLE]),
 		...(offers(products, "batch_exports") ? [] : [PERSON_DISTINCT_IDS_TABLE]),
 	]);
-	// With whose it is, their heatmap points too, which hold no person id (§5.17).
-	return (personIds, allowance, visitor) =>
-		hideFromTables(personIds, { ...deps, absent }, allowance, visitor);
+	// With whose it is, their heatmap points too, which hold no person id (§5.17); and with
+	// what the erasure reaches, at its second hiding, nothing that arrived after it (§7.4).
+	return (personIds, allowance, visitor, arrivedBy) =>
+		hideFromTables(personIds, { ...deps, absent }, allowance, visitor, arrivedBy);
 }
 
 /**
@@ -4089,11 +4124,12 @@ function replayOf(
 			// By its blocks' keys, its project's own: another site's session of the same id keeps its rows.
 			hide: (session, arrivals) => hideSession(session, arrivals, deps),
 		},
-		erase: (personIds, allowance) =>
+		erase: (personIds, allowance, arrivedBy) =>
 			eraseRecordings(
 				personIds,
 				{ ...deps, deleteBlocks: (keys) => store.delete(keys) },
 				allowance,
+				arrivedBy,
 			),
 	};
 }

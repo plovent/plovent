@@ -385,6 +385,50 @@ describe("tokens", () => {
 			client_rate_limit: null,
 			max_batch_events: 1_000,
 		});
+		// Over by its rows' bytes alone, its events few: over all the same, as capture answers it.
+		const heavy = setup({
+			options: {
+				ingest: async () => ({
+					daily_event_quota: 1_000,
+					events_today: 40,
+					daily_byte_quota: 8_000_000,
+					bytes_today: 8_000_000,
+					monthly_budget: null,
+					sample: 1,
+					month: null,
+					rate_limit: null,
+					client_rate_limit: null,
+					max_batch_events: 1_000,
+				}),
+			},
+		});
+		const byBytes = await heavy.call("GET", "/v0", { token: ADMIN });
+		expect(v.is(Root, byBytes.body)).toBe(true);
+		expect(at(byBytes.body, "ingest")).toMatchObject({
+			events_today: 40,
+			daily_byte_quota: 8_000_000,
+			bytes_today: 8_000_000,
+			over_quota: true,
+		});
+		const light = setup({
+			options: {
+				ingest: async () => ({
+					daily_event_quota: 1_000,
+					events_today: 40,
+					daily_byte_quota: 8_000_000,
+					bytes_today: 7_999_999,
+					monthly_budget: null,
+					sample: 1,
+					month: null,
+					rate_limit: null,
+					client_rate_limit: null,
+					max_batch_events: 1_000,
+				}),
+			},
+		});
+		expect(at((await light.call("GET", "/v0", { token: ADMIN })).body, "ingest")).toMatchObject({
+			over_quota: false,
+		});
 		// Unread, said so, and the rest answered.
 		const failing = setup({
 			options: {

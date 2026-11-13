@@ -166,4 +166,45 @@ describe.skipIf(!hasDuckDb())("the count table's ledger", () => {
 		await maintainCounts(engine, store, stream, { build, now: () => at("2026-09-20T22:45:00Z") });
 		expect(await store.countsCover(window)).toEqual({ covered: true });
 	});
+
+	it("counts events stored after their hours were verified, once the hours are marked", async () => {
+		// One visitor's 50 events wait in a queue while the rest are counted and verified.
+		writeEvents("0000000000000003");
+		const stream = new Stream();
+		const store = new MemoryCountsStore();
+		const engine = engineOver(stream);
+		await maintainCounts(engine, store, stream, { build, now: () => at("2026-09-20T22:00:00Z") });
+		await maintainCounts(engine, store, stream, { build, now: () => at("2026-09-20T22:20:00Z") });
+		const hours = Array.from({ length: 11 }, (_, i) => at("2026-09-20T10:00:00Z") + i * HOUR);
+		const window = { from: hours[0] as number, to: (hours.at(-1) as number) + HOUR };
+		expect(await store.countsCover(window)).toEqual({ covered: true });
+		expect(sum(stream.records)).toBe(950);
+
+		// A day on they are stored, under the hours they arrived in: unmarked, never counted.
+		writeEvents();
+		const unmarked = await maintainCounts(engine, store, stream, {
+			build,
+			now: () => at("2026-09-21T22:00:00Z"),
+		});
+		expect(unmarked.hours_mended).toBe(0);
+		expect(sum(stream.records)).toBe(950);
+
+		// Marked as the consumer stores them: checked once they have landed, and mended.
+		const stored = at("2026-09-21T22:00:00Z");
+		await store.markStoredLate(hours, stored);
+		expect((await store.countsCover(window)).covered).toBe(false);
+		const early = await maintainCounts(engine, store, stream, {
+			build,
+			now: () => stored + 60_000,
+		});
+		expect(early).toMatchObject({ hours_checked: 0 });
+		const mended = await maintainCounts(engine, store, stream, {
+			build,
+			now: () => stored + 20 * 60_000,
+		});
+		expect(mended.rows_mended).toBeGreaterThan(0);
+		expect(sum(stream.records)).toBe(1000);
+		await maintainCounts(engine, store, stream, { build, now: () => stored + 40 * 60_000 });
+		expect(await store.countsCover(window)).toEqual({ covered: true });
+	});
 });

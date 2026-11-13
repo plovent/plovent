@@ -8,7 +8,9 @@ export {
 	userAgentReason,
 } from "./bots.ts";
 export {
+	addressOf,
 	clientAddress,
+	countsOf,
 	DEFAULT_CLIENT_RATE_LIMIT,
 	DEFAULT_RATE_LIMIT,
 	EVENTS_PER_UNIT,
@@ -19,6 +21,7 @@ export {
 	type RateLimited,
 	rateLimits,
 	type RateLimitsOptions,
+	ROW_BYTES_PER_UNIT,
 	shareLimiter,
 } from "./limits.ts";
 export { RECORDING_LIMITS, type RecordingsPort } from "./recordings.ts";

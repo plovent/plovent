@@ -7,10 +7,11 @@
 
 import { describe, expect, it } from "vitest";
 
+import { formatBytes } from "../../lib/format.ts";
 import { pathsQuestion, pathsSearchOf } from "./paths.ts";
 import { curveOf, retentionQuestion, retentionSearchOf } from "./retention.ts";
 import { editorOf } from "./saved.ts";
-import { formatBytes, formatCost, savedSqlOf, sqlQuestion, sqlSearchOf } from "./sql.ts";
+import { formatCost, savedSqlOf, sqlQuestion, sqlSearchOf } from "./sql.ts";
 import { linesOf, trendName, trendQuestion, trendSearchOf } from "./trend.ts";
 import { rangeFrom } from "./window.ts";
 

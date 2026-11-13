@@ -10,7 +10,7 @@ import type { WirePayload } from "@plovent/wire-posthog";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { isDistinctIdIllegal, personIdFor } from "./identity.ts";
 import { applyPersonSteps } from "./person-ops.ts";
-import { IngestError, ingest, rollupRows } from "./pipeline.ts";
+import { IngestError, ingest, rollupRows, STAMPED_MAX_BYTES } from "./pipeline.ts";
 import { keepsVisitor } from "./sampling.ts";
 import type {
 	Deduplicator,
@@ -308,8 +308,9 @@ describe("ingest", () => {
 	});
 
 	it("stamps the events a person was the same after with one text, written once: never a copy an event", async () => {
-		// Half a megabyte of a person: a text an event was 50 MB for a hundred, held at once.
-		const properties = { blob: "x".repeat(500_000) };
+		// 50 KB of a person, a hundred events of which are within what one request may be
+		// stamped with: a text an event was 5 MB, held at once, and 50 MB at half a megabyte.
+		const properties = { blob: "x".repeat(50_000) };
 		ctx.people.seed("big", "person_big", properties);
 		const written = vi.spyOn(JSON, "stringify");
 		try {
@@ -326,7 +327,7 @@ describe("ingest", () => {
 		}
 		expect(ctx.emitted).toHaveLength(100);
 		expect(new Set(ctx.emitted.map((event) => event.person_properties)).size).toBe(1);
-		expect(ctx.emitted[0]?.person_properties).toHaveLength(500_011);
+		expect(ctx.emitted[0]?.person_properties).toHaveLength(50_011);
 		// A person an event changed is stamped as that event left them, as ever.
 		await ingest(
 			payload([plain("a", "big", { $set: { plan: "pro" } }), plain("b", "big")]),
@@ -338,6 +339,76 @@ describe("ingest", () => {
 			["blob", "plan"],
 			["blob", "plan"],
 		]);
+	});
+
+	it("stamps one request's events with 8 MB of their persons at most: the events past it handed back, the rest stored", async () => {
+		expect(STAMPED_MAX_BYTES).toBe(8_000_000);
+		// `{"blob":"…"}`, a megabyte as stamped: eight events of this person are the 8 MB exactly.
+		const properties = { blob: "x".repeat(1_000_000 - 11) };
+		ctx.people.seed("big", "person_big", properties);
+		ctx.people.seed("small", "person_small", { plan: "pro" });
+		const uuid = (n: number) => `0199a1b2-0000-7000-8000-${String(n).padStart(12, "0")}`;
+		const eight = Array.from({ length: 8 }, (_, n) => ({
+			...plain("viewed", "big"),
+			uuid: uuid(n),
+		}));
+		const within = await ingest(payload(eight), ctx.deps);
+		expect(within).toMatchObject({ accepted: 8, too_many: 0, again: [], stamped_bytes: 8_000_000 });
+
+		// A ninth is a byte past it, and so is every later event that carries a person at all.
+		const ninth = { ...plain("viewed", "big"), uuid: uuid(8) };
+		const reader = { ...plain("$ai_generation", "big", { $ai_model: "m" }), uuid: uuid(9) };
+		const other = { ...plain("viewed", "small"), uuid: uuid(10) };
+		const personless = {
+			...plain("viewed", "anon", { $process_person_profile: false }),
+			uuid: uuid(11),
+		};
+		const before = ctx.emitted.length;
+		const over = await ingest(payload([...eight, ninth, reader, other, personless]), ctx.deps);
+		expect(over).toMatchObject({ accepted: 9, too_many: 3, unsent: 0, too_big: 0 });
+		expect(over.stamped_bytes).toBe(8_000_000);
+		// Handed back as they came, to be sent again; each said `too_many`, the stored ones stored.
+		expect(over.again).toEqual([ninth, reader, other]);
+		expect([8, 9, 10].map((n) => over.outcomes.get(uuid(n)))).toEqual([
+			"too_many",
+			"too_many",
+			"too_many",
+		]);
+		expect(over.outcomes.get(uuid(0))).toBe("stored");
+		expect(over.outcomes.get(uuid(11))).toBe("stored");
+		expect(ctx.emitted.slice(before).map((event) => event.distinct_id)).toEqual([
+			...eight.map(() => "big"),
+			"anon",
+		]);
+		// Sent again by themselves, they are stored.
+		const again = await ingest(payload(over.again), ctx.deps);
+		expect(again).toMatchObject({ accepted: 3, too_many: 0 });
+	});
+
+	it("always stores a request's first stamped event, so one that comes again never comes back whole", async () => {
+		// More than a person can hold now: 9 MB, past the 8 MB by itself.
+		ctx.people.seed("huge", "person_huge", { blob: "x".repeat(9_000_000) });
+		const uuid = (n: number) => `0199a1b2-0000-7000-8000-${String(n).padStart(12, "0")}`;
+		const two = [0, 1].map((n) => ({ ...plain("viewed", "huge"), uuid: uuid(n) }));
+		const result = await ingest(payload(two), ctx.deps);
+		expect(result).toMatchObject({ accepted: 1, too_many: 1 });
+		expect(result.again).toEqual([two[1]]);
+		expect(await ingest(payload(result.again), ctx.deps)).toMatchObject({
+			accepted: 1,
+			too_many: 0,
+		});
+	});
+
+	it("leaves a site's batch as it was: a hundred events of a visitor of a few kilobytes is far within it", async () => {
+		ctx.people.seed("u", "person_u", { plan: "pro", notes: "x".repeat(3_000) });
+		const result = await ingest(
+			payload(Array.from({ length: 100 }, (_, n) => pageview("u", { n }))),
+			ctx.deps,
+		);
+		expect(result).toMatchObject({ accepted: 100, too_many: 0, again: [] });
+		// Each row carries its person, some 3 KB: 0.3 MB of the 8 MB.
+		expect(result.stamped_bytes).toBeGreaterThan(300_000);
+		expect(result.stamped_bytes).toBeLessThan(STAMPED_MAX_BYTES / 20);
 	});
 
 	it("stores an event whose `$set` would take its person past their 512 KB, with the person as they were", async () => {
@@ -955,7 +1026,13 @@ describe("ingest", () => {
 
 	it("meters events, bytes and Durable Object touches together", async () => {
 		await ingest(payload([pageview("a"), pageview("b")]), ctx.deps);
-		expect(ctx.usage).toEqual([{ events: 2, bytes_in: 512, do_touches: 2 }]);
+		// And the rows as the stream takes them: each event's properties and its person's as stamped.
+		const rows = ctx.emitted.reduce(
+			(sum, event) => sum + event.properties.length + event.person_properties.length,
+			0,
+		);
+		expect(rows).toBeGreaterThan(0);
+		expect(ctx.usage).toEqual([{ events: 2, bytes_in: 512, do_touches: 2, row_bytes: rows }]);
 	});
 });
 
@@ -1997,6 +2074,48 @@ describe("the deduplicator", () => {
 		expect(dispatched).toEqual(["b"]);
 		// The copy's person update is never applied again.
 		expect(people.calls.flatMap((call) => call.steps)).toHaveLength(1);
+	});
+
+	it("says whether a request past what its events may carry of their persons gets further sent again", async () => {
+		const big = { blob: "x".repeat(1_000_000 - 11) };
+		const uuid = (n: number) => `0199a1b2-0000-7000-8000-${String(n).padStart(12, "0")}`;
+		const ten = Array.from({ length: 10 }, (_, n) => withUuid(uuid(n), plain("viewed", "big")));
+
+		// Without a deduplicator the same eight are stamped, and stored, each time.
+		const without = deps();
+		without.people.seed("big", "person_big", big);
+		expect(await ingest(payload(ten), without.deps)).toMatchObject({
+			accepted: 8,
+			too_many: 2,
+			advances: false,
+		});
+
+		// With one, the eight stored are copies the next time, and the two past it are stored.
+		const kept = deps();
+		kept.people.seed("big", "person_big", big);
+		kept.deps.dedupe = fakeDedupe(new Set()).dedupe;
+		expect(await ingest(payload(ten), kept.deps)).toMatchObject({
+			accepted: 8,
+			too_many: 2,
+			advances: true,
+		});
+		expect(await ingest(payload(ten), kept.deps)).toMatchObject({
+			accepted: 2,
+			duplicates: 8,
+			too_many: 0,
+		});
+
+		// An event stored that came without an id is let go with the rest, so it is stored again.
+		const unnamed = deps();
+		unnamed.people.seed("big", "person_big", big);
+		unnamed.deps.dedupe = fakeDedupe(new Set()).dedupe;
+		const [first, ...rest] = ten;
+		const { uuid: _dropped, ...noId } = first as (typeof ten)[number];
+		expect(await ingest(payload([noId, ...rest]), unnamed.deps)).toMatchObject({
+			accepted: 8,
+			too_many: 2,
+			advances: false,
+		});
 	});
 
 	it("lets go of what the sink did not take, so its send again is stored", async () => {

@@ -2919,7 +2919,9 @@ export const HealthAnswer = v.object({
 			v.object({
 				days: v.pipe(
 					v.number(),
-					v.description("How long each is kept, `DEAD_LETTER_DAYS`: 28 unless set, 1 to 90"),
+					v.description(
+						"How long each is kept from when it first died, `DEAD_LETTER_DAYS`: 28 unless set, 1 to 90",
+					),
 				),
 				batches: v.number(),
 				events: v.number(),
@@ -2927,7 +2929,7 @@ export const HealthAnswer = v.object({
 				to_replay: v.pipe(
 					v.number(),
 					v.description(
-						"Those the hourly cron still sends again on this version of the Worker; the rest wait for a new version, or can't be read",
+						"Those the hourly cron still sends again, each when it is due (an hour after it died, the wait doubling to a day each time it dies again); the rest can't be read",
 					),
 				),
 				by_reason: v.pipe(v.record(v.string(), v.number()), v.description("By the error's name")),
@@ -8688,7 +8690,28 @@ export const Root = v.object({
 				v.object({
 					daily_event_quota: v.nullable(v.number()),
 					events_today: v.nullable(v.number()),
-					over_quota: v.boolean(),
+					daily_byte_quota: v.optional(
+						v.pipe(
+							v.nullable(v.number()),
+							v.description(
+								"The bytes of rows it stores a UTC day, held beside its events: 8 KB for each event of `daily_event_quota`. Null for no quota",
+							),
+						),
+					),
+					bytes_today: v.optional(
+						v.pipe(
+							v.nullable(v.number()),
+							v.description(
+								"What its stored events have taken as rows today, their properties and their persons as stamped, in bytes. Null where nothing counts",
+							),
+						),
+					),
+					over_quota: v.pipe(
+						v.boolean(),
+						v.description(
+							"Whether today is past its quota, by its events or by its rows' bytes: its events are not stored until midnight UTC",
+						),
+					),
 					monthly_budget: v.optional(
 						v.pipe(
 							v.nullable(v.number()),

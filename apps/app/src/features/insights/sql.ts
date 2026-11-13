@@ -49,19 +49,6 @@ export const savedSqlOf = (query: string, from: string, timezone?: string) => ({
 	...(timezone ? { timezone } : {}),
 });
 
-const units = ["B", "KB", "MB", "GB", "TB"];
-
-/** Bytes as a person reads them: 8.3 MB. */
-export function formatBytes(bytes: number) {
-	let n = bytes;
-	let unit = 0;
-	while (n >= 1000 && unit < units.length - 1) {
-		n /= 1000;
-		unit++;
-	}
-	return `${unit === 0 ? n : n.toFixed(n < 10 ? 1 : 0)} ${units[unit]}`;
-}
-
 /** Dollars as a cost reads, however small: under a cent, to the first figure that isn't 0. */
 export function formatCost(usd: number) {
 	if (usd === 0) return "$0";

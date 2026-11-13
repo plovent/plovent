@@ -158,13 +158,28 @@ export interface TallyDeltaInput {
 	counts: TallyCounts;
 }
 
+/**
+ * A caller with room for only so much of a person says how much (`allow`, the
+ * length of their JSON: the person as stored, and each different snapshot a
+ * call answers). A read of a person past it answers them without their
+ * properties (`{}`), and how long those are (`over`). A write that would
+ * answer more writes nothing and answers `OverResult`: what it would have
+ * answered, for the caller to ask again with room for it, or leave it for
+ * later. So what an isolate holds of persons is what it asked for, where a
+ * hundred calls at once each answered half a megabyte or more.
+ */
+export interface OverResult {
+	kind: "over";
+	chars: number;
+}
+
 export type LookupResult =
 	| { kind: "none" }
-	| { kind: "person"; person: PersonState; home_version: number }
+	| { kind: "person"; person: PersonState; home_version: number; over?: number }
 	| { kind: "elsewhere"; person_id: string; home_version: number };
 
 export type ReadResult =
-	| { kind: "person"; person: PersonState }
+	| { kind: "person"; person: PersonState; over?: number }
 	| { kind: "merged"; merged_into: string }
 	| { kind: "missing" };
 
@@ -186,11 +201,13 @@ export interface Snapshots {
 export type ApplyResult =
 	| ({ kind: "person"; person: PersonState } & Snapshots)
 	| { kind: "merged"; merged_into: string }
-	| { kind: "missing" };
+	| { kind: "missing" }
+	| OverResult;
 
 export type EnsureResult =
 	| ({ kind: "person"; person: PersonState; created: boolean } & Snapshots)
-	| { kind: "elsewhere"; person_id: string };
+	| { kind: "elsewhere"; person_id: string }
+	| OverResult;
 
 export type AbsorbResult =
 	| { kind: "person"; person: PersonState; snapshot_json: string }
@@ -279,7 +296,7 @@ export class PersonRecord {
 	}
 
 	/** Which person a distinct id belongs to, if any. Called on its home object. Reads only. */
-	lookup(distinctId: string): LookupResult {
+	lookup(distinctId: string, allow?: number): LookupResult {
 		const home = this.home(distinctId);
 		if (!home) return { kind: "none" };
 		if (home.person_id !== this.id) {
@@ -293,15 +310,15 @@ export class PersonRecord {
 		if (person.merged_into) {
 			return { kind: "elsewhere", person_id: person.merged_into, home_version: home.version };
 		}
-		return { kind: "person", person: this.state(person), home_version: home.version };
+		return { kind: "person", ...within(this.state(person), allow), home_version: home.version };
 	}
 
 	/** The person born here. Reads only. */
-	read(): ReadResult {
+	read(allow?: number): ReadResult {
 		const person = this.store.readPerson();
 		if (!person) return { kind: "missing" };
 		if (person.merged_into) return { kind: "merged", merged_into: person.merged_into };
-		return { kind: "person", person: this.state(person) };
+		return { kind: "person", ...within(this.state(person), allow) };
 	}
 
 	/**
@@ -316,6 +333,7 @@ export class PersonRecord {
 		markIdentified: boolean,
 		addIdsJson: string,
 		compact = false,
+		allow?: number,
 	): EnsureResult {
 		const steps = JSON.parse(stepsJson) as PersonStep[];
 		const home = this.home(distinctId);
@@ -344,6 +362,11 @@ export class PersonRecord {
 				version: 0,
 				merged_into: null,
 			};
+			const snapshots = [firstSnapshot(initial.properties, first.ops), ...applied.snapshots];
+			const answered = snapshotsOf(snapshots, applied.properties, made.properties_json, compact);
+			// More than the caller has room for: no one is made.
+			const over = overOf(made.properties_json, answered, allow);
+			if (over) return over;
 			if (initial.refused || applied.refused > 0) this.droppedProperties(projectId, distinctId);
 			this.store.writePerson(made);
 			this.store.writeHome({
@@ -353,13 +376,7 @@ export class PersonRecord {
 				version: 0,
 			});
 			this.store.addDistinctIds([distinctId, ...(JSON.parse(addIdsJson) as string[])]);
-			const snapshots = [firstSnapshot(initial.properties, first.ops), ...applied.snapshots];
-			return {
-				kind: "person",
-				person: this.state(made),
-				...snapshotsOf(snapshots, applied.properties, made.properties_json, compact),
-				created: true,
-			};
+			return { kind: "person", person: this.state(made), ...answered, created: true };
 		}
 
 		if (home.person_id !== this.id) return { kind: "elsewhere", person_id: home.person_id };
@@ -367,10 +384,16 @@ export class PersonRecord {
 		if (!person)
 			throw new Error(`PersonDO ${this.id}: home points at a person that was never created`);
 		if (person.merged_into) return { kind: "elsewhere", person_id: person.merged_into };
-		return {
-			...this.applyHere(person, steps, markIdentified, addIdsJson, distinctId, compact),
-			created: false,
-		};
+		const applied = this.applyHere(
+			person,
+			steps,
+			markIdentified,
+			addIdsJson,
+			distinctId,
+			compact,
+			allow,
+		);
+		return applied.kind === "over" ? applied : { ...applied, created: false };
 	}
 
 	/** Events' property writes, on the person born here. */
@@ -379,6 +402,7 @@ export class PersonRecord {
 		markIdentified: boolean,
 		addIdsJson: string,
 		compact = false,
+		allow?: number,
 	): ApplyResult {
 		const person = this.store.readPerson();
 		if (!person) return { kind: "missing" };
@@ -390,6 +414,7 @@ export class PersonRecord {
 			addIdsJson,
 			undefined,
 			compact,
+			allow,
 		);
 	}
 
@@ -500,6 +525,7 @@ export class PersonRecord {
 		const step = JSON.parse(stepJson) as PersonStep;
 		if (this.store.hasAbsorbed(source.person_id)) {
 			const applied = this.applyHere(person, [step], true, "[]");
+			if (applied.kind === "over") throw new Error("unreachable: asked with room for any");
 			return {
 				kind: "person",
 				person: applied.person,
@@ -771,7 +797,8 @@ export class PersonRecord {
 		addIdsJson: string,
 		distinctId?: string,
 		compact = false,
-	): { kind: "person"; person: PersonState } & Snapshots {
+		allow?: number,
+	): ({ kind: "person"; person: PersonState } & Snapshots) | OverResult {
 		const stored = parse(person.properties_json);
 		// Each event's write past what the person may hold is refused there, whole, and said
 		// once: the person as the event before left them, and the event stamped with them so.
@@ -781,29 +808,28 @@ export class PersonRecord {
 			person.last_seen_at,
 			utf8Bytes(person.properties_json),
 		);
-		if (applied.refused > 0) this.droppedProperties(person.project_id, distinctId);
 		// Identification only ever turns on, and a change of it is always written.
 		const identified = person.is_identified || markIdentified;
-		let row = person;
-		let kept = stored;
-		if (applied.write || identified !== person.is_identified) {
-			row = {
-				...person,
-				properties_json: storedJson(applied.properties),
-				is_identified: identified,
-				last_seen_at: applied.last_seen_at,
-				version: person.version + 1,
-			};
-			kept = applied.properties;
-			this.store.writePerson(row);
-		}
+		const changed = applied.write || identified !== person.is_identified;
+		const row: PersonRow = changed
+			? {
+					...person,
+					properties_json: storedJson(applied.properties),
+					is_identified: identified,
+					last_seen_at: applied.last_seen_at,
+					version: person.version + 1,
+				}
+			: person;
+		const kept = changed ? applied.properties : stored;
+		const answered = snapshotsOf(applied.snapshots, kept, row.properties_json, compact);
+		// More than the caller has room for: nothing is written, nor said dropped.
+		const over = overOf(row.properties_json, answered, allow);
+		if (over) return over;
+		if (applied.refused > 0) this.droppedProperties(person.project_id, distinctId);
+		if (changed) this.store.writePerson(row);
 		const addIds = JSON.parse(addIdsJson) as string[];
 		if (addIds.length > 0) this.store.addDistinctIds(addIds);
-		return {
-			kind: "person",
-			person: this.state(row),
-			...snapshotsOf(applied.snapshots, kept, row.properties_json, compact),
-		};
+		return { kind: "person", person: this.state(row), ...answered };
 	}
 
 	/** The home row, checked to be the one for this distinct id. */
@@ -870,6 +896,22 @@ function snapshotsOf(
 	return compact
 		? { snapshots_json: texts, snapshot_of: of }
 		: { snapshots_json: of.map((place) => (place < 0 ? keptJson : (texts[place] as string))) };
+}
+
+/** A person as a read answers them to a caller with room for `allow`: without their properties past it. */
+function within(person: PersonState, allow?: number): { person: PersonState; over?: number } {
+	const chars = person.properties_json.length;
+	return allow === undefined || chars <= allow
+		? { person }
+		: { person: { ...person, properties_json: "{}" }, over: chars };
+}
+
+/** `OverResult` where a write's answer, the person as kept and its snapshots, is past `allow`. */
+function overOf(keptJson: string, answered: Snapshots, allow?: number): OverResult | null {
+	if (allow === undefined) return null;
+	let chars = keptJson.length;
+	for (const text of answered.snapshots_json) chars += text.length;
+	return chars > allow ? { kind: "over", chars } : null;
 }
 
 /**

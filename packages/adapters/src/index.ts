@@ -47,6 +47,7 @@ export {
 	hourOf,
 	MemoryUsageStore,
 	objectUsage,
+	QUOTA_BYTES_PER_EVENT,
 	sampleFor,
 	sourceMapBudget,
 	type SourceMapBudgetOptions,

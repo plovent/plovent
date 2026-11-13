@@ -20,6 +20,7 @@ export {
 	countsCoverageOf,
 	maintainCounts,
 	MemoryCountsStore,
+	STORED_LATE_MS,
 } from "./counts.ts";
 export {
 	type FirstsOptions,

@@ -25,6 +25,7 @@ import {
 	rollupAheadOf,
 	type RollupRow,
 	storedJson,
+	utf8Bytes,
 } from "@plovent/schema";
 import {
 	extractDistinctId,
@@ -43,6 +44,7 @@ import {
 } from "@plovent/wire-posthog";
 import { carriesHeatmapData, heatmapRows, withoutHeatmapData } from "./heatmaps.ts";
 import { personIdFor } from "./identity.ts";
+import { PERSON_WAIT_MS, PersonGathering } from "./person-gathering.ts";
 import { keepsEvent, sampleOf, UNSAMPLED_EVENTS } from "./sampling.ts";
 import type {
 	IngestDeps,
@@ -57,6 +59,17 @@ import type {
 
 /** PostHog's exception event, which error tracking processes. */
 const EXCEPTION_EVENT = "$exception";
+
+/**
+ * The most of their persons one request's events are stamped with between
+ * them: 8 MB of `person_properties`, in bytes as stored. Fifteen events of a
+ * person holding all they may (`PERSON_PROPERTIES_MAX_BYTES`); every event of
+ * a thousand, a request's most, of a person of 8 KB, and a visitor's are 1 to
+ * 3. Past it an event is not stored by this request (`too_many`), and stored
+ * when it comes again, in a request of its own budget: without it one request
+ * of 35 KB, a thousand events of one such person, was 489 MB of rows.
+ */
+export const STAMPED_MAX_BYTES = 8_000_000;
 
 /** posthog-js's heatmap points: PostHog's taxonomy's internal carrier, never an event. */
 const HEATMAP_EVENT = "$$heatmap";
@@ -107,6 +120,23 @@ export interface IngestResult {
 	 * never worth sending again.
 	 */
 	too_big: number;
+	/**
+	 * Events past what one request's may be stamped with (`STAMPED_MAX_BYTES`),
+	 * or whose person the batch had no room to hold: not stored, and stored
+	 * when sent again. `again` is those events, as they came.
+	 */
+	too_many: number;
+	again: WireEvent[];
+	/**
+	 * Whether the request sent again as it came gets further than it did: the
+	 * deduplicator answered, and each event stored is known to it by the id it
+	 * came with, so every one is dropped then as a copy, and what a request's
+	 * events may carry of their persons goes to those not stored now. Without
+	 * it the same events are stamped, and stored, again, and the rest never.
+	 */
+	advances: boolean;
+	/** The bytes of their persons the events sent to the sink carry between them. */
+	stamped_bytes: number;
 	/** Each event's fate, by its uuid: for protocols that answer per event. */
 	outcomes: Map<string, EventOutcome>;
 	/** Where the batch's time went, for a `Server-Timing` header (EdgeOptions.serverTiming). */
@@ -126,11 +156,19 @@ export interface IngestTimings {
  *   asked for no person.
  * - `unsent`: the sink did not take it; sending it again is safe.
  * - `too_big`: the sink can never store it; sending it again cannot help.
+ * - `too_many`: past what one request's events carry of their persons;
+ *   sent again, in a request with fewer of them, it is stored.
  * - `dropped_in_ingestion`: kept out of the table by a rule that runs after
  *   capture would have answered, so the client is told what PostHog's capture
  *   tells it — that the event was taken.
  */
-export type EventOutcome = "stored" | "dropped" | "unsent" | "too_big" | "dropped_in_ingestion";
+export type EventOutcome =
+	| "stored"
+	| "dropped"
+	| "unsent"
+	| "too_big"
+	| "too_many"
+	| "dropped_in_ingestion";
 
 export class IngestError extends Error {
 	readonly status: number;
@@ -263,6 +301,10 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 			over_limit: true,
 			unsent: 0,
 			too_big: 0,
+			too_many: 0,
+			again: [],
+			advances: false,
+			stamped_bytes: 0,
 			outcomes: new Map(),
 		};
 	}
@@ -288,8 +330,16 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 	const given = optedOut ? named.map(withoutPersonProcessing) : named;
 	const stepOptions = { lastSeen: tenant.person_last_seen_at_enabled === true };
 
-	const touchesBefore = deps.people.touches;
+	// A request ingested by itself holds its persons within the room a queue
+	// consumer's batch does (`PersonGathering`): a batch of one, its persons
+	// written one after another as ever.
+	const people = deps.people.processAll
+		? deps.people
+		: new PersonGathering(deps.people, 1, PERSON_WAIT_MS, 1).of(0);
+	const touchesBefore = people.touches;
 	const out: Event[] = [];
+	// Events not stored for now (`too_many`), as they are to be sent again.
+	const again: WireEvent[] = [];
 	const outcomes = new Map<string, EventOutcome>();
 	const refuse = (wire: WireEvent) => {
 		if (typeof wire.uuid === "string" && wire.uuid !== "") outcomes.set(wire.uuid, "dropped");
@@ -435,16 +485,13 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 	const reads = prepared.filter((group) => group.needsLookup);
 	const prefetched = new Map<string, PersonRef | null>();
 	if (reads.length > 0) {
-		const before = deps.people.touches;
+		const before = people.touches;
 		await inFlight(reads, lookupConcurrency(deps), async (group) => {
-			prefetched.set(
-				group.distinctId,
-				await deps.people.lookup(tenant.project_id, group.distinctId),
-			);
+			prefetched.set(group.distinctId, await people.lookup(tenant.project_id, group.distinctId));
 		});
 		// A lookup that touched no object was answered from cache. Concurrency
 		// costs the per-visitor attribution, not the count.
-		cacheHits += reads.length - (deps.people.touches - before);
+		cacheHits += reads.length - (people.touches - before);
 	}
 
 	// Each visitor's events made ready, and the person steps they write, before
@@ -507,7 +554,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 	// consumer's does to write a visitor once for all of its batch's messages.
 	const writing = planned.filter((one) => one.steps.length > 0);
 	const written = await processAllOf(
-		deps.people,
+		people,
 		tenant.project_id,
 		writing.map((one) => ({ distinctId: one.group.distinctId, steps: one.steps })),
 	);
@@ -519,14 +566,36 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 	// events carry it: most of a visitor's events share one, the person layer
 	// answers those one object (`applyPersonSteps`), and a text an event of a
 	// person holding all they may is half a megabyte an event held at once.
-	const stamps = new Map<PersonRef["properties"], string>();
-	const stampOf = (properties: PersonRef["properties"]): string => {
+	const stamps = new Map<PersonRef["properties"], { text: string; bytes: number }>();
+	// And held to `STAMPED_MAX_BYTES` between the request's events, each event's
+	// counted, shared or not, as each row carries its own: null for the event
+	// that would pass it, which is not stored now (`too_many`).
+	let stamped = 0;
+	const tooMany = new Set<Event>();
+	const stampedOn = new Map<Event, number>();
+	const stampFor = (event: Event, properties: PersonRef["properties"]): string | null => {
 		let stamp = stamps.get(properties);
 		if (stamp === undefined) {
-			stamp = storedJson(properties);
+			const text = storedJson(properties);
+			stamp = { text, bytes: utf8Bytes(text) };
 			stamps.set(properties, stamp);
 		}
-		return stamp;
+		// The first is always taken, whatever it holds: a request stores something each time it comes.
+		if (stamped > 0 && stamped + stamp.bytes > STAMPED_MAX_BYTES) return null;
+		stamped += stamp.bytes;
+		stampedOn.set(event, stamp.bytes);
+		return stamp.text;
+	};
+
+	// An event to send again goes as ingest left it, its heat points taken once
+	// already: but one sent cookieless as it came, since what it is hashed from
+	// was stripped of it here, and it is hashed again.
+	const asSent = (wire: WireEvent): WireEvent => {
+		const came =
+			typeof wire.uuid === "string"
+				? payload.events.find((event) => event.uuid === wire.uuid)
+				: undefined;
+		return came && isCookieless(came) ? came : wire;
 	};
 
 	for (const one of planned) {
@@ -543,10 +612,10 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 			// a "yes". Without one, the id is the one this distinct id *would* get
 			// a person under, which is what any later person will have.
 			if (known === undefined) {
-				const before = deps.people.touches;
-				person = await deps.people.lookup(tenant.project_id, distinctId);
+				const before = people.touches;
+				person = await people.lookup(tenant.project_id, distinctId);
 				// A lookup that touched nothing was answered from cache.
-				if (deps.people.touches === before) cacheHits++;
+				if (people.touches === before) cacheHits++;
 			} else {
 				person = known;
 			}
@@ -554,13 +623,19 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		} else {
 			const outcome = personOutcomes.get(one) as PersonOutcome;
 			if (outcome.cached) cacheHits++;
-			for (const [k, index] of personful.entries()) {
+			// More of the visitor's person than the batch had room for
+			// (`PersonGathering`): none of their events is stored now, in their order.
+			const over = outcome.over !== undefined;
+			if (over) for (const event of events) tooMany.add(event);
+			for (const [k, index] of (over ? [] : personful).entries()) {
 				const event = events[index] as Event;
 				const result = outcome.results[k];
 				if (!result) throw new Error("Person layer returned fewer results than events");
 				event.person_id = result.person_id;
-				event.person_properties = stampOf(result.properties);
 				event.person_created_at = result.created_at;
+				const stamp = stampFor(event, result.properties);
+				if (stamp === null) tooMany.add(event);
+				else event.person_properties = stamp;
 			}
 			person = outcome.results[outcome.results.length - 1] ?? null;
 		}
@@ -580,8 +655,12 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 				// snapshot of it when there is one, the id it would get when not, and
 				// never an upgrade.
 				event.person_id = person?.person_id ?? (derived as string);
-				event.person_properties = person ? stampOf(person.properties) : "{}";
 				event.person_created_at = person?.created_at ?? null;
+				// One looked up without their properties, the batch having no room for them, is not stamped now.
+				const stamp =
+					person?.over !== undefined ? null : person ? stampFor(event, person.properties) : "{}";
+				if (stamp === null) tooMany.add(event);
+				else event.person_properties = stamp;
 				continue;
 			}
 			if (!withoutPerson[index]) continue;
@@ -601,6 +680,13 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 			}
 		}
 		for (const [index, event] of events.entries()) {
+			// Past what the request's events may carry of their persons: not stored
+			// now, nor its group written, and handed back to be sent again.
+			if (tooMany.has(event)) {
+				outcomes.set(event.event_id, "too_many");
+				again.push(asSent(kept[index] as WireEvent));
+				continue;
+			}
 			// `$groupidentify` writes a group, not a person: PostHog's
 			// processGroupsStep, which runs after the person is written, drops an
 			// event whose `$group_set` is not a plain object — an array or a string
@@ -642,7 +728,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		}
 	}
 
-	const doTouches = deps.people.touches - touchesBefore;
+	const doTouches = people.touches - touchesBefore;
 
 	const sending = performance.now();
 	const { delivered, tooBig } = out.length > 0 ? await emit(deps.sink, out) : NOTHING_SENT;
@@ -673,11 +759,18 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		if (claim.copies.has(index) || claim.held.has(index)) continue;
 		const outcome =
 			typeof wire.uuid === "string" && wire.uuid !== "" ? outcomes.get(wire.uuid) : undefined;
-		if (outcome === "unsent" || (outcome === undefined && counts.unsent > 0)) released.add(index);
+		// One not stored for now (`too_many`) comes again too, and must be taken then.
+		const comes = outcome === "unsent" || outcome === "too_many";
+		if (comes || (outcome === undefined && counts.unsent + again.length > 0)) released.add(index);
 	}
 	const settling = claim.settle(released);
 	if (deps.waitUntil) deps.waitUntil(settling);
 	else await settling;
+
+	// Whether the same request again gets further (`IngestResult.advances`):
+	// what was stored stays claimed only under an id the event came with.
+	const came = new Set(admitted.map((wire) => wire.uuid));
+	const advances = claim.holds && stored.every((event) => came.has(event.event_id));
 
 	// Where the deduplicator answered, what was stored goes on now, though some
 	// of the batch went unsent: the client sends that part again, and the
@@ -749,10 +842,16 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		if (named.length > 0) deps.groupTypes.see(tenant.project_id, named);
 	}
 
+	// The stored rows as the stream took them: each event's properties and its person's.
+	let rowBytes = 0;
+	for (const event of stored) {
+		rowBytes += utf8Bytes(event.properties) + (stampedOn.get(event) ?? 0);
+	}
 	deps.meter.record(tenant.project_id, {
 		events: counts.stored,
 		bytes_in: payload.bytes,
 		do_touches: doTouches,
+		...(rowBytes > 0 ? { row_bytes: rowBytes } : {}),
 		...(sampledOut > 0 ? { sampled_out: sampledOut } : {}),
 	});
 
@@ -767,6 +866,10 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		over_limit: false,
 		unsent: counts.unsent + held + cookieless.unsent.length,
 		too_big: counts.too_big,
+		too_many: again.length,
+		again,
+		advances,
+		stamped_bytes: stamped,
 		outcomes,
 		timings: { dedupe: dedupeMs, sink: sinkMs, total: performance.now() - started },
 	};

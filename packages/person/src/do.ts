@@ -214,12 +214,12 @@ export class PersonDO<Env extends PersonEnv = PersonEnv> extends DurableObject<E
 		);
 	}
 
-	lookup(cell: string, distinctId: string): LookupResult {
-		return this.cell(cell).lookup(distinctId);
+	lookup(cell: string, distinctId: string, allow?: number): LookupResult {
+		return this.cell(cell).lookup(distinctId, allow);
 	}
 
-	read(cell: string): ReadResult {
-		return this.cell(cell).read();
+	read(cell: string, allow?: number): ReadResult {
+		return this.cell(cell).read(allow);
 	}
 
 	// Each writing method runs its core call first, with no await before it, so
@@ -233,6 +233,7 @@ export class PersonDO<Env extends PersonEnv = PersonEnv> extends DurableObject<E
 		markIdentified: boolean,
 		addIdsJson: string,
 		compact?: boolean,
+		allow?: number,
 	): Promise<EnsureResult> {
 		return this.deliverLater(
 			this.cell(cell, projectId).ensure(
@@ -242,6 +243,7 @@ export class PersonDO<Env extends PersonEnv = PersonEnv> extends DurableObject<E
 				markIdentified,
 				addIdsJson,
 				compact,
+				allow,
 			),
 		);
 	}
@@ -252,8 +254,11 @@ export class PersonDO<Env extends PersonEnv = PersonEnv> extends DurableObject<E
 		markIdentified: boolean,
 		addIdsJson: string,
 		compact?: boolean,
+		allow?: number,
 	): Promise<ApplyResult> {
-		return this.deliverLater(this.cell(cell).apply(stepsJson, markIdentified, addIdsJson, compact));
+		return this.deliverLater(
+			this.cell(cell).apply(stepsJson, markIdentified, addIdsJson, compact, allow),
+		);
 	}
 
 	async createForMerge(
