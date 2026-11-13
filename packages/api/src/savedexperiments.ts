@@ -979,9 +979,11 @@ export async function archiveExperiment(a: ExperimentsAsked): Promise<Response> 
 export async function duplicateExperiment(a: ExperimentsAsked): Promise<Response> {
 	const body = await lifecycleBody(a, ExperimentDuplicateRequest, "a duplicate");
 	await a.guard?.create({});
+	const id = idOf(a.id, noExperiment);
+	await a.guard?.copy(id, body.feature_flag_key);
 	const written = await a.store.experiments({
 		op: "duplicate",
-		id: idOf(a.id, noExperiment),
+		id,
 		...(body.feature_flag_key === undefined ? {} : { feature_flag_key: body.feature_flag_key }),
 		...(body.name === undefined ? {} : { name: body.name }),
 		by: a.by,
@@ -1817,6 +1819,8 @@ export async function updateSavedMetric(a: ExperimentsAsked): Promise<Response> 
 	if (!parsed.success) throw problemOf(parsed.issues, "a change to a shared metric");
 	if (parsed.output.metric) {
 		await checkSharedMetric(a, parsed.output.metric as Json, new Set(actionIdsIn(current.metric)));
+		// What every experiment linking it measures, their guardrails among them (§5.45).
+		await a.guard?.savedMetric(id);
 	}
 	const changed = await a.store.experiments({
 		op: "saved_metric_update",
@@ -1835,9 +1839,11 @@ export async function updateSavedMetric(a: ExperimentsAsked): Promise<Response> 
 
 /** A shared metric deleted, PostHog's hard delete: its links go with it. 204. */
 export async function deleteSavedMetric(a: ExperimentsAsked): Promise<Response> {
+	const id = idOf(a.id, noSavedMetric);
+	await a.guard?.savedMetric(id);
 	const deleted = await a.store.experiments({
 		op: "saved_metric_delete",
-		id: idOf(a.id, noSavedMetric),
+		id,
 		now: a.now(),
 	});
 	if (!deleted) throw noSavedMetric(a.id);
@@ -1884,11 +1890,15 @@ export async function holdoutAt(a: ExperimentsAsked): Promise<Response> {
 export async function updateHoldout(a: ExperimentsAsked): Promise<Response> {
 	const parsed = v.safeParse(HoldoutChange, await bodyOf(a.request));
 	if (!parsed.success) throw problemOf(parsed.issues, "a change to a holdout");
+	const id = idOf(a.id, noHoldout);
+	await a.guard?.holdout(id, parsed.output.exclusion_percentage);
 	const changed = await a.store.experiments({
 		op: "holdout_update",
-		id: idOf(a.id, noHoldout),
+		id,
 		fields: parsed.output,
 		now: a.now(),
+		// Each flag whose rule it rewrites is recorded as changed, by whoever changed the holdout (§5.45).
+		...(a.guard ? { note: a.guard.note() } : {}),
 	});
 	if (!changed) throw noHoldout(a.id);
 	if ("refused" in changed) throw refusedOf(changed.refused);
@@ -1898,10 +1908,13 @@ export async function updateHoldout(a: ExperimentsAsked): Promise<Response> {
 
 /** A holdout deleted: every rule naming it holds no one out. 204. */
 export async function deleteHoldout(a: ExperimentsAsked): Promise<Response> {
+	const id = idOf(a.id, noHoldout);
+	await a.guard?.holdout(id, null);
 	const deleted = await a.store.experiments({
 		op: "holdout_delete",
-		id: idOf(a.id, noHoldout),
+		id,
 		now: a.now(),
+		...(a.guard ? { note: a.guard.note() } : {}),
 	});
 	if (!deleted) throw noHoldout(a.id);
 	await a.forget();

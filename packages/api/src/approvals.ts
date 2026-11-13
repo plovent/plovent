@@ -36,7 +36,8 @@ import {
 	type RequestStatus,
 	SERVER_LINKS,
 } from "@plovent/flags";
-import { CHANGE_REQUEST_CREATED, type InternalEvent } from "@plovent/destinations";
+import { CHANGE_REQUEST_CREATED, type InternalEvent, templateById } from "@plovent/destinations";
+import { redactWebhookUrl } from "@plovent/library";
 import * as v from "valibot";
 import { agentWritesOf, approvable } from "./agentpolicy.ts";
 import {
@@ -554,11 +555,140 @@ export function requestNeeds(
 	return [...needs];
 }
 
-/** A request as the API shows one: its times as ISO 8601, its body as JSON, and where to approve it. */
+const isRecord = (value: unknown): value is Body =>
+	value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** A destination's function as kept: what tells which inputs a call that changes it holds as secrets. */
+type KeptDestination = { inputs_schema?: unknown; template_id?: unknown } | null;
+
+/**
+ * Inputs as a destination's own reads show them (§5.25): each secret one that
+ * is sent only as `{"secret": true}`. Secret by any of the schemas at hand;
+ * with none at hand, each one sent, as none can be told from a secret.
+ */
+function shownInputs(inputs: unknown, schemas: readonly unknown[] | null): unknown {
+	if (!isRecord(inputs)) return inputs;
+	const secret = new Set(
+		(schemas ?? []).flatMap((schema) =>
+			(Array.isArray(schema) ? schema : []).flatMap((item) =>
+				isRecord(item) && item.secret === true && typeof item.key === "string" ? [item.key] : [],
+			),
+		),
+	);
+	return Object.fromEntries(
+		Object.entries(inputs).map(([key, value]) => [
+			key,
+			value && (schemas === null || secret.has(key)) ? { secret: true } : value,
+		]),
+	);
+}
+
+/**
+ * A request's call as it is shown. The request keeps the call whole, to make
+ * it again once a person approves; but whoever reads the record reads no
+ * secret from it, as no read of the destination itself gives one back: a
+ * destination's secret inputs are shown only as sent, by its call's own
+ * `inputs_schema`, its function's as kept (`kept`) and its template's; and an
+ * alert destination's webhook cut to its scheme and host, as its alert shows it.
+ */
+function shownBody(
+	request: Pick<ChangeRequest, "operation">,
+	body: unknown,
+	kept: KeptDestination | undefined,
+	whole = false,
+): unknown {
+	if (whole || !isRecord(body)) return body;
+	if (request.operation === "createAlertDestination") {
+		return typeof body.webhook_url === "string"
+			? { ...body, webhook_url: redactWebhookUrl(body.webhook_url) }
+			: body;
+	}
+	if (request.operation !== "createHogFunction" && request.operation !== "updateHogFunction") {
+		return body;
+	}
+	const templateOf = (id: unknown) =>
+		typeof id === "string" ? templateById(id)?.inputs_schema : undefined;
+	// A change names no schema where it keeps its function's: without that one, nothing tells its secrets.
+	const untold = request.operation === "updateHogFunction" && !("inputs_schema" in body) && !kept;
+	const schemas = untold
+		? null
+		: [
+				body.inputs_schema,
+				kept?.inputs_schema,
+				templateOf(body.template_id),
+				templateOf(kept?.template_id),
+			];
+	return {
+		...body,
+		...("inputs" in body ? { inputs: shownInputs(body.inputs, schemas) } : {}),
+		...(Array.isArray(body.mappings)
+			? {
+					mappings: body.mappings.map((mapping) =>
+						isRecord(mapping) && "inputs" in mapping
+							? { ...mapping, inputs: shownInputs(mapping.inputs, [mapping.inputs_schema]) }
+							: mapping,
+					),
+				}
+			: {}),
+	};
+}
+
+/**
+ * The function a request would change, as kept now, where it is a
+ * destination's: what its call's secret inputs are told by.
+ */
+async function keptDestination(
+	store: FlagStore,
+	request: Pick<ChangeRequest, "operation" | "item_id">,
+): Promise<KeptDestination | undefined> {
+	if (request.operation !== "updateHogFunction" || request.item_id === null) return undefined;
+	return (await store.getHogFunction(request.item_id).catch(() => null)) as KeptDestination;
+}
+
+/**
+ * Whether the caller could decide the request, as `approveRequest` asks: one
+ * still waiting, read by a credential with full access that holds what its
+ * call is sure to need. They are shown the call whole, a webhook's address
+ * and a destination's inputs as sent: whoever approves a destination must
+ * see where it would send, and every Discord webhook is at one host. Anyone
+ * else who reads the record, the agent that asked among them, reads no
+ * secret from it; nor does anyone once it is decided, its answer included.
+ */
+const decides = (
+	caller: Caller,
+	request: Pick<ChangeRequest, "operation" | "scope" | "status">,
+): boolean =>
+	request.status === "pending" &&
+	!isLimited(caller) &&
+	requestNeeds(request, false).every((scope) => grants(caller.scopes, scope as Scope));
+
+/**
+ * A request as `requestJson` shows it to `reader`: its call whole where they
+ * could decide it (`decides`), else its destination read for what the call
+ * may show.
+ */
+const shownRequest = async (
+	store: FlagStore,
+	request: ChangeRequest,
+	page?: (id: number, project: string) => string,
+	project?: string,
+	reader?: Caller,
+) =>
+	reader && decides(reader, request)
+		? requestJson(request, page, project, undefined, true)
+		: requestJson(request, page, project, await keptDestination(store, request));
+
+/**
+ * A request as the API shows one: its times as ISO 8601, its body as JSON, a
+ * destination's secrets left out of it unless `whole` (for whoever could
+ * decide it), and where to approve it.
+ */
 export function requestJson(
 	request: ChangeRequest,
 	page?: (id: number, project: string) => string,
 	project?: string,
+	kept?: KeptDestination,
+	whole = false,
 ) {
 	let body: unknown = request.body;
 	try {
@@ -571,7 +701,7 @@ export function requestJson(
 		at: iso(request.at),
 		expires_at: iso(request.expires_at),
 		decided_at: iso(request.decided_at),
-		body,
+		body: shownBody(request, body, kept, whole),
 		approve_url:
 			request.status === "pending" && page && project !== undefined
 				? page(request.id, project)
@@ -668,7 +798,7 @@ export async function escalate(
 			refusal.headers,
 		);
 	}
-	const shown = requestJson(made.request, e.page, e.project);
+	const shown = await shownRequest(e.store, made.request, e.page, e.project);
 	if (e.notify) {
 		// A person told it waits, where the project has a destination hearing it. A telling
 		// that fails is logged, never the agent's answer: the request stands either way.
@@ -818,7 +948,9 @@ export async function listRequests(a: ApprovalsAsked): Promise<Response> {
 	};
 	const { requests, next } = await storeOf(a)({ op: "list", query, now: a.now() });
 	return json({
-		requests: requests.map((request) => requestJson(request, a.page, a.project)),
+		requests: await Promise.all(
+			requests.map((request) => shownRequest(a.store, request, a.page, a.project, a.caller)),
+		),
 		next,
 	});
 }
@@ -829,7 +961,7 @@ export async function listRequests(a: ApprovalsAsked): Promise<Response> {
  */
 export async function oneRequest(a: ApprovalsAsked): Promise<Response> {
 	const request = await requestAt(a);
-	const shown = requestJson(request, a.page, a.project);
+	const shown = await shownRequest(a.store, request, a.page, a.project, a.caller);
 	if (a.url.searchParams.get("preview") !== "true") return json(shown);
 	let preview: Record<string, unknown>;
 	if (isLimited(a.caller)) {
@@ -940,7 +1072,9 @@ export async function approveRequest(a: ApprovalsAsked): Promise<Response> {
 		});
 		const error = conflict(`Not made: ${changed}.`);
 		error.body.code = "request_stale";
-		error.body.extra = { request: settled ? requestJson(settled) : null };
+		error.body.extra = {
+			request: settled ? await shownRequest(a.store, settled) : null,
+		};
 		throw error;
 	}
 	let answered: Response;
@@ -975,7 +1109,10 @@ export async function approveRequest(a: ApprovalsAsked): Promise<Response> {
 		});
 		const error = conflict(`Approved, and not made: ${why}`);
 		error.body.code = "request_failed";
-		error.body.extra = { request: settled ? requestJson(settled) : null, answer: body };
+		error.body.extra = {
+			request: settled ? await shownRequest(a.store, settled) : null,
+			answer: body,
+		};
 		throw error;
 	}
 	const entry = (body as { activity_id?: unknown } | null)?.activity_id;
@@ -991,7 +1128,7 @@ export async function approveRequest(a: ApprovalsAsked): Promise<Response> {
 	});
 	return json({
 		applied: true,
-		request: settled ? requestJson(settled) : null,
+		request: settled ? await shownRequest(a.store, settled) : null,
 		answer: body,
 	});
 }
@@ -1008,7 +1145,10 @@ export async function denyRequest(a: ApprovalsAsked): Promise<Response> {
 		now: a.now(),
 	});
 	if ("refused" in denied) throw refusedError(denied.refused);
-	return json({ applied: false, request: requestJson(denied.request) });
+	return json({
+		applied: false,
+		request: await shownRequest(a.store, denied.request),
+	});
 }
 
 /**

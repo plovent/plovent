@@ -658,9 +658,12 @@ export async function fromPostHogPath(request: Request): Promise<Request | null>
 	const auth = headers.get("authorization");
 	if (auth?.startsWith("Bearer phx_")) headers.set("authorization", `Bearer ${auth.slice(11)}`);
 	const bodied = request.method !== "GET" && request.method !== "HEAD";
+	// Its body passed on unread, as it came: nothing of it is held before a credential is
+	// checked, and its route then reads it to what that takes. `duplex` is what Node asks of a
+	// streamed body, and workerd lets be.
 	return new Request(url, {
 		method: request.method,
 		headers,
-		...(bodied ? { body: await request.arrayBuffer() } : {}),
-	});
+		...(bodied ? { body: request.body, duplex: "half" } : {}),
+	} as RequestInit);
 }

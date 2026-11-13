@@ -37,6 +37,7 @@ export function withExposures(binding: Flagship, options: Sending & ExposureOpti
 		return got;
 	};
 	return {
+		// oxlint-disable-next-line typescript/no-deprecated -- the binding's own deprecated call, passed through as it is (see above)
 		get: (flagKey, defaultValue, context) => binding.get(flagKey, defaultValue, context),
 		getDetails: (flagKey, defaultValue, context) =>
 			recorded(binding.getDetails(flagKey, defaultValue, context), context),

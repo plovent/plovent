@@ -671,6 +671,34 @@ describe("a link's password", () => {
 		expect(unlock.status).toBe(400);
 		expect(unlock.body).toMatchObject({ code: "no_password" });
 	});
+
+	it("is read no further than a body may be: an unlock is asked with no credential", async () => {
+		// A body with no end and no `Content-Length`, counted as it is read.
+		let read = 0;
+		const chunk = new Uint8Array(16 * 1024).fill(0x20);
+		const endless = new ReadableStream<Uint8Array>(
+			{
+				pull(controller) {
+					read += chunk.byteLength;
+					controller.enqueue(chunk);
+				},
+			},
+			{ highWaterMark: 0 },
+		);
+		const response = await handleApi(
+			new Request("https://example.com/v0/shared/no-such-token-at-all", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: endless,
+				duplex: "half",
+			} as RequestInit),
+			{ ADMIN_TOKEN: "admin-secret-for-tests", PROJECT_ID: "test" },
+		);
+		expect(response?.status).toBe(413);
+		expect(await response?.json()).toMatchObject({ code: "too_large" });
+		// 64 KiB a body, and the chunk that passed it: nothing after.
+		expect(read).toBeLessThanOrEqual(64 * 1024 + chunk.byteLength);
+	});
 });
 
 // PostHog's own cases of test_sharing.py, as this API answers them.

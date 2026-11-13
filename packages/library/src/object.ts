@@ -1728,6 +1728,7 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 			const batch = due.slice(i, i + 100);
 			try {
 				// Idempotent where `create` is not: an instance already started is passed over.
+				// oxlint-disable-next-line typescript/no-deprecated -- the array form, which passes over an id already started; the object form answers it as an error, a change to make with a deployment to check it on
 				await deliveries?.createBatch(
 					batch.map((one) => ({
 						id: one.instance,
@@ -1760,6 +1761,7 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 	// admitted against a cap, nor writes that answer what they found before
 	// (a second run's `before`, `created` or `deleted` would be wrong).
 	static {
+		/* oxlint-disable typescript/unbound-method -- retryable() is given the methods themselves and calls none of them */
 		retryable(
 			this.prototype.insight,
 			this.prototype.listInsights,
@@ -1827,6 +1829,7 @@ export class LibraryDO<Env extends LibraryEnv = LibraryEnv> extends DurableObjec
 			this.prototype.subscriptionDeliveryWanted,
 			this.prototype.subscriptionAsks,
 		);
+		/* oxlint-enable typescript/unbound-method */
 	}
 }
 

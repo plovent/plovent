@@ -53,10 +53,17 @@ export function resolveIdentity(
 	stored: Config | null,
 	holdoutSeeds: ReadonlyMap<number, string>,
 	allocate: () => string = () => crypto.randomUUID(),
+	/**
+	 * A revert's: the flag's config as the record kept it before the change put
+	 * back, never a client's. A rule it had may come back with the id and the
+	 * seed it had then, though the flag has it no longer, or as another type.
+	 */
+	restores: Config | null = null,
 ): Resolved {
 	if (!isObject(submitted) || !Array.isArray(submitted.rules))
 		return { filters: submitted, problems: [] };
 	const storedRules = new Map((stored?.rules ?? []).map((rule) => [rule.id, rule]));
+	const restoredRules = new Map((restores?.rules ?? []).map((rule) => [rule.id, rule]));
 	const holdouts = new Map(holdoutSeeds);
 	const claimed = new Set<string>();
 	const problems: ConfigProblem[] = [];
@@ -69,7 +76,10 @@ export function resolveIdentity(
 		const resolved: Json = { ...rule };
 		let current: Json | undefined;
 		if (!Object.hasOwn(rule, "id")) resolved.id = allocate();
-		else if (typeof rule.id !== "string" || !storedRules.has(rule.id)) {
+		else if (
+			typeof rule.id !== "string" ||
+			!(storedRules.has(rule.id) || restoredRules.has(rule.id))
+		) {
 			problem(
 				`${path}.id`,
 				"Rule ids are assigned by the server. Send one this flag has, or leave it out.",
@@ -77,7 +87,10 @@ export function resolveIdentity(
 		} else if (claimed.has(rule.id)) problem(`${path}.id`, "Used by another rule.", "not_unique");
 		else {
 			claimed.add(rule.id);
-			current = storedRules.get(rule.id) as unknown as Json;
+			// As the flag has it now, where it has it as this type; else as the record kept it.
+			const has = storedRules.get(rule.id);
+			const had = restoredRules.get(rule.id);
+			current = (has?.rule_type === rule.rule_type ? has : (had ?? has)) as unknown as Json;
 		}
 		if (!SEEDED.has(rule.rule_type as string)) return resolved;
 		resolved.assignment_algorithm ??= "sha1_60_v1";
@@ -92,9 +105,13 @@ export function resolveIdentity(
 			const storedHoldout = isObject(kept?.holdout) ? kept.holdout : undefined;
 			const own = storedHoldout?.id === id ? storedHoldout?.seed : undefined;
 			const shared = typeof id === "number" ? holdouts.get(id) : undefined;
+			// A holdout a revert brings back, which no rule of the project names now: its seed as kept.
+			const had = typeof rule.id === "string" ? restoredRules.get(rule.id) : undefined;
+			const hadHoldout = had?.rule_type === "experiment" ? had.holdout : undefined;
+			const restored = hadHoldout && hadHoldout.id === id ? hadHoldout.seed : undefined;
 			const holdoutSeed = seedOf(
 				holdout.seed,
-				own ?? shared,
+				own ?? shared ?? restored,
 				`${path}.holdout.seed`,
 				allocate,
 				problem,

@@ -253,6 +253,7 @@ export {
 export { type GuardrailRun, type GuardrailRunStore, runGuardrailCheck } from "./guardrailrun.ts";
 export {
 	type AlertState,
+	checkedSince,
 	configOf as guardrailConfigOf,
 	EXCEPTIONS_METRIC,
 	EXCEPTIONS_UNSEEN,
@@ -337,6 +338,7 @@ export {
 	LINK_KINDS,
 	MAX_LINK,
 	MAX_REASON,
+	reachOf,
 	REQUEST_VERBS,
 	SERVER_LINKS,
 	SHARE_SCOPES,

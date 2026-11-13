@@ -164,6 +164,14 @@ export interface StoredAlert {
 	next_check_at: number | null;
 	last_checked_at: number | null;
 	last_notified_at: number | null;
+	/**
+	 * When the firing it is in began: the check that found it breached while it
+	 * was not firing. Kept while it fires, and through an error, which ends no
+	 * firing; null otherwise, and for a firing begun before this was kept
+	 * (migration 21). What a guardrail naming it reads (API.md §5.45), where
+	 * `last_notified_at` moves only when a destination takes a notification.
+	 */
+	firing_started_at?: number | null;
 	/** The Workflow instance checking it, and until when it may: never two at once. */
 	in_flight: string | null;
 	in_flight_until: number | null;
@@ -434,6 +442,7 @@ interface AlertRow extends Record<string, SqlStorageValue> {
 	next_check_at: number | null;
 	last_checked_at: number | null;
 	last_notified_at: number | null;
+	firing_started_at: number | null;
 	in_flight: string | null;
 	in_flight_until: number | null;
 	held_until: number | null;
@@ -482,6 +491,7 @@ const alertOf = (row: AlertRow): StoredAlert => ({
 	next_check_at: row.next_check_at,
 	last_checked_at: row.last_checked_at,
 	last_notified_at: row.last_notified_at,
+	firing_started_at: row.firing_started_at ?? null,
 	in_flight: row.in_flight,
 	in_flight_until: row.in_flight_until,
 	held_until: row.held_until,
@@ -640,8 +650,8 @@ export class AlertBook {
 			`INSERT INTO alerts (id, insight_id, name, created_by, agent_made, created_at, enabled, state, condition,
 				config, threshold, detector_config, calculation_interval, evaluation_delay_intervals, skip_weekend,
 				schedule_restriction, schedule_start_time, snoozed_until, next_check_at, last_checked_at,
-				last_notified_at, in_flight, in_flight_until, held_until)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				last_notified_at, firing_started_at, in_flight, in_flight_until, held_until)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT (id) DO UPDATE SET insight_id = excluded.insight_id, name = excluded.name,
 				enabled = excluded.enabled, state = excluded.state, condition = excluded.condition,
 				config = excluded.config, threshold = excluded.threshold, detector_config = excluded.detector_config,
@@ -650,7 +660,8 @@ export class AlertBook {
 				schedule_restriction = excluded.schedule_restriction,
 				schedule_start_time = excluded.schedule_start_time, snoozed_until = excluded.snoozed_until,
 				next_check_at = excluded.next_check_at, last_checked_at = excluded.last_checked_at,
-				last_notified_at = excluded.last_notified_at, in_flight = excluded.in_flight,
+				last_notified_at = excluded.last_notified_at,
+				firing_started_at = excluded.firing_started_at, in_flight = excluded.in_flight,
 				in_flight_until = excluded.in_flight_until, held_until = excluded.held_until`,
 			alert.id,
 			alert.insight_id,
@@ -673,6 +684,10 @@ export class AlertBook {
 			alert.next_check_at,
 			alert.last_checked_at,
 			alert.last_notified_at,
+			// A firing's start is kept only while there is one: firing, or errored within it.
+			alert.state === "Firing" || alert.state === "Errored"
+				? (alert.firing_started_at ?? null)
+				: null,
 			alert.in_flight,
 			alert.in_flight_until,
 			alert.held_until,
@@ -1636,6 +1651,11 @@ export class AlertBook {
 			now,
 		);
 		const next: StoredAlert = { ...alert, ...added.alert };
+		// A firing begins at the check that finds it breached while it was not firing: one
+		// already firing keeps its start, unknown or not, and one errored within a firing its own.
+		if (next.state === "Firing" && alert.state !== "Firing") {
+			next.firing_started_at = alert.firing_started_at ?? now;
+		}
 		let notification: AlertEvent | null = null;
 		if (added.notify && added.outcome?.notification === "fire") {
 			notification = this.event("firing", next, insight, project, {

@@ -132,6 +132,12 @@ export const MIGRATIONS: readonly Migration[] = [
 	},
 	// Who wrote here, by id and label, for a maker's id to read as who it was (API.md §5.51).
 	{ version: 20, name: "principals", statements: PRINCIPAL_TABLES },
+	// When an alert's firing began, which a guardrail naming it reads (API.md §5.45).
+	{
+		version: 21,
+		name: "alert_firing_started",
+		statements: ["ALTER TABLE alerts ADD COLUMN firing_started_at INTEGER"],
+	},
 ];
 
 /**

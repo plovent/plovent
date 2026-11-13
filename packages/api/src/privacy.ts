@@ -36,6 +36,21 @@ export interface PrivacyFacts {
 	events_retention_days: number | null;
 	/** Days heatmaps' points are kept from the day they arrived: `HEATMAPS_RETENTION_DAYS`, 90 unless set. */
 	heatmaps_retention_days: number;
+	/**
+	 * Days the daily backup keeps each copy it makes of the tables' files
+	 * (`BACKUP_RETENTION_DAYS`, 21 unless set), where the deployment keeps one
+	 * (`BACKUP` bound, docs/recovery.md §6): an erased person's rows leave it
+	 * that long, and a day of R2's lifecycle, after they leave the tables'
+	 * bucket. Null, or left out, where it keeps none.
+	 */
+	backup_retention_days?: number | null;
+	/**
+	 * Days at most an event the deployment was sent and could not store is
+	 * kept to be stored again, as it arrived: in the ingest queue, its
+	 * dead-letter queue, and then kept dead `DEAD_LETTER_DAYS` (API.md §4.8).
+	 * Null, or left out, where capture is not behind a queue.
+	 */
+	unstored_days?: number | null;
 	/** Where the data is kept, in words: `DATA_LOCATION`; null where not said. */
 	location: string | null;
 	/** Who runs the site, from the deployment's config (`PRIVACY_CONTROLLER`, or the project's in `PROJECTS`); null where not said. */
@@ -119,6 +134,11 @@ export interface PrivacyNotice {
 		};
 		cookieless: { mode: "stateful" | "stateless"; salt_deleted_after_hours: number } | null;
 		retention: Array<{ data: string; days: number | null }>;
+		/**
+		 * Days, about, from an erasure to the person's rows leaving storage, and
+		 * the deployment's backup where it keeps one; null where it keeps none.
+		 */
+		erasure: { storage_days: number; backup_days: number | null };
 		processor: { name: "Cloudflare, Inc."; location: string | null };
 		destinations: string[];
 		/** Who runs the site and how to reach them: the project's settings, else the deployment's config. */
@@ -139,6 +159,13 @@ const RETENTION_DAYS: Record<RecordingRetention, number> = {
 	"1y": 365,
 	"5y": 1825,
 };
+
+/**
+ * Days from an erasure to its person's rows leaving the tables' bucket: the
+ * daily job's day, and the week of the tables' history the files from before
+ * its rewrite are kept (research/dpa-erasure.md §1).
+ */
+const ERASED_FROM_STORAGE_DAYS = 8;
 
 /** A salt's window, from its UTC day's start to its deletion: 14 + 24 + 12 + 72 hours (`saltWindow`). */
 const SALT_HOURS_AFTER_DAY_START = 108;
@@ -360,6 +387,13 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 			"- **The daily salts behind counting without cookies**: four and a half days from the start of their day, in UTC.",
 		);
 	}
+	const unstoredDays = facts.unstored_days ?? null;
+	if (unstoredDays !== null) {
+		retention.push({ data: "unstored_events", days: unstoredDays });
+		kept.push(
+			`- **Events the site could not store when they arrived**: tried again for up to ${unstoredDays} days, and kept until then as they were sent, with your connection's address and your browser's user agent; then deleted, stored or not.`,
+		);
+	}
 
 	const processor: PrivacySection = {
 		id: "processor",
@@ -396,11 +430,29 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 				}
 			: null;
 
+	// What an erasure reaches, of what this project keeps; and when it has left
+	// storage, the backup's copies, where the deployment keeps one, after the rest.
+	const yours = [
+		"your profile",
+		"events",
+		...(recordings ? ["recordings"] : []),
+		...(facts.heatmaps ? ["heatmap points"] : []),
+	];
+	const backupDays = facts.backup_retention_days ?? null;
 	const erasure: PrivacySection = {
 		id: "erasure",
 		heading: "Erasure",
 		paragraphs: [
-			`Ask ${site} to erase what it has of you${reach ? `, at ${reach}` : ""}. It erases you by any id it knows you by, with every visit merged into you: your profile, events and recordings leave every report at once, and storage within about eight days.`,
+			`Ask ${site} to erase what it has of you${reach ? `, at ${reach}` : ""}. It erases you by any id it knows you by, with every visit merged into you: ${yours.slice(0, -1).join(", ")} and ${yours.at(-1)} leave every report at once, and storage within about ${ERASED_FROM_STORAGE_DAYS} days${
+				backupDays === null
+					? ""
+					: `; the backup copies the site keeps of its data, within about ${ERASED_FROM_STORAGE_DAYS + backupDays + 1} days`
+			}.`,
+			...(unstoredDays === null
+				? []
+				: [
+						`An event of yours the site had been sent and not yet stored is dropped rather than stored; what was kept of it to be tried again is deleted within ${unstoredDays} days.`,
+					]),
 			...(mode === 0
 				? []
 				: [
@@ -465,6 +517,10 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 					? null
 					: { mode: MODE_NAMES[mode], salt_deleted_after_hours: SALT_HOURS_AFTER_DAY_START },
 			retention,
+			erasure: {
+				storage_days: ERASED_FROM_STORAGE_DAYS,
+				backup_days: backupDays === null ? null : ERASED_FROM_STORAGE_DAYS + backupDays + 1,
+			},
 			processor: { name: "Cloudflare, Inc.", location: facts.location },
 			destinations: input.destinations,
 			controller: { name: controller, contact: reach ? contact : null, contact_kind: contactKind },

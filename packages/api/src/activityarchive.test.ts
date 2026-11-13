@@ -1,5 +1,5 @@
 // The activity record past its budget (API.md §5.45): moved to R2 rather
-// than dropped, as the user decided ("as long as Cloudflare allows"). In
+// than dropped, as decided ("as long as Cloudflare allows"). In
 // workerd, a flags object archiving past a small budget to a bucket; beside
 // it, the in-memory store the API's tests stand on. Pages run on into the
 // archive, an archived entry reads whole, and one is put back by the same

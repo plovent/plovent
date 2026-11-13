@@ -346,6 +346,38 @@ describe.each(stores)("%s", (_name, open) => {
 		expect(await store.members(list.id, null, 10)).toBeNull();
 	});
 
+	it("takes erased people out of every static cohort's list, counted again, their ids in no record", async () => {
+		const store = open();
+		const beta = await made(store, { name: "Beta testers", is_static: true });
+		const vips = await made(store, { name: "VIPs", is_static: true });
+		await store.recordMembers(beta.id, ["p-1", "p-2", "p-3"], true, 200);
+		await store.recordMembers(vips.id, ["p-2", "p-4"], true, 200);
+		// Written as a person whose changes are recorded, as the API writes them.
+		await store.recordMembers(vips.id, ["p-5"], true, 250, {
+			note: {
+				principal: { id: "user:1", label: "Ana" },
+				template: "full_access",
+				limited: false,
+				via: "api",
+			},
+		});
+		const recorded = async () =>
+			((await store.activity({ op: "list", query: { limit: 100 } })) as { entries: unknown[] })
+				.entries.length;
+		const before = await recorded();
+		expect(before).toBeGreaterThan(0);
+
+		// Erased under two ids, one in both lists, and one in neither.
+		expect(await store.forgetMembers?.(["p-2", "p-3", "p-9"])).toBe(3);
+		expect(await store.members(beta.id, null, 10)).toEqual(["p-1"]);
+		expect(await store.members(vips.id, null, 10)).toEqual(["p-4", "p-5"]);
+		expect(await store.getCohort(beta.id)).toMatchObject({ count: 1, updated_at: 200 });
+		expect(await store.getCohort(vips.id)).toMatchObject({ count: 2 });
+		// Nothing written of it: an entry would keep the ids being forgotten.
+		expect(await recorded()).toBe(before);
+		expect(await store.forgetMembers?.(["p-2"])).toBe(0);
+	});
+
 	it("lets a cohort name an action, counts it for flags, and keeps it while named", async () => {
 		const store = open();
 		const steps = [{ event: "$pageview", url: "/pricing" }, { event: "signup" }];

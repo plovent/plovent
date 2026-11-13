@@ -38,6 +38,7 @@ function binding(flags: Record<string, Answer>): Flagship {
 			: { flagKey, value: defaultValue, reason: "ERROR", errorCode: "FLAG_NOT_FOUND" };
 	};
 	return {
+		// oxlint-disable-next-line typescript/no-deprecated -- the binding's deprecated call, stood in for as the others are
 		get: async (flagKey, defaultValue) => flags[flagKey]?.value ?? defaultValue,
 		getDetails: details as Flagship["getDetails"],
 		getValue: (async (flagKey: string, defaultValue: unknown) =>
@@ -245,6 +246,7 @@ describe("withExposures", () => {
 		expect((await flags.getNumberDetails("pricing", 29, user)).variant).toBe("high");
 		expect(await flags.getStringValue("theme", "light", user)).toBe("dark");
 		expect(await flags.getStringValue("missing", "light", user)).toBe("light");
+		// oxlint-disable-next-line typescript/no-deprecated -- that the deprecated call still answers is what this checks
 		expect(await flags.get("pricing", 29, user)).toBe(49);
 		// The binding's own `getValue`, which infers the type from the default, recorded too.
 		expect(await flags.getValue("banner", false, user)).toBe(true);

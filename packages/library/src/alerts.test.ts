@@ -709,6 +709,29 @@ describe("TestNotifyAlert", () => {
 		expect(check?.notification_sent_at).toBeNull();
 	});
 
+	it("keeps when its firing began, whether or not any destination took a notification", () => {
+		// What a guardrail naming it reads (API.md §5.45): without a destination `last_notified_at` never moves.
+		const { sql, library } = alertsWork();
+		const id = alertRow(sql, library);
+		const hour = 3_600_000;
+		const breached = result(100, ["value above threshold"]);
+		const first = record(library, id, breached, NOW).check?.id as string;
+		expect(library.alerts.recordDelivery(first, [], NOW)).toBe(false);
+		expect(alertOf(library, id)).toMatchObject({
+			state: "Firing",
+			firing_started_at: NOW,
+			last_notified_at: null,
+		});
+		// Breached still at the next check: the same firing, announced again or not.
+		record(library, id, breached, NOW + hour);
+		expect(alertOf(library, id)?.firing_started_at).toBe(NOW);
+		// Clear, it is over; breached again, another begins.
+		record(library, id, result(1, []), NOW + 2 * hour);
+		expect(alertOf(library, id)).toMatchObject({ state: "Not firing", firing_started_at: null });
+		record(library, id, breached, NOW + 3 * hour);
+		expect(alertOf(library, id)?.firing_started_at).toBe(NOW + 3 * hour);
+	});
+
 	it("test_sends_breach_notifications_when_firing", () => {
 		const { sql, library } = alertsWork();
 		const id = alertRow(sql, library);

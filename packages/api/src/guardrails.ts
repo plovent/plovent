@@ -8,6 +8,7 @@
 
 import {
 	type ActivityScope,
+	checkedSince,
 	EXCEPTIONS_UNSEEN,
 	type FlagStore,
 	type GuardrailConfig,
@@ -53,8 +54,10 @@ export const UNWATCHED =
 export function watchJson(watch: GuardrailWatch | null, checksRun = true) {
 	if (!watch) return null;
 	const unwatched = !checksRun && watch.status === "watching";
+	// When a check last answered is the gate's to read, not the answer's to say.
+	const { answered_at: _answered, ...said } = watch;
 	return {
-		...watch,
+		...said,
 		...(unwatched ? { status: "unwatched", reason: UNWATCHED } : {}),
 		started_at: iso(watch.started_at),
 		last_increase_at: iso(watch.last_increase_at),
@@ -296,8 +299,8 @@ export async function guardrailGate(
 		};
 	}
 	if (watch.status !== "watching") return null;
-	const checked = watch.last_check !== null && watch.last_check.at >= watch.last_increase_at;
-	if (checked) return null;
+	// A check whose every question failed, a budget's refusal or a query's error, checked nothing.
+	if (checkedSince(watch)) return null;
 	const at = watch.next_check_at ?? w.now() + 60_000;
 	return {
 		code: "agent_guardrail_pending",

@@ -34,7 +34,7 @@
 import { retryable } from "cloudflare:durable-objects";
 import { DurableObject } from "cloudflare:workers";
 import { type TallySpec, UTC, Zone } from "@plovent/query";
-import { type IngestionWarning, objectSql, rowBytes, SQL_LIMITS } from "@plovent/schema";
+import { type IngestionWarning, inParts, objectSql, rowBytes, SQL_LIMITS } from "@plovent/schema";
 import { exceptionAutocaptureOf } from "./capture.ts";
 import { rowRefusal } from "./rowlimit.ts";
 import {
@@ -251,6 +251,14 @@ export type Refusal =
 export interface FlagWriteOptions {
 	note?: ActivityNote;
 	ifVersion?: number;
+	/**
+	 * A revert's: the flag's `filters` as the record kept them before the
+	 * change put back, whose rules may come back with the ids and seeds they
+	 * had (`resolveIdentity`). The server's own, never what a client sends.
+	 */
+	restores?: unknown;
+	/** Checked as it would be written, and nothing written: the flag as it would be, or its refusal. */
+	dry?: boolean;
 }
 
 /** A cohort's write refused as its writer read another version of it than the one kept. */
@@ -547,6 +555,12 @@ export interface FlagStore {
 	ownerEffect?(call: OwnerCall): Promise<OwnerEffectAnswer>;
 	/** A static cohort's people as recorded, by person id, those after `after`; null for no such cohort. */
 	members(id: number, after: string | null, limit: number): Promise<string[] | null>;
+	/**
+	 * Takes erased people out of every static cohort's list, by person id, and
+	 * counts each cohort again: how many memberships went. Not kept in the
+	 * activity record, which would keep the ids an erasure is forgetting.
+	 */
+	forgetMembers?(personIds: readonly string[]): Promise<number>;
 	/** The project's group types, by index: `{"0": "company"}`. */
 	listGroupTypes(): Promise<Record<string, string>>;
 	/**
@@ -789,6 +803,8 @@ export function prepare(
 	flags: readonly StoredFlag[],
 	cohorts: readonly StoredCohort[],
 	allocate?: () => string,
+	/** A revert's: the config as the record kept it, whose rules' ids and seeds may come back. */
+	restores?: unknown,
 ): { fields: Prepared } | { refused: Refusal } {
 	const { filters: sent, ...rest } = fields;
 	if (sent === undefined) return done(key, current ? rest : { ...rest, filters: OFF }, current);
@@ -800,6 +816,7 @@ export function prepare(
 		current?.filters ?? null,
 		holdoutSeedsOf(flags.map((flag) => flag.filters)),
 		allocate,
+		checkConfig(restores).config,
 	);
 	if (resolved.filters === null) return refused(resolved.problems);
 	const { config, problems } = checkConfig(resolved.filters, { writing: true });
@@ -1268,6 +1285,16 @@ type NotedExperimentCall = Extract<
 	ExperimentCall,
 	{ op: "create" | "update" | "lifecycle" | "duplicate" | "web_create" | "web_update" | "remove" }
 >;
+
+/**
+ * A holdout's change's note, as each flag it rewrites is recorded with: whoever
+ * changed the holdout wrote its rules, each entry linking it (`activity.ts`).
+ */
+function holdoutNote(call: ExperimentCall): ActivityNote | undefined {
+	if ((call.op !== "holdout_update" && call.op !== "holdout_delete") || !call.note)
+		return undefined;
+	return { ...call.note, links: { ...call.note.links, owner: `holdout/${call.id}` } };
+}
 
 /** The call's note, where it is one that writes and says who makes it. */
 function experimentNote(call: ExperimentCall): ActivityNote | undefined {
@@ -2200,13 +2227,22 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 			filters: flagFields.filters,
 		});
 		if (gated) return { refused: gated };
-		const prepared = prepare(key, flagFields, current, flags, this.evaluatedCohorts(sql));
+		const prepared = prepare(
+			key,
+			flagFields,
+			current,
+			flags,
+			this.evaluatedCohorts(sql),
+			undefined,
+			write?.restores,
+		);
 		if ("refused" in prepared) return prepared;
 		const running = webExperimentFlagRefusal(current, this.experimentReaders(sql), {
 			filters: prepared.fields.filters,
 		});
 		if (running) return { refused: running };
 		const f = { ...current, ...prepared.fields };
+		if (write?.dry) return { flag: f };
 		sql.exec(
 			`UPDATE flags SET name = ?, filters = ?, active = ?, evaluation_runtime = ?,
 			 evaluation_contexts = ?, version = version + 1, updated_at = ?
@@ -2615,6 +2651,31 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 			);
 		}
 		return { count };
+	}
+
+	async forgetMembers(personIds: readonly string[]): Promise<number> {
+		const sql = this.sql();
+		const cohorts = new Set<number>();
+		let removed = 0;
+		for (const part of inParts(personIds)) {
+			const gone = sql.exec<{ cohort_id: number }>(
+				`DELETE FROM cohort_members WHERE person_id IN (${part.map(() => "?").join(", ")})
+				 RETURNING cohort_id`,
+				...part,
+			);
+			for (const row of gone) {
+				cohorts.add(row.cohort_id);
+				removed++;
+			}
+		}
+		for (const id of cohorts) {
+			sql.exec(
+				"UPDATE cohorts SET count = (SELECT COUNT(*) FROM cohort_members WHERE cohort_id = ?) WHERE id = ?",
+				id,
+				id,
+			);
+		}
+		return removed;
 	}
 
 	async members(id: number, after: string | null, limit: number): Promise<string[] | null> {
@@ -3099,14 +3160,22 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 	}
 
 	/** What the desk writes flags and cohorts through: this object's own writes, unawaited. */
-	private flagsPort(sql: SqlStorage): FlagsPort {
+	private flagsPort(sql: SqlStorage, holdout?: ActivityNote): FlagsPort {
 		return {
 			live: () => this.live(sql),
 			prepare: (key, fields, current) =>
 				prepare(key, fields, current, this.live(sql), this.evaluatedCohorts(sql)),
 			owners: () => ownersOf(this.liveSurveys(sql), this.liveFeatures(sql), []),
 			insert: (key, fields, by, now) => this.insertFlag(sql, key, fields, by, now),
-			rewrite: (current, fields, now) => this.rewriteFlag(sql, current, fields, now),
+			rewrite: (current, fields, now) => {
+				const before = holdout ? this.flagSnapshot(sql, current) : null;
+				this.rewriteFlag(sql, current, fields, now);
+				// A holdout's change, written to a rule naming it: kept in the record as any flag's write is.
+				if (holdout) {
+					const after = this.liveFlag(sql, current.id);
+					this.recordFlag(sql, { note: holdout }, "updated", before, after, now);
+				}
+			},
 			createCohort: (fields, by, now, note) => {
 				const prepared = prepareCohort(
 					fields,
@@ -3146,7 +3215,7 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 		call: C,
 	): Promise<ExperimentAnswer<C>> {
 		const state = this.experimentState(sql);
-		const desk = new ExperimentDesk(state, this.flagsPort(sql), this.zone());
+		const desk = new ExperimentDesk(state, this.flagsPort(sql, holdoutNote(call)), this.zone());
 		const now = Date.now();
 		let answer: ExperimentAnswer<C>;
 		try {
@@ -3183,7 +3252,13 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 						this.archiveSoon(sql);
 						new GuardrailDesk(this.guardrailRows(sql)).note(entry, this.guardrailSettings());
 						const read = (answered as { read: ExperimentRead }).read;
-						if (note.limited && draft.activity === "created" && read.flag) {
+						// The flag made for it is a limited credential's too; one it adopted or shares stays whose it was.
+						if (
+							note.limited &&
+							draft.activity === "created" &&
+							read.flag &&
+							desk.flagMade === read.flag.id
+						) {
 							ownAgent(sql, "FeatureFlag", String(read.flag.id));
 						}
 					}
@@ -3405,6 +3480,7 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 	// refused as stale or finds nothing to delete), what is recorded in the
 	// activity log, counted, or admitted against a cap.
 	static {
+		/* oxlint-disable typescript/unbound-method -- retryable() is given the methods themselves and calls none of them */
 		retryable(
 			this.prototype.list,
 			this.prototype.listGroupTypes,
@@ -3432,6 +3508,7 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 			this.prototype.evaluationDocs,
 			this.prototype.evaluationDoc,
 		);
+		/* oxlint-enable typescript/unbound-method */
 	}
 }
 
@@ -3573,6 +3650,7 @@ export function objectFlagStore(
 		ownerEffect: async (call) =>
 			(await stub().ownerEffect(structuredClone(call))) as OwnerEffectAnswer,
 		members: async (id, after, limit) => await stub().members(id, after, limit),
+		forgetMembers: async (personIds) => await stub().forgetMembers([...personIds]),
 		listGroupTypes: async () => await stub().listGroupTypes(),
 		seeGroupTypes: async (names, now) => await stub().seeGroupTypes([...names], now),
 		setGroupTypes: async (types, now) =>
@@ -4000,12 +4078,14 @@ export class MemoryFlagStore implements FlagStore {
 			this.live(),
 			this.evaluatedCohorts(),
 			this.allocate,
+			write?.restores,
 		);
 		if ("refused" in prepared) return prepared;
 		const running = webExperimentFlagRefusal(flag, this.experimentReaders(), {
 			filters: prepared.fields.filters,
 		});
 		if (running) return { refused: running };
+		if (write?.dry) return { flag: structuredClone({ ...flag, ...prepared.fields }) };
 		const before = this.flagSnapshot(flag);
 		Object.assign(flag, prepared.fields, { version: flag.version + 1, updated_at: now });
 		if (agent_access !== undefined) {
@@ -4248,6 +4328,19 @@ export class MemoryFlagStore implements FlagStore {
 			);
 		}
 		return { count: people.size };
+	}
+
+	async forgetMembers(personIds: readonly string[]) {
+		let removed = 0;
+		for (const [id, people] of this.memberships) {
+			const before = people.size;
+			for (const personId of personIds) people.delete(personId);
+			if (people.size === before) continue;
+			removed += before - people.size;
+			const cohort = this.cohorts.find((c) => c.id === id);
+			if (cohort) cohort.count = people.size;
+		}
+		return removed;
 	}
 
 	async members(id: number, after: string | null, limit: number) {
@@ -4615,7 +4708,7 @@ export class MemoryFlagStore implements FlagStore {
 	}
 
 	/** As the flags object's port: its flags and cohorts written here. */
-	private flagsPort(): FlagsPort {
+	private flagsPort(holdout?: ActivityNote): FlagsPort {
 		return {
 			live: () => this.live(),
 			prepare: (key, fields, current) =>
@@ -4647,7 +4740,10 @@ export class MemoryFlagStore implements FlagStore {
 			},
 			rewrite: (current, fields, now) => {
 				const flag = this.flags.find((one) => one.id === current.id) as StoredFlag;
+				const before = holdout ? this.flagSnapshot(flag) : null;
 				Object.assign(flag, fields, { version: flag.version + 1, updated_at: now });
+				// A holdout's change, written to a rule naming it: kept in the record as any flag's write is.
+				if (holdout) this.recordFlag({ note: holdout }, "updated", before, flag, now);
 			},
 			createCohort: (fields, by, now, note) => {
 				const prepared = prepareCohort(
@@ -4682,7 +4778,11 @@ export class MemoryFlagStore implements FlagStore {
 	}
 
 	async experiments<C extends ExperimentCall>(call: C): Promise<ExperimentAnswer<C>> {
-		const desk = new ExperimentDesk(this.experimentStore, this.flagsPort(), this.zone.name);
+		const desk = new ExperimentDesk(
+			this.experimentStore,
+			this.flagsPort(holdoutNote(call)),
+			this.zone.name,
+		);
 		// All of it or none, as the object's transaction: what a failing call wrote is put back.
 		const before = {
 			experiments: this.experimentStore.snapshot(),
@@ -4719,7 +4819,13 @@ export class MemoryFlagStore implements FlagStore {
 						guardrailSettingsOf(this.settings.guardrails),
 					);
 					const read = (answer as { read: ExperimentRead }).read;
-					if (note.limited && draft.activity === "created" && read.flag) {
+					// The flag made for it is a limited credential's too; one it adopted or shares stays whose it was.
+					if (
+						note.limited &&
+						draft.activity === "created" &&
+						read.flag &&
+						desk.flagMade === read.flag.id
+					) {
 						this.activityLog.own("FeatureFlag", String(read.flag.id));
 					}
 				}

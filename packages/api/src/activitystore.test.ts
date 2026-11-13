@@ -185,6 +185,56 @@ describe.each(stores)("%s", (_name, open) => {
 			await store.activity({ op: "access", scope: "FeatureFlag", item_id: String(flag?.id) }),
 		).toEqual({ owner: "limited", access: "none" });
 	});
+
+	it("leaves a flag an agent's copy shares whose it was: only one made for the copy is the agent's", async () => {
+		const store = open();
+		const theirs = await store.experiments({
+			op: "create",
+			fields: { name: "Theirs", feature_flag_key: "their-flag" },
+			by: "tok_a",
+			now: 1_000,
+			note: PERSON,
+		});
+		if (!("read" in theirs)) throw new Error(JSON.stringify(theirs));
+		const accessOf = (scope: "Experiment" | "FeatureFlag", id: unknown) =>
+			store.activity({ op: "access", scope, item_id: String(id) });
+		// A copy sharing its source's rule: the copy is the agent's, the flag still the person's.
+		const shared = await store.experiments({
+			op: "duplicate",
+			id: theirs.read.experiment.id,
+			by: "oauth:u1",
+			now: 2_000,
+			note: { ...AGENT, tool: "duplicate_experiment" },
+		});
+		if (!shared || !("read" in shared)) throw new Error(JSON.stringify(shared));
+		expect(shared.read.flag?.id).toBe(theirs.read.flag?.id);
+		expect(await accessOf("Experiment", shared.read.experiment.id)).toEqual({
+			owner: "limited",
+			access: "none",
+		});
+		expect(await accessOf("FeatureFlag", theirs.read.flag?.id)).toEqual({
+			owner: "full",
+			access: "none",
+		});
+		// A copy onto a flag made for it: that flag is the agent's, and the person's as it was.
+		const fresh = await store.experiments({
+			op: "duplicate",
+			id: theirs.read.experiment.id,
+			feature_flag_key: "fresh-flag",
+			by: "oauth:u1",
+			now: 3_000,
+			note: { ...AGENT, tool: "duplicate_experiment" },
+		});
+		if (!fresh || !("read" in fresh)) throw new Error(JSON.stringify(fresh));
+		expect(await accessOf("FeatureFlag", fresh.read.flag?.id)).toEqual({
+			owner: "limited",
+			access: "none",
+		});
+		expect(await accessOf("FeatureFlag", theirs.read.flag?.id)).toEqual({
+			owner: "full",
+			access: "none",
+		});
+	});
 });
 
 /** Targeting for some people: Rules v2. */

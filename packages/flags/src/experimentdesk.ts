@@ -690,10 +690,11 @@ export interface ExperimentOps {
 		answer: { holdout: StoredHoldout } | { refused: ExperimentRefusal };
 	};
 	holdout_update: {
-		call: { id: number; fields: HoldoutFields; now: number };
+		/** `note`: who changes it, kept in the record with each flag its change rewrites. */
+		call: { id: number; fields: HoldoutFields; now: number; note?: ActivityNote };
 		answer: { holdout: StoredHoldout } | { refused: ExperimentRefusal } | null;
 	};
-	holdout_delete: { call: { id: number; now: number }; answer: boolean };
+	holdout_delete: { call: { id: number; now: number; note?: ActivityNote }; answer: boolean };
 	points: {
 		call: { id: number; metric: string };
 		answer: {
@@ -899,6 +900,8 @@ export class ExperimentTooLarge extends Error {
 export class ExperimentDesk {
 	/** Whether a call wrote a flag: the store then counts a revision, and tallies follow. */
 	flagsWritten = false;
+	/** The flag a call made for its experiment, by its id: one it adopted or shares is not made. */
+	flagMade: number | null = null;
 	/** Whether a call changed what posthog-js reads of web experiments. */
 	feedChanged = false;
 
@@ -1131,6 +1134,7 @@ export class ExperimentDesk {
 		for (const write of ready) {
 			if (write.op === "create") {
 				const id = this.flags.insert(write.key, write.fields, by, now);
+				this.flagMade = id;
 				if (experiment) {
 					experiment.feature_flag_id = id;
 					const rule = write.fields.filters?.rules.find(

@@ -15,7 +15,7 @@
  * budget of bytes well under a Durable Object's 10 GB, past which the oldest
  * entries move to R2 where the deployment gives the object a bucket
  * (`activityarchive.ts`), and go only where it gives none, or past twice the
- * budget (the user's decision of 2026-10-08).
+ * budget (decided 2026-10-08).
  *
  * A change an agent may not make itself can be asked of a person instead
  * (`changerequests.ts`): the request, and what came of it, are entries too.
@@ -138,7 +138,8 @@ export interface ActivityLinks {
 	request?: string;
 	/**
 	 * What a flag's change was made through, where something owns the flag:
-	 * `survey/<id>` or `early_access_feature/<id>`. The server's.
+	 * `survey/<id>` or `early_access_feature/<id>`; or `holdout/<id>`, a
+	 * holdout's change written to a rule naming it. The server's.
 	 */
 	owner?: string;
 }
@@ -334,12 +335,18 @@ const DAY_MS = 24 * HOUR_MS;
 // ---------------------------------------------------------------------------
 // What a change did.
 
-/** Each rule's share of the people it reaches, by its id: none of them when the flag is off. */
+/**
+ * Each rule's share of the people it reaches, by its id: none of them when the
+ * flag is off. A rule with no id yet, as a flag about to be made sends its
+ * rules, is told apart by its place, so no rule's share stands in for another's.
+ */
 export function sharesOf(flag: { active?: unknown; deleted?: unknown; filters?: unknown } | null) {
 	const shares = new Map<string, number>();
 	if (!flag || flag.active === false || flag.deleted === true) return shares;
 	const filters = flag.filters as Partial<Config> | undefined;
-	for (const rule of filters?.rules ?? []) shares.set(rule.id, shareOf(rule));
+	for (const [place, rule] of (filters?.rules ?? []).entries()) {
+		shares.set((rule as { id?: string }).id ?? `#${place}`, shareOf(rule));
+	}
 	return shares;
 }
 
@@ -347,6 +354,40 @@ function shareOf(rule: Rule): number {
 	if (rule.rule_type === "targeted_release") return 100;
 	if (rule.rule_type === "experiment" && rule.paused) return 0;
 	return typeof rule.rollout_percentage === "number" ? rule.rollout_percentage : 100;
+}
+
+/** Whether a value is on, as `flag_evaluates_to` reads one: anything but `false` and none. */
+const isOn = (value: unknown): boolean => value !== false && value !== null && value !== undefined;
+
+/**
+ * The most of its people a flag could give a value that is on, a percentage:
+ * what its rules reach together, each one's misses going on to the next where
+ * it says so, and whoever no rule decides where its default is on. Whom a
+ * rule targets is not counted, so each is taken to target everyone or no one,
+ * whichever reaches more; a rule giving what is off is passed by, as lowering
+ * it would leave it. None of them when the flag is off.
+ */
+export function reachOf(
+	flag: { active?: unknown; deleted?: unknown; filters?: unknown } | null,
+): number {
+	if (!flag || flag.active === false || flag.deleted === true) return 0;
+	const filters = flag.filters as Partial<Config> | null | undefined;
+	const fallback = isOn(filters?.default_value) ? 1 : 0;
+	const rules: Rule[] = Array.isArray(filters?.rules) ? filters.rules : [];
+	let reach = fallback;
+	for (const rule of [...rules].reverse()) {
+		if (rule === null || typeof rule !== "object") continue;
+		if (rule.rule_type !== "experiment" && !isOn(rule.value)) continue;
+		const share = shareOf(rule) / 100;
+		const taken = Number.isFinite(share) ? Math.min(Math.max(share, 0), 1) : 1;
+		const paused = rule.rule_type === "experiment" && rule.paused;
+		const missed =
+			rule.rule_type !== "targeted_release" && !paused && rule.on_rollout_miss === "continue"
+				? reach
+				: fallback;
+		reach = Math.max(reach, taken + (1 - taken) * missed);
+	}
+	return Math.round(reach * 10_000) / 100;
 }
 
 /**
@@ -486,7 +527,9 @@ export function reversibility(
 			reversible: false,
 			irreversible: owner.startsWith("survey/")
 				? "A survey's flags follow the survey: change the survey back, and its flags go with it."
-				: "An early access feature's flag follows its stage: change the feature back, and its flag goes with it.",
+				: owner.startsWith("holdout/")
+					? "A holdout's share is every rule's that names it: change the holdout back, and its rules go with it."
+					: "An early access feature's flag follows its stage: change the feature back, and its flag goes with it.",
 		};
 	}
 	if (scope === "Cohort") {
@@ -659,7 +702,10 @@ export function entryOf(id: number, draft: ActivityDraft): ActivityEntry {
 	// Who a cohort's change reaches is its readers', which the store tells where it can.
 	const exposure =
 		draft.scope === "FeatureFlag"
-			? flagExposure(draft.before, draft.after)
+			? // A flag made on for whoever no rule decides reaches them, whatever its rules' shares say.
+				draft.before === null && note.links?.owner === undefined && reachOf(draft.after) > 0
+				? "increase"
+				: flagExposure(draft.before, draft.after)
 			: draft.scope === "Cohort" ||
 				  draft.scope === "Skill" ||
 				  draft.scope === "Destination" ||

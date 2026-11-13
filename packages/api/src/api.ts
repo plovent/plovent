@@ -139,6 +139,7 @@ import {
 	notConfigured,
 	notFound,
 	tooLarge,
+	unauthorized,
 } from "./errors.ts";
 import { type Operation, type Operations, operationsAt } from "./operations.ts";
 import {
@@ -3906,7 +3907,8 @@ async function preparing(
 			asking.translatePending = pendingTranslator({
 				store: options.issues,
 				...(options.symbolSets ? { bucket: r2Symbols(options.symbolSets) } : {}),
-				caches: readCaches,
+				// The project's own: a map or frame kept for one never answers another's read.
+				caches: readCaches.of(asking.project),
 			});
 		}
 	}
@@ -3953,13 +3955,17 @@ async function preparing(
 	return asking;
 }
 
-/** A JSON body, its fields' names noted for the request's record (§5.48). */
+/**
+ * A JSON body, its fields' names noted for the request's record (§5.48).
+ * Read no further than `max` bytes: a share link's unlock reads one before
+ * any credential is checked, so none is held past what it may be.
+ */
 async function readBody(request: Request, max = MAX_BODY_BYTES): Promise<unknown> {
-	const text = await request.text();
-	if (text.length > max) throw tooLarge(max);
+	const raw = await webhooks.rawBody(request, max);
+	if (raw === null) throw tooLarge(max);
 	let body: unknown;
 	try {
-		body = JSON.parse(text) as unknown;
+		body = JSON.parse(new TextDecoder().decode(raw)) as unknown;
 	} catch {
 		throw invalid("invalid_json", "the body is not JSON");
 	}
@@ -6427,6 +6433,13 @@ async function issue(a: Asked, store: TokenStore): Promise<Response> {
 		},
 		now,
 	);
+	// Its own token revoked or expired since this location last asked the token object (§8): the
+	// copy kept here still answered, and the object, asked with the write, issues nothing for it.
+	if (!record) {
+		throw unauthorized(
+			"this token is not one this deployment issued, or it was revoked or has expired",
+		);
+	}
 	if (proxy) await recordProxySecret(a, record, "created");
 	return json(
 		{

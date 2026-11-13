@@ -137,22 +137,26 @@ describe("a metric judged", () => {
 
 describe("an alert judged", () => {
 	const since = Date.parse("2026-10-08T12:00:00Z");
-	it("breaches where it fired since the widening began", () => {
+	it("breaches where its firing began since the widening began", () => {
 		expect(
 			judgeAlert(
 				"a1",
-				{ name: "Errors up", state: "Firing", last_notified_at: "2026-10-08T12:30:00Z" },
+				{ name: "Errors up", state: "Firing", firing_started_at: "2026-10-08T12:30:00Z" },
 				since,
 			),
 		).toMatchObject({ verdict: "breach", kind: "alert", id: "a1", name: "the alert Errors up" });
 	});
 
-	it("is clear where it fired before, or does not fire; and failed where there is none", () => {
+	it("is clear where its firing began before, or it does not fire; and failed where there is none", () => {
 		expect(
-			judgeAlert("a1", { state: "Firing", last_notified_at: since - MINUTE }, since).verdict,
+			judgeAlert("a1", { state: "Firing", firing_started_at: since - MINUTE }, since).verdict,
 		).toBe("clear");
+		// A firing begun before its start was kept is not put on a widening made since.
+		expect(judgeAlert("a1", { state: "Firing", firing_started_at: null }, since).verdict).toBe(
+			"clear",
+		);
 		expect(
-			judgeAlert("a1", { state: "Not firing", last_notified_at: since + 1 }, since).verdict,
+			judgeAlert("a1", { state: "Not firing", firing_started_at: since + 1 }, since).verdict,
 		).toBe("clear");
 		expect(judgeAlert("a9", null, since).verdict).toBe("failed");
 	});
@@ -267,7 +271,7 @@ describe("a watch", () => {
 		expect(rows.watch("FeatureFlag", "7")).toBeNull();
 	});
 
-	it("stops at a person's change, or an agent's narrowing; and takes no note of its own rollback", () => {
+	it("stops at a person's change, not at an agent's narrowing; and takes no note of its own rollback", () => {
 		const rows = new MemoryGuardrailRows();
 		const desk = new GuardrailDesk(rows);
 		desk.note(entry({}), GUARDRAIL_DEFAULTS);
@@ -296,12 +300,15 @@ describe("a watch", () => {
 		});
 		expect(rows.watch("FeatureFlag", "7")?.reason).toContain("a person changed it");
 
+		// An agent's narrowing leaves it watched, from the widening it began with, its next check as it was.
 		desk.note(entry({ item_id: "8" }), GUARDRAIL_DEFAULTS);
+		const begun = rows.watch("FeatureFlag", "8");
 		desk.note(
-			entry({ item_id: "8", exposure: "decrease", activity: "disabled" }),
+			entry({ item_id: "8", id: 99, exposure: "decrease", activity: "disabled" }),
 			GUARDRAIL_DEFAULTS,
 		);
-		expect(rows.watch("FeatureFlag", "8")?.status).toBe("stopped");
+		expect(rows.watch("FeatureFlag", "8")).toEqual(begun);
+		expect(begun?.status).toBe("watching");
 	});
 
 	it("leaves a person's widening alone unless the project or the object asks", () => {

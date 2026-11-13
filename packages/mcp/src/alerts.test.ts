@@ -129,7 +129,8 @@ describe.skipIf(!hasDuckDb())("an alert an agent sets up over MCP", () => {
 		]);
 		expect(answer.detail).toContain(`show your user ${PAGE}?request=1&project=test`);
 		expect(await p.flags.listHogFunctions()).toEqual([]);
-		// The request says which alert it is for, where it sends, and what approving it needs.
+		// The request says which alert it is for, where it sends, and what approving it needs:
+		// the webhook whole to whoever could decide it, as this caller could.
 		const request = (await p.call("GET", "/v0/approvals/1")).body;
 		expect(request).toMatchObject({
 			scope: "Destination",

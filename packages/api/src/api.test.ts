@@ -131,6 +131,18 @@ describe("the API's paths", () => {
 		expect(await handleApi(new Request("https://example.com/v01"), ENV)).toBeNull();
 	});
 
+	it("answers a path whose escape decodes to nothing as no path of its own, not as a failure", async () => {
+		const { call } = setup();
+		for (const path of ["/v0/flags/%E0%A4%A", "/v0/properties/person/%"]) {
+			const unknown = await call("GET", path, { token: ADMIN });
+			expect([path, unknown.status]).toEqual([path, 404]);
+			expect(unknown.body).toMatchObject({ code: "not_found" });
+			expect((await call("GET", path)).status).toBe(401);
+		}
+		// One that decodes is found as before.
+		expect((await call("GET", "/v0/tokens/tok%5Fnone", { token: ADMIN })).status).toBe(405);
+	});
+
 	it("is off, and says how to switch it on, without ADMIN_TOKEN", async () => {
 		const { call } = setup({ env: { PROJECT_ID: "test" } });
 		const { status, body } = await call("GET", "/v0", { token: ADMIN });
@@ -865,6 +877,35 @@ describe("tokens", () => {
 		for (const gone of [leaked, minted, deeper])
 			expect((await call("GET", "/v0", { token: gone.token })).status).toBe(401);
 		expect((await call("GET", "/v0", { token: bystander.token })).status).toBe(200);
+	});
+
+	it("issue nothing once revoked, though a location still holds their copy: none they issue outlives them", async () => {
+		// Two locations, each with its own copies, over the one token object.
+		const here = setup({ options: { tokenCache: memoryCache() } });
+		const there = setup({ options: { tokenCache: memoryCache(), tokens: here.tokens } });
+		const made = async (token: string, label: string) => {
+			const { status, body } = await there.call("POST", "/v0/tokens", {
+				token,
+				body: { label, scopes: ["admin"], expires_at: null },
+			});
+			return { status, body, id: at(body, "id") as string, token: at(body, "token") as string };
+		};
+		const leaked = await made(ADMIN, "leaked");
+		// Live, it issues, and what it issues works.
+		const minted = await made(leaked.token, "minted");
+		expect(minted.status).toBe(201);
+		expect((await here.call("GET", "/v0", { token: minted.token })).status).toBe(200);
+		expect((await here.call("DELETE", `/v0/tokens/${leaked.id}`, { token: ADMIN })).status).toBe(
+			204,
+		);
+		// There, its copy still answers for the minute; but the token object, asked, issues nothing.
+		expect((await there.call("GET", "/v0", { token: leaked.token })).status).toBe(200);
+		const survivor = await made(leaked.token, "survivor");
+		expect(survivor.status).toBe(401);
+		expect(survivor.body).toMatchObject({ code: "unauthorized" });
+		// Nothing of its line is left: what it issued before went with it, and after there is none.
+		expect((await here.call("GET", "/v0/tokens", { token: ADMIN })).body).toEqual({ tokens: [] });
+		expect((await here.call("GET", "/v0", { token: minted.token })).status).toBe(401);
 	});
 
 	it("issue a proxy secret with `capture:proxy` alone: for one project, lasting until revoked, and refused by the API", async () => {

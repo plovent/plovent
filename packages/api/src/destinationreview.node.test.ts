@@ -65,7 +65,7 @@ async function project() {
 		if (made.status !== 201) throw new Error(JSON.stringify(made.body));
 		return made.body.token as string;
 	};
-	return { call, issue, flags, sent, clock };
+	return { call, issue, flags, sent, clock, box };
 }
 
 /** A webhook to a host, as `template-webhook` makes one. */
@@ -152,6 +152,76 @@ describe("a destination a limited credential writes (§5.25)", () => {
 		// Deleting one is made at once; bringing it back waits.
 		expect((await p.call("PATCH", path, { deleted: true }, agent)).status).toBe(200);
 		expect((await p.call("PATCH", path, { deleted: false }, agent)).status).toBe(202);
+	});
+
+	it("shows a request's call with its secret inputs only as sent, as the destination's own reads do", async () => {
+		const p = await project();
+		const agent = await p.issue(["agent"]);
+		const reader = await p.issue(["activity_log:read"]);
+		const keyed = {
+			name: "Keyed hook",
+			type: "destination",
+			enabled: true,
+			hog: "fetch(inputs.url);",
+			inputs_schema: [
+				{ key: "url", type: "string", label: "URL", required: true },
+				{ key: "key", type: "string", label: "Key", secret: true, required: true },
+			],
+			inputs: { url: { value: "https://hooks.example/a" }, key: { value: "sk-first-secret" } },
+			filters: { events: [{ id: "purchase", type: "events" }] },
+		};
+		// What the agent is answered, and what anyone reading the record reads: where it sends, never the key.
+		const asked = await p.call("POST", "/v0/hog_functions", keyed, agent);
+		expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+		expect((asked.body.request as Json).body).toMatchObject({
+			inputs: { url: { value: "https://hooks.example/a" }, key: { secret: true } },
+		});
+		const read = async () => {
+			const answers = [];
+			for (const path of ["/v0/approvals", "/v0/approvals/1", "/v0/approvals/2"]) {
+				answers.push(JSON.stringify((await p.call("GET", path, undefined, reader)).body));
+			}
+			return answers.join("\n");
+		};
+		expect(JSON.stringify(asked.body)).not.toContain("sk-first-secret");
+		expect(await read()).not.toContain("sk-first-secret");
+		expect(await read()).toContain("https://hooks.example/a");
+		// Whoever could decide it is shown the call as it was sent, to see what they would approve.
+		const person = await p.issue(["hog_function:write", "activity_log:read"], true);
+		const waiting = await p.call("GET", "/v0/approvals/1", undefined, person);
+		expect(waiting.body.body).toMatchObject({
+			inputs: { url: { value: "https://hooks.example/a" }, key: { value: "sk-first-secret" } },
+		});
+		// Approved, it is made with the key it was asked with, sealed; the answer shows none either.
+		const approved = await p.call("POST", "/v0/approvals/1/approve", {}, person);
+		expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+		expect(JSON.stringify(approved.body)).not.toContain("sk-first-secret");
+		const [made] = (await p.flags.listHogFunctions()) as unknown as Array<{
+			id: string;
+			encrypted_inputs: string | null;
+		}>;
+		expect(made?.encrypted_inputs).toMatch(/^v1\./);
+		expect(await p.box.open(String(made?.encrypted_inputs), String(made?.id))).toMatchObject({
+			key: { value: "sk-first-secret" },
+		});
+		// A change names no schema: the function's own, as kept, tells which input is the secret.
+		const change = await p.call(
+			"PATCH",
+			`/v0/hog_functions/${String(made?.id)}`,
+			{ inputs: { url: { value: "https://hooks.example/b" }, key: { value: "sk-next-secret" } } },
+			agent,
+		);
+		expect(change.status, JSON.stringify(change.body)).toBe(202);
+		expect((change.body.request as Json).body).toEqual({
+			inputs: { url: { value: "https://hooks.example/b" }, key: { secret: true } },
+		});
+		expect(await read()).not.toContain("sk-next-secret");
+		expect(await read()).toContain("https://hooks.example/b");
+		// Decided, it is shown the same.
+		const denied = await p.call("POST", "/v0/approvals/2/deny", {}, person);
+		expect(denied.status, JSON.stringify(denied.body)).toBe(200);
+		expect(JSON.stringify(denied.body)).not.toContain("sk-");
+		expect(await read()).not.toContain("sk-");
 	});
 
 	it("tests with mocked sends at once, and refuses a real send", async () => {

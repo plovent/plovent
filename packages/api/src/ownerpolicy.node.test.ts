@@ -245,6 +245,34 @@ describe("a web experiment, by a limited credential", () => {
 		expect(back).toMatchObject({ exposure: "decrease" });
 	});
 
+	it("is judged, its flag turned back on, by a split moved while the flag was off", async () => {
+		const p = setup();
+		await p.noApprovals();
+		await p.noGuardrails();
+		const agent = await p.token([...WEB, "feature_flag:write"]);
+		const made = await p.call(
+			"POST",
+			"/v0/web_experiments",
+			{ name: "Hero", variants: VARIANTS(90, 10) },
+			agent,
+		);
+		const id = String(made.body.id);
+		const key = made.body.feature_flag_key as string;
+		expect((await p.call("POST", `/v0/web_experiments/${id}/launch`, {}, agent)).status).toBe(200);
+		const split = (control: number, test: number) =>
+			p.call("PATCH", `/v0/web_experiments/${id}`, { variants: VARIANTS(control, test) }, agent);
+		const turn = (to: "enable" | "disable") => p.call("POST", `/v0/flags/${key}/${to}`, {}, agent);
+		// Off, its split moves no one, so its own route holds none of it.
+		expect((await turn("disable")).status).toBe(200);
+		expect((await split(0, 100)).status).toBe(200);
+		p.later(31 * MINUTE);
+		// Back on, the test variant would have ten times what it had when the flag last served.
+		refused(await turn("enable"), 403, "agent_ceiling");
+		// With the split it served with, it is turned back on as before.
+		expect((await split(90, 10)).status).toBe(200);
+		expect((await turn("enable")).status).toBe(200);
+	});
+
 	it("is held after its guardrails roll it back, until a person changes it", async () => {
 		const p = setup();
 		await p.noApprovals();

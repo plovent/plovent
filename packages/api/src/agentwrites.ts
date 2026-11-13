@@ -25,6 +25,7 @@ import {
 	type FlagStore,
 	type Lifecycle,
 	LINK_KINDS,
+	reachOf as flagReach,
 	ruleOf,
 	SERVER_LINKS,
 	sharesOf,
@@ -494,6 +495,15 @@ async function annotated(
  * found, it is a first turn on, from nothing.
  */
 async function lastLiveShare(store: FlagStore, flag: StoredFlag): Promise<number> {
+	const served = await lastLive(store, flag);
+	return served ? widest(served) : 0;
+}
+
+/** The flag as it last served: before the record's last entry that turned it off; null where none did. */
+async function lastLive(
+	store: FlagStore,
+	flag: StoredFlag,
+): Promise<Pick<StoredFlag, "active" | "filters"> | null> {
 	const { entries } = await store.activity({
 		op: "list",
 		query: { scope: "FeatureFlag", item_id: String(flag.id), limit: 100 },
@@ -502,9 +512,34 @@ async function lastLiveShare(store: FlagStore, flag: StoredFlag): Promise<number
 		if (entry.exposure !== "decrease") continue;
 		const whole = await store.activity({ op: "get", id: entry.id });
 		const before = whole?.before as Pick<StoredFlag, "active" | "filters"> | null | undefined;
-		if (before?.active) return widest(before);
+		if (before?.active) return before;
 	}
-	return 0;
+	return null;
+}
+
+/**
+ * Resuming restores at most what the experiment's rule served when it last
+ * did: the record's last entry of it that let fewer see it, its rule as it
+ * was before, its share and its split. None found, it is a first widening,
+ * from nothing.
+ */
+async function lastServed(store: FlagStore, experimentId: number, ruleId: string) {
+	const { entries } = await store.activity({
+		op: "list",
+		query: { experiment_id: experimentId, limit: 100 },
+	});
+	for (const entry of entries) {
+		if (entry.exposure !== "decrease") continue;
+		const whole = await store.activity({ op: "get", id: entry.id });
+		// Its flag as it was: beside the experiment in the experiment's own entry, the object in its flag's.
+		const before = entry.scope === "Experiment" ? whole?.flag_before : whole?.before;
+		const share = sharesOf(before ?? null).get(ruleId) ?? 0;
+		if (share === 0) continue;
+		const rules = (before as Partial<FlagShape> | null | undefined)?.filters?.rules ?? [];
+		const rule = rules.find((one) => one.id === ruleId);
+		return { share, variants: rule?.rule_type === "experiment" ? rule.variants : [] };
+	}
+	return null;
 }
 
 interface FlagChange {
@@ -673,6 +708,29 @@ async function judgeFlagIncrease(
 				thing,
 			}),
 		);
+		// Its experiments' splits, moved while it was off, as a web experiment's own route moves
+		// one: a variant other than the control given more of those enrolled than it had when the
+		// flag last served is widened by turning it on, a rung at most and under the ceiling. A
+		// rule that never served has no split to climb from: its shares judge it, above.
+		const served = await lastLive(w.store, flag);
+		for (const rule of served ? planned.filters.rules : []) {
+			if (rule.rule_type !== "experiment" || rule.paused) continue;
+			const was = served?.filters.rules.find((one) => one.id === rule.id);
+			if (was?.rule_type !== "experiment") continue;
+			for (const variant of rule.variants) {
+				const from = was.variants.find((one) => one.key === variant.key)?.weight ?? 0;
+				if (variant.key === "control" || variant.weight <= from) continue;
+				held.add(
+					increaseBlockers(settings, stats, w.now(), {
+						from,
+						to: variant.weight,
+						ladder: true,
+						live: false,
+						thing: `the variant ${variant.key} of ${thing}`,
+					}),
+				);
+			}
+		}
 	}
 }
 
@@ -749,10 +807,12 @@ export async function guardFlagCreate(
 		now: w.now(),
 	});
 	held.add(judgeCreate(settings, stats, w.now()));
-	const to = widest({
+	const made = {
 		active: fields.active ?? true,
 		filters: (fields.filters ?? { rules: [] }) as StoredFlag["filters"],
-	});
+	};
+	// Whom its rules reach together, and whom its default does: not its widest rule alone.
+	const to = Math.max(widest(made), flagReach(made));
 	if (to > 0) {
 		held.add(
 			increaseBlockers(settings, stats, w.now(), {
@@ -795,10 +855,31 @@ export function guardFlagWhole(w: WritesAsked, deleting: boolean): void {
 export interface ExperimentGuard {
 	/** A new experiment, or a copy: within the makes a day, its rollout the ladder's first rung unless sent. */
 	create(fields: ExperimentFields): Promise<ExperimentFields>;
-	/** A change by `PATCH`: an agent's own, never deleting it, never launching or ending it that way. */
+	/**
+	 * A copy, beside `create`: a flag already there that it would read, its
+	 * source's or the one named, must be a limited credential's own to change.
+	 */
+	copy(id: number, key: string | undefined): Promise<void>;
+	/**
+	 * A change by `PATCH`: an agent's own, never deleting it, never launching or
+	 * ending it that way, and never its flag's config once it was launched, or
+	 * while its rule serves.
+	 */
 	update(id: number, fields: ExperimentFields): Promise<void>;
 	/** A lifecycle action, judged for what it does to who sees the experiment. */
 	lifecycle(id: number, change: Lifecycle): Promise<void>;
+	/**
+	 * A holdout's share changed (`share`), or the holdout deleted (null): every
+	 * rule naming it is rewritten, whoever made its flag, so where one does it
+	 * is full access's to move.
+	 */
+	holdout(id: number, share: number | null | undefined): Promise<void>;
+	/**
+	 * A shared metric's metric changed, or the metric deleted: every experiment
+	 * linking it measures by it, a guardrail where it is a secondary one, so
+	 * where one does it is full access's to change.
+	 */
+	savedMetric(id: number): Promise<void>;
 	/** Whether the caller may pause or end a running experiment on its own (`stop_experiments`). */
 	mayStop(): Promise<boolean>;
 	/** The note the write is recorded with. */
@@ -833,7 +914,24 @@ export function experimentGuard(w: WritesAsked): ExperimentGuard {
 			});
 			const held = new Held().add(judgeCreate(settings, stats, w.now()));
 			const first = nextRung(settings.ladder, 0);
-			const rollout = fields.rollout_percentage ?? first;
+			// A flag already there is read as it is: its config is not this write's to send, and
+			// it must be a limited credential's own to change, as a copy's is (`copy`).
+			const existing =
+				fields.external || fields.feature_flag_key === undefined
+					? null
+					: await w.store.get(fields.feature_flag_key);
+			if (existing) {
+				const access = await w.store.activity({
+					op: "access",
+					scope: "FeatureFlag",
+					item_id: String(existing.id),
+				});
+				held.add(mayTouch(access, "any", `The flag ${existing.key}`));
+			}
+			// Made launched on it, it turns the flag on, every rule of it.
+			const rollout = existing
+				? widest({ ...existing, active: true })
+				: (fields.rollout_percentage ?? first);
 			if (fields.start_date !== undefined && fields.start_date !== null) {
 				held.add(
 					increaseBlockers(settings, stats, w.now(), {
@@ -846,7 +944,22 @@ export function experimentGuard(w: WritesAsked): ExperimentGuard {
 				);
 			}
 			held.enforce(w.now());
-			return fields.external ? fields : { ...fields, rollout_percentage: rollout };
+			return fields.external || existing ? fields : { ...fields, rollout_percentage: rollout };
+		},
+		async copy(id, key) {
+			if (!agent) return;
+			const found = await w.store.experiments({ op: "get", id });
+			// No such experiment, or one on another service's flag: the copy's own write answers.
+			if (!found || found.experiment.external) return;
+			// Its launch, pause and rollout would write this flag's rule: a copy is no way around whose the flag is.
+			const flag = await w.store.get(key ?? found.experiment.feature_flag_key);
+			if (!flag) return;
+			const access = await w.store.activity({
+				op: "access",
+				scope: "FeatureFlag",
+				item_id: String(flag.id),
+			});
+			enforce(mayTouch(access, "any", `The flag ${flag.key}`), w.now());
 		},
 		async update(id, fields) {
 			if (!agent) return;
@@ -868,7 +981,73 @@ export function experimentGuard(w: WritesAsked): ExperimentGuard {
 						"A limited credential launches and ends an experiment through `…/launch` and `…/end`, which the policy judges, not by setting its dates.",
 				});
 			}
+			// Its flag's config, once it was launched, paused or its flag off among it, since a pause
+			// or the flag's switch would else be a way around; and wherever its rule is serving,
+			// whatever its own state: a copy's rule may be one that runs. An edit would move who is
+			// enrolled, and into which variant, past every limit.
+			const config =
+				fields.variants !== undefined ||
+				fields.rollout_percentage !== undefined ||
+				fields.aggregation_group_type_index !== undefined;
+			if (config || fields.holdout_id !== undefined) {
+				const found = await w.store.experiments({ op: "get", id });
+				const rule = found ? ruleOf(found.experiment, found.flag ?? undefined) : undefined;
+				const serving = found?.flag?.active === true && rule !== undefined && !rule.paused;
+				const launched = found !== null && found.experiment.start_date !== null;
+				if (
+					(serving || launched) &&
+					(config || fields.holdout_id !== found?.experiment.holdout_id)
+				) {
+					held.add({
+						code: "agent_narrow_only",
+						status: 403,
+						detail:
+							"A limited credential widens or narrows an experiment that was launched, or whose rule is serving, through `…/rollout`, which the policy judges, not by an edit: its split, holdout and group type are then full access's to change.",
+					});
+				}
+			}
 			held.enforce(w.now());
+		},
+		async holdout(id, share) {
+			if (!agent || share === undefined) return;
+			await admitted(w);
+			const held = (await w.store.experiments({ op: "holdouts" })).find((one) => one.id === id);
+			// No such holdout, or its share as it is: the write itself answers.
+			if (!held || share === held.exclusion_percentage) return;
+			const naming = (await w.store.list()).flags.filter((flag) =>
+				flag.filters.rules.some(
+					(rule) => rule.rule_type === "experiment" && rule.holdout?.id === id,
+				),
+			);
+			if (naming.length === 0) return;
+			throw refusal(
+				{
+					code: "agent_unmeasured",
+					status: 403,
+					detail: `The holdout ${quoted(held.name)} is held out of every experiment whose rule names it (${naming.map((flag) => flag.key).join(", ")}): ${share === null ? "deleting it" : `moving its share from ${held.exclusion_percentage}% to ${share}%`} moves whom each of them enrolls at once, which no rung measures and no one experiment's maker owns: one with full access makes it.`,
+					extra: { flags: naming.map((flag) => flag.key) },
+				},
+				w.now(),
+			);
+		},
+		async savedMetric(id) {
+			if (!agent) return;
+			await admitted(w);
+			const { saved, experiments } = await w.store.experiments({ op: "saved_metrics" });
+			const metric = saved.find((one) => one.id === id);
+			const linking = experiments.filter(
+				(one) => !one.deleted && one.saved_metrics.some((link) => link.id === id),
+			);
+			if (!metric || linking.length === 0) return;
+			throw refusal(
+				{
+					code: "agent_not_yours",
+					status: 403,
+					detail: `The shared metric ${quoted(metric.name)} is what ${linking.length === 1 ? "an experiment measures" : `${linking.length} experiments measure`} by (${linking.map((one) => quoted(one.name)).join(", ")}), a guardrail where one links it as secondary: its metric changed, or the metric deleted, changes each of them, so one with full access makes it. A limited credential changes its name and description, or takes it out of its own experiment's \`saved_metrics\` first.`,
+					extra: { experiments: linking.map((one) => one.id) },
+				},
+				w.now(),
+			);
 		},
 		async mayStop() {
 			if (!agent) return true;
@@ -919,20 +1098,69 @@ export function experimentGuard(w: WritesAsked): ExperimentGuard {
 				});
 			}
 			if (change.action === "launch" || change.action === "resume") {
-				const rule = ruleOf(found.experiment, found.flag ?? undefined);
+				const flag = found.flag;
+				const rule = ruleOf(found.experiment, flag ?? undefined);
 				const to = rule?.rollout_percentage ?? 0;
 				const stats = await statsOfExperiment(w, found);
+				const served =
+					change.action === "resume" && rule ? await lastServed(w.store, id, rule.id) : null;
 				held.add(await guardrailGate(w, "Experiment", String(id), thing));
 				held.add(
 					increaseBlockers(settings, stats, w.now(), {
 						from: 0,
 						to,
-						// A launch is a first widening, from nothing; a resume restores what was paused.
-						ladder: change.action === "launch",
+						// A launch is a first widening, from nothing; a resume restores at most what it
+						// enrolled when it was paused, however its rollout was set since.
+						ladder: change.action === "launch" || to > (served?.share ?? 0),
 						live: true,
 						thing,
 					}),
 				);
+				// Its split as it was paused, too: a variant given more of those enrolled since is
+				// widened by the resume, a rung at most and under the ceiling, as a running one's is.
+				for (const variant of served && rule ? rule.variants : []) {
+					const from = served?.variants.find((one) => one.key === variant.key)?.weight ?? 0;
+					if (variant.key === "control" || variant.weight <= from) continue;
+					held.add(
+						increaseBlockers(settings, stats, w.now(), {
+							from,
+							to: variant.weight,
+							ladder: true,
+							live: false,
+							thing: `the variant ${variant.key} of ${thing}`,
+						}),
+					);
+				}
+				// A launch turns its flag on, every rule of it: judged as turning the flag on is.
+				if (change.action === "launch" && flag && !flag.active) {
+					const named = `the flag ${flag.key}`;
+					const access = await w.store.activity({
+						op: "access",
+						scope: "FeatureFlag",
+						item_id: String(flag.id),
+					});
+					held.add(mayTouch(access, "rollout", capitalized(named)));
+					held.add(await guardrailGate(w, "FeatureFlag", String(flag.id), named));
+					// Its other rules, which the experiment's own rollout says nothing of.
+					const rest = widest({
+						active: true,
+						filters: {
+							...flag.filters,
+							rules: flag.filters.rules.filter((one) => one.id !== rule?.id),
+						},
+					});
+					if (rest > 0) {
+						held.add(
+							increaseBlockers(settings, stats, w.now(), {
+								from: 0,
+								to: rest,
+								ladder: rest > (await lastLiveShare(w.store, flag)),
+								live: true,
+								thing: named,
+							}),
+						);
+					}
+				}
 			}
 			held.enforce(w.now());
 		},
@@ -1201,9 +1429,19 @@ export async function entryAt(store: FlagStore, id: string): Promise<ActivityEnt
 /** `GET /v0/activity/{id}`: the entry whole, what it changed, and whether it can be put back now. */
 export async function activityEntry(w: WritesAsked) {
 	const entry = await entryAt(w.store, w.id);
-	const plan = await planRevert(w.store, entry, false, w.definitions).catch((error: unknown) =>
-		error instanceof ApiError ? error.body.detail : "it cannot be put back",
+	let plan: RevertPlan | string = await planRevert(w.store, entry, false, w.definitions).catch(
+		(error: unknown) => (error instanceof ApiError ? error.body.detail : "it cannot be put back"),
 	);
+	if (typeof plan !== "string" && plan.kind === "flag") {
+		// Checked as its write would be, and nothing written: what the flags object would refuse of it is said now.
+		const tried = await w.store.update(plan.flag.key, plan.fields, w.now(), {
+			ifVersion: plan.flag.version,
+			...(plan.restores === undefined ? {} : { restores: plan.restores }),
+			dry: true,
+		});
+		if (!tried) plan = `the flag ${plan.flag.key} is gone: there is nothing to put back`;
+		else if ("refused" in tried) plan = storeRefused(tried.refused).body.detail;
+	}
 	return json({
 		...entryJson(entry),
 		changes: changesOf(entry.before ?? entry.flag_before, entry.after ?? entry.flag_after),
@@ -1215,7 +1453,14 @@ export async function activityEntry(w: WritesAsked) {
 // Putting a change back.
 
 type RevertPlan =
-	| { kind: "flag"; flag: StoredFlag; fields: Record<string, unknown>; planned: StoredFlag }
+	| {
+			kind: "flag";
+			flag: StoredFlag;
+			fields: Record<string, unknown>;
+			planned: StoredFlag;
+			/** The config as the entry kept it: a rule it had may come back with its id and seed. */
+			restores?: unknown;
+	  }
 	| { kind: "lifecycle"; read: ExperimentRead; change: Lifecycle }
 	| { kind: "cohort"; cohort: StoredCohort; fields: CohortFields }
 	| { kind: "definition"; reverts: DefinitionReverts };
@@ -1290,7 +1535,13 @@ async function planRevert(
 						evaluation_contexts: before.evaluation_contexts,
 						...(before.agent_access ? { agent_access: before.agent_access } : {}),
 					};
-		return { kind: "flag", flag, fields, planned: { ...flag, ...(fields as Partial<StoredFlag>) } };
+		return {
+			kind: "flag",
+			flag,
+			fields,
+			planned: { ...flag, ...(fields as Partial<StoredFlag>) },
+			...(fields.filters === undefined ? {} : { restores: fields.filters }),
+		};
 	}
 	const id = Number(entry.item_id);
 	const read = await store.experiments({ op: "get", id });
@@ -1309,7 +1560,13 @@ async function planRevert(
 			);
 		}
 		const fields = { filters: before.filters, active: before.active };
-		return { kind: "flag", flag, fields, planned: { ...flag, ...(fields as Partial<StoredFlag>) } };
+		return {
+			kind: "flag",
+			flag,
+			fields,
+			planned: { ...flag, ...(fields as Partial<StoredFlag>) },
+			restores: before.filters,
+		};
 	}
 	const inverse: Record<string, Lifecycle | undefined> = {
 		launched: { action: "pause" },
@@ -1484,6 +1741,20 @@ export async function revertActivity(w: WritesAsked): Promise<Response> {
 			);
 			held.add(await stopsOf(w, settings, plan.flag, plan.planned));
 			if (exposure === "increase") {
+				const thing = `the flag ${plan.flag.key}`;
+				// Its guardrails, as any widening's: what they put back is not an agent's to put out
+				// again by putting their change back, nor is a rung while the last one is unchecked.
+				held.add(await guardrailGate(w, "FeatureFlag", String(plan.flag.id), thing));
+				if (entry.experiment_id !== null) {
+					held.add(
+						await guardrailGate(
+							w,
+							"Experiment",
+							String(entry.experiment_id),
+							`the experiment ${entry.experiment_id}`,
+						),
+					);
+				}
 				const stats = await w.store.activity({
 					op: "stats",
 					scope: "FeatureFlag",
@@ -1497,7 +1768,7 @@ export async function revertActivity(w: WritesAsked): Promise<Response> {
 						to: widest(plan.planned),
 						ladder: false,
 						live: true,
-						thing: `the flag ${plan.flag.key}`,
+						thing,
 					}),
 				);
 			}
@@ -1524,6 +1795,7 @@ export async function revertActivity(w: WritesAsked): Promise<Response> {
 				...(entry.scope === "Experiment" ? { experimentId: Number(entry.item_id) } : {}),
 			},
 			ifVersion: plan.flag.version,
+			...(plan.restores === undefined ? {} : { restores: plan.restores }),
 		});
 		if (!written) throw notFound(`there is no flag with the key ${plan.flag.key}`);
 		if ("refused" in written) throw storeRefused(written.refused);

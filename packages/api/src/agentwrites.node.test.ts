@@ -335,6 +335,126 @@ describe("the agent policy", () => {
 		});
 	});
 
+	it("judges a new flag by every rule it has, not by its last alone", async () => {
+		const p = setup();
+		const agent = await p.token(AGENT_SCOPES, true);
+		const [rule] = oneRule(0).rules;
+		const rolled = (...rollouts: number[]) => ({
+			...oneRule(0),
+			rules: rollouts.map((rollout_percentage, i) => ({
+				...rule,
+				rollout_percentage,
+				on_rollout_miss: i < rollouts.length - 1 ? "continue" : "return_default",
+			})),
+		});
+		// Everyone first and the first rung last reaches everyone: its rules have no ids yet to tell them apart by.
+		const wide = await p.call("POST", "/v0/flags", { key: "wide", filters: rolled(100, 1) }, agent);
+		expect(wide.status, JSON.stringify(wide.body)).toBe(403);
+		expect(wide.body).toMatchObject({ code: "agent_ceiling", extra: { ceiling: 50 } });
+		expect((await p.call("GET", "/v0/flags/wide")).status).toBe(404);
+		// A release to everyone it targets is everyone, wherever it stands among the rules.
+		const released = await p.call(
+			"POST",
+			"/v0/flags",
+			{
+				key: "released",
+				filters: {
+					...oneRule(0),
+					rules: [
+						{ rule_type: "targeted_release", targeting: { properties: [] }, value: true },
+						...oneRule(1).rules,
+					],
+				},
+			},
+			agent,
+		);
+		expect(released.body.code).toBe("agent_ceiling");
+		const climbing = await p.call(
+			"POST",
+			"/v0/flags",
+			{ key: "climbing", filters: rolled(5, 0, 1) },
+			agent,
+		);
+		expect(climbing.body).toMatchObject({ code: "agent_ladder", extra: { next_rung: 1 } });
+		// Its rules within the first rung between them, it is made as before; and a person's as wide as they like.
+		const within = await p.call(
+			"POST",
+			"/v0/flags",
+			{ key: "within", filters: rolled(0.5, 0, 0.5) },
+			agent,
+		);
+		expect(within.status, JSON.stringify(within.body)).toBe(201);
+		expect(
+			(await p.call("POST", "/v0/flags", { key: "wide", filters: rolled(100, 1) })).status,
+		).toBe(201);
+	});
+
+	it("judges a new flag by whom it gives something on: its default, and its rules together", async () => {
+		const p = setup();
+		const agent = await p.token(AGENT_SCOPES, true);
+		const [rule] = oneRule(0).rules;
+		const make = (key: string, filters: Json, by?: string) =>
+			p.call("POST", "/v0/flags", { key, filters }, by);
+		// On for whoever no rule decides, with no rule at all: everyone.
+		const on = await make("on", { ...oneRule(0), default_value: true, rules: [] }, agent);
+		expect(on.status, JSON.stringify(on.body)).toBe(403);
+		expect(on.body).toMatchObject({ code: "agent_ceiling", extra: { ceiling: 50 } });
+		expect((on.body.blockers as Json[]).map((one) => one.code)).toEqual([
+			"agent_ceiling",
+			"agent_ladder",
+		]);
+		// A small rule giving false over a default that is on leaves everyone else on.
+		const inverted = await make(
+			"inverted",
+			{
+				...oneRule(0),
+				default_value: true,
+				rules: [{ ...rule, rollout_percentage: 1, value: false }],
+			},
+			agent,
+		);
+		expect(inverted.body.code).toBe("agent_ceiling");
+		// A hundred rules at the first rung, each passing its misses on: most people between them.
+		const many = await make(
+			"many",
+			{
+				...oneRule(0),
+				rules: Array.from({ length: 100 }, () => ({
+					...rule,
+					rollout_percentage: 1,
+					on_rollout_miss: "continue",
+				})),
+			},
+			agent,
+		);
+		expect(many.body.code).toBe("agent_ceiling");
+		// Two of them reach past the rung between them, though neither does alone.
+		const two = await make(
+			"two",
+			{
+				...oneRule(0),
+				rules: [
+					{ ...rule, rollout_percentage: 1, on_rollout_miss: "continue" },
+					{ ...rule, rollout_percentage: 1 },
+				],
+			},
+			agent,
+		);
+		expect(two.body).toMatchObject({ code: "agent_ladder", extra: { next_rung: 1 } });
+		for (const key of ["on", "inverted", "many", "two"]) {
+			expect((await p.call("GET", `/v0/flags/${key}`)).status, key).toBe(404);
+		}
+		// Off for everyone but one rule's first rung, as `create_flag` makes one: made as before.
+		const made = await make("made", oneRule(1), agent);
+		expect(made.status, JSON.stringify(made.body)).toBe(201);
+		// A person's, on for everyone: made, and recorded as reaching them, where its rules' shares say nothing.
+		expect(
+			(await make("persons-on", { ...oneRule(0), default_value: true, rules: [] })).status,
+		).toBe(201);
+		const entries = (await p.call("GET", "/v0/flags/persons-on/activity")).body.entries as Json[];
+		expect(entries[0]).toMatchObject({ activity: "created", exposure: "increase" });
+	});
+
 	it("widens a rung at a time, its dwell apart, up to the ceiling; narrowing never waits", async () => {
 		const p = setup();
 		const agent = await p.token(AGENT_SCOPES, true);
@@ -518,6 +638,69 @@ describe("the agent policy", () => {
 });
 
 describe("putting a change back", () => {
+	it("brings a rule taken out back with the id and seed it had, and says beforehand what its write would refuse", async () => {
+		const p = setup();
+		const [rule] = oneRule(5).rules;
+		await p.flag("shape", { ...oneRule(5), rules: [rule, { ...rule, rollout_percentage: 10 }] });
+		const made = (await p.call("GET", "/v0/flags/shape")).body;
+		const [kept, gone] = rulesOf(made) as [Json, Json];
+		const stored = (await p.flags.get("shape"))?.filters.rules;
+		// A whole edit that takes its second rule out, then the edit put back.
+		const cut = await p.call("PATCH", "/v0/flags/shape", {
+			filters: { ...(made.filters as Json), rules: [kept] },
+		});
+		expect(cut.status, JSON.stringify(cut.body)).toBe(200);
+		const latest = async (key: string) =>
+			((await p.call("GET", `/v0/flags/${key}/activity`)).body.entries as Json[])[0] as Json;
+		const edit = await latest("shape");
+		expect((await p.call("GET", `/v0/activity/${edit.id}`)).body.revertible).toEqual({
+			now: true,
+			why: null,
+		});
+		const reverted = await p.call("POST", `/v0/activity/${edit.id}/revert`);
+		expect(reverted.status, JSON.stringify(reverted.body)).toBe(200);
+		expect(rulesOf((await p.call("GET", "/v0/flags/shape")).body)).toEqual([kept, gone]);
+		// The rule as the record kept it, its seed with it: who it took before, it takes again.
+		expect((await p.flags.get("shape"))?.filters.rules).toEqual(stored);
+		// An id or a seed no record of the flag holds is still the server's to give.
+		const forged = await p.call("PATCH", "/v0/flags/shape", {
+			filters: {
+				...(made.filters as Json),
+				rules: [kept, { ...rule, id: "7f0c0f0a-0000-4000-8000-000000000001" }],
+			},
+		});
+		expect(forged.status, JSON.stringify(forged.body)).toBe(400);
+
+		// What the flags object would refuse of a revert is said when the entry is read, not found by trying.
+		const cohort = await p.call("POST", "/v0/cohorts", {
+			name: "Pro",
+			filters: {
+				properties: {
+					type: "AND",
+					values: [{ type: "person", key: "plan", operator: "exact", value: "pro" }],
+				},
+			},
+		});
+		expect(cohort.status, JSON.stringify(cohort.body)).toBe(201);
+		const targeted = {
+			...rule,
+			targeting: { properties: [{ type: "cohort", key: "id", value: cohort.body.id }] },
+		};
+		await p.flag("gated", { ...oneRule(5), rules: [targeted] });
+		const gated = (await p.call("GET", "/v0/flags/gated")).body;
+		const [first] = rulesOf(gated) as [Json];
+		const opened = await p.call("PATCH", "/v0/flags/gated", {
+			filters: { ...(gated.filters as Json), rules: [{ ...first, targeting: { properties: [] } }] },
+		});
+		expect(opened.status, JSON.stringify(opened.body)).toBe(200);
+		expect((await p.call("DELETE", `/v0/cohorts/${cohort.body.id}`)).status).toBe(204);
+		const change = await latest("gated");
+		const read = (await p.call("GET", `/v0/activity/${change.id}`)).body.revertible as Json;
+		expect(read.now, JSON.stringify(read)).toBe(false);
+		expect(read.why).toContain("no cohort");
+		expect((await p.call("POST", `/v0/activity/${change.id}/revert`)).status).toBe(400);
+	});
+
 	it("restores the flag as it was, and the revert is a change that can be put back too", async () => {
 		const p = setup();
 		await p.flag("undo", oneRule(5));
@@ -604,6 +787,107 @@ describe("experiments", () => {
 		expect(made.status, JSON.stringify(made.body)).toBe(201);
 		return made.body;
 	};
+
+	it("leaves a holdout rules name, and a shared metric experiments link, to full access, and records each flag a holdout's change rewrites", async () => {
+		const p = setup();
+		const agent = await p.token(AGENT_SCOPES, true);
+		const holdout = await p.call("POST", "/v0/experiment_holdouts", {
+			name: "Global",
+			exclusion_percentage: 20,
+		});
+		expect(holdout.status, JSON.stringify(holdout.body)).toBe(201);
+		const held = `/v0/experiment_holdouts/${holdout.body.id}`;
+		// No rule names it yet: its share is anyone's to set.
+		expect((await p.call("PATCH", held, { exclusion_percentage: 10 }, agent)).status).toBe(200);
+		const metric = await p.call("POST", "/v0/experiment_saved_metrics", {
+			name: "Errors",
+			metric: { type: "mean", source: { event: "$exception" } },
+		});
+		expect(metric.status, JSON.stringify(metric.body)).toBe(201);
+		const shared = `/v0/experiment_saved_metrics/${metric.body.id}`;
+		// A person's experiment, held out by it and guarded by the shared metric.
+		const made = await p.call("POST", "/v0/experiments", {
+			name: "Checkout copy",
+			feature_flag_key: "checkout-copy",
+			holdout_id: holdout.body.id,
+			saved_metrics: [{ id: metric.body.id, type: "secondary" }],
+		});
+		expect(made.status, JSON.stringify(made.body)).toBe(201);
+		const version = (await p.call("GET", "/v0/flags/checkout-copy")).body.version as number;
+		for (const [method, path, body] of [
+			["PATCH", held, { exclusion_percentage: 100 }],
+			["PATCH", held, { exclusion_percentage: 0 }],
+			["DELETE", held, undefined],
+		] as const) {
+			const refused = await p.call(method, path, body, agent);
+			expect([refused.status, refused.body.code], `${method} ${JSON.stringify(body)}`).toEqual([
+				403,
+				"agent_unmeasured",
+			]);
+			expect(refused.body.detail).toContain("checkout-copy");
+		}
+		for (const [method, body] of [
+			["PATCH", { metric: { type: "mean", source: { event: "$pageview" } } }],
+			["DELETE", undefined],
+		] as const) {
+			const refused = await p.call(method, shared, body, agent);
+			expect([refused.status, refused.body.code], method).toEqual([403, "agent_not_yours"]);
+		}
+		expect((await p.call("GET", "/v0/flags/checkout-copy")).body.version).toBe(version);
+		// What moves no one is a limited credential's as before: its name, the metric's.
+		expect((await p.call("PATCH", held, { name: "Everyone's" }, agent)).status).toBe(200);
+		expect((await p.call("PATCH", shared, { name: "Exceptions" }, agent)).status).toBe(200);
+		// A person's change is made, and each flag it rewrote says so in the record, linking the holdout.
+		expect((await p.call("PATCH", held, { exclusion_percentage: 30 })).status).toBe(200);
+		const flag = (await p.call("GET", "/v0/flags/checkout-copy")).body;
+		expect(flag.version).toBe(version + 1);
+		expect((rulesOf(flag)[0] as Json).holdout).toMatchObject({ exclusion_percentage: 30 });
+		const [entry] = (await p.call("GET", "/v0/flags/checkout-copy/activity")).body
+			.entries as Json[];
+		expect(entry).toMatchObject({
+			scope: "FeatureFlag",
+			activity: "updated",
+			after_version: version + 1,
+			links: { owner: `holdout/${holdout.body.id}` },
+			reversible: false,
+		});
+		// So a change of the flag's from before it is not answered `changed_since … none recorded`.
+		expect((await p.call("DELETE", held)).status).toBe(204);
+		const entries = (await p.call("GET", "/v0/flags/checkout-copy/activity")).body
+			.entries as Json[];
+		expect(entries[0]).toMatchObject({ activity: "updated", after_version: version + 2 });
+	});
+
+	it("makes one on a flag already there only where the flag is a limited credential's own, sending none of its config", async () => {
+		const p = setup();
+		const agent = await p.token(AGENT_SCOPES, true);
+		await make(p, agent);
+		// Its own flag, read as it is: no rollout is written into its request, which the flag would refuse.
+		const second = await p.call(
+			"POST",
+			"/v0/experiments",
+			{ name: "Checkout copy, again", feature_flag_key: "checkout-copy" },
+			agent,
+		);
+		expect(second.status, JSON.stringify(second.body)).toBe(201);
+		expect(second.body.feature_flag_key).toBe("checkout-copy");
+		// A person's flag is not a limited credential's to read an experiment off: its launch would write its rule.
+		const persons = await p.call("POST", "/v0/experiments", {
+			name: "Pricing",
+			feature_flag_key: "pricing",
+		});
+		expect(persons.status, JSON.stringify(persons.body)).toBe(201);
+		const taken = await p.call(
+			"POST",
+			"/v0/experiments",
+			{ name: "Pricing, too", feature_flag_key: "pricing" },
+			agent,
+		);
+		expect([taken.status, taken.body.code], JSON.stringify(taken.body)).toEqual([
+			403,
+			"agent_not_yours",
+		]);
+	});
 
 	it("lets an agent make one at the ladder's first rung, launch it, and widen it a rung at a time", async () => {
 		const p = setup();
@@ -767,5 +1051,211 @@ describe("experiments", () => {
 		const reverted = await p.call("POST", `/v0/activity/${entry.id}/revert`);
 		expect(reverted.status, JSON.stringify(reverted.body)).toBe(200);
 		expect((await p.call("GET", `/v0/experiments/${persons.id}`)).body.status).toBe("paused");
+	});
+
+	it("never changes what a serving experiment's flag serves by an edit; a draft's and a person's are edited as before", async () => {
+		const p = setup();
+		const agent = await p.token(AGENT_SCOPES, true);
+		const made = await make(p, agent);
+		const edit = (body: Json, by?: string) =>
+			p.call("PATCH", `/v0/experiments/${made.id}`, body, by);
+		const split = (control: number, test: number) => [
+			{ key: "control", rollout_percentage: control },
+			{ key: "test", rollout_percentage: test },
+		];
+		const ruleNow = async () =>
+			rulesOf((await p.call("GET", "/v0/flags/checkout-copy")).body)[0] as Json;
+		// A draft's rule serves no one: its split is its edit's, and its launch what the policy judges.
+		const drafted = await edit({ variants: split(40, 60) }, agent);
+		expect(drafted.status, JSON.stringify(drafted.body)).toBe(200);
+		expect((await p.call("POST", `/v0/experiments/${made.id}/launch`, {}, agent)).status).toBe(200);
+		p.later(30 * MINUTE);
+		// Serving: what its rollout's route refuses is not an edit's to make, wider or narrower, nor its split.
+		const past = await p.call(
+			"POST",
+			`/v0/experiments/${made.id}/rollout`,
+			{ rollout_percentage: 100 },
+			agent,
+		);
+		expect(past.body.code).toBe("agent_ceiling");
+		for (const body of [
+			{ rollout_percentage: 100, update_feature_flag_params: true },
+			{ rollout_percentage: 0, update_feature_flag_params: true },
+			{ variants: split(1, 99), update_feature_flag_params: true },
+		]) {
+			const refused = await edit(body, agent);
+			expect([refused.status, refused.body.code], JSON.stringify(body)).toEqual([
+				403,
+				"agent_narrow_only",
+			]);
+			expect(refused.body.detail).toContain("`…/rollout`");
+		}
+		expect(await ruleNow()).toMatchObject({
+			rollout_percentage: 1,
+			variants: [{ weight: 40 }, { weight: 60 }],
+		});
+		// What is not its flag's is edited as before, and its rollout goes by its own route, a rung at a time.
+		expect((await edit({ description: "The button's copy" }, agent)).status).toBe(200);
+		const rung = await p.call(
+			"POST",
+			`/v0/experiments/${made.id}/rollout`,
+			{ rollout_percentage: 5 },
+			agent,
+		);
+		expect(rung.status, JSON.stringify(rung.body)).toBe(200);
+		// Paused, or its flag off, it was launched all the same: neither is a way around, by the edit or the resume.
+		expect((await p.call("POST", `/v0/experiments/${made.id}/pause`, {}, agent)).status).toBe(200);
+		const paused = await edit({ variants: split(0, 100), update_feature_flag_params: true }, agent);
+		expect([paused.status, paused.body.code]).toEqual([403, "agent_narrow_only"]);
+		expect((await p.call("POST", "/v0/flags/checkout-copy/disable", {}, agent)).status).toBe(200);
+		const off = await edit({ rollout_percentage: 50, update_feature_flag_params: true }, agent);
+		expect([off.status, off.body.code]).toEqual([403, "agent_narrow_only"]);
+		expect((await p.call("POST", "/v0/flags/checkout-copy/enable", {})).status).toBe(200);
+		// A person's edit goes as far as they like; resumed by the agent, their split is a widening it may not make.
+		const person = await edit({ variants: split(0, 100), update_feature_flag_params: true });
+		expect(person.status, JSON.stringify(person.body)).toBe(200);
+		p.later(30 * MINUTE);
+		const resumed = await p.call("POST", `/v0/experiments/${made.id}/resume`, {}, agent);
+		expect([resumed.status, resumed.body.code]).toEqual([403, "agent_ceiling"]);
+		expect(resumed.body.detail).toContain("the variant test of the experiment");
+		expect((await edit({ variants: split(40, 60), update_feature_flag_params: true })).status).toBe(
+			200,
+		);
+		expect((await p.call("POST", `/v0/experiments/${made.id}/resume`, {}, agent)).status).toBe(200);
+		expect(await ruleNow()).toMatchObject({
+			rollout_percentage: 5,
+			paused: false,
+			variants: [{ weight: 40 }, { weight: 60 }],
+		});
+	});
+
+	it("copies onto a flag only where the flag is a limited credential's own, and takes none by copying", async () => {
+		const p = setup();
+		const agent = await p.token(AGENT_SCOPES, true);
+		const persons = await make(p);
+		expect((await p.call("POST", `/v0/experiments/${persons.id}/launch`, {})).status).toBe(200);
+		const own = await p.call(
+			"POST",
+			"/v0/experiments",
+			{ name: "Own", feature_flag_key: "own-flag" },
+			agent,
+		);
+		expect(own.status, JSON.stringify(own.body)).toBe(201);
+		const copy = (id: unknown, body: Json, by?: string) =>
+			p.call("POST", `/v0/experiments/${String(id)}/duplicate`, body, by);
+		// A copy that would share a person's flag, or adopt it by name, is refused: its launch,
+		// pause and rollout would write that flag's rule.
+		for (const [id, body] of [
+			[persons.id, {}],
+			[own.body.id, { feature_flag_key: "checkout-copy" }],
+		] as const) {
+			const refused = await copy(id, body, agent);
+			expect([refused.status, refused.body.code], JSON.stringify(body)).toEqual([
+				403,
+				"agent_not_yours",
+			]);
+			expect(refused.body.detail).toContain("The flag checkout-copy");
+		}
+		// And the flag stays the person's: no copy made it an agent's to turn off or lower.
+		for (const [path, body] of [
+			["/v0/flags/checkout-copy/disable", {}],
+			["/v0/flags/checkout-copy/rollout", { rollout_percentage: 0 }],
+		] as const) {
+			expect((await p.call("POST", path, body, agent)).body.code).toBe("agent_not_yours");
+		}
+		expect((await p.call("GET", "/v0/flags/checkout-copy")).body.active).toBe(true);
+		// Onto a flag made for it, a person's experiment is an agent's to copy: copy and flag are its own.
+		const fresh = await copy(persons.id, { feature_flag_key: "fresh-flag" }, agent);
+		expect(fresh.status, JSON.stringify(fresh.body)).toBe(201);
+		expect(
+			(
+				await p.call(
+					"POST",
+					`/v0/experiments/${String(fresh.body.id)}/rollout`,
+					{ rollout_percentage: 1 },
+					agent,
+				)
+			).status,
+		).toBe(200);
+		// Its own experiment's flag is shared by a copy of it, and a person copies as before.
+		expect((await copy(own.body.id, {}, agent)).status).toBe(201);
+		const personal = await copy(persons.id, {});
+		expect(personal.status, JSON.stringify(personal.body)).toBe(201);
+		expect(personal.body.feature_flag_key).toBe("checkout-copy");
+	});
+
+	it("judges a launch that turns its flag on by every rule of the flag, as turning the flag on is", async () => {
+		const p = setup();
+		const agent = await p.token(AGENT_SCOPES, true);
+		// An agent's flag, off, which no rung has judged: everyone it targets, beside an experiment's rule.
+		const filters = {
+			version: 2,
+			return_type: "string",
+			default_value: null,
+			rules: [
+				{ rule_type: "targeted_release", targeting: { properties: [] }, value: "on" },
+				{
+					rule_type: "experiment",
+					experiment_id: 987,
+					paused: false,
+					targeting: { properties: [] },
+					rollout_percentage: 1,
+					on_rollout_miss: "return_default",
+					variants: [
+						{ key: "control", weight: 50, value: "control" },
+						{ key: "test", weight: 50, value: "test" },
+					],
+				},
+			],
+		};
+		const off = await p.call("POST", "/v0/flags", { key: "promo", active: false, filters }, agent);
+		expect(off.status, JSON.stringify(off.body)).toBe(201);
+		expect((await p.call("POST", "/v0/flags/promo/enable", {}, agent)).body.code).toBe(
+			"agent_ceiling",
+		);
+		// An experiment copied onto it launches at the first rung, and would turn the whole flag on.
+		const source = await make(p, agent);
+		const copy = await p.call(
+			"POST",
+			`/v0/experiments/${source.id}/duplicate`,
+			{ feature_flag_key: "promo" },
+			agent,
+		);
+		expect(copy.status, JSON.stringify(copy.body)).toBe(201);
+		const launch = await p.call("POST", `/v0/experiments/${copy.body.id}/launch`, {}, agent);
+		expect([launch.status, launch.body.code]).toEqual([403, "agent_ceiling"]);
+		expect(launch.body.detail).toContain("the flag promo");
+		expect((await p.call("GET", "/v0/flags/promo")).body.active).toBe(false);
+		expect((await p.call("GET", `/v0/experiments/${copy.body.id}`)).body.status).toBe("draft");
+		// Its own flag, the experiment's rule alone, launches as before; and a person launches this one.
+		expect((await p.call("POST", `/v0/experiments/${source.id}/launch`, {}, agent)).status).toBe(
+			200,
+		);
+		expect((await p.call("POST", `/v0/experiments/${copy.body.id}/launch`, {})).status).toBe(200);
+		expect((await p.call("GET", "/v0/flags/promo")).body.active).toBe(true);
+	});
+
+	it("resumes at most what it enrolled when it was paused, however its rollout climbed since", async () => {
+		const p = setup();
+		const agent = await p.token(AGENT_SCOPES, true);
+		const made = await make(p, agent);
+		const to = (rollout: number) =>
+			p.call("POST", `/v0/experiments/${made.id}/rollout`, { rollout_percentage: rollout }, agent);
+		expect((await p.call("POST", `/v0/experiments/${made.id}/launch`, {}, agent)).status).toBe(200);
+		p.later(30 * MINUTE);
+		expect((await p.call("POST", `/v0/experiments/${made.id}/pause`, {}, agent)).status).toBe(200);
+		// Paused, its rollout climbs the ladder with no dwell, as a flag's does while off.
+		for (const rung of [5, 10]) expect((await to(rung)).status, `to ${rung}`).toBe(200);
+		// Back on at 10% is past the 1% it enrolled: a widening from nothing, refused past the first rung.
+		const wide = await p.call("POST", `/v0/experiments/${made.id}/resume`, {}, agent);
+		expect([wide.status, wide.body.code]).toEqual([403, "agent_ladder"]);
+		expect((await p.call("GET", `/v0/experiments/${made.id}`)).body.status).toBe("paused");
+		// At what it enrolled, it resumes as before; then it climbs a rung at a time, its dwell apart.
+		expect((await to(1)).status).toBe(200);
+		const resumed = await p.call("POST", `/v0/experiments/${made.id}/resume`, {}, agent);
+		expect(resumed.status, JSON.stringify(resumed.body)).toBe(200);
+		expect((await to(5)).body.code).toBe("agent_dwell");
+		p.later(30 * MINUTE);
+		expect((await to(5)).status).toBe(200);
 	});
 });

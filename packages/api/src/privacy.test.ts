@@ -318,6 +318,41 @@ describe("the privacy notice", () => {
 		]);
 	});
 
+	it("says when an erasure has left storage as this deployment keeps it, not eight days for every one", async () => {
+		const erasureOf = async (privacy: PrivacyFacts) => {
+			const answer = await deployment({ privacy }).notice();
+			return {
+				said: answer.sections.find((section) => section.id === "erasure")?.paragraphs ?? [],
+				answer,
+			};
+		};
+		// No backup, no queue, nothing recorded or mapped: the tables' eight days, of what it keeps.
+		const plain = await erasureOf({ ...EVERYTHING, recordings: null, heatmaps: false });
+		expect(plain.said[0]).toContain(
+			"your profile and events leave every report at once, and storage within about 8 days.",
+		);
+		expect(plain.answer.facts.erasure).toEqual({ storage_days: 8, backup_days: null });
+		expect(text(plain.answer)).not.toContain("backup");
+		expect(text(plain.answer)).not.toContain("could not store");
+
+		// A backup kept 21 days, and capture behind a queue whose dead batches are kept 28.
+		const kept = await erasureOf({ ...EVERYTHING, backup_retention_days: 21, unstored_days: 46 });
+		expect(kept.said[0]).toContain(
+			"your profile, events, recordings and heatmap points leave every report at once, and storage within about 8 days; the backup copies the site keeps of its data, within about 30 days.",
+		);
+		expect(kept.said[1]).toBe(
+			"An event of yours the site had been sent and not yet stored is dropped rather than stored; what was kept of it to be tried again is deleted within 46 days.",
+		);
+		expect(kept.answer.facts.erasure).toEqual({ storage_days: 8, backup_days: 30 });
+		expect(kept.answer.facts.retention).toContainEqual({ data: "unstored_events", days: 46 });
+		expect(text(kept.answer)).toContain(
+			"- **Events the site could not store when they arrived**: tried again for up to 46 days, and kept until then as they were sent, with your connection's address and your browser's user agent; then deleted, stored or not.",
+		);
+		// A shorter backup says its own days.
+		const shorter = await erasureOf({ ...EVERYTHING, backup_retention_days: 8 });
+		expect(shorter.said[0]).toContain("within about 17 days.");
+	});
+
 	it("names who runs the site, and how to reach them, from its settings over the deployment's", async () => {
 		const { settings, notice, call } = deployment({
 			privacy: {

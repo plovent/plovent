@@ -869,6 +869,9 @@ describe.skipIf(!hasDuckDb())("funnels, through DuckDB, against PostHog's funnel
 			}
 			expect(checked).toBeGreaterThan(10);
 		},
+		// Three questions of DuckDB a cell, a hundred cells by browser: half a minute alone,
+		// and past the suite's minute in a run of every file at once (2026-11-12).
+		240_000,
 	);
 
 	/**

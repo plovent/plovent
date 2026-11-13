@@ -702,8 +702,12 @@ function logRefusal(sourceId: string, reason: string, now: number): void {
 const text = (status: number, body: string) =>
 	new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8" } });
 
-/** The raw body, no more than the limit; null where it is more. */
-async function rawBody(request: Request, limit: number): Promise<Uint8Array | null> {
+/**
+ * The raw body, no more than the limit; null where it is more. Read no
+ * further than the limit, whatever its `Content-Length` says or does not say:
+ * how a body is read before any credential is checked, here and elsewhere.
+ */
+export async function rawBody(request: Request, limit: number): Promise<Uint8Array | null> {
 	const declared = Number(request.headers.get("content-length") ?? Number.NaN);
 	if (Number.isFinite(declared) && declared > limit) return null;
 	if (!request.body) return new Uint8Array();

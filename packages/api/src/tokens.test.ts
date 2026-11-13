@@ -114,6 +114,32 @@ describe("the token object", () => {
 		expect(await store.verify(deeper.hash, NOW)).not.toBeNull();
 	});
 
+	it("issues nothing for a token revoked or expired, so none it issued outlives it", async () => {
+		const store = objectTokenStore(env.TOKENS);
+		const issuer = await fresh("issuer", NOW + HOUR);
+		const before = await fresh("before");
+		const late = await fresh("late");
+		const after = await fresh("after");
+		await store.issue(issuer.token, NOW);
+		// Live, it issues as before.
+		expect(await store.issue({ ...before.token, created_by: issuer.token.id }, NOW)).toMatchObject({
+			id: before.token.id,
+			created_by: issuer.token.id,
+		});
+		// Expired, nothing more; nor once revoked, when what it issued went with it.
+		expect(
+			await store.issue({ ...late.token, created_by: issuer.token.id }, NOW + HOUR),
+		).toBeNull();
+		await store.revoke(issuer.token.id);
+		expect(await store.issue({ ...after.token, created_by: issuer.token.id }, NOW)).toBeNull();
+		for (const gone of [before, late, after]) expect(await store.verify(gone.hash, NOW)).toBeNull();
+		// `ADMIN_TOKEN` and a person in the app are no token here: theirs are kept as before.
+		const persons = await fresh("a person's proxy");
+		expect(await store.issue({ ...persons.token, created_by: "oauth:u1" }, NOW)).toMatchObject({
+			created_by: "oauth:u1",
+		});
+	});
+
 	it("finds a live token by its id, for the auth Worker's recheck, and not one revoked or expired", async () => {
 		const store = objectTokenStore(env.TOKENS);
 		const live = await fresh("live", NOW + HOUR);
@@ -152,7 +178,7 @@ describe("the token object", () => {
 		// Made before templates too: limited, the safe reading of a choice never made.
 		expect(verified).toMatchObject({ template: "custom", limited: true });
 		const next = await fresh("new");
-		expect((await stub.issue(next.token, NOW)).projects).toEqual(["site", "docs"]);
+		expect((await stub.issue(next.token, NOW))?.projects).toEqual(["site", "docs"]);
 		const projects = new Map((await stub.list()).map((t) => [t.label, t.projects ?? null]));
 		expect(projects).toEqual(
 			new Map([

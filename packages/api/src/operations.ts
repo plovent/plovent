@@ -2092,7 +2092,13 @@ function idsIn(path: string, template: string): string[] | null {
 	const match = new RegExp(`^${template.split(PLACEHOLDERS).map(literal).join("([^/]+)")}$`).exec(
 		path,
 	);
-	return match ? match.slice(1).map((id) => decodeURIComponent(id)) : null;
+	if (!match) return null;
+	try {
+		return match.slice(1).map((id) => decodeURIComponent(id));
+	} catch {
+		// An escape that decodes to nothing (`%E0%A4%A`) names nothing: the path is none of this one's.
+		return null;
+	}
 }
 
 /**

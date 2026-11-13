@@ -246,6 +246,11 @@ export interface GuardrailWatch {
 	checks: number;
 	checked: number;
 	last_check: GuardrailCheck | null;
+	/**
+	 * When a check last answered: one whose questions were not all failed, a
+	 * budget's refusal or a query's error. Absent in a watch kept before it was.
+	 */
+	answered_at?: number | null;
 	rollback: GuardrailRollback | null;
 	/** Why it ended, where it did. */
 	reason: string | null;
@@ -635,8 +640,12 @@ export function judgeAnswer(
 export interface AlertState {
 	name?: string | null;
 	state?: string | null;
-	/** When it last fired: epoch ms or ISO 8601. */
-	last_notified_at?: number | string | null;
+	/**
+	 * When the firing it is in began: epoch ms or ISO 8601; null for one begun
+	 * before its start was kept. Not when it last notified, which moves only as
+	 * a destination takes a notification, and again at every breached check.
+	 */
+	firing_started_at?: number | string | null;
 }
 
 const instantOf = (value: number | string | null | undefined): number | null => {
@@ -648,18 +657,18 @@ const instantOf = (value: number | string | null | undefined): number | null => 
 	return null;
 };
 
-/** An alert judged: firing, and fired since the watch began, is a breach. */
+/** An alert judged: firing, its firing begun since the watch began, is a breach. */
 export function judgeAlert(id: string, alert: AlertState | null, since: number): GuardrailVerdict {
 	const name = alert?.name ? `the alert ${alert.name}` : `the alert ${id}`;
 	const named = { name, kind: "alert" as const, id };
 	if (!alert) return { ...named, verdict: "failed", detail: `There is no alert ${id}.` };
 	const firing = (alert.state ?? "").toLowerCase() === "firing";
-	const fired = instantOf(alert.last_notified_at);
+	const fired = instantOf(alert.firing_started_at);
 	if (firing && fired !== null && fired >= since) {
 		return {
 			...named,
 			verdict: "breach",
-			detail: `${name} fired at ${new Date(fired).toISOString()}, after the widening began.`,
+			detail: `${name} began firing at ${new Date(fired).toISOString()}, after the widening began.`,
 		};
 	}
 	return {
@@ -815,6 +824,23 @@ export class MemoryGuardrailRows implements GuardrailRows {
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
+/** Whether a check answered: it asked nothing, or some question of it was not failed. */
+const answered = (results: readonly GuardrailVerdict[]): boolean =>
+	results.length === 0 || results.some((one) => one.verdict !== "failed");
+
+/** When a watch's check last answered; a watch kept before that was told, when it was last checked. */
+const answeredAt = (watch: GuardrailWatch): number | null =>
+	watch.answered_at === undefined ? (watch.last_check?.at ?? null) : watch.answered_at;
+
+/**
+ * Whether a watch's last widening has been checked: a check since then
+ * answered. One whose every question failed checked nothing (API.md §5.45).
+ */
+export function checkedSince(watch: GuardrailWatch): boolean {
+	const at = answeredAt(watch);
+	return at !== null && at >= watch.last_increase_at;
+}
+
 /** What a change is watched as: an experiment's flag changed through it is the experiment's. */
 function targetOf(entry: ActivityEntry): { scope: ActivityScope; item_id: string; key: string } {
 	if (entry.scope === "FeatureFlag" && entry.experiment_id !== null) {
@@ -837,7 +863,7 @@ export class GuardrailDesk {
 	/**
 	 * A change just recorded, as it bears on its object's watch: a widening
 	 * the guardrails apply to starts one, or checks it again soon; a person's
-	 * change, or an agent's narrowing, stops one. `system`'s — the guardrails'
+	 * change stops one; an agent's narrowing leaves it as it is. `system`'s — the guardrails'
 	 * own, and a survey's schedule — neither start one nor stop one.
 	 */
 	note(entry: ActivityEntry, settings: GuardrailSettings): void {
@@ -873,6 +899,7 @@ export class GuardrailDesk {
 				checks: 0,
 				checked: 0,
 				last_check: null,
+				answered_at: null,
 				rollback: null,
 				reason: null,
 				updated_at: entry.at,
@@ -892,25 +919,18 @@ export class GuardrailDesk {
 			});
 			return;
 		}
-		if (live && entry.limited && entry.exposure === "decrease") {
-			this.rows.putWatch({
-				...watch,
-				status: "stopped",
-				next_check_at: null,
-				reason: `A limited credential narrowed it (activity ${entry.id}).`,
-				updated_at: entry.at,
-			});
-		}
+		// A limited credential's narrowing leaves the watch as it is: checked still, its hold on
+		// the next rung standing, and its first widening where a rollback returns to. Ended by
+		// it, a narrowing by a hair would stop the checks and make itself that place.
 	}
 
 	/** The checks due, each given its number, and the watch moved on so none starts twice. */
 	due(now: number, settings: GuardrailSettings): GuardrailDue[] {
 		const due: GuardrailDue[] = [];
 		for (const watch of this.rows.dueWatches(now)) {
-			// Past its watch with no check recorded since the last widening: none could run.
+			// Past its watch with no check answered since the last widening: none could run.
 			const over = watch.last_increase_at + settings.watch_hours * HOUR;
-			const checked = watch.last_check !== null && watch.last_check.at >= watch.last_increase_at;
-			if (now > over + settings.check_minutes * MINUTE && !checked) {
+			if (now > over + settings.check_minutes * MINUTE && !checkedSince(watch)) {
 				this.stop(
 					watch,
 					`No check was recorded in the ${settings.watch_hours} hours watched since its last widening.`,
@@ -1017,13 +1037,23 @@ export class GuardrailDesk {
 		const ends = watch.last_increase_at + settings.watch_hours * HOUR;
 		const next = now + settings.check_minutes * MINUTE;
 		const over = next > ends;
-		const kept: GuardrailWatch = {
+		// A check whose every question failed checked nothing: the last one that answered stands.
+		const seen: GuardrailWatch = {
 			...watch,
-			status: over ? "cleared" : "watching",
+			answered_at: answered(results) ? now : answeredAt(watch),
+		};
+		const unchecked = !checkedSince(seen);
+		const kept: GuardrailWatch = {
+			...seen,
+			status: over ? (unchecked ? "stopped" : "cleared") : "watching",
 			checked: check,
 			last_check: made,
 			next_check_at: over ? null : Math.max(next, watch.next_check_at ?? 0),
-			reason: over ? `No guardrail breached in the ${settings.watch_hours} hours watched.` : null,
+			reason: over
+				? unchecked
+					? `No check answered in the ${settings.watch_hours} hours watched since its last widening.`
+					: `No guardrail breached in the ${settings.watch_hours} hours watched.`
+				: null,
 			updated_at: now,
 		};
 		this.rows.putWatch(kept);
@@ -1420,6 +1450,9 @@ export async function rollBack(
 	// Back to each rule's rollout before the watch began, as its narrow writes changed them;
 	// where it was off, or made in the widening, or its rules are not those it had, off.
 	const off = before?.active === false || restored === null;
+	// Narrowed since to where it was, or under it: nothing is left to put back.
+	if (!off && canonical(restored) === canonical(flag.filters))
+		return done("already_narrowed", null);
 	const fields = off ? { active: false } : { filters: restored, active: true };
 	const written = await store.update(flag.key, fields, now, {
 		note: rollbackNote(watch, breach, off ? "disabled" : "rolled_out"),
@@ -1457,7 +1490,8 @@ function restoredRollouts(
 		const share = was.rollout_percentage;
 		rules.push(
 			"rollout_percentage" in rule && typeof share === "number"
-				? { ...rule, rollout_percentage: share }
+				? // Never above where it stands: narrowed further since, it stays there.
+					{ ...rule, rollout_percentage: Math.min(share, rule.rollout_percentage) }
 				: rule,
 		);
 	}

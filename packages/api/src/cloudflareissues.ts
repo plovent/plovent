@@ -54,6 +54,7 @@ import type { SecretBox } from "@plovent/secrets";
 import * as v from "valibot";
 import { ApiError, invalid, json, notConfigured, notFound } from "./errors.ts";
 import { iso } from "./time.ts";
+import { rawBody } from "./webhooks.ts";
 
 /**
  * A Ray ID as a search term: its hex part, without the data centre a
@@ -456,12 +457,10 @@ export async function readIssueOccurrences(
 const refused = (status: number, code: string, detail: string) =>
 	json({ type: status === 401 ? "authentication_error" : "invalid_request", code, detail }, status);
 
-/** The raw body, or null past `max`. */
+/** The raw body, or null past `max`: read no further than it, as it is read before its credential is checked. */
 async function bodyText(request: Request, max: number): Promise<string | null> {
-	const declared = Number(request.headers.get("content-length"));
-	if (Number.isFinite(declared) && declared > max) return null;
-	const text = await request.text();
-	return new TextEncoder().encode(text).length > max ? null : text;
+	const raw = await rawBody(request, max);
+	return raw === null ? null : new TextDecoder().decode(raw);
 }
 
 /**

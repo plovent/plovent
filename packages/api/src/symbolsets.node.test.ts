@@ -845,4 +845,34 @@ describe("PostHog's paths, as posthog-cli calls them", () => {
 				.status,
 		).toBe(401);
 	});
+
+	it("reads nothing of a body before its credential is checked", async () => {
+		const { send } = project();
+		// A body with no end and no `Content-Length`, counted as it is read.
+		let read = 0;
+		const endless = () =>
+			new ReadableStream<Uint8Array>(
+				{
+					pull(controller) {
+						read += 1024;
+						controller.enqueue(new Uint8Array(1024));
+					},
+				},
+				{ highWaterMark: 0 },
+			);
+		for (const auth of ["Bearer phx_wrong", ""]) {
+			const refused = await send(
+				new Request(
+					"https://example.com/api/projects/1/error_tracking/symbol_sets/bulk_start_upload",
+					{
+						method: "POST",
+						headers: { authorization: auth, "content-type": "application/json" },
+						body: endless(),
+						duplex: "half",
+					} as RequestInit,
+				),
+			);
+			expect([auth, refused.status, read]).toEqual([auth, 401, 0]);
+		}
+	});
 });

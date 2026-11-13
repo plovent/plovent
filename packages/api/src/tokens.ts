@@ -115,7 +115,13 @@ export interface Revoked {
 
 /** Where tokens are kept: the Durable Object in a deployment, a Map in a test. */
 export interface TokenStore {
-	issue(token: NewToken, now: number): Promise<TokenRecord>;
+	/**
+	 * Keeps a new token; null where a token issued it (`created_by`) that is
+	 * no longer there or has expired. Asked here, where a revocation lands at
+	 * once, since a location's copy of a revoked token still answers for a
+	 * minute (`auth.ts`): what it issued then, no revocation would take.
+	 */
+	issue(token: NewToken, now: number): Promise<TokenRecord | null>;
 	list(): Promise<TokenRecord[]>;
 	/**
 	 * Revokes the token and every token it issued, down the line, but the proxy
@@ -146,9 +152,12 @@ export function newSecret(prefix: string = TOKEN_PREFIX): string {
 	return `${prefix}${base64url(bytes)}`;
 }
 
+/** Every issued token's id starts with this: what tells a token that issued another from `admin` or a person. */
+const TOKEN_ID_PREFIX = "tok_";
+
 export function newTokenId(): string {
 	const bytes = crypto.getRandomValues(new Uint8Array(10));
-	return `tok_${[...bytes].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+	return `${TOKEN_ID_PREFIX}${[...bytes].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
 
 /** Its prefix, `prc_` or `prx_`, and its last four characters. */
@@ -250,8 +259,18 @@ export class TokenDO extends DurableObject implements TokenStore {
 		return (this.held ??= objectSql(this.ctx.storage.sql, this.env));
 	}
 
-	async issue(token: NewToken, now: number): Promise<TokenRecord> {
+	async issue(token: NewToken, now: number): Promise<TokenRecord | null> {
 		this.ensureSchema();
+		// The token that issues it, read with the write: revoked or expired, it issues nothing.
+		if (token.created_by.startsWith(TOKEN_ID_PREFIX)) {
+			const issuer = this.sql
+				.exec<{ expires_at: number | null }>(
+					"SELECT expires_at FROM tokens WHERE id = ?",
+					token.created_by,
+				)
+				.toArray()[0];
+			if (!issuer || (issuer.expires_at !== null && issuer.expires_at <= now)) return null;
+		}
 		this.sql.exec(
 			`INSERT INTO tokens (id, hash, label, scopes, mask, created_at, created_by, expires_at, projects, template, limited)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -374,7 +393,7 @@ export class TokenDO extends DurableObject implements TokenStore {
 export function objectTokenStore(namespace: DurableObjectNamespace<TokenDO>): TokenStore {
 	const stub = () => namespace.getByName(TOKENS_OBJECT);
 	return {
-		issue: async (token, now) => (await stub().issue(token, now)) as TokenRecord,
+		issue: async (token, now) => (await stub().issue(token, now)) as TokenRecord | null,
 		list: async () => (await stub().list()) as TokenRecord[],
 		revoke: async (id) => (await stub().revoke(id)) as Revoked | null,
 		verify: async (hash, now) => (await stub().verify(hash, now)) as TokenRecord | null,
@@ -400,7 +419,11 @@ export class MemoryTokenStore implements TokenStore {
 		this.usage.set(key, (this.usage.get(key) ?? 0) + Math.max(0, Math.round(bytes)));
 	}
 
-	async issue(token: NewToken, now: number): Promise<TokenRecord> {
+	async issue(token: NewToken, now: number): Promise<TokenRecord | null> {
+		if (token.created_by.startsWith(TOKEN_ID_PREFIX)) {
+			const issuer = this.tokens.get(token.created_by);
+			if (!issuer || (issuer.expires_at !== null && issuer.expires_at <= now)) return null;
+		}
 		const record = {
 			id: token.id,
 			label: token.label,

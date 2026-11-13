@@ -62,7 +62,7 @@
 import { execFileSync } from "node:child_process";
 import { LOCAL_CATALOG } from "@plovent/query";
 import { type Made, madeEngine } from "@plovent/query/made";
-import type { StoredHogFunction } from "@plovent/destinations";
+import { chatTemplate, type StoredHogFunction } from "@plovent/destinations";
 import { alertCheckOffset } from "@plovent/library";
 import { afterAll, describe, expect, it } from "vitest";
 import { nodeSql } from "../../destinations/src/sql.fixture.ts";
@@ -1912,8 +1912,11 @@ describe("an alert's own destinations (Plovent's own)", () => {
 			});
 		}
 		const inputs = made[1]?.inputs as Record<string, { value?: unknown }> | undefined;
+		// PostHog's words, each value they render escaped for a channel that reads Markdown.
 		expect(inputs?.content?.value).toBe(
-			"**Alert '{event.properties.alert_name}' firing** for insight '{event.properties.insight_name}'\n{event.properties.breaches}",
+			chatTemplate(
+				"**Alert '{event.properties.alert_name}' firing** for insight '{event.properties.insight_name}'\n{event.properties.breaches}",
+			),
 		);
 	});
 
@@ -2011,6 +2014,54 @@ describe("an alert's own destinations (Plovent's own)", () => {
 		});
 		const removed = await p.call("POST", `${url}/delete`, { hog_function_ids: ids }, person);
 		expect(removed.status).toBe(204);
+	});
+
+	it("shows the webhook a limited credential asked for cut to its host, as the alert's own read does", async () => {
+		const { p } = project();
+		const insight = await insightOf(p);
+		const alert = await alertOf(p, creation(insight.id));
+		const url = `/v0/alerts/${alert.id as string}/destinations`;
+		const scopes = ["alert:write", "query:read", "hog_function:write", "activity_log:read"];
+		const agent = await p.issue(scopes);
+		// Its path is the webhook's secret: whoever reads the request reads where it posts, not how.
+		const webhook_url = "https://discord.com/api/webhooks/1/its-token";
+		const asked = await p.call("POST", url, { type: "discord", webhook_url }, agent);
+		expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+		expect((asked.body.request as Json).body).toEqual({
+			type: "discord",
+			webhook_url: "https://discord.com",
+		});
+		for (const path of ["/v0/approvals", "/v0/approvals/1"]) {
+			const read = await p.call("GET", path, undefined, agent);
+			expect(read.status).toBe(200);
+			expect(JSON.stringify(read.body)).not.toContain("its-token");
+		}
+		// Nor does a person who reads the record and could not decide it: full access, without
+		// what the call needs.
+		const reader = await p.issue(["activity_log:read"], true);
+		for (const path of ["/v0/approvals", "/v0/approvals/1"]) {
+			const read = await p.call("GET", path, undefined, reader);
+			expect(read.status).toBe(200);
+			expect(JSON.stringify(read.body)).not.toContain("its-token");
+		}
+		// Whoever could decide it reads where it would post, whole: every Discord webhook is at
+		// that one host, and its path is what tells this channel from a stranger's.
+		const person = await p.issue(scopes, true);
+		const listed = await p.call("GET", "/v0/approvals", undefined, person);
+		expect(((listed.body.requests as Json[])[0] as Json).body).toEqual({
+			type: "discord",
+			webhook_url,
+		});
+		const waiting = await p.call("GET", "/v0/approvals/1", undefined, person);
+		expect(waiting.body.body).toEqual({ type: "discord", webhook_url });
+		// Approved, the destination posts to the webhook as it was asked, whole; the answer, and
+		// the record from then on, show it cut again, to them too.
+		const approved = await p.call("POST", "/v0/approvals/1/approve", {}, person);
+		expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+		expect(JSON.stringify(approved.body)).not.toContain("its-token");
+		const after = await p.call("GET", "/v0/approvals/1", undefined, person);
+		expect(JSON.stringify(after.body)).not.toContain("its-token");
+		expect(JSON.stringify(await fns(p))).toContain(webhook_url);
 	});
 
 	it("keeps to five active destinations and one of each, and deletes them by group", async () => {

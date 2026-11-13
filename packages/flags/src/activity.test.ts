@@ -18,6 +18,7 @@ import {
 	MemoryActivity,
 	recordActivity,
 	reversibility,
+	sharesOf,
 } from "./activity.ts";
 
 /** A Durable Object's SQL on `node:sqlite`: rows for a read or a `RETURNING`, a count for a write. */
@@ -131,6 +132,18 @@ describe("what a change did to who sees the flag", () => {
 		expect(flagExposure(flag(25, false), flag(25, true))).toBe("increase");
 		expect(flagExposure(null, flag(10))).toBe("increase");
 		expect(flagExposure(null, flag(0))).toBe("none");
+	});
+
+	it("tells rules with no id yet apart by their place, as a flag about to be made sends them", () => {
+		const [made] = flag(100).filters.rules;
+		const { id: _id, ...rule } = made as NonNullable<typeof made>;
+		const unmade = {
+			active: true,
+			filters: { ...flag(0).filters, rules: [rule, { ...rule, rollout_percentage: 1 }] },
+		};
+		// Each its own share: the last rule's does not stand in for the first's.
+		expect([...sharesOf(unmade).values()]).toEqual([100, 1]);
+		expect(flagExposure(null, unmade)).toBe("increase");
 	});
 
 	it("is fewer where a rule reaches fewer, or the flag is turned off or deleted", () => {

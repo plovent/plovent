@@ -13,7 +13,13 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { memoryIssueStore, PENDING_FAILURE, writeSourceAndMap } from "@plovent/error-tracking";
+import {
+	memoryIssueStore,
+	PENDING_FAILURE,
+	rawFrameHash,
+	readRawFrame,
+	writeSourceAndMap,
+} from "@plovent/error-tracking";
 import { MemoryFlagStore } from "@plovent/flags";
 import { LOCAL_CATALOG } from "@plovent/query";
 import { type Made, madeEngine } from "@plovent/query/made";
@@ -684,8 +690,17 @@ describe.skipIf(!hasDuckDb())("test_error_tracking_query_runner.py", () => {
 				).pathname,
 				"utf8",
 			);
+		const rawFrame = {
+			lineno: 1,
+			colno: 11,
+			filename: url,
+			function: "t",
+			in_app: true,
+			synthetic: false,
+		};
 		const frame = {
-			raw_id: `${"a".repeat(128)}/0`,
+			// As ingest names it: the hash of its raw frame, which a translation holds it to.
+			raw_id: `${await rawFrameHash(readRawFrame({ platform: "web:javascript", ...rawFrame }))}/0`,
 			mangled_name: "t",
 			line: 1,
 			column: 11,
@@ -696,16 +711,7 @@ describe.skipIf(!hasDuckDb())("test_error_tracking_query_runner.py", () => {
 			resolve_failure: `${PENDING_FAILURE}${url}`,
 			synthetic: false,
 			suspicious: false,
-			junk_drawer: {
-				raw_frame: {
-					lineno: 1,
-					colno: 11,
-					filename: url,
-					function: "t",
-					in_app: true,
-					synthetic: false,
-				},
-			},
+			junk_drawer: { raw_frame: rawFrame },
 		};
 		createEventsAndIssue(issue, "pending_fingerprint", ["user_1"], "2020-01-10T11:30:00Z", {
 			properties: {
