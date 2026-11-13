@@ -22,7 +22,7 @@ import {
 	STATEMENT_BYTES,
 	statementRuns,
 } from "./hide.ts";
-import type { ErasureDO } from "./queue.ts";
+import { type ErasureDO, tombstoneHashes } from "./queue.ts";
 import { Allowance } from "./subrequests.ts";
 
 const ALICE = "0192f3a1-5b2c-7d3e-8f40-a1b2c3d4e5f6";
@@ -497,6 +497,55 @@ describe("the erasure route, hiding", () => {
 		await call("/done", { ids: requests.map((r) => r.id), report: { people: 1 } });
 		// Done, the queue forgets them with the rest.
 		expect((await queue.distinctIdsOf([request])).values).toEqual([]);
+	});
+
+	it("leaves tombstones once the batch reports it done, hashes for the job to re-apply after a restore", async () => {
+		const DAY = 86_400_000;
+		const page = () =>
+			call("/tombstones", {}) as Promise<{
+				salt: string | null;
+				tombstones: Array<{ hash: string; at: number }>;
+				next: unknown;
+			}>;
+		const body = await erase("someone", { hide });
+		const ids = body.person_ids as string[];
+		// Asked for, hidden, claimed by a batch that failed and gave it back: nothing is kept yet.
+		const failed = (await call("/claim", {}, { now: () => clock + 3_600_000 })) as {
+			batch: string;
+		};
+		await call("/release", { batch: failed.batch });
+		expect(await page()).toEqual({ salt: null, tombstones: [], next: null });
+
+		// Done now, by the real clock: the queue's alarm deletes what has had its days.
+		const done = Date.now();
+		const { requests } = (await call("/claim", {}, { now: () => done })) as {
+			requests: Array<{ id: string }>;
+		};
+		await call(
+			"/done",
+			{ ids: requests.map((r) => r.id), report: { people: 1 } },
+			// A deployment with the daily backup: kept its copies' days past the snapshots' week.
+			{ now: () => done, tombstoneFor: 30 * DAY },
+		);
+		const kept = await page();
+		expect(kept.salt).toMatch(/^[0-9a-f]{64}$/);
+		expect(kept.tombstones.map((one) => one.hash).sort()).toEqual(
+			ids.flatMap((id) => tombstoneHashes(kept.salt as string, id)).sort(),
+		);
+		expect(kept.tombstones.every((one) => one.at === done)).toBe(true);
+		// Nothing that names them: no person id, and not the distinct id they were erased by.
+		const text = JSON.stringify(kept);
+		for (const id of [...ids, "someone"]) expect(text).not.toContain(id);
+		// The job's alone, as its other calls are; and gone once they have had their days.
+		const open = await handleErasure(
+			new Request("https://example.com/_plovent/erase/tombstones", { method: "POST" }),
+			queueEnv(),
+		);
+		expect(open?.status).toBe(401);
+		const lapsed = (await call("/tombstones", {}, { now: () => done + 30 * DAY })) as {
+			tombstones: unknown[];
+		};
+		expect(lapsed.tombstones).toEqual([]);
 	});
 
 	it("hides each request once more, after in-flight events have landed", async () => {

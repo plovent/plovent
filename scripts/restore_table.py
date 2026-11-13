@@ -45,6 +45,14 @@ is. `--all` replaces the whole table with the state: everything since is
 gone from it. A column the table has gained since is null in what is put
 back.
 
+## Then: the erasures done since
+
+What is written back holds again everyone erased since the state was
+written. The deployment kept their tombstones, hashes of the ids it erased
+by, for as long as a restore could bring them back; this ends by saying the
+command that takes them out again, `scripts/erase.py --reapply`
+(docs/recovery.md §1). Run it before anyone reads the table.
+
 R2's S3 keys: `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`, or made from the
 catalog token as Cloudflare documents, the token's id and the SHA-256 of its
 value (developers.cloudflare.com/r2/api/tokens), as `restore-from-backup.ts`
@@ -66,6 +74,14 @@ from pathlib import Path
 
 # The scratch catalog the state is read through.
 RESTORE = "restore"
+
+# What a restore ends with: the erasures done since its state, applied again (docs/recovery.md §1).
+REAPPLY_ERASURES = """
+What was put back holds again everyone erased since that state was written.
+Before anyone reads it, take them out by the tombstones the deployment kept
+(docs/recovery.md §1):
+  uv run scripts/erase.py --account {account} --bucket {bucket} --token-file infra/.catalog-token \\
+    --reapply https://<worker>/_plovent/erase --queue-token-file <ERASURE_TOKEN file>"""
 ARRIVAL = "__ingest_ts"
 
 
@@ -242,6 +258,7 @@ def main() -> int:
         put_back(spark, restored, live, days)
         print(f"\nPut back {'every day' if days is None else ', '.join(days)} into {live}:")
         compare(spark, restored, live)
+        print(REAPPLY_ERASURES.format(account=args.account, bucket=args.bucket))
     return 0
 
 

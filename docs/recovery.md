@@ -16,24 +16,53 @@ Every restore below puts data back as it was at a point in time. An erasure
 made after that point (API.md §7.4) is undone with it: the person's objects,
 rows, files and recordings come back.
 
-- **Plovent cannot redo it for you.** Once the daily job reports an erasure
-  done, the queue keeps when and how many, not who (`research/dpa-erasure.md`
-  §1). `GET /v0/erasures`'s `recent` says when each completed.
 - **So restore as little as you can, to a point after the last erasure.** One
-  object, one table, rather than everything.
-- **Where a restore must go back past an erasure,** send the erasure again
-  with `POST /v0/persons/erase`, once for *each* distinct id the first
-  erasure answered (`erased.distinct_ids`: keep that answer with the
-  controller's record of the request), before anyone reads the restored
-  data. One id no longer finds the rest: the person's objects, which tied
-  their ids together, were wiped, so an erasure by one id reaches only the
-  rows, recordings and heatmap points under that id, and what was kept under
-  the others, the anonymous ids they had before signing in among them, would
-  stay. Where the answer was not kept, the restored `person_overrides` names
-  them: each row whose `person_id` is the person's is one of their distinct
-  ids, and `scripts/erase.py --person-id <erased.person_id>` follows those
-  merges by itself, where that table was restored to the same point. Tell
-  the controller: the DPA's timeline assumes no restore.
+  object, one table, rather than everything. `GET /v0/erasures`'s `recent`
+  says when each completed.
+- **After any restore of a table** (§5's rollback, §6's from the backup),
+  and before anyone reads it, apply the erasures done since again:
+
+  ```sh
+  uv run scripts/erase.py --account <account> --bucket <bucket> --token-file infra/.catalog-token \
+    --reapply https://<worker>/_plovent/erase --queue-token-file <ERASURE_TOKEN file> [--dry-run]
+  ```
+
+  Once the daily job reports an erasure done, the queue keeps not who it
+  was but their tombstones: a SHA-256, over a salt of the queue's own, of
+  each person id it erased by and of the rollup's and heatmaps' keys made
+  from one, with when the erasure was done. `--reapply` reads them and
+  deletes, from every table erasure reaches — events, the rollup, firsts,
+  revenue, `persons`, overrides, distinct ids, heatmaps, recordings' rows
+  and console lines — each row whose own hash is one of them and that
+  arrived before its erasure was done, then rewrites the files, as an
+  erasure does. A visitor who came back since, a new person under the same
+  id, keeps their rows. It says what it found, table by table; where
+  nothing was restored it finds nothing, and run twice it finds nothing
+  more. A dry run changes nothing.
+- **How long that holds.** Tombstones are kept as long as a restore could
+  bring the rows back: 8 days after the erasure was done (the tables' week
+  of snapshots and a day), or with the daily backup its copies' days and
+  R2's day besides, 30 at the default 21. The same days bound every restore
+  here, so one within them is covered. Not covered: an erasure done before
+  the deployment ran a version that keeps tombstones (none before
+  2026-11-12 does), and a restore from a copy of your own older than those
+  days. For those, send the erasure again with
+  `POST /v0/persons/erase`, once for *each* distinct id the first erasure
+  answered (`erased.distinct_ids`: keep that answer with the controller's
+  record of the request): one id no longer finds the rest, as the person's
+  objects, which tied their ids together, were wiped.
+- **What tombstones do not reach: Durable Objects.** They undo a restore
+  of the tables alone. A `PERSON` pool restored past an erasure (§3) holds
+  the person again, their properties, distinct ids and merges: nothing can
+  look a cell up by a hash, so the erasure is sent again by each of their
+  distinct ids, as above, which wipes the cells and hides and queues the
+  rest. Rows a restored cell sends to the tables before that are taken out
+  by the next `--reapply`. A project's flags or issues object restored past
+  one brings back a static cohort's member or an error's link to them, and
+  is put right the same way. Recordings' blocks are in neither a snapshot
+  nor the backup: none comes back.
+- **Tell the controller** where a restore went back past an erasure: the
+  DPA's timeline assumes none.
 - **Never restore the cookieless salts** (the `COOKIELESS` object `salts`): a
   salt brought back ties stored hashes to addresses again
   (`research/dpa-erasure.md` §5).
@@ -94,7 +123,7 @@ the record, and never touch erasures.
 | `DESTINATIONS` | `destinations:<project>` | Destinations' health, logs and metrics |
 | `WAREHOUSE`, `BATCH_EXPORTS` | `warehouse:<project>`, `batch-exports:<project>` | Imports and views; batch exports |
 | `ROLLUP_CURSOR`, `HEALTH` | `cursor`, `health` | Rebuilt by the cron as it runs: never worth restoring |
-| `PERSON` | `pp:1024:<slot>:<project>`, 1,024 pools a project | Each pool, about a thousandth of the project's people: their properties, distinct ids and merges. Restoring one puts every person in it back as they were, so it undoes each erasure, merge and property change of any of them since, not one person's; the tables already hold what they sent |
+| `PERSON` | `pp:1024:<slot>:<project>`, 1,024 pools a project | Each pool, about a thousandth of the project's people: their properties, distinct ids and merges. Restoring one puts every person in it back as they were, so it undoes each erasure, merge and property change of any of them since, not one person's, and no tombstone finds a cell: each person erased since is erased again by their distinct ids (§1); the tables already hold what they sent |
 | `GROUP` | `gp:1024:<slot>:<project>`, 1,024 pools a project | Each pool's groups' properties, which the tables already hold: restoring one puts every group in it back |
 | `TOKENS`, `COOKIELESS`, `ERASURE_QUEUE` | `tokens`, `salts`, `queue` | Never: §1 |
 
@@ -181,7 +210,8 @@ current; the newer ones stay until they expire, so `set_current_snapshot`
 goes forward again within the week.
 
 - **Past an erasure**, rows the daily job removed or the Worker hid come
-  back into every query (§1).
+  back into every query: run §1's `scripts/erase.py --reapply` after it,
+  before anyone reads the table.
 - **Past Pipelines' appends**, the rows that arrived since are gone from the
   table: nothing sends them again.
 - **The derived tables** (`person_event_daily`, `event_counts_15m`,
@@ -323,8 +353,9 @@ does not. Nothing secret is printed.
 
 5. **Then**, as after a rollback (§5): the derived tables' rows for those
    days rebuilt (`scripts/rebuild_rollup.py`, and the cron's
-   reconciliation), cached answers allowed their hour, the erasures sent
-   again (§1), and §8's checks.
+   reconciliation), cached answers allowed their hour, the erasures done
+   since applied again (§1's `scripts/erase.py --reapply`, which
+   `restore_table.py` and `clean` end by printing), and §8's checks.
 
 ### Restoring the activity record's archive
 
@@ -352,5 +383,6 @@ pnpm check:deployment --quick --url https://<worker> --api-token-file <file>
 pnpm check:deployment --quick --auth --url https://<worker>   # its AUTH_URL: the deployment's own address unless it was given another
 ```
 
-Then `GET /v0/health` for the heartbeats, and §1's erasures sent again where
-a restore went back past them.
+Then `GET /v0/health` for the heartbeats, and §1's `scripts/erase.py
+--reapply` where a table was restored, with the erasures sent again by
+distinct id where a Durable Object was.

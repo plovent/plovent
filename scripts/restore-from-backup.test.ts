@@ -31,6 +31,7 @@ import {
 	listedPage,
 	metadataFiles,
 	newestBefore,
+	REAPPLY_ERASURES,
 	restorePoint,
 	s3Store,
 	signed,
@@ -401,5 +402,21 @@ describe("putting a table's state back", () => {
 		expect(readFileSync(join(live, "activity/blog/1.ndjson"), "utf8")).toBe(
 			"activity/blog/1.ndjson",
 		);
+	});
+
+	it("ends a table's restore by saying how the erasures done since are applied again", () => {
+		// The command as scripts/erase.py takes it, and where the runbook says when.
+		expect(REAPPLY_ERASURES).toContain("uv run scripts/erase.py");
+		expect(REAPPLY_ERASURES).toContain("--reapply https://<worker>/_plovent/erase");
+		expect(REAPPLY_ERASURES).toContain("--queue-token-file");
+		expect(REAPPLY_ERASURES).toContain("docs/recovery.md §1");
+		const source = (name: string) => readFileSync(new URL(name, import.meta.url), "utf8");
+		// Said after the copy and after the clean-up, the restore's first step and its last here,
+		// and by the script that writes the rows back; and the flag is one erase.py has.
+		expect(
+			source("./restore-from-backup.ts").match(/console\.log\(`\\n\$\{REAPPLY_ERASURES\}`\)/g),
+		).toHaveLength(2);
+		expect(source("./restore_table.py")).toContain("print(REAPPLY_ERASURES.format(");
+		expect(source("./erase.py")).toContain('"--reapply",');
 	});
 });

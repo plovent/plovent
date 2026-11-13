@@ -30,6 +30,11 @@
  * `infra/.catalog-token` unless given, which reaches both buckets where it was made
  * for all of them; `--table` asks the catalog with it. The account is
  * `CLOUDFLARE_ACCOUNT_ID`'s, from the environment or `.env`. Nothing secret is printed.
+ *
+ * A state from before an erasure holds its people again. `copy` and `clean` end by
+ * saying what takes them out once its rows are written back (`REAPPLY_ERASURES`):
+ * `scripts/erase.py --reapply`, by the tombstones the deployment kept of the erasures
+ * done since (docs/recovery.md §1).
  */
 
 import { createHash, createHmac } from "node:crypto";
@@ -612,6 +617,14 @@ async function tableDir(
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
+/** What a restore of a table ends with: the erasures done since its state, applied again (docs/recovery.md §1). */
+export const REAPPLY_ERASURES = [
+	"A state from before an erasure holds its people again. Once its rows are written back, and",
+	"before anyone reads them, take them out by the tombstones the deployment kept (docs/recovery.md §1):",
+	"  uv run scripts/erase.py --account <account> --bucket <live bucket> --token-file infra/.catalog-token \\",
+	"    --reapply https://<worker>/_plovent/erase --queue-token-file <ERASURE_TOKEN file>",
+].join("\n");
+
 async function main(): Promise<void> {
 	const command = process.argv[2];
 	const dryRun = flag("dry-run");
@@ -708,6 +721,7 @@ async function main(): Promise<void> {
 		console.log(
 			`\nRead it, and write it back into the table (docs/recovery.md §6):\n  ${live.root}${metadata}`,
 		);
+		console.log(`\n${REAPPLY_ERASURES}`);
 		return;
 	}
 
@@ -725,6 +739,7 @@ async function main(): Promise<void> {
 		console.log(
 			`${dryRun ? "Would delete" : "Deleted"} ${deleted.length} of the ${record.copied.length} objects copied back; ${kept.length} kept, which the table's current state reads.`,
 		);
+		console.log(`\n${REAPPLY_ERASURES}`);
 		return;
 	}
 

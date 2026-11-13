@@ -19,6 +19,10 @@ import {
 	MIGRATIONS,
 	migrate,
 	type QueueMigration,
+	tombstoneDays,
+	tombstoneHashes,
+	type TombstonePage,
+	visitorKeyFor,
 	WIPE_GRACE_MS,
 	WIPE_PAGE,
 } from "./queue.ts";
@@ -317,6 +321,7 @@ describe("the queue's schema", () => {
 				{ version: 3, name: "projects" },
 				{ version: 4, name: "erased" },
 				{ version: 5, name: "distinct ids" },
+				{ version: 6, name: "tombstones" },
 			]);
 			// Made before projects were kept: none, so whose they are is not guessed.
 			expect(sql.exec("SELECT count(*) AS n FROM requests WHERE project IS NULL").one()).toEqual({
@@ -490,6 +495,122 @@ describe("the wipes", () => {
 		expect(await queue.dueForRehide(LATER + 2, IN_FLIGHT_MS, 2)).toEqual(ids.slice(0, 2));
 		expect(await queue.dueForRehide(LATER + 2, IN_FLIGHT_MS, 2)).toEqual(ids.slice(2));
 		expect(await queue.dueForRehide(LATER + 2, IN_FLIGHT_MS, 2)).toEqual([]);
+	});
+});
+
+describe("tombstones", () => {
+	const DAY = 24 * HOUR;
+	const page = (after: TombstonePage["next"], now: number, limit?: number) =>
+		queue.tombstones(after, now, limit) as Promise<TombstonePage>;
+	/** A request of these people, wiped and ready for its batch to report. */
+	const wiped = async (ids: string[]) => {
+		const id = await queue.enqueue(ids, NOW, hours(1), "shop");
+		await queue.wiped(id, ids);
+		return id;
+	};
+
+	it("are a salted SHA-256 of each id and the two keys made from it, as the job makes them of a row", () => {
+		// The same vector as scripts/test_erase.py's: a hash made differently there matches nothing.
+		const id = "246f7a43-5507-564f-b687-793ee3c2dd79";
+		expect(visitorKeyFor(id)).toBe("246f7a43550764f687793ee3c2dd79");
+		expect(tombstoneHashes("5a".repeat(32), id.toUpperCase())).toEqual([
+			"2847fcb0ec80273cbc07aa1e87b79df62f0c4626ce4954b6453ebb992410a6f1",
+			"430a061f44978514395ca325d26dab29f3debfbe6b6114fe99bb1381ed15a89f",
+			"f64a9253bd57843cecf2a05e53710bd6a1919fd8a4aa94edcc2313fd7b201cec",
+		]);
+		// As long as a restore could bring the rows back: the snapshots' week, the backup's days
+		// and R2's day where there is one, and a day to spare.
+		expect([tombstoneDays(null), tombstoneDays(21), tombstoneDays(8)]).toEqual([8, 30, 17]);
+	});
+
+	it("are written when an erasure is done, hashes alone, and none for one that is not", async () => {
+		const at = Date.now();
+		const done = await wiped(people(2));
+		// Still being wiped, and one its batch gave back: neither is done.
+		const wiping = await queue.enqueue(people(1, 5), NOW);
+		const failed = await wiped(people(1, 9));
+		const claim = await queue.claim(at + IN_FLIGHT_MS);
+		expect(await queue.complete([done, wiping], "{}", at)).toBe(1);
+		expect(await queue.release(claim.batch)).toBe(1);
+
+		const kept = await page(null, at);
+		expect(kept.salt).toMatch(/^[0-9a-f]{64}$/);
+		const expected = people(2).flatMap((id) => tombstoneHashes(kept.salt as string, id));
+		expect(kept.tombstones.map((one) => one.hash).sort()).toEqual([...expected].sort());
+		expect(new Set(kept.tombstones.map((one) => one.at))).toEqual(new Set([at]));
+		expect(kept.next).toBeNull();
+		// Nothing of anyone: no id, key or distinct id, in what is kept or handed over.
+		const text = JSON.stringify(kept);
+		for (const id of [...people(2), ...people(1, 5), ...people(1, 9)]) {
+			expect(text).not.toContain(id);
+			expect(text).not.toContain(visitorKeyFor(id));
+		}
+		await runInDurableObject(queue, (_object, state) => {
+			const rows = state.storage.sql
+				.exec<{ n: number; until: number }>(
+					"SELECT count(*) AS n, min(until) AS until FROM tombstones",
+				)
+				.one();
+			// Three a person id, kept the snapshots' week and a day unless told longer.
+			expect(rows).toEqual({ n: 6, until: at + 8 * DAY });
+			expect(
+				state.storage.sql
+					.exec("SELECT count(*) AS n FROM erasure_ids WHERE request = ?", done)
+					.one(),
+			).toEqual({ n: 0 });
+		});
+		// The one given back is done by the next batch, and only then leaves its own, the same salt's.
+		expect(await queue.complete([failed, done], "{}", at + 1, 30 * DAY)).toBe(1);
+		const both = await page(null, at);
+		expect(both.salt).toBe(kept.salt);
+		expect(both.tombstones).toHaveLength(9);
+		expect(both.tombstones.at(-1)).toMatchObject({ at: at + 1 });
+	});
+
+	it("are handed over a page at a time, in the order they lapse, and not once they have", async () => {
+		const at = Date.now();
+		const first = await wiped(people(40));
+		const second = await wiped(people(30, 100));
+		await queue.complete([first], "{}", at, 8 * DAY);
+		await queue.complete([second], "{}", at + HOUR, 30 * DAY);
+		const all: TombstonePage["tombstones"] = [];
+		let pages = 0;
+		for (let after: TombstonePage["next"] = null; ;) {
+			const one = await page(after, at, 50);
+			pages++;
+			all.push(...one.tombstones);
+			if (one.next === null) break;
+			after = one.next;
+		}
+		expect(pages).toBe(5);
+		expect(all).toHaveLength(210);
+		expect(new Set(all.map((one) => one.hash)).size).toBe(210);
+		// The first erasure's, which lapse first, come first.
+		expect(all.slice(0, 120).every((one) => one.at === at)).toBe(true);
+		// Past its days a tombstone is handed to nobody, pruned yet or not: it matches nothing.
+		const later = await page(null, at + 8 * DAY);
+		expect(later.tombstones).toHaveLength(90);
+		expect(later.tombstones.every((one) => one.at === at + HOUR)).toBe(true);
+		expect((await page(null, at + HOUR + 30 * DAY)).tombstones).toEqual([]);
+	});
+
+	it("are deleted by the alarm once they have had their days, which comes back for the next", async () => {
+		const at = Date.now();
+		const soon = await wiped(people(2));
+		const later = await wiped(people(1, 50));
+		await queue.complete([soon], "{}", at, 1_000);
+		await queue.complete([later], "{}", at, DAY);
+		expect(await runInDurableObject(queue, (_object, state) => state.storage.getAlarm())).toBe(
+			at + 1_000,
+		);
+		await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(at + 1_000), { timeout: 5_000 });
+		await runDurableObjectAlarm(queue);
+		await runInDurableObject(queue, async (_object, state) => {
+			expect(
+				state.storage.sql.exec("SELECT count(*) AS n, min(until) AS until FROM tombstones").one(),
+			).toEqual({ n: 3, until: at + DAY });
+			expect(await state.storage.getAlarm()).toBe(at + DAY);
+		});
 	});
 });
 

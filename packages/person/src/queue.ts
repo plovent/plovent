@@ -19,6 +19,28 @@
  * are kept only as hashes, and only while a batch captured before the erasure
  * could still reach ingest (`erased`, below).
  *
+ * ## Tombstones
+ *
+ * A restore brings back what an erasure took out: a table rolled back a
+ * snapshot, or written back from the daily backup (docs/recovery.md), holds
+ * the person's rows again, and a queue that had forgotten whom it erased
+ * could not take them out a second time. So a request done leaves hashes,
+ * and nothing else: of each person id it erased by, and of the two keys made
+ * from one that a table keeps a person by instead (`tombstoneHashes`), each
+ * SHA-256 over a salt this object made at random and keeps, so a hash means
+ * nothing outside the deployment and none is an id. With them the time the
+ * request was done: what a restore can bring back arrived before it, and a
+ * visitor who came back after is a new person, whose rows are their own.
+ * `scripts/erase.py --reapply` reads them a page at a time (`tombstones`),
+ * with the salt, and deletes again every row whose own hash is one of them.
+ *
+ * They are kept as long as a restore could bring the rows back
+ * (`tombstoneDays`): the week of the tables' snapshot history, and, where
+ * the deployment keeps the daily backup, its copies' days and a day of R2's
+ * lifecycle, with a day to spare; then the alarm deletes them. About 80
+ * bytes a hash, three a person id: a person of three ids costs 0.7 KB, and
+ * a purge of 5,000 such people 3.6 MB, for those days.
+ *
  * A request's two lists — those person ids, the person's own and the one
  * each of their distinct ids would have had alone, and the hours their
  * events arrived in — are rows of their own (`erasure_ids`, `erasure_hours`),
@@ -71,9 +93,10 @@
  * moves them into their own tables.
  */
 
+import { createHash } from "node:crypto";
 import { retryable } from "cloudflare:durable-objects";
 import { DurableObject } from "cloudflare:workers";
-import { inParts, objectSql } from "@plovent/schema";
+import { inParts, objectSql, personKeyFor } from "@plovent/schema";
 import type { PersonDO } from "./do.ts";
 import { personCell } from "./pool.ts";
 
@@ -144,6 +167,62 @@ export const REHIDES_PER_TICK = 25;
  * these, and the queue drains over the nights after.
  */
 export const CLAIM_REQUESTS = 5_000;
+
+const DAY_MS = 86_400_000;
+
+/** Days the tables keep their snapshots, and so the files from before an erasure's rewrite: as provisioned. */
+const SNAPSHOT_DAYS = 7;
+
+/**
+ * How many days a done erasure's tombstones are kept: as long as a restore
+ * could bring its rows back. The tables' week of snapshots; where the
+ * deployment keeps the daily backup, `backupDays` its copies last
+ * (`BACKUP_RETENTION_DAYS`) and a day of R2's lifecycle after; and a day to
+ * spare. 8 without a backup, 30 with one kept its 21.
+ */
+export function tombstoneDays(backupDays: number | null): number {
+	return SNAPSHOT_DAYS + (backupDays === null ? 0 : backupDays + 1) + 1;
+}
+
+/**
+ * A person id's 30 hex digits that are its hash's: without the version
+ * digit and the variant's, which UUIDv5 sets over the SHA-1 it is made from.
+ * What a heatmap's point, which holds no person id, is matched by: the same
+ * digits of the same SHA-1, of its project and distinct id (`visitor_key`
+ * and `HEATMAP_KEY` in scripts/erase.py).
+ */
+export function visitorKeyFor(personId: string): string {
+	const digits = personId.replaceAll("-", "").toLowerCase();
+	return digits.slice(0, 12) + digits.slice(13, 16) + digits.slice(17);
+}
+
+/**
+ * A person id's tombstones: SHA-256, as hex, of the salt and then each of
+ * what a table keeps the person by: the id, its rollup key and its
+ * heatmaps' key. `scripts/erase.py --reapply` makes the same of a row.
+ */
+export function tombstoneHashes(salt: string, personId: string): string[] {
+	const id = personId.toLowerCase();
+	return [id, personKeyFor(id), visitorKeyFor(id)].map((value) =>
+		createHash("sha256")
+			.update(salt + value)
+			.digest("hex"),
+	);
+}
+
+/** Where a page of tombstones ended: the last one handed over. */
+export interface TombstoneCursor {
+	until: number;
+	hash: string;
+}
+
+/** A page of tombstones: each hash with when its erasure was done, and the salt they were made with. */
+export interface TombstonePage {
+	/** Null where none was ever made. */
+	salt: string | null;
+	tombstones: Array<{ hash: string; at: number }>;
+	next: TombstoneCursor | null;
+}
 
 /** What the queue's own work reaches: the person cells it wipes. */
 export interface ErasureQueueEnv {
@@ -385,6 +464,26 @@ export const MIGRATIONS: readonly QueueMigration[] = [
 				) WITHOUT ROWID`);
 		},
 	},
+	{
+		version: 6,
+		name: "tombstones",
+		// What a done erasure leaves, for a restore that brings its rows back:
+		// hashes, each with when it lapses and when its erasure was done, in the
+		// order they lapse, so the alarm deletes from the front; and the salt
+		// they are made with, one for the object.
+		apply(sql) {
+			sql.exec(`
+				CREATE TABLE IF NOT EXISTS tombstones (
+					until INTEGER NOT NULL,
+					hash  TEXT    NOT NULL,
+					at    INTEGER NOT NULL,
+					PRIMARY KEY (until, hash)
+				) WITHOUT ROWID`);
+			sql.exec(
+				"CREATE TABLE IF NOT EXISTS tombstone_salt (one INTEGER PRIMARY KEY CHECK (one = 1), salt TEXT NOT NULL)",
+			);
+		},
+	},
 ];
 
 /**
@@ -548,6 +647,8 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 		const now = Date.now();
 		this.rewipeDue(now);
 		sql.exec("DELETE FROM erased WHERE until <= ?", now);
+		// Tombstones past the days a restore could bring their rows back.
+		sql.exec("DELETE FROM tombstones WHERE until <= ?", now);
 		const oldest = sql
 			.exec<{ id: string; project: string | null }>(
 				`SELECT r.id, r.project FROM requests AS r WHERE r.completed_at IS NULL AND ${UNWIPED}
@@ -600,6 +701,7 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 				`SELECT min(at) AS at FROM (
 					SELECT min(rewipe_at) AS at FROM requests WHERE completed_at IS NULL
 					UNION ALL SELECT min(until) FROM erased
+					UNION ALL SELECT min(until) FROM tombstones
 				)`,
 			)
 			.one().at;
@@ -766,11 +868,19 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 	 * it to, its lists with it. Returns how many were outstanding — a report
 	 * for a request already completed changes nothing, and one whose objects
 	 * are still being wiped stays outstanding, as no batch should have it.
+	 * What each erased by is kept as tombstones for `keepMs`, hashes alone
+	 * (`tombstoneDays`: the tables' week of snapshots unless said), for a
+	 * restore that brings its rows back; nothing of one not done here.
 	 */
-	async complete(ids: string[], report: string, now: number): Promise<number> {
+	async complete(
+		ids: string[],
+		report: string,
+		now: number,
+		keepMs = tombstoneDays(null) * DAY_MS,
+	): Promise<number> {
 		this.ensureSchema();
 		const sql = this.sql;
-		return this.ctx.storage.transactionSync(() => {
+		const completed = this.ctx.storage.transactionSync(() => {
 			let completed = 0;
 			for (const id of ids) {
 				const changed = sql.exec(
@@ -782,12 +892,85 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 				).rowsWritten;
 				if (changed === 0) continue;
 				completed++;
+				// Before it forgets whom it was for.
+				if (keepMs > 0) this.entomb(id, now, now + keepMs);
 				sql.exec("DELETE FROM erasure_ids WHERE request = ?", id);
 				sql.exec("DELETE FROM erasure_hours WHERE request = ?", id);
 				sql.exec("DELETE FROM erasure_distinct_ids WHERE request = ?", id);
 			}
 			return completed;
 		});
+		// The alarm comes back for them once they have had their days.
+		if (completed > 0 && keepMs > 0) await this.wake(now + keepMs);
+		return completed;
+	}
+
+	/** A request's person ids as tombstones, done at `at` and kept until `until`: a part a statement. */
+	private entomb(request: string, at: number, until: number): void {
+		const sql = this.sql;
+		const salt = this.salt();
+		const hashes = sql
+			.exec<{ person_id: string }>("SELECT person_id FROM erasure_ids WHERE request = ?", request)
+			.toArray()
+			.flatMap((row) => tombstoneHashes(salt, row.person_id));
+		for (const part of inParts(hashes, 2)) {
+			sql.exec(
+				`INSERT OR IGNORE INTO tombstones (until, at, hash)
+				 SELECT ?, ?, column1 FROM (VALUES ${part.map(() => "(?)").join(", ")})`,
+				until,
+				at,
+				...part,
+			);
+		}
+	}
+
+	/** The salt tombstones are made with: 256 random bits, made once and kept. */
+	private salt(): string {
+		const kept = this.keptSalt();
+		if (kept !== null) return kept;
+		const made = [...crypto.getRandomValues(new Uint8Array(32))]
+			.map((byte) => byte.toString(16).padStart(2, "0"))
+			.join("");
+		this.sql.exec("INSERT INTO tombstone_salt (one, salt) VALUES (1, ?)", made);
+		return made;
+	}
+
+	private keptSalt(): string | null {
+		return (
+			this.sql.exec<{ salt: string }>("SELECT salt FROM tombstone_salt").toArray()[0]?.salt ?? null
+		);
+	}
+
+	/**
+	 * A page of the tombstones not lapsed at `now`, past `after`, in the order
+	 * they lapse, with the salt they were made with: what
+	 * `scripts/erase.py --reapply` matches rows by. Hashes, and nobody's id.
+	 */
+	async tombstones(
+		after: TombstoneCursor | null,
+		now: number,
+		limit = ERASURE_PAGE,
+	): Promise<TombstonePage> {
+		this.ensureSchema();
+		const size = Math.min(ERASURE_PAGE, Math.max(1, Math.floor(limit)));
+		const rows = this.sql
+			.exec<{ until: number; hash: string; at: number }>(
+				`SELECT until, hash, at FROM tombstones
+				 WHERE until > ? AND (until > ? OR (until = ? AND hash > ?))
+				 ORDER BY until, hash LIMIT ?`,
+				now,
+				after?.until ?? -1,
+				after?.until ?? -1,
+				after?.hash ?? "",
+				size,
+			)
+			.toArray();
+		const last = rows.at(-1);
+		return {
+			salt: this.keptSalt(),
+			tombstones: rows.map((row) => ({ hash: row.hash, at: row.at })),
+			next: rows.length === size && last ? { until: last.until, hash: last.hash } : null,
+		};
 	}
 
 	/**
@@ -984,6 +1167,7 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 			this.prototype.hoursOf,
 			this.prototype.distinctIdsOf,
 			this.prototype.projectOf,
+			this.prototype.tombstones,
 			this.prototype.batchIds,
 			this.prototype.summary,
 		);

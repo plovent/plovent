@@ -98,5 +98,9 @@ export {
 	type ErasureSummary,
 	WIPE_PAGE,
 	type Wiping,
+	tombstoneDays,
+	tombstoneHashes,
+	type TombstonePage,
+	visitorKeyFor,
 } from "./queue.ts";
 export { Allowance, CACHE_CALLS, SUBREQUESTS } from "./subrequests.ts";

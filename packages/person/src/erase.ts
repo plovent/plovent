@@ -47,6 +47,17 @@
  * before (`erased.ts`), and the queue wipes their objects again a few
  * minutes on, for a batch ingested before its isolate read the marks.
  *
+ * ## After a restore
+ *
+ * A restore of the tables brings back what an erasure took out of them. A
+ * request done leaves tombstones in the queue, hashes of the ids it erased
+ * by and nothing that names anyone (`queue.ts`), for as long as a restore
+ * could (`tombstoneFor`); `POST .../erase/tombstones` hands them over a page
+ * at a time, with their salt, and `scripts/erase.py --reapply` deletes
+ * again every row one of them matches. The person's cells are not found by
+ * them: a restored pool of cells is erased again by distinct id
+ * (docs/recovery.md §1, §3).
+ *
  * ## However many ids
  *
  * One request may make 10,000 subrequests (`subrequests.ts`), and a wipe is
@@ -116,6 +127,7 @@ const CLAIM_PATHS: ReadonlySet<string> = new Set(["/_plovent/erase/claim"]);
 const IDS_PATHS: ReadonlySet<string> = new Set(["/_plovent/erase/ids"]);
 const DONE_PATHS: ReadonlySet<string> = new Set(["/_plovent/erase/done"]);
 const RELEASE_PATHS: ReadonlySet<string> = new Set(["/_plovent/erase/release"]);
+const TOMBSTONE_PATHS: ReadonlySet<string> = new Set(["/_plovent/erase/tombstones"]);
 
 export interface ErasureEnv {
 	PERSON?: DurableObjectNamespace<PersonDO>;
@@ -183,6 +195,13 @@ export interface ErasureOptions {
 	 * Needs `ERASURE_QUEUE`, which keeps the marks.
 	 */
 	erasedFor?: number;
+	/**
+	 * How long, in milliseconds, a done erasure's tombstones are kept: as long
+	 * as a restore could bring its rows back, which the deployment's backup
+	 * decides (`tombstoneDays`). The queue's own, the tables' snapshot history
+	 * and a day, unless set.
+	 */
+	tombstoneFor?: number;
 	/** Objects the route wipes itself: `WIPE_INLINE` unless set, as tests set fewer. */
 	wipe?: number;
 }
@@ -421,8 +440,10 @@ export async function erasureStatus(
  * everything outstanding, each request with how many person ids it holds, or
  * only the projects' its body names, `{"projects": [...]}`; `ids` those ids,
  * a page at a time; `done` records what it did; `release` gives back the
- * claim of a batch that failed. Erasing, its status and starting the job are
- * `/v0`'s (API.md §7.4–7.5). Null for any other path.
+ * claim of a batch that failed; `tombstones` a page of what done erasures
+ * left, hashes and their salt, for `scripts/erase.py --reapply` after a
+ * restore. Erasing, its status and starting the job are `/v0`'s (API.md
+ * §7.4–7.5). Null for any other path.
  */
 export async function handleErasure(
 	request: Request,
@@ -434,7 +455,8 @@ export async function handleErasure(
 	const paging = IDS_PATHS.has(path);
 	const finishing = DONE_PATHS.has(path);
 	const releasing = RELEASE_PATHS.has(path);
-	if (!claiming && !paging && !finishing && !releasing) return null;
+	const entombed = TOMBSTONE_PATHS.has(path);
+	if (!claiming && !paging && !finishing && !releasing && !entombed) return null;
 	const { ERASURE_TOKEN, ERASURE_QUEUE } = env;
 	if (!ERASURE_TOKEN || !ERASURE_QUEUE) return new Response("Not found", { status: 404 });
 	if (!authorized(request, ERASURE_TOKEN)) return json({ error: "unauthorized" }, 401);
@@ -444,6 +466,7 @@ export async function handleErasure(
 	if (claiming) return claimFor(request, queue, now);
 	if (paging) return batchPage(request, queue);
 	if (releasing) return release(request, queue);
+	if (entombed) return tombstonePage(request, queue, now);
 	return finish(request, queue, now, options);
 }
 
@@ -481,6 +504,35 @@ async function claimFor(
 		);
 	}
 	return json(await queue.claim(now, (projects as string[] | null | undefined) ?? null));
+}
+
+/**
+ * A page of the tombstones done erasures left, not lapsed: `{"after"}`, the
+ * `next` of the page before or null for the first. Answers the salt they
+ * were made with, each hash with when its erasure was done, and `next`,
+ * null once they are all handed over. Nothing in it names anyone.
+ */
+async function tombstonePage(
+	request: Request,
+	queue: DurableObjectStub<ErasureDO>,
+	now: number,
+): Promise<Response> {
+	const body = await bodyOf(request);
+	if (body === undefined) return json({ error: "body is not JSON" }, 400);
+	const { after } = (body ?? {}) as { after?: unknown };
+	const cursor = after as { until?: unknown; hash?: unknown } | null | undefined;
+	if (
+		cursor !== undefined &&
+		cursor !== null &&
+		!(typeof cursor.until === "number" && typeof cursor.hash === "string")
+	) {
+		return json({ error: "`after` must be the `next` of the page before, or null" }, 400);
+	}
+	const page = await queue.tombstones(
+		cursor ? { until: cursor.until as number, hash: cursor.hash as string } : null,
+		now,
+	);
+	return json({ salt: page.salt, tombstones: page.tombstones, next: page.next });
 }
 
 /** The claim of a batch that failed, given back: `{"batch"}`, as the claim named it. */
@@ -851,5 +903,6 @@ async function finish(
 			await recountSafely(options, hours);
 		}
 	}
-	return json({ completed: await queue.complete(requests, text, now) });
+	// Done, each leaves its tombstones: hashes of what it erased by, for a restore to be undone by.
+	return json({ completed: await queue.complete(requests, text, now, options.tombstoneFor) });
 }

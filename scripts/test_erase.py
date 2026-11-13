@@ -35,11 +35,17 @@ than it claimed has nobody erased and nothing reported, and a run that fails
 gives its claim back for the next. A deployment that never made a parked
 product's tables, as the test deployment never made `person_distinct_ids`
 or `person_event_revenue`, has the rest erased and reported, and a run for
-some projects claims theirs alone.
+some projects claims theirs alone. And a restore: the tables put back as
+they were before an erasure that has since been done, and `--reapply`, by
+the tombstones the queue kept of it, hashes alone, takes the erased people's
+rows out again, recordings' rows and heatmap points among them, leaves
+everyone else's and what a visitor who came back sent since, finds nothing a
+second time, and does nothing once the tombstones have had their days.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import http.server
 import json
 import sys
@@ -346,6 +352,10 @@ class Queue(http.server.BaseHTTPRequestHandler):
     short = False
     # The `/done` call, counted from 1, the Worker fails to answer: none unless set.
     done_fails_at: ClassVar[int | None] = None
+    # What done erasures left, as `ErasureDO.tombstones` pages them: hashes, and their salt.
+    salt = "5a" * 32
+    tombstones: ClassVar[list[dict]] = []
+    tombstone_page = 4
     token = "queue-secret"
 
     @staticmethod
@@ -372,6 +382,14 @@ class Queue(http.server.BaseHTTPRequestHandler):
         if path.endswith("/release"):
             assert body["batch"] == "batch-1", body
             return {"released": len(Queue.requests)}
+        if path.endswith("/tombstones"):
+            start = 0 if body["after"] is None else body["after"]["until"]
+            end = start + Queue.tombstone_page
+            return {
+                "salt": Queue.salt if Queue.tombstones else None,
+                "tombstones": Queue.tombstones[start:end],
+                "next": {"until": end, "hash": ""} if end < len(Queue.tombstones) else None,
+            }
         return {"completed": len(body["ids"])}
 
     def do_POST(self) -> None:
@@ -661,6 +679,66 @@ def main() -> int:
         )
         Queue.done_fails_at = None
         erase.DONE_CHUNK = chunk
+
+        # A restore past an erasure that was done. The queue forgot whom it
+        # erased; it kept their tombstones, a hash of each id and of the two keys
+        # made from one, with when the erasure was done: after the fixture's days.
+        done_at = dt.datetime(2026, 9, 22, 3, 20, tzinfo=dt.UTC)
+        Queue.tombstones = [
+            {"hash": erase.tombstone_hash(Queue.salt, value), "at": int(done_at.timestamp() * 1000)}
+            for person in ERASED
+            for value in (person, KEY[person], erase.visitor_key(person))
+        ]
+        reapply = [*argv[:-4], "--reapply", url, "--queue-token-file", str(queue_file)]
+        # The tables as they were before it, everyone's rows back; and since it
+        # was done, a visitor back under an erased id: a new person, by the rule.
+        fill("copy-on-write", spark)
+        insert(spark, NS, "events", [event_row("e-back", ANON, "$pageview", "2026-09-23", 9)])
+        insert(spark, NS, "heatmaps", [heatmap_row("p", "anon-1", "2026-09-23", 9)])
+        Queue.calls = []
+        sys.argv = reapply
+        check("the erasures done lately applied again to restored tables", erase.main(), 0)
+        check(
+            "by the queue's tombstones, read a page at a time",
+            [path.rsplit("/", 1)[1] for path, _ in Queue.calls],
+            ["tombstones"] * 3,
+        )
+        restored = expected_after()
+        restored["events"] = sorted([*restored["events"], ANON])
+        restored["heatmaps"] = sorted([*restored["heatmaps"], "p/anon-1"])
+        check(
+            "the erased gone again from every table, everyone else's rows and what came since untouched",
+            everyone(spark),
+            restored,
+        )
+        check(
+            "their recordings' rows and console lines with them, whose blocks no restore brings back",
+            recordings(spark),
+            [["k3"], ["k3"]],
+        )
+        code, report = erase.reapply(spark, NS, Queue.salt, Queue.tombstones, False)
+        check(
+            "a second run finds nothing, and changes nothing",
+            (code, set(report["rows"].values()), everyone(spark)),
+            (0, {0}, restored),
+        )
+        # Over merge-on-read tables too: gone from the files, the deletes it wrote retired.
+        fill("merge-on-read", spark)
+        check("applied again over merge-on-read tables", erase.main(), 0)
+        check("gone from every table's live files", everyone(spark), expected_after())
+        check("and no delete file left", delete_files(spark), 0)
+        # Past their days the queue hands no tombstone over, and nothing is matched:
+        # a restore that late brings the rows back, as the runbook says.
+        fill("copy-on-write", spark)
+        whole = everyone(spark)
+        kept = Queue.tombstones
+        Queue.tombstones = []
+        check("a run once the tombstones have had their days does nothing", erase.main(), 0)
+        check("and nothing is taken out", everyone(spark), whole)
+        # Nor by another deployment's salt: the hashes mean nothing outside the one that made them.
+        code, report = erase.reapply(spark, NS, "6b" * 32, kept, False)
+        check("another salt's hashes match nothing", (code, set(report["rows"].values())), (0, {0}))
+        sys.argv = argv
 
         # A run that could not erase everyone reports nothing, and gives its
         # claim back: the next run takes it at once, not when the lease lapses.

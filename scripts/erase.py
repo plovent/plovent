@@ -17,6 +17,11 @@ Erases people from plovent's Iceberg tables: every table keyed by a person.
     uv run scripts/erase.py --account <id> --bucket <bucket> \\
         --token-file infra/.catalog-token --person-id <uuid> [--person-id ...] [--dry-run]
 
+    # By hand, after a restore: every erasure done lately, applied again.
+    uv run scripts/erase.py --account <id> --bucket <bucket> \\
+        --token-file infra/.catalog-token \\
+        --reapply https://<worker>/_plovent/erase --queue-token-file <erasure token> [--dry-run]
+
 Needs a JVM (Java 17 or 21). Run it with `--dry-run` first: it says what it
 would erase, table by table, and changes nothing.
 
@@ -137,6 +142,27 @@ snapshot, every delete file in it is removed from the table, and expiration
 then takes them out of R2 with everything else. A partition where something
 was hidden again meanwhile keeps its deletes for the next run.
 
+## After a restore: `--reapply`
+
+A table rolled back a snapshot, or written back from the daily backup
+(docs/recovery.md), holds again the rows of everyone erased since the point
+it went back to, and the queue forgot who they were when their erasure was
+done. What it kept is their tombstones: SHA-256, over a salt of its own, of
+each person id it erased by and of the rollup's and the heatmaps' keys made
+from one (`tombstoneHashes` in packages/person/src/queue.ts), each with when
+its erasure was done, for as long as a restore could bring the rows back.
+`--reapply` reads them from the Worker a page at a time, with the salt, and
+deletes from every table the rows whose own hash, made the same way of the
+column the table keeps a person by, is one of them — recordings' rows and
+console lines too, whose blocks the erasure deleted and no restore brings
+back — then rewrites what it hid out of the files, as an erasure does.
+
+Only what arrived before its erasure was done: nothing an erasure took out
+arrived after, and a visitor who came back since is a new person under the
+same id, whose rows stay. So a run where nothing was restored finds nothing,
+and a second run after one that did finds nothing more. It names nobody and
+can name nobody: it never holds an id, only whether a row's hash is kept.
+
 ## Where it runs
 
 `containers/daily/` packs this, and `compact_rollup.py` after it, with a JVM
@@ -157,7 +183,9 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
+import re
 import sys
 import time
 import urllib.request
@@ -268,6 +296,124 @@ def where(table: str) -> str:
     if table == "heatmaps":
         return f"{HEATMAP_KEY} IN (SELECT visitor_key FROM {ERASED})"
     return f"id IN {ids}"
+
+
+# The tombstones a `--reapply` matches rows by, as a view: each hash, and when its erasure was done.
+TOMBSTONES = "tombstones"
+
+# What `--reapply` reaches: each table's columns that keep a person, as SQL,
+# and the column that says when the row's data arrived — the events' own
+# arrival for what is made from them, however late the row was written, as
+# expire_signals.py reads them.
+REAPPLIED = {
+    "events": (("person_id",), "__ingest_ts"),
+    "person_event_daily": (("person_key",), "slice"),
+    "person_event_first": (("person_id",), "ingested_at"),
+    "person_overrides": (("person_id", "from_person_id"), "__ingest_ts"),
+    "person_distinct_ids": (("person_id",), "__ingest_ts"),
+    "persons": (("id",), "__ingest_ts"),
+    "person_event_revenue": (("person_id",), "ingested_at"),
+    "heatmaps": ((HEATMAP_KEY,), "__ingest_ts"),
+    "session_replay_events": (("person_id",), "__ingest_ts"),
+    "console_logs": (("person_id",), "__ingest_ts"),
+}
+
+
+def tombstone_hash(salt: str, value: str) -> str:
+    """`tombstoneHashes` in packages/person/src/queue.ts: SHA-256 of the salt and then the value, as hex."""
+    return hashlib.sha256((salt + value).encode()).hexdigest()
+
+
+# The TypeScript implementation's own test vector (queue.test.ts): made
+# differently here, a row's hash would be nobody's tombstone.
+assert (
+    tombstone_hash("5a" * 32, "246f7a43-5507-564f-b687-793ee3c2dd79")
+    == "2847fcb0ec80273cbc07aa1e87b79df62f0c4626ce4954b6453ebb992410a6f1"
+)
+
+
+def entombed(table: str, salt: str) -> str:
+    """The rows of `table` a tombstone in `TOMBSTONES` matches, of those that arrived by when its erasure was done."""
+    columns, arrived = REAPPLIED[table]
+    return " OR ".join(
+        f"EXISTS (SELECT 1 FROM {TOMBSTONES} WHERE tomb_hash = sha2(concat('{salt}', {column}), 256) "
+        f"AND {arrived} <= tomb_at)"
+        for column in columns
+    )
+
+
+def count_entombed(spark, namespace: str, table: str, salt: str) -> tuple[int, int]:
+    """The rows a tombstone matches still in the table's live files: (visible, hidden by a delete file)."""
+    row = spark.sql(
+        f"SELECT count_if(NOT _deleted) AS visible, count_if(_deleted) AS hidden "
+        f"FROM r2.{namespace}.{table} WHERE {entombed(table, salt)}"
+    ).collect()[0]
+    return row["visible"] or 0, row["hidden"] or 0
+
+
+def tombstones_of(queue: str, token: str) -> tuple[str | None, list[dict]]:
+    """Every tombstone the queue keeps, a page at a time, and the salt they were made with."""
+    salt: str | None = None
+    found: list[dict] = []
+    after = None
+    while True:
+        page = queue_call(queue + "/tombstones", token, {"after": after})
+        if page["salt"] is not None and salt not in (None, page["salt"]):
+            raise RuntimeError("the queue's salt changed between its pages")
+        salt = page["salt"] or salt
+        found.extend(page["tombstones"])
+        after = page["next"]
+        if after is None:
+            return salt, found
+
+
+def reapply(spark, ns: str, salt: str, tombstones: list[dict], dry_run: bool) -> tuple[int, dict]:
+    """
+    Deletes again, from every table there is, the rows these tombstones
+    match. Returns an exit code and what it found, in counts.
+    """
+    spark.createDataFrame(
+        [
+            (t["hash"], dt.datetime.fromtimestamp(t["at"] / 1000, dt.UTC).replace(tzinfo=None))
+            for t in tombstones
+        ],
+        "tomb_hash STRING, tomb_at TIMESTAMP_NTZ",
+    ).createOrReplaceTempView(TOMBSTONES)
+    tables = present(spark, ns, tuple(REAPPLIED))
+    before = {table: count_entombed(spark, ns, table, salt) for table in tables}
+    report = {
+        "tombstones": len(tombstones),
+        "rows": {t: sum(n) for t, n in before.items()},
+        "rewritten_files": 0,
+        "delete_files_retired": 0,
+    }
+    for table in tables:
+        visible, hidden = before[table]
+        print(
+            f"{table:22} {visible + hidden:>9} rows an erasure had taken out are back in its files"
+        )
+    if not any(report["rows"].values()):
+        print("nothing an erasure took out is back: nothing to re-apply")
+        return 0, report
+    if dry_run:
+        print("dry run: nothing changed")
+        return 0, report
+    for table in tables:
+        visible, hidden = before[table]
+        if visible > 0:
+            spark.sql(f"DELETE FROM r2.{ns}.{table} WHERE {entombed(table, salt)}")
+        if visible + hidden > 0:
+            done = rewrite_hidden(spark, ns, table)
+            report["rewritten_files"] += done["rewritten_files"]
+            report["delete_files_retired"] += done["delete_files_retired"]
+    after = {table: sum(count_entombed(spark, ns, table, salt)) for table in tables}
+    left = {table: n for table, n in after.items() if n}
+    if left:
+        print(f"STILL IN THE FILES: {left}", file=sys.stderr)
+        return 1, report
+    print("gone again from every table's live files. The files from before leave R2")
+    print("when snapshot expiration next runs; until then they are reachable by time travel.")
+    return 0, report
 
 
 def present(spark, namespace: str, tables: tuple[str, ...] = TABLES) -> tuple[str, ...]:
@@ -639,7 +785,13 @@ def main() -> int:
     who = parser.add_mutually_exclusive_group(required=True)
     who.add_argument("--person-id", action="append", dest="ids")
     who.add_argument("--queue", help="The Worker's /_plovent/erase, to drain its queue")
-    parser.add_argument("--queue-token-file", help="ERASURE_TOKEN, for --queue")
+    who.add_argument(
+        "--reapply",
+        metavar="QUEUE",
+        help="After a restore: the Worker's /_plovent/erase, whose tombstones of the erasures "
+        "done lately are applied again to every table",
+    )
+    parser.add_argument("--queue-token-file", help="ERASURE_TOKEN, for --queue and --reapply")
     parser.add_argument(
         "--projects",
         help="With --queue, these projects' erasures alone, comma-separated: a run a token on "
@@ -649,6 +801,32 @@ def main() -> int:
         "--dry-run", action="store_true", help="Say what would be erased; change nothing"
     )
     args = parser.parse_args()
+
+    if args.reapply:
+        if not args.queue_token_file:
+            print("--reapply needs --queue-token-file", file=sys.stderr)
+            return 2
+        try:
+            salt, tombstones = tombstones_of(
+                args.reapply.rstrip("/"), Path(args.queue_token_file).read_text().strip()
+            )
+        except Exception as error:  # noqa: BLE001 — any failure to reach the queue ends the run
+            print(f"could not read the queue's tombstones: {error}", file=sys.stderr)
+            return 3
+        if not tombstones or salt is None:
+            print("the queue keeps no tombstone: no erasure done lately to re-apply")
+            return 0
+        # Written into SQL below: nothing but hashes of the shape the queue makes.
+        hexes = re.compile(r"^[0-9a-f]{64}$")
+        if not hexes.match(salt) or not all(hexes.match(t["hash"]) for t in tombstones):
+            print("the queue handed over what is not a salt and its hashes", file=sys.stderr)
+            return 2
+        print(f"queue: {len(tombstones)} tombstones of erasures done lately")
+        spark = session(
+            args.account, args.bucket, Path(args.token_file).read_text().strip(), "plovent-reapply"
+        )
+        code, _ = reapply(spark, args.namespace, salt, tombstones, args.dry_run)
+        return code
 
     claimed: list[dict] = []
     batch = ""
