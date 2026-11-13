@@ -35,7 +35,7 @@ Three things make it buildable now: Cloudflare has the whole stack in one reques
 - **The configured file roll is 300 seconds.** The documented Iceberg sink minimum is 60 seconds; the five-minute choice reduces file count and associated costs.
 - **Dashboard answers use five-minute caching and rounded query horizons.** Commit timing, refresh behavior and late-arrival indexing also affect observed freshness; these settings must be considered together.
 
-Five minutes is a design setting, not a guaranteed end-to-end upper bound. [ROADMAP.md](ROADMAP.md#freshness-has-two-paths) proposes a separate arrival-triggered path for urgent errors/live reactions while retaining batched history; that path is planned. [The latency comparison](research/platform-roadmap-evidence-2026-10-07.md#4-freshness-and-the-proposed-urgent-path) separates SDK batching, ingestion, query freshness and alerts, and [performance.md](research/performance.md) preserves the architecture measurements and models.
+Five minutes is a design setting, not a guaranteed end-to-end upper bound. [ROADMAP.md](ROADMAP.md#freshness-has-two-paths) describes the separate arrival-triggered path beside batched history: built for urgent errors (2026-11-07, API.md §5.22), planned for other live reactions. [The latency comparison](research/platform-roadmap-evidence-2026-10-07.md#4-freshness-and-the-proposed-urgent-path) separates SDK batching, ingestion, query freshness and alerts, and [performance.md](research/performance.md) preserves the architecture measurements and models.
 
 ## Repo layout
 
@@ -137,7 +137,8 @@ claude mcp add --transport http plovent https://<host>/v0/mcp --header "Authoriz
 
 It lasts 90 days. Or, with the auth Worker deployed, leave out the header,
 and the client signs a person in through it (OAuth): with an account (made
-at `<auth host>/setup` with a token holding `token:write`), a passkey,
+at `<auth host>/setup` with a token holding `token:write` and each scope
+it gives), a passkey,
 Cloudflare Access (`scripts/setup-access.ts`) or an API token; the consent
 page ticks the `agent` template. The deployment serves Plovent's skills
 (`packages/skills/skills`) over MCP's Skills extension and the `skills`,
@@ -274,8 +275,12 @@ pnpm --filter @plovent/auth exec wrangler d1 migrations apply my-plovent-auth --
 pnpm --filter @plovent/edge-self run deploy:direct
 pnpm --filter @plovent/auth run deploy:direct
 pnpm check:deployment --quick --wait 180 --url https://my-plovent.<sub>.workers.dev
-pnpm check:deployment --quick --wait 180 --auth --url https://my-plovent-auth.<sub>.workers.dev
+pnpm check:deployment --quick --wait 180 --auth --url https://my-plovent.<sub>.workers.dev
 ```
+
+The second asks the auth Worker where people reach it, the deployment's own
+address unless step 3 gave it another (`--auth-url`): its own workers.dev
+host only redirects there.
 
 **7. Tokens.** Issue yourself one with `ADMIN_TOKEN`, on the `admin`
 template, and use that; put `ADMIN_TOKEN` away. An agent's is on the

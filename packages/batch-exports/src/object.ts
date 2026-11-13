@@ -552,6 +552,7 @@ export class BatchExportsDO<
 	// `deleteIntegration`, gone either way. Not what logs, cancels, finishes,
 	// makes a new id or answers a second delete as not found.
 	static {
+		/* oxlint-disable typescript/unbound-method -- retryable() is given the methods themselves and calls none of them */
 		retryable(
 			this.prototype.list,
 			this.prototype.get,
@@ -569,6 +570,7 @@ export class BatchExportsDO<
 			this.prototype.integrationNameTaken,
 			this.prototype.deleteIntegration,
 		);
+		/* oxlint-enable typescript/unbound-method */
 	}
 }
 

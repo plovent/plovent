@@ -932,7 +932,9 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
   budget or as a bot's (§4.9), each of which cost a Worker all the same, and is counted once,
   where it was dropped, at capture or in ingest; counted
   in its usage object (`USAGE`), which each isolate adds to at most every
-  ten seconds, off the response path, hearing the day's total back. So it
+  ten seconds, off the response path, hearing the day's total back; one
+  that has added nothing in that time, as an isolate that only hands
+  batches to the queue has not, asks it the total instead. So it
   holds to within seconds of traffic, not exactly: a request is held to it
   when it is answered, its events counted when the ingest queue's consumer
   stores them, a few seconds later (ARCHITECTURE.md §2). Its default is generous
@@ -1088,9 +1090,12 @@ deletes each of its events once that many whole days have passed since the
 day it arrived, in UTC, and with them what was made from them — their rows in
 `person_event_daily`, `person_event_first`, `person_event_revenue` and
 `event_counts_15m`, each by when its events arrived, however late it was
-written — so no question finds them past it. Where every project keeps them
-the same days, whole days of arrival go and no file is rewritten; else each
-project's own. People's profiles are never expired so: a person stays until
+written — so no question finds them past it. Always each project's own, by
+name: a project the deployment no longer lists, dropped from `PROJECTS` by
+mistake or for a while, keeps its history, as one never given days does. No
+file is rewritten where its bounds say every row in it is a named project's
+past its days, as every file of a deployment of one project does. People's
+profiles are never expired so: a person stays until
 deleted or erased. An operator's setting, not the API's, as deleting is not
 undone; the privacy notice says it (§5.46) **[built]**.
 
@@ -1529,7 +1534,7 @@ definitions.ts`, its ninth migration).
 - **Hidden ones are listed** unless `exclude_hidden=true`, marked
   `hidden: true`, as PostHog's API lists them. **The MCP tools leave them
   out:** `event_names` and `property_names` send `exclude_hidden=true` unless
-  the model says otherwise, as PostHog's pickers do. Decided by the user.
+  the model says otherwise, as PostHog's pickers do.
 - **A hidden event property's values are none** (§4.4). Questions are not
   changed: a hidden name can still be asked about. PostHog's MCP says the
   same of hiding: it "hides it from the UI while preserving historical
@@ -1544,8 +1549,8 @@ definitions.ts`, its ninth migration).
   forgets one: `DELETE` is the API's. Each says to set `verified` only
   where a person vouched for it.
 
-**A stored type changes discovery, not counts.** Decided by the user, on
-purpose different from PostHog.
+**A stored type changes discovery, not counts.** On purpose different from
+PostHog.
 - In PostHog a property's type is the one edit that changes what queries
   count: HogQL casts a typed property on every read
   (`posthog/hogql/transforms/property_types.py`).
@@ -1809,14 +1814,24 @@ it.
   weeks, and a whole number from 1 to 90, anything else refused (the cron's
   `cron:dead_letters` heartbeat failing, its log saying why); the answer's
   `days` says what is in effect. The bucket's `ingest-dead` lifecycle rule
-  deletes any left at 90, should the cron stop. Erasing a person (§7.4) takes
-  their events out of every one kept, and drops those of any sent again.
+  deletes any left at 90, should the cron stop, and `ingest-spill` an event
+  too big for a queue message at 15: `infra/provision.sh` puts both on, as
+  the installer does, and `infra/verify.sh` fails without them, saying the
+  command for a bucket made before. Erasing a person (§7.4) takes
+  their events out of every one kept, and drops those of any sent again; a
+  batch that dies after their erasure is kept without their events from
+  before it, and not at all where it held nothing else.
   Each is also an ingestion warning in its project (§4.7). A problem while
   any are kept. Null without the ingest queue and bucket.
   **[built]**
 - **`version`**, the Worker version that answered, from its version
   metadata binding: what `scripts/deploy.ts` checks a version by before it
-  takes traffic.
+  takes traffic. `GET /_plovent/version` says the same to anyone, `{"id"}`
+  and the header `x-plovent-version`, as the auth Worker's OAuth metadata
+  does in that header: until a deploy has reached a location the version
+  before it answers there, so the deploy's checks ask first which version
+  answered, of either Worker, with a token or without. An id opens nothing
+  **[built]**.
 - **The hourly check.** At a quarter past each hour the cron asks the same,
   over the last whole hour's drops, and logs each problem as an error,
   `health: <code> <subject>`, its detail after: Workers Issues, on in both
@@ -1828,7 +1843,16 @@ it.
   heartbeat with it; the cron sets that alarm again should it stop. A cron
   that never fired at all is late too, the allowance after anything first
   beat. The daily job's failure is an error in the log as it ends, too.
-- **Problems' codes:** `late`, `daily_job_failed`, `erasure_waiting`,
+- **A daily job that does not run.** Its start is expected from the cron's
+  first run, so one that has never started — `ERASURE_TOKEN`,
+  `R2_CATALOG_TOKEN` or its container missing — is `late` a day and two
+  hours on rather than never; and the hour the cron could not start it is
+  an error in the log and `daily_job_not_started`, with why, until it
+  starts. A run that started and was never seen to end, 45 minutes on (its
+  half hour's cap and a quarter's grace), is `daily_job_unfinished`
+  **[built]**.
+- **Problems' codes:** `late`, `daily_job_failed`, `daily_job_not_started`,
+  `daily_job_unfinished`, `erasure_waiting`,
   `rows_dropped` (its subject the pipeline), `dropped_rows_unread` (the
   analytics API refused or did not answer), `dead_letters` (its subject
   `ingest`), and `unreadable` (an object did not answer). Any makes the
@@ -1918,7 +1942,9 @@ filter. Since 2026-11-04 (`@plovent/edge`'s `bots.ts`).
   out none; `off`, or false, reads no event.
 - **Certain**, left out at `drop`, from a browser's library only (`$lib`
   `web`, `js`, `posthog-js` or `plovent-browser`): a user agent, the
-  event's `$raw_user_agent` or else its request's, that names a crawler, a
+  event's `$raw_user_agent` or else its request's (either read as a client
+  sends one, a longer one cut as posthog-js cuts it: its first 997
+  characters and `...`), that names a crawler, a
   link preview, an SEO tool, a monitor or an archiver (`ua_bot`), an AI
   company's crawler or an assistant's fetcher (`ua_ai_agent`), an
   automated browser (`ua_automation`) or an HTTP library (`ua_http_client`);
@@ -5079,8 +5105,11 @@ shard, and only when it reaches the threshold.
   a map fetched from its script's URL, since any script on the page,
   anyone's, can publish a map at its URL: resolving is not owning. A
   third party's own chunk ids, uploaded to its own project, are not this
-  project's. Asked only of an exception that sent an event, one cached
-  lookup a chunk id a batch.
+  project's. Nor a stack sent already resolved, whatever its frames say
+  of themselves (since 2026-11-12): only frames the deployment resolved
+  from a raw stack count, as anyone holding the project's public token
+  may send the rest. Asked only of an exception that sent an event, one
+  cached lookup a chunk id a batch.
 - **Each is an internal event** (§5.25), PostHog's: its `distinct_id` the
   issue's id, and the issue's `name`, `description`, `issue_description`,
   `first_seen`, `severity` and `fingerprint`, with the exception's
@@ -5115,6 +5144,12 @@ shard, and only when it reaches the threshold.
   says `exception_props_lost: true`, so a destination filtering on the
   exception does not hear it. It carries no Worker's occurrences, and an
   issue-created one whose Worker never asked the budget goes uncharged.
+  So does one made while the project's object could not be asked its
+  budget (since 2026-11-12): it is not said then, nor let go, but said by
+  its shard a minute on, up to 100 an hour a Worker isolate, the rest let
+  go as ones the budget refuses are. The queue's consumer hands a shard's
+  notice to the destinations, and where that fails tries again after half
+  a minute, doubling, never at once.
   Its `uuid` is the same however often it is sent, so a destination
   that hears one twice, a send whose word was lost and then the shard's,
   can tell. A shard whose notice has waited an hour has a heartbeat in
@@ -5211,7 +5246,8 @@ shard, and only when it reaches the threshold.
   characters of the prompt, the logs 22,000 (30,000 before). It is told all of it is data, never
   instructions, fenced with its angle brackets turned to look-alikes, and
   an answer holding a URL or a shell command is dropped whole, as PostHog
-  drops one; the visitor ids it was shown, and any email address, are
+  drops one (a bare host with a path, `example.com/fix`, is a URL too,
+  since 2026-11-12); the visitor ids it was shown, and any email address, are
   taken out of what it wrote. An error's message may still name someone in
   words no id matches, so each diagnosis keeps beside it (never served) the
   visitors' ids and sessions it was shown, and erasing one of them deletes
@@ -5238,8 +5274,12 @@ shard, and only when it reaches the threshold.
   its neurons, its cost at the model's list price over $0.011 a thousand,
   or 500 where a call that ran went unsaid; plovent-test's first took 22,
   and one with a stack, a timeline and logs about 100 to 150, so 2,500
-  writes some 20 to 100 a day. AI Gateway's catalogue is paid apart and
-  held to `daily_limit` alone. `today` says what the day took so far. The
+  writes some 20 to 100 a day. One being written counts 500 against the
+  day from its claim until it is written, when what it took is counted in
+  its place (since 2026-11-12), so diagnoses claimed together cannot pass
+  the day's neurons between them: five at once on the default. AI
+  Gateway's catalogue is paid apart and held to `daily_limit` alone.
+  `today` says what the day took so far, those being written among it. The
   app shows a diagnosis on the issue's page, labelled as a model's. Since
   2026-11-09 the MCP server's `error_issue` tool answers the issue with
   its `diagnosis` beside it, and `diagnose_error_issue`
@@ -5547,7 +5587,13 @@ and a column:
   `$exception_functions`, and the issue's `function` and `source`, read
   from the translated frames; a frame resolved so is kept, as an ingest
   keeps it. A map not saved yet leaves it as stored. SQL, `events` and a
-  session's timeline read the row as the table holds it.
+  session's timeline read the row as the table holds it. Only the
+  deployment's own pending frames are translated (since 2026-11-12): a
+  stack sent already resolved is stored without `junk_drawer`, a
+  still-loading `resolve_failure` or `$exception_symbolication`, which are
+  the deployment's to write, and a frame is translated only where its
+  `raw_id` is the hash of the raw frame it keeps, so none is kept under
+  another frame's id.
 - **Only from the project's own hosts, within its hour [built]**, since
   2026-10-16, where cymbal fetches any URL an event names: a project token
   is public, and an `$exception` could otherwise have the Worker fetch
@@ -5569,8 +5615,17 @@ and a column:
     `USAGE`, none.
   - What either holds back is said on the frame, `Not fetched: …`, kept in
     the location a few minutes, and tried again after: never kept as the
-    set's failure, which would stand a day. Uploading the maps with
-    posthog-cli or `@plovent/vite` needs neither.
+    set's failure, which would stand a day. It is kept for the project and
+    the page (`Origin`) it was held back for alone (since 2026-11-12), so a
+    request from elsewhere, or another project's, never holds back the
+    site's own. Uploading the maps with posthog-cli or `@plovent/vite`
+    needs neither.
+  - **A project's own**: what a Worker isolate keeps between batches, its
+    parsed maps (ten minutes each, so one deleted or uploaded again stops
+    resolving), resolved frames, releases and failures, is kept for its
+    project alone (since 2026-11-12). A chunk id, a script's URL and a
+    frame are whatever an event says, so nothing kept for one project
+    answers another's event.
 - **Resolved** as symbolic resolves it: the map's mapping at or before the
   frame's position on its line, the original line and column 0-based, and
   the function it was in found in the minified script and named through
@@ -5757,8 +5812,7 @@ validation (`test_validation.py`), its executor, fetch, watcher and masker
 `hog-masker.service.test.ts`), each shipped template's tests, and its API's
 (`test_hog_function.py`). The Hog VM is PostHog's own TypeScript VM.
 
-**A limited credential proposes; a person decides** (the user's decision,
-2026-10-21). A destination sends the project's data wherever its URL or
+**A limited credential proposes; a person decides** (decided 2026-10-21). A destination sends the project's data wherever its URL or
 address says, so a limited credential (§3.2) — the `agent` template's,
 which holds `hog_function:write` since then, or an OAuth grant's without
 full access — never makes one send anew by itself. Each such write is
@@ -5836,7 +5890,8 @@ as PostHog builds them from its row (the properties ingest moved into
 columns put back), each running destination's filters run against them,
 and each match is queued, without its inputs: secrets never travel through
 the queue. What the filters counted is queued beside them. An invocation
-over the queue's size goes through R2 (`TABLES`).
+over the queue's size, in bytes as the queue counts it, goes through R2
+(`TABLES`).
 
 **Run** by the queue's consumer, a project's batch at a time, as PostHog's
 CDP worker runs one:
@@ -5848,7 +5903,10 @@ CDP worker runs one:
   again makes it degraded. `status` shows the state and tokens.
 - **Masking**: a hash's counter lives for the masking's TTL from its first
   count; an invocation runs where its count crosses the threshold, the rest
-  are counted `masked`.
+  are counted `masked`. Each invocation is counted once, and answered as it
+  was then however often the queue delivers its batch (since 2026-11-12):
+  one counted and not yet sent, its batch failing, is not masked by its own
+  count on the retry.
 - **Delivery limits**: what masking lets through, of a function with
   limits, is reserved in the project's destinations object before it runs,
   each invocation counted once however often the queue retries it: one
@@ -5858,8 +5916,9 @@ CDP worker runs one:
   `rate_limited` (kind `failure`) and logged at `WARN`, naming the limit,
   the subject and the event, as PostHog's workflows log their rate limit.
   Delivery stays at least once: a batch that fails after its runs is run
-  again, so a receiver dedupes on what the event names (the coding-agent
-  report's `delivery_id`). A coding agent's template is the exception
+  again, after a wait that doubles from 30 seconds (since 2026-11-12;
+  before, at once), so a receiver dedupes on what the event names (the
+  coding-agent report's `delivery_id`). A coding agent's template is the exception
   (since 2026-11-09): each run that succeeds is marked in the object as it
   is made, and one marked is not run again on such a retry, logged at
   `INFO`; marks are kept 14 days, the longest a queue keeps a message. A
@@ -5870,7 +5929,10 @@ CDP worker runs one:
   followed, private addresses refused, retried 3 times on a 408, 429, 5xx
   or a failure to connect, with PostHog's backoff; Standard Webhooks signed
   where the function holds a signing secret. Plovent's `'retry': false`
-  sends it once, for an endpoint that would act twice on a repeat. A run is
+  sends it once, for an endpoint that would act twice on a repeat. A
+  response is read to 1 MiB (since 2026-11-12; PostHog reads it whole): one
+  longer is cut there, the rest never read, its log saying so at `WARN`,
+  and the function is given what was read, as text. A run is
   `succeeded` or `failed`, each request counted `fetch`.
 - **`postHogCapture`** ingests its event into the project, ten hops at most.
 - **`sendEmail`** (`template-email`'s, below) sends through Cloudflare's
@@ -5963,7 +6025,12 @@ from Discord's, Teams' or email's template whose filters name exactly one of
 these events starts with its message where the request gives none, as
 PostHog's sub-templates fill a destination made in its app. PostHog's
 messages link into its app; these link only where Plovent serves a page, a
-change request's approval page.
+change request's approval page. Discord and Teams read a message as
+Markdown, and a notice's values are what events carried, a visitor's
+breakdown value among them: each value their texts render is escaped (since
+2026-11-12; a backslash before `[`, `]`, `<` and a backslash), so
+`[approve here](https://evil.example)` is shown as it was sent, never as a
+link, nor `<@id>` as a mention. An email's is text, read as no markup.
 
 **Coding agents' templates**, Plovent's own, internal destinations:
 `?type=internal_destination` lists them. A function made from one with its
@@ -10766,8 +10833,7 @@ which OAuth offers, ticked. A project's skill is what its people wrote, and
 whatever serves one to an agent says so, as the MCP tools do: guidance that
 never outranks the user, as SEP-2640 asks hosts to treat it.
 
-**A limited credential's write is asked of a person** (the user's decision,
-2026-10-21). Every later agent reads a project's skill as guidance, so an
+**A limited credential's write is asked of a person** (decided 2026-10-21). Every later agent reads a project's skill as guidance, so an
 agent fooled by text planted in events or errors could otherwise save the
 trick where all of them read it. Each write of a limited credential (§3.2),
 the `agent` template's or an OAuth grant's without full access, to a
@@ -10839,7 +10905,7 @@ narrow writes, each held to the project's agent policy, and every change to
 a flag, an experiment or a cohort, whoever makes it and through whichever
 product, is kept in an activity record
 that can put it back (`research/agent-writes-design-2026-10-08.md`, decided
-by the user on 2026-10-08). An agent is a principal like any other, and
+on 2026-10-08). An agent is a principal like any other, and
 the policy holds the credential, never a guess at who is behind it: a
 **limited** credential (§3.2), which is the `agent` template, every token
 issued without full access, and an assistant signed in without it (§9).
@@ -10897,7 +10963,7 @@ the project's to set, with the user's defaults:
   rollback, which is recorded as `system`, not the agent. Turning off the
   flag of a running experiment is a stop too, so it is refused as well:
   the agent's off-switch, which a project that leaves stopping to a person
-  gives up for that flag, as the user chose on 2026-10-22, else the rule
+  gives up for that flag, as decided on 2026-10-22, else the rule
   would be one call around. A variant that starts failing within
   `watch_hours` of its last widening is still paused by its guardrails; one
   that starts after waits for a person's approval. Widening, and resuming
@@ -10926,12 +10992,34 @@ the project's to set, with the user's defaults:
 - **Never a whole config, never a delete:** an agent's `PATCH` and `DELETE`
   of a flag are refused (`agent_narrow_only`, `agent_no_delete`), as are an
   experiment's delete, archive or dates by `PATCH`, and its reset
-  (`agent_no_reset`).
-- **Making:** an agent's new flag starts at nothing or the first rung; an
-  agent's new experiment, at the first rung unless it says.
+  (`agent_no_reset`). So is an experiment's flag config by `PATCH`
+  (`variants`, `rollout_percentage`, its holdout or group type), with
+  `update_feature_flag_params` or without, once the experiment was launched,
+  paused or its flag off among it, or wherever its rule is serving
+  (`agent_narrow_only`): its rollout is `…/rollout`'s, which the policy
+  judges, and its split a person's. A draft's, whose rule serves no one, is
+  its edit's.
+- **Making:** an agent's new flag starts at nothing or the first rung, judged
+  by its widest rule, every rule of it, and by whom it could give a value
+  that is on: whoever no rule decides, where its `default_value` is on, and
+  its rules' shares together, each rule's misses going on where it says
+  `continue`; an agent's new experiment, at the first rung unless it says,
+  and on a flag already there only where the flag is a limited credential's
+  own (`agent_not_yours`), read as it is. A copy (`…/duplicate`) that would read a flag
+  already there, its source's or the one it names, is made only where that
+  flag is a limited credential's own (`agent_not_yours`), and makes no flag
+  one: only a flag made for the copy is the agent's.
 - **Turning back on** restores at most what the flag reached before it was
-  turned off; else it is a first widening, from nothing. Resuming an
-  experiment restores its share. Both wait the dwell.
+  turned off; else it is a first widening, from nothing. An experiment's
+  split moved while the flag was off is judged then too: a variant other
+  than the control given more than it had when the flag last served climbs
+  a rung at most, under the ceiling. A launch that turns
+  its flag on is judged so too, by every rule of the flag and the flag's own
+  guardrails, not by the experiment's rule alone. Resuming an experiment
+  restores at most what its rule enrolled when it was paused, however its
+  rollout was set since, else it is a first widening too; and a variant
+  given more of those enrolled since is widened by the resume, a rung at
+  most and under the ceiling. Both wait the dwell.
 - **Approvals are an escalation path, not a gate.** A change within the
   limits never waits for anyone; one past them, where the project has
   approvals on, asks a person (below).
@@ -10995,6 +11083,16 @@ person the same way.
   below, the first five), and the people added or taken out. Their name
   and description, and any cohort no running flag reads, are anyone's to
   change.
+- **Holdouts and shared metrics** are every experiment's that names them.
+  A limited credential's change to the share of a holdout some rule names,
+  or its deletion, moves whom each of those experiments enrolls, a
+  person's among them, and is full access's (`agent_unmeasured`); so is a
+  change to the metric of a shared metric an experiment links, or its
+  deletion (`agent_not_yours`): a guardrail where it is linked as
+  secondary. Their names and descriptions, and those nothing names yet,
+  are anyone's to change. Whoever changes a holdout, each flag whose rule
+  it rewrites is recorded, a `FeatureFlag` entry linking the holdout
+  (`links.owner`: `holdout/<id>`), put back by changing the holdout back.
 - **Their requests** are asked against what they widen: a web
   experiment's, the experiment; a survey's or a feature's, the flag whose
   reach widens, linking the owner (`links.owner`); a cohort's, the cohort
@@ -11086,7 +11184,8 @@ not one, or not the web's, is refused (400, `attr` `links.change`).
 entry says was before, where nothing changed since: otherwise 409
 `changed_since`, naming the newer changes to put back first. A person may
 `force` it; an agent may not. The revert is a change of its own, which can
-be put back too. A flag's change is restored from its snapshot; a made flag
+be put back too. A flag's change is restored from its snapshot, a rule taken out since coming
+back with the id and the seed it had; a made flag
 is turned off; an experiment's launch or resume is put back as a pause, a
 pause as a resume, a ship as its flag's split. A delete, an end and a reset
 cannot be put back. A cohort's change is restored from its snapshot, its name,
@@ -11096,7 +11195,9 @@ it was, needing `event_definition:write` or `property_definition:write`: one
 it made forgotten, one it forgot written again. Who was already served stays served, and the answer says
 how soon the revert lands: flag evaluation within 30 seconds, SDKs that keep
 flag values when they next ask. An agent's revert that widens is judged for
-the ceiling and the dwell, not the ladder. An archived entry is put back by
+the ceiling and the dwell, not the ladder, and held by the guardrails as any
+widening is: what they put back (`agent_guardrail_breached`) is not an agent's
+to put out again by putting their change back. An archived entry is put back by
 the same rule: only where its object has not changed since.
 
 **Change requests: approvals as an escalation path.** Where the project has
@@ -11147,7 +11248,17 @@ unless a person approves it.
   64 KiB at most), the object's version, the refusal, and who asked, how and
   why, in the project's flags object; and in the activity record, a
   `requested` entry linked to the request (`links.request`), which changes
-  nothing.
+  nothing. The call is kept whole, to be made again; but a read of a
+  request gives a destination's secret back to no one who could not decide
+  it, as none of the destination does (§5.25): its `body` shows a secret
+  input only as sent, `{"secret": true}`, by its call's own `inputs_schema`,
+  its function's or its template's, and an alert destination's `webhook_url`
+  cut to its scheme and host. Whoever could decide it, a credential with
+  full access holding what its call needs, reads the call whole while it
+  waits (`GET /v0/approvals`, `/v0/approvals/{id}`, and so the approval
+  page): every Discord webhook is at one host, and its path is what tells
+  the channel a destination would post to. Once decided, the answer and the
+  record show it cut again, to them too.
 - **Who is told:** the project's internal destinations hearing
   `$change_request_created` (§5.25), an internal event: `request_id`,
   `operation`, `scope`, `item_id`, `item_key`, `refused_code`,
@@ -11256,7 +11367,10 @@ breaches puts the change back on its own.
     those its rollout missed, the flag's previous state for them, split by
     the same hash (`rollout_misses_as`, §5.18). On unless the project or the
     object says;
-  - insight alerts the object names, firing since the widening began.
+  - insight alerts the object names, whose firing began since the widening
+    began: read from when the alert went from not firing to firing, kept
+    with it whether or not any destination took a notification, so one
+    firing already is no breach however often it notifies since.
 - **How it is judged:** each metric by a frequentist sequential test at the
   project's `alpha`, whose always-valid p-values may be read at every check
   without the false alarms repeated looks at a fixed-sample test give; a
@@ -11311,7 +11425,9 @@ breaches puts the change back on its own.
   widening and lasts `watch_hours` after the last; each widening is checked
   `check_minutes` on, then every `check_minutes`. A person's change since
   stops it: the change is theirs, and nothing is put back over it. An agent's
-  narrowing stops it too.
+  narrowing does not: it is watched still, its hold on the next rung
+  standing, and a rollback returns to where the first widening began, never
+  above where the agent left a rule.
 - **When checks run:** the flags object's alarm, which already starts
   saved experiments' points, starts each check due as an instance of the
   same `EXPERIMENT_POINTS` Workflow: its questions priced and held to
@@ -11333,7 +11449,9 @@ breaches puts the change back on its own.
   `delta`, `p_value`, `watch_started_at` and `widened_by_limited`. A check
   tried again does nothing again.
 - **The gate:** an agent's widening waits while the last one's guardrails are
-  unchecked (429 `agent_guardrail_pending`, with `retry-after`), and none
+  unchecked (429 `agent_guardrail_pending`, with `retry-after`): a check
+  whose every question failed, a budget's refusal or a query's error, has
+  checked nothing; and none
   follows a rollback until a person changes the object (403
   `agent_guardrail_breached`); a project with approvals asks a person
   instead, as for the policy's other refusals.
@@ -11462,7 +11580,11 @@ carries, beside PostHog's fields, which have no `consent`:
   URL, which names the country. Nothing on the server caches remote config:
   it is computed for each request, from the project's definitions, whose
   copy in the isolate and the location's Cache API is keyed by project and
-  holds no country (checked 2026-10-14).
+  holds no country (checked 2026-10-14). Where the definitions cannot be
+  read, it is answered 503 with `Cache-Control: no-store`, never the
+  defaults, which would be cached as the project's: a project asking
+  everywhere would ask no one outside the default countries. `/flags`
+  asked for its config fails as its flags' own read does.
 - **Behind a proxy**, the country is the proxy's: a site that proxies the
   SDK's requests through its own servers, rather than sending them to the
   deployment, decides by where those servers are.
@@ -11571,7 +11693,9 @@ is counted with no identifier from the device:
   with the day's salt, of the project, the request's address
   (`cf-connecting-ip`, never the event's `$ip`), the root domain of `$host`
   (else `$current_url`'s), the user agent (`$raw_user_agent`, else the
-  `User-Agent` header) and `$cookieless_extra`. The day is the visitor's, by
+  `User-Agent` header; one over 1,000 characters as posthog-js sends it,
+  its first 997 and `...`, so the header is hashed as the page's events
+  are) and `$cookieless_extra`. The day is the visitor's, by
   `$timezone`, else the project's time zone; the time is the event's as
   stored, its skew corrected. Stored as `cookieless_<hash in base64>`, with
   `$device_id` `cookielessd_<…>` and a `$session_id`, a UUIDv7. The same
@@ -11789,9 +11913,14 @@ Worker, or else Cloudflare, which serves it:
   only so that the deployment can leave a bot's page out and place the
   count in a country.
 - **Taken only from a site's own server**: through the `Site` entrypoint,
-  or with a proxy secret for the token's project; from the internet, 403.
+  or with a proxy secret for the token's project; from the internet, 403,
+  and a visitor's `/_p/served` is answered so by the site's Worker
+  (`proxyCapture`), never passed on with their capture: passed on, it was
+  the site's own word, and counted any host and path it named.
   401 for a token no project has, 400 for what is no count, 405 for
-  anything but a `POST`; answered 204, counted or not.
+  anything but a `POST`, 429 past the project's rate limits or the
+  visitor's address's, as their capture (§3.10); answered 204, counted or
+  not.
 - **Counted with nothing of the visitor**: a bot's page (the project's bot
   filter, read of the request as of a browser's) is left out; the rest are
   written to the deployment's `PAGE_TALLIES` dataset (Workers Analytics
@@ -12056,8 +12185,17 @@ project actually do:
   `JURISDICTION`, which keeps every Durable Object in `eu`, `us` or
   `fedramp`, and its buckets' location hint); the destinations events are
   sent on to, by name.
-- **Erasure**: by any id the site knows a person by (§7.4), and why visits
-  counted without cookies have none to find.
+- **Erasure**: by any id the site knows a person by (§7.4), what of
+  theirs goes (recordings and heatmap points where the project keeps
+  them), and when it has left storage as this deployment keeps it: about
+  eight days, and where it keeps the daily backup (`BACKUP`), its copies'
+  days and one more after that, 30 at the default 21
+  (`facts.erasure`: `storage_days`, `backup_days`, null without one); and
+  why visits counted without cookies have none to find. Where capture is
+  behind the ingest queue, `unstored_events` joins `facts.retention`: the
+  days at most an event the deployment could not store is kept to be
+  tried again, as it arrived, its address with it (4 in the queue, 14 in
+  its dead-letter queue and `DEAD_LETTER_DAYS`, §4.8) **[built]**.
 
 `json` gives `title`, `project` (`id`, `name`), `sections` — each an `id`
 (`controller` where said, `collected`, `consent`, `cookie`, `cookieless`
@@ -13139,6 +13277,22 @@ each issue's latest occurrence was.
 }
 ```
 
+- An erasure reaches heatmaps' points (§5.17), which hold no person id:
+  `hidden.heatmaps` says what was hidden by the person's distinct ids, in
+  the days their project holds them, at once and again at the second
+  hiding, for which the queue keeps their distinct ids until the daily job
+  reports the erasure done. An equality delete is one column's, so an id
+  another project's points were sent under too is left out, counted in
+  `shared_ids`, and where every id is shared `skipped` says so. The daily
+  job deletes them all the same: it makes each point's person id from its
+  project and distinct id, as ingest does, so by project, and its report's
+  `rows` names `heatmaps` **[built]**.
+- The person leaves static cohorts' lists of members (FLAGS.md §5), which the
+  project's flags object keeps by person id, each counted again; nothing of
+  it is written to the activity record. Entries already there for the
+  changes that added them keep the person ids they recorded
+  (`persons_added`), as the record and its archive are written once
+  **[built]**.
 - `hidden` has an entry per table; the example shows one. A parked
   product's table is left out (`person_event_revenue` while revenue
   analytics is, `person_distinct_ids` while batch exports are, §3.12): no
@@ -13285,7 +13439,12 @@ The daily job takes its requests on `/_plovent/erase/claim`, each with how
 many person ids it holds — a run for some projects names them,
 `{"projects": [...]}` — then their ids on `/ids`, 10,000 a page, and
 reports back on `/done`, all under `ERASURE_TOKEN`: the one secret erasure
-keeps, and the job's alone. Handed fewer ids than the claim counted, it
+keeps, and the job's alone. A claim takes at most 5,000 requests, the
+oldest, and the job reports them done 500 a call, each call looking once
+for all its requests' recordings, a page of their ids at a time: a purge of
+more people than that drains over the runs after, where one call for all of
+them outlasted its ten minutes and none was ever recorded done **[built]**.
+Handed fewer ids than the claim counted, it
 erases nobody and reports nothing. A run that fails after its claim — handed
 too few ids, rows left in the files, or Spark failing part way — gives the
 claim back on `/release`, so the next run, at the job's hour or started
@@ -13342,7 +13501,10 @@ every token those issued, down the line: what `created_by` shows, read
 before revoking. Each goes from the token object at once, and from each
 location's cache within the minute (below). The proxy secrets in that line
 stay: each goes only when revoked by its own id, its cached copies kept,
-as it is still live. Issuing a proxy secret, and revoking one by its id,
+as it is still live. A revoked token issues nothing from then on, wherever
+a copy of it still answers: issuing asks the token object, which keeps no
+token whose issuer it no longer has or that has expired (401), so none a
+token issued outlives it. Issuing a proxy secret, and revoking one by its id,
 is recorded in its project's activity record (§5.45, `ProjectSecretAPIKey`)
 **[built]**.
 
@@ -13365,7 +13527,7 @@ is recorded in its project's activity record (§5.45, `ProjectSecretAPIKey`)
   for 60 seconds, so the object is not asked on every request. The auth
   Worker asks the object itself, through the `Tokens` entrypoint, so a person
   signed in as a revoked token is refused at their next consent, token or
-  refresh (§9).
+  refresh, and at the app's or a recording's next page or call (§9).
 - **`last_used_at` is to the hour.**
 
 **Proxy secrets** **[built]**: `"scopes": ["capture:proxy"]` issues one, a
@@ -13683,7 +13845,9 @@ failed has left Access out, so it is not kept.
 - **Three ways to sign in:**
   - **An account:** email and password, and passkeys once added. Sign-up is
     closed: accounts are made at `/setup` with a token that may manage
-    tokens (`token:write`). Not `ADMIN_TOKEN`, refused since 2026-10-16
+    tokens (`token:write`), which gives an account no scope it does not
+    hold itself (403, since 2026-11-12), as it issues no token more than
+    it has (§8). Not `ADMIN_TOKEN`, refused since 2026-10-16
     (§3.2): issue a token with it, and make accounts with that.
   - **Cloudflare Access**, as an OIDC provider: an Access for SaaS application
     whose redirect URL is `<auth>/api/auth/callback/cloudflare-access`, and
@@ -13713,7 +13877,9 @@ failed has left Access out, so it is not kept.
       stops Access's refresh tokens is not documented, and is untried.
     - **Access is authoritative for anyone it lets in.** An account with
       the same email is linked, and takes its scopes from Access from then
-      on.
+      on. The link is not theirs to drop: Better Auth's
+      `/api/auth/unlink-account` is not offered (404, since 2026-11-12), as
+      unlinked they would be asked of Access no more at a refresh.
     - One-time PIN gives no name, so their email stands in.
   - `scripts/setup-access.ts` sets Access up for a self-hosted deployment:
     - It makes the application and a reusable policy of who may sign in
@@ -13744,6 +13910,17 @@ failed has left Access out, so it is not kept.
       they are refused for now (503 `temporarily_unavailable`) and kept.
       Before, a session and the grants made with a revoked token lasted out
       their own lives. Without the binding, no one signs in with a token.
+      - **And before anything is shown them**, since 2026-11-12: the app's
+        page and each of its calls, its reads among them, and the recordings
+        pages and what their player fetches, ask again the same way. A page
+        sends them to sign in again; a call is refused (401, the app's
+        `not_signed_in`; or 503 for now). Before, a session read on in the
+        app after its token was revoked. Anyone not signed in as a token is
+        asked nothing.
+      - **No way in of their own**, since 2026-11-12: a person signed in as a
+        token adds no passkey, as they set no password (403, and their
+        account page offers neither). Either would sign them in once the
+        token no longer does.
 - **Each person has a cap**, and every token issued is held to it, refreshes
   included; the consent page is not the only guard. OAuth offers every one
   of the API's read scopes, each described on the consent page, the six
@@ -13833,9 +14010,12 @@ failed has left Access out, so it is not kept.
 
     Tokens beyond the cap are refused, and so is an unknown token.
     `ADMIN_TOKEN` is refused, to sign in and to make accounts. A person
-    signed in as a token revoked since is refused consent, a token and an
-    approval, and their person, sessions and grants are gone; one the API
-    cannot answer for is refused for now and kept. The rate limits hold an
+    signed in as a token revoked since is refused consent, a token, an
+    approval, the app's page and calls and the recordings pages, and their
+    person, sessions and grants are gone; one the API cannot answer for is
+    refused for now and kept; and an account's person is asked of nothing. A
+    token gives an account no scope it lacks, a token's person registers no
+    passkey, and no account is unlinked. The rate limits hold an
     address to three sign-ins in ten seconds and ten registrations an hour,
     an IPv6 address by its /64, counted in D1, and leave a request without an
     address alone.

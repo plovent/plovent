@@ -1,9 +1,5 @@
-import {
-	env,
-	evictDurableObject,
-	runDurableObjectAlarm,
-	runInDurableObject,
-} from "cloudflare:test";
+import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { runConfigOf } from "../src/config.ts";
 import type { Cell, RunConfig, Summary } from "../src/summary.ts";

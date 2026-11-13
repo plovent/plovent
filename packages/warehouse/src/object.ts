@@ -1038,6 +1038,7 @@ export class WarehouseDO<Env extends WarehouseEnv = WarehouseEnv> extends Durabl
 	// they make ids or runs, start or stop Workflows, count rows, deliveries or bytes, append
 	// logs or jobs, claim pending objects, or end a job whose second end answers otherwise.
 	static {
+		/* oxlint-disable typescript/unbound-method -- retryable() is given the methods themselves and calls none of them */
 		retryable(
 			this.prototype.sources,
 			this.prototype.source,
@@ -1071,6 +1072,7 @@ export class WarehouseDO<Env extends WarehouseEnv = WarehouseEnv> extends Durabl
 			this.prototype.modelJobRunning,
 			this.prototype.startJob,
 		);
+		/* oxlint-enable typescript/unbound-method */
 	}
 }
 
