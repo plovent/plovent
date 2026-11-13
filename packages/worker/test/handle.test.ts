@@ -172,6 +172,112 @@ describe("a returning visitor's page", () => {
 	});
 });
 
+describe("a page written for one visitor, and the caches in front of it", () => {
+	// As a site that lets its pages be shared: by any cache, by a CDN, and named by their bytes.
+	const shared = {
+		"cache-control": "public, max-age=300, s-maxage=600, stale-while-revalidate=60",
+		"cdn-cache-control": "max-age=600",
+		"cloudflare-cdn-cache-control": "max-age=900",
+		"surrogate-control": "max-age=1200",
+		etag: '"page-1"',
+	};
+	const PRIVATE = "private, max-age=300, stale-while-revalidate=60";
+	// A deployment of its own each, so that one whose flags failed pauses no other's.
+	const options = (name: string) => ({
+		projectToken: TOKEN,
+		host: `https://${name}.plovent.example.com`,
+		fetch: async () => flags(),
+		// Flags alone, but where a test says otherwise: consent is its own case below.
+		consent: false as const,
+	});
+	const kept = (response: Response) => {
+		for (const [name, value] of Object.entries(shared)) {
+			expect(response.headers.get(name)).toBe(value);
+		}
+	};
+
+	it("is kept out of shared caches: private, no CDN's own header, a weak ETag", async () => {
+		const response = await handle(navigation({ cookie }), () => page(shared), options("shared"));
+		expect(response.headers.get("cache-control")).toBe(PRIVATE);
+		expect(response.headers.get("cdn-cache-control")).toBeNull();
+		expect(response.headers.get("cloudflare-cdn-cache-control")).toBeNull();
+		expect(response.headers.get("surrogate-control")).toBeNull();
+		expect(response.headers.get("etag")).toBe('W/"page-1"');
+		expect(await response.text()).toContain("<head><script>window.__PLOVENT_BOOTSTRAP__=");
+		// A page that said nothing of caching says it is private; a weak ETag stays as it was.
+		const silent = await handle(
+			navigation({ cookie }),
+			() => page({ etag: 'W/"page-2"' }),
+			options("shared"),
+		);
+		expect(silent.headers.get("cache-control")).toBe("private");
+		expect(silent.headers.get("etag")).toBe('W/"page-2"');
+	});
+
+	it("is private where its flags were asked and failed, the headers having gone before the head; and is not once nothing is asked", async () => {
+		const failing = {
+			...options("failing"),
+			fetch: async () => {
+				throw new Error("down");
+			},
+		};
+		const response = await handle(navigation({ cookie }), () => page(shared), failing);
+		expect(await response.text()).not.toContain("__PLOVENT_BOOTSTRAP__");
+		expect(response.headers.get("cache-control")).toBe(PRIVATE);
+		// For a minute after, `/flags` is not asked: nothing can be written, and the page is as the site made it.
+		const paused = await handle(navigation({ cookie }), () => page(shared), failing);
+		expect(paused.headers.get("server-timing")).toContain("flags paused");
+		expect(await paused.text()).not.toContain("__PLOVENT_BOOTSTRAP__");
+		kept(paused);
+	});
+
+	it("is private where only its visitor's country was decided, which the next visitor's is not", async () => {
+		forgetConsentRequirements();
+		const asking = {
+			projectToken: TOKEN,
+			host: "https://consent.plovent.example.com",
+			servedPages: false,
+			fetch: async () =>
+				Response.json({
+					supportedCompression: [],
+					consent: {
+						required: false,
+						country: "US",
+						rule: { required: ["DE", "FR"], unknown_country: true },
+					},
+				}),
+		};
+		projectConfig(asking);
+		await settle();
+		const response = await handle(navigation({ "cf-ipcountry": "DE" }), () => page(shared), asking);
+		expect(await response.text()).toContain(
+			'window.__PLOVENT_BOOTSTRAP__={"consent":{"required":true,"country":"DE"}};',
+		);
+		expect(response.headers.get("cache-control")).toBe(PRIVATE);
+		forgetConsentRequirements();
+	});
+
+	it("keeps its headers where the site says so, and where there is no one to write for", async () => {
+		const asked = await handle(navigation({ cookie }), () => page(shared), {
+			...options("kept"),
+			bootstrap: { cache: "keep" },
+		});
+		expect(await asked.text()).toContain("<head><script>window.__PLOVENT_BOOTSTRAP__=");
+		kept(asked);
+		// A first visit, consent not handled: nothing of anyone's is written.
+		const first = await handle(navigation(), () => page(shared), options("kept"));
+		expect(await first.text()).not.toContain("__PLOVENT_BOOTSTRAP__");
+		kept(first);
+		// And what is not a page.
+		const json = await handle(
+			navigation({ cookie, accept: "application/json" }),
+			() => new Response("{}", { headers: { "content-type": "application/json", ...shared } }),
+			options("kept"),
+		);
+		kept(json);
+	});
+});
+
 describe("consent", () => {
 	it("tells a visitor's page whether they must be asked, reading no cookie where they must", async () => {
 		forgetConsentRequirements();

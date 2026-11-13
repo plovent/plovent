@@ -30,7 +30,10 @@
  *   left to the browser. Elsewhere, `/flags` is asked while the page renders
  *   (`fetchFlags`): never for a project with no active flags, as its remote
  *   config says; for at most 150 ms; and not for a minute after the
- *   deployment failed to answer, when the browser asks itself.
+ *   deployment failed to answer, when the browser asks itself. A page that
+ *   may be written with any of it, or with what was decided of consent, is
+ *   one visitor's, and its headers say so: `Cache-Control: private`, so no
+ *   shared cache gives it to the next visitor (`oneVisitors`).
  * - **The Ray ID and the trace.** Each response names its request's Ray ID
  *   in `Server-Timing`, and the Worker's trace id
  *   (`tracing.getActiveSpan().spanContext().traceId`, the id Cloudflare keeps
@@ -201,6 +204,14 @@ export interface BootstrapOptions {
 	timeoutMs?: number | undefined;
 	/** Only these flags, and what they depend on. Default: all of them. */
 	flagKeys?: readonly string[] | undefined;
+	/**
+	 * What a page's caching headers say once it may be written with what is
+	 * one visitor's: their id, their flags, whether their country asks for
+	 * consent. `"private"` (the default) keeps it out of every shared cache
+	 * (`oneVisitors`); `"keep"` leaves the headers as the handler set them,
+	 * for a site that knows no shared cache stores its pages.
+	 */
+	cache?: "private" | "keep" | undefined;
 }
 
 export interface WorkerOptions {
@@ -1836,6 +1847,18 @@ async function planFlags(
 	return { way: plan === "ask" ? "asked" : plan };
 }
 
+/**
+ * Whether `scriptFor` may give a script at all, which is what makes a page
+ * one visitor's: what was decided of their consent, or a known visitor's
+ * flags, decided here or asked. Not where the project has no flags, the
+ * feed is not had yet, or `/flags` failed a moment ago, with no consent to
+ * tell: nothing is written then, and the page's headers stay as they were.
+ */
+const writesBootstrap = (planned: FlagsPlanned, consent: VisitorConsent | undefined): boolean =>
+	consent?.required !== undefined ||
+	planned.way === "asked" ||
+	(planned.way === "local" && planned.feed !== undefined);
+
 /** The page's bootstrap script, as planned. */
 async function scriptFor(
 	planned: FlagsPlanned,
@@ -1932,17 +1955,80 @@ function scriptNonce(response: Response): string | undefined {
 	return /'nonce-([A-Za-z0-9+/=_-]+)'/u.exec(policy)?.[1];
 }
 
+/** A `Cache-Control`'s directives: cut at its commas, but for those inside a quoted list. */
+function cacheDirectives(value: string): string[] {
+	const directives: string[] = [];
+	let from = 0;
+	let quoted = false;
+	for (let at = 0; at < value.length; at++) {
+		const char = value[at];
+		if (quoted && char === "\\") at++;
+		else if (char === '"') quoted = !quoted;
+		else if (char === "," && !quoted) {
+			directives.push(value.slice(from, at));
+			from = at + 1;
+		}
+	}
+	directives.push(value.slice(from));
+	return directives.map((directive) => directive.trim()).filter((directive) => directive !== "");
+}
+
+/** What only a shared cache reads, and `private` itself, which may name fields and so leave the rest shared. */
+const SHARED_DIRECTIVE = /^(?:public|private|s-maxage)(?:\s*=|$)/iu;
+
+/**
+ * A `Cache-Control` for a page that is one visitor's: `private`, and what
+ * it said besides of anyone's own cache (`max-age`, `no-cache`, `no-store`,
+ * `must-revalidate` and the rest), without `public` and `s-maxage`. One
+ * that said nothing says `private`.
+ */
+export function privateCacheControl(value: string | null): string {
+	const kept = cacheDirectives(value ?? "").filter(
+		(directive) => !SHARED_DIRECTIVE.test(directive),
+	);
+	return ["private", ...kept].join(", ");
+}
+
+/** A CDN's own caching header (RFC 9213's `CDN-Cache-Control`, a vendor's, `Surrogate-Control`), which it reads before `Cache-Control`. */
+const CDN_CACHE_HEADER = /^(?:(?:[a-z0-9]+-)*cdn-cache-control|surrogate-control)$/iu;
+
+/**
+ * The response as one visitor's, kept out of every shared cache: its
+ * `Cache-Control` made private (`privateCacheControl`), the headers a CDN
+ * reads before that one dropped, and a strong `ETag` made weak, the body
+ * being no longer the bytes it named, though the same page. A cache in front
+ * of the Worker, another CDN or the site's own `caches.default` around this,
+ * would else give one visitor's page to the next: their id and flags, and
+ * what their country asks of consent.
+ */
+export function oneVisitors(response: Response): Response {
+	// A copy made from the response itself, as `withServerTiming` makes its own.
+	const own = new Response(response.body, response);
+	own.headers.set("cache-control", privateCacheControl(response.headers.get("cache-control")));
+	// Named from the response it was copied from, the copy being what changes.
+	for (const name of response.headers.keys()) {
+		if (CDN_CACHE_HEADER.test(name)) own.headers.delete(name);
+	}
+	const etag = own.headers.get("etag")?.trim();
+	if (etag && !etag.startsWith("W/")) own.headers.set("etag", `W/${etag}`);
+	return own;
+}
+
 /**
  * The response with `script` written first into its `<head>`, while the page
  * streams: the head waits for the script, and nothing else does. It runs
  * under the nonce the response's policy names, else `nonce`, the one a
- * policy set later will. The response unchanged where it is not HTML, or the
- * runtime has no `HTMLRewriter`.
+ * policy set later will. The page is one visitor's from here, and its
+ * headers say so (`oneVisitors`) unless `cache` is `"keep"`: decided before
+ * the script is had, the headers going first, so a page that then goes
+ * without one is private all the same. The response unchanged where it is
+ * not HTML, or the runtime has no `HTMLRewriter`.
  */
 export function injectBootstrap(
 	response: Response,
 	script: Promise<string | undefined>,
 	nonce?: string,
+	cache: "private" | "keep" = "private",
 ): Response {
 	if (typeof HTMLRewriter === "undefined") {
 		return response;
@@ -1951,6 +2037,7 @@ export function injectBootstrap(
 		return response;
 	}
 	const runsUnder = scriptNonce(response) ?? (nonce && NONCE.test(nonce) ? nonce : undefined);
+	const page = cache === "keep" ? response : oneVisitors(response);
 	return new HTMLRewriter()
 		.on("head", {
 			async element(head) {
@@ -1962,7 +2049,7 @@ export function injectBootstrap(
 				}
 			},
 		})
-		.transform(response);
+		.transform(page);
 }
 
 /**
@@ -2045,6 +2132,7 @@ export async function handle(
 	rendering.catch(() => {});
 	let visitor: Visitor | undefined;
 	let flags: Promise<string | undefined> | undefined;
+	let writes = false;
 	let consentMs = 0;
 	let flagsDone: string = "not asked";
 	let feedAgeMs: number | undefined;
@@ -2066,6 +2154,7 @@ export async function handle(
 			const planned = await planFlags(visitor, options, bound);
 			flagsDone = planned.way;
 			feedAgeMs = planned.ageMs;
+			writes = writesBootstrap(planned, decided);
 			// Decided here, or asked while the page renders, not after.
 			flags = scriptFor(planned, visitor, options, decided, (request as { cf?: unknown }).cf).catch(
 				() => undefined,
@@ -2078,7 +2167,13 @@ export async function handle(
 	let response = served;
 	try {
 		if (flags) {
-			response = injectBootstrap(response, flags, options.nonce);
+			// Private where something of the visitor's may be written, the headers going first.
+			response = injectBootstrap(
+				response,
+				flags,
+				options.nonce,
+				writes ? bootstrapOptionsOf(options)?.cache : "keep",
+			);
 		}
 		// The page's view, where the site's server records them: cookieless, as the browser
 		// library counts anyone it may not yet keep, and never a visitor who said no (the consent

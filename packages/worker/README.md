@@ -206,6 +206,26 @@ where its `Content-Security-Policy` has one. The head waits at most
 page goes without, and the browser asks as on a first visit.
 `bootstrap.flagKeys` asks for fewer; `bootstrap: false` turns it off.
 
+**The page is one visitor's, and says so.** A page that may be written with
+a bootstrap, a visitor's id and flags or what their country asks of consent,
+goes out with `Cache-Control: private` (`oneVisitors`): what the handler set
+is kept but for `public` and `s-maxage`, a page that set nothing says
+`private`, the headers a CDN reads first are dropped (`CDN-Cache-Control`,
+a vendor's own such as `Cloudflare-CDN-Cache-Control`, `Surrogate-Control`),
+and a strong `ETag` is made weak, the body being no longer the bytes it
+named. So no shared cache, another CDN in front of the Worker or the site's
+own `caches.default` around `handle`, gives one visitor's page to the next.
+The headers go before the head is written, so a page whose flags were asked
+and then failed is private too. A page nothing can be written into keeps its
+headers: a first visit where consent is not handled, or before the project's
+rule is had; and, with no consent to tell, a known visitor's where the
+project has no flags, the feed is not had yet, or `/flags` failed a moment
+ago.
+Cloudflare's own cache does not sit in
+front of a Worker, so most sites see no change; `bootstrap: { cache: "keep"
+}` leaves the headers as the handler set them, for a site sure that nothing
+shared stores its pages.
+
 **Decided here, never waited for.** Where the Worker may read the project's
 local flags feed, `GET /v0/flags/local` (API.md §5.46), a page's flags are
 decided in the Worker itself, by the deployment's own code, as PostHog's
@@ -395,7 +415,7 @@ replay reads them. `serverTiming: false` turns both off.
 | `projectToken` | The project's public token: whose cookie to read, and whose flags |
 | `host` | The deployment's origin. Without it, no flags are written into pages |
 | `release` | A version, or `{ name, version, commit }`, set on the span |
-| `bootstrap` | `false`, or `{ timeoutMs, flagKeys }`. Default on where `host` is set |
+| `bootstrap` | `false`, or `{ timeoutMs, flagKeys, cache }`. Default on where `host` is set. `cache: "keep"` leaves a written page's caching headers as they were; by default it is marked `private` |
 | `serverTiming` | `false` names no Ray ID |
 | `tracing` | `cloudflare:workers`' `tracing`, read from the runtime by default; `null` sets nothing |
 | `fetch` | The `fetch` flags and consent are asked with: `binding`'s, else the global one, by default |

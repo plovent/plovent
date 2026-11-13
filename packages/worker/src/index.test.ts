@@ -25,6 +25,8 @@ import {
 	isRandomId,
 	LOCAL_FEED_STALE_MS,
 	LOCAL_FEED_TTL_MS,
+	oneVisitors,
+	privateCacheControl,
 	projectConfig,
 	SESSION_ID_HEADER,
 	settle,
@@ -469,6 +471,64 @@ describe("spanTraceId", () => {
 		expect(response.headers.get("server-timing")).toBe(
 			`cf-ray;desc="${RAY}", cf-trace;desc="${TRACE}"`,
 		);
+	});
+});
+
+describe("a page that is one visitor's", () => {
+	it("says so in its Cache-Control, keeping what it said of anyone's own cache", () => {
+		expect(privateCacheControl(null)).toBe("private");
+		expect(privateCacheControl("")).toBe("private");
+		expect(privateCacheControl("public, max-age=300")).toBe("private, max-age=300");
+		expect(privateCacheControl("Public,S-MaxAge=600 , max-age=0, must-revalidate")).toBe(
+			"private, max-age=0, must-revalidate",
+		);
+		expect(privateCacheControl("no-store")).toBe("private, no-store");
+		expect(privateCacheControl("private, no-cache")).toBe("private, no-cache");
+		// Not a directive of that name: kept.
+		expect(privateCacheControl("publicity=1, max-age=5")).toBe("private, publicity=1, max-age=5");
+	});
+
+	it("leaves no field list on private, which would leave the rest shared, and cuts at no comma inside a list", () => {
+		expect(privateCacheControl('private="set-cookie, x-user", max-age=60')).toBe(
+			"private, max-age=60",
+		);
+		expect(privateCacheControl('no-cache="set-cookie, x-user", public, max-age=60')).toBe(
+			'private, no-cache="set-cookie, x-user", max-age=60',
+		);
+		expect(privateCacheControl('ext="a \\", public", s-maxage=1')).toBe(
+			'private, ext="a \\", public"',
+		);
+	});
+
+	it("drops a CDN's own caching headers and weakens a strong ETag, the rest as it was", async () => {
+		const response = oneVisitors(
+			new Response("<html></html>", {
+				status: 203,
+				headers: {
+					"content-type": "text/html",
+					"cache-control": "public, max-age=300",
+					"cdn-cache-control": "max-age=600",
+					"vercel-cdn-cache-control": "max-age=600",
+					"surrogate-control": "max-age=600",
+					// Not a CDN's: kept.
+					"x-cdn-cache-control-note": "kept",
+					etag: '"abc"',
+					"x-site": "kept",
+				},
+			}),
+		);
+		expect(response.status).toBe(203);
+		expect(Object.fromEntries(response.headers)).toEqual({
+			"content-type": "text/html",
+			"cache-control": "private, max-age=300",
+			"x-cdn-cache-control-note": "kept",
+			etag: 'W/"abc"',
+			"x-site": "kept",
+		});
+		expect(await response.text()).toBe("<html></html>");
+		expect(
+			oneVisitors(new Response(null, { headers: { etag: 'W/"abc"' } })).headers.get("etag"),
+		).toBe('W/"abc"');
 	});
 });
 

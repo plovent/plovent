@@ -186,9 +186,12 @@ export interface ServerOptions {
 	 * into its head, so the browser starts with them: never where the
 	 * project's remote config says it has no active flags, and not for a
 	 * minute after the deployment failed to answer. `timeoutMs` is how long
-	 * the head waits for them (default 150). Default `true`.
+	 * the head waits for them (default 150). A page that may be written with
+	 * them is marked `Cache-Control: private`, so no shared cache gives one
+	 * visitor's page to the next; `cache: "keep"` leaves its headers as the
+	 * site set them. Default `true`.
 	 */
-	bootstrap?: boolean | { timeoutMs?: number; flagKeys?: string[] };
+	bootstrap?: boolean | { timeoutMs?: number; flagKeys?: string[]; cache?: "private" | "keep" };
 	/**
 	 * Each response's Ray ID named in `Server-Timing`, which recordings keep,
 	 * and what Plovent's step did (`plovent;dur=…;desc="flags …"`). Default `true`.

@@ -15,6 +15,11 @@ The first release.
   (`partial`), so its browser asks `/flags` behind what was decided. A feed that could not be
   had again for five minutes decides no more pages until it is, so a flag rolled back
   meanwhile is not served from it.
+- **A page written for one visitor says it is theirs:** where their flags, or what their
+  country asks of consent, may be written into a page, it goes out `Cache-Control: private`,
+  without a CDN's own caching headers and with a weak `ETag`, so no shared cache in front of
+  the Worker gives it to the next visitor. `bootstrap: { cache: "keep" }` leaves the headers
+  as the site set them.
 - **Consent read as the browser library keeps it:** the visitor's answer, Global Privacy
   Control as a no, and whether they must be asked, by their country and the project's rule.
 - **Page views without the browser library** (`pageviews`): each a cookieless `$pageview`
