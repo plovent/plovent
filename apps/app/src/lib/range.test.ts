@@ -50,3 +50,15 @@ describe("a note on a chart", async () => {
 		]);
 	});
 });
+
+describe("the period before on a chart", async () => {
+	const { alignedBefore } = await import("./format.ts");
+
+	it("is drawn by place from the start, as many periods as this one has", () => {
+		// One more than this one's four, one fewer, as many, and none asked.
+		expect(alignedBefore([1, 2, 3, 4, 5], 4)).toEqual([1, 2, 3, 4]);
+		expect(alignedBefore([1, 2, 3], 4)).toEqual([1, 2, 3]);
+		expect(alignedBefore([1, 2, 3, 4], 4)).toEqual([1, 2, 3, 4]);
+		expect(alignedBefore(undefined, 4)).toEqual([]);
+	});
+});

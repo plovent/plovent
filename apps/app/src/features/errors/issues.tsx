@@ -89,72 +89,81 @@ function IssueTable({ status }: { status: IssueStatus | "all" }) {
 		);
 	}
 	return (
-		<Table>
-			<Table.Header>
-				<Table.Row>
-					<Table.Head>Issue</Table.Head>
-					<Table.Head className="max-md:hidden">Volume</Table.Head>
-					<Table.Head className="text-end">Occurrences</Table.Head>
-					<Table.Head className="text-end max-sm:hidden">People</Table.Head>
-					<Table.Head className="text-end">Last seen</Table.Head>
-				</Table.Row>
-			</Table.Header>
-			<Table.Body>
-				{issues.map((issue) => {
-					const where = [issue.function, issue.source].filter(Boolean).join(" · ");
-					const volume = issue.aggregations?.volume_buckets.map((bucket) => bucket.value) ?? [];
-					return (
-						<Table.Row key={issue.id}>
-							<Table.Cell className="max-w-0 w-full">
-								<Stack gap="2xs" minWidth="0">
-									<Text weight="medium">
-										<Link href={`/errors/${issue.id}`}>{issue.name}</Link>{" "}
-										{issue.provisional && <Badge variant="secondary">Live</Badge>}{" "}
-										{issue.status !== "active" && status === "all" && (
-											<Badge variant="secondary">
-												{STATUSES.find((s) => s.value === issue.status)?.label}
-											</Badge>
+		<>
+			<Table>
+				<Table.Header>
+					<Table.Row>
+						<Table.Head>Issue</Table.Head>
+						<Table.Head className="max-md:hidden">Volume</Table.Head>
+						<Table.Head className="text-end">Occurrences</Table.Head>
+						<Table.Head className="text-end max-sm:hidden">People</Table.Head>
+						<Table.Head className="text-end">Last seen</Table.Head>
+					</Table.Row>
+				</Table.Header>
+				<Table.Body>
+					{issues.map((issue) => {
+						const where = [issue.function, issue.source].filter(Boolean).join(" · ");
+						const volume = issue.aggregations?.volume_buckets.map((bucket) => bucket.value) ?? [];
+						return (
+							<Table.Row key={issue.id}>
+								<Table.Cell className="max-w-0 w-full">
+									<Stack gap="2xs" minWidth="0">
+										<Text weight="medium">
+											<Link href={`/errors/${issue.id}`}>{issue.name}</Link>{" "}
+											{issue.provisional && <Badge variant="secondary">Live</Badge>}{" "}
+											{issue.status !== "active" && status === "all" && (
+												<Badge variant="secondary">
+													{STATUSES.find((s) => s.value === issue.status)?.label}
+												</Badge>
+											)}
+										</Text>
+										<Text variant="small" tone="muted" wrap="pretty">
+											{issue.description}
+										</Text>
+										{where && (
+											<Text variant="small" tone="muted">
+												<code>{where}</code>
+											</Text>
 										)}
-									</Text>
-									<Text variant="small" tone="muted" wrap="pretty">
-										{issue.description}
-									</Text>
-									{where && (
-										<Text variant="small" tone="muted">
-											<code>{where}</code>
+									</Stack>
+								</Table.Cell>
+								<Table.Cell className="max-md:hidden">
+									<Sparkline counts={volume} label={`Occurrences over the last ${long}`} />
+								</Table.Cell>
+								<Table.Cell className="text-end tabular-nums">
+									<Stack gap="2xs">
+										<Text>
+											{issue.provisional
+												? formatCount(issue.since_committed ?? 0)
+												: formatCount(issue.aggregations?.occurrences ?? 0)}
 										</Text>
-									)}
-								</Stack>
-							</Table.Cell>
-							<Table.Cell className="max-md:hidden">
-								<Sparkline counts={volume} label={`Occurrences over the last ${long}`} />
-							</Table.Cell>
-							<Table.Cell className="text-end tabular-nums">
-								<Stack gap="2xs">
-									<Text>
-										{issue.provisional
-											? formatCount(issue.since_committed ?? 0)
-											: formatCount(issue.aggregations?.occurrences ?? 0)}
-									</Text>
-									{!issue.provisional && (issue.since_committed ?? 0) > 0 && (
-										<Text variant="small" tone="muted">
-											+{formatCount(issue.since_committed ?? 0)} live
-										</Text>
-									)}
-								</Stack>
-							</Table.Cell>
-							<Table.Cell className="text-end tabular-nums max-sm:hidden">
-								{issue.provisional ? "–" : formatCount(issue.aggregations?.users ?? 0)}
-							</Table.Cell>
-							<Table.Cell className="whitespace-nowrap text-end">
-								<time dateTime={issue.last_seen} title={formatMoment(issue.last_seen)}>
-									{formatAgo(issue.last_seen)}
-								</time>
-							</Table.Cell>
-						</Table.Row>
-					);
-				})}
-			</Table.Body>
-		</Table>
+										{!issue.provisional && (issue.since_committed ?? 0) > 0 && (
+											<Text variant="small" tone="muted">
+												+{formatCount(issue.since_committed ?? 0)} live
+											</Text>
+										)}
+									</Stack>
+								</Table.Cell>
+								<Table.Cell className="text-end tabular-nums max-sm:hidden">
+									{issue.provisional ? "–" : formatCount(issue.aggregations?.users ?? 0)}
+								</Table.Cell>
+								<Table.Cell className="whitespace-nowrap text-end">
+									<time dateTime={issue.last_seen} title={formatMoment(issue.last_seen)}>
+										{formatAgo(issue.last_seen)}
+									</time>
+								</Table.Cell>
+							</Table.Row>
+						);
+					})}
+				</Table.Body>
+			</Table>
+			{/* The list is the latest so many: said where there are more, never left to look whole. */}
+			{data.results?.has_more && (
+				<Text variant="small" tone="muted" wrap="pretty">
+					The {formatCount(issues.length)} seen latest: there are more. A shorter range, or one
+					status, lists fewer.
+				</Text>
+			)}
+		</>
 	);
 }

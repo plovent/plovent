@@ -46,7 +46,13 @@ import {
 } from "../../lib/api.ts";
 import { Approval } from "../errors/issue-actions.tsx";
 import { formatAgo, formatMoment } from "../../lib/format.ts";
-import { flag as flagQuery, flagChanges, flagGuards, writes } from "../../lib/queries.ts";
+import {
+	experiments as experimentsQuery,
+	flag as flagQuery,
+	flagChanges,
+	flagGuards,
+	writes,
+} from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
 import { GuardrailsPanel } from "../changes/guardrails.tsx";
 import { Outcome } from "../changes/outcome.tsx";
@@ -55,7 +61,7 @@ import { PendingRequests } from "../changes/requests.tsx";
 import { RolloutControl } from "../changes/rollout.tsx";
 import { draftOf, flagChangeOf, type FlagDraft, type Problems } from "./draft.ts";
 import { FlagForm } from "./flag-form.tsx";
-import { type Rule, valueOf, whatOf, whoOf } from "./rules.ts";
+import { experimentReading, type Rule, valueOf, whatOf, whoOf } from "./rules.ts";
 
 const route = getRouteApi("/flags/$key");
 
@@ -93,6 +99,12 @@ function FlagShown({ flagKey }: { flagKey: string }) {
 	const [editing, setEditing] = useState(false);
 	const rules = flag.filters.rules as Rule[];
 	const changes = mayChange("feature_flag:write");
+	// The experiments reading its split rules, where it has one and the person may read them.
+	const { data: experiments = [] } = useQuery({
+		...experimentsQuery(project.id),
+		enabled: rules.some((rule) => rule.rule_type === "experiment"),
+		retry: false,
+	});
 	return (
 		<>
 			<PageHeader title={flag.key} up={UP} description={flag.name || undefined}>
@@ -140,25 +152,30 @@ function FlagShown({ flagKey }: { flagKey: string }) {
 								<Text variant="small">No rules: everyone gets the default.</Text>
 							) : (
 								<Stack as="ol" gap="s">
-									{rules.map((rule, index) => (
-										<Stack as="li" key={rule.id} gap="2xs">
-											<Text variant="small" tone="muted">
-												{index === 0 ? "First" : "Then"}
-											</Text>
-											<Text weight="medium">{whoOf(rule)}</Text>
-											<Text variant="small">
-												{whatOf(rule)}
-												{rule.rule_type === "experiment" && (
-													<>
-														{" · "}
-														<Link href={`/experiments/${rule.experiment_id}`}>
-															See the experiment
-														</Link>
-													</>
-												)}
-											</Text>
-										</Stack>
-									))}
+									{rules.map((rule, index) => {
+										// By the rule it reads, not the rule's own number: no link where none reads it.
+										const reading =
+											rule.rule_type === "experiment"
+												? experimentReading(rule, flag.key, experiments)
+												: undefined;
+										return (
+											<Stack as="li" key={rule.id} gap="2xs">
+												<Text variant="small" tone="muted">
+													{index === 0 ? "First" : "Then"}
+												</Text>
+												<Text weight="medium">{whoOf(rule)}</Text>
+												<Text variant="small">
+													{whatOf(rule)}
+													{reading && (
+														<>
+															{" · "}
+															<Link href={`/experiments/${reading.id}`}>See the experiment</Link>
+														</>
+													)}
+												</Text>
+											</Stack>
+										);
+									})}
 									<Stack as="li" gap="2xs">
 										<Text variant="small" tone="muted">
 											Anyone else
@@ -280,11 +297,19 @@ function Rollouts({
 	);
 }
 
-/** The flag changed whole, from what the page read: a change since is a conflict, not a lost edit. */
+/**
+ * The flag changed whole, from what the form read: its draft is kept with
+ * the version it was made from, so a change since is a conflict, not a lost
+ * edit, however often the page reads the flag again (after a refusal, a
+ * rollout, an approval). The form says when the flag changed under it, and
+ * starts again from the flag as it is now where asked.
+ */
 function EditFlag({ flag, onDone }: { flag: FlagObject; onDone: () => void }) {
 	const project = useProject();
 	const reread = useReread(flag.key);
 	const [draft, setDraft] = useState<FlagDraft>(() => draftOf(flag));
+	// The version the draft was made from: the page's own is newer once it reads the flag again.
+	const [version, setVersion] = useState(flag.version);
 	const [shown, setShown] = useState<Problems>({});
 	const save = useMutation({
 		mutationFn: (change: ReturnType<typeof flagChangeOf>["change"]) =>
@@ -295,13 +320,27 @@ function EditFlag({ flag, onDone }: { flag: FlagObject; onDone: () => void }) {
 		},
 	});
 	const submit = () => {
-		const { change, problems } = flagChangeOf(draft, flag.version);
+		const { change, problems } = flagChangeOf(draft, version);
 		setShown(problems);
 		if (Object.keys(problems).length === 0) save.mutate(change);
+	};
+	const startAgain = () => {
+		setDraft(draftOf(flag));
+		setVersion(flag.version);
+		setShown({});
+		save.reset();
 	};
 	return (
 		<FlagForm draft={draft} onChange={setDraft} problems={shown} making={false}>
 			<Stack gap="s">
+				{flag.version !== version && (
+					<Banner
+						variant="alert"
+						title="It changed since you opened this"
+						description="Saving this is refused rather than undoing that change. Start again from the flag as it is now: what you changed here is lost."
+						action={<Banner.Action onClick={startAgain}>Start again</Banner.Action>}
+					/>
+				)}
 				<Row gap="xs">
 					<Button size="sm" variant="ghost" disabled={save.isPending} onClick={onDone}>
 						Cancel
@@ -318,7 +357,7 @@ function EditFlag({ flag, onDone }: { flag: FlagObject; onDone: () => void }) {
 				<Outcome
 					data={save.data}
 					error={save.error}
-					conflict="Someone changed this flag since you opened it: cancel to see it as it is now, then change it again."
+					conflict="Someone changed this flag since you opened it: start again from it as it is now, then change it again."
 				/>
 			</Stack>
 		</FlagForm>

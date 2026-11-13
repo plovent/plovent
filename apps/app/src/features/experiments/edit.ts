@@ -315,8 +315,10 @@ const keptMetrics = (metrics: Experiment["metrics"]) =>
 
 /**
  * What the change sends, and what's wrong with the form: only the fields
- * that changed, with the version the page read; `change` null where
- * nothing did.
+ * that changed, with the version read; `change` null where nothing did.
+ * `experiment` is the one the draft was made from (`editOf`), never one read
+ * since: against a newer one, what another changed would read as the
+ * form's change, and be sent back as it was with the newer version.
  */
 export function changeOf(
 	edit: ExperimentEditDraft,

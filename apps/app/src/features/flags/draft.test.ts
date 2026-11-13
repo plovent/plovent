@@ -152,6 +152,80 @@ describe("a new flag", () => {
 });
 
 describe("a kept flag changed", () => {
+	/** KEPT with its one rule's conditions these. */
+	const keptWith = (properties: unknown[]): FlagObject =>
+		({
+			...KEPT,
+			filters: {
+				...KEPT.filters,
+				rules: [{ ...(KEPT.filters.rules[0] as object), targeting: { properties } }],
+			},
+		}) as FlagObject;
+	const sentBack = (
+		flag: FlagObject,
+		edit: (draft: ReturnType<typeof draftOf>) => void = () => {},
+	) => {
+		const draft = draftOf(flag);
+		edit(draft);
+		const { change, problems } = flagChangeOf(draft, flag.version);
+		expect(problems).toEqual({});
+		const [rule] = (change.filters?.rules ?? []) as Array<{ targeting: { properties: unknown[] } }>;
+		return rule?.targeting.properties ?? [];
+	};
+
+	it("keeps a cohort condition's sense: its negation said as the operator it makes", () => {
+		// `in` negated is `not in` (packages/flags' evaluate.ts): shown so, and sent back so.
+		const negated = keptWith([
+			{ type: "cohort", key: "id", value: 4, operator: "in", negation: true },
+		]);
+		expect(draftOf(negated).rules[0]?.conditions[0]).toMatchObject({
+			operator: "is_not",
+			negation: false,
+		});
+		expect(sentBack(negated)).toEqual([
+			{ type: "cohort", key: "id", value: 4, operator: "not_in" },
+		]);
+		const twice = keptWith([
+			{ type: "cohort", key: "id", value: 4, operator: "not_in", negation: true },
+		]);
+		expect(sentBack(twice)).toEqual([{ type: "cohort", key: "id", value: 4, operator: "in" }]);
+	});
+
+	it("sends a kept condition's value back as it was, a comma in it or not, until it's edited", () => {
+		const kept = keptWith([
+			{ type: "person", key: "company", operator: "exact", value: "Acme, Inc." },
+			{ type: "person", key: "plan", operator: "exact", value: ["pro", "team"] },
+			{ type: "person", key: "seats", operator: "exact", value: 5 },
+		]);
+		expect(sentBack(kept)).toEqual([
+			{ type: "person", key: "company", operator: "exact", value: "Acme, Inc." },
+			{ type: "person", key: "plan", operator: "exact", value: ["pro", "team"] },
+			{ type: "person", key: "seats", operator: "exact", value: 5 },
+		]);
+		// Typed anew, a comma makes a list, as in a new condition.
+		const edited = sentBack(kept, (draft) => {
+			const condition = draft.rules[0]?.conditions[0];
+			if (condition) condition.value = "Acme, Initech";
+		});
+		expect(edited[0]).toEqual({
+			type: "person",
+			key: "company",
+			operator: "exact",
+			value: ["Acme", "Initech"],
+		});
+		// Another operator reads the text for itself.
+		const contains = sentBack(kept, (draft) => {
+			const condition = draft.rules[0]?.conditions[1];
+			if (condition) condition.operator = "icontains";
+		});
+		expect(contains[1]).toEqual({
+			type: "person",
+			key: "plan",
+			operator: "icontains",
+			value: "pro, team",
+		});
+	});
+
 	it("sends its rules back with their ids, as it was at its version", () => {
 		const draft = draftOf(KEPT);
 		expect(draft.rules[0]?.variants[0]?.value).toBe("");

@@ -178,6 +178,17 @@ export function metricOf(metric: MetricDraft, at: string, problems: Problems): M
 	}
 }
 
+/**
+ * Shares for so many variants, as near equal as two decimals go and adding
+ * up to exactly 100, as `variantsOf` asks: what an even split leaves over
+ * goes to the first, 33.34, 33.33 and 33.33 for three.
+ */
+export function evenShares(count: number): string[] {
+	const each = Math.floor(10_000 / count);
+	const first = 10_000 - each * (count - 1);
+	return Array.from({ length: count }, (_, i) => String((i === 0 ? first : each) / 100));
+}
+
 /** The variants and their shares, checked: 2 to 20, each key once, adding up to 100. */
 export function variantsOf(shares: readonly VariantShare[], problems: Problems) {
 	if (shares.length < 2 || shares.length > 20) {

@@ -20,6 +20,8 @@ export const SqlSearch = v.object({
 		v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(MOST_CHARACTERS))),
 		undefined,
 	),
+	/** A saved query's own time zone, which its dates are cut in: kept, run with and saved back. */
+	timezone: v.fallback(v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(64))), undefined),
 	insight: v.fallback(v.optional(v.pipe(v.number(), v.integer(), v.minValue(1))), undefined),
 });
 export type SqlSearch = v.InferOutput<typeof SqlSearch>;
@@ -31,18 +33,20 @@ GROUP BY event
 ORDER BY events DESC
 LIMIT 20`;
 
-/** The question: the query over the range, which `events` holds. */
-export const sqlQuestion = (query: string, from: string): SqlQuestion => ({
+/** The question: the query over the range, which `events` holds, in its time zone where it has one. */
+export const sqlQuestion = (query: string, from: string, timezone?: string): SqlQuestion => ({
 	query,
 	window: { from },
+	...(timezone ? { timezone } : {}),
 	limit: ROWS,
 });
 
-/** What an SQL insight saves: the query and its window, as SQL is kept (API.md §5.28). */
-export const savedSqlOf = (query: string, from: string) => ({
+/** What an SQL insight saves: the query, its window and its time zone, as SQL is kept (API.md §5.28). */
+export const savedSqlOf = (query: string, from: string, timezone?: string) => ({
 	kind: "sql" as const,
 	query,
 	window: { from },
+	...(timezone ? { timezone } : {}),
 });
 
 const units = ["B", "KB", "MB", "GB", "TB"];
@@ -68,8 +72,8 @@ export function formatCost(usd: number) {
 /** A cell's value as text: null as a dash, a list or an object as JSON. */
 export function cellText(value: unknown) {
 	if (value === null || value === undefined) return "–";
-	if (typeof value === "object") return JSON.stringify(value);
-	return String(value);
+	if (typeof value === "string") return value;
+	return JSON.stringify(value);
 }
 
 /** The search that reopens a saved SQL insight in the page; null where it has variables. */
@@ -82,12 +86,13 @@ export function sqlSearchOf(
 			kind: v.literal("sql"),
 			query: v.pipe(v.string(), v.minLength(1), v.maxLength(MOST_CHARACTERS)),
 			window: v.optional(v.object({ from: v.optional(v.string()), to: v.optional(v.string()) })),
-			timezone: v.optional(v.string()),
+			timezone: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(64))),
 		}),
 		question,
 	);
 	if (!parsed.success) return null;
 	const range = rangeFrom(parsed.output.window);
 	if (range === null) return null;
-	return { query: parsed.output.query, range };
+	const { query, timezone } = parsed.output;
+	return { query, ...(timezone ? { timezone } : {}), range };
 }

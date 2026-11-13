@@ -31,18 +31,20 @@ async function settle() {
 /** The API, as far as these ask it: the labels it knows, or a failure. */
 function standIn(fails = false) {
 	const sent: Array<{ path: string; project: string | null }> = [];
-	const fetch = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
-		const path = String(input);
-		sent.push({ path, project: new Headers(init.headers).get("x-plovent-project") });
-		if (fails) return Response.json({ code: "internal" }, { status: 500 });
-		const ids = (new URL(path, "https://app.test").searchParams.get("ids") ?? "").split(",");
-		const known: Record<string, string> = { tok_ci: "CI deploys", "oauth:ana": "Ana Silva" };
-		return Response.json({
-			principals: ids.map((id) =>
-				known[id] ? { id, label: known[id], known: true } : { id, label: id, known: false },
-			),
-		});
-	});
+	const fetch = vi.fn(
+		async (input: string, init: { method?: string; headers?: HeadersInit; body?: string } = {}) => {
+			const path = input;
+			sent.push({ path, project: new Headers(init.headers).get("x-plovent-project") });
+			if (fails) return Response.json({ code: "internal" }, { status: 500 });
+			const ids = (new URL(path, "https://app.test").searchParams.get("ids") ?? "").split(",");
+			const known: Record<string, string> = { tok_ci: "CI deploys", "oauth:ana": "Ana Silva" };
+			return Response.json({
+				principals: ids.map((id) =>
+					known[id] ? { id, label: known[id], known: true } : { id, label: id, known: false },
+				),
+			});
+		},
+	);
 	return { fetch, sent };
 }
 

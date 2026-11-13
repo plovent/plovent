@@ -207,7 +207,13 @@ function ExperimentShown() {
 
 /** Metrics by name, as the experiment keeps them. */
 function metricNames(metrics: ExperimentObject["metrics"]): string {
-	const names = (metrics ?? []).map((metric) => String(metric.name ?? metric.type ?? "A metric"));
+	const names = (metrics ?? []).map((metric) =>
+		typeof metric.name === "string"
+			? metric.name
+			: typeof metric.type === "string"
+				? metric.type
+				: "A metric",
+	);
 	return names.length ? names.join(", ") : "None";
 }
 
@@ -292,6 +298,9 @@ function Results({ experiment }: { experiment: ExperimentObject }) {
 	const project = useProject();
 	const { data } = useSuspenseQuery(resultsQuery(project.id, experiment.id));
 	const verdict = data.verdict;
+	const kinds = kindsOf(experiment);
+	// How each lift is taken: the experiment's own setting, which every metric's question asks by.
+	const { difference } = statsDraftOf(experiment);
 	return (
 		<>
 			{verdict && (
@@ -316,7 +325,7 @@ function Results({ experiment }: { experiment: ExperimentObject }) {
 						</>
 					}
 				>
-					<Metric metric={metric} />
+					<Metric metric={metric} kind={kinds.get(metric.uuid)} difference={difference} />
 				</Card>
 			))}
 		</>
@@ -415,8 +424,68 @@ interface Sums {
 	key: string;
 	number_of_samples: number;
 	sum: number;
+	/** A ratio's denominator's sum, and a retention's, those who started: what its figure is over. */
+	denominator_sum?: number | null;
 	validation_failures: string[];
 }
+
+/** What a metric's figure is: a rate of those exposed, a ratio of two sums, or a mean per one exposed. */
+type MetricKind = "rate" | "ratio" | "mean";
+
+const HEADS: Record<MetricKind, string> = { rate: "Rate", ratio: "Ratio", mean: "Average" };
+
+/** Each metric's kind, by its uuid: the experiment's own, and those of the shared metrics it links. */
+function kindsOf(experiment: ExperimentObject): Map<string, MetricKind> {
+	const kinds = new Map<string, MetricKind>();
+	const metrics: unknown[] = [
+		...(experiment.metrics ?? []),
+		...(experiment.metrics_secondary ?? []),
+		...(experiment.saved_metrics ?? []).map((link) => link.metric),
+	];
+	for (const metric of metrics) {
+		if (typeof metric !== "object" || metric === null) continue;
+		const { uuid, type, threshold } = metric as Record<string, unknown>;
+		if (typeof uuid !== "string") continue;
+		// A funnel's and a retention's are shares of people; so is a mean's with a threshold.
+		const ofPeople = type === "funnel" || type === "retention" || typeof threshold === "number";
+		kinds.set(uuid, type === "ratio" ? "ratio" : ofPeople ? "rate" : "mean");
+	}
+	return kinds;
+}
+
+/**
+ * A variant's figure, as its statistics read it: its sum over its
+ * denominator's where the metric has one (a ratio's, never those exposed),
+ * else over those exposed. Null where there's nothing to divide by.
+ */
+function valueOf(row: Sums): number | null {
+	const over = row.denominator_sum ?? row.number_of_samples;
+	return over ? row.sum / over : null;
+}
+
+const decimal = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
+
+/** A figure to two places, or to three figures where it's under 1, so a small one never reads 0.00. */
+const figure = (n: number) =>
+	n === 0 || Math.abs(n) >= 1 ? decimal.format(n) : String(Number(n.toPrecision(3)));
+
+/** A share, 0 to 1, as a percent to three figures: 3.12% and 3.49% stay apart. */
+const share = (n: number) => `${Number((n * 100).toPrecision(3))}%`;
+
+/**
+ * A lift as the experiment takes it: relative, a percent of the baseline;
+ * absolute, in the metric's own units, a rate's in percentage points.
+ */
+function changeSaid(delta: number, difference: "relative" | "absolute", kind: MetricKind) {
+	if (difference === "relative") return percent(delta);
+	const sign = delta > 0 ? "+" : "";
+	return kind === "rate"
+		? `${sign}${Number((delta * 100).toPrecision(3))} pts`
+		: `${sign}${figure(delta)}`;
+}
+
+/** A p-value to two figures; one under a thousandth said as that. */
+const pValueSaid = (p: number) => (p < 0.001 ? "<0.001" : String(Number(p.toPrecision(2))));
 const FAILURES: Record<string, string> = {
 	"not-enough-exposures": "Not enough people have seen it yet.",
 	"not-enough-metric-data": "Not enough of them have done what it measures yet.",
@@ -425,13 +494,25 @@ const FAILURES: Record<string, string> = {
 
 const percent = (n: number) => `${n > 0 ? "+" : ""}${Math.round(n * 1000) / 10}%`;
 
-function Metric({ metric }: { metric: MetricResult }) {
+function Metric({
+	metric,
+	kind,
+	difference,
+}: {
+	metric: MetricResult;
+	/** What its figure is, where the experiment says: else a ratio where its sums have a denominator. */
+	kind: MetricKind | undefined;
+	difference: "relative" | "absolute";
+}) {
 	if (metric.error)
 		return <Nothing title="Couldn't count it" description={metric.error.detail ?? ""} />;
 	const counted = metric.answer?.results;
 	if (!counted) return <Nothing title="No results" description="Nothing to count yet." />;
 	const rows = [counted.baseline, ...counted.variant_results];
 	const failures = [...new Set(rows.flatMap((row) => row.validation_failures))];
+	const shown = kind ?? (counted.baseline.denominator_sum == null ? "mean" : "ratio");
+	// A frequentist test gives a p-value, not a chance to win.
+	const frequentist = counted.variant_results.some((one) => one.method === "frequentist");
 	return (
 		<Stack gap="s">
 			<Table>
@@ -439,14 +520,17 @@ function Metric({ metric }: { metric: MetricResult }) {
 					<Table.Row>
 						<Table.Head>Variant</Table.Head>
 						<Table.Head className="text-end">Exposed</Table.Head>
-						<Table.Head className="text-end">Average</Table.Head>
+						<Table.Head className="text-end">{HEADS[shown]}</Table.Head>
 						<Table.Head className="text-end">Change</Table.Head>
-						<Table.Head className="whitespace-nowrap text-end">Chance to win</Table.Head>
+						<Table.Head className="whitespace-nowrap text-end">
+							{frequentist ? "p-value" : "Chance to win"}
+						</Table.Head>
 					</Table.Row>
 				</Table.Header>
 				<Table.Body>
 					{rows.map((row, index) => {
 						const result = index === 0 ? null : counted.variant_results[index - 1];
+						const value = valueOf(row);
 						return (
 							<Table.Row key={row.key}>
 								<Table.Cell>
@@ -456,15 +540,19 @@ function Metric({ metric }: { metric: MetricResult }) {
 									{formatCount(row.number_of_samples)}
 								</Table.Cell>
 								<Table.Cell className="text-end tabular-nums">
-									{row.number_of_samples ? (row.sum / row.number_of_samples).toFixed(2) : "–"}
+									{value === null ? "–" : shown === "rate" ? share(value) : figure(value)}
 								</Table.Cell>
 								<Table.Cell className="text-end tabular-nums">
-									{result?.delta == null ? "–" : percent(result.delta)}
+									{result?.delta == null ? "–" : changeSaid(result.delta, difference, shown)}
 								</Table.Cell>
 								<Table.Cell className="text-end tabular-nums">
-									{result?.chance_to_win == null
-										? "–"
-										: `${Math.round(result.chance_to_win * 100)}%`}
+									{frequentist
+										? result?.p_value == null
+											? "–"
+											: pValueSaid(result.p_value)
+										: result?.chance_to_win == null
+											? "–"
+											: `${Math.round(result.chance_to_win * 100)}%`}
 								</Table.Cell>
 							</Table.Row>
 						);

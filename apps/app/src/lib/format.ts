@@ -102,3 +102,13 @@ export function notesOn(
 		return i < 0 || Number.isNaN(at) ? [] : [{ i, text: note.text }];
 	});
 }
+
+/**
+ * The period before's values as a chart draws them beside this one's: by
+ * place from the start, as many as this one has periods. The period before
+ * may have one more or fewer than this one (five weeks against six, a whole
+ * day's hours against a day still running): it is drawn all the same, each
+ * of its periods against this one's of the same place.
+ */
+export const alignedBefore = (previous: readonly number[] | undefined, periods: number) =>
+	(previous ?? []).slice(0, periods);

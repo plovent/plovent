@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { pathsQuestion, pathsSearchOf } from "./paths.ts";
 import { curveOf, retentionQuestion, retentionSearchOf } from "./retention.ts";
 import { editorOf } from "./saved.ts";
-import { formatBytes, formatCost, sqlSearchOf } from "./sql.ts";
+import { formatBytes, formatCost, savedSqlOf, sqlQuestion, sqlSearchOf } from "./sql.ts";
 import { linesOf, trendName, trendQuestion, trendSearchOf } from "./trend.ts";
 import { rangeFrom } from "./window.ts";
 
@@ -138,6 +138,17 @@ describe("a trend", () => {
 			series: saved.series,
 			breakdowns: saved.breakdowns,
 		});
+		// Its own limit on a breakdown's lines round-trips too: 25 where it's saved so, and where it
+		// says none, as the API keeps 25 then; never the page's own 10 in its place.
+		for (const [kept, limit] of [
+			[{ ...saved, breakdown_limit: 25 }, 25],
+			[{ ...saved, breakdown_limit: 3 }, 3],
+			[{ ...saved, breakdown_limit: undefined }, 25],
+		] as const) {
+			const again = trendSearchOf(JSON.parse(JSON.stringify(kept)), "ActionsBar");
+			expect(again?.limit).toBe(limit);
+			expect(again && trendQuestion(again, "-30d", "day").breakdown_limit).toBe(limit);
+		}
 		// Filters, a formula, an action, a fixed window: shown as saved, not edited.
 		for (const other of [
 			{ ...saved, filters: [{ type: "event", key: "x", operator: "exact", value: "y" }] },
@@ -256,6 +267,36 @@ describe("SQL", () => {
 		expect(formatBytes(512)).toBe("512 B");
 		expect(formatCost(0.00042)).toBe("$0.0004");
 		expect(formatCost(1.5)).toBe("$1.50");
+	});
+
+	it("keeps a saved query's time zone: run with it, and saved back with it", () => {
+		const saved = {
+			v: 1,
+			kind: "sql",
+			query: "SELECT toDate(timestamp) AS day, count() FROM events GROUP BY day",
+			window: { from: "-30d" },
+			timezone: "Europe/Berlin",
+		};
+		const reopened = sqlSearchOf(saved);
+		expect(reopened).toEqual({ query: saved.query, timezone: "Europe/Berlin", range: "30d" });
+		expect(sqlQuestion(saved.query, "-30d", reopened?.timezone)).toEqual({
+			query: saved.query,
+			window: { from: "-30d" },
+			timezone: "Europe/Berlin",
+			limit: 500,
+		});
+		expect(savedSqlOf(saved.query, "-30d", reopened?.timezone)).toEqual({
+			kind: "sql",
+			query: saved.query,
+			window: { from: "-30d" },
+			timezone: "Europe/Berlin",
+		});
+		// One without a zone asks and saves none.
+		expect(savedSqlOf("SELECT 1", "-7d")).toEqual({
+			kind: "sql",
+			query: "SELECT 1",
+			window: { from: "-7d" },
+		});
 	});
 });
 

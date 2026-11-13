@@ -55,6 +55,12 @@ export interface ConditionDraft {
 	negation: boolean;
 	/** A group condition's group type, `""` for the flag's own. */
 	groupType: string;
+	/**
+	 * A kept condition's value as the flag has it, and the text the form made
+	 * of it: sent back as it was while its operator and text are untouched, so
+	 * a kept `"Acme, Inc."` stays one value, not a list of two.
+	 */
+	kept?: { operator: Operator; text: string; value: unknown } | undefined;
 }
 
 export interface VariantDraft {
@@ -148,26 +154,37 @@ export function draftOf(flag: FlagObject): FlagDraft {
 		rules: rules.map((rule) => ({
 			kept: rule,
 			kind: rule.rule_type,
-			conditions: rule.targeting.properties.map((property) => ({
-				type: property.type,
-				key: property.type === "cohort" ? "" : property.key,
-				operator: (property.type === "cohort"
-					? property.operator === "not_in"
-						? "is_not"
-						: "exact"
-					: (property.operator ?? "exact")) as Operator,
-				value:
+			conditions: rule.targeting.properties.map((property) => {
+				// A cohort's `negation` turns its operator about (packages/flags, evaluate.ts): the
+				// form shows and sends the one that results, `in` or `not in`, and no negation.
+				const operator = (
+					property.type === "cohort"
+						? (property.operator === "not_in") !== Boolean(property.negation)
+							? "is_not"
+							: "exact"
+						: (property.operator ?? "exact")
+				) as Operator;
+				const value =
 					property.type === "cohort"
 						? String(property.value)
 						: Array.isArray(property.value)
 							? property.value.map(textOf).join(", ")
-							: textOf(property.value),
-				negation: Boolean(property.negation),
-				groupType:
-					property.type === "group" && typeof property.group_type_index === "number"
-						? String(property.group_type_index)
-						: "",
-			})),
+							: textOf(property.value);
+				return {
+					type: property.type,
+					key: property.type === "cohort" ? "" : property.key,
+					operator,
+					value,
+					negation: property.type === "cohort" ? false : Boolean(property.negation),
+					...(property.type === "person" || property.type === "group"
+						? { kept: { operator, text: value, value: property.value } }
+						: {}),
+					groupType:
+						property.type === "group" && typeof property.group_type_index === "number"
+							? String(property.group_type_index)
+							: "",
+				};
+			}),
 			value: rule.rule_type === "experiment" ? "" : textOf(rule.value),
 			rollout: rule.rule_type === "targeted_release" ? "100" : String(rule.rollout_percentage),
 			onMiss: rule.rule_type === "targeted_release" ? "return_default" : rule.on_rollout_miss,
@@ -231,6 +248,10 @@ export function valueFrom(
 function conditionValue(condition: ConditionDraft): unknown {
 	const typed = condition.value.trim();
 	if (UNARY.has(condition.operator)) return condition.operator;
+	const { kept } = condition;
+	if (kept && kept.operator === condition.operator && kept.text === condition.value) {
+		return kept.value;
+	}
 	if (NUMERIC.has(condition.operator) && typed !== "" && Number.isFinite(Number(typed))) {
 		return Number(typed);
 	}

@@ -54,6 +54,14 @@ const SCREENS = [
 	{ href: "/cohorts", label: "Cohorts", key: "c" },
 ] as const;
 
+/**
+ * What the URL names of one project's own things: the saved insight a page
+ * opened, by its id, and the flag a new experiment is on, by its key. Left
+ * behind when the project changes: another project's insight of that id is
+ * another insight, which the page's Save would then write over.
+ */
+const OF_ONE_PROJECT = { insight: undefined, flag: undefined } as const;
+
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
 	validateSearch: Search,
 	loader: ({ context }) => context.queryClient.query(discovery()),
@@ -72,7 +80,14 @@ function Root() {
 	const projects = data.projects ?? [{ id: project.id, name: project.name ?? project.id }];
 	const under = (path: string) => pathname === path || pathname.startsWith(`${path}/`);
 	const chooseProject = (id: string) => {
-		void navigate({ to: ".", search: (previous) => ({ ...previous, project: id }) });
+		void navigate({
+			to: ".",
+			search: (previous) => ({
+				...previous,
+				project: id,
+				...(id === project.id ? {} : OF_ONE_PROJECT),
+			}),
+		});
 	};
 	return (
 		<AppFrame
@@ -131,7 +146,12 @@ function Root() {
 				) : null
 			}
 		>
-			<Outlet />
+			{/*
+				A page is one project's, at one address: made anew for another, so nothing a person
+				left open on it, a form's draft of this project's flag, is there to save over the other
+				project's of the same key or id.
+			*/}
+			<Outlet key={`${project.id} ${pathname}`} />
 			<Commands
 				screens={SCREENS}
 				project={project.id}

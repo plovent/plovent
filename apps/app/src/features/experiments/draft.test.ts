@@ -4,7 +4,15 @@
 
 import { describe, expect, it } from "vitest";
 
-import { estimateOf, experimentOf, newExperiment, newMetric } from "./draft.ts";
+import {
+	estimateOf,
+	evenShares,
+	experimentOf,
+	newExperiment,
+	newMetric,
+	type Problems,
+	variantsOf,
+} from "./draft.ts";
 
 const filled = () => {
 	const draft = newExperiment(1);
@@ -114,5 +122,22 @@ describe("an experiment made", () => {
 			variants: "The shares add up to 90, not 100",
 			maxDays: "1 to 365 days",
 		});
+	});
+});
+
+describe("a variant added", () => {
+	it("splits them all as evenly as two decimals go, adding up to 100, as the form then asks", () => {
+		expect(evenShares(2)).toEqual(["50", "50"]);
+		expect(evenShares(3)).toEqual(["33.34", "33.33", "33.33"]);
+		expect(evenShares(7).slice(0, 2)).toEqual(["14.32", "14.28"]);
+		// Every count the form takes passes its own check: none adds up to 99.99.
+		for (let count = 2; count <= 20; count++) {
+			const problems: Problems = {};
+			variantsOf(
+				evenShares(count).map((share, i) => ({ key: `v${i}`, share })),
+				problems,
+			);
+			expect(problems, `${count} variants`).toEqual({});
+		}
 	});
 });

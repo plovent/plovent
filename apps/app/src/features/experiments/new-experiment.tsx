@@ -34,6 +34,7 @@ import { Outcome, Refused } from "../changes/outcome.tsx";
 import type { Rule } from "../flags/rules.ts";
 import {
 	estimateOf,
+	evenShares,
 	type ExperimentDraft,
 	experimentOf,
 	type FlagMode,
@@ -464,10 +465,11 @@ export function Variants({
 						variant="ghost"
 						icon={<PlusIcon />}
 						onClick={() => {
-							const even = String(Math.floor(10_000 / (variants.length + 1)) / 100);
+							// An even split of them all, adding up to 100.
+							const shares = evenShares(variants.length + 1);
 							onChange([
-								...variants.map((one) => ({ ...one, share: even })),
-								{ key: `test-${variants.length}`, share: even },
+								...variants.map((one, i) => ({ ...one, share: shares[i] ?? "0" })),
+								{ key: `test-${variants.length}`, share: shares.at(-1) ?? "0" },
 							]);
 						}}
 					>

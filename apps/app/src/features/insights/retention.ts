@@ -7,6 +7,7 @@
 import * as v from "valibot";
 
 import type { AnswerTo, Question } from "../../lib/api.ts";
+import { breakdownLabel } from "./trend.ts";
 
 export type RetentionQuestion = Question<"retention">;
 type RetentionResults = NonNullable<AnswerTo<RetentionQuestion>["results"]>;
@@ -151,4 +152,27 @@ export function fromFirst(cohorts: readonly Cohort[]): Cohort[] {
 		if (cohort.persons > 0 && (first === undefined || cohort.period < first)) first = cohort.period;
 	}
 	return first === undefined ? [] : cohorts.filter((cohort) => cohort.period >= first);
+}
+
+/** One line of a retention's answer: a breakdown's value's own cohorts, or all of them without a breakdown. */
+export interface RetentionLine {
+	key: string;
+	/** The breakdown's value, said; null where the retention has no breakdown. */
+	label: string | null;
+	cohorts: Cohort[];
+}
+
+/**
+ * The cohorts by line, in the answer's order: with a breakdown each value is
+ * a retention of its own, a period's cohort once for each; without, the one.
+ */
+export function retentionLines(cohorts: readonly Cohort[]): RetentionLine[] {
+	const lines = new Map<string, RetentionLine>();
+	for (const cohort of cohorts) {
+		const key = cohort.other ? "other" : JSON.stringify(cohort.breakdown ?? null);
+		const line = lines.get(key) ?? { key, label: breakdownLabel(cohort), cohorts: [] };
+		line.cohorts.push(cohort);
+		lines.set(key, line);
+	}
+	return [...lines.values()];
 }

@@ -21,7 +21,13 @@ import { tooltip } from "@tanstack/charts/tooltip";
 
 import "virtual:kumo-chart.css";
 
-import { formatPeriod, formatPeriodTitle, type Interval, startsDay } from "../lib/format.ts";
+import {
+	alignedBefore,
+	formatPeriod,
+	formatPeriodTitle,
+	type Interval,
+	startsDay,
+} from "../lib/format.ts";
 
 interface Row {
 	i: number;
@@ -118,16 +124,19 @@ export function LineChart({
 		const tail = provisionalFrom !== undefined && provisionalFrom < n ? provisionalFrom : n;
 		const solid = now.filter((row) => row.i < tail);
 		const dotted = tail < n ? now.filter((row) => row.i >= Math.max(0, tail - 1)) : [];
-		const before =
-			previous?.length === n
-				? previous.map((value, i) => ({ i, value, series: previousName ?? "Before" }))
-				: [];
+		// By place from the start, however many periods the one before has: one more or fewer is
+		// still drawn.
+		const before = alignedBefore(previous, n).map((value, i) => ({
+			i,
+			value,
+			series: previousName ?? "Before",
+		}));
 		const steps = STEPS[interval];
 		const step = steps.find((each) => each >= (n - 1) / X_TICKS) ?? steps.at(-1) ?? 1;
 		// Labels fall on whole steps from the first day's start, so none crowds it.
 		const from = (bold[0] ?? 0) % step;
 		const ticks = [...labels.keys()].filter((i) => i >= from && (i - from) % step === 0);
-		const all = [...current, ...(previous ?? [])];
+		const all = [...current, ...before.map((row) => row.value)];
 		const top = Math.max(0, ...all);
 		const whole =
 			all.every(Number.isInteger) && top < FEW

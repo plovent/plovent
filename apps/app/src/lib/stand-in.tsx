@@ -40,7 +40,12 @@ export async function until(ready: () => boolean, turns = 100) {
 	for (let i = 0; i < turns && !ready(); i++) await settle(1);
 }
 
-export async function renderApp(path: string, answer: Answer) {
+export async function renderApp(
+	path: string,
+	answer: Answer,
+	/** What discovery answers, where a test has more to say than one project. */
+	discovery: unknown = DISCOVERY,
+) {
 	Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 	const sent: Sent[] = [];
 	// jsdom has no media queries: the frame follows a light system.
@@ -65,24 +70,29 @@ export async function renderApp(path: string, answer: Answer) {
 	);
 	vi.stubGlobal(
 		"fetch",
-		vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
-			const url = String(input);
-			const one: Sent = {
-				method: init.method ?? "GET",
-				path: url.replace(/^\/v0/, ""),
-				project: new Headers(init.headers).get("x-plovent-project"),
-				body: init.body ? JSON.parse(String(init.body)) : null,
-			};
-			if (one.path === "" || one.path.startsWith("?")) return Response.json(DISCOVERY);
-			sent.push(one);
-			return (
-				(await answer(one)) ??
-				Response.json(
-					{ type: "invalid_request", code: "not_found", detail: "Not here" },
-					{ status: 404 },
-				)
-			);
-		}),
+		vi.fn(
+			async (
+				input: string,
+				init: { method?: string; headers?: HeadersInit; body?: string } = {},
+			) => {
+				const url = input;
+				const one: Sent = {
+					method: init.method ?? "GET",
+					path: url.replace(/^\/v0/, ""),
+					project: new Headers(init.headers).get("x-plovent-project"),
+					body: init.body ? JSON.parse(init.body) : null,
+				};
+				if (one.path === "" || one.path.startsWith("?")) return Response.json(discovery);
+				sent.push(one);
+				return (
+					(await answer(one)) ??
+					Response.json(
+						{ type: "invalid_request", code: "not_found", detail: "Not here" },
+						{ status: 404 },
+					)
+				);
+			},
+		),
 	);
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const router = createRouter({

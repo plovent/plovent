@@ -17,10 +17,10 @@ import { useState } from "react";
 import { Card } from "../../components/cards.tsx";
 import { PageBody, PageHeader, Segmented } from "../../components/shell.tsx";
 import { Nothing } from "../../components/states.tsx";
-import { addMembers, createCohort, mayChange } from "../../lib/api.ts";
+import { addMembers, createCohort, type MembersChanged, mayChange } from "../../lib/api.ts";
 import { cohorts as cohortsQuery } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
-import { idsOf } from "../people/who.ts";
+import { idsOf, isPersonId, pastedIds } from "../people/who.ts";
 import { ConditionEditor, NEW_PROPERTY } from "./condition-editor.tsx";
 import { complete, type Conditions, toFilters } from "./conditions.ts";
 
@@ -28,6 +28,38 @@ const UP = { href: "/cohorts", label: "Cohorts" };
 
 /** People added in one call, at most: the API's. */
 export const MEMBERS_AT_ONCE = 100;
+
+/**
+ * The people pasted, added to a static cohort. An id shaped as a person's
+ * is tried as one first; where it names no person it is tried again as a
+ * distinct id, as pasted: an anonymous visitor's is shaped the same, and
+ * would else be said to name no one.
+ */
+export async function addPasted(
+	project: string,
+	cohort: number,
+	pasted: string,
+): Promise<MembersChanged> {
+	const ids = idsOf(pasted);
+	const first = await addMembers(project, cohort, {
+		...(ids.person_ids.length ? { person_ids: ids.person_ids } : {}),
+		...(ids.distinct_ids.length ? { distinct_ids: ids.distinct_ids } : {}),
+	});
+	const unnamed = new Set(first.not_found);
+	const again = [
+		...new Set(pastedIds(pasted).filter((id) => isPersonId(id) && unnamed.has(id.toLowerCase()))),
+	];
+	if (again.length === 0) return first;
+	const second = await addMembers(project, cohort, { distinct_ids: again });
+	const named = new Set(
+		again.filter((id) => !second.not_found.includes(id)).map((id) => id.toLowerCase()),
+	);
+	return {
+		count: second.count,
+		persons: [...new Set([...first.persons, ...second.persons])],
+		not_found: first.not_found.filter((id) => !named.has(id)),
+	};
+}
 
 const KINDS = [
 	{ value: "dynamic", label: "Dynamic" },
@@ -55,12 +87,7 @@ export function NewCohort() {
 				...(description.trim() ? { description: description.trim() } : {}),
 				...(kind === "static" ? { is_static: true } : { filters: toFilters(conditions) }),
 			});
-			if (kind === "static" && many > 0) {
-				await addMembers(project.id, made.id, {
-					...(ids.person_ids.length ? { person_ids: ids.person_ids } : {}),
-					...(ids.distinct_ids.length ? { distinct_ids: ids.distinct_ids } : {}),
-				});
-			}
+			if (kind === "static" && many > 0) await addPasted(project.id, made.id, pasted);
 			return made;
 		},
 		onSuccess: async (made) => {

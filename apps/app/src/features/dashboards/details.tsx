@@ -157,7 +157,7 @@ export function Duplicate({ dashboard }: { dashboard: SavedDashboard }) {
 				<Checkbox
 					label="Copy the insights too"
 					checked={copies}
-					onCheckedChange={(checked) => setCopies(checked === true)}
+					onCheckedChange={(checked) => setCopies(checked)}
 				/>
 				{make.isSuccess && isApprovalAsked(make.data) && <Approval asked={make.data} />}
 			</NameDialog>

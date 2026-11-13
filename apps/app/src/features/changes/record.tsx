@@ -221,7 +221,7 @@ function PutBack({ entry, onChanged }: { entry: Entry; onChanged: () => Promise<
 				<Button
 					size="sm"
 					variant="primary"
-					loading={revert.isPending && revert.variables === false}
+					loading={revert.isPending && !revert.variables}
 					disabled={revert.isPending}
 					onClick={() => revert.mutate(false)}
 				>
@@ -231,7 +231,7 @@ function PutBack({ entry, onChanged }: { entry: Entry; onChanged: () => Promise<
 					<Button
 						size="sm"
 						variant="secondary-destructive"
-						loading={revert.isPending && revert.variables === true}
+						loading={revert.isPending && revert.variables}
 						disabled={revert.isPending}
 						onClick={() => revert.mutate(true)}
 					>

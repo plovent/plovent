@@ -37,32 +37,34 @@ const secret = (id: string, label: string, last_used_at: string | null = null) =
 function standIn(status = 200) {
 	const kept = [secret("tok_00000000000000000001", "shop: nginx", "2026-11-05T08:00:00Z")];
 	const sent: Sent[] = [];
-	const fetch = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
-		const path = String(input);
-		const method = init.method ?? "GET";
-		const headers = new Headers(init.headers);
-		sent.push({
-			method,
-			path,
-			project: headers.get("x-plovent-project"),
-			body: init.body ? JSON.parse(String(init.body)) : null,
-		});
-		if (status !== 200)
-			return Response.json({ type: "permission_denied", code: "missing_scope" }, { status });
-		if (method === "GET") return Response.json({ tokens: kept });
-		if (method === "POST") {
-			const { label } = JSON.parse(String(init.body)) as { label: string };
-			const made = secret("tok_00000000000000000002", label);
-			kept.push(made);
-			return Response.json({ ...made, token: "prx_THE-SECRET-ITSELF" }, { status: 201 });
-		}
-		const id = path.split("/").at(-1);
-		kept.splice(
-			kept.findIndex((one) => one.id === id),
-			1,
-		);
-		return new Response(null, { status: 204 });
-	});
+	const fetch = vi.fn(
+		async (input: string, init: { method?: string; headers?: HeadersInit; body?: string } = {}) => {
+			const path = input;
+			const method = init.method ?? "GET";
+			const headers = new Headers(init.headers);
+			sent.push({
+				method,
+				path,
+				project: headers.get("x-plovent-project"),
+				body: init.body ? JSON.parse(init.body) : null,
+			});
+			if (status !== 200)
+				return Response.json({ type: "permission_denied", code: "missing_scope" }, { status });
+			if (method === "GET") return Response.json({ tokens: kept });
+			if (method === "POST") {
+				const { label } = JSON.parse(init.body ?? "{}") as { label: string };
+				const made = secret("tok_00000000000000000002", label);
+				kept.push(made);
+				return Response.json({ ...made, token: "prx_THE-SECRET-ITSELF" }, { status: 201 });
+			}
+			const id = path.split("/").at(-1);
+			kept.splice(
+				kept.findIndex((one) => one.id === id),
+				1,
+			);
+			return new Response(null, { status: 204 });
+		},
+	);
 	return { fetch, sent };
 }
 
@@ -116,6 +118,7 @@ async function click(element: HTMLElement) {
 }
 
 function type(input: HTMLInputElement, value: string) {
+	// oxlint-disable-next-line typescript/unbound-method -- the DOM's own setter, called on the input below
 	const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
 	act(() => {
 		set?.call(input, value);

@@ -5,7 +5,7 @@
  * lines kept as they're indented.
  */
 
-import type { FormEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
 
 /** Fields that submit on Enter, as a search does: `search` says it's one to a screen reader. */
 export function SubmitOnEnter({
@@ -20,7 +20,7 @@ export function SubmitOnEnter({
 }) {
 	const form = (
 		<form
-			onSubmit={(event: FormEvent) => {
+			onSubmit={(event) => {
 				event.preventDefault();
 				onSubmit();
 			}}

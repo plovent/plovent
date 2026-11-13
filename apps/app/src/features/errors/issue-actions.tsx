@@ -38,21 +38,37 @@ type Severity = Exclude<IssueChange["severity"], undefined>;
 
 type Held = { issues?: { id: string; status: string; severity?: string | null }[] };
 
-/** The change written into every answer held that lists the issue. */
+/**
+ * The change written into every answer held that lists the issue; and the
+ * issue taken out of a list asked for another status than it now has, which
+ * the API's own answer would keep it in for minutes: one resolved is no
+ * longer among the active.
+ */
 function useWriteIntoAnswers(project: string, issue: string) {
 	const queryClient = useQueryClient();
-	return (change: IssueChange) =>
-		queryClient.setQueriesData<{ results?: Held }>({ queryKey: ["answer", project] }, (data) => {
+	return (change: IssueChange) => {
+		const held = queryClient.getQueriesData<{ results?: Held }>({ queryKey: ["answer", project] });
+		for (const [key, data] of held) {
 			const issues = data?.results?.issues;
-			if (!data?.results || !issues?.some((one) => one.id === issue)) return data;
-			return {
+			if (!data?.results || !issues?.some((one) => one.id === issue)) continue;
+			// The status its question asked for, where it asked for one: the key's last is the question.
+			const asked = (key.at(-1) as { status?: unknown } | undefined)?.status;
+			const gone =
+				change.status !== undefined &&
+				typeof asked === "string" &&
+				asked !== "all" &&
+				asked !== change.status;
+			queryClient.setQueryData(key, {
 				...data,
 				results: {
 					...data.results,
-					issues: issues.map((one) => (one.id === issue ? { ...one, ...change } : one)),
+					issues: gone
+						? issues.filter((one) => one.id !== issue)
+						: issues.map((one) => (one.id === issue ? { ...one, ...change } : one)),
 				},
-			};
-		});
+			});
+		}
+	};
 }
 
 /** An issue's status and severity, changed from its page. */

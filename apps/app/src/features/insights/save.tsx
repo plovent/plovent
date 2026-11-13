@@ -63,14 +63,23 @@ export function SaveInsight({
 	const display = chart ? { chart } : undefined;
 	const save = useMutation({
 		mutationKey: saveKey(project.id),
-		mutationFn: (as: { name: string } | null) =>
-			as === null && insight !== undefined
-				? changeInsight(project.id, insight, { question, ...(display ? { display } : {}) })
-				: createInsight(project.id, {
-						name: as?.name || derivedName,
-						question,
-						...(display ? { display } : {}),
-					}),
+		mutationFn: async (as: { name: string } | null) => {
+			if (as !== null || insight === undefined) {
+				return createInsight(project.id, {
+					name: as?.name || derivedName,
+					question,
+					...(display ? { display } : {}),
+				});
+			}
+			if (!display) return changeInsight(project.id, insight, { question });
+			// Its display as it's kept, the chart set in it: what another client keeps there, a
+			// legend or an axis, isn't this page's to drop.
+			const kept = await queryClient.query(insightQuery(project.id, insight));
+			return changeInsight(project.id, insight, {
+				question,
+				display: { ...kept.display, ...display },
+			});
+		},
 		onSuccess: async (answer, as) => {
 			if (isApprovalAsked(answer)) return;
 			setNaming(false);

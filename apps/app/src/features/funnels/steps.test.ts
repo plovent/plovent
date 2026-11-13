@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import * as v from "valibot";
 
-import { figuresOf, funnelQuestion, FunnelSearch, funnelSearchOf, withStep } from "./steps.ts";
+import {
+	figuresOf,
+	funnelLines,
+	funnelQuestion,
+	FunnelSearch,
+	funnelSearchOf,
+	withStep,
+} from "./steps.ts";
 
 const step = (n: number, persons: number, median: number | null = null) => ({
 	step: n,
@@ -42,6 +49,36 @@ describe("a funnel's figures", () => {
 	it("says nothing is a share of no one", () => {
 		const [, second] = figuresOf([step(1, 0), step(2, 0)]);
 		expect(second).toMatchObject({ ofFirst: 0, ofPrevious: 0, dropped: 0, droppedOfPrevious: 0 });
+	});
+
+	it("says a breakdown's values each as a funnel of its own, by its name", () => {
+		// As the API answers one: each value's steps in turn.
+		const lines = funnelLines([
+			{ ...step(1, 600), breakdown: ["Chrome"] },
+			{ ...step(2, 60), breakdown: ["Chrome"] },
+			{ ...step(1, 400), breakdown: ["Firefox"] },
+			{ ...step(2, 20), breakdown: ["Firefox"] },
+			{ ...step(1, 10), breakdown: [null] },
+			{ ...step(2, 1), breakdown: [null] },
+			{ ...step(1, 5), breakdown: null, other: true },
+			{ ...step(2, 0), breakdown: null, other: true },
+		]);
+		expect(lines.map((line) => line.label)).toEqual(["Chrome", "Firefox", "(none)", "Other"]);
+		expect(new Set(lines.map((line) => line.key)).size).toBe(4);
+		// Firefox's shares are of its own 400, never of Chrome's 600 or of Chrome's last step.
+		expect(lines[1]?.figures.map((one) => [one.step, one.persons, one.ofFirst])).toEqual([
+			[1, 400, 100],
+			[2, 20, 5],
+		]);
+		expect(lines[1]?.figures[0]).toMatchObject({ dropped: 0, ofPrevious: 100 });
+		expect(lines[0]?.figures[1]).toMatchObject({ ofFirst: 10, dropped: 540 });
+	});
+
+	it("says a funnel without a breakdown as the one line, unnamed", () => {
+		const lines = funnelLines([step(1, 200), step(2, 50)]);
+		expect(lines).toHaveLength(1);
+		expect(lines[0]?.label).toBeNull();
+		expect(lines[0]?.figures.map((one) => one.ofFirst)).toEqual([100, 25]);
 	});
 });
 

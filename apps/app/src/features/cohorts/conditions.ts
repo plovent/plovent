@@ -202,8 +202,8 @@ function describeItem(item: Item, depth: number): string[] {
 		const when =
 			typeof item.time_value === "number" && typeof item.time_interval === "string"
 				? ` in the last ${item.time_value} ${item.time_interval}${item.time_value === 1 ? "" : "s"}`
-				: item.explicit_datetime
-					? ` since ${String(item.explicit_datetime)}`
+				: typeof item.explicit_datetime === "string" && item.explicit_datetime
+					? ` since ${item.explicit_datetime}`
 					: "";
 		return [`${indent}${item.negation ? "didn't do" : did} ${what}${when}`];
 	}

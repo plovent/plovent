@@ -18,6 +18,8 @@ import type { CSSProperties } from "react";
 
 import "virtual:kumo-chart.css";
 
+import { alignedBefore } from "../lib/format.ts";
+
 /** Kumo's palette has six series colours: a seventh line takes the first's again. */
 export const COLOURS = 6;
 
@@ -175,8 +177,9 @@ export function seriesDefinition({
 			colour: colourOf(s),
 			before: false,
 		})),
-		...(kind === "line" && one.previous?.length === n
-			? one.previous.map((value, i): Row => ({
+		// By place from the start, however many periods the one before has.
+		...(kind === "line" && one.previous
+			? alignedBefore(one.previous, n).map((value, i): Row => ({
 					i,
 					value,
 					line: s,
@@ -253,7 +256,7 @@ export function seriesDefinition({
 						}
 					: {
 							scale: () =>
-								scaleBand<string>()
+								scaleBand()
 									.domain([...labels.keys()].map(String))
 									.padding(0.2),
 							axis: {

@@ -485,7 +485,7 @@ function ConditionForm({
 				label="Condition"
 				value={condition.type}
 				choices={CONDITIONS}
-				onChange={(type) => set({ type, operator: "exact", value: "", key: "" })}
+				onChange={(type) => set({ type, operator: "exact", value: "", key: "", kept: undefined })}
 			/>
 			{condition.type === "cohort" ? (
 				<>

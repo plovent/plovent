@@ -7,6 +7,7 @@
 import * as v from "valibot";
 
 import type { Question } from "../../lib/api.ts";
+import { breakdownLabel } from "../insights/trend.ts";
 import { rangeFrom } from "../insights/window.ts";
 
 /** A funnel question, as the screen asks it and its drill-down opens it. */
@@ -63,6 +64,9 @@ export interface StepAnswer {
 	conversion_rate: number;
 	step_conversion_rate: number;
 	median_seconds: number | null;
+	/** With a breakdown, the value its line is of; null, with `other`, for the rest. */
+	breakdown?: readonly (string | null)[] | null | undefined;
+	other?: boolean | undefined;
 }
 
 /** A step's figures: who reached it, of the first and of the one before, and who dropped before it. */
@@ -103,6 +107,35 @@ export function figuresOf(steps: readonly StepAnswer[]): StepFigures[] {
 			medianSeconds: i === 0 ? null : step.median_seconds,
 		};
 	});
+}
+
+/** One line of a funnel's answer: a breakdown's value's own funnel, or the whole one without a breakdown. */
+export interface FunnelLine {
+	key: string;
+	/** The breakdown's value, said; null where the funnel has no breakdown. */
+	label: string | null;
+	figures: StepFigures[];
+}
+
+/**
+ * The answer's steps by line, in its order. With a breakdown the answer
+ * lists each value's steps in turn, each value a funnel of its own: its
+ * figures are of its own first step, never of the line before's. Without
+ * one, the one funnel.
+ */
+export function funnelLines(steps: readonly StepAnswer[]): FunnelLine[] {
+	const lines = new Map<string, { label: string | null; steps: StepAnswer[] }>();
+	for (const step of steps) {
+		const key = step.other ? "other" : JSON.stringify(step.breakdown ?? null);
+		const line = lines.get(key) ?? { label: breakdownLabel(step), steps: [] };
+		line.steps.push(step);
+		lines.set(key, line);
+	}
+	return [...lines].map(([key, line]) => ({
+		key,
+		label: line.label,
+		figures: figuresOf(line.steps),
+	}));
 }
 
 /** The steps with one changed, added at the end (`at` past the last), or taken out (`event` null). */

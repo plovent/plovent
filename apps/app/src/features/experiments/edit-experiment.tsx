@@ -7,6 +7,7 @@
  * project's agent policy, as its lifecycle is, so it may wait for approval.
  */
 
+import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
@@ -61,9 +62,16 @@ import { MetricForm } from "./metric-form.tsx";
 import { COOKIELESS, Variants } from "./new-experiment.tsx";
 
 const CONFLICT =
-	"Someone changed this experiment since you opened it: cancel to see it as it is now, then change it again.";
+	"Someone changed this experiment since you opened it: start again from it as it is now, then change it again.";
 
-/** The experiment changed: only what changed is sent, as it was when the page read it. */
+/**
+ * The experiment changed: only what changed is sent, as it was when the form
+ * read it. The form keeps that experiment with its draft, so what changed is
+ * told against it and sent with its version however often the page reads the
+ * experiment again (after a refusal, a pause, an approval): a change since is
+ * a conflict, never another's change sent back as it was. The form says when
+ * the experiment changed under it, and starts again from it where asked.
+ */
 export function EditExperiment({
 	experiment,
 	onDone,
@@ -76,6 +84,8 @@ export function EditExperiment({
 	const project = useProject();
 	const { data: named } = useQuery({ ...eventNames(project.id), retry: false });
 	const events = named?.map((event) => event.name) ?? [];
+	// The experiment the draft was made from: the page's own is newer once it reads it again.
+	const [start, setStart] = useState(experiment);
 	const [edit, setEdit] = useState<ExperimentEditDraft>(() => editOf(experiment));
 	const [shown, setShown] = useState<Problems>({});
 	const save = useMutation({
@@ -88,13 +98,19 @@ export function EditExperiment({
 	});
 	const set = (change: Partial<ExperimentEditDraft>) => setEdit({ ...edit, ...change });
 	const submit = () => {
-		const { change, problems } = changeOf(edit, experiment);
+		const { change, problems } = changeOf(edit, start);
 		setShown(problems);
 		if (Object.keys(problems).length > 0) return;
 		if (change === null) onDone();
 		else save.mutate(change);
 	};
-	const launched = experiment.status !== "draft";
+	const startAgain = () => {
+		setStart(experiment);
+		setEdit(editOf(experiment));
+		setShown({});
+		save.reset();
+	};
+	const launched = start.status !== "draft";
 	return (
 		<Stack gap="l">
 			<Input
@@ -176,7 +192,7 @@ export function EditExperiment({
 			)}
 			<Stats
 				stats={edit.stats}
-				variants={experiment.variants.map((variant) => variant.key)}
+				variants={start.variants.map((variant) => variant.key)}
 				problems={shown}
 				onChange={(stats) => set({ stats })}
 			/>
@@ -217,6 +233,14 @@ export function EditExperiment({
 				<Text variant="small" tone="muted">
 					Some fields need a look: each says what's wrong.
 				</Text>
+			)}
+			{experiment.version !== start.version && (
+				<Banner
+					variant="alert"
+					title="It changed since you opened this"
+					description="Saving this is refused rather than undoing that change. Start again from the experiment as it is now: what you changed here is lost."
+					action={<Banner.Action onClick={startAgain}>Start again</Banner.Action>}
+				/>
 			)}
 			<Row gap="xs">
 				<Button size="sm" variant="ghost" disabled={save.isPending} onClick={onDone}>

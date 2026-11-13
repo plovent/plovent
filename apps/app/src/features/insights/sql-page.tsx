@@ -58,7 +58,7 @@ export function Sql() {
 				{ran && (
 					<SaveInsight
 						insight={search.insight}
-						question={savedSqlOf(ran, from)}
+						question={savedSqlOf(ran, from, search.timezone)}
 						chart="ActionsTable"
 						derivedName={ran.replace(/\s+/g, " ").slice(0, 80)}
 						disabled={draft !== null && draft.trim() !== ran}
@@ -105,7 +105,7 @@ export function Sql() {
 				<Card title="Rows" wide stale={stale}>
 					{ran ? (
 						<Asked fallback={<Placeholder height="list" />}>
-							<Answered query={ran} from={from} />
+							<Answered query={ran} from={from} timezone={search.timezone} />
 						</Asked>
 					) : (
 						<Nothing title="Nothing run yet" description="Write a query above and run it." />
@@ -116,8 +116,17 @@ export function Sql() {
 	);
 }
 
-function Answered({ query, from }: { query: string; from: string }) {
+function Answered({
+	query,
+	from,
+	timezone,
+}: {
+	query: string;
+	from: string;
+	/** A saved query's own, which its dates are cut in. */
+	timezone: string | undefined;
+}) {
 	const project = useProject();
-	const { data } = useSuspenseQuery(sqlAnswer(project.id, sqlQuestion(query, from)));
+	const { data } = useSuspenseQuery(sqlAnswer(project.id, sqlQuestion(query, from, timezone)));
 	return <SqlView data={data} />;
 }

@@ -50,6 +50,7 @@ async function click(element: HTMLElement) {
 }
 
 function type(input: HTMLInputElement, value: string) {
+	// oxlint-disable-next-line typescript/unbound-method -- the DOM's own setter, called on the input below
 	const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
 	act(() => {
 		set?.call(input, value);
@@ -61,21 +62,26 @@ test("erases a person only once confirmed, by a distinct id of theirs, and says 
 	const sent: { method: string; path: string; project: string | null; body: unknown }[] = [];
 	vi.stubGlobal(
 		"fetch",
-		vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
-			sent.push({
-				method: init.method ?? "GET",
-				path: String(input),
-				project: new Headers(init.headers).get("x-plovent-project"),
-				body: init.body ? JSON.parse(String(init.body)) : null,
-			});
-			return Response.json({
-				erased: { person_id: PERSON.id, distinct_ids: PERSON.distinct_ids, objects: 2 },
-				hidden: { events: { rows: 27, partitions: 2, delete_files: 2 } },
-				recordings: { blocks_deleted: 112 },
-				note: "another location may read this person from its cache for up to 5 minutes",
-				external: [],
-			});
-		}),
+		vi.fn(
+			async (
+				input: string,
+				init: { method?: string; headers?: HeadersInit; body?: string } = {},
+			) => {
+				sent.push({
+					method: init.method ?? "GET",
+					path: input,
+					project: new Headers(init.headers).get("x-plovent-project"),
+					body: init.body ? JSON.parse(init.body) : null,
+				});
+				return Response.json({
+					erased: { person_id: PERSON.id, distinct_ids: PERSON.distinct_ids, objects: 2 },
+					hidden: { events: { rows: 27, partitions: 2, delete_files: 2 } },
+					recordings: { blocks_deleted: 112 },
+					note: "another location may read this person from its cache for up to 5 minutes",
+					external: [],
+				});
+			},
+		),
 	);
 	const back = vi.fn();
 	const host = document.createElement("div");

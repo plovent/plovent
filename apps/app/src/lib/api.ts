@@ -257,14 +257,38 @@ export const getFlag = (project: string, key: string, signal?: AbortSignal) =>
 export const flagActivity = (project: string, key: string, signal?: AbortSignal) =>
 	call<Activity>(`/flags/${encodeURIComponent(key)}/activity`, { project, signal });
 
-/** The project's experiments (API.md §5.39), or those archived. Their objects are as the API keeps them. */
-export const listExperiments = async (project: string, signal?: AbortSignal, archived = false) =>
-	(
-		await call<v.InferOutput<typeof SavedExperimentList>>(
-			archived ? "/experiments?archived=true" : "/experiments",
-			{ project, signal },
-		)
-	).experiments as Experiment[];
+/** A list is read a page at a time until it says there are no more: never more pages than this. */
+const MOST_PAGES = 100;
+
+/** The experiments from `offset` on: this page, and the pages after it while there are more. */
+async function experimentsFrom(
+	project: string,
+	archived: boolean,
+	offset: number,
+	pages: number,
+	signal?: AbortSignal,
+): Promise<Experiment[]> {
+	const asked = new URLSearchParams({
+		...(archived ? { archived: "true" } : {}),
+		...(offset > 0 ? { offset: String(offset) } : {}),
+	}).toString();
+	const page = await (asked
+		? call<v.InferOutput<typeof SavedExperimentList>>(`/experiments?${asked}`, { project, signal })
+		: call<v.InferOutput<typeof SavedExperimentList>>("/experiments", { project, signal }));
+	const listed = page.experiments as Experiment[];
+	if (!page.has_more || listed.length === 0 || pages <= 1) return listed;
+	const rest = await experimentsFrom(project, archived, offset + listed.length, pages - 1, signal);
+	return [...listed, ...rest];
+}
+
+/**
+ * The project's experiments (API.md §5.39), or those archived: every one,
+ * read a page at a time while the API says there are more (`has_more`), so
+ * none past its first hundred is missing. Their objects are as the API keeps
+ * them.
+ */
+export const listExperiments = (project: string, signal?: AbortSignal, archived = false) =>
+	experimentsFrom(project, archived, 0, MOST_PAGES, signal);
 
 /** One experiment, by its id. */
 export const getExperiment = (project: string, id: number, signal?: AbortSignal) =>

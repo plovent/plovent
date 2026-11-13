@@ -47,12 +47,17 @@ const PERSON_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 
 export const isPersonId = (id: string) => PERSON_ID.test(id.trim().toLowerCase());
 
+/** The ids pasted, one to a line, or by commas or spaces, each as written. */
+export const pastedIds = (pasted: string) => pasted.split(/[\s,]+/).filter(Boolean);
+
 /**
  * Ids pasted one to a line, or by commas or spaces, split into person ids
- * and distinct ids, as a static cohort's people are added: each once.
+ * and distinct ids, as a static cohort's people are added: each once. One
+ * shaped as a person's id may be a distinct id too, as an anonymous
+ * visitor's is: `addPasted` tries it as that where it names no person.
  */
 export function idsOf(pasted: string): { person_ids: string[]; distinct_ids: string[] } {
-	const ids = pasted.split(/[\s,]+/).filter(Boolean);
+	const ids = pastedIds(pasted);
 	return {
 		person_ids: [...new Set(ids.filter(isPersonId).map((id) => id.toLowerCase()))],
 		distinct_ids: [...new Set(ids.filter((id) => !isPersonId(id)))],

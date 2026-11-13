@@ -25,10 +25,12 @@ export function DistinctIdLink({ distinctId }: { distinctId: string }) {
 	const open = async () => {
 		setState("looking");
 		try {
-			const found = await queryClient.fetchQuery({
+			const found = await queryClient.query({
 				queryKey: ["person-by-distinct-id", project.id, distinctId],
 				queryFn: ({ signal }) => personByDistinctId(project.id, distinctId, signal),
 				staleTime: 60_000,
+				// As `fetchQuery` asked: once.
+				retry: false,
 			});
 			if (!found) {
 				setState("nobody");

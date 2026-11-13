@@ -37,8 +37,7 @@ export function valueOf(value: unknown): string {
 	if (Array.isArray(value)) return value.map(valueOf).join(" or ");
 	if (typeof value === "string") return `"${value}"`;
 	if (value === null || value === undefined) return "nothing";
-	if (typeof value === "object") return JSON.stringify(value);
-	return String(value);
+	return JSON.stringify(value);
 }
 
 /** One condition: email contains "@acme.com", in cohort 4, the flag beta is true. */
@@ -81,4 +80,37 @@ export function summaryOf(flag: FlagObject): string {
 	return rest.length
 		? `${said}, and ${rest.length} more ${rest.length === 1 ? "rule" : "rules"}`
 		: said;
+}
+
+/** What of a saved experiment says which rule it reads: the list's rows carry them (API.md §5.39). */
+interface RuleReader {
+	id: number;
+	feature_flag_key: string;
+	external: boolean;
+	deleted: boolean;
+	status: string;
+	/** The rule's id; null for one kept before rules had ids, which reads the rule numbered as itself. */
+	flag_rule_id?: string | null;
+}
+
+/**
+ * The saved experiment that reads a split rule: the one on this flag whose
+ * `flag_rule_id` is the rule's id, the one running or paused where several
+ * share the rule. Never by the rule's `experiment_id` alone: a split made in
+ * the flag's form is numbered from the flag's own rules, so its number is as
+ * likely another experiment's id. None where no experiment reads the rule.
+ */
+export function experimentReading<E extends RuleReader>(
+	rule: Extract<Rule, { rule_type: "experiment" }>,
+	flagKey: string,
+	experiments: readonly E[],
+): E | undefined {
+	const reading = experiments.filter(
+		(one) =>
+			!one.deleted &&
+			!one.external &&
+			one.feature_flag_key === flagKey &&
+			(one.flag_rule_id == null ? one.id === rule.experiment_id : one.flag_rule_id === rule.id),
+	);
+	return reading.find((one) => one.status === "running" || one.status === "paused") ?? reading[0];
 }

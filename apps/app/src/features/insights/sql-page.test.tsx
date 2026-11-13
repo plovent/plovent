@@ -6,7 +6,7 @@
 
 import { afterEach, expect, test, vi } from "vitest";
 
-import { button, click, renderApp, type Sent, settle, type } from "../../lib/stand-in.tsx";
+import { button, click, renderApp, type Sent, settle, type, until } from "../../lib/stand-in.tsx";
 
 const ROWS = {
 	kind: "sql",
@@ -124,4 +124,92 @@ test("saves the query run as an insight, named, and is then that insight's page"
 	expect(app.router.state.location.search).toMatchObject({ insight: 31 });
 	await settle();
 	expect(app.host.querySelector("h1")?.textContent).toBe("Browsers");
+});
+
+/** A saved SQL insight as the API keeps one, its display more than this page's chart. */
+const SAVED = {
+	id: 31,
+	short_id: "Ab3dE6gH",
+	name: "Browsers",
+	derived_name: null,
+	display: { chart: "ActionsTable", legend: "right" },
+};
+
+const answerSaved = (sent: Sent) => {
+	if (sent.path === "/insights/31" && (sent.method === "GET" || sent.method === "PATCH")) {
+		return Response.json(SAVED);
+	}
+	return answer(sent);
+};
+
+test("saves over the insight it opened with its time zone, and what else its display keeps", async () => {
+	const app = await renderApp(
+		`/sql?${new URLSearchParams({
+			query: JSON.stringify("SELECT 1"),
+			timezone: JSON.stringify("Europe/Berlin"),
+			insight: "31",
+		})}`,
+		answerSaved,
+	);
+	unmount = app.unmount;
+	await until(() => app.host.querySelector("h1")?.textContent === "Browsers");
+	// Run in its own zone, as its answer is.
+	expect(app.sent).toContainEqual({
+		method: "POST",
+		path: "/sql",
+		project: "shop",
+		body: { query: "SELECT 1", window: { from: "-7d" }, timezone: "Europe/Berlin", limit: 500 },
+	});
+	await click(button("Save"));
+	expect(app.sent).toContainEqual({
+		method: "PATCH",
+		path: "/insights/31",
+		project: "shop",
+		body: {
+			question: {
+				kind: "sql",
+				query: "SELECT 1",
+				window: { from: "-7d" },
+				timezone: "Europe/Berlin",
+			},
+			display: { chart: "ActionsTable", legend: "right" },
+		},
+	});
+});
+
+test("leaves the insight it opened behind when the project changes: Save writes no other project's", async () => {
+	const app = await renderApp(
+		`/sql?${new URLSearchParams({ query: JSON.stringify("SELECT 1"), insight: "31" })}`,
+		answerSaved,
+		{
+			project: { id: "shop", name: "Shop" },
+			projects: [
+				{ id: "shop", name: "Shop", token: "phc_shop" },
+				{ id: "blog", name: "Blog", token: "phc_blog" },
+			],
+			token: { id: "oauth:me" },
+		},
+	);
+	unmount = app.unmount;
+	await until(() => app.host.querySelector("h1")?.textContent === "Browsers");
+	expect(app.router.state.location.search).toMatchObject({ insight: 31 });
+	// The other project, picked in the frame.
+	const picker = document.body.querySelector('[role="combobox"][aria-label="Project"]');
+	await click(picker as HTMLElement);
+	const blog = () =>
+		[...document.body.querySelectorAll('[role="option"]')].find(
+			(one) => one.textContent?.trim() === "Blog",
+		);
+	await until(() => blog() !== undefined);
+	await click(blog() as HTMLElement);
+	await until(() => (app.router.state.location.search as { project?: string }).project === "blog");
+	// The query is still the page's; the insight, the other project's 31, is not.
+	expect(app.router.state.location.search).toEqual({ project: "blog", query: "SELECT 1" });
+	await settle();
+	expect(app.host.querySelector("h1")?.textContent).toBe("SQL");
+	// Save is a new insight's, named first: nothing of another project's is changed.
+	expect(() => button("Save as new")).toThrow();
+	await click(button("Save"));
+	expect(app.sent.filter((one) => one.method === "PATCH")).toEqual([]);
+	expect(document.body.textContent).toContain("Save as an insight");
 });

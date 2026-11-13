@@ -88,6 +88,21 @@ export function Lifecycle({
 	);
 }
 
+/**
+ * Why an estimate could not be made, where a launch's answer carries its
+ * error in its place (`{ error: { code, detail } }`, the API's own body): its
+ * detail, in the API's words. Null where it carries an estimate, or none.
+ */
+function estimateProblem(estimate: unknown): string | null {
+	if (typeof estimate !== "object" || estimate === null || !("error" in estimate)) return null;
+	const { error } = estimate as { error?: unknown };
+	if (typeof error === "string") return error || null;
+	if (typeof error !== "object" || error === null) return null;
+	const { detail, code } = error as { detail?: unknown; code?: unknown };
+	if (typeof detail === "string" && detail) return detail;
+	return typeof code === "string" && code ? code : "it could not be made";
+}
+
 /** A draft launched: what it would do first, then launched. */
 function Launch({
 	experiment,
@@ -113,7 +128,8 @@ function Launch({
 		preview.data && !isApprovalAsked(preview.data)
 			? (preview.data as Experiment & { reach?: unknown; blockers?: unknown })
 			: null;
-	const estimate = would?.estimate as Estimate | { error?: string } | null | undefined;
+	const estimate = would?.estimate as Estimate | { error?: unknown } | null | undefined;
+	const noEstimate = estimateProblem(estimate);
 	return (
 		<Stack gap="m">
 			<Text variant="small" wrap="pretty">
@@ -125,10 +141,15 @@ function Launch({
 			{would && (
 				<Stack gap="s" aria-live="polite">
 					<ReachLine reach={would.reach} />
-					{estimate && "error" in estimate && estimate.error ? (
-						<Text variant="small" tone="muted">
-							No estimate: {estimate.error}
-						</Text>
+					{noEstimate !== null ? (
+						<Stack gap="2xs">
+							<Text variant="small" tone="muted" wrap="pretty">
+								No estimate: {noEstimate}
+							</Text>
+							<Text variant="small" tone="muted" wrap="pretty">
+								It can launch without one: an estimate sizes it, and decides nothing.
+							</Text>
+						</Stack>
 					) : estimate && "recommendation" in estimate ? (
 						<EstimateShown estimate={estimate} />
 					) : null}
@@ -353,7 +374,7 @@ function Conclude({
 						label="To everyone, before the flag's other rules"
 						checked={everyone}
 						onCheckedChange={(checked) => {
-							setEveryone(checked === true);
+							setEveryone(checked);
 							shipPreview.reset();
 						}}
 					/>

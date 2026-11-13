@@ -52,6 +52,9 @@ export const MOST_SERIES = 10;
 /** A breakdown's values a trend keeps, ranked: the rest are one "other" line. */
 export const BREAKDOWN_LIMIT = 10;
 
+/** As many as the API keeps where a question says none: what a saved trend without a limit asks. */
+const API_BREAKDOWN_LIMIT = 25;
+
 /** How a trend is drawn: PostHog's three commonest, and its display names, so other clients agree. */
 export const DISPLAYS = {
 	line: { label: "Line", chart: "ActionsLineGraph" },
@@ -89,6 +92,11 @@ export const TrendSearch = v.object({
 		undefined,
 	),
 	breakdown: v.fallback(v.optional(BreakdownSearch), undefined),
+	/** A saved trend's own `breakdown_limit`, kept where it isn't the page's. */
+	limit: v.fallback(
+		v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(1000))),
+		undefined,
+	),
 	compare: v.fallback(v.optional(v.boolean()), undefined),
 	display: v.fallback(v.optional(v.picklist(Object.keys(DISPLAYS) as Display[])), undefined),
 	interval: v.fallback(v.optional(v.picklist(INTERVALS)), undefined),
@@ -117,8 +125,8 @@ export function trendQuestion(
 		...(search.breakdown
 			? {
 					breakdowns: [{ type: search.breakdown.type, property: search.breakdown.property }],
-					// As many lines as a chart keeps legible: the rest are one "other".
-					breakdown_limit: BREAKDOWN_LIMIT,
+					// As many lines as a chart keeps legible, the rest one "other"; a saved trend's own, kept.
+					breakdown_limit: search.limit ?? BREAKDOWN_LIMIT,
 				}
 			: {}),
 		...(search.compare ? { compare: true } : {}),
@@ -160,7 +168,15 @@ export interface TrendLine {
 type TrendResults = NonNullable<AnswerTo<TrendQuestion>["results"]>;
 type AnsweredSeries = TrendResults["series"][number];
 
-const breakdownLabel = (one: Pick<AnsweredSeries, "breakdown" | "other">) =>
+/**
+ * A breakdown's value as a line is named by it, a trend's, a funnel's or a
+ * retention's: "Other" for the rest, "(none)" for events without the
+ * property; null where the answer has no breakdown.
+ */
+export const breakdownLabel = (one: {
+	breakdown?: readonly (string | null)[] | null | undefined;
+	other?: boolean | undefined;
+}) =>
 	one.other
 		? "Other"
 		: one.breakdown == null
@@ -231,6 +247,7 @@ export function trendSearchOf(
 			breakdowns: v.optional(
 				v.array(v.strictObject({ type: v.string(), property: v.optional(v.string()) })),
 			),
+			breakdown_limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(1000))),
 			compare: v.optional(v.boolean()),
 		}),
 		question,
@@ -269,6 +286,8 @@ export function trendSearchOf(
 	const display = displayOf(chart);
 	const total = asked.interval === "total";
 	const interval = asked.interval ?? "day";
+	// Its own limit, the API's where it says none: kept, so saving it back keeps as many lines.
+	const limit = asked.breakdown_limit ?? API_BREAKDOWN_LIMIT;
 	return {
 		series,
 		...(breakdown
@@ -277,6 +296,7 @@ export function trendSearchOf(
 						type: breakdown.type as "event" | "person",
 						property: breakdown.property as string,
 					},
+					...(limit === BREAKDOWN_LIMIT ? {} : { limit }),
 				}
 			: {}),
 		...(asked.compare ? { compare: true } : {}),

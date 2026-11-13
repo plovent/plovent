@@ -170,7 +170,7 @@ function Request({
 						<Button
 							size="sm"
 							variant="primary"
-							loading={decide.isPending && decide.variables === true}
+							loading={decide.isPending && decide.variables}
 							disabled={decide.isPending}
 							onClick={() => decide.mutate(true)}
 						>
@@ -179,7 +179,7 @@ function Request({
 						<Button
 							size="sm"
 							variant="secondary-destructive"
-							loading={decide.isPending && decide.variables === false}
+							loading={decide.isPending && !decide.variables}
 							disabled={decide.isPending}
 							onClick={() => decide.mutate(false)}
 						>

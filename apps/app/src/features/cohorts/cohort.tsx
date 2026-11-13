@@ -32,7 +32,6 @@ import { Principal } from "../../components/principal.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
 import {
-	addMembers,
 	ApiError,
 	ask,
 	changeCohort,
@@ -52,7 +51,7 @@ import { When } from "../people/people.tsx";
 import { idsOf, nameOf } from "../people/who.ts";
 import { ConditionEditor } from "./condition-editor.tsx";
 import { complete, type Conditions, describe, fromFilters, toFilters } from "./conditions.ts";
-import { MEMBERS_AT_ONCE } from "./new-cohort.tsx";
+import { addPasted, MEMBERS_AT_ONCE } from "./new-cohort.tsx";
 
 const route = getRouteApi("/cohorts/$id");
 
@@ -187,13 +186,18 @@ function Edit({ cohort, onDone }: { cohort: CohortObject; onDone: () => void }) 
 	const [name, setName] = useState(cohort.name);
 	const [description, setDescription] = useState(cohort.description);
 	const [conditions, setConditions] = useState<Conditions | null>(editable);
+	// The conditions as the form opened on them: only a change to them is sent, so a rename is a
+	// rename, which the project's policy lets through where it holds a change to who's in it.
+	const [opened] = useState(conditions);
+	const redefined =
+		conditions !== null && opened !== null && JSON.stringify(conditions) !== JSON.stringify(opened);
+	const change = {
+		...(name.trim() !== cohort.name ? { name: name.trim() } : {}),
+		...(description !== cohort.description ? { description } : {}),
+		...(redefined ? { filters: toFilters(conditions) } : {}),
+	};
 	const save = useMutation({
-		mutationFn: () =>
-			changeCohort(project.id, cohort.id, {
-				...(name.trim() !== cohort.name ? { name: name.trim() } : {}),
-				...(description !== cohort.description ? { description } : {}),
-				...(conditions && editable ? { filters: toFilters(conditions) } : {}),
-			}),
+		mutationFn: () => changeCohort(project.id, cohort.id, change),
 		onSuccess: async (answer) => {
 			await Promise.all([
 				queryClient.invalidateQueries({ queryKey: cohortsQuery(project.id).queryKey }),
@@ -244,7 +248,7 @@ function Edit({ cohort, onDone }: { cohort: CohortObject; onDone: () => void }) 
 					variant="primary"
 					loading={save.isPending}
 					disabled={!ready}
-					onClick={() => save.mutate()}
+					onClick={() => (Object.keys(change).length > 0 ? save.mutate() : onDone())}
 				>
 					Save
 				</Button>
@@ -384,11 +388,7 @@ function AddPeople({ cohort }: { cohort: CohortObject }) {
 	const ids = idsOf(pasted);
 	const many = ids.person_ids.length + ids.distinct_ids.length;
 	const add = useMutation({
-		mutationFn: () =>
-			addMembers(project.id, cohort.id, {
-				...(ids.person_ids.length ? { person_ids: ids.person_ids } : {}),
-				...(ids.distinct_ids.length ? { distinct_ids: ids.distinct_ids } : {}),
-			}),
+		mutationFn: () => addPasted(project.id, cohort.id, pasted),
 		onSuccess: async () => {
 			setPasted("");
 			await after();

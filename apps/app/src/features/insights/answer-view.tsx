@@ -4,11 +4,13 @@
  * its question left to the API.
  */
 
+import { Stack, Text } from "@plovent/ui";
+
 import { BreakdownList, Mono } from "../../components/cards.tsx";
 import { Nothing } from "../../components/states.tsx";
 import type { AnswerTo, InsightAnswered, Question, SqlAnswered } from "../../lib/api.ts";
 import { formatCount, formatPercent, type Interval } from "../../lib/format.ts";
-import { figuresOf } from "../funnels/steps.ts";
+import { funnelLines } from "../funnels/steps.ts";
 import { PathsView } from "./paths-view.tsx";
 import { RetentionView } from "./retention-view.tsx";
 import { KINDS } from "./saved.ts";
@@ -63,26 +65,50 @@ export function AnswerView({
 	}
 }
 
-/** A funnel's steps, each its people and its share of the first. */
+/**
+ * A funnel's steps, each its people and its share of the first; with a
+ * breakdown, each value's own funnel under its name. Its other views, the
+ * time to convert and the conversion over time, answer no steps: said as
+ * what they are, never as a funnel no one entered.
+ */
 function FunnelView({ data }: { data: AnswerTo<Question<"funnel">> }) {
 	const results = data.results;
-	const figures = figuresOf(results && "steps" in results ? results.steps : []);
-	if (!figures[0]?.persons) {
+	if (results && !("steps" in results)) {
+		return (
+			<Nothing
+				title={`A funnel's ${"bins" in results ? "time to convert" : "conversion over time"} isn't drawn here yet`}
+				description="Its answer is the API's: ask GET /v0/insights/{id}/answer, or connect an agent."
+			/>
+		);
+	}
+	const lines = funnelLines(results?.steps ?? []);
+	if (!lines.some((line) => line.figures[0]?.persons)) {
 		return <Nothing title="No one in it" description="No one did the first step in this range." />;
 	}
 	return (
-		<BreakdownList
-			head={["Step", "People"]}
-			rows={figures.map((step) => ({
-				key: String(step.step),
-				label: (
-					<>
-						{step.step}. <Mono>{step.label}</Mono>
-					</>
-				),
-				fill: step.ofFirst / 100,
-				value: `${formatCount(step.persons)} · ${formatPercent(step.ofFirst)}`,
-			}))}
-		/>
+		<Stack gap="m">
+			{lines.map((line) => (
+				<Stack key={line.key} gap="xs">
+					{line.label !== null && (
+						<Text variant="small" weight="medium">
+							{line.label}
+						</Text>
+					)}
+					<BreakdownList
+						head={["Step", "People"]}
+						rows={line.figures.map((step) => ({
+							key: String(step.step),
+							label: (
+								<>
+									{step.step}. <Mono>{step.label}</Mono>
+								</>
+							),
+							fill: step.ofFirst / 100,
+							value: `${formatCount(step.persons)} · ${formatPercent(step.ofFirst)}`,
+						}))}
+					/>
+				</Stack>
+			))}
+		</Stack>
 	);
 }
