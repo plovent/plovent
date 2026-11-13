@@ -30,7 +30,7 @@ page, `/approve`, is here too (API.md §5.45).
 | `/recordings?project=…` | The project's recordings, newest first |
 | `/`, and any other path none of these | The app (`apps/app`), for a person signed in; signing in lands here |
 | `/v0`, `/v0/query` | The app's calls: discovery and questions, asked of the API as the person |
-| `/welcome#<code>` | Where the owner's link, or a recovery link, lands: signed in once, then a passkey or a password |
+| `/welcome#<code>` | Where the owner's link, or a recovery link, lands: signed in once, on pressing Sign in, then a passkey or a password |
 | `/api/auth/*` | Better Auth, its OAuth provider and JWKS; `/api/auth/ways-in` says whether the person signed in is set up to sign in again, and `/api/auth/agents` how many agents they've connected, for the app's first steps |
 
 ## Ways in
@@ -47,7 +47,8 @@ page, `/approve`, is here too (API.md §5.45).
   (`src/access-discovery.ts`), so a request asks Access nothing unless it
   signs someone in; the ID token is checked against Access's JWKS. Better
   Auth's `/api/auth/unlink-account` is not offered (404): unlinked from
-  Access, someone it let in would be asked of it no more.
+  Access, someone it let in would be asked of it no more. An account Access
+  let in signs in through Access alone, twelve hours a session (below).
 - **The owner's link**: the install's done screen asks `POST
   /api/auth/owner-link` with `ADMIN_TOKEN` as the person opens their
   dashboard, making the deployment's first account, holding everything (a
@@ -55,7 +56,9 @@ page, `/approve`, is here too (API.md §5.45).
   since too: `capOf`, `src/scopes.ts`), for
   the email they signed in to Cloudflare with, and a link to `/welcome` that
   signs in once, within fifteen minutes. Its code rides in the fragment and
-  is kept only as its hash. There they add a passkey or a password
+  is kept only as its hash, and is spent when the person presses Sign in
+  there, never as the page loads: a mail scanner that opens a link and runs
+  its page's scripts spends nothing. There they add a passkey or a password
   (`POST /api/auth/password`). `ADMIN_TOKEN` makes it only while no one can
   sign in by a password, a passkey or Access; a token with full access may
   make one at any time, for an account no one has a way into yet
@@ -69,7 +72,8 @@ page, `/approve`, is here too (API.md §5.45).
   whether the account exists or not, and as soon: an account's link is made
   and sent after it (the request's `waitUntil`), so neither the answer nor
   how long it took says who has one. An account is emailed one a minute at
-  most, besides the `/sign-in/*` rate limit. Only where the Worker has email
+  most, besides the `/sign-in/*` rate limit, and one Access let in none
+  (below). Only where the Worker has email
   (an `EMAIL` binding and `EMAIL_FROM`, `wrangler.example.jsonc`): otherwise
   404, and not offered.
 - **A recovery link**, from whoever runs the deployment, for a
@@ -79,7 +83,9 @@ page, `/approve`, is here too (API.md §5.45).
   where they may set a new password (their other sessions signed out, and
   what their assistants were granted ended with them: an agent is let in
   again) or add a passkey. Only `ADMIN_TOKEN` may ask, by whoever runs the
-  deployment: no other token, however much it holds.
+  deployment: no other token, however much it holds. An account Access let
+  in is signed in by it too, once, with nothing to add (Through Access
+  alone, below).
   - **Where the Worker has email** (an `EMAIL` binding and `EMAIL_FROM`,
     `wrangler.example.jsonc`), the link is emailed to the account's own
     address alone, and the answer says only `"emailed": true`: whoever holds
@@ -106,6 +112,39 @@ pages, an approval and consenting to an assistant send them there, and the
 app's calls, its proxy secrets' and a decision are refused 403
 (`not_set_up`). The welcome and account pages show Open Plovent once they
 have. People signed in as a token sign in with it and are never held.
+
+**Through Access alone.** While Access is set up for the deployment
+(`ACCESS_DISCOVERY_URL`, `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET`), an
+account Access has let in signs in through Access, and only through it
+(`src/access.ts`):
+- **No other way in.** A password or a passkey it has, from before Access
+  first let it in, signs it in no more (403, once the password or passkey
+  has been checked: "Let in by Cloudflare Access, you sign in through
+  Access."). None is added: no password set, replaced or changed, no passkey
+  registered (403). No sign-in link is emailed it, the answer the same as
+  for an address with no account. `/account` says they sign in through
+  Access, and offers nothing else.
+- **Twelve hours a session** (`ACCESS_SESSION_MS`), from sign-in, and never
+  longer for being used; any other account's session lasts seven days from
+  its last day of use, as before. Then the person goes back through Access,
+  which is where a removal takes effect: **someone removed from Access keeps
+  a session they have until its twelve hours end**, and their assistants
+  what they were granted until its next refresh asks Access, within the
+  hour a token lasts. A session begun before the account was Access's, or
+  before this rule (2026-11-12), ends at its twelve hours when it is next
+  kept on, at once where they are past.
+- **The break-glass**, for an Access that is broken or set up wrongly:
+  whoever runs the deployment turns Access off in the Worker's config (any
+  of its three secrets deleted, `wrangler secret delete
+  ACCESS_DISCOVERY_URL` say, or `scripts/setup-access.ts --remove`), and
+  each account's own password and passkeys are its ways in again, its
+  assistants' refreshes refused until Access is back; or makes a recovery
+  link with `ADMIN_TOKEN` (above), which signs an account Access let in
+  once, for a session of twelve hours at most that may do what any of its
+  sessions may, and add no password or passkey.
+- An account Access never let in is as it was. Where Access is set up, the
+  Worker reads whether an account has Access's link when it signs in and
+  when its session is kept on, once a day; Access itself is asked nothing.
 
 **Recovering.** Any of these links leaves the session recovering for
 fifteen minutes, in which `POST /api/auth/password` replaces a password

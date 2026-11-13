@@ -42,6 +42,12 @@
  *   account's link is made and sent after it, the request waiting on that
  *   alone (`later`). One is sent an account a minute at most, besides
  *   `/sign-in/*`'s rate limit, and none where the Worker has no email.
+ * - An account Cloudflare Access let in, while Access is set up (`access`),
+ *   signs in through Access alone: it is emailed no link, answered as an
+ *   address with no account is, and sets or replaces no password. A
+ *   recovery link signs it in still, once, the session twelve hours at most
+ *   as all its sessions are, with no way in to add after (`through_access`,
+ *   for the welcome page): the break-glass, for an Access that is broken.
  * - `GET /api/auth/agents` says how many agents the person signed in has
  *   let act for them, by consenting at `/consent`, for the app's first steps
  *   to tick connecting one.
@@ -54,7 +60,7 @@ import { APIError, createAuthEndpoint, getSessionFromCtx } from "better-auth/api
 import { setSessionCookie } from "better-auth/cookies";
 import * as z from "zod";
 
-import { ACCESS_PROVIDER } from "./access.ts";
+import { ACCESS_PROVIDER, THROUGH_ACCESS } from "./access.ts";
 import type { Mailer } from "./notify.ts";
 import { keptProjects } from "./projects.ts";
 import { appWritesOf, coveredBy, FULL, OFFLINE } from "./scopes.ts";
@@ -206,7 +212,18 @@ export function ownerLink(
 	 * `waitUntil`. Without one, it is done before the answer.
 	 */
 	later?: (work: Promise<unknown>) => void,
+	/**
+	 * Whether Cloudflare Access is set up: then an account it let in signs in
+	 * through it alone (`access.ts`), so none is emailed a link, nor sets or
+	 * replaces a password. `ADMIN_TOKEN`'s recovery link signs one in still,
+	 * once: the break-glass.
+	 */
+	access = false,
 ): BetterAuthPlugin {
+	/** Whether an account is Access's to sign in: Access is set up, and let it in. */
+	const throughAccess = async (adapter: AuthContext["internalAdapter"], userId: string) =>
+		access &&
+		(await adapter.findAccounts(userId)).some((account) => account.providerId === ACCESS_PROVIDER);
 	/** A link that signs a person in once within `LINK_MS`, its code kept by its hash. */
 	const linkFor = async (
 		adapter: AuthContext["internalAdapter"],
@@ -300,7 +317,13 @@ export function ownerLink(
 					// A recovery link's, the owner's alike: whoever opens it may replace a password.
 					await markRecovering(ctx.context, session.id, user.id);
 					await setSessionCookie(ctx, { session, user });
-					return ctx.json({ user: { id: user.id, name: user.name } });
+					// Access's account, let in once by `ADMIN_TOKEN`'s link: it has no way in to add
+					// (`through_access`), and goes back through Access when the session ends.
+					const through = await throughAccess(ctx.context.internalAdapter, user.id);
+					return ctx.json({
+						user: { id: user.id, name: user.name },
+						...(through ? { through_access: true } : {}),
+					});
 				},
 			),
 			createRecoveryLink: createAuthEndpoint(
@@ -378,6 +401,8 @@ export function ownerLink(
 					// And as soon either way: an account's link is made and sent after the answer, so
 					// how long the answer took says nothing of who has one either.
 					const work = (async () => {
+						// Access's account signs in through Access: no link, and the answer no different.
+						if (await throughAccess(adapter, known.user.id)) return;
 						const last = await adapter.findVerificationValue(emailedOf(known.user.id));
 						if (last && new Date(last.expiresAt).getTime() > Date.now()) return;
 						await adapter.deleteVerificationByIdentifier(emailedOf(known.user.id));
@@ -439,6 +464,11 @@ export function ownerLink(
 						});
 					}
 					const accounts = await adapter.findAccounts(session.user.id);
+					// Nor has someone Access let in a password to set or replace, where Access is
+					// set up: it would sign them in where Access no longer does.
+					if (access && accounts.some((account) => account.providerId === ACCESS_PROVIDER)) {
+						throw new APIError("FORBIDDEN", { message: THROUGH_ACCESS });
+					}
 					if (accounts.some((account) => account.providerId === "credential")) {
 						// Replaced only by a session signed in to recover, once: the other sessions end.
 						const recovering = await adapter.consumeVerificationValue(

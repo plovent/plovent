@@ -401,29 +401,34 @@ document.getElementById("set-password").addEventListener("submit", async (e) => 
 
 /**
  * Where the owner's link lands (`owner-link.ts`): its code, from the
- * fragment, spent at once and wiped from the address once the Worker has
+ * fragment, spent when the person presses Sign in, never as the page loads
+ * (a mail scanner that opens a link and runs its page's scripts would spend
+ * it, and hold the session), and wiped from the address once the Worker has
  * answered, signing them in; then a passkey or a password, as the link signs
- * in once, and on to the app. A link opened without its fragment, as some
- * apps open links, says so rather than that it was used; one the Worker
- * never answered keeps its code, to try again.
+ * in once, and on to the app. An account Cloudflare Access let in has
+ * neither to add: it is told so, and goes on (`through_access`). A link
+ * opened without its fragment, as some apps open links, says so rather than
+ * that it was used; one the Worker never answered keeps its code, to try
+ * again.
  */
 export function welcome(): Response {
 	return page(
 		"Welcome",
-		`<div id="signing-in"><h1>Signing you in</h1></div>
+		`<div id="ready"><h1>Sign in to Plovent</h1><p class="lead">This link signs you in once.</p><div class="row"><span></span><button id="sign-in">Sign in</button></div></div>
+<div id="signing-in" hidden><h1>Signing you in</h1></div>
 <div id="spent" hidden><h1>This link has been used or has expired</h1><p class="lead">Each link signs in once, within fifteen minutes. <a href="/sign-in">Sign in</a>, or open the dashboard again from the install.</p></div>
 <div id="no-code" hidden><h1>This link arrived without its code</h1><p class="lead">Whatever opened it dropped the part after the #. Paste the whole link into your browser's address bar.</p></div>
 <div id="unanswered" hidden><h1>Couldn't sign you in</h1><p class="lead">The link wasn't used, so it still works.</p><div class="row"><span></span><button id="again">Try again</button></div></div>
 <div id="welcome" hidden><h1>Welcome, <span id="name"></span></h1><p class="lead">This link worked once. Add a passkey or a password to sign in again, then go on.</p>
 <div class="card"><form id="add-passkey"><strong>Passkey</strong><p class="muted">Sign in with your device.</p><button>Add a passkey</button></form>
 <div class="sep"></div>${passwordForm()}</div>
-<div class="row"><span></span><a id="open" class="button" href="/" hidden>Open Plovent</a></div></div>`,
+<div class="row"><span></span><a id="open" class="button" href="/" hidden>Open Plovent</a></div></div>
+<div id="let-in" hidden><h1>Welcome, <span id="who"></span></h1><p class="lead">This link let you in once. Your account signs in through Cloudflare Access, so there is no passkey or password to add: when this session ends, in twelve hours at most, you go back through Access.</p><div class="row"><span></span><a class="button" href="/">Open Plovent</a></div></div>`,
 		`
 const code = location.hash.slice(1);
-const show = (id) => { for (const part of ["signing-in", "spent", "no-code", "unanswered", "welcome"]) document.getElementById(part).hidden = part !== id; };
-document.getElementById("again").addEventListener("click", () => location.reload());
-(async () => {
-  if (!code) return show("no-code");
+const show = (id) => { for (const part of ["ready", "signing-in", "spent", "no-code", "unanswered", "welcome", "let-in"]) document.getElementById(part).hidden = part !== id; };
+const signIn = async () => {
+  show("signing-in");
   let r;
   try {
     r = await fetch("${BASE_PATH}/sign-in/owner-link", { method: "POST",
@@ -432,27 +437,33 @@ document.getElementById("again").addEventListener("click", () => location.reload
   if (r.status >= 500) return show("unanswered");
   history.replaceState(null, "", location.pathname);
   if (!r.ok) return show("spent");
-  const { user } = await r.json();
-  document.getElementById("name").textContent = user.name;
-  show("welcome");
-})();
+  const { user, through_access } = await r.json();
+  for (const id of ["name", "who"]) document.getElementById(id).textContent = user.name;
+  show(through_access ? "let-in" : "welcome");
+};
+if (!code) show("no-code");
+document.getElementById("sign-in").addEventListener("click", signIn);
+document.getElementById("again").addEventListener("click", signIn);
 ${READY}
 ${ADD_PASSKEY}
 ${SET_PASSWORD}`,
 	);
 }
 
-export async function account(request: Request, auth: Auth): Promise<Response> {
+export async function account(request: Request, env: Env, auth: Auth): Promise<Response> {
 	const session = await auth.api.getSession({ headers: request.headers });
 	if (!session) return Response.redirect(new URL("/sign-in", request.url).toString(), 302);
 	const scopes = capOf((session.user as { scopes?: string }).scopes).filter((s) => s !== OFFLINE);
 	const projects = parseProjects((session.user as { projects?: unknown }).projects);
 	// People signed in as a token sign in again with it, and are offered no way in of their own,
-	// which would outlast it; anyone else, by their own ways in.
+	// which would outlast it; anyone else but Access's, by their own ways in.
 	const asToken = signedInTokenOf(session.user.email) !== null;
 	const context = await auth.$context;
 	const ways = asToken ? null : await waysIn(context, session.user.id);
 	const notSet = ways !== null && !setUp(ways);
+	// Nor is someone Cloudflare Access let in, where it is set up: they sign in through it alone.
+	const throughAccess = accessConfigured(env) && ways?.access === true;
+	const own = ways !== null && !throughAccess;
 	// Signed in by a link (`owner-link.ts`): the password forgotten may be replaced.
 	const marker = ways?.password
 		? await context.internalAdapter.findVerificationValue(recoveringOf(session.session.id))
@@ -490,18 +501,20 @@ ${
 				: ""
 		}
 ${
-	ways
+	own
 		? `<div class="card"><form id="add-passkey"><strong>Passkey</strong><p class="muted">${passkeys === 0 ? "Sign in with your device." : passkeys === 1 ? "One added." : `${passkeys} added.`}</p><button class="secondary">Add a passkey</button></form>
 <div class="sep"></div>${password}</div>`
-		: `<div class="card"><strong>Signed in as an API token</strong><p class="muted">You sign in again with the token, for as long as it lasts.</p></div>`
+		: throughAccess
+			? `<div class="card"><strong>Signed in through Cloudflare Access</strong><p class="muted">You sign in through Access, and through it alone. A session lasts twelve hours at most, then goes back through Access.</p></div>`
+			: `<div class="card"><strong>Signed in as an API token</strong><p class="muted">You sign in again with the token, for as long as it lasts.</p></div>`
 }
 <div class="card"><strong>Acts on</strong><p class="muted">${escape(describeProjects(projects))}</p>
 <details><summary>May grant ${scopes.length === 1 ? "one scope" : `${scopes.length} scopes`}</summary><p class="muted scopes">${scopes.map((s) => `<code>${escape(s)}</code>`).join(" ") || "nothing"}</p></details></div>
 <div class="row"><a id="open" class="button secondary" href="/"${notSet ? " hidden" : ""}>Open Plovent</a><form id="sign-out"><button class="danger">Sign out</button></form></div>`,
 		`
 ${READY}
-${ways ? ADD_PASSKEY : ""}
-${ways && (!ways.password || recovering) ? SET_PASSWORD : ""}
+${own ? ADD_PASSKEY : ""}
+${own && (!ways.password || recovering) ? SET_PASSWORD : ""}
 document.getElementById("sign-out").addEventListener("submit", async (e) => { e.preventDefault(); try { await call("/sign-out", {}); location.href = "/sign-in"; } catch (err) { fail(err); } });`,
 	);
 }

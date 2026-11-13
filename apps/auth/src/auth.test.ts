@@ -968,6 +968,8 @@ interface FakeAccess {
 	directory: Map<string, AccessPerson & { allowed: boolean }>;
 	/** Refreshes Access has answered. */
 	refreshes: number;
+	/** Every request Access was sent, by its path. */
+	asked: string[];
 	/** Whether Access answers at all. */
 	up: boolean;
 	/** Userinfo answering for someone else than the token's holder, as a broken Access might. */
@@ -978,12 +980,12 @@ interface FakeAccess {
 
 /** Runs `use` with the server set up for Access, and Access answering. */
 async function withAccess<T>(
-	use: (auth: Auth, access: FakeAccess) => Promise<T>,
+	use: (auth: Auth, access: FakeAccess, env: import("./env.ts").Env) => Promise<T>,
 	config: Partial<import("./env.ts").Env> = {},
 ): Promise<T> {
 	const { privateKey, publicKey } = await generateKeyPair("RS256", { extractable: true });
 	const jwk = { ...(await exportJWK(publicKey)), kid: "access-1", alg: "RS256", use: "sig" };
-	const access: FakeAccess = { directory: new Map(), refreshes: 0, up: true };
+	const access: FakeAccess = { directory: new Map(), refreshes: 0, asked: [], up: true };
 	/** Refresh tokens by person: only the latest works, as rotation has it. */
 	const latest = new Map<string, string>();
 	const tokensFor = (sub: string) => {
@@ -996,6 +998,7 @@ async function withAccess<T>(
 		const request = new Request(input, init);
 		if (!request.url.startsWith(`${ACCESS_BASE}/`)) return real(input, init);
 		const path = request.url.slice(ACCESS_BASE.length);
+		access.asked.push(path);
 		if (!access.up && path !== "/.well-known/openid-configuration" && path !== "/jwks")
 			return new Response("Unavailable", { status: 503 });
 		switch (path) {
@@ -1084,7 +1087,7 @@ async function withAccess<T>(
 		// Built as a request's is, from the document kept as data: the ID token checked against its JWKS.
 		forgetAccessDiscovery();
 		const discovery = await accessDiscovery(accessEnv.ACCESS_DISCOVERY_URL);
-		return await use(createAuth(accessEnv, discovery), access);
+		return await use(createAuth(accessEnv, discovery), access, accessEnv);
 	} finally {
 		globalThis.fetch = real;
 	}
@@ -1828,5 +1831,374 @@ describe("a password replaced to get back in", () => {
 		expect(refused.status).toBe(400);
 		expect(refused.body).toMatchObject({ error: "invalid_grant" });
 		expect(await (await go("/api/auth/agents")).json()).toEqual({ connected: 0 });
+	});
+});
+
+// ---------------------------------------------------------------------------
+// An account Access let in signs in through Access, and only through it, while
+// Access is set up; and its sessions last twelve hours from sign-in, never
+// longer for being used. An account Access never let in is as it was.
+
+const HOUR_MS = 3_600_000;
+const THROUGH_ACCESS = "Let in by Cloudflare Access, you sign in through Access.";
+
+/** A browser signed in through Access, at the server Access is set up on. */
+async function signedInThroughAccess(auth: Auth, person: AccessPerson) {
+	const go = browser((request) => auth.handler(request));
+	const started = await go(
+		"/api/auth/sign-in/social",
+		json({ provider: "cloudflare-access", callbackURL: "/account" }),
+	);
+	const { url } = (await started.json()) as { url: string };
+	const back = await go(backFromAccess(url, person), {
+		headers: { "sec-fetch-mode": "navigate", accept: "text/html" },
+	});
+	expect(back.status, await back.clone().text()).toBe(302);
+	return go;
+}
+
+type Times = { id: string; createdAt: string | number; expiresAt: string | number };
+
+/** An account's sessions, oldest first: when each began and when it ends. */
+const sessionsOf = async (email: string) =>
+	(
+		await env.AUTH_DB.prepare(
+			"SELECT id, createdAt, expiresAt FROM session WHERE userId = (SELECT id FROM user WHERE email = ?) ORDER BY createdAt",
+		)
+			.bind(email)
+			.all<Times>()
+	).results.map((row) => ({
+		id: row.id,
+		began: new Date(row.createdAt).getTime(),
+		ends: new Date(row.expiresAt).getTime(),
+		as: row,
+	}));
+
+/** A session's times set, as its row keeps them: as if it had begun and would end then. */
+const retime = (session: { id: string; as: Times }, began: number, ends: number) => {
+	const kept = (ms: number) =>
+		typeof session.as.createdAt === "number" ? ms : new Date(ms).toISOString();
+	return env.AUTH_DB.prepare("UPDATE session SET createdAt = ?, expiresAt = ? WHERE id = ?")
+		.bind(kept(began), kept(ends), session.id)
+		.run();
+};
+
+const account = (email: string, password: string) =>
+	SELF.fetch(
+		`${AUTH}/api/auth/accounts`,
+		json({ token: "owner-token", email, name: "Sol", password, scopes: ["query:read"] }),
+	);
+
+describe("an account Cloudflare Access let in", () => {
+	const PASSWORD = "another-long-password";
+	const messageOf = async (response: Response) =>
+		((await response.json()) as { message?: string }).message;
+
+	it("signs in through Access alone, twelve hours a session: its password and passkey refused, none added, no link emailed", async () => {
+		const email = "sso@example.com";
+		const sent = vi
+			.spyOn(env.EMAIL as SendEmail, "send")
+			.mockResolvedValue({ messageId: "test" } as never);
+		try {
+			await withAccess(async (auth, _access, accessEnv) => {
+				const { account: accountPage } = await import("./pages.ts");
+				const { app } = await import("./app.ts");
+				const at = (request: Request) => auth.handler(request);
+				// An account with a password and a passkey, from before Access first let it in: its
+				// own ways in work, Access set up or not.
+				expect((await account(email, PASSWORD)).status).toBe(200);
+				const earlier = browser(at);
+				expect(
+					(await earlier("/api/auth/sign-in/email", json({ email, password: PASSWORD }))).status,
+				).toBe(200);
+				const device = await authenticator("auth.test", AUTH);
+				const registering = (await (
+					await earlier("/api/auth/passkey/generate-register-options")
+				).json()) as { challenge: string; user: { id: string } };
+				const registered = await earlier(
+					"/api/auth/passkey/verify-registration",
+					json({ response: await device.create(registering), name: "Test device" }),
+				);
+				expect(registered.status, await registered.clone().text()).toBe(200);
+
+				// Access lets them in: the same person, by their email, and Access's from then on.
+				const go = await signedInThroughAccess(auth, { sub: "access-sso", email });
+				const [, session] = await sessionsOf(email);
+				expect(session).toBeDefined();
+				const made = session as NonNullable<typeof session>;
+				expect(Math.abs(made.ends - made.began - 12 * HOUR_MS)).toBeLessThan(5_000);
+				// Used, by a page, a call and Better Auth's own routes, it ends no later.
+				expect((await go("/api/auth/get-session")).status).toBe(200);
+				expect((await go("/api/auth/ways-in")).status).toBe(200);
+				expect((await go.at((request) => app(request, accessEnv, auth))("/install")).status).toBe(
+					200,
+				);
+				expect((await sessionsOf(email))[1]?.ends).toBe(made.ends);
+
+				// Their password and their passkey sign them in no more, each checked first.
+				const wrong = await browser(at)(
+					"/api/auth/sign-in/email",
+					json({ email, password: "not-their-password" }),
+				);
+				expect(wrong.status).toBe(401);
+				const byPassword = await browser(at)(
+					"/api/auth/sign-in/email",
+					json({ email, password: PASSWORD }),
+				);
+				expect(byPassword.status).toBe(403);
+				expect(await messageOf(byPassword)).toBe(THROUGH_ACCESS);
+				const other = browser(at);
+				const options = (await (
+					await other("/api/auth/passkey/generate-authenticate-options")
+				).json()) as { challenge: string };
+				const byPasskey = await other(
+					"/api/auth/passkey/verify-authentication",
+					json({ response: await device.get(options) }),
+				);
+				expect(byPasskey.status).toBe(403);
+				expect(await messageOf(byPasskey)).toBe(THROUGH_ACCESS);
+				expect(await sessionsOf(email)).toHaveLength(2);
+
+				// Nor is one added: no password set, replaced or changed, no passkey registered.
+				for (const [path, body] of [
+					["/api/auth/password", { password: "a-new-long-password-1" }],
+					[
+						"/api/auth/change-password",
+						{ currentPassword: PASSWORD, newPassword: "a-new-long-password-1" },
+					],
+					["/api/auth/passkey/verify-registration", { response: {}, name: "Another" }],
+				] as const) {
+					const refused = await go(path, json(body));
+					expect(refused.status, path).toBe(403);
+					expect(await messageOf(refused), path).toBe(THROUGH_ACCESS);
+				}
+				const adding = await go("/api/auth/passkey/generate-register-options");
+				expect(adding.status).toBe(403);
+				expect(await messageOf(adding)).toBe(THROUGH_ACCESS);
+				// Their account page says how they sign in, and offers nothing else.
+				const page = await (
+					await go.at((request) => accountPage(request, accessEnv, auth))("/account")
+				).text();
+				expect(page).toContain("Signed in through Cloudflare Access");
+				expect(page).not.toContain('id="add-passkey"');
+				expect(page).not.toContain('id="set-password"');
+				expect(page).not.toContain('getElementById("add-passkey")');
+				expect(page).toContain('getElementById("sign-out")');
+
+				// No sign-in link is emailed them: answered as an address with no account is.
+				for (const to of [email, "nobody@example.com"]) {
+					const asked = await at(
+						new Request(`${AUTH}/api/auth/sign-in/email-link`, json({ email: to })),
+					);
+					expect(asked.status, to).toBe(200);
+					expect(await asked.json(), to).toEqual({ sent: true });
+				}
+				expect(sent).not.toHaveBeenCalled();
+
+				// The session they began before Access let them in ends at its cap too, from its next
+				// keeping on: at once, where that is past.
+				const [old] = await sessionsOf(email);
+				const before = old as NonNullable<typeof old>;
+				const now = Date.now();
+				await retime(before, now - 13 * HOUR_MS, now + 5 * 24 * HOUR_MS);
+				expect(await (await earlier("/api/auth/get-session")).json()).not.toBeNull();
+				expect((await sessionsOf(email))[0]?.ends).toBe(now - HOUR_MS);
+				expect(await (await earlier("/api/auth/get-session")).json()).toBeNull();
+
+				// Twelve hours from sign-in, the session is over: back through Access.
+				await retime(made, made.began - 12 * HOUR_MS - 60_000, made.ends - 12 * HOUR_MS - 60_000);
+				const over = await go.at((request) => app(request, accessEnv, auth))("/install");
+				expect(over.status).toBe(302);
+				expect(new URL(over.headers.get("location") as string).pathname).toBe("/sign-in");
+				expect(await (await go("/api/auth/get-session")).json()).toBeNull();
+			});
+
+			// Where Access is not set up, its own ways in are its ways in again: a session as any other's.
+			const local = browser();
+			const signedIn = await local("/api/auth/sign-in/email", json({ email, password: PASSWORD }));
+			expect(signedIn.status, await signedIn.clone().text()).toBe(200);
+			const [latest] = (await sessionsOf(email)).slice(-1);
+			expect((latest?.ends ?? 0) - (latest?.began ?? 0)).toBeGreaterThan(6 * 24 * HOUR_MS);
+			const page = await (await local("/account")).text();
+			expect(page).toContain('id="add-passkey"');
+			expect(page).not.toContain("Signed in through Cloudflare Access");
+			expect((await local("/api/auth/passkey/generate-register-options")).status).toBe(200);
+		} finally {
+			sent.mockRestore();
+		}
+	});
+
+	it("is let in once by ADMIN_TOKEN's recovery link, the break-glass: for a session's length, with no way in to add", async () => {
+		const email = "glass-sso@example.com";
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		const sent = vi
+			.spyOn(env.EMAIL as SendEmail, "send")
+			.mockResolvedValue({ messageId: "test" } as never);
+		try {
+			await withAccess(async (auth, access, accessEnv) => {
+				const { app } = await import("./app.ts");
+				const at = (request: Request) => auth.handler(request);
+				await signedInThroughAccess(auth, { sub: "access-glass", email });
+				// Access itself broken, or its policy no longer theirs: the link asks it nothing.
+				access.up = false;
+				const asked = access.asked.length;
+				const made = await at(
+					new Request(`${AUTH}/api/auth/recovery-link`, json({ token: "admin-token", email })),
+				);
+				expect(made.status, await made.clone().text()).toBe(200);
+				const mailed = (sent.mock.calls[0]?.[0] as unknown as { text: string } | undefined) ?? {
+					text: "",
+				};
+				const code = /\/welcome#(\S+)/.exec(mailed.text)?.[1] as string;
+				const go = browser(at);
+				const signedIn = await go("/api/auth/sign-in/owner-link", json({ code }));
+				expect(signedIn.status, await signedIn.clone().text()).toBe(200);
+				// The welcome page is told there is nothing to add.
+				expect(await signedIn.json()).toMatchObject({ through_access: true });
+				expect(access.asked).toHaveLength(asked);
+				// Once.
+				expect((await browser(at)("/api/auth/sign-in/owner-link", json({ code }))).status).toBe(
+					401,
+				);
+				// It opens the app, for a session's length as any of the account's.
+				expect((await go.at((request) => app(request, accessEnv, auth))("/install")).status).toBe(
+					200,
+				);
+				const [latest] = (await sessionsOf(email)).slice(-1);
+				expect(Math.abs((latest?.ends ?? 0) - (latest?.began ?? 0) - 12 * HOUR_MS)).toBeLessThan(
+					5_000,
+				);
+				// And gives no lasting way in: no password, no passkey.
+				const password = await go("/api/auth/password", json({ password: "a-long-password-1" }));
+				expect(password.status).toBe(403);
+				expect(await messageOf(password)).toBe(THROUGH_ACCESS);
+				expect((await go("/api/auth/passkey/generate-register-options")).status).toBe(403);
+			});
+		} finally {
+			errors.mockRestore();
+			sent.mockRestore();
+		}
+	});
+
+	it("writes no session row for a capped session's reads, its cap holding, where any other account's is kept on as before", async () => {
+		// The database as the server asks it, each statement that writes a session's row kept.
+		const written: string[] = [];
+		const counted = new Proxy(env.AUTH_DB, {
+			get(database, key) {
+				const value = Reflect.get(database, key) as unknown;
+				if (key === "prepare") {
+					return (sql: string) => {
+						if (/^\s*(update|insert into|delete from)\s+"?session"?\b/i.test(sql))
+							written.push(sql);
+						return database.prepare(sql);
+					};
+				}
+				return typeof value === "function" ? value.bind(database) : value;
+			},
+		});
+		await withAccess(
+			async (auth, _access, accessEnv) => {
+				const { app } = await import("./app.ts");
+				const at = (request: Request) => auth.handler(request);
+				const email = "reads-sso@example.com";
+				const go = await signedInThroughAccess(auth, { sub: "access-reads", email });
+				expect(written.some((sql) => /^\s*insert into/i.test(sql))).toBe(true);
+				const [made] = await sessionsOf(email);
+				written.length = 0;
+				// A dozen reads, as a page of the app makes them: Better Auth's own routes, and its calls.
+				for (let read = 0; read < 4; read++) {
+					expect(await (await go("/api/auth/get-session")).json()).not.toBeNull();
+					expect((await go("/api/auth/ways-in")).status).toBe(200);
+					const call = await go.at((request) => app(request, accessEnv, auth))("/v0", {
+						headers: { "sec-fetch-site": "same-origin" },
+					});
+					expect(call.status).toBe(200);
+				}
+				expect(written).toEqual([]);
+				// Its cap as it was made, and over when it comes.
+				const [kept] = await sessionsOf(email);
+				expect(kept?.ends).toBe(made?.ends);
+				expect((kept?.ends ?? 0) - (kept?.began ?? 0)).toBe(12 * HOUR_MS);
+				const capped = kept as NonNullable<typeof kept>;
+				await retime(
+					capped,
+					capped.began - 12 * HOUR_MS - 60_000,
+					capped.ends - 12 * HOUR_MS - 60_000,
+				);
+				written.length = 0;
+				expect(await (await go("/api/auth/get-session")).json()).toBeNull();
+
+				// An account Access never let in: its session kept on by its use, a day after it last was.
+				const local = "reads-local@example.com";
+				expect((await account(local, PASSWORD)).status).toBe(200);
+				const own = browser(at);
+				expect(
+					(await own("/api/auth/sign-in/email", json({ email: local, password: PASSWORD }))).status,
+				).toBe(200);
+				const [session] = await sessionsOf(local);
+				written.length = 0;
+				// Read within the day, nothing is written; a day on, once, and it ends seven days from then.
+				expect(await (await own("/api/auth/get-session")).json()).not.toBeNull();
+				expect(written).toEqual([]);
+				const now = Date.now();
+				const begun = session as NonNullable<typeof session>;
+				await retime(begun, begun.began, now + 5 * 24 * HOUR_MS);
+				expect(await (await own("/api/auth/get-session")).json()).not.toBeNull();
+				expect(written).toHaveLength(1);
+				expect(written[0]).toMatch(/^\s*update\s+"?session"?/i);
+				const [slid] = await sessionsOf(local);
+				expect(Math.abs((slid?.ends ?? 0) - now - 7 * 24 * HOUR_MS)).toBeLessThan(60_000);
+			},
+			{ AUTH_DB: counted },
+		);
+	});
+
+	it("leaves an account Access never let in as it was, and asks Access nothing of it", async () => {
+		const email = "local@example.com";
+		const sent = vi
+			.spyOn(env.EMAIL as SendEmail, "send")
+			.mockResolvedValue({ messageId: "test" } as never);
+		try {
+			await withAccess(async (auth, access, accessEnv) => {
+				const { account: accountPage } = await import("./pages.ts");
+				const at = (request: Request) => auth.handler(request);
+				expect((await account(email, PASSWORD)).status).toBe(200);
+				const asked = access.asked.length;
+				// Its password signs it in, to a session as ever: seven days, and kept on by its use.
+				const go = browser(at);
+				expect(
+					(await go("/api/auth/sign-in/email", json({ email, password: PASSWORD }))).status,
+				).toBe(200);
+				const [session] = await sessionsOf(email);
+				const made = session as NonNullable<typeof session>;
+				expect(Math.abs(made.ends - made.began - 7 * 24 * HOUR_MS)).toBeLessThan(5_000);
+				const now = Date.now();
+				await retime(made, made.began, now + 5 * 24 * HOUR_MS);
+				expect(await (await go("/api/auth/get-session")).json()).not.toBeNull();
+				const [kept] = await sessionsOf(email);
+				expect(Math.abs((kept?.ends ?? 0) - now - 7 * 24 * HOUR_MS)).toBeLessThan(60_000);
+				// Its own ways in are its to add and to use: a passkey, and a link emailed to it.
+				const page = await (
+					await go.at((request) => accountPage(request, accessEnv, auth))("/account")
+				).text();
+				expect(page).toContain('id="add-passkey"');
+				expect(page).not.toContain("Signed in through Cloudflare Access");
+				expect((await go("/api/auth/passkey/generate-register-options")).status).toBe(200);
+				const link = await at(new Request(`${AUTH}/api/auth/sign-in/email-link`, json({ email })));
+				expect(await link.json()).toEqual({ sent: true });
+				expect(sent).toHaveBeenCalledTimes(1);
+				const mailed = (sent.mock.calls[0]?.[0] as unknown as { text: string } | undefined) ?? {
+					text: "",
+				};
+				const code = /\/welcome#(\S+)/.exec(mailed.text)?.[1] as string;
+				const byLink = await browser(at)("/api/auth/sign-in/owner-link", json({ code }));
+				expect(byLink.status, await byLink.clone().text()).toBe(200);
+				expect(await byLink.json()).not.toHaveProperty("through_access");
+				// Access was asked nothing for any of it.
+				expect(access.asked).toHaveLength(asked);
+			});
+		} finally {
+			sent.mockRestore();
+		}
 	});
 });

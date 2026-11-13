@@ -4,7 +4,8 @@
  *
  * Three ways to sign in, each ending in the same consent:
  * - an account: email and password, and passkeys once added;
- * - Cloudflare Access, as an OIDC provider, when it is set up;
+ * - Cloudflare Access, as an OIDC provider, when it is set up: then the one
+ *   way in for an account it let in, twelve hours a session (`access.ts`);
  * - a Plovent API token (`token-sign-in.ts`).
  *
  * Whatever the way in, a person may grant no more than their `scopes` say,
@@ -39,7 +40,15 @@ import { APIError } from "better-auth/api";
 import { genericOAuth, jwt } from "better-auth/plugins";
 import { type AccessDiscovery, accessDiscovery, accessProfile } from "./access-discovery.ts";
 import { ownerLink } from "./owner-link.ts";
-import { ACCESS_PROVIDER, accessConfigured, onAccessSignIn, recheckAccess } from "./access.ts";
+import {
+	ACCESS_PROVIDER,
+	accessConfigured,
+	onAccessSignIn,
+	onSessionKept,
+	onSessionMade,
+	recheckAccess,
+	throughAccessOnly,
+} from "./access.ts";
 import type { Env } from "./env.ts";
 import { fetchClientMetadataResource } from "./network.ts";
 import { mailerOf } from "./notify.ts";
@@ -194,6 +203,12 @@ export function authOptions(
 				create: { after: async (account, ctx) => onAccessSignIn(env, account, ctx) },
 				update: { after: async (account, ctx) => onAccessSignIn(env, account, ctx) },
 			},
+			// An account Access let in signs in through Access alone, and its sessions last
+			// twelve hours from sign-in, never longer for being used (`access.ts`).
+			session: {
+				create: { before: async (session, ctx) => onSessionMade(env, session, ctx) },
+				update: { before: async (session, ctx) => onSessionKept(env, session, ctx) },
+			},
 		},
 		plugins: [
 			jwt(),
@@ -230,12 +245,15 @@ export function authOptions(
 						}),
 					]
 				: []),
+			// While Access is set up, whether or not it can be asked just now.
+			...(accessConfigured(env) ? [throughAccessOnly()] : []),
 			tokenSignIn(tokenChecker(env), find),
 			ownerLink(
 				tokenChecker(env),
 				env.AUTH_URL,
 				mailerOf(env),
 				ctx ? (work) => ctx.waitUntil(work) : undefined,
+				accessConfigured(env),
 			),
 			mcp({
 				loginPage: "/sign-in",

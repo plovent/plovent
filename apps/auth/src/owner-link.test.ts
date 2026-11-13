@@ -176,6 +176,29 @@ describe("the owner's link", () => {
 		}
 		expect(page.headers.get("content-security-policy")).toMatch(/script-src 'nonce-/);
 	});
+
+	it("spends the link's code when the person presses Sign in, never as its page loads", async () => {
+		const html = await (await SELF.fetch(`${AUTH}/welcome`)).text();
+		// What opens the link sees a button, and nothing is signing in yet.
+		expect(html).toContain('<button id="sign-in">Sign in</button>');
+		expect(html).toContain('<div id="signing-in" hidden>');
+		// The page's own script, between what every page shares and what adds a way in.
+		const script = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(html)?.[1] ?? "";
+		const own = script.slice(script.indexOf("const code ="), script.indexOf("const done ="));
+		// The code is sent from one place: the function a press runs, the first press or Try again.
+		const press = own.slice(own.indexOf("const signIn = async () => {"), own.indexOf("\n};"));
+		expect(own.split("fetch(")).toHaveLength(2);
+		expect(press).toContain('fetch("/api/auth/sign-in/owner-link"');
+		expect(own).toContain('document.getElementById("sign-in").addEventListener("click", signIn);');
+		expect(own).toContain('document.getElementById("again").addEventListener("click", signIn);');
+		// And run by nothing else: a scanner that opens the link and runs its page spends nothing.
+		expect(own.split("signIn")).toHaveLength(4);
+		expect(own).not.toMatch(/\)\(\)/);
+		expect(own).not.toContain("location.reload");
+		// An account Access let in is told it has nothing to add (`through_access`).
+		expect(own).toContain('show(through_access ? "let-in" : "welcome")');
+		expect(html).toContain('id="let-in"');
+	});
 });
 
 /** An account with a password, made with a token on the `admin` template, and a browser signed in to it. */

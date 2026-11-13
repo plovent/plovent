@@ -12,10 +12,22 @@
  * - Their projects, in a deployment of several (API.md §3.2), follow IdP
  *   groups the same way: `ACCESS_PROJECTS` for everyone it lets in, and
  *   `ACCESS_GROUP_PROJECTS` per group; set at sign-in and at every refresh.
+ * - They sign in through Access, and only through it, while it is set up
+ *   (`accessConfigured`): a password or a passkey the account has signs it
+ *   in no more, none is added, and no sign-in link is emailed it. Only the
+ *   link `ADMIN_TOKEN` makes still lets one in, once: the break-glass, for
+ *   an Access that is broken, as turning Access off in the Worker's config
+ *   is. Either is whoever runs the deployment's to do.
+ * - Their sessions last `ACCESS_SESSION_MS` from sign-in, twelve hours, and
+ *   are never kept longer by their use, as other accounts' are: then they go
+ *   back through Access, which is where a removal takes effect. Someone
+ *   Access lets in no more keeps a session they have until then, and their
+ *   assistants what they were granted until its next refresh asks Access.
  */
 
-import { getCurrentAuthContext } from "@better-auth/core/context";
-import { APIError } from "better-auth/api";
+import { getCurrentAuthContext, tryGetCurrentAuthEndpointContext } from "@better-auth/core/context";
+import type { BetterAuthPlugin } from "better-auth";
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { decodeJwt } from "jose";
 import type { Env } from "./env.ts";
 import { keptProjects, PROJECT } from "./projects.ts";
@@ -226,4 +238,124 @@ export async function recheckAccess(env: Env, userId: string): Promise<void> {
 		scopes: accessScopes(env, claims.groups),
 		projects: accessProjects(env, claims.groups),
 	});
+}
+
+/**
+ * How long a session of an account Access let in lasts, from its sign-in:
+ * twelve hours, and never longer for being used, as other accounts'
+ * sessions are (seven days from their last day of use). Then the person
+ * goes back through Access.
+ */
+export const ACCESS_SESSION_MS = 12 * 60 * 60_000;
+
+/** What someone Access let in is told of any other way in. */
+export const THROUGH_ACCESS = "Let in by Cloudflare Access, you sign in through Access.";
+
+/** Whether Access let an account in: it holds Access's link. */
+const linked = async (context: Context["context"], userId: string): Promise<boolean> =>
+	(await context.internalAdapter.findAccounts(userId)).some(
+		(account) => account.providerId === ACCESS_PROVIDER,
+	);
+
+/**
+ * A session about to be made, where Access is set up. For an account Access
+ * let in: only by Access's own sign-in, or by a link that signs in once
+ * (`/sign-in/owner-link`: `ADMIN_TOKEN`'s recovery link, the break-glass),
+ * and to last `ACCESS_SESSION_MS`. A password or a passkey it has, from
+ * before Access first let it in, signs it in no more: refused here, once
+ * the password or the passkey has been checked. An account Access never let
+ * in is left as it is.
+ */
+export async function onSessionMade(
+	env: Env,
+	session: { userId: string; createdAt?: Date | string },
+	ctx: Context | null,
+) {
+	if (!ctx || !accessConfigured(env)) return;
+	if (ctx.path !== "/callback/:id" || ctx.params?.id !== ACCESS_PROVIDER) {
+		if (!(await linked(ctx.context, session.userId))) return;
+		if (ctx.path !== "/sign-in/owner-link") {
+			throw new APIError("FORBIDDEN", { message: THROUGH_ACCESS });
+		}
+	}
+	const began = new Date(session.createdAt ?? Date.now()).getTime();
+	return { data: { expiresAt: new Date(began + ACCESS_SESSION_MS) } };
+}
+
+/**
+ * A session about to be kept longer for being used, as Better Auth keeps
+ * one (`get-session`, the session it read in the request's context). One
+ * made to end at its cap ends then, however it is used. One of an account
+ * Access let in that was made without the cap, before its account was
+ * Access's or before this rule, ends at its cap from here on: at once,
+ * where that is past. Any other is kept as ever.
+ */
+export async function onSessionKept(
+	env: Env,
+	change: { expiresAt?: Date | string },
+	ctx: Context | null,
+) {
+	const kept = ctx?.context.session?.session;
+	if (!ctx || !kept || change.expiresAt === undefined) return;
+	const cap = new Date(kept.createdAt).getTime() + ACCESS_SESSION_MS;
+	const ends = new Date(kept.expiresAt).getTime();
+	if (ends > cap && !(accessConfigured(env) && (await linked(ctx.context, kept.userId)))) return;
+	return { data: { expiresAt: new Date(Math.min(ends, cap)) } };
+}
+
+/** The routes that give an account a way in of its own: a passkey registered, a password changed. */
+const OWN_WAYS_IN = new Set([
+	"/passkey/generate-register-options",
+	"/passkey/verify-registration",
+	"/change-password",
+]);
+
+/**
+ * No way in of its own for an account Access let in, where Access is set
+ * up: no passkey is registered, and no password changed (none is set or
+ * replaced either, nor a sign-in link emailed: `owner-link.ts`). It would
+ * sign them in where Access no longer does.
+ *
+ * And a session that ends at its cap is never due to be kept on. Better
+ * Auth keeps a session on once `updateAge` has passed since it last was,
+ * which it reckons back from the session's end (`get-session`): by that a
+ * capped one, ending sooner than it expects, would be due at every read,
+ * and each read would write its row, to no end (`onSessionKept` holds its
+ * end whatever is written). So `updateAge`, read for the session the
+ * request has just read, is as long as a session lasts where that one is
+ * capped: not due before it ends. For any other it is as configured.
+ */
+export function throughAccessOnly(): BetterAuthPlugin {
+	return {
+		id: "plovent-through-access-only",
+		init(context) {
+			const { updateAge, expiresIn } = context.sessionConfig;
+			return {
+				context: {
+					sessionConfig: {
+						...context.sessionConfig,
+						get updateAge() {
+							const read = tryGetCurrentAuthEndpointContext()?.context.session?.session;
+							if (!read) return updateAge;
+							const cap = new Date(read.createdAt).getTime() + ACCESS_SESSION_MS;
+							return new Date(read.expiresAt).getTime() <= cap ? expiresIn : updateAge;
+						},
+					},
+				},
+			};
+		},
+		hooks: {
+			before: [
+				{
+					matcher: (ctx) => OWN_WAYS_IN.has(ctx.path ?? ""),
+					handler: createAuthMiddleware(async (ctx) => {
+						const session = await getSessionFromCtx(ctx);
+						if (session && (await linked(ctx.context, session.user.id))) {
+							throw new APIError("FORBIDDEN", { message: THROUGH_ACCESS });
+						}
+					}),
+				},
+			],
+		},
+	};
 }

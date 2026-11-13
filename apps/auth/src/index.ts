@@ -114,7 +114,7 @@ async function route(
 		case "/consent":
 			return consent(request, env, auth);
 		case "/account":
-			return account(request, auth);
+			return account(request, env, auth);
 		case "/setup":
 			return setup();
 		case "/approve":
