@@ -118,8 +118,8 @@ export interface Definitions {
 	autocaptureOptOut?: boolean;
 	/**
 	 * The hosts error tracking fetches scripts' source maps from, the
-	 * project's `source_map_hosts` (API.md §5.22); absent, or empty, for the
-	 * site of each exception's page.
+	 * project's `source_map_hosts` (API.md §5.22), beside the hosts its site
+	 * is served on; absent, or empty, where it lists none.
 	 */
 	sourceMapHosts?: string[];
 	/**

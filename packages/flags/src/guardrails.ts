@@ -183,6 +183,8 @@ export interface GuardrailVerdict {
 	difference?: "absolute" | "relative";
 	/** What the guardrail could not see, said with its verdict. */
 	warning?: string;
+	/** A guardrail that can never answer as its object stands: its watch says `unwatched`. */
+	unwatched?: boolean;
 	p_value?: number | null;
 	interval?: [number, number] | null;
 	/** Exposures by variant. */
@@ -284,6 +286,11 @@ export interface GuardrailPlan {
 	min_exposures: number;
 	/** The sequential test's level, which its sight is sized at: the project's `alpha`. */
 	alpha?: number;
+	/**
+	 * Why a plain flag's exceptions cannot be asked at all: its rules give them
+	 * no arms to compare (`flagArms`). A check says so, and answers nothing of them.
+	 */
+	blind?: string;
 }
 
 /** What a check's record answers: how it stood, and what was done. */
@@ -1202,12 +1209,76 @@ function guardrailStats(experimentStats: Json | null | undefined, alpha: number)
 
 const iso = (at: number) => new Date(at).toISOString();
 
-/** The value a plain flag's rollout serves, as SDKs report it: `true`, or its variants. */
-function servedOf(flag: StoredFlag): string[] {
-	const rule = flag.filters.rules.find((one) => one.rule_type === "percentage_rollout");
-	const variants = (rule as { variants?: { key: string }[] } | undefined)?.variants;
-	return variants && variants.length > 0 ? variants.map((variant) => variant.key) : ["true"];
+/** A rule's value as SDKs report it: a string as itself, `false`, and anything else as `true`. */
+const reportedOf = (value: unknown): string =>
+	typeof value === "string" ? value : value === false ? "false" : "true";
+
+/** A plain flag's arms for its exceptions guardrail, or why it has none. */
+export type FlagArms = { served: string[]; unmatched: boolean } | { blind: string };
+
+/**
+ * What a plain flag's exceptions guardrail sets against each other (API.md
+ * §5.45), a survey's or an early access feature's flag as any other's: those
+ * a rule serves, by the value it reports — a rollout's, and a release's that
+ * is on — against those the flag does not serve, told by each call's reason,
+ * never guessed from its value:
+ * - `rollout_miss`, where a rollout gives its misses the default: its own
+ *   misses, split by the same hash, and the only ones counted where there
+ *   are any;
+ * - else no rule matching (`unmatched`), where a call can pass every rule,
+ *   none of them taking everyone that reaches it: a rollout that passes its
+ *   misses on, a release to some.
+ *
+ * A flag no rule of which serves anything, or one of whose rules takes
+ * everyone while no rollout gives a miss the default, has no one not served
+ * to tell: `blind`, with why. Reads a flag about to be made too, its rules as sent.
+ */
+export function flagArms(flag: { filters?: unknown }): FlagArms {
+	const sent = (flag.filters as { rules?: unknown } | null | undefined)?.rules;
+	const rules = (Array.isArray(sent) ? sent : []).filter(
+		(rule): rule is Record<string, unknown> => rule !== null && typeof rule === "object",
+	);
+	const serving = rules.filter(
+		(rule) =>
+			rule.rule_type === "percentage_rollout" ||
+			(rule.rule_type === "targeted_release" &&
+				rule.value !== false &&
+				rule.value !== null &&
+				rule.value !== undefined),
+	);
+	if (serving.length === 0) {
+		return {
+			blind:
+				"no rule of it serves a value, so there is no one served to set against those it does not serve",
+		};
+	}
+	const served = [...new Set(serving.map((rule) => reportedOf(rule.value)))];
+	const split = (rule: Record<string, unknown>) =>
+		rule.rule_type === "percentage_rollout" || rule.rule_type === "experiment";
+	if (rules.some((rule) => split(rule) && rule.on_rollout_miss === "return_default")) {
+		return { served, unmatched: false };
+	}
+	const everyone = (rule: Record<string, unknown>) => {
+		const targeted = (rule.targeting as { properties?: unknown } | undefined)?.properties;
+		return Array.isArray(targeted) && targeted.length === 0;
+	};
+	// A rule that decides everyone reaching it leaves no call for no rule to match.
+	const closed = rules.some(
+		(rule) =>
+			everyone(rule) && (rule.rule_type === "targeted_release" || rule.rollout_percentage === 100),
+	);
+	if (closed) {
+		return {
+			blind:
+				'one of its rules takes everyone that reaches it, and no rollout gives its misses the default (`on_rollout_miss: "return_default"`), so no call reads as not served',
+		};
+	}
+	return { served, unmatched: true };
 }
+
+/** What a check says of exceptions it has no arms to ask for. */
+export const unwatchedWords = (blind: string): string =>
+	`Not watched: ${blind}. Nothing checks its widening for exceptions, and nothing puts it back.`;
 
 /**
  * What a check asks: an experiment's guardrail metrics and its exceptions,
@@ -1242,6 +1313,7 @@ export async function planGuardrails(
 		...(captured ? {} : { warning: EXCEPTIONS_UNSEEN }),
 	};
 	let key = watch.item_key;
+	let blind: string | undefined;
 	if (watch.scope === "Experiment") {
 		const read = (await store.experiments({ op: "get", id: Number(watch.item_id) })) as
 			| ExperimentRead
@@ -1305,7 +1377,10 @@ export async function planGuardrails(
 		const flag = (await store.list()).flags.find((one) => String(one.id) === watch.item_id);
 		if (!flag) return null;
 		key = flag.key;
-		if (exceptions) {
+		const arms = flagArms(flag);
+		// No arms to compare: nothing is asked, and the check says it cannot see.
+		if (exceptions && "blind" in arms) blind = arms.blind;
+		if (exceptions && !("blind" in arms)) {
 			asks.push({
 				name: "Exceptions per exposed one",
 				kind: "exceptions",
@@ -1314,9 +1389,10 @@ export async function planGuardrails(
 				question: {
 					kind: "experiment",
 					flag: flag.key,
-					variants: [NOT_SERVED, ...servedOf(flag)],
+					variants: [NOT_SERVED, ...arms.served],
 					baseline: NOT_SERVED,
 					rollout_misses_as: NOT_SERVED,
+					...(arms.unmatched ? { rollout_misses_unmatched: true } : {}),
 					window: { from: iso(watch.started_at), to: iso(now) },
 					timezone: zone,
 					multiple_variants: "exclude",
@@ -1337,6 +1413,7 @@ export async function planGuardrails(
 		alerts: config.alerts,
 		min_exposures: settings.min_exposures,
 		alpha: settings.alpha,
+		...(blind === undefined ? {} : { blind }),
 	};
 }
 

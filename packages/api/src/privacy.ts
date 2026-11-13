@@ -51,6 +51,21 @@ export interface PrivacyFacts {
 	 * Null, or left out, where capture is not behind a queue.
 	 */
 	unstored_days?: number | null;
+	/**
+	 * Days a salted hash of an erased person's ids is kept after their erasure
+	 * is done, so that a restore of an older copy of the data can be undone
+	 * for them (`tombstoneDays` in @plovent/person): the tables' week of
+	 * snapshots, the backup's days where the deployment keeps one, and a day.
+	 * Null, or left out, where nothing queues erasures.
+	 */
+	tombstone_days?: number | null;
+	/**
+	 * Days at most what the deployment was to send on of an event, and could
+	 * not, is kept to be sent again: in the destinations queue, its
+	 * dead-letter queue, and then kept dead `DEAD_LETTER_DAYS` (API.md §5.25).
+	 * Null, or left out, without the queue.
+	 */
+	undelivered_days?: number | null;
 	/** Where the data is kept, in words: `DATA_LOCATION`; null where not said. */
 	location: string | null;
 	/** Who runs the site, from the deployment's config (`PRIVACY_CONTROLLER`, or the project's in `PROJECTS`); null where not said. */
@@ -138,7 +153,12 @@ export interface PrivacyNotice {
 		 * Days, about, from an erasure to the person's rows leaving storage, and
 		 * the deployment's backup where it keeps one; null where it keeps none.
 		 */
-		erasure: { storage_days: number; backup_days: number | null };
+		erasure: {
+			storage_days: number;
+			backup_days: number | null;
+			/** Days a salted hash of the erased ids is kept after, to undo a restore by; null where none is. */
+			tombstone_days: number | null;
+		};
 		processor: { name: "Cloudflare, Inc."; location: string | null };
 		destinations: string[];
 		/** Who runs the site and how to reach them: the project's settings, else the deployment's config. */
@@ -394,6 +414,14 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 			`- **Events the site could not store when they arrived**: tried again for up to ${unstoredDays} days, and kept until then as they were sent, with your connection's address and your browser's user agent; then deleted, stored or not.`,
 		);
 	}
+	// Only where there is somewhere they are sent on to: nothing of a visitor's waits otherwise.
+	const undeliveredDays = input.destinations.length > 0 ? (facts.undelivered_days ?? null) : null;
+	if (undeliveredDays !== null) {
+		retention.push({ data: "undelivered_events", days: undeliveredDays });
+		kept.push(
+			`- **Events the site could not send on when they were stored**: tried again for up to ${undeliveredDays} days, and kept until then as they were to be sent; then deleted, sent or not.`,
+		);
+	}
 
 	const processor: PrivacySection = {
 		id: "processor",
@@ -439,6 +467,7 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 		...(facts.heatmaps ? ["heatmap points"] : []),
 	];
 	const backupDays = facts.backup_retention_days ?? null;
+	const tombstoneDays = facts.tombstone_days ?? null;
 	const erasure: PrivacySection = {
 		id: "erasure",
 		heading: "Erasure",
@@ -452,6 +481,11 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 				? []
 				: [
 						`An event of yours the site had been sent and not yet stored is dropped rather than stored; what was kept of it to be tried again is deleted within ${unstoredDays} days.`,
+					]),
+			...(tombstoneDays === null
+				? []
+				: [
+						`So that restoring an older copy of the site's data cannot bring yours back, a scrambled form of the ids you were erased by is kept for ${tombstoneDays} days after the erasure, and then deleted: a one-way hash, mixed with a secret only this site's analytics holds, which cannot be turned back into an id and is used for nothing else.`,
 					]),
 			...(mode === 0
 				? []
@@ -520,6 +554,7 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 			erasure: {
 				storage_days: ERASED_FROM_STORAGE_DAYS,
 				backup_days: backupDays === null ? null : ERASED_FROM_STORAGE_DAYS + backupDays + 1,
+				tombstone_days: tombstoneDays,
 			},
 			processor: { name: "Cloudflare, Inc.", location: facts.location },
 			destinations: input.destinations,

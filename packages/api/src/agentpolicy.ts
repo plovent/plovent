@@ -152,6 +152,7 @@ export interface Refused {
 		| "agent_no_limits"
 		| "agent_guardrail_pending"
 		| "agent_guardrail_breached"
+		| "agent_guardrail_unwatched"
 		| "agent_unmeasured"
 		| "agent_cohort_read"
 		| "agent_skill_review"
@@ -229,6 +230,7 @@ const RANK: Record<Refused["code"], number> = {
 	agent_ceiling: 10,
 	agent_ladder: 11,
 	agent_guardrail_breached: 12,
+	agent_guardrail_unwatched: 12,
 	agent_guardrail_pending: 20,
 	agent_dwell: 21,
 	agent_rate: 22,

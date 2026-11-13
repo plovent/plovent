@@ -15,7 +15,7 @@
 
 import type { WorkflowStepConfig } from "cloudflare:workers";
 import type { GuardrailVerdict } from "./guardrails.ts";
-import { judgeAlert, judgeAnswer } from "./guardrails.ts";
+import { judgeAlert, judgeAnswer, unwatchedWords } from "./guardrails.ts";
 import { admitPoint, askPoint, pointError, settlePoint } from "./asking.ts";
 import type { PointSteps, PointsKit } from "./points.ts";
 import { sha256Hex } from "./sha256.ts";
@@ -88,6 +88,17 @@ export async function runGuardrailCheck(
 			// Never answered: unclear, which puts nothing back.
 			results.push({ ...named, verdict: "failed", detail: pointError(thrown).detail });
 		}
+	}
+	// Its exceptions have no arms to compare: said at each check, which answers nothing of them.
+	if (plan.blind !== undefined) {
+		results.push({
+			name: "Exceptions per exposed one",
+			kind: "exceptions",
+			id: null,
+			verdict: "failed",
+			unwatched: true,
+			detail: unwatchedWords(plan.blind),
+		});
 	}
 	if (plan.alerts.length > 0) {
 		const states = kit.alerts

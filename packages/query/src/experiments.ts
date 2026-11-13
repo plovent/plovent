@@ -292,6 +292,14 @@ export interface ExperimentScope {
 	 */
 	rollout_misses?: string;
 	/**
+	 * With `rollout_misses`: a call no rule matched is counted in that arm
+	 * too. Where no rollout of the flag gives its misses the default, those it
+	 * does not serve match no rule, and say so: whom a rollout passing its
+	 * misses on missed, whom a release to some never targeted. What guardrails
+	 * ask of such a flag (`flagArms` in `@plovent/flags`).
+	 */
+	rollout_misses_unmatched?: boolean;
+	/**
 	 * Plovent's estimate (API.md §5.39): every exposure is this one arm's,
 	 * whatever the flag answered or whether it split them — the eligible
 	 * traffic an experiment would read, and its metric over it, before it
@@ -310,6 +318,25 @@ export const ROLLOUT_MISS_REASONS: readonly string[] = [
 ];
 /** Its description, where a client sends one. */
 const ROLLOUT_MISS_DESCRIPTION = "Rule % rollout miss";
+
+/** A flag call's reason, in PostHog's words or its code, for one no rule matched. */
+export const NO_RULE_MATCH_REASONS: readonly string[] = [
+	"No matching condition set",
+	"no_condition_match",
+	"no_rule_match",
+];
+/** Its description, where a client sends one. */
+const NO_RULE_MATCH_DESCRIPTION = "No rule matched";
+
+/** What says a flag call is one of the misses a scope counts as an arm: its reasons and codes, and its descriptions. */
+function missesOf(scope: Pick<ExperimentScope, "rollout_misses_unmatched">) {
+	return scope.rollout_misses_unmatched
+		? {
+				reasons: [...ROLLOUT_MISS_REASONS, ...NO_RULE_MATCH_REASONS],
+				descriptions: [ROLLOUT_MISS_DESCRIPTION, NO_RULE_MATCH_DESCRIPTION],
+			}
+		: { reasons: ROLLOUT_MISS_REASONS, descriptions: [ROLLOUT_MISS_DESCRIPTION] };
+}
 
 /** A mean's math: PostHog's `ExperimentMetricMathType`, `hogql` as `sql`. */
 export type ExperimentMath =
@@ -634,15 +661,20 @@ function armSql(scope: ExperimentScope, b: Built): string {
 	const served = calls ? `coalesce(nullif(${keyed}, ''), ${reported})` : reported;
 	if (scope.rollout_misses === undefined || !calls) return served;
 	// Those the rollout missed are the arm named for them, whatever the flag answered them.
-	return `CASE WHEN ${missedSql(b)} THEN ${literal(scope.rollout_misses)} ELSE ${served} END`;
+	return `CASE WHEN ${missedSql(scope, b)} THEN ${literal(scope.rollout_misses)} ELSE ${served} END`;
 }
 
-/** Whether a flag call is one the flag's rollout missed: by its reason, its code or its description. */
-function missedSql(b: Built): string {
+/**
+ * Whether a flag call is one the flag's rollout missed: by its reason, its code
+ * or its description; and, where the scope says so, one no rule matched.
+ */
+function missedSql(scope: ExperimentScope, b: Built): string {
+	const missed = missesOf(scope);
 	const reason = `coalesce(${b.dialect.jsonText("e.properties", literal("$feature_flag_reason"))}, '')`;
 	const code = `coalesce(${b.dialect.jsonText("e.properties", literal("$feature_flag_reason_code"))}, '')`;
-	const reasons = ROLLOUT_MISS_REASONS.map(literal).join(", ");
-	return `(${reason} IN (${reasons}) OR ${code} IN (${reasons}) OR ${reason} LIKE ${literal(ROLLOUT_MISS_DESCRIPTION)})`;
+	const reasons = missed.reasons.map(literal).join(", ");
+	const described = missed.descriptions.map((one) => ` ${reason} LIKE ${literal(one)}`).join(" OR");
+	return `(${reason} IN (${reasons}) OR ${code} IN (${reasons}) OR${described})`;
 }
 
 /** An events row that is an exposure, in [from, to]. */
@@ -674,11 +706,10 @@ function exposureSql(scope: ExperimentScope, b: Built, reading: Reading): string
 		const code = `coalesce(${dialect.jsonText("e.properties", literal("$feature_flag_reason_code"))}, '')`;
 		// A rollout's misses, where they are an arm, are exposures too.
 		const misses = scope.rollout_misses !== undefined;
-		const notSplit = NOT_SPLIT_REASONS.filter(
-			(one) => !(misses && ROLLOUT_MISS_REASONS.includes(one)),
-		);
+		const missed = missesOf(scope);
+		const notSplit = NOT_SPLIT_REASONS.filter((one) => !(misses && missed.reasons.includes(one)));
 		const descriptions = NOT_SPLIT_DESCRIPTIONS.filter(
-			(pattern) => !(misses && pattern === ROLLOUT_MISS_DESCRIPTION),
+			(pattern) => !(misses && missed.descriptions.includes(pattern)),
 		);
 		// Split: no reason, description or code — the contract's own property, where a
 		// client sends it beside a description — that says the flag was not split.

@@ -53,7 +53,7 @@ import { type Caller, isLimited } from "./auth.ts";
 import { changeLink } from "./changelink.ts";
 import { ApiError, conflict, invalid, json, notConfigured, notFound } from "./errors.ts";
 import { flagJson } from "./flagjson.ts";
-import { guardrailGate } from "./guardrails.ts";
+import { guardrailGate, unwatchedGate } from "./guardrails.ts";
 import { problemOf } from "./issues.ts";
 import {
 	ExperimentRolloutRequest,
@@ -549,6 +549,8 @@ interface FlagChange {
 	activity: "rolled_out" | "enabled" | "disabled";
 	words: string;
 	body: v.InferOutput<typeof FlagToggleRequest>;
+	/** The experiment whose rule a rollout moves, where it is one's: its change is the experiment's. */
+	experiment?: ExperimentRead;
 }
 
 /** A flag's narrow write: checked, judged where an agent makes it, then made, or only shown. */
@@ -641,7 +643,14 @@ async function changeFlag(w: WritesAsked, change: FlagChange): Promise<Response>
 		});
 	}
 	const written = await w.store.update(flag.key, change.fields, w.now(), {
-		note: withBody(noteOf(w, { activity: change.activity }), body),
+		note: withBody(
+			noteOf(w, {
+				activity: change.activity,
+				// An experiment's rule moved by its flag's route is the experiment's change all the same.
+				...(change.experiment ? { experimentId: change.experiment.experiment.id } : {}),
+			}),
+			body,
+		),
 		ifVersion: flag.version,
 	});
 	if (!written) throw notFound(`there is no flag with the key ${flag.key}`);
@@ -680,11 +689,25 @@ async function judgeFlagIncrease(
 		const before = rolloutRule(flag, id);
 		const after = rolloutRule(planned, id);
 		if (after.rollout_percentage <= before.rollout_percentage) return;
-		// Its guardrails: no rung after a rollback, nor while the last one is unchecked.
-		if (flag.active) held.add(await guardrailGate(w, "FeatureFlag", String(flag.id), thing));
+		// An experiment's rule is the experiment's whichever route widens it: its guardrails'
+		// hold, and its own increases, its launch among them, for the dwell.
+		const read = change.experiment;
+		const running =
+			read !== undefined &&
+			experimentStatus(read.experiment, ruleOf(read.experiment, flag)) === "running";
+		if (flag.active && read && running) {
+			const named = `the experiment ${quoted(read.experiment.name)}`;
+			held.add(await guardrailGate(w, "Experiment", String(read.experiment.id), named));
+		}
+		// Its guardrails: no rung after a rollback, nor while the last one is unchecked; and
+		// none at all where they could never watch it.
+		if (flag.active) {
+			const unwatched = read ? null : await unwatchedGate(w, planned, String(flag.id));
+			held.add(unwatched ?? (await guardrailGate(w, "FeatureFlag", String(flag.id), thing)));
+		}
 		// Off, its rollout climbs the ladder all the same, so turning it on can only restore.
 		held.add(
-			increaseBlockers(settings, stats, w.now(), {
+			increaseBlockers(settings, read ? await statsOfExperiment(w, read) : stats, w.now(), {
 				from: before.rollout_percentage,
 				to: after.rollout_percentage,
 				ladder: true,
@@ -697,7 +720,10 @@ async function judgeFlagIncrease(
 	if (change.activity === "enabled" && !flag.active) {
 		const to = widest(planned);
 		const restoring = await lastLiveShare(w.store, flag);
-		held.add(await guardrailGate(w, "FeatureFlag", String(flag.id), thing));
+		held.add(
+			(await unwatchedGate(w, planned, String(flag.id))) ??
+				(await guardrailGate(w, "FeatureFlag", String(flag.id), thing)),
+		);
 		// Back on to what it reached before it was turned off; else a first turn on, from nothing.
 		held.add(
 			increaseBlockers(settings, stats, w.now(), {
@@ -758,6 +784,15 @@ export async function setFlagRollout(w: WritesAsked): Promise<Response> {
 			one.id === rule.id ? { ...one, rollout_percentage: body.rollout_percentage } : one,
 		),
 	} as StoredFlag["filters"];
+	// The experiment that reads the rule, where one does: the same widening as its own rollout's.
+	const read =
+		rule.rule_type === "experiment"
+			? await w.store.experiments({ op: "get", id: rule.experiment_id })
+			: null;
+	const experiment =
+		read && read.flag?.id === flag.id && ruleOf(read.experiment, read.flag)?.id === rule.id
+			? read
+			: undefined;
 	return changeFlag(w, {
 		flag,
 		planned: { ...flag, filters },
@@ -765,6 +800,7 @@ export async function setFlagRollout(w: WritesAsked): Promise<Response> {
 		activity: "rolled_out",
 		words: `rolled the flag ${flag.key} out to ${body.rollout_percentage}%`,
 		body,
+		...(experiment ? { experiment } : {}),
 	});
 }
 
@@ -823,6 +859,8 @@ export async function guardFlagCreate(
 				thing: "a new flag",
 			}),
 		);
+		// Reaching people from the start, it is watched from the start: not where nothing could watch it.
+		held.add(await unwatchedGate(w, { key: "being made", filters: made.filters }, ""));
 	}
 	held.enforce(w.now());
 }

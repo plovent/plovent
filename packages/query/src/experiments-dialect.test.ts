@@ -292,6 +292,16 @@ const MISSES: Partial<ExperimentScope> = {
 	],
 	rollout_misses: "not_served",
 };
+/** The same of a flag whose last rule passes its misses on: those no rule matched are its misses, its value a string. */
+const UNMATCHED: Partial<ExperimentScope> = {
+	flag: "gc",
+	arms: [
+		{ key: "not_served", value: "not_served" },
+		{ key: "blue", value: "blue" },
+	],
+	rollout_misses: "not_served",
+	rollout_misses_unmatched: true,
+};
 const EXCEPTIONS: ExperimentMetric = {
 	kind: "mean",
 	source: { event: "$exception", math: "total" },
@@ -383,6 +393,10 @@ function plans(given: BuildOptions): Array<[string, QueryPlan]> {
 			experimentExposuresQuery({ ...SCOPE, ...COOKIELESS, cookieless: "visit_days" }, "UTC", given),
 		],
 		["a rollout against its misses", experimentQuery({ ...SCOPE, ...MISSES }, EXCEPTIONS, given)],
+		[
+			"a rollout against its misses, those no rule matched among them",
+			experimentQuery({ ...SCOPE, ...UNMATCHED }, EXCEPTIONS, given),
+		],
 		[
 			"a rollout against its misses, the server's errors too",
 			experimentQuery({ ...SCOPE, ...MISSES }, SERVER_EXCEPTIONS, given),
@@ -622,6 +636,31 @@ const EVENTS: Made[] = [
 		$feature_flag_reason_code: "flag_disabled",
 	}),
 	exception("d1", "2020-01-11T11:00:00Z"),
+	// The flag whose last rule passes its misses on, its value a string: b1 served; m1 to m3 matched
+	// by no rule, as Plovent's client, posthog-js and a description say it, m1 failing once; o1 off.
+	rolled("b1", "2020-01-10T10:00:00Z", { $feature_flag: "gc", $feature_flag_response: "blue" }),
+	exception("b1", "2020-01-10T10:05:00Z"),
+	rolled("m1", "2020-01-10T10:00:00Z", {
+		$feature_flag: "gc",
+		$feature_flag_response: false,
+		$feature_flag_reason_code: "no_rule_match",
+	}),
+	exception("m1", "2020-01-10T12:00:00Z"),
+	rolled("m2", "2020-01-10T10:00:00Z", {
+		$feature_flag: "gc",
+		$feature_flag_response: false,
+		$feature_flag_reason: "No matching condition set",
+	}),
+	rolled("m3", "2020-01-11T10:00:00Z", {
+		$feature_flag: "gc",
+		$feature_flag_response: false,
+		$feature_flag_reason: "No rule matched",
+	}),
+	rolled("o1", "2020-01-11T10:00:00Z", {
+		$feature_flag: "gc",
+		$feature_flag_response: false,
+		$feature_flag_reason_code: "flag_disabled",
+	}),
 	// The typed flag. k1: the contract's key, its response `true`; k2: the key with a
 	// response the number itself; k3: an object's key; k4 and k5: a shared value's keys;
 	// k6: a string reported by its value alone; k7: a boolean by its value alone.
@@ -736,6 +775,25 @@ describe.skipIf(!hasDuckDb() || !hasUv())("experiments' SQL, in both engines", (
 		expect(Number(by.not_served?.total_sum)).toBe(1);
 		expect(Number(by.true?.num_users)).toBe(2);
 		expect(Number(by.true?.total_sum)).toBe(2);
+	});
+
+	it("counts those no rule matched as a rollout's misses only where the scope says its last rule passes them on", async () => {
+		const read = async (scope: Partial<ExperimentScope>) => {
+			const plan = experimentQuery({ ...SCOPE, ...scope }, EXCEPTIONS, {
+				...local,
+				dialect: "duckdb",
+			});
+			const rows = (await engine.run(plan)).rows as Array<Record<string, unknown>>;
+			return Object.fromEntries(
+				rows.map((row) => [String(row.variant), [Number(row.num_users), Number(row.total_sum)]]),
+			);
+		};
+		// b1 served the string, failing once; m1 to m3 its misses, m1 failing once; o1, off, nobody.
+		expect(await read(UNMATCHED)).toEqual({ not_served: [3, 1], blue: [1, 1] });
+		// Without it they are no exposures, as a flag with a rule after is asked: only those served.
+		expect(await read({ ...UNMATCHED, rollout_misses_unmatched: false })).toEqual({ blue: [1, 1] });
+		// And the flag whose misses read as misses counts none of another's unmatched.
+		expect(await read(MISSES)).toEqual({ not_served: [3, 1], true: [2, 2] });
 	});
 
 	it("counts an estimate's eligible traffic as one arm: a flag's every call, whatever it answered, or a page's viewers", async () => {

@@ -254,6 +254,8 @@ export { type GuardrailRun, type GuardrailRunStore, runGuardrailCheck } from "./
 export {
 	type AlertState,
 	checkedSince,
+	type FlagArms,
+	flagArms,
 	configOf as guardrailConfigOf,
 	EXCEPTIONS_METRIC,
 	EXCEPTIONS_UNSEEN,

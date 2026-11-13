@@ -2119,6 +2119,14 @@ const experimentScope = {
 			),
 		),
 	),
+	rollout_misses_unmatched: v.optional(
+		v.pipe(
+			v.boolean(),
+			v.description(
+				'Plovent\'s: with `rollout_misses_as`, a call no rule matched (a reason or code of `no_rule_match`, `no_condition_match`, "No matching condition set" or "No rule matched") is counted in that variant too: where no rollout of the flag gives its misses the default, those it does not serve match no rule, whom a rollout passing its misses on (`on_rollout_miss: "continue"`) missed and whom a release to some never targeted. As guardrails ask it of such a flag (§5.45).',
+			),
+		),
+	),
 	filter_test_accounts: v.optional(
 		v.pipe(
 			v.boolean(),
@@ -5825,7 +5833,7 @@ const SettingsFields = {
 		// Each once, as listed.
 		v.transform((hosts) => [...new Set(hosts)]),
 		v.description(
-			"The hosts error tracking fetches a script's source map from, where an exception's frame names its script by URL and no map was uploaded for it (§5.22): each a host, such as `cdn.example.com`, or `*.` before a domain for the domain and every host under it. Empty, unless set, for the site of the page each exception came from, by its request's `Origin`: its host and every host of the same registrable domain. Fetches are also held to `SOURCE_MAP_FETCHES_PER_HOUR` and `SOURCE_MAP_BYTES_PER_HOUR`",
+			"The hosts error tracking fetches a script's source map from, where an exception's frame names its script by URL and no map was uploaded for it (§5.22): each a host, such as `cdn.example.com`, or `*.` before a domain for the domain and every host under it. Empty unless set. A map is fetched only from a host the project names as its own: one listed here, or one its site is served on (the deployment's `cloudflare_hosts` for the project), and only for an exception from a page on one of them, or from a server. A project that names none fetches nothing, and resolves stacks from uploaded source maps alone. Fetches are also held to `SOURCE_MAP_FETCHES_PER_HOUR` and `SOURCE_MAP_BYTES_PER_HOUR`",
 		),
 	),
 	autocapture_opt_out: v.pipe(

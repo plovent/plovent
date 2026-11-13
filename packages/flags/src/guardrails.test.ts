@@ -12,6 +12,7 @@ import {
 	GUARDRAIL_PRINCIPAL,
 	GuardrailDesk,
 	guardrailSettingsOf,
+	flagArms,
 	judgeAlert,
 	judgeAnswer,
 	MemoryGuardrailRows,
@@ -132,6 +133,89 @@ describe("a metric judged", () => {
 			},
 		};
 		expect(judgeAnswer(metric("increase"), many, 100)).toMatchObject({ variant: "b", delta: -0.4 });
+	});
+});
+
+describe("a plain flag's arms", () => {
+	const rule = (more: Record<string, unknown> = {}) => ({
+		rule_type: "percentage_rollout",
+		targeting: { properties: [] },
+		rollout_percentage: 5,
+		on_rollout_miss: "return_default",
+		value: true,
+		...more,
+	});
+	const some = { properties: [{ type: "person", key: "plan", operator: "exact", value: "pro" }] };
+	const release = (more: Record<string, unknown> = {}) => ({
+		rule_type: "targeted_release",
+		targeting: some,
+		value: true,
+		...more,
+	});
+	const everyone = { rule_type: "targeted_release", targeting: { properties: [] }, value: true };
+	const armsOf = (...rules: unknown[]) => flagArms({ filters: { rules } });
+
+	it("are the value each serving rule reports, against calls that read as not served", () => {
+		// A rollout giving its misses the default: its own misses, as before, whomever it targets.
+		expect(armsOf(rule())).toEqual({ served: ["true"], unmatched: false });
+		expect(armsOf(rule({ targeting: some }))).toEqual({ served: ["true"], unmatched: false });
+		expect(armsOf(rule({ value: "blue" }))).toEqual({ served: ["blue"], unmatched: false });
+		expect(armsOf(rule({ value: false }))).toEqual({ served: ["false"], unmatched: false });
+		// A number or an object is reported as `true`.
+		expect(armsOf(rule({ value: 3 }), rule({ value: { a: 1 } }))).toEqual({
+			served: ["true"],
+			unmatched: false,
+		});
+		expect(armsOf(rule({ value: "b" }), everyone)).toEqual({
+			served: ["b", "true"],
+			unmatched: false,
+		});
+		// Passing its misses on, where no rule takes everyone: those no rule matched are not served.
+		for (const rules of [
+			[rule({ on_rollout_miss: "continue" })],
+			[rule({ on_rollout_miss: "continue", targeting: some })],
+			[rule({ on_rollout_miss: "continue" }), release()],
+		]) {
+			expect(armsOf(...rules), JSON.stringify(rules)).toEqual({
+				served: ["true"],
+				unmatched: true,
+			});
+		}
+	});
+
+	it("are every owner's flag's as it makes one: a survey's and an early access feature's", () => {
+		const arms = { served: ["true"], unmatched: true };
+		// A survey's targeting flag, and its own that leaves out whoever answered: releases to some.
+		expect(armsOf(release())).toEqual(arms);
+		expect(armsOf(release(), release())).toEqual(arms);
+		// Its sampling flag, once narrowed: a rollout of everyone that passes its misses on.
+		expect(armsOf(rule({ on_rollout_miss: "continue", rollout_percentage: 50 }))).toEqual(arms);
+		// A feature's: who opted in, who opted out, then its own rollout.
+		expect(
+			armsOf(
+				release(),
+				release({ value: false }),
+				rule({ on_rollout_miss: "continue", rollout_percentage: 0 }),
+			),
+		).toEqual(arms);
+	});
+
+	it("are none where no call can read as not served, or no rule serves: said, not guessed", () => {
+		const split = { rule_type: "experiment", targeting: { properties: [] }, rollout_percentage: 5 };
+		// Released to everyone, as a feature for all; or sampled at 100%, no one left over.
+		expect(armsOf(everyone)).toHaveProperty("blind");
+		expect(armsOf(release(), everyone)).toHaveProperty("blind");
+		expect(armsOf(rule({ on_rollout_miss: "continue", rollout_percentage: 100 }))).toHaveProperty(
+			"blind",
+		);
+		// Its misses caught by a rule that takes everyone, whatever that gives them.
+		expect(
+			armsOf(rule({ on_rollout_miss: "continue" }), { ...everyone, value: false }),
+		).toHaveProperty("blind");
+		for (const rules of [[], [split], [release({ value: false })], [null, "x"]]) {
+			expect(armsOf(...rules), JSON.stringify(rules)).toHaveProperty("blind");
+		}
+		expect(flagArms({})).toHaveProperty("blind");
 	});
 });
 

@@ -48,7 +48,8 @@ export interface ProjectSettings {
 	autocapture_exceptions_opt_in: boolean;
 	/**
 	 * The hosts error tracking fetches scripts' source maps from (§5.22): each
-	 * a host, or `*.` and a domain; none for the site of each exception's page.
+	 * a host, or `*.` and a domain, beside the hosts the project's site is
+	 * served on; none, and no host served on, and nothing is fetched.
 	 */
 	source_map_hosts: string[];
 	/** Whether remote config turns click autocapture off, so no SDK loads or runs it (§5.16). */

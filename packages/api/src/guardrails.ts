@@ -10,6 +10,7 @@ import {
 	type ActivityScope,
 	checkedSince,
 	EXCEPTIONS_UNSEEN,
+	flagArms,
 	type FlagStore,
 	type GuardrailConfig,
 	type GuardrailWatch,
@@ -54,11 +55,20 @@ export const UNWATCHED =
 export function watchJson(watch: GuardrailWatch | null, checksRun = true) {
 	if (!watch) return null;
 	const unwatched = !checksRun && watch.status === "watching";
+	// A plain flag whose rules give its exceptions no arms, and nothing else answering: watched in name only.
+	const blind =
+		watch.status === "watching" && !checkedSince(watch)
+			? watch.last_check?.guardrails.find((one) => one.unwatched === true)
+			: undefined;
 	// When a check last answered is the gate's to read, not the answer's to say.
 	const { answered_at: _answered, ...said } = watch;
 	return {
 		...said,
-		...(unwatched ? { status: "unwatched", reason: UNWATCHED } : {}),
+		...(unwatched
+			? { status: "unwatched", reason: UNWATCHED }
+			: blind
+				? { status: "unwatched", reason: blind.detail }
+				: {}),
 		started_at: iso(watch.started_at),
 		last_increase_at: iso(watch.last_increase_at),
 		next_check_at: unwatched ? null : iso(watch.next_check_at),
@@ -272,6 +282,40 @@ export async function setExperimentGuardrails(w: WritesAsked): Promise<Response>
 		config: change,
 	});
 	return json(await answerOf(w, "Experiment", itemId, found.experiment.name, metrics));
+}
+
+/**
+ * The refusal of a limited credential's widening of a plain flag no guardrail
+ * of its own could watch (§5.45): exceptions per exposed one guard it, its
+ * rules give them no arms to compare (`flagArms`), and no alert is named for
+ * it. Neither held forever by a watch that can never answer, nor let through
+ * unwatched and unsaid: a person makes it, or approves it where the project
+ * has approvals on; or its rule is given misses that read as its own, or an
+ * alert is named for it. Where the deployment checks nothing, or the project
+ * or the flag watches no such widening, nothing is refused: that is said as
+ * `unwatched` already, and was a person's choice.
+ */
+export async function unwatchedGate(
+	w: WritesAsked,
+	flag: { key: string; filters?: unknown },
+	itemId: string,
+): Promise<Refused | null> {
+	if (!isLimited(w.caller) || !w.guardrailsRun || !w.store.guardrails) return null;
+	const { config, settings } = await w.store.guardrails({
+		op: "status",
+		scope: "FeatureFlag",
+		item_id: itemId,
+	});
+	if (!guardrailsWatch(settings, config, true)) return null;
+	if (!(config.exceptions ?? settings.exceptions) || config.alerts.length > 0) return null;
+	const arms = flagArms(flag);
+	if (!("blind" in arms)) return null;
+	return {
+		code: "agent_guardrail_unwatched",
+		status: 403,
+		detail: `The guardrails of the flag ${flag.key} could not watch this widening: ${arms.blind}. Nothing would check it for exceptions or put it back, so one with full access makes it. Or give its rollout rule \`on_rollout_miss: "return_default"\`, as \`create_flag\` makes one, or name an alert for it (\`set_guardrails\`).`,
+		extra: { unwatched: arms.blind },
+	};
 }
 
 /**

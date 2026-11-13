@@ -534,6 +534,140 @@ describe("a flag's guardrails", () => {
 		expect((await roll(10)).body.code).toBe("agent_guardrail_breached");
 	});
 
+	it("roll back a rule that passes its misses on, and one giving a string: each by the arms its own rule has", async () => {
+		const p = setup();
+		const agent = await p.token(AGENT, true);
+		const [rule] = oneRule(1).rules;
+		// Its last rule taking everyone and passing its misses on: those no rule matched are its control.
+		const passing = { ...oneRule(1), rules: [{ ...rule, on_rollout_miss: "continue" }] };
+		// A string's rule: those it serves report the string.
+		const worded = {
+			...oneRule(1),
+			return_type: "string",
+			default_value: null,
+			rules: [{ ...rule, value: "blue" }],
+		};
+		for (const [key, filters] of [
+			["passing", passing],
+			["worded", worded],
+		] as const) {
+			const made = await p.call("POST", "/v0/flags", { key, filters }, agent);
+			expect(made.status, JSON.stringify(made.body)).toBe(201);
+		}
+		p.later(15 * MINUTE);
+		const kit = p.kitOf((question) =>
+			answer(question.variants as [string, string], 800, { delta: 0.5, significant: true }),
+		);
+		await p.check(kit);
+		const asked = Object.fromEntries(kit.asked.map((question) => [question.flag, question]));
+		expect(asked.passing).toMatchObject({
+			variants: ["not_served", "true"],
+			rollout_misses_as: "not_served",
+			rollout_misses_unmatched: true,
+		});
+		expect(asked.worded).toMatchObject({ variants: ["not_served", "blue"] });
+		expect(asked.worded).not.toHaveProperty("rollout_misses_unmatched");
+		for (const key of ["passing", "worded"]) {
+			expect((await p.call("GET", `/v0/flags/${key}`)).body.active, key).toBe(false);
+		}
+	});
+
+	it("refuse an agent a widening no guardrail could watch, and say a watch that cannot see is unwatched", async () => {
+		const p = setup();
+		expect(
+			(await p.call("PATCH", "/v0/project/settings", { agent_writes: { approvals: false } }))
+				.status,
+		).toBe(200);
+		const agent = await p.token(AGENT, true);
+		const [rule] = oneRule(1).rules;
+		// A rule of an experiment no experiment reads: nothing it serves is an arm of a plain flag's.
+		const split = {
+			...oneRule(1),
+			return_type: "string",
+			default_value: null,
+			rules: [
+				{
+					rule_type: "experiment",
+					experiment_id: 99,
+					paused: false,
+					targeting: { properties: [] },
+					rollout_percentage: 1,
+					on_rollout_miss: "continue",
+					variants: [
+						{ key: "control", weight: 50, value: "control" },
+						{ key: "test", weight: 50, value: "test" },
+					],
+				},
+			],
+		};
+		// Its misses caught by a rule that takes everyone: no call of it reads as not served.
+		const blind = {
+			...oneRule(1),
+			rules: [
+				{ ...rule, on_rollout_miss: "continue" },
+				{ rule_type: "targeted_release", targeting: { properties: [] }, value: false },
+			],
+		};
+		const unmade = await p.call("POST", "/v0/flags", { key: "unseen", filters: split }, agent);
+		expect([unmade.status, unmade.body.code], JSON.stringify(unmade.body)).toEqual([
+			403,
+			"agent_guardrail_unwatched",
+		]);
+		expect(unmade.body.detail).toContain("could not watch");
+		expect((await p.call("GET", "/v0/flags/unseen")).status).toBe(404);
+		// A person's, opened to agents: its rung is refused the same, not held on a check that never answers.
+		expect(
+			(
+				await p.call("POST", "/v0/flags", {
+					key: "unseen",
+					filters: blind,
+					agent_access: "rollout",
+				})
+			).status,
+		).toBe(201);
+		p.later(31 * MINUTE);
+		const rung = (by?: string) =>
+			p.call("POST", "/v0/flags/unseen/rollout", { rollout_percentage: 5 }, by);
+		const refused = await rung(agent);
+		expect([refused.status, refused.body.code], JSON.stringify(refused.body)).toEqual([
+			403,
+			"agent_guardrail_unwatched",
+		]);
+		// A person's own widening, watched because they asked: its watch says it cannot see.
+		expect((await p.call("POST", "/v0/flags/unseen/guardrails", { enabled: true })).status).toBe(
+			200,
+		);
+		expect((await rung()).status).toBe(200);
+		p.later(15 * MINUTE);
+		const kit = p.kitOf(() => answer(FLAG_KEYS, 800, { delta: 0, significant: false }));
+		await p.check(kit);
+		expect(kit.asked).toEqual([]);
+		const watch = (await p.call("GET", "/v0/flags/unseen/guardrails")).body.watch as Json;
+		expect(watch).toMatchObject({
+			status: "unwatched",
+			last_check: { guardrails: [{ kind: "exceptions", verdict: "failed", unwatched: true }] },
+		});
+		expect(watch.reason).toContain("Not watched");
+		// An alert named for it can answer: with one, and a check that did, the agent's rung is let through.
+		expect(
+			(await p.call("POST", "/v0/flags/unseen/guardrails", { enabled: null, alerts: ["a1"] }))
+				.status,
+		).toBe(200);
+		p.later(31 * MINUTE);
+		await p.check(
+			p.kitOf(() => answer(FLAG_KEYS, 800, { delta: 0, significant: false }), {
+				a1: { name: "Errors", state: "Not firing", firing_started_at: null },
+			}),
+		);
+		const through = await p.call(
+			"POST",
+			"/v0/flags/unseen/rollout",
+			{ rollout_percentage: 10 },
+			agent,
+		);
+		expect(through.status, JSON.stringify(through.body)).toBe(200);
+	});
+
 	it("put nothing back on unclear evidence, and end the watch a day after the last widening", async () => {
 		const p = setup();
 		const agent = await p.token(AGENT, true);
@@ -792,6 +926,47 @@ describe("an experiment's guardrails", () => {
 			agent,
 		);
 		expect(narrowed.status, JSON.stringify(narrowed.body)).toBe(200);
+	});
+
+	it("hold its rule widened by its flag's route as its own rollout is held: its gate, its launch's dwell, its watch", async () => {
+		const p = setup();
+		expect(
+			(await p.call("PATCH", "/v0/project/settings", { agent_writes: { approvals: false } }))
+				.status,
+		).toBe(200);
+		const agent = await p.token(AGENT, true);
+		const made = await p.call(
+			"POST",
+			"/v0/experiments",
+			{ name: "Subscribe", feature_flag_key: "post-end-subscribe" },
+			agent,
+		);
+		expect(made.status, JSON.stringify(made.body)).toBe(201);
+		const id = made.body.id as number;
+		expect((await p.call("POST", `/v0/experiments/${id}/launch`, {}, agent)).status).toBe(200);
+		const rung = () =>
+			p.call("POST", "/v0/flags/post-end-subscribe/rollout", { rollout_percentage: 5 }, agent);
+		// At once after its launch: the experiment's check is not made, nor its dwell over.
+		const early = await rung();
+		expect(early.status, JSON.stringify(early.body)).toBe(429);
+		expect((early.body.blockers as Json[]).map((one) => one.code)).toEqual([
+			"agent_guardrail_pending",
+			"agent_dwell",
+		]);
+		expect(early.body.detail).toContain("the experiment");
+		p.later(31 * MINUTE);
+		await p.check(p.kitOf(() => answer(EXPERIMENT_KEYS, 600, { delta: 0, significant: false })));
+		const widened = await rung();
+		expect(widened.status, JSON.stringify(widened.body)).toBe(200);
+		// The experiment's change, and its watch's: no flag's watch that could see nothing of it.
+		const entry = (await p.call("GET", `/v0/activity/${widened.body.activity_id}`)).body;
+		expect(entry).toMatchObject({ scope: "FeatureFlag", experiment_id: id, exposure: "increase" });
+		const own = (await p.call("GET", `/v0/experiments/${id}/guardrails`, undefined, agent)).body
+			.watch as Json;
+		expect(own).toMatchObject({ status: "watching", last_entry: widened.body.activity_id });
+		expect(
+			(await p.call("GET", "/v0/flags/post-end-subscribe/guardrails", undefined, agent)).body.watch,
+		).toBeNull();
 	});
 
 	it("are its secondary metrics and its exceptions, against its control; a breach pauses it", async () => {

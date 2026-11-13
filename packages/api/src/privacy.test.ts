@@ -331,7 +331,12 @@ describe("the privacy notice", () => {
 		expect(plain.said[0]).toContain(
 			"your profile and events leave every report at once, and storage within about 8 days.",
 		);
-		expect(plain.answer.facts.erasure).toEqual({ storage_days: 8, backup_days: null });
+		expect(plain.answer.facts.erasure).toEqual({
+			storage_days: 8,
+			backup_days: null,
+			tombstone_days: null,
+		});
+		expect(text(plain.answer)).not.toContain("scrambled");
 		expect(text(plain.answer)).not.toContain("backup");
 		expect(text(plain.answer)).not.toContain("could not store");
 
@@ -343,14 +348,56 @@ describe("the privacy notice", () => {
 		expect(kept.said[1]).toBe(
 			"An event of yours the site had been sent and not yet stored is dropped rather than stored; what was kept of it to be tried again is deleted within 46 days.",
 		);
-		expect(kept.answer.facts.erasure).toEqual({ storage_days: 8, backup_days: 30 });
+		expect(kept.answer.facts.erasure).toEqual({
+			storage_days: 8,
+			backup_days: 30,
+			tombstone_days: null,
+		});
 		expect(kept.answer.facts.retention).toContainEqual({ data: "unstored_events", days: 46 });
 		expect(text(kept.answer)).toContain(
 			"- **Events the site could not store when they arrived**: tried again for up to 46 days, and kept until then as they were sent, with your connection's address and your browser's user agent; then deleted, stored or not.",
 		);
+		// What is kept of an erasure after it, to undo a restore by: said, with the deployment's own days.
+		const entombed = await erasureOf({
+			...EVERYTHING,
+			backup_retention_days: 21,
+			tombstone_days: 30,
+		});
+		expect(entombed.said.at(-2)).toBe(
+			"So that restoring an older copy of the site's data cannot bring yours back, a scrambled form of the ids you were erased by is kept for 30 days after the erasure, and then deleted: a one-way hash, mixed with a secret only this site's analytics holds, which cannot be turned back into an id and is used for nothing else.",
+		);
+		expect(entombed.answer.facts.erasure.tombstone_days).toBe(30);
+		expect((await erasureOf({ ...EVERYTHING, tombstone_days: 8 })).said.join(" ")).toContain(
+			"is kept for 8 days after the erasure",
+		);
 		// A shorter backup says its own days.
 		const shorter = await erasureOf({ ...EVERYTHING, backup_retention_days: 8 });
 		expect(shorter.said[0]).toContain("within about 17 days.");
+	});
+
+	it("says how long an event not yet sent on is kept, where there is somewhere it is sent on to", async () => {
+		const privacy = { ...EVERYTHING, undelivered_days: 46 };
+		// Nowhere to send it on: nothing of a visitor's waits to be sent.
+		const none = await deployment({ privacy }).notice();
+		expect(none.facts.retention.map(({ data }) => data)).not.toContain("undelivered_events");
+		expect(text(none)).not.toContain("could not send on");
+
+		const sending = await deployment({
+			privacy,
+			flags: new FlagsWithDestinations(),
+			destinations: {} as ApiOptions["destinations"],
+		}).notice();
+		expect(sending.facts.retention).toContainEqual({ data: "undelivered_events", days: 46 });
+		expect(text(sending)).toContain(
+			"- **Events the site could not send on when they were stored**: tried again for up to 46 days, and kept until then as they were to be sent; then deleted, sent or not.",
+		);
+		// Without the queue, nothing is kept to say.
+		const unqueued = await deployment({
+			privacy: EVERYTHING,
+			flags: new FlagsWithDestinations(),
+			destinations: {} as ApiOptions["destinations"],
+		}).notice();
+		expect(text(unqueued)).not.toContain("could not send on");
 	});
 
 	it("names who runs the site, and how to reach them, from its settings over the deployment's", async () => {

@@ -307,9 +307,13 @@ function scopeOf(
 			: {}),
 		multiple_variants: question.multiple_variants ?? "exclude",
 		...cookielessScope(question, arms, answering),
+		...(unmatchedAlone(question), {}),
 		...(question.rollout_misses_as === undefined
 			? {}
-			: { rollout_misses: rolloutMissesOf(question, arms) }),
+			: {
+					rollout_misses: rolloutMissesOf(question, arms),
+					...(question.rollout_misses_unmatched ? { rollout_misses_unmatched: true } : {}),
+				}),
 		...(setting.filters ? { tests: setting.filters } : {}),
 		...(arms.group_index === undefined
 			? {}
@@ -353,6 +357,17 @@ function cookielessOf(question: Scoped, arms: Arms): "control" | "visit_days" {
 		);
 	}
 	return question.cookieless as "control" | "visit_days";
+}
+
+/** Calls no rule matched are counted as misses only where misses are an arm. */
+function unmatchedAlone(question: Scoped): void {
+	if (question.rollout_misses_unmatched && question.rollout_misses_as === undefined) {
+		throw invalid(
+			"invalid_value",
+			"`rollout_misses_unmatched` is with `rollout_misses_as`: the variant the misses are counted in",
+			"rollout_misses_unmatched",
+		);
+	}
 }
 
 /** The arm a rollout's misses are counted in: one of the variants, with the flag's own exposure. */
