@@ -23,6 +23,7 @@ import {
 	forgetConsentRequirements,
 	handle,
 	isRandomId,
+	LOCAL_FEED_STALE_MS,
 	LOCAL_FEED_TTL_MS,
 	projectConfig,
 	SESSION_ID_HEADER,
@@ -784,6 +785,39 @@ describe("consent", () => {
 		expect(views()).toHaveLength(1);
 	});
 
+	it("asks for the project's rule through the binding for such a visitor too, never the internet", async () => {
+		const { fetch, asked } = deployment({ ...NOT_US, signal: "refuse" });
+		// The internet, where a Worker on the deployment's own zone is answered error 1042.
+		const internet = vi.fn(async () => new Response("error code: 1042", { status: 404 }));
+		vi.stubGlobal("fetch", internet);
+		try {
+			const options = {
+				projectToken: TOKEN,
+				host: HOST,
+				binding: "PLOVENT",
+				env: { PLOVENT: { fetch } },
+				pageviews: true,
+				bootstrap: false,
+				serverTiming: false,
+				tracing: null,
+			} as const;
+			const views = () => asked.filter((path) => path.startsWith("/posthog/batch"));
+			// A cold isolate's first page, from a browser that sends the signal: the rule is had behind it.
+			await handle(page({ "sec-gpc": "1", "cf-ipcountry": "DE" }), html, options);
+			await settle();
+			expect(internet).not.toHaveBeenCalled();
+			expect(asked.filter((path) => path.includes("/config"))).toHaveLength(1);
+			// Had, it is the no the project takes the signal as: no view of the next page.
+			const before = views().length;
+			await handle(page({ "sec-gpc": "1", "cf-ipcountry": "DE" }), html, options);
+			await settle();
+			expect(views()).toHaveLength(before);
+			expect(internet).not.toHaveBeenCalled();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("names no one a browser's Global Privacy Control speaks for, nor reads their cookie", async () => {
 		const { fetch, calls } = deployment({ required: false, unknown_country: false });
 		const seen: Array<Record<string, unknown>> = [];
@@ -1110,6 +1144,8 @@ describe("the local flags feed (API.md §5.46)", () => {
 		);
 	const feedAsks = (fetch: ReturnType<typeof deployment>["fetch"]) =>
 		fetch.mock.calls.filter((call) => urlOf(call[0]).includes("/v0/flags/local"));
+	/** The visitor the cookie names, as `visitorOf` reads them. */
+	const visitorOfFeed = { distinctId: "visitor-1", isIdentified: false, source: "cookie" } as const;
 
 	it("is had behind a cold isolate's first page, then decides every page with no call", async () => {
 		const { fetch } = deployment();
@@ -1127,6 +1163,8 @@ describe("the local flags feed (API.md §5.46)", () => {
 			distinctId: "visitor-1",
 			response: { flags: { "new-checkout": { key: "new-checkout", value: true } } },
 		});
+		// Every flag answered here: the whole answer, with nothing left for the browser to ask.
+		expect(window.__PLOVENT_BOOTSTRAP__).not.toHaveProperty("partial");
 		expect(feedAsks(fetch)).toHaveLength(1);
 		expect(fetch.mock.calls.filter((call) => urlOf(call[0]).includes("/posthog/flags/"))).toEqual(
 			[],
@@ -1151,6 +1189,102 @@ describe("the local flags feed (API.md §5.46)", () => {
 		await timing(given);
 		await settle();
 		expect(feedAsks(fetch)).toHaveLength(3);
+	});
+
+	it("is used stale only so long: past its bound a page goes without, as on a cold isolate, until it is had again", async () => {
+		const { fetch } = deployment();
+		const given = options(fetch);
+		await timing(given);
+		await settle();
+		const had = Date.now();
+		vi.useFakeTimers({ toFake: ["Date"] });
+		// Within the bound: the page uses it, and it is had again behind it.
+		vi.setSystemTime(had + LOCAL_FEED_TTL_MS + LOCAL_FEED_STALE_MS - 1_000);
+		expect(await timing(given)).toMatch(/flags local, feed 329s old"$/u);
+		await settle();
+		expect(feedAsks(fetch)).toHaveLength(2);
+		// Past it, as after a quiet night: a flag rolled back since is not served from the old feed.
+		vi.setSystemTime(Date.now() + LOCAL_FEED_TTL_MS + LOCAL_FEED_STALE_MS);
+		expect(await timing(given)).toMatch(/desc="flags cold"$/u);
+		await settle();
+		expect(feedAsks(fetch)).toHaveLength(3);
+		expect(await timing(given)).toMatch(/flags local, feed 0s old"$/u);
+	});
+
+	it("goes without, as on a cold isolate, while a feed past its bound cannot be had again", async () => {
+		let failing = false;
+		const fetch = vi.fn(async (input: RequestInfo | URL) => {
+			const url = urlOf(input);
+			if (!url.includes("/v0/flags/local")) return Response.json(configOf());
+			return failing
+				? new Response("unavailable", { status: 503 })
+				: Response.json(feedOf([alwaysOn("new-checkout")]));
+		});
+		const given = options(fetch);
+		await timing(given);
+		await settle();
+		const had = Date.now();
+		vi.useFakeTimers({ toFake: ["Date"] });
+		failing = true;
+		// The deployment failing: the feed kept is used within its bound, asked again a minute apart.
+		vi.setSystemTime(had + LOCAL_FEED_TTL_MS + 1_000);
+		expect(await timing(given)).toMatch(/flags local, feed 31s old"$/u);
+		await settle();
+		vi.setSystemTime(had + LOCAL_FEED_TTL_MS + LOCAL_FEED_STALE_MS - 1_000);
+		expect(await timing(given)).toMatch(/flags local, feed 329s old"$/u);
+		await settle();
+		// Past it, nothing is decided from it, and no page asks /flags in its place: the browser does.
+		vi.setSystemTime(had + LOCAL_FEED_TTL_MS + LOCAL_FEED_STALE_MS + 1_000);
+		for (let i = 0; i < 2; i++) expect(await timing(given)).toMatch(/desc="flags cold"$/u);
+		expect(await bootstrapFor(visitorOfFeed, given)).toBeUndefined();
+		await settle();
+		expect(fetch.mock.calls.filter((call) => urlOf(call[0]).includes("/posthog/flags/"))).toEqual(
+			[],
+		);
+		// Had again once the deployment answers, the pause over.
+		failing = false;
+		vi.setSystemTime(Date.now() + FLAGS_PAUSE_MS + 1_000);
+		expect(await timing(given)).toMatch(/desc="flags cold"$/u);
+		await settle();
+		expect(await timing(given)).toMatch(/flags local, feed 0s old"$/u);
+	});
+
+	it("says its answer is partial where a flag needs what only /flags has, for the browser to ask behind it", async () => {
+		// Only `/flags` has the stored person: left to the browser.
+		const byEmail = {
+			...alwaysOn("by-email", 2),
+			filters: {
+				version: 2,
+				return_type: "boolean",
+				default_value: false,
+				rules: [
+					{
+						id: "00000000-0000-4000-8000-000000000002",
+						rule_type: "targeted_release",
+						targeting: {
+							properties: [
+								{ type: "person", key: "email", operator: "icontains", value: "@example.com" },
+							],
+						},
+						value: true,
+					},
+				],
+			},
+		} as StoredFlag;
+		const fetch = vi.fn(async (input: RequestInfo | URL) =>
+			urlOf(input).includes("/v0/flags/local")
+				? Response.json(feedOf([alwaysOn("new-checkout"), byEmail]))
+				: Response.json(configOf()),
+		);
+		const given = options(fetch);
+		await timing(given);
+		await settle();
+		const window: { __PLOVENT_BOOTSTRAP__?: { response?: { flags?: object } } } = {};
+		runInNewContext((await bootstrapFor(visitorOfFeed, given)) ?? "", { window });
+		expect(window.__PLOVENT_BOOTSTRAP__).toMatchObject({ distinctId: "visitor-1", partial: true });
+		expect(Object.keys(window.__PLOVENT_BOOTSTRAP__?.response?.flags ?? {})).toEqual([
+			"new-checkout",
+		]);
 	});
 
 	it("falls back to /flags for each page where the deployment refuses it, said once", async () => {

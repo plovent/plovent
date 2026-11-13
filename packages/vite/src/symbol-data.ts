@@ -4,10 +4,22 @@
  * `@plovent/error-tracking` reads in `symboldata.ts`): `posthog_error_tracking`,
  * a little-endian version 2 and type 2 (`SourceAndMap`), a compression byte,
  * then the source and the map, each after its little-endian 64-bit length.
- * Compressed with zstd, as the CLI writes it.
+ * Compressed with zstd, as the CLI writes it, where this Node has zstd; as
+ * they are where it has none, which the format has too and Plovent reads the
+ * same.
  */
 
-import { zstdCompressSync } from "node:zlib";
+import * as zlib from "node:zlib";
+
+/**
+ * Node's zstd, in zlib from 22.15 on. Vite 8 also runs on Node 20.19 and
+ * 22.12, which have none, so it is read off the module: imported by name, a
+ * Node without it would fail as the plugin loads, source maps or none.
+ */
+const zstd = (zlib as { zstdCompressSync?: (data: Uint8Array) => Uint8Array }).zstdCompressSync;
+
+/** Whether this Node compresses a symbol set: without zstd it is uploaded as it is, larger. */
+export const COMPRESSES = typeof zstd === "function";
 
 const MAGIC = new TextEncoder().encode("posthog_error_tracking");
 const VERSION = 2;
@@ -31,13 +43,13 @@ export function encodeSourceAndMap(source: string, map: string, compress = true)
 	payload.set(sourceBytes, 8);
 	view.setBigUint64(8 + sourceBytes.length, BigInt(mapBytes.length), true);
 	payload.set(mapBytes, 16 + sourceBytes.length);
-	const body = compress ? new Uint8Array(zstdCompressSync(payload)) : payload;
+	const body = compress && zstd ? new Uint8Array(zstd(payload)) : payload;
 	const out = new Uint8Array(HEADER + body.length);
 	const header = new DataView(out.buffer);
 	out.set(MAGIC, 0);
 	header.setUint32(MAGIC.length, VERSION, true);
 	header.setUint32(MAGIC.length + 4, SOURCE_AND_MAP, true);
-	out[HEADER - 1] = compress ? ZSTD : NONE;
+	out[HEADER - 1] = body === payload ? NONE : ZSTD;
 	out.set(body, HEADER);
 	return out;
 }

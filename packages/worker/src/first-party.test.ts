@@ -234,6 +234,93 @@ describe("capture from the site's own address", () => {
 		expect(sent[0]?.headers.get(CLIENT_IP_HEADER)).toBeNull();
 	});
 
+	it("passes Capture V1's project token on, which a batch names nowhere else, and no other Authorization", async () => {
+		const { sent, fetch } = deployment();
+		const options = { firstParty: true, fetch, host: "https://plovent.example.com" } as const;
+		const batch = (path: string, authorization: string) =>
+			proxyCapture(
+				visitorRequest(path, {
+					method: "POST",
+					body: "{}",
+					headers: { authorization, cookie: "session=secret", "content-type": "application/json" },
+				}),
+				options,
+			);
+		const forwarded = () => sent.at(-1)?.headers.get("authorization") ?? null;
+		// The browser library's own: `Authorization: Bearer <project token>` (PostHog's Capture V1).
+		await batch("/_p/i/v1/analytics/events", `Bearer ${TOKEN}`);
+		expect(sent.at(-1)?.url).toBe("https://plovent.example.com/posthog/i/v1/analytics/events");
+		expect(forwarded()).toBe(`Bearer ${TOKEN}`);
+		expect(sent.at(-1)?.headers.get("cookie")).toBeNull();
+		await batch("/_p/i/v1/ai/events/", `bearer ${TOKEN}`);
+		expect(forwarded()).toBe(`bearer ${TOKEN}`);
+		// The site's own, which a browser sends a site behind a password, or a session's: left behind.
+		await batch("/_p/i/v1/analytics/events", "Basic c2l0ZTpwYXNzd29yZA==");
+		expect(forwarded()).toBeNull();
+		await batch("/_p/i/v1/analytics/events", `Bearer ${"e".repeat(65)}`);
+		expect(forwarded()).toBeNull();
+		await batch("/_p/i/v1/analytics/events", "Bearer two words");
+		expect(forwarded()).toBeNull();
+		// Nowhere else: every other path names its project in its address or its body.
+		for (const path of ["/_p/flags/?v=3", "/_p/i/v0/e/", "/_p/i/v1", "/_p/s/", "/_p/v"]) {
+			await batch(path, `Bearer ${TOKEN}`);
+			expect(forwarded(), path).toBeNull();
+		}
+	});
+
+	it("passes it on over the internet too, beside the proxy secret", async () => {
+		const { sent, fetch } = deployment();
+		const secret = `prx_${"s".repeat(43)}`;
+		await proxyCapture(
+			visitorRequest("/_p/i/v1/analytics/events", {
+				method: "POST",
+				body: "{}",
+				headers: { authorization: `Bearer ${TOKEN}`, "cf-connecting-ip": "198.51.100.7" },
+			}),
+			{ fetch, env: { PLOVENT_PROXY_SECRET: secret, PLOVENT_HOST: "https://plovent.example.com" } },
+		);
+		expect(sent[0]?.headers.get("authorization")).toBe(`Bearer ${TOKEN}`);
+		expect(sent[0]?.headers.get(PROXY_HEADER)).toBe(secret);
+	});
+
+	it("passes on no page served a visitor sends: that count is the site's own to send", async () => {
+		const { sent, fetch } = deployment();
+		const count = JSON.stringify({ api_key: TOKEN, host: "example.com", path: "/made-up" });
+		const secret = `prx_${"s".repeat(43)}`;
+		// Passed on, it reached the deployment as the site's own word, and was counted.
+		for (const answered of [
+			await proxyCapture(visitorRequest("/_p/served", { method: "POST", body: count }), {
+				firstParty: true,
+				fetch,
+			}),
+			await proxyCapture(visitorRequest("/_p/served?v=1", { method: "POST", body: count }), {
+				firstParty: true,
+				fetch,
+			}),
+			await proxyCapture(visitorRequest("/stats/served", { method: "POST", body: count }), {
+				firstParty: { path: "/stats" },
+				proxySecret: secret,
+				host: "https://plovent.example",
+				fetch,
+			}),
+			await handle(
+				visitorRequest("/_p/served", { method: "POST", body: count }),
+				() => new Response("page"),
+				{ projectToken: TOKEN, firstParty: true, fetch, tracing: null },
+			),
+		]) {
+			expect(answered?.status).toBe(403);
+			expect(await answered?.text()).toBe("A page served is counted by the site's own server");
+		}
+		expect(sent).toEqual([]);
+		// Only that path: any other below the first-party path goes on as it did.
+		await proxyCapture(visitorRequest("/_p/served/x", { method: "POST", body: count }), {
+			firstParty: true,
+			fetch,
+		});
+		expect(sent.map((one) => new URL(one.url).pathname)).toEqual(["/posthog/served/x"]);
+	});
+
 	it("answers before the site's own handler, which never runs for capture", async () => {
 		const { fetch } = deployment();
 		let rendered = false;

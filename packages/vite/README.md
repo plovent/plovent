@@ -42,7 +42,10 @@ starts the client from a module script in each HTML page. For Astro, use
 this plugin; a site with no Vite build, `@plovent/browser`'s one script.
 
 Its peers are Vite 8 and, for `@plovent/vite/tanstack-start`,
-`@tanstack/react-start` 1.168 or later. The deployment it captures to runs on
+`@tanstack/react-start` 1.168 or later (1.169's changed server exports
+included). It runs on every Node Vite 8 does
+(20.19, and 22.12 on); a Node without zstd, before 22.15, uploads its source
+maps uncompressed, and says so. The deployment it captures to runs on
 Cloudflare's Workers Paid plan; the site can be on any.
 
 ## Settings
@@ -133,7 +136,8 @@ records each page view, cookieless, and the page loads none of
 
 - **`capture: "beacon"`**: each page reports its own views to the site's
   server with `@plovent/browser/beacon`, under a kilobyte gzipped (about
-  830 bytes with Brotli): its URL, referrer, title, time zone, screen and viewport, and the
+  830 bytes with Brotli): its URL, referrer and title, nothing it would read
+  of the device (no time zone, screen or viewport), and the
   project's token (`PLOVENT_PROJECT_TOKEN`, public as it is), as it loads,
   as a single-page app moves to another path, and as it is shown again from
   the back-forward cache. It reports to the first-party path's `/v`
@@ -201,19 +205,21 @@ release (`virtual:plovent/server`). For each request it:
   them and asks `/flags` nothing (a first visit is served as it is, and the
   browser asks). Never where the project's remote config says it has no
   active flags (`hasFeatureFlags`, which it keeps per isolate as long as the
-  deployment says, and learns from the consent ask too); and for a minute
+  deployment says, with the project's consent rule); and for a minute
   after the deployment failed to answer, or answered late, no page waits on
   it, and the browser asks itself;
 - **reads the visitor's consent**: their answer from its cookie, Global
   Privacy Control (`Sec-GPC`) as a no, and for one who has not answered,
-  whether they must be asked, which it asks the deployment for their country
-  (`?country=`, once a country an isolate, at most 300 ms). Their identity
+  whether they must be asked, decided here for their country by the
+  project's rule, which its remote config carries and the Worker keeps per
+  isolate: nothing is waited for, and before the rule is had the visitor is
+  taken as one who must be asked. Their identity
   cookie is read only after a yes, or where no one need ask; and each page is
   told what was decided, so the browser starts with it;
 - **names the Ray ID** in `Server-Timing: cf-ray;desc="…"`, and the Worker's
   trace id in `cf-trace;desc="…"`, which a session recording keeps with each
   request, and on a page Plovent's own step:
-  `plovent;dur=<the consent decision's ms>;desc="flags asked|none|paused|not asked"`.
+  `plovent;dur=<the consent decision's ms>;desc="consent <how>, flags local|cold|asked|none|paused|not asked"`.
   `asked` means the page's head waits for them, at most `timeoutMs`.
 
 **A site on the deployment's own zone.** Cloudflare answers a Worker's fetch

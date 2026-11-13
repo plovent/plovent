@@ -93,6 +93,103 @@ posthog-js — https://github.com/PostHog/posthog-js
       __tests__/utils/event-utils.test.ts, utils/user-agent-utils.test.ts,
       page-view.test.ts, extensions/history-autocapture.test.ts,
       session-props.test.ts and request-utils.test.ts
+    packages/browser/src/consent.ts, sentinel.ts and posthog.ts (consent)
+      Global Privacy Control and Do Not Track as a no, cookieless mode, its
+      sentinel visitor and its property, and `$opt_in`, from commit
+      9a196f9143d4434a3f3c650a374c367240c33dff: consent.ts, constants.ts and
+      posthog-core.ts
+
+  Its extensions are ports too, from commit
+  524cc47fa90e521e9c3fa65d09bba87c1b5c7e2a unless a file names another, each
+  file credited at its top:
+
+    MIT License, Copyright (c) PostHog Inc. (posthog-js packages/browser,
+    packages/browser-common, packages/core and packages/types, as each file
+    states):
+    packages/browser/src/autocapture/ and src/dom/
+      autocapture, what it may capture of an element, and rage clicks, from
+      packages/browser/src/autocapture.ts, autocapture-config.ts and
+      extensions/rageclick.ts, packages/browser-common/src/constants.ts and
+      its utils/autocapture-utils.ts and element-utils.ts, and
+      packages/types/src/posthog-config.ts
+    packages/browser/src/heatmaps/
+      heatmaps, from packages/browser/src/heatmaps.ts
+    packages/browser/src/dead-clicks/
+      dead clicks, from packages/browser/src/entrypoints/
+      dead-clicks-autocapture.ts and extensions/dead-clicks-autocapture.ts,
+      and packages/browser-common/src/utils/prototype-utils.ts, parts of
+      which derive from getsentry/sentry-javascript (MIT, Copyright (c) 2012
+      Functional Software, Inc. dba Sentry) and from PostHog's rrweb
+    packages/browser/src/errors/, its coercers/ and parsers/
+      exception capture, from packages/browser/src/extensions/
+      exception-autocapture/index.ts, entrypoints/exception-autocapture.ts
+      and posthog-exceptions.ts, and packages/core/src/error-tracking/ (its
+      chunk ids, release, error properties builder, types, coercers and
+      stack parsers), utils/type-utils.ts and surveys/property-matching.ts.
+      Portions derive from getsentry/sentry-javascript (MIT, Copyright (c)
+      2012 Functional Software, Inc. dba Sentry), and the stack parsers
+      from TraceKit (MIT, Copyright (c) 2013 Onur Can Cakmak and all
+      TraceKit contributors)
+    packages/browser/src/flags/
+      feature flags, from packages/browser-next/src/flags.ts,
+      flags-options.ts and flags-token.ts, and packages/browser-common/src/
+      feature-flags.ts and utils/request-reachability.ts
+    packages/browser/src/replay/
+      session replay, from packages/browser/src/extensions/replay/
+      (session-recording.ts; external/lazy-loaded-session-recorder.ts,
+      recording-strategies.ts, triggerMatching.ts, mutation-throttler.ts,
+      flushed-size-tracker.ts, sessionrecording-utils.ts, denylist.ts,
+      json-ld.ts, config.ts and network-plugin.ts; rrweb-plugins/patch.ts;
+      types/rrweb-types.ts and rrweb.ts) and extensions/sampling.ts,
+      packages/core/src/gzip.ts, packages/types/src/session-recording.ts
+      and request.ts, and packages/browser-common/src/types/
+      network-recording.ts and utils/property-utils.ts. The network plugin
+      was adopted from rrweb-io/rrweb#1105 (MIT), it and patch.ts derive in
+      part from getsentry/sentry-javascript (MIT, Copyright (c) 2012
+      Functional Software, Inc. dba Sentry), and the rrweb types are
+      rrweb's own (MIT). Its recorder and its console-log capture are
+      rrweb's, bundled (below)
+    packages/browser/src/tracing/ and src/cookie/
+      tracing headers, and the domain a cookie is set on, from
+      packages/browser/src/entrypoints/tracing-headers.ts,
+      extensions/tracing-headers.ts and storage.ts, packages/core/src/
+      traces/traceparent.ts and packages/browser-common/src/utils/
+      general-utils.ts
+
+Bundled into @plovent/browser's built files (packages/browser/dist), which
+carry no notice of their own: this file goes with the package
+(scripts/package-notices.mjs)
+  rrweb — https://github.com/rrweb-io/rrweb
+    MIT License, Copyright (c) 2018 Contributors
+    (https://github.com/rrweb-io/rrweb/graphs/contributors)
+    @rrweb/record 2.1.6, the session recorder, with what it is built from
+    (rrweb, rrweb-snapshot, rrdom, @rrweb/utils and @rrweb/types), and
+    @rrweb/rrweb-plugin-console-record 2.1.6, console-log capture: in the
+    recorder's and the console part's files (packages/browser/src/replay/
+    recorder.ts and console-capture.ts). Their packages say `"license":
+    "MIT"` and install no LICENSE file; the notice is rrweb's repository's.
+  base64-arraybuffer — https://github.com/niklasvh/base64-arraybuffer
+    MIT License, Copyright (c) 2012 Niklas von Hertzen
+    1.0.2, which @rrweb/record is built with: in the recorder's files.
+  fflate — https://github.com/101arrowz/fflate
+    MIT License, Copyright (c) 2026 Arjun Barrett
+    0.8.3, its synchronous gzip: in the recorder's gzip part's files
+    (packages/browser/src/replay/fflate-gzip.ts).
+  The MIT licences' permission notice: Permission is hereby granted, free of
+  charge, to any person obtaining a copy of this software and associated
+  documentation files (the "Software"), to deal in the Software without
+  restriction, including without limitation the rights to use, copy, modify,
+  merge, publish, distribute, sublicense, and/or sell copies of the Software,
+  and to permit persons to whom the Software is furnished to do so, subject
+  to the following conditions: The above copyright notice and this
+  permission notice shall be included in all copies or substantial portions
+  of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+  KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+  MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+  NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+  DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+  OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+  USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ua-parser-js — https://github.com/faisalman/ua-parser-js
   MIT License, Copyright (c) Faisal Salman
@@ -1328,6 +1425,30 @@ PostHog's ingestion warnings — https://github.com/PostHog/posthog
     packages/flags/src/warnings.test.ts,
     packages/api/src/ingestion-warnings.node.test.ts
       its tests' cases, from posthog/api/test/test_ingestion_warnings.py
+
+PostHog's surveys, early access features and web experiments —
+https://github.com/PostHog/posthog
+  MIT License (everything outside its ee/ directory), Copyright (c) PostHog Inc.
+  Ported from commit 6e7cc9fffbd5e1ec4e3aa947adea9de46aa962c2, each credited
+  at the point of use:
+
+    packages/flags/src/surveys.ts, packages/api/src/surveys.ts
+      surveys: what a write is checked for, what the model derives on a
+      save, a survey's flags and what posthog-js reads of it, from
+      products/surveys/backend (api/survey.py and models.py)
+    packages/api/src/html.ts
+      the HTML a survey may hold, cleaned with the lists of
+      nh3_clean_with_allow_list (products/surveys/backend/api/survey.py);
+      the cleaning itself follows ammonia 4's `Builder::clean_dom`
+      (https://github.com/rust-ammonia/ammonia, MIT or Apache-2.0), which
+      nh3 binds
+    packages/query/src/surveys.ts
+      a survey's answers read back, from products/surveys/backend/responses/
+    packages/flags/src/features.ts
+      early access features, from products/early_access_features/backend
+    packages/flags/src/webexperiments.ts
+      web experiments, from posthog/api/web_experiment.py and
+      products/experiments/backend/experiment_service.py
 
 PostHog's bot detection — https://github.com/PostHog/posthog and
 https://github.com/PostHog/posthog-js

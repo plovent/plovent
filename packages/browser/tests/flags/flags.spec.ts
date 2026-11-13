@@ -467,6 +467,37 @@ describe("a server-rendered page's bootstrap", () => {
 		expect(fetch).not.toHaveBeenCalled();
 	});
 
+	it("asks /flags behind a bootstrap its server could not finish, and lays the answer over", async () => {
+		vi.useFakeTimers();
+		// As `@plovent/worker` writes it where it decides a page's flags itself: `partial`, the
+		// flags that need the stored person left out.
+		const bootstrap = { ...pageBootstrap(), partial: true };
+		const asked: string[] = [];
+		const fetch = vi.fn(async (input: RequestInfo | URL) => {
+			const url = new URL(String(input));
+			asked.push(url.pathname);
+			return Response.json(
+				url.pathname.endsWith("/flags/")
+					? {
+							flags: { hero: record("hero", "b"), "by-email": record("by-email", true) },
+							errorsWhileComputingFlags: false,
+							requestId: "00000000-0000-4000-8000-0000000000ff",
+						}
+					: {},
+			);
+		});
+		const client = await create({ fetch, bootstrap, extensions: [flags({ bootstrap })] });
+		const extension = extensionOf(client);
+		// The page starts with what its server decided, waiting for nothing.
+		expect(extension.hasLoadedFlags).toBe(true);
+		expect(extension.getFeatureFlagValue("hero", { sendEvent: false })).toBe("b");
+		expect(extension.getFeatureFlagValue("by-email", { sendEvent: false })).toBeUndefined();
+		await vi.advanceTimersByTimeAsync(10);
+		expect(asked.filter((path) => path.endsWith("/flags/"))).toHaveLength(1);
+		expect(extension.getFeatureFlagValue("by-email", { sendEvent: false })).toBe(true);
+		expect(extension.getFeatureFlagValue("hero", { sendEvent: false, fresh: true })).toBe("b");
+	});
+
 	it("leaves a returning visitor's identity and flags to them", async () => {
 		const storage = new MemoryStorage();
 		const returning = await create({ storage, flags: { featureFlagEvaluation: false } });

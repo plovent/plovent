@@ -110,6 +110,39 @@ describe("a page view's properties from its request", () => {
 		}
 	});
 
+	// Each repeats a name one of the parser's patterns starts again from: read whole, a
+	// quarter of a million characters took seconds of the site's own Worker.
+	it.each([
+		["iPad", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "],
+		["watch", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "],
+		["kfa)", "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 Chrome/120.0.0.0 "],
+	])(
+		"names a user agent longer than a page sends one from its cut, in no time: %s a quarter of a million characters over",
+		(name, start) => {
+			const long = start + name.repeat(250_000 / name.length);
+			expect(long.length).toBeGreaterThan(250_000);
+			const started = performance.now();
+			const named = pageViewProperties({ url: URL_WITH_CAMPAIGN, userAgent: long });
+			expect(performance.now() - started).toBeLessThan(100);
+			// As posthog-js cuts one, and the deployment reads one: its first 997 and `...`.
+			const cut = `${long.substring(0, 997)}...`;
+			expect(named.$raw_user_agent).toBe(cut);
+			expect(named).toEqual(pageViewProperties({ url: URL_WITH_CAMPAIGN, userAgent: cut }));
+			expect(named.$os).toBeDefined();
+		},
+	);
+
+	it("leaves a user agent a browser sends as it is, to its thousandth character", () => {
+		for (const userAgent of [CHROME_MAC, IPHONE_INSTAGRAM, "x".repeat(1_000)]) {
+			const named = pageViewProperties({ url: URL_WITH_CAMPAIGN, userAgent });
+			expect(named.$raw_user_agent).toBe(userAgent);
+			expect(named).toMatchObject(userAgentProperties(userAgent));
+		}
+		expect(
+			pageViewProperties({ url: URL_WITH_CAMPAIGN, userAgent: "x".repeat(1_001) }).$raw_user_agent,
+		).toBe(`${"x".repeat(997)}...`);
+	});
+
 	it("says $direct where there is no referrer, and carries only the campaign parameters given", () => {
 		const properties = pageViewProperties({ url: "https://example.com/a?utm_medium=email" });
 		expect(properties).toMatchObject({

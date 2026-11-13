@@ -170,6 +170,13 @@ export interface CookielessCarry {
 	readonly pending: boolean;
 	/** Sealed by the deployment: every `/flags` request sends it, as does the identity cookie. */
 	readonly token: string | undefined;
+	/**
+	 * Whether the visit's own requests named nothing of the device
+	 * (`cookielessStrict`): the request that asks for it then names no time
+	 * zone either, so the deployment works out the visit's day as it did
+	 * while the visit lasted, and finds the same visit.
+	 */
+	readonly strict?: boolean;
 }
 
 /**
@@ -219,6 +226,15 @@ export interface Client {
 	 * Plovent's addition.
 	 */
 	readonly cookieless?: boolean;
+
+	/**
+	 * Whether what the host sends of a cookieless visitor now names nothing
+	 * the page reads of the device, its time zone among it: where the visitor
+	 * is asked for consent, or may be. An extension that asks the deployment
+	 * for such a visitor, as flags do, leaves the same out, so the deployment
+	 * hashes their day for it as for their events. Plovent's addition.
+	 */
+	readonly cookielessStrict?: boolean;
 
 	/**
 	 * Fires when consent to capture changes, opted in or out, in this tab or

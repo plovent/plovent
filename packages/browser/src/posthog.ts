@@ -742,7 +742,7 @@ class PostHogBrowserClient implements PostHog {
 		}
 		// Before a yes where Plovent asks for one, or may: nothing the page read of the device.
 		// posthog-js's own `cookielessMode` sends what it hashes, as posthog-js does.
-		if (cookieless && this._consentSetting !== undefined && this._required !== false) {
+		if (cookieless && this._readsNoDevice()) {
 			for (const key of STRICT_PROPERTIES) {
 				delete messageProperties[key];
 				delete observedProperties[key];
@@ -1094,6 +1094,14 @@ class PostHogBrowserClient implements PostHog {
 	}
 
 	/**
+	 * Whether what is sent cookieless names nothing the page reads of the
+	 * device (`STRICT_PROPERTIES`): where Plovent asks for consent, or may.
+	 */
+	private _readsNoDevice(): boolean {
+		return this._consentSetting !== undefined && this._required !== false;
+	}
+
+	/**
 	 * Switches how the client captures. Leaving full capture forgets what was
 	 * kept on the device and drops what was queued under the visitor, as
 	 * posthog-js's `_enterCookielessMode` does; reaching it reads the visitor
@@ -1223,14 +1231,17 @@ class PostHogBrowserClient implements PostHog {
 	/**
 	 * Waits to hear whether consent is required: remote config is asked for
 	 * now, and a page hidden before it answers is counted cookieless, as a
-	 * visitor Plovent cannot place is asked.
+	 * visitor Plovent cannot place is asked. Where nothing more will be heard,
+	 * no loader or a config given already, which is never asked for again,
+	 * what is in hand decides at once: a config with no word on consent as
+	 * one that could not be had.
 	 */
 	private _startWaiting(): void {
 		this._decided = new Promise<void>((resolve) => {
 			this._resolveDecided = resolve;
 		});
-		if (!this._remoteConfigLoader && this._remoteConfig === undefined) {
-			this._decideRequired(undefined);
+		if (!this._remoteConfigLoader || this._remoteConfig !== undefined) {
+			this._decideRequired(this._remoteConfig);
 			return;
 		}
 		const onHide = (): void => {
@@ -1663,9 +1674,14 @@ class PostHogBrowserClient implements PostHog {
 			get cookieless() {
 				return host._consentManaged && host._syncMode() !== "full";
 			},
+			get cookielessStrict() {
+				return host._consentManaged && host._syncMode() !== "full" && host._readsNoDevice();
+			},
 			get cookielessCarry() {
 				const carry = host._state.carry;
-				return carry ? { pending: carry.pending === true, token: carry.token } : undefined;
+				return carry
+					? { pending: carry.pending === true, token: carry.token, strict: host._readsNoDevice() }
+					: undefined;
 			},
 			setCookielessCarry: (token: string | undefined) => {
 				host._state.carried(token);

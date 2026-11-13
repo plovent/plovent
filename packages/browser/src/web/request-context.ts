@@ -58,6 +58,17 @@ export interface PageRequest {
 const DIRECT = "$direct";
 
 /**
+ * A request's user agent, no more of it than a page sends as its
+ * `$raw_user_agent`: whole up to 1,000 characters, else its first 997 and
+ * `...`, as posthog-js cuts one and the deployment reads one. A browser's is
+ * a few hundred; a request's is whatever its sender cared to send, and the
+ * patterns that name a browser start again at each name they find in it: its
+ * length squared, seconds of a site's own Worker for a hundred thousand.
+ */
+const cutUserAgent = (userAgent: string): string =>
+	userAgent.length > 1000 ? `${userAgent.substring(0, 997)}...` : userAgent;
+
+/**
  * The search engines whose referrers name a keyword, as the web context reads
  * them (`getSearchEngine`), its unescaped dots kept so both match the same.
  */
@@ -101,11 +112,11 @@ export function pageViewProperties(page: PageRequest): Record<string, unknown> {
 		return {};
 	}
 	const properties: Record<string, unknown> = {};
-	const userAgent = page.userAgent ?? "";
+	// Named from its cut, never the header whole.
+	const userAgent = cutUserAgent(page.userAgent ?? "");
 	if (userAgent) {
 		Object.assign(properties, userAgentProperties(userAgent));
-		properties.$raw_user_agent =
-			userAgent.length > 1000 ? `${userAgent.substring(0, 997)}...` : userAgent;
+		properties.$raw_user_agent = userAgent;
 	}
 	if (page.timezone) properties.$timezone = page.timezone;
 	properties.$current_url = url.href;

@@ -69,7 +69,7 @@ import {
 } from "./client-module.ts";
 import { type Env, ploventEnv, proxySecretSet } from "./env.ts";
 import { type ReleaseInfo, type ReleaseOptions, releaseInfo } from "./release.ts";
-import { encodeSourceAndMap, MAX_SOURCE_AND_MAP_BYTES } from "./symbol-data.ts";
+import { COMPRESSES, encodeSourceAndMap, MAX_SOURCE_AND_MAP_BYTES } from "./symbol-data.ts";
 
 /**
  * Where visitors are asked before anything is kept on their device: Plovent's
@@ -153,9 +153,12 @@ export interface CaptureOptions {
 	 * Consent, handled for the site. `"auto"` (the default): a visitor whose
 	 * country requires it, by default the EU, the EEA, the UK and Switzerland
 	 * as the project's settings say, is counted cookieless (nothing kept on
-	 * their device) and asked; a yes keeps them from then on. Everyone else is
-	 * captured as without it, and may opt out. Global Privacy Control is a no
-	 * everywhere. `"required"` asks everyone; `"none"` asks no one; `false`
+	 * their device) and asked; a yes keeps them from then on, and a no stops
+	 * capture. Everyone else is captured as without it, and may opt out.
+	 * Global Privacy Control keeps nothing and asks nothing, and the visitor is
+	 * still counted cookieless, unless the project takes it as a no where
+	 * consent is asked (`consent_privacy_signal: "refuse"`). `"required"` asks
+	 * everyone; `"none"` asks no one; `false`
 	 * leaves consent to the app, as `@plovent/browser` does without it. These
 	 * defaults follow the common reading of the EU's rules; they are not legal
 	 * advice.
@@ -865,6 +868,13 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 							record.withRelease ? "with-release" : "chunk-id-only",
 						),
 					});
+				}
+				// Said once a process: the uploads are larger, and take longer, than on a Node with zstd.
+				const uncompressed =
+					"Plovent: this Node has no zstd (Node 22.15 and later have it), so source maps are uploaded uncompressed.";
+				if (!COMPRESSES && sets.length > 0 && !said.has(uncompressed)) {
+					said.add(uncompressed);
+					logger.info(uncompressed);
 				}
 				let failure: Error | undefined;
 				try {

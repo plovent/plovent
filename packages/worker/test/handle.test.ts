@@ -218,6 +218,31 @@ describe("a first visit, and the Worker's own handler", () => {
 		expect(html).not.toContain("__PLOVENT_BOOTSTRAP__");
 		expect(response.headers.get("server-timing")).toContain(`cf-ray;desc="${RAY}"`);
 	});
+
+	it("serves a body the handler compressed itself as it is, compressed once", async () => {
+		const PAGE = "<!doctype html><html><head><title>Site</title></head><body>Hi</body></html>";
+		// Read as a browser reads it: what `Content-Encoding` says, undone once.
+		const read = async (response: Response) => {
+			expect(response.headers.get("content-encoding")).toBe("gzip");
+			return response.text();
+		};
+		// A page, so both of Plovent's headers go on it: the Ray ID's, and its own step's.
+		const page = await exports.default.fetch(
+			new Request("https://site.example.com/precompressed", {
+				headers: { accept: "text/html", "cf-ray": RAY },
+			}),
+		);
+		expect(page.headers.get("server-timing")).toMatch(
+			new RegExp(`^cf-ray;desc="${RAY}", plovent;dur=\\d+\\.\\d;desc="`, "u"),
+		);
+		expect(await read(page)).toBe(PAGE);
+		// And anything else the Worker answers, which gets the Ray ID alone.
+		const asset = await exports.default.fetch(
+			new Request("https://site.example.com/precompressed", { headers: { "cf-ray": RAY } }),
+		);
+		expect(asset.headers.get("server-timing")).toBe(`cf-ray;desc="${RAY}"`);
+		expect(await read(asset)).toBe(PAGE);
+	});
 });
 
 describe("cloudflare:workers' tracing", () => {

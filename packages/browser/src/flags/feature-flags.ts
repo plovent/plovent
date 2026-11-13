@@ -135,13 +135,15 @@ export const filterActiveFeatureFlags = (
 
 /**
  * A v3 answer as kept: its records, its values and the flags they turn on.
- * Where some flags failed (`errorsWhileComputingFlags`), the rest are laid
- * over what was kept, so a failed flag keeps its last value; otherwise the
- * answer replaces it. Nothing, where it is no v3 answer.
+ * Where some flags failed (`errorsWhileComputingFlags`), or the answer left
+ * some out (`partial`, a page's bootstrap its server could not finish), the
+ * rest are laid over what was kept, so such a flag keeps its last value;
+ * otherwise the answer replaces it. Nothing, where it is no v3 answer.
  */
 export const parseFlagsResponse = (
 	response: Partial<FlagsResponse>,
 	currentFlagDetails: Record<string, StoredFlag> = {},
+	partial = false,
 ): FeatureFlagsState | undefined => {
 	const records = (response as { flags?: unknown }).flags;
 	if (!isRecordObject(records)) {
@@ -157,7 +159,7 @@ export const parseFlagsResponse = (
 	}
 
 	let details = answered;
-	if (response.errorsWhileComputingFlags) {
+	if (response.errorsWhileComputingFlags || partial) {
 		// Not all flags were computed: upsert, leaving out the ones that failed so they
 		// don't overwrite cached values.
 		details = {
@@ -239,6 +241,14 @@ export class FeatureFlagsCore implements FlagsHost {
 	private _eventPropertiesWithFlagValues: Record<string, unknown> = {};
 	// Bootstrap values are a transient view over the last durable flag snapshot.
 	private _bootstrapState: FeatureFlagsState | undefined;
+	/**
+	 * Why the page's bootstrap, held now, is less than `/flags` would answer,
+	 * so that `/flags` is asked behind it as the page starts: `partial`, the
+	 * server that wrote it left flags out, and it stands over what was kept of
+	 * them; `groups`, the visitor is in groups, which a server that knows them
+	 * by their cookie does not.
+	 */
+	private _bootstrapLacks: "partial" | "groups" | undefined;
 	private _hasLoadedFlags: boolean = false;
 	private _flagsLoadedFromRemote: boolean = false;
 	private _staleCacheRefreshTriggered: boolean = false;
@@ -389,6 +399,10 @@ export class FeatureFlagsCore implements FlagsHost {
 	}
 
 	private _fallBackToPersistedFlags(): boolean {
+		// A partial bootstrap stands over what was kept already: there is nothing older to go back to.
+		if (this._bootstrapLacks === "partial") {
+			return false;
+		}
 		if (this._client?.kv.get(ENABLED_FEATURE_FLAGS) === undefined || !this._bootstrapState) {
 			return false;
 		}
@@ -461,7 +475,10 @@ export class FeatureFlagsCore implements FlagsHost {
 
 	/**
 	 * The page's bootstrap, where it was evaluated for this visitor: held over
-	 * what was kept, without replacing it, until `/flags` answers.
+	 * what was kept, without replacing it, until `/flags` answers. A server's
+	 * answer that is not the whole one (`partial`), or that could not know the
+	 * visitor's groups, is noted, for `/flags` to be asked behind it
+	 * (`ensureFlagsLoaded`).
 	 */
 	initialize(): void {
 		const bootstrap = this.config.bootstrap ?? {};
@@ -471,7 +488,13 @@ export class FeatureFlagsCore implements FlagsHost {
 		}
 		const response = bootstrap.response;
 		if (response && isRecordObject((response as { flags?: unknown }).flags)) {
-			this._receivedFeatureFlags(response, undefined, { persist: false });
+			const partial = bootstrap.partial === true;
+			this._receivedFeatureFlags(response, undefined, { persist: false, partial });
+			this._bootstrapLacks = partial
+				? "partial"
+				: Object.keys(this._client?.groups ?? {}).length > 0
+					? "groups"
+					: undefined;
 			return;
 		}
 		const bootstrapFlags = bootstrap.featureFlags ?? {};
@@ -559,6 +582,10 @@ export class FeatureFlagsCore implements FlagsHost {
 	ensureFlagsLoaded(): void {
 		if (!this._hasLoadedFlags) {
 			this._withRemote((remote) => remote.ensureLoaded());
+		} else if (this._bootstrapLacks && !this._flagsLoadedFromRemote) {
+			// The page starts with its bootstrap, which is not the whole answer: `/flags` is asked
+			// behind it, and what it answers laid over.
+			this.reloadFeatureFlags();
 		}
 	}
 
@@ -734,14 +761,14 @@ export class FeatureFlagsCore implements FlagsHost {
 	private _receivedFeatureFlags(
 		response: Partial<FlagsResponse>,
 		errorsLoading?: boolean,
-		options?: { persist?: boolean },
+		options?: { persist?: boolean; partial?: boolean },
 	): void {
 		if (!this._client) {
 			return;
 		}
 		this._hasLoadedFlags = true;
 
-		const statePatch = parseFlagsResponse(response, this.getFlagsWithDetails());
+		const statePatch = parseFlagsResponse(response, this.getFlagsWithDetails(), options?.partial);
 		if (statePatch) {
 			if (options?.persist === false) {
 				const hasPersistedFlags = this._client.kv.get(ENABLED_FEATURE_FLAGS) !== undefined;
@@ -752,6 +779,7 @@ export class FeatureFlagsCore implements FlagsHost {
 				}
 			} else {
 				this._bootstrapState = undefined;
+				this._bootstrapLacks = undefined;
 				this.write(statePatch);
 			}
 		} else if (errorsLoading) {
@@ -863,6 +891,7 @@ export class FeatureFlagsCore implements FlagsHost {
 		this._baseEventProperties = {};
 		this._eventPropertiesWithFlagValues = {};
 		this._bootstrapState = undefined;
+		this._bootstrapLacks = undefined;
 		this._hasLoadedFlags = false;
 		this._flagsLoadedFromRemote = false;
 	}

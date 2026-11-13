@@ -383,13 +383,21 @@ export class FlagsRemote {
 				$lib_version: client.library.version,
 			},
 			group_properties: host.read(STORED_GROUP_PROPERTIES_KEY),
-			timezone: getTimezone(),
 		};
+		// A visitor carried from a cookieless visit (API.md §5.46): the visit sealed, or asked for.
+		const carry = client.cookielessCarry;
+		// A cookieless visitor's events may name nothing the page reads of the device, its time zone
+		// among it: neither then does what asks their flags, so the deployment, which hashes the
+		// visitor's day by the time zone it is given, hashes it for both by the project's. Nor does
+		// the request that asks for such a visit after the yes: the deployment works the visit out
+		// from it as it did while cookieless, and a zone named now would be another day's visit for
+		// the hours the two days differ, the variant they saw lost at the yes.
+		if (!client.cookielessStrict && !(carry?.pending && carry.strict)) {
+			data.timezone = getTimezone();
+		}
 		if (client.deviceId !== undefined) {
 			data.$device_id = client.deviceId;
 		}
-		// A visitor carried from a cookieless visit (API.md §5.46): the visit sealed, or asked for.
-		const carry = client.cookielessCarry;
 		if (carry?.token) {
 			data.cookieless_carry = carry.token;
 		} else if (carry?.pending) {

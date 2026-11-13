@@ -36,10 +36,25 @@ export interface BuiltChunk {
 /** Vite's preload prelude, which it puts before everything in a chunk whose dynamic imports have dependencies. */
 const VITE_PRELUDE = "const __vite__mapDeps=";
 
+/**
+ * Whether a built file is no chunk of code, only another's export passed on:
+ * `import{o as e}from"./index-….js";export{e as FlagsRemote};`. A client that
+ * takes `flags` from `@plovent/browser/flags` carries what asks `/flags` in
+ * its own file, and the import that would load that half on demand, as
+ * `@plovent/browser/on-demand`'s `flags` does, still names a file: this one,
+ * which no page then loads. A bundler writes it no map, so the plugin gives it
+ * no chunk id and has nothing of it to upload.
+ */
+export const passesOn = (code: string): boolean =>
+	code.length < 256 &&
+	/import\{\w+ as \w+\}from"[^"]+";export\{\w+ as FlagsRemote\};?\s*$/u.test(code);
+
+/** The client's chunks, each with code of its own: not a file that only passes an export on (`passesOn`). */
 export async function clientChunks(dir: string, files: string[]): Promise<BuiltChunk[]> {
 	const out: BuiltChunk[] = [];
 	for (const file of files.filter((name) => /\.m?js$/u.test(name))) {
 		const code = await readFile(join(dir, file), "utf8");
+		if (passesOn(code)) continue;
 		const [first = "", second = ""] = code.split("\n", 2);
 		out.push({
 			file,

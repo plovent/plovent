@@ -2,6 +2,14 @@
  * Ported from PostHog (MIT, (c) PostHog Inc.), commit
  * dea3a53a4094c7bef72ab60f0e365a68000dfd75:
  * posthog-js packages/browser-next/src/analytics-buffer.ts.
+ *
+ * Changed for Plovent: a load of the delivery that failed is tried again by
+ * itself, later each time (`retryLater`). Upstream tries again only when the
+ * page asks for a flush, so one request for the delivery's file that failed,
+ * as a phone's between two cells does, left every event of the page's life
+ * in the buffer. Either helps only where the browser fetches a failed module
+ * again when asked: WebKit does (26.6); Chromium remembers the failure for
+ * the document (153), and such a page sends nothing still.
  */
 
 import {
@@ -36,7 +44,11 @@ const numberOption = (
 	}
 };
 
-type LoadReason = "capture" | "immediate" | "flush" | "shutdown" | "eager";
+type LoadReason = "capture" | "immediate" | "flush" | "shutdown" | "eager" | "retry";
+
+/** How long after a load of the delivery failed it is tried again: doubled each time it fails, to a minute. */
+const LOAD_RETRY_MS = 1_000;
+const LOAD_RETRY_MAX_MS = 60_000;
 
 /** One analytics instance owns admission and storage before and after delivery loads. */
 export const createAnalyticsExtension = (
@@ -62,6 +74,7 @@ export const createAnalyticsExtension = (
 	let loading: Promise<void> | undefined;
 	let disposed = false;
 	let failures = 0;
+	let retry: ReturnType<typeof globalThis.setTimeout> | undefined;
 	const buffer = new EventBuffer<AnalyticsMessage>(
 		1_000,
 		(total, count = 1, reason = "overflow") =>
@@ -103,6 +116,7 @@ export const createAnalyticsExtension = (
 				if (!driver) {
 					failures++;
 					client.logger.error("Automatic analytics loading failed", error);
+					retryLater();
 				}
 			} finally {
 				if (loading === pending) {
@@ -113,6 +127,26 @@ export const createAnalyticsExtension = (
 		const pending = loadDelivery();
 		loading = pending;
 		return pending;
+	};
+
+	/**
+	 * A load that failed, tried again without waiting to be asked: a second
+	 * on, then twice as long after each failure, a minute at most. What was
+	 * captured meanwhile waits in the buffer, and goes once it loads.
+	 */
+	const retryLater = (): void => {
+		if (disposed || retry !== undefined) {
+			return;
+		}
+		const delay = Math.min(LOAD_RETRY_MS * 2 ** (failures - 1), LOAD_RETRY_MAX_MS);
+		try {
+			retry = globalThis.setTimeout(() => {
+				retry = undefined;
+				void ensureDelivery("retry");
+			}, delay);
+		} catch {
+			// Without timers, a flush still tries again.
+		}
 	};
 
 	return {
@@ -164,6 +198,7 @@ export const createAnalyticsExtension = (
 		purge: () => buffer.purge(),
 		dispose() {
 			disposed = true;
+			globalThis.clearTimeout(retry);
 			if (driver) {
 				return driver.dispose();
 			}

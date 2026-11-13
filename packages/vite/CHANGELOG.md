@@ -10,10 +10,13 @@ The first release.
   from git and pinned in the entry chunks; and `@plovent/browser` started in every page, with
   errors, flags, replay, autocapture, heatmaps, dead clicks, tracing headers and the identity
   cookie unless turned off; tracing headers, which only the site's own server reads, are left
-  out of a site with none (`server: false`).
+  out of a site with none (`server: false`). It runs on every Node that Vite 8 does: the maps
+  go compressed with zstd where Node has it (22.15 and later), and as they are where it has
+  not, which the build says.
 - **The site's server:** `virtual:plovent/server` gives `@plovent/worker` its options from the
   build, and `@plovent/vite/tanstack-start`'s `ploventRequest` runs it as TanStack Start's
-  request middleware.
+  request middleware, on 1.168 and on 1.169 and later alike (1.169 no longer exports
+  `transferResponseBodyOwnership`, which the middleware calls only where there is one).
 - **Consent and privacy,** handled by default: the banner only where a visitor must be asked,
   and `ConsentBanner`, `PrivacyChoices` and `PrivacyNotice` for React (`@plovent/vite/react`).
 - **Page views alone:** `capture: "beacon"` (a page-view beacon of under a kilobyte, a

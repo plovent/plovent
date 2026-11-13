@@ -58,7 +58,7 @@ export async function privateNames(root, esbuild, bundle) {
 		.join("\n");
 	return [...declared]
 		.filter((name) => !quoted.has(name) && !new RegExp(`\\b${name}\\b`).test(dependencies))
-		.sort();
+		.sort((one, other) => (one < other ? -1 : one > other ? 1 : 0));
 }
 
 /** Source and test files, for a complete cache of the shortened names. */

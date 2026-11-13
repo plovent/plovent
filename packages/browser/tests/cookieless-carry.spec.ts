@@ -144,6 +144,28 @@ describe("a yes on a cookieless visit", () => {
 		expect(checkout()).toBe("compact");
 	});
 
+	it("asks for the visit as the visit asked: with no time zone, where consent is asked, until it is sealed", async () => {
+		// The deployment works the visit's day out from the request that asks for it, as it did
+		// from the visit's own: a zone named only now would be another day's visit for the hours
+		// the device's day and the project's differ, and the variant they saw would move.
+		const { posthog, flagRequests } = await setup();
+		await settle();
+		expect(flagRequests().at(-1)?.distinct_id).toBe(SENTINEL);
+		expect(flagRequests().at(-1)).not.toHaveProperty("timezone");
+
+		posthog.optIn({ captureEventName: false });
+		await settle();
+		const asked = flagRequests().at(-1);
+		expect(asked?.cookieless_carry).toBe(true);
+		expect(asked).not.toHaveProperty("timezone");
+
+		// Sealed, the visit is found by its token: the zone is the visitor's to send again.
+		await posthog.getExtension(FeatureFlagsExtension)?.reloadFeatureFlags();
+		const after = flagRequests().at(-1);
+		expect(after?.cookieless_carry).toBe(SEALED);
+		expect(after?.timezone).toEqual(expect.any(String));
+	});
+
 	it("keeps the visit sealed, sends it with every request after, and puts it in the identity cookie", async () => {
 		const { posthog, flagRequests, checkout } = await setup();
 		await settle();

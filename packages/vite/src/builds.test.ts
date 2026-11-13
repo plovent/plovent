@@ -12,7 +12,7 @@ import { basename, join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { identityCookieName, serializeIdentityCookie } from "@plovent/browser/cookie";
-import { createChunkIdSnippet } from "./chunk-ids.ts";
+import { chunkIdOf, createChunkIdSnippet } from "./chunk-ids.ts";
 import { releaseHashId } from "./release.ts";
 import {
 	type BuiltChunk,
@@ -21,6 +21,7 @@ import {
 	clientChunks,
 	firstFrame,
 	lazyChunk,
+	passesOn,
 	processThrow,
 	runSnippet,
 	uploaded,
@@ -241,6 +242,25 @@ describe("a TanStack Start site on Cloudflare", () => {
 		for (const chunk of chunks.filter((one) => !entries.includes(one))) {
 			expect(chunk.firstLine).toBe(createChunkIdSnippet(chunk.chunkId as string));
 		}
+	});
+
+	it("carries what asks /flags in a chunk of the client's, and leaves alone the file that only passes it on", async () => {
+		// `@plovent/browser/flags` bundles that half as `flags` is made, which a bundler taking the
+		// package's word that it has no side effects cannot leave out: with it left out (Vite 8's
+		// Rolldown left a statement that bundled it out), every page asked one download later.
+		const asks = lazyChunk(chunks, "Stopped refreshing feature flags");
+		expect(asks.holding).toHaveLength(1);
+		// Not a chunk loaded on demand, as each of the clicks' work is: one no chunk imports, and one names.
+		expect(asks).not.toMatchObject({ importedStatically: [], named: true });
+		// The import that would load it on demand still names a file, which only passes it on:
+		// no code, so no map, no chunk id, and nothing of it uploaded.
+		const passedOn: string[] = [];
+		for (const file of clientFiles.filter((name) => name.endsWith(".js"))) {
+			const code = await readFile(join(dir, "dist", "client", file), "utf8");
+			if (passesOn(code)) passedOn.push(code);
+		}
+		expect(passedOn).toHaveLength(1);
+		expect(chunkIdOf(passedOn[0] as string)).toBeUndefined();
 	});
 
 	it("runs the snippet as a page does: the chunk's stack mapped to its id, the release pinned", async () => {

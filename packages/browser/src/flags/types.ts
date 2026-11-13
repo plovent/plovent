@@ -104,6 +104,14 @@ export interface FlagsBootstrap {
 	/** A `/flags` v3 answer, as `fetchFlags` returns it, used whole: exposures then carry its reasons. */
 	readonly response?: FlagsResponse | undefined;
 	/**
+	 * `response` is not the whole answer: the server that wrote it left out the
+	 * flags that need what only `/flags` has (the stored person, a cohort, a
+	 * stored group), as `@plovent/worker` does where it decides a page's flags
+	 * itself. The client lays it over what it kept of those flags, and asks
+	 * `/flags` behind it as the page starts, whose answer replaces both.
+	 */
+	readonly partial?: boolean | undefined;
+	/**
 	 * Whether the visitor must be asked for consent, as the server that rendered
 	 * the page decided by their country (`@plovent/worker`): the client starts
 	 * with it rather than waiting for remote config, which still corrects it.

@@ -107,7 +107,8 @@ export interface PostHogOptions {
 	 * nothing is kept on their device: events are sent cookieless, posthog-js's
 	 * cookieless mode, and Plovent counts them by a daily hash it cannot
 	 * reverse. On a yes the client keeps the visitor on the device from then
-	 * on; on a no it stays cookieless, and forgets what it kept.
+	 * on; on a no it captures nothing more, not even cookieless, and forgets
+	 * what it kept.
 	 *
 	 * - `"auto"`: ask where the visitor's country requires it, as the
 	 *   deployment's remote config says (`consent.required`), by default the
@@ -115,13 +116,18 @@ export interface PostHogOptions {
 	 *   as without consent handling, and may opt out. Until the client knows,
 	 *   it holds what is captured and keeps nothing.
 	 * - `"required"`: ask everyone.
-	 * - `"none"`: ask no one; an opt-out still makes capture cookieless.
+	 * - `"none"`: ask no one; an opt-out still stops capture.
 	 *
-	 * Global Privacy Control is a no wherever it is set, and so is Do Not
-	 * Track unless `respectDnt` is false. The answer is kept in a cookie
-	 * (`consentPersistence`). `optOutByDefault` and `cookielessMode:
-	 * "on_reject"` are not needed with it; `cookielessMode: "always"` still
-	 * makes every event cookieless.
+	 * Global Privacy Control, and Do Not Track unless `respectDnt` is false,
+	 * is the browser's own no: nothing is kept on the device and the visitor
+	 * is not asked, but they are still counted cookieless, as one who has not
+	 * answered is, unless the project takes the signal as a no where consent
+	 * is asked (`consent_privacy_signal: "refuse"`, which remote config
+	 * carries): there nothing is sent, and what is captured is held until the
+	 * deployment says. The answer is kept in a cookie (`consentPersistence`).
+	 * `optOutByDefault` is not needed with it; `cookielessMode: "on_reject"`
+	 * counts a visitor's own no cookieless, and `cookielessMode: "always"`
+	 * still makes every event cookieless.
 	 */
 	consent?: ConsentSetting;
 	/**
@@ -279,8 +285,9 @@ export interface PostHog extends BrowserClient, Disposable {
 	 */
 	optIn(options?: OptInOptions): void;
 	/**
-	 * The visitor says no: without consent handling, nothing more is
-	 * captured; with it, capture is cookieless and what was kept is forgotten.
+	 * The visitor says no: nothing more is captured, and with consent handling
+	 * what was kept on the device is forgotten. Only posthog-js's
+	 * `cookielessMode: "on_reject"` goes on counting them, cookieless.
 	 */
 	optOut(): void;
 	/** Whether the visitor said no, or their browser did for them (`respectDnt`). */

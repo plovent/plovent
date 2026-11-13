@@ -265,7 +265,7 @@ export interface WorkerOptions {
 	 * Told of a page that writing its bootstrap gave a new body, with the
 	 * handler's response it came from, once the response to serve is final
 	 * (its Ray ID named too): for a framework that keeps track of which body
-	 * is the page's own, as TanStack Start does
+	 * is the page's own and asks to be told, as TanStack Start did up to 1.168
 	 * (`transferResponseBodyOwnership`), and would otherwise cancel the page
 	 * it no longer recognises. Returns the response to serve.
 	 */
@@ -452,16 +452,38 @@ function noRoute(
 }
 
 /**
- * A visitor's request headers as the deployment takes a proxied visitor's:
- * the site's cookies and any `Authorization` left behind, where Cloudflare
- * placed them in `x-plovent-visitor`, and, over the internet (`secret`),
- * the secret and their address in place of Cloudflare's own headers, which
- * there describe this Worker's request rather than theirs.
+ * Capture V1's `Authorization`, where a request to `path`, below the
+ * first-party path, carries it: the project's public token as a bearer,
+ * which a batch names nowhere else (PostHog's Capture V1, `POST /i/v1/…`,
+ * as `@plovent/browser` sends its events). At most 64 printable characters,
+ * as the deployment takes a token. Anything else under that header is the
+ * site's own, such as the Basic credentials a browser sends a site behind a
+ * password, or a session's bearer: undefined.
  */
-function visitorHeaders(request: Request, secret: string | undefined): Headers {
+function captureToken(request: Request, path: string): string | undefined {
+	if (!path.startsWith("/i/v1/")) return undefined;
+	const given = request.headers.get("authorization")?.trim() ?? "";
+	return /^bearer [\x21-\x7e]{1,64}$/iu.test(given) ? given : undefined;
+}
+
+/**
+ * A visitor's request headers as the deployment takes a proxied visitor's:
+ * the site's cookies and any `Authorization` of the site's left behind (a
+ * capture to `capturePath` keeps Capture V1's own, `captureToken`), where
+ * Cloudflare placed them in `x-plovent-visitor`, and, over the internet
+ * (`secret`), the secret and their address in place of Cloudflare's own
+ * headers, which there describe this Worker's request rather than theirs.
+ */
+function visitorHeaders(
+	request: Request,
+	secret: string | undefined,
+	capturePath?: string,
+): Headers {
 	const headers = new Headers(request.headers);
 	headers.delete("cookie");
 	headers.delete("authorization");
+	const token = capturePath === undefined ? undefined : captureToken(request, capturePath);
+	if (token) headers.set("authorization", token);
 	// A proxy's headers are the site's to set, never its visitor's.
 	headers.delete(PROXY_HEADER);
 	headers.delete(CLIENT_IP_HEADER);
@@ -494,8 +516,11 @@ function visitorHeaders(request: Request, secret: string | undefined): Headers {
  * headers the deployment trusts it for (API.md §5.46). Never over the
  * internet without one: the deployment would take the site's Worker for
  * each visitor, and limit them all as one. The visitor's cookies for the
- * site and any `Authorization` stay here, and nothing the deployment
- * answers sets a cookie on the site.
+ * site and any `Authorization` of the site's stay here; Capture V1's own
+ * goes on with a batch (`/i/v1/…`), the project's public token as a bearer,
+ * which the batch names nowhere else. Nothing the deployment answers sets a
+ * cookie on the site. A page served (`SERVED_PATH`) is never passed on, 403:
+ * it is this Worker's to count, and the deployment takes its word for it.
  */
 export async function proxyCapture(
 	request: Request,
@@ -506,6 +531,16 @@ export async function proxyCapture(
 	if (!path) return undefined;
 	const url = new URL(request.url);
 	if (url.pathname !== path && !url.pathname.startsWith(`${path}/`)) return undefined;
+	// A page served is this Worker's to count (`countServed`), never a visitor's to
+	// send: passed on, it would reach the deployment as the site's own word, and
+	// count whatever host and path it named. Answered as the deployment answers one
+	// sent to it from the internet.
+	if (`/posthog${url.pathname.slice(path.length)}` === SERVED_PATH) {
+		return new Response("A page served is counted by the site's own server", {
+			status: 403,
+			headers: { "content-type": "text/plain" },
+		});
+	}
 	const route = await captureRoute(options, secret);
 	if (!route.send) {
 		const missing = noRoute(`capture at ${path}`, options, route.host);
@@ -513,11 +548,12 @@ export async function proxyCapture(
 		return new Response(missing, { status: 503, headers: { "content-type": "text/plain" } });
 	}
 	const send = route.send;
+	const below = url.pathname.slice(path.length);
 	const target = new URL(
-		`/posthog${url.pathname.slice(path.length)}${url.search}`,
+		`/posthog${below}${url.search}`,
 		route.host ?? "https://deployment.invalid",
 	);
-	const headers = visitorHeaders(request, route.secret);
+	const headers = visitorHeaders(request, route.secret, below);
 	const bodied = request.method !== "GET" && request.method !== "HEAD";
 	let answered: Response;
 	try {
@@ -642,7 +678,7 @@ export async function pageviewBeacon(
 	) {
 		return new Response(null, { status: 400 });
 	}
-	if (saysNo(request, options)) {
+	if (await saysNo(request, options)) {
 		return answered();
 	}
 	inBackground(
@@ -1003,6 +1039,15 @@ export function countryOf(request: Request): string | null {
 
 /** How long a project's local flags feed is kept before it is asked again, behind the pages: posthog-node's 30 seconds. */
 export const LOCAL_FEED_TTL_MS = 30_000;
+/**
+ * How long past `LOCAL_FEED_TTL_MS` a kept feed still decides a page while it
+ * is had again behind it, or where having it again fails: five minutes, as
+ * the deployment's own copy of a project's flags is answered stale
+ * (`DEFINITIONS_STALE_MS`). Past it nothing is decided from it: a flag rolled
+ * back since, on a site quiet for longer or behind a deployment that does not
+ * answer, is not served.
+ */
+export const LOCAL_FEED_STALE_MS = 5 * 60_000;
 /** How long nothing is asked again after the deployment failed to answer, and no page asks `/flags` after it did. */
 export const FLAGS_PAUSE_MS = 60_000;
 /** How long a feed the deployment refused, or a deployment without one, goes unasked: ten minutes. */
@@ -1335,8 +1380,11 @@ async function fetchFeed(
  * The project's local flags feed as kept per isolate: never waited for. Had
  * behind the pages the first time it is wanted and every 30 seconds after; a
  * page uses what is kept meanwhile (`fresh` or `stale`), or nothing yet
- * (`cold`). A deployment that refuses it, or has none, is said once, and
- * asked again ten minutes on (`refused`).
+ * (`cold`). A feed kept longer than `LOCAL_FEED_STALE_MS` past its 30
+ * seconds, on a site no one asked a page of meanwhile or behind a deployment
+ * that would not give it again, is `cold` too: nothing is decided from it
+ * until it is had again. A deployment that refuses it, or has none, is said
+ * once, and asked again ten minutes on (`refused`).
  */
 function localFeedOf(
 	options: WorkerOptions,
@@ -1391,7 +1439,10 @@ function localFeedOf(
 		);
 	}
 	if (kept.refused !== undefined && !kept.value) return { state: "refused" };
-	if (!kept.value) return { state: "cold" };
+	// Kept past its bound, it decides no page: still kept, for its ETag to say it has not changed.
+	if (!kept.value || now - kept.at >= LOCAL_FEED_TTL_MS + LOCAL_FEED_STALE_MS) {
+		return { state: "cold" };
+	}
 	return {
 		feed: kept.value,
 		state: kept.freshUntil > now ? "fresh" : "stale",
@@ -1448,15 +1499,16 @@ export async function consentOf(
  * deployment holds a view to as well). Nothing of theirs is recorded here.
  * Elsewhere the signal is no such no: a view recorded here keeps nothing on
  * the device, and is counted as the browser library counts a visitor with
- * it, cookieless.
+ * it, cookieless. The rule is asked for as everything else of the deployment
+ * is, through the service binding where one is named (`deploymentFetch`).
  */
-function saysNo(
+async function saysNo(
 	request: Request,
-	options: Pick<WorkerOptions, "host" | "projectToken" | "fetch" | "waitUntil">,
-): boolean {
+	options: Pick<WorkerOptions, "host" | "projectToken" | "fetch" | "binding" | "env" | "waitUntil">,
+): Promise<boolean> {
 	if (optedOut(request.headers.get("cookie") ?? "", options.projectToken)) return true;
 	if (request.headers.get("sec-gpc")?.trim() !== "1") return false;
-	const rule = projectConfig(options).config?.rule;
+	const rule = projectConfig({ ...options, fetch: await deploymentFetch(options) }).config?.rule;
 	return rule?.signal === "refuse" && requiredFor(rule, countryOf(request));
 }
 
@@ -1695,6 +1747,19 @@ export async function spanTraceId(
 }
 
 /**
+ * The response with `Server-Timing` values added: a copy made from the
+ * response itself, which keeps what is the response's besides its status
+ * and headers, workerd's `encodeBody` among it. Rebuilt from those alone, a
+ * body its handler compressed itself (`encodeBody: "manual"`) would be
+ * compressed again as it is sent.
+ */
+function withServerTiming(response: Response, values: readonly string[]): Response {
+	const named = new Response(response.body, response);
+	for (const value of values) named.headers.append("Server-Timing", value);
+	return named;
+}
+
+/**
  * The response, naming its request's Ray ID in `Server-Timing`
  * (`cf-ray;desc="…"`), and its trace id where given (`cf-trace;desc="…"`),
  * which the page's performance entries carry, and so a session recording's
@@ -1709,14 +1774,10 @@ export function withRayTiming(request: Request, response: Response, traceId?: st
 		return response;
 	}
 	try {
-		const headers = new Headers(response.headers);
-		if (ray) headers.append("Server-Timing", `cf-ray;desc="${ray}"`);
-		if (trace) headers.append("Server-Timing", `cf-trace;desc="${trace}"`);
-		return new Response(response.body, {
-			status: response.status,
-			statusText: response.statusText,
-			headers,
-		});
+		return withServerTiming(response, [
+			...(ray ? [`cf-ray;desc="${ray}"`] : []),
+			...(trace ? [`cf-trace;desc="${trace}"`] : []),
+		]);
 	} catch {
 		return response;
 	}
@@ -1801,6 +1862,9 @@ async function scriptFor(
 			distinctId: visitor.distinctId,
 			isIdentified: visitor.isIdentified,
 			response: answered.response,
+			// Flags left out for what only `/flags` has (the stored person, a cohort, a stored group):
+			// the page says so, and its browser asks `/flags` behind these, laying its answer over.
+			...(answered.unavailable > 0 ? { partial: true } : {}),
 			...decided,
 		});
 	}
@@ -1923,7 +1987,6 @@ export function withPloventTiming(
 		return response;
 	}
 	try {
-		const headers = new Headers(response.headers);
 		const parts = [
 			...(timing.consent ? [`consent ${timing.consent}`] : []),
 			`flags ${timing.flags}`,
@@ -1931,15 +1994,9 @@ export function withPloventTiming(
 				? []
 				: [`feed ${Math.round(timing.feedAgeMs / 1000)}s old`]),
 		];
-		headers.append(
-			"Server-Timing",
+		return withServerTiming(response, [
 			`plovent;dur=${Math.max(0, timing.consentMs).toFixed(1)};desc="${parts.join(", ")}"`,
-		);
-		return new Response(response.body, {
-			status: response.status,
-			statusText: response.statusText,
-			headers,
-		});
+		]);
 	} catch {
 		return response;
 	}
@@ -2030,7 +2087,8 @@ export async function handle(
 			(given.pageviews === true || given.pageviews === "requests") &&
 			page &&
 			wantsPageview(request, served) &&
-			!saysNo(request, given)
+			// Asked with what the deployment is asked with from here on: the binding's fetch.
+			!(await saysNo(request, options))
 		) {
 			const titled = withTitle(response);
 			response = titled.response;

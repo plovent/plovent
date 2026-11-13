@@ -10,7 +10,11 @@ The first release.
   ID named in `Server-Timing`, which a session recording keeps. It never fails a request.
 - **Flags decided in the Worker** from the project's local flags feed, through a service
   binding to the deployment's `Site` entrypoint or with a `feature_flag:read` token, so a page
-  never waits on the deployment; else asked of `/flags` for at most 150 ms.
+  never waits on the deployment; else asked of `/flags` for at most 150 ms. A flag that needs
+  the stored person, a cohort or a stored group is left to the browser, and the page says so
+  (`partial`), so its browser asks `/flags` behind what was decided. A feed that could not be
+  had again for five minutes decides no more pages until it is, so a flag rolled back
+  meanwhile is not served from it.
 - **Consent read as the browser library keeps it:** the visitor's answer, Global Privacy
   Control as a no, and whether they must be asked, by their country and the project's rule.
 - **Page views without the browser library** (`pageviews`): each a cookieless `$pageview`
@@ -23,6 +27,13 @@ The first release.
   uuid. A visitor who said no (the consent cookie) is never recorded, whoever handles consent;
   Global Privacy Control is recorded cookieless, as anyone is, unless the project takes it as a
   no where the visitor would be asked (`consent_privacy_signal`, its rule as kept).
+- **Capture from the site's own address** (`firstParty`, `proxyCapture`): served at `/_p` and
+  passed on to the deployment through the service binding, or over the internet with a proxy
+  secret, with each visitor's address and place. The site's cookies and its own `Authorization`
+  stay at the site; a batch's project token, which PostHog's Capture V1 carries in
+  `Authorization` alone (`/_p/i/v1/…`), goes on with it, so `@plovent/browser`'s events are
+  taken there as they are sent directly. A page served (`/_p/served`) is never passed on, 403:
+  that count is this Worker's own to send.
 - **Pages served, for everyone** (`servedPages`, on unless `false`): each page served counted
   at the deployment as a plain number by page, day and country, a visitor who said no among
   them, with nothing of them kept, so that the analytics' gap is seen.

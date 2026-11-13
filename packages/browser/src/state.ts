@@ -474,7 +474,8 @@ export class BrowserState {
 	private readonly _projectToken: string;
 	private readonly _windowStorageFactory: (() => StorageLike | undefined) | undefined;
 	private readonly _defaultConsent: ConsentState;
-	private readonly _bootstrap: BrowserStateOptions["bootstrap"];
+	/** The visitor the page's server chose, until what the device kept is forgotten (`forget`). */
+	private _bootstrap: BrowserStateOptions["bootstrap"];
 	private readonly _onConsentChange: (consent: ConsentState, previousConsent: ConsentState) => void;
 	private readonly _beforeUnload = (): void => {
 		this._flushSession();
@@ -676,8 +677,14 @@ export class BrowserState {
 		this._state = cookielessState();
 	}
 
-	/** Removes what this client kept on the device: the visitor's state, and their tab's window. */
+	/**
+	 * Removes what this client kept on the device: the visitor's state, and their tab's window.
+	 * The visitor the page's server chose (`bootstrap`) goes with them, being who was kept: read
+	 * again at a yes on the same page, it would bring back the visitor a no had just forgotten,
+	 * where the next page's server, finding no cookie, names none.
+	 */
 	forget(): void {
+		this._bootstrap = undefined;
 		try {
 			this._deviceStorage?.removeItem(this._stateKey);
 		} catch {

@@ -21,6 +21,7 @@ import type { CaptureV1Event } from "../src/capture-v1.ts";
 import type { ConsentStatus } from "../src/consent.ts";
 import { identityCookie, identityCookieName } from "../src/cookie/index.ts";
 import { createPostHog } from "../src/core.ts";
+import { flags } from "../src/flags/index.ts";
 import type { BrowserFetch, CorePostHogOptions, PostHog, RemoteConfig } from "../src/types.ts";
 import { webAnalytics } from "../src/web/web.ts";
 import type { SentRequest } from "./helpers.ts";
@@ -244,6 +245,46 @@ describe("consent handling", () => {
 			expect(kept()).toEqual(NOTHING);
 		});
 
+		it("decides at once from a remote config it was given, one with no word on consent as one that could not be had", async () => {
+			// Given, so never asked for: nothing more will be heard, and nothing is waited for.
+			const silent = await setup({ consent: "auto", remoteConfig: { supportedCompression: [] } });
+			expect(silent.posthog.getConsent()).toMatchObject({
+				required: true,
+				mode: "cookieless",
+				ask: true,
+			});
+			silent.posthog.capture("open");
+			const [event] = await silent.sent();
+			expect(event).toMatchObject({ event: "open", distinct_id: "$posthog_cookieless" });
+			expect(silent.requests.some(({ url }) => url.pathname.startsWith("/array/"))).toBe(false);
+			// With a loader beside it, which a config in hand never calls.
+			const loader = vi.fn(async () => undefined);
+			const beside = await setup({
+				consent: "auto",
+				remoteConfig: { supportedCompression: [] },
+				remoteConfigLoader: loader,
+			});
+			expect(beside.posthog.getConsent()).toMatchObject({ required: true, mode: "cookieless" });
+			expect(loader).not.toHaveBeenCalled();
+			// One that says is taken at its word.
+			const told = await setup({
+				consent: "auto",
+				remoteConfig: { supportedCompression: [], consent: { required: false, country: "US" } },
+			});
+			expect(told.posthog.getConsent()).toMatchObject({ required: false, mode: "full" });
+			// And a browser's privacy signal is not held for a rule that will not come: counted.
+			const signalled = await setup({
+				consent: "required",
+				navigator: navigatorWith({ globalPrivacyControl: true }),
+				remoteConfig: { supportedCompression: [] },
+			});
+			expect(signalled.posthog.getConsent()).toMatchObject({
+				choice: "denied",
+				signal: "gpc",
+				mode: "cookieless",
+			});
+		});
+
 		it("counts a page left before the deployment answered cookieless", async () => {
 			const { posthog, sent } = await setup(
 				{ consent: "auto" },
@@ -350,6 +391,33 @@ describe("consent handling", () => {
 			expect(kept()).toEqual({ cookies: [CONSENT_COOKIE], local: [], session: [] });
 		});
 
+		it("starts a new visitor at a yes after a no, not the one the page's bootstrap named, whom the no forgot", async () => {
+			// The page's server read the returning visitor from their cookie, and named them.
+			const returning = "0190a1b2-c3d4-7e5f-8a6b-0123456789ab";
+			const { posthog, sent } = await setup({
+				consent: "required",
+				bootstrap: { distinctId: returning },
+			});
+			posthog.optIn({ captureEventName: false });
+			posthog.capture("as_known");
+			expect(posthog.distinctId).toBe(returning);
+
+			posthog.optOut();
+			expect(kept().local).toEqual([]);
+			posthog.optIn({ captureEventName: false });
+			posthog.capture("after_another_yes");
+
+			const again = posthog.distinctId;
+			expect(again).toMatch(UUID);
+			expect(again).not.toBe(returning);
+			expect(JSON.parse(localStorage.getItem(STATE_KEY) ?? "{}")).toMatchObject({
+				distinctId: again,
+			});
+			const events = await sent();
+			expect(events.find(({ event }) => event === "as_known")?.distinct_id).toBe(returning);
+			expect(events.find(({ event }) => event === "after_another_yes")?.distinct_id).toBe(again);
+		});
+
 		it("carries an identified visitor over a yes", async () => {
 			const { posthog, sent } = await setup({ consent: "required" });
 			await posthog.identify("user-7");
@@ -420,6 +488,37 @@ describe("consent handling", () => {
 			const [event] = await sent();
 			expect(event?.properties).toHaveProperty("$screen_width");
 			expect(event?.properties).toHaveProperty("$timezone");
+		});
+
+		it("asks for a cookieless visitor's flags as their events are sent: the time zone only where they name it", async () => {
+			/** The first `/flags` request's body, once the page has asked. */
+			const flagsAsked = async (options: Partial<CorePostHogOptions>) => {
+				const { requests } = await setup({
+					...options,
+					extensions: [createAnalytics({ flushAt: 1, flushInterval: 0 }), flags()],
+				});
+				await vi.waitFor(() =>
+					expect(requests.some(({ url }) => url.pathname === "/flags/")).toBe(true),
+				);
+				return requests.find(({ url }) => url.pathname === "/flags/")?.body;
+			};
+			// Before a yes where one is required: nothing the page reads of the device, so the
+			// deployment hashes the visitor's day by the project's time zone, as for their events.
+			const asked = await flagsAsked({ consent: "required" });
+			expect(asked?.distinct_id).toBe("$posthog_cookieless");
+			expect(asked).not.toHaveProperty("timezone");
+			// Where no yes is required and the visitor's browser says no for them: cookieless, and
+			// its events name the time zone they are hashed by, so its flags do.
+			const signalled = await flagsAsked({
+				consent: "none",
+				navigator: navigatorWith({ globalPrivacyControl: true }),
+			});
+			expect(signalled?.distinct_id).toBe("$posthog_cookieless");
+			expect(typeof signalled?.timezone).toBe("string");
+			// And a visitor kept on the device, as ever.
+			const known = await flagsAsked({ consent: "none" });
+			expect(known?.distinct_id).not.toBe("$posthog_cookieless");
+			expect(typeof known?.timezone).toBe("string");
 		});
 
 		it("reads an answer given in another tab", async () => {

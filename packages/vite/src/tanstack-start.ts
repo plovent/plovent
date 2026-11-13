@@ -25,14 +25,29 @@
  * middleware passes the nonce on as `next({ context: { nonce } })`, and the
  * script runs under it; a policy already on the response names its own.
  *
- * A page that the bootstrap is written into gets a new body, which it tells
- * TanStack Start is the page's own (`transferResponseBodyOwnership`): Start
- * cancels a middleware's response it does not recognise.
+ * A page that the bootstrap is written into gets a new body. TanStack Start
+ * cancels a middleware's response it does not recognise as the page's own:
+ * up to 1.168 it is told (`transferResponseBodyOwnership`); from 1.169 it
+ * tells by the page's body being read, and exports no such function.
  */
 
 import { handle } from "@plovent/worker";
-import { transferResponseBodyOwnership } from "@tanstack/react-start/server";
+import * as start from "@tanstack/react-start/server";
 import config from "virtual:plovent/server";
+
+/**
+ * TanStack Start's `transferResponseBodyOwnership`, where this one has it.
+ * Read from the module as a whole: a name a later Start no longer exports,
+ * imported by itself, would fail the site's server as it loads.
+ */
+const derive = ((): ((source: Response, derived: Response) => Response) | undefined => {
+	const exported: object = start;
+	if (!("transferResponseBodyOwnership" in exported)) return undefined;
+	const given = exported.transferResponseBodyOwnership;
+	return typeof given === "function"
+		? (source, derived) => given(source, derived) as Response
+		: undefined;
+})();
 
 /**
  * A request middleware's server function, for `createMiddleware().server()`:
@@ -58,7 +73,7 @@ export async function ploventRequest<Result extends { response: Response }>({
 			result = await next();
 			return result.response;
 		},
-		{ ...config, derive: transferResponseBodyOwnership, nonce: nonceOf(context) },
+		{ ...config, ...(derive ? { derive } : {}), nonce: nonceOf(context) },
 	);
 	return { ...(result as Result), response };
 }

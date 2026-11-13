@@ -126,6 +126,15 @@ loaded, replay as waiting, and autocapture, heatmaps and dead clicks as off.
 | `@plovent/browser/page-view` | `pageViewProperties()`: a page view's properties from the page's request, named as the web context names them, for a server that records page views itself (`@plovent/worker`'s `pageviews`); `readBeacon()`, a beacon's body read, and `oneSite()`; safe on a server |
 | `@plovent/browser/beacon-script` | `beaconScript`: the beacon as a page's own script tag, `plovent-beacon.min.js`, as text, for a server to serve it (the deployment's `/posthog/beacon.js`) |
 
+Delivery loads on the first event a page may send. Where that load fails,
+it is tried again by itself, a second later, then twice as long each time,
+to a minute, and what was captured meanwhile waits for it (an hour, a
+thousand events). That helps only where the browser fetches a failed module
+again: Safari does; Chrome remembers the failure for the life of the page
+(Chromium 153 and WebKit 26.6, measured), and there such a page sends
+nothing until the next one. `@plovent/browser/analytics` carries delivery
+in the same file, with nothing to load.
+
 ## Session replay
 
 ```ts
@@ -347,8 +356,11 @@ download: a first visit is such a page on every site, a server writing only a
 returning visitor's flags. For a site whose server writes every visitor's
 flags, `flags` from `@plovent/browser/on-demand` leaves that part, about
 2.5 KB, to load only once a page must ask: when the visitor changes, a
-refresh falls due or the site asks. Not here: posthog-js's early access
-features, survey flags and the toolbar's overrides.
+refresh falls due or the site asks. (With `@plovent/browser/flags`, a
+site's bundler still writes the file that import names, `remote-….js`: a
+few dozen bytes passing on what the client already carries, which no page
+loads.) Not here: posthog-js's early access features, survey flags and the
+toolbar's overrides.
 
 ### A server-rendered page
 
@@ -382,6 +394,16 @@ only, and its flags only while the client is the visitor they were
 evaluated for, so a returning visitor keeps their own until `/flags`
 answers. `fetchFlags` imports nothing of the browser client, never throws,
 and answers `undefined` where it could not ask.
+
+A bootstrapped page asks `/flags` nothing until it refreshes, but for two
+it cannot be the whole answer for. One its server marks `partial: true`, as
+`@plovent/worker` does where it decides a page's flags itself and leaves out
+those that need the stored person, a cohort or a stored group: the page
+starts with what it was given, over what the client kept of the flags left
+out, and `/flags` is asked behind it, its answer laid over both. And a
+visitor in groups, which a server that knows them by their cookie does not
+know: their page starts with the bootstrap, and `/flags` is asked behind it
+with the groups.
 
 ## Autocapture
 
@@ -636,7 +658,9 @@ library does, not legal advice.
   set) it keeps each event on its own, with no visitor or session, or none
   at all. Replay does not record, the identity cookie is not set, tracing
   headers carry no id, and flags are asked for the sentinel, which Plovent
-  evaluates as the day's hash, and kept in memory only.
+  evaluates as the day's hash, and kept in memory only; asked with no time
+  zone where the visitor's events name none, so the day both are hashed by
+  is the same.
 - **Asked only where required.** `"auto"` asks where the visitor's country
   requires consent, as the deployment's remote config says
   (`consent.required`): by default the EU, the EEA, the UK and Switzerland,
@@ -662,8 +686,10 @@ library does, not legal advice.
   cookieless. It forgets what was kept: the client's state, its tab's
   window and campaign data, the identity cookie, and a recording held for
   the next page. What was captured under the yes still goes, as it was
-  collected with consent. `resetConsent()` forgets the answer, so the
-  visitor is asked again.
+  collected with consent. A yes after it, on the same page, starts a new
+  visitor: the one the page's server named (`bootstrap`) was forgotten with
+  the rest. `resetConsent()` forgets the answer, so the visitor is asked
+  again.
 - **Global Privacy Control** is a no wherever consent is handled, and so is
   Do Not Track unless `respectDnt: false`: nothing is kept on the device and
   the visitor is not asked (their choices, opened, say why), but they are

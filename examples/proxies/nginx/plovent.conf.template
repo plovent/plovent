@@ -7,8 +7,20 @@ geoip2 /etc/nginx/GeoLite2-City.mmdb {
     $plovent_region subdivisions 0 iso_code;
 }
 
+# A batch (/_p/i/v1/…) names its project in Authorization alone, a bearer: it goes on with the batch.
+# Any other Authorization is the site's own, and stays.
+map "$uri $http_authorization" $plovent_authorization {
+    default "";
+    "~^/_p/i/v1/\S+ (?<plovent_bearer>[Bb]earer [!-~]{1,64})$" $plovent_bearer;
+}
+
 server {
     listen 80;
+
+    # A page served is the site's own server's to count, never a visitor's to send: not passed on.
+    location = /_p/served {
+        return 403;
+    }
 
     location /_p/ {
         proxy_pass ${PLOVENT_HOST}/posthog/;
@@ -18,7 +30,7 @@ server {
         proxy_set_header X-Plovent-Visitor '{"country":"$plovent_country","regionCode":"$plovent_region"}';
         proxy_set_header X-Forwarded-For "";
         proxy_set_header Cookie "";
-        proxy_set_header Authorization "";
+        proxy_set_header Authorization $plovent_authorization;
         proxy_hide_header Set-Cookie;
     }
 }

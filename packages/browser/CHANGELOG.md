@@ -11,10 +11,14 @@ The first release.
   carries the detection (a Plovent deployment from 2026-11-11 on); a single-page app's navigation is a
   `$pageview`, and a page hidden for good sends `$pageleave`. An anonymous visitor makes no
   person until they are identified. `apiHost` is required: it sends nothing anywhere it was
-  not told to.
+  not told to. What sends the events loads on the first one; a load that fails is tried again
+  by itself, a second later and doubling to a minute, which helps where the browser fetches a
+  failed module again (Safari; Chrome remembers the failure for the page's life).
 - **Extensions, each its own entry, each loading what does the work only when it is needed:**
   error tracking (`./errors`), feature flags from `/flags` v3 with `fetchFlags` for a server
-  rendering the page (`./flags`), and `flags` from `./on-demand`, whose requests and refresh
+  rendering the page (`./flags`; a bootstrap its server marks `partial`, and one for a visitor
+  in groups, has `/flags` asked behind it as the page starts, its answer laid over), and `flags`
+  from `./on-demand`, whose requests and refresh
   load only once a page must ask, for a site whose server writes every visitor's flags,
   session replay with rrweb's recorder (`./replay`),
   autocapture with rage clicks (`./autocapture`), heatmaps (`./heatmaps`), dead clicks
@@ -24,7 +28,8 @@ The first release.
   with `<plovent-consent>` (`./consent`), and the deployment's privacy notice (`./privacy`).
   Every tab open at a yes goes on as the same visitor, the answer kept in a cookie or in the
   device's storage. A visitor's own no is counted no more: nothing is sent, not even cookieless
-  (what was captured under a yes still goes); Global Privacy Control keeps nothing and asks
+  (what was captured under a yes still goes), and a yes after it on the same page starts a new
+  visitor, not the one the page's bootstrap named; Global Privacy Control keeps nothing and asks
   nothing, but is counted cookieless, unless the project takes it as a no where consent is
   asked (`consent_privacy_signal`), where nothing is sent. Before a yes where one is asked, an event names nothing
   the page reads of the device (no screen, viewport or time zone), and the beacon reads none
@@ -37,11 +42,13 @@ The first release.
 - **One script for a `<script>` tag,** `dist/plovent-browser.min.js`, which sets
   `window.plovent` and loads each extension's module from beside itself as a page installs it.
 - **A page view's properties from its request** (`./page-view`, `pageViewProperties`), named
-  as the web context names them, for a server that records page views itself.
+  as the web context names them, for a server that records page views itself. The browser,
+  system and device are named from no more of the request's user agent than a page sends, its
+  first 1,000 characters, so a header of any length costs the server nothing.
 - **A page-view beacon** (`./beacon`, `pageviewBeacon`), under a kilobyte: a page's views, and
   nothing else, reported to the site's own server, single-page navigations and the back-forward
   cache included; or, with the project's `token`, to the deployment, for a site with no server
-  of its own. Each names the browser's time zone. The site's own events go the same way,
+  of its own. Each names its page, referrer and title, and nothing read of the device. The site's own events go the same way,
   cookieless: `capture(name, properties)` (the tag's `window.plovent.capture`, with a stub for
   calls made before it loads), or a click on an element carrying `data-plovent-event` and its
   `data-plovent-prop-*`; a name or property starting with `$` is the deployment's. Each send

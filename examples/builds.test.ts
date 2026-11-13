@@ -5,9 +5,10 @@
  * (`@plovent/vite`'s test helpers). No API token, so nothing is uploaded and
  * nothing leaves the machine. What the built site carries of Plovent is
  * checked: the client started against the deployment in each site's `.env`
- * with consent handled by default, the banner pointed at the site's own
- * privacy page, the site's own event, flag and experiment, and Plovent's
- * middleware in the Worker.
+ * with consent handled by default, what asks `/flags` in the files the client
+ * loads with itself, the banner pointed at the site's own privacy page, the
+ * site's own event, flag and experiment, and Plovent's middleware in the
+ * Worker.
  */
 
 import { readFile, rm } from "node:fs/promises";
@@ -42,15 +43,41 @@ const withText = (files: Map<string, string>, pattern: RegExp | string) =>
 		typeof pattern === "string" ? text.includes(pattern) : pattern.test(text),
 	);
 
+/**
+ * The built files a built file loads with itself: those it imports, and those
+ * they import (`import … from "./x.js"`, `import "./x.js"`, `export … from`).
+ * Never one it loads later, `import("./x.js")`.
+ */
+function loadedWith(files: Map<string, string>, file: string): Set<string> {
+	const loaded = new Set([file]);
+	// A set walks what is added to it meanwhile.
+	for (const current of loaded) {
+		const imports = (files.get(current) ?? "").matchAll(
+			/(?:^|[;}\n])\s*(?:import|export)\b[^("'`;]*["'`](\.[^"'`]+)["'`]/gu,
+		);
+		for (const [, specifier] of imports) loaded.add(join(dirname(current), specifier as string));
+	}
+	return loaded;
+}
+
+/** Words of `@plovent/browser`'s `flags/remote.ts`, what asks `/flags`: where they are, it is. */
+const ASKS_FLAGS = "Stopped refreshing feature flags";
+
 /** What every example's client must carry: Plovent started as the docs' install leaves it. */
 function expectClient(client: Map<string, string>) {
 	// One client, started against the deployment in .env, with consent handled by default.
 	const started = withText(client, property("apiHost", "https://plovent.example.com/posthog"));
 	expect(started.map(([file]) => file)).toHaveLength(1);
-	const [, entry] = started[0] as [string, string];
+	const [file, entry] = started[0] as [string, string];
 	expect(entry).toMatch(property("projectToken", "phc_example_public_token"));
 	expect(entry).toMatch(property("consent", "auto"));
 	expect(entry).toContain("__PLOVENT_BOOTSTRAP__");
+	// What asks /flags comes with the client, not one download later: `@plovent/browser/flags`
+	// bundles it as `flags` is made, which a bundler taking the package's word that it has no
+	// side effects cannot leave out (a statement that bundled it, Vite 8's Rolldown did).
+	const asks = withText(client, ASKS_FLAGS).map(([name]) => name);
+	expect(asks).toHaveLength(1);
+	expect([...loadedWith(client, file)]).toContain(asks[0]);
 	// The banner, pointed at the site's own privacy page.
 	expect(entry).toMatch(property("privacyUrl", "/privacy"));
 	// The site's own code: its event, its flag, its experiment.

@@ -640,6 +640,22 @@ describe("featureflags", () => {
 			expect(requests(client).calls[0]![1].body.timezone).toBeDefined();
 		});
 
+		it("leaves the time zone out for a cookieless visitor whose events name nothing the page reads of the device", async () => {
+			// Counted before a yes where one is asked: their events carry no `$timezone`, so the
+			// deployment hashes their day by the project's; their flags are asked the same way.
+			Object.assign(client, { cookieless: true, cookielessStrict: true });
+			featureFlags.reloadFeatureFlags();
+			await vi.runOnlyPendingTimersAsync();
+			expect(client.sendRequest).toHaveBeenCalledTimes(1);
+			expect(requests(client).calls[0]![1].body).not.toHaveProperty("timezone");
+
+			// posthog-js's own cookieless mode sends what it hashes by, its time zone among it.
+			Object.assign(client, { cookielessStrict: false });
+			featureFlags.reloadFeatureFlags();
+			await vi.runOnlyPendingTimersAsync();
+			expect(requests(client).calls[1]![1].body.timezone).toBeDefined();
+		});
+
 		it("should call /flags with evaluation_contexts when configured", async () => {
 			config.evaluationContexts = ["production", "web"];
 			featureFlags.reloadFeatureFlags();
@@ -2224,5 +2240,89 @@ describe("bootstrap", () => {
 		featureFlags.reloadFeatureFlags();
 		await vi.runAllTimersAsync();
 		expect(featureFlags.getFeatureFlagValue("hero", { sendEvent: false })).toEqual("c");
+	});
+
+	/** What the last page's `/flags` answered, kept: a flag by the visitor's stored person among it. */
+	const keepLastAnswer = (client: TestClient) =>
+		client.kv.set({
+			$enabled_feature_flags: { hero: "a", "by-email": true },
+			$feature_flag_details: { hero: record("hero", "a"), "by-email": record("by-email", true) },
+		});
+
+	it("asks /flags behind a partial answer, which stands over what was kept until it answers", async () => {
+		const client = createFlagsClient({ distinctId: "visitor-1" });
+		keepLastAnswer(client);
+		respondWith(client, answer({ hero: "c", "by-email": false }));
+		// As a server deciding flags itself writes it: the flag that needs the stored person left out.
+		const featureFlags = setupFlags(
+			client,
+			createConfig({
+				bootstrap: { distinctId: "visitor-1", partial: true, response: answer({ hero: "b" }) },
+			}),
+		);
+		// At once, with no request: the server's answer, and the flag it left out as it was kept.
+		expect(featureFlags.getFeatureFlagValue("hero", { sendEvent: false })).toEqual("b");
+		expect(featureFlags.getFeatureFlagValue("by-email", { sendEvent: false })).toBe(true);
+		expect(requests(client).calls).toHaveLength(0);
+		// What was kept is not written over by it.
+		expect(client.kv.get("$enabled_feature_flags")).toEqual({ hero: "a", "by-email": true });
+
+		featureFlags.ensureFlagsLoaded();
+		await vi.runAllTimersAsync();
+		expect(requests(client).calls).toHaveLength(1);
+		expect(requests(client).calls[0]?.[0]).toBe("/flags/?v=3");
+		// The whole answer, laid over it.
+		expect(featureFlags.getFeatureFlagValue("hero", { sendEvent: false })).toEqual("c");
+		expect(featureFlags.getFeatureFlagValue("by-email", { sendEvent: false })).toBe(false);
+		expect(client.kv.get("$enabled_feature_flags")).toEqual({ hero: "c", "by-email": false });
+	});
+
+	it("keeps a partial answer where /flags then fails, rather than fall back to what is older", async () => {
+		const client = createFlagsClient({ distinctId: "visitor-1" });
+		keepLastAnswer(client);
+		client.sendRequest = vi.fn().mockResolvedValue({ statusCode: 0, error: new Error("blocked") });
+		const featureFlags = setupFlags(
+			client,
+			createConfig({
+				bootstrap: { distinctId: "visitor-1", partial: true, response: answer({ hero: "b" }) },
+			}),
+		);
+		featureFlags.ensureFlagsLoaded();
+		await vi.runAllTimersAsync();
+		expect(requests(client).calls.length).toBeGreaterThanOrEqual(1);
+		expect(featureFlags.getFeatureFlagValue("hero", { sendEvent: false })).toEqual("b");
+		expect(featureFlags.getFeatureFlagValue("by-email", { sendEvent: false })).toBe(true);
+	});
+
+	it("asks nothing behind a whole answer", async () => {
+		const client = createFlagsClient({ distinctId: "visitor-1" });
+		const featureFlags = setupFlags(
+			client,
+			createConfig({ bootstrap: { distinctId: "visitor-1", response: answer({ hero: "b" }) } }),
+		);
+		featureFlags.ensureFlagsLoaded();
+		await vi.runAllTimersAsync();
+		expect(requests(client).calls).toHaveLength(0);
+		expect(featureFlags.getFeatureFlagValue("hero", { sendEvent: false })).toEqual("b");
+	});
+
+	it("asks behind a whole answer for a visitor in groups, which the page's server did not know", async () => {
+		const client = createFlagsClient({ distinctId: "visitor-1", groups: { company: "acme" } });
+		respondWith(client, answer({ hero: "b", "for-acme": true }));
+		const featureFlags = setupFlags(
+			client,
+			createConfig({
+				bootstrap: {
+					distinctId: "visitor-1",
+					response: answer({ hero: "b", "for-acme": null }),
+				},
+			}),
+		);
+		expect(featureFlags.isFeatureEnabled("for-acme", { sendEvent: false })).toBe(false);
+		featureFlags.ensureFlagsLoaded();
+		await vi.runAllTimersAsync();
+		expect(requests(client).calls).toHaveLength(1);
+		expect(requests(client).calls[0]?.[1]).toMatchObject({ body: { groups: { company: "acme" } } });
+		expect(featureFlags.isFeatureEnabled("for-acme", { sendEvent: false })).toBe(true);
 	});
 });

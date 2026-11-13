@@ -40,6 +40,13 @@ describe("ploventRequest", () => {
 		expect(handled[0]).toMatchObject({ projectToken: "phc_test", nonce: "abc-123" });
 	});
 
+	it("tells a TanStack Start that asks to be told which response is the page's own", async () => {
+		await ploventRequest({ request, next });
+		const derive = handled[0]?.derive as (source: Response, derived: Response) => Response;
+		const derived = new Response("<html><head></head></html>");
+		expect(derive(new Response("<html></html>"), derived)).toBe(derived);
+	});
+
 	it("passes none where the context has none, or not a string", async () => {
 		await ploventRequest({ request, next });
 		await ploventRequest({ request, next, context: { nonce: 7 } });

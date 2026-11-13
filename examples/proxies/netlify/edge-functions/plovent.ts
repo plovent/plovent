@@ -9,6 +9,9 @@ export default async (request: Request, context: Context): Promise<Response> => 
 	if (!host || !secret)
 		return new Response("Set PLOVENT_HOST and PLOVENT_PROXY_SECRET", { status: 503 });
 	const url = new URL(request.url);
+	// A page served is the site's own server's to count, never a visitor's to send: not passed on.
+	if (url.pathname === "/_p/served")
+		return new Response("A page served is counted by the site's own server", { status: 403 });
 	const target = new URL(`/posthog${url.pathname.slice("/_p".length)}${url.search}`, host);
 	const { geo } = context;
 	const place = {
@@ -29,6 +32,10 @@ export default async (request: Request, context: Context): Promise<Response> => 
 		"x-nf-client-connection-ip",
 	])
 		headers.delete(name);
+	// A batch (/_p/i/v1/…) names its project in `Authorization` alone, a bearer: any other is the site's own.
+	const bearer = request.headers.get("authorization") ?? "";
+	if (url.pathname.startsWith("/_p/i/v1/") && /^bearer [\x21-\x7e]{1,64}$/i.test(bearer))
+		headers.set("authorization", bearer);
 	headers.set("x-plovent-proxy", secret);
 	headers.set("x-plovent-client-ip", context.ip);
 	headers.set("x-plovent-visitor", encodeURIComponent(JSON.stringify(place)));

@@ -10,6 +10,9 @@ export async function proxy(request: Request): Promise<Response> {
 	if (!PLOVENT_HOST || !PLOVENT_PROXY_SECRET)
 		return new Response("Set PLOVENT_HOST and PLOVENT_PROXY_SECRET", { status: 503 });
 	const url = new URL(request.url);
+	// A page served is the site's own server's to count, never a visitor's to send: not passed on.
+	if (url.pathname === "/_p/served")
+		return new Response("A page served is counted by the site's own server", { status: 403 });
 	const target = new URL(`/posthog${url.pathname.slice("/_p".length)}${url.search}`, PLOVENT_HOST);
 	const given = (name: string) => request.headers.get(name) || undefined;
 	const number = (name: string) => (given(name) ? Number(given(name)) : undefined);
@@ -28,6 +31,10 @@ export async function proxy(request: Request): Promise<Response> {
 	const headers = new Headers(request.headers);
 	for (const name of [...HOP, "cookie", "authorization", "x-forwarded-for", "x-real-ip"])
 		headers.delete(name);
+	// A batch (/_p/i/v1/…) names its project in `Authorization` alone, a bearer: any other is the site's own.
+	const bearer = given("authorization") ?? "";
+	if (url.pathname.startsWith("/_p/i/v1/") && /^bearer [\x21-\x7e]{1,64}$/i.test(bearer))
+		headers.set("authorization", bearer);
 	headers.set("x-plovent-proxy", PLOVENT_PROXY_SECRET);
 	headers.set("x-plovent-client-ip", given("x-real-ip") ?? "");
 	headers.set("x-plovent-visitor", encodeURIComponent(JSON.stringify(place)));

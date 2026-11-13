@@ -80,15 +80,16 @@ visitor who must be asked and has not said yes (below).
 
 - **Their answer**, from its cookie, `__ph_opt_in_out_<project token>`: `1`,
   `true` or `yes` a yes; `0`, `false` or `no` a no, as posthog-js reads it.
-  **Global Privacy Control** (`Sec-GPC: 1`) is a no, whatever the cookie says.
+  **Global Privacy Control** (`Sec-GPC: 1`) is a no, whatever the cookie says:
+  no one is named, and no cookie of theirs read.
 - **Whether they must be asked**, for one who has not answered, on a page's
-  first request: asked of the deployment for their country
-  (`consentRequirement`: remote config with `?country=`, from
-  `request.cf.country` or `CF-IPCountry`), as the project's settings decide.
-  Once a country an isolate, for as long as the answer says it may be kept
-  (5 minutes), and at most `consent.timeoutMs` (300 ms) while the page
-  renders. An answer for any other country than the visitor's, or none in
-  time, is taken as required: the visitor is then asked.
+  first request: decided here, for their country (`request.cf.country` or
+  `CF-IPCountry`), by the project's rule (`consentRequirement`), which its
+  remote config carries (`consent.rule`) and the Worker keeps per isolate
+  for as long as the deployment says it may be kept (5 minutes), had again
+  behind the pages. Nothing is waited for: before the rule is had, on a cold
+  isolate's first pages, the visitor is taken as one who must be asked, and
+  their browser decides.
 
 Their identity cookie is read only after a yes, or where no one need ask.
 The page is told what was decided, `__PLOVENT_BOOTSTRAP__.consent = {
@@ -145,7 +146,8 @@ Plovent reaches them. This helper gives Cloudflare random ids only, whose
 one link to a person is Plovent's:
 
 - **Never the distinct id**, which may be an email or the site's own user
-  id. `user.id` is the visitor's anonymous id: a random version 4 UUID the
+  id. `user.id` is the visitor's anonymous id: a random UUID (version 7; 4
+  from its first releases) the
   browser library made on their first visit, and again at each `reset()`
   and whenever a signed-in visitor is identified as someone else, merged
   into their person when they sign in. Not the device id, which a
@@ -167,12 +169,15 @@ one link to a person is Plovent's:
   3 days on the Free plan and 7 on Paid. From 2026-12-01, Free keeps logs
   7 days, and Paid may keep logs and traces longer, up to a year, where a
   site chooses it.
-- **Opting out.** `@plovent/browser` keeps consent in the page's storage,
-  which a server never sees, but on opting out it deletes its identity
-  cookie and stops its tracing headers, so its visitor is no one: no
-  attribute is set, and no flags are written into their page. posthog-js
-  keeps consent in localStorage too, and its cookie and tracing headers go
-  on after an opt-out. Only where it is set to keep consent in a cookie
+- **Opting out.** `@plovent/browser` keeps the visitor's answer in a
+  first-party cookie where it handles consent (`consent`, the default with
+  `@plovent/vite` and `@plovent/astro`), which the Worker reads (above), and
+  in the page's storage otherwise, which a server never sees. Either way,
+  on opting out it deletes its identity cookie and stops its tracing
+  headers, so its visitor is no one: no attribute is set, and no flags are
+  written into their page. posthog-js keeps consent in localStorage, and
+  its cookie and tracing headers go on after an opt-out. Only where it is
+  set to keep consent in a cookie
   (`opt_out_capturing_persistence_type: 'cookie'`, under the default name
   `__ph_opt_in_out_<project token>`) does the server see it, and then its
   visitor is no one too.
@@ -218,14 +223,23 @@ server libraries evaluate locally:
   page wants it, and again every 30 seconds (`LOCAL_FEED_TTL_MS`,
   posthog-node's polling interval), with its ETag; a page uses what is kept
   meanwhile, and never waits for a refresh. A cold isolate's first pages go
-  without while it is had, and their browsers ask.
+  without while it is had, and their browsers ask. So do the pages of a feed
+  kept five minutes past its 30 seconds (`LOCAL_FEED_STALE_MS`, as long as
+  the deployment answers its own copy of a project's flags stale): on a site
+  no one asked a page of for longer, or behind a deployment that would not
+  give the feed again, a flag rolled back since is not served from it, and
+  nothing is decided here until it is had again.
 - **The same answer as `/flags`.** The flags, their rollouts, experiments
   and a carried visit's buckets (`k` in the identity cookie, opened with the
   project's own key, which the feed gives) are decided by `/flags`' code, for
   the request the page would have sent, placed where the visitor is. A flag
   that needs the stored person, a cohort or a stored group, and every flag
   depending on one, is left out for the browser to ask: never a call per
-  page.
+  page from here. The page says so (`partial: true` in its bootstrap), so
+  the browser starts with what was decided, keeps what it held of the flags
+  left out, and asks `/flags` behind it, its answer laid over. A visitor in
+  groups, which the cookie does not name, is asked for by their browser the
+  same way.
 - **Where it cannot be read** — no binding nor token, a binding to the
   deployment's default entrypoint, a deployment without it, or
   `localFlags: false` — each page asks `/flags` while it renders, as below,
@@ -277,10 +291,11 @@ no Worker here, and the deployment is asked over the internet instead, said
 once (`bindingFetch`); deployed, a binding always has its Worker. Or add
 `global_fetch_strictly_public` to the site's compatibility flags.
 
-A framework that tracks which body is the page's own, as TanStack Start
-does, is told of the new one through `derive(page, response)`
-(`@plovent/vite/tanstack-start` passes TanStack's
-`transferResponseBodyOwnership`).
+A framework that tracks which body is the page's own and asks to be told of
+a new one is told through `derive(page, response)`: TanStack Start up to
+1.168 is (`@plovent/vite/tanstack-start` passes its
+`transferResponseBodyOwnership` where it has one); from 1.169 it tells by
+the page's body being read, and nothing is passed.
 
 ## Page views without the browser library
 
@@ -292,7 +307,8 @@ capture as well would be counted twice.
 
 - **`"beacon"`: each page reports its own view** to the first-party path's
   `/v` (`pageviewBeacon`), with `@plovent/browser/beacon`'s script, under a
-  kilobyte: its URL, referrer, title, time zone, screen and viewport. Every
+  kilobyte: its URL, referrer and title, and nothing it would read of the
+  device (no time zone, screen or viewport). Every
   view, a single-page app's own navigations, a page shown again from the
   back-forward cache and a prerendered page once shown among them, whether
   this Worker served the page or not, as a static page from the Worker's
@@ -341,9 +357,9 @@ capture as well would be counted twice.
   URL, host and path, and its title; the referrer and referring domain
   (`$direct` for none), the URL's campaign parameters and a search engine's
   keyword; the browser, its version, the system and device, from the user
-  agent; the language asked for first; the browser's time zone from a
-  beacon, else the one Cloudflare placed the visitor in; and, from a beacon,
-  the screen and viewport. `$lib` is `plovent-worker` for a page served,
+  agent; the language asked for first; and the time zone Cloudflare placed
+  the visitor in (the beacon sends none, nor a screen or viewport; one that
+  did, an older one, is still read). `$lib` is `plovent-worker` for a page served,
   `plovent-beacon` for a beacon's view, as the deployment names those it
   records. Not how far the page was scrolled, how long it was viewed, or the
   page before it.
@@ -388,9 +404,9 @@ replay reads them. `serverTiming: false` turns both off.
 | `flagsToken` | A token with `feature_flag:read`, for the local flags feed over the internet: `env`'s `PLOVENT_FLAGS_TOKEN` by default |
 | `localFlags` | Flags decided here from the local flags feed, where it can be read. Default `true`; `false` asks `/flags` for each page |
 | `waitUntil` | What keeps a refresh behind the pages alive: `cloudflare:workers`' `waitUntil` by default |
-| `consent` | `{ ask, timeoutMs }`: `"auto"` (the default) asks the deployment for the visitor's country, `"required"` and `"none"` decide without asking; `false` reads the identity cookie whatever the answer, but for a no |
+| `consent` | `{ ask }`: `"auto"` (the default) decides for the visitor's country by the project's rule, as kept, `"required"` and `"none"` decide without it; `false` reads the identity cookie whatever the answer, but for a no |
 | `derive` | Told of a page whose body writing the bootstrap replaced |
-| `firstParty` | Capture served at `/_p`, or `{ path }`, and passed on to the deployment: through `binding`, else over the internet with `proxySecret`. Default on where either is set; `false` turns it off. With neither, it answers 503, saying what to set |
+| `firstParty` | Capture served at `/_p`, or `{ path }`, and passed on to the deployment: through `binding`, else over the internet with `proxySecret`. Default on where either is set; `false` turns it off. With neither, it answers 503, saying what to set. The visitor's cookies and the site's own `Authorization` stay at the site; a batch's own goes on with it (`/_p/i/v1/…`: the project's public token as a bearer, which PostHog's Capture V1 names nowhere else) |
 | `proxySecret` | A proxy secret (`capture:proxy`), for capture over the internet where no binding reaches, with each visitor's address and place: `env`'s `PLOVENT_PROXY_SECRET` by default. The deployment is `host`, else `env`'s `PLOVENT_HOST` |
 | `pageviews` | Page views recorded here, each a cookieless `$pageview`, for pages that run no capture script (above): `"beacon"` as each page reports its own, `"requests"` (or `true`) as each is served; the beacon's own events recorded either way. Default off |
 | `servedPages` | Each page served counted at the deployment as a plain number by page, day and country, for everyone, a visitor who said no among them, with nothing of the visitor kept (`POST /posthog/served`, read back as `web_served`, API.md §5.46). `false` to count none. On unless set, where there is a way to the deployment. A site with no such Worker, a static one's, is counted by Cloudflare instead, where its project names the host |
