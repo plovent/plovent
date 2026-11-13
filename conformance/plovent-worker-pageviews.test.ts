@@ -169,8 +169,11 @@ describe("page views recorded by the site's own server", () => {
 		await until(() => deployed.events().length >= 2);
 		// Each page view's batch taken, and each page served counted, 204.
 		expect(deployed.answered.every((status) => status === 200 || status === 204)).toBe(true);
-		const [first, second] = deployed.events();
-		expect([first?.event, second?.event]).toEqual(["$pageview", "$pageview"]);
+		// By the page each is of: each is sent after its page's answer, so either may land first.
+		const landed = deployed.events();
+		expect(landed.map((event) => event.event)).toEqual(["$pageview", "$pageview"]);
+		const first = landed.find((event) => event.pathname === "/");
+		const second = landed.find((event) => event.pathname === "/pricing");
 		// The day's hash, never the sentinel, and the same visitor on both pages.
 		expect(first?.distinct_id).toMatch(/^cookieless_/u);
 		expect(second?.distinct_id).toBe(first?.distinct_id);

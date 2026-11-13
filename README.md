@@ -70,6 +70,7 @@ Five minutes is a design setting, not a guaranteed end-to-end upper bound. [ROAD
 | `packages/browser`       | Plovent's browser client: PostHog's Capture V1 client, ported, with the page, device and campaign context websites need; and, as extensions ported from posthog-js, error capture (`./errors`), feature flags (`./flags`, `/flags` v3, with a server's bootstrap) and session replay (`./replay`, rrweb's recorder loaded only once a session is recorded) |
 | `packages/vite`          | `@plovent/vite`, the Vite plugin for sites on Cloudflare, TanStack Start first: the client's source maps uploaded for error tracking and deleted, chunk ids and the release pinned in the client, and `@plovent/browser` started in every page with errors, flags and replay |
 | `packages/astro`         | `@plovent/astro`, the Astro integration (`astro add`): `@plovent/vite`'s plugin in Astro's build, the client started from a page script |
+| `packages/openfeature`   | `@plovent/openfeature`: experiments on flags another service keeps (API.md §5.18, `external`). `withExposures` around a Worker's Cloudflare Flagship binding, or `exposureHook` on an OpenFeature SDK, sends each split evaluation to Plovent as an exposure |
 | `apps/edge-self`         | Self-deploy Worker — your sites, your Cloudflare account                                                                                                                                                                                                                                                                                             |
 | `apps/site`              | The website: TanStack Start on a Worker. The landing page runs `@plovent/browser` live, answering its own requests in the page until there is a deployment, and shows each event's progress through the pipeline and into the dashboard demo. `pnpm --filter @plovent/site dev` |
 | `commercial/edge-hosted` | Hosted Worker — many tenants, metering in the request path. **Not Apache-2.0**                                                                                                                                                                                                                                                                       |
@@ -105,6 +106,7 @@ The core packages know nothing about how a tenant is identified or where its dat
 | Astro | `pnpm astro add @plovent/astro` | [packages/astro](packages/astro/README.md) |
 | Any other Vite site | `pnpm add -D @plovent/vite`, then `plovent()` in `vite.config.ts` | [packages/vite](packages/vite/README.md) |
 | Anything else | `@plovent/browser`'s one script tag | [packages/browser](packages/browser/README.md) |
+| A Worker whose flags are in Cloudflare Flagship, or any OpenFeature provider | `pnpm add @plovent/openfeature`, then `withExposures(env.FLAGS, …)` around the binding, or `exposureHook(…)` on the SDK: each split reaches Plovent as an exposure, for an experiment with `"external": true` | [packages/openfeature](packages/openfeature/README.md) |
 
 Each takes the deployment's URL and the project's public token
 (`PLOVENT_HOST`, `PLOVENT_PROJECT_TOKEN`), and a build uploads source maps
@@ -192,13 +194,16 @@ for identical data. See [query-lab/R2-LAYER.md](query-lab/R2-LAYER.md).
 `--jurisdiction eu` (or `us`, `fedramp`) where the deployment will have one,
 as none can be given one later. Capture sends each batch to the ingest queue,
 its exceptions ahead of the rest to the urgent one, whose dead letters the
-Worker keeps in the bucket and sends again hourly (API.md §4.8):
+Worker keeps in the bucket and sends again hourly (API.md §4.8); what it
+sends on to destinations goes through theirs, whose dead letters it keeps
+and queues again the same way (API.md §5.25):
 
 ```sh
 pnpm exec wrangler queues create my-plovent-ingest
 pnpm exec wrangler queues create my-plovent-ingest-urgent
 pnpm exec wrangler queues create my-plovent-ingest-dlq --message-retention-period-secs 1209600
 pnpm exec wrangler queues create my-plovent-destinations
+pnpm exec wrangler queues create my-plovent-destinations-dlq --message-retention-period-secs 1209600
 pnpm exec wrangler d1 create my-plovent-auth
 ```
 
@@ -372,6 +377,11 @@ and the backup of a bucket one binds.
   destination takes the channel's incoming-webhook URL.
 - **Cloudflare Access** as a way to sign in to the auth Worker:
   `node --experimental-strip-types scripts/setup-access.ts --allow-email you@example.com`.
+  While it is set up, an account Access has let in signs in through Access
+  alone (no password, passkey or emailed link), twelve hours a session, so
+  someone removed from Access is out when their session ends. If Access
+  breaks, turn it off in the auth Worker's config, or make a recovery link
+  with `ADMIN_TOKEN` (apps/auth/README.md, "Through Access alone").
 
 ## Develop
 
@@ -388,15 +398,16 @@ pnpm provision   # generate infra/ and print the wrangler commands
 ```
 
 **The site packages** (`@plovent/browser`, `@plovent/worker`,
-`@plovent/vite`, `@plovent/astro`) are published to npm under the `plovent`
-organisation by `pnpm release:sites` (`scripts/release-site-packages.ts`):
-each packed, its tarball checked and published, in that order, each after
-those it names; `--dry-run` does all but the upload. They name each other
-by exact version (`workspace:*`, packed), so a release moves all four
-together: bump each `version` and add to each `CHANGELOG.md` first, and a
-version npm has already is left as it is. To try an unreleased change
-in a site outside this repository, `pnpm pack:sites` packs the four into
-`.tarballs/`, and the site points pnpm's `overrides` in its
+`@plovent/vite`, `@plovent/astro`, `@plovent/openfeature`) are published to
+npm under the `plovent` organisation by `pnpm release:sites`
+(`scripts/release-site-packages.ts`): each packed, its tarball checked and
+published, in that order, each after those it names; `--dry-run` does all but
+the upload. The first four name each other by exact version (`workspace:*`,
+packed), so a release moves them together, and `@plovent/openfeature`, which
+names none of them, with them: bump each `version` and add to each
+`CHANGELOG.md` first, and a version npm has already is left as it is. To try
+an unreleased change in a site outside this repository, `pnpm pack:sites`
+packs the five into `.tarballs/`, and the site points pnpm's `overrides` in its
 `pnpm-workspace.yaml` at them, each Plovent package it installs by its
 tarball, as `"@plovent/browser": file:vendor/plovent-browser-0.1.0.tgz`.
 

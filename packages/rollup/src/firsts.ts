@@ -147,7 +147,7 @@ export function toFirstsRecord(row: Record<string, unknown>): FirstsRecord {
 	return row;
 }
 
-/** Sends in chunks a request can carry, one after another: a stream takes 5 MB/s. */
+/** Sends in chunks a request can carry (5 MB), one after another. */
 async function send(stream: FirstsStream, records: FirstsRecord[]): Promise<void> {
 	let chunk: FirstsRecord[] = [];
 	let bytes = 0;

@@ -3,8 +3,9 @@
  *
  * The stream is declared by `packages/schema`'s `EVENTS_SCHEMA`, and the sink
  * lands Parquet in R2 Data Catalog. Two platform limits shape this code:
- * **5 MB per ingest request** and **5 MB/s per stream**. A busy batch from a
- * chatty SDK can exceed the first, so records are chunked before sending.
+ * **5 MB per ingest request** and a rate per stream (5 MB/s when this was
+ * written; 1 GB/s since 2026-10-01). A busy batch from a chatty SDK can
+ * exceed the first, so records are chunked before sending.
  *
  * A single event can exceed it too: a big `$ai_generation` prompt, or a person
  * with large properties, whose snapshot every event carries. No retry can send
@@ -149,9 +150,10 @@ export class PipelinesSink implements EventSink {
 			sendable.push({ record, size, index });
 		}
 
-		// Sequential, not parallel: a stream is rate-limited to 5 MB/s, and firing
-		// every chunk at once is the reliable way to hit that ceiling. Throwing
-		// here surfaces as a 5xx and the SDK retries the batch.
+		// Sequential, not parallel: a stream is rate-limited (5 MB/s when this was
+		// written, 1 GB/s since 2026-10-01), and one chunk at a time holds one
+		// chunk's bytes at a time. Throwing here surfaces as a 5xx and the SDK
+		// retries the batch.
 		let landed = 0;
 		for (const chunk of chunkSized(sendable, this.maxChunkBytes)) {
 			try {

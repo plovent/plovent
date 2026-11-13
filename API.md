@@ -879,6 +879,7 @@ included and a 10 MB minimum per query (`packages/query/src/budget.ts`). So:
 | --- | --- | --- |
 | Body | 64 KB; 256 KiB for a hog function or an AI evaluation; about 1.1 MiB for a notebook's write | A hog function's code may be 100 KB, as PostHog's, and its inputs and their templates come with it; an evaluation's judge prompt or Hog code may be as long; a notebook holds 1 MiB of markdown, and a Durable Object's row is 2 MB **[built]** |
 | A kept document | 2,000,000 bytes as kept, less 16,000 where something is added to it after: a survey, an experiment, an evaluation, a scorer, a prompt's version, an import source, a batch export, a hog function, a flag, a cohort, an early access feature, the project's settings. A write that would pass it, however many writes made it so, is refused, 400 `limit_exceeded`, `attr` the field holding most of it and `detail` both sizes | What one row of a Durable Object holds, checked before the write rather than failing it; PostHog's Postgres keeps far larger, a deliberate difference **[built]** |
+| A person's properties, and a group's | 512 KB in all (524,288 bytes), as their JSON is kept and stamped on events, in UTF-8. An event whose `$set`, `$set_once` or `$unset` would take a person past it changes nothing of them: the person stays as the event before left them, the event is stored all the same, stamped with them so, and `person_properties_size_violation` is recorded (§4.7). The events around it in the batch are judged each by itself. A new person whose first event's properties are past it is made without them. A `$groupidentify` that would take its group past it leaves the group as it was. One who held more before there was a cap (a row took 2 MB) keeps it and takes no more: a change that leaves them no larger than they were is taken, so an `$unset`, or a `$set` of something shorter, shrinks them, and under the cap they grow to it as anyone | PostHog's cap on a person's properties, in total across them, an update past it rejected whole and its event ingested. A group's grow the same way, one `$group_set` at a time, so they are held to the same; a group's refusal is recorded nowhere, a difference **[built]** |
 | Text kept from elsewhere | 10,000 characters: what Basin SQL or Stripe said, in an import's or a view's job, an import table's `latest_error`, a view's `latest_error` and `suspended.reason`, their log lines and the exchange rates' last error, cut ending `... (truncated)`; an alert check's labels, dates and error, each cut ending `...` where the check would pass what its row holds; a view's string watermark, its key's first 1,000 | Such text can be any length, a breakdown's value too, and one row holds 2 MB; PostHog keeps it whole in Postgres, and cuts a function's log lines at 10,000 (`MAX_LOG_LENGTH`) **[built]** |
 | Series in a trend | 10 | **[built]** |
 | Funnel steps | 20 | **[built]** |
@@ -1677,9 +1678,12 @@ its newer list asks, as this one asks none an API key can hold.
   50 newest warnings, newest first. `details` are the type's fields, then
   its category, severity and step, as PostHog's producers write them.
 - **Two types for size**, both errors:
-  - `person_properties_size_violation`, PostHog's: a person's properties
-    that would pass what their object's row holds, 2 MB (§3.10), dropped
-    and the person kept as they were, or a new person made without them.
+  - `person_properties_size_violation`, PostHog's: an event's write that
+    would take a person's properties past 512 KB in all (§3.10), refused
+    whole, the person kept as they were and the event stored with them so;
+    or a new person made without their first event's; or a merge whose two
+    persons' together would pass it, the survivor keeping its own. Once for
+    a call to the person's object, however many of its events were refused.
     `distinctId` is the event's where the call has one, and absent where a
     write reached the person by id, after a merge.
   - `person_tally_size_violation`, Plovent's: a count for a person's
@@ -1824,6 +1828,18 @@ it.
   Each is also an ingestion warning in its project (§4.7). A problem while
   any are kept. Null without the ingest queue and bucket.
   **[built]**
+- **Dead messages of the destinations queue** (§5.25), kept in the bucket
+  under `destinations/dead/` to be queued again
+  (`apps/edge-self/src/destination-dead-letters.ts`): a problem while any
+  are kept, `dead_letters` with the subject `destinations`, its detail
+  saying how many, of which kinds, in how many batches, when the oldest
+  first died, and when the next is queued again. One problem under one
+  name however many are kept, so a notification policy tells of it once.
+  The hourly cron's work on them is the `cron:destination_dead_letters`
+  heartbeat, and `DEAD_LETTER_DAYS` is theirs as it is the dead batches',
+  counted from each one's first death. Not in the answer's `dead_letters`,
+  which is the ingest queue's. Looked for with the destinations queue and
+  the bucket **[built]**.
 - **`version`**, the Worker version that answered, from its version
   metadata binding: what `scripts/deploy.ts` checks a version by before it
   takes traffic. `GET /_plovent/version` says the same to anyone, `{"id"}`
@@ -1855,8 +1871,9 @@ it.
   `daily_job_unfinished`, `erasure_waiting`,
   `rows_dropped` (its subject the pipeline), `dropped_rows_unread` (the
   analytics API refused or did not answer), `dead_letters` (its subject
-  `ingest`), and `unreadable` (an object did not answer). Any makes the
-  deployment `unhealthy`.
+  `ingest`, or `destinations` for the destinations queue's), and
+  `unreadable` (an object did not answer). Any makes the deployment
+  `unhealthy`.
 - **Notices** say what is not broken, and leave it `ok`: `budget` (its
   subject a project and the share of its budget its month passed,
   `default 80%`), `budget_projected` (its subject a project on pace to
@@ -4243,8 +4260,12 @@ before consent they are captured cookieless, as every event is (§5.46);
 and `source_map_hosts`, Plovent's own, empty until set: the hosts error
 tracking fetches a script's source map from, each a host, such as
 `cdn.example.com`, or `*.` before a domain for the domain and every host
-under it, at most 50, each kept once in lower case; empty, for the site of
-the page each exception came from (§5.22). An agent may set it;
+under it, at most 50, each kept once in lower case. A map is fetched only
+from a host the project names as its own, one listed here or one its site
+is served on (its `cloudflare_hosts`); a project that names none fetches
+nothing, and resolves stacks from uploaded source maps alone (§5.22;
+before 2026-11-12, empty meant the site of the page each exception came
+from). An agent may set it;
 `source_map_hosts: ["https://cdn.example.com"]` is refused, a host not a URL. And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, how each guardrail is judged and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked; `consent_strict_countries`, Plovent's own, null until set: where counting without cookies before a yes is itself contested, null for Germany, `[]` for nowhere, or a list of country codes, upper case, which replaces it; and `consent_strict_counting`, Plovent's own, `pages` until set: how a visitor there is counted before a yes, each event on its own with no visitor or session (`pages`), or not at all (`none`). And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
 
 ```json
@@ -4506,6 +4527,7 @@ Both kinds take:
 | `multiple_variants` | One exposed to more than one variant: `exclude`d as `$multiple`, or counted in the `first_seen` | `exclude` |
 | `cookieless` | Plovent's: how the experiment treats cookieless visitors, those whose flag calls carry `$cookieless_mode` (§5.46). `control`: it held them in its control, and counts none of them; the verdict is the stable visitors', and the answer's `cookieless.held_out` how many visit days were held. `visit_days`: it split them by their daily id, each visitor's day one; a metric reached within a day — a conversion window of a day or less, or a retention in hours ending within one — counts them beside the stable visitors, each segment's own results in `cookieless.segments`; one spanning days leaves them out, `cookieless.left_out`. A visit a `$cookieless_carried` event says was carried over at a yes is counted as the identity it became, not as a visit day as well. Not with a group experiment (400) | the saved experiment's own, where the flag's experiment rule is one's, as its saved results ask it **[built]**; else none, flag calls counted as they come |
 | `rollout_misses_as` | Plovent's: one of `variants`, which those the flag's rollout missed are counted in, whatever it answered them (a reason or code of `rollout_miss`, `out_of_rollout_bound`, "Out of rollout bound", or "Rule … rollout miss"): a plain flag's rollout against its own misses, split by the same hash, as guardrails ask it (§5.45). With the flag's own exposure only | none: misses are no exposures, as in PostHog |
+| `rollout_misses_unmatched` | Plovent's: with `rollout_misses_as`, a call no rule matched (a reason or code of `no_rule_match`, `no_condition_match`, "No matching condition set" or "No rule matched") is counted in that variant too: where no rollout of the flag gives its misses the default, those it does not serve match no rule, whom a rollout passing its misses on (`on_rollout_miss: "continue"`) missed and whom a release to some never targeted. As guardrails ask it of such a flag (§5.45) | `false`: only a rollout's misses |
 | `filter_test_accounts` | The project's test accounts left out of the exposures (§5.16) | **`true`**, PostHog's experiments' default, whatever the project's `test_account_filters_default_checked` says; a saved experiment asks with its own |
 | `aggregation_group_type_index` | Groups of this type are exposed, in place of people | the flag's |
 | `timezone`, `dry_run`, `max_bytes`, `refresh` | §5.1 | |
@@ -5595,18 +5617,33 @@ and a column:
   `raw_id` is the hash of the raw frame it keeps, so none is kept under
   another frame's id.
 - **Only from the project's own hosts, within its hour [built]**, since
-  2026-10-16, where cymbal fetches any URL an event names: a project token
-  is public, and an `$exception` could otherwise have the Worker fetch
-  anything, 25 MB at a time, and keep it in R2.
-  - **Hosts**: those the project's `source_map_hosts` setting lists
-    (§5.16); else the site of the page the exception came from, by the
-    capture request's `Origin`, which a browser sets and a page cannot
-    change: its host and every host of the same registrable domain, the
-    Public Suffix List's, its private suffixes among them, so a page on
-    `www.example.com` reaches `cdn.example.com`, and `mine.pages.dev` does
-    not reach `theirs.pages.dev`. A third party's CDN is reached only where
-    it is listed; an exception sent from a server, with no `Origin`, reaches
-    none until the setting lists them. Every redirect is held the same way.
+  2026-10-16, where cymbal, which takes uploads too, fetches a map from any
+  public URL an event names: a project token is public, and an `$exception`
+  could otherwise have the Worker fetch anything, 25 MB at a time, and keep
+  it in R2.
+  - **Hosts**: a map is fetched only from a host the project names as its
+    own (since 2026-11-12): one its `source_map_hosts` setting lists
+    (§5.16), or one its site is served on, the deployment's
+    `cloudflare_hosts` for the project (`CLOUDFLARE_HOSTS` where it lists
+    no projects). A host served on is that host; `*.example.com` in the
+    setting names a domain's every host. A project that names none fetches
+    nothing: its stacks are resolved from the symbol sets uploaded to it
+    alone (`@plovent/vite` and `@plovent/astro` upload a build's maps and
+    delete them; posthog-cli uploads them), and a frame whose map would
+    have been fetched says why on the issue's page, as every refusal does,
+    `Not fetched: this project names no host of its own…`; nothing more is
+    alerted. The capture request's `Origin` narrows this and never widens
+    it: an exception from a page on a host that is not the project's
+    fetches nothing, and one from a server, with no `Origin`, is held to
+    the project's hosts alone. Every redirect is held the same way.
+  - **Changed 2026-11-12**: before, a project that listed no host fetched
+    from the site of the page the exception came from, by its `Origin`,
+    every host of its registrable domain. Anyone holding the public token
+    can send any `Origin`, so that named no one's hosts. A deployment that
+    relied on it keeps fetching by listing its scripts' hosts in
+    `source_map_hosts` (`PATCH /v0/project/settings`), or by naming the
+    site's hosts in its `cloudflare_hosts`; until it does, frames without
+    an uploaded map stay minified and say why.
   - **Budget**: `SOURCE_MAP_FETCHES_PER_HOUR` requests a project an hour, 100
     unless set, the probe for a map beside its script among them, and
     `SOURCE_MAP_BYTES_PER_HOUR` bytes, 250 MB unless set, ten of cymbal's
@@ -5616,10 +5653,10 @@ and a column:
   - What either holds back is said on the frame, `Not fetched: …`, kept in
     the location a few minutes, and tried again after: never kept as the
     set's failure, which would stand a day. It is kept for the project and
-    the page (`Origin`) it was held back for alone (since 2026-11-12), so a
-    request from elsewhere, or another project's, never holds back the
-    site's own. Uploading the maps with posthog-cli or `@plovent/vite`
-    needs neither.
+    the page (`Origin`) it was held back for alone (since 2026-11-12), and
+    the frame itself is kept nowhere, so a request from elsewhere, or
+    another project's, never holds back the site's own. Uploading the maps
+    with posthog-cli or `@plovent/vite` needs neither.
   - **A project's own**: what a Worker isolate keeps between batches, its
     parsed maps (ten minutes each, so one deleted or uploaded again stops
     resolving), resolved frames, releases and failures, is kept for its
@@ -5915,14 +5952,48 @@ CDP worker runs one:
   never let one past the limit. One held back is dropped, counted
   `rate_limited` (kind `failure`) and logged at `WARN`, naming the limit,
   the subject and the event, as PostHog's workflows log their rate limit.
-  Delivery stays at least once: a batch that fails after its runs is run
-  again, after a wait that doubles from 30 seconds (since 2026-11-12;
-  before, at once), so a receiver dedupes on what the event names (the
-  coding-agent report's `delivery_id`). A coding agent's template is the exception
-  (since 2026-11-09): each run that succeeds is marked in the object as it
-  is made, and one marked is not run again on such a retry, logged at
-  `INFO`; marks are kept 14 days, the longest a queue keeps a message. A
-  mark that cannot be written leaves that run at least once, as before.
+  Delivery stays at least once: a batch that fails is delivered again,
+  after a wait that doubles from 30 seconds (since 2026-11-12; before, at
+  once), so a receiver dedupes on what the event names (the coding-agent
+  report's `delivery_id`). What a batch sent is not sent again, though
+  (since 2026-11-12; before, only a coding agent's template, since
+  2026-11-09): where a batch fails after its runs, each run that succeeded
+  is marked in the object, and every later delivery of an invocation asks
+  before it runs, and marks each run as it is made; one marked is not run
+  again, logged at `INFO`. A coding agent's template is asked and marked on
+  its first delivery too, its start being a second session. Marks are kept
+  108 days, as long as a message can come back (dead letters, below). A
+  mark that cannot be written leaves that run at least once, as before: a
+  batch whose object could not be reached as it failed sends once more, and
+  marks then. A run that captured events which were not ingested is run
+  again for them.
+- **Dead letters** (since 2026-11-12; before, a message the queue gave up
+  on was dropped): the consumer tries a message six times over a quarter of
+  an hour, and Queues then moves it to the queue's dead-letter queue,
+  `<name>-destinations-dlq`, which the Worker consumes too
+  (`apps/edge-self/src/destination-dead-letters.ts`). Whatever it is — a
+  delivery, what matching counted, an issue's notice (§5.22), a Cloudflare
+  issue's read — it is kept whole in the bucket under `destinations/dead/`,
+  a project's that died together one object, and queued again by the
+  hourly cron: an hour after it died, then two, four, eight and sixteen
+  hours after it died again, then a day. By time, not by the Worker's
+  version; a run spends 1,000 subrequests at most, on the batches due
+  longest, and leaves the rest to the next. It is deleted
+  `DEAD_LETTER_DAYS` after it first died (28 unless set, §4.8), however
+  often it died again, and by the bucket's `destinations-dead` lifecycle
+  rule at 90 should the cron stop: `infra/provision.sh` puts it on, as the
+  installer does, and `infra/verify.sh` fails without it. A delivery queued
+  again is run once (the marks above). A notice queued again makes the
+  invocations it made before, each with the id its event's uuid, its
+  function and its mapping give it, so each runs once. One whose function
+  is since deleted or turned off is dropped, logged at `WARN` in that
+  function's log and counted `dropped` (kind `other`). Erasing a person
+  (§7.4) deletes their messages from every batch kept; one that dies after
+  their erasure is not kept, and none of theirs is queued again, the
+  erased asked both times. While any are kept the deployment is
+  `unhealthy`: `dead_letters`, its subject `destinations` (§4.8). Without
+  the bucket nothing keeps them: they wait in the dead-letter queue, tried
+  hourly, for its consumer's 100 retries, about four days.
 - **Inputs** are rendered from the function as it is now, secrets opened
   there; the code runs for 550 ms of Hog at most, five requests, 25 logs.
 - **`fetch`** is PostHog's: POST and JSON unless said, 3 s, no redirects
@@ -11365,8 +11436,23 @@ breaches puts the change back on its own.
     Workers, where a Cloudflare connection records them, §5.22): an
     experiment's variants against its control; a plain flag's rollout against
     those its rollout missed, the flag's previous state for them, split by
-    the same hash (`rollout_misses_as`, §5.18). On unless the project or the
-    object says;
+    the same hash (`rollout_misses_as`, §5.18). Its arms are its rules' own,
+    a survey's or an early access feature's flag as any other's: those a
+    rule serves, by the value it reports — a rollout's, a string's as a
+    boolean's, and a release's that is on — against those the flag does not
+    serve, told by each call's reason, never guessed from its value:
+    `rollout_miss`, where a rollout gives its misses the default, its own
+    misses and the only ones counted where there are any; else no rule
+    matching (`rollout_misses_unmatched`), where a call can pass every
+    rule: whom a rollout passing its misses on missed, whom a release to
+    some never targeted. A flag no rule of which serves anything, or one of
+    whose rules takes everyone while no rollout gives a miss the default —
+    released to all, or sampled at 100% — has no one not served to tell: its
+    check says so, and its watch is `unwatched`. An experiment's rule moved through its flag's
+    route (`…/flags/{key}/rollout`) is the experiment's change: recorded
+    with its `experiment_id`, watched as the experiment, and held by its
+    gate and its own increases' dwell, its launch among them. On unless the
+    project or the object says;
   - insight alerts the object names, whose firing began since the widening
     began: read from when the alert went from not firing to firing, kept
     with it whether or not any destination took a notification, so one
@@ -11454,7 +11540,15 @@ breaches puts the change back on its own.
   checked nothing; and none
   follows a rollback until a person changes the object (403
   `agent_guardrail_breached`); a project with approvals asks a person
-  instead, as for the policy's other refusals.
+  instead, as for the policy's other refusals. A widening its guardrails
+  could never watch is not a limited credential's to make (403
+  `agent_guardrail_unwatched`, asked of a person the same way): a plain
+  flag, made or widened or turned back on, whose exceptions have no arms
+  and for which no alert is named, where the deployment checks guardrails
+  and the project watches such widenings. So an agent is neither held on a
+  check that never answers nor let through unwatched: it gives the rule
+  misses that read as its own (`on_rollout_miss: "return_default"`), names
+  an alert, or asks a person.
 
 | Setting (`guardrails`, §5.16) | Default | What it is |
 | --- | --- | --- |
@@ -12190,12 +12284,20 @@ project actually do:
   them), and when it has left storage as this deployment keeps it: about
   eight days, and where it keeps the daily backup (`BACKUP`), its copies'
   days and one more after that, 30 at the default 21
-  (`facts.erasure`: `storage_days`, `backup_days`, null without one); and
+  (`facts.erasure`: `storage_days`, `backup_days`, null without one); that
+  a salted hash of the ids they were erased by is kept after, so that
+  restoring an older copy cannot bring their data back, and for how many
+  days (`tombstone_days`, §7.4: 8, or 30 with a backup of 21; null without
+  the erasure queue); and
   why visits counted without cookies have none to find. Where capture is
   behind the ingest queue, `unstored_events` joins `facts.retention`: the
   days at most an event the deployment could not store is kept to be
   tried again, as it arrived, its address with it (4 in the queue, 14 in
-  its dead-letter queue and `DEAD_LETTER_DAYS`, §4.8) **[built]**.
+  its dead-letter queue and `DEAD_LETTER_DAYS`, §4.8) **[built]**. Where
+  the project sends events on to a destination, `undelivered_events` joins
+  it too: the days at most one it could not send on is kept to be sent
+  again, as long, in the destinations queue, its dead-letter queue and
+  kept dead (§5.25) **[built]**.
 
 `json` gives `title`, `project` (`id`, `name`), `sections` — each an `id`
 (`controller` where said, `collected`, `consent`, `cookie`, `cookieless`
@@ -12960,7 +13062,7 @@ table at all.
 | `distinct_id` | string | As the SDK sent it |
 | `person_id` | string | The person the event belongs to **now**, merges applied |
 | `properties` | JSON text | Its properties as the SDK sent them: those kept in columns below put back |
-| `person_properties` | JSON text | The person's properties as of the event |
+| `person_properties` | JSON text | The person's properties as of the event, 512 KB at most (§3.10). Where one visitor's events in one batch would carry more than 4 MB of them between those that differ, the events past that carry the person as stored |
 | `session_id`, also `$session_id` | string | |
 | `window_id`, also `$window_id` | string | |
 | `elements_chain` | string | Autocapture, in PostHog's format: `$elements_chain`, or `$elements` as sent |
@@ -13326,6 +13428,23 @@ each issue's latest occurrence was.
   more than 21, and the backup bucket's lifecycle rule is what deletes them:
   Plovent deletes nothing there **[built]**.
 - Erasing again is harmless.
+- **After a restore.** A table rolled back or restored from the backup
+  (docs/recovery.md) holds again whoever was erased since. So an erasure
+  done leaves tombstones in the queue, and nothing else of the person:
+  SHA-256, over a random salt the queue made and keeps, of each person id
+  it erased by and of the rollup's and heatmaps' keys made from one, with
+  when it was done. They are kept as long as a restore could bring the rows
+  back, then deleted by the queue's alarm: 8 days, the tables' week of
+  snapshots and a day; with the daily backup, its copies' days and R2's day
+  besides, 30 at the default 21. About 80 bytes a hash and three a person
+  id: 0.7 KB for a person of three ids, 3.6 MB for a purge of 5,000.
+  `scripts/erase.py --reapply` reads them and deletes again, from every
+  table erasure reaches, each row whose own hash is one of them and that
+  arrived before its erasure was done, so a visitor who came back since
+  keeps theirs; it finds nothing where nothing was restored. They undo a
+  restore of the tables, not of a Durable Object: a `PERSON` pool restored
+  past an erasure is erased again by distinct id. The privacy notice says
+  the days (§5.46, `facts.erasure.tombstone_days`) **[built]**.
 - However many distinct ids a person has, or hours their events arrived in,
   the erasure is queued: the queue keeps each list in rows of its own rather
   than in the request's row, which holds 2 MB, and takes and hands out every
@@ -13377,6 +13496,16 @@ each issue's latest occurrence was.
   after. Where the marks can't be read, the consumer tries its batch again
   later rather than store it unchecked. Without `ERASURE_QUEUE`, nothing is
   marked **[built]**.
+- What the destinations queue gave up on of theirs, kept to be queued again
+  (§5.25), is deleted as the erasure runs: every kept message whose event
+  names one of their ids, as its distinct id, its `$anon_distinct_id` or
+  its `alias`; the answer's `dead_letters` counts them
+  (`destination_batches_changed`, `destination_batches_deleted`,
+  `destination_messages_removed`) beside the dead batches'. One still on
+  its queue then, which dies after, is not kept, and one the erasure's pass
+  did not reach is not queued again: the same marks are asked as a message
+  is kept and before it is queued again, and are kept as long for this.
+  Where they can't be read it waits **[built]**.
 
 **In the app** **[built]**, since 2026-11-10: a person's page (People, §9)
 offers erasure only to a person whose cap holds `person:write`, which only
@@ -13450,7 +13579,11 @@ too few ids, rows left in the files, or Spark failing part way — gives the
 claim back on `/release`, so the next run, at the job's hour or started
 here, takes its requests at once **[built]**. One that dies before it can,
 stopped at the job's 30 minutes say, leaves the claim to lapse after its
-six hours' lease. It erases every table there is: one a deployment never
+six hours' lease. `/tombstones`, under the same token, hands
+`scripts/erase.py --reapply` what done erasures left (§7.4), 10,000 a page:
+`{"after"}`, the `next` of the page before, answers `salt`, `tombstones`
+(each a `hash` and `at`, when its erasure was done) and `next`; hashes, and
+nothing that names anyone **[built]**. It erases every table there is: one a deployment never
 made, as the test deployment never made `person_distinct_ids` or
 `person_event_revenue`, is left out of the erasure and of its report, where
 a run that assumed it was there exited 1 and erased nobody, its claim held
@@ -13880,6 +14013,29 @@ failed has left Access out, so it is not kept.
       on. The link is not theirs to drop: Better Auth's
       `/api/auth/unlink-account` is not offered (404, since 2026-11-12), as
       unlinked they would be asked of Access no more at a refresh.
+    - **Through Access alone**, since 2026-11-12, while Access is set up
+      for the deployment. An account Access has let in signs in through
+      Access, and no other way: a password or a passkey it has, from before
+      Access first let it in, signs it in no more (403, once it has been
+      checked); none is added (no password set, replaced or changed, no
+      passkey registered: 403); no sign-in link is emailed it, answered as
+      an address with no account is; and its account page offers none.
+    - **Twelve hours a session**, since 2026-11-12: a session of such an
+      account ends twelve hours from its sign-in, never later for being
+      used, where any other account's lasts seven days from its last day of
+      use. Then the person goes back through Access, which is where a
+      removal takes effect. So someone removed from Access keeps a session
+      they have until its twelve hours end, and their assistants what they
+      were granted until its next refresh asks Access (above). A session
+      begun before the account was Access's, or before this rule, ends at
+      its twelve hours when it is next kept on.
+    - **The break-glass**, for an Access that is broken: whoever runs the
+      deployment turns Access off in the auth Worker's config, and each
+      account's own password and passkeys are its ways in again; or makes a
+      recovery link with `ADMIN_TOKEN`, which signs an account Access let
+      in once, for a session of twelve hours at most that adds no password
+      or passkey. An account Access never let in is as it was, and Access
+      is asked nothing more for any of this.
     - One-time PIN gives no name, so their email stands in.
   - `scripts/setup-access.ts` sets Access up for a self-hosted deployment:
     - It makes the application and a reusable policy of who may sign in
@@ -14015,7 +14171,12 @@ failed has left Access out, so it is not kept.
     person, sessions and grants are gone; one the API cannot answer for is
     refused for now and kept; and an account's person is asked of nothing. A
     token gives an account no scope it lacks, a token's person registers no
-    passkey, and no account is unlinked. The rate limits hold an
+    passkey, and no account is unlinked. An account Access let in is
+    refused its password and its passkey, adds neither, is emailed no link,
+    and its session ends at twelve hours however it is used, one begun
+    before among them; a recovery link lets it in once; an account Access
+    never let in is as it was, Access asked nothing; and with Access not
+    set up, its own ways in work. The rate limits hold an
     address to three sign-ins in ten seconds and ten registrations an hour,
     an IPv6 address by its /64, counted in D1, and leave a request without an
     address alone.
