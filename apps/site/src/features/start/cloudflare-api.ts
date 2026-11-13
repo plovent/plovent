@@ -657,6 +657,7 @@ export async function preflight(
 		parts.urgentQueue,
 		parts.ingestDeadLetters,
 		parts.queue,
+		parts.destinationsDeadLetters,
 	]) {
 		const queues = await api.get<{ queue_name: string }[]>(
 			`/queues?name=${encodeURIComponent(queue)}`,

@@ -300,15 +300,28 @@ async function consumeProject(
 		report.metrics.push({ functionId, kind, name, count: n, timestamp: now() });
 
 	const invocations: InvocationMessage[] = [];
-	for (const { body } of messages) {
+	/** Those the queue delivers again: what an earlier delivery sent of them is not sent twice. */
+	const again = new Set<InvocationMessage>();
+	for (const { body, attempts } of messages) {
 		const message = body as InvocationMessage | OutcomeMessage;
 		if (message.kind === "outcome") {
 			report.logs.push(...message.logs);
 			report.metrics.push(...message.metrics);
 		} else {
 			invocations.push(message);
+			if ((attempts ?? 1) > 1) again.add(message);
 		}
 	}
+	/**
+	 * What is asked of what was sent before it runs, and marked as it is sent:
+	 * a coding agent's alert, whose start would be a second session; one told
+	 * once, or kept dead and queued again; and any the queue delivers again.
+	 */
+	const runsOnce = (item: Prepared) =>
+		startsAgent(item) ||
+		item.message.once === true ||
+		item.message.replayed !== undefined ||
+		again.has(item.message);
 
 	const functions = new Map((await deps.functions(project)).map((fn) => [fn.id, fn]));
 	const loaded: Prepared[] = [];
@@ -325,10 +338,35 @@ async function consumeProject(
 			invocations: string[];
 		}
 	>();
+	const queued = new Set<string>();
 	for (const message of invocations) {
 		// Deleted or turned off since it was matched: nothing to run.
 		const fn = functions.get(message.function_id);
-		if (!fn) continue;
+		if (!fn) {
+			// Said of one kept dead and queued again, which waited hours or days to be run.
+			if (message.replayed) {
+				console.warn(
+					"a destination's dead message is dropped: its function is deleted or off",
+					project,
+					message.function_id,
+					message.id,
+				);
+				count(message.function_id, "other", "dropped");
+				report.logs.push({
+					functionId: message.function_id,
+					instanceId: message.id,
+					timestamp: now(),
+					level: "warn",
+					message:
+						"Kept after its retries ran out and queued again: its function has since been deleted or turned off, so it was not sent.",
+				});
+			}
+			continue;
+		}
+		// The same invocation twice in a batch (a notice handed on twice, a dead one queued again twice): run once.
+		const invocationKey = `${fn.id}\u0000${message.id}`;
+		if (queued.has(invocationKey)) continue;
+		queued.add(invocationKey);
 		let globals = message.globals;
 		if (!globals && message.spilled) {
 			const kept = await deps.spilled?.get(message.spilled);
@@ -422,13 +460,14 @@ async function consumeProject(
 		admittedRuns.push(item);
 	}
 
-	// A coding agent's alert sent before, in a batch the queue delivers again (its report
-	// failed after its runs): not sent again, for its start would be a second session.
-	const agents = admittedRuns.filter(startsAgent);
+	// Sent before, in a batch the queue delivers again (its report failed after its runs)
+	// or one kept dead and queued again: not sent again. A coding agent's alert is asked
+	// on its first delivery too, for its start would be a second session.
+	const once = admittedRuns.filter(runsOnce);
 	const resent = new Set<Prepared>();
-	if (agents.length > 0) {
-		const sent = await object.sent(agents.map(keyOf));
-		for (const [index, item] of agents.entries()) {
+	if (once.length > 0) {
+		const sent = await object.sent(once.map(keyOf));
+		for (const [index, item] of once.entries()) {
 			if (!sent[index]) continue;
 			resent.add(item);
 			report.logs.push({
@@ -436,7 +475,9 @@ async function consumeProject(
 				instanceId: item.message.id,
 				timestamp: now(),
 				level: "info",
-				message: "Sent before, so not sent again: the queue delivered its batch a second time.",
+				message: item.message.replayed
+					? "Sent before, so not sent again: it was kept after its retries ran out and queued again."
+					: "Sent before, so not sent again: the queue delivered its batch a second time.",
 			});
 		}
 	}
@@ -472,6 +513,9 @@ async function consumeProject(
 	for (const item of runs) count(item.fn.id, "other", "triggered");
 
 	const captured: CapturedEvent[] = [];
+	/** Runs that sent and were not marked as they did, and those of them that captured events. */
+	const unmarked: Prepared[] = [];
+	const capturing = new Set<Prepared>();
 	const executor: ExecutorDeps = {
 		fetch: deps.fetch,
 		...(deps.email ? { email: deps.email } : {}),
@@ -521,15 +565,21 @@ async function consumeProject(
 		}
 		// Marked as it is sent, not with the report: the report failing is what has the
 		// queue deliver the batch again. A mark that fails leaves the batch as before.
-		if (startsAgent(item) && result.finished && !result.error)
-			await object
-				.markSent([keyOf(item)])
-				.catch((error: unknown) =>
-					console.error(
-						"agent alert sent, not marked",
-						error instanceof Error ? error.message : error,
-					),
-				);
+		// A first delivery's other runs are marked only should the batch fail, below; and
+		// one that captured events once they are ingested, being run again for them if not.
+		if (result.finished && !result.error) {
+			if (result.capturedEvents.length > 0) capturing.add(item);
+			if (runsOnce(item) && !capturing.has(item))
+				await object
+					.markSent([keyOf(item)])
+					.catch((error: unknown) =>
+						console.error(
+							"invocation sent, not marked",
+							error instanceof Error ? error.message : error,
+						),
+					);
+			else unmarked.push(item);
+		}
 		report.logs.push(...logRows(fn.id, message.id, result.logs));
 		for (const metric of result.metrics)
 			count(fn.id, metric.metric_kind, metric.metric_name, metric.count);
@@ -543,9 +593,33 @@ async function consumeProject(
 		captured.push(...result.capturedEvents);
 	});
 
-	if (captured.length > 0 && deps.capture) await deps.capture(project, captured);
-	if (report.results.length > 0 || report.logs.length > 0 || report.metrics.length > 0)
-		await object.report(report);
+	const mark = (sent: Prepared[]) =>
+		sent.length === 0
+			? undefined
+			: object
+					.markSent(sent.map(keyOf))
+					.catch((failed: unknown) =>
+						console.error(
+							"invocations sent, not marked",
+							failed instanceof Error ? failed.message : failed,
+						),
+					);
+	let ingested = false;
+	try {
+		if (captured.length > 0 && deps.capture) await deps.capture(project, captured);
+		ingested = true;
+		// Those that waited for their events to be ingested, of what is marked as it is sent.
+		await mark(unmarked.filter(runsOnce));
+		if (report.results.length > 0 || report.logs.length > 0 || report.metrics.length > 0)
+			await object.report(report);
+	} catch (error) {
+		// The queue delivers the batch again for this: what it sent is marked first, so that
+		// delivery, which asks, does not send it twice. Not a run whose captured events were
+		// not ingested, which is run again for them; and unmarked where the object cannot be
+		// reached, which leaves those runs at least once, as before.
+		await mark(ingested ? unmarked : unmarked.filter((item) => !capturing.has(item)));
+		throw error;
+	}
 	for (const message of invocations) {
 		// One queued anew to wait for its diagnosis reads its event there again.
 		if (message.spilled && !deferred.has(message))

@@ -37,10 +37,12 @@ import {
 export const RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 /**
- * How long an invocation sent is remembered: the longest a queue keeps a
- * message (14 days), so no delivery of its batch again outlives the mark.
+ * How long an invocation sent is remembered: as long as its message can come
+ * back, so no delivery of it again outlives the mark. Its queue keeps a
+ * message 4 days and the dead-letter queue 14; then the deployment keeps it
+ * dead and queues it again for 90 days at most (`MAX_DEAD_LETTER_DAYS`).
  */
-export const SENT_KEPT_MS = 14 * 24 * HOUR_MS;
+export const SENT_KEPT_MS = (4 + 14 + 90) * 24 * HOUR_MS;
 const PRUNE_EVERY_MS = 24 * HOUR_MS;
 
 const SCHEMA = `

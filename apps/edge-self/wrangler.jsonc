@@ -166,8 +166,9 @@
     // "SHARE_RATE_LIMIT": 1200,
     // "SHARE_CLIENT_RATE_LIMIT": 120,
     // Error tracking fetches a script's source map from the project's own
-    // hosts only — its `source_map_hosts` setting, else the site of the page
-    // the exception came from — and at most SOURCE_MAP_FETCHES_PER_HOUR
+    // hosts only — its `source_map_hosts` setting and its `cloudflare_hosts`
+    // (PROJECTS, or CLOUDFLARE_HOSTS); a project naming neither fetches none,
+    // and resolves from uploaded maps — and at most SOURCE_MAP_FETCHES_PER_HOUR
     // requests and SOURCE_MAP_BYTES_PER_HOUR bytes a project an hour, kept in
     // USAGE: 100 and 250 MB unless set (API.md §5.22).
     // "SOURCE_MAP_FETCHES_PER_HOUR": 100,
@@ -235,7 +236,10 @@
     // "BACKUP_RETENTION_DAYS": 21,
     // How many days a batch the ingest queue gave up on is kept in the bucket
     // to be sent again, sent or not (dead-letters.ts): 28 unless set, 1 to 90.
-    // It holds visitors' events, IP addresses and user agents.
+    // It holds visitors' events, IP addresses and user agents. And as many,
+    // from when it first died, a message the destinations queue gave up on
+    // (destination-dead-letters.ts), which holds an event as it was to be
+    // sent on.
     // "DEAD_LETTER_DAYS": 28,
     // How often, in hours, each tally that flags' behavioural cohorts read is
     // made again from the events table, counting what the one before missed
@@ -477,8 +481,14 @@
   // Unbound, they go with the rest. Made once, as the ingest queue was:
   //   wrangler queues create plovent-test-ingest-urgent
   // Destinations (API.md §5.25): ingest queues each event a function's
-  // filters match; this Worker consumes the queue and runs them. Made once:
+  // filters match; this Worker consumes the queue and runs them. A message
+  // it could not run is tried again, the wait doubling from 30 s, 5 times
+  // (a quarter of an hour), then moved to the dead-letter queue, which this
+  // Worker consumes too: kept in the bucket under destinations/dead/ and
+  // queued again by the hourly cron (destination-dead-letters.ts). Made
+  // once, both with the --jurisdiction the Durable Objects have, if any:
   //   wrangler queues create plovent-test-destinations
+  //   wrangler queues create plovent-test-destinations-dlq --message-retention-period-secs 1209600
   // AI evaluations (API.md §5.43), parked unless PRODUCTS names
   // `evaluations`: ingest queues each generation an evaluation samples; this
   // Worker consumes the queue and judges them. A queue must exist before a
@@ -533,7 +543,17 @@
         "queue": "plovent-test-destinations",
         "max_batch_size": 100,
         "max_batch_timeout": 2,
-        "max_retries": 3,
+        "max_retries": 5,
+        "dead_letter_queue": "plovent-test-destinations-dlq",
+      },
+      // Its dead letters, kept in the bucket and queued again by the hourly
+      // cron (destination-dead-letters.ts); retried, backing off to an hour,
+      // where the bucket won't take one.
+      {
+        "queue": "plovent-test-destinations-dlq",
+        "max_batch_size": 100,
+        "max_batch_timeout": 5,
+        "max_retries": 100,
       },
       // PostHog's judge retry policy: three attempts in all, the consumer
       // choosing each delay (10 s doubling to 60 s, or a rate limit's own).

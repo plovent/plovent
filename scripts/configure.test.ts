@@ -128,7 +128,8 @@ describe("the examples", () => {
 			["shop-ingest", "shop-ingest-dlq"],
 			["shop-ingest-urgent", "shop-ingest-dlq"],
 			["shop-ingest-dlq", undefined],
-			["shop-destinations", undefined],
+			["shop-destinations", "shop-destinations-dlq"],
+			["shop-destinations-dlq", undefined],
 		]);
 		expect(shop.services).toEqual([{ binding: "AUTH", service: "shop-auth" }]);
 	});

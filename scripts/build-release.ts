@@ -280,6 +280,9 @@ async function main() {
 			// A batch the ingest queue gave up on: the hourly cron deletes it after DEAD_LETTER_DAYS,
 			// 28 unless set; this, the most that may be, should the cron stop.
 			{ id: "ingest-dead", prefix: "ingest/dead/", days: 90 }, // DEAD_PREFIX, MAX_DEAD_LETTER_DAYS
+			// What the destinations queue gave up on, kept to be queued again: the hourly cron deletes
+			// it DEAD_LETTER_DAYS after it first died; this, the most that may be, should the cron stop.
+			{ id: "destinations-dead", prefix: "destinations/dead/", days: 90 }, // DESTINATIONS_DEAD_PREFIX
 		],
 	};
 	firstRequired(release.tables);

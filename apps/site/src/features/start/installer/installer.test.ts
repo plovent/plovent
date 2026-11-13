@@ -491,9 +491,22 @@ function fakeCloudflare() {
 				made.queues.push(queue);
 				return ok(queue);
 			}
+		// As Cloudflare refuses it: a consumer naming dead letters' queue that isn't there.
+		const namesNoQueue = () =>
+			typeof json?.dead_letter_queue === "string" &&
+			!made.queues.some((one) => one.queue_name === json.dead_letter_queue);
+		if ((match = path.match(/^\/queues\/[^/]+\/consumers\/([^/]+)$/u)) && method === "PUT") {
+			const consumer = made.consumers.find((one) => one.consumer_id === match?.[1]);
+			if (!consumer) return no(404, "no consumer");
+			if (namesNoQueue()) return no(400, "The dead letter queue does not exist", 11003);
+			consumer.dead_letter_queue = json.dead_letter_queue as string | null;
+			consumer.settings = json.settings as Record<string, number>;
+			return ok({});
+		}
 		if ((match = path.match(/^\/queues\/([^/]+)\/consumers$/u)))
 			if (method === "GET") return ok(made.consumers.filter((one) => one.queue_id === match?.[1]));
 			else {
+				if (namesNoQueue()) return no(400, "The dead letter queue does not exist", 11003);
 				made.consumers.push({
 					consumer_id: id(),
 					queue_id: match[1] ?? "",
@@ -935,6 +948,7 @@ describe("an install, against a stand-in Cloudflare", () => {
 			["acme-ingest-urgent", "eu"],
 			["acme-ingest-dlq", "eu"],
 			["acme-destinations", "eu"],
+			["acme-destinations-dlq", "eu"],
 		]);
 		// Dead letters kept 14 days, the longest Queues keeps a message; the others as Queues keeps them.
 		expect(cloudflare.made.queues.map((one) => one.settings)).toEqual([
@@ -942,6 +956,7 @@ describe("an install, against a stand-in Cloudflare", () => {
 			undefined,
 			{ message_retention_period: 1_209_600 },
 			undefined,
+			{ message_retention_period: 1_209_600 },
 		]);
 		expect(vars.DATA_LOCATION).toBe(
 			"Western Europe for the tables (R2 location hint weur, best effort), and the EU for everything else (Cloudflare's eu jurisdiction for Durable Objects)",
@@ -992,13 +1007,43 @@ describe("an install, against a stand-in Cloudflare", () => {
 				dead_letter_queue: null,
 				settings: { batch_size: 100, max_retries: 100, max_wait_time_ms: 5000 },
 			},
+			// The destinations queue's dead letters first, then its own consumer, which names them.
+			{
+				queue: "acme-destinations-dlq",
+				script: "acme",
+				dead_letter_queue: null,
+				settings: { batch_size: 100, max_retries: 100, max_wait_time_ms: 5000 },
+			},
 			{
 				queue: "acme-destinations",
 				script: "acme",
-				dead_letter_queue: null,
-				settings: { batch_size: 100, max_retries: 3, max_wait_time_ms: 2000 },
+				dead_letter_queue: "acme-destinations-dlq",
+				settings: { batch_size: 100, max_retries: 5, max_wait_time_ms: 2000 },
 			},
 		]);
+		// Its dead letters' queue is made with the queues, before the Worker's first upload, and
+		// both consumers after it: Cloudflare refuses one naming a queue that isn't there.
+		const at = (which: (call: Call) => boolean) => cloudflare.calls.findIndex(which);
+		const queued = at(
+			(call) =>
+				call.method === "POST" &&
+				call.path === "/queues" &&
+				(call.body as { queue_name?: string }).queue_name === "acme-destinations-dlq",
+		);
+		const uploaded = at(
+			(call) => call.method === "PUT" && call.path.startsWith("/workers/scripts/acme?"),
+		);
+		const consumerOf = (queue: string) =>
+			at(
+				(call) =>
+					call.method === "POST" &&
+					call.path ===
+						`/queues/${cloudflare.made.queues.find((one) => one.queue_name === queue)?.queue_id}/consumers`,
+			);
+		expect(queued).toBeGreaterThan(-1);
+		expect(queued).toBeLessThan(uploaded);
+		expect(uploaded).toBeLessThan(consumerOf("acme-destinations-dlq"));
+		expect(consumerOf("acme-destinations-dlq")).toBeLessThan(consumerOf("acme-destinations"));
 		// The queue its capture sends to, bound by the name the install gave it.
 		expect(bindings.find((binding) => binding.name === "INGEST_QUEUE")?.queue_name).toBe(
 			"acme-ingest",
@@ -1106,8 +1151,9 @@ describe("an install, against a stand-in Cloudflare", () => {
 			"acme-ingest-urgent",
 			"acme-ingest-dlq",
 			"acme-destinations",
+			"acme-destinations-dlq",
 		]);
-		expect(cloudflare.made.consumers).toHaveLength(4);
+		expect(cloudflare.made.consumers).toHaveLength(5);
 	});
 
 	it("tries again where the release's files didn't answer", async () => {
@@ -1664,7 +1710,7 @@ describe("starting an install", () => {
 		expect(
 			await taken((cf) => cf.made.queues.push({ queue_id: "q", queue_name: "acme-destinations" })),
 		).toEqual(["queue"]);
-		for (const queue of ["acme-ingest", "acme-ingest-dlq"])
+		for (const queue of ["acme-ingest", "acme-ingest-dlq", "acme-destinations-dlq"])
 			expect(
 				await taken((cf) => cf.made.queues.push({ queue_id: "q", queue_name: queue })),
 			).toEqual(["queue"]);
@@ -2073,6 +2119,7 @@ describe("an install's own object", () => {
 			"acme-ingest-urgent",
 			"acme-ingest-dlq",
 			"acme-destinations",
+			"acme-destinations-dlq",
 		]);
 		expect([...cloudflare.made.buckets]).toEqual([]);
 	});
@@ -2317,9 +2364,11 @@ describe("uninstalling", () => {
 				`stream ${EVENTS.stream}`,
 				"queue consumer acme of acme-ingest",
 				"queue consumer acme of acme-destinations",
+				"queue consumer acme of acme-destinations-dlq",
 				"queue acme-ingest",
 				"queue acme-ingest-dlq",
 				"queue acme-destinations",
+				"queue acme-destinations-dlq",
 				"token acme-tables",
 				"token acme-updates",
 			]),
@@ -2378,6 +2427,7 @@ describe("uninstalling", () => {
 			"bucket",
 			"database",
 			"dead-letters",
+			"destinations-dead-letters",
 			"ingest-queue",
 			"queue",
 			"urgent-queue",
@@ -2714,6 +2764,122 @@ describe("an update, against a stand-in Cloudflare", () => {
 		expect(
 			cloudflare.made.consumers.filter((one) => one.queue_id === made?.queue_id),
 		).toMatchObject([{ script: "acme", settings: { batch_size: 25, max_wait_time_ms: 0 } }]);
+	});
+
+	it("gives a deployment made before the destinations queue had dead letters their queue, its consumers and its bucket rule", async () => {
+		const { cloudflare, clock } = await installed();
+		const { made } = cloudflare;
+		const idOf = (name: string) => made.queues.find((one) => one.queue_name === name)?.queue_id;
+		const consumerOf = (name: string) =>
+			made.consumers
+				.filter((one) => one.queue_id === idOf(name))
+				.map(({ script, dead_letter_queue, settings }) => ({
+					script,
+					dead_letter_queue,
+					settings,
+				}));
+		// As it was installed then: no such queue, its destinations retried three times and dropped,
+		// and no rule for what is kept of them in the bucket.
+		made.consumers.splice(
+			made.consumers.findIndex((one) => one.queue_id === idOf("acme-destinations-dlq")),
+			1,
+		);
+		made.queues.splice(
+			made.queues.findIndex((one) => one.queue_name === "acme-destinations-dlq"),
+			1,
+		);
+		const old = made.consumers.find((one) => one.queue_id === idOf("acme-destinations"));
+		Object.assign(old as object, {
+			dead_letter_queue: null,
+			settings: { batch_size: 100, max_retries: 3, max_wait_time_ms: 2000 },
+		});
+		const release: Release = {
+			...LATER,
+			expiry: [
+				...LATER.expiry,
+				{ id: "destinations-dead", prefix: "destinations/dead/", days: 90 },
+			],
+		};
+		const asItShouldBe = () => {
+			expect(made.queues.find((one) => one.queue_name === "acme-destinations-dlq")).toMatchObject({
+				jurisdiction: "eu",
+				settings: { message_retention_period: 1_209_600 },
+			});
+			expect(consumerOf("acme-destinations")).toEqual([
+				{
+					script: "acme",
+					dead_letter_queue: "acme-destinations-dlq",
+					settings: { batch_size: 100, max_retries: 5, max_wait_time_ms: 2000 },
+				},
+			]);
+			expect(consumerOf("acme-destinations-dlq")).toEqual([
+				{
+					script: "acme",
+					dead_letter_queue: null,
+					settings: { batch_size: 100, max_retries: 100, max_wait_time_ms: 5000 },
+				},
+			]);
+			expect(made.lifecycle.get("acme-events")).toContainEqual(
+				expect.objectContaining({
+					id: "destinations-dead",
+					conditions: { prefix: "destinations/dead/" },
+				}),
+			);
+			expect(made.queues.map((one) => one.queue_name).sort()).toEqual([
+				"acme-destinations",
+				"acme-destinations-dlq",
+				"acme-ingest",
+				"acme-ingest-dlq",
+				"acme-ingest-urgent",
+			]);
+			expect(made.consumers).toHaveLength(5);
+		};
+		// Stopped once as the queue's own consumer is set again, after its dead letters' was made.
+		cloudflare.refuse(/^\/queues\/[^/]+\/consumers\/[^/]+$/u, 403, { method: "PUT", times: 1 });
+		const state = beginUpdate(clock.now);
+		const before = cloudflare.calls.length;
+		await run(state, cloudflare, { clock, release });
+		expect(failure(installOf(state))?.id).toBe("workers");
+		// Never naming a queue that isn't there: as it was, with its dead letters' queue beside it.
+		expect(consumerOf("acme-destinations")).toMatchObject([{ dead_letter_queue: null }]);
+		expect(idOf("acme-destinations-dlq")).toBeDefined();
+		expect(carryOn(state, clock.now)).toBe(true);
+		await run(state, cloudflare, { clock, release });
+		expect(finished(installOf(state))).toBe(true);
+		asItShouldBe();
+		// The queue before either consumer, and its dead letters' consumer before it is named.
+		const calls = cloudflare.calls.slice(before);
+		const at = (which: (call: Call) => boolean) => calls.findIndex(which);
+		const queued = at(
+			(call) =>
+				call.method === "POST" &&
+				call.path === "/queues" &&
+				(call.body as { queue_name?: string }).queue_name === "acme-destinations-dlq",
+		);
+		const consumed = at(
+			(call) =>
+				call.method === "POST" &&
+				call.path === `/queues/${idOf("acme-destinations-dlq")}/consumers`,
+		);
+		const named = at(
+			(call) =>
+				call.method === "PUT" &&
+				call.path.startsWith(`/queues/${idOf("acme-destinations")}/consumers/`),
+		);
+		expect(queued).toBeGreaterThan(-1);
+		expect(queued).toBeLessThan(consumed);
+		expect(consumed).toBeLessThan(named);
+		// Run again, it finds all of it there: nothing made or set twice.
+		const again = cloudflare.calls.length;
+		const second = beginUpdate(clock.now);
+		await run(second, cloudflare, { clock, release });
+		expect(finished(installOf(second))).toBe(true);
+		asItShouldBe();
+		expect(
+			cloudflare.calls
+				.slice(again)
+				.filter((call) => /^\/queues(\/|$)/u.test(call.path) && call.method !== "GET"),
+		).toEqual([]);
 	});
 
 	it("refuses before changing anything where the account has no room for the new tables beside the old", async () => {

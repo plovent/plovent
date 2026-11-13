@@ -56,9 +56,10 @@ else
 fi
 
 echo
-echo "==> Ingest expiry"
-# What the ingest queue leaves in the bucket is deleted by the Worker's cron,
-# and by these rules should it stop. A bucket made before they were is without.
+echo "==> Ingest and destinations expiry"
+# What the ingest queue and the destinations queue leave in the bucket is
+# deleted by the Worker's cron, and by these rules should it stop. A bucket
+# made before they were is without.
 INGEST_RULES="$(npx wrangler r2 bucket lifecycle list "$BUCKET" 2>/dev/null || true)"
 if echo "$INGEST_RULES" | grep -q "ingest/spill/"; then
   echo "    ingest/spill/ expires"
@@ -72,6 +73,13 @@ if echo "$INGEST_RULES" | grep -q "ingest/dead/"; then
 else
   echo "    NOTHING EXPIRES ingest/dead/, which holds visitors' events as they arrived. Put the rule on:"
   echo "      npx wrangler r2 bucket lifecycle add $BUCKET ingest-dead ingest/dead/ --expire-days 90 --force"
+  fail=1
+fi
+if echo "$INGEST_RULES" | grep -q "destinations/dead/"; then
+  echo "    destinations/dead/ expires"
+else
+  echo "    NOTHING EXPIRES destinations/dead/, which holds visitors' events as they were to be sent on. Put the rule on:"
+  echo "      npx wrangler r2 bucket lifecycle add $BUCKET destinations-dead destinations/dead/ --expire-days 90 --force"
   fail=1
 fi
 

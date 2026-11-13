@@ -33,6 +33,26 @@ export interface InvocationMessage {
 	/** The globals, or where in R2 they wait when too big to queue. */
 	globals?: InvocationGlobals;
 	spilled?: string;
+	/**
+	 * Its id names what it is for, not this message: made again it has the
+	 * same id, so the consumer runs it once, asking what was sent before it
+	 * runs it and marking it as it is sent. A shard's issue notice, which its
+	 * queue may hand on twice.
+	 */
+	once?: true;
+	/** Where it was kept dead and queued again: run once as well, and said where its function is gone. */
+	replayed?: Replayed;
+}
+
+/**
+ * A message its queue gave up on, kept and queued again (the deployment's
+ * dead letters): how often, and when it first died, which its days are
+ * counted from however often it dies again.
+ */
+export interface Replayed {
+	count: number;
+	/** Epoch ms. */
+	first_dead_at: number;
 }
 
 /** What matching a batch counted and logged. */
@@ -122,13 +142,14 @@ export class MatchTally {
  * The invocations one event's globals make of these functions
  * (`buildHogFunctionInvocations`): each function's filters run against them,
  * and for one with mappings, each mapping's too; what the filters counted
- * and logged put in the tally.
+ * and logged put in the tally. Told `once`, each has the id its event,
+ * function and mapping give it, the same however often it is made.
  */
 export function invocationsOf(
 	project: string,
 	globals: InvocationGlobals,
 	functions: readonly StoredHogFunction[],
-	context: { siteUrl: string; now: number; uuid: () => string },
+	context: { siteUrl: string; now: number; uuid: () => string; once?: boolean },
 	tally: MatchTally,
 ): InvocationMessage[] {
 	const invocations: InvocationMessage[] = [];
@@ -154,9 +175,12 @@ export function invocationsOf(
 		const invocation = (mapping?: number): InvocationMessage => ({
 			kind: "invocation",
 			project,
-			id: context.uuid(),
+			id: context.once
+				? `${globals.event.uuid}:${fn.id}${mapping === undefined ? "" : `:${mapping}`}`
+				: context.uuid(),
 			function_id: fn.id,
 			...(mapping === undefined ? {} : { mapping }),
+			...(context.once ? { once: true as const } : {}),
 			globals: {
 				...globals,
 				source: {

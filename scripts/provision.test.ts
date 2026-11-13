@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { productsOf } from "../packages/schema/src/index.ts";
 import {
 	backupDaysOf,
+	DESTINATIONS_EXPIRY,
 	INGEST_EXPIRY,
 	locationOf,
 	provisionScript,
@@ -237,6 +238,54 @@ describe("the daily backup's bucket", () => {
 		expect(without.out).toContain(
 			"npx wrangler r2 bucket lifecycle add plovent-events ingest-dead ingest/dead/ --expire-days 90 --force",
 		);
+	});
+
+	it("gives it the rule that deletes what the destinations queue gave up on, as the installer does, checked by verify.sh", () => {
+		const script = provisionScript(null, null);
+		const worker = (file: string) =>
+			readFileSync(new URL(`../apps/edge-self/src/${file}`, import.meta.url), "utf8");
+		const release = readFileSync(new URL("./build-release.ts", import.meta.url), "utf8");
+		// The prefix as the Worker keeps them under, and the most days a dead one may be kept.
+		const dead = /export const DESTINATIONS_DEAD_PREFIX = "([^"]+)";/.exec(
+			worker("destination-dead-letters.ts"),
+		)?.[1];
+		const most = /export const MAX_DEAD_LETTER_DAYS = (\d+);/.exec(worker("dead-letters.ts"))?.[1];
+		expect(DESTINATIONS_EXPIRY).toEqual([
+			{ id: "destinations-dead", prefix: dead, days: Number(most) },
+		]);
+		const add =
+			"wrangler r2 bucket lifecycle add plovent-events destinations-dead destinations/dead/ --expire-days 90 --force";
+		expect(script).toContain(
+			'run npx wrangler r2 bucket lifecycle add "$BUCKET" destinations-dead destinations/dead/ --expire-days 90 --force',
+		);
+		expect(release).toContain(
+			'{ id: "destinations-dead", prefix: "destinations/dead/", days: 90 }',
+		);
+		// Asked of wrangler with the ingest queue's rules, before the catalog is enabled.
+		const plan = scripted({ "provision.sh": script })("provision.sh", ["--dry-run"], {});
+		expect(plan.out.indexOf("destinations-dead destinations/dead/")).toBeGreaterThan(
+			plan.out.indexOf("ingest-dead ingest/dead/"),
+		);
+		expect(plan.out.indexOf("destinations-dead destinations/dead/")).toBeLessThan(
+			plan.out.indexOf("r2 bucket catalog enable"),
+		);
+
+		const run = scripted({ "verify.sh": verifyScript(null) });
+		const ingest =
+			"name:    ingest-spill\\nprefix:  ingest/spill/\\nname:    ingest-dead\\nprefix:  ingest/dead/\\n";
+		const kept = run("verify.sh", [], {
+			LIFECYCLE: `${ingest}name:    destinations-dead\\nprefix:  destinations/dead/\\naction:  Expire objects after 90 days\\n`,
+		});
+		expect(kept.out).toContain("destinations/dead/ expires");
+		expect(kept.out).not.toContain("NOTHING EXPIRES");
+		// A bucket made before the rule was, the ingest queue's on it: said, with the command, and the check fails.
+		const without = run("verify.sh", [], { LIFECYCLE: ingest, CATALOG_TOKEN: "t" });
+		expect(without.status).toBe(1);
+		expect(without.out).toContain("ingest/dead/ expires");
+		expect(without.out).toContain(
+			"NOTHING EXPIRES destinations/dead/, which holds visitors' events as they were to be sent on.",
+		);
+		expect(without.out).toContain(`npx ${add}`);
 	});
 
 	it("has its expiry checked by verify.sh, which fails without it", () => {

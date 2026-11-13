@@ -230,7 +230,7 @@ export function matchInternalEvent(
 	project: string,
 	event: InternalEvent,
 	functions: readonly StoredHogFunction[],
-	context: { name: string; siteUrl: string; now: number; uuid: () => string },
+	context: { name: string; siteUrl: string; now: number; uuid: () => string; once?: boolean },
 ): { invocations: InvocationMessage[]; outcome: OutcomeMessage; matched: StoredHogFunction[] } {
 	const considered = functions.filter(
 		(fn) =>
@@ -269,20 +269,34 @@ export interface InternalEvents {
 	/**
 	 * The event handed to every running internal destination it matches: a
 	 * target per destination whose invocation the queue accepted; none where
-	 * nothing matched. Throws where the queue, or R2, refused.
+	 * nothing matched. Throws where the queue, or R2, refused. Told `once`,
+	 * for an event that may be handed here twice (a shard's notice its queue
+	 * delivers again), each invocation has the id the event's uuid gives it,
+	 * and the consumer runs it once (`InvocationMessage.once`).
 	 */
-	emit(project: string, event: InternalEvent): Promise<InternalEventTarget[]>;
+	emit(
+		project: string,
+		event: InternalEvent,
+		options?: { once?: boolean },
+	): Promise<InternalEventTarget[]>;
 }
 
 /** Internal events matched and queued for the destinations' consumer. */
 export function internalEvents(deps: InternalEventsDeps): InternalEvents {
 	const uuid = deps.uuid ?? (() => crypto.randomUUID());
 	return {
-		async emit(project, event) {
+		async emit(project, event, options) {
 			const now = deps.now?.() ?? Date.now();
 			const functions = (await deps.functions(project, now)) as StoredHogFunction[];
 			const { name, siteUrl } = deps.project(project);
-			const matched = matchInternalEvent(project, event, functions, { name, siteUrl, now, uuid });
+			const matched = matchInternalEvent(project, event, functions, {
+				name,
+				siteUrl,
+				now,
+				uuid,
+				// Only an event that names itself can be told once: its uuid is the id's first part.
+				...(options?.once && event.uuid ? { once: true } : {}),
+			});
 			// What the filters counted goes too, as ingest sends it, matched or not.
 			const { messages, queued } = await queueable(project, matched, deps.spill, now);
 			if (messages.length > 0) await sendAll(messages, deps.send);

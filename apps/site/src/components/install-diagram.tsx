@@ -29,6 +29,7 @@ export interface InstallParts {
 	urgentQueue: string;
 	ingestDeadLetters: string;
 	queue: string;
+	destinationsDeadLetters: string;
 	daily: string;
 	tablesToken: string;
 	analyticsToken: string;
@@ -173,10 +174,10 @@ export function InstallDiagram({ prefix, parts }: { prefix: string; parts: Insta
 				/>
 				<Node
 					icon={icon(PaperPlaneTiltIcon)}
-					kind="Queue"
-					name={parts.queue}
+					kind="Queues"
+					name={[parts.queue, parts.destinationsDeadLetters]}
 					prefix={prefix}
-					does="Sends alerts and webhooks"
+					does="Send alerts and webhooks; the second keeps any that fail"
 				/>
 				<Node
 					icon={icon(CubeIcon)}

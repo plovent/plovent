@@ -29,7 +29,7 @@ For a deployment named `my-plovent`, every name starts with it, so nothing else 
 
 - **Workers** `my-plovent`, which takes events and answers the API and MCP, and `my-plovent-auth`, which signs people in, both on your workers.dev.
 - **An R2 bucket** `my-plovent-events`, its tables kept as Iceberg in its catalog: in the EU or the US, near Asia-Pacific or Oceania, or near where you install from, as you chose.
-- **Queues** `my-plovent-ingest`, `my-plovent-ingest-urgent`, which a batch's exceptions go ahead on, and `my-plovent-ingest-dlq` for capture, and `my-plovent-destinations` for alerts.
+- **Queues** `my-plovent-ingest`, `my-plovent-ingest-urgent`, which a batch's exceptions go ahead on, and `my-plovent-ingest-dlq` for capture, and `my-plovent-destinations` for alerts, with `my-plovent-destinations-dlq` for those it gives up on.
 - **A D1 database** `my-plovent-auth`, for signing in.
 - **A stream for each of its ten tables**, `my_plovent_events_…` and the like, each with its sink and pipeline, written to its table every five minutes.
 - **The daily job**, the Container application `my-plovent-dailyjob`, which compacts the tables and carries out erasures.

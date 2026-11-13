@@ -33,7 +33,11 @@
  *
  * ## Consuming
  *
- * A consumer batch, up to 100 messages, is ingested all at once, sharing
+ * A consumer batch, up to 100 messages, is ingested all at once, where what
+ * its messages hold is within `SLICE_BYTES` between them, as nearly every
+ * batch is; one past it in slices, one after another (`slicesOf`), so that
+ * a batch of batches spilled to the bucket is never all read at once. Each
+ * is ingested sharing
  * what a batch can share: the deduplicator's answers, a copy still being
  * stored answered `held` so its message is tried again rather than stored
  * twice; the exceptions' links to their issues, one call a project
@@ -130,10 +134,14 @@ export interface Replayed {
 	version?: string;
 }
 
-/** A message on the ingest queue: a batch, or where one too big for a message was put. */
+/**
+ * A message on the ingest queue: a batch, or where one too big for a message
+ * was put, and how many bytes of JSON it is there (`bytes`; none on one sent
+ * before they were said).
+ */
 export type CaptureMessage = (
 	| ({ kind: "capture" } & Stored)
-	| { kind: "capture"; spilled: string }
+	| { kind: "capture"; spilled: string; bytes?: number }
 ) & { replayed?: Replayed };
 
 /** Where a batch too big for a message is kept until it is ingested: the deployment's bucket. */
@@ -230,11 +238,12 @@ export async function enqueue(
 	await Promise.all(
 		messagesOf(batch, limit).map(async (part) => {
 			const body: CaptureMessage = { kind: "capture", ...stored(part), ...again };
-			if (!spills || bytesOf(body) <= limit) return queue.send(body);
+			const bytes = bytesOf(body);
+			if (!spills || bytes <= limit) return queue.send(body);
 			const key = `${SPILL_PREFIX}${crypto.randomUUID()}.json`;
 			await spills.put(key, JSON.stringify(stored(part)));
 			try {
-				return await queue.send({ kind: "capture", spilled: key, ...again });
+				return await queue.send({ kind: "capture", spilled: key, bytes, ...again });
 			} catch (error) {
 				await spills.delete(key).catch(() => {});
 				throw error;
@@ -323,8 +332,57 @@ export async function batchOf(
 }
 
 /**
- * The ingest queue's consumer: a batch's messages ingested at once, each as
- * its request would have been, sharing the batch's deduplicator answers,
+ * The most a spilled batch is, for a message that does not say (`bytes`):
+ * one event of the largest request capture decodes, an AI batch's 14 MiB.
+ */
+export const SPILL_BYTES = 14 * 1024 * 1024;
+
+/**
+ * The most the messages ingested at once may hold between them, as their
+ * batches' JSON: 16 MiB. A batch is held several times over while it is
+ * ingested, its text, what that parses to, each event's properties as stored
+ * and its row as sent: measured, three to five times its JSON. So 16 MiB is
+ * half an isolate's 128 MB or so at the worst, beside the Worker itself. It
+ * is a hundred messages of the most one takes (`MESSAGE_BYTES`, 12 MB), so a
+ * batch with nothing spilled is never cut; and the largest spill there is
+ * (`SPILL_BYTES`), which is ingested alone.
+ */
+export const SLICE_BYTES = 16 * 1024 * 1024;
+
+/** What a message's batch may be, as JSON: a spilled one's own bytes, else the most a message takes. */
+const heldBy = (body: CaptureMessage): number =>
+	"spilled" in body ? (body.bytes ?? SPILL_BYTES) : MESSAGE_BYTES;
+
+/**
+ * A consumer batch's messages in the slices they are ingested in, in order:
+ * each holding at most `limit` bytes of batches between its messages, and a
+ * message past that by itself alone.
+ */
+export function slicesOf<M extends { body: CaptureMessage }>(
+	messages: readonly M[],
+	limit = SLICE_BYTES,
+): M[][] {
+	const slices: M[][] = [];
+	let slice: M[] = [];
+	let held = 0;
+	for (const message of messages) {
+		const bytes = heldBy(message.body);
+		if (slice.length > 0 && held + bytes > limit) {
+			slices.push(slice);
+			slice = [];
+			held = 0;
+		}
+		slice.push(message);
+		held += bytes;
+	}
+	if (slice.length > 0) slices.push(slice);
+	return slices;
+}
+
+/**
+ * The ingest queue's consumer: a batch's messages ingested at once, or in
+ * slices where they hold more than `SLICE_BYTES` between them, each as
+ * its request would have been, sharing the slice's deduplicator answers,
  * issue links, stream sends and person writes; each acknowledged once all
  * of it is taken, retried, backing off, where any went unsent or ingest
  * threw. `options` is ingest's outside a request (`ingestOptionsOf`), with
@@ -340,15 +398,8 @@ export async function consumeIngest(
 	dead?: DeadKeeper,
 	metrics?: MetricsDataset,
 ): Promise<void> {
-	const messages = [...batch.messages];
-	const people = new PersonGathering(options.deps.people, messages.length);
 	const counted = metrics ? new ProductMetrics() : null;
 	const sink = counted ? counted.tap(options.deps.sink) : options.deps.sink;
-	const shared: EdgeOptions = {
-		...options,
-		batch: {},
-		deps: { ...options.deps, sink: new SinkGathering(sink) },
-	};
 	const retry = (message: Message<CaptureMessage>) =>
 		message.retry({ delaySeconds: backoffOf(message.attempts) });
 	// Kept dead, then its spill deleted; where it can't be kept, moved on to the dead-letter queue.
@@ -370,8 +421,15 @@ export async function consumeIngest(
 	};
 	const lastTry = (message: Message<CaptureMessage>) =>
 		dead !== undefined && message.attempts > dead.retries;
-	await Promise.all(
-		messages.map(async (message, index) => {
+	// A slice's messages at once, sharing what a batch can share between them.
+	const ingestSlice = async (messages: readonly Message<CaptureMessage>[]): Promise<void> => {
+		const people = new PersonGathering(options.deps.people, messages.length);
+		const shared: EdgeOptions = {
+			...options,
+			batch: {},
+			deps: { ...options.deps, sink: new SinkGathering(sink) },
+		};
+		const ingestMessage = async (message: Message<CaptureMessage>, index: number) => {
 			let body: Stored | null = null;
 			try {
 				try {
@@ -429,7 +487,10 @@ export async function consumeIngest(
 			} finally {
 				people.done(index);
 			}
-		}),
-	);
+		};
+		await Promise.all(messages.map(ingestMessage));
+	};
+	// One slice after another, each done, and what it held let go, before the next is read.
+	for (const messages of slicesOf(batch.messages)) await ingestSlice(messages);
 	if (counted && metrics) counted.flush(metrics);
 }

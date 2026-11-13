@@ -17,10 +17,14 @@ import {
 	ingestQueuesOf,
 	isCaptureBatch,
 	type IngestQueueEnv,
+	MESSAGE_BYTES,
 	messagesOf,
+	SLICE_BYTES,
+	SPILL_BYTES,
 	SPILL_PREFIX,
 	type Spills,
 	type Stored,
+	slicesOf,
 	stored,
 	urgentOf,
 } from "./ingest-queue.ts";
@@ -216,6 +220,10 @@ describe("capture behind a queue: sending", () => {
 		const key = (spilled[0] as { spilled: string }).spilled;
 		expect(key.startsWith(SPILL_PREFIX)).toBe(true);
 		expect(spills.kept.has(key)).toBe(true);
+		// Its message says how much was put there, for the consumer to bound what it reads at once.
+		const said = (spilled[0] as { bytes?: number }).bytes ?? 0;
+		expect(said).toBeGreaterThan(200_000);
+		expect(Math.abs(said - (spills.kept.get(key)?.length ?? 0))).toBeLessThan(100);
 
 		// Consumed: read back, ingested whole, then deleted.
 		const ingest = options();
@@ -597,6 +605,77 @@ describe("capture behind a queue: consuming", () => {
 		await consumeIngest(batch, ingest.options);
 		expect(ingest.sends).toBe(1);
 		expect(ingest.stored).toHaveLength(6);
+	});
+
+	it("cuts a batch into slices by what its messages hold, in order, and never one with nothing spilled", () => {
+		const inline = () => ({ body: { kind: "capture", ...stored(captured(1)) } as CaptureMessage });
+		const spilled = (bytes?: number) => ({
+			body: {
+				kind: "capture",
+				spilled: "k",
+				...(bytes === undefined ? {} : { bytes }),
+			} as CaptureMessage,
+		});
+		// A hundred messages of the most one takes are within it: one slice, as before.
+		expect(100 * MESSAGE_BYTES).toBeLessThanOrEqual(SLICE_BYTES);
+		expect(slicesOf(Array.from({ length: 100 }, inline))).toHaveLength(1);
+		// Small spills ride with them; large ones fill a slice between a few.
+		const MB = 1024 * 1024;
+		const mixed = [
+			inline(),
+			spilled(1 * MB),
+			spilled(6 * MB),
+			spilled(6 * MB),
+			spilled(6 * MB),
+			inline(),
+		];
+		expect(slicesOf(mixed).map((slice) => slice.map((message) => mixed.indexOf(message)))).toEqual([
+			[0, 1, 2, 3],
+			[4, 5],
+		]);
+		// One past the bound is ingested alone; one sent before sizes were said, as the most a spill is.
+		expect(SPILL_BYTES).toBeLessThanOrEqual(SLICE_BYTES);
+		expect(
+			slicesOf([inline(), spilled(40 * MB), inline(), spilled(), spilled(), inline()]).map(
+				(slice) => slice.length,
+			),
+		).toEqual([1, 1, 2, 2]);
+		expect(slicesOf([])).toEqual([]);
+	});
+
+	it("reads no more spilled batches at once than a slice holds, each slice sent and let go before the next", async () => {
+		const ingest = options();
+		const spills = fakeSpills();
+		// Six spilled batches of 6 MiB each, as their messages say: two to a slice of 16.
+		const bodies: CaptureMessage[] = [];
+		for (let i = 0; i < 6; i++) {
+			spills.kept.set(`k${i}`, JSON.stringify(stored(captured(1, 0, `v${i}`, i))));
+			bodies.push({ kind: "capture", spilled: `k${i}`, bytes: 6 * 1024 * 1024 });
+		}
+		let reading = 0;
+		let most = 0;
+		const sendsAtRead: number[] = [];
+		const counting: Spills = {
+			...spills,
+			get: async (key) => {
+				most = Math.max(most, ++reading);
+				sendsAtRead.push(ingest.sends);
+				return spills.get(key);
+			},
+			delete: async (key) => {
+				reading--;
+				return spills.delete(key);
+			},
+		};
+		const { batch, fates } = fakeBatch(bodies);
+		await consumeIngest(batch, ingest.options, counting);
+		expect(fates).toEqual(Array.from({ length: 6 }, () => "ack"));
+		expect(most).toBe(2);
+		// A send a slice, and each slice read only once the one before was sent.
+		expect(ingest.sends).toBe(3);
+		expect(sendsAtRead).toEqual([0, 0, 1, 1, 2, 2]);
+		expect(ingest.stored).toHaveLength(6);
+		expect(spills.kept.size).toBe(0);
 	});
 
 	it("writes one distinct id once for all its messages, its steps in their order", async () => {

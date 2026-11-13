@@ -296,6 +296,26 @@ export const INGEST_EXPIRY = [
 	{ id: "ingest-dead", prefix: "ingest/dead/", days: 90 },
 ] as const;
 
+/**
+ * And what the destinations queue leaves there: the messages it gave up on,
+ * kept to be queued again, which the hourly cron deletes `DEAD_LETTER_DAYS`
+ * after each first died; this at the most that may be, should the cron stop
+ * (`DESTINATIONS_DEAD_PREFIX`, destination-dead-letters.ts). They hold
+ * visitors' events as they were to be sent on.
+ */
+export const DESTINATIONS_EXPIRY = [
+	{ id: "destinations-dead", prefix: "destinations/dead/", days: 90 },
+] as const;
+
+/** Every rule that deletes what a queue left in the tables' bucket, and what that is. */
+const QUEUE_EXPIRY = [
+	...INGEST_EXPIRY.map((rule) => ({ ...rule, holds: "visitors' events as they arrived" })),
+	...DESTINATIONS_EXPIRY.map((rule) => ({
+		...rule,
+		holds: "visitors' events as they were to be sent on",
+	})),
+];
+
 function arg(name: string, fallback: string): string {
 	const index = process.argv.indexOf(`--${name}`);
 	return index >= 0 ? (process.argv[index + 1] ?? fallback) : fallback;
@@ -537,9 +557,10 @@ ${Object.entries(RETENTION_DAYS)
 	.join("")}
 # What the ingest queue leaves in the bucket, visitors' events as they arrived:
 # an event too big for a queue message, kept until it is ingested, and a batch
-# the queue gave up on, kept to be sent again. The Worker deletes each; these
-# delete what it left, should its cron stop (API.md §4.8).
-${INGEST_EXPIRY.map(
+# the queue gave up on, kept to be sent again. And what the destinations queue
+# gave up on, kept to be queued again (API.md §5.25). The Worker deletes each;
+# these delete what it left, should its cron stop (API.md §4.8).
+${QUEUE_EXPIRY.map(
 	(rule) =>
 		`run npx wrangler r2 bucket lifecycle add "$BUCKET" ${rule.id} ${rule.prefix} --expire-days ${rule.days} --force\n`,
 ).join("")}
@@ -710,15 +731,16 @@ else
 fi
 
 echo
-echo "==> Ingest expiry"
-# What the ingest queue leaves in the bucket is deleted by the Worker's cron,
-# and by these rules should it stop. A bucket made before they were is without.
+echo "==> Ingest and destinations expiry"
+# What the ingest queue and the destinations queue leave in the bucket is
+# deleted by the Worker's cron, and by these rules should it stop. A bucket
+# made before they were is without.
 INGEST_RULES="$(npx wrangler r2 bucket lifecycle list "$BUCKET" 2>/dev/null || true)"
-${INGEST_EXPIRY.map(
+${QUEUE_EXPIRY.map(
 	(rule) => `if echo "$INGEST_RULES" | grep -q "${rule.prefix}"; then
   echo "    ${rule.prefix} expires"
 else
-  echo "    NOTHING EXPIRES ${rule.prefix}, which holds visitors' events as they arrived. Put the rule on:"
+  echo "    NOTHING EXPIRES ${rule.prefix}, which holds ${rule.holds}. Put the rule on:"
   echo "      npx wrangler r2 bucket lifecycle add $BUCKET ${rule.id} ${rule.prefix} --expire-days ${rule.days} --force"
   fail=1
 fi`,

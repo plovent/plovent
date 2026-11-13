@@ -49,6 +49,7 @@ import {
 	bucket,
 	checks,
 	consume,
+	consumeDestinations,
 	daily,
 	EDGE_SECRETS,
 	fillOf,
@@ -605,10 +606,9 @@ async function updateWorkers(context: StepContext) {
 		dead_letter_queue: null,
 		settings: { batch_size: 100, max_retries: 100, max_wait_time_ms: 5000 },
 	});
-	await consume(api, made.queueId, parts.worker, {
-		dead_letter_queue: null,
-		settings: { batch_size: 100, max_retries: 3, max_wait_time_ms: 2000 },
-	});
+	// A deployment made before the destinations queue had dead letters has their queue from
+	// `prepare`; its consumer is set here, and the queue's own set again to name it.
+	await consumeDestinations(context);
 	await schedule(context);
 	const tags = (await api.get<Script[]>("/workers/scripts")).find(
 		(one) => one.id === parts.worker,

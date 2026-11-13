@@ -132,6 +132,8 @@ export function partsOf(name: string) {
 		urgentQueue: `${name}-ingest-urgent`,
 		ingestDeadLetters: `${name}-ingest-dlq`,
 		queue: `${name}-destinations`,
+		/** What the destinations queue gave up on, kept to be queued again. */
+		destinationsDeadLetters: `${name}-destinations-dlq`,
 		daily: `${name}-daily`,
 		/** The daily job's container application, named as wrangler names it. */
 		application: `${name}-dailyjob`,
@@ -200,7 +202,7 @@ export function stepsOf(name: string): Omit<Step, "state">[] {
 		{
 			id: "queue",
 			label: "Queues and D1 database",
-			detail: `${parts.ingestQueue}, ${parts.urgentQueue} and ${parts.ingestDeadLetters} for capture, ${parts.queue} for alerts, ${parts.database} for signing in`,
+			detail: `${parts.ingestQueue}, ${parts.urgentQueue} and ${parts.ingestDeadLetters} for capture, ${parts.queue} for alerts and ${parts.destinationsDeadLetters} for those it gives up on, ${parts.database} for signing in`,
 		},
 		{
 			id: "tokens",

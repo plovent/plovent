@@ -6,9 +6,14 @@
  */
 
 import type { Event } from "@plovent/schema";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { type QueuedMessage, consume, retryDelaySeconds, testInvocation } from "./consumer.ts";
-import { type DestinationMessage, destinationDispatcher, matchEvents } from "./dispatch.ts";
+import {
+	type DestinationMessage,
+	type InvocationMessage,
+	destinationDispatcher,
+	matchEvents,
+} from "./dispatch.ts";
 import type { FilterContext } from "./filters.ts";
 import { saveHogFunction, type StoredHogFunction } from "./hogfunction.ts";
 import { MAX_LOG_LENGTH } from "./logs.ts";
@@ -442,6 +447,174 @@ describe("consuming the queue", () => {
 		const { acked } = await run(matched([fn]));
 		expect(fetched).toHaveLength(0);
 		expect(acked).toEqual([0, 1]);
+	});
+
+	/** `object`, its reports refused while `down.report` says. */
+	function flaky(object: SqlDestinations, down: { report: boolean }) {
+		return new Proxy(object, {
+			get(target, property) {
+				if (property === "report" && down.report) {
+					return async () => {
+						throw new Error("down");
+					};
+				}
+				const value = Reflect.get(target, property) as unknown;
+				return typeof value === "function"
+					? (value as (...args: unknown[]) => unknown).bind(target)
+					: value;
+			},
+		});
+	}
+
+	it("does not send twice what a batch sent before its report failed: marked then, and asked on the next delivery", async () => {
+		const fn = await destination(WEBHOOK);
+		const object = new SqlDestinations(nodeSql(), () => NOW);
+		const down = { report: true };
+		let fetches = 0;
+		const deps = {
+			functions: async () => [fn],
+			box: await secretBox(KEY),
+			destinations: () => flaky(object, down),
+			fetch: async () => {
+				fetches++;
+				return new Response("{}", { status: 200 });
+			},
+			now: () => NOW,
+		};
+		const messages = matched([fn]);
+		const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+		const first = queued(messages);
+		await consume(first.batch, deps);
+		quiet.mockRestore();
+		expect(fetches).toBe(1);
+		expect(first.acked).toEqual([]);
+		expect(first.retried).toEqual([0, 1]);
+
+		// The queue's second delivery, the object answering again: reported, not sent.
+		down.report = false;
+		const second = queued(messages, 2);
+		await consume(second.batch, deps);
+		expect(fetches).toBe(1);
+		expect(second.acked).toEqual([0, 1]);
+		expect(object.state.logs(fn.id, { limit: 50, after: 0 }).map((log) => log.message)).toContain(
+			"Sent before, so not sent again: the queue delivered its batch a second time.",
+		);
+
+		// One that never ran is run by the delivery that reaches it, and marked as it is sent.
+		const [later] = matched([fn]);
+		const redelivered = queued([{ ...(later as InvocationMessage), id: "never-ran" }], 3);
+		await consume(redelivered.batch, deps);
+		expect(fetches).toBe(2);
+		expect(object.state.sent([{ functionId: fn.id, invocationId: "never-ran" }])).toEqual([true]);
+	});
+
+	it("runs again a run whose captured events were not ingested, and not the others of its batch", async () => {
+		const sends = await destination(WEBHOOK);
+		const captures = await destination({
+			hog: "fetch(inputs.url, {'method': 'POST'}); postHogCapture({'event': 'sent on', 'distinct_id': event.distinct_id})",
+			inputs_schema: [{ key: "url", type: "string", label: "URL", required: true }],
+			inputs: { url: { value: "https://hooks.example.com/captures" } },
+		});
+		const object = new SqlDestinations(nodeSql(), () => NOW);
+		const fetched: string[] = [];
+		const ingested: unknown[] = [];
+		const down = { capture: true };
+		const deps = {
+			functions: async () => [sends, captures],
+			box: await secretBox(KEY),
+			destinations: () => object,
+			fetch: async (url: string) => {
+				fetched.push(url);
+				return new Response("{}", { status: 200 });
+			},
+			capture: async (_project: string, events: unknown[]) => {
+				if (down.capture) throw new Error("the sink is down");
+				ingested.push(...events);
+			},
+			now: () => NOW,
+		};
+		const messages = matched([sends, captures]);
+		const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+		const first = queued(messages);
+		await consume(first.batch, deps);
+		// Delivered again, still not ingested: the one that captured is sent again, for its events.
+		await consume(queued(messages, 2).batch, deps);
+		quiet.mockRestore();
+		expect(first.acked).toEqual([]);
+		expect(fetched.toSorted()).toEqual([
+			"https://hooks.example.com/$pageview",
+			"https://hooks.example.com/captures",
+			"https://hooks.example.com/captures",
+		]);
+		// Ingested on the third delivery, and marked then: a fourth sends nothing.
+		down.capture = false;
+		const third = queued(messages, 3);
+		await consume(third.batch, deps);
+		expect(third.acked).toEqual([0, 1, 2]);
+		expect(ingested).toHaveLength(1);
+		await consume(queued(messages, 4).batch, deps);
+		expect(fetched).toHaveLength(4);
+		expect(ingested).toHaveLength(1);
+	});
+
+	it("runs a message kept dead and queued again once, however often it comes back", async () => {
+		const fn = await destination(WEBHOOK);
+		const { object, fetched, run } = await setup([fn]);
+		const [invocation] = matched([fn]);
+		const replayed = (count: number): DestinationMessage => ({
+			...(invocation as InvocationMessage),
+			replayed: { count, first_dead_at: NOW - 3_600_000 },
+		});
+		expect((await run([replayed(1)])).acked).toEqual([0]);
+		expect(fetched).toHaveLength(1);
+		// Its batch died again after it was sent, and it is queued a second time.
+		expect((await run([replayed(2)])).acked).toEqual([0]);
+		expect(fetched).toHaveLength(1);
+		expect(object.state.logs(fn.id, { limit: 50, after: 0 }).map((log) => log.message)).toContain(
+			"Sent before, so not sent again: it was kept after its retries ran out and queued again.",
+		);
+		const totals = Object.fromEntries(
+			object.state.metrics(fn.id, { breakdownBy: "name" }).map((row) => [row.breakdown, row.count]),
+		);
+		expect(totals).toMatchObject({ triggered: 1, succeeded: 1 });
+	});
+
+	it("drops a message queued again whose function is deleted or off, and says so", async () => {
+		const fn = await destination(WEBHOOK);
+		const { object, fetched, run } = await setup([]);
+		const [invocation] = matched([fn]);
+		const quiet = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { acked } = await run([
+			{ ...(invocation as InvocationMessage), replayed: { count: 2, first_dead_at: NOW } },
+		]);
+		expect(quiet).toHaveBeenCalledWith(
+			"a destination's dead message is dropped: its function is deleted or off",
+			"p",
+			fn.id,
+			(invocation as InvocationMessage).id,
+		);
+		quiet.mockRestore();
+		expect(fetched).toHaveLength(0);
+		expect(acked).toEqual([0]);
+		expect(object.state.logs(fn.id, { limit: 50, after: 0 })).toMatchObject([
+			{
+				level: "WARN",
+				message:
+					"Kept after its retries ran out and queued again: its function has since been deleted or turned off, so it was not sent.",
+			},
+		]);
+		expect(
+			object.state.metrics(fn.id, { breakdownBy: "name" }).map((row) => [row.breakdown, row.count]),
+		).toEqual([["dropped", 1]]);
+	});
+
+	it("runs once an invocation its batch holds twice", async () => {
+		const fn = await destination(WEBHOOK);
+		const { fetched, run } = await setup([fn]);
+		const [invocation] = matched([fn]);
+		const { acked } = await run([invocation as InvocationMessage, invocation as InvocationMessage]);
+		expect(acked).toEqual([0, 1]);
+		expect(fetched).toHaveLength(1);
 	});
 
 	it("retries the project's messages when its object fails, after a wait that doubles", async () => {

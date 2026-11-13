@@ -176,6 +176,7 @@ describe("what an install makes", () => {
 			urgentQueue: "acme-analytics-ingest-urgent",
 			ingestDeadLetters: "acme-analytics-ingest-dlq",
 			queue: "acme-analytics-destinations",
+			destinationsDeadLetters: "acme-analytics-destinations-dlq",
 			daily: "acme-analytics-daily",
 			application: "acme-analytics-dailyjob",
 			tablesToken: "acme-analytics-tables",

@@ -40,10 +40,12 @@ function message(uuid: string) {
 describe("a shard's notices, handed on", () => {
 	it("each to the project's internal destinations, then acknowledged; one that failed tried again after a wait", async () => {
 		const heard: Array<{ project: string; event: InternalEvent }> = [];
+		const told: unknown[] = [];
 		const events: InternalEvents = {
-			emit: async (project, event) => {
+			emit: async (project, event, options) => {
 				if (event.uuid === "refused") throw new Error("Queue send failed");
 				heard.push({ project, event });
+				told.push(options);
 				return [];
 			},
 		};
@@ -52,6 +54,8 @@ describe("a shard's notices, handed on", () => {
 		await sendIssueNotices(events, [sent.message, refused.message]);
 		quiet.mockRestore();
 		expect(heard).toEqual([{ project: "shop", event: sent.message.body.event }]);
+		// Once: delivered again, or kept dead and queued again, it makes the same invocations.
+		expect(told).toEqual([{ once: true }]);
 		// Its first delivery: half a minute before its second, never at once.
 		expect([sent.said, refused.said]).toEqual([["ack"], ["retry 30"]]);
 	});

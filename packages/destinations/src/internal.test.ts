@@ -580,6 +580,55 @@ describe("emitting an internal event", () => {
 		]);
 	});
 
+	it("told once, makes the same invocations however often an event is handed on", async () => {
+		const fn = await saved({
+			name: "Signups: Webhook hooks.example.com",
+			hog: "fetch(inputs.url, {'method': 'POST', 'body': {'alert': event.properties.alert_name}})",
+			inputs_schema: [{ key: "url", type: "string", label: "URL", required: true }],
+			inputs: { url: { value: "https://hooks.example.com/alerts" } },
+			filters: { events: [{ id: INSIGHT_ALERT_FIRING, type: "events" }] },
+		});
+		const { events, sent } = emitter([fn]);
+		const notice = {
+			event: INSIGHT_ALERT_FIRING,
+			uuid: "0199a3c1-1111-7000-8000-000000000001",
+			properties: { alert_name: "Signups" },
+		};
+		await events.emit("p", notice, { once: true });
+		await events.emit("p", notice, { once: true });
+		const invocations = sent.flat().filter((message) => message.kind === "invocation");
+		expect(invocations).toMatchObject([
+			{ id: `${notice.uuid}:${fn.id}`, function_id: fn.id, once: true },
+			{ id: `${notice.uuid}:${fn.id}`, function_id: fn.id, once: true },
+		]);
+		// Not told so, or with nothing to name it by, each has an id of its own.
+		await events.emit("p", notice);
+		await events.emit("p", { event: notice.event, properties: notice.properties }, { once: true });
+		const plain = sent
+			.flat()
+			.filter((message) => message.kind === "invocation")
+			.slice(2);
+		expect(plain.map((message) => "once" in message)).toEqual([false, false]);
+		expect(new Set(plain.map((message) => message.id)).size).toBe(2);
+
+		// And the consumer runs the two that are one once.
+		const fetched: string[] = [];
+		const object = new SqlDestinations(nodeSql(), () => NOW);
+		const deps = {
+			functions: async () => [fn],
+			box: await secretBox(KEY),
+			destinations: () => object,
+			fetch: async (url: string) => {
+				fetched.push(url);
+				return new Response("{}", { status: 200 });
+			},
+			now: () => NOW,
+		};
+		await consume(batchOf([invocations[0] as DestinationMessage]), deps);
+		await consume(batchOf([invocations[1] as DestinationMessage]), deps);
+		expect(fetched).toEqual(["https://hooks.example.com/alerts"]);
+	});
+
 	it("is run by the consumer as any function is: a webhook sent the alert's breaches", async () => {
 		const fn = await saved({
 			name: "Signups: Webhook hooks.example.com",

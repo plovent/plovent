@@ -55,6 +55,12 @@ import { type ErasureDO, erasureStatus } from "@plovent/person";
 import { DAILY_JOB_NAME, type DailyJob, type DailyRun, RUN_CAP_MS } from "./daily-job.ts";
 import { DEAD_PREFIX, deadLetterDays, deadLettersOf, deadStoreOf } from "./dead-letters.ts";
 import {
+	DESTINATIONS_DEAD_PREFIX,
+	type DestinationDeadLetters,
+	destinationDeadLettersOf,
+	destinationDeadStoreOf,
+} from "./destination-dead-letters.ts";
+import {
 	errorName,
 	expectHeartbeat,
 	HEALTH_OBJECT,
@@ -556,6 +562,8 @@ export interface HealthSources {
 	erasures?: () => Promise<{ pending: number; oldest_pending_at: number | null } | null>;
 	dropped?: (from: number, to: number) => Promise<DroppedRows>;
 	deadLetters?: () => Promise<DeadLetters>;
+	/** What the destinations queue gave up on, kept to be queued again (destination-dead-letters.ts). */
+	destinationDeadLetters?: () => Promise<DestinationDeadLetters>;
 	budgets?: () => Promise<Budget[]>;
 	version?: { id: string; tag?: string | null; timestamp?: string | null };
 }
@@ -648,12 +656,13 @@ export async function healthOf(
 ): Promise<Health> {
 	const problems: HealthProblem[] = [];
 	const { dropped: drops } = sources;
-	const [beats, daily, erasures, dropped, dead, budgets] = await Promise.all([
+	const [beats, daily, erasures, dropped, dead, undelivered, budgets] = await Promise.all([
 		read("heartbeats", sources.heartbeats, problems),
 		read("daily_job", sources.dailyJob, problems),
 		read("erasures", sources.erasures, problems),
 		read("pipelines", drops && (() => drops(window.from, window.to)), problems),
 		read("dead_letters", sources.deadLetters, problems),
+		read("destination_dead_letters", sources.destinationDeadLetters, problems),
 		read("budgets", sources.budgets, problems),
 	]);
 	if (beats) problems.push(...lateProblems(beats, now));
@@ -733,6 +742,23 @@ export async function healthOf(
 			}; each deleted ${dead.days} days after it died`,
 		});
 	}
+	// One problem under one name while any is kept, however many: told of once, not each hour.
+	if (undelivered && undelivered.batches > 0) {
+		const { messages, batches, next_at: next } = undelivered;
+		problems.push({
+			code: "dead_letters",
+			subject: "destinations",
+			detail: `${messages}${undelivered.truncated ? "+" : ""} message${messages === 1 ? "" : "s"} the destinations queue gave up on (${Object.entries(
+				undelivered.by_kind,
+			)
+				.map(([kind, count]) => `${count} ${kind}`)
+				.join(", ")}), in ${batches} batch${batches === 1 ? "" : "es"}, the oldest first dead at ${
+				undelivered.oldest_at === null ? "an unknown time" : iso(undelivered.oldest_at)
+			}, kept under ${DESTINATIONS_DEAD_PREFIX}: queued again by the hourly cron, the next ${
+				next === null || next <= now ? "at its next run" : `from ${iso(next)}`
+			}, each run once, and deleted ${undelivered.days} days after it first died`,
+		});
+	}
 	// Told, not failing: a budget passed leaves the deployment `ok`.
 	const notices = (budgets ?? []).flatMap((use) => budgetNotices(use).map(({ notice }) => notice));
 	return {
@@ -773,6 +799,8 @@ export interface HealthBindings {
 	CF_VERSION_METADATA?: WorkerVersionMetadata;
 	/** The ingest queue and the bucket its dead batches are kept in: both, or none are looked for. */
 	INGEST_QUEUE?: unknown;
+	/** The destinations queue, whose dead messages the same bucket keeps: as the ingest queue's. */
+	DESTINATIONS_QUEUE?: unknown;
 	TABLES?: R2Bucket;
 	/** How many days a dead batch is kept: 28 unless set, at most 90 (`deadLetterDays`). */
 	DEAD_LETTER_DAYS?: string | number;
@@ -794,6 +822,15 @@ export function healthSources(
 						deadLettersOf(
 							deadStoreOf(env.TABLES as R2Bucket),
 							CF_VERSION_METADATA?.id ?? null,
+							deadLetterDays(env.DEAD_LETTER_DAYS),
+						),
+				}
+			: {}),
+		...(env.DESTINATIONS_QUEUE && env.TABLES
+			? {
+					destinationDeadLetters: async () =>
+						destinationDeadLettersOf(
+							destinationDeadStoreOf(env.TABLES as R2Bucket),
 							deadLetterDays(env.DEAD_LETTER_DAYS),
 						),
 				}

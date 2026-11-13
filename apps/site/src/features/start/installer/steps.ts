@@ -47,8 +47,9 @@ export interface Made {
 	/** The urgent queue, a batch's exceptions ahead of the rest (the urgent errors path's G4). */
 	urgentQueueId?: string;
 	deadLettersId?: string;
-	/** The destinations queue. */
+	/** The destinations queue, and its dead-letter queue. */
 	queueId?: string;
+	destinationsDeadLettersId?: string;
 	databaseId?: string;
 	/** auth's migrations applied, by name. */
 	migrated?: string[];
@@ -69,6 +70,7 @@ export interface Made {
 		| "urgent-queue"
 		| "dead-letters"
 		| "queue"
+		| "destinations-dead-letters"
 		| "database"
 	)[];
 	/** Why it couldn't tag them, where it couldn't: it goes on without. */
@@ -293,6 +295,16 @@ export async function queue(context: StepContext) {
 		made.queueId = await queueNamed(api, parts.queue, install.location);
 		await save();
 	}
+	// What the destinations queue gave up on, kept its 14 days as ingest's are, where its queue is.
+	if (!made.destinationsDeadLettersId) {
+		made.destinationsDeadLettersId = await queueNamed(
+			api,
+			parts.destinationsDeadLetters,
+			install.location,
+			{ message_retention_period: DEAD_LETTERS_KEPT_S },
+		);
+		await save();
+	}
 	if (!made.databaseId) {
 		const found = await api.get<{ uuid: string; name: string }[]>(
 			`/d1/database?name=${encodeURIComponent(parts.database)}`,
@@ -347,6 +359,8 @@ export async function queue(context: StepContext) {
 	if (made.urgentQueueId) await tag(context, "urgent-queue", queueTagged(made.urgentQueueId));
 	if (made.deadLettersId) await tag(context, "dead-letters", queueTagged(made.deadLettersId));
 	if (made.queueId) await tag(context, "queue", queueTagged(made.queueId));
+	if (made.destinationsDeadLettersId)
+		await tag(context, "destinations-dead-letters", queueTagged(made.destinationsDeadLettersId));
 	if (made.databaseId && !made.kept?.database)
 		await tag(context, "database", databaseTagged(made.databaseId));
 }
@@ -883,7 +897,6 @@ export async function schedule({ api, install, release }: StepContext) {
 	);
 }
 
-/** Registers a Worker as a queue's consumer, where it isn't already. */
 /**
  * The urgent queue's consumer, as its wrangler config says: 25 at a time,
  * delivered without waiting to fill, retried as the ingest queue's are, into
@@ -894,6 +907,12 @@ export const URGENT_CONSUMER = (parts: { ingestDeadLetters: string }) => ({
 	settings: { batch_size: 25, max_retries: 20, max_wait_time_ms: 0 },
 });
 
+/**
+ * Registers a Worker as a queue's consumer, where it isn't already. One
+ * there is left as it was set, unless `reset`: then one whose dead letters
+ * or retries differ from `options` is set as they say, as a deployment made
+ * before a release changed them needs.
+ */
 export async function consume(
 	api: Rest,
 	queueId: string | undefined,
@@ -902,17 +921,66 @@ export async function consume(
 		dead_letter_queue: string | null;
 		settings: { batch_size: number; max_retries: number; max_wait_time_ms: number };
 	},
+	reset = false,
 ) {
 	if (!queueId) throw new Error("Its queues aren't made yet");
-	const consumers = await api.get<{ consumer_id: string; script?: string; script_name?: string }[]>(
-		`/queues/${queueId}/consumers`,
+	const consumers = await api.get<
+		{
+			consumer_id: string;
+			script?: string;
+			script_name?: string;
+			dead_letter_queue?: string | null;
+			settings?: Partial<Record<keyof typeof options.settings, number>>;
+		}[]
+	>(`/queues/${queueId}/consumers`);
+	const body = { type: "worker", script_name: script, ...options };
+	const mine = consumers.find((one) => (one.script ?? one.script_name) === script);
+	if (!mine) await api.post(`/queues/${queueId}/consumers`, body);
+	else if (
+		reset &&
+		((mine.dead_letter_queue ?? null) !== options.dead_letter_queue ||
+			Object.entries(options.settings).some(
+				([setting, value]) => mine.settings?.[setting as keyof typeof options.settings] !== value,
+			))
+	)
+		await api.put(`/queues/${queueId}/consumers/${mine.consumer_id}`, body);
+}
+
+/**
+ * The destinations queue's consumers, as its wrangler config says: its dead
+ * letters' first, which the Worker keeps in the bucket and the hourly cron
+ * queues again (destination-dead-letters.ts), then its own, retried five
+ * times and naming them, so it never names a queue that takes nothing, or
+ * isn't there: Cloudflare refuses a consumer one that isn't. The dead-letter
+ * queue is `queue`'s to make; where the queues were made before it was, it
+ * is made here. A deployment's consumer from before it, retried three times
+ * with no dead letters, is set again.
+ */
+export async function consumeDestinations({ api, install, made, save }: StepContext) {
+	const parts = partsOf(install.name);
+	if (!made.destinationsDeadLettersId) {
+		made.destinationsDeadLettersId = await queueNamed(
+			api,
+			parts.destinationsDeadLetters,
+			install.location,
+			{ message_retention_period: DEAD_LETTERS_KEPT_S },
+		);
+		await save();
+	}
+	await consume(api, made.destinationsDeadLettersId, parts.worker, {
+		dead_letter_queue: null,
+		settings: { batch_size: 100, max_retries: 100, max_wait_time_ms: 5000 },
+	});
+	await consume(
+		api,
+		made.queueId,
+		parts.worker,
+		{
+			dead_letter_queue: parts.destinationsDeadLetters,
+			settings: { batch_size: 100, max_retries: 5, max_wait_time_ms: 2000 },
+		},
+		true,
 	);
-	if (!consumers.some((one) => (one.script ?? one.script_name) === script))
-		await api.post(`/queues/${queueId}/consumers`, {
-			type: "worker",
-			script_name: script,
-			...options,
-		});
 }
 
 async function workers(context: StepContext) {
@@ -1003,10 +1071,7 @@ async function workers(context: StepContext) {
 		await save();
 	}
 	if (!made.consumer) {
-		await consume(api, made.queueId, parts.worker, {
-			dead_letter_queue: null,
-			settings: { batch_size: 100, max_retries: 3, max_wait_time_ms: 2000 },
-		});
+		await consumeDestinations(context);
 		made.consumer = true;
 		await save();
 	}

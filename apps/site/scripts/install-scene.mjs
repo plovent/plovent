@@ -109,8 +109,8 @@ const PIECES = [
 		h: 4,
 		icon: "queues",
 		label: "below",
-		// Capture's queue, the urgent one beside it, their dead letters and the destinations'.
-		names: 4,
+		// Capture's queue, the urgent one beside it, their dead letters, the destinations' and its dead letters.
+		names: 5,
 	},
 	{ id: "auth", kind: "box", i: 1.4, f: 1.1, w: 12, d: 12, h: 5, icon: "workers", label: "below" },
 	{ id: "database", kind: "cylinder", i: 1.4, f: 0.58, r: 4.6, h: 4, icon: "d1", label: null },

@@ -209,6 +209,7 @@ import {
 	personById,
 	rehideTick,
 	requestErasure,
+	tombstoneDays,
 	seedTally,
 	setCohortMembership,
 } from "@plovent/person";
@@ -361,6 +362,14 @@ import {
 	replayDeadLetters,
 	scrubDeadLetters,
 } from "./dead-letters.ts";
+import {
+	consumeDestinationDeadLetters,
+	type DestinationBurial,
+	DESTINATIONS_DEAD_LETTER_SUFFIX,
+	destinationDeadStoreOf,
+	replayDestinationDeadLetters,
+	scrubDestinationDeadLetters,
+} from "./destination-dead-letters.ts";
 import { LabBufferObject, labSocket, type Owner } from "./lab-buffer.ts";
 import { handleLabK2, type K2Producer, LabK2Consumer } from "./lab-k2.ts";
 import { stateSecretOf } from "./secrets.ts";
@@ -1402,14 +1411,17 @@ function countOf(value: string | number | boolean | undefined, fallback: number)
 
 /**
  * What a project's source map fetches are held to (API.md §5.22): the hosts
- * its `source_map_hosts` setting lists, else the site of the page the batch
- * came from; and its hourly budget, in its usage object, where `USAGE` is
- * bound. None fetched where the setting cannot be read. Never thrown: a throw
- * would leave the batch's exceptions unprocessed.
+ * it names as its own, those its `source_map_hosts` setting lists and those
+ * its site is served on (its `cloudflare_hosts`), none where it names none,
+ * and none for a batch from a page on another host; and its hourly budget,
+ * in its usage object, where `USAGE` is bound. None fetched where the
+ * setting cannot be read. Never thrown: a throw would leave the batch's
+ * exceptions unprocessed.
  */
 async function fetchGuardOf(env: Env, project: string, context: BatchContext): Promise<FetchGuard> {
 	const { FLAGS, USAGE } = env;
-	let refuses = sourceMapHosts([], context.origin);
+	const served = projectsOf(env).byId(project)?.cloudflare_hosts ?? [];
+	let refuses = sourceMapHosts([], context.origin, served);
 	if (FLAGS) {
 		try {
 			const definitions = await definitionsOf(
@@ -1418,7 +1430,7 @@ async function fetchGuardOf(env: Env, project: string, context: BatchContext): P
 				Date.now(),
 				cacheOf(env),
 			);
-			refuses = sourceMapHosts(definitions.sourceMapHosts, context.origin);
+			refuses = sourceMapHosts(definitions.sourceMapHosts, context.origin, served);
 		} catch (error) {
 			console.error("source map hosts unread", error instanceof Error ? error.message : "error");
 			refuses = () => "the project's source_map_hosts setting could not be read";
@@ -2274,7 +2286,15 @@ interface Env {
 	 *   openssl rand -base64 32 | wrangler secret put ENCRYPTION_KEY
 	 */
 	DESTINATIONS?: DurableObjectNamespace<DestinationsDO>;
-	/** Also a shard's notices its alarm sends (`IssueNoticeMessage`), handed on by its consumer. */
+	/**
+	 * Also a shard's notices its alarm sends (`IssueNoticeMessage`), handed on
+	 * by its consumer. What the consumer gives up on, Queues moves to its
+	 * dead-letter queue, which this Worker consumes too and keeps in `TABLES`
+	 * to be queued again (destination-dead-letters.ts):
+	 *
+	 *   wrangler queues create <name>-destinations-dlq [--jurisdiction <JURISDICTION>] \
+	 *     --message-retention-period-secs 1209600
+	 */
 	DESTINATIONS_QUEUE?: Queue<DestinationMessage | IssueNoticeMessage | CloudflareReadJob>;
 	ENCRYPTION_KEY?: string;
 	/**
@@ -2562,6 +2582,31 @@ function burialOf(env: Env, options: EdgeOptions): Burial | null {
 }
 
 /**
+ * Where a message the destinations queue gave up on is kept
+ * (destination-dead-letters.ts): the bucket, which holds a big invocation's
+ * event too. Null without the bucket.
+ */
+function destinationBurialOf(env: Env): DestinationBurial | null {
+	const { TABLES, ERASURE_QUEUE } = env;
+	if (!TABLES) return null;
+	return {
+		store: destinationDeadStoreOf(TABLES),
+		spills: spillsOf(TABLES),
+		days: deadLetterDaysAtLeast(env.DEAD_LETTER_DAYS),
+		// One that dies after its person's erasure is not kept (§7.4).
+		...(ERASURE_QUEUE
+			? {
+					erased: (project, distinctIds) =>
+						erasedGateOf(ERASURE_QUEUE).erasedAt(
+							{ project_id: project } as Parameters<ErasedGate["erasedAt"]>[0],
+							distinctIds,
+						),
+				}
+			: {}),
+	};
+}
+
+/**
  * What ingesting a batch takes: the tenant from vars, people's and groups'
  * objects, flags' group types and realtime cohorts, destinations, and the
  * streams events and what is derived from them go to.
@@ -2708,11 +2753,27 @@ function privacyFactsOf(env: Env, project: string, records: boolean): PrivacyFac
 		// What stretches an erasure past the tables' eight days: the daily backup's copies, where
 		// it keeps one, and what the ingest queue holds of an event not stored yet (§7.4, §4.8).
 		backup_retention_days: env.BACKUP ? backupDaysFor(env.BACKUP_RETENTION_DAYS) : null,
+		// And how long a salted hash of an erased person's ids is kept, to undo a restore by.
+		tombstone_days: env.ERASURE_QUEUE ? tombstoneDaysOf(env) : null,
 		unstored_days: env.INGEST_QUEUE
+			? inQueueMs(deadLetterDaysAtLeast(env.DEAD_LETTER_DAYS)) / 86_400_000
+			: null,
+		// And what the destinations queue holds of an event not sent on yet: as long, its
+		// queues made as the ingest queue's are (destination-dead-letters.ts).
+		undelivered_days: env.DESTINATIONS_QUEUE
 			? inQueueMs(deadLetterDaysAtLeast(env.DEAD_LETTER_DAYS)) / 86_400_000
 			: null,
 		location: env.DATA_LOCATION?.trim() || null,
 	};
+}
+
+/**
+ * Days a done erasure's tombstones are kept (`tombstoneDays`): the tables'
+ * week of snapshots and a day, and where the deployment keeps the daily
+ * backup, its copies' days and R2's day besides. 8, or 30 with a backup of 21.
+ */
+function tombstoneDaysOf(env: Pick<Env, "BACKUP" | "BACKUP_RETENTION_DAYS">): number {
+	return tombstoneDays(env.BACKUP ? backupDaysFor(env.BACKUP_RETENTION_DAYS) : null);
 }
 
 /** `BACKUP_RETENTION_DAYS` for the notice: the most it may be where it is refused, as its bucket's rule may be. */
@@ -2815,19 +2876,33 @@ const worker = {
 					}
 				: {}),
 			// A batch from before still in the ingest queue would make them again: their
-			// ids marked erased as long as one could arrive, for its consumer to drop.
-			...(env.INGEST_QUEUE && env.ERASURE_QUEUE
+			// ids marked erased as long as one could arrive, for its consumer to drop. As
+			// long for the destinations queue, whose dead messages are not kept once erased.
+			...((env.INGEST_QUEUE || env.DESTINATIONS_QUEUE) && env.ERASURE_QUEUE
 				? { erasedFor: inQueueMs(deadLetterDaysAtLeast(env.DEAD_LETTER_DAYS)) }
 				: {}),
-			// And the batches the ingest queue gave up on, kept to be sent again (dead-letters.ts).
-			...(env.TABLES && env.INGEST_QUEUE
+			// A done erasure's tombstones, hashes alone, kept as long as a restore could bring
+			// its rows back: `scripts/erase.py --reapply` undoes one by them (§7.4).
+			tombstoneFor: tombstoneDaysOf(env) * 86_400_000,
+			// And the batches the ingest queue gave up on, kept to be sent again (dead-letters.ts),
+			// and the destinations queue's, kept to be queued again (destination-dead-letters.ts).
+			...(env.TABLES && (env.INGEST_QUEUE || env.DESTINATIONS_QUEUE)
 				? {
 						deadLetters: async (projectId: string, distinctIds: string[]) => ({
-							...(await scrubDeadLetters(
-								deadStoreOf(env.TABLES as R2Bucket),
-								projectId,
-								distinctIds,
-							)),
+							...(env.INGEST_QUEUE
+								? await scrubDeadLetters(
+										deadStoreOf(env.TABLES as R2Bucket),
+										projectId,
+										distinctIds,
+									)
+								: {}),
+							...(env.DESTINATIONS_QUEUE
+								? await scrubDestinationDeadLetters(
+										destinationDeadStoreOf(env.TABLES as R2Bucket),
+										projectId,
+										distinctIds,
+									)
+								: {}),
 						}),
 					}
 				: {}),
@@ -3238,6 +3313,19 @@ const worker = {
 	 */
 	async queue(batch: MessageBatch, deployed: Env, ctx: ExecutionContext): Promise<void> {
 		const env = offeredEnv(placedEnv(deployed));
+		// The destinations queue's dead-letter queue (destination-dead-letters.ts): each
+		// message it gave up on, whatever its kind, kept to be queued again.
+		if (batch.queue.endsWith(DESTINATIONS_DEAD_LETTER_SUFFIX)) {
+			const burial = destinationBurialOf(env);
+			if (!burial) {
+				// No bucket to keep them in: left in the queue, an hour a try, its consumer's 100.
+				console.error("destination dead letters not kept: no TABLES bucket", batch.messages.length);
+				batch.retryAll({ delaySeconds: 3_600 });
+				return;
+			}
+			await consumeDestinationDeadLetters(batch, burial);
+			return;
+		}
 		// Its dead-letter queue (dead-letters.ts): each batch it gave up on, kept to be sent again.
 		if (batch.queue.endsWith(DEAD_LETTER_SUFFIX)) {
 			const options = consumerOptionsOf(env, ctx);
@@ -3541,6 +3629,43 @@ const worker = {
 							// A setting refused says how to put it right; nothing else's message is logged.
 							console.error(
 								"dead letters not sent again",
+								error instanceof RangeError
+									? error.message
+									: error instanceof Error
+										? error.name
+										: "error",
+							);
+						},
+					),
+			);
+		}
+
+		// Messages the destinations queue gave up on, queued again (destination-dead-letters.ts).
+		const undelivered = destinationBurialOf(env);
+		if (undelivered && env.DESTINATIONS_QUEUE) {
+			const { DESTINATIONS_QUEUE } = env;
+			ctx.waitUntil(
+				run
+					.part(
+						"destination_dead_letters",
+						(async () =>
+							replayDestinationDeadLetters(
+								undelivered,
+								async (messages) => {
+									await (DESTINATIONS_QUEUE as Queue).sendBatch(messages.map((body) => ({ body })));
+								},
+								deadLetterDays(env.DEAD_LETTER_DAYS),
+							))(),
+					)
+					.then(
+						(sent) => {
+							if (sent.replayed + sent.failed + sent.deleted + sent.left > 0)
+								console.log("destination dead letters", JSON.stringify(sent));
+						},
+						(error: unknown) => {
+							// A setting refused says how to put it right; nothing else's message is logged.
+							console.error(
+								"destination dead letters not queued again",
 								error instanceof RangeError
 									? error.message
 									: error instanceof Error

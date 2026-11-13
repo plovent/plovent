@@ -48,7 +48,7 @@ export const LABELS = {
 } as const;
 
 /** Plovent's ground, in the drawing's units: round all the install makes and their names. */
-export const GROUND = { x: 232, y: 70, w: 636, h: 336 } as const;
+export const GROUND = { x: 232, y: 70, w: 636, h: 350 } as const;
 
 /** Where hovering explains each piece, in the drawing's units: the piece and its label. */
 export const HITS = {
@@ -86,7 +86,7 @@ export const HITS = {
 		x: 574,
 		y: 246,
 		w: 110,
-		h: 152,
+		h: 166,
 	},
 	auth: {
 		x: 413,

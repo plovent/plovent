@@ -73,6 +73,7 @@ export interface SceneParts {
 	urgentQueue: string;
 	ingestDeadLetters: string;
 	queue: string;
+	destinationsDeadLetters: string;
 	daily: string;
 	tablesToken: string;
 	analyticsToken: string;
@@ -220,7 +221,13 @@ export function InstallScene({
 				</Label>
 				<Label id="queue" kind="Queues" state={online?.queue}>
 					<NamedList
-						names={[parts.ingestQueue, parts.urgentQueue, parts.ingestDeadLetters, parts.queue]}
+						names={[
+							parts.ingestQueue,
+							parts.urgentQueue,
+							parts.ingestDeadLetters,
+							parts.queue,
+							parts.destinationsDeadLetters,
+						]}
 						prefix={prefix}
 					/>
 				</Label>
