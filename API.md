@@ -880,6 +880,8 @@ included and a 10 MB minimum per query (`packages/query/src/budget.ts`). So:
 | Body | 64 KB; 256 KiB for a hog function or an AI evaluation; about 1.1 MiB for a notebook's write | A hog function's code may be 100 KB, as PostHog's, and its inputs and their templates come with it; an evaluation's judge prompt or Hog code may be as long; a notebook holds 1 MiB of markdown, and a Durable Object's row is 2 MB **[built]** |
 | A kept document | 2,000,000 bytes as kept, less 16,000 where something is added to it after: a survey, an experiment, an evaluation, a scorer, a prompt's version, an import source, a batch export, a hog function, a flag, a cohort, an early access feature, the project's settings. A write that would pass it, however many writes made it so, is refused, 400 `limit_exceeded`, `attr` the field holding most of it and `detail` both sizes | What one row of a Durable Object holds, checked before the write rather than failing it; PostHog's Postgres keeps far larger, a deliberate difference **[built]** |
 | A person's properties, and a group's | 512 KB in all (524,288 bytes), as their JSON is kept and stamped on events, in UTF-8. An event whose `$set`, `$set_once` or `$unset` would take a person past it changes nothing of them: the person stays as the event before left them, the event is stored all the same, stamped with them so, and `person_properties_size_violation` is recorded (§4.7). The events around it in the batch are judged each by itself. A new person whose first event's properties are past it is made without them. A `$groupidentify` that would take its group past it leaves the group as it was. One who held more before there was a cap (a row took 2 MB) keeps it and takes no more: a change that leaves them no larger than they were is taken, so an `$unset`, or a `$set` of something shorter, shrinks them, and under the cap they grow to it as anyone | PostHog's cap on a person's properties, in total across them, an update past it rejected whole and its event ingested. A group's grow the same way, one `$group_set` at a time, so they are held to the same; a group's refusal is recorded nowhere, a difference **[built]** |
+| What one request's events carry of their persons | 8 MB between them (`STAMPED_MAX_BYTES`), each event's counted as its row carries it: fifteen events of a person holding all they may, and far past a request's thousand events of a visitor of a few kilobytes. Past it, the request's later events that carry a person are not stored with it (`too_many`), and one that carries none is stored as ever; a request's first that carries one always is. Behind the ingest queue, which has answered the request by then, they are queued again as a batch of their own and stored from there, 8 MB a time. Ingested inline, once the rest is stored, capture answers 503 where the same batch sent again gets further, and 413 `maximum person snapshot size exceeded` where it would not; Capture V1 answers each such event `retry` (`not_persisted`), and OpenTelemetry 503 | Every row carries its person, so a thousand small events of one person holding all they may were half a gigabyte of rows from a request of a few kilobytes. 503 where the deduplicator answered and each stored event came with its own id, as every SDK's does: sent again, what was stored is dropped as copies and the rest are the ones stamped, so posthog-js's ten more sends, and posthog-python's and posthog-node's three, each store a request's worth more. 413 where it did not, and the same events would be stamped and stored again and the rest never: posthog-node halves its batch on it and sends again, and posthog-js and posthog-python, which send nothing again on any 4xx, lose only what was not stored. PostHog's capture holds a request to no such limit, a difference **[built]** |
+| Persons one batch is ingested with | 8 MB between them, as their JSON (`PERSONS_MAX_CHARS`): over a queue consumer's batch of messages, or one request ingested inline. Each person's object is asked with room for 64 KB (`PERSON_ALLOW_CHARS`), which answers nothing longer and writes nothing where it would, then with what a person past that needs, where the batch has it, an eighth of its room kept for those within 64 KB. A visitor the batch has no room for has their events left for later, as above (`too_many`); a personless event of theirs, which only belongs to them, is stored | Read into objects a person takes three times their text, and a hundred asked for at once, each holding all they may, were an isolate's 128 MB before an event was stamped. A person past 64 KB is kept by no cache and asked of their object each time **[built]** |
 | Text kept from elsewhere | 10,000 characters: what Basin SQL or Stripe said, in an import's or a view's job, an import table's `latest_error`, a view's `latest_error` and `suspended.reason`, their log lines and the exchange rates' last error, cut ending `... (truncated)`; an alert check's labels, dates and error, each cut ending `...` where the check would pass what its row holds; a view's string watermark, its key's first 1,000 | Such text can be any length, a breakdown's value too, and one row holds 2 MB; PostHog keeps it whole in Postgres, and cuts a function's log lines at 10,000 (`MAX_LOG_LENGTH`) **[built]** |
 | Series in a trend | 10 | **[built]** |
 | Funnel steps | 20 | **[built]** |
@@ -907,16 +909,31 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
 | --- | --- | --- |
 | Events a request | 1,000 (`MAX_BATCH_EVENTS`), and `/s/`'s snapshots too. PostHog's capture counts only bytes; its one count is OpenTelemetry's 1,000 spans a request, and every SDK sends at most a few hundred a batch, posthog-js, posthog-node and `@plovent/browser` 100 | 413, which posthog-node answers by halving its batch; over Capture V1, `payload_too_large` |
 | Requests a minute a project, in each Cloudflare location | `INGEST_RATE_LIMIT`, 12,000 unless set; a project's own `rate_limit` in `PROJECTS` (§3.2), false for none | 429 with `Retry-After: 60`: capture's `rate limited`, as PostHog's capture answers its own limits; Capture V1's error `rate_limited`; `/flags`' PostHog's flags service's body, `{"type": "validation_error", "code": "rate_limit_exceeded", …}` |
-| Requests a minute from one client address to a project, in each location | `INGEST_CLIENT_RATE_LIMIT`, 1,200 unless set: twenty a second, a score of busy tabs behind one address (a tab sends about one a second at most); its own `client_rate_limit`. An IPv6 address counts by its /64 | The same |
+| Requests a minute from one client address to a project, in each location | `INGEST_CLIENT_RATE_LIMIT`, 1,200 unless set: twenty a second, a score of busy tabs behind one address (a tab sends about one a second at most); its own `client_rate_limit`. An IPv6 address counts by its /64. A request counts once for each 100 events it carries, or for each 250 KB of rows it makes where that is more (`ROW_BYTES_PER_UNIT`): its body as it is admitted, and what its events carry of their persons once they are stamped. So one address makes some 5 MB of rows a second at the default | The same |
 | What a project's events, recordings and AI evaluations may cost a calendar month (UTC) | `MONTHLY_BUDGET`, $100 unless set, in whole US dollars; its own `monthly_budget` in `PROJECTS`, false for none; over both, what `PATCH /v0/project/budget` sets | Told, as Cloudflare's budget alerts are: the hourly check says when the month passes 50, 80 and 100% of it, or is on pace to (§4.8). Past it, sampled, not refused: one visitor in 2 kept whole, each of their events counted twice, and one in twice as many for each further tenth spent, to one in 64; every question weighs what was kept |
-| Events a project takes a UTC day | `DAILY_EVENT_QUOTA` where set; its own `daily_event_quota`, false for none; else three times its budget's daily share of events, some 4.7 million at the default $100, and never under 1,000,000, a project with no budget's | As PostHog answers a project over its quota: capture takes and drops its events, `{"status": "Ok"}` over the first protocol, as PostHog's capture answers its billing limit so that no SDK sends them again; Capture V1 402 `billing_limit_exceeded`; OpenTelemetry 400; `/s/` 200 with `quota_limited: ["recordings"]`; remote config, and `/flags` asked for config, `quotaLimited: ["recordings"]` with `sessionRecording: false`, as PostHog's config says a project over its recordings quota |
+| Events a project takes a UTC day | `DAILY_EVENT_QUOTA` where set; its own `daily_event_quota`, false for none; else three times its budget's daily share of events, some 4.7 million at the default $100, and never under 1,000,000, a project with no budget's. And 8 KB of rows for each event of that quota (`QUOTA_BYTES_PER_EVENT`), some 37 GB a day at the default: a day past either is over it | As PostHog answers a project over its quota: capture takes and drops its events, `{"status": "Ok"}` over the first protocol, as PostHog's capture answers its billing limit so that no SDK sends them again; Capture V1 402 `billing_limit_exceeded`; OpenTelemetry 400; `/s/` 200 with `quota_limited: ["recordings"]`; remote config, and `/flags` asked for config, `quotaLimited: ["recordings"]` with `sessionRecording: false`, as PostHog's config says a project over its recordings quota |
 
 - **Rate limits** are Workers Rate Limiting, the `INGEST_RATE` binding, its
   own limit a unit of 100 requests a minute that every limit is counted in:
   a limit of many units is as many keys, a request counted on one at
   random; one under a unit counts each request more than once; and a
   request counts once for each 100 events it carries, so the limits hold
-  events where a request carries a thousand. They count in each location
+  events where a request carries a thousand. Against its address's limit
+  it counts once for each 250 KB of rows too, where that is more: its
+  body's bytes as it is admitted, and with them what its events carried of
+  their persons, which only ingest knows, and whose counts past what the
+  request was admitted for are taken from the address once they are
+  stamped. Nothing of that request is refused for them; the address's
+  next are. A site's batch is far within the count it had: thirty events
+  of a visitor of 3 KB are 90 KB of persons and some 30 KB of body, half a
+  count's 250 KB, and a tab's twenty requests a minute stay twenty of its
+  address's 1,200. An address at the limit makes 1,200 × 250 KB, 300 MB of
+  rows a minute, where a few small events of a person holding all they may
+  were megabytes each. Behind the ingest queue it is the queue's consumer
+  that knows what was stamped and counts it, in its own location, whose
+  counters capture's seldom share: so it holds an address past its limit
+  there back itself, its messages tried again a minute on and stored once
+  it is within it. They count in each location
   on its own and are eventually consistent, as Cloudflare documents them:
   a brake on a flood from one place, not an account. The client's limit is
   counted first, so an address over it spends nothing of the project's.
@@ -950,10 +967,19 @@ in the page, so anyone can send with it. Capture (`/e/`, `/batch/`,
   one. It is never under a million events a UTC day, far above a small or
   medium site, which a project with no budget keeps: a budget set low, by
   an agent or by mistake, samples a site's visitors, and never refuses its
-  real traffic. Flags are still evaluated over it: a
+  real traffic. Bytes are held to it beside events: what the day's stored
+  events take as rows, their properties and their persons as stamped, is
+  counted with them in the same object, and a day past 8 KB for each event
+  of its quota (`QUOTA_BYTES_PER_EVENT`; 37 GB at the default's 4.7
+  million) is over it as one past its events is, answered the same. A
+  site's events are 1 to 5 KB a row, so its events run out first: the
+  bytes are for events few in number and megabytes each, which the count
+  of events never held. It follows the quota, and has no setting of its
+  own. Flags are still evaluated over it: a
   stranger who spends a project's day should not be able to switch off what
-  its flags show. `GET /v0` says each project's quota and its day so far
-  (§4.1). Without `USAGE`, no quota is held.
+  its flags show. `GET /v0` says each project's quota and its day so far,
+  in events and in bytes, and whether it is over either (§4.1). Without
+  `USAGE`, no quota is held.
 - **The month's budget** counts what the project kept past every allowance
   of the Workers Paid plan, at Cloudflare's list price, from `bench:month`'s
   model, written by `pnpm bench:prices`:
@@ -1207,7 +1233,7 @@ what exists and what it is called.
   "parked": ["ai_observability", "batch_exports", "data_modeling", "early_access_features", "endpoints", "evaluations", "notebooks", "prompts", "revenue_analytics", "subscriptions", "surveys", "warehouse"],
   "data": { "first_event_at": "2026-09-21T19:04:26Z", "last_event_at": "2026-09-23T15:56:59Z" },
   "limits": { "max_body_bytes": 65536, "max_notebook_body_bytes": 1179648, "max_cells": 100000, "max_page_rows": 50000, "max_bytes": 10000000000, "token_hourly_bytes": 20000000000 },
-  "ingest": { "daily_event_quota": 1000000, "events_today": 48210, "over_quota": false, "monthly_budget": 100, "sample": 1, "month": { "month": "2026-10", "events": 1402336, "spent": 3.12, "costs": { "events": 3, "recordings": 0.12, "evaluations": 0 }, "projected": 6.05 }, "rate_limit": 12000, "client_rate_limit": 1200, "max_batch_events": 1000 },
+  "ingest": { "daily_event_quota": 1000000, "events_today": 48210, "daily_byte_quota": 8000000000, "bytes_today": 96420000, "over_quota": false, "monthly_budget": 100, "sample": 1, "month": { "month": "2026-10", "events": 1402336, "spent": 3.12, "costs": { "events": 3, "recordings": 0.12, "evaluations": 0 }, "projected": 6.05 }, "rate_limit": 12000, "client_rate_limit": 1200, "max_batch_events": 1000 },
   "token": { "label": "grafana", "scopes": ["query:read"], "projects": ["app"], "template": "custom", "limited": true }
 }
 ```
@@ -1215,7 +1241,10 @@ what exists and what it is called.
 `ingest` **[built]** is the project's public ingest's limits (§3.10): the
 events it takes a UTC day and what it has taken today, sampled-out visitors'
 events among them, as the deployment
-has counted them, and whether it is over, which is why its events stop
+has counted them; the bytes of rows it stores a day beside them
+(`daily_byte_quota`, 8 KB for each event of the quota) and what its stored
+events have taken as rows today (`bytes_today`); and whether it is over
+either (`over_quota`), which is why its events stop
 being stored; its `monthly_budget`, in US dollars, the one visitor in how many it keeps
 today (`sample`, 1 for all), and its `month` against
 it, the month's `events`, what it cost (`spent`), by `costs` (`events`,
@@ -1808,13 +1837,22 @@ it.
   (`web_vitals`, §5.50) and Turnstile's challenges (`GET /v0/bots`, §4.9). `wrangler pipelines list` names a pipeline by its id.
 - **Dead batches**, which the ingest queue gave up on after its 20 tries,
   kept in the bucket under `ingest/dead/` (`apps/edge-self/src/dead-letters.ts`):
-  how many, their events, the oldest, how many by the error's name, and
-  how many the hourly cron still sends again. It sends each back onto the
-  ingest queue, up to 3 times on one version of the Worker and 3 again on
-  each new one, so a batch failed by a bug is sent once its fix is
-  deployed; one that can never be read (its spilled events) is never sent.
-  Each is deleted `DEAD_LETTER_DAYS` after it died, sent again or not, by
-  the hourly cron: 28 unless set, as PostHog's dead-letter table keeps 4
+  how many, their events, when the oldest first died, how many by the
+  error's name, and how many the hourly cron still sends again. It sends
+  each back onto the ingest queue an hour after it died, then two, four,
+  eight and sixteen hours after it died again, then a day: by time, not by
+  the Worker's version (since 2026-11-12; before, 3 times a version, and
+  one past its three waited for a deploy), so a batch that died early in a
+  long outage is tried again after it, and one failed by a bug within a
+  day of its fix. A run spends 1,000 subrequests at most, on the batches
+  due longest, and leaves the rest to the next; one that can never be read
+  (its spilled events) is never sent.
+  Each is deleted `DEAD_LETTER_DAYS` after it first died, sent again or
+  not, by the hourly cron (since 2026-11-12; before, after it last died,
+  so one that kept dying was never deleted): a batch sent again says when
+  it first died, and one delivered or dead again past its days is neither
+  stored nor kept. One kept before says no first death, and its own is
+  taken. 28 unless set, as PostHog's dead-letter table keeps 4
   weeks, and a whole number from 1 to 90, anything else refused (the cron's
   `cron:dead_letters` heartbeat failing, its log saying why); the answer's
   `days` says what is in effect. The bucket's `ingest-dead` lifecycle rule
@@ -5172,9 +5210,12 @@ shard, and only when it reaches the threshold.
   go as ones the budget refuses are. The queue's consumer hands a shard's
   notice to the destinations, and where that fails tries again after half
   a minute, doubling, never at once.
-  Its `uuid` is the same however often it is sent, so a destination
-  that hears one twice, a send whose word was lost and then the shard's,
-  can tell. A shard whose notice has waited an hour has a heartbeat in
+  Its `uuid` is the same however often it is sent, and its invocations
+  take their ids from it, the Worker's send as the shard's (since
+  2026-11-12, §5.25): sent twice, a send whose word was lost and then the
+  shard's, a destination that ran for the first is not run for the second.
+  One that hears it twice all the same, the two at once, can tell by the
+  `uuid`. A shard whose notice has waited an hour has a heartbeat in
   `GET /v0/health` (§4.8), `notices:` and its object's name, late once
   one has waited a day, and gone well once all are sent.
 - **What may start a coding agent** is `$error_tracking_issue_spiking`,
@@ -5928,7 +5969,11 @@ columns put back), each running destination's filters run against them,
 and each match is queued, without its inputs: secrets never travel through
 the queue. What the filters counted is queued beside them. An invocation
 over the queue's size, in bytes as the queue counts it, goes through R2
-(`TABLES`).
+(`TABLES`): its event waits under `destinations/spill/` until it is run
+and reported, when the consumer deletes it, and the bucket's
+`destinations-spill` lifecycle rule deletes one no message names any more
+at 19 days, a day past the 4 the queue keeps a message and the 14 its
+dead-letter queue does (since 2026-11-12; before, nothing did).
 
 **Run** by the queue's consumer, a project's batch at a time, as PostHog's
 CDP worker runs one:
@@ -5981,8 +6026,12 @@ CDP worker runs one:
   longest, and leaves the rest to the next. It is deleted
   `DEAD_LETTER_DAYS` after it first died (28 unless set, §4.8), however
   often it died again, and by the bucket's `destinations-dead` lifecycle
-  rule at 90 should the cron stop: `infra/provision.sh` puts it on, as the
-  installer does, and `infra/verify.sh` fails without it. A delivery queued
+  rule at 90 should the cron stop: `infra/provision.sh` puts it on with
+  `destinations-spill`, as the installer does, and `infra/verify.sh` fails
+  without either. Where the Worker never answers for a batch of the
+  dead-letter queue's at all, it is tried an hour on, not at once (the
+  consumer's `retry_delay`, as the ingest queue's dead letters'): no queue
+  is behind that one. A delivery queued
   again is run once (the marks above). A notice queued again makes the
   invocations it made before, each with the id its event's uuid, its
   function and its mapping give it, so each runs once. One whose function
@@ -13062,7 +13111,7 @@ table at all.
 | `distinct_id` | string | As the SDK sent it |
 | `person_id` | string | The person the event belongs to **now**, merges applied |
 | `properties` | JSON text | Its properties as the SDK sent them: those kept in columns below put back |
-| `person_properties` | JSON text | The person's properties as of the event, 512 KB at most (§3.10). Where one visitor's events in one batch would carry more than 4 MB of them between those that differ, the events past that carry the person as stored |
+| `person_properties` | JSON text | The person's properties as of the event, 512 KB at most (§3.10). Where one visitor's events in one batch would carry more than 4 MB of them between those that differ, the events past that carry the person as stored; where a request's would carry more than 8 MB between them all, the events past that are stored from a later one (§3.10) |
 | `session_id`, also `$session_id` | string | |
 | `window_id`, also `$window_id` | string | |
 | `elements_chain` | string | Autocapture, in PostHog's format: `$elements_chain`, or `$elements` as sent |
@@ -13428,20 +13477,38 @@ each issue's latest occurrence was.
   more than 21, and the backup bucket's lifecycle rule is what deletes them:
   Plovent deletes nothing there **[built]**.
 - Erasing again is harmless.
+- **What an erasure reaches.** A person id is made from a distinct id, so
+  the same visitor back after their erasure is a new person under the same
+  id, and what they send is theirs. So an erasure reaches what arrived by
+  the moment it was asked for and ten minutes after, the in-flight window
+  the daily job already waits out, and nothing later: by `__ingest_ts`, when
+  Pipelines took the row, for events, `persons`, overrides, distinct ids,
+  heatmaps' points and recordings' rows; by the events' own arrival for what
+  is made from them, however late the row was written, `ingested_at` for
+  firsts and revenue and `slice` for the rollup, whose hour began by then
+  (a visitor back inside that same hour loses that hour's rollup row, which
+  reconciliation mends from the events). The hiding at the request cannot
+  touch what lands after it. The second hiding leaves whole to the daily job
+  any day holding something of theirs that arrived later (`newer_partitions`
+  in its log), and finds recordings by the blocks that arrived by then, never
+  by the person's id. The daily job deletes row by row by that time, and
+  follows only the merges that arrived by it. The returning visitor's person
+  object and its `persons` row are whole. Inside the ten minutes they are
+  the erased person still **[built]**.
 - **After a restore.** A table rolled back or restored from the backup
   (docs/recovery.md) holds again whoever was erased since. So an erasure
   done leaves tombstones in the queue, and nothing else of the person:
   SHA-256, over a random salt the queue made and keeps, of each person id
   it erased by and of the rollup's and heatmaps' keys made from one, with
-  when it was done. They are kept as long as a restore could bring the rows
+  what the erasure reached (above). They are kept as long as a restore could bring the rows
   back, then deleted by the queue's alarm: 8 days, the tables' week of
   snapshots and a day; with the daily backup, its copies' days and R2's day
   besides, 30 at the default 21. About 80 bytes a hash and three a person
   id: 0.7 KB for a person of three ids, 3.6 MB for a purge of 5,000.
   `scripts/erase.py --reapply` reads them and deletes again, from every
   table erasure reaches, each row whose own hash is one of them and that
-  arrived before its erasure was done, so a visitor who came back since
-  keeps theirs; it finds nothing where nothing was restored. They undo a
+  arrived by what its erasure reached, the same columns and the same time
+  the daily job deleted by, so a visitor who came back since keeps theirs; it finds nothing where nothing was restored. They undo a
   restore of the tables, not of a Durable Object: a `PERSON` pool restored
   past an erasure is erased again by distinct id. The privacy notice says
   the days (§5.46, `facts.erasure.tombstone_days`) **[built]**.
@@ -13566,7 +13633,9 @@ pending and the report, in counts.
 
 The daily job takes its requests on `/_plovent/erase/claim`, each with how
 many person ids it holds — a run for some projects names them,
-`{"projects": [...]}` — then their ids on `/ids`, 10,000 a page, and
+`{"projects": [...]}` — and what it reaches (`arrived_by`, §7.4), then
+their ids on `/ids`, 10,000 a page, each with whose request it is
+(`requests`, in their order), and
 reports back on `/done`, all under `ERASURE_TOKEN`: the one secret erasure
 keeps, and the job's alone. A claim takes at most 5,000 requests, the
 oldest, and the job reports them done 500 a call, each call looking once
@@ -13574,15 +13643,20 @@ for all its requests' recordings, a page of their ids at a time: a purge of
 more people than that drains over the runs after, where one call for all of
 them outlasted its ten minutes and none was ever recorded done **[built]**.
 Handed fewer ids than the claim counted, it
-erases nobody and reports nothing. A run that fails after its claim — handed
-too few ids, rows left in the files, or Spark failing part way — gives the
+erases nobody and reports nothing. What is left in the files is counted by
+request: a request with nothing left is reported done whatever another's
+has, and one with rows left, taken by Pipelines in time and committed after
+the job deleted say, is given back for the next run, the run failing; rows
+that keep arriving under an erased id are the new person's, and hold no
+request up **[built]**. A run that fails after its claim — handed
+too few ids, or Spark failing part way — gives the
 claim back on `/release`, so the next run, at the job's hour or started
 here, takes its requests at once **[built]**. One that dies before it can,
 stopped at the job's 30 minutes say, leaves the claim to lapse after its
 six hours' lease. `/tombstones`, under the same token, hands
 `scripts/erase.py --reapply` what done erasures left (§7.4), 10,000 a page:
 `{"after"}`, the `next` of the page before, answers `salt`, `tombstones`
-(each a `hash` and `at`, when its erasure was done) and `next`; hashes, and
+(each a `hash` and `at`, what its erasure reached) and `next`; hashes, and
 nothing that names anyone **[built]**. It erases every table there is: one a deployment never
 made, as the test deployment never made `person_distinct_ids` or
 `person_event_revenue`, is left out of the erasure and of its report, where
@@ -13980,7 +14054,8 @@ failed has left Access out, so it is not kept.
     closed: accounts are made at `/setup` with a token that may manage
     tokens (`token:write`), which gives an account no scope it does not
     hold itself (403, since 2026-11-12), as it issues no token more than
-    it has (§8). Not `ADMIN_TOKEN`, refused since 2026-10-16
+    it has (§8), and everything only where it holds everything (a cap
+    holding everything, below). Not `ADMIN_TOKEN`, refused since 2026-10-16
     (§3.2): issue a token with it, and make accounts with that.
   - **Cloudflare Access**, as an OIDC provider: an Access for SaaS application
     whose redirect URL is `<auth>/api/auth/callback/cloudflare-access`, and
@@ -14077,6 +14152,9 @@ failed has left Access out, so it is not kept.
         token adds no passkey, as they set no password (403, and their
         account page offers neither). Either would sign them in once the
         token no longer does.
+      - **No refresh, whatever it holds**, since 2026-11-12: from
+        2026-11-10 a person signed in as a `*` token with full access was
+        given `offline_access`, their cap read as everything.
 - **Each person has a cap**, and every token issued is held to it, refreshes
   included; the consent page is not the only guard. OAuth offers every one
   of the API's read scopes, each described on the consent page, the six
@@ -14103,9 +14181,40 @@ failed has left Access out, so it is not kept.
   holds neither until it is made again, as with the later writes above.
 - **Erasure in the app**, since 2026-11-10: `person:write`, which OAuth
   never offers and no account is given by name, is held by a cap holding
-  everything (full access and both of the app's own writes: the owner's,
-  `admin`'s, one signed in as a `*` token), so that they erase a person from
-  the person's page (§7.4). Nobody else erases anyone from the app.
+  everything (next: the owner's, `admin`'s, one signed in as a `*` token),
+  so that they erase a person from the person's page (§7.4). Nobody else
+  erases anyone from the app.
+- **A cap holding everything** is stored marked so, since 2026-11-12: `*`
+  among its scopes, which is no scope and no name (400). It holds every
+  scope there is now, those added since it was stored among them, where
+  any other cap holds exactly what it was given. The mark is stored only
+  where everything was given:
+  - by the owner's link (`/welcome`);
+  - to an account whose maker names `admin` or `all_access`, at `/setup`'s
+    last box or in `scopes`, with a token that holds `*` itself (403
+    otherwise: "That token does not hold everything, so cannot give it");
+  - to someone Access lets in, where `ACCESS_SCOPES` or a group of theirs
+    names `admin`;
+  - to a person signed in as an API token holding `*` with full access.
+
+  Never by what a cap holds. From 2026-11-10 a cap with full access and
+  both of the app's own writes was read as everything, so an account named
+  those three beside a viewer's reads, an API token holding them, or
+  Access groups coming to them together, read and changed everything, and
+  erased people. Each now holds what it was given.
+  - **A cap stored before the mark** is read by what is stored, with no
+    migration. The owner's (the owner's link, since 2026-11-05) and an
+    account made `admin`, or with every box of `/setup` ticked, are
+    everything still: each was stored with every scope OAuth offered
+    then, the app's writes named before `full_access` at its end, as
+    nothing is stored now. Any other account holds exactly
+    its scopes. Someone Access lets in, or signed in as an API token,
+    holds exactly theirs until their next sign-in, or an assistant's next
+    refresh through Access, stores them again, marked where everything is
+    theirs.
+  - To give an account everything, whoever runs the deployment adds the
+    mark to its stored scopes (`apps/auth/README.md`, A cap, and
+    everything).
 - **What the app calls** is one list, `packages/api/src/app-calls.ts`, which
   the app's test, the auth Worker and edge-self all read. Its reads, with a
   token of the person's reads (`purpose: "app"`), are discovery, the
@@ -14171,7 +14280,13 @@ failed has left Access out, so it is not kept.
     person, sessions and grants are gone; one the API cannot answer for is
     refused for now and kept; and an account's person is asked of nothing. A
     token gives an account no scope it lacks, a token's person registers no
-    passkey, and no account is unlinked. An account Access let in is
+    passkey, and no account is unlinked. Full access and the app's own
+    writes are everything by no way in (an account's, an API token's,
+    Access groups'), in OAuth's tokens and the app's; the owner's and an
+    `admin`'s caps are, those stored before the mark among them, and a `*`
+    token's person's without a refresh. A first password is set only by a
+    session begun within the day, as a passkey is registered (403, "Session
+    is not fresh"), and at once by one just signed in. An account Access let in is
     refused its password and its passkey, adds neither, is emailed no link,
     and its session ends at twelve hours however it is used, one begun
     before among them; a recovery link lets it in once; an account Access
