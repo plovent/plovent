@@ -597,6 +597,12 @@ export class PersonLayer implements PersonResolver {
 
 		const listed = [...attached];
 		if (taken === 0 && listed.length === 0) return null;
+		// With them, the ids found this person's already, listed again, which adds
+		// nothing where they are: attached by a call that failed before this
+		// write, they come again here, and nothing else would list them (`merge`).
+		const theirs = [...ones].filter(
+			(other) => !attached.has(other) && found.get(other)?.kind !== "none",
+		);
 		let applied: Applied;
 		try {
 			applied = await this.applySteps(
@@ -605,7 +611,7 @@ export class PersonLayer implements PersonResolver {
 				personId,
 				steps.slice(from, from + taken),
 				true,
-				listed,
+				[...listed, ...theirs],
 				room,
 			);
 		} catch (error) {
@@ -732,8 +738,12 @@ export class PersonLayer implements PersonResolver {
 			};
 
 			// Already one person. Nothing to record: the attach or merge that made
-			// it so wrote its overrides, durably, in the same write.
-			if (sourceId === intoId) return unmerged;
+			// it so wrote its overrides, durably, in the same write. But both ids
+			// are listed on the person again, which adds nothing where they are: an
+			// id's home is written when it is attached and the person's list by the
+			// call after, so one that failed between them comes again here, and
+			// nothing else would list the id, which an erasure reaches by that list.
+			if (sourceId === intoId) return { ...unmerged, addIds: [target, other] };
 
 			// PostHog's rule against fusing two real users who shared a browser.
 			if (source.person.is_identified && !request.allowIdentified) return unmerged;

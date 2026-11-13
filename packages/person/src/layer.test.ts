@@ -318,6 +318,39 @@ describe("PersonLayer, many identifies of new ids into one person", () => {
 		expect((await w.describe("known")).person?.distinct_ids.sort()).toEqual(["fresh", "known"]);
 	});
 
+	it("lists an id on its person when the events come again, where the call that attached it failed before the write that would", async () => {
+		const w = world();
+		await w.process("main", step());
+		const main = await uuid("main");
+		const failing = () =>
+			w.trap("apply", main, async () => {
+				throw new Error("the person's object did not answer");
+			});
+
+		// A merge alone: the id's home is written, then the person's object fails.
+		failing();
+		await expect(w.process("main", identify("anon-solo"))).rejects.toThrow("did not answer");
+		expect(await w.homeOf("anon-solo")).toBe(main);
+		expect((await w.describe("main")).person?.distinct_ids).toEqual(["main"]);
+		// The message is tried again: one person already, and the id listed on them all the same.
+		await w.process("main", identify("anon-solo"));
+		expect((await w.describe("main")).person?.distinct_ids.sort()).toEqual(["anon-solo", "main"]);
+
+		// And a run of them.
+		const ids = anons(5);
+		failing();
+		await expect(w.process("main", ...identifies(ids))).rejects.toThrow("did not answer");
+		for (const id of ids) expect(await w.homeOf(id)).toBe(main);
+		const overrides = w.delivered.length;
+		const again = await w.process("main", ...identifies(ids));
+		expect(again.results.map((r) => r.properties.n)).toEqual(ids.map((_, i) => i));
+		expect((await w.describe("main")).person?.distinct_ids.sort()).toEqual(
+			["anon-solo", "main", ...ids].sort(),
+		);
+		// Nothing is attached twice: no override is written for an id that was one person already.
+		expect(w.delivered.length).toBe(overrides);
+	});
+
 	it("forgets what the cache held of an id it attached, the event's own among them, where the call stops for room", async () => {
 		const w = world();
 		await w.process("known", step(null, { blob: "y".repeat(100_000) }));
