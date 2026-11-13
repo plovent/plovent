@@ -53,6 +53,7 @@ export class PipelinesHeatmapSink implements HeatmapSink {
 export class MemoryHeatmapSink implements HeatmapSink {
 	readonly rows: HeatmapRow[] = [];
 	async emit(rows: HeatmapRow[]): Promise<void> {
-		this.rows.push(...rows);
+		// Not spread: one event may carry more points than a call takes arguments.
+		for (const row of rows) this.rows.push(row);
 	}
 }

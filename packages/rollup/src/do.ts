@@ -924,6 +924,7 @@ export class RollupDO
 	// its own lease; `release` and `reset`, which clear a lease another run may since hold;
 	// `recordMend`, which counts attempts.
 	static {
+		/* oxlint-disable typescript/unbound-method -- retryable() is given the methods themselves and calls none of them */
 		retryable(
 			this.prototype.advance,
 			this.prototype.describe,
@@ -961,6 +962,7 @@ export class RollupDO
 			this.prototype.armLate,
 			this.prototype.describeLate,
 		);
+		/* oxlint-enable typescript/unbound-method */
 	}
 }
 

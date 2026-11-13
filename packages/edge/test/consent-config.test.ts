@@ -174,6 +174,50 @@ describe("remote config's consent", () => {
 	});
 });
 
+describe("remote config where the project's settings cannot be read", () => {
+	/** A deployment whose flags object, which keeps a project's settings, is away. */
+	const away = (path: string, init: RequestInit = {}) =>
+		handleRequest(new Request(`${ORIGIN}${path}`, { ...init, headers: { "cf-ipcountry": "US" } }), {
+			deps: { tenants: new StaticTenantResolver(TOKEN, "consent-away") } as unknown as IngestDeps,
+			flags: (): FlagsPort => ({
+				definitions: async () => {
+					throw new Error("the object is away");
+				},
+				person: async () => null,
+				timezone: "UTC",
+				geoip: {},
+			}),
+		});
+
+	it("is answered 503 and kept by no cache, never the defaults: a project asking everywhere would ask no one in the US", async () => {
+		for (const path of [CONFIG, `${CONFIG}.js`, `${CONFIG}?country=DE`]) {
+			const answer = await away(path);
+			expect(answer.status, path).toBe(503);
+			expect(answer.headers.get("cache-control"), path).toBe("no-store");
+			const body = await answer.text();
+			expect(body).not.toContain("consent");
+			expect(body).not.toContain("sessionRecording");
+		}
+		// Read, the same project's is cached as it was.
+		const ask = await edgeWith({ consent_required: true });
+		const read = await ask(CONFIG, { country: "US" });
+		expect(read.status).toBe(200);
+		expect(read.headers.get("cache-control")).toBe("public, max-age=300");
+		expect(await consentOf(read)).toEqual({ required: true, country: "US" });
+	});
+
+	it("is not answered in /flags' config either, flags asked for or not", async () => {
+		for (const disable_flags of [false, true]) {
+			await expect(
+				away("/flags/?v=2&config=true", {
+					method: "POST",
+					body: JSON.stringify({ token: TOKEN, distinct_id: "ada", disable_flags }),
+				}),
+			).rejects.toThrow("the object is away");
+		}
+	});
+});
+
 describe("`?country=`: a site's own server asking for its visitor", () => {
 	it("beats Cloudflare's country and the header", async () => {
 		const ask = await edgeWith();

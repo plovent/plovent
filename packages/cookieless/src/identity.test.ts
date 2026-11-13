@@ -16,6 +16,7 @@ import {
 	CURRENT_SCHEME,
 	inputsForHash,
 	isRelayNetwork,
+	KNOWN_SCHEMES,
 	networkOf,
 	POSTHOG_SCHEME,
 	RELAY_ASNS,
@@ -201,6 +202,25 @@ describe("the scheme a day's salt says to read by", () => {
 			if (/musical_ly|trill_|aweme|Bytedance/.test(userAgent)) continue;
 			expect(read(2, userAgent), userAgent).toBe(read(1, userAgent));
 		}
+	});
+
+	it("under every scheme, reads no more of the user agent than a client sends of one", () => {
+		// A request's own header, or what a client cared to send: a page's is 1,000 characters at most.
+		const long = `${CHROME} ${"Slack/4.41.105 ".repeat(20_000)}`;
+		const cut = `${long.slice(0, 997)}...`;
+		expect(KNOWN_SCHEMES.length).toBeGreaterThan(1);
+		for (const scheme of KNOWN_SCHEMES) {
+			const started = performance.now();
+			const read = inputsForHash(scheme, "203.0.113.7", long, null);
+			expect(performance.now() - started, String(scheme)).toBeLessThan(500);
+			// As the cut a page would have sent of it, which is read as it always was.
+			expect(read, String(scheme)).toEqual(inputsForHash(scheme, "203.0.113.7", cut, null));
+			expect(read.userAgent.length, String(scheme)).toBeLessThanOrEqual(1_000);
+		}
+		expect(inputsForHash(POSTHOG_SCHEME, "203.0.113.7", long, null).userAgent).toBe(cut);
+		expect(inputsForHash(CURRENT_SCHEME, "203.0.113.7", long, null).userAgent).toBe(
+			userAgentForHash(cut),
+		);
 	});
 
 	it("under the current one, reads both as this module does", () => {

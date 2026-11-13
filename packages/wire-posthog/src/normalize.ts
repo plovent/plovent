@@ -16,7 +16,7 @@ import type { Event, MergeKind, PersonOps, PersonStep } from "@plovent/schema";
 import { HELD_PROPERTIES, IDENTITY_EVENTS, startOfHour, storedJson } from "@plovent/schema";
 import { correctTimestamp } from "./clock.ts";
 import { COOKIELESS_MODE_PROPERTY } from "./cookieless.ts";
-import { takeElementsChain } from "./elements.ts";
+import { asText, takeElementsChain } from "./elements.ts";
 import { prepareProperties, surveyShown } from "./prepare.ts";
 import type { WireEvent } from "./types.ts";
 
@@ -315,7 +315,8 @@ export function personOps(wire: WireEvent): PersonOps {
  * into this event's. PostHog's `handleIdentifyOrAlias`: `$identify` merges when
  * `$anon_distinct_id` is present at all, whatever its value — an illegal value
  * is refused later, not ignored here — and the alias events when `alias` is
- * truthy.
+ * truthy. One that cannot be written as text is written as any object is
+ * (`asText`), `[object Object]`, an illegal id.
  */
 export function mergeOf(wire: WireEvent): PersonStep["merge"] {
 	const props = isRecord(wire.properties) ? wire.properties : {};
@@ -332,7 +333,7 @@ export function mergeOf(wire: WireEvent): PersonStep["merge"] {
 	} else {
 		return null;
 	}
-	return { kind, other_distinct_id: String(other) };
+	return { kind, other_distinct_id: asText(other) };
 }
 
 /**

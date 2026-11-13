@@ -213,12 +213,8 @@ function parseEnvelope(json: unknown): WirePayload {
 	// 1. Bare array of events — posthog-js, when it does not compress. It sends
 	//    sent_at as the `_` query parameter.
 	if (Array.isArray(json)) {
-		return {
-			token: tokenFromEvents(json as WireEvent[]),
-			events: json as WireEvent[],
-			sent_at: null,
-			bytes: 0,
-		};
+		const events = eventsOf(json);
+		return { token: tokenFromEvents(events), events, sent_at: null, bytes: 0 };
 	}
 
 	if (!isRecord(json)) throw new WireDecodeError("Payload is not an object or array", 400);
@@ -227,7 +223,7 @@ function parseEnvelope(json: unknown): WirePayload {
 	const batch = json.batch;
 	if (Array.isArray(batch)) {
 		const envelopeToken = str(json.api_key) ?? str(json.token);
-		const events = batch as WireEvent[];
+		const events = eventsOf(batch);
 		return {
 			token: envelopeToken ?? tokenFromEvents(events),
 			events,
@@ -237,13 +233,38 @@ function parseEnvelope(json: unknown): WirePayload {
 	}
 
 	// 3. A single bare event — PostHog's documented capture API.
-	const event = json as WireEvent;
+	const [event] = eventsOf([json]) as [WireEvent];
 	return {
 		token: tokenFromEvents([event]),
 		events: [event],
 		sent_at: (json.sent_at as string | number | undefined) ?? null,
 		bytes: 0,
 	};
+}
+
+/**
+ * A batch's events, each of the one shape everything after reads: an object,
+ * its `timestamp`, where it has one, text or a number, as an SDK sends it.
+ * Anything else is refused here, 400, where the request is told. Taken, it
+ * would fail whatever read it first, capture's own screening or ingest
+ * behind the queue, where nothing is told and the batch is sent again and
+ * again until it dies.
+ */
+function eventsOf(batch: unknown[]): WireEvent[] {
+	for (const event of batch) {
+		if (!isRecord(event))
+			throw new WireDecodeError("Batch has an event that is not an object", 400);
+		const timestamp = event.timestamp;
+		if (
+			timestamp !== undefined &&
+			timestamp !== null &&
+			typeof timestamp !== "string" &&
+			typeof timestamp !== "number"
+		) {
+			throw new WireDecodeError("An event's timestamp is neither a string nor a number", 400);
+		}
+	}
+	return batch as WireEvent[];
 }
 
 /**

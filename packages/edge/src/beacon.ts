@@ -26,7 +26,12 @@ import {
 	pageViewProperties,
 	readBeacon,
 } from "@plovent/browser/page-view";
-import { COOKIELESS_SENTINEL, corsHeaders, errorResponse } from "@plovent/wire-posthog";
+import {
+	COOKIELESS_SENTINEL,
+	corsHeaders,
+	cutUserAgent,
+	errorResponse,
+} from "@plovent/wire-posthog";
 
 /** Where a page's beacon reports its view: `/posthog/v`, a site's `/_p/v`. */
 export const BEACON_PATH = "/v";
@@ -128,11 +133,13 @@ export async function beaconBatch(request: Request): Promise<Request | Response>
 		});
 	}
 	const placed = (request as { cf?: { timezone?: unknown } }).cf?.timezone;
+	const agent = request.headers.get("user-agent");
 	const properties = {
 		...pageViewProperties({
 			url: view.url.href,
 			referrer: view.referrer,
-			userAgent: request.headers.get("user-agent"),
+			// Cut before its browser is named from it, as the view's `$raw_user_agent` is cut after.
+			userAgent: agent === null ? null : cutUserAgent(agent),
 			acceptLanguage: request.headers.get("accept-language"),
 			// The page's own, from an older beacon; else where Cloudflare placed the visitor.
 			timezone: view.timezone ?? (typeof placed === "string" ? placed : undefined),

@@ -56,7 +56,7 @@ import {
 	relayKindOf,
 	type VisitorNetwork,
 } from "@plovent/cookieless/portable";
-import type { WireEvent } from "@plovent/wire-posthog";
+import { cutUserAgent, type WireEvent } from "@plovent/wire-posthog";
 
 /** Why capture left out or marked an event; the first of an event's is the one it is counted under. */
 export type BotReason =
@@ -450,11 +450,13 @@ const SELF_NAMED = /[a-z0-9][\w.-]{0,32}(?:bot|crawler|spider|scraper)(?![a-z])/
  * WebKit's `Safari/537.36` cut to `537.3`; a bare `Mozilla/5.0`; Chrome
  * with a four-digit patch number, which no release has had; a misspelled
  * `Mozlila`. PostHog's whitespace rule is left out: a proxy may pad a
- * person's.
+ * person's. EdgeHTML's token is looked for no further than the next
+ * `Chrome/1xx.`, from which it is looked for again: the same user agents,
+ * and one that repeats the name costs its length, not its square.
  */
 const IMPOSSIBLE = [
 	/\) AppleWebKit\/537\.36 Chrome\//,
-	/Chrome\/1\d\d\..*Edge\/1[2-8]\./,
+	/Chrome\/1\d\d\.(?:(?!Chrome\/1\d\d\.).)*Edge\/1[2-8]\./,
 	/Safari\/537\.3$/,
 	/^Mozilla\/5\.0$/,
 	/Chrome\/\d+\.\d+\.\d+\.\d{4,} (?:Mobile )?Safari\/537\.36$/,
@@ -464,11 +466,13 @@ const IMPOSSIBLE = [
 /**
  * What a user agent says of itself: what kind of bot, and the name it
  * gives where it gives one (`Googlebot`, `HeadlessChrome`, `curl`), the
- * catalog's spelling of a listed one; or nothing.
+ * catalog's spelling of a listed one; or nothing. Read no further than a
+ * client sends one (`cutUserAgent`), whoever asks.
  */
 export function userAgentBot(
-	userAgent: string,
+	given: string,
 ): { reason: UserAgentReason; name: string | null } | null {
+	const userAgent = cutUserAgent(given);
 	const lower = userAgent.toLowerCase();
 	for (const { reason, entries } of CATALOG) {
 		// Of a kind's names, the one the user agent gives first, the longest
@@ -609,7 +613,7 @@ export function botRequestOf(
 	return {
 		visitor,
 		forwarded: forwardedOnce(headers),
-		userAgent: textOf(headers.get("user-agent")),
+		userAgent: agentOf(headers.get("user-agent")),
 		headlessHints: /headlesschrome/i.test(headers.get("sec-ch-ua") ?? ""),
 		acceptLanguage: textOf(headers.get("accept-language")) !== null,
 		secFetch: headers.has("sec-fetch-mode") || headers.has("sec-fetch-site"),
@@ -639,6 +643,12 @@ function forwardedOnce(headers: Headers): boolean {
 
 function textOf(value: string | null | undefined): string | null {
 	return typeof value === "string" && value.trim() !== "" ? value : null;
+}
+
+/** A user agent, a request's or an event's, no more of it than a client sends (`cutUserAgent`); null for none. */
+function agentOf(value: string | null | undefined): string | null {
+	const agent = textOf(value);
+	return agent === null ? null : cutUserAgent(agent);
 }
 
 /**
@@ -735,7 +745,7 @@ function whoseOf(
 ): { browser: boolean; fromVisitor: boolean; agent: string | null } {
 	const properties = wire.properties ?? {};
 	const lib = typeof properties.$lib === "string" ? properties.$lib : null;
-	const own = textOf(
+	const own = agentOf(
 		typeof properties.$raw_user_agent === "string" ? properties.$raw_user_agent : null,
 	);
 	if (lib === null || !BROWSER_LIBS.has(lib))

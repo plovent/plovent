@@ -79,7 +79,7 @@ function answered(): Answered {
 	return { promise, resolve };
 }
 
-export class DedupeDO extends DurableObject<Cloudflare.Env> {
+export class DedupeDO extends DurableObject {
 	/** By id, oldest first: a taken id is moved to the end when taken. */
 	private readonly seen = new Map<string, Entry>();
 	private loaded = false;
@@ -98,7 +98,7 @@ export class DedupeDO extends DurableObject<Cloudflare.Env> {
 		const asked = new Set<string>();
 		return Promise.all(
 			claims.map((claim) => {
-				if (asked.has(claim.key)) return "copy";
+				if (asked.has(claim.key)) return Promise.resolve<Verdict>("copy");
 				asked.add(claim.key);
 				return this.claimOne(claim, now, holdMs, late);
 			}),
@@ -229,6 +229,7 @@ export class DedupeDO extends DurableObject<Cloudflare.Env> {
 	// answers only claims still pending. Not `claim`: run twice, its second
 	// would find its own first claim pending and wait on it.
 	static {
+		// oxlint-disable-next-line typescript/unbound-method -- retryable() is given the methods themselves and calls none of them
 		retryable(this.prototype.settle);
 	}
 }

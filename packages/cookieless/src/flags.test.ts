@@ -136,6 +136,19 @@ describe("the id /flags evaluates a cookieless visitor with", () => {
 		}
 	});
 
+	it("is their events' where their user agent is longer than a page sends of one", async () => {
+		// The page cut it at 1,000 characters, as posthog-js and Plovent's client do: the request's is whole.
+		const long = `${UA} ${"Extension/1.0 ".repeat(20_000)}`;
+		const cut = `${long.substring(0, 997)}...`;
+		for (const mode of [1, 2] as const) {
+			const event = await ingested({ properties: { $raw_user_agent: cut } }, mode);
+			expect(await idOf(asked({ mode, userAgent: long }))).toBe(event.distinct_id);
+			// An event that carries the whole of it is hashed from no more.
+			const whole = await ingested({ properties: { $raw_user_agent: long } }, mode);
+			expect(whole.distinct_id).toBe(event.distinct_id);
+		}
+	});
+
 	it("is a different visitor's for a different address or user agent", async () => {
 		const one = await idOf(asked());
 		const otherAddress = await idOf(asked({ ip: "198.51.100.4" }));

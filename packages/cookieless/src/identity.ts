@@ -50,6 +50,7 @@
  * someone new the next day, as before.
  */
 
+import { cutUserAgent } from "@plovent/wire-posthog";
 import RELAY_LIST from "./relay-asns.json" with { type: "json" };
 import type { RelayKind } from "./relay-overrides.ts";
 import SCHEMES from "./schemes.json" with { type: "json" };
@@ -346,9 +347,9 @@ export const CURRENT_USER_AGENT_READING = Math.max(...USER_AGENT_READINGS.keys()
  * How a day's hash reads the address and the user agent, kept with that
  * day's salt (`DaySalt`), so that every hash of a day reads them one way:
  *
- * - **0, PostHog's**: both exactly as the request carries them. A salt kept
- *   with no scheme, made before schemes were kept, is read so, as it was
- *   used so.
+ * - **0, PostHog's**: both exactly as the request carries them, the user
+ *   agent no longer than a client sends one. A salt kept with no scheme,
+ *   made before schemes were kept, is read so, as it was used so.
  * - **1 and on, Plovent's**: `addressForHash`, by the relay ASNs the
  *   scheme names, and the user agent by the reading it names, each in
  *   `schemes.json`: 1, the first, `userAgentForHash1` and the hand-kept
@@ -436,17 +437,24 @@ export function currentRelayAsns(): number[] {
 	return [...RELAY_ASNS.keys()].sort((a, b) => a - b);
 }
 
-/** The address and user agent a hash is given, read by its day's scheme. */
+/**
+ * The address and user agent a hash is given, read by its day's scheme. The
+ * user agent is no more of it than a client sends (`cutUserAgent`), whatever
+ * the scheme, before anything reads it: an event's `$raw_user_agent` is that
+ * already, so no scheme reads a visitor's events differently for it, and a
+ * request's `User-Agent`, which `/flags` hashes, becomes what its page sent.
+ */
 export function inputsForHash(
 	scheme: HashScheme,
 	ip: string,
 	userAgent: string,
 	network: VisitorNetwork | null | undefined,
 ): { ip: string; userAgent: string } {
-	if (scheme === POSTHOG_SCHEME) return { ip, userAgent };
+	const agent = cutUserAgent(userAgent);
+	if (scheme === POSTHOG_SCHEME) return { ip, userAgent: agent };
 	const reading = (READINGS.get(scheme) ?? READINGS.get(CURRENT_SCHEME)) as Reading;
 	return {
 		ip: addressForHash(ip, network, reading.relays),
-		userAgent: reading.userAgent(userAgent),
+		userAgent: reading.userAgent(agent),
 	};
 }

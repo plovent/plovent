@@ -235,6 +235,47 @@ describe("decodeRequest", () => {
 		).rejects.toBeInstanceOf(WireDecodeError);
 	});
 
+	it("refuses an event that is no object, 400, in a batch or a bare array", async () => {
+		const json = { headers: { "content-type": "application/json" } };
+		for (const junk of [null, 1, "event", true, [], [browserEvent()]]) {
+			for (const body of [
+				{ api_key: TOKEN, batch: [browserEvent(), junk] },
+				[browserEvent(), junk],
+			]) {
+				const error = await decodeRequest(post(JSON.stringify(body), json)).catch(
+					(e: unknown) => e,
+				);
+				expect(error, JSON.stringify(junk)).toBeInstanceOf(WireDecodeError);
+				expect((error as WireDecodeError).status).toBe(400);
+				expect((error as WireDecodeError).message).toBe("Batch has an event that is not an object");
+			}
+		}
+	});
+
+	it("refuses an event whose timestamp is neither text nor a number, 400, in any envelope", async () => {
+		const json = { headers: { "content-type": "application/json" } };
+		// The first is what `Date.parse` throws on being given: taken, it failed ingest.
+		for (const timestamp of [{ toString: 1 }, {}, [], ["2026-09-17T12:00:00.000Z"], true, false]) {
+			const event = { ...browserEvent(), timestamp };
+			for (const body of [{ api_key: TOKEN, batch: [browserEvent(), event] }, [event], event]) {
+				const error = await decodeRequest(post(JSON.stringify(body), json)).catch(
+					(e: unknown) => e,
+				);
+				expect(error, JSON.stringify(timestamp)).toBeInstanceOf(WireDecodeError);
+				expect((error as WireDecodeError).status).toBe(400);
+				expect((error as WireDecodeError).message).toBe(
+					"An event's timestamp is neither a string nor a number",
+				);
+			}
+		}
+		// As an SDK sends one, or none: text, epoch seconds or milliseconds, null, absent.
+		const { timestamp: _none, ...untimed } = browserEvent();
+		const sent = ["2026-09-17T12:00:00.000Z", "", 1_789_646_400, 1_789_646_400_000, null];
+		const batch = [...sent.map((timestamp) => ({ ...browserEvent(), timestamp })), untimed];
+		const payload = await decodeRequest(post(JSON.stringify({ api_key: TOKEN, batch }), json));
+		expect(payload.events).toHaveLength(6);
+	});
+
 	it("rejects malformed JSON with a 400 rather than a 500", async () => {
 		const error = await decodeRequest(
 			post("{not json", { headers: { "content-type": "application/json" } }),

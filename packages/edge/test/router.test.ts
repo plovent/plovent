@@ -232,6 +232,127 @@ describe("v0, for an event too big to ever store", () => {
 	});
 });
 
+describe("v0, for an event of a shape no SDK sends", () => {
+	/** JSON's own: an object whose `toString` is no function, which `String` and `Date.parse` throw on. */
+	const unreadable = { toString: 1 };
+	const event = (
+		extra: Record<string, unknown> = {},
+		properties: Record<string, unknown> = {},
+	) => ({
+		event: "a",
+		uuid: crypto.randomUUID(),
+		distinct_id: "x",
+		...extra,
+		properties,
+	});
+	const batch = (events: unknown[]) =>
+		new Request("https://ingest.example.test/posthog/batch/", {
+			method: "POST",
+			body: JSON.stringify({ api_key: TOKEN, batch: events }),
+		});
+	const queued = (emitted: string[], taken: CapturedBatch[]) => ({
+		deps: deps({ emitted }),
+		handoff: async (captured: CapturedBatch) => void taken.push(captured),
+	});
+
+	it.each([
+		["an event that is null", null],
+		["an event that is a number", 7],
+		["an event that is a list", [event()]],
+		["a timestamp that is an object", event({ timestamp: {} })],
+		["a timestamp no text can be made of", event({ timestamp: unreadable })],
+		["a timestamp that is a list", event({ timestamp: ["2026-09-17T12:00:00Z"] })],
+		["a timestamp that is true", event({ timestamp: true })],
+	])("refuses the request, 400, inline and before the queue: %s", async (_name, malformed) => {
+		const emitted: string[] = [];
+		const taken: CapturedBatch[] = [];
+		const inline = await handleRequest(batch([event(), malformed]), { deps: deps({ emitted }) });
+		expect(inline.status).toBe(400);
+		const before = await handleRequest(batch([event(), malformed]), queued(emitted, taken));
+		expect(before.status).toBe(400);
+		// Nothing of it stored, and nothing queued for ingest to fail on.
+		expect(emitted).toEqual([]);
+		expect(taken).toEqual([]);
+	});
+
+	it("takes one whose property cannot be read, and ingests it behind the queue as inline: nothing thrown", async () => {
+		const shapes = [unreadable, [unreadable], [[unreadable]], { a: unreadable }];
+		const eventsOf = (visitor: string) =>
+			shapes.flatMap((shape) => [
+				event({ distinct_id: visitor, event: "$identify" }, { $anon_distinct_id: shape }),
+				event({ distinct_id: visitor, event: "$create_alias" }, { alias: shape }),
+				event({ distinct_id: visitor, event: "$autocapture" }, { $elements_chain: shape }),
+				event(
+					{ distinct_id: visitor, event: "$autocapture" },
+					{
+						$elements: [{ tag_name: shape, attr__class: shape, attr__id: shape, nth_child: shape }],
+					},
+				),
+				event({ distinct_id: visitor, event: shape }),
+				event(
+					{ distinct_id: visitor },
+					{ $session_id: shape, $current_url: shape, $raw_user_agent: shape, $set: shape },
+				),
+				event({
+					distinct_id: visitor,
+					timestamp: null,
+					$set: shape,
+					$set_once: shape,
+					$unset: shape,
+				}),
+			]);
+		// A project that samples reads each event's name to keep its exceptions: one of its kept visitors.
+		const kept = ["v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7"].find((id) =>
+			keepsVisitor("p", id, 4),
+		) as string;
+		const projects: Array<[Partial<Tenant>, string]> = [
+			[{}, "x"],
+			[{ sample: 4 }, kept],
+			[{ heatmaps_opt_in: true }, "x"],
+		];
+		for (const [tenant, visitor] of projects) {
+			const events = eventsOf(visitor);
+			const emitted: string[] = [];
+			const inline = await handleRequest(batch(events), { deps: deps({ emitted, tenant }) });
+			expect(inline.status).toBe(200);
+			expect(emitted).toHaveLength(events.length);
+
+			const later: string[] = [];
+			const taken: CapturedBatch[] = [];
+			const options = {
+				deps: deps({ emitted: later, tenant }),
+				handoff: async (captured: CapturedBatch) => void taken.push(captured),
+			};
+			expect((await handleRequest(batch(events), options)).status).toBe(200);
+			expect(later).toEqual([]);
+			expect(taken).toHaveLength(1);
+			// What capture took, ingest stores: a throw here was a retry, 20 of them, and a dead letter.
+			const result = await ingestCaptured(taken[0] as CapturedBatch, options);
+			expect(result.accepted).toBe(events.length);
+			expect(later).toEqual(emitted);
+		}
+	});
+
+	it("ingests a batch queued before capture refused such a timestamp, at the time it was taken", async () => {
+		const emitted: string[] = [];
+		const options = { deps: deps({ emitted }) };
+		const captured = {
+			payload: {
+				token: TOKEN,
+				events: [event({ timestamp: unreadable }), event({ timestamp: [unreadable] })],
+				sent_at: unreadable,
+				bytes: 100,
+			} as unknown as CapturedBatch["payload"],
+			origin: null,
+			client: { ip: null, userAgent: null },
+			received: Date.now(),
+		} as CapturedBatch;
+		const result = await ingestCaptured(captured, options);
+		expect(result.accepted).toBe(2);
+		expect(emitted).toEqual(["a", "a"]);
+	});
+});
+
 // PostHog's v1 takes gzip, deflate, brotli and zstd (rust/capture/src/v1/util.rs).
 // A Worker's DecompressionStream takes only the first two, so these run the
 // other two through workerd's `node:zlib`, as a deployed Worker does.

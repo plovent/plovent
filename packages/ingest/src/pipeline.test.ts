@@ -8,7 +8,7 @@ import {
 } from "@plovent/schema";
 import type { WirePayload } from "@plovent/wire-posthog";
 import { beforeEach, describe, expect, it } from "vitest";
-import { personIdFor } from "./identity.ts";
+import { isDistinctIdIllegal, personIdFor } from "./identity.ts";
 import { applyPersonSteps } from "./person-ops.ts";
 import { IngestError, ingest, rollupRows } from "./pipeline.ts";
 import { keepsVisitor } from "./sampling.ts";
@@ -305,6 +305,58 @@ describe("ingest", () => {
 			{ kind: "alias", other_distinct_id: "anon_1" },
 			{ kind: "merge_dangerously", other_distinct_id: "anon_2" },
 		]);
+	});
+
+	it("reads an id to merge that cannot be written as text as any object's, an illegal one, and throws nothing", async () => {
+		// JSON's `{"toString": 1}`: `String` throws on it, and the batch failed behind the queue.
+		const unreadable = { toString: 1 };
+		const result = await ingest(
+			payload([
+				plain("$identify", "user_1", { $anon_distinct_id: unreadable }),
+				plain("$identify", "user_2", { $anon_distinct_id: [unreadable] }),
+				plain("$create_alias", "user_3", { alias: unreadable }),
+				plain("$merge_dangerously", "user_4", { alias: [[unreadable]] }),
+			]),
+			ctx.deps,
+		);
+		expect(result.accepted).toBe(4);
+		expect(ctx.people.calls.map((c) => c.steps[0]?.merge)).toEqual([
+			{ kind: "identify", other_distinct_id: "[object Object]" },
+			{ kind: "identify", other_distinct_id: "[object Object]" },
+			{ kind: "alias", other_distinct_id: "[object Object]" },
+			{ kind: "merge_dangerously", other_distinct_id: "[object Object]" },
+		]);
+		// An id PostHog's list calls illegal: the person layer refuses to merge with it.
+		expect(isDistinctIdIllegal("[object Object]")).toBe(true);
+	});
+
+	it("throws on nothing JSON can hold where an SDK sends text: each is read as no value, or as an object's text", async () => {
+		const unreadable = { toString: 1 };
+		const shapes = [unreadable, [unreadable], [[unreadable]], { a: unreadable }, {}, [], true, 7];
+		const events = shapes.flatMap((shape) => [
+			// A time kept from before capture refused one, as a batch already queued may hold.
+			{ ...pageview("a"), timestamp: shape as unknown as string },
+			{ ...plain("$autocapture", "a", { $elements_chain: shape }), event: "$autocapture" },
+			plain("$autocapture", "a", {
+				$elements: [{ tag_name: shape, attr__class: shape, attr__id: shape, nth_child: shape }],
+			}),
+			{ ...plain("named", "a"), event: shape as unknown as string },
+			plain("custom", "a", {
+				$session_id: shape,
+				$current_url: shape,
+				$lib: shape,
+				$groups: shape,
+			}),
+		]);
+		const result = await ingest(
+			{ ...payload(events), sent_at: unreadable as unknown as string },
+			ctx.deps,
+		);
+		expect(result.accepted).toBe(events.length);
+		expect(ctx.emitted).toHaveLength(events.length);
+		// A time that is none is now, the batch's `sent_at` unread.
+		expect(ctx.emitted[0]?.timestamp).toBe(NOW);
+		expect(ctx.emitted[1]?.elements_chain).toBe("[object Object]");
 	});
 
 	it("reads $unset as a list or as an object's keys, as PostHog does", async () => {
@@ -2047,6 +2099,15 @@ describe("a project sampling its visitors past its budget", () => {
 	const sampled = { project_id: "proj_1", enabled: true, quota: null, sample: 4 };
 	const ids = Array.from({ length: 40 }, (_, i) => `v${i}`);
 	const kept = ids.filter((id) => keepsVisitor("proj_1", id, 4));
+
+	it("reads an event named by no text as any other of its visitor's, and throws nothing", async () => {
+		const { deps: d, emitted } = deps({ tenant: sampled });
+		const [visitor] = kept as [string];
+		const named = (event: unknown) => ({ ...plain("x", visitor), event: event as string });
+		const result = await ingest(payload([named({ toString: 1 }), named(["$exception"])]), d);
+		expect(result.accepted).toBe(2);
+		expect(emitted.map((event) => event.event)).toEqual(["$unknown", "$unknown"]);
+	});
 
 	it("keeps one visitor in n whole, each event weighted n, and tells the client all were taken", async () => {
 		const { deps: d, emitted, people, usage } = deps({ tenant: sampled });

@@ -209,6 +209,7 @@ export class GroupDO extends DurableObject<GroupEnv> {
 	// version the second time (its `changed` then false, which `layer.ts` does not read).
 	// Not `deliver`, which sends to the stream.
 	static {
+		// oxlint-disable-next-line typescript/unbound-method -- retryable() is given the methods themselves and calls none of them
 		retryable(this.prototype.identify, this.prototype.describe);
 	}
 }

@@ -378,10 +378,12 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 			});
 			if ("rows" in extracted) {
 				// Each point stands for as many as its event does: its visitor's, kept one in `sample`.
-				if (sample > 1 && !UNSAMPLED_EVENTS.has(String(wire.event))) {
+				if (sample > 1 && !(typeof wire.event === "string" && UNSAMPLED_EVENTS.has(wire.event))) {
 					for (const row of extracted.rows) row.sample_interval = sample;
 				}
-				points.push(...extracted.rows);
+				// One at a time: spread, an event's points are as many arguments to one
+				// call, and past some 120,000 of them the call throws.
+				for (const row of extracted.rows) points.push(row);
 				for (const warning of extracted.warnings) console.warn("heatmap data left out", warning);
 				kept = true;
 			}

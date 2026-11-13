@@ -150,6 +150,52 @@ describe("DailyQuotas", () => {
 		expect(store.calls).toHaveLength(1);
 	});
 
+	it("asks again every FLUSH_MS where nothing it added has told it: an isolate that only queues batches hears the quota spent", async () => {
+		const { store, tenants, settle, advance } = setup({ daily_event_quota: 100 });
+		const asked = async () => {
+			const tenant = await tenants.byToken("phc_p");
+			await settle();
+			return tenant?.quota;
+		};
+		// Capture behind the queue: this isolate stores nothing, so it never adds. Another one stores.
+		store.days.set(utcDay(DAY), 40);
+		await asked();
+		expect(await asked()).toEqual({ events_remaining: 60, over_limit: false });
+		store.days.set(utcDay(DAY), 100);
+		// Not yet: a request each, asked no more than an add would be.
+		advance(FLUSH_MS - 1);
+		expect((await asked())?.over_limit).toBe(false);
+		expect(store.calls).toEqual([`day ${utcDay(DAY)}`]);
+		// Then heard, off the response path, and the batch after it refused.
+		advance(1);
+		expect((await asked())?.over_limit).toBe(false);
+		expect(store.calls).toEqual([`day ${utcDay(DAY)}`, `day ${utcDay(DAY)}`]);
+		expect(await asked()).toEqual({ events_remaining: 0, over_limit: true });
+		expect(store.calls).toHaveLength(2);
+	});
+
+	it("asks nothing where its own adds tell it the day, and never takes the total back", async () => {
+		const { store, tenants, meter, settle, advance } = setup({ daily_event_quota: 100 });
+		await tenants.byToken("phc_p");
+		await settle();
+		for (let i = 0; i < 3; i++) {
+			advance(FLUSH_MS);
+			meter.record("p", stored(10));
+			await settle();
+			await tenants.byToken("phc_p");
+			await settle();
+		}
+		// One read, the first; each add after it said the day.
+		expect(store.calls.filter((call) => call.startsWith("day "))).toHaveLength(1);
+		expect((await tenants.byToken("phc_p"))?.quota?.events_remaining).toBe(70);
+		// An answer older than what was heard since takes nothing back.
+		store.days.set(utcDay(DAY), 5);
+		advance(FLUSH_MS);
+		await tenants.byToken("phc_p");
+		await settle();
+		expect((await tenants.byToken("phc_p"))?.quota?.events_remaining).toBe(70);
+	});
+
 	it("begins again when the UTC day turns", async () => {
 		const { tenants, meter, settle, advance } = setup({ daily_event_quota: 10 });
 		meter.record("p", stored(10));

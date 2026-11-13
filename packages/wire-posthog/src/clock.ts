@@ -33,7 +33,9 @@ export function parseWireTime(value: string | number | null | undefined): number
 		// Below this, the number is seconds rather than milliseconds.
 		return value < 1e11 ? value * 1000 : value;
 	}
-	if (value === "") return null;
+	// Whatever else JSON held there is no time: never parsed as its text, which
+	// an object whose own `toString` is no function throws on being asked for.
+	if (typeof value !== "string" || value === "") return null;
 	const parsed = Date.parse(value);
 	return Number.isNaN(parsed) ? null : parsed;
 }

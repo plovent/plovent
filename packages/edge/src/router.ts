@@ -1129,28 +1129,27 @@ async function publishedOf(
 	// None where they cannot be read: posthog-js then suppresses nothing itself.
 	const suppressionRules = rules ? await rules().catch(() => []) : [];
 	// No flags object, so no settings: every project's are the defaults, exception
-	// autocapture on among them (API.md §5.16). One that cannot be read says nothing.
+	// autocapture on among them (API.md §5.16).
 	if (!port) return { ...NOTHING_PUBLISHED, autocaptureExceptions: true, suppressionRules };
-	try {
-		const definitions = await port.definitions(Date.now());
-		return {
-			suppressionRules,
-			hasFeatureFlags: definitions.flags.some((flag) => flag.active),
-			// PostHog's `build_config`: opted in and some running, or false.
-			surveys:
-				definitions.surveysOptIn && definitions.surveys.length > 0 ? definitions.surveys : false,
-			autocaptureExceptions: definitions.autocaptureExceptions === true,
-			autocaptureOptOut: definitions.autocaptureOptOut === true,
-			// As the API checked them (API.md §5.16).
-			replay: (definitions.sessionReplay ?? {}) as ReplayTeamSettings,
-			capturePerformance: definitions.capturePerformance === true,
-			consentRequired: definitions.consentRequired ?? null,
-			consentRequiredUnknownCountry: definitions.consentRequiredUnknownCountry !== false,
-			consentPrivacySignal: definitions.consentPrivacySignal === "refuse" ? "refuse" : "count",
-		};
-	} catch {
-		return { ...NOTHING_PUBLISHED, suppressionRules };
-	}
+	// Settings that cannot be read are thrown, never answered as the defaults: those
+	// would say what the project stored is off, its consent rule and its recordings'
+	// masking among it, and remote config's answer is cached, for everyone.
+	const definitions = await port.definitions(Date.now());
+	return {
+		suppressionRules,
+		hasFeatureFlags: definitions.flags.some((flag) => flag.active),
+		// PostHog's `build_config`: opted in and some running, or false.
+		surveys:
+			definitions.surveysOptIn && definitions.surveys.length > 0 ? definitions.surveys : false,
+		autocaptureExceptions: definitions.autocaptureExceptions === true,
+		autocaptureOptOut: definitions.autocaptureOptOut === true,
+		// As the API checked them (API.md §5.16).
+		replay: (definitions.sessionReplay ?? {}) as ReplayTeamSettings,
+		capturePerformance: definitions.capturePerformance === true,
+		consentRequired: definitions.consentRequired ?? null,
+		consentRequiredUnknownCountry: definitions.consentRequiredUnknownCountry !== false,
+		consentPrivacySignal: definitions.consentPrivacySignal === "refuse" ? "refuse" : "count",
+	};
 }
 
 /**
@@ -1497,6 +1496,8 @@ async function withCarriedVisit(
  * answers them: the token checked before anything is looked up, and 404 for
  * one no project has. A lookup that fails throws, and is answered 5xx: never
  * a 404 or a default, which would turn a stored setting off for new visitors.
+ * The project's settings that cannot be read are answered 503, `no-store`:
+ * the answer they would have made is cached five minutes, for everyone.
  */
 async function handleRemoteConfig(
 	request: Request,
@@ -1519,12 +1520,19 @@ async function handleRemoteConfig(
 	if (country === undefined) return badCountry(request);
 	const tenant = await options.deps.tenants.byToken(token);
 	if (!tenant) return errorResponse(request, 404, "Not found");
-	const config = configFor(
-		tenant,
-		options,
-		await publishedOf(options.flags?.(tenant.project_id), rulesOf(options, tenant.project_id)),
-		country,
-	);
+	let published: Published;
+	try {
+		published = await publishedOf(
+			options.flags?.(tenant.project_id),
+			rulesOf(options, tenant.project_id),
+		);
+	} catch (error) {
+		console.error("remote config unread", error instanceof Error ? error.message : "error");
+		const unread = errorResponse(request, 503, "Temporarily unavailable");
+		unread.headers.set("cache-control", "no-store");
+		return unread;
+	}
+	const config = configFor(tenant, options, published, country);
 	return script
 		? remoteConfigScriptResponse(request, token, config)
 		: remoteConfigResponse(request, config);

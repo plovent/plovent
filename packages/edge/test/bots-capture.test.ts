@@ -405,6 +405,39 @@ describe("the request read for bots", () => {
 	});
 });
 
+describe("a user agent longer than a client sends one", () => {
+	const LINUX =
+		"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
+
+	// Each repeats a name the patterns that name a system or a device start again from:
+	// read whole, ingest took seconds over these, and over a megabyte more than a minute.
+	it.each([
+		["iPad", { $device: "iPad" }],
+		["kfa)", {}],
+	])(
+		"is screened and ingested as a client would have sent it, in no time: %s a quarter of a million characters over",
+		async (name, device) => {
+			const long = `${LINUX} ${name.repeat(Math.ceil(250_000 / name.length))}`;
+			const cut = `${long.slice(0, 997)}...`;
+			const c = capture();
+			const started = performance.now();
+			const response = await handleRequest(v0([browserEvent("$pageview", long)], long), c.inline);
+			expect(performance.now() - started).toBeLessThan(1_000);
+			expect(response.status).toBe(200);
+			await handleRequest(v0([browserEvent("$pageview", cut)], cut), c.inline);
+			// A person's, both: kept as they came, named alike, each with the user agent it sent.
+			expect(c.names()).toEqual(["$pageview", "$pageview"]);
+			expect(c.counted()).toEqual([]);
+			const [whole, short] = c.emitted.map((event) => event.properties);
+			expect(whole?.$raw_user_agent).toBe(long);
+			expect(short?.$raw_user_agent).toBe(cut);
+			expect({ ...whole, $raw_user_agent: cut }).toEqual(short);
+			// Named from its start: Chrome 141, whatever follows.
+			expect(short).toMatchObject({ $browser_version: 141, ...device });
+		},
+	);
+});
+
 /** A capture's audit by bot, as `verdict name reason events`. */
 const byName = (c: ReturnType<typeof capture>) =>
 	c

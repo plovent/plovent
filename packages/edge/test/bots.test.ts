@@ -5,6 +5,7 @@
  * each sign adds, alone and together.
  */
 
+import { cutUserAgent } from "@plovent/wire-posthog";
 import { describe, expect, it } from "vitest";
 import {
 	type BotRequest,
@@ -449,6 +450,80 @@ describe("a bot's user agent", () => {
 	});
 });
 
+describe("a user agent longer than a client sends one", () => {
+	const person = PEOPLE["Chrome, Windows"];
+	/** A quarter of a million characters past a person's or a bot's, some a pattern starts again from. */
+	const LONG: Record<string, [agent: string, reasons: string[] | null]> = {
+		"a person's, padded": [`${person} ${"x".repeat(250_000)}`, null],
+		"a person's, Chromium's version over and over": [
+			`${person} ${"Chrome/100.".repeat(22_728)}`,
+			null,
+		],
+		"a person's, a bot named past the cut": [
+			`${person} ${"x".repeat(250_000)} Googlebot/2.1`,
+			null,
+		],
+		"a bot's, padded": [`${BOTS.ua_bot[0]} ${"x".repeat(250_000)}`, ["ua_bot"]],
+	};
+
+	it.each(Object.entries(LONG))(
+		"is read as a client would have sent it, in no time: %s",
+		(_name, [long, reasons]) => {
+			const cut = cutUserAgent(long);
+			expect(cut).toHaveLength(1_000);
+			const started = performance.now();
+			const screened = screenEvent(pageview(long), read({ userAgent: long }));
+			const sender = senderOf(pageview(long), read({ userAgent: long }));
+			const said = userAgentBot(long);
+			expect(performance.now() - started).toBeLessThan(500);
+			expect(screened?.reasons ?? null).toEqual(reasons);
+			expect(screened).toEqual(screenEvent(pageview(cut), read({ userAgent: cut })));
+			expect(sender).toEqual(senderOf(pageview(cut), read({ userAgent: cut })));
+			expect(said).toEqual(userAgentBot(cut));
+			// A server's event, read only by the user agent it forwards.
+			expect(screenEvent(pageview(long, {}, "posthog-node"), read())).toEqual(
+				screenEvent(pageview(cut, {}, "posthog-node"), read()),
+			);
+		},
+	);
+
+	it("tells Chromium with EdgeHTML's token after any of its names, whatever is between", () => {
+		expect(userAgentReason(`${person} Edge/16.16299`)).toBe("ua_impossible");
+		// After a second and a third `Chrome/1xx.`, and with other tokens between.
+		expect(userAgentReason(`${person} Chrome/100. Chrome/101. Edge/18.1`)).toBe("ua_impossible");
+		expect(userAgentReason(`${person} Chrome/100.Chrome/101.Edge/12.`)).toBe("ua_impossible");
+		expect(userAgentReason(`${person} Edg/143.0.0.0 OPR/124.0.0.0 Edge/17.17134`)).toBe(
+			"ua_impossible",
+		);
+		// Not Chromium before 100, an EdgeHTML that never was, or the token first.
+		expect(userAgentReason(PEOPLE["Edge, legacy"])).toBeNull();
+		expect(userAgentReason(`${person} Edge/11.0`)).toBeNull();
+		expect(userAgentReason(`${person} Edge/19.0`)).toBeNull();
+		expect(userAgentReason(`Edge/16.16299 ${person}`)).toBeNull();
+	});
+
+	it("is not told impossible for where it was cut", () => {
+		// 1,001 characters ending `Safari/537.36`: its first 1,000 end `Safari/537.3`, which no browser sends.
+		const long = `${person} ${"x".repeat(1_001 - person.length - 15)} Safari/537.36`;
+		expect(long).toHaveLength(1_001);
+		expect(userAgentReason(long.slice(0, 1_000))).toBe("ua_impossible");
+		expect(userAgentReason(long)).toBeNull();
+		// The request's own, where the event names none.
+		const request = botRequestOf(
+			new Request("https://ingest.example.test/posthog/e/", {
+				method: "POST",
+				headers: { "user-agent": long, "accept-language": "en", "sec-fetch-mode": "cors" },
+			}),
+			true,
+			HOME,
+			null,
+		);
+		expect(
+			screenEvent({ event: "$pageview", properties: { $lib: "plovent-browser" } }, request),
+		).toBeNull();
+	});
+});
+
 describe("what the SDK says", () => {
 	it("keeps what posthog-js was told to keep: marked, never certain to drop", () => {
 		const headless = BOTS.ua_automation[0];
@@ -657,6 +732,18 @@ describe("reading a request", () => {
 			).forwarded,
 		).toBe(true);
 		expect(botRequestOf(request({}), true, null, null).forwarded).toBe(false);
+	});
+
+	it("reads no more of its user agent than a client sends of one", () => {
+		const long = `${PEOPLE["Chrome, Windows"]} ${"Chrome/100.".repeat(22_728)}`;
+		const read = botRequestOf(request({ "user-agent": long }), true, HOME, null);
+		expect(read.userAgent).toBe(cutUserAgent(long));
+		expect(read.userAgent).toBe(`${long.slice(0, 997)}...`);
+		// One a browser sends is whole.
+		const person = PEOPLE["Safari, iPhone"];
+		expect(botRequestOf(request({ "user-agent": person }), true, HOME, null).userAgent).toBe(
+			person,
+		);
 	});
 
 	it("reads Cloudflare's verdict where the zone has Bot Management", () => {

@@ -347,6 +347,31 @@ describe("heatmap points, through ingest", () => {
 		expect(result.accepted).toBe(0);
 	});
 
+	it("keeps every point of an event, however many: more than one call takes as arguments", async () => {
+		const ctx = setup({ heatmaps_opt_in: true });
+		let kept = 0;
+		ctx.deps.heatmaps = { emit: async (given) => void (kept += given.length) };
+		// A few megabytes of a request. Spread into one push, they threw, and its batch with them.
+		const points = Array.from({ length: 150_000 }, (_, i) => ({
+			x: i % 1_000,
+			y: i,
+			target_fixed: false,
+			type: "click",
+		}));
+		const many = (event: typeof POINTS | typeof PAGEVIEW, url: string) => ({
+			...event,
+			properties: { ...event.properties, $heatmap_data: { [url]: points } },
+		});
+		const result = await ingest(
+			payload([many(POINTS, "http://localhost:3000/"), many(PAGEVIEW, "https://example.com/")]),
+			ctx.deps,
+		);
+		expect(result.outcomes.get(POINTS.uuid)).toBe("stored");
+		// The page view stored without them, and its points kept with the page before's scroll.
+		expect(ctx.emitted.map((event) => event.event)).toEqual(["$pageview"]);
+		expect(kept).toBe(300_001);
+	});
+
 	it("stores a page view without its points, and keeps them, with the page before's scroll: test_process_events_creates_heatmap_redirect", async () => {
 		const ctx = setup({ heatmaps_opt_in: true });
 		await ingest(payload([PAGEVIEW]), ctx.deps);

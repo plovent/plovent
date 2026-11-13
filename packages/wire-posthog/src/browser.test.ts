@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { withBrowserNamed } from "./browser.ts";
+import { cutUserAgent, withBrowserNamed } from "./browser.ts";
 
 const CHROME_MAC =
 	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
@@ -90,4 +90,39 @@ describe("an event's browser, system and device, named where its client left the
 		const none = { event: "e" };
 		expect(withBrowserNamed(none)).toBe(none);
 	});
+});
+
+describe("a user agent longer than a client sends one", () => {
+	it("is cut as posthog-js cuts one, and one a client sent is whole", () => {
+		expect(cutUserAgent(CHROME_MAC)).toBe(CHROME_MAC);
+		expect(cutUserAgent("x".repeat(1_000))).toBe("x".repeat(1_000));
+		expect(cutUserAgent("x".repeat(1_001))).toBe(`${"x".repeat(997)}...`);
+		// What a client cut is what the deployment makes of the whole.
+		const long = `${CHROME_MAC} ${"x".repeat(2_000)}`;
+		const sentCut = `${long.substring(0, 997)}...`;
+		expect(cutUserAgent(long)).toBe(sentCut);
+		expect(cutUserAgent(sentCut)).toBe(sentCut);
+	});
+
+	// Each repeats a name one of the parser's patterns starts again from: read
+	// whole, a quarter of a million characters took seconds, a megabyte over a minute.
+	it.each([
+		["iPad", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "],
+		["watch", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "],
+		["kfa)", "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 Chrome/120.0.0.0 "],
+	])(
+		"is named from its cut, in no time: %s a quarter of a million characters over",
+		(name, start) => {
+			const long = start + name.repeat(Math.ceil(250_000 / name.length));
+			const started = performance.now();
+			const named = withBrowserNamed(sent({ $raw_user_agent: long }));
+			expect(performance.now() - started).toBeLessThan(500);
+			// The names its cut gives, and the event's own user agent as it came.
+			expect(named.properties).toEqual({
+				...withBrowserNamed(sent({ $raw_user_agent: cutUserAgent(long) })).properties,
+				$raw_user_agent: long,
+			});
+			expect(named.properties?.$os).toBeDefined();
+		},
+	);
 });

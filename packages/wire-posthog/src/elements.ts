@@ -17,6 +17,21 @@
  * chain back for what a recording's timeline says was clicked.
  */
 
+/**
+ * A value JSON gave, as text: what `String` makes of it. JSON can hold an
+ * object whose own `toString` is no function (`{"toString": 1}`), alone or in
+ * a list, which `String` throws on; it, or the list, is written as any other
+ * object is, `[object Object]`, so that no event is failed, and sent again
+ * and again, for a value of its own.
+ */
+export function asText(value: unknown): string {
+	try {
+		return String(value);
+	} catch {
+		return "[object Object]";
+	}
+}
+
 /** One element, as PostHog's `Element` type holds it. */
 export interface Element {
 	text?: string;
@@ -38,7 +53,7 @@ export function takeElementsChain(properties: Record<string, unknown>): string |
 	const sent = properties.$elements_chain;
 	const elements = properties.$elements;
 	if (sent) {
-		chain = typeof sent === "string" ? sent : String(sent);
+		chain = typeof sent === "string" ? sent : asText(sent);
 	} else if (Array.isArray(elements) && elements.length > 0) {
 		chain = elementsToString(extractElements(elements.filter(isRecord)));
 	}
@@ -65,7 +80,8 @@ export function extractElements(elements: Array<Record<string, unknown>>): Eleme
 export function elementsToString(elements: Element[]): string {
 	return elements
 		.map((element) => {
-			let out = element.tag_name ?? "";
+			// As text from the start: an array's `tag_name` is whatever JSON held.
+			let out = asText(element.tag_name ?? "");
 			// A sorted copy: PostHog sorts in place, which would reorder the event's own array.
 			for (const single of [...(element.attr_class ?? [])].sort()) {
 				out += `.${single.replaceAll('"', "")}`;
@@ -81,7 +97,7 @@ export function elementsToString(elements: Element[]): string {
 			out += ":";
 			out += Object.entries(attributes)
 				.sort(([a], [b]) => a.localeCompare(b))
-				.map(([key, value]) => `${escapeQuotes(key)}="${escapeQuotes(String(value))}"`)
+				.map(([key, value]) => `${escapeQuotes(key)}="${escapeQuotes(asText(value))}"`)
 				.join("");
 			return out;
 		})
@@ -141,8 +157,8 @@ export function chainToElements(chain: string): ChainElement[] {
 function extractAttrClass(el: Record<string, unknown>): string[] | undefined {
 	const attrClass = el.attr__class;
 	if (!attrClass) return undefined;
-	if (Array.isArray(attrClass)) return attrClass.map(String);
-	return String(attrClass).split(" ");
+	if (Array.isArray(attrClass)) return attrClass.map(asText);
+	return asText(attrClass).split(" ");
 }
 
 function escapeQuotes(input: string): string {

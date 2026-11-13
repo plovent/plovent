@@ -798,6 +798,7 @@ export class UsageDO<Env = unknown> extends DurableObject<Env> {
 	// tell a call arrived: reads, and `sample`, which keeps the larger rate. Not the counters
 	// (`addEvents`, `takeFetch`, `addFetchBytes`), nor `told`, true only its first time.
 	static {
+		/* oxlint-disable typescript/unbound-method -- retryable() is given the methods themselves and calls none of them */
 		retryable(
 			this.prototype.bots,
 			this.prototype.day,
@@ -805,6 +806,7 @@ export class UsageDO<Env = unknown> extends DurableObject<Env> {
 			this.prototype.spending,
 			this.prototype.sample,
 		);
+		/* oxlint-enable typescript/unbound-method */
 	}
 }
 
@@ -1171,6 +1173,8 @@ interface Day {
 	budget?: number | null;
 	/** When this isolate last began adding to the object, epoch ms. */
 	flushedAt: number;
+	/** When it last began asking the object its day, which an add tells it too. */
+	askedAt: number;
 	/** A call to the object in flight: an add, or a read. */
 	busy: boolean;
 }
@@ -1219,6 +1223,7 @@ export class DailyQuotas {
 			botsDropped: 0,
 			sample: 1,
 			flushedAt: 0,
+			askedAt: 0,
 			busy: false,
 		};
 		this.days.set(project, fresh);
@@ -1318,9 +1323,11 @@ export class DailyQuotas {
 	/** A project's day's total, heard from its object, off the response path. */
 	private async ask(project: string, day: Day): Promise<void> {
 		day.busy = true;
+		day.askedAt = this.now();
 		try {
 			const total = await this.options.store(project).day(day.day);
-			if (day.total === null) day.total = total.events;
+			// The object's only grows: never taken back to what an earlier answer said.
+			day.total = Math.max(day.total ?? 0, total.events);
 			day.sample = Math.max(day.sample, total.sample);
 			if (total.budget !== undefined) day.budget = total.budget;
 		} catch (error) {
@@ -1344,7 +1351,13 @@ export class DailyQuotas {
 				const tenant = await resolver.byToken(token);
 				if (!tenant) return null;
 				const day = this.dayOf(tenant.project_id);
-				if (day.total === null && !day.busy) waitUntil(this.ask(tenant.project_id, day));
+				// Heard where it never was, and again every `FLUSH_MS` where no add has told
+				// it since: an isolate that only hands batches to the queue stores nothing
+				// and so adds nothing, and would hold a project all day to the total it
+				// first heard, queueing every batch after the quota was spent.
+				const heard = Math.max(day.flushedAt, day.askedAt);
+				const old = this.now() - heard >= (this.options.flushMs ?? FLUSH_MS);
+				if ((day.total === null || old) && !day.busy) waitUntil(this.ask(tenant.project_id, day));
 				// Past its budget, one visitor in how many it keeps (API.md §3.10).
 				const sampled = day.sample > 1 ? { sample: day.sample } : {};
 				const quota = this.quotaOf(tenant, day.budget);
@@ -1426,7 +1439,7 @@ function addTally(day: Day, bots: BotTally): void {
 function tallyOf(day: Day): BotTally | undefined {
 	if (day.bots.size === 0 && day.botSamples.length === 0) return undefined;
 	const counts = [...day.bots].map(([key, events]) => {
-		const [verdict, reason = ""] = key.split(" ") as [BotVerdict, string];
+		const [verdict, reason = ""] = key.split(" ") as [BotVerdict, string?];
 		return { verdict, reason, events };
 	});
 	return {

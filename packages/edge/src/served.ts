@@ -13,7 +13,7 @@
  */
 
 import { countryCode } from "@plovent/cookieless/portable";
-import { errorResponse } from "@plovent/wire-posthog";
+import { errorResponse, rateLimited } from "@plovent/wire-posthog";
 import { boundedText } from "./beacon.ts";
 import { botRequestOf, screenEvent } from "./bots.ts";
 import type { EdgeOptions } from "./router.ts";
@@ -50,7 +50,8 @@ const PATH = /^\/[^\s?#]{0,999}$/u;
  * answered 204, counted or not: one a bot was served is not. Refused: 405
  * for anything but a `POST`, 403 for one no site's server passed on, or a
  * proxy's for another project, 400 for what is no count, 401 for a token
- * no project has.
+ * no project has, and 429 past the project's rate limits or its visitor's
+ * address's, which their capture is held to (API.md §3.10).
  */
 export async function servedPage(request: Request, options: EdgeOptions): Promise<Response> {
 	if (request.method !== "POST") return errorResponse(request, 405, "Method not allowed");
@@ -85,6 +86,9 @@ export async function servedPage(request: Request, options: EdgeOptions): Promis
 	if (options.proxiedFor !== undefined && tenant.project_id !== options.proxiedFor) {
 		return errorResponse(request, 403, "The proxy secret is another project's");
 	}
+	// Held to the limits a page's capture is, counted as one event: no count costs less to send.
+	const limited = options.limits ? await options.limits.admit(tenant, request, 1) : null;
+	if (limited) return rateLimited(request, limited.retryAfter);
 	const counted = () => new Response(null, { status: 204 });
 	// A bot's page is left out, read as the browser's own request is: its user agent and headers.
 	const screened = screenEvent(

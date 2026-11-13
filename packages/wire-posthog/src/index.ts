@@ -1,5 +1,5 @@
 export { AI_EVENT_PREFIX, isAiEvent, isAiEventName } from "./ai.ts";
-export { withBrowserNamed } from "./browser.ts";
+export { cutUserAgent, withBrowserNamed } from "./browser.ts";
 export { correctTimestamp, parseSentAtQueryParam, parseWireTime } from "./clock.ts";
 export { COOKIELESS_MODE_PROPERTY, COOKIELESS_SENTINEL, isCookieless } from "./cookieless.ts";
 export type { DecodeLimits } from "./decode.ts";

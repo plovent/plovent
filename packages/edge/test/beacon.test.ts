@@ -322,6 +322,9 @@ describe("a page's views, as its beacon reports them to the deployment", () => {
 								$cookieless_mode: true,
 								$host: "www.shop.example",
 								$raw_user_agent: UA,
+								// The beacon's own zone, as posthog-js sends the page's: without it the event's
+								// day is the project's, another salt from 23:00 to midnight UTC.
+								$timezone: "Europe/Paris",
 							},
 						},
 					],
@@ -334,6 +337,23 @@ describe("a page's views, as its beacon reports them to the deployment", () => {
 		expect(signedUp?.distinct_id).toBe(first?.distinct_id);
 		expect(second?.session_id).toBe(first?.session_id);
 		expect(signedUp?.session_id).toBe(first?.session_id);
+	});
+
+	it("names and counts a visitor by no more of their user agent than a client sends of one", async () => {
+		// `watch` a quarter of a million characters over: read whole, naming its system took seconds.
+		const long = `${UA} ${"watch".repeat(50_000)}`;
+		const { call, sink } = deployment();
+		const started = performance.now();
+		expect((await call(beacon(view(), { "user-agent": long }))).status).toBe(200);
+		expect(performance.now() - started).toBeLessThan(1_000);
+		// The visitor a client that cut it would have been: named alike, the same id and session.
+		await call(beacon(view({ u: `${SITE}/docs` }), { "user-agent": `${long.slice(0, 997)}...` }));
+		const [whole, cut] = sink.events;
+		expect(sink.events).toHaveLength(2);
+		expect(whole).toMatchObject({ event: "$pageview", browser: "Chrome", os: "Mac OS X" });
+		expect(whole?.distinct_id).toMatch(/^cookieless_/u);
+		expect(cut?.distinct_id).toBe(whole?.distinct_id);
+		expect(cut?.session_id).toBe(whole?.session_id);
 	});
 
 	it("takes a page of the site's other host, www. or not, and one sent with no origin", async () => {

@@ -7,7 +7,7 @@
  * measures that against a deployment.
  */
 
-import { env } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import type { Tenant } from "@plovent/ingest";
 import type { WireEvent } from "@plovent/wire-posthog";
 import { describe, expect, it } from "vitest";

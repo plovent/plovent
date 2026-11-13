@@ -237,6 +237,7 @@ export class CookielessDO extends DurableObject {
 	// tell a call arrived: reads, the salt and carry key (made once, the same answered after),
 	// and the sweep. Not `track`: its first run's identifies move an anonymous event's count.
 	static {
+		/* oxlint-disable typescript/unbound-method -- retryable() is given the methods themselves and calls none of them */
 		retryable(
 			this.prototype.salt,
 			this.prototype.carryKey,
@@ -244,6 +245,7 @@ export class CookielessDO extends DurableObject {
 			this.prototype.sweep,
 			this.prototype.days,
 		);
+		/* oxlint-enable typescript/unbound-method */
 	}
 }
 

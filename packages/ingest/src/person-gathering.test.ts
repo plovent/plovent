@@ -118,9 +118,11 @@ describe("a consumer batch's persons", () => {
 		const layer = new Layer();
 		const gathering = new PersonGathering(layer, 3, 1_000);
 		const asked = [2, 0, 1].map((message) =>
-			gathering
-				.of(message)
-				.processAll?.("p", [{ distinctId: "hot", steps: [step({ n: message })] }]),
+			Promise.resolve(
+				gathering
+					.of(message)
+					.processAll?.("p", [{ distinctId: "hot", steps: [step({ n: message })] }]),
+			),
 		);
 		const outcomes = await Promise.all(asked);
 		expect(layer.calls).toHaveLength(1);

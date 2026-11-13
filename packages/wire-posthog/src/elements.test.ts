@@ -14,6 +14,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+	asText,
 	chainToElements,
 	elementsToString,
 	extractElements,
@@ -265,5 +266,53 @@ describe("getElementsChain", () => {
 		expect(takeElementsChain(properties)).toBeNull();
 		expect(properties).not.toHaveProperty("$elements_chain");
 		expect(properties).not.toHaveProperty("$elements");
+	});
+});
+
+// Plovent's own: JSON can hold an object whose own `toString` is no function,
+// which `String` throws on, and an event's ingest with it.
+describe("a value that cannot be written as text", () => {
+	const unreadable = { toString: 1 };
+
+	it("is written as any other object is, alone or in a list", () => {
+		expect(asText(unreadable)).toBe("[object Object]");
+		expect(asText([unreadable])).toBe("[object Object]");
+		expect(asText([[unreadable], "a"])).toBe("[object Object]");
+		expect(asText({ toString: 1, valueOf: 1 })).toBe("[object Object]");
+		// Everything else as `String` writes it.
+		for (const value of ["a", 5, true, null, undefined, {}, [1, "b"], { valueOf: 1 }]) {
+			expect(asText(value)).toBe(String(value));
+		}
+	});
+
+	it("fails no chain, sent as one or as its elements", () => {
+		for (const sent of [unreadable, [unreadable], [[unreadable]]]) {
+			expect(typeof takeElementsChain({ $elements_chain: sent })).toBe("string");
+		}
+		expect(takeElementsChain({ $elements_chain: unreadable })).toBe("[object Object]");
+		// Every field of an element, which a page's library sends as text or a number.
+		for (const field of [
+			"tag_name",
+			"attr__class",
+			"attr__id",
+			"attr__href",
+			"$el_text",
+			"nth_child",
+			"nth_of_type",
+			"attr__data-id",
+		]) {
+			for (const value of [unreadable, [unreadable], [[unreadable]]]) {
+				const chain = takeElementsChain({
+					$elements: [{ tag_name: "a", nth_child: 1, [field]: value }, { tag_name: "div" }],
+				});
+				expect(chain, `${field} ${JSON.stringify(value)}`).toContain('div:nth-child="0"');
+			}
+		}
+		// What `String` could write, it still writes as it did.
+		expect(
+			takeElementsChain({ $elements: [{ tag_name: 5, attr__class: [1, "b"], attr__id: {} }] }),
+		).toBe(
+			'5.1.b:attr__class="1,b"attr__id="[object Object]"attr_id="[object Object]"nth-child="0"nth-of-type="0"',
+		);
 	});
 });

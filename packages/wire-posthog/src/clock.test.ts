@@ -18,6 +18,14 @@ describe("parseWireTime", () => {
 		expect(parseWireTime(Number.NaN)).toBeNull();
 		expect(parseWireTime(undefined)).toBeNull();
 	});
+
+	it("reads what JSON held that is neither text nor a number as no time, and never throws", () => {
+		// An object's own `toString` that is no function threw when its text was asked for.
+		const unreadable = { toString: 1 };
+		for (const junk of [unreadable, [unreadable], [[unreadable]], {}, [], [1], true, false]) {
+			expect(parseWireTime(junk as unknown as string), JSON.stringify(junk)).toBeNull();
+		}
+	});
 });
 
 describe("correctTimestamp", () => {
@@ -44,6 +52,13 @@ describe("correctTimestamp", () => {
 	it("uses a bare timestamp when there is nothing to correct with", () => {
 		const ts = NOW - 30_000;
 		expect(correctTimestamp({ timestamp: ts, sent_at: null, now: NOW })).toBe(ts);
+	});
+
+	it("falls back to now for a time, and skips a sent_at, that JSON held as an object", () => {
+		const unreadable = { toString: 1 } as unknown as string;
+		expect(correctTimestamp({ timestamp: unreadable, sent_at: unreadable, now: NOW })).toBe(NOW);
+		const at = "2026-09-17T11:00:00.000Z";
+		expect(correctTimestamp({ timestamp: at, sent_at: unreadable, now: NOW })).toBe(Date.parse(at));
 	});
 
 	it("falls back to now when the event carries no time at all", () => {

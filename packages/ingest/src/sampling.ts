@@ -57,7 +57,7 @@ export const UNSAMPLED_EVENTS: ReadonlySet<string> = new Set(["$exception"]);
 export function keepsEvent(project: string, wire: WireEvent, n: number | undefined): boolean {
 	return (
 		sampleOf(n) === 1 ||
-		UNSAMPLED_EVENTS.has(String(wire.event)) ||
+		(typeof wire.event === "string" && UNSAMPLED_EVENTS.has(wire.event)) ||
 		keepsVisitor(project, extractDistinctId(wire), n)
 	);
 }
