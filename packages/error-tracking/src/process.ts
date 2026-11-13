@@ -17,6 +17,7 @@ import {
 	groupingProperties,
 	inferSeverity,
 	metadataOf,
+	newIssueMessage,
 	newIssueText,
 	parseException,
 	processedProperties,
@@ -55,6 +56,7 @@ import {
 	type Occurrence,
 	occurrenceOf,
 } from "./lifecycle.ts";
+import { isRest, wordsOf } from "./overlimit.ts";
 import { firstMatch, type StoredRule, suppressingRule } from "./rules.ts";
 import type { Json } from "./serde.ts";
 
@@ -75,6 +77,12 @@ export interface LinkItem {
 	newIssueId: string;
 	name: string;
 	description: string;
+	/**
+	 * Its message's words (`wordsOf` in overlimit.ts), where the description
+	 * is not the whole of the message: read from all of it where the item is
+	 * made, for the kind it is of past the hour's new issues.
+	 */
+	words?: string;
 	severity?: Severity;
 	firstSeen: number;
 	/**
@@ -263,6 +271,7 @@ export async function processExceptions(
 
 			const newIssueId = uuidV7(ctx.now);
 			const { name, description } = newIssueText(parsed);
+			const message = newIssueMessage(parsed);
 			const ruled = parsed.issueSeverity
 				? undefined
 				: firstMatch(
@@ -281,6 +290,7 @@ export async function processExceptions(
 					newIssueId,
 					name,
 					description,
+					...(message === description ? {} : { words: wordsOf(message) }),
 					...(severity ? { severity } : {}),
 					firstSeen: input.timestamp,
 					eventId: input.uuid,
@@ -312,10 +322,13 @@ export async function processExceptions(
 			const occurredAt = (inputs[one.index] as ExceptionInput).timestamp;
 			// Whether it is the site's own code is asked only of an exception that set something
 			// off: no lookup is made for the rest. And only of a stack resolved here, whose frames
-			// are this batch's own work: never of one sent resolved, by its frames' own word.
+			// are this batch's own work: never of one sent resolved, by its frames' own word. Nor
+			// of what the rest's issue says (overlimit.ts): it is no one error for an agent to mend.
 			const notices = outcome.notices ?? [];
 			const firstParty =
-				notices.length > 0 && one.resolvedHere
+				notices.length > 0 &&
+				one.resolvedHere &&
+				!notices.some((notice) => isRest(notice.fingerprint))
 					? await firstPartyOf(properties, uploadedOf(ctx.resolver))
 					: false;
 			const lifecycle = [

@@ -51,12 +51,14 @@ import {
 import { type Severity, SEVERITIES, uuidV7 } from "./exceptions.ts";
 import {
 	admitCreated,
+	admitThresholds,
 	type ForgottenVisitors,
 	DRIFT_KEPT_MS,
 	type Drift,
 	hourStart,
 	type Incident,
 	type IssueActivity,
+	issueBudget,
 	judgeSpikes,
 	LIFECYCLE_SCHEMA,
 	type LifecycleInternalEvent,
@@ -68,6 +70,7 @@ import {
 	liveCounts,
 	MapLifecycleTables,
 	MAX_INCIDENTS,
+	NEW_ISSUES_PER_HOUR,
 	type Occurrence,
 	type ProjectRows,
 	type ServerOccurrence,
@@ -77,6 +80,7 @@ import {
 	spikeConfigOf,
 	type SpikeEvent,
 	SqlLifecycleTables,
+	THRESHOLD_NOTICES_PER_HOUR,
 	type ThresholdConfig,
 	thresholdConfigOf,
 	updateSpikeConfig,
@@ -97,6 +101,15 @@ import {
 } from "./outbox.ts";
 import type { LinkItem, LinkOutcome } from "./process.ts";
 import { type RuleKind, ruleOrder, type StoredRule } from "./rules.ts";
+import {
+	isKind,
+	isPastLimit,
+	isRest,
+	OVER_KIND_SEEN,
+	OVER_SEEN,
+	pastLimit,
+	wasOver,
+} from "./overlimit.ts";
 import { issueIdIn, type ShardPlace, shardOf, slotOfFingerprint } from "./shards.ts";
 import {
 	checkUploads,
@@ -176,7 +189,17 @@ export interface RuleFields {
 
 export type RuleChange = Partial<Omit<RuleFields, "order_key">>;
 
-export type MergeResult = "merged" | "no_source_issues";
+/**
+ * A merge's outcome. `past_limit` where one of the issues to merge away is a
+ * kind's or the rest's (overlimit.ts): its exceptions are stored under their
+ * own fingerprints, which a merge would not move, so they would be left
+ * naming an issue that is gone. Nothing is moved then.
+ */
+export type MergeResult = "merged" | "no_source_issues" | "past_limit";
+
+/** Whether any of these fingerprints is a kind's or the rest's: what no merge or split may move. */
+export const holdsPastLimit = (fingerprints: readonly string[]): boolean =>
+	fingerprints.some(isPastLimit);
 
 /** The tables the operations read and write. */
 export interface IssueTables {
@@ -196,7 +219,12 @@ export interface IssueTables {
 	deleteRoute(value: string): void;
 	/** The issue an event was linked to since `since`; null for one not seen. */
 	seenEvent(eventId: string, since: number): string | null;
-	/** Events linked, each to its issue, at `at`; those before `before` forgotten, and past `SEEN_EVENTS_KEPT` the oldest. */
+	/**
+	 * Events linked, each to its issue, at `at`; those before `before`
+	 * forgotten, and past `SEEN_EVENTS_KEPT` the oldest. An event's first link
+	 * is kept, but for one it was only answered as past the limit of
+	 * (overlimit.ts' marks), which the issue it is then linked to here replaces.
+	 */
 	seeEvents(
 		events: ReadonlyArray<{ eventId: string; issueId: string }>,
 		at: number,
@@ -291,11 +319,61 @@ function linkOne(
 	return { outcome: { issueId: issue.id, suppressed: false, created: true }, issue };
 }
 
-/** How the store makes notices: the issue-created budget, and new notices' ids. */
+/** How the store makes issues and notices: the project's budgets an hour. */
 export interface LifecycleStoreOptions {
 	/** Issue-created notices a project may send an hour (PostHog's 1,000); none counted at 0 or less. */
 	createdPerHour?: number;
+	/** Threshold notices a project may send an hour (1,000), a bucket of its own; none counted at 0 or less. */
+	thresholdPerHour?: number;
+	/** New issues a project may make an hour (1,000; a shard, its share of them); none counted at 0 or less. */
+	issuesPerHour?: number;
 }
+
+/**
+ * `items` as one object holding a project links them within its hour of new
+ * issues (`NEW_ISSUES_PER_HOUR`): one whose fingerprint would make an issue
+ * past it takes its kind's, and past the kinds' own bucket the rest's
+ * (overlimit.ts). A fingerprint's first item in the batch is asked for; the
+ * rest of its items go where it went.
+ */
+function withinLimit(
+	tables: IssueTables,
+	lifecycle: LifecycleTables,
+	items: readonly LinkItem[],
+	now: number,
+	perHour: number,
+): readonly LinkItem[] {
+	if (perHour <= 0) return items;
+	const budget = issueBudget(lifecycle, perHour, now);
+	// Each fingerprint asked once: whether it is linked as it is (known, or made within the hour).
+	const stands = new Map<string, boolean>();
+	const out = items.map((item) => {
+		let next = item;
+		for (;;) {
+			let stood = stands.get(next.fingerprint);
+			if (stood === undefined) {
+				stood =
+					isRest(next.fingerprint) ||
+					tables.fingerprint(next.fingerprint) !== null ||
+					budget.admit(isKind(next.fingerprint));
+				stands.set(next.fingerprint, stood);
+			}
+			if (stood) return next;
+			next = pastLimit(next);
+		}
+	});
+	budget.keep();
+	return out;
+}
+
+/**
+ * A kind's issue and the rest's drop nothing, whatever their status: an
+ * exception past the limit is stored, and one of a kind is no more that
+ * issue's than any other of its words. Suppressed, such an issue says
+ * nothing more (`Linked.silent`), and what is linked to it is counted.
+ */
+const neverDropped = (item: LinkItem, outcome: LinkOutcome): LinkOutcome =>
+	isPastLimit(item.fingerprint) && outcome.suppressed ? { ...outcome, suppressed: false } : outcome;
 
 /** How long before a notice the Worker's occurrences joined to it go back: a day. */
 export const SERVER_JOIN_MS = 24 * 60 * 60 * 1000;
@@ -369,12 +447,23 @@ export function linkWithLifecycle(
 	options: LifecycleStoreOptions = {},
 	joinServer?: (occurrence: Occurrence | undefined, now: number) => ServerOccurrence[],
 ): LinkOutcome[] {
-	const tracked = linkTracked(tables, items, now);
-	const notices = lifecycleOf(lifecycle, linkedOf(tracked, items), now, {
+	const held = withinLimit(
+		tables,
+		lifecycle,
+		items,
+		now,
+		options.issuesPerHour ?? NEW_ISSUES_PER_HOUR,
+	);
+	const tracked = linkTracked(tables, held, now);
+	const notices = lifecycleOf(lifecycle, linkedOf(tracked, held), now, {
 		...(options.createdPerHour === undefined ? {} : { createdPerHour: options.createdPerHour }),
+		...(options.thresholdPerHour === undefined
+			? {}
+			: { thresholdPerHour: options.thresholdPerHour }),
 		uuid: (at) => uuidV7(at),
 	});
-	return tracked.map(({ outcome }, index) => {
+	return tracked.map(({ outcome: linked }, index) => {
+		const outcome = neverDropped(held[index] as LinkItem, linked);
 		const said = notices[index] ?? [];
 		if (said.length === 0) return outcome;
 		// Joined once an item, and only where it set something off.
@@ -395,12 +484,15 @@ function linkedOf(
 ): Linked[] {
 	return tracked.map(({ outcome, issue }, index) => {
 		const item = items[index] as LinkItem;
+		// Past the limit, a suppressed issue's are stored all the same: counted, and nothing said.
+		const silent = outcome.suppressed && isPastLimit(item.fingerprint);
 		return {
 			issue,
 			fingerprint: item.fingerprint,
 			created: outcome.created === true,
 			reopened: outcome.reopened === true,
-			suppressed: outcome.suppressed,
+			suppressed: outcome.suppressed && !silent,
+			...(silent ? { silent } : {}),
 			occurredAt: item.firstSeen,
 			...(item.occurrence ? { occurrence: item.occurrence } : {}),
 			...(item.eventId === undefined ? {} : { eventId: item.eventId }),
@@ -412,8 +504,13 @@ function linkedOf(
 // ---------------------------------------------------------------------------
 // A shard's operations (`shards.ts`), over its tables.
 
-/** What a shard answers an item: its outcome, or the shard its fingerprint lives in now. */
-export type ShardOutcome = LinkOutcome | { moved: number };
+/**
+ * What a shard answers an item: its outcome; the shard its fingerprint lives
+ * in now; or that its fingerprint is new and the shard's share of the hour's
+ * new issues is spent, so no issue was made and nothing counted of it
+ * (`over`, where the caller asked to be held to it).
+ */
+export type ShardOutcome = LinkOutcome | { moved: number } | { over: true };
 
 /** A shard's link of the items it was given. */
 export interface ShardLinked {
@@ -462,7 +559,10 @@ const noticeIdIn = (place: Slot) => (at: number) =>
  * An event it linked before, a retry's, is answered with its issue and
  * counted nowhere again: not in its buckets, its threshold or its notices.
  * A notice's id names the shard too, so the Worker's word of it finds its
- * outbox.
+ * outbox. With `issuesPerHour`, the shard's share of the hour's new issues
+ * (`NEW_ISSUES_PER_HOUR`), an item whose fingerprint would make an issue
+ * past it is answered `over`: nothing is made or counted of it here, and a
+ * retry of its event is answered the same.
  */
 export function linkInShard(
 	tables: IssueTables,
@@ -471,14 +571,25 @@ export function linkInShard(
 	now: number,
 	place: Slot,
 	project: ProjectRows | null,
+	issuesPerHour = 0,
 ): ShardLinked {
 	const outcomes: ShardOutcome[] = Array.from({ length: items.length });
 	const where = new Map<string, number>();
+	// The fingerprints in one of this shard's issues, and which: what is asked of the hour's share,
+	// or of a retry, reads none again.
+	const known = new Map<string, string>();
 	const here: number[] = [];
 	for (const [index, item] of items.entries()) {
 		let slot = where.get(item.fingerprint);
 		if (slot === undefined) {
-			slot = linkedIn(tables, item.fingerprint, place);
+			// `linkedIn`, remembering which it found here.
+			const found = tables.fingerprint(item.fingerprint);
+			if (found) {
+				slot = place.slot;
+				known.set(item.fingerprint, found.issue_id);
+			} else {
+				slot = tables.route(item.fingerprint) ?? slotOfFingerprint(item.fingerprint, place.shards);
+			}
 			where.set(item.fingerprint, slot);
 		}
 		if (slot === place.slot) here.push(index);
@@ -489,11 +600,58 @@ export function linkInShard(
 	for (const index of here) {
 		const item = items[index] as LinkItem;
 		const seen = item.eventId ? tables.seenEvent(item.eventId, now - SEEN_EVENTS_MS) : null;
+		if (issuesPerHour > 0 && wasOver(seen, item.fingerprint)) {
+			outcomes[index] = { over: true };
+			continue;
+		}
 		const issue = seen ? tables.issue(seen) : null;
-		if (issue) outcomes[index] = { issueId: issue.id, suppressed: issue.status === "suppressed" };
-		else fresh.push(index);
+		if (issue) {
+			// Linked a step coarser the first time, to its kind's issue or the rest's, where that lives
+			// in this shard too: the retry comes under its own fingerprint, and is dropped no more
+			// than the first was.
+			const coarser =
+				issue.status === "suppressed" &&
+				known.get(item.fingerprint) !== issue.id &&
+				holdsPastLimit(tables.fingerprintsOf(issue.id).map((row) => row.fingerprint));
+			outcomes[index] = neverDropped(item, {
+				issueId: issue.id,
+				suppressed: issue.status === "suppressed" && !coarser,
+			});
+		} else fresh.push(index);
 	}
 	here.splice(0, here.length, ...fresh);
+	if (issuesPerHour > 0) {
+		// Each fingerprint asked once: one that is new is made only within the shard's share.
+		const budget = issueBudget(lifecycle, issuesPerHour, now);
+		const stands = new Map<string, boolean>();
+		const within: number[] = [];
+		const over: Array<{ eventId: string; issueId: string }> = [];
+		for (const index of here) {
+			const item = items[index] as LinkItem;
+			let stood = stands.get(item.fingerprint);
+			if (stood === undefined) {
+				stood =
+					isRest(item.fingerprint) ||
+					known.has(item.fingerprint) ||
+					budget.admit(isKind(item.fingerprint));
+				stands.set(item.fingerprint, stood);
+			}
+			if (stood) {
+				within.push(index);
+				continue;
+			}
+			outcomes[index] = { over: true };
+			if (item.eventId) {
+				over.push({
+					eventId: item.eventId,
+					issueId: isKind(item.fingerprint) ? OVER_KIND_SEEN : OVER_SEEN,
+				});
+			}
+		}
+		budget.keep();
+		if (over.length > 0) tables.seeEvents(over, now, now - SEEN_EVENTS_MS);
+		here.splice(0, here.length, ...within);
+	}
 	const local = here.map((index) => {
 		const item = items[index] as LinkItem;
 		return {
@@ -513,11 +671,13 @@ export function linkInShard(
 	const deferred: ShardLinked["deferred"] = [];
 	const notices = lifecycleOf(lifecycle, linkedOf(tracked, local), now, {
 		createdPerHour: 0,
+		thresholdPerHour: 0,
 		uuid: noticeIdIn(place),
 		project,
 		deferred: (issueId, k) => deferred.push({ issueId, index: here[k] as number }),
 	});
-	for (const [k, { outcome }] of tracked.entries()) {
+	for (const [k, { outcome: linked }] of tracked.entries()) {
+		const outcome = neverDropped(local[k] as LinkItem, linked);
 		const said = notices[k] ?? [];
 		outcomes[here[k] as number] = said.length > 0 ? { ...outcome, notices: said } : outcome;
 	}
@@ -584,7 +744,9 @@ export function fingerprintIn(
 export interface NoticeAsk {
 	/** Whether it said its issue was made, which the budget is charged for. */
 	created: boolean;
-	/** Whether it said anything else: a reopening, a spike, a threshold. */
+	/** Whether it said its issue reached its threshold, which a budget of its own is charged for. */
+	threshold?: boolean;
+	/** Whether it said anything else, charged to no budget: a reopening, a spike, or what the rest's issue said. */
 	others: boolean;
 	occurrence?: Occurrence;
 }
@@ -593,17 +755,21 @@ export interface NoticeAsk {
 export interface NoticesSettled {
 	/** How many of the asks that said an issue was made may say so: the first ones. */
 	created: number;
+	/** How many of those that said a threshold was reached may say so: the first ones. */
+	threshold?: number;
 	/** The Worker's occurrences joined to each ask that still says something. */
 	server: ServerOccurrence[][];
 	/** Where the budget refused one, when it earns its next token, epoch ms. */
 	next_at: number | null;
+	/** The same of the thresholds' budget. */
+	threshold_next_at?: number | null;
 }
 
 /**
  * A batch's notices settled in the project's object: its issue-created
- * notices charged to the budget in order, and the Worker's occurrences
- * joined to each item that still says something, as `linkWithLifecycle`
- * does in one object.
+ * notices charged to their budget in order, its threshold notices to
+ * theirs, and the Worker's occurrences joined to each item that still says
+ * something, as `linkWithLifecycle` does in one object.
  */
 export function settleNotices(
 	lifecycle: LifecycleTables,
@@ -611,6 +777,7 @@ export function settleNotices(
 	asks: readonly NoticeAsk[],
 	now: number,
 	perHour: number,
+	thresholdPerHour: number = THRESHOLD_NOTICES_PER_HOUR,
 ): NoticesSettled {
 	const { admitted, next_at } = admitCreated(
 		lifecycle,
@@ -618,12 +785,26 @@ export function settleNotices(
 		perHour,
 		now,
 	);
+	const reached = admitThresholds(
+		lifecycle,
+		asks.filter((ask) => ask.threshold).length,
+		thresholdPerHour,
+		now,
+	);
 	let left = admitted;
+	let thresholds = reached.admitted;
 	const server = asks.map((ask) => {
 		const made = ask.created && left-- > 0;
-		return made || ask.others ? serverOccurrencesFor(cloudflare, ask.occurrence, now) : [];
+		const said = ask.threshold === true && thresholds-- > 0;
+		return made || said || ask.others ? serverOccurrencesFor(cloudflare, ask.occurrence, now) : [];
 	});
-	return { created: admitted, server, next_at };
+	return {
+		created: admitted,
+		threshold: reached.admitted,
+		server,
+		next_at,
+		threshold_next_at: reached.next_at,
+	};
 }
 
 export function issueView(tables: IssueTables, issue: StoredIssue): IssueView {
@@ -679,8 +860,10 @@ export function mergeIssues(
 		.map((id) => tables.issue(id))
 		.filter((issue): issue is StoredIssue => issue !== null);
 	if (sources.length === 0) return "no_source_issues";
-	for (const source of sources) {
-		move(tables, tables.fingerprintsOf(source.id), target.id);
+	const moved = sources.map((source) => tables.fingerprintsOf(source.id));
+	if (moved.some((rows) => holdsPastLimit(rows.map((row) => row.fingerprint)))) return "past_limit";
+	for (const [k, source] of sources.entries()) {
+		move(tables, moved[k] ?? [], target.id);
 		tables.deleteIssue(source.id);
 	}
 	return "merged";
@@ -695,7 +878,8 @@ export interface SplitFingerprint {
 /**
  * Fingerprints split out of an issue (`ErrorTrackingIssue.split`): each the
  * issue has gets an issue of its own, `Untitled issue` unless named. The new
- * issues' ids; null when there is no such issue.
+ * issues' ids; null when there is no such issue; `past_limit`, and nothing
+ * split, where one of them is a kind's or the rest's (`MergeResult`).
  */
 export function splitIssue(
 	tables: IssueTables,
@@ -703,10 +887,17 @@ export function splitIssue(
 	fingerprints: readonly SplitFingerprint[],
 	now: number,
 	newId: (now: number) => string = uuidV7,
-): string[] | null {
+): string[] | null | "past_limit" {
 	const issue = tables.issue(id);
 	if (!issue) return null;
 	const owned = new Map(tables.fingerprintsOf(id).map((row) => [row.fingerprint, row]));
+	if (
+		holdsPastLimit(
+			fingerprints.map((one) => one.fingerprint).filter((fingerprint) => owned.has(fingerprint)),
+		)
+	) {
+		return "past_limit";
+	}
 	const made: string[] = [];
 	for (const requested of fingerprints) {
 		const row = owned.get(requested.fingerprint);
@@ -1013,11 +1204,12 @@ export interface IssueStore extends SymbolStore, CloudflareStore, DiagnosisStore
 	issueOfFingerprint(fingerprint: string): Promise<string | null>;
 	updateIssue(id: string, change: IssueChange): Promise<IssueView | null>;
 	mergeIssues(targetId: string, sourceIds: readonly string[]): Promise<MergeResult | null>;
+	/** The new issues' ids; null for no such issue; `past_limit` where a fingerprint named is a kind's or the rest's. */
 	splitIssue(
 		id: string,
 		fingerprints: readonly SplitFingerprint[],
 		now: number,
-	): Promise<string[] | null>;
+	): Promise<string[] | null | "past_limit">;
 	/** The ids whose status it changed. */
 	setStatus(ids: readonly string[], status: IssueStatus): Promise<string[]>;
 	/** An issue's fingerprints, or every one. */
@@ -1311,8 +1503,13 @@ export interface ShardSettings {
 
 /** What a shard is asked: the issues it keeps, and its part of a move or an erasure. */
 export interface ShardCalls {
-	/** Its notices kept in its outbox, where it has one, in the transaction that judged them. */
-	link(items: LinkItem[], now: number): Promise<ShardLinked>;
+	/**
+	 * Its notices kept in its outbox, where it has one, in the transaction
+	 * that judged them. With `limits`, held to its share of the hour's new
+	 * issues, an item past it answered `over`: asked by a caller that links
+	 * such an item to its kind's issue or the rest's (`sharded.ts`).
+	 */
+	link(items: LinkItem[], now: number, limits?: boolean): Promise<ShardLinked>;
 	/** Its outbox's notices sent or let go: forgotten. */
 	noticesDone(ids: string[]): Promise<void>;
 	/** Its outbox's notices not sent: kept with the events made of them, tried again soon. */
@@ -1339,7 +1536,11 @@ export interface ShardCalls {
 	/** The shard's newest incidents by when last seen, an issue's alone where named. */
 	incidents(limit: number, issueId?: string): Promise<Incident[]>;
 	issueHour(hour: number): Promise<Record<string, number>>;
-	splitIssue(id: string, fingerprints: SplitFingerprint[], now: number): Promise<string[] | null>;
+	splitIssue(
+		id: string,
+		fingerprints: SplitFingerprint[],
+		now: number,
+	): Promise<string[] | null | "past_limit">;
 	adoptFingerprints(targetId: string, rows: StoredFingerprint[]): Promise<boolean>;
 	dropIssue(issueId: string, fingerprints: string[]): Promise<void>;
 	routeFingerprints(fingerprints: string[], slot: number): Promise<void>;
@@ -1373,17 +1574,29 @@ export function shardStore(
 	place: Slot,
 	/** Where its notices are kept until said sent (`outbox.ts`); none kept without it. */
 	outbox?: () => OutboxTables,
+	options: LifecycleStoreOptions = {},
 ): ShardCalls {
 	const base = tableStore(tables, atomically, undefined, lifecycle);
+	// Its share of the hour's new issues: the project's, divided by its shards, one at least.
+	const perHour = options.issuesPerHour ?? NEW_ISSUES_PER_HOUR;
+	const share = perHour > 0 ? Math.max(1, Math.floor(perHour / place.shards)) : 0;
 	let project: { bucket: number; rows: ProjectRows } | null = null;
 	const projectAt = (now: number) => (project?.bucket === bucketStart(now) ? project.rows : null);
 	const keep = (notices: readonly LifecycleNotice[], now: number) => {
 		if (outbox && notices.length > 0) outbox().keep(notices, now + NOTICE_GRACE_MS);
 	};
 	return {
-		link: async (items, now) =>
+		link: async (items, now, limits) =>
 			atomically(() => {
-				const linked = linkInShard(tables(), lifecycle(), items, now, place, projectAt(now));
+				const linked = linkInShard(
+					tables(),
+					lifecycle(),
+					items,
+					now,
+					place,
+					projectAt(now),
+					limits ? share : 0,
+				);
 				keep(
 					linked.outcomes.flatMap((outcome) =>
 						"notices" in outcome ? (outcome.notices ?? []) : [],
@@ -1401,7 +1614,9 @@ export function shardStore(
 					...linked,
 					outcomes: linked.outcomes.map((outcome, k) => {
 						const events = held.get(items[k]?.eventId ?? "");
-						return events && !("moved" in outcome) ? { ...outcome, held: events } : outcome;
+						return events && !("moved" in outcome) && !("over" in outcome)
+							? { ...outcome, held: events }
+							: outcome;
 					}),
 				};
 			}),
@@ -1500,6 +1715,7 @@ export function projectStore(
 					asks,
 					now,
 					options.createdPerHour ?? CREATED_NOTICES_PER_HOUR,
+					options.thresholdPerHour ?? THRESHOLD_NOTICES_PER_HOUR,
 				),
 			),
 		holdMoves: async () => {
@@ -1520,7 +1736,8 @@ export function projectStore(
 // ---------------------------------------------------------------------------
 // In SQLite, in the project's object and its shards.
 
-const SCHEMA = `
+/** The issues' own tables, as `SqlTables` reads and writes them. */
+export const ISSUE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS issues (
 	id TEXT PRIMARY KEY,
 	status TEXT NOT NULL,
@@ -1583,7 +1800,7 @@ const issueOf = (row: IssueRow): StoredIssue => ({
 	created_at: row.created_at,
 });
 
-class SqlTables implements IssueTables {
+export class SqlTables implements IssueTables {
 	private readonly sql: SqlStorage;
 	constructor(sql: SqlStorage) {
 		this.sql = sql;
@@ -1685,10 +1902,13 @@ class SqlTables implements IssueTables {
 		for (const { eventId, issueId } of events) {
 			this.sql.exec(
 				`INSERT INTO seen_events (event_id, issue_id, at) VALUES (?, ?, ?)
-				 ON CONFLICT (event_id) DO NOTHING`,
+				 ON CONFLICT (event_id) DO UPDATE SET issue_id = excluded.issue_id
+				 WHERE seen_events.issue_id IN (?, ?)`,
 				eventId,
 				issueId,
 				at,
+				OVER_SEEN,
+				OVER_KIND_SEEN,
 			);
 		}
 		// Rows are added in time order, so the lowest rowids are the oldest.
@@ -1726,15 +1946,29 @@ class SqlTables implements IssueTables {
 }
 
 /**
- * The deployment's budget of issue-created notices a project:
+ * The deployment's budgets a project, each 1,000 an hour unless set, none
+ * counted at 0 or less: of issue-created notices,
  * `ERROR_TRACKING_NOTIFICATIONS_PER_HOUR`, PostHog's
- * `ERROR_TRACKING_NOTIFICATIONS_RATE_LIMIT_PER_HOUR`, 1,000 unless set.
+ * `ERROR_TRACKING_NOTIFICATIONS_RATE_LIMIT_PER_HOUR`; of threshold notices,
+ * `ERROR_TRACKING_THRESHOLD_NOTIFICATIONS_PER_HOUR`; and of new issues,
+ * `ERROR_TRACKING_NEW_ISSUES_PER_HOUR`, which a shard takes its share of,
+ * one at least (`NEW_ISSUES_PER_HOUR`).
  */
-function lifecycleOptionsOf(env: unknown): LifecycleStoreOptions {
-	const raw = (env as { ERROR_TRACKING_NOTIFICATIONS_PER_HOUR?: unknown } | undefined)
-		?.ERROR_TRACKING_NOTIFICATIONS_PER_HOUR;
-	const perHour = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : Number.NaN;
-	return Number.isFinite(perHour) ? { createdPerHour: perHour } : {};
+export function lifecycleOptionsOf(env: unknown): LifecycleStoreOptions {
+	const vars = (env ?? {}) as Record<string, unknown>;
+	const perHour = (name: string) => {
+		const raw = vars[name];
+		const set = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : Number.NaN;
+		return Number.isFinite(set) ? set : undefined;
+	};
+	const created = perHour("ERROR_TRACKING_NOTIFICATIONS_PER_HOUR");
+	const threshold = perHour("ERROR_TRACKING_THRESHOLD_NOTIFICATIONS_PER_HOUR");
+	const issues = perHour("ERROR_TRACKING_NEW_ISSUES_PER_HOUR");
+	return {
+		...(created === undefined ? {} : { createdPerHour: created }),
+		...(threshold === undefined ? {} : { thresholdPerHour: threshold }),
+		...(issues === undefined ? {} : { issuesPerHour: issues }),
+	};
 }
 
 /**
@@ -1766,7 +2000,7 @@ export class IssuesDO<Env = Cloudflare.Env>
 	private shardCalls: ShardCalls | null = null;
 	private projectCalls: (IssueStore & ProjectCalls) | null = null;
 
-	/** Its budget of issue-created notices: the deployment's (`lifecycleOptionsOf`). */
+	/** Its budgets of notices and of new issues: the deployment's (`lifecycleOptionsOf`). */
 	protected lifecycleOptions(): LifecycleStoreOptions {
 		return lifecycleOptionsOf(this.env);
 	}
@@ -1799,7 +2033,7 @@ export class IssuesDO<Env = Cloudflare.Env>
 		const sql = (this.held ??= objectSql(this.ctx.storage.sql, this.env));
 		if (!this.ready) {
 			if (this.place) {
-				sql.exec(SCHEMA);
+				sql.exec(ISSUE_SCHEMA);
 				sql.exec(LIFECYCLE_SCHEMA);
 				ensureOutbox(sql);
 			} else {
@@ -1825,6 +2059,7 @@ export class IssuesDO<Env = Cloudflare.Env>
 			(write) => this.ctx.storage.transactionSync(write),
 			place,
 			this.noticeQueue() ? () => new SqlOutboxTables(this.sql()) : undefined,
+			this.lifecycleOptions(),
 		));
 	}
 
@@ -1874,8 +2109,8 @@ export class IssuesDO<Env = Cloudflare.Env>
 
 	// A shard's.
 
-	async link(items: LinkItem[], now: number) {
-		const linked = await this.shard().link(items, now);
+	async link(items: LinkItem[], now: number, limits?: boolean) {
+		const linked = await this.shard().link(items, now, limits);
 		await this.kept(
 			linked.outcomes.reduce(
 				(sum, outcome) => sum + ("notices" in outcome ? (outcome.notices?.length ?? 0) : 0),
@@ -2246,7 +2481,10 @@ export class MapIssueTables implements IssueTables {
 		before: number,
 	) {
 		for (const { eventId, issueId } of events) {
-			if (!this.seenRows.has(eventId)) this.seenRows.set(eventId, { issueId, at });
+			const kept = this.seenRows.get(eventId);
+			if (!kept) this.seenRows.set(eventId, { issueId, at });
+			else if (kept.issueId === OVER_SEEN || kept.issueId === OVER_KIND_SEEN)
+				kept.issueId = issueId;
 		}
 		let over = this.seenRows.size - SEEN_EVENTS_KEPT;
 		for (const [eventId, row] of this.seenRows) {

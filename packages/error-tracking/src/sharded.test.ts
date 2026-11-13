@@ -20,10 +20,22 @@ import {
 	lifecycleInternalEvent,
 } from "./lifecycle.ts";
 import { drainOutbox, NOTICE_GRACE_MS, NOTICE_KEPT_MS } from "./outbox.ts";
+import { isPastLimit, kindItem, REST_FINGERPRINT, REST_NAME } from "./overlimit.ts";
 import type { LinkItem, LinkOutcome } from "./process.ts";
 import { exceptionProcessor } from "./processor.ts";
-import { memoryShardedIssueStore, UNSETTLED_CREATED_AN_HOUR } from "./sharded.ts";
-import { issueIdIn, shardName, shardOf, slotOfFingerprint, slotOfIssue } from "./shards.ts";
+import {
+	memoryShardedIssueStore,
+	UNSETTLED_CREATED_AN_HOUR,
+	UNSETTLED_THRESHOLD_AN_HOUR,
+} from "./sharded.ts";
+import {
+	ISSUE_SHARDS,
+	issueIdIn,
+	shardName,
+	shardOf,
+	slotOfFingerprint,
+	slotOfIssue,
+} from "./shards.ts";
 import { type IssueStore, memoryIssueStore } from "./store.ts";
 
 const NOW = Date.parse("2026-11-01T12:00:00Z");
@@ -183,6 +195,573 @@ describe("a batch's links across shards", () => {
 		]);
 	});
 });
+
+/** `count` fingerprints that live in shard `slot`, of `SHARDS`. */
+function inSlot(slot: number, count: number, prefix = "in"): string[] {
+	const found: string[] = [];
+	for (let n = 0; found.length < count; n++) {
+		const fingerprint = `${prefix}-${slot}-${n}`;
+		if (slotOfFingerprint(fingerprint, SHARDS) === slot) found.push(fingerprint);
+	}
+	return found;
+}
+
+describe("a project's hour of threshold notices, across shards", () => {
+	const reaching = (fingerprint: string) => item(fingerprint, { distinct_id: `v-${fingerprint}` });
+
+	it("is held in the project's object, in the batch's order, a bucket apart from issue-created ones", async () => {
+		const store = memoryShardedIssueStore({ thresholdPerHour: 2, createdPerHour: 2 }, SHARDS);
+		await store.updateThresholdConfig({ occurrences: 1, visitors: 1, window_minutes: 60 });
+		const [a, b, c, d] = apart(4) as [string, string, string, string];
+		const first = await store.link([reaching(c), reaching(a), reaching(b)], NOW);
+		expect(events(first)).toEqual([
+			[ISSUE_CREATED, ISSUE_THRESHOLD],
+			[ISSUE_CREATED, ISSUE_THRESHOLD],
+			[],
+		]);
+		// Those refused are let go of their shard's outbox: nothing says them late.
+		const kept = store.shards.flatMap((shard) => [...shard.outbox.rows.values()]);
+		expect(kept.map((row) => row.notice.event).toSorted()).toEqual([
+			ISSUE_CREATED,
+			ISSUE_CREATED,
+			ISSUE_THRESHOLD,
+			ISSUE_THRESHOLD,
+		]);
+		// A bucket of its own: where issue-created notices are held to none, thresholds are to theirs.
+		const apartFrom = memoryShardedIssueStore({ thresholdPerHour: 1, createdPerHour: 0 }, SHARDS);
+		await apartFrom.updateThresholdConfig({ occurrences: 1, visitors: 1, window_minutes: 60 });
+		expect(events(await apartFrom.link([reaching(a), reaching(b)], NOW))).toEqual([
+			[ISSUE_CREATED, ISSUE_THRESHOLD],
+			[ISSUE_CREATED],
+		]);
+		// Both spent now: the isolate asks the project's object nothing more of them before the next token.
+		const asked = vi.spyOn(store.project.lifecycle, "putSetting");
+		expect(events(await store.link([reaching(d)], NOW + 1000))).toEqual([[]]);
+		expect(asked).not.toHaveBeenCalled();
+		asked.mockRestore();
+		// Half an hour on each has earned one.
+		expect(events(await store.link([reaching(`${d}-later`)], NOW + 1_800_000))).toEqual([
+			[ISSUE_CREATED, ISSUE_THRESHOLD],
+		]);
+	});
+
+	it("is said at once where the project's object could not be asked, with its exception, a tenth of the hour an isolate", async () => {
+		const store = memoryShardedIssueStore({ createdPerHour: 0 }, SHARDS, undefined, (project) => ({
+			...project,
+			settleNotices: async () => {
+				throw new Error("the project's object did not answer");
+			},
+		}));
+		await store.updateThresholdConfig({ occurrences: 1, visitors: 1, window_minutes: 60 });
+		const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+		const many = Array.from({ length: UNSETTLED_THRESHOLD_AN_HOUR + 20 }, (_, n) =>
+			reaching(`storm-${n}`),
+		);
+		const linked = await store.link(many, NOW);
+		quiet.mockRestore();
+		// A hundred are said now, as they were before thresholds had a budget: said late by their
+		// shards they would go without their exceptions, the site's own code to no one, and it is
+		// a threshold that may start a coding agent. The rest are let go.
+		const said = events(linked).flat();
+		expect(said.filter((event) => event === ISSUE_THRESHOLD)).toHaveLength(
+			UNSETTLED_THRESHOLD_AN_HOUR,
+		);
+		// No issue-created one is: its budget was not charged. A hundred of those wait in their
+		// shards' outboxes, to be said a minute on.
+		expect(said.filter((event) => event === ISSUE_CREATED)).toEqual([]);
+		const kept = store.shards.flatMap((shard) => [...shard.outbox.rows.values()]);
+		expect(kept.filter((row) => row.notice.event === ISSUE_CREATED)).toHaveLength(
+			UNSETTLED_CREATED_AN_HOUR,
+		);
+		// Those said are kept until the Worker says them sent, as any said is; those let go are not.
+		expect(kept.filter((row) => row.notice.event === ISSUE_THRESHOLD)).toHaveLength(
+			UNSETTLED_THRESHOLD_AN_HOUR,
+		);
+		const first = linked.find((one) => one.notices?.some((n) => n.event === ISSUE_THRESHOLD));
+		expect(first?.notices?.[0]).toMatchObject({ event: ISSUE_THRESHOLD, occurrences: 1 });
+	});
+});
+
+describe("a project's hour of new issues, across shards", () => {
+	/** An exception of a type and a message, under a fingerprint of its own. */
+	const thrown = (fingerprint: string, name: string, description: string): LinkItem => ({
+		...item(fingerprint),
+		name,
+		description,
+		eventId: `event-${fingerprint}`,
+	});
+	/** A type whose kind, with these words, lives in shard `slot`. */
+	const typeIn = (slot: number, message: string) => {
+		const letters = "abcdefghijklmnopqrstuvwxyz";
+		for (let n = 0; n < 26 * 26; n++) {
+			// No digits: a kind's name is masked as a message is, and a number in it would be one name.
+			const name = `Error${letters[n % 26]}${letters[Math.floor(n / 26)]}`;
+			const kind = kindItem(thrown("x", name, message)).fingerprint;
+			if (slotOfFingerprint(kind, SHARDS) === slot) return name;
+		}
+		throw new Error("no such type");
+	};
+
+	it("is held shard by shard: past a shard's share an exception takes its kind's issue, then the rest's", async () => {
+		// Four an hour over four shards: a shard makes one issue of a fingerprint's own, and one kind.
+		// One issue-created notice an hour.
+		const store = memoryShardedIssueStore({ issuesPerHour: 4, createdPerHour: 1 }, SHARDS);
+		const [first, second, third, fourth] = inSlot(0, 4) as [string, string, string, string];
+		const [other] = inSlot(1, 1) as [string];
+		// Two kinds that live in shard 1.
+		const order = typeIn(1, "Order ab3xK9 failed");
+		const refund = typeIn(1, "Refund x7Yz late");
+		const said = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+		const [own] = await store.link([thrown(first, order, "Order aa1bB2 failed")], NOW);
+		expect(own?.created).toBe(true);
+		// Shard 0 has made its one: the next new fingerprint there goes to its kind, made in shard 1.
+		const [kind] = await store.link([thrown(second, order, "Order ab3xK9 failed")], NOW + 1);
+		expect(kind?.created).toBe(true);
+		expect(slotOfIssue(kind?.issueId as string, SHARDS)).toBe(1);
+		expect(await store.getIssue(kind?.issueId as string)).toMatchObject({
+			name: order,
+			description: "Order * failed",
+		});
+		// Its issue-created notice is charged as any is, and the hour's one was the first issue's.
+		expect(events([own as LinkOutcome, kind as LinkOutcome])).toEqual([[ISSUE_CREATED], []]);
+		// Another of that kind joins it, making nothing. One of another kind that lives in shard 1,
+		// which has made its one kind, is the rest's. And a new fingerprint in shard 1 has an issue
+		// of its own all the same: the kind made there took nothing of what those are made of.
+		const batch = await store.link(
+			[
+				thrown(third, order, "Order zQ81mT failed"),
+				thrown(fourth, refund, "Refund x7Yz late"),
+				thrown(other, refund, "Refund k2Lm late"),
+				thrown(first, order, "Order aa1bB2 failed"),
+			],
+			NOW + 2,
+		);
+		expect(batch.map((one) => [one.issueId === kind?.issueId, one.created ?? false])).toEqual([
+			[true, false],
+			[false, true],
+			[false, true],
+			[false, false],
+		]);
+		const rest = batch[1]?.issueId as string;
+		expect(await store.getIssue(rest)).toMatchObject({ name: REST_NAME });
+		expect(await store.issueOfFingerprint(REST_FINGERPRINT)).toBe(rest);
+		const others = batch[2]?.issueId as string;
+		expect(await store.issueOfFingerprint(other)).toBe(others);
+		expect(slotOfIssue(others, SHARDS)).toBe(1);
+		expect(batch[3]?.issueId).toBe(own?.issueId);
+		// The rest's issue says it was made whatever the budget: it is how the project hears.
+		expect(events(batch)).toEqual([[], [ISSUE_CREATED], [], []]);
+		// Four issues in all, and no fingerprint kept of what went past the limit.
+		expect(new Set((await store.listIssues()).map((issue) => issue.id))).toEqual(
+			new Set([own?.issueId, kind?.issueId, rest, others]),
+		);
+		expect(await store.issueOfFingerprint(second)).toBeNull();
+		expect(await store.issueOfFingerprint(fourth)).toBeNull();
+		// Said in the Worker's log once an hour an isolate.
+		expect(said).toHaveBeenCalledTimes(1);
+		expect(said.mock.calls[0]?.[1]).toBe(1);
+		said.mockRestore();
+
+		// A retry of an event that went past the limit is answered as it was, and counted once.
+		const counted = async (id: string) => (await store.live([id], NOW + 3))[id]?.last_hour ?? 0;
+		expect(await counted(kind?.issueId as string)).toBe(2);
+		expect(await counted(rest)).toBe(1);
+		const quiet = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const retried = await store.link(
+			[thrown(second, order, "Order ab3xK9 failed"), thrown(fourth, refund, "Refund x7Yz late")],
+			NOW + 3,
+		);
+		expect(retried.map((one) => one.issueId)).toEqual([kind?.issueId, rest]);
+		expect(await counted(kind?.issueId as string)).toBe(2);
+		expect(await counted(rest)).toBe(1);
+
+		// An hour and a half on, shard 0 has earned its one, seven eighths of one an hour: a
+		// fingerprint past it before has its own issue.
+		const [later] = await store.link(
+			[{ ...thrown(second, order, "Order ab3xK9 failed"), eventId: "event-later" }],
+			NOW + 5_400_000,
+		);
+		quiet.mockRestore();
+		expect(later?.created).toBe(true);
+		expect(slotOfIssue(later?.issueId as string, SHARDS)).toBe(0);
+		expect(await store.issueOfFingerprint(second)).toBe(later?.issueId);
+	});
+
+	it("holds a project to its hour whatever its shards are asked at once, a share each", async () => {
+		const store = memoryShardedIssueStore({ issuesPerHour: 40, createdPerHour: 0 }, SHARDS);
+		const quiet = vi.spyOn(console, "warn").mockImplementation(() => {});
+		// Three hundred fingerprints of one type and a hundred kinds, in one batch.
+		const outcomes = await store.link(
+			Array.from({ length: 300 }, (_, n) =>
+				thrown(`flood-${n}`, "Error", `gone ${"z".repeat(1 + (n % 100))} failed`),
+			),
+			NOW,
+		);
+		quiet.mockRestore();
+		// Ten a shard: of fingerprints' own eight and three quarters, eight at once; of kinds one and
+		// a quarter, one at once. Thirty-two and four in all, and the rest's one.
+		expect(outcomes.filter((one) => one.created).length).toBe(37);
+		expect((await store.listIssues()).length).toBe(37);
+		const made = await store.fingerprints();
+		expect(made.filter((row) => row.fingerprint.includes(":kind:")).length).toBe(4);
+		const rest = await store.issueOfFingerprint(REST_FINGERPRINT);
+		expect(outcomes.filter((one) => one.issueId === rest).length).toBeGreaterThan(200);
+		// Every one of them linked, and none dropped.
+		expect(outcomes.every((one) => typeof one.issueId === "string" && !one.suppressed)).toBe(true);
+	});
+
+	it("refuses to merge a kind's issue or the rest's away, or to split one: its exceptions would not follow", async () => {
+		const store = memoryShardedIssueStore({ issuesPerHour: 4, createdPerHour: 0 }, SHARDS);
+		const quiet = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const [first, second, third] = inSlot(0, 3) as [string, string, string];
+		// Two kinds that live in shard 1, which makes one: the second is the rest's.
+		const order = typeIn(1, "Order ab3xK9 failed");
+		const refund = typeIn(1, "Refund x7Yz late");
+		const [own] = await store.link([thrown(first, order, "Order aa1bB2 failed")], NOW);
+		const [kind] = await store.link([thrown(second, order, "Order ab3xK9 failed")], NOW + 1);
+		const [rest] = await store.link([thrown(third, refund, "Refund x7Yz late")], NOW + 2);
+		quiet.mockRestore();
+		const target = own?.issueId as string;
+		const kindId = kind?.issueId as string;
+		const restId = rest?.issueId as string;
+		expect(await store.issueOfFingerprint(REST_FINGERPRINT)).toBe(restId);
+		// The exceptions linked to them carry their own fingerprints and these issues' ids: a merge
+		// moves an issue's fingerprints, which none of them has, and deletes the issue.
+		expect(await store.mergeIssues(target, [kindId])).toBe("past_limit");
+		expect(await store.mergeIssues(target, [restId])).toBe("past_limit");
+		expect(await store.getIssue(kindId)).not.toBeNull();
+		expect(await store.getIssue(restId)).not.toBeNull();
+		expect(await store.overrides()).toEqual([]);
+		const kindFingerprint = kindItem(thrown("x", order, "Order ab3xK9 failed")).fingerprint;
+		expect(await store.splitIssue(kindId, [{ fingerprint: kindFingerprint }], NOW + 3)).toBe(
+			"past_limit",
+		);
+		expect(await store.splitIssue(restId, [{ fingerprint: REST_FINGERPRINT }], NOW + 3)).toBe(
+			"past_limit",
+		);
+		// Another issue is merged into a kind's as into any: its fingerprint is its exceptions' own.
+		expect(await store.mergeIssues(kindId, [target])).toBe("merged");
+		expect(await store.issueOfFingerprint(first)).toBe(kindId);
+		// And in one object as across shards: an issue, a kind's, and the rest's.
+		const one = memoryIssueStore({ issuesPerHour: 1, createdPerHour: 0 });
+		const [made, kindOf, past] = await one.link(
+			[
+				item("a"),
+				{ ...item("b"), description: "one thing" },
+				{ ...item("c"), description: "another thing" },
+			],
+			NOW,
+		);
+		expect(await one.issueOfFingerprint(REST_FINGERPRINT)).toBe(past?.issueId);
+		expect(await one.mergeIssues(made?.issueId as string, [kindOf?.issueId as string])).toBe(
+			"past_limit",
+		);
+		expect(await one.mergeIssues(made?.issueId as string, [past?.issueId as string])).toBe(
+			"past_limit",
+		);
+		expect(
+			await one.splitIssue(past?.issueId as string, [{ fingerprint: REST_FINGERPRINT }], NOW),
+		).toBe("past_limit");
+	});
+
+	// Where the exception's own fingerprint lives, where its kind's issue does, and the rest's:
+	// each in another shard, or two of them, or all three, in one.
+	const restSlot = slotOfFingerprint(REST_FINGERPRINT, SHARDS);
+	const away = (restSlot + 1) % SHARDS;
+	const far = (restSlot + 2) % SHARDS;
+	it.each([
+		["each in a shard of its own", away, far],
+		["the exception's own shard the kind's too", away, away],
+		["the exception's own shard the rest's too", restSlot, away],
+		["all three in one shard", restSlot, restSlot],
+	])(
+		"drops nothing past the limit, a kind's as the rest's, though its issue is suppressed: stored, counted once, and nothing said (%s)",
+		async (_, ownSlot, kindSlot) => {
+			const store = memoryShardedIssueStore({ issuesPerHour: 4, createdPerHour: 0 }, SHARDS);
+			await store.updateThresholdConfig({ occurrences: 2, visitors: 1, window_minutes: 60 });
+			const quiet = vi.spyOn(console, "warn").mockImplementation(() => {});
+			const [first, second, third, fourth, fifth, sixth, seventh] = inSlot(ownSlot, 7) as [
+				string,
+				string,
+				string,
+				string,
+				string,
+				string,
+				string,
+			];
+			// Two kinds that live in one shard, which makes one: the second is the rest's.
+			const order = typeIn(kindSlot, "Order ab3xK9 failed");
+			const refund = typeIn(kindSlot, "Refund x7Yz late");
+			const seen = (fingerprint: string, name: string, description: string): LinkItem => ({
+				...thrown(fingerprint, name, description),
+				occurrence: { distinct_id: "visitor" },
+			});
+			await store.link([seen(first, order, "Order aa1bB2 failed")], NOW);
+			const [kind] = await store.link([seen(second, order, "Order ab3xK9 failed")], NOW + 1);
+			const [rest] = await store.link([seen(third, refund, "Refund x7Yz late")], NOW + 2);
+			const kindId = kind?.issueId as string;
+			const restId = rest?.issueId as string;
+			expect(slotOfIssue(kindId, SHARDS)).toBe(kindSlot);
+			expect(await store.issueOfFingerprint(REST_FINGERPRINT)).toBe(restId);
+			expect(await store.setStatus([kindId, restId], "suppressed")).toHaveLength(2);
+			const counted = async (id: string) => (await store.live([id], NOW + 10))[id]?.last_hour ?? 0;
+			expect([await counted(kindId), await counted(restId)]).toEqual([1, 1]);
+
+			// More of that kind, and more past its kind's shard: neither dropped, each counted once.
+			const more = [
+				seen(fourth, order, "Order zQ81mT failed"),
+				seen(fifth, refund, "Refund k2Lm late"),
+			];
+			const linked = await store.link(more, NOW + 3);
+			expect(linked).toEqual([
+				{ issueId: kindId, suppressed: false },
+				{ issueId: restId, suppressed: false },
+			]);
+			expect([await counted(kindId), await counted(restId)]).toEqual([2, 2]);
+			// Delivered again, under its own fingerprint as it was sent, each is answered as it was and
+			// counted no more: though the shard that remembers it is the one its own fingerprint lives in.
+			expect(await store.link(more, NOW + 4)).toEqual(linked);
+			expect([await counted(kindId), await counted(restId)]).toEqual([2, 2]);
+			// A suppressed issue says nothing: each has passed its threshold of two, and no notice is made.
+			expect(events(linked)).toEqual([[], []]);
+			// An issue not past the limit drops what it always did, delivered again too.
+			const [plain] = await store.link([seen(first, order, "Order aa1bB2 failed")], NOW + 5);
+			await store.setStatus([plain?.issueId as string], "suppressed");
+			const dropped = { ...seen(first, order, "Order aa1bB2 failed"), eventId: "event-dropped" };
+			expect(await store.link([dropped], NOW + 6)).toEqual([
+				{ issueId: plain?.issueId, suppressed: true },
+			]);
+			expect(await store.link([dropped], NOW + 7)).toEqual([
+				{ issueId: plain?.issueId, suppressed: true },
+			]);
+			// Active again, the kind's issue says what it reaches: its second counted in this window.
+			await store.setStatus([kindId], "active");
+			const said = await store.link(
+				[seen(sixth, order, "Order mN4pQ2 failed"), seen(seventh, order, "Order rS5tU6 failed")],
+				NOW + 8,
+			);
+			quiet.mockRestore();
+			expect(events(said)).toEqual([[ISSUE_THRESHOLD], []]);
+		},
+	);
+
+	it("is not held for a caller that does not ask to be: a Worker deployed before it was", async () => {
+		const store = memoryShardedIssueStore({ issuesPerHour: 4 }, SHARDS, (calls) => ({
+			...calls,
+			link: (items, now) => calls.link(items, now),
+		}));
+		const linked = await store.link(
+			inSlot(0, 5, "old").map((fingerprint) => item(fingerprint)),
+			NOW,
+		);
+		expect(linked.map((one) => one.created)).toEqual([true, true, true, true, true]);
+	});
+});
+
+describe("the hour of new issues at a deployment's numbers: a thousand over 32 shards, 31 a shard", () => {
+	const HOUR = 3_600_000;
+	const MINUTE = 60_000;
+	/**
+	 * A generator of numbers from 0 to 1, the same every run: mulberry32, whose
+	 * draws say nothing of the next, so a time and a fingerprint may be drawn
+	 * one after the other.
+	 */
+	const seeded = (state: number) => () => {
+		state = (state + 0x6d2b79f5) | 0;
+		let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+		mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+		return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+	};
+	/**
+	 * A fingerprint as cymbal makes one, a hash, so its shard is as good as
+	 * random. Names that count up (`error-1`, `error-2`) spread over the shards
+	 * far more evenly than hashes do, and no shard of theirs is ever asked for
+	 * more than its share at once.
+	 */
+	const hashed = (random: () => number) =>
+		Array.from({ length: 4 }, () =>
+			Math.floor(random() * 0x1_0000_0000)
+				.toString(16)
+				.padStart(8, "0"),
+		).join("");
+	const fresh = (fingerprint: string, description = "boom"): LinkItem => ({
+		...item(fingerprint),
+		name: "Error",
+		description,
+		eventId: `event-${fingerprint}`,
+	});
+	const deployed = async () => {
+		const store = memoryShardedIssueStore({}, ISSUE_SHARDS);
+		await store.updateThresholdConfig({ enabled: false });
+		return store;
+	};
+	const pastLimit = async (store: IssueStore) =>
+		(await store.fingerprints()).filter((row) => isPastLimit(row.fingerprint)).length;
+
+	it("gives every new error its issue where they come steadily at 500 an hour, and at 700: fingerprints' own issues earn 868", async () => {
+		const quiet = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const refused = async (rate: number) => {
+			const store = await deployed();
+			const random = seeded(20261113 + rate);
+			let asked = 0;
+			for (let at = NOW; ;) {
+				at += (-Math.log(1 - random()) / rate) * HOUR;
+				if (at >= NOW + 24 * HOUR) break;
+				await store.link([fresh(hashed(random))], Math.floor(at));
+				asked++;
+			}
+			const own = (await store.fingerprints()).filter((row) => !isPastLimit(row.fingerprint));
+			return { asked, refused: asked - own.length };
+		};
+		// A day long, from idle: none is refused at either. Of 300 such days with other seeds, none
+		// at 500 had a refusal, and six at 700 had a handful, of 16,800 new errors each.
+		expect(await refused(500)).toMatchObject({ refused: 0 });
+		const near = await refused(700);
+		expect(near.asked).toBeGreaterThan(16_000);
+		expect(near.refused).toBe(0);
+		quiet.mockRestore();
+	});
+
+	it("gives each of a burst of 300 new errors at once its issue", async () => {
+		const store = await deployed();
+		const random = seeded(300);
+		// Twenty-seven at once a shard, and the shard that draws the most of 300 draws under that.
+		const burst = await store.link(
+			Array.from({ length: 300 }, () => fresh(hashed(random))),
+			NOW,
+		);
+		expect(burst.filter((one) => one.created).length).toBe(300);
+		expect(await pastLimit(store)).toBe(0);
+	});
+
+	it("gives a refused fingerprint its issue when it comes again, by the next token its shard earns", async () => {
+		const store = await deployed();
+		const quiet = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const release = inSlot32(0, 28, "release");
+		const part = (n: number) => `${"abcdefghijklmnopqrstuvwxyz"[n % 26]}${n < 26 ? "" : "z"}`;
+		await store.link(
+			release.map((fingerprint, n) => fresh(fingerprint, `went wrong in part ${part(n)}`)),
+			NOW,
+		);
+		// Twenty-seven of their own in that shard, what its bucket of them holds; the last its kind's.
+		const own = await Promise.all(release.map((one) => store.issueOfFingerprint(one)));
+		expect(own.filter((id) => id !== null).length).toBe(27);
+		const last = release[27] as string;
+		expect(await store.issueOfFingerprint(last)).toBeNull();
+		// It comes again three minutes on: the shard has earned one, and it has its issue.
+		const [again] = await store.link(
+			[{ ...fresh(last, `went wrong in part ${part(27)}`), eventId: "event-again" }],
+			NOW + 3 * MINUTE,
+		);
+		expect(again?.created).toBe(true);
+		expect(await store.issueOfFingerprint(last)).toBe(again?.issueId);
+		// And a new error in that shard three minutes later has the next.
+		const [next] = inSlot32(0, 1, "next");
+		const [made] = await store.link([fresh(next as string)], NOW + 6 * MINUTE);
+		quiet.mockRestore();
+		expect(made?.created).toBe(true);
+		expect(await pastLimit(store)).toBe(1);
+	});
+
+	it("makes its limit of new issues an hour for as long as a storm lasts, its kind's issue taking the remainder", async () => {
+		const store = await deployed();
+		const quiet = vi.spyOn(console, "warn").mockImplementation(() => {});
+		// A site whose every message carries an id: five thousand new fingerprints an hour, two hours long.
+		const made = [0, 0];
+		for (let n = 0; n < 10_000; n++) {
+			const at = NOW + Math.floor((n * HOUR) / 5_000);
+			const [outcome] = await store.link([fresh(`storm-${n}`, `Order ab${n}xK failed`)], at);
+			if (outcome?.created) made[n < 5_000 ? 0 : 1] = (made[n < 5_000 ? 0 : 1] ?? 0) + 1;
+		}
+		// Its first hour: what the buckets of fingerprints' own issues held and what they earned,
+		// 27 and 27 a shard, and its kind's one, but for a token a shard earned too late in the hour
+		// to be asked for. Its second: what they earned again, 868 an hour. Nothing stops it: the
+		// hour's number is made every hour it lasts.
+		expect(made[0]).toBeGreaterThanOrEqual(1_700);
+		expect(made[0]).toBeLessThanOrEqual(1_729);
+		expect(made[1]).toBeGreaterThanOrEqual(855);
+		expect(made[1]).toBeLessThanOrEqual(885);
+		expect((made[0] ?? 0) + (made[1] ?? 0)).toBeLessThanOrEqual(2_593);
+		expect(await pastLimit(store)).toBe(1);
+		const kind = await store.issueOfFingerprint(
+			kindItem(fresh("x", "Order ab1xK failed")).fingerprint,
+		);
+		// Every other of its second hour's exceptions is counted of its kind's issue.
+		const live = (await store.live([kind as string], NOW + 2 * HOUR - 1))[kind as string];
+		expect(live?.last_hour).toBe(5_000 - (made[1] ?? 0));
+		// Three minutes after its last, a new error has its issue: a token takes a little over two.
+		const [after] = await store.link(
+			[fresh("after", "Something else broke")],
+			NOW + 2 * HOUR + 3 * MINUTE,
+		);
+		quiet.mockRestore();
+		expect(after?.created).toBe(true);
+	});
+
+	it("drains a backlog: thousands of errors that go on occurring, all new at once, each have an issue of their own within the hours the buckets need", async () => {
+		const store = await deployed();
+		const quiet = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const random = seeded(8_000);
+		// A site's first day, or a release that changes every fingerprint: four thousand distinct
+		// errors, each occurring again twice an hour on average, each in words of its own.
+		const errors = 4_000;
+		const word = (n: number) =>
+			Array.from(String(n), (digit) => "abcdefghij"[Number(digit)]).join("");
+		const fingerprints = Array.from({ length: errors }, () => hashed(random));
+		const has = new Uint8Array(errors);
+		const after: number[] = [];
+		let made = 0;
+		let occurrences = 0;
+		let at = NOW;
+		for (let hour = 1; made < errors && hour <= 24; hour++) {
+			for (;;) {
+				at += (-Math.log(1 - random()) / (2 * errors)) * HOUR;
+				if (at >= NOW + hour * HOUR) break;
+				const n = Math.floor(random() * errors);
+				// One that has its issue is linked to it as ever and asks nothing of the hour: not sent here.
+				if (has[n]) continue;
+				const fingerprint = fingerprints[n] as string;
+				const [outcome] = await store.link(
+					[
+						{
+							...fresh(fingerprint, `Widget ${word(n)} could not load`),
+							eventId: `event-${occurrences++}`,
+						},
+					],
+					Math.floor(at),
+				);
+				if (outcome?.created && (await store.issueOfFingerprint(fingerprint)) === outcome.issueId) {
+					has[n] = 1;
+					made++;
+				}
+			}
+			after.push(made);
+		}
+		quiet.mockRestore();
+		// What the buckets of fingerprints' own issues hold and earn, 27 and 27.125 an hour a shard:
+		// 1,728 in the first hour at most and 868 an hour after it while every shard has errors
+		// left, so nearly all of them in four hours; and the last, in the shards that drew the most
+		// and once they have occurred again, by the seventh.
+		expect(after[0]).toBeGreaterThanOrEqual(1_680);
+		expect(after[0]).toBeLessThanOrEqual(1_728);
+		expect(after[2]).toBeGreaterThanOrEqual(3_350);
+		expect(after[2]).toBeLessThanOrEqual(3_456);
+		expect(after[3]).toBeGreaterThanOrEqual(3_800);
+		expect(made).toBe(errors);
+		expect(after.length).toBeLessThanOrEqual(9);
+	});
+});
+
+/** `count` fingerprints that live in shard `slot`, of a deployment's 32. */
+function inSlot32(slot: number, count: number, prefix: string): string[] {
+	const found: string[] = [];
+	for (let n = 0; found.length < count; n++) {
+		const fingerprint = `${prefix}-${n}`;
+		if (slotOfFingerprint(fingerprint, ISSUE_SHARDS) === slot) found.push(fingerprint);
+	}
+	return found;
+}
 
 describe("an issue's notices, kept in its shard's outbox", () => {
 	const kept = (store: ReturnType<typeof memoryShardedIssueStore>) =>

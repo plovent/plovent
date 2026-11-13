@@ -48,6 +48,7 @@ import {
 	type ThresholdConfig,
 } from "./lifecycle.ts";
 import { MapOutboxTables } from "./outbox.ts";
+import { isRest, pastLimit } from "./overlimit.ts";
 import type { LinkItem, LinkOutcome } from "./process.ts";
 import type { StoredRule } from "./rules.ts";
 import {
@@ -59,6 +60,7 @@ import {
 } from "./shards.ts";
 import {
 	type HashInUse,
+	holdsPastLimit,
 	type IssueLive,
 	type IssuesDO,
 	type IssueStore,
@@ -122,28 +124,48 @@ const MOVE_WAIT_MS = 100;
  * project's object does not answer is still held.
  */
 export const UNSETTLED_CREATED_AN_HOUR = 100;
+/** The same of threshold notices, a tenth of theirs (`THRESHOLD_NOTICES_PER_HOUR`), counted apart. */
+export const UNSETTLED_THRESHOLD_AN_HOUR = 100;
 
 /**
  * What an isolate learned of a project's issues between calls: the shard of
  * each fingerprint a merge moved, found when its own shard sent a link on,
  * so the next goes straight there; and when the project's issue-created
  * budget, found spent, earns its next token, so a storm of new issues does
- * not ask the project's object again before then. Neither need be right: a
- * shard that no longer has a fingerprint sends the link on, and a budget is
- * asked again whenever a batch says more than that an issue was made.
+ * not ask the project's object again before then, and the same of its
+ * threshold budget. Neither need be right: a shard that no longer has a
+ * fingerprint sends the link on, and a budget is asked again whenever a
+ * batch says more than what it is known to refuse.
  */
 export class ShardMemory {
 	readonly routes = new Map<string, number>();
 	refillAt = 0;
-	/** Issue-created notices left to their outboxes in an hour, the budget not asked. */
-	private unsettled = { hour: 0, count: 0 };
+	/** When the thresholds' budget, found spent, earns its next token. */
+	thresholdRefillAt = 0;
+	/** Notices left to their outboxes in an hour, their budget not asked: issue-created ones, and thresholds. */
+	private unsettled = { hour: 0, created: 0, threshold: 0 };
+	/** The hour it last said exceptions went past the project's new issues. */
+	private overSaid = -1;
 
-	/** Whether one more issue-created notice may be left unsettled this hour: `UNSETTLED_CREATED_AN_HOUR` at most. */
-	leaveUnsettled(now: number): boolean {
+	/**
+	 * Whether one more notice may be left unsettled this hour: of issue-created
+	 * ones `UNSETTLED_CREATED_AN_HOUR` at most, of thresholds
+	 * `UNSETTLED_THRESHOLD_AN_HOUR`.
+	 */
+	leaveUnsettled(now: number, kind: "created" | "threshold" = "created"): boolean {
 		const hour = Math.floor(now / 3_600_000);
-		if (this.unsettled.hour !== hour) this.unsettled = { hour, count: 0 };
-		if (this.unsettled.count >= UNSETTLED_CREATED_AN_HOUR) return false;
-		this.unsettled.count++;
+		if (this.unsettled.hour !== hour) this.unsettled = { hour, created: 0, threshold: 0 };
+		const most = kind === "created" ? UNSETTLED_CREATED_AN_HOUR : UNSETTLED_THRESHOLD_AN_HOUR;
+		if (this.unsettled[kind] >= most) return false;
+		this.unsettled[kind]++;
+		return true;
+	}
+
+	/** Whether to say now that exceptions went past the hour's new issues: once an hour. */
+	sayOver(now: number): boolean {
+		const hour = Math.floor(now / 3_600_000);
+		if (this.overSaid === hour) return false;
+		this.overSaid = hour;
 		return true;
 	}
 
@@ -196,6 +218,8 @@ export interface ShardedStoreParts {
 	/** How many shards the project has: `ISSUE_SHARDS`. */
 	shards?: number;
 	memory?: ShardMemory;
+	/** The project's id, for what the Worker's log says of it. */
+	name?: string;
 }
 
 /** A project's issues across its shards, as one `IssueStore`. */
@@ -230,12 +254,19 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 		}
 	}
 
-	async function link(items: readonly LinkItem[], now: number): Promise<LinkOutcome[]> {
+	async function link(sent: readonly LinkItem[], now: number): Promise<LinkOutcome[]> {
+		// Each item as it is linked: its own, or past the hour's new issues its kind's or the rest's.
+		const items = [...sent];
 		const outcomes: Array<LinkOutcome | undefined> = Array.from({ length: items.length });
 		const waiting: Array<{ slot: number; issueId: string; index: number }> = [];
-		let pending = items.map((item, index) => ({ index, slot: whereIs(item.fingerprint) }));
-		for (let calls = 0; pending.length > 0; calls++) {
-			if (calls === FIND_CALLS) {
+		let over = 0;
+		let pending = items.map((item, index) => ({
+			index,
+			slot: whereIs(item.fingerprint),
+			calls: 0,
+		}));
+		while (pending.length > 0) {
+			if (pending.some((one) => one.calls === FIND_CALLS)) {
 				throw new Error("a fingerprint's issue was not found in its shards: a move did not finish");
 			}
 			const next: typeof pending = [];
@@ -246,16 +277,26 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 					// again (four times in 10 s) where a call may have landed, and one here would start
 					// those over. Past them the batch's exceptions are stored unprocessed; a shard counts
 					// an event it linked once, and what a landed call set off its outbox sends late.
-					const answer = await shard(slot).link(asked, now);
+					const answer = await shard(slot).link(asked, now, true);
 					if (answer.outcomes.length !== group.length) {
 						throw new Error("a shard answered fewer items than it was asked");
 					}
 					for (const [k, outcome] of answer.outcomes.entries()) {
-						const { index } = group[k] as (typeof group)[number];
-						const fingerprint = (items[index] as LinkItem).fingerprint;
+						const { index, calls } = group[k] as (typeof group)[number];
+						const item = items[index] as LinkItem;
+						const { fingerprint } = item;
 						if ("moved" in outcome) {
 							memory.learn(fingerprint, outcome.moved, own(fingerprint));
-							next.push({ index, slot: outcome.moved });
+							next.push({ index, slot: outcome.moved, calls: calls + 1 });
+						} else if ("over" in outcome) {
+							if (isRest(fingerprint)) {
+								throw new Error("a shard refused the rest's issue, which is held to no limit");
+							}
+							// Its shard's share of the hour's new issues is spent: linked a step coarser.
+							const coarser = pastLimit(item);
+							items[index] = coarser;
+							over++;
+							next.push({ index, slot: whereIs(coarser.fingerprint), calls: 0 });
 						} else {
 							memory.learn(fingerprint, slot, own(fingerprint));
 							outcomes[index] = outcome;
@@ -269,6 +310,14 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 			);
 			// The batch's order, so a fingerprint's first event in it still makes its issue.
 			pending = next.sort((a, b) => a.index - b.index);
+		}
+		if (over > 0 && memory.sayOver(now)) {
+			// Once an hour an isolate: the issues themselves, and their notices, say it to the project.
+			console.warn(
+				"error tracking: exceptions past a project's new issues an hour were linked to their kinds' issues, or the rest's",
+				over,
+				...(parts.name === undefined ? [] : [parts.name]),
+			);
 		}
 		if (waiting.length > 0) await judgeWaiting(items, outcomes, waiting, now);
 		await settle(items, outcomes, now);
@@ -339,13 +388,19 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 
 	/**
 	 * The batch's notices settled with the project's object: issue-created
-	 * ones its budget refuses taken off, the Worker's occurrences joined to
-	 * the rest. Where it cannot be asked, issue-created notices are not said
-	 * now, as a budget not charged admits none, and the rest go unjoined: the
-	 * links are made, and stand. Those not said then are not lost: left in
-	 * their shards' outboxes, which say them a minute on (`outbox.ts`), up to
-	 * `UNSETTLED_CREATED_AN_HOUR` an isolate; past that they are let go, as
-	 * ones the budget refuses are.
+	 * ones its budget refuses taken off, threshold ones theirs refuses, the
+	 * Worker's occurrences joined to the rest. Where it cannot be asked, the
+	 * rest go unjoined (the links are made, and stand), and what a budget
+	 * holds is said within an allowance an isolate keeps in its place:
+	 * - an issue-created notice is not said now, as a budget not charged
+	 *   admits none, and not lost: left in its shard's outbox, which says it
+	 *   a minute on (`outbox.ts`), up to `UNSETTLED_CREATED_AN_HOUR`;
+	 * - a threshold notice is said now, as it was before it had a budget, up
+	 *   to `UNSETTLED_THRESHOLD_AN_HOUR`: said late by its shard it would go
+	 *   without its exception, not the site's own code to anyone, and it is
+	 *   what may start a coding agent.
+	 * Past its allowance either is let go, as ones a budget refuses are. What
+	 * the rest's issue says (overlimit.ts) is charged to neither.
 	 */
 	async function settle(
 		items: readonly LinkItem[],
@@ -358,21 +413,32 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 		if (noticed.length === 0) return;
 		const asks = noticed.map((index) => {
 			const said = outcomes[index]?.notices ?? [];
-			const occurrence = (items[index] as LinkItem).occurrence;
+			const item = items[index] as LinkItem;
+			const charged = !isRest(item.fingerprint);
+			const budgeted = (notice: LifecycleNotice) =>
+				charged && (notice.event === ISSUE_CREATED || notice.event === ISSUE_THRESHOLD);
 			return {
-				created: said.some((notice) => notice.event === ISSUE_CREATED),
-				others: said.some((notice) => notice.event !== ISSUE_CREATED),
-				...(occurrence ? { occurrence } : {}),
+				created: charged && said.some((notice) => notice.event === ISSUE_CREATED),
+				threshold: charged && said.some((notice) => notice.event === ISSUE_THRESHOLD),
+				others: said.some((notice) => !budgeted(notice)),
+				...(item.occurrence ? { occurrence: item.occurrence } : {}),
 			};
 		});
 		let settled: NoticesSettled | null = null;
-		// The budget not asked, which is not the budget spent.
+		// The budgets not asked, which is not the budgets spent.
 		let unasked = false;
-		const spent = memory.refillAt > now && asks.every((ask) => !ask.others);
+		// Nothing to ask where every notice is of a budget known spent.
+		const spent = asks.every(
+			(ask) =>
+				!ask.others &&
+				(!ask.created || memory.refillAt > now) &&
+				(!ask.threshold || memory.thresholdRefillAt > now),
+		);
 		if (!spent) {
 			try {
 				settled = await project.settleNotices(asks, now);
 				memory.refillAt = settled.next_at ?? 0;
+				memory.thresholdRefillAt = settled.threshold_next_at ?? 0;
 			} catch (error) {
 				unasked = true;
 				console.error(
@@ -382,21 +448,37 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 			}
 		}
 		let admitted = settled?.created ?? 0;
+		// A project's object that answers no count of thresholds holds none to a budget: all said.
+		let reached = settled ? (settled.threshold ?? asks.filter((ask) => ask.threshold).length) : 0;
 		const refused: string[] = [];
+		/** `said` without its notices of `event`: each let go, or where `late`, left to its outbox within the allowance. */
+		const without = (said: LifecycleNotice[], event: string, late = false) => {
+			for (const notice of said) {
+				if (notice.event !== event) continue;
+				// Unasked, it stays in its shard's outbox, to be said late; refused, it is let go.
+				if (late && memory.leaveUnsettled(now, "created")) continue;
+				refused.push(notice.id);
+			}
+			return said.filter((notice) => notice.event !== event);
+		};
 		for (const [k, index] of noticed.entries()) {
 			const outcome = outcomes[index] as LinkOutcome;
 			let said: LifecycleNotice[] = outcome.notices ?? [];
 			if (asks[k]?.created) {
 				if (admitted > 0) admitted--;
-				else {
-					for (const notice of said) {
-						if (notice.event !== ISSUE_CREATED) continue;
-						// Unasked, it stays in its shard's outbox, to be said late; refused, it is let go.
-						if (unasked && memory.leaveUnsettled(now)) continue;
+				else said = without(said, ISSUE_CREATED, unasked);
+			}
+			if (asks[k]?.threshold) {
+				if (reached > 0) reached--;
+				else if (unasked) {
+					// Said at once, within the isolate's allowance: only past it is it let go.
+					said = said.filter((notice) => {
+						if (notice.event !== ISSUE_THRESHOLD) return true;
+						if (memory.leaveUnsettled(now, "threshold")) return true;
 						refused.push(notice.id);
-					}
-					said = said.filter((notice) => notice.event !== ISSUE_CREATED);
-				}
+						return false;
+					});
+				} else said = without(said, ISSUE_THRESHOLD);
 			}
 			const joined = settled?.server[k] ?? [];
 			if (joined.length > 0) {
@@ -408,7 +490,7 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 		// Let go, so their outboxes do not send them: should that fail, they are sent late.
 		if (refused.length > 0) {
 			await noticesDone(refused).catch((error: unknown) =>
-				console.error("refused issue-created notices not let go; sent late", error),
+				console.error("refused issue notices not let go; sent late", error),
 			);
 		}
 	}
@@ -587,6 +669,8 @@ export function shardedIssueStore(parts: ShardedStoreParts): IssueStore {
 				).flat();
 				if (sources.length === 0) return "no_source_issues";
 				const rows: StoredFingerprint[] = sources.flatMap((source) => source.rows);
+				// A kind's issue or the rest's is not merged away: its exceptions would not follow it.
+				if (holdsPastLimit(rows.map((row) => row.fingerprint))) return "past_limit";
 				// The target takes them first, then their own shards say where they went, then the
 				// sources let them go: a link finds each one an issue at every step between.
 				if (!(await shard(into).adoptFingerprints(targetId, rows))) return null;
@@ -733,6 +817,7 @@ export function objectIssueStore(
 			namespace.getByName(shardName(project, slot, ISSUE_SHARDS)) as unknown as ShardCalls,
 		shards: ISSUE_SHARDS,
 		memory: memoryOf(namespace, project),
+		name: project,
 	});
 }
 
@@ -797,6 +882,7 @@ export function memoryShardedIssueStore(
 				write,
 				{ slot, shards },
 				() => one.outbox,
+				options,
 			),
 			slot,
 		),

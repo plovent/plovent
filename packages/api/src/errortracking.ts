@@ -31,6 +31,19 @@ export function issuesOf(store: IssueStore | undefined): IssueStore {
 
 export const noIssue = (id: string) => notFound(`there is no issue with the id ${id}`);
 
+/**
+ * A merge or a split refused (§5.22): of an issue that keeps exceptions past
+ * the hourly limit of new issues, a kind's or the rest's. Each of them is
+ * stored under its own fingerprint, which the change would not move, so it
+ * would be left naming an issue that is gone.
+ */
+export const pastLimit = (change: string, attr: string) =>
+	invalid(
+		"past_limit",
+		`an issue that keeps exceptions past the hourly limit of new issues cannot be ${change}: they are stored under their own fingerprints, which would not follow it`,
+		attr,
+	);
+
 /** An issue's id from its path: a UUID, in any case, or no issue. */
 export function issueIdOf(raw: string): string {
 	const id = uuidOf(raw);

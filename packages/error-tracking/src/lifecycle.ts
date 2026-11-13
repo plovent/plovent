@@ -25,6 +25,7 @@
  */
 
 import { visible } from "@plovent/schema";
+import { isRest } from "./overlimit.ts";
 import type { StoredIssue } from "./store.ts";
 
 /** An issue made: PostHog's `$error_tracking_issue_created`. */
@@ -244,6 +245,50 @@ export function spikingIssues(
  */
 export const CREATED_NOTICES_PER_HOUR = 1000;
 
+/**
+ * Plovent's own, as the threshold is: a project's bucket of threshold
+ * notices, and the tokens it earns back an hour. A threshold is said once an
+ * issue a window, so a storm of issues, each reaching it, said as many: as
+ * many as issue-created notices now, in a bucket of its own, so that neither
+ * kind spends the other's.
+ */
+export const THRESHOLD_NOTICES_PER_HOUR = 1000;
+
+/**
+ * Plovent's own: the new issues a project makes an hour, held by buckets as
+ * the notices are. PostHog makes one for every fingerprint, however many
+ * (`issue_resolution.rs` at `de5c050`). An exception past it is stored all
+ * the same, and linked to its kind's issue or the rest's (overlimit.ts).
+ *
+ * It bounds the rate and nothing else: buckets alone, which make an issue
+ * of each token as it is earned. So while new fingerprints keep coming
+ * faster than this, a project makes this many new issues an hour for as
+ * long as they do, and the rest's issue takes what is past them.
+ *
+ * One object holding a project holds the hour whole. Across shards
+ * (`shards.ts`) each holds its share, the hour divided by them and rounded
+ * down, one at least: a new issue is made in its fingerprint's shard, which
+ * would otherwise have to ask the project's object before each, a call more
+ * on the way of an exception no one has seen. So 31 an hour a shard of 32,
+ * 992 a project, and a shard whose fingerprints came a little faster than
+ * the others' is past its share before the project is. A setting under 32
+ * is one a shard all the same, 32 an hour.
+ */
+export const NEW_ISSUES_PER_HOUR = 1000;
+
+/**
+ * The part of the hour's new issues that is kinds' (overlimit.ts), an
+ * eighth, a bucket of their own; the rest of it, seven eighths, is the
+ * bucket fingerprints' own issues are made from. Neither spends the
+ * other's: a storm of fingerprints leaves the kinds theirs, to group it by,
+ * and kinds made of every refused fingerprint leave the next fingerprint its
+ * issue. An eighth, so that a shard of a thousand an hour over 32 earns 27
+ * an hour for fingerprints' own issues, 868 a project: new errors that come
+ * steadily at 700 an hour are refused none, which at a quarter three in a
+ * thousand were.
+ */
+export const KIND_ISSUES_SHARE = 0.125;
+
 /** A token bucket's state: tokens left, and when it was last charged, epoch ms. */
 export interface Budget {
 	tokens: number;
@@ -252,22 +297,24 @@ export interface Budget {
 
 /**
  * One token spent where there is one (`CHARGE_SCRIPT`): the bucket refilled
- * at `perHour` an hour up to `perHour`, never from a time before the last
- * charge. Whether it paid, and the bucket after.
+ * at `perHour` an hour up to an hour's worth, one at least, so that a bucket
+ * that earns less than one an hour still pays once it has; never from a time
+ * before the last charge. Whether it paid, and the bucket after.
  */
 export function charge(
 	budget: Budget | null,
 	perHour: number,
 	now: number,
 ): { admitted: boolean; budget: Budget } {
+	const most = Math.max(1, perHour);
 	let tokens: number;
 	let at: number;
 	if (!budget) {
-		tokens = perHour;
+		tokens = most;
 		at = now;
 	} else {
 		const elapsed = Math.max(0, now - budget.at) / 1000;
-		tokens = Math.min(perHour, budget.tokens + elapsed * (perHour / 3600));
+		tokens = Math.min(most, budget.tokens + elapsed * (perHour / 3600));
 		at = Math.max(now, budget.at);
 	}
 	const admitted = tokens >= 1;
@@ -516,21 +563,25 @@ export const hourStart = (at: number) => at - (((at % 3_600_000) + 3_600_000) % 
 const SPIKE_CONFIG = "spike_detection_config";
 const THRESHOLD_CONFIG = "threshold_config";
 const CREATED_BUDGET = "issue_created_budget";
+const THRESHOLD_BUDGET = "issue_threshold_budget";
+const NEW_ISSUES_BUDGET = "new_issues_budget";
+const NEW_KINDS_BUDGET = "new_kinds_budget";
 
 /**
- * Issue-created notices charged to the project's budget together, in order,
- * a token each (`charge`): how many of the first `count` it admits, and,
- * where it refused one, when it earns the next token, epoch ms. Every one
- * is admitted where `perHour` is 0 or less.
+ * Notices charged to one of the project's budgets together, in order, a
+ * token each (`charge`): how many of the first `count` it admits, and, where
+ * it refused one, when it earns the next token, epoch ms. Every one is
+ * admitted where `perHour` is 0 or less.
  */
-export function admitCreated(
+function admit(
 	tables: LifecycleTables,
+	key: string,
 	count: number,
 	perHour: number,
 	now: number,
 ): { admitted: number; next_at: number | null } {
 	if (perHour <= 0 || count <= 0) return { admitted: Math.max(0, count), next_at: null };
-	let budget = tables.setting<Budget>(CREATED_BUDGET);
+	let budget = tables.setting<Budget>(key);
 	let admitted = 0;
 	while (admitted < count) {
 		const paid = charge(budget, perHour, now);
@@ -538,12 +589,61 @@ export function admitCreated(
 		if (!paid.admitted) break;
 		admitted++;
 	}
-	if (budget) tables.putSetting(CREATED_BUDGET, budget);
+	if (budget) tables.putSetting(key, budget);
 	const next_at =
 		admitted < count && budget
 			? budget.at + Math.ceil(((1 - budget.tokens) * 3_600_000) / perHour)
 			: null;
 	return { admitted, next_at };
+}
+
+/** Issue-created notices charged to the project's budget of them (`admit`). */
+export const admitCreated = (
+	tables: LifecycleTables,
+	count: number,
+	perHour: number,
+	now: number,
+) => admit(tables, CREATED_BUDGET, count, perHour, now);
+
+/** Threshold notices charged to the project's budget of them, a bucket of its own (`admit`). */
+export const admitThresholds = (
+	tables: LifecycleTables,
+	count: number,
+	perHour: number,
+	now: number,
+) => admit(tables, THRESHOLD_BUDGET, count, perHour, now);
+
+/**
+ * The hour's new issues, as these tables hold them: one object's whole hour,
+ * or a shard's share of it (`NEW_ISSUES_PER_HOUR`), in two buckets, kinds'
+ * (`KIND_ISSUES_SHARE`) and that of fingerprints' own issues. Asked a
+ * fingerprint a time, and kept once the batch is through. Every one is
+ * admitted where `perHour` is 0 or less.
+ */
+export function issueBudget(
+	tables: LifecycleTables,
+	perHour: number,
+	now: number,
+): {
+	/** Whether an issue may be made for a fingerprint: a kind's of the kinds' bucket, any other of its own. */
+	admit(kind: boolean): boolean;
+	keep(): void;
+} {
+	// Each read where it is first asked for: a batch of fingerprints all known reads neither.
+	const asked = new Map<string, Budget>();
+	return {
+		admit(kind) {
+			if (perHour <= 0) return true;
+			const key = kind ? NEW_KINDS_BUDGET : NEW_ISSUES_BUDGET;
+			const share = perHour * (kind ? KIND_ISSUES_SHARE : 1 - KIND_ISSUES_SHARE);
+			const paid = charge(asked.get(key) ?? tables.setting<Budget>(key), share, now);
+			asked.set(key, paid.budget);
+			return paid.admitted;
+		},
+		keep() {
+			for (const [key, budget] of asked) tables.putSetting(key, budget);
+		},
+	};
 }
 
 export function spikeConfigOf(tables: LifecycleTables): SpikeDetectionConfig {
@@ -587,6 +687,11 @@ export interface Linked {
 	created: boolean;
 	reopened: boolean;
 	suppressed: boolean;
+	/**
+	 * Its issue is suppressed and it is stored all the same, being past the
+	 * limit of new issues (overlimit.ts): counted as any, and nothing said.
+	 */
+	silent?: boolean;
 	occurrence?: Occurrence;
 	/** The exception's own time, epoch ms. */
 	occurredAt: number;
@@ -601,6 +706,8 @@ export type ProjectRows = Map<number, { exceptions: number; issues: number }>;
 export interface LifecycleOptions {
 	/** Issue-created notices a project may send an hour; none counted at 0 or less. */
 	createdPerHour?: number;
+	/** Threshold notices a project may send an hour; none counted at 0 or less. */
+	thresholdPerHour?: number;
 	/** A new notice's id. */
 	uuid: (now: number) => string;
 	/**
@@ -644,7 +751,8 @@ export function lifecycleOf(
 		if (item.suppressed) continue;
 		if (item.created) {
 			let admitted = true;
-			if (perHour > 0) {
+			// The rest's issue (overlimit.ts) says what it is whatever the budget: never charged.
+			if (perHour > 0 && !isRest(item.fingerprint)) {
 				const paid = charge(budget, perHour, now);
 				budget = paid.budget;
 				charged = true;
@@ -768,9 +876,10 @@ export function lifecycleOf(
 	tables.trimIncidents(MAX_INCIDENTS);
 
 	// The spikes: each counted issue's hour against its baseline, then its cooldown, said of its first item.
-	const firstItems = [...counts.keys()].map(
-		(issueId) => linked[firsts.get(issueId) as number] as Linked,
-	);
+	// None of an issue that says nothing (`Linked.silent`).
+	const firstItems = [...counts.keys()]
+		.map((issueId) => linked[firsts.get(issueId) as number] as Linked)
+		.filter((item) => !item.silent);
 	let project = options.project === undefined ? tables.projectBuckets(oldest) : options.project;
 	let judging = firstItems;
 	if (project === null) {
@@ -786,7 +895,17 @@ export function lifecycleOf(
 		if (notice) notices[firsts.get(item.issue.id) as number]?.push(notice);
 	}
 
-	if (threshold.enabled) thresholdsOf(tables, linked, notices, threshold, now, options.uuid);
+	if (threshold.enabled) {
+		thresholdsOf(
+			tables,
+			linked,
+			notices,
+			threshold,
+			now,
+			options.uuid,
+			options.thresholdPerHour ?? THRESHOLD_NOTICES_PER_HOUR,
+		);
+	}
 	return notices;
 }
 
@@ -897,7 +1016,9 @@ export function judgeSpikes(
  * its visitors kept up to as many as the threshold asks for, and the item
  * that takes a window to both said of, once a window. Occurrences are
  * counted when they arrive, as spikes' buckets are. One that named no
- * visitor counts as an occurrence and adds no visitor.
+ * visitor counts as an occurrence and adds no visitor. Said as the budget
+ * allows (`perHour`, none counted at 0 or less): a window the budget refuses
+ * is not said, nor tried again, as an issue-created notice it refuses is not.
  */
 function thresholdsOf(
 	tables: LifecycleTables,
@@ -906,13 +1027,18 @@ function thresholdsOf(
 	threshold: ThresholdConfig,
 	now: number,
 	uuid: (now: number) => string,
+	perHour: number,
 ): void {
+	// Read where the first threshold is reached: a batch that reaches none reads nothing.
+	let budget: Budget | null = null;
+	let charged = false;
 	const span = threshold.window_minutes * 60_000;
-	const ids = [...new Set(linked.filter((item) => !item.suppressed).map((item) => item.issue.id))];
+	const judged = (item: Linked) => !item.suppressed && !item.silent;
+	const ids = [...new Set(linked.filter(judged).map((item) => item.issue.id))];
 	const kept = tables.thresholds(ids);
 	const touched = new Map<string, ThresholdState>();
 	for (const [index, item] of linked.entries()) {
-		if (item.suppressed) continue;
+		if (!judged(item)) continue;
 		const id = item.issue.id;
 		let state = touched.get(id) ?? kept.get(id);
 		if (!state || now - state.window_start >= span) {
@@ -935,21 +1061,33 @@ function thresholdsOf(
 			state.visitors.length >= threshold.visitors
 		) {
 			state.fired = true;
-			notices[index]?.push({
-				event: ISSUE_THRESHOLD,
-				id: uuid(now),
-				issue: item.issue,
-				fingerprint: item.fingerprint,
-				occurrences: state.count,
-				visitors: state.visitors.length,
-				window_minutes: threshold.window_minutes,
-				...withOccurrence(item),
-				at: now,
-			});
+			let admitted = true;
+			// The rest's issue (overlimit.ts) is never charged: its notices are how a project hears.
+			if (perHour > 0 && !isRest(item.fingerprint)) {
+				if (!charged) budget = tables.setting<Budget>(THRESHOLD_BUDGET);
+				const paid = charge(budget, perHour, now);
+				budget = paid.budget;
+				charged = true;
+				admitted = paid.admitted;
+			}
+			if (admitted) {
+				notices[index]?.push({
+					event: ISSUE_THRESHOLD,
+					id: uuid(now),
+					issue: item.issue,
+					fingerprint: item.fingerprint,
+					occurrences: state.count,
+					visitors: state.visitors.length,
+					window_minutes: threshold.window_minutes,
+					...withOccurrence(item),
+					at: now,
+				});
+			}
 		}
 		touched.set(id, state);
 	}
 	for (const state of touched.values()) tables.putThreshold(state);
+	if (charged && budget) tables.putSetting(THRESHOLD_BUDGET, budget);
 }
 
 /** An issue's counts as the issues object has them, before the batched tables do. */

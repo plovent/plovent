@@ -15,12 +15,14 @@ import {
 	DEFAULT_THRESHOLD_CONFIG,
 	firstPartyOf,
 	ISSUE_CREATED,
+	ISSUE_SPIKING,
 	ISSUE_THRESHOLD,
 	lifecycleInternalEvent,
 	type LifecycleNotice,
 	MAX_LIFECYCLE_EVENT_BYTES,
 	topFrames,
 } from "./lifecycle.ts";
+import { kindItem, REST_FINGERPRINT } from "./overlimit.ts";
 import { type LinkItem, processExceptions } from "./process.ts";
 import { memoryIssueStore, SERVER_JOIN_MS } from "./store.ts";
 
@@ -406,6 +408,74 @@ describe("first party: the top in-app frame resolved through a set the project u
 			top_frames: [{ source: "src/main.ts", function: "main", resolved: true }],
 		});
 		expect(asked).toEqual(["chunk-app"]);
+	});
+
+	it("is never what the rest's issue says: exceptions past the limit of new issues are no one error for an agent", async () => {
+		const asked: string[] = [];
+		const resolver: SourceMapResolver = {
+			resolve: async () => ({
+				line: 2,
+				column: 4,
+				file: "src/main.ts",
+				scope: { kind: "named", name: "main" },
+			}),
+			uploaded: async (chunkId) => {
+				asked.push(chunkId);
+				return true;
+			},
+		};
+		// The site's own code, resolved here through an uploaded map: first party for any issue.
+		const raw = {
+			$exception_list: [
+				{
+					type: "TypeError",
+					value: "boom",
+					stacktrace: {
+						type: "raw",
+						frames: [
+							{
+								platform: "web:javascript",
+								filename: "https://site.test/a.js",
+								function: "t",
+								lineno: 1,
+								colno: 99,
+								chunk_id: "chunk-app",
+								in_app: true,
+							},
+						],
+					},
+				},
+			],
+		};
+		const saidOf = async (fingerprint: string) => {
+			const [one] = await processExceptions(
+				[{ uuid: crypto.randomUUID(), timestamp: NOW, properties: raw }],
+				{
+					rules: [],
+					resolver,
+					now: NOW,
+					link: async (items) =>
+						items.map((linked) => ({
+							issueId: linked.newIssueId,
+							suppressed: false,
+							notices: [notice({ fingerprint }), notice({ fingerprint, event: ISSUE_SPIKING })],
+						})),
+				},
+			);
+			if (one?.kind !== "processed") throw new Error("not processed");
+			return one.lifecycle?.map((event) => event.properties.first_party);
+		};
+		expect(await saidOf(REST_FINGERPRINT)).toEqual([false, false]);
+		expect(asked).toEqual([]);
+		// A kind's issue is one kind of error, named and described: its notices are as any issue's.
+		const kind = kindItem({
+			fingerprint: "x",
+			newIssueId: "x",
+			name: "TypeError",
+			description: "boom",
+			firstSeen: NOW,
+		}).fingerprint;
+		expect(await saidOf(kind)).toEqual([true, true]);
 	});
 });
 

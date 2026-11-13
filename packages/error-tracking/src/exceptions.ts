@@ -604,3 +604,12 @@ export function newIssueText(event: ParsedException): { name: string; descriptio
 		description: cut(event.issueDescription ?? first.value),
 	};
 }
+
+/**
+ * The message a new issue's description is the first 255 characters of,
+ * whole: what its kind is told by past the hour's new issues (overlimit.ts),
+ * which the cut does not tell the same of two messages of one kind.
+ */
+export function newIssueMessage(event: ParsedException): string {
+	return visible(event.issueDescription ?? (event.exceptions[0] as Exception).value);
+}

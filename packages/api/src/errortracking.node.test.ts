@@ -6,7 +6,7 @@
  * activity log and lifecycle events.
  */
 
-import { type LinkItem, memoryIssueStore, uuidV7 } from "@plovent/error-tracking";
+import { type LinkItem, memoryIssueStore, REST_FINGERPRINT, uuidV7 } from "@plovent/error-tracking";
 import { describe, expect, it } from "vitest";
 import { type ApiEnv, handleApi } from "./api.ts";
 import { MemoryTokenStore } from "./tokens.ts";
@@ -210,6 +210,36 @@ describe("issues: test_error_tracking_api.py", () => {
 		]);
 		expect((await issues.listIssues()).map((issue) => issue.id)).toEqual([one]);
 		expect(await issues.overrides()).toEqual([{ fingerprint: "fingerprint_two", issue_id: one }]);
+	});
+
+	it("refuses to merge away or split an issue that keeps exceptions past the limit of new issues, saying why", async () => {
+		const { call, createIssue, issues } = project();
+		const one = await createIssue(["fingerprint_one"]);
+		// The rest's issue, as the store makes it once the hour's new issues are spent (§5.22).
+		const rest = await createIssue([REST_FINGERPRINT]);
+		const merged = await call("POST", `/v0/error_tracking/issues/${one}/merge`, { ids: [rest] });
+		expect(merged.status).toBe(400);
+		expect(merged.body).toMatchObject({
+			code: "past_limit",
+			attr: "ids",
+			detail:
+				"an issue that keeps exceptions past the hourly limit of new issues cannot be merged into another: they are stored under their own fingerprints, which would not follow it",
+		});
+		const split = await call("POST", `/v0/error_tracking/issues/${rest}/split`, {
+			fingerprints: [{ fingerprint: REST_FINGERPRINT }],
+		});
+		expect([split.status, split.body.code, split.body.attr]).toEqual([
+			400,
+			"past_limit",
+			"fingerprints",
+		]);
+		expect((await issues.listIssues()).map((issue) => issue.id).toSorted()).toEqual(
+			[one, rest].toSorted(),
+		);
+		expect(await issues.overrides()).toEqual([]);
+		// Another issue is merged into it as into any.
+		const into = await call("POST", `/v0/error_tracking/issues/${rest}/merge`, { ids: [one] });
+		expect([into.status, into.body]).toEqual([200, { success: true }]);
 	});
 
 	it("test_issue_merge_drops_stale_source_and_merges_the_rest", async () => {

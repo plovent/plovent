@@ -127,6 +127,7 @@ export {
 	MAX_INCIDENTS,
 	issueBaseline,
 	isSpiking,
+	KIND_ISSUES_SHARE,
 	type LifecycleEvent,
 	type LifecycleInternalEvent,
 	lifecycleInternalEvent,
@@ -140,6 +141,7 @@ export {
 	MAX_THRESHOLD_VISITORS,
 	MAX_THRESHOLD_WINDOW_MINUTES,
 	mapResolvedChunkId,
+	NEW_ISSUES_PER_HOUR,
 	type Occurrence,
 	occurrenceOf,
 	type ServerOccurrence,
@@ -147,6 +149,7 @@ export {
 	type SpikeEvent,
 	spikingIssues,
 	teamBaseline,
+	THRESHOLD_NOTICES_PER_HOUR,
 	type ThresholdConfig,
 	type ThresholdState,
 	TOP_FRAMES,
@@ -248,6 +251,15 @@ export {
 	ShardMemory,
 } from "./sharded.ts";
 export { LINK_MAX_ITEMS, LINK_WINDOW_MS, LinkGathering } from "./links.ts";
+export {
+	isKind,
+	isPastLimit,
+	isRest,
+	REST_DESCRIPTION,
+	REST_FINGERPRINT,
+	REST_NAME,
+	wordsOf,
+} from "./overlimit.ts";
 export {
 	type BatchContext,
 	exceptionProcessor,

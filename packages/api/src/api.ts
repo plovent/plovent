@@ -94,6 +94,7 @@ import {
 	issuesOf,
 	noIssue,
 	noRule,
+	pastLimit,
 	ruleIdOf,
 	ruleJson,
 	ruleTree,
@@ -2878,6 +2879,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		}
 		const result = await store.mergeIssues(id, ids);
 		if (result === null) throw noIssue(a.id);
+		if (result === "past_limit") throw pastLimit("merged into another", "ids");
 		return json({ success: result === "merged" });
 	},
 	splitIssue: async (a) => {
@@ -2890,6 +2892,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			a.now(),
 		);
 		if (made === null) throw noIssue(a.id);
+		if (made === "past_limit") throw pastLimit("split", "fingerprints");
 		return json({ success: true, new_issue_ids: made });
 	},
 	bulkIssues: async (a) => {

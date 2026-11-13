@@ -71,18 +71,22 @@ export function normalizeModule(module: string): string {
 }
 
 /**
- * A message as `v2` hashes it: quoted text, hex ids and numbers masked, at
- * most 200 characters. Rust's `\d` is any Unicode digit, so this is `\p{Nd}`.
+ * A message with what `v2` masks masked: quoted text, hex ids and numbers.
+ * Rust's `\d` is any Unicode digit, so this is `\p{Nd}`.
  */
-export function normalizeMessage(message: string): string {
-	const out = message
+export function maskMessage(message: string): string {
+	return message
 		.replace(/'[^']*'|"[^"]*"/g, "'*'")
 		.replace(
 			/0x[0-9a-fA-F]+|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{16,}/g,
 			"*",
 		)
 		.replace(/\p{Nd}+(?:\.\p{Nd}+)?/gu, "#");
-	return Array.from(out).slice(0, 200).join("");
+}
+
+/** A message as `v2` hashes it: masked (`maskMessage`), at most 200 characters. */
+export function normalizeMessage(message: string): string {
+	return Array.from(maskMessage(message)).slice(0, 200).join("");
 }
 
 function selectFrames(frames: readonly Frame[], strategy: Strategy): readonly Frame[] {
