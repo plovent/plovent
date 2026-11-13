@@ -643,6 +643,37 @@ finished. A failure after that ends the answer with `"error": {…}`, laid out
 as above, where `meta` would be, and `next_cursor` null: a failure, not a
 short last page **[built]**.
 
+**Basin SQL is asked nothing that holds a NUL [built].** U+0000 in what a
+request sends, an event's name, a filter's value, a property's key, would
+go on into the SQL its question becomes. It is refused in two places, each
+once, whatever the route, rather than by a pattern on each field of the
+contract:
+
+- **Where a body is read**: any string in a JSON body, a value or a field's
+  name, at any depth. 400 `invalid_value`, the error a malformed body gets,
+  with `attr` where it was: `series[0].event`, `filters[0].value[1]`,
+  `variables.name`; for a field's name, what holds the field. The value is
+  never said back. A GET run's parameters are its body (§5.36), and held to
+  the same: `variables.e`. So is a list's `cursor` (§3.7), whose last row's
+  values the next page's SQL holds: `attr: "cursor"`.
+- **Every body's route**: `/v0`'s, PostHog's paths this API answers (§5.22)
+  and an MCP tool's call (§9), which is a request to this API, so the
+  tools' schemas carry no pattern for it. `POST /v0/sql`'s query and its
+  variables were always refused one (§6); now at the body, as the rest.
+- **Where Basin SQL is asked**: SQL that holds one is not sent, by any
+  question. What a body's check does not read comes this far, a GET's
+  parameter (`/v0/properties/values?key=%00`), a path's id, a question kept
+  before bodies were refused one: 400 `invalid_value`, with no `attr`,
+  since the SQL does not say which field its NUL came by. Nothing is read
+  or charged.
+- **Not every URL**: a list the library's own object answers, an insight's
+  or a hog function's, takes a `search` holding one and answers it, as
+  PostHog's does. It asks nothing of Basin SQL.
+- What is stored is not changed: an event captured with one in its name or
+  in a property's value is kept as it came (a distinct id's becomes U+FFFD
+  at ingest). A question finds it by the rest of the text, as `icontains`
+  does; it cannot name the NUL itself.
+
 ### 3.7 Pages
 
 - Discovery's lists (§4) take `limit` from 1 to 1,000, default 100.
@@ -682,6 +713,56 @@ short last page **[built]**.
   answered.
 - `"refresh": true` in a body, or `Cache-Control: no-cache`, asks Basin SQL
   again and refreshes the cache.
+- **No kept answer outlives an erasure [built].** An answer's SQL is the
+  same before and after a person in it is erased, so its key carries more
+  than the SQL: the project's *erasure epoch*, a number the erasure queue's
+  object keeps (`ErasureDO`), which only rises.
+  - **When it moves**: as an erasure is recorded, before anything of the
+    person is touched; again once the request's hiding is committed (§7.4),
+    so an answer computed while the tables still showed them, kept under
+    the epoch from before, is left behind too; after the second hiding, of
+    what landed since; and when the daily job has taken them out of the
+    files. Never only before a hiding: an answer is kept under the epoch
+    read before Basin SQL was asked, a `refresh`'s too.
+  - **How soon**: in the location that took the erasure, at once: its copy
+    of the epoch is replaced as the hiding commits. In any other, within a
+    minute: a location reads the epoch from its own cache, and asks the
+    object again once its copy is a minute old, as it learns of a revoked
+    token (§8).
+  - **What it reaches**: every answer a location keeps of the tables. A
+    question's (`POST /v0/query`, and an insight's, a dashboard's and a
+    share link's, which ask as it does); a page of actors and its
+    recordings lookup (§5.15); an AI trace's (§5.34); discovery's lists
+    (§4); and an endpoint's kept answers (§5.36), whose freshness may be a
+    week. Each project's epoch is its own: another's erasure costs it
+    nothing.
+  - **What a question pays**: one read of the location's cache for each
+    answer it looks up or keeps, those asked at once sharing it; and once a
+    minute, a location and a project, one call to the object, by the
+    question that finds the copy lapsed. No call to the object on the
+    others: one in front of every question put a cached trend's 40 ms at
+    255 ms **[M]** when the rollup's coverage was asked that way. A list's
+    page that keeps nothing, SQL and a dry run read no epoch.
+  - **On a `workers.dev` address**, where the location's cache keeps
+    nothing, no answer is kept and so none can outlive anyone: no epoch is
+    read, and the object is not asked. Found by a mark written and read
+    back, once an isolate.
+  - **Where it cannot be read**, the object away, the question is asked of
+    Basin SQL and its answer not kept: slower, never an erased person back.
+  - **Without `ERASURE_QUEUE`** nothing keeps an epoch for every location.
+    The location that takes an erasure still forgets what it kept, by a
+    mark of its own in its cache, replaced then; another location's
+    answers lapse in their own time, an hour at most for a question's and
+    an endpoint's freshness for its own. A mark is kept a day, so an
+    endpoint's answer is kept no longer there. A deployment that erases
+    binds the queue (§7.4).
+  - **Not reached**: what holds no person. Cloudflare's counts kept for
+    `web_served`, `web_vitals` and `web_ai_bots` (§5.46, §5.49, §5.50);
+    when the first event happened, kept an hour for `"from": "all"`; a
+    saved experiment's results, counts by variant, kept as its record
+    until refreshed (§5.39); and a synthetic playlist's session ids, kept
+    an hour, whose recordings an erasure deletes (§5.32). An export's file
+    is its rows, and is deleted after its day (§6.4).
 - Data is up to about five minutes behind ingestion. The pipeline rolls every
   five minutes; see [COMPATIBILITY.md](COMPATIBILITY.md).
 - **Late events [built].** A question reads what arrived within an hour of
@@ -880,7 +961,7 @@ included and a 10 MB minimum per query (`packages/query/src/budget.ts`). So:
 | Body | 64 KB; 256 KiB for a hog function or an AI evaluation; about 1.1 MiB for a notebook's write | A hog function's code may be 100 KB, as PostHog's, and its inputs and their templates come with it; an evaluation's judge prompt or Hog code may be as long; a notebook holds 1 MiB of markdown, and a Durable Object's row is 2 MB **[built]** |
 | A kept document | 2,000,000 bytes as kept, less 16,000 where something is added to it after: a survey, an experiment, an evaluation, a scorer, a prompt's version, an import source, a batch export, a hog function, a flag, a cohort, an early access feature, the project's settings. A write that would pass it, however many writes made it so, is refused, 400 `limit_exceeded`, `attr` the field holding most of it and `detail` both sizes | What one row of a Durable Object holds, checked before the write rather than failing it; PostHog's Postgres keeps far larger, a deliberate difference **[built]** |
 | A person's properties, and a group's | 512 KB in all (524,288 bytes), as their JSON is kept and stamped on events, in UTF-8. An event whose `$set`, `$set_once` or `$unset` would take a person past it changes nothing of them: the person stays as the event before left them, the event is stored all the same, stamped with them so, and `person_properties_size_violation` is recorded (§4.7). The events around it in the batch are judged each by itself. A new person whose first event's properties are past it is made without them. A `$groupidentify` that would take its group past it leaves the group as it was. One who held more before there was a cap (a row took 2 MB) keeps it and takes no more: a change that leaves them no larger than they were is taken, so an `$unset`, or a `$set` of something shorter, shrinks them, and under the cap they grow to it as anyone | PostHog's cap on a person's properties, in total across them, an update past it rejected whole and its event ingested. A group's grow the same way, one `$group_set` at a time, so they are held to the same; a group's refusal is recorded nowhere, a difference **[built]** |
-| What one request's events carry of their persons | 8 MB between them (`STAMPED_MAX_BYTES`), each event's counted as its row carries it: fifteen events of a person holding all they may, and far past a request's thousand events of a visitor of a few kilobytes. Past it, the request's later events that carry a person are not stored with it (`too_many`), and one that carries none is stored as ever; a request's first that carries one always is. Behind the ingest queue, which has answered the request by then, they are queued again as a batch of their own and stored from there, 8 MB a time. Ingested inline, once the rest is stored, capture answers 503 where the same batch sent again gets further, and 413 `maximum person snapshot size exceeded` where it would not; Capture V1 answers each such event `retry` (`not_persisted`), and OpenTelemetry 503 | Every row carries its person, so a thousand small events of one person holding all they may were half a gigabyte of rows from a request of a few kilobytes. 503 where the deduplicator answered and each stored event came with its own id, as every SDK's does: sent again, what was stored is dropped as copies and the rest are the ones stamped, so posthog-js's ten more sends, and posthog-python's and posthog-node's three, each store a request's worth more. 413 where it did not, and the same events would be stamped and stored again and the rest never: posthog-node halves its batch on it and sends again, and posthog-js and posthog-python, which send nothing again on any 4xx, lose only what was not stored. PostHog's capture holds a request to no such limit, a difference **[built]** |
+| What one request's events carry of their persons | 8 MB between them (`STAMPED_MAX_BYTES`), each event's counted as its row carries it: fifteen events of a person holding all they may, and far past a request's thousand events of a visitor of a few kilobytes. Past it, the request's later events that carry a person are not stored with it (`too_many`), and one that carries none is stored as ever; a request's first that carries one always is. Behind the ingest queue, which has answered the request by then, they are queued again as a batch of their own and stored from there, 8 MB a time. Ingested inline, once the rest is stored, capture answers 503 where the same batch sent again gets further, and 413 `maximum person snapshot size exceeded` where it would not; Capture V1 answers each such event `retry` (`not_persisted`), and OpenTelemetry 503 | Every row carries its person, so a thousand small events of one person holding all they may were half a gigabyte of rows from a request of a few kilobytes. 503 where the deduplicator answered and each stored event came with its own id, as every SDK's does: sent again, what was stored is dropped as copies and the rest are the ones stamped, so each send again stores a request's worth more while the deduplicator remembers the first, ten minutes: posthog-node's three, and the first seven of posthog-js's ten, whose wait doubles from three seconds. 413 where it did not, and the same events would be stamped and stored again and the rest never: posthog-node halves its batch on it and sends again, and posthog-js and posthog-python, which send nothing again on any 4xx, lose only what was not stored. PostHog's capture holds a request to no such limit, a difference **[built]** |
 | Persons one batch is ingested with | 8 MB between them, as their JSON (`PERSONS_MAX_CHARS`): over a queue consumer's batch of messages, or one request ingested inline. Each person's object is asked with room for 64 KB (`PERSON_ALLOW_CHARS`), which answers nothing longer and writes nothing where it would, then with what a person past that needs, where the batch has it, an eighth of its room kept for those within 64 KB. A visitor the batch has no room for has their events left for later, as above (`too_many`); a personless event of theirs, which only belongs to them, is stored | Read into objects a person takes three times their text, and a hundred asked for at once, each holding all they may, were an isolate's 128 MB before an event was stamped. A person past 64 KB is kept by no cache and asked of their object each time **[built]** |
 | Text kept from elsewhere | 10,000 characters: what Basin SQL or Stripe said, in an import's or a view's job, an import table's `latest_error`, a view's `latest_error` and `suspended.reason`, their log lines and the exchange rates' last error, cut ending `... (truncated)`; an alert check's labels, dates and error, each cut ending `...` where the check would pass what its row holds; a view's string watermark, its key's first 1,000 | Such text can be any length, a breakdown's value too, and one row holds 2 MB; PostHog keeps it whole in Postgres, and cuts a function's log lines at 10,000 (`MAX_LOG_LENGTH`) **[built]** |
 | Series in a trend | 10 | **[built]** |
@@ -4255,8 +4336,9 @@ funnel's steps]**, 2026-11-04. Needs `session_recording:read` beside
   within the five minutes a window is quantized to (§3.8) — is answered
   from the location's cache where the deployment keeps one, as questions
   are: `meta.cached`, read and charged nothing. Kept five minutes at most,
-  so a person changed or erased shows within them; the question's
-  `refresh: true` asks the engine again.
+  so a person changed shows within them, and one erased is not listed from
+  it at all: a page kept before an erasure hid them is not read after
+  (§3.8). The question's `refresh: true` asks the engine again.
 - **`player_url`**, where the deployment has a player, as a recording's
   (§5.8): Plovent's, beside PostHog's fields.
 - **Not yet:** a funnel's trends and a funnel correlation's rows are
@@ -8853,7 +8935,11 @@ may be parameters too, as PostHog's.
   keeps the answer; a dry run is never kept. It is PostHog's query cache
   read with the version's freshness (`execution.py`), and what a window
   reaching now cannot have of the five-minute one (§3.8). A late event
-  reaches a kept answer when it expires, as in PostHog.
+  reaches a kept answer when it expires, as in PostHog. An erasure does not
+  wait: the key carries the project's erasure epoch too (§3.8), so an
+  answer kept before an erasure hid its person is not read after it,
+  whatever freshness it had left, a week's among them; PostHog's kept
+  result is served until it expires **[built]**.
 - **A miss** is asked as `POST /v0/query` asks a question — `ask()`, its
   cache, pricing and the token's hour — or as `POST /v0/sql` asks SQL, its
   budget the least of the run's `max_bytes`, the version's and
@@ -11368,17 +11454,62 @@ unless a person approves it.
   64 KiB at most), the object's version, the refusal, and who asked, how and
   why, in the project's flags object; and in the activity record, a
   `requested` entry linked to the request (`links.request`), which changes
-  nothing. The call is kept whole, to be made again; but a read of a
-  request gives a destination's secret back to no one who could not decide
-  it, as none of the destination does (§5.25): its `body` shows a secret
-  input only as sent, `{"secret": true}`, by its call's own `inputs_schema`,
-  its function's or its template's, and an alert destination's `webhook_url`
-  cut to its scheme and host. Whoever could decide it, a credential with
-  full access holding what its call needs, reads the call whole while it
-  waits (`GET /v0/approvals`, `/v0/approvals/{id}`, and so the approval
-  page): every Discord webhook is at one host, and its path is what tells
-  the channel a destination would post to. Once decided, the answer and the
-  record show it cut again, to them too.
+  nothing. The call is kept whole only while it may be made, and read whole
+  only by whoever could make it:
+  - **What a read shows.** A read of a request gives a secret back to no
+    one who could not decide it, as no read of what it would change does:
+    its `body` shows a destination's secret input only as sent, `{"secret":
+    true}`, by its call's own `inputs_schema`, its function's or its
+    template's (§5.25); an alert destination's `webhook_url` cut to its
+    scheme and host; and a share link's password, where the call names one
+    (`raw_password`, §5.47), as `{"secret": true}` (since 2026-11-13). Nor
+    whom a call names (since 2026-11-13): the people a request would add to
+    a static cohort or take out of it (`person_ids`, and `distinct_ids`,
+    which are as often addresses) are shown as how many, `{"count": 3}`, so
+    what kind of change it is still reads.
+  - **Who reads it whole.** Whoever could decide it, a credential with full
+    access holding what its call needs, while it waits (`GET /v0/approvals`,
+    `/v0/approvals/{id}`, and so the approval page): every Discord webhook
+    is at one host, and its path is what tells the channel a destination
+    would post to; and whoever approves a cohort's people must see who they
+    are. Once decided, the answer and the record show it cut again, to them
+    too.
+  - **What making it answered** (`result`) is shown cut to everyone, as a
+    request has one only once it is decided: the people changed (`persons`)
+    and what was sent that names nobody (`not_found`) as how many; a share
+    link's password, which its route answers this once, as `{"secret":
+    true}`; and a share link as the record keeps one (§5.47), its
+    `access_token` and `url` as `{"secret": true}` beside
+    `access_token_suffix`, the token's last six characters (since
+    2026-11-13). The approval's own `answer` is the call's, whole, to
+    whoever made it by approving: that is how a made password and a link
+    reach a person. The agent that asked learns that the link was made, and
+    reads it where a link is read, `GET …/sharing`, with the object's scope
+    and what its questions need (§5.47); a password the route made is the
+    approver's to pass on.
+  - **Where.** In every read of a request: the list, the one, the 202 that
+    asks, what approving or denying answers of it (`request`), and so the
+    MCP server's `change_requests` and `change_request` and a retried
+    call's result. What is shown is no call: sent as one, a cohort's counts
+    or a password's `{"secret": true}` is 400.
+  - **What stays once it is decided** (since 2026-11-13): what is shown, and
+    no more. A decided request is never made again, so the write that
+    decides it, approved and made or not made, gone stale, denied or
+    expired, leaves of its call and of its answer what any reader is shown
+    of them: the people as how many, the secrets as that there were some.
+    An erasure then has nothing of a person to reach in a decided request,
+    and the flags object holds no secret of one. An expiry is written by the
+    next call on the project's requests past its time, a read of them or
+    another one made, so whoever looks finds it so; no alarm writes it
+    sooner. Not reached: a request
+    still waiting, which names whom it named until it is decided or expires
+    (`approval_ttl_minutes`, a day unless set), whether or not they are
+    erased in between; one decided before 2026-11-13, kept as it was and
+    shown cut as any is, its answer not at all (`null`) where it was too
+    long to keep whole and cut as text; and the change's own entry in the
+    record, which names whom it added or took out by person id
+    (`persons_added`, `persons_removed`) as any such change's does, never
+    by a distinct id. A request's own entries keep nothing of its call.
 - **Who is told:** the project's internal destinations hearing
   `$change_request_created` (§5.25), an internal event: `request_id`,
   `operation`, `scope`, `item_id`, `item_key`, `refused_code`,
@@ -12414,7 +12545,16 @@ and tokens objects (`packages/api/src/sharing.test.ts`,
   (`agent_not_yours`). Turning its own off, rotating it and its passwords
   are made at once. What the link would show is checked first: an object
   not there is 404, and a question the credential may not ask 403
-  `missing_scope`, never a request to publish it.
+  `missing_scope`, never a request to publish it. The request gives neither
+  the link nor a password back (since 2026-11-13, §5.45): once approved, it
+  shows that a link was made, by its token's last six characters as the
+  record does, and a password, named or made, only as `{"secret": true}`,
+  to whoever reads it; decided, it keeps no more. The link is read where a
+  link is, `GET …/sharing`, by whoever holds the object's scope and what
+  its questions need, the agent that asked among them; and whoever approved
+  is answered both, the link and a made password, which is answered that
+  once: the approval page shows them as it says the change was made, and
+  the API's own answer to `POST /v0/approvals/{id}/approve` carries them.
 - **Each change is in the activity record** (§5.45), scope `Insight` or
   `Dashboard`, item its id, key its short id or name: `sharing_enabled`,
   `sharing_disabled`, `sharing_updated` (settings, its password asked or
@@ -12605,6 +12745,23 @@ a path's or a body's, nor the answer, nor the token.
   `/approve`, the recordings pages, §9): its `API` binding names the
   deployment's `AuthPages` entrypoint, and those are a person's calls. Nor a site's own Worker's,
   through its `Site` entrypoint (§5.46).
+- **Which paths**: an operation's, by whichever path asks it. `/v0`'s; and
+  PostHog's that the API answers as its own (since 2026-11-13; before, a
+  call by one left no record): posthog-cli's
+  `/api/projects/{id}/error_tracking/…` and
+  `/api/environments/{id}/error_tracking/…`, under `/posthog` or not, for
+  `symbol_sets`, `releases`, `stack_frames` and what is under them (§5.22).
+  Such a call is its `/v0` operation's and is recorded as that one is, every
+  field the same: its `tool` `createRelease` or `bulkStartUpload`, its key
+  read with the `phx_` posthog-cli asks for taken off. The deployment hands
+  its recorder for the API's own list of its paths, so a path the API comes
+  to answer needs no second list kept. Not a server's feeds, which are no
+  operation and no agent's call: `GET /v0/flags/local` (§5.46), PostHog's
+  `GET /posthog/flags/definitions` (§3.1) and its prompts' fetch under
+  `/posthog/api/environments/@current/llm_prompts` (§5.42). A site's
+  server's SDK polls them on a timer with a limited credential
+  (`local_evaluation`), and would fill the 100,000 kept as full access's
+  polling would. Nor ingest's paths, which no credential asks.
 - **Why it can't be forged**: the mark is the request having come through
   an entrypoint, which only a Worker on the account that binds it can
   reach, held as the `Request` object itself, never a header or anything
@@ -13262,6 +13419,16 @@ In `packages/sql`.
    kind, a bare `FROM`, the rows asked for (§6), HogQL's
    `convertCurrency`, written out over `exchange_rate` (§5.35), and each
    JSON function's document, kept under Basin SQL's 2,000-byte cap (§6.2).
+   - `convertCurrency` and the JSON functions write each of their arguments'
+     own text into a template this API wrote, so each argument is first held
+     to being exactly the one expression the parser read it as: its text,
+     parsed alone, is one value and nothing more, and it holds no comment.
+     An argument the text scan and the parser disagree on the bounds of —
+     whatever the escapes, quotes, brackets or strings — a fragment, an
+     unterminated string, or a comment that once spliced would hide the
+     template's own text, is refused, naming the call and the argument. The
+     same holds of a HogQL expression a question carries (a filter, a
+     breakdown, a `math`): it is spliced whole, so it may hold no comment.
 5. **Defines the virtual tables** as CTEs in front of the query, joining a
    `WITH` the query has.
    - Only the tables the query names are defined; a synced one as its
@@ -13273,7 +13440,15 @@ In `packages/sql`.
      before the window's arrivals on (§3.9).
    - Columns the query does not use cost nothing. The same query read
      18,721,065 bytes with and without the virtual table in front **[M]**.
-6. **Prices it, and runs it.**
+6. **Checks the compiled query reads no table but through those CTEs.**
+   Whatever the rewrite wrote, it parses the result and walks its table
+   references: every one must be a bare name — a CTE, or a virtual table —
+   save inside the CTEs this API defined, the one place a qualified name
+   (`plovent.events`, a synced table's location, a view's) or a table
+   function is read. One anywhere else is refused, so the guarantee that a
+   query reads only its project's tables does not rest on each rewrite being
+   right. Nothing an asker writes has reached this far; it is a backstop.
+7. **Prices it, and runs it.**
    - The estimate reads the columns the query names, of each table as many
      times as the query evaluates it: Basin SQL evaluates a CTE once for every
      reference to it **[M]**, so a self-join reads `events` twice, and so
@@ -13428,6 +13603,19 @@ each issue's latest occurrence was.
 }
 ```
 
+- **Answers kept before it are not read after it [built].** A location's
+  cache holds answers computed while the person was in the tables: a
+  settled count for its hour, a page of actors for five minutes, an
+  endpoint's for its freshness. Each is keyed by the project's erasure
+  epoch (§3.8), which moves as the request is recorded and again once this
+  hiding is committed, at the second hiding and when the daily job is done:
+  what was kept under an epoch before is out of reach. In the location
+  that took this request, at once; in any other, within a minute, as its
+  copy of the epoch lapses. It never fails an erasure: where the epoch
+  cannot be moved, this location's copy is dropped and the next question
+  asks the object, which moved it when the request was recorded. Without
+  `ERASURE_QUEUE`, this location alone forgets what it kept; another's
+  answers lapse in their own time.
 - An erasure reaches heatmaps' points (§5.17), which hold no person id:
   `hidden.heatmaps` says what was hidden by the person's distinct ids, in
   the days their project holds them, at once and again at the second
@@ -13443,7 +13631,10 @@ each issue's latest occurrence was.
   it is written to the activity record. Entries already there for the
   changes that added them keep the person ids they recorded
   (`persons_added`), as the record and its archive are written once
-  **[built]**.
+  **[built]**. A change request that named them (§5.45) holds nothing of
+  them once it is decided: its call is kept from then only as it is shown,
+  how many and never whom (since 2026-11-13). One still waiting is not
+  reached: it names them until it is decided or expires, a day unless set.
 - `hidden` has an entry per table; the example shows one. A parked
   product's table is left out (`person_event_revenue` while revenue
   analytics is, `person_distinct_ids` while batch exports are, §3.12): no
