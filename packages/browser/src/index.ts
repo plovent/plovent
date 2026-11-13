@@ -4,7 +4,8 @@
  * posthog-js packages/browser-next/src/index.ts.
  *
  * Changed for Plovent: the web context (web/web.ts) is installed by
- * default, as posthog-js has it.
+ * default, as posthog-js has it; and delivery is part of the client rather
+ * than loaded on the first event (automatic-analytics.ts says why).
  */
 
 import { isAnalyticsExtension } from "./analytics-internal.ts";
@@ -14,8 +15,8 @@ import type { PostHog, PostHogOptions } from "./types.ts";
 import { WebAnalytics, webAnalytics } from "./web/web.ts";
 
 /**
- * Creates a browser client with first-party analytics delivery loaded lazily
- * by default, and the web context installed.
+ * Creates a browser client with first-party analytics delivery, there from
+ * setup, and the web context installed.
  */
 export const createPostHog = async (options: PostHogOptions): Promise<PostHog> => {
 	const extensions = [...(options?.extensions ?? [])];
@@ -55,7 +56,7 @@ export const createPostHog = async (options: PostHogOptions): Promise<PostHog> =
 		}
 	}
 	if (!extensions.some(isAnalyticsExtension)) {
-		let configuration: PostHogOptions["analytics"] = { load: "lazy" };
+		let configuration: PostHogOptions["analytics"] = {};
 		try {
 			configuration = options?.analytics ?? configuration;
 		} catch {

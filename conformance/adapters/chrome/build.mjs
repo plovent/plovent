@@ -22,8 +22,9 @@
  * Either bundle is an IIFE that sets `window.BrowserClient = { createPostHog,
  * version }`. PostHog builds its package with rslib, one output file per
  * source file; a page needs one script, so this bundles instead, with the
- * version defines each package's own build sets. The delivery code the client
- * loads lazily (`import('./analytics-delivery')`) is inlined by the bundler.
+ * version defines each package's own build sets. The delivery code PostHog's
+ * client loads lazily (`import('./analytics-delivery')`) is inlined by the
+ * bundler; Plovent's client carries it already.
  *
  * @posthog/browser's source is MIT, (c) PostHog Inc. Nothing built here is
  * committed; the checkout and the bundles are gitignored.

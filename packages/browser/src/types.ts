@@ -201,8 +201,8 @@ export interface PostHogOptions {
 	/** Stop waiting for remote configuration after this duration. */
 	remoteConfigTimeoutMs?: number;
 	/**
-	 * Automatic first-party analytics delivery. Defaults to lazy loading after the first admitted event.
-	 * Pass `false` to retain events without automatically loading delivery.
+	 * Automatic first-party analytics delivery, part of the client and attached as it is set up.
+	 * Pass `false` to retain events without delivery.
 	 */
 	analytics?: AnalyticsConfiguration;
 	/** Install extensions before the factory resolves. A preinstalled analytics extension satisfies delivery. */

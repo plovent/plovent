@@ -5,6 +5,10 @@
  * only once it is on: autocapture's capture part, the heatmap collector, and
  * the dead-click detector, which heatmaps import too. Built as
  * `scripts/build.mjs` builds, with esbuild.
+ *
+ * Event delivery is the other way about: what sends, its queue and what
+ * sends as the page hides are part of the client, behind no import
+ * (src/automatic-analytics.ts says why).
  */
 
 import * as esbuild from "esbuild";
@@ -22,16 +26,21 @@ const ANY_LAZY = new RegExp(
 		.join("|"),
 );
 
-async function build() {
+/** What sends events: the delivery, its sender and its lane. */
+const DELIVERY = /src\/(analytics-delivery|capture-v1|lane)\.ts$/;
+
+async function build(
+	entryPoints: Record<string, string> = {
+		index: "src/index.ts",
+		core: "src/core.ts",
+		autocapture: "src/autocapture/index.ts",
+		heatmaps: "src/heatmaps/index.ts",
+		"dead-clicks": "src/dead-clicks/index.ts",
+	},
+) {
 	const result = await esbuild.build({
 		absWorkingDir: new URL("../..", import.meta.url).pathname,
-		entryPoints: {
-			index: "src/index.ts",
-			core: "src/core.ts",
-			autocapture: "src/autocapture/index.ts",
-			heatmaps: "src/heatmaps/index.ts",
-			"dead-clicks": "src/dead-clicks/index.ts",
-		},
+		entryPoints,
 		bundle: true,
 		splitting: true,
 		format: "esm",
@@ -104,5 +113,39 @@ describe("autocapture's, heatmaps' and dead clicks' weight", () => {
 			[],
 		);
 		expect(holds(lazyOf(metafile, collector), LAZY.detector)).toHaveLength(1);
+	});
+});
+
+describe("event delivery's place", () => {
+	it("is in what the client loads with itself, and behind no import", async () => {
+		// The package's entry, the one-script build's, and `analytics()` for the bare client.
+		const metafile = await build({
+			index: "src/index.ts",
+			script: "src/script.ts",
+			analytics: "src/analytics.ts",
+			core: "src/core.ts",
+		});
+		for (const name of ["index", "script", "analytics"]) {
+			const delivery = staticInputs(metafile, `out/${name}.js`).filter((input) =>
+				DELIVERY.test(input),
+			);
+			expect(delivery.map((input) => input.replace(/^.*\//, "")).sort(), name).toEqual([
+				"analytics-delivery.ts",
+				"capture-v1.ts",
+				"lane.ts",
+			]);
+		}
+		// The bare client has none, by design: it buffers until `analytics()` is installed.
+		expect(staticInputs(metafile, "out/core.js").filter((input) => DELIVERY.test(input))).toEqual(
+			[],
+		);
+		// And no module of the client's imports it later: no `import()` stands between an event and
+		// the network.
+		const later = Object.entries(metafile.inputs).flatMap(([input, info]) =>
+			info.imports
+				.filter((imported) => imported.kind === "dynamic-import" && DELIVERY.test(imported.path))
+				.map((imported) => `${input} imports ${imported.path}`),
+		);
+		expect(later).toEqual([]);
 	});
 });

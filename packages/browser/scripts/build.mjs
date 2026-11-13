@@ -1,9 +1,10 @@
 /*
  * Builds @plovent/browser into dist/:
  *
- *   index/core/analytics/web .mjs   ES modules, split so that the Capture V1
- *                                   delivery code stays a chunk of its own,
- *                                   loaded on the first event as upstream does
+ *   index/core/analytics/web .mjs   ES modules; the Capture V1 delivery code is
+ *                                   in what `index` and `analytics` import with
+ *                                   themselves, never a chunk imported later
+ *                                   (src/automatic-analytics.ts says why)
  *   index/core/analytics/web .cjs   CommonJS, one file each
  *   replay .mjs/.cjs                session replay; in ESM its recorder, with
  *                                   rrweb, is a chunk it imports only when a
@@ -254,7 +255,8 @@ for (const file of ["plovent-browser.min.js", "plovent-beacon.min.js", ...Object
 	console.log(`  ${size(file)}`);
 }
 // The ES modules' entries, and the chunks they import dynamically: the recorder and its parts,
-// exception processing, and event delivery.
+// exception processing, and what autocapture, heatmaps and dead clicks do. Event delivery is none
+// of them: `index` imports it with itself.
 for (const entry of [
 	"index.mjs",
 	"replay.mjs",
@@ -271,7 +273,7 @@ for (const entry of [
 	console.log(`  ${size(entry)}`);
 }
 for (const chunk of readdirSync(path.join(DIST, "chunks")).filter((name) =>
-	/^(recorder|console-capture|network-capture|json-ld|trigger-groups|fflate-gzip|processing|analytics-delivery|capture|collector|detector)-/.test(
+	/^(recorder|console-capture|network-capture|json-ld|trigger-groups|fflate-gzip|processing|capture|collector|detector)-/.test(
 		name,
 	),
 )) {

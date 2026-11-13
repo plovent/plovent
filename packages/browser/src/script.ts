@@ -12,8 +12,11 @@
  * `plovent-autocapture.min.mjs`, `plovent-heatmaps.min.mjs`,
  * `plovent-dead-clicks.min.mjs`, `plovent-tracing.min.mjs`,
  * `plovent-cookie.min.mjs`), and from then on is that extension:
- * `createPostHog` resolves once it has. A classic script's `import()`
- * resolves against the script's own URL, so they load from wherever it did.
+ * `createPostHog` resolves once it has, or once it has been waited for two
+ * seconds (`BESIDE_WAIT_MS`, beside.ts): then the client goes on, its page
+ * view with it, and the extension joins when its module arrives. A classic
+ * script's `import()` resolves against the script's own URL, so they load
+ * from wherever it did.
  * Before then, what must never throw does not: `captureException` waits for
  * errors to load, a flag reads as not loaded, replay reads as waiting, and
  * autocapture, heatmaps and dead clicks as off.

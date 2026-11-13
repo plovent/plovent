@@ -14,9 +14,14 @@ export interface AnalyticsOptions {
 
 export type LoadStrategy = "lazy" | "eager";
 
-/** Automatic analytics loading configured by the default package entrypoint. */
+/** Automatic analytics configured by the default package entrypoint. */
 export interface AutomaticAnalyticsOptions extends AnalyticsOptions {
-	/** Load after the first admitted event, or while the client initializes. Defaults to `lazy`. */
+	/**
+	 * Upstream's choice of when delivery loads: after the first admitted
+	 * event, or while the client initializes. Plovent's delivery is part of
+	 * the client, attached as it is set up, so this chooses nothing; it is
+	 * taken so that options written for upstream still are.
+	 */
 	load?: LoadStrategy;
 }
 

@@ -11,9 +11,12 @@ The first release.
   carries the detection (a Plovent deployment from 2026-11-11 on); a single-page app's navigation is a
   `$pageview`, and a page hidden for good sends `$pageleave`. An anonymous visitor makes no
   person until they are identified. `apiHost` is required: it sends nothing anywhere it was
-  not told to. What sends the events loads on the first one; a load that fails is tried again
-  by itself, a second later and doubling to a minute, which helps where the browser fetches a
-  failed module again (Safari; Chrome remembers the failure for the page's life).
+  not told to. What sends the events is part of the client, attached as it starts, where
+  `@posthog/browser` loads it on the first event (`analytics: { load }` chooses nothing): no
+  event waits for a download, a visit shorter than one sends its events, and those held to hear
+  whether consent is required go, cookieless and by keepalive, as a page is hidden before the
+  deployment answers. About 6.4 KB gzipped of what a page loads first that it loaded a moment
+  later, and none of the script's (`plovent-browser.min.js`), which carried it already.
 - **Extensions, each its own entry, each loading what does the work only when it is needed:**
   error tracking (`./errors`), feature flags from `/flags` v3 with `fetchFlags` for a server
   rendering the page (`./flags`; a bootstrap its server marks `partial`, and one for a visitor
@@ -41,6 +44,8 @@ The first release.
   with them shortened.
 - **One script for a `<script>` tag,** `dist/plovent-browser.min.js`, which sets
   `window.plovent` and loads each extension's module from beside itself as a page installs it.
+  The client waits two seconds for those modules and no longer: past that it goes on, its page
+  view sent at once, and an extension joins when its module arrives.
 - **A page view's properties from its request** (`./page-view`, `pageViewProperties`), named
   as the web context names them, for a server that records page views itself. The browser,
   system and device are named from no more of the request's user agent than a page sends, its

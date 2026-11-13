@@ -5,10 +5,10 @@
  * (`@plovent/vite`'s test helpers). No API token, so nothing is uploaded and
  * nothing leaves the machine. What the built site carries of Plovent is
  * checked: the client started against the deployment in each site's `.env`
- * with consent handled by default, what asks `/flags` in the files the client
- * loads with itself, the banner pointed at the site's own privacy page, the
- * site's own event, flag and experiment, and Plovent's middleware in the
- * Worker.
+ * with consent handled by default, what sends events and what asks `/flags`
+ * in the files the client loads with itself, the banner pointed at the site's
+ * own privacy page, the site's own event, flag and experiment, and Plovent's
+ * middleware in the Worker.
  */
 
 import { readFile, rm } from "node:fs/promises";
@@ -63,6 +63,9 @@ function loadedWith(files: Map<string, string>, file: string): Set<string> {
 /** Words of `@plovent/browser`'s `flags/remote.ts`, what asks `/flags`: where they are, it is. */
 const ASKS_FLAGS = "Stopped refreshing feature flags";
 
+/** Where `@plovent/browser`'s `capture-v1.ts` sends events, what delivers them: where it is, that is. */
+const SENDS_EVENTS = "/i/v1/analytics/events";
+
 /** What every example's client must carry: Plovent started as the docs' install leaves it. */
 function expectClient(client: Map<string, string>) {
 	// One client, started against the deployment in .env, with consent handled by default.
@@ -78,6 +81,12 @@ function expectClient(client: Map<string, string>) {
 	const asks = withText(client, ASKS_FLAGS).map(([name]) => name);
 	expect(asks).toHaveLength(1);
 	expect([...loadedWith(client, file)]).toContain(asks[0]);
+	// What sends events comes with the client too, behind no import: an event waits for no
+	// download, and what is left as the page hides has its sender (a visit shorter than the
+	// download lost its events, and one whose download failed sent none).
+	const sends = withText(client, SENDS_EVENTS).map(([name]) => name);
+	expect(sends).toHaveLength(1);
+	expect([...loadedWith(client, file)]).toContain(sends[0]);
 	// The banner, pointed at the site's own privacy page.
 	expect(entry).toMatch(property("privacyUrl", "/privacy"));
 	// The site's own code: its event, its flag, its experiment.

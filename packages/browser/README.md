@@ -102,14 +102,19 @@ themselves in turn (`plovent-errors-processing.min.mjs`,
 as the script. `createPostHog` resolves once its extensions have loaded;
 until then, `captureException` waits for errors to load, a flag reads as not
 loaded, replay as waiting, and autocapture, heatmaps and dead clicks as off.
+A module that has not come in two seconds is waited for no longer, nor are
+the ones after it: the client goes on without them, its page view is sent at
+once, and each extension is set up when its module arrives, if it does
+(`debug: true` says which was slow). A request that hung held the page view,
+and every event after it, for as long as it hung.
 
 ## Entry points
 
 | Import                             | What it is                                                                           |
 | ---------------------------------- | ------------------------------------------------------------------------------------ |
-| `@plovent/browser`           | The client, with delivery loaded on the first event and the web context installed    |
+| `@plovent/browser`           | The client, with event delivery and the web context installed                        |
 | `@plovent/browser/core`      | The client alone: events are buffered until an `analytics()` extension delivers them |
-| `@plovent/browser/analytics` | `analytics()`, delivery included statically                                          |
+| `@plovent/browser/analytics` | `analytics()`, event delivery for `@plovent/browser/core`                            |
 | `@plovent/browser/web`       | `webAnalytics()`, the web context as an extension                                    |
 | `@plovent/browser/replay`    | `sessionReplay()`: session replay, its recorder and each of its parts loaded only when a recording uses them |
 | `@plovent/browser/errors`    | `errors()`: exceptions, uncaught and by hand, for error tracking, their processing loaded when the page is idle |
@@ -126,14 +131,20 @@ loaded, replay as waiting, and autocapture, heatmaps and dead clicks as off.
 | `@plovent/browser/page-view` | `pageViewProperties()`: a page view's properties from the page's request, named as the web context names them, for a server that records page views itself (`@plovent/worker`'s `pageviews`); `readBeacon()`, a beacon's body read, and `oneSite()`; safe on a server |
 | `@plovent/browser/beacon-script` | `beaconScript`: the beacon as a page's own script tag, `plovent-beacon.min.js`, as text, for a server to serve it (the deployment's `/posthog/beacon.js`) |
 
-Delivery loads on the first event a page may send. Where that load fails,
-it is tried again by itself, a second later, then twice as long each time,
-to a minute, and what was captured meanwhile waits for it (an hour, a
-thousand events). That helps only where the browser fetches a failed module
-again: Safari does; Chrome remembers the failure for the life of the page
-(Chromium 153 and WebKit 26.6, measured), and there such a page sends
-nothing until the next one. `@plovent/browser/analytics` carries delivery
-in the same file, with nothing to load.
+Event delivery is part of the client: what sends, its queue (a thousand
+events, 8 MB, an hour), and what sends by keepalive what is left as the page
+is hidden, attached as the client starts. `@posthog/browser` loads it on the
+first event, about 7 KB gzipped later; here it is with the client from the
+start, about 6.4 KB of what a page loads first, so that nothing a page may
+send waits for a download. Loaded later, a visit shorter than the download
+sent nothing; events held to hear whether consent is required
+(`consent: "auto"`), released as the page was hidden, had no sender; and a
+download that failed left the page without one, since Chrome asks for a
+module that failed no second time in a page (Chromium 153; WebKit 26.6 asks
+again). `analytics: { load }`, upstream's choice of when, is taken and
+chooses nothing. A page left before the deployment says whether its visitor
+must be asked is counted cookieless, as one who has not answered is, by what
+it sends as it is hidden.
 
 ## Session replay
 

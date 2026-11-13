@@ -473,16 +473,21 @@ types.
 
 ## Weight
 
-The client is `@plovent/browser`'s core and web context; event delivery loads
-on the first event. Measured on a page with one small script (this package's
-tests' page), with `capture: false` against the default and no extensions:
-20.2 KB gzipped more at page load (62 KB raw), and 7.1 KB gzipped more on the
-first event. The plugin's own module is a few hundred bytes of it.
+The client is `@plovent/browser`'s core, web context and event delivery.
+Delivery is part of the client, about 6.4 KB of it gzipped, rather than a
+file loaded on the first event: nothing a page may send waits for a download,
+and what is left as a page is hidden has its sender, which a visit shorter
+than that download, or one whose download failed, had not. Measured on a page
+with one small script (this package's tests' page), with `capture: false`
+against the default and no extensions: 28.5 KB gzipped more at page load
+(82 KB raw), and nothing more on the first event (2026-11-12; loaded on the
+first event it was 22.2 KB, then 7.1 KB). The plugin's own module is a few
+hundred bytes of it.
 
 The extensions add, gzipped, measured bundled and minified with esbuild: errors about
 2 KB, flags about 6 KB and replay about 1 KB at page load, and autocapture,
 heatmaps and dead clicks about 1 KB each, about 11 KB the six together, with
-the core and web context about 37 KB in all (measured 2026-11-10). Replay's
+the client about 38 KB in all at page load (measured 2026-11-12). Replay's
 entry, about 4 KB more, loads only where the project records sessions
 (`@plovent/browser/on-demand`). The rest loads only when used:
 errors' processing, the stack parsers with it, about 6 KB when the page is
@@ -495,7 +500,7 @@ page is idle once recording has started; autocapture's capturing part, about
 and heatmaps' collector, about 11 KB with the detector it marks dead clicks
 with, only while each is on, about 15 KB the three, as they share their DOM
 code and one detector. Tracing headers add about 1.2 KB and the identity
-cookie about 1.4 KB at page load, about 39 KB in all with the other six. Turn
+cookie about 1.4 KB at page load, about 41 KB in all with the other six. Turn
 off what a site does not use. Consent handling adds about 4 KB to the core;
 the banner, about 3 KB, loads only where a visitor is asked. The site's server
 adds `@plovent/worker` to the Worker.
