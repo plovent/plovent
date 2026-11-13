@@ -4,6 +4,14 @@
  * check:deployment --quick` runs them, and `scripts/deploy.ts` runs them
  * against a version before it takes traffic.
  *
+ * - **Which version answers**, of either Worker, where the caller says which
+ *   one should (`override`, or `expect`): each names the version that
+ *   answered in a response header, `x-plovent-version`, to anyone — the
+ *   deployment's Worker at `GET /_plovent/version`, the auth Worker on its
+ *   OAuth metadata, a path the deployment's Worker already hands it at its
+ *   own address. Without it a check that passed says nothing of the version
+ *   asked for: while a deploy reaches every location, the version before it
+ *   answers, and passes.
  * - **The deployment's Worker** (`apps/edge-self`): its OpenAPI document; `/v0`
  *   and `/v0/mcp` asking for a token. With an API token that may read the
  *   deployment's health (`project:read` on every project): `GET /v0`, and
@@ -36,8 +44,24 @@ export interface QuickOptions {
 	apiToken?: string;
 	/** The Worker, by name, and the version every request is sent to. */
 	override?: { worker: string; version: string };
+	/** The version that should answer with no override: the one a deploy has just given the traffic. */
+	expect?: string;
 	fetch?: typeof fetch;
 }
+
+/** The response header either Worker names the version that answered in: absent without its version binding. */
+export const VERSION_HEADER = "x-plovent-version";
+
+/**
+ * Where each Worker says so: the deployment's at a path of its own
+ * (`versionAnswer` in apps/edge-self/src/health.ts), the auth Worker on its
+ * OAuth metadata (apps/auth/src/index.ts), which reaches it at the
+ * deployment's address too.
+ */
+export const VERSION_PATHS = {
+	api: "/_plovent/version",
+	auth: "/.well-known/oauth-authorization-server/api/auth",
+} as const;
 
 /** The header that sends a request to one version of a Worker: a dictionary, the version a string. */
 export function overrideHeader(worker: string, version: string): Record<string, string> {
@@ -87,6 +111,22 @@ export async function quickChecks(options: QuickOptions): Promise<Check[]> {
 	};
 	const status = (response: Response, want: number) =>
 		response.status === want ? null : `answered ${response.status}, not ${want}`;
+
+	// First, and whatever else passes: the rest say nothing of a version that did not answer them.
+	const wanted = options.override?.version ?? options.expect;
+	if (wanted !== undefined) {
+		// The auth Worker's metadata may be cached for minutes: asked as nobody asked it before.
+		const asked =
+			options.kind === "auth"
+				? `${VERSION_PATHS.auth}?version=${encodeURIComponent(wanted)}`
+				: VERSION_PATHS.api;
+		await check("the version that answers", asked, {}, async (r) => {
+			const id = r.headers.get(VERSION_HEADER);
+			if (r.status !== 200 || id === null)
+				return `answered ${r.status} and does not say which version answered: not ${wanted} yet, or one without its version binding`;
+			return id === wanted ? null : `version ${JSON.stringify(id)} answered, not ${wanted}`;
+		});
+	}
 
 	if (options.kind === "auth") {
 		await check(

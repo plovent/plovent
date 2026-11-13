@@ -9,10 +9,17 @@
  * supported". So `infra/teardown.sh` drops the tables through the Iceberg
  * REST catalog first, while the catalog is still enabled.
  *
- *   CATALOG_TOKEN=... node --experimental-strip-types scripts/drop-catalog.ts <account> <bucket>
+ *   CATALOG_TOKEN=... node --experimental-strip-types scripts/drop-catalog.ts <account> <bucket> \
+ *     [--confirmed <bucket>] [--bound]
  *
  * The token is an R2 Data Catalog token that can write. It prints what it
  * dropped, never the token.
+ *
+ * It drops nothing on a guess, as `infra/teardown.sh` does not: it refuses a
+ * bucket a Worker config in this repository binds unless `--bound` says it is
+ * that deployment's on purpose, and drops only once the bucket's name is
+ * typed, or `--confirmed <bucket>` says it was, as the teardown, having
+ * asked, says (`confirmBucket` in scripts/empty-bucket.ts).
  *
  * R2's catalog drops a table but leaves its files, whatever `purgeRequested`
  * says: measured on 2026-09-25, a dropped table's data file, manifests and
@@ -21,12 +28,18 @@
  * itself.
  */
 
+import { confirmAtTerminal } from "./empty-bucket.ts";
+
 const [account, bucket] = process.argv.slice(2);
 const token = process.env.CATALOG_TOKEN;
 if (!account || !bucket || !token) {
-	console.error("usage: CATALOG_TOKEN=... drop-catalog.ts <account> <bucket>");
+	console.error(
+		"usage: CATALOG_TOKEN=... drop-catalog.ts <account> <bucket> [--confirmed <bucket>] [--bound]",
+	);
 	process.exit(2);
 }
+if (!(await confirmAtTerminal("drop every table and namespace in the catalog of", account, bucket)))
+	process.exit(1);
 
 const endpoint = `https://catalog.cloudflarestorage.com/${account}/${bucket}`;
 const headers = { authorization: `Bearer ${token}` };

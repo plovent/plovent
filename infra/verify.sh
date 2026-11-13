@@ -56,6 +56,26 @@ else
 fi
 
 echo
+echo "==> Ingest expiry"
+# What the ingest queue leaves in the bucket is deleted by the Worker's cron,
+# and by these rules should it stop. A bucket made before they were is without.
+INGEST_RULES="$(npx wrangler r2 bucket lifecycle list "$BUCKET" 2>/dev/null || true)"
+if echo "$INGEST_RULES" | grep -q "ingest/spill/"; then
+  echo "    ingest/spill/ expires"
+else
+  echo "    NOTHING EXPIRES ingest/spill/, which holds visitors' events as they arrived. Put the rule on:"
+  echo "      npx wrangler r2 bucket lifecycle add $BUCKET ingest-spill ingest/spill/ --expire-days 15 --force"
+  fail=1
+fi
+if echo "$INGEST_RULES" | grep -q "ingest/dead/"; then
+  echo "    ingest/dead/ expires"
+else
+  echo "    NOTHING EXPIRES ingest/dead/, which holds visitors' events as they arrived. Put the rule on:"
+  echo "      npx wrangler r2 bucket lifecycle add $BUCKET ingest-dead ingest/dead/ --expire-days 90 --force"
+  fail=1
+fi
+
+echo
 echo "==> Sink: events"
 npx wrangler pipelines sinks get plovent_events_sink --json 2>/dev/null \
   | grep -E 'roll|interval|compression' || echo "    (could not read sink config)"

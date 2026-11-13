@@ -58,15 +58,27 @@
  * of its invocation's subrequests than its `Allowance` holds: a table whose
  * commit would pass it is left to the batch, as one in too many partitions
  * is.
+ *
+ * ## Heatmaps' points
+ *
+ * A heatmap's point holds no person id: its project, its distinct id and its
+ * session. So where the caller says whose the erasure is (`Visitor`: the
+ * project and the person's distinct ids, which only the route and the queue
+ * know), their points are hidden by `distinct_id`, in the days the project
+ * holds them. A delete is one column's, and applies to every row of its
+ * partition, whatever its project: an id another project's points were sent
+ * under too is left out, for the batch, which derives each point's person id
+ * from its project and so deletes this project's alone (`scripts/erase.py`).
  */
 
 import { commitEqualityDeletes, type ObjectStore, type RestCatalog } from "@plovent/iceberg";
-import { QueryError, type QueryEngine, timestamp } from "@plovent/query";
+import { literal, QueryError, type QueryEngine, timestamp } from "@plovent/query";
 import {
 	CONSOLE_LOGS_TABLE,
 	EVENTS_NAMESPACE,
 	EVENTS_TABLE,
 	FIRSTS_TABLE,
+	HEATMAPS_TABLE,
 	PERSON_DISTINCT_IDS_TABLE,
 	PERSON_OVERRIDES_TABLE,
 	PERSONS_TABLE,
@@ -197,8 +209,12 @@ export function statementRuns<T extends string>(
 }
 
 export type Hidden =
-	/** Hidden. `rows` is how many a query saw before; zero means there was nothing to hide. */
-	| { rows: number; partitions: number; delete_files: number }
+	/**
+	 * Hidden. `rows` is how many a query saw before; zero means there was nothing to hide.
+	 * `shared_ids`, for heatmaps: distinct ids another project's points were sent under
+	 * too, left to the batch.
+	 */
+	| { rows: number; partitions: number; delete_files: number; shared_ids?: number }
 	/** Left to the batch. */
 	| { rows: number; partitions: number; skipped: string }
 	| { error: string };
@@ -372,16 +388,103 @@ async function hideIn(
 	return { rows: seen, partitions: days.length, delete_files: committed?.delete_files ?? 0 };
 }
 
+/** Whose an erasure is, for what is kept by distinct id alone: heatmaps' points. */
+export interface Visitor {
+	projectId: string;
+	/** Every distinct id of the person's. */
+	distinctIds: readonly string[];
+}
+
+/** The most rows Basin SQL answers: an answer of as many may have been cut. */
+const ANSWER_ROWS = 10_000;
+
+/** The days a project's heatmap points sent under these distinct ids, as SQL literals, arrived in. */
+const heatmapDays = (projectId: string, quoted: readonly string[]): string =>
+	`SELECT date_trunc('day', __ingest_ts) AS day, count(*) AS n ` +
+	`FROM ${EVENTS_NAMESPACE}.${HEATMAPS_TABLE} ` +
+	`WHERE project_id = '${projectId}' AND distinct_id IN (${quoted.join(", ")}) ` +
+	`GROUP BY date_trunc('day', __ingest_ts)`;
+
+/** Which of these distinct ids another project's points were sent under too. */
+const heatmapsShared = (projectId: string, quoted: readonly string[]): string =>
+	`SELECT distinct_id, count(*) AS n FROM ${EVENTS_NAMESPACE}.${HEATMAPS_TABLE} ` +
+	`WHERE project_id <> '${projectId}' AND distinct_id IN (${quoted.join(", ")}) ` +
+	`GROUP BY distinct_id`;
+
+/**
+ * Hides a visitor's heatmap points: an equality delete on `distinct_id`,
+ * their ids but those another project's points share, in each day their
+ * project holds them. Null where Basin SQL says the deployment has no
+ * `heatmaps` table. A failure is said, never thrown, and names nobody: a
+ * distinct id is whatever the site chose, an email as likely as not, so
+ * nothing of the error's own text is kept.
+ */
+export async function hideHeatmaps(
+	visitor: Visitor,
+	deps: HideDeps,
+	allowance: Allowance = new Allowance(HIDING_SUBREQUESTS),
+): Promise<Hidden | null> {
+	try {
+		if (!PROJECT.test(visitor.projectId)) throw new Error("hide: not a project id");
+		const ids = [...new Set(visitor.distinctIds)].filter((id) => id !== "").sort();
+		if (ids.length === 0) return { rows: 0, partitions: 0, delete_files: 0 };
+		const found: Found = [];
+		const shared = new Set<string>();
+		const asked = (sql: string) =>
+			deps.engine.run({ sql, reads: ["__ingest_ts"], tables: [], source: "raw" });
+		// The ids as literals, so a run is reckoned at what it writes: a quote is doubled.
+		for (const run of statementRuns(ids.map(literal), (r) => heatmapDays(visitor.projectId, r))) {
+			if (!allowance.take(2)) return NOT_ASKED;
+			const [days, others] = await Promise.all([
+				asked(heatmapDays(visitor.projectId, run)),
+				asked(heatmapsShared(visitor.projectId, run)),
+			]);
+			for (const row of days.rows) found.push({ day: epochDay(row.day), n: Number(row.n ?? 0) });
+			// Cut short, which of them are shared is not known: all left to the batch.
+			if (others.rows.length >= ANSWER_ROWS) for (const id of ids) shared.add(id);
+			for (const row of others.rows) shared.add(String(row.distinct_id));
+		}
+		const own = ids.filter((id) => !shared.has(id));
+		if (own.length === 0) {
+			return {
+				rows: found.reduce((n, f) => n + f.n, 0),
+				partitions: new Set(found.map((f) => f.day)).size,
+				skipped: "another project's visitors share their ids: the batch erases them",
+			};
+		}
+		const hidden = await hideIn(
+			{ table: HEATMAPS_TABLE, columns: [{ column: "distinct_id", by: "ids" }] },
+			found,
+			{ ids: own, keys: [] },
+			deps,
+			allowance,
+		);
+		return shared.size > 0 && "delete_files" in hidden
+			? { ...hidden, shared_ids: shared.size }
+			: hidden;
+	} catch (error) {
+		if (tableMissing(error, HEATMAPS_TABLE)) return null;
+		const what =
+			error instanceof QueryError
+				? `Basin SQL answered ${error.status}`
+				: error instanceof Error
+					? error.name
+					: "error";
+		return { error: `not hidden (${what}); the batch erases them` };
+	}
+}
+
 /**
  * Hides these people from every table, each table on its own: one failing
  * leaves the others hidden. Returns what happened per table, in counts, for
  * every table but those left out: a parked product's, and any R2 SQL says
- * is not there.
+ * is not there. With `visitor`, their heatmap points too (`hideHeatmaps`).
  */
 export async function hideFromTables(
 	personIds: readonly string[],
 	deps: HideDeps,
 	allowance: Allowance = new Allowance(HIDING_SUBREQUESTS),
+	visitor?: Visitor,
 ): Promise<Record<string, Hidden>> {
 	const ids = [...new Set(personIds.map((id) => id.toLowerCase()))].sort();
 	// Written into SQL below: nothing but ids of the shape this code makes.
@@ -394,6 +497,9 @@ export async function hideFromTables(
 	// Found a run at a time; hidden with every id at once, a file a partition.
 	const values = { ids, keys };
 	const tables = TABLES.filter((target) => !deps.absent?.has(target.table));
+	// Beside the rest, on its own: it never throws.
+	const heatmaps =
+		visitor && !deps.absent?.has(HEATMAPS_TABLE) ? hideHeatmaps(visitor, deps, allowance) : null;
 	const located = await locate(ids, deps.engine, allowance, tables);
 	const results = await Promise.all(
 		tables
@@ -410,7 +516,8 @@ export async function hideFromTables(
 				}
 			}),
 	);
-	return Object.fromEntries(results);
+	const points = await heatmaps;
+	return { ...Object.fromEntries(results), ...(points ? { [HEATMAPS_TABLE]: points } : {}) };
 }
 
 /** A session id as capture keeps one: what is written into SQL below. */

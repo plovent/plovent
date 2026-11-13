@@ -128,6 +128,52 @@ describe("a request's lists", () => {
 		});
 	});
 
+	it("keeps a request's distinct ids, whatever they are, until it is done, and whose project it is", async () => {
+		const ids = Array.from({ length: 250 }, (_, i) => `visitor ${String(i).padStart(3, "0")}`);
+		const odd = ["o'brien@example.com", "zoë ✓", ""];
+		const id = await queue.enqueue(people(1), NOW, [], "shop");
+		await queue.addDistinctIds(id, ids.slice(0, 150));
+		// A page sent twice, as a retried call sends it, is kept once.
+		await queue.addDistinctIds(id, [...ids.slice(100), ...odd]);
+		const kept = await all((after) => queue.distinctIdsOf([id], after, 100));
+		expect(kept.values).toEqual([...ids, ...odd].sort());
+		expect(await queue.projectOf(id)).toBe("shop");
+		expect(await queue.projectOf(await queue.enqueue(people(1, 1), NOW))).toBeNull();
+		expect(await queue.projectOf(crypto.randomUUID())).toBeNull();
+
+		await queue.wiped(id, people(1));
+		expect(await queue.complete([id], "{}", LATER)).toBe(1);
+		// Done, they are forgotten with whom it was for, and none are taken after.
+		await queue.addDistinctIds(id, ["late"]);
+		expect(await queue.distinctIdsOf([id])).toEqual({ values: [], next: null });
+		await runInDurableObject(queue, (_object, state) => {
+			expect(
+				state.storage.sql.exec("SELECT count(*) AS n FROM erasure_distinct_ids").one(),
+			).toEqual({ n: 0 });
+		});
+	});
+
+	it("hands a batch no more requests than it can report done, the oldest, the rest to the next", async () => {
+		const made: string[] = [];
+		for (let n = 0; n < 5; n++) {
+			const id = await queue.enqueue(people(1, n), NOW + n, hours(1, n));
+			await queue.wiped(id, people(1, n));
+			made.push(id);
+		}
+		// A purge of more than a run takes: each claim the oldest left, until none are.
+		const first = await queue.claim(LATER + 5, null, 2);
+		expect(first.requests.map((r) => r.id)).toEqual(made.slice(0, 2));
+		expect((await all((after) => queue.batchIds(first.batch, after))).values).toHaveLength(2);
+		const second = await queue.claim(LATER + 5, null, 2);
+		expect(second.requests.map((r) => r.id)).toEqual(made.slice(2, 4));
+		// The first run's reported, the third takes what is left, and nothing twice.
+		expect(await queue.complete(made.slice(0, 2), "{}", LATER + 6)).toBe(2);
+		const third = await queue.claim(LATER + 7, null, 2);
+		expect(third.requests.map((r) => r.id)).toEqual(made.slice(4));
+		expect((await queue.claim(LATER + 8)).requests).toEqual([]);
+		expect(await summary(LATER + 8)).toMatchObject({ pending: 3, claimed: 3 });
+	});
+
 	it("pages a batch's ids across its requests in order, and only its own", async () => {
 		const a = await queue.enqueue(people(3), NOW);
 		const b = await queue.enqueue([], NOW);
@@ -270,6 +316,7 @@ describe("the queue's schema", () => {
 				{ version: 2, name: "lists" },
 				{ version: 3, name: "projects" },
 				{ version: 4, name: "erased" },
+				{ version: 5, name: "distinct ids" },
 			]);
 			// Made before projects were kept: none, so whose they are is not guessed.
 			expect(sql.exec("SELECT count(*) AS n FROM requests WHERE project IS NULL").one()).toEqual({

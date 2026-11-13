@@ -18,10 +18,10 @@ each day's expired tiers go, a day whose every tier has expired whole,
 with no file rewritten, and a day partly expired by its tiers' rows; a row
 with no stamp keeping `--days`. A dry run changes nothing; a deployment
 without the tables is passed over. Heatmaps' points past 90 days, whole
-days; and events kept for a time: whole days, whoever's, where every
-project keeps them the same days, else one project's own; what was made
-from them going by when their events arrived, however late it was written;
-people never.
+days; and events kept for a time: each project's own past its days, by
+name, so a project no longer listed keeps its history even where every one
+listed keeps them the same days; what was made from them going by when
+their events arrived, however late it was written; people never.
 """
 
 from __future__ import annotations
@@ -268,9 +268,9 @@ def made(spark, namespace: str) -> None:
 def events(spark) -> None:
     """Events kept for a time, and what was made from them: the 30-day cutoff is 2026-09-02."""
     check(
-        "the same days for every project: one whole-day group",
+        "the same days for every project: one group, of them by name and no other",
         expire_signals.retention_groups({"shop": 30, "blog": 30}),
-        [(30, None)],
+        [(30, ["blog", "shop"])],
     )
     check(
         "one project's days: its own group",
@@ -302,13 +302,19 @@ def events(spark) -> None:
     )
     check("changes nothing", len(left_in(spark, "every", "events", "event_id")), 5)
     check("an events run", expire_signals.expire_events(spark, "every", NOW, every), 0)
-    new = {"shop-new", "blog-new"}
+    # A project dropped from `PROJECTS` is in no list: its history stays, where
+    # whole days once went whoever's they were.
+    new = {"shop-new", "blog-new", "other-old"}
     check(
-        "keeps what arrived since, whoever's, every project keeping the same days",
+        "keeps what arrived since, and a project's no longer listed, every one listed keeping the same days",
         left_in(spark, "every", "events", "event_id"),
         new,
     )
-    check("drops the events' days whole", data_files_rewritten_in(spark, "every", "events"), 0)
+    check(
+        "drops whole the files that hold only what goes",
+        data_files_rewritten_in(spark, "every", "events"),
+        0,
+    )
     for table, column in (
         ("person_event_daily", "event"),
         ("person_event_first", "event_id"),

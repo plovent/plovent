@@ -5,4 +5,5 @@
 !scripts/compact_firsts.py
 !scripts/expire_signals.py
 !scripts/seed_distinct_ids.py
+!scripts/dedupe_events.py
 !containers/daily/run.sh

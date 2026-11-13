@@ -166,7 +166,7 @@ function capture(token: string, headers: Record<string, string>): Request {
 			// Cloudflare's, for a request from the proxy: its address, and where it is.
 			"cf-connecting-ip": PROXY_ADDRESS,
 			"cf-ipcountry": "US",
-			"x-forwarded-for": `${PROXY_ADDRESS}`,
+			"x-forwarded-for": PROXY_ADDRESS,
 			...headers,
 		},
 	});

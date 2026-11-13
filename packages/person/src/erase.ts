@@ -77,7 +77,13 @@ import { personKeyFor } from "@plovent/schema";
 import type { Description } from "./core.ts";
 import type { PersonDO } from "./do.ts";
 import { personCell } from "./pool.ts";
-import { type ErasedRecordings, type Hidden, HIDING_SUBREQUESTS, statementRuns } from "./hide.ts";
+import {
+	type ErasedRecordings,
+	type Hidden,
+	HIDING_SUBREQUESTS,
+	statementRuns,
+	type Visitor,
+} from "./hide.ts";
 import {
 	ERASURE_PAGE,
 	ERASURE_QUEUE_NAME,
@@ -127,9 +133,14 @@ export interface ErasureOptions {
 	/**
 	 * Hides the erased person from every query now, rather than at the batch:
 	 * `hideFromTables` with the deployment's R2 SQL, catalog and bucket,
-	 * within the invocation's `Allowance`.
+	 * within the invocation's `Allowance`. With `visitor`, the project and the
+	 * person's distinct ids, their heatmap points too, which hold no person id.
 	 */
-	hide?: (personIds: string[], allowance?: Allowance) => Promise<Record<string, Hidden>>;
+	hide?: (
+		personIds: string[],
+		allowance?: Allowance,
+		visitor?: Visitor,
+	) => Promise<Record<string, Hidden>>;
 	/**
 	 * The hours the person's events arrived in, found while the events table
 	 * still holds them. The count table has no people to erase by, so these
@@ -157,6 +168,13 @@ export interface ErasureOptions {
 	 * changed, counted.
 	 */
 	deadLetters?: (projectId: string, distinctIds: string[]) => Promise<Record<string, number>>;
+	/**
+	 * Takes the person out of the project's static cohorts' lists of members,
+	 * by every person id of theirs (`FlagStore.forgetMembers`): the lists are
+	 * the flags object's, which no wipe of the person's own reaches. How many
+	 * memberships it removed.
+	 */
+	cohorts?: (projectId: string, personIds: string[]) => Promise<number>;
 	/**
 	 * How long a batch captured before now could still reach ingest, where
 	 * capture is behind a queue: each of the person's distinct ids is marked
@@ -322,7 +340,7 @@ export async function requestErasure(
 	const marking = queue !== undefined && (options.erasedFor ?? 0) > 0;
 	const rewipeAt = marking ? now + REWIPE_AFTER_MS : null;
 	const queued = queue
-		? await enqueue(queue, person.person_ids, now, hours, PROJECT_ID, rewipeAt)
+		? await enqueue(queue, person.person_ids, now, hours, PROJECT_ID, rewipeAt, person.distinct_ids)
 		: null;
 	// Before the wipes: a batch from before, ingested after them, would make them again.
 	if (queue && marking) {
@@ -341,11 +359,15 @@ export async function requestErasure(
 	// Worker's errors at Cloudflare, which keeps those ids where nothing can delete them.
 	const issues = await issuesSafely(options, PROJECT_ID, erasure.distinct_ids);
 	const deadLetters = await deadLettersSafely(options, PROJECT_ID, erasure.distinct_ids);
+	const cohorts = await cohortsSafely(options, PROJECT_ID, erasure.person_ids);
 	// Recordings and the tables share what this request spends on hiding them.
 	const allowance = new Allowance(HIDING_SUBREQUESTS);
 	const recordings = await recordingsSafely(options, erasure.person_ids, allowance);
 	const hidden = options.hide
-		? await hideSafely(options.hide, erasure.person_ids, allowance)
+		? await hideSafely(options.hide, erasure.person_ids, allowance, {
+				projectId: PROJECT_ID,
+				distinctIds: erasure.distinct_ids,
+			})
 		: null;
 	// Hidden, the events table has lost them already; without a queue, nothing
 	// will say when the tables do. Either way, counted again now.
@@ -353,7 +375,7 @@ export async function requestErasure(
 	// Irreversible, so worth a line in the log whatever else happens — without
 	// the ids themselves, which are what was just erased.
 	console.log(
-		`person erased ${JSON.stringify({ objects: erasure.objects_erased, left, ids: erasure.distinct_ids.length, queued, recordings, issues, dead_letters: deadLetters, hidden })}`,
+		`person erased ${JSON.stringify({ objects: erasure.objects_erased, left, ids: erasure.distinct_ids.length, queued, recordings, issues, dead_letters: deadLetters, cohort_members: cohorts, hidden })}`,
 	);
 	const command =
 		"uv run scripts/erase.py --account <id> --bucket <bucket> --token-file <catalog token> " +
@@ -363,6 +385,7 @@ export async function requestErasure(
 		...(recordings === null ? {} : { recordings }),
 		...(issues === null ? {} : { issues }),
 		...(deadLetters === null ? {} : { dead_letters: deadLetters }),
+		...(cohorts === null ? {} : { cohort_members: cohorts }),
 		...(hidden ? { hidden } : {}),
 		...(queued
 			? {
@@ -482,6 +505,7 @@ async function enqueue(
 	hours: number[],
 	project: string,
 	rewipeAt: number | null = null,
+	distinctIds: readonly string[] = [],
 ): Promise<string> {
 	const id = await queue.enqueue(
 		personIds.slice(0, ERASURE_PAGE),
@@ -493,6 +517,9 @@ async function enqueue(
 	for (let at = ERASURE_PAGE; at < personIds.length; at += ERASURE_PAGE)
 		await queue.addPersonIds(id, personIds.slice(at, at + ERASURE_PAGE));
 	await addHours(queue, id, hours.slice(ERASURE_PAGE));
+	// Their distinct ids, for the second hiding of heatmaps' points, which hold no person id.
+	for (let at = 0; at < distinctIds.length; at += ERASURE_PAGE)
+		await queue.addDistinctIds(id, distinctIds.slice(at, at + ERASURE_PAGE));
 	return id;
 }
 
@@ -694,14 +721,40 @@ async function deadLettersSafely(
 	}
 }
 
+/**
+ * Dropping them from static cohorts never fails an erasure, and is tried
+ * twice, as nothing tries again later. Null where the deployment keeps none.
+ */
+async function cohortsSafely(
+	options: Pick<ErasureOptions, "cohorts">,
+	projectId: string,
+	personIds: string[],
+): Promise<number | { error: string } | null> {
+	if (!options.cohorts || personIds.length === 0) return null;
+	for (let attempt = 1; ; attempt++) {
+		try {
+			return await options.cohorts(projectId, personIds);
+		} catch (error) {
+			console.error(
+				"erased person not taken out of static cohorts",
+				error instanceof Error ? error.name : "error",
+			);
+			if (attempt >= 2) {
+				return { error: "not taken out of static cohorts' lists of members" };
+			}
+		}
+	}
+}
+
 /** Hiding never fails an erasure: the objects are already wiped, and the batch still runs. */
 async function hideSafely(
 	hide: NonNullable<ErasureOptions["hide"]>,
 	personIds: string[],
 	allowance: Allowance,
+	visitor?: Visitor,
 ): Promise<Record<string, Hidden>> {
 	try {
-		return await hide(personIds, allowance);
+		return await hide(personIds, allowance, visitor);
 	} catch (error) {
 		console.error("erasure not hidden", error instanceof Error ? error.name : "error");
 		return { tables: { error: "not hidden; the batch still erases them" } };
@@ -735,7 +788,16 @@ export async function rehideTick(
 		const hours = await arrivalsSafely(options, personIds.map(personKeyFor));
 		// Recordings whose rows landed since, or that the first pass missed.
 		const recordings = await recordingsSafely(options, personIds, allowance);
-		const hidden = await hideSafely(hide, personIds, allowance);
+		// Whose it is, for their heatmap points that landed since: a request made
+		// before the queue kept either has none, and its points wait for the batch.
+		const projectId = await queue.projectOf(request);
+		const distinctIds = await all((after) => queue.distinctIdsOf([request], after));
+		const hidden = await hideSafely(
+			hide,
+			personIds,
+			allowance,
+			projectId !== null && distinctIds.length > 0 ? { projectId, distinctIds } : undefined,
+		);
 		if (hours.length > 0) {
 			await addHours(queue, request, hours);
 			await recountSafely(options, hours);
@@ -768,14 +830,16 @@ async function finish(
 	if (/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(text)) {
 		return json({ error: "a report must not name anyone: counts only" }, 400);
 	}
-	const requests = ids as string[];
+	const requests = [...new Set(ids as string[])];
 	// A last look for their recordings, before the requests forget who they
-	// were: blocks a session was still writing after the second hiding. A
-	// request's ids at once, as the hidings take them, sharing one allowance.
+	// were: blocks a session was still writing after the second hiding. A page
+	// of the requests' ids at once, whoever's they are, sharing one allowance:
+	// a look a request was two statements of each, minutes for a batch of
+	// hundreds and past what the batch waits for its answer, so that none of
+	// its erasures was ever recorded done.
 	if (options.recordings) {
 		const allowance = new Allowance(HIDING_SUBREQUESTS);
-		for (const request of new Set(requests)) {
-			const personIds = await all((after) => queue.idsOf([request], after));
+		for await (const personIds of pages((after) => queue.idsOf(requests, after))) {
 			const recordings = await recordingsSafely(options, personIds, allowance);
 			if (recordings) console.log(`erased recordings checked ${JSON.stringify({ recordings })}`);
 		}

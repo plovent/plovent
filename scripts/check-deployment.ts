@@ -387,10 +387,11 @@ if (features.exports && !flag("no-export")) {
 		const part = await fetch(BASE + url, {
 			headers: { authorization: `Bearer ${API_TOKEN}`, range: "bytes=0-99" },
 		});
+		// A hundred bytes, or the whole of an export smaller than that: a quiet window's.
 		check(
 			"an export read by Range",
 			[part.status, (await part.arrayBuffer()).byteLength],
-			[206, 100],
+			[206, Math.min(100, new TextEncoder().encode(text).byteLength)],
 		);
 	}
 } else {

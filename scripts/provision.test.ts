@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { productsOf } from "../packages/schema/src/index.ts";
 import {
 	backupDaysOf,
+	INGEST_EXPIRY,
 	locationOf,
 	provisionScript,
 	TABLES,
@@ -186,6 +187,58 @@ describe("the daily backup's bucket", () => {
 		}
 	});
 
+	it("gives the tables' bucket the rules that delete what the ingest queue leaves, as the installer does", () => {
+		const script = provisionScript(null, null);
+		const worker = (file: string) =>
+			readFileSync(new URL(`../apps/edge-self/src/${file}`, import.meta.url), "utf8");
+		const release = readFileSync(new URL("./build-release.ts", import.meta.url), "utf8");
+		// Each prefix and the dead batches' most days as the Worker has them, and the release's own rules.
+		const spill = /export const SPILL_PREFIX = "([^"]+)";/.exec(worker("ingest-queue.ts"))?.[1];
+		const dead = /export const DEAD_PREFIX = "([^"]+)";/.exec(worker("dead-letters.ts"))?.[1];
+		const most = /export const MAX_DEAD_LETTER_DAYS = (\d+);/.exec(worker("dead-letters.ts"))?.[1];
+		expect(INGEST_EXPIRY).toEqual([
+			{ id: "ingest-spill", prefix: spill, days: 15 },
+			{ id: "ingest-dead", prefix: dead, days: Number(most) },
+		]);
+		for (const rule of INGEST_EXPIRY) {
+			expect(script).toContain(
+				`run npx wrangler r2 bucket lifecycle add "$BUCKET" ${rule.id} ${rule.prefix} --expire-days ${rule.days} --force`,
+			);
+			expect(release).toContain(
+				`{ id: "${rule.id}", prefix: "${rule.prefix}", days: ${rule.days} }`,
+			);
+		}
+		// Asked of wrangler with the recordings' rules, before the catalog is enabled.
+		const plan = scripted({ "provision.sh": script })("provision.sh", ["--dry-run"], {});
+		expect(plan.out.indexOf("ingest-dead ingest/dead/ --expire-days 90")).toBeGreaterThan(
+			plan.out.indexOf("recordings-30d"),
+		);
+		expect(plan.out.indexOf("ingest-dead ingest/dead/")).toBeLessThan(
+			plan.out.indexOf("r2 bucket catalog enable"),
+		);
+	});
+
+	it("has the ingest queue's rules checked by verify.sh, which says how to put on one that is missing", () => {
+		const run = scripted({ "verify.sh": verifyScript(null) });
+		const kept = run("verify.sh", [], {
+			LIFECYCLE:
+				"name:    ingest-spill\\nprefix:  ingest/spill/\\naction:  Expire objects after 15 days\\nname:    ingest-dead\\nprefix:  ingest/dead/\\naction:  Expire objects after 90 days\\n",
+		});
+		expect(kept.asked).toContain("wrangler r2 bucket lifecycle list plovent-events");
+		expect(kept.out).toContain("ingest/spill/ expires");
+		expect(kept.out).toContain("ingest/dead/ expires");
+		// A bucket made before the rules were: said, with the command, and the check fails.
+		const without = run("verify.sh", [], {
+			LIFECYCLE: "name:    recordings-30d\\nprefix:  recordings/30d/\\n",
+			CATALOG_TOKEN: "t",
+		});
+		expect(without.status).toBe(1);
+		expect(without.out).toContain("NOTHING EXPIRES ingest/dead/");
+		expect(without.out).toContain(
+			"npx wrangler r2 bucket lifecycle add plovent-events ingest-dead ingest/dead/ --expire-days 90 --force",
+		);
+	});
+
 	it("has its expiry checked by verify.sh, which fails without it", () => {
 		const run = scripted({ "verify.sh": verifyScript(21) });
 		const kept = run("verify.sh", [], {
@@ -214,6 +267,19 @@ describe("the teardown script", () => {
 		/"binding": "STREAM", "stream": "([0-9a-f]{32})"/.exec(
 			readFileSync(new URL("../apps/edge-self/wrangler.jsonc", import.meta.url), "utf8"),
 		)?.[1] ?? "";
+
+	it("tells the scripts it runs that the bucket's name was typed, as neither deletes unasked", () => {
+		const script = teardownScript();
+		for (const name of ["drop-catalog.ts", "empty-bucket.ts"]) {
+			expect(script).toContain(
+				`scripts/${name} "$ACCOUNT" "$BUCKET" --confirmed "$BUCKET" || true`,
+			);
+		}
+		// Only after its own question: the confirmation is not said before it is given.
+		expect(script.indexOf('--confirmed "$BUCKET"')).toBeGreaterThan(
+			script.indexOf("Type the bucket's name"),
+		);
+	});
 
 	it("refuses a live deployment's backup bucket as it refuses the bucket, bound yet or not", () => {
 		const bound = sandbox()({ BUCKET: "plovent-test-backup", WORKER: "old-worker" });

@@ -73,6 +73,7 @@ export async function startAlertDiagnoses(
 	const wanted = events.filter(diagnosesAlert);
 	if (wanted.length === 0) return;
 	try {
+		// oxlint-disable-next-line typescript/no-deprecated -- the array form, which passes over an id already started; the object form answers it as an error, a change to make with a deployment to check it on
 		await workflow.createBatch(
 			wanted.map((event) => ({
 				id: `alert-${event.uuid}`,

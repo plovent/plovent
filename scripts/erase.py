@@ -30,6 +30,12 @@ once a request is done. If the people are not all gone it reports nothing: the
 claim lapses and the next batch tries again. Run it daily; GDPR allows a month,
 and one rewrite for a day's erasures is much cheaper than one each.
 
+A claim is of no more requests than a run reports back inside its time: the
+queue hands over its oldest (`CLAIM_REQUESTS` in packages/person/src/queue.ts),
+and they are reported done `DONE_CHUNK` a call, so each call is answered well
+inside its timeout and the ones before a call that fails stay done. A purge of
+more people than one claim takes drains over the runs after.
+
 The claim names the requests and how many person ids each holds; the ids
 come after it from `/ids`, 10,000 a page, however many a person had. A run
 handed fewer than the claim counted erases nobody and reports nothing. The
@@ -80,7 +86,7 @@ Rows are counted in the files, not in what a query sees: Iceberg's `_deleted`
 column keeps hidden rows in a scan, marked, so "gone" below means gone from
 every live data file, not merely hidden.
 
-## Seven tables, and everyone merged into the person
+## Eight tables, and everyone merged into the person
 
 `events` by `person_id`; `person_event_daily` by `person_key`, which the
 rollup is keyed on — an erasure that missed it left all 52,690 of a person's
@@ -91,6 +97,17 @@ events there; `person_event_first`, each person's first events, by
 `person_id` as events are. A person that was merged into another is the
 same human: an override re-points their events, so they are erased with
 them. The count table holds no one, and is mended by reconciliation instead.
+
+And `heatmaps`, whose points hold no person id: only their project and their
+distinct id. The person id a distinct id has alone is made from the two
+(`personIdFor` in packages/ingest/src/identity.ts: UUIDv5 of
+`<project>:<distinct_id>`), and an erasure names that id for each of the
+person's distinct ids. So a point is theirs where the id made from its own
+project and distinct id is one being erased: made here in SQL, a SHA-1 a
+row, on the nights there is someone to erase. By project, so another
+project's visitor of the same distinct id keeps theirs — which the Worker's
+own hiding, an equality delete on `distinct_id` alone, cannot tell apart, and
+leaves to this.
 
 ## Only the tables there are
 
@@ -159,6 +176,8 @@ TABLES = (
     # Kept by reconciliation where the deployment streams revenue events
     # (`packages/rollup/src/revenue.ts`).
     "person_event_revenue",
+    # Points, by the person id made from each one's project and distinct id.
+    "heatmaps",
 )
 
 # Every deployment's: the one table not looked for first.
@@ -183,10 +202,46 @@ assert person_key("0192f3a1-5b2c-7d3e-8f40-a1b2c3d4e5f6") == "8ed2521398f898c8"
 assert person_key("932979b4-65c3-4424-8467-0b66ec27bc22") == "174e72d289e4f806"
 
 
+# The namespace person ids are made in: `PERSON_ID_NAMESPACE` in packages/ingest/src/identity.ts.
+PERSON_ID_NAMESPACE = uuid.UUID("932979b4-65c3-4424-8467-0b66ec27bc22")
+
+
+def person_id_for(project: str, distinct_id: str) -> str:
+    """`personIdFor` in packages/ingest/src/identity.ts: the person id a distinct id has alone."""
+    return str(uuid.uuid5(PERSON_ID_NAMESPACE, f"{project}:{distinct_id}"))
+
+
+def visitor_key(person_id: str) -> str:
+    """
+    A person id's 30 hex digits that are its hash's: without the version digit
+    and the variant's, which UUIDv5 sets over the SHA-1 it is made from. What
+    a heatmap's point is matched by (`HEATMAP_KEY`).
+    """
+    digits = uuid.UUID(person_id).hex
+    return digits[:12] + digits[13:16] + digits[17:]
+
+
+# The TypeScript implementation's own test vector (identity.test.ts).
+assert person_id_for("1", "test") == "246f7a43-5507-564f-b687-793ee3c2dd79"
+assert visitor_key("246f7a43-5507-564f-b687-793ee3c2dd79") == "246f7a43550764f687793ee3c2dd79"
+
+# A heatmap's point's `visitor_key`, from its project and distinct id: the same
+# digits of the same SHA-1, of the namespace's bytes and `<project>:<distinct_id>`.
+_HEATMAP_SHA1 = (
+    f"sha1(concat(unhex('{PERSON_ID_NAMESPACE.hex}'), "
+    "CAST(concat(project_id, ':', distinct_id) AS BINARY)))"
+)
+HEATMAP_KEY = (
+    f"concat(substr({_HEATMAP_SHA1}, 1, 12), substr({_HEATMAP_SHA1}, 14, 3), "
+    f"substr({_HEATMAP_SHA1}, 18, 15))"
+)
+
+
 def people(spark, view: str, ids: list[str]) -> None:
     """These people as a view of their ids and keys, which the SQL below reads by name."""
     spark.createDataFrame(
-        [(i, person_key(i)) for i in ids], "person_id STRING, person_key STRING"
+        [(i, person_key(i), visitor_key(i)) for i in ids],
+        "person_id STRING, person_key STRING, visitor_key STRING",
     ).createOrReplaceTempView(view)
 
 
@@ -210,6 +265,8 @@ def where(table: str) -> str:
         return f"person_key IN (SELECT person_key FROM {ERASED})"
     if table == "person_overrides":
         return f"person_id IN {ids} OR from_person_id IN {ids}"
+    if table == "heatmaps":
+        return f"{HEATMAP_KEY} IN (SELECT visitor_key FROM {ERASED})"
     return f"id IN {ids}"
 
 
@@ -403,6 +460,31 @@ def queue_call(url: str, token: str, body: dict, timeout: int = 60) -> dict:
 # `/done` looks for the people's recordings once more, a page of their ids at a
 # time, before the queue forgets them: minutes, for a person of many ids.
 DONE_TIMEOUT = 600
+
+# Requests one `/done` call reports: each call's work is within one invocation
+# of the Worker and its answer inside `DONE_TIMEOUT`, whatever the batch's size.
+DONE_CHUNK = 500
+
+
+def report_done(queue: str, token: str, requests: list[dict], report: dict) -> int:
+    """
+    Reports the batch's requests done, `DONE_CHUNK` a call, each with the
+    batch's counts. Returns how many the queue recorded. A call that fails is
+    raised: those reported before it stay done, and the rest are given back.
+    """
+    completed = 0
+    for at in range(0, len(requests), DONE_CHUNK):
+        done = queue_call(
+            queue + "/done",
+            token,
+            {
+                "ids": [request["id"] for request in requests[at : at + DONE_CHUNK]],
+                "report": report,
+            },
+            timeout=DONE_TIMEOUT,
+        )
+        completed += done["completed"]
+    return completed
 
 
 def release(queue: str, token: str, batch: str) -> None:
@@ -615,13 +697,8 @@ def main() -> int:
         code, report = erase(spark, args.namespace, [p.lower() for p in asked], args.dry_run)
         report["seconds"] = round(time.monotonic() - started)
         if claimed and code == 0:
-            done = queue_call(
-                queue + "/done",
-                queue_token,
-                {"ids": [request["id"] for request in claimed], "report": report},
-                timeout=DONE_TIMEOUT,
-            )
-            print(f"queue: {done['completed']} erasures recorded as done")
+            completed = report_done(queue, queue_token, claimed, report)
+            print(f"queue: {completed} erasures recorded as done")
         elif code != 0:
             give_back()
     except BaseException:

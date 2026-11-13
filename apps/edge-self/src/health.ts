@@ -14,7 +14,12 @@
  *   again.
  * - **The daily job's last run**, asked of its object, and **the erasure
  *   queue's oldest pending request**, asked of the queue: one waiting over 48
- *   hours means the job has missed at least one night.
+ *   hours means the job has missed at least one night. A run that failed is
+ *   a problem; so is one the cron could not start, at once and while it
+ *   lasts, and one that started and was never seen to end. Its start is
+ *   expected from the cron's first run, so a deployment whose job has never
+ *   started, a token or its container missing, is late within a day and two
+ *   hours rather than never.
  * - **The rows Pipelines dropped** for not fitting their stream's schema,
  *   which ingest never hears of: Cloudflare's GraphQL Analytics API, its
  *   `pipelinesUserErrorsAdaptiveGroups`, read with `ACCOUNT_ANALYTICS_TOKEN`.
@@ -47,10 +52,11 @@ import type {
 	Heartbeat,
 } from "@plovent/api";
 import { type ErasureDO, erasureStatus } from "@plovent/person";
-import { DAILY_JOB_NAME, type DailyJob, type DailyRun } from "./daily-job.ts";
+import { DAILY_JOB_NAME, type DailyJob, type DailyRun, RUN_CAP_MS } from "./daily-job.ts";
 import { DEAD_PREFIX, deadLetterDays, deadLettersOf, deadStoreOf } from "./dead-letters.ts";
 import {
 	errorName,
+	expectHeartbeat,
 	HEALTH_OBJECT,
 	type HealthNamespace,
 	keepHeartbeat,
@@ -84,6 +90,12 @@ export const CRON_ALLOWANCE_MS = 2 * HOUR + 10 * MINUTE;
 /** The daily job starts once a day: a day and two hours without a start is late. */
 export const DAILY_ALLOWANCE_MS = 26 * HOUR;
 /**
+ * How long past its cap a run may go without its end being kept before it is
+ * said: the job's object stops it at the cap, and keeps how it ended within
+ * its watch's minute.
+ */
+export const DAILY_END_GRACE_MS = 15 * MINUTE;
+/**
  * How late an alarm may be past the time it set: half an hour. Cloudflare
  * retries a failed alarm within minutes; one that stopped is gone for good.
  */
@@ -93,8 +105,52 @@ export const ERASURE_WAIT_MS = 48 * HOUR;
 /** The minute past each hour the health object watches the cron at: half an hour after it runs. */
 export const WATCH_MINUTE = 45;
 
+/** Where the Worker says which version of it answered (`VERSION_PATHS.api` in scripts/smoke.ts). */
+export const VERSION_PATH = "/_plovent/version";
+/** The response header it says so in, as the auth Worker does on its OAuth metadata. */
+export const VERSION_HEADER = "x-plovent-version";
+
+/**
+ * Which version answered, to anyone who asks `GET /_plovent/version`: its id
+ * as JSON and in `x-plovent-version`, never cached; null for any other
+ * request. What a deploy's checks ask before a version takes traffic and
+ * once it has (`scripts/smoke.ts`): until a deploy has reached a location
+ * the version before it answers there, so a check that passed said nothing
+ * of the version asked for. An id opens nothing: `GET /v0/health` gives it
+ * to a token as it is. Without the version binding, null and no header.
+ */
+export function versionAnswer(
+	request: Request,
+	version: Pick<WorkerVersionMetadata, "id"> | undefined,
+): Response | null {
+	if (request.method !== "GET" || !request.url.endsWith(VERSION_PATH)) return null;
+	if (new URL(request.url).pathname !== VERSION_PATH) return null;
+	return Response.json(
+		{ id: version?.id ?? null },
+		{
+			headers: {
+				"cache-control": "no-store",
+				...(version?.id ? { [VERSION_HEADER]: version.id } : {}),
+			},
+		},
+	);
+}
+
 /** A heartbeat as kept: its state is read against the time asked. */
 export type Beat = Omit<Heartbeat, "state">;
+
+/**
+ * Expects the daily job's start within its allowance of the cron's run at
+ * `scheduledTime`, where no start is kept yet: the cron's every run, from its
+ * first. Without it, a job that has never started has no deadline to pass,
+ * and is never late.
+ */
+export async function expectDailyStart(
+	health: HealthNamespace | undefined,
+	scheduledTime: number,
+): Promise<void> {
+	await expectHeartbeat(health, `${CRON}:${DAILY_JOB}`, scheduledTime + DAILY_ALLOWANCE_MS);
+}
 
 /** A heartbeat's state at `now` (API.md §4.8). */
 export function stateOf(beat: Beat, now: number): Heartbeat["state"] {
@@ -270,6 +326,7 @@ export class HealthDO extends DurableObject {
 	// sets what it keeps to values given, the caller's `now` among them, or
 	// reads, or sets the watch only where none is set.
 	static {
+		/* oxlint-disable typescript/unbound-method -- retryable() is given the methods themselves and calls none of them */
 		retryable(
 			this.prototype.beat,
 			this.prototype.beats,
@@ -279,6 +336,7 @@ export class HealthDO extends DurableObject {
 			this.prototype.heartbeats,
 			this.prototype.arm,
 		);
+		/* oxlint-enable typescript/unbound-method */
 	}
 }
 
@@ -599,6 +657,30 @@ export async function healthOf(
 		read("budgets", sources.budgets, problems),
 	]);
 	if (beats) problems.push(...lateProblems(beats, now));
+	// The cron's last try to start the job did not: said at once, not only once it is late.
+	const start = beats?.find((beat) => beat.name === `${CRON}:${DAILY_JOB}`);
+	if (start && start.failed_at !== null && stateOf(start, now) === "failing") {
+		problems.push({
+			code: "daily_job_not_started",
+			subject: DAILY_JOB,
+			detail: `the cron could not start it at ${iso(start.failed_at)}: ${start.error ?? "an error"}${
+				start.ok_at === null ? "; it has never started" : `; it last started at ${iso(start.ok_at)}`
+			}`,
+		});
+	}
+	// Started, and its end never kept: its object restarted and lost its watch, or its alarms stopped.
+	if (
+		daily &&
+		daily.started_at !== null &&
+		daily.ended_at === null &&
+		now - daily.started_at > RUN_CAP_MS + DAILY_END_GRACE_MS
+	) {
+		problems.push({
+			code: "daily_job_unfinished",
+			subject: DAILY_JOB,
+			detail: `the run started at ${iso(daily.started_at)} was never seen to end, past the ${RUN_CAP_MS / MINUTE} minutes a run may take: what it did is not known`,
+		});
+	}
 	if (daily && daily.ended_at !== null && daily.exit_code !== 0) {
 		problems.push({
 			code: "daily_job_failed",

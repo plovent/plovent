@@ -38,7 +38,7 @@ function message(uuid: string) {
 }
 
 describe("a shard's notices, handed on", () => {
-	it("each to the project's internal destinations, then acknowledged; one that failed tried again", async () => {
+	it("each to the project's internal destinations, then acknowledged; one that failed tried again after a wait", async () => {
 		const heard: Array<{ project: string; event: InternalEvent }> = [];
 		const events: InternalEvents = {
 			emit: async (project, event) => {
@@ -52,7 +52,8 @@ describe("a shard's notices, handed on", () => {
 		await sendIssueNotices(events, [sent.message, refused.message]);
 		quiet.mockRestore();
 		expect(heard).toEqual([{ project: "shop", event: sent.message.body.event }]);
-		expect([sent.said, refused.said]).toEqual([["ack"], ["retry"]]);
+		// Its first delivery: half a minute before its second, never at once.
+		expect([sent.said, refused.said]).toEqual([["ack"], ["retry 30"]]);
 	});
 
 	it("kept by the queue a while where there are no destinations", async () => {

@@ -21,9 +21,18 @@ rows, files and recordings come back.
   §1). `GET /v0/erasures`'s `recent` says when each completed.
 - **So restore as little as you can, to a point after the last erasure.** One
   object, one table, rather than everything.
-- **Where a restore must go back past an erasure,** send the erasure again,
-  with `POST /v0/persons/erase` and the distinct id the controller's own
-  record of the request holds, before anyone reads the restored data. Tell
+- **Where a restore must go back past an erasure,** send the erasure again
+  with `POST /v0/persons/erase`, once for *each* distinct id the first
+  erasure answered (`erased.distinct_ids`: keep that answer with the
+  controller's record of the request), before anyone reads the restored
+  data. One id no longer finds the rest: the person's objects, which tied
+  their ids together, were wiped, so an erasure by one id reaches only the
+  rows, recordings and heatmap points under that id, and what was kept under
+  the others, the anonymous ids they had before signing in among them, would
+  stay. Where the answer was not kept, the restored `person_overrides` names
+  them: each row whose `person_id` is the person's is one of their distinct
+  ids, and `scripts/erase.py --person-id <erased.person_id>` follows those
+  merges by itself, where that table was restored to the same point. Tell
   the controller: the DPA's timeline assumes no restore.
 - **Never restore the cookieless salts** (the `COOKIELESS` object `salts`): a
   salt brought back ties stored hashes to addresses again
@@ -85,7 +94,8 @@ the record, and never touch erasures.
 | `DESTINATIONS` | `destinations:<project>` | Destinations' health, logs and metrics |
 | `WAREHOUSE`, `BATCH_EXPORTS` | `warehouse:<project>`, `batch-exports:<project>` | Imports and views; batch exports |
 | `ROLLUP_CURSOR`, `HEALTH` | `cursor`, `health` | Rebuilt by the cron as it runs: never worth restoring |
-| `PERSON`, `GROUP` | one an id | A person, a group: many objects, and the tables already hold what they sent |
+| `PERSON` | `pp:1024:<slot>:<project>`, 1,024 pools a project | Each pool, about a thousandth of the project's people: their properties, distinct ids and merges. Restoring one puts every person in it back as they were, so it undoes each erasure, merge and property change of any of them since, not one person's; the tables already hold what they sent |
+| `GROUP` | `gp:1024:<slot>:<project>`, 1,024 pools a project | Each pool's groups' properties, which the tables already hold: restoring one puts every group in it back |
 | `TOKENS`, `COOKIELESS`, `ERASURE_QUEUE` | `tokens`, `salts`, `queue` | Never: §1 |
 
 **No object takes a restore yet** (`research/follow-ups.md`). One takes a
@@ -203,8 +213,8 @@ every table, its metadata, manifests, data and delete files) and the
 activity record's archive (`activity/`) to the same key in the backup
 bucket, over the two bindings, streamed, its metadata kept. Not
 `recordings/`, `exports/` or `symbolsets/`, nor what queues and batch
-exports stage. A copy is made where the backup's is missing or within two
-days of expiring; nothing deletes from the backup but its lifecycle rule,
+exports stage. A copy is made where the backup's is missing or six days
+old; nothing deletes from the backup but its lifecycle rule,
 which deletes each copy `BACKUP_RETENTION_DAYS` after it was written: 21
 unless set, and at most 21, which keeps an erased person out of it within
 the month (`research/dpa-erasure.md` §1). A run goes a page an alarm of the
@@ -235,7 +245,7 @@ Then uncomment `BACKUP` in `apps/edge-self/wrangler.example.jsonc`, with
 `BACKUP_RETENTION_DAYS` in `vars` where it is not 21, run `pnpm configure`
 again, and deploy (`pnpm deploy:edge-self`: a binding added is a version
 like any other). The first run copies everything; each after, what is new,
-and each live file again every 19 days. Never bind the live bucket as
+and each live file again every six days. Never bind the live bucket as
 `BACKUP`: its rule would delete the tables, and the Worker refuses a run
 over one object in both, as `provision.sh` refuses the name. One backup
 bucket a deployment; `infra/teardown.sh` refuses a deployment's backup as
@@ -339,7 +349,7 @@ the streams a deployed config binds.
 
 ```sh
 pnpm check:deployment --quick --url https://<worker> --api-token-file <file>
-pnpm check:deployment --quick --auth --url https://<auth worker>
+pnpm check:deployment --quick --auth --url https://<worker>   # its AUTH_URL: the deployment's own address unless it was given another
 ```
 
 Then `GET /v0/health` for the heartbeats, and §1's erasures sent again where

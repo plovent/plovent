@@ -234,8 +234,10 @@ import {
 	PERSON_OVERRIDES_TABLE,
 	PERSONS_TABLE,
 	HEATMAPS_TABLE,
+	MAX_BACKUP_RETENTION_DAYS,
 	RECORDINGS_TABLE,
 	ROLLUP_TABLE,
+	backupRetentionDays,
 	ingestionWarning,
 } from "@plovent/schema";
 import {
@@ -294,6 +296,7 @@ import {
 	sourceMapHosts,
 } from "@plovent/error-tracking";
 
+import { cacheOf } from "./cache.ts";
 import { agentCallsOf, restCallsOf, throughBinding } from "./agentcalls.ts";
 import {
 	fromTheInternet,
@@ -309,10 +312,12 @@ import {
 	checkHealth,
 	CronRun,
 	DAILY_ALLOWANCE_MS,
+	expectDailyStart,
 	healthBinding,
 	HealthDO,
 	healthNow,
 	movedAlarm,
+	versionAnswer,
 	watchedAlarm,
 } from "./health.ts";
 import { keepHeartbeat, moveHeartbeat } from "./heartbeat.ts";
@@ -639,7 +644,7 @@ export const SubscriptionDeliveryWorkflow = placed(
 				objectFlagStore(FLAGS, project),
 				project,
 				Date.now(),
-				caches.default,
+				cacheOf(env),
 			);
 			return listeningDestinations(destinations ?? [], subscriptionId);
 		},
@@ -710,7 +715,7 @@ function guardrailKitOf(
 					? {
 							name: view.alert.name,
 							state: view.alert.state,
-							last_notified_at: view.alert.last_notified_at,
+							firing_started_at: view.alert.firing_started_at ?? null,
 						}
 					: null;
 			}
@@ -750,8 +755,7 @@ export const EvaluationUnitsWorkflow = placed(
 				reads,
 				judge: async (call) => {
 					const now = Date.now();
-					const definitions = (await definitionsOf(store, project, now, caches.default))
-						.evaluations;
+					const definitions = (await definitionsOf(store, project, now, cacheOf(env))).evaluations;
 					const used = new Set<string>();
 					const result = await callLlmJudge(
 						call,
@@ -786,7 +790,7 @@ export const EvaluationUnitsWorkflow = placed(
 				(await store.admitEvaluationRuns(utcDay(Date.now()), wanted, dailyRunsOf(env))).admitted >=
 				wanted,
 			store,
-			forget: (asked) => forgetDefinitions(asked, caches.default),
+			forget: (asked) => forgetDefinitions(asked, cacheOf(env)),
 			internal: async (asked, event) => (await internalEventsOf(env)?.emit(asked, event)) ?? [],
 			landingLagMs: PIPELINES_ROLL_MS,
 			now: Date.now,
@@ -819,6 +823,7 @@ export const EvaluationBackfillsWorkflow = placed(
 			createUnits: async (batch) => {
 				if (!EVALUATION_UNITS)
 					throw new Error("a trace or session backfill needs EVALUATION_UNITS");
+				// oxlint-disable-next-line typescript/no-deprecated -- the array form, which passes over an id already started; the object form answers it as an error, a change to make with a deployment to check it on
 				return (await EVALUATION_UNITS.createBatch(batch)).map((instance) => instance.id);
 			},
 			dailyRuns: dailyRunsOf(env),
@@ -832,19 +837,19 @@ function questionOptions(env: Env, project: string): ApiOptions {
 	const { ROLLUP_CURSOR, FLAGS } = env;
 	const files = pricing(env);
 	return {
-		cache: new CacheApiQueryCache({ cache: caches.default }),
+		cache: new CacheApiQueryCache({ cache: cacheOf(env) }),
 		// A parked product's questions refused here as in a request (API.md §3.12).
 		products: productsFor(env),
 		...(ROLLUP_CURSOR
 			? {
 					rollup_covers: rememberedCoverage(reconcileStore({ ROLLUP_CURSOR }), {
-						cache: caches.default,
+						cache: cacheOf(env),
 					}),
-					late_index: rememberedLate(reconcileStore({ ROLLUP_CURSOR }), { cache: caches.default }),
+					late_index: rememberedLate(reconcileStore({ ROLLUP_CURSOR }), { cache: cacheOf(env) }),
 				}
 			: {}),
 		...(files ? { tableFiles: files } : {}),
-		...(FLAGS ? { flags: objectFlagStore(FLAGS, project), flagsCache: caches.default } : {}),
+		...(FLAGS ? { flags: objectFlagStore(FLAGS, project), flagsCache: cacheOf(env) } : {}),
 	};
 }
 
@@ -858,7 +863,7 @@ function internalEventsOf(env: Env) {
 	if (!FLAGS || !DESTINATIONS || !DESTINATIONS_QUEUE) return undefined;
 	return internalEvents({
 		functions: async (project, now) =>
-			(await definitionsOf(objectFlagStore(FLAGS, project), project, now, caches.default))
+			(await definitionsOf(objectFlagStore(FLAGS, project), project, now, cacheOf(env)))
 				.destinations ?? [],
 		send: async (messages) => {
 			await DESTINATIONS_QUEUE.sendBatch(messages.map((body) => ({ body })));
@@ -893,7 +898,7 @@ function failuresToTellOf(env: Env) {
 	const { FLAGS } = env;
 	if (!FLAGS) return undefined;
 	return async (project: string) =>
-		(await definitionsOf(objectFlagStore(FLAGS, project), project, Date.now(), caches.default))
+		(await definitionsOf(objectFlagStore(FLAGS, project), project, Date.now(), cacheOf(env)))
 			.agentCalls?.failures_to_tell ?? 1;
 }
 
@@ -1043,7 +1048,7 @@ function evaluationCapture(env: Env, ctx: ExecutionContext) {
 		const { FLAGS } = env;
 		const definitions = FLAGS
 			? (asked: string, now: number) =>
-					definitionsOf(objectFlagStore(FLAGS, asked), asked, now, caches.default)
+					definitionsOf(objectFlagStore(FLAGS, asked), asked, now, cacheOf(env))
 			: undefined;
 		const ingested = await ingest(
 			{
@@ -1133,7 +1138,7 @@ function cloudflareCapture(env: Env, ctx: ExecutionContext, project: ApiProject)
 		const { FLAGS } = env;
 		const definitions = FLAGS
 			? (asked: string, now: number) =>
-					definitionsOf(objectFlagStore(FLAGS, asked), asked, now, caches.default)
+					definitionsOf(objectFlagStore(FLAGS, asked), asked, now, cacheOf(env))
 			: undefined;
 		const ingested = await ingest(
 			{
@@ -1164,10 +1169,10 @@ async function evaluationConsumerOf(
 	const box = await boxOf(env);
 	return {
 		definitions: async (project, now) =>
-			(await definitionsOf(objectFlagStore(FLAGS, project), project, now, caches.default))
+			(await definitionsOf(objectFlagStore(FLAGS, project), project, now, cacheOf(env)))
 				.evaluations,
 		store: (project) => objectFlagStore(FLAGS, project),
-		forget: (project) => forgetDefinitions(project, caches.default),
+		forget: (project) => forgetDefinitions(project, cacheOf(env)),
 		runners: evaluationRunners({ transport: modelTransportOf(env), box }),
 		dailyRuns: dailyRunsOf(env),
 		...(TABLES
@@ -1181,7 +1186,8 @@ async function evaluationConsumerOf(
 		capture: evaluationCapture(env, ctx),
 		internal: async (project, event) => (await internalEventsOf(env)?.emit(project, event)) ?? [],
 		...(EVALUATION_UNITS
-			? { units: { createBatch: (batch) => EVALUATION_UNITS.createBatch(batch) } }
+			? // oxlint-disable-next-line typescript/no-deprecated -- the array form, which passes over an id already started; the object form answers it as an error, a change to make with a deployment to check it on
+				{ units: { createBatch: (batch) => EVALUATION_UNITS.createBatch(batch) } }
 			: {}),
 	};
 }
@@ -1410,7 +1416,7 @@ async function fetchGuardOf(env: Env, project: string, context: BatchContext): P
 				objectFlagStore(FLAGS, project),
 				project,
 				Date.now(),
-				caches.default,
+				cacheOf(env),
 			);
 			refuses = sourceMapHosts(definitions.sourceMapHosts, context.origin);
 		} catch (error) {
@@ -2472,7 +2478,7 @@ export function ingestOptionsOf(env: Env, ctx: ExecutionContext): EdgeOptions {
 		? (project: string, now: number) => {
 				let one = read.get(project);
 				if (!one) {
-					one = definitionsOf(objectFlagStore(FLAGS, project), project, now, caches.default);
+					one = definitionsOf(objectFlagStore(FLAGS, project), project, now, cacheOf(env));
 					read.set(project, one);
 					one.catch(() => read.delete(project));
 				}
@@ -2505,8 +2511,9 @@ function consumerOptionsOf(env: Env, ctx: ExecutionContext): EdgeOptions {
 						}),
 					}
 				: {}),
-			// A person erased while their batch waited here: its events of theirs dropped.
-			...(ERASURE_QUEUE ? { erased: erasedGateOf(ERASURE_QUEUE) } : {}),
+			// A person erased while their batch waited here: its events of theirs dropped. Asked
+			// as this invocation's own: the marks are the isolate's, a read of them under way is not.
+			...(ERASURE_QUEUE ? { erased: erasedGateOf(ERASURE_QUEUE).forInvocation() } : {}),
 		},
 	};
 }
@@ -2530,10 +2537,20 @@ function erasedGateOf(namespace: DurableObjectNamespace<ErasureDO>): ErasedGate 
  */
 function burialOf(env: Env, options: EdgeOptions): Burial | null {
 	if (!env.TABLES) return null;
-	const { FLAGS } = env;
+	const { FLAGS, ERASURE_QUEUE } = env;
 	return {
 		store: deadStoreOf(env.TABLES),
 		projectOf: async (token) => (await options.deps.tenants.byToken(token))?.project_id ?? null,
+		// A batch that dies after its person's erasure is kept without their events (§7.4).
+		...(ERASURE_QUEUE
+			? {
+					erased: (project, distinctIds) =>
+						erasedGateOf(ERASURE_QUEUE).erasedAt(
+							{ project_id: project } as Parameters<ErasedGate["erasedAt"]>[0],
+							distinctIds,
+						),
+				}
+			: {}),
 		...(FLAGS
 			? {
 					warn: async (project, warnings) => {
@@ -2569,7 +2586,7 @@ function ingestDepsOf(
 				: { lookup_concurrency: Number(env.LOOKUP_CONCURRENCY) }),
 			// Colo-local, free, and survives isolate churn. The layer that
 			// keeps most events off the Durable Object entirely.
-			cache: caches.default,
+			cache: cacheOf(env),
 		}),
 		...(env.DEDUPE
 			? {
@@ -2688,8 +2705,23 @@ function privacyFactsOf(env: Env, project: string, records: boolean): PrivacyFac
 			(Boolean(env.ACCOUNT_ANALYTICS_TOKEN) && (entry?.cloudflare_hosts ?? []).length > 0),
 		events_retention_days: entry?.events_retention_days ?? null,
 		heatmaps_retention_days: daysOf(env.HEATMAPS_RETENTION_DAYS, HEATMAPS_RETENTION_DAYS),
+		// What stretches an erasure past the tables' eight days: the daily backup's copies, where
+		// it keeps one, and what the ingest queue holds of an event not stored yet (§7.4, §4.8).
+		backup_retention_days: env.BACKUP ? backupDaysFor(env.BACKUP_RETENTION_DAYS) : null,
+		unstored_days: env.INGEST_QUEUE
+			? inQueueMs(deadLetterDaysAtLeast(env.DEAD_LETTER_DAYS)) / 86_400_000
+			: null,
 		location: env.DATA_LOCATION?.trim() || null,
 	};
+}
+
+/** `BACKUP_RETENTION_DAYS` for the notice: the most it may be where it is refused, as its bucket's rule may be. */
+function backupDaysFor(value: unknown): number {
+	try {
+		return backupRetentionDays(value);
+	} catch {
+		return MAX_BACKUP_RETENTION_DAYS;
+	}
 }
 
 /**
@@ -2746,6 +2778,9 @@ function cookielessOf(
 
 const worker = {
 	async fetch(request: Request, deployed: Env, ctx: ExecutionContext): Promise<Response> {
+		// Which version answers, for a deploy's checks before one takes traffic (§4.8).
+		const version = versionAnswer(request, deployed.CF_VERSION_METADATA);
+		if (version) return version;
 		// A parked product's own bindings out, whatever is bound (API.md §3.12).
 		const env = offeredEnv(placedEnv(deployed));
 		const products = productsFor(env);
@@ -2767,7 +2802,7 @@ const worker = {
 		const replay = replayOf(env);
 		const { ISSUES } = env;
 		const erasing: ErasureOptions = {
-			cache: caches.default,
+			cache: cacheOf(env),
 			...(hide ? { hide } : {}),
 			...(replay ? { recordings: replay.erase } : {}),
 			// The project's error tracking forgets them too: the links between their ids and
@@ -2796,6 +2831,16 @@ const worker = {
 						}),
 					}
 				: {}),
+			// And static cohorts' lists of members, which the project's flags object keeps by person id.
+			...(env.FLAGS
+				? {
+						cohorts: async (projectId: string, personIds: string[]) =>
+							(await objectFlagStore(
+								env.FLAGS as NonNullable<Env["FLAGS"]>,
+								projectId,
+							).forgetMembers?.(personIds)) ?? 0,
+					}
+				: {}),
 			...recounting(env),
 		};
 		// The daily job's report-back paths, under ERASURE_TOKEN. Erasing is /v0's.
@@ -2811,12 +2856,12 @@ const worker = {
 		// The rollup answers only what reconciliation checked and found to agree
 		// with the events table. Without the object, it never answers.
 		const rollup_covers = ROLLUP_CURSOR
-			? rememberedCoverage(reconcileStore({ ROLLUP_CURSOR }), { cache: caches.default })
+			? rememberedCoverage(reconcileStore({ ROLLUP_CURSOR }), { cache: cacheOf(env) })
 			: undefined;
 		// Where windows' events arrived after their lag, which questions read
 		// too. Without the object, only what arrived within it.
 		const late_index = ROLLUP_CURSOR
-			? rememberedLate(reconcileStore({ ROLLUP_CURSOR }), { cache: caches.default })
+			? rememberedLate(reconcileStore({ ROLLUP_CURSOR }), { cache: cacheOf(env) })
 			: undefined;
 		const files = pricing(env);
 		const projects = projectsOf(env);
@@ -2841,7 +2886,7 @@ const worker = {
 				// Its monthly budget as configured, which `PATCH /v0/project/budget`'s replaces (§3.10).
 				...(env.USAGE && env.FLAGS ? { monthlyBudget: configuredBudget(env, project.id) } : {}),
 				...(env.FLAGS
-					? { flags: objectFlagStore(env.FLAGS, project.id), flagsCache: caches.default }
+					? { flags: objectFlagStore(env.FLAGS, project.id), flagsCache: cacheOf(env) }
 					: {}),
 				...(env.ISSUES ? { issues: objectIssueStore(env.ISSUES, project.id) } : {}),
 				// An issue's AI diagnosis asked for by a person, run as a Workflow instance (§5.22).
@@ -2924,23 +2969,23 @@ const worker = {
 				? { carryKey: () => (carrying.carryKey as () => Promise<Uint8Array>)() }
 				: {}),
 			// Colo-local and free: a reload is served from the colo that ran it.
-			cache: new CacheApiQueryCache({ cache: caches.default }),
-			tokenCache: caches.default,
+			cache: new CacheApiQueryCache({ cache: cacheOf(env) }),
+			tokenCache: cacheOf(env),
 			// Endpoints' definitions a minute, and their answers their freshness (API.md §5.36).
-			endpointCache: cacheApiEndpointCache(caches.default),
+			endpointCache: cacheApiEndpointCache(cacheOf(env)),
 			// What was written about events and properties, a minute (API.md §4.6).
-			definitionCache: cacheApiEndpointCache(caches.default),
+			definitionCache: cacheApiEndpointCache(cacheOf(env)),
 			// What PostHog's SDKs fetch prompts by, a minute (API.md §5.42).
-			promptCache: cacheApiEndpointCache(caches.default),
+			promptCache: cacheApiEndpointCache(cacheOf(env)),
 			// What Cloudflare said of AI bots' requests, as long as an answer keeps (API.md §5.49);
 			// and the bots' user agents, as the bot filter reads them, left out of the pages it
 			// counted served (§5.46): a browser always names itself.
 			crawlers: {
-				cache: cacheApiEndpointCache(caches.default),
+				cache: cacheApiEndpointCache(cacheOf(env)),
 				isBotAgent: (agent) => agent.trim() === "" || userAgentReason(agent) !== null,
 			},
 			// What a share link shows, a minute; its views held to their rates (§5.47).
-			shareCache: cacheApiEndpointCache(caches.default),
+			shareCache: cacheApiEndpointCache(cacheOf(env)),
 			...(env.INGEST_RATE ? { shareLimiter: shareLimiter(env.INGEST_RATE) } : {}),
 			waitUntil: (promise) => ctx.waitUntil(promise),
 			...(rollup_covers ? { rollup_covers } : {}),
@@ -3109,7 +3154,7 @@ const worker = {
 		const { FLAGS } = env;
 		const definitions = FLAGS
 			? (project: string, now: number) =>
-					definitionsOf(objectFlagStore(FLAGS, project), project, now, caches.default)
+					definitionsOf(objectFlagStore(FLAGS, project), project, now, cacheOf(env))
 			: undefined;
 		const flags =
 			definitions && FLAGS
@@ -3285,7 +3330,7 @@ const worker = {
 			return;
 		}
 		const definitions = (project: string, now: number) =>
-			definitionsOf(objectFlagStore(FLAGS, project), project, now, caches.default);
+			definitionsOf(objectFlagStore(FLAGS, project), project, now, cacheOf(env));
 		const { ISSUES, DESTINATIONS_QUEUE } = env;
 		await consume(invocations, {
 			// A coding agent's alert waits for its diagnosis, a minute at most (§5.22).
@@ -3428,7 +3473,7 @@ const worker = {
 							`surveys:${project.id}`,
 							surveyTasks(varsOf(env, project.id), {
 								flags: objectFlagStore(FLAGS, project.id),
-								flagsCache: caches.default,
+								flagsCache: cacheOf(env),
 							}),
 						)
 						.then(
@@ -3696,7 +3741,7 @@ function proxySecretsOf(env: Env): ProxySecrets | undefined {
 	const { TOKENS } = env;
 	if (!TOKENS) return undefined;
 	const store = objectTokenStore(TOKENS);
-	return (secret) => verifyProxySecret(secret, { store, cache: caches.default, now: Date.now() });
+	return (secret) => verifyProxySecret(secret, { store, cache: cacheOf(env), now: Date.now() });
 }
 
 /**
@@ -3840,7 +3885,7 @@ function pricing(env: Env): ((table: Scan["table"]) => Promise<TableFiles>) | un
 		const read = (namespace: string, table: string) => {
 			let reader = readers.get(namespace);
 			if (!reader) {
-				reader = tableFiles({ catalog, store, namespace, cache: caches.default });
+				reader = tableFiles({ catalog, store, namespace, cache: cacheOf(env) });
 				readers.set(namespace, reader);
 			}
 			return reader(table);
@@ -3896,7 +3941,9 @@ function hider(env: Env): ErasureOptions["hide"] | undefined {
 		...(offers(products, "revenue_analytics") ? [] : [REVENUE_EVENTS_TABLE]),
 		...(offers(products, "batch_exports") ? [] : [PERSON_DISTINCT_IDS_TABLE]),
 	]);
-	return (personIds, allowance) => hideFromTables(personIds, { ...deps, absent }, allowance);
+	// With whose it is, their heatmap points too, which hold no person id (§5.17).
+	return (personIds, allowance, visitor) =>
+		hideFromTables(personIds, { ...deps, absent }, allowance, visitor);
 }
 
 /**
@@ -3945,13 +3992,17 @@ async function runDaily(
 ): Promise<{ started: boolean; reason?: string } | null> {
 	const { DAILY_JOB } = env;
 	if (!DAILY_JOB) return null;
+	// Its start expected from the cron's first run: one that never starts is late, not unsaid (§4.8).
+	await expectDailyStart(env.HEALTH, controller.scheduledTime);
 	const configured = Number(env.DAILY_JOB_HOUR ?? 3);
 	const hour = Number.isInteger(configured) && configured >= 0 && configured < 24 ? configured : 3;
 	if (new Date(controller.scheduledTime).getUTCHours() !== hour) return null;
 
 	try {
 		const outcome = await DAILY_JOB.getByName(DAILY_JOB_NAME).daily();
-		console.log("daily job", JSON.stringify(outcome));
+		// Not started is an error, so Workers Issues says so: a token or the container missing.
+		if (outcome.started) console.log("daily job", JSON.stringify(outcome));
+		else console.error("daily job not started", outcome.reason ?? "no reason given");
 		return outcome;
 	} catch (error) {
 		// Tomorrow's run takes whatever is still queued, and compacts whatever

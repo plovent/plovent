@@ -243,7 +243,8 @@ if [ -z "${CATALOG_TOKEN:-}" ] && [ -f infra/.catalog-token ]; then
   CATALOG_TOKEN="$(tr -d '[:space:]' < infra/.catalog-token)"
 fi
 if [ -n "${CATALOG_TOKEN:-}" ] && [ -n "$ACCOUNT" ]; then
-  CATALOG_TOKEN="$CATALOG_TOKEN" node --experimental-strip-types scripts/drop-catalog.ts "$ACCOUNT" "$BUCKET" || true
+  # Asked above, and checked against the configs: said so, as neither script deletes unasked.
+  CATALOG_TOKEN="$CATALOG_TOKEN" node --experimental-strip-types scripts/drop-catalog.ts "$ACCOUNT" "$BUCKET" --confirmed "$BUCKET" || true
 else
   echo "    tables NOT dropped: needs CATALOG_TOKEN or infra/.catalog-token. A bucket"
   echo "    made again under this name will get them back."
@@ -259,7 +260,7 @@ echo "==> Bucket"
 # Without a .env, sed fails, and `set -e` would end the script here unsaid.
 API_TOKEN="${CLOUDFLARE_API_TOKEN:-$(sed -n 's/^CLOUDFLARE_API_TOKEN=//p' .env 2>/dev/null | head -1 || true)}"
 if [ -n "$API_TOKEN" ] && [ -n "$ACCOUNT" ]; then
-  CLOUDFLARE_API_TOKEN="$API_TOKEN" node --experimental-strip-types scripts/empty-bucket.ts "$ACCOUNT" "$BUCKET" || true
+  CLOUDFLARE_API_TOKEN="$API_TOKEN" node --experimental-strip-types scripts/empty-bucket.ts "$ACCOUNT" "$BUCKET" --confirmed "$BUCKET" || true
 fi
 if npx wrangler r2 bucket delete "$BUCKET" 2>/dev/null; then
   echo "    deleted"

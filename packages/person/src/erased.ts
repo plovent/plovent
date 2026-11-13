@@ -18,6 +18,14 @@
  * batch made of them, and the tables' batch, which waits longer still,
  * erases what it stored.
  *
+ * The marks are the isolate's, kept from one invocation to the next; a read
+ * under way never is. A promise kept across invocations is the I/O of the
+ * one that began it, and where that one is cancelled before it settles, its
+ * CPU or its time spent, the promise never settles: every batch after it in
+ * the isolate would wait on it for good. So each invocation asks through its
+ * own `forInvocation`, whose callers, a consumer batch's messages at once,
+ * share the one read they wait on, and no other's.
+ *
  * Where the object can't be read, ingest throws and the batch is tried again
  * later, rather than stored unchecked: lag, never an erased person back.
  */
@@ -48,12 +56,15 @@ export interface ErasedSource {
 	erasedAfter(seq: number, now: number): Promise<ErasedPage>;
 }
 
-/** The marks, held in an isolate and read again once `ERASED_FRESH_MS` old. */
+/**
+ * The marks, held in an isolate and read again once `ERASED_FRESH_MS` old.
+ * Asked as it is, a caller that finds them old reads them for itself; an
+ * invocation asks through `forInvocation`, where its callers share its read.
+ */
 export class ErasedGate implements ErasedIds {
 	private readonly marks = new Map<string, Pick<ErasedMark, "erased_at" | "until">>();
 	private seq = 0;
 	private readAt: number | null = null;
-	private reading: Promise<void> | null = null;
 
 	private readonly source: () => ErasedSource;
 	private readonly clock: () => number;
@@ -70,7 +81,32 @@ export class ErasedGate implements ErasedIds {
 	}
 
 	async erasedAt(tenant: Tenant, distinctIds: readonly string[]): Promise<Map<string, number>> {
-		await this.fresh();
+		if (this.old()) await this.read(this.clock());
+		return this.held(tenant, distinctIds);
+	}
+
+	/**
+	 * The gate as one invocation asks it: where the marks are old, its callers
+	 * wait on one read of them, begun by the first and the invocation's own,
+	 * and each that fails with it. Made anew for each invocation, never kept.
+	 */
+	forInvocation(): ErasedIds {
+		let reading: Promise<void> | null = null;
+		return {
+			erasedAt: async (tenant, distinctIds) => {
+				if (this.old()) {
+					reading ??= this.read(this.clock()).finally(() => {
+						reading = null;
+					});
+					await reading;
+				}
+				return this.held(tenant, distinctIds);
+			},
+		};
+	}
+
+	/** Which of these ids the marks held say are erased, and when. */
+	private async held(tenant: Tenant, distinctIds: readonly string[]): Promise<Map<string, number>> {
 		const now = this.clock();
 		const erased = new Map<string, number>();
 		if (this.marks.size === 0) return erased;
@@ -83,14 +119,9 @@ export class ErasedGate implements ErasedIds {
 		return erased;
 	}
 
-	/** The marks read again where they are `freshMs` old, by one read at a time. */
-	private async fresh(): Promise<void> {
-		const now = this.clock();
-		if (this.readAt !== null && now - this.readAt < this.freshMs) return;
-		this.reading ??= this.read(now).finally(() => {
-			this.reading = null;
-		});
-		await this.reading;
+	/** Whether the marks are to be read again: never read, or `freshMs` old. */
+	private old(): boolean {
+		return this.readAt === null || this.clock() - this.readAt >= this.freshMs;
 	}
 
 	private async read(now: number): Promise<void> {
@@ -106,7 +137,8 @@ export class ErasedGate implements ErasedIds {
 			seq = page.next;
 		}
 		for (const [key, mark] of this.marks) if (mark.until <= now) this.marks.delete(key);
-		this.seq = seq;
-		this.readAt = now;
+		// Two invocations may read at once: whichever ends last takes nothing back.
+		this.seq = Math.max(this.seq, seq);
+		this.readAt = Math.max(this.readAt ?? now, now);
 	}
 }

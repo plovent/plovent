@@ -5,7 +5,8 @@
  * protocol says.
  */
 
-import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import type { CapturedBatch, EdgeOptions } from "@plovent/edge";
 import type { IngestDeps } from "@plovent/ingest";
 import type { WireEvent } from "@plovent/wire-posthog";

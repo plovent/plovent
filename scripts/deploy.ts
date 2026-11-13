@@ -11,14 +11,18 @@
  *    still serving nothing, so that a version override can reach it.
  * 4. The quick checks (`scripts/smoke.ts`), every request sent to the new
  *    version, asked again for up to `--wait` seconds (180 unless said) while
- *    it reaches every location. With `--api-token-file`, a token that may read
- *    the deployment's health, they also see that the new version answered.
+ *    it reaches every location: first that the new version is the one that
+ *    answers (each Worker names it in a response header, to anyone), since
+ *    until it has reached a location the version before it answers there,
+ *    and passes. With `--api-token-file`, a token that may read the
+ *    deployment's health, they also ask what needs one.
  * 5. Passed: `wrangler versions deploy <new>@100%`, then the triggers (the
  *    hourly cron), which a version does not carry, and for edge-self the
  *    daily job's container where its image changed, which only `wrangler
- *    deploy` rolls out. Then the checks again, without the override: failed
- *    then, the previous version is deployed again. Failed at 4, the previous
- *    version alone is deployed again, and the new one never served.
+ *    deploy` rolls out. Then the checks again, without the override, the new
+ *    version expected to answer: failed then, the previous version is
+ *    deployed again. Failed at 4, the previous version alone is deployed
+ *    again, and the new one never served.
  *
  * What it cannot do: deploy a version that adds, renames or deletes a Durable
  * Object class. Cloudflare will not upload one as a version, and no rollback
@@ -122,9 +126,25 @@ export function servingVersion(output: string): string | null {
 	}
 }
 
-/** Whether an upload was refused for changing a Durable Object class, which a version cannot. */
+/**
+ * Whether an upload was refused for changing a Durable Object class, which a
+ * version cannot: wrangler's own refusal (4.158, `versions upload`), or the
+ * API's. Nothing looser: a config that binds Durable Objects names them in
+ * whatever else wrangler prints, and an upload that failed for a network
+ * error or a bad token was told to deploy directly, unchecked.
+ */
 export const changesObjectClasses = (output: string): boolean =>
-	/durable object|migration|lifecycle/i.test(output);
+	/pending Durable Object migration|Durable Object migrations must be applied with|change Durable Object class lifecycle cannot be uploaded/i.test(
+		output,
+	);
+
+/**
+ * Whether `wrangler deployments status` said the Worker has no deployment to
+ * keep beside a new version: deployed never, or not there at all. Any other
+ * failure to read one is not this.
+ */
+export const neverDeployed = (output: string): boolean =>
+	/has no deployments|does not exist on your account|code: 10007/i.test(output);
 
 /** Whether `wrangler d1 migrations list` found any waiting. */
 export const migrationsWaiting = (output: string): boolean =>
@@ -178,14 +198,17 @@ export async function deploy(target: Target, options: Options, io: Io): Promise<
 		return 1;
 	};
 	const message = options.message ?? `scripts/deploy.ts ${target.app}`;
-	const checked = (version: string | null, waitMs: number) =>
+	// The version every request is sent to, before it serves; or the one expected to answer, once it does.
+	const checked = (version: string, sent: "override" | "serving", waitMs: number) =>
 		untilPassing(
 			() =>
 				io.checks({
 					kind: target.kind,
 					url: target.url,
 					...(options.apiToken ? { apiToken: options.apiToken } : {}),
-					...(version ? { override: { worker: target.worker, version } } : {}),
+					...(sent === "override"
+						? { override: { worker: target.worker, version } }
+						: { expect: version }),
 				}),
 			{ waitMs, now: io.now, sleep: io.sleep, log },
 		);
@@ -199,11 +222,17 @@ export async function deploy(target: Target, options: Options, io: Io): Promise<
 	if (options.dryRun) log(`DRY RUN: nothing below is run.`);
 	if (target.kind === "api" && !options.apiToken) {
 		log(
-			"No --api-token-file: the checks ask only what needs no token, and cannot see which version answered. A token with `project:read` on every project will do.",
+			"No --api-token-file: the checks ask which version answers, and only what else needs no token. A token with `project:read` on every project will do.",
 		);
 	}
 	const status = await wrangler(["deployments", "status", "--json"]);
 	const current = options.dryRun ? "<current>" : servingVersion(status.out);
+	// Not read is not none: wrangler signed out, or the API down, is no first deploy.
+	if (!current && !neverDeployed(status.out)) {
+		return stop(
+			`${target.worker}'s deployment could not be read (wrangler exited ${status.code}): nothing was uploaded. Put that right and run this again; only a Worker never deployed needs \`deploy:direct\`.`,
+		);
+	}
 	if (!current) {
 		return stop(
 			`${target.worker} has no deployment to keep beside the new version: its first deploy is \`pnpm --filter @plovent/${target.app} run deploy:direct\`.`,
@@ -251,7 +280,9 @@ export async function deploy(target: Target, options: Options, io: Io): Promise<
 		return stop(`the new version could not join the deployment; ${current} serves as before`);
 
 	log(`checking ${version}, every request sent to it, for up to ${options.waitMs / 1000} s:`);
-	const before = options.dryRun ? { ok: true, checks: [] } : await checked(version, options.waitMs);
+	const before = options.dryRun
+		? { ok: true, checks: [] }
+		: await checked(version, "override", options.waitMs);
 	if (before.checks.length > 0) log(report(before.checks));
 	if (!before.ok) {
 		await wrangler([
@@ -309,7 +340,9 @@ export async function deploy(target: Target, options: Options, io: Io): Promise<
 	if (!rolledOut) await wrangler(["triggers", "deploy"]);
 
 	log("checking what now serves:");
-	const after = options.dryRun ? { ok: true, checks: [] } : await checked(null, options.waitMs);
+	const after = options.dryRun
+		? { ok: true, checks: [] }
+		: await checked(version, "serving", options.waitMs);
 	if (after.checks.length > 0) log(report(after.checks));
 	if (!after.ok) {
 		await wrangler([

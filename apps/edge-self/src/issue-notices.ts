@@ -4,12 +4,15 @@
  * the project's internal destinations, as the Worker that linked would have.
  */
 
-import type { InternalEvents } from "@plovent/destinations";
+import { type InternalEvents, retryDelaySeconds } from "@plovent/destinations";
 import type { IssueNoticeMessage } from "@plovent/error-tracking";
 
 /**
  * Each handed on, and acknowledged; one not handed on tried again by the
- * queue. Without destinations to hand them to, the queue keeps them a while.
+ * queue, after a wait that doubles as the destinations' own retries do
+ * (`retryDelaySeconds`): its shard forgot it once the queue had it, so tries
+ * at once, all meeting the same failure, would lose it. Without destinations
+ * to hand them to, the queue keeps them a while.
  */
 export async function sendIssueNotices(
 	events: InternalEvents | undefined,
@@ -26,7 +29,7 @@ export async function sendIssueNotices(
 				message.ack();
 			} catch (error) {
 				console.error("an issue notice its shard sent was not handed on", error);
-				message.retry();
+				message.retry({ delaySeconds: retryDelaySeconds(message.attempts) });
 			}
 		}),
 	);

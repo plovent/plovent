@@ -13,9 +13,11 @@
  * The person ids the tables know an erased person by, until the tables have
  * been erased too — and then not: a completed request keeps only when it was
  * asked for, when it was done, and how many rows went, which is what an
- * auditor needs and nothing that identifies anyone. Distinct ids are kept
- * only as hashes, and only while a batch captured before the erasure could
- * still reach ingest (`erased`, below).
+ * auditor needs and nothing that identifies anyone. A request's distinct ids
+ * are kept as long, and forgotten with them: heatmaps' points hold no person
+ * id, so the second hiding finds them by these (`hide.ts`). Past that they
+ * are kept only as hashes, and only while a batch captured before the erasure
+ * could still reach ingest (`erased`, below).
  *
  * A request's two lists — those person ids, the person's own and the one
  * each of their distinct ids would have had alone, and the hours their
@@ -134,6 +136,15 @@ const WIPE_RETRY_MS = 60_000;
 /** Requests one hourly pass hides again; the rest wait for the next. */
 export const REHIDES_PER_TICK = 25;
 
+/**
+ * Requests one batch takes, the oldest: the rest wait for the next run. A
+ * batch reports each of its requests done, and looks once more for their
+ * recordings as it does, so one of any size could not end inside the daily
+ * job's half hour; of a purge of many thousands, each night's run completes
+ * these, and the queue drains over the nights after.
+ */
+export const CLAIM_REQUESTS = 5_000;
+
 /** What the queue's own work reaches: the person cells it wipes. */
 export interface ErasureQueueEnv {
 	PERSON?: DurableObjectNamespace<PersonDO>;
@@ -246,12 +257,13 @@ interface ClaimedRow extends Record<string, SqlStorageValue> {
 
 /** A request's list, in a table of its own: one row a value. */
 interface List {
-	table: "erasure_ids" | "erasure_hours";
-	column: "person_id" | "hour";
+	table: "erasure_ids" | "erasure_hours" | "erasure_distinct_ids";
+	column: "person_id" | "hour" | "distinct_id";
 }
 
 const IDS: List = { table: "erasure_ids", column: "person_id" };
 const HOURS: List = { table: "erasure_hours", column: "hour" };
+const DISTINCT_IDS: List = { table: "erasure_distinct_ids", column: "distinct_id" };
 
 /** A step of the schema: applied once, in one transaction with its record. */
 export interface QueueMigration {
@@ -357,6 +369,20 @@ export const MIGRATIONS: readonly QueueMigration[] = [
 				)`);
 			sql.exec("CREATE INDEX IF NOT EXISTS erased_until ON erased (until)");
 			sql.exec("ALTER TABLE requests ADD COLUMN rewipe_at INTEGER");
+		},
+	},
+	{
+		version: 5,
+		name: "distinct ids",
+		// An outstanding request's distinct ids, for the second hiding of what
+		// is kept by them alone: heatmaps' points. Forgotten when it is done.
+		apply(sql) {
+			sql.exec(`
+				CREATE TABLE IF NOT EXISTS erasure_distinct_ids (
+					request     TEXT NOT NULL,
+					distinct_id TEXT NOT NULL,
+					PRIMARY KEY (request, distinct_id)
+				) WITHOUT ROWID`);
 		},
 	},
 ];
@@ -597,6 +623,35 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 	}
 
 	/**
+	 * More of a request's distinct ids, while it is outstanding: what the
+	 * second hiding finds heatmaps' points by. Every one is kept.
+	 */
+	async addDistinctIds(id: string, distinctIds: string[]): Promise<void> {
+		this.ensureSchema();
+		this.add(DISTINCT_IDS, id, distinctIds);
+	}
+
+	/** A page of these requests' distinct ids, while they are outstanding, as `idsOf` pages ids. */
+	async distinctIdsOf(
+		requests: string[],
+		after: ErasureCursor | null = null,
+		limit = ERASURE_PAGE,
+	): Promise<ErasurePage<string>> {
+		this.ensureSchema();
+		return this.page<string>(DISTINCT_IDS, requests, after, limit);
+	}
+
+	/** Whose a request is: its project, or null for one made before requests said, or gone. */
+	async projectOf(id: string): Promise<string | null> {
+		this.ensureSchema();
+		return (
+			this.sql
+				.exec<{ project: string | null }>("SELECT project FROM requests WHERE id = ?", id)
+				.toArray()[0]?.project ?? null
+		);
+	}
+
+	/**
 	 * A page of these requests' person ids, while they are outstanding, from
 	 * `after` on: each request's in order, the requests in id order.
 	 */
@@ -642,23 +697,32 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 	 * the claim. One still being wiped waits for the next batch: done before,
 	 * it would forget whom the rest of its wipes are for. Only these
 	 * projects' requests, where it names some: a run a token started for its
-	 * own projects (API.md §7.5).
+	 * own projects (API.md §7.5). At most `limit`, the oldest: the rest are
+	 * the next run's (`CLAIM_REQUESTS`).
 	 */
-	async claim(now: number, projects: readonly string[] | null = null): Promise<ErasureClaim> {
+	async claim(
+		now: number,
+		projects: readonly string[] | null = null,
+		limit = CLAIM_REQUESTS,
+	): Promise<ErasureClaim> {
 		this.ensureSchema();
 		const batch = crypto.randomUUID();
 		const sql = this.sql;
 		const scope = ofProjects(projects);
 		const requests = this.ctx.storage.transactionSync(() => {
 			sql.exec(
-				`UPDATE requests AS r SET claimed_at = ?, batch = ?
-				 WHERE r.completed_at IS NULL AND r.requested_at <= ? AND r.rewipe_at IS NULL
-				   AND (r.claimed_at IS NULL OR r.claimed_at < ?) AND NOT ${UNWIPED}${scope.where}`,
+				`UPDATE requests SET claimed_at = ?, batch = ?
+				 WHERE id IN (
+				   SELECT r.id FROM requests AS r
+				   WHERE r.completed_at IS NULL AND r.requested_at <= ? AND r.rewipe_at IS NULL
+				     AND (r.claimed_at IS NULL OR r.claimed_at < ?) AND NOT ${UNWIPED}${scope.where}
+				   ORDER BY r.requested_at, r.id LIMIT ?)`,
 				now,
 				batch,
 				now - IN_FLIGHT_MS,
 				now - LEASE_MS,
 				...scope.binds,
+				Math.max(1, Math.floor(limit)),
 			);
 			return sql
 				.exec<ClaimedRow>(
@@ -699,7 +763,7 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 
 	/**
 	 * The batch is done with these: record what it did, and forget whom it did
-	 * it to, both lists with it. Returns how many were outstanding — a report
+	 * it to, its lists with it. Returns how many were outstanding — a report
 	 * for a request already completed changes nothing, and one whose objects
 	 * are still being wiped stays outstanding, as no batch should have it.
 	 */
@@ -720,6 +784,7 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 				completed++;
 				sql.exec("DELETE FROM erasure_ids WHERE request = ?", id);
 				sql.exec("DELETE FROM erasure_hours WHERE request = ?", id);
+				sql.exec("DELETE FROM erasure_distinct_ids WHERE request = ?", id);
 			}
 			return completed;
 		});
@@ -912,10 +977,13 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 		retryable(
 			this.prototype.addPersonIds,
 			this.prototype.addHours,
+			this.prototype.addDistinctIds,
 			this.prototype.wiped,
 			this.prototype.erasedAfter,
 			this.prototype.idsOf,
 			this.prototype.hoursOf,
+			this.prototype.distinctIdsOf,
+			this.prototype.projectOf,
 			this.prototype.batchIds,
 			this.prototype.summary,
 		);

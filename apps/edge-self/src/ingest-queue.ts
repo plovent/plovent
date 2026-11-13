@@ -213,8 +213,9 @@ export function messagesOf(batch: CapturedBatch, limit = MESSAGE_BYTES): Capture
  * on it, rejected where any send failed (the request is answered 503, and
  * what did go is a copy when the SDK sends it again). A part too big for a
  * message is spilled first, where there is somewhere to spill it; without,
- * the queue refuses it, as it must. A dead batch sent again says so, in
- * `replayed`.
+ * the queue refuses it, as it must. A spill whose message the queue did not
+ * take is deleted again: nothing would name it, and nothing but the bucket's
+ * rule would ever delete it. A dead batch sent again says so, in `replayed`.
  */
 export async function enqueue(
 	queues: readonly Queue<CaptureMessage>[],
@@ -232,7 +233,12 @@ export async function enqueue(
 			if (!spills || bytesOf(body) <= limit) return queue.send(body);
 			const key = `${SPILL_PREFIX}${crypto.randomUUID()}.json`;
 			await spills.put(key, JSON.stringify(stored(part)));
-			return queue.send({ kind: "capture", spilled: key, ...again });
+			try {
+				return await queue.send({ kind: "capture", spilled: key, ...again });
+			} catch (error) {
+				await spills.delete(key).catch(() => {});
+				throw error;
+			}
 		}),
 	);
 }
@@ -412,6 +418,9 @@ export async function consumeIngest(
 				if (error instanceof IngestError && error.status < 500) {
 					console.warn("ingest queue: dropped,", error.message);
 					message.ack();
+					// Its spilled events with it: acknowledged, nothing names them again.
+					const spilled = "spilled" in message.body ? message.body.spilled : null;
+					if (spilled && spills) await spills.delete(spilled).catch(() => {});
 					return;
 				}
 				console.error("ingest queue: ingest failed:", said(error), error);

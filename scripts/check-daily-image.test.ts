@@ -15,6 +15,21 @@ describe("the daily job's image check", () => {
 		expect(inputs.some((input) => input.startsWith("/opt/"))).toBe(false);
 	});
 
+	it("allows into the build's context every file the Dockerfile copies from it", () => {
+		// The allow-list beside the Dockerfile, which a build of it from the repository reads:
+		// a file copied and not allowed fails that build, as `dedupe_events.py` once did.
+		const allowed = new Set(
+			readFileSync(new URL("../containers/daily/Dockerfile.dockerignore", import.meta.url), "utf8")
+				.split("\n")
+				.filter((line) => line.startsWith("!"))
+				.map((line) => line.slice(1).trim()),
+		);
+		const copied = dailyImageInputs(
+			readFileSync(new URL("../containers/daily/Dockerfile", import.meta.url), "utf8"),
+		).filter((input) => input !== "containers/daily/Dockerfile");
+		expect(copied.filter((input) => !allowed.has(input))).toEqual([]);
+	});
+
 	it("takes every source of a COPY, and none from another stage", () => {
 		expect(
 			dailyImageInputs(

@@ -210,6 +210,79 @@ describe("dead batches: kept by the consumer", () => {
 			project: null,
 		});
 		expect((await deadLettersOf(store, null, 28)).to_replay).toBe(0);
+		// Kept as it is in the record: the spill, which nothing names again, is deleted.
+		expect(spills.kept.size).toBe(0);
+	});
+
+	it("keeps a batch that dies after an erasure without the erased person's events from before it", async () => {
+		const mixed = batchOf(3);
+		const [first, second, third] = mixed.payload.events;
+		mixed.payload.events = [
+			{ ...first, distinct_id: "erased" },
+			// Identified from the erased person's anonymous id: theirs too.
+			{ ...second, distinct_id: "someone", properties: { $anon_distinct_id: "erased" } },
+			{ ...third, distinct_id: "bob" },
+		] as typeof mixed.payload.events;
+		const asked: [string, readonly string[]][] = [];
+		const store = fakeStore();
+		const burial: Burial = {
+			...burialOf(store),
+			// Erased after the batch was received, as the erasure queue's marks say.
+			erased: async (project, ids) => {
+				asked.push([project, ids]);
+				return new Map([["erased", mixed.received + 60_000]]);
+			},
+		};
+		const last = delivered([message(mixed)], INGEST_RETRIES + 1);
+		await consumeIngest(last.batch, failing("unsent"), undefined, keeperOf(burial));
+		expect(last.fates).toEqual(["ack"]);
+		expect(asked).toEqual([["p", ["erased", "someone", "bob"]]]);
+		const [letter] = letters(store);
+		expect(letter?.events).toBe(1);
+		expect(letter?.batch?.payload.events.map((event) => event.distinct_id)).toEqual(["bob"]);
+		expect([...store.kept.values()][0]?.meta).toMatchObject({ events: "1", replayable: "1" });
+		expect(JSON.stringify([...store.kept.values()])).not.toContain("erased");
+
+		// Every event of it theirs: nothing is kept at all, and its spill goes with the message.
+		const theirs = batchOf(2);
+		theirs.payload.events = theirs.payload.events.map((event) => ({
+			...event,
+			distinct_id: "erased",
+		}));
+		const empty = fakeStore();
+		const spills = fakeSpills();
+		const key = `${SPILL_PREFIX}theirs.json`;
+		spills.kept.set(key, JSON.stringify(stored(theirs)));
+		const whole = { ...burialOf(empty), erased: burial.erased as NonNullable<Burial["erased"]> };
+		const gone = delivered([{ kind: "capture", spilled: key }], INGEST_RETRIES + 1);
+		await consumeIngest(gone.batch, failing("unsent"), spills, keeperOf(whole));
+		expect(gone.fates).toEqual(["ack"]);
+		expect(empty.kept.size).toBe(0);
+		expect(whole.warnings).toEqual([]);
+		expect(spills.kept.size).toBe(0);
+	});
+
+	it("keeps a batch whole where its person was erased before it was sent, or the marks can't be read", async () => {
+		const store = fakeStore();
+		// Captured after the erasure: a new person's, as ingest takes it.
+		const after: Burial = {
+			...burialOf(store),
+			erased: async () => new Map([["visitor", NOW - 2 * 3_600_000]]),
+		};
+		const last = delivered([message(batchOf(2))], INGEST_RETRIES + 1);
+		await consumeIngest(last.batch, failing("unsent"), undefined, keeperOf(after));
+		expect(letters(store)[0]?.events).toBe(2);
+
+		const unread: Burial = {
+			...burialOf(fakeStore()),
+			erased: async () => {
+				throw new Error("the queue's object is down");
+			},
+		};
+		const kept = delivered([message(batchOf(2))], INGEST_RETRIES + 1);
+		await consumeIngest(kept.batch, failing("unsent"), undefined, keeperOf(unread));
+		expect(kept.fates).toEqual(["ack"]);
+		expect(letters(unread.store as ReturnType<typeof fakeStore>)[0]?.events).toBe(2);
 	});
 
 	it("moves a batch on to the dead-letter queue where the bucket won't keep it", async () => {
@@ -240,6 +313,18 @@ describe("dead batches: the dead-letter queue's consumer", () => {
 			["queue", "RetriesExhausted", 1],
 			["queue", "RetriesExhausted", 4],
 		]);
+		expect(spills.kept.size).toBe(0);
+	});
+
+	it("deletes the spill of one it can never read, once it is kept as it is", async () => {
+		const store = fakeStore();
+		const spills = fakeSpills();
+		const key = `${SPILL_PREFIX}broken.json`;
+		spills.kept.set(key, "{not json");
+		const dead = delivered([{ kind: "capture", spilled: key }], 1, "acme-ingest-dlq");
+		await consumeDeadLetters(dead.batch, burialOf(store), spills, NOW);
+		expect(dead.fates).toEqual(["ack"]);
+		expect(letters(store)[0]).toMatchObject({ step: "spill", batch: null, raw: "{not json" });
 		expect(spills.kept.size).toBe(0);
 	});
 

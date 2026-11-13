@@ -153,7 +153,7 @@ const LAST_RUN = "last_run";
  * hour has failed. Stopped then, the erasure claim lapses and the next day's
  * run takes the requests again; an uncompacted day waits a day.
  */
-const RUN_CAP_MS = 30 * 60_000;
+export const RUN_CAP_MS = 30 * 60_000;
 
 /** How often an alarm looks in on a run. */
 const WATCH_MS = 60_000;
@@ -460,6 +460,7 @@ export class DailyJob extends DurableObject<DailyJobEnv> {
 	// Safe to run again where the runtime cannot tell a call arrived: a read.
 	// Not `daily` or `run`, whose second would find its own container going.
 	static {
+		// oxlint-disable-next-line typescript/unbound-method -- retryable() is given the methods themselves and calls none of them
 		retryable(this.prototype.lastRun);
 	}
 }

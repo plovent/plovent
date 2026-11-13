@@ -12,6 +12,7 @@ import {
 	deploy,
 	type Io,
 	migrationsWaiting,
+	neverDeployed,
 	type Options,
 	runningImage,
 	servingVersion,
@@ -19,7 +20,14 @@ import {
 	targetOf,
 	uploadedVersion,
 } from "./deploy.ts";
-import { type Check, overrideHeader, quickChecks, untilPassing } from "./smoke.ts";
+import {
+	type Check,
+	overrideHeader,
+	quickChecks,
+	untilPassing,
+	VERSION_HEADER,
+	VERSION_PATHS,
+} from "./smoke.ts";
 
 const CURRENT = "11111111-1111-4111-8111-111111111111";
 const NEW = "22222222-2222-4222-8222-222222222222";
@@ -52,6 +60,8 @@ function harness(
 ) {
 	const ran: string[] = [];
 	const lines: string[] = [];
+	/** Each round of checks: the version its requests were sent to, and the one expected to answer. */
+	const asked: Array<{ override: string | undefined; expect: string | undefined }> = [];
 	let round = 0;
 	let clock = 0;
 	const io: Io = {
@@ -65,6 +75,7 @@ function harness(
 		dailyImage: async () => ({ code: 0, out: "" }),
 		checks: async (options) => {
 			round++;
+			asked.push({ override: options.override?.version, expect: options.expect });
 			const ok = checks(round, options.override?.version);
 			return [{ name: "the OpenAPI document", ok, detail: ok ? "200" : "answered 404, not 200" }];
 		},
@@ -72,7 +83,7 @@ function harness(
 		now: () => clock,
 		log: (line) => void lines.push(line),
 	};
-	return { io, ran, lines };
+	return { io, ran, lines, asked };
 }
 
 const STATUS = {
@@ -100,6 +111,25 @@ describe("what wrangler says", () => {
 				"Versions of Worker bundles that change Durable Object class lifecycle cannot be uploaded",
 			),
 		).toBe(true);
+		// Wrangler's own refusal, before it asks the API (4.158).
+		expect(
+			changesObjectClasses(
+				"✘ [ERROR] This Worker has a pending Durable Object migration, which cannot be applied by `wrangler versions upload`. Durable Object migrations must be applied with `wrangler deploy`.",
+			),
+		).toBe(true);
+		// Not whatever else names them: a failed upload of a Worker that binds Durable Objects.
+		for (const other of [
+			"Your Worker has access to the following bindings:\nenv.PERSON (PersonDO)  Durable Object\n✘ [ERROR] A request to the Cloudflare API failed. Authentication error [code: 10000]",
+			"✘ [ERROR] fetch failed\n  the bucket's lifecycle rules were not read",
+			"✘ [ERROR] D1 migration 0003 was not found",
+		]) {
+			expect(changesObjectClasses(other), other).toBe(false);
+		}
+		expect(neverDeployed("✘ [ERROR] The Worker plovent-test has no deployments.")).toBe(true);
+		expect(
+			neverDeployed("✘ [ERROR] This Worker does not exist on your account. [code: 10007]"),
+		).toBe(true);
+		expect(neverDeployed("✘ [ERROR] Authentication error [code: 10000]")).toBe(false);
 		expect(migrationsWaiting("✅ No migrations to apply!")).toBe(false);
 		expect(migrationsWaiting("Migrations to be applied:\n│ 0003_better_auth.sql │")).toBe(true);
 		expect(
@@ -259,6 +289,54 @@ describe("a deploy", () => {
 		expect(lines.at(-1)).toContain("first deploy");
 	});
 
+	it("does not take a deployment it could not read for a Worker never deployed", async () => {
+		const { io, ran, lines } = harness(
+			{
+				"deployments status": {
+					code: 1,
+					out: "✘ [ERROR] A request to the Cloudflare API failed.\n  Authentication error [code: 10000]",
+				},
+			},
+			() => true,
+		);
+		expect(await deploy(EDGE, OPTIONS, io)).toBe(1);
+		expect(ran).toEqual(["deployments status --json"]);
+		expect(lines.at(-1)).toContain("could not be read");
+		// Never the advice for a first deploy, which deploys unchecked.
+		expect(lines.at(-1)).not.toContain("first deploy");
+	});
+
+	it("says an upload that failed for anything else was not uploaded, never to deploy it directly", async () => {
+		const { io, lines } = harness(
+			{
+				"deployments status": STATUS,
+				"versions upload": {
+					code: 1,
+					out: "env.PERSON (PersonDO)  Durable Object\n✘ [ERROR] A request to the Cloudflare API failed: timed out",
+				},
+			},
+			() => true,
+		);
+		expect(await deploy(EDGE, OPTIONS, io)).toBe(1);
+		expect(lines.at(-1)).toBe("STOPPED: the version was not uploaded");
+	});
+
+	it("checks the new version by name before it serves, and expects it to answer once it does", async () => {
+		const { io, asked } = harness(
+			{
+				"deployments status": STATUS,
+				"versions upload": UPLOADED,
+				"d1 migrations list": { out: "✅ No migrations to apply!" },
+			},
+			() => true,
+		);
+		expect(await deploy(AUTH, OPTIONS, io)).toBe(0);
+		expect(asked).toEqual([
+			{ override: NEW, expect: undefined },
+			{ override: undefined, expect: NEW },
+		]);
+	});
+
 	it("stops where the daily job's image is older than its scripts", async () => {
 		const { io, ran } = harness({}, () => true);
 		io.dailyImage = async () => ({ code: 1, out: "stale: rebuild it" });
@@ -306,6 +384,8 @@ describe("the quick checks", () => {
 			asked.push(request);
 			const path = new URL(request.url).pathname;
 			const authed = request.headers.get("authorization") === "Bearer read-token";
+			if (path === VERSION_PATHS.api)
+				return Response.json({ id: version }, { headers: { [VERSION_HEADER]: version } });
 			if (path === "/v0/openapi.json") return Response.json({ openapi: "3.1.0" });
 			if (path === "/v0" && !authed)
 				return Response.json(
@@ -334,6 +414,7 @@ describe("the quick checks", () => {
 		});
 		expect(checks.every((each: Check) => each.ok)).toBe(true);
 		expect(checks.map((each) => each.name)).toEqual([
+			"the version that answers",
 			"the OpenAPI document",
 			"the API asks for a token",
 			"the MCP endpoint asks for a token",
@@ -361,6 +442,73 @@ describe("the quick checks", () => {
 			ok: false,
 			detail: `version "${CURRENT}" answered, not ${NEW}`,
 		});
+	});
+
+	it("ask either Worker which version answers, and fail while another does, whatever else passes", async () => {
+		/** The auth Worker as the checks ask it, answering as `version`: none where it says nothing. */
+		const auth = (version: string | null) =>
+			(async (input: RequestInfo | URL, init?: RequestInit) => {
+				const request = new Request(input, init);
+				const path = new URL(request.url).pathname;
+				// Its OAuth metadata names the version that answered, in a header: none before it did.
+				if (path === VERSION_PATHS.auth)
+					return Response.json(
+						{ issuer: "https://auth.example/api/auth" },
+						version === null ? {} : { headers: { [VERSION_HEADER]: version } },
+					);
+				if (path === "/api/auth/jwks") return Response.json({ keys: [] });
+				if (path === "/sign-in") return new Response("<h1>Sign in</h1>");
+				return new Response(null, { status: 404 });
+			}) as typeof fetch;
+		const asking = (fetcher: typeof fetch, how: object) =>
+			quickChecks({ kind: "auth", url: "https://auth.example", fetch: fetcher, ...how });
+		const override = { override: { worker: "plovent-test-auth", version: NEW } };
+
+		// Not at this location yet: the version before it answers, and every page of it is fine.
+		const before = await asking(auth(CURRENT), override);
+		expect(before.map((each) => [each.name, each.ok])).toEqual([
+			["the version that answers", false],
+			["its OAuth metadata", true],
+			["its key set", true],
+			["its sign-in page", true],
+		]);
+		expect(before[0]?.detail).toBe(`version "${CURRENT}" answered, not ${NEW}`);
+		// A version from before it said which it was: not the one asked for either.
+		const silent = await asking(auth(null), override);
+		expect(silent[0]).toMatchObject({ ok: false });
+		expect(silent[0]?.detail).toContain("does not say which version answered");
+		// The one asked for, by override before it serves and expected by name once it does.
+		expect((await asking(auth(NEW), override)).every((each) => each.ok)).toBe(true);
+		expect((await asking(auth(NEW), { expect: NEW })).every((each) => each.ok)).toBe(true);
+		expect((await asking(auth(CURRENT), { expect: NEW }))[0]).toMatchObject({ ok: false });
+		// The deployment's Worker too, with no token to read its health by.
+		const edge = await quickChecks({
+			kind: "api",
+			url: "https://w.example",
+			override: { worker: "plovent-test", version: NEW },
+			fetch: (async (input: RequestInfo | URL) =>
+				new URL(String(input)).pathname === VERSION_PATHS.api
+					? Response.json({ id: CURRENT }, { headers: { [VERSION_HEADER]: CURRENT } })
+					: new Response(null, { status: 404 })) as typeof fetch,
+		});
+		expect(edge[0]).toMatchObject({ name: "the version that answers", ok: false });
+	});
+
+	it("ask each Worker where, and by the header, it says which version answered", () => {
+		const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+		const edge = source("../apps/edge-self/src/health.ts");
+		expect(edge).toContain(`export const VERSION_PATH = "${VERSION_PATHS.api}";`);
+		expect(edge).toContain(`export const VERSION_HEADER = "${VERSION_HEADER}";`);
+		const auth = source("../apps/auth/src/index.ts");
+		expect(auth).toContain(`metadata.headers.set("${VERSION_HEADER}", version)`);
+		// The metadata the auth Worker answers at, which is where it names its version.
+		expect(VERSION_PATHS.auth).toBe("/.well-known/oauth-authorization-server/api/auth");
+		// And it can: its config binds the version, as the deployment's Worker's does.
+		for (const config of ["wrangler.example.jsonc", "wrangler.jsonc"]) {
+			expect(source(`../apps/auth/${config}`)).toContain(
+				'"version_metadata": { "binding": "CF_VERSION_METADATA" }',
+			);
+		}
 	});
 
 	it("ask the auth Worker its metadata, keys and sign-in page", async () => {

@@ -74,6 +74,13 @@ run npx wrangler r2 bucket lifecycle add "$BUCKET" recordings-90d recordings/90d
 run npx wrangler r2 bucket lifecycle add "$BUCKET" recordings-1y recordings/1y/ --expire-days 365 --force
 run npx wrangler r2 bucket lifecycle add "$BUCKET" recordings-5y recordings/5y/ --expire-days 1825 --force
 
+# What the ingest queue leaves in the bucket, visitors' events as they arrived:
+# an event too big for a queue message, kept until it is ingested, and a batch
+# the queue gave up on, kept to be sent again. The Worker deletes each; these
+# delete what it left, should its cron stop (API.md §4.8).
+run npx wrangler r2 bucket lifecycle add "$BUCKET" ingest-spill ingest/spill/ --expire-days 15 --force
+run npx wrangler r2 bucket lifecycle add "$BUCKET" ingest-dead ingest/dead/ --expire-days 90 --force
+
 echo "==> 3/35  Iceberg catalog"
 run npx wrangler r2 bucket catalog enable "$BUCKET"
 

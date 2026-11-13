@@ -16,6 +16,7 @@ import {
 	eraseRecordings,
 	type Hidden,
 	hideFromTables,
+	hideHeatmaps,
 	hideSession,
 	MAX_HIDE_PARTITIONS,
 	STATEMENT_BYTES,
@@ -104,6 +105,10 @@ beforeEach(() => {
 				{ id: 2, name: "session_id", type: "string" },
 				{ id: 4, name: "person_id", type: "string" },
 				{ id: 8, name: "block_key", type: "string" },
+			]),
+			heatmaps: emptyTable(`${BUCKET}/heatmaps`, [
+				{ id: 1, name: "project_id", type: "string" },
+				{ id: 3, name: "distinct_id", type: "string" },
 			]),
 		},
 		store,
@@ -293,6 +298,116 @@ describe("hideFromTables", () => {
 	});
 });
 
+describe("heatmaps' points, hidden", () => {
+	/** Basin SQL as the heatmaps' step sees it: the project's days, and the ids another project shares. */
+	const heatmapsEngine = (days: Array<{ day: string; n: number }>, shared: string[] = []) => {
+		const asked: string[] = [];
+		const engine: QueryEngine = {
+			run: async (plan) => {
+				asked.push(plan.sql);
+				return plan.sql.includes("project_id <> ")
+					? { rows: shared.map((distinct_id) => ({ distinct_id, n: 1 })) }
+					: { rows: days };
+			},
+		};
+		return { asked, engine };
+	};
+	const text = async (path: string) =>
+		new TextDecoder("latin1").decode((await store.get(path)) as Uint8Array);
+
+	it("hides a visitor's points by their distinct ids, in the days their project holds them", async () => {
+		const { asked, engine } = heatmapsEngine([day("2026-09-21", 30), day("2026-09-23", 5)]);
+		const hidden = await hideHeatmaps(
+			{ projectId: "shop", distinctIds: ["o'brien@example.com", "anon-1", "anon-1"] },
+			{ engine, catalog, store },
+		);
+		expect(hidden).toEqual({ rows: 35, partitions: 2, delete_files: 2 });
+		// Asked of their project alone, each id a literal, a quote doubled.
+		expect(asked[0]).toContain(
+			"FROM plovent.heatmaps WHERE project_id = 'shop' AND distinct_id IN ('anon-1', 'o''brien@example.com')",
+		);
+		const deletes = await deletesIn("heatmaps");
+		expect(deletes.map((d) => [d.day, d.ids])).toEqual([
+			[20717, [3]],
+			[20719, [3]],
+		]);
+		const file = await text((deletes[0] as { path: string }).path);
+		expect(file).toContain("anon-1");
+		expect(file).toContain("o'brien@example.com");
+	});
+
+	it("leaves an id another project's points share to the batch, which deletes by project", async () => {
+		const { engine } = heatmapsEngine([day("2026-09-21", 4)], ["42"]);
+		const hidden = await hideHeatmaps(
+			{ projectId: "shop", distinctIds: ["42", "anon-1"] },
+			{ engine, catalog, store },
+		);
+		expect(hidden).toEqual({ rows: 4, partitions: 1, delete_files: 1, shared_ids: 1 });
+		const [only] = await deletesIn("heatmaps");
+		const file = await text((only as { path: string }).path);
+		expect(file).toContain("anon-1");
+		expect(file).not.toContain("42");
+
+		// Every id shared: nothing is hidden here, and it says who will.
+		const all = heatmapsEngine([day("2026-09-21", 4)], ["42"]);
+		expect(
+			await hideHeatmaps(
+				{ projectId: "shop", distinctIds: ["42"] },
+				{ engine: all.engine, catalog, store },
+			),
+		).toEqual({ rows: 4, partitions: 1, skipped: expect.stringContaining("batch") });
+	});
+
+	it("is hidden with the person's tables where the erasure says whose it is, and only then", async () => {
+		const tables = new FakeEngine({ events: [day("2026-09-21", 2)] });
+		const points = heatmapsEngine([day("2026-09-22", 7)]);
+		const engine: QueryEngine = {
+			run: (plan) =>
+				plan.sql.includes("plovent.heatmaps") ? points.engine.run(plan) : tables.run(plan),
+		};
+		const visitor = { projectId: "shop", distinctIds: ["anon-1"] };
+		const hidden = await hideFromTables([ALICE], { engine, catalog, store }, undefined, visitor);
+		expect(hidden.events).toEqual({ rows: 2, partitions: 1, delete_files: 1 });
+		expect(hidden.heatmaps).toEqual({ rows: 7, partitions: 1, delete_files: 1 });
+
+		points.asked.length = 0;
+		expect(await hideFromTables([ALICE], { engine, catalog, store })).not.toHaveProperty(
+			"heatmaps",
+		);
+		expect(points.asked).toEqual([]);
+	});
+
+	it("says nothing of a deployment with no heatmaps table, and names nobody where it fails", async () => {
+		const missing: QueryEngine = {
+			run: async (plan) => {
+				throw new QueryError(
+					'R2 SQL answered 404: iceberg table not found "plovent.heatmaps"',
+					plan,
+					404,
+				);
+			},
+		};
+		const visitor = { projectId: "shop", distinctIds: ["ana@example.com"] };
+		expect(await hideHeatmaps(visitor, { engine: missing, catalog, store })).toBeNull();
+
+		const failing: QueryEngine = {
+			run: async (plan) => {
+				throw new QueryError("R2 SQL answered 400: near 'ana@example.com'", plan, 400);
+			},
+		};
+		const hidden = await hideHeatmaps(visitor, { engine: failing, catalog, store });
+		expect(hidden).toEqual({ error: expect.stringContaining("Basin SQL answered 400") });
+		expect(JSON.stringify(hidden)).not.toContain("ana@example.com");
+		// A project id is written into the statement: nothing but one.
+		expect(
+			await hideHeatmaps(
+				{ projectId: "x' OR '1'='1", distinctIds: ["a"] },
+				{ engine: failing, catalog, store },
+			),
+		).toEqual({ error: expect.stringContaining("not hidden") });
+	});
+});
+
 describe("the erasure route, hiding", () => {
 	const SECRET = "erasure_secret_token";
 	let project = "";
@@ -354,6 +469,34 @@ describe("the erasure route, hiding", () => {
 		expect(body.hidden).toEqual({ tables: { error: expect.stringContaining("batch") } });
 		expect(JSON.stringify(body.hidden)).not.toContain(ALICE);
 		expect(body.request_id).toEqual(expect.any(String));
+	});
+
+	it("says whose the erasure is, for their heatmap points: at once, and at the second hiding", async () => {
+		const visitors: unknown[] = [];
+		const seeing: NonNullable<Parameters<typeof requestErasure>[2]>["hide"] = async (
+			ids,
+			_allowance,
+			visitor,
+		) => {
+			visitors.push(visitor);
+			return hide(ids);
+		};
+		const body = await erase("someone", { hide: seeing });
+		const whose = { projectId: project, distinctIds: ["someone"] };
+		expect(visitors).toEqual([whose]);
+		// Kept by the queue until the tables are done, for the second hiding.
+		expect(await rehideTick(queueEnv(), seeing, clock + REHIDE_AFTER_MS)).toBe(1);
+		expect(visitors).toEqual([whose, whose]);
+
+		const queue = env.ERASURE_QUEUE.get(env.ERASURE_QUEUE.idFromName(queueName));
+		const request = body.request_id as string;
+		expect((await queue.distinctIdsOf([request])).values).toEqual(["someone"]);
+		const { requests } = (await call("/claim", {}, { now: () => clock + 7 * 3_600_000 })) as {
+			requests: Array<{ id: string }>;
+		};
+		await call("/done", { ids: requests.map((r) => r.id), report: { people: 1 } });
+		// Done, the queue forgets them with the rest.
+		expect((await queue.distinctIdsOf([request])).values).toEqual([]);
 	});
 
 	it("hides each request once more, after in-flight events have landed", async () => {
@@ -676,6 +819,35 @@ describe("the erasure route, recordings", () => {
 			`hide ${(body.person_ids as string[]).length}`,
 			`recordings ${(body.person_ids as string[]).length}`,
 		]);
+	});
+	it("looks once for a whole batch's recordings as it reports, however many requests it holds", async () => {
+		const { order, hide, recordings } = steps();
+		const erased: string[] = [];
+		for (const who of ["ana", "ben", "cy", "dee"]) {
+			const body = await requestErasure(queueEnv(), who, { now: () => clock, hide });
+			erased.push(...(body.person_ids as string[]));
+		}
+		order.length = 0;
+		const post = (path: string, payload: unknown) =>
+			handleErasure(
+				new Request(`https://example.com/_plovent/erase${path}`, {
+					method: "POST",
+					headers: { authorization: `Bearer ${SECRET}` },
+					body: JSON.stringify(payload),
+				}),
+				queueEnv(),
+				{ now: () => clock + 7 * 3_600_000, recordings },
+			);
+		const claimed = (await (await post("/claim", {}))?.json()) as {
+			requests: Array<{ id: string }>;
+		};
+		expect(claimed.requests).toHaveLength(4);
+		const done = (await (
+			await post("/done", { ids: claimed.requests.map((r) => r.id), report: { people: 4 } })
+		)?.json()) as { completed: number };
+		// One look for the four of them, not one each: a look a request never ended for a purge.
+		expect(order).toEqual([`recordings ${erased.length}`]);
+		expect(done.completed).toBe(4);
 	});
 });
 

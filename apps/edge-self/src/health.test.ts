@@ -15,8 +15,11 @@ import {
 	CRON,
 	CRON_ALLOWANCE_MS,
 	CronRun,
+	DAILY_ALLOWANCE_MS,
+	DAILY_END_GRACE_MS,
 	DROPPED_ROWS_QUERY,
 	droppedRows,
+	expectDailyStart,
 	GRAPHQL_URL,
 	HealthDO,
 	type HealthNamespace,
@@ -25,9 +28,13 @@ import {
 	lateProblems,
 	nextWatch,
 	stateOf,
+	VERSION_HEADER,
+	VERSION_PATH,
+	versionAnswer,
 	WATCH,
 	watchedAlarm,
 } from "./health.ts";
+import { RUN_CAP_MS } from "./daily-job.ts";
 
 const NOW = Date.parse("2026-10-16T10:15:00Z");
 const MINUTE = 60_000;
@@ -330,6 +337,35 @@ describe("an object's alarm, watched", () => {
 	});
 });
 
+describe("which version answers", () => {
+	const version = { id: "22222222-2222-4222-8222-222222222222" };
+
+	it("is said to anyone who asks, in the answer and its header, never cached", async () => {
+		const answer = versionAnswer(new Request("https://w.example/_plovent/version"), version);
+		expect(answer?.status).toBe(200);
+		expect(answer?.headers.get(VERSION_HEADER)).toBe(version.id);
+		expect(answer?.headers.get("cache-control")).toBe("no-store");
+		expect(await answer?.json()).toEqual({ id: version.id });
+		// Without the binding it says so, and names none.
+		const unbound = versionAnswer(new Request(`https://w.example${VERSION_PATH}`), undefined);
+		expect(unbound?.headers.has(VERSION_HEADER)).toBe(false);
+		expect(await unbound?.json()).toEqual({ id: null });
+	});
+
+	it("is no other request's answer", () => {
+		for (const [method, path] of [
+			["POST", "/_plovent/version"],
+			["GET", "/v0/health"],
+			["GET", "/posthog/_plovent/version"],
+			["GET", "/_plovent/version/"],
+			["GET", "/v0?next=/_plovent/version"],
+		] as const) {
+			const request = new Request(`https://w.example${path}`, { method });
+			expect(versionAnswer(request, version), `${method} ${path}`).toBeNull();
+		}
+	});
+});
+
 describe("a run of the hourly cron, watched", () => {
 	it("keeps the cron's heartbeat, then each part's, however each went, named after it is started", async () => {
 		const { health } = object();
@@ -536,6 +572,105 @@ describe("the check", () => {
 		expect(health.problems[3]?.detail).toBe(
 			"5 rows dropped between 2026-10-16T09:00:00.000Z and 2026-10-16T10:00:00.000Z: 3 deserialization/type_mismatch, 2 deserialization/missing_field",
 		);
+	});
+
+	it("says a daily job the cron could not start, at once and until it does", async () => {
+		const reason =
+			"the daily job needs R2_SQL_ACCOUNT_ID, R2_SQL_BUCKET, R2_CATALOG_TOKEN, ERASURE_TOKEN and PUBLIC_URL";
+		// A first deployment, a token missing: its start has never gone well, and failing was unsaid.
+		const never = await healthOf(
+			{
+				heartbeats: async () => [
+					beat({ name: "cron", ok_at: NOW, due_at: NOW + CRON_ALLOWANCE_MS }),
+					beat({
+						name: "cron:daily_job",
+						failed_at: NOW - HOUR,
+						error: reason,
+						due_at: NOW + 20 * HOUR,
+					}),
+				],
+				dailyJob: async () => null,
+			},
+			NOW,
+			window,
+		);
+		expect(never.status).toBe("unhealthy");
+		expect(never.problems).toEqual([
+			{
+				code: "daily_job_not_started",
+				subject: "daily_job",
+				detail: `the cron could not start it at ${new Date(NOW - HOUR).toISOString()}: ${reason}; it has never started`,
+			},
+		]);
+		// Started since: nothing to say.
+		const started = await healthOf(
+			{
+				heartbeats: async () => [
+					beat({
+						name: "cron:daily_job",
+						ok_at: NOW,
+						failed_at: NOW - 24 * HOUR,
+						error: reason,
+						due_at: NOW + DAILY_ALLOWANCE_MS,
+					}),
+				],
+			},
+			NOW,
+			window,
+		);
+		expect(started.problems).toEqual([]);
+	});
+
+	it("expects the daily job's start from the cron's first run, so one that never starts is late", async () => {
+		const { health } = object();
+		const namespace = namespaceOf(health);
+		await expectDailyStart(namespace, NOW);
+		// Every hour after, the deadline the first set stands.
+		await expectDailyStart(namespace, NOW + HOUR);
+		expect(await health.heartbeats()).toContainEqual({
+			name: "cron:daily_job",
+			ok_at: null,
+			failed_at: null,
+			error: null,
+			due_at: NOW + DAILY_ALLOWANCE_MS,
+		});
+		// Not started at its hour: failing keeps the deadline, and past it the job is late.
+		await health.beat("cron:daily_job", { ok: false, error: "no container" }, NOW + 3 * HOUR);
+		const late = await healthOf(
+			{ heartbeats: () => health.heartbeats() },
+			NOW + DAILY_ALLOWANCE_MS + MINUTE,
+			window,
+		);
+		expect(late.problems).toContainEqual({
+			code: "late",
+			subject: "cron:daily_job",
+			detail: expect.stringContaining("never went well, and last failed at"),
+		});
+		// Before the deadline it is said too, as failing: the hour it failed, not a day on.
+		const failing = await healthOf(
+			{ heartbeats: () => health.heartbeats() },
+			NOW + 4 * HOUR,
+			window,
+		);
+		expect(failing.problems.map((p) => p.code)).toContain("daily_job_not_started");
+	});
+
+	it("says a run that started and was never seen to end, once past its cap and the grace", async () => {
+		const run = (started_at: number) => ({
+			dailyJob: async () => ({ started_at, ended_at: null, exit_code: null, reason: null }),
+		});
+		// Going still, inside the half hour a run may take and the grace: nothing to say.
+		const going = await healthOf(run(NOW - RUN_CAP_MS - DAILY_END_GRACE_MS), NOW, window);
+		expect(going.problems).toEqual([]);
+		const lost = await healthOf(run(NOW - RUN_CAP_MS - DAILY_END_GRACE_MS - 1), NOW, window);
+		expect(lost.status).toBe("unhealthy");
+		expect(lost.problems).toEqual([
+			{
+				code: "daily_job_unfinished",
+				subject: "daily_job",
+				detail: expect.stringContaining("was never seen to end"),
+			},
+		]);
 	});
 
 	it("says what it could not read, and leaves out what the deployment does not bind", async () => {

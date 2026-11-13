@@ -57,12 +57,15 @@ of the day its days ago, so once that many whole days have passed since.
   by the column that says when its events arrived — the events' own
   partition, the derived rows' `slice` or `ingested_at`, which a row written
   long after its events, such as a count's mending row, keeps as theirs — so
-  a project's events and what was made from them go together. Where every
-  project listed keeps them the same days, whole days go, whoever's they are,
-  and Iceberg drops the events' partitions without rewriting a file;
-  otherwise each project's own, by `project_id`. People — `persons`,
-  `person_overrides`, `person_distinct_ids` — are never expired here: a
-  profile stays until it is deleted or erased.
+  a project's events and what was made from them go together. Always each
+  project's own, by `project_id`, the projects named and no other: a
+  project the deployment no longer lists, dropped from `PROJECTS` by
+  mistake or for a while, keeps its history, as one never given days does.
+  Iceberg still drops a file whole, rewriting none, where its bounds say
+  every row in it is a named project's past its days: every file of a
+  deployment of one project, and of several wherever a file holds one's
+  rows alone. People — `persons`, `person_overrides`, `person_distinct_ids`
+  — are never expired here: a profile stays until it is deleted or erased.
 """
 
 from __future__ import annotations
@@ -205,17 +208,16 @@ def expire(
     return 0
 
 
-def retention_groups(retention: dict[str, int | None]) -> list[tuple[int, list[str] | None]]:
+def retention_groups(retention: dict[str, int | None]) -> list[tuple[int, list[str]]]:
     """
     Each number of days a project keeps its events, with the projects that
-    keep them so: None for every project, where every one listed does.
+    keep them so, by name: never every project's, even where every one
+    listed keeps them the same days, since a project not listed keeps its own.
     """
     by_days: dict[int, list[str]] = {}
     for project, days in sorted(retention.items()):
         if days is not None:
             by_days.setdefault(days, []).append(project)
-    if len(by_days) == 1 and all(days is not None for days in retention.values()):
-        return [(next(iter(by_days)), None)]
     return sorted(by_days.items())
 
 
@@ -244,12 +246,13 @@ def expire_events(
             continue
         for days, projects in groups:
             before = cutoff(now, days)
-            where = f"{arrived} < TIMESTAMP_NTZ '{before:%Y-%m-%d %H:%M:%S}'"
-            whose = "every project's"
-            if projects is not None:
-                quoted = ", ".join(f"'{project}'" for project in projects)
-                where += f" AND project_id IN ({quoted})"
-                whose = ", ".join(projects) + "'s"
+            # Its projects', by name: a row of any other project is never one of these.
+            quoted = ", ".join(f"'{project}'" for project in projects)
+            where = (
+                f"{arrived} < TIMESTAMP_NTZ '{before:%Y-%m-%d %H:%M:%S}' "
+                f"AND project_id IN ({quoted})"
+            )
+            whose = ", ".join(projects) + "'s"
             rows = spark.sql(f"SELECT count(*) AS n FROM {name} WHERE {where}").collect()[0]["n"]
             verb = "would expire" if dry_run else "expired"
             print(f"{table}: {rows} of {whose} rows from before {before:%Y-%m-%d} {verb}")

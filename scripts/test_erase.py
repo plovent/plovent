@@ -14,8 +14,11 @@ daily job's Spark (`spark_testing.py`).
 Needs a JVM (Java 17 or 21). Part of `pnpm verify`.
 
 Alice identified; an anonymous visitor was merged into her, and another into
-that one: erasing Alice erases all three, from all seven tables, and leaves
-Bob — and the visitor merged into him — exactly as they were. Their
+that one: erasing Alice erases all three, from all eight tables, and leaves
+Bob — and the visitor merged into him — exactly as they were. Their heatmap
+points, which hold no person id, go by the id made from each one's project
+and distinct id, and another project's visitor of the same distinct id keeps
+theirs. Their
 recordings' rows and console lines, which the Worker hides once their blocks
 are gone, are rewritten out of the files, and those it has not hidden yet are
 left for it. Twice: over
@@ -53,10 +56,12 @@ from spark_testing import check, create, hide, insert, session
 
 NS = "ns"
 ALICE = "0192f3a1-5b2c-7d3e-8f40-a1b2c3d4e5f6"
-ANON = "5e0a8c2d-1111-4222-8333-944455556666"
-ANON2 = "6f1b9d3e-2222-4333-8444-a55566667777"
+# The visitors' ids as ingest makes them, from their project and distinct id:
+# what a heatmap's point, which holds only those, is matched by.
+ANON = erase.person_id_for("p", "anon-1")
+ANON2 = erase.person_id_for("p", "anon-2")
 BOB = "932979b4-65c3-4424-8467-0b66ec27bc22"
-BOB_ANON = "7a2cae4f-3333-4444-8555-b66677778888"
+BOB_ANON = erase.person_id_for("p", "anon-9")
 ERASED = [ALICE, ANON, ANON2]
 KEY = {person: erase.person_key(person) for person in [ALICE, ANON, ANON2, BOB, BOB_ANON]}
 DAY1, DAY2 = "2026-09-20", "2026-09-21"
@@ -111,6 +116,32 @@ def recording_row(session: str, person: str, block: str, day: str, hour: int) ->
     }
 
 
+# (project, distinct id, day, hour): the two merged into Alice, Bob's visitor,
+# one whose id is not ASCII, and another project's visitor of an erased one's id.
+HEATMAPS = [
+    ("p", "anon-1", DAY1, 8),
+    ("p", "anon-1", DAY2, 7),
+    ("p", "anon-2", DAY1, 6),
+    ("p", "anon-9", DAY1, 9),
+    ("p", "zoë@example.com ✓", DAY1, 9),
+    ("other", "anon-1", DAY1, 8),
+]
+HEATMAPS_KEPT = ["other/anon-1", "p/anon-9", "p/zoë@example.com ✓"]
+
+
+def heatmap_row(project: str, distinct_id: str, day: str, hour: int) -> dict:
+    """A point, as ingest writes it: its project, distinct id and session, and no person."""
+    return {
+        "__ingest_ts": f"{day} {hour:02d}:00:30",
+        "project_id": project,
+        "session_id": f"s-{distinct_id}",
+        "distinct_id": distinct_id,
+        "timestamp": f"{day} {hour:02d}:00:00",
+        "current_url": "https://example.com/",
+        "type": "click",
+    }
+
+
 RECORDINGS = [
     ("s-alice", ALICE, "k1", DAY1, 10),
     ("s-alice", ANON, "k2", DAY1, 11),
@@ -140,6 +171,7 @@ def fill(delete_mode: str, spark) -> None:
         create(spark, NS, table, delete_mode)
     insert(spark, NS, "session_replay_events", [recording_row(*r) for r in RECORDINGS])
     insert(spark, NS, "console_logs", [console_row(*r) for r in RECORDINGS])
+    insert(spark, NS, "heatmaps", [heatmap_row(*h) for h in HEATMAPS])
     insert(spark, NS, "events", [event_row(*e) for e in EVENTS])
     insert(
         spark,
@@ -248,6 +280,7 @@ def everyone(spark) -> dict[str, list[str]]:
         "person_distinct_ids": "concat(distinct_id, '>', person_id)",
         "persons": "id",
         "person_event_revenue": "person_id",
+        "heatmaps": "concat(project_id, '/', distinct_id)",
     }
     return {
         table: sorted(
@@ -273,6 +306,7 @@ def expected_after(without: tuple[str, ...] = ()) -> dict[str, list[str]]:
         ),
         "persons": sorted([BOB, BOB_ANON]),
         "person_event_revenue": [BOB],
+        "heatmaps": HEATMAPS_KEPT,
     }
     return {table: rows for table, rows in after.items() if table not in without}
 
@@ -310,6 +344,8 @@ class Queue(http.server.BaseHTTPRequestHandler):
     page = 10_000
     # A queue that ends its pages early: fewer ids than it claimed.
     short = False
+    # The `/done` call, counted from 1, the Worker fails to answer: none unless set.
+    done_fails_at: ClassVar[int | None] = None
     token = "queue-secret"
 
     @staticmethod
@@ -345,6 +381,11 @@ class Queue(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return
         Queue.calls.append((self.path, body))
+        reported = sum(1 for path, _ in Queue.calls if path.endswith("/done"))
+        if self.path.endswith("/done") and reported == Queue.done_fails_at:
+            self.send_response(500)
+            self.end_headers()
+            return
         answer = Queue.answer(self.path, body)
         payload = json.dumps(answer).encode()
         self.send_response(200)
@@ -365,6 +406,15 @@ def main() -> int:
         fill("copy-on-write", spark)
         before = everyone(spark)
         check(
+            "a point's person is made in SQL as ingest makes it, whatever its id's characters",
+            dict(
+                spark.sql(
+                    f"SELECT concat(project_id, '/', distinct_id), {erase.HEATMAP_KEY} FROM r2.{NS}.heatmaps"
+                ).collect()
+            ),
+            {f"{p}/{d}": erase.visitor_key(erase.person_id_for(p, d)) for p, d, _, _ in HEATMAPS},
+        )
+        check(
             "follows every merge into the person",
             erase.merged_into(spark, NS, [ALICE]),
             sorted(ERASED),
@@ -384,6 +434,7 @@ def main() -> int:
                     "person_distinct_ids": 5,
                     "persons": 4,
                     "person_event_revenue": 1,
+                    "heatmaps": 3,
                 },
             ),
         )
@@ -418,6 +469,9 @@ def main() -> int:
             # Their recordings' rows and lines, hidden once the Worker deleted their blocks.
             + hide(spark, NS, "session_replay_events", "person_id", ERASED)
             + hide(spark, NS, "console_logs", "person_id", ERASED)
+            # Their points, by distinct id: but the id another project's visitor has too,
+            # which a delete on that one column would hide with theirs. Left to the batch.
+            + hide(spark, NS, "heatmaps", "distinct_id", ["anon-2"])
         )
         check(
             "the Worker's equality deletes hide them from queries",
@@ -435,6 +489,11 @@ def main() -> int:
         code, report = erase.erase(spark, NS, [ALICE], dry_run=False)
         check("erases them, merge-on-read, what was hidden and what landed after", code, 0)
         check("counting what the Worker had hidden", report["already_hidden"]["events"], 6)
+        check(
+            "their points among it: one hidden by the Worker, two it left for this",
+            (report["rows"]["heatmaps"], report["already_hidden"]["heatmaps"]),
+            (3, 1),
+        )
         check("rewriting only the files that held them", report["rewritten_files"] > 0, True)
         check(
             "gone from every table's live files, everyone else as they were",
@@ -564,6 +623,44 @@ def main() -> int:
             ("/_plovent/erase/claim", {"projects": ["shop", "blog"]}),
         )
         sys.argv = argv
+
+        # A batch of more requests than one call reports is reported a few at a
+        # time, each call its own: one call for a purge's thousands never ended
+        # inside its timeout, and none of them was ever recorded done.
+        fill("copy-on-write", spark)
+        batch = {f"request-{n}": [person] for n, person in enumerate([ALICE, *others[:4]])}
+        Queue.requests = batch
+        Queue.calls = []
+        chunk = erase.DONE_CHUNK
+        erase.DONE_CHUNK = 2
+        check("a batch of five requests, reported two a call", erase.main(), 0)
+        check(
+            "each call naming its own, with the batch's counts, and all of them reported",
+            [(path, body["ids"]) for path, body in Queue.calls if path.endswith("/done")],
+            [
+                ("/_plovent/erase/done", ["request-0", "request-1"]),
+                ("/_plovent/erase/done", ["request-2", "request-3"]),
+                ("/_plovent/erase/done", ["request-4"]),
+            ],
+        )
+        check("and the person is gone", everyone(spark), expected_after())
+        # A call the Worker does not answer: those reported before it stay done,
+        # the rest are given back for the next run, and the run says it failed.
+        Queue.calls = []
+        Queue.done_fails_at = 2
+        try:
+            erase.main()
+            failed = False
+        except Exception:  # noqa: BLE001 — whatever the call raised
+            failed = True
+        check("a report the Worker does not answer fails the run", failed, True)
+        check(
+            "after the first was taken, and gives the rest of its claim back",
+            [path.rsplit("/", 1)[1] for path, _ in Queue.calls],
+            ["claim", "ids", "done", "done", "release"],
+        )
+        Queue.done_fails_at = None
+        erase.DONE_CHUNK = chunk
 
         # A run that could not erase everyone reports nothing, and gives its
         # claim back: the next run takes it at once, not when the lease lapses.

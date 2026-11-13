@@ -30,7 +30,9 @@
  *   set to, `MAX_DEAD_LETTER_DAYS`, should the cron stop. An erased
  *   person's events are taken out of every one kept, as erasure runs
  *   (`scrubDeadLetters`), since their objects are gone and sent again they
- *   would be a new person.
+ *   would be a new person; and out of a batch that dies after their
+ *   erasure, as it is buried (`Burial.erased`): it was still on the queue
+ *   when the erasure looked through what was kept.
  */
 
 import type { IngestionWarning } from "@plovent/schema";
@@ -193,6 +195,55 @@ export interface Burial {
 	store: DeadStore;
 	projectOf?: (token: string) => Promise<string | null>;
 	warn?: (project: string, warnings: IngestionWarning[]) => Promise<void>;
+	/**
+	 * Which of a project's distinct ids were erased, and when: the erasure
+	 * queue's marks (`ErasedGate` in @plovent/person). A batch buried after
+	 * its person's erasure keeps none of their events from before it, as
+	 * ingest would have dropped them. Where it can't be asked the batch is
+	 * kept whole, and ingest drops them when it is sent again.
+	 */
+	erased?: (
+		project: string,
+		distinctIds: readonly string[],
+	) => Promise<ReadonlyMap<string, number>>;
+}
+
+/** The distinct ids an event names: its own, the anonymous one it identifies, the one it aliases. */
+function idsNamedBy(event: Stored["payload"]["events"][number]): string[] {
+	const properties = (event.properties ?? {}) as Record<string, unknown>;
+	return [
+		event.distinct_id === undefined || event.distinct_id === null ? "" : String(event.distinct_id),
+		properties.$anon_distinct_id,
+		properties.alias,
+	].filter((id): id is string => typeof id === "string" && id !== "");
+}
+
+/**
+ * `batch` without the events of people erased since it was captured: each
+ * naming an id erased at or after the batch was received. All of it where
+ * nothing says who was erased, or it can't be asked.
+ */
+async function withoutErased(
+	burial: Burial,
+	project: string | null,
+	batch: Stored,
+): Promise<Stored> {
+	const { events } = batch.payload;
+	if (!burial.erased || !project || events.length === 0) return batch;
+	try {
+		const named = events.map(idsNamedBy);
+		const erased = await burial.erased(project, [...new Set(named.flat())]);
+		if (erased.size === 0) return batch;
+		const kept = events.filter(
+			(_, at) => !(named[at] ?? []).some((id) => (erased.get(id) ?? -Infinity) >= batch.received),
+		);
+		return kept.length === events.length
+			? batch
+			: { ...batch, payload: { ...batch.payload, events: kept } };
+	} catch (error) {
+		console.error("dead letter: erased ids unread, kept whole", errorNameOf(error));
+		return batch;
+	}
 }
 
 const errorNameOf = (error: unknown) =>
@@ -209,18 +260,21 @@ export function deadKey(id: string, deadAt: number): string {
 /**
  * A message's batch kept as dead, its project warned: what failed it, where,
  * and how often it was tried. A spill it names is left for the caller to
- * delete once this is kept, the record holding its events.
+ * delete once this is kept, the record holding its events. Without the
+ * events of anyone erased since it was captured (`Burial.erased`): a batch
+ * left with none is not kept at all.
  */
 export async function bury(
 	burial: Burial,
 	message: Pick<Message<CaptureMessage>, "id" | "attempts" | "body">,
-	batch: Stored | null,
+	whole: Stored | null,
 	failure: Failure,
 	now: number,
 ): Promise<DeadLetter> {
-	const token = batch ? payloadToken(batch.payload) : null;
+	const token = whole ? payloadToken(whole.payload) : null;
 	const project =
 		token && burial.projectOf ? await burial.projectOf(token).catch(() => null) : null;
+	const batch = whole ? await withoutErased(burial, project, whole) : null;
 	const letter: DeadLetter = {
 		id: message.id,
 		dead_at: now,
@@ -234,6 +288,10 @@ export async function bury(
 		batch,
 		...(failure.raw === undefined ? {} : { raw: failure.raw }),
 	};
+	// Every event of it an erased person's: nothing to keep, to say, or to send again.
+	if (whole && batch && whole.payload.events.length > 0 && batch.payload.events.length === 0) {
+		return letter;
+	}
 	await burial.store.put(deadKey(letter.id, now), JSON.stringify(letter), {
 		dead_at: String(now),
 		events: String(letter.events),
@@ -302,6 +360,8 @@ export async function consumeDeadLetters(
 					const raw = key && spills ? ((await spills.get(key)) ?? undefined) : undefined;
 					await bury(burial, message, null, { step: "spill", error, raw }, now);
 					message.ack();
+					// Kept as it is in the record: the spill itself is nobody's to read again.
+					if (key && spills) await spills.delete(key).catch(() => {});
 					return;
 				}
 				if (!stored) {

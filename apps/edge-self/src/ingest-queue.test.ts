@@ -238,6 +238,18 @@ describe("capture behind a queue: sending", () => {
 		} as unknown as Queue<CaptureMessage>;
 		await expect(enqueue([queue], captured(2))).rejects.toThrow("503");
 	});
+
+	it("leaves no spill behind where the queue refuses the message that names it", async () => {
+		const queue = {
+			send: async () => {
+				throw new Error("Queue send failed: 503");
+			},
+		} as unknown as Queue<CaptureMessage>;
+		const spills = fakeSpills();
+		// Nothing names it, so nothing would read or delete it: an orphan holding a visitor's events.
+		await expect(enqueue([queue], captured(1, 200_000), spills)).rejects.toThrow("503");
+		expect(spills.kept.size).toBe(0);
+	});
 });
 
 describe("capture behind a queue: exceptions ahead of the rest (the urgent errors path's G4)", () => {
@@ -640,6 +652,14 @@ describe("capture behind a queue: consuming", () => {
 		const gone = fakeBatch([captured(2)]);
 		await consumeIngest(gone.batch, options({ tenant: "gone" }).options);
 		expect(gone.fates).toEqual(["ack"]);
+		// A spilled one's events go with it: acknowledged, nothing names them again.
+		const spills = fakeSpills();
+		const key = `${SPILL_PREFIX}gone.json`;
+		await spills.put(key, JSON.stringify(stored(captured(1))));
+		const spilled = fakeBatch([{ kind: "capture", spilled: key }]);
+		await consumeIngest(spilled.batch, options({ tenant: "gone" }).options, spills);
+		expect(spilled.fates).toEqual(["ack"]);
+		expect(spills.kept.size).toBe(0);
 		error.mockRestore();
 		warn.mockRestore();
 	});
