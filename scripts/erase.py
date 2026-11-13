@@ -31,9 +31,10 @@ would erase, table by table, and changes nothing.
 queues them for the tables. With `--queue`, this claims everything queued,
 erases it in one pass — one rewrite of each file, however many people were in
 it — and reports back what it did, in counts, which is all the queue keeps
-once a request is done. If the people are not all gone it reports nothing: the
-claim lapses and the next batch tries again. Run it daily; GDPR allows a month,
-and one rewrite for a day's erasures is much cheaper than one each.
+once a request is done. A request whose people are not all gone is not
+reported: it is given back, and the next batch tries again, while the rest are
+done. Run it daily; GDPR allows a month, and one rewrite for a day's erasures
+is much cheaper than one each.
 
 A claim is of no more requests than a run reports back inside its time: the
 queue hands over its oldest (`CLAIM_REQUESTS` in packages/person/src/queue.ts),
@@ -75,6 +76,32 @@ Measured on a real deployment (research/data-residency.md §6b):
 
 The rewrite is the cost: erasing 27 events rewrote the 54.3 MB file they were
 in. Batch erasures, a day's at a time, rather than running this per request.
+
+## Only what the erasure reaches
+
+A person id is made from a distinct id, so the same visitor back after their
+erasure is a new person under the same id (API.md §7.4), and what they send
+is theirs. Each request reaches what arrived by the moment it was asked for
+and the in-flight window after it, which the claim says (`arrived_by`:
+`arrivedBy` in packages/person/src/queue.ts), and `/ids` says whose request
+each id is. A row is deleted only where it arrived by then, by the column
+that says when its data arrived: `__ingest_ts`, when Pipelines took it, for
+events, people's rows, heatmaps' points and recordings' rows; the events'
+own arrival for what is made from them, however late the row was written:
+`ingested_at` for firsts and revenue, and `slice`, the hour their arrival
+began, for the rollup — so a rollup row is the erased person's where its
+hour began by then, and a visitor back inside that same hour loses that
+hour's row, which reconciliation finds short and mends from the events.
+Someone merged into the person is erased with them where the merge arrived
+by then, reaching as far. `--reapply` matches by the same columns and the
+same time, kept with each tombstone.
+
+So rows that keep arriving under an erased id hold nothing up: they are the
+new person's, and are neither deleted nor counted as left. What is left is
+counted by request, and a request with nothing left is reported done
+whatever another's has: a row that Pipelines took in time and committed
+after this deleted, say, keeps its own request for the next run, and the
+run fails, having done the rest.
 
 ## Recordings: rewritten, never deleted here
 
@@ -265,58 +292,74 @@ HEATMAP_KEY = (
 )
 
 
-def people(spark, view: str, ids: list[str]) -> None:
-    """These people as a view of their ids and keys, which the SQL below reads by name."""
+# Whose each person id is, and what their erasure reaches: its request, none
+# for one erased by hand, and the time what is theirs arrived by, UTC.
+Whose = dict[str, tuple[str, dt.datetime]]
+
+
+def people(spark, view: str, whose: Whose) -> None:
+    """
+    These people as a view, which the SQL below reads by name: each one's id,
+    rollup key and heatmaps' key, what their erasure reaches and whose request
+    it is. Named apart from every table's columns, as a subquery reads its
+    own names first.
+    """
     spark.createDataFrame(
-        [(i, person_key(i), visitor_key(i)) for i in ids],
-        "person_id STRING, person_key STRING, visitor_key STRING",
+        [
+            (i, person_key(i), visitor_key(i), by, request)
+            for i, (request, by) in sorted(whose.items())
+        ],
+        "erased_id STRING, erased_key STRING, erased_visitor STRING, "
+        "erased_by TIMESTAMP_NTZ, erased_request STRING",
     ).createOrReplaceTempView(view)
 
 
 # The people being erased, as `people` makes them.
 ERASED = "erased"
 
+# Where each table keeps a person: its columns that do, as SQL; which of a
+# person's forms they hold (`people`); and the column that says when the
+# row's data arrived — the events' own arrival for what is made from them,
+# however late the row was written, as expire_signals.py reads them. What an
+# erasure deletes, and what `--reapply` matches, both by this.
+KEPT_BY = {
+    "events": (("person_id",), "id", "__ingest_ts"),
+    "person_event_daily": (("person_key",), "key", "slice"),
+    "person_event_first": (("person_id",), "id", "ingested_at"),
+    "person_overrides": (("person_id", "from_person_id"), "id", "__ingest_ts"),
+    "person_distinct_ids": (("person_id",), "id", "__ingest_ts"),
+    "persons": (("id",), "id", "__ingest_ts"),
+    "person_event_revenue": (("person_id",), "id", "ingested_at"),
+    "heatmaps": ((HEATMAP_KEY,), "visitor", "__ingest_ts"),
+    "session_replay_events": (("person_id",), "id", "__ingest_ts"),
+    "console_logs": (("person_id",), "id", "__ingest_ts"),
+}
+
 
 def where(table: str) -> str:
-    """The rows of `table` that belong to the people in `ERASED`."""
-    ids = f"(SELECT person_id FROM {ERASED})"
-    if table in (
-        "events",
-        "person_event_first",
-        "person_event_revenue",
-        "person_distinct_ids",
-        "session_replay_events",
-        "console_logs",
-    ):
-        return f"person_id IN {ids}"
-    if table == "person_event_daily":
-        return f"person_key IN (SELECT person_key FROM {ERASED})"
-    if table == "person_overrides":
-        return f"person_id IN {ids} OR from_person_id IN {ids}"
-    if table == "heatmaps":
-        return f"{HEATMAP_KEY} IN (SELECT visitor_key FROM {ERASED})"
-    return f"id IN {ids}"
+    """The rows of `table` that belong to the people in `ERASED`, of those that arrived by what their erasure reaches."""
+    columns, form, arrived = KEPT_BY[table]
+    return " OR ".join(
+        f"EXISTS (SELECT 1 FROM {ERASED} WHERE erased_{form} = {column} AND {arrived} <= erased_by)"
+        for column in columns
+    )
 
 
-# The tombstones a `--reapply` matches rows by, as a view: each hash, and when its erasure was done.
+def left_by_request(spark, namespace: str, table: str) -> dict[str, int]:
+    """The erased people's rows still in the table's live files, hidden or not, by whose request they are."""
+    columns, form, arrived = KEPT_BY[table]
+    match = " OR ".join(f"{column} = erased_{form}" for column in columns)
+    # `_deleted` keeps the rows a delete file hides in the scan, as `count` does.
+    rows = spark.sql(
+        f"SELECT erased_request AS request, count(*) AS n, count_if(_deleted) AS hidden "
+        f"FROM r2.{namespace}.{table} JOIN {ERASED} ON ({match}) AND {arrived} <= erased_by "
+        f"GROUP BY erased_request"
+    ).collect()
+    return {row["request"]: row["n"] for row in rows}
+
+
+# The tombstones a `--reapply` matches rows by, as a view: each hash, and what its erasure reached.
 TOMBSTONES = "tombstones"
-
-# What `--reapply` reaches: each table's columns that keep a person, as SQL,
-# and the column that says when the row's data arrived — the events' own
-# arrival for what is made from them, however late the row was written, as
-# expire_signals.py reads them.
-REAPPLIED = {
-    "events": (("person_id",), "__ingest_ts"),
-    "person_event_daily": (("person_key",), "slice"),
-    "person_event_first": (("person_id",), "ingested_at"),
-    "person_overrides": (("person_id", "from_person_id"), "__ingest_ts"),
-    "person_distinct_ids": (("person_id",), "__ingest_ts"),
-    "persons": (("id",), "__ingest_ts"),
-    "person_event_revenue": (("person_id",), "ingested_at"),
-    "heatmaps": ((HEATMAP_KEY,), "__ingest_ts"),
-    "session_replay_events": (("person_id",), "__ingest_ts"),
-    "console_logs": (("person_id",), "__ingest_ts"),
-}
 
 
 def tombstone_hash(salt: str, value: str) -> str:
@@ -333,8 +376,8 @@ assert (
 
 
 def entombed(table: str, salt: str) -> str:
-    """The rows of `table` a tombstone in `TOMBSTONES` matches, of those that arrived by when its erasure was done."""
-    columns, arrived = REAPPLIED[table]
+    """The rows of `table` a tombstone in `TOMBSTONES` matches, of those that arrived by what its erasure reached."""
+    columns, _, arrived = KEPT_BY[table]
     return " OR ".join(
         f"EXISTS (SELECT 1 FROM {TOMBSTONES} WHERE tomb_hash = sha2(concat('{salt}', {column}), 256) "
         f"AND {arrived} <= tomb_at)"
@@ -379,7 +422,7 @@ def reapply(spark, ns: str, salt: str, tombstones: list[dict], dry_run: bool) ->
         ],
         "tomb_hash STRING, tomb_at TIMESTAMP_NTZ",
     ).createOrReplaceTempView(TOMBSTONES)
-    tables = present(spark, ns, tuple(REAPPLIED))
+    tables = present(spark, ns, tuple(KEPT_BY))
     before = {table: count_entombed(spark, ns, table, salt) for table in tables}
     report = {
         "tombstones": len(tombstones),
@@ -423,24 +466,34 @@ def present(spark, namespace: str, tables: tuple[str, ...] = TABLES) -> tuple[st
     )
 
 
-def merged_into(spark, namespace: str, ids: list[str]) -> list[str]:
-    """Every person merged into these, followed until nothing new turns up."""
-    found = set(ids)
-    frontier = set(ids)
+def merged_into(spark, namespace: str, whose: Whose) -> Whose:
+    """
+    These people and every person merged into them, followed until nothing
+    new turns up: each erased as far as whom they were merged into, and only
+    by a merge that arrived by then. One since is the new person's own.
+    """
+    found = dict(whose)
+    frontier = dict(whose)
     # Without overrides, nobody was merged into anyone.
     if not spark.catalog.tableExists(f"r2.{namespace}.person_overrides"):
-        return sorted(found)
+        return found
     while frontier:
-        people(spark, "frontier", sorted(frontier))
+        people(spark, "frontier", frontier)
         # `_deleted` keeps rows a delete file hides: the route hides a
         # person's overrides at once, and the merges are still to be followed.
         rows = spark.sql(
-            f"SELECT DISTINCT from_person_id, _deleted FROM r2.{namespace}.person_overrides "
-            "WHERE person_id IN (SELECT person_id FROM frontier)"
+            f"SELECT DISTINCT from_person_id, erased_request, erased_by, _deleted "
+            f"FROM r2.{namespace}.person_overrides JOIN frontier ON person_id = erased_id "
+            "WHERE __ingest_ts <= erased_by"
         ).collect()
-        frontier = {r[0] for r in rows} - found
-        found |= frontier
-    return sorted(found)
+        frontier = {}
+        for person, request, by, _ in rows:
+            # Reached twice, as far as the later reaches.
+            known = frontier.get(person) or found.get(person)
+            if known is None or known[1] < by:
+                frontier[person] = (request, by)
+        found.update(frontier)
+    return found
 
 
 def count(spark, namespace: str, table: str) -> tuple[int, int]:
@@ -651,25 +704,38 @@ def release(queue: str, token: str, batch: str) -> None:
 
 def claim(
     queue: str, token: str, projects: list[str] | None = None
-) -> tuple[str, list[dict], list[str]]:
+) -> tuple[str, list[dict], Whose]:
     """
     Everything queued, or these projects' alone: the batch's name, the
-    requests claimed, and their person ids, a page at a time. Fewer ids than
-    the claim counted is a fault, raised before anyone is erased, the claim
-    given back: reported done, the queue would forget the rest.
+    requests claimed, and their person ids, a page at a time, each with whose
+    request it is and what that request reaches. Fewer ids than the claim
+    counted is a fault, raised before anyone is erased, the claim given back:
+    reported done, the queue would forget the rest.
     """
     claimed = queue_call(queue + "/claim", token, {"projects": projects} if projects else {})
     batch = claimed["batch"]
     requests = claimed["requests"]
     owed = sum(request["person_ids"] for request in requests)
-    ids: set[str] = set()
+    whose: Whose = {}
     handed = 0
     after = None
     try:
+        reaches = {
+            request["id"]: dt.datetime.fromtimestamp(request["arrived_by"] / 1000, dt.UTC).replace(
+                tzinfo=None
+            )
+            for request in requests
+        }
         while requests:
             page = queue_call(queue + "/ids", token, {"batch": batch, "after": after})
+            if len(page["requests"]) != len(page["person_ids"]):
+                raise RuntimeError("the queue did not say whose request each person id is")
             handed += len(page["person_ids"])
-            ids.update(page["person_ids"])
+            for person, request in zip(page["person_ids"], page["requests"]):
+                # Asked for twice: as far as the later reaches.
+                known = whose.get(person)
+                if known is None or known[1] < reaches[request]:
+                    whose[person] = (request, reaches[request])
             after = page["next"]
             if after is None:
                 break
@@ -680,17 +746,33 @@ def claim(
     except Exception:
         release(queue, token, batch)
         raise
-    return batch, requests, sorted(ids)
+    return batch, requests, whose
 
 
 # A run of many people lists the first few by id, and counts the rest.
 LISTED = 20
 
 
-def erase(spark, ns: str, asked: list[str], dry_run: bool) -> tuple[int, dict]:
-    """Erases these people and everyone merged into them. Returns an exit code and counts."""
-    ids = merged_into(spark, ns, asked)
-    people(spark, ERASED, ids)
+def erase(
+    spark,
+    ns: str,
+    asked: list[str],
+    dry_run: bool,
+    whose: Whose | None = None,
+    dirty: set[str] | None = None,
+) -> tuple[int, dict]:
+    """
+    Erases these people and everyone merged into them: what arrived by what
+    each one's erasure reaches (`whose`), or by now for one erased by hand.
+    Returns an exit code and counts; the requests it left rows of are added
+    to `dirty`, where given.
+    """
+    now = dt.datetime.now(dt.UTC).replace(tzinfo=None)
+    merged = merged_into(
+        spark, ns, {person: (whose or {}).get(person, ("", now)) for person in asked}
+    )
+    ids = sorted(merged)
+    people(spark, ERASED, merged)
     print(f"people: {len(asked)} asked, {len(ids)} with those merged into them")
     for person in ids[:LISTED]:
         print(f"  {person}  key {person_key(person)}")
@@ -763,10 +845,12 @@ def erase(spark, ns: str, asked: list[str], dry_run: bool) -> tuple[int, dict]:
                 "their blocks and hides them when this reports back"
             )
 
-    after = {table: count(spark, ns, table) if ids else (0, 0) for table in tables}
-    left = {table: sum(n) for table, n in after.items() if sum(n)}
+    after = {table: left_by_request(spark, ns, table) if ids else {} for table in tables}
+    left = {table: sum(by.values()) for table, by in after.items() if by}
     if left:
         print(f"STILL IN THE FILES: {left}", file=sys.stderr)
+        if dirty is not None:
+            dirty.update(request for by in after.values() for request in by)
         return 1, report
     if ids:
         print("gone from every table's live files. The files from before the rewrite leave R2")
@@ -845,14 +929,16 @@ def main() -> int:
         queue_token = Path(args.queue_token_file).read_text().strip()
         projects = [p for p in (args.projects or "").split(",") if p] or None
         try:
-            batch, claimed, asked = claim(queue, queue_token, projects)
+            batch, claimed, whose = claim(queue, queue_token, projects)
         except Exception as error:  # noqa: BLE001 — any failure to reach the queue ends the run
             print(f"could not claim the queue: {error}", file=sys.stderr)
             return 3
+        asked = sorted(whose)
         scope = f" for {', '.join(projects)}" if projects else ""
         print(f"queue: {len(claimed)} erasures claimed{scope}, {len(asked)} person ids")
     else:
         asked = args.ids
+        whose = {}
 
     # Whatever stops this run after its claim gives the claim back, for the next run.
     def give_back() -> None:
@@ -872,12 +958,29 @@ def main() -> int:
         started = time.monotonic()
         token = Path(args.token_file).read_text().strip()
         spark = session(args.account, args.bucket, token, "plovent-erase")
-        code, report = erase(spark, args.namespace, [p.lower() for p in asked], args.dry_run)
+        dirty: set[str] = set()
+        code, report = erase(
+            spark,
+            args.namespace,
+            [p.lower() for p in asked],
+            args.dry_run,
+            {person.lower(): reach for person, reach in whose.items()},
+            dirty,
+        )
         report["seconds"] = round(time.monotonic() - started)
-        if claimed and code == 0:
-            completed = report_done(queue, queue_token, claimed, report)
+        # The requests with nothing left are done, whatever another's has: one
+        # with rows still in the files keeps its own for the next run, given
+        # back, and the run fails. A run that failed and cannot say whose
+        # gives them all back.
+        clean = (
+            [request for request in claimed if request["id"] not in dirty]
+            if code == 0 or dirty
+            else []
+        )
+        if clean:
+            completed = report_done(queue, queue_token, clean, report)
             print(f"queue: {completed} erasures recorded as done")
-        elif code != 0:
+        if len(clean) < len(claimed):
             give_back()
     except BaseException:
         give_back()

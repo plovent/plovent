@@ -29,8 +29,9 @@
  * from one that a table keeps a person by instead (`tombstoneHashes`), each
  * SHA-256 over a salt this object made at random and keeps, so a hash means
  * nothing outside the deployment and none is an id. With them the time the
- * request was done: what a restore can bring back arrived before it, and a
- * visitor who came back after is a new person, whose rows are their own.
+ * erasure reaches to (`arrivedBy`): what a restore can bring back arrived by
+ * then, and a visitor who came back after is a new person, whose rows are
+ * their own.
  * `scripts/erase.py --reapply` reads them a page at a time (`tombstones`),
  * with the salt, and deletes again every row whose own hash is one of them.
  *
@@ -128,6 +129,18 @@ const LEASE_MS = 6 * 60 * 60_000;
  */
 export const IN_FLIGHT_MS = 10 * 60_000;
 
+/**
+ * What an erasure reaches: whatever of the person arrived by this, the
+ * moment it was asked for and the in-flight window after it. A person id is
+ * made from a distinct id, so the same visitor back after an erasure is a
+ * new person under the same id (API.md §7.4): what arrives later is theirs,
+ * and nothing erases it, hides it, or holds the request waiting for it. The
+ * one definition: the second hiding and the last look for recordings skip
+ * what is newer, the batch deletes only what arrived by it
+ * (`scripts/erase.py`), and a tombstone keeps it for `--reapply`.
+ */
+export const arrivedBy = (requestedAt: number): number => requestedAt + IN_FLIGHT_MS;
+
 /** The one object. */
 export const ERASURE_QUEUE_NAME = "queue";
 
@@ -216,7 +229,7 @@ export interface TombstoneCursor {
 	hash: string;
 }
 
-/** A page of tombstones: each hash with when its erasure was done, and the salt they were made with. */
+/** A page of tombstones: each hash with what its erasure reached (`arrivedBy`), and the salt they were made with. */
 export interface TombstonePage {
 	/** Null where none was ever made. */
 	salt: string | null;
@@ -274,6 +287,8 @@ export async function inPool<T>(
 export interface ClaimedErasure {
 	id: string;
 	requested_at: number;
+	/** What it reaches: the batch deletes only what arrived by this (`arrivedBy`). */
+	arrived_by: number;
 	/** How many person ids it holds, which the batch's pages hand over (`batchIds`). */
 	person_ids: number;
 }
@@ -468,7 +483,7 @@ export const MIGRATIONS: readonly QueueMigration[] = [
 		version: 6,
 		name: "tombstones",
 		// What a done erasure leaves, for a restore that brings its rows back:
-		// hashes, each with when it lapses and when its erasure was done, in the
+		// hashes, each with when it lapses and what its erasure reached, in the
 		// order they lapse, so the alarm deletes from the front; and the salt
 		// they are made with, one for the object.
 		apply(sql) {
@@ -781,13 +796,29 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 		batch: string,
 		after: ErasureCursor | null = null,
 		limit = ERASURE_PAGE,
-	): Promise<ErasurePage<string>> {
+	): Promise<ErasurePage<string> & { requests: string[] }> {
 		this.ensureSchema();
 		const requests = this.sql
 			.exec<{ id: string }>("SELECT id FROM requests WHERE batch = ? ORDER BY id", batch)
 			.toArray()
 			.map((row) => row.id);
-		return this.page<string>(IDS, requests, after, limit);
+		// Whose each id is: the batch erases each request's by what that request reaches.
+		const whose: string[] = [];
+		return { ...this.page<string>(IDS, requests, after, limit, whose), requests: whose };
+	}
+
+	/** What each of these requests reaches (`arrivedBy`), by its id: none for one that is gone. */
+	async arrivedByOf(requests: string[]): Promise<Record<string, number>> {
+		this.ensureSchema();
+		return Object.fromEntries(
+			this.sql
+				.exec<{ id: string; requested_at: number }>(
+					"SELECT id, requested_at FROM requests WHERE id IN (SELECT value FROM json_each(?))",
+					JSON.stringify(requests),
+				)
+				.toArray()
+				.map((row) => [row.id, arrivedBy(row.requested_at)]),
+		);
 	}
 
 	/**
@@ -840,6 +871,7 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 			requests: requests.map((row) => ({
 				id: row.id,
 				requested_at: row.requested_at,
+				arrived_by: arrivedBy(row.requested_at),
 				person_ids: row.person_ids,
 			})),
 		};
@@ -883,17 +915,20 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 		const completed = this.ctx.storage.transactionSync(() => {
 			let completed = 0;
 			for (const id of ids) {
-				const changed = sql.exec(
-					`UPDATE requests AS r SET completed_at = ?, report = ?
-					 WHERE r.id = ? AND r.completed_at IS NULL AND NOT ${UNWIPED}`,
-					now,
-					report,
-					id,
-				).rowsWritten;
-				if (changed === 0) continue;
+				const done = sql
+					.exec<{ requested_at: number }>(
+						`UPDATE requests AS r SET completed_at = ?, report = ?
+						 WHERE r.id = ? AND r.completed_at IS NULL AND NOT ${UNWIPED}
+						 RETURNING requested_at`,
+						now,
+						report,
+						id,
+					)
+					.toArray()[0];
+				if (done === undefined) continue;
 				completed++;
-				// Before it forgets whom it was for.
-				if (keepMs > 0) this.entomb(id, now, now + keepMs);
+				// Before it forgets whom it was for: what it erased by, and what it reached.
+				if (keepMs > 0) this.entomb(id, arrivedBy(done.requested_at), now + keepMs);
 				sql.exec("DELETE FROM erasure_ids WHERE request = ?", id);
 				sql.exec("DELETE FROM erasure_hours WHERE request = ?", id);
 				sql.exec("DELETE FROM erasure_distinct_ids WHERE request = ?", id);
@@ -905,7 +940,7 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 		return completed;
 	}
 
-	/** A request's person ids as tombstones, done at `at` and kept until `until`: a part a statement. */
+	/** A request's person ids as tombstones, reaching what arrived by `at` and kept until `until`: a part a statement. */
 	private entomb(request: string, at: number, until: number): void {
 		const sql = this.sql;
 		const salt = this.salt();
@@ -1124,6 +1159,8 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 		requests: readonly string[],
 		after: ErasureCursor | null,
 		limit: number,
+		/** Given, filled with each value's request, in their order. */
+		whose?: string[],
 	): ErasurePage<T> {
 		const size = Math.min(ERASURE_PAGE, Math.max(1, Math.floor(limit)));
 		const values: T[] = [];
@@ -1139,7 +1176,10 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 					size - values.length,
 				)
 				.toArray();
-			for (const row of rows) values.push(row.value);
+			for (const row of rows) {
+				values.push(row.value);
+				whose?.push(request);
+			}
 			if (values.length === size)
 				return { values, next: { request, value: values[size - 1] as T } };
 		}
@@ -1167,6 +1207,7 @@ export class ErasureDO extends DurableObject<ErasureQueueEnv> {
 			this.prototype.hoursOf,
 			this.prototype.distinctIdsOf,
 			this.prototype.projectOf,
+			this.prototype.arrivedByOf,
 			this.prototype.tombstones,
 			this.prototype.batchIds,
 			this.prototype.summary,

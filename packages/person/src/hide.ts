@@ -44,6 +44,21 @@
  * landed (`rehideTick`, from the hourly cron): the same query finds whatever
  * arrived since, and only that.
  *
+ * ## Only what the erasure reaches
+ *
+ * A person id is made from a distinct id, so the same visitor back after
+ * their erasure is a new person under the same id, and what they send is
+ * theirs (`arrivedBy` in `queue.ts`). The first hiding cannot touch it: a
+ * delete applies only to rows written before it. A later one would: it
+ * hides every row of its partition whose column holds the id, whenever it
+ * arrived. So a hiding told what its erasure reaches leaves whole, for the
+ * batch, any day that holds something of theirs that arrived later, by the
+ * column that says when a row's data arrived: `__ingest_ts`, but the events'
+ * own arrival for what is made from them (`ingested_at`, and the rollup's
+ * `slice`, the hour it began). The batch deletes by that time, row by row
+ * (`scripts/erase.py`). Recordings are found and hidden by their blocks
+ * then, each of which arrived by it, never by the person's id.
+ *
  * ## Not needed for the erasure
  *
  * If hiding fails — R2 SQL refusing the scan, the catalog unreachable — the
@@ -121,16 +136,26 @@ export function tableMissing(error: unknown, table: string): boolean {
 	);
 }
 
-/** Where each table keeps a person, and by which of their ids. */
+/**
+ * Where each table keeps a person, and by which of their ids; and the column
+ * that says when a row's data arrived, where it is not the row's own
+ * `__ingest_ts`: the events' arrival for what is made from them, however
+ * late the row was written, as `scripts/erase.py` reads them.
+ */
 const TABLES: ReadonlyArray<{
 	table: string;
 	columns: ReadonlyArray<{ column: string; by: "ids" | "keys" }>;
+	arrived?: string;
 }> = [
 	{ table: EVENTS_TABLE, columns: [{ column: "person_id", by: "ids" }] },
-	{ table: ROLLUP_TABLE, columns: [{ column: "person_key", by: "keys" }] },
+	{ table: ROLLUP_TABLE, columns: [{ column: "person_key", by: "keys" }], arrived: "slice" },
 	// Rows of events: whose they are, as the events table says it.
-	{ table: FIRSTS_TABLE, columns: [{ column: "person_id", by: "ids" }] },
-	{ table: REVENUE_EVENTS_TABLE, columns: [{ column: "person_id", by: "ids" }] },
+	{ table: FIRSTS_TABLE, columns: [{ column: "person_id", by: "ids" }], arrived: "ingested_at" },
+	{
+		table: REVENUE_EVENTS_TABLE,
+		columns: [{ column: "person_id", by: "ids" }],
+		arrived: "ingested_at",
+	},
 	{
 		table: PERSON_OVERRIDES_TABLE,
 		columns: [
@@ -212,9 +237,16 @@ export type Hidden =
 	/**
 	 * Hidden. `rows` is how many a query saw before; zero means there was nothing to hide.
 	 * `shared_ids`, for heatmaps: distinct ids another project's points were sent under
-	 * too, left to the batch.
+	 * too, left to the batch. `newer_partitions`: days left whole to the batch,
+	 * as they hold something of theirs that arrived after what the erasure reaches.
 	 */
-	| { rows: number; partitions: number; delete_files: number; shared_ids?: number }
+	| {
+			rows: number;
+			partitions: number;
+			delete_files: number;
+			shared_ids?: number;
+			newer_partitions?: number;
+	  }
 	/** Left to the batch. */
 	| { rows: number; partitions: number; skipped: string }
 	| { error: string };
@@ -238,18 +270,40 @@ function epochDay(value: unknown): number {
 	return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / 86_400_000;
 }
 
+/** Epoch ms, from R2 SQL's rendering of a time, `2026-09-23T10:11:12.123456Z`: 0 where it gave none. */
+function epochMs(value: unknown): number {
+	if (typeof value === "number") return value;
+	if (typeof value !== "string") return 0;
+	const match = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?/.exec(value);
+	if (!match) throw new Error(`R2 SQL answered a time as ${value.slice(0, 40)}`);
+	const [, year, month, day, hour, minute, second, fraction] = match;
+	return Date.UTC(
+		Number(year),
+		Number(month) - 1,
+		Number(day),
+		Number(hour),
+		Number(minute),
+		Number(second),
+		Number((fraction ?? "").padEnd(3, "0")),
+	);
+}
+
 type Target = {
 	table: string;
 	columns: ReadonlyArray<{ column: string; by: "ids" | "keys" }>;
+	/** The column that says when a row's data arrived, where not its own `__ingest_ts`. */
+	arrived?: string;
 };
 type Values = { ids: string[]; keys: string[] };
-type Found = Array<{ day: number; n: number }>;
+/** Each day's rows, and the latest that any of their data arrived, epoch ms (`Target.arrived`). */
+type Found = Array<{ day: number; n: number; latest?: number }>;
 
 function discovery(target: Target, values: Values): string {
 	const list = (v: string[]) => v.map((x) => `'${x}'`).join(", ");
 	const where = target.columns.map((c) => `${c.column} IN (${list(values[c.by])})`).join(" OR ");
 	return (
-		`SELECT '${target.table}' AS t, date_trunc('day', __ingest_ts) AS day, count(*) AS n ` +
+		`SELECT '${target.table}' AS t, date_trunc('day', __ingest_ts) AS day, count(*) AS n, ` +
+		`max(${target.arrived ?? "__ingest_ts"}) AS latest ` +
 		`FROM ${EVENTS_NAMESPACE}.${target.table} WHERE ${where} GROUP BY date_trunc('day', __ingest_ts)`
 	);
 }
@@ -291,7 +345,11 @@ async function ask(
 	});
 	const found = new Map<string, Found>(targets.map((t) => [t.table, []]));
 	for (const row of rows)
-		found.get(String(row.t))?.push({ day: epochDay(row.day), n: Number(row.n ?? 0) });
+		found.get(String(row.t))?.push({
+			day: epochDay(row.day),
+			n: Number(row.n ?? 0),
+			latest: epochMs(row.latest),
+		});
 	return found;
 }
 
@@ -353,10 +411,19 @@ async function hideIn(
 	values: Values,
 	deps: HideDeps,
 	allowance: Allowance,
+	/** What the erasure reaches (`arrivedBy`): a day holding anything newer is left to the batch. */
+	arrivedBy?: number,
 ): Promise<Hidden> {
-	const days = [...new Set(found.map((f) => f.day))].sort((a, b) => a - b);
-	const seen = found.reduce((n, f) => n + f.n, 0);
-	if (days.length === 0) return { rows: 0, partitions: 0, delete_files: 0 };
+	const newer = new Set(
+		arrivedBy === undefined
+			? []
+			: found.filter((f) => (f.latest ?? 0) > arrivedBy).map((f) => f.day),
+	);
+	const reached = found.filter((f) => !newer.has(f.day));
+	const left = newer.size > 0 ? { newer_partitions: newer.size } : {};
+	const days = [...new Set(reached.map((f) => f.day))].sort((a, b) => a - b);
+	const seen = reached.reduce((n, f) => n + f.n, 0);
+	if (days.length === 0) return { rows: 0, partitions: 0, delete_files: 0, ...left };
 	if (days.length > MAX_HIDE_PARTITIONS) {
 		return {
 			rows: seen,
@@ -385,7 +452,12 @@ async function hideIn(
 		),
 		summary: { "engine-name": "plovent", "plovent.operation": "hide-erased" },
 	});
-	return { rows: seen, partitions: days.length, delete_files: committed?.delete_files ?? 0 };
+	return {
+		rows: seen,
+		partitions: days.length,
+		delete_files: committed?.delete_files ?? 0,
+		...left,
+	};
 }
 
 /** Whose an erasure is, for what is kept by distinct id alone: heatmaps' points. */
@@ -400,7 +472,7 @@ const ANSWER_ROWS = 10_000;
 
 /** The days a project's heatmap points sent under these distinct ids, as SQL literals, arrived in. */
 const heatmapDays = (projectId: string, quoted: readonly string[]): string =>
-	`SELECT date_trunc('day', __ingest_ts) AS day, count(*) AS n ` +
+	`SELECT date_trunc('day', __ingest_ts) AS day, count(*) AS n, max(__ingest_ts) AS latest ` +
 	`FROM ${EVENTS_NAMESPACE}.${HEATMAPS_TABLE} ` +
 	`WHERE project_id = '${projectId}' AND distinct_id IN (${quoted.join(", ")}) ` +
 	`GROUP BY date_trunc('day', __ingest_ts)`;
@@ -423,6 +495,7 @@ export async function hideHeatmaps(
 	visitor: Visitor,
 	deps: HideDeps,
 	allowance: Allowance = new Allowance(HIDING_SUBREQUESTS),
+	arrivedBy?: number,
 ): Promise<Hidden | null> {
 	try {
 		if (!PROJECT.test(visitor.projectId)) throw new Error("hide: not a project id");
@@ -439,7 +512,9 @@ export async function hideHeatmaps(
 				asked(heatmapDays(visitor.projectId, run)),
 				asked(heatmapsShared(visitor.projectId, run)),
 			]);
-			for (const row of days.rows) found.push({ day: epochDay(row.day), n: Number(row.n ?? 0) });
+			for (const row of days.rows) {
+				found.push({ day: epochDay(row.day), n: Number(row.n ?? 0), latest: epochMs(row.latest) });
+			}
 			// Cut short, which of them are shared is not known: all left to the batch.
 			if (others.rows.length >= ANSWER_ROWS) for (const id of ids) shared.add(id);
 			for (const row of others.rows) shared.add(String(row.distinct_id));
@@ -458,6 +533,7 @@ export async function hideHeatmaps(
 			{ ids: own, keys: [] },
 			deps,
 			allowance,
+			arrivedBy,
 		);
 		return shared.size > 0 && "delete_files" in hidden
 			? { ...hidden, shared_ids: shared.size }
@@ -479,12 +555,15 @@ export async function hideHeatmaps(
  * leaves the others hidden. Returns what happened per table, in counts, for
  * every table but those left out: a parked product's, and any R2 SQL says
  * is not there. With `visitor`, their heatmap points too (`hideHeatmaps`).
+ * With `arrivedBy`, what the erasure reaches, a day holding anything of
+ * theirs that arrived later is left whole to the batch: the second hiding's.
  */
 export async function hideFromTables(
 	personIds: readonly string[],
 	deps: HideDeps,
 	allowance: Allowance = new Allowance(HIDING_SUBREQUESTS),
 	visitor?: Visitor,
+	arrivedBy?: number,
 ): Promise<Record<string, Hidden>> {
 	const ids = [...new Set(personIds.map((id) => id.toLowerCase()))].sort();
 	// Written into SQL below: nothing but ids of the shape this code makes.
@@ -499,7 +578,9 @@ export async function hideFromTables(
 	const tables = TABLES.filter((target) => !deps.absent?.has(target.table));
 	// Beside the rest, on its own: it never throws.
 	const heatmaps =
-		visitor && !deps.absent?.has(HEATMAPS_TABLE) ? hideHeatmaps(visitor, deps, allowance) : null;
+		visitor && !deps.absent?.has(HEATMAPS_TABLE)
+			? hideHeatmaps(visitor, deps, allowance, arrivedBy)
+			: null;
 	const located = await locate(ids, deps.engine, allowance, tables);
 	const results = await Promise.all(
 		tables
@@ -510,7 +591,10 @@ export async function hideFromTables(
 			.map(async ({ target, found }) => {
 				if (!Array.isArray(found)) return [target.table, found] as const;
 				try {
-					return [target.table, await hideIn(target, found, values, deps, allowance)] as const;
+					return [
+						target.table,
+						await hideIn(target, found, values, deps, allowance, arrivedBy),
+					] as const;
 				} catch (error) {
 					return [target.table, { error: scrub(error) }] as const;
 				}
@@ -634,18 +718,26 @@ const BLOCKS_A_DELETE = 1_000;
 /**
  * The statement that finds a page of these people's blocks, after `after`.
  * Reckoned for the run's size with the longest key R2 keeps, 1,024 bytes,
- * every one of its characters a quote doubled.
+ * every one of its characters a quote doubled. With `arrivedBy`, those
+ * that arrived by what their erasure reaches alone.
  */
-function blocksQuery(ids: readonly string[], after: string | null): string {
+function blocksQuery(ids: readonly string[], after: string | null, arrivedBy?: number): string {
 	return (
 		`SELECT block_key, min(__ingest_ts) AS first, max(__ingest_ts) AS last, count(*) AS n ` +
 		`FROM ${EVENTS_NAMESPACE}.${RECORDINGS_TABLE} ` +
 		`WHERE person_id IN (${ids.map((id) => `'${id}'`).join(", ")}) AND block_key IS NOT NULL` +
+		(arrivedBy === undefined ? "" : ` AND __ingest_ts <= ${timestamp(new Date(arrivedBy))}`) +
 		(after === null ? "" : ` AND block_key > '${after.replaceAll("'", "''")}'`) +
 		` GROUP BY block_key ORDER BY block_key LIMIT ${BLOCKS_PAGE}`
 	);
 }
 const LONGEST_KEY = "'".repeat(1_024);
+
+/** The days these blocks' console lines arrived in: the blocks' keys as SQL literals. */
+const linesOfBlocks = (quoted: readonly string[]): string =>
+	`SELECT date_trunc('day', __ingest_ts) AS day, count(*) AS n ` +
+	`FROM ${EVENTS_NAMESPACE}.${CONSOLE_LOGS_TABLE} ` +
+	`WHERE block_key IN (${quoted.join(", ")}) GROUP BY date_trunc('day', __ingest_ts)`;
 
 /**
  * A person's recordings: each block's key, and the days its rows arrived;
@@ -656,6 +748,7 @@ async function recordingBlocks(
 	ids: readonly string[],
 	engine: QueryEngine,
 	allowance: Allowance,
+	arrivedBy?: number,
 ): Promise<{ keys: string[]; days: number[]; rows: number; complete: boolean }> {
 	const keys: string[] = [];
 	const days = new Set<number>();
@@ -666,12 +759,12 @@ async function recordingBlocks(
 		rows: seen,
 		complete,
 	});
-	for (const run of statementRuns(ids, (r) => blocksQuery(r, LONGEST_KEY))) {
+	for (const run of statementRuns(ids, (r) => blocksQuery(r, LONGEST_KEY, arrivedBy))) {
 		let after: string | null = null;
 		for (;;) {
 			if (!allowance.take(1)) return found(false);
 			const { rows } = await engine.run({
-				sql: blocksQuery(run, after),
+				sql: blocksQuery(run, after, arrivedBy),
 				reads: ["block_key", "__ingest_ts"],
 				tables: [],
 				source: "raw",
@@ -706,16 +799,27 @@ export interface ErasedRecordings {
  * way leaves the rows to be found again, by the second hiding, and nothing
  * hides a row whose block is still in R2 — so where the allowance stops the
  * search for blocks before the last, nothing is done, for the next look.
+ *
+ * With `arrivedBy`, what the erasure reaches: the blocks that arrived by it
+ * alone, and their rows and lines hidden by those blocks' keys, not by the
+ * person's id, which would hide what the same visitor, back since as a new
+ * person, recorded on the same days.
  */
 export async function eraseRecordings(
 	personIds: readonly string[],
 	deps: HideDeps & { deleteBlocks(keys: string[]): Promise<void> },
 	allowance: Allowance = new Allowance(HIDING_SUBREQUESTS),
+	arrivedBy?: number,
 ): Promise<ErasedRecordings> {
 	const ids = [...new Set(personIds.map((id) => id.toLowerCase()))].sort();
 	if (ids.length === 0 || !ids.every((id) => UUID.test(id)))
 		throw new Error("hide: person ids must be UUIDs");
-	const { keys, days, rows, complete } = await recordingBlocks(ids, deps.engine, allowance);
+	const { keys, days, rows, complete } = await recordingBlocks(
+		ids,
+		deps.engine,
+		allowance,
+		arrivedBy,
+	);
 	const later = (why: string): ErasedRecordings => ({
 		blocks_deleted: 0,
 		hidden: { error: why },
@@ -730,6 +834,46 @@ export async function eraseRecordings(
 		if (!allowance.take(Math.ceil(keys.length / BLOCKS_A_DELETE)))
 			return later("not deleted: past what this invocation spends; the next look does it");
 		await deps.deleteBlocks(keys);
+	}
+	if (arrivedBy !== undefined) {
+		const nothing: Hidden = { rows: 0, partitions: 0, delete_files: 0 };
+		const blocks = { ids: keys, keys: [] };
+		const byBlock = (table: string): Target => ({
+			table,
+			columns: [{ column: "block_key", by: "ids" }],
+		});
+		const hidden =
+			keys.length === 0
+				? nothing
+				: await hideIn(
+						byBlock(RECORDINGS_TABLE),
+						days.map((day) => ({ day, n: 0 })),
+						blocks,
+						deps,
+						allowance,
+					);
+		const console_logs = await hideLines(async () => {
+			if (keys.length === 0) return nothing;
+			const found: Found = [];
+			for (const run of statementRuns(keys.map(literal), linesOfBlocks)) {
+				if (!allowance.take(1))
+					return { error: "not looked for: past what this invocation spends" };
+				const answer = await deps.engine.run({
+					sql: linesOfBlocks(run),
+					reads: ["__ingest_ts"],
+					tables: [],
+					source: "raw",
+				});
+				for (const row of answer.rows)
+					found.push({ day: epochDay(row.day), n: Number(row.n ?? 0) });
+			}
+			return hideIn(byBlock(CONSOLE_LOGS_TABLE), found, blocks, deps, allowance);
+		});
+		return {
+			blocks_deleted: keys.length,
+			hidden: "rows" in hidden ? { ...hidden, rows } : hidden,
+			...(console_logs ? { console_logs } : {}),
+		};
 	}
 	const values = { ids, keys: [] };
 	const hidden = await hideIn(

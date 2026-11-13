@@ -147,11 +147,15 @@ export interface ErasureOptions {
 	 * `hideFromTables` with the deployment's R2 SQL, catalog and bucket,
 	 * within the invocation's `Allowance`. With `visitor`, the project and the
 	 * person's distinct ids, their heatmap points too, which hold no person id.
+	 * With `arrivedBy`, what the erasure reaches (`queue.ts`), as the second
+	 * hiding gives it: what arrived later is the same visitor's, back as a new
+	 * person, and is left as it is.
 	 */
 	hide?: (
 		personIds: string[],
 		allowance?: Allowance,
 		visitor?: Visitor,
+		arrivedBy?: number,
 	) => Promise<Record<string, Hidden>>;
 	/**
 	 * The hours the person's events arrived in, found while the events table
@@ -163,9 +167,14 @@ export interface ErasureOptions {
 	recount?: (hours: number[]) => Promise<void>;
 	/**
 	 * Erases every recording these person ids made: the blocks deleted, then
-	 * the rows hidden (`eraseRecordings`), within the invocation's `Allowance`.
+	 * the rows hidden (`eraseRecordings`), within the invocation's `Allowance`;
+	 * with `arrivedBy`, those that arrived by what the erasure reaches alone.
 	 */
-	recordings?: (personIds: string[], allowance?: Allowance) => Promise<ErasedRecordings>;
+	recordings?: (
+		personIds: string[],
+		allowance?: Allowance,
+		arrivedBy?: number,
+	) => Promise<ErasedRecordings>;
 	/**
 	 * Forgets the person in the project's error tracking, by every distinct id
 	 * of theirs, the anonymous ids its Worker spans name them by among them:
@@ -211,6 +220,9 @@ export interface ErasureOptions {
  * Pipelines when it ran: once they have landed (`IN_FLIGHT_MS`).
  */
 export const REHIDE_AFTER_MS = IN_FLIGHT_MS;
+
+/** How long a batch's report spends on its last looks for recordings, in all: well inside what the batch waits. */
+const LAST_LOOKS_MS = 4 * 60_000;
 
 /** What was erased, and what `scripts/erase.py` should erase next. */
 export interface Erasure {
@@ -643,7 +655,9 @@ function isCursor(value: unknown): value is ErasureCursor {
 
 /**
  * A page of the person ids the batch claimed: `{"batch", "after"}`, `after`
- * the `next` of the page before or null for the first. Answers the ids, and
+ * the `next` of the page before or null for the first. Answers the ids,
+ * whose request each is (`requests`, in their order: the batch erases each
+ * request's by what that request reaches, the claim's `arrived_by`), and
  * `next`, null once they are all handed over.
  */
 async function batchPage(request: Request, queue: DurableObjectStub<ErasureDO>): Promise<Response> {
@@ -661,7 +675,7 @@ async function batchPage(request: Request, queue: DurableObjectStub<ErasureDO>):
 		return json({ error: "`after` must be the `next` of the page before, or null" }, 400);
 	}
 	const page = await queue.batchIds(batch, after ?? null);
-	return json({ person_ids: page.values, next: page.next });
+	return json({ person_ids: page.values, requests: page.requests, next: page.next });
 }
 
 /** Finding the hours never fails an erasure either; without them, nothing is counted again. */
@@ -700,10 +714,11 @@ async function recordingsSafely(
 	options: Pick<ErasureOptions, "recordings">,
 	personIds: string[],
 	allowance: Allowance,
+	arrivedBy?: number,
 ): Promise<ErasedRecordings | { error: string } | null> {
 	if (!options.recordings || personIds.length === 0) return null;
 	try {
-		return await options.recordings(personIds, allowance);
+		return await options.recordings(personIds, allowance, arrivedBy);
 	} catch (error) {
 		console.error(
 			"erased person's recordings not deleted",
@@ -804,9 +819,10 @@ async function hideSafely(
 	personIds: string[],
 	allowance: Allowance,
 	visitor?: Visitor,
+	arrivedBy?: number,
 ): Promise<Record<string, Hidden>> {
 	try {
-		return await hide(personIds, allowance, visitor);
+		return await hide(personIds, allowance, visitor, arrivedBy);
 	} catch (error) {
 		console.error("erasure not hidden", error instanceof Error ? error.name : "error");
 		return { tables: { error: "not hidden; the batch still erases them" } };
@@ -819,7 +835,9 @@ async function hideSafely(
  * hidden once more, `REHIDES_PER_TICK` at most, the rest at the next. Each
  * request's ids are read a page at a time, then hidden at once, as the
  * route hid them; all share the pass's `Allowance`. From the hourly cron.
- * Returns how many it hid.
+ * Returns how many it hid. Only what the request reaches (`arrivedBy`): by
+ * now the same visitor may be back, a new person under the same id, and
+ * what they have sent since is neither hidden nor deleted.
  */
 export async function rehideTick(
 	env: Pick<ErasureEnv, "ERASURE_QUEUE">,
@@ -831,15 +849,17 @@ export async function rehideTick(
 	if (!ERASURE_QUEUE) return 0;
 	const queue = ERASURE_QUEUE.get(ERASURE_QUEUE.idFromName(ERASURE_QUEUE_NAME));
 	const due = await queue.dueForRehide(now, REHIDE_AFTER_MS);
+	const reach = await queue.arrivedByOf(due);
 	const allowance = new Allowance(HIDING_SUBREQUESTS);
 	for (const request of due) {
 		const personIds = await all((after) => queue.idsOf([request], after));
-		if (personIds.length === 0) continue;
+		const by = reach[request];
+		if (personIds.length === 0 || by === undefined) continue;
 		// The events hidden the first time are gone from view, so this finds
 		// only those that landed since: their hours join the request's.
 		const hours = await arrivalsSafely(options, personIds.map(personKeyFor));
 		// Recordings whose rows landed since, or that the first pass missed.
-		const recordings = await recordingsSafely(options, personIds, allowance);
+		const recordings = await recordingsSafely(options, personIds, allowance, by);
 		// Whose it is, for their heatmap points that landed since: a request made
 		// before the queue kept either has none, and its points wait for the batch.
 		const projectId = await queue.projectOf(request);
@@ -849,6 +869,7 @@ export async function rehideTick(
 			personIds,
 			allowance,
 			projectId !== null && distinctIds.length > 0 ? { projectId, distinctIds } : undefined,
+			by,
 		);
 		if (hours.length > 0) {
 			await addHours(queue, request, hours);
@@ -884,17 +905,39 @@ async function finish(
 	}
 	const requests = [...new Set(ids as string[])];
 	// A last look for their recordings, before the requests forget who they
-	// were: blocks a session was still writing after the second hiding. A page
-	// of the requests' ids at once, whoever's they are, sharing one allowance:
-	// a look a request was two statements of each, minutes for a batch of
-	// hundreds and past what the batch waits for its answer, so that none of
-	// its erasures was ever recorded done.
+	// were: blocks that landed after the second hiding. A page of ids at once,
+	// sharing one allowance, for the requests asked for in the same in-flight
+	// window: a look a request was two statements of each, minutes for a batch
+	// of hundreds and past what the batch waits for its answer, so that none of
+	// its erasures was ever recorded done. Each look reaches no later than its
+	// window's start, which every request in it was asked for before and none
+	// reaches short of (`arrivedBy`): what the same visitor recorded since,
+	// back as a new person, is left. And no longer than `LAST_LOOKS_MS` in
+	// all: requests asked for over days are as many looks, and the rest of a
+	// batch's are done without one rather than not done.
 	if (options.recordings) {
 		const allowance = new Allowance(HIDING_SUBREQUESTS);
-		for await (const personIds of pages((after) => queue.idsOf(requests, after))) {
-			const recordings = await recordingsSafely(options, personIds, allowance);
-			if (recordings) console.log(`erased recordings checked ${JSON.stringify({ recordings })}`);
+		const reach = await queue.arrivedByOf(requests);
+		const looks = new Map<number, string[]>();
+		for (const request of requests) {
+			const by = reach[request];
+			if (by === undefined) continue;
+			const window = Math.floor(by / IN_FLIGHT_MS) * IN_FLIGHT_MS;
+			looks.set(window, [...(looks.get(window) ?? []), request]);
 		}
+		const until = Date.now() + LAST_LOOKS_MS;
+		let unlooked = 0;
+		for (const [by, asked] of [...looks].sort((a, b) => a[0] - b[0])) {
+			if (Date.now() >= until) {
+				unlooked += asked.length;
+				continue;
+			}
+			for await (const personIds of pages((after) => queue.idsOf(asked, after))) {
+				const recordings = await recordingsSafely(options, personIds, allowance, by);
+				if (recordings) console.log(`erased recordings checked ${JSON.stringify({ recordings })}`);
+			}
+		}
+		if (unlooked > 0) console.warn(`erased recordings not checked for ${unlooked} erasures`);
 	}
 	// Their hours, before the requests forget them: the batch has just taken
 	// their events out of the files, and the count table counts them again.

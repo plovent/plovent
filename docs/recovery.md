@@ -30,11 +30,12 @@ rows, files and recordings come back.
   Once the daily job reports an erasure done, the queue keeps not who it
   was but their tombstones: a SHA-256, over a salt of the queue's own, of
   each person id it erased by and of the rollup's and heatmaps' keys made
-  from one, with when the erasure was done. `--reapply` reads them and
+  from one, with what the erasure reached: what arrived by ten minutes
+  after it was asked for (API.md §7.4). `--reapply` reads them and
   deletes, from every table erasure reaches — events, the rollup, firsts,
   revenue, `persons`, overrides, distinct ids, heatmaps, recordings' rows
   and console lines — each row whose own hash is one of them and that
-  arrived before its erasure was done, then rewrites the files, as an
+  arrived by then, as the daily job deleted them, then rewrites the files, as an
   erasure does. A visitor who came back since, a new person under the same
   id, keeps their rows. It says what it found, table by table; where
   nothing was restored it finds nothing, and run twice it finds nothing

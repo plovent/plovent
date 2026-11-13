@@ -198,7 +198,22 @@ describe("a request's lists", () => {
 			const ids = await all((after) => queue.batchIds(claim.batch, after, limit));
 			expect(ids.values, `limit ${limit}`).toEqual(expected);
 		}
-		expect(await queue.batchIds(crypto.randomUUID())).toEqual({ values: [], next: null });
+		// Each id with whose request it is, for the batch to erase by what that request reaches.
+		const labelled = await queue.batchIds(claim.batch, null, 4);
+		expect(labelled.requests).toEqual(
+			order
+				.flatMap((request) => Array.from({ length: request === a ? 3 : 5 }, () => request))
+				.slice(0, 4),
+		);
+		expect(await queue.arrivedByOf([a, c, crypto.randomUUID()])).toEqual({
+			[a]: NOW + IN_FLIGHT_MS,
+			[c]: NOW + IN_FLIGHT_MS,
+		});
+		expect(await queue.batchIds(crypto.randomUUID())).toEqual({
+			values: [],
+			requests: [],
+			next: null,
+		});
 		// A page ended at a request since done goes on from the next.
 		const first = await queue.batchIds(claim.batch, null, 1);
 		await queue.complete([first.next?.request as string], "{}", LATER);
@@ -332,7 +347,12 @@ describe("the queue's schema", () => {
 		// six hours' lease runs out.
 		expect((await queue.claim(LATER)).requests.map((r) => r.id)).toEqual([outstanding.id]);
 		expect((await queue.claim(NOW + 6 * HOUR + 5 * 60_000)).requests).toEqual([
-			{ id: held.id, requested_at: NOW - HOUR, person_ids: 3 },
+			{
+				id: held.id,
+				requested_at: NOW - HOUR,
+				arrived_by: NOW - HOUR + IN_FLIGHT_MS,
+				person_ids: 3,
+			},
 		]);
 	});
 
@@ -440,7 +460,7 @@ describe("the wipes", () => {
 		expect([...wipes.values()].every((n) => n === 1)).toBe(true);
 		expect(await wiping(counted)).toEqual([]);
 		expect((await counted.claim(LATER)).requests).toEqual([
-			{ id, requested_at: NOW, person_ids: 2_501 },
+			{ id, requested_at: NOW, arrived_by: NOW + IN_FLIGHT_MS, person_ids: 2_501 },
 		]);
 	});
 
@@ -485,7 +505,7 @@ describe("the wipes", () => {
 		const { wipes } = await seen();
 		expect(Object.fromEntries(wipes)).toEqual(Object.fromEntries(people(3).map((p) => [p, 2])));
 		expect((await counted.claim(LATER)).requests).toEqual([
-			{ id, requested_at: NOW, person_ids: 3 },
+			{ id, requested_at: NOW, arrived_by: NOW + IN_FLIGHT_MS, person_ids: 3 },
 		]);
 	});
 
@@ -537,7 +557,9 @@ describe("tombstones", () => {
 		expect(kept.salt).toMatch(/^[0-9a-f]{64}$/);
 		const expected = people(2).flatMap((id) => tombstoneHashes(kept.salt as string, id));
 		expect(kept.tombstones.map((one) => one.hash).sort()).toEqual([...expected].sort());
-		expect(new Set(kept.tombstones.map((one) => one.at))).toEqual(new Set([at]));
+		// With what the erasure reached, not when it was done: what arrived by the in-flight
+		// window after it was asked for, the one time the batch and `--reapply` both delete by.
+		expect(new Set(kept.tombstones.map((one) => one.at))).toEqual(new Set([NOW + IN_FLIGHT_MS]));
 		expect(kept.next).toBeNull();
 		// Nothing of anyone: no id, key or distinct id, in what is kept or handed over.
 		const text = JSON.stringify(kept);
@@ -564,7 +586,7 @@ describe("tombstones", () => {
 		const both = await page(null, at);
 		expect(both.salt).toBe(kept.salt);
 		expect(both.tombstones).toHaveLength(9);
-		expect(both.tombstones.at(-1)).toMatchObject({ at: at + 1 });
+		expect(both.tombstones.every((one) => one.at === NOW + IN_FLIGHT_MS)).toBe(true);
 	});
 
 	it("are handed over a page at a time, in the order they lapse, and not once they have", async () => {
@@ -575,8 +597,10 @@ describe("tombstones", () => {
 		await queue.complete([second], "{}", at + HOUR, 30 * DAY);
 		const all: TombstonePage["tombstones"] = [];
 		let pages = 0;
+		let salt = "";
 		for (let after: TombstonePage["next"] = null; ;) {
 			const one = await page(after, at, 50);
+			salt = one.salt ?? salt;
 			pages++;
 			all.push(...one.tombstones);
 			if (one.next === null) break;
@@ -586,11 +610,12 @@ describe("tombstones", () => {
 		expect(all).toHaveLength(210);
 		expect(new Set(all.map((one) => one.hash)).size).toBe(210);
 		// The first erasure's, which lapse first, come first.
-		expect(all.slice(0, 120).every((one) => one.at === at)).toBe(true);
+		const firsts = new Set(people(40).flatMap((id) => tombstoneHashes(salt, id)));
+		expect(all.slice(0, 120).every((one) => firsts.has(one.hash))).toBe(true);
 		// Past its days a tombstone is handed to nobody, pruned yet or not: it matches nothing.
 		const later = await page(null, at + 8 * DAY);
 		expect(later.tombstones).toHaveLength(90);
-		expect(later.tombstones.every((one) => one.at === at + HOUR)).toBe(true);
+		expect(later.tombstones.some((one) => firsts.has(one.hash))).toBe(false);
 		expect((await page(null, at + HOUR + 30 * DAY)).tombstones).toEqual([]);
 	});
 

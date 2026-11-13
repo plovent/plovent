@@ -635,7 +635,10 @@ describe("an erasure past what one row holds", () => {
 			return JSON.parse((await response?.text()) ?? "") as Record<string, unknown>;
 		};
 		const claim = await post("/claim", {});
-		expect(claim.requests).toEqual([{ id, requested_at: NOW, person_ids: IDS }]);
+		// What the batch deletes for it arrived by then: the request and the in-flight wait (`arrivedBy`).
+		expect(claim.requests).toEqual([
+			{ id, requested_at: NOW, arrived_by: NOW + IN_FLIGHT_MS, person_ids: IDS },
+		]);
 		const handed: string[] = [];
 		let after: unknown = null;
 		do {

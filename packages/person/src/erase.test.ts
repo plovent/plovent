@@ -15,7 +15,7 @@ import { personKeyFor } from "@plovent/schema";
 import type { WireEvent } from "@plovent/wire-posthog";
 import { beforeEach, describe, expect, it } from "vitest";
 import { personCell } from "./pool.ts";
-import { erasePerson, erasureStatus, handleErasure, requestErasure } from "./erase.ts";
+import { erasePerson, erasureStatus, handleErasure, rehideTick, requestErasure } from "./erase.ts";
 import { ErasedGate, erasedKey } from "./erased.ts";
 import { type ErasedPage, IN_FLIGHT_MS } from "./queue.ts";
 import { __clearLocalCache, DOPersonResolver } from "./resolver.ts";
@@ -422,7 +422,10 @@ describe("the queue of erasures owed to the tables", () => {
 		expect((await described(user)).home).toBeNull();
 		expect((await status())?.wiping).toEqual([]);
 		const { body: claimed } = await call("/claim", { method: "POST" });
-		expect(claimed.requests).toEqual([{ id, requested_at: clock - IN_FLIGHT_MS, person_ids: 2 }]);
+		// And what it reaches: what arrived by the in-flight window after it was asked for.
+		expect(claimed.requests).toEqual([
+			{ id, requested_at: clock - IN_FLIGHT_MS, arrived_by: clock, person_ids: 2 },
+		]);
 	});
 
 	it("says nothing is owed where no queue is bound", async () => {
@@ -473,7 +476,9 @@ describe("the queue of erasures owed to the tables", () => {
 		expect(await status()).toMatchObject({ pending: 1 });
 		landed();
 		expect(await claimed({ projects: [project] })).toHaveLength(0);
-		expect(await claimed()).toEqual([{ id, requested_at: clock - IN_FLIGHT_MS, person_ids: 1 }]);
+		expect(await claimed()).toEqual([
+			{ id, requested_at: clock - IN_FLIGHT_MS, arrived_by: clock, person_ids: 1 },
+		]);
 	});
 
 	it("gives a failed batch's claim back, for the next run to take at once", async () => {
@@ -553,6 +558,46 @@ describe("an erasure behind the ingest queue", () => {
 		);
 		// No batch takes it before its second wipe.
 		expect((await queue().claim(now + IN_FLIGHT_MS)).requests).toEqual([]);
+	});
+
+	it("leaves the same visitor's new person whole once they are back: nothing after reaches what they sent since", async () => {
+		const HOUR = 3_600_000;
+		const { anon, user } = await identified();
+		const reaches: Array<number | undefined> = [];
+		const hide: NonNullable<Parameters<typeof requestErasure>[2]>["hide"] = async (
+			_ids,
+			_allowance,
+			_visitor,
+			arrivedBy,
+		) => {
+			reaches.push(arrivedBy);
+			return {};
+		};
+		await requestErasure(queueEnv(), user, { now: () => now, hide });
+		// Back an hour on, under the same ids: a new person, with the person id the old one had.
+		__clearLocalCache();
+		const gate = new ErasedGate(queue, () => now + HOUR);
+		expect(
+			await ingestAt(now + HOUR, gate, event("$pageview", anon, { $set: { plan: "new" } })),
+		).toEqual(["$pageview"]);
+		const back = await described(anon);
+		expect(back.person).not.toBeNull();
+		// The second hiding, the batch's claim and its report, each told what the erasure
+		// reaches: what arrived by ten minutes after it was asked for, and nothing they sent since.
+		expect(await rehideTick(queueEnv(), hide, now + 2 * HOUR)).toBe(1);
+		expect(reaches).toEqual([undefined, now + IN_FLIGHT_MS]);
+		const claim = await queue().claim(now + 3 * HOUR);
+		expect(claim.requests.map((request) => request.arrived_by)).toEqual([now + IN_FLIGHT_MS]);
+		expect(
+			await queue().complete(
+				claim.requests.map((request) => request.id),
+				"{}",
+				now + 3 * HOUR,
+			),
+		).toBe(1);
+		// And nothing wipes their cell again: not the queue's alarm, nor the request's being done.
+		await runDurableObjectAlarm(queue());
+		expect(await described(anon)).toEqual(back);
 	});
 
 	it("marks nothing, and wipes once, where capture isn't behind a queue", async () => {

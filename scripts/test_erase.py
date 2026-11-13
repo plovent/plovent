@@ -35,7 +35,12 @@ than it claimed has nobody erased and nothing reported, and a run that fails
 gives its claim back for the next. A deployment that never made a parked
 product's tables, as the test deployment never made `person_distinct_ids`
 or `person_event_revenue`, has the rest erased and reported, and a run for
-some projects claims theirs alone. And a restore: the tables put back as
+some projects claims theirs alone. An erasure reaches what arrived by the
+moment it was asked for and the in-flight window after: the same visitor
+back before the job runs, a new person under the same id, keeps what they
+sent since, in every table, and a merge since is theirs too; and rows of one
+request still landing as the job runs keep that request for the next run
+and no other's. And a restore: the tables put back as
 they were before an erasure that has since been done, and `--reapply`, by
 the tombstones the queue kept of it, hashes alone, takes the erased people's
 rows out again, recordings' rows and heatmap points among them, leaves
@@ -71,6 +76,8 @@ BOB_ANON = erase.person_id_for("p", "anon-9")
 ERASED = [ALICE, ANON, ANON2]
 KEY = {person: erase.person_key(person) for person in [ALICE, ANON, ANON2, BOB, BOB_ANON]}
 DAY1, DAY2 = "2026-09-20", "2026-09-21"
+# Reaching whatever there is: an erasure by hand, with no request to bound it.
+FOREVER = dt.datetime(2100, 1, 1, tzinfo=dt.UTC).replace(tzinfo=None)
 
 # (event_id, person, event, day, hour)
 EVENTS = [
@@ -346,6 +353,9 @@ class Queue(http.server.BaseHTTPRequestHandler):
     """
 
     requests: ClassVar[dict[str, list[str]]] = {}
+    # What each request reaches, epoch ms (`arrived_by`): everything there is, unless said.
+    reaches: ClassVar[dict[str, int]] = {}
+    forever = 4_102_444_800_000
     calls: ClassVar[list[tuple[str, dict]]] = []
     page = 10_000
     # A queue that ends its pages early: fewer ids than it claimed.
@@ -364,7 +374,12 @@ class Queue(http.server.BaseHTTPRequestHandler):
             return {
                 "batch": "batch-1",
                 "requests": [
-                    {"id": request, "requested_at": 0, "person_ids": len(ids)}
+                    {
+                        "id": request,
+                        "requested_at": 0,
+                        "arrived_by": Queue.reaches.get(request, Queue.forever),
+                        "person_ids": len(ids),
+                    }
                     for request, ids in Queue.requests.items()
                 ],
             }
@@ -377,6 +392,7 @@ class Queue(http.server.BaseHTTPRequestHandler):
             full = len(chunk) == Queue.page and not Queue.short
             return {
                 "person_ids": [person for _, person in chunk],
+                "requests": [request for request, _ in chunk],
                 "next": {"request": chunk[-1][0], "value": chunk[-1][1]} if full else None,
             }
         if path.endswith("/release"):
@@ -434,7 +450,7 @@ def main() -> int:
         )
         check(
             "follows every merge into the person",
-            erase.merged_into(spark, NS, [ALICE]),
+            sorted(erase.merged_into(spark, NS, {ALICE: ("", FOREVER)})),
             sorted(ERASED),
         )
         code, report = erase.erase(spark, NS, [ALICE], dry_run=True)
@@ -680,9 +696,161 @@ def main() -> int:
         Queue.done_fails_at = None
         erase.DONE_CHUNK = chunk
 
+        # An erasure, and the same visitor back before the job runs: under the
+        # same distinct id they are a new person with the same person id. What
+        # the erasure reaches is what arrived by ten minutes after it was asked
+        # for, here the afternoon of the fixture's last day; what they sent
+        # after is theirs, in every table, and so is a merge made since.
+        fill("copy-on-write", spark)
+        back = f"{DAY2} 16:00:00"
+        # The Worker's hiding, as the request made it: of what was there then.
+        hide(spark, NS, "events", "person_id", ERASED)
+        insert(spark, NS, "events", [event_row("e-back", ANON, "$pageview", DAY2, 16)])
+        check(
+            "what lands after the request's own hiding is not hidden by it",
+            spark.sql(
+                f"SELECT event_id FROM r2.{NS}.events WHERE person_id IN ('{ALICE}', '{ANON}', '{ANON2}')"
+            ).collect()[0][0],
+            "e-back",
+        )
+        insert(spark, NS, "person_event_first", [event_row("e-back", ANON, "$pageview", DAY2, 16)])
+        insert(
+            spark,
+            NS,
+            "person_event_daily",
+            [
+                {
+                    "__ingest_ts": back,
+                    "project_id": "p",
+                    "day": f"{DAY2} 00:00:00",
+                    "person_key": KEY[ANON],
+                    "event": "$pageview",
+                    "events": 1,
+                    "first_ts": back,
+                    "last_ts": back,
+                    "slice": back,
+                }
+            ],
+        )
+        insert(
+            spark,
+            NS,
+            "persons",
+            [
+                {
+                    "__ingest_ts": back,
+                    "project_id": "p",
+                    "id": ANON,
+                    "key": KEY[ANON],
+                    "created_at": back,
+                    "properties": "{}",
+                    "version": 1,
+                }
+            ],
+        )
+        insert(
+            spark,
+            NS,
+            "person_distinct_ids",
+            [
+                {
+                    "__ingest_ts": back,
+                    "project_id": "p",
+                    "distinct_id": "anon-1",
+                    "person_id": ANON,
+                    "person_key": KEY[ANON],
+                    "version": 0,
+                }
+            ],
+        )
+        # Bob's own visitor merged, since, into whoever now has Alice's id: not into her.
+        insert(
+            spark,
+            NS,
+            "person_overrides",
+            [
+                {
+                    "__ingest_ts": back,
+                    "project_id": "p",
+                    "distinct_id": "anon-9",
+                    "from_person_id": BOB_ANON,
+                    "person_id": ALICE,
+                    "from_person_key": KEY[BOB_ANON],
+                    "person_key": KEY[ALICE],
+                    "version": 2,
+                    "created_at": back,
+                }
+            ],
+        )
+        insert(spark, NS, "heatmaps", [heatmap_row("p", "anon-1", DAY2, 16)])
+        insert(spark, NS, "session_replay_events", [recording_row("s-back", ANON, "k9", DAY2, 16)])
+        insert(spark, NS, "console_logs", [console_row("s-back", ANON, "k9", DAY2, 16)])
+        reached = dt.datetime(2026, 9, 21, 14, 10, tzinfo=dt.UTC)
+        Queue.requests = {"request-1": [ALICE]}
+        Queue.reaches = {"request-1": int(reached.timestamp() * 1000)}
+        Queue.calls = []
+        sys.argv = argv
+        check("an erasure whose visitor has come back since", erase.main(), 0)
+        path, done = Queue.calls[-1]
+        check(
+            "is done: what they sent since holds nothing up",
+            (path, done["ids"]),
+            ("/_plovent/erase/done", ["request-1"]),
+        )
+        since = expected_after()
+        for table, theirs in (
+            ("events", ANON),
+            ("person_event_daily", KEY[ANON]),
+            ("person_event_first", ANON),
+            ("persons", ANON),
+            ("person_distinct_ids", f"anon-1>{ANON}"),
+            ("person_overrides", f"{BOB_ANON}>{ALICE}"),
+            ("heatmaps", "p/anon-1"),
+        ):
+            since[table] = sorted([*since[table], theirs])
+        check(
+            "what arrived by it gone from every table, and what they sent since, and a merge since, kept",
+            everyone(spark),
+            since,
+        )
+        check(
+            "their new recording not counted among those the Worker has still to delete",
+            (recordings(spark), done["report"]["recordings_left"]),
+            ([["k1", "k2", "k3", "k9"], ["k1", "k2", "k3", "k9"]], 4),
+        )
+        Queue.reaches = {}
+
+        # Two requests, and a row of the second's that Pipelines took in time and
+        # committed only as this run was deleting: the second keeps its request
+        # for the next run, and the first is done all the same.
+        fill("copy-on-write", spark)
+        Queue.requests = {"request-1": [ALICE], "request-2": [BOB]}
+        Queue.calls = []
+        rewrite = erase.rewrite_hidden
+        landed: list[str] = []
+
+        def landing(session_, namespace, table):
+            if table == "events" and not landed:
+                landed.append(table)
+                insert(spark, NS, "events", [event_row("e-late", BOB, "$pageview", DAY2, 10)])
+            return rewrite(session_, namespace, table)
+
+        erase.rewrite_hidden = landing
+        check("a run that leaves one request's rows in the files fails", erase.main(), 1)
+        erase.rewrite_hidden = rewrite
+        check(
+            "having reported the other done, and given the one with rows left back",
+            [(path.rsplit("/", 1)[1], body.get("ids")) for path, body in Queue.calls],
+            [("claim", None), ("ids", None), ("done", ["request-1"]), ("release", None)],
+        )
+        check("the row that landed late left for it", everyone(spark)["events"], [BOB])
+        Queue.requests = {"request-2": [BOB]}
+        check("which the next run takes, and finishes", erase.main(), 0)
+        check("leaving nobody's", everyone(spark)["events"], [])
+
         # A restore past an erasure that was done. The queue forgot whom it
         # erased; it kept their tombstones, a hash of each id and of the two keys
-        # made from one, with when the erasure was done: after the fixture's days.
+        # made from one, with what the erasure reached: past the fixture's days.
         done_at = dt.datetime(2026, 9, 22, 3, 20, tzinfo=dt.UTC)
         Queue.tombstones = [
             {"hash": erase.tombstone_hash(Queue.salt, value), "at": int(done_at.timestamp() * 1000)}

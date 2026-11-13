@@ -189,6 +189,53 @@ describe("hideFromTables", () => {
 		expect((await deletesIn("person_distinct_ids")).map((d) => d.ids)).toEqual([[3], [3]]);
 	});
 
+	it("leaves whole to the batch a day holding what arrived after the erasure reaches: the same visitor's, back", async () => {
+		const reaches = Date.parse("2026-09-23T12:10:00.000Z");
+		const at = (date: string, n: number, latest: string) => ({ ...day(date, n), latest });
+		const engine = new FakeEngine({
+			// The day before, theirs alone; the day of the erasure, with what they sent once back.
+			events: [
+				at("2026-09-22", 40, "2026-09-22T23:59:59.000000Z"),
+				at("2026-09-23", 9, "2026-09-23T15:30:00.250000Z"),
+			],
+			// Reached to the millisecond: arrived by it, and hidden.
+			persons: [at("2026-09-23", 1, "2026-09-23T12:10:00.000999Z")],
+			// The same day's rollup, its latest hour begun after: left.
+			person_event_daily: [at("2026-09-23", 4, "2026-09-23T15:00:00.000000Z")],
+		});
+		const hidden = await hideFromTables(
+			[ALICE],
+			{ engine, catalog, store },
+			undefined,
+			undefined,
+			reaches,
+		);
+		expect(hidden.events).toEqual({
+			rows: 40,
+			partitions: 1,
+			delete_files: 1,
+			newer_partitions: 1,
+		});
+		expect((await deletesIn("events")).map((d) => d.day)).toEqual([20718]);
+		expect(hidden.persons).toEqual({ rows: 1, partitions: 1, delete_files: 1 });
+		expect(hidden.person_event_daily).toEqual({
+			rows: 0,
+			partitions: 0,
+			delete_files: 0,
+			newer_partitions: 1,
+		});
+		expect(await deletesIn("person_event_daily")).toEqual([]);
+		// Each table asked when its rows' data arrived: its events' own arrival for what is made of them.
+		const [sql] = engine.asked;
+		expect(sql).toContain("max(__ingest_ts) AS latest FROM plovent.events");
+		expect(sql).toContain("max(slice) AS latest FROM plovent.person_event_daily");
+		expect(sql).toContain("max(ingested_at) AS latest FROM plovent.person_event_first");
+		expect(sql).toContain("max(ingested_at) AS latest FROM plovent.person_event_revenue");
+		// Without it, the first hiding's: every day, as nothing can have arrived after yet.
+		const first = await hideFromTables([ALICE], { engine, catalog, store });
+		expect(first.events).toEqual({ rows: 49, partitions: 2, delete_files: 2 });
+	});
+
 	it("asks every table in one query, each by the id it keeps", async () => {
 		const engine = new FakeEngine({});
 		await hideFromTables([ALICE, MERGED], { engine, catalog, store });
@@ -300,7 +347,10 @@ describe("hideFromTables", () => {
 
 describe("heatmaps' points, hidden", () => {
 	/** Basin SQL as the heatmaps' step sees it: the project's days, and the ids another project shares. */
-	const heatmapsEngine = (days: Array<{ day: string; n: number }>, shared: string[] = []) => {
+	const heatmapsEngine = (
+		days: Array<{ day: string; n: number; latest?: string }>,
+		shared: string[] = [],
+	) => {
 		const asked: string[] = [];
 		const engine: QueryEngine = {
 			run: async (plan) => {
@@ -334,6 +384,23 @@ describe("heatmaps' points, hidden", () => {
 		const file = await text((deletes[0] as { path: string }).path);
 		expect(file).toContain("anon-1");
 		expect(file).toContain("o'brien@example.com");
+	});
+
+	it("leaves the points of a day they were back on, at the second hiding", async () => {
+		const reaches = Date.parse("2026-09-21T12:10:00.000Z");
+		const { engine } = heatmapsEngine([
+			{ ...day("2026-09-20", 6), latest: "2026-09-20T18:00:00.000000Z" },
+			{ ...day("2026-09-21", 3), latest: "2026-09-21T16:00:00.000000Z" },
+		]);
+		expect(
+			await hideHeatmaps(
+				{ projectId: "shop", distinctIds: ["anon-1"] },
+				{ engine, catalog, store },
+				undefined,
+				reaches,
+			),
+		).toEqual({ rows: 6, partitions: 1, delete_files: 1, newer_partitions: 1 });
+		expect((await deletesIn("heatmaps")).map((d) => d.day)).toEqual([20716]);
 	});
 
 	it("leaves an id another project's points share to the batch, which deletes by project", async () => {
@@ -473,20 +540,26 @@ describe("the erasure route, hiding", () => {
 
 	it("says whose the erasure is, for their heatmap points: at once, and at the second hiding", async () => {
 		const visitors: unknown[] = [];
+		const reaches: unknown[] = [];
 		const seeing: NonNullable<Parameters<typeof requestErasure>[2]>["hide"] = async (
 			ids,
 			_allowance,
 			visitor,
+			arrivedBy,
 		) => {
 			visitors.push(visitor);
+			reaches.push(arrivedBy);
 			return hide(ids);
 		};
 		const body = await erase("someone", { hide: seeing });
 		const whose = { projectId: project, distinctIds: ["someone"] };
 		expect(visitors).toEqual([whose]);
 		// Kept by the queue until the tables are done, for the second hiding.
-		expect(await rehideTick(queueEnv(), seeing, clock + REHIDE_AFTER_MS)).toBe(1);
+		expect(await rehideTick(queueEnv(), seeing, clock + 5 * REHIDE_AFTER_MS)).toBe(1);
 		expect(visitors).toEqual([whose, whose]);
+		// The first hiding reaches whatever is there; the second, however late it runs, only what
+		// arrived by the in-flight window after the request: the same visitor may be back by then.
+		expect(reaches).toEqual([undefined, clock + REHIDE_AFTER_MS]);
 
 		const queue = env.ERASURE_QUEUE.get(env.ERASURE_QUEUE.idFromName(queueName));
 		const request = body.request_id as string;
@@ -532,7 +605,8 @@ describe("the erasure route, hiding", () => {
 		expect(kept.tombstones.map((one) => one.hash).sort()).toEqual(
 			ids.flatMap((id) => tombstoneHashes(kept.salt as string, id)).sort(),
 		);
-		expect(kept.tombstones.every((one) => one.at === done)).toBe(true);
+		// Each with what the erasure reached: what arrived by ten minutes after it was asked for.
+		expect(kept.tombstones.every((one) => one.at === clock + REHIDE_AFTER_MS)).toBe(true);
 		// Nothing that names them: no person id, and not the distinct id they were erased by.
 		const text = JSON.stringify(kept);
 		for (const id of [...ids, "someone"]) expect(text).not.toContain(id);
@@ -739,6 +813,63 @@ describe("recordings, hidden", () => {
 		expect((await deletesIn("console_logs")).map((d) => [d.day, d.ids])).toEqual([[20718, [4]]]);
 	});
 
+	it("erases only the recordings that arrived by what the erasure reaches, their rows by block", async () => {
+		const reaches = Date.parse("2026-09-22T12:10:00.000Z");
+		const { asked, engine } = answering([
+			// The one block that arrived by it: what they recorded once back is not asked for.
+			[
+				{
+					block_key: "recordings/30d/p/s1/a",
+					first: "2026-09-22T11:59:00.000000Z",
+					last: "2026-09-22T11:59:00.000000Z",
+					n: 1,
+				},
+			],
+			[day("2026-09-22", 5)],
+		]);
+		const deleted: string[][] = [];
+		const erased = await eraseRecordings(
+			[ALICE],
+			{ engine, catalog, store, deleteBlocks: async (keys) => void deleted.push(keys) },
+			undefined,
+			reaches,
+		);
+		expect(deleted).toEqual([["recordings/30d/p/s1/a"]]);
+		expect(erased).toEqual({
+			blocks_deleted: 1,
+			hidden: { rows: 1, partitions: 1, delete_files: 1 },
+			console_logs: { rows: 5, partitions: 1, delete_files: 1 },
+		});
+		expect(asked[0]).toContain(
+			`WHERE person_id IN ('${ALICE}') AND block_key IS NOT NULL AND __ingest_ts <= TIMESTAMP '2026-09-22 12:10:00.000'`,
+		);
+		expect(asked[1]).toContain(
+			"FROM plovent.console_logs WHERE block_key IN ('recordings/30d/p/s1/a')",
+		);
+		// By the block, in both tables: a delete by their id would hide the same day's
+		// recording of the visitor who came back, a new person under it.
+		expect((await deletesIn("session_replay_events")).map((d) => [d.day, d.ids])).toEqual([
+			[20718, [7]],
+		]);
+		expect((await deletesIn("console_logs")).map((d) => [d.day, d.ids])).toEqual([[20718, [8]]]);
+
+		// Nothing that arrived by it: nothing deleted, nothing hidden, no line looked for.
+		const none = answering([[]]);
+		expect(
+			await eraseRecordings(
+				[ALICE],
+				{ engine: none.engine, catalog, store, deleteBlocks: async () => {} },
+				undefined,
+				reaches,
+			),
+		).toEqual({
+			blocks_deleted: 0,
+			hidden: { rows: 0, partitions: 0, delete_files: 0 },
+			console_logs: { rows: 0, partitions: 0, delete_files: 0 },
+		});
+		expect(none.asked).toHaveLength(1);
+	});
+
 	it("hides nothing while the blocks are still there, so the next try finds them", async () => {
 		const { engine } = answering([
 			[{ block_key: "k", first: "2026-09-21T00:00:00Z", last: "2026-09-21T00:00:00Z", n: 1 }],
@@ -800,14 +931,18 @@ describe("the erasure route, recordings", () => {
 
 	function steps() {
 		const order: string[] = [];
+		/** What each look for recordings was told its erasure reaches. */
+		const reaches: Array<number | undefined> = [];
 		return {
 			order,
+			reaches,
 			hide: async (ids: string[]): Promise<Record<string, Hidden>> => {
 				order.push(`hide ${ids.length}`);
 				return {};
 			},
-			recordings: async (ids: string[]) => {
+			recordings: async (ids: string[], _allowance?: Allowance, arrivedBy?: number) => {
 				order.push(`recordings ${ids.length}`);
+				reaches.push(arrivedBy);
 				return {
 					blocks_deleted: 4,
 					hidden: { rows: 4, partitions: 1, delete_files: 1 },
@@ -897,6 +1032,47 @@ describe("the erasure route, recordings", () => {
 		// One look for the four of them, not one each: a look a request never ended for a purge.
 		expect(order).toEqual([`recordings ${erased.length}`]);
 		expect(done.completed).toBe(4);
+	});
+
+	it("looks, at the second hiding and as the batch reports, only for what each erasure reaches", async () => {
+		const WINDOW = REHIDE_AFTER_MS;
+		const { order, reaches, hide, recordings } = steps();
+		// Two asked for in one in-flight window, and one an hour and some minutes later.
+		const asked = [0, 60_000, 67 * 60_000];
+		const requests: string[] = [];
+		for (const [n, after] of asked.entries()) {
+			const body = await requestErasure(queueEnv(), `person-${n}`, {
+				now: () => clock + after,
+				hide,
+			});
+			requests.push(body.request_id as string);
+		}
+		// The second hiding, a day on: each by what its own request reaches.
+		await rehideTick(queueEnv(), hide, clock + 86_400_000, { recordings });
+		expect(reaches).toEqual(asked.map((after) => clock + after + WINDOW));
+		order.length = 0;
+		reaches.length = 0;
+		const post = (path: string, payload: unknown) =>
+			handleErasure(
+				new Request(`https://example.com/_plovent/erase${path}`, {
+					method: "POST",
+					headers: { authorization: `Bearer ${SECRET}` },
+					body: JSON.stringify(payload),
+				}),
+				queueEnv(),
+				{ now: () => clock + 2 * 86_400_000, recordings },
+			);
+		await post("/claim", {});
+		await post("/done", { ids: requests, report: { people: 3 } });
+		// The batch's last look: one for those asked for in the same window, at its start, which
+		// is after each was asked for and no later than either reaches; and one for the third.
+		expect(order).toHaveLength(2);
+		expect(reaches).toEqual([clock + WINDOW, clock + 70 * 60_000]);
+		for (const [n, after] of asked.entries()) {
+			const by = reaches[n === 2 ? 1 : 0] as number;
+			expect(by).toBeGreaterThan(clock + after);
+			expect(by).toBeLessThanOrEqual(clock + after + WINDOW);
+		}
 	});
 });
 
