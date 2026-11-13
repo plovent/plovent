@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 import { CaptureRefused } from "../cloudflare.ts";
+import { CAPTURE_TAG } from "../install.ts";
 import { domainOf, serveCapture, stopCapture } from "./capture.ts";
 import type { Release, ReleaseStore } from "./release.ts";
 import { ApiError, type Rest } from "./rest.ts";
@@ -47,9 +48,15 @@ function standIn(
 	const calls: string[] = [];
 	const uploads: Record<string, unknown>[] = [];
 	const scripts = new Set<string>(["acme-capture-old"]);
+	/** Each Worker's tags, as its upload set them. */
+	const tags = new Map<string, string[]>();
 	const missing = (path: string) => new ApiError(404, [10007], "not found", path);
 	const api = {
 		accountId: ACCOUNT,
+		get: async (path: string) => {
+			if (path !== "/workers/scripts") throw missing(path);
+			return [...scripts].map((id) => ({ id, tags: tags.get(id) ?? [] }));
+		},
 		find: async (path: string) => {
 			const script = /\/workers\/scripts\/([^/]+)\/settings/u.exec(path)?.[1];
 			return script && scripts.has(script) ? {} : null;
@@ -62,9 +69,15 @@ function standIn(
 		},
 		form: async (method: string, path: string, form: FormData) => {
 			calls.push(`${method} ${path.replace(/\?.*$/u, "")}`);
-			uploads.push(JSON.parse(await (form.get("metadata") as Blob).text()));
+			const metadata = JSON.parse(await (form.get("metadata") as Blob).text()) as {
+				tags?: string[];
+			};
+			uploads.push(metadata);
 			const script = /\/workers\/scripts\/([^/?]+)/u.exec(path)?.[1];
-			if (script) scripts.add(script);
+			if (script) {
+				scripts.add(script);
+				tags.set(script, metadata.tags ?? []);
+			}
 			return {};
 		},
 		zone: async (method: string, path: string, body?: unknown) => {
@@ -104,7 +117,7 @@ function standIn(
 			return null;
 		},
 	} as unknown as Rest;
-	return { api, calls, uploads, scripts, routes };
+	return { api, calls, uploads, scripts, tags, routes };
 }
 
 const serve = (cloudflare: ReturnType<typeof standIn>, domain: string, release = RELEASE) =>
@@ -231,9 +244,31 @@ describe("taking capture off its domains", () => {
 	it("still takes the Worker where the zones can't be read, and nothing where there is none", async () => {
 		const cloudflare = standIn([{ id: "z1", name: "example.com" }], {}, { zoneScopes: false });
 		cloudflare.scripts.add("acme-capture");
+		cloudflare.tags.set("acme-capture", [CAPTURE_TAG]);
 		expect(await stopCapture({ api: cloudflare.api, zones: cloudflare.api.zone }, "acme")).toEqual([
 			"Worker acme-capture",
 		]);
 		expect(await stopCapture({ api: cloudflare.api, zones: undefined }, "acme")).toEqual([]);
+	});
+
+	it("touches no Worker of its capture Worker's name that it didn't make: not served over, not removed", async () => {
+		const cloudflare = standIn([{ id: "z1", name: "example.com" }], {
+			z1: [{ id: "r1", pattern: "example.com/_p/*", script: "acme-capture" }],
+		});
+		// Someone's own Worker, which happens to have the name: it bears no tag of the installer's.
+		cloudflare.scripts.add("acme-capture");
+		await expect(serve(cloudflare, "example.com")).rejects.toMatchObject({ code: "worker-taken" });
+		expect(cloudflare.uploads).toEqual([]);
+		expect(await stopCapture({ api: cloudflare.api, zones: cloudflare.api.zone }, "acme")).toEqual(
+			[],
+		);
+		expect(cloudflare.scripts.has("acme-capture")).toBe(true);
+		expect(cloudflare.routes.z1).toHaveLength(1);
+		expect(cloudflare.calls.filter((call) => call.startsWith("DELETE"))).toEqual([]);
+		// Its own, it serves again and removes: the upload tags it.
+		const own = standIn([{ id: "z1", name: "example.com" }]);
+		await serve(own, "example.com");
+		expect(own.uploads[0]?.tags).toEqual([CAPTURE_TAG]);
+		await expect(serve(own, "example.com")).resolves.toMatchObject({ script: "acme-capture" });
 	});
 });

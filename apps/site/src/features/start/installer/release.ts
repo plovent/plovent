@@ -113,8 +113,14 @@ export function releaseAt(base: string, fetcher: typeof fetch = fetch): ReleaseS
 	};
 }
 
-/** A release's version as it's published: one segment of a URL's path. */
-export const VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
+/**
+ * A release's version as it's published: one segment of a URL's path, and
+ * what a Worker's tag says back unchanged (install.ts's `releaseTag`), so in
+ * lowercase letters, digits, dots and dashes. A version with a capital or an
+ * underscore would read as another once tagged, and its deployments as
+ * behind it for good.
+ */
+export const VERSION = /^[a-z0-9][a-z0-9.-]*$/u;
 
 /**
  * The newest release where releases are published (`RELEASES_URL`): each

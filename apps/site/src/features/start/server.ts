@@ -16,7 +16,9 @@ import {
 	locationNear,
 	nameProblem,
 	type Person,
+	waitlistEntry,
 } from "./journey.ts";
+import type { Asked, Intent, Served } from "./trip.ts";
 
 /** What /start loads: sign-in, or the accounts. */
 export type StartData =
@@ -70,10 +72,12 @@ async function accountFor(accountId: string) {
 }
 
 export const loadAccount = createServerFn({ method: "GET" })
-	.validator((accountId: string) => accountId)
-	.handler(async ({ data: accountId }) => {
-		const { cloudflare, session, account, accounts } = await accountFor(accountId);
+	.validator((input: { accountId: string; served?: string | undefined }) => input)
+	.handler(async ({ data }) => {
+		const { cloudflare, secret, session, account, accounts } = await accountFor(data.accountId);
 		const { getRequest, getRequestUrl } = await import("@tanstack/react-start/server");
+		const { unseal } = await import("./seal.ts");
+		const { servedTo } = await import("./trip.ts");
 		// Cloudflare's edge says where the request came from; absent off Cloudflare.
 		const cf = (
 			getRequest() as Request & {
@@ -100,14 +104,38 @@ export const loadAccount = createServerFn({ method: "GET" })
 				continent: cf?.continent,
 				isEUCountry: cf?.isEUCountry,
 			}),
+			// A deployment's capture just served from a domain, as the callback sealed it for this
+			// person and account (session.ts): what the address says of it otherwise isn't shown.
+			served: servedTo(
+				await unseal<Served>(typeof data.served === "string" ? data.served : undefined, secret),
+				session.person,
+				account.id,
+			),
 		};
 	});
+
+/**
+ * Off to Cloudflare's consent for a run the session's person asked for: the
+ * trip there named theirs, and where to send the browser. Only from here: a
+ * link can begin none (routes/auth/cloudflare/index.ts), as the callback runs
+ * one only for the person who began it.
+ */
+async function consentFor(set: Awaited<ReturnType<typeof sessionFor>>, intent: Intent) {
+	const { tripTo } = await import("./session.ts");
+	const { scopesOf } = await import("./trip.ts");
+	const { getRequestUrl } = await import("@tanstack/react-start/server");
+	return tripTo(set, getRequestUrl().origin, scopesOf(intent), {
+		...intent,
+		by: set.session.person.id,
+	});
+}
 
 export const beginInstall = createServerFn({ method: "POST" })
 	.validator((input: { accountId: string; name: string; location: string }) => input)
 	.handler(async ({ data }) => {
-		const { account } = await accountFor(data.accountId);
-		const name = data.name.trim();
+		const set = await accountFor(data.accountId);
+		const { account } = set;
+		const name = typeof data.name === "string" ? data.name.trim() : "";
 		const problem = nameProblem(name, account);
 		if (problem) return { problem };
 		if (branchOf(account).kind !== "install")
@@ -116,8 +144,24 @@ export const beginInstall = createServerFn({ method: "POST" })
 		// Cloudflare is asked again each time, for what installing takes and to renew it as it
 		// runs: the install starts back from its consent (routes/auth/cloudflare/callback.ts).
 		return {
-			authorize: `/auth/cloudflare?${new URLSearchParams({ account: account.id, name, location })}`,
+			authorize: await consentFor(set, { install: { accountId: account.id, name, location } }),
 		};
+	});
+
+/**
+ * Begins what an account's screens offer besides installing: a stopped
+ * install carried on or what it made removed, a deployment updated or
+ * removed, its capture served from a domain. Cloudflare is asked again each
+ * time, and the run starts back from its consent.
+ */
+export const beginRun = createServerFn({ method: "POST" })
+	.validator((input: Asked) => input)
+	.handler(async ({ data }) => {
+		const set = await sessionFor();
+		const { intentOf } = await import("./trip.ts");
+		const intent = intentOf(data);
+		if ("problem" in intent) return intent;
+		return { authorize: await consentFor(set, intent) };
 	});
 
 export const loadInstall = createServerFn({ method: "GET" })
@@ -157,21 +201,30 @@ export const openDashboard = createServerFn({ method: "POST" })
 /** Where the stand-in keeps the hosted waitlist, in `vite dev`. */
 const devWaitlist = new Map<string, string>();
 
-/** A hosted Plovent's waitlist: an address and why, kept in the site's KV, never in analytics. */
+/**
+ * A hosted Plovent's waitlist: an address and why, kept in the site's KV,
+ * never in analytics. Anyone may join, so what is sent is checked
+ * (journey.ts's `waitlistEntry`) and, as feedback is, limited to a few a
+ * minute from any one address.
+ */
 export const joinWaitlist = createServerFn({ method: "POST" })
 	.validator((input: { email: string; reason: string }) => input)
 	.handler(async ({ data }) => {
-		const email = data.email.trim().toLowerCase();
-		if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email) || email.length > 254)
-			return { problem: "That doesn't look like an email address" } as const;
-		const entry = JSON.stringify({
-			reason: data.reason.slice(0, 40),
-			at: new Date().toISOString(),
-		});
+		const joining = waitlistEntry(data);
+		if (!joining) return { problem: "That doesn't look like an email address" } as const;
 		const { env } = await import("cloudflare:workers");
+		const { getRequest } = await import("@tanstack/react-start/server");
+		// Feedback's limit (wrangler.jsonc), under a key of the waitlist's own.
+		const limit = env.FEEDBACK_LIMIT as
+			| { limit(options: { key: string }): Promise<{ success: boolean }> }
+			| undefined;
+		const address = getRequest().headers.get("cf-connecting-ip") ?? "unknown";
+		if (limit && !(await limit.limit({ key: `waitlist:${address}` })).success)
+			return { problem: "That's a few in a minute. Give it a moment and try again." } as const;
+		const entry = JSON.stringify({ reason: joining.reason, at: new Date().toISOString() });
 		const kv = env.WAITLIST as { put(key: string, value: string): Promise<void> } | undefined;
-		if (kv) await kv.put(`hosted:${email}`, entry);
-		else if (import.meta.env.DEV) devWaitlist.set(email, entry);
+		if (kv) await kv.put(`hosted:${joining.email}`, entry);
+		else if (import.meta.env.DEV) devWaitlist.set(joining.email, entry);
 		else return { problem: "The waitlist isn't open yet" };
 		return { joined: true as const };
 	});

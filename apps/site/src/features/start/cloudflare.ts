@@ -93,9 +93,10 @@ export const mayInstall = (scopes: readonly string[]) =>
 	INSTALL_SCOPES.every((scope) => scopes.includes(scope));
 
 /**
- * What a consent hands the site. Its token goes in the session cookie,
- * sealed; an install's refresh token goes only to the install, which holds
- * it while it runs (installer/grant.ts).
+ * What a consent hands the site. Signing in's token goes in the session
+ * cookie, sealed; a run's goes only to the run, its refresh token with it,
+ * which holds it while it runs (installer/grant.ts), and never to the
+ * session. One neither took is let go of (`letGo`).
  */
 export interface Grant {
 	token: string;
@@ -117,6 +118,12 @@ export interface Cloudflare {
 	}): string;
 	/** The code Cloudflare sent back, traded for a token. */
 	exchange(args: { code: string; verifier: string; redirectUri: string }): Promise<Grant>;
+	/**
+	 * Lets go of a grant that neither the session nor a run took: revoked at
+	 * Cloudflare, so nothing it gave works on. Never fails: where Cloudflare
+	 * won't answer, its token lapses within its hour.
+	 */
+	letGo(grant: Grant): Promise<void>;
 	person(token: string): Promise<Person>;
 	accounts(token: string): Promise<Account[]>;
 	/**
@@ -204,7 +211,7 @@ export class SignInLapsed extends CloudflareError {}
  * its code; where names were taken, which kinds of thing hold them.
  */
 export class InstallRefused extends CloudflareError {
-	readonly code: "subdomain" | "room" | "taken" | "unfinished" | "unfinished-other";
+	readonly code: "subdomain" | "room" | "r2" | "taken" | "unfinished" | "unfinished-other";
 	readonly taken: readonly Taken[];
 	constructor(code: InstallRefused["code"], message: string, taken: readonly Taken[] = []) {
 		super(message);
@@ -221,7 +228,8 @@ export class CaptureRefused extends CloudflareError {
 		| "domain-pending"
 		| "domain-unproxied"
 		| "domain-unresolved"
-		| "route-taken";
+		| "route-taken"
+		| "worker-taken";
 	constructor(code: CaptureRefused["code"], message: string) {
 		super(message);
 		this.code = code;
@@ -329,6 +337,8 @@ export function fakeCloudflare(now: () => number = Date.now): Cloudflare {
 			expiresAt: now() + 60 * 60 * 1000,
 			scopes: code.split(" ").slice(1),
 		}),
+		// The stand-in's token opens nothing, so there is nothing to revoke.
+		letGo: async () => {},
 		person: async () => ({ id: "fake-person", email: "you@example.com" }),
 		accounts: async () =>
 			structuredClone(FAKE_ACCOUNTS).map((account) => ({ ...account, release: FAKE_RELEASE })),

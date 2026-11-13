@@ -15,12 +15,21 @@ export class ApiError extends CloudflareError {
 	readonly status: number;
 	readonly codes: readonly number[];
 	readonly path: string;
+	/** How long Cloudflare said to wait before asking again (`Retry-After`), where it said. */
+	readonly retryAfterMs: number | undefined;
 
-	constructor(status: number, codes: readonly number[], message: string, path: string) {
+	constructor(
+		status: number,
+		codes: readonly number[],
+		message: string,
+		path: string,
+		retryAfterMs?: number,
+	) {
 		super(message);
 		this.status = status;
 		this.codes = codes;
 		this.path = path;
+		this.retryAfterMs = retryAfterMs;
 	}
 
 	/** Whether another try could go differently: Cloudflare busy, or rate limiting. */
@@ -46,6 +55,11 @@ export interface Rest {
 	get<T>(path: string): Promise<T>;
 	/** As `get`, null where Cloudflare says it isn't there. */
 	find<T>(path: string): Promise<T | null>;
+	/**
+	 * As `get`, for a list Cloudflare gives a page at a time, as an account's
+	 * tokens: every page of it, `path` without its paging.
+	 */
+	all<T>(path: string): Promise<T[]>;
 	post<T>(path: string, body?: unknown): Promise<T>;
 	put<T>(path: string, body: unknown): Promise<T>;
 	patch<T>(path: string, body: unknown): Promise<T>;
@@ -65,8 +79,12 @@ export interface Rest {
 	/** A call outside the account, as the assets upload is, with a token of its own. */
 	raw<T>(url: string, init: RequestInit): Promise<T>;
 	/** `path` under `/zones`, the account's domains', with the same token: `?name=…`, `/<id>/workers/routes`. */
-	zone<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T>;
+	zone: <T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown) => Promise<T>;
 }
+
+/** How many of a list are asked for at a time, and the most pages read of one. */
+const PER_PAGE = 50;
+const MOST_PAGES = 40;
 
 export function rest(token: string, accountId: string, fetcher: typeof fetch = fetch): Rest {
 	const send = async <T>(url: string, init: RequestInit, path: string): Promise<T> => {
@@ -87,11 +105,13 @@ export function rest(token: string, accountId: string, fetcher: typeof fetch = f
 		const body = (await response.json().catch(() => null)) as Envelope<T> | null;
 		if (!response.ok || !body?.success) {
 			const first = body?.errors?.[0];
+			const after = Number(response.headers.get("retry-after"));
 			throw new ApiError(
 				response.status,
 				body?.errors?.map((error) => error.code) ?? [],
 				first?.message ?? `Cloudflare answered ${response.status}`,
 				path,
+				Number.isFinite(after) && after > 0 ? after * 1000 : undefined,
 			);
 		}
 		return body.result;
@@ -125,6 +145,19 @@ export function rest(token: string, accountId: string, fetcher: typeof fetch = f
 				if (error instanceof ApiError && error.missing) return null;
 				throw error;
 			}
+		},
+		all: async <T>(path: string) => {
+			const found: T[] = [];
+			for (let page = 1; page <= MOST_PAGES; page++) {
+				const some = await call<T[]>(
+					"GET",
+					`${path}${path.includes("?") ? "&" : "?"}per_page=${PER_PAGE}&page=${page}`,
+				);
+				found.push(...some);
+				// A page short of full is the last.
+				if (some.length < PER_PAGE) break;
+			}
+			return found;
 		},
 		post: (path, body) => call("POST", path, body),
 		put: (path, body) => call("PUT", path, body),

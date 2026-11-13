@@ -23,7 +23,7 @@ import {
 } from "@phosphor-icons/react/ssr";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useEffect, useState } from "react";
+import { type MouseEvent, useEffect, useState } from "react";
 
 import { AgentCopy } from "../../../components/agent-copy.tsx";
 import { type ButtonAction, ButtonList } from "../../../components/button.tsx";
@@ -75,9 +75,35 @@ import {
 	type Person,
 	statusOf,
 } from "../journey.ts";
-import { beginInstall, joinWaitlist, openDashboard, revealAdminToken } from "../server.ts";
+import {
+	beginInstall,
+	beginRun,
+	joinWaitlist,
+	openDashboard,
+	revealAdminToken,
+} from "../server.ts";
+import type { Asked } from "../trip.ts";
 import { AccountSwitcher } from "./account-switcher.tsx";
 import { StartLayout } from "./start-layout.tsx";
+
+/**
+ * Begins a run from the person's own session, then goes to Cloudflare's
+ * consent for it: nothing where it went, or why it didn't, to say.
+ */
+function useBegin() {
+	const begin = useServerFn(beginRun);
+	return async (asked: Asked): Promise<string | undefined> => {
+		try {
+			const result = await begin({ data: asked });
+			if ("problem" in result) return result.problem;
+			// A full page load: off to Cloudflare's consent, and back to the run's progress.
+			window.location.assign(result.authorize);
+			return undefined;
+		} catch {
+			return "That didn't go through. Try again.";
+		}
+	};
+}
 
 /** What /start?error= says. */
 const ERRORS: Record<string, string> = {
@@ -296,9 +322,7 @@ function OpenScreen({
 			{account.canDeploy && (
 				<ServeCapture account={account} deployments={deployments} error={error} served={served} />
 			)}
-			{account.canDeploy && (
-				<RemoveDeployment account={account} deployments={deployments} error={error} />
-			)}
+			{account.canDeploy && <RemoveDeployment account={account} deployments={deployments} />}
 		</StartLayout>
 	);
 }
@@ -310,44 +334,43 @@ function OpenScreen({
 function RemoveDeployment({
 	account,
 	deployments,
-	error,
 }: {
 	account: Account;
 	deployments: Deployment[];
-	error?: string | undefined;
 }) {
 	const only = deployments.length === 1 ? deployments[0]?.name : undefined;
 	const [typed, setTyped] = useState("");
 	const [data, setData] = useState<"keep" | "delete">("keep");
-	const [problem, setProblem] = useState(
-		error === "unconfirmed" ? "Type the deployment's name exactly to remove it." : undefined,
-	);
-	const submit = () => {
+	const [problem, setProblem] = useState<string | undefined>();
+	const begin = useBegin();
+	const submit = async () => {
 		const chosen = deployments.find((one) => one.name === typed.trim());
 		if (!chosen) {
 			setProblem("Type the deployment's name exactly to remove it.");
 			return;
 		}
 		live.capture("cta_clicked", { cta: "deployment_remove", data });
-		location.assign(
-			`/auth/cloudflare?${new URLSearchParams({
-				account: account.id,
-				uninstall: chosen.name,
+		// The name as typed goes with it: the site checks it again before it asks Cloudflare.
+		setProblem(
+			await begin({
+				kind: "uninstall",
+				accountId: account.id,
+				name: chosen.name,
 				confirm: typed.trim(),
-				...(data === "delete" ? { data: "1" } : {}),
-			})}`,
+				data: data === "delete",
+			}),
 		);
 	};
 	return (
 		<Panel enter={300}>
-			<details open={error === "unconfirmed"}>
+			<details>
 				<summary>
 					<Text as="span" weight="medium">
 						Remove a deployment
 					</Text>
 				</summary>
 				<Stack gap="m" paddingTop="m">
-					<Form onSubmit={submit}>
+					<Form onSubmit={() => void submit()}>
 						<TextField
 							label={only ? `Type ${only} to remove it` : "Type the name of the one to remove"}
 							name="confirm"
@@ -400,6 +423,8 @@ const SERVE_ERRORS: Record<string, string> = {
 		"That domain has no DNS record on Cloudflare (A, AAAA or CNAME), so nothing reaches it. Add one, proxied, then try again.",
 	"route-taken":
 		"Another Worker already serves /_p on that domain. Take its route off first, or use another domain.",
+	"worker-taken":
+		"This account already has a Worker of the name Plovent's capture Worker takes, the deployment's with -capture, and Plovent didn't make it. Rename or delete it, then try again.",
 	"capture-release": "That deployment runs an older release: update it first, above.",
 };
 
@@ -430,7 +455,8 @@ function ServeCapture({
 	const servedUrl = served && deployments.find((one) => one.name === served.name)?.url;
 	const installPage = servedUrl ? new URL("/install", servedUrl).href : undefined;
 	const [problem, setProblem] = useState(failed);
-	const submit = () => {
+	const begin = useBegin();
+	const submit = async () => {
 		if (
 			!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/iu.test(
 				domain
@@ -443,8 +469,8 @@ function ServeCapture({
 			return;
 		}
 		live.capture("cta_clicked", { cta: "deployment_serve_capture" });
-		location.assign(
-			`/auth/cloudflare?${new URLSearchParams({ account: account.id, serve: chosen, domain: domain.trim() })}`,
+		setProblem(
+			await begin({ kind: "serve", accountId: account.id, name: chosen, domain: domain.trim() }),
 		);
 	};
 	return (
@@ -484,7 +510,7 @@ function ServeCapture({
 							integration, bound to the deployment, does this itself.
 						</Text>
 					)}
-					<Form onSubmit={submit}>
+					<Form onSubmit={() => void submit()}>
 						{deployments.length > 1 && (
 							<CardChoice
 								label="Deployment"
@@ -525,6 +551,8 @@ const UPDATE_ERRORS: Record<string, string> = {
 	"tokens-off":
 		"Cloudflare left “Account API Tokens Write” switched off, which removing a deployment's tokens takes, so nothing was changed.",
 	expired: "That took too long, or came from another tab. Try again.",
+	"someone-else":
+		"Cloudflare signed in someone other than the person signed in here, so nothing was done. Sign in here as them, then try again.",
 	"unavailable-install": "That deployment isn't in this account any more.",
 	unfinished:
 		"That deployment is already being updated, installed or removed: carry that on, above.",
@@ -545,7 +573,10 @@ function Updates({
 	error?: string | undefined;
 }) {
 	const release = account.release;
-	const problem = error ? UPDATE_ERRORS[error] : undefined;
+	const begin = useBegin();
+	// Why an update couldn't begin from here, before Cloudflare was asked at all.
+	const [stopped, setStopped] = useState<string | undefined>();
+	const problem = stopped ?? (error ? UPDATE_ERRORS[error] : undefined);
 	if (!release || !account.canDeploy) return null;
 	const behind = deployments.filter((deployment) => deployment.release !== release);
 	if (behind.length === 0 && !problem) return null;
@@ -576,10 +607,17 @@ function Updates({
 									label: `Update to ${release}`,
 									icon: <ArrowCircleUpIcon size={16} weight="bold" aria-hidden="true" />,
 									variant: "primary",
-									href: `/auth/cloudflare?${new URLSearchParams({ account: account.id, update: deployment.name })}`,
+									href: `/start/${account.id}`,
 									ownEvent: true,
-									onClick: (event) =>
-										live.capture("cta_clicked", { cta: "deployment_update" }, event.currentTarget),
+									onClick: (event) => {
+										event.preventDefault();
+										live.capture("cta_clicked", { cta: "deployment_update" }, event.currentTarget);
+										void begin({
+											kind: "update",
+											accountId: account.id,
+											name: deployment.name,
+										}).then(setStopped);
+									},
 								},
 							]}
 						/>
@@ -624,11 +662,14 @@ const INSTALL_ERRORS: Record<string, string> = {
 	narrowed:
 		"Cloudflare didn't grant every permission installing needs: one was switched off on its screen. Install again and leave them on.",
 	expired: "That took too long, or came from another tab. Install again.",
+	"someone-else":
+		"Cloudflare signed in someone other than the person signed in here, so nothing was done. Sign in here as them, then try again.",
 	refused: "Cloudflare refused part of the install. Nothing half-made is left running.",
 	"unavailable-install":
 		"This account can't take that install any more: the name may have been taken meanwhile.",
 	subdomain:
 		"This account has no workers.dev subdomain yet: choose one in the dashboard (Workers & Pages), then install.",
+	r2: "R2 isn't turned on in this account: turn it on in the dashboard (R2), then install.",
 	room: "This account has no room for another deployment's tables. One deployment serves several sites: add this one as a project of the deployment you have.",
 	unfinished:
 		"You have an unfinished install of that name here: carry it on or remove what it made, above, or pick another name.",
@@ -812,6 +853,8 @@ function standing(install: Install) {
 
 /** Installs of theirs here that haven't finished: each to carry on, or, stopped, to remove. */
 function Unfinished({ installs }: { installs: Install[] }) {
+	const begin = useBegin();
+	const [problem, setProblem] = useState<string | undefined>();
 	if (installs.length === 0) return null;
 	return (
 		<Panel enter={180}>
@@ -820,6 +863,11 @@ function Unfinished({ installs }: { installs: Install[] }) {
 					? "Unfinished"
 					: "Unfinished installs"}
 			</Text>
+			{problem && (
+				<Text as="p" variant="small" tone="accent-ink" wrap="pretty">
+					{problem}
+				</Text>
+			)}
 			<Stack gap="l">
 				{installs.map((install) => {
 					const stopped = (failure(install) || waitingOnYou(install)) && !install.removing;
@@ -831,15 +879,25 @@ function Unfinished({ installs }: { installs: Install[] }) {
 							href: `/start/${install.accountId}/install/${encodeURIComponent(install.id)}`,
 						},
 					];
-					if (stopped)
+					// Only an install has its own to remove: an update's deployment was there before
+					// it, and a removal removes. Either gives way to a new one begun from the account.
+					if (stopped && !install.update && !install.removal)
 						actions.push({
 							label: "Remove what it made",
 							icon: <TrashIcon size={16} weight="bold" aria-hidden="true" />,
 							variant: "glass",
-							href: `/auth/cloudflare?${new URLSearchParams({ account: install.accountId, remove: install.id })}`,
+							href: `/start/${install.accountId}/install/${encodeURIComponent(install.id)}`,
 							ownEvent: true,
-							onClick: (event) =>
-								live.capture("cta_clicked", { cta: "install_remove" }, event.currentTarget),
+							onClick: (event) => {
+								event.preventDefault();
+								live.capture("cta_clicked", { cta: "install_remove" }, event.currentTarget);
+								void begin({
+									kind: "carry",
+									accountId: install.accountId,
+									installId: install.id,
+									why: "remove",
+								}).then(setProblem);
+							},
 						});
 					return (
 						<Row key={install.id} flexWrap gap="m" alignItems="center" justifyContent="between">
@@ -978,6 +1036,8 @@ const CARRY_ERRORS: Record<string, string> = {
 		"Cloudflare didn't grant every permission installing needs: one was switched off on its screen. Try again and leave them on.",
 	declined: "Cloudflare said you declined, so nothing went on.",
 	expired: "That took too long, or came from another tab. Try again.",
+	"someone-else":
+		"Cloudflare signed in someone other than the person signed in here, so nothing was done. Sign in here as them, then try again.",
 	refused: "Cloudflare refused to carry it on.",
 	failed: "Cloudflare didn't let it finish. Try again.",
 };
@@ -1081,11 +1141,30 @@ export function InstallScreen({
 	const waiting = waitingOnYou(install);
 	// Waiting on its tokens, or on a sign-in that lapsed.
 	const atTokens = waiting?.id === "tokens";
-	const carry = (why: "tokens" | "retry") =>
-		`/auth/cloudflare?${new URLSearchParams({ account: install.accountId, [why]: install.id })}`;
-	const carryError = error ? CARRY_ERRORS[error] : undefined;
+	const begin = useBegin();
+	// Why it couldn't go on from here, before Cloudflare was asked at all.
+	const [stopped, setStopped] = useState<string | undefined>();
+	/**
+	 * A button that carries this install on (`tokens`, `retry`) or removes what
+	 * it made (`remove`): begun from the person's session, then off to
+	 * Cloudflare's consent. `cta` names its click's event.
+	 */
+	const going = (why: "tokens" | "retry" | "remove", cta?: string) => ({
+		href: `/start/${install.accountId}/install/${encodeURIComponent(install.id)}`,
+		ownEvent: cta !== undefined,
+		onClick: (event: MouseEvent<HTMLAnchorElement>) => {
+			event.preventDefault();
+			if (cta) live.capture("cta_clicked", { cta }, event.currentTarget);
+			void begin({
+				kind: "carry",
+				accountId: install.accountId,
+				installId: install.id,
+				why,
+			}).then(setStopped);
+		},
+	});
+	const carryError = stopped ?? (error ? CARRY_ERRORS[error] : undefined);
 	const removing = install.removing === true;
-	const removeLink = `/auth/cloudflare?${new URLSearchParams({ account: install.accountId, remove: install.id })}`;
 	useEffect(() => {
 		// Nothing moves while it waits on the person, so nothing to ask for; removing, it's gone
 		// once done, and the page goes on to the account.
@@ -1118,13 +1197,13 @@ export function InstallScreen({
 								label: "Remove it again",
 								icon: <TrashIcon size={16} weight="bold" aria-hidden="true" />,
 								variant: "primary",
-								href: removeLink,
+								...going("remove"),
 							},
 							{
 								label: "Carry on installing",
 								icon: <ArrowRightIcon size={16} weight="bold" aria-hidden="true" />,
 								variant: "glass",
-								href: carry(step.id === "tokens" ? "tokens" : "retry"),
+								...going(step.id === "tokens" ? "tokens" : "retry"),
 							},
 						]}
 					/>
@@ -1147,10 +1226,7 @@ export function InstallScreen({
 									{
 										label: "Continue on Cloudflare",
 										variant: "primary",
-										href: carry("tokens"),
-										ownEvent: true,
-										onClick: (event) =>
-											live.capture("cta_clicked", { cta: "install_tokens" }, event.currentTarget),
+										...going("tokens", "install_tokens"),
 									},
 									{ label: "Or make them yourself", variant: "glass", href: "/docs/deploy" },
 								]
@@ -1158,14 +1234,7 @@ export function InstallScreen({
 									{
 										label: failed ? "Try again" : "Sign in again",
 										variant: "primary",
-										href: carry("retry"),
-										ownEvent: true,
-										onClick: (event) =>
-											live.capture(
-												"cta_clicked",
-												{ cta: failed ? "install_retry" : "install_sign_in_again" },
-												event.currentTarget,
-											),
+										...going("retry", failed ? "install_retry" : "install_sign_in_again"),
 									},
 									...(failed
 										? [
@@ -1280,6 +1349,13 @@ export function InstallScreen({
 						</Row>
 						<InstallCommand pkg="@plovent/vite" />
 					</Stack>
+					{install.keptData && (
+						<Text as="p" variant="small" tone="accent-ink" wrap="pretty">
+							It carries on the data kept from {install.name} before. Its project token is new,
+							though: a site still sending the old one isn&apos;t counted until it has the new one,
+							from the dashboard&apos;s Install page, and everyone signs in again.
+						</Text>
+					)}
 					<OpenDashboard install={install} />
 				</Panel>
 			)}

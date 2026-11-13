@@ -149,7 +149,7 @@ interface Script {
 }
 
 /** The Durable Object classes a Worker's exports declare, deleted ones left out. */
-const classesOf = (exports: Script["exports"] | unknown) =>
+const classesOf = (exports: unknown) =>
 	Object.entries((exports ?? {}) as NonNullable<Script["exports"]>)
 		.filter(([, one]) => one.type === "durable-object" && one.state !== "deleted")
 		.map(([name]) => name)
@@ -248,7 +248,8 @@ async function survey(context: StepContext) {
 	for (const binding of edgeNow.bindings ?? []) {
 		if (binding.type !== "pipelines") continue;
 		// Cloudflare names a stream's binding `pipeline`; a release names it `stream`.
-		const id = String(binding.pipeline ?? binding.stream ?? "");
+		const named = binding.pipeline ?? binding.stream;
+		const id = typeof named === "string" ? named : "";
 		const name = streams.find((one) => one.id === id)?.name;
 		if (id) bound[binding.name] = { id, ...(name ? { name } : {}) };
 	}
@@ -737,7 +738,7 @@ async function retire({ api, install }: StepContext) {
 	const parts = partsOf(install.name);
 	let tokens: { id: string; name: string; issued_on?: string }[];
 	try {
-		tokens = await api.get("/tokens?per_page=50");
+		tokens = await api.all("/tokens");
 	} catch (error) {
 		if (error instanceof ApiError && (error.status === 401 || error.status === 403)) return;
 		throw error;

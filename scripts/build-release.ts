@@ -202,7 +202,7 @@ async function main() {
 		option("version") ??
 		execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT }).toString().trim();
 	if (!VERSION.test(version))
-		throw new Error(`--version ${version}: letters, digits, dots, dashes and underscores`);
+		throw new Error(`--version ${version}: lowercase letters, digits, dots and dashes`);
 	const releases = option("out") ?? join(ROOT, "dist/release");
 	const out = join(releases, version);
 	rmSync(out, { recursive: true, force: true });

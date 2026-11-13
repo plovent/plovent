@@ -26,9 +26,12 @@ export interface InstallParts {
 	streams: readonly string[];
 	bucket: string;
 	ingestQueue: string;
+	urgentQueue: string;
 	ingestDeadLetters: string;
 	queue: string;
 	daily: string;
+	tablesToken: string;
+	analyticsToken: string;
 	token: string;
 }
 
@@ -136,9 +139,9 @@ export function InstallDiagram({ prefix, parts }: { prefix: string; parts: Insta
 				<Node
 					icon={icon(TrayIcon)}
 					kind="Queues"
-					name={[parts.ingestQueue, parts.ingestDeadLetters]}
+					name={[parts.ingestQueue, parts.urgentQueue, parts.ingestDeadLetters]}
 					prefix={prefix}
-					does="Hold events on their way in; the second keeps any that fail"
+					does="Hold events on their way in, exceptions ahead of the rest; the last keeps any that fail"
 				/>
 				<Flow label="as they arrive" />
 				<Node
@@ -184,10 +187,10 @@ export function InstallDiagram({ prefix, parts }: { prefix: string; parts: Insta
 				/>
 				<Node
 					icon={icon(KeyIcon)}
-					kind="API token"
-					name={parts.token}
+					kind="API tokens"
+					name={[parts.tablesToken, parts.analyticsToken, parts.token]}
 					prefix={prefix}
-					does="Can redeploy these two Workers, nothing else"
+					does="Write and read the tables; read the account's analytics; redeploy these two Workers, nothing else"
 				/>
 			</div>
 		</figure>

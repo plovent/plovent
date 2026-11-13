@@ -11,6 +11,7 @@ description: Sign in with Cloudflare, name a deployment, and Plovent makes it in
 
 - **A Cloudflare account on Workers Paid**, $5 a month, as Pipelines and Containers do not run without it. If the account has no Workers Paid, the install stops before it makes anything and sends you to upgrade; come back, and the page carries on.
 - **A workers.dev subdomain**, chosen in the dashboard (Workers & Pages). Without one, nothing is made.
+- **R2 turned on**, in the dashboard (R2). Where it isn't, the install says so before it makes anything.
 - **A role that may create Workers and buckets**: an administrator, or Workers' own admin. With another role, /start gives you a link to send an admin, who signs in and installs it for the account.
 - **Room for its tables.** Each deployment takes ten of the 20 Pipelines streams Cloudflare allows an account, and an update needs room to make a changed table's stream beside the old one. One deployment serves several sites, each its own project, so an account seldom needs a second.
 
@@ -28,7 +29,7 @@ For a deployment named `my-plovent`, every name starts with it, so nothing else 
 
 - **Workers** `my-plovent`, which takes events and answers the API and MCP, and `my-plovent-auth`, which signs people in, both on your workers.dev.
 - **An R2 bucket** `my-plovent-events`, its tables kept as Iceberg in its catalog: in the EU or the US, near Asia-Pacific or Oceania, or near where you install from, as you chose.
-- **Queues** `my-plovent-ingest` and `my-plovent-ingest-dlq` for capture, and `my-plovent-destinations` for alerts.
+- **Queues** `my-plovent-ingest`, `my-plovent-ingest-urgent`, which a batch's exceptions go ahead on, and `my-plovent-ingest-dlq` for capture, and `my-plovent-destinations` for alerts.
 - **A D1 database** `my-plovent-auth`, for signing in.
 - **A stream for each of its ten tables**, `my_plovent_events_…` and the like, each with its sink and pipeline, written to its table every five minutes.
 - **The daily job**, the Container application `my-plovent-dailyjob`, which compacts the tables and carries out erasures.
@@ -51,6 +52,8 @@ It stops at a step that fails, and says why in words to act on. Fix what it says
 
 An unfinished install holds its name, and is listed on the account's screen to **Carry on**. One that stopped can instead **Remove what it made**: only what it made goes, and data that was there before it stays.
 
+Each of these, as updating and removing below, begins from your own sign-in on this site and runs only for the person who began it: a link from anywhere else can't start one.
+
 ## Updating
 
 When a new release is out, the account's screen says `my-plovent can be updated` and offers **Update to** the release. It asks Cloudflare again, as installing did. Its data and settings stay, and what serves changes only once the new release answers.
@@ -65,7 +68,7 @@ When a new release is out, the account's screen says `my-plovent can be updated`
 
 ### What it refuses
 
-Each is found before what serves changes, or leaves the old release serving. Fix it, then try again: it carries on from the step that stopped.
+Each is found before what serves changes, or leaves the old release serving. Fix it, then try again: it carries on from the step that stopped. An update that stopped needn't be carried on: updating again, as to a release published since, or removing the deployment takes its place.
 
 | It says                                                | What to do                                                                                    |
 | ------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
@@ -89,13 +92,13 @@ It asks Cloudflare again, for Workers Admin, Zone Read, DNS Read and Workers Rou
 <script defer src="https://example.com/_p/beacon.js" data-token="phc_…"></script>
 ```
 
-It refuses a domain on another account, one not yet active on Cloudflare, one with no DNS record or whose record is **DNS only** (a Worker route runs only on a proxied hostname, so `/_p` would be your host's 404), one whose `/_p` another Worker serves, and a deployment running an older release than the site's: update it first. A site built with the Vite plugin or the Astro integration and bound to the deployment [serves `/_p` itself](/docs/install#your-sites-server), and needs none of this.
+It refuses a domain on another account, one not yet active on Cloudflare, one with no DNS record or whose record is **DNS only** (a Worker route runs only on a proxied hostname, so `/_p` would be your host's 404), one whose `/_p` another Worker serves, an account that already has a Worker named `my-plovent-capture` that Plovent didn't make, and a deployment running an older release than the site's: update it first. A site built with the Vite plugin or the Astro integration and bound to the deployment [serves `/_p` itself](/docs/install#your-sites-server), and needs none of this.
 
 ## Removing
 
 **Remove a deployment**, folded away at the foot of the account's screen, wants its name typed to confirm. It asks Cloudflare again, with Account API Tokens Write switched on, as its tokens go too, and Zone Read and Workers Routes Write, to take any route serving its capture from a domain.
 
-- **Keep it** removes the Workers `my-plovent`, `my-plovent-auth` and `my-plovent-capture`, with its routes, its tables' streams, queues, daily job and tokens. The bucket `my-plovent-events` and the database `my-plovent-auth` stay, with every event and account in them: installing `my-plovent` again carries them on.
-- **Delete it too** removes those, then the bucket and the database, with every event, recording and account in them, for good.
+- **Keep it** removes the Workers `my-plovent`, `my-plovent-auth` and `my-plovent-capture`, with its routes, its tables' streams, queues, daily job and tokens. The bucket `my-plovent-events` and the database `my-plovent-auth` stay, with every event and account in them: installing `my-plovent` again carries them on. A deployment installed again has a new project token, which your sites then need in place of the old one, and everyone signs in to it again.
+- **Delete it too** removes those, then the bucket and the database, with every event, recording and account in them, for good. A bucket that holds much is emptied a few hundred objects at a time, waiting where Cloudflare's rate limit says to: that can take hours, and carries on without you.
 
 Only what bears the deployment's exact names goes, never a name that only starts with it. If removing stops, try it again: what is already gone is passed over.

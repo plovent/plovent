@@ -28,7 +28,8 @@ const EXPLAINED: Record<keyof typeof HITS, string> = {
 	queue:
 		"Holds visitors' events on their way in, and passes events and alerts on to your other tools.",
 	auth: "Your dashboard and its sign-in. D1 remembers who's allowed in.",
-	token: "Lets Plovent update itself, and nothing else.",
+	token:
+		"The deployment's own keys: one writes and reads its tables, one reads the account's analytics, one lets Plovent update itself.",
 };
 
 /** A length in the drawing's units, as a percentage of its width or height. */
@@ -69,9 +70,12 @@ export interface SceneParts {
 	streams: readonly string[];
 	bucket: string;
 	ingestQueue: string;
+	urgentQueue: string;
 	ingestDeadLetters: string;
 	queue: string;
 	daily: string;
+	tablesToken: string;
+	analyticsToken: string;
 	token: string;
 }
 
@@ -144,7 +148,7 @@ const KINDS: ReadonlyArray<readonly [keyof typeof HITS, string]> = [
 	["daily", "Container"],
 	["queue", "Queues"],
 	["auth", "Worker and D1"],
-	["token", "API token"],
+	["token", "API tokens"],
 ];
 
 export function InstallScene({
@@ -216,15 +220,18 @@ export function InstallScene({
 				</Label>
 				<Label id="queue" kind="Queues" state={online?.queue}>
 					<NamedList
-						names={[parts.ingestQueue, parts.ingestDeadLetters, parts.queue]}
+						names={[parts.ingestQueue, parts.urgentQueue, parts.ingestDeadLetters, parts.queue]}
 						prefix={prefix}
 					/>
 				</Label>
 				<Label id="daily" kind="Container" state={online?.daily}>
 					<Named name={parts.daily} prefix={prefix} />
 				</Label>
-				<Label id="token" kind="API token" state={online?.token}>
-					<Named name={parts.token} prefix={prefix} />
+				<Label id="token" kind="API tokens" state={online?.token}>
+					<NamedList
+						names={[parts.tablesToken, parts.analyticsToken, parts.token]}
+						prefix={prefix}
+					/>
 				</Label>
 				<Tooltip.Provider delay={250}>
 					{KINDS.map(([id, kind]) => (

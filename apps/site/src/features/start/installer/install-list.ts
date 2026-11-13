@@ -37,6 +37,7 @@ export class InstallList extends DurableObject {
 	// tell a call arrived: the list read, a claim (an install listed before answered as listed)
 	// and a drop.
 	static {
+		// oxlint-disable-next-line typescript/unbound-method -- retryable() is given the methods themselves and calls none of them
 		retryable(this.prototype.entries, this.prototype.claim, this.prototype.drop);
 	}
 }

@@ -253,6 +253,8 @@ The proxy sends three headers with each request it passes on to `<deployment>/po
 | `x-plovent-client-ip` | The visitor's address, IPv4 or IPv6                                                                                                                                                                      |
 | `x-plovent-visitor`   | Where they are, as JSON, URI-encoded: `country` at least, and `regionCode`, `city`, `postalCode`, `continent`, `latitude`, `longitude`, `timezone`, `asn` and `asOrganization` where the host gives them |
 
+Everything else goes on as the browser sent it, but for the site's own cookies and `Authorization`, which stay at the site. One `Authorization` is not the site's: the browser library sends its events as PostHog's Capture V1 has them sent, to `/_p/i/v1/…`, and names their project there alone, as `Authorization: Bearer <project token>`. Pass that one on, or every batch is refused, `401`. And one path is never passed on, `/_p/served`: there a site's own server tells the deployment of a page it served, and the deployment takes a proxy's word for it, so a visitor's request for it is answered `403` at the site.
+
 With a live secret for the project the request's token names, the request is the visitor's: limited by their address, counted by their own cookieless hash, and placed, for flags and consent, where the proxy said. A wrong, revoked or expired secret is refused, `401` with `invalid_proxy_secret`, as is one for another project, and a secret with no visitor's address `400` with `invalid_client_ip`, so a proxy set up wrong is noticed rather than its visitors run together. Without a secret, the other two headers are dropped.
 
 **Whoever holds the secret can make up visitors.** With it, anyone can send the project's capture from addresses and countries of their choosing: inflate its counts, and choose which consent rule a visitor gets. The project's own limit and daily quota still hold it. Give each proxy its own secret and label, so a leaked one is the one revoked, and keep it on the server, never in a page or a repository.
@@ -276,6 +278,9 @@ export async function proxy(request: Request): Promise<Response> {
 	if (!PLOVENT_HOST || !PLOVENT_PROXY_SECRET)
 		return new Response("Set PLOVENT_HOST and PLOVENT_PROXY_SECRET", { status: 503 });
 	const url = new URL(request.url);
+	// A page served is the site's own server's to count, never a visitor's to send: not passed on.
+	if (url.pathname === "/_p/served")
+		return new Response("A page served is counted by the site's own server", { status: 403 });
 	const target = new URL(`/posthog${url.pathname.slice("/_p".length)}${url.search}`, PLOVENT_HOST);
 	const given = (name: string) => request.headers.get(name) || undefined;
 	const number = (name: string) => (given(name) ? Number(given(name)) : undefined);
@@ -294,6 +299,10 @@ export async function proxy(request: Request): Promise<Response> {
 	const headers = new Headers(request.headers);
 	for (const name of [...HOP, "cookie", "authorization", "x-forwarded-for", "x-real-ip"])
 		headers.delete(name);
+	// A batch (/_p/i/v1/…) names its project in `Authorization` alone, a bearer: any other is the site's own.
+	const bearer = given("authorization") ?? "";
+	if (url.pathname.startsWith("/_p/i/v1/") && /^bearer [\x21-\x7e]{1,64}$/i.test(bearer))
+		headers.set("authorization", bearer);
 	headers.set("x-plovent-proxy", PLOVENT_PROXY_SECRET);
 	headers.set("x-plovent-client-ip", given("x-real-ip") ?? "");
 	headers.set("x-plovent-visitor", encodeURIComponent(JSON.stringify(place)));
@@ -336,6 +345,9 @@ export default async (request: Request, context: Context): Promise<Response> => 
 	if (!host || !secret)
 		return new Response("Set PLOVENT_HOST and PLOVENT_PROXY_SECRET", { status: 503 });
 	const url = new URL(request.url);
+	// A page served is the site's own server's to count, never a visitor's to send: not passed on.
+	if (url.pathname === "/_p/served")
+		return new Response("A page served is counted by the site's own server", { status: 403 });
 	const target = new URL(`/posthog${url.pathname.slice("/_p".length)}${url.search}`, host);
 	const { geo } = context;
 	const place = {
@@ -356,6 +368,10 @@ export default async (request: Request, context: Context): Promise<Response> => 
 		"x-nf-client-connection-ip",
 	])
 		headers.delete(name);
+	// A batch (/_p/i/v1/…) names its project in `Authorization` alone, a bearer: any other is the site's own.
+	const bearer = request.headers.get("authorization") ?? "";
+	if (url.pathname.startsWith("/_p/i/v1/") && /^bearer [\x21-\x7e]{1,64}$/i.test(bearer))
+		headers.set("authorization", bearer);
 	headers.set("x-plovent-proxy", secret);
 	headers.set("x-plovent-client-ip", context.ip);
 	headers.set("x-plovent-visitor", encodeURIComponent(JSON.stringify(place)));
@@ -389,8 +405,20 @@ geoip2 /etc/nginx/GeoLite2-City.mmdb {
     $plovent_region subdivisions 0 iso_code;
 }
 
+# A batch (/_p/i/v1/…) names its project in Authorization alone, a bearer: it goes on with the batch.
+# Any other Authorization is the site's own, and stays.
+map "$uri $http_authorization" $plovent_authorization {
+    default "";
+    "~^/_p/i/v1/\S+ (?<plovent_bearer>[Bb]earer [!-~]{1,64})$" $plovent_bearer;
+}
+
 server {
     listen 80;
+
+    # A page served is the site's own server's to count, never a visitor's to send: not passed on.
+    location = /_p/served {
+        return 403;
+    }
 
     location /_p/ {
         proxy_pass ${PLOVENT_HOST}/posthog/;
@@ -400,7 +428,7 @@ server {
         proxy_set_header X-Plovent-Visitor '{"country":"$plovent_country","regionCode":"$plovent_region"}';
         proxy_set_header X-Forwarded-For "";
         proxy_set_header Cookie "";
-        proxy_set_header Authorization "";
+        proxy_set_header Authorization $plovent_authorization;
         proxy_hide_header Set-Cookie;
     }
 }

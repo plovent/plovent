@@ -60,6 +60,13 @@ export interface Step {
 /** The tag an install gives a deployment's main Worker, by which signing in finds it again. */
 export const DEPLOYMENT_TAG = "plovent:deployment";
 
+/**
+ * The tag on the Worker that serves a deployment's capture from a domain
+ * (installer/capture.ts), by which it is known as the installer's own: one of
+ * its name without it is someone else's, left as it is.
+ */
+export const CAPTURE_TAG = "plovent:capture";
+
 /** The tag that says which release a deployment's Workers run, beside `DEPLOYMENT_TAG`. */
 export const releaseTag = (version: string) =>
 	`plovent-release-${version.toLowerCase().replaceAll(/[^a-z0-9.-]/gu, "-")}`;
@@ -91,6 +98,11 @@ export interface Install {
 	removing?: boolean;
 	/** Why removing what it made stopped, where it did. */
 	removeError?: string;
+	/**
+	 * An install over data kept from a deployment of its name before: the data
+	 * carries on, but its project's token and its sign-in's secret are new.
+	 */
+	keptData?: boolean;
 	/** How long it has run, stops left out, before `runningSince`. */
 	ranMs?: number;
 	/** When it last began running (ms since the epoch), while it runs. */

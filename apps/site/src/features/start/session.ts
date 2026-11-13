@@ -11,7 +11,8 @@ import { env } from "cloudflare:workers";
 import { type Cloudflare, fakeCloudflare } from "./cloudflare.ts";
 import { cloudflareApi, type Installer } from "./cloudflare-api.ts";
 import type { Location, Person } from "./journey.ts";
-import { seal, unseal } from "./seal.ts";
+import { challengeOf, randomToken, seal, unseal } from "./seal.ts";
+import type { Served } from "./trip.ts";
 
 const SESSION = "plovent_session";
 const TRIP = "plovent_oauth";
@@ -21,12 +22,10 @@ const TRIP_MS = 10 * 60 * 1000;
 /** Signs the stand-in's cookies in `vite dev`, where there is no secret. */
 const DEV_SECRET = "plovent-site-dev-only";
 
-/** What the session cookie holds. */
+/** What the session cookie holds: who signed in, and the token signing in gave, which reads only. */
 export interface Session {
 	person: Person;
 	token: string;
-	/** Whether it may make the deployment's tokens: a consent of its own (TOKEN_SCOPES). */
-	canMakeTokens?: boolean;
 }
 
 /** An install waiting on Cloudflare's second consent, carried there and back. */
@@ -40,6 +39,12 @@ export interface PendingInstall {
 export interface Trip {
 	state: string;
 	verifier: string;
+	/**
+	 * The person a run was begun by, from their own session (server.ts): the
+	 * callback runs it only where Cloudflare signs them in (trip.ts). Signing
+	 * in has none.
+	 */
+	by?: string;
 	install?: PendingInstall;
 	/**
 	 * A stopped install, carried to Cloudflare's consent and back: waiting on
@@ -100,6 +105,28 @@ export async function startTrip(trip: Trip, secret: string): Promise<void> {
 	setCookie(TRIP, await seal(trip, secret, Date.now() + TRIP_MS), cookie(TRIP_MS));
 }
 
+/**
+ * Starts a trip to Cloudflare's consent, for these scopes: its state and
+ * PKCE verifier kept sealed with what it is for, and where to send the
+ * browser. Back at this site's own callback.
+ */
+export async function tripTo(
+	set: { cloudflare: Cloudflare; secret: string },
+	origin: string,
+	scopes: readonly string[],
+	intent: Omit<Trip, "state" | "verifier"> = {},
+): Promise<string> {
+	const state = randomToken();
+	const verifier = randomToken();
+	await startTrip({ state, verifier, ...intent }, set.secret);
+	return set.cloudflare.authorizeUrl({
+		state,
+		challenge: await challengeOf(verifier),
+		redirectUri: `${origin}/auth/cloudflare/callback`,
+		scopes,
+	});
+}
+
 /** The trip, once: its cookie goes as it is read. */
 export async function endTrip(secret: string): Promise<Trip | null> {
 	const trip = await unseal<Trip>(getCookie(TRIP), secret);
@@ -118,3 +145,11 @@ export async function sessionOf(secret: string): Promise<Session | null> {
 export function endSession(): void {
 	deleteCookie(SESSION, { path: "/" });
 }
+
+/**
+ * A deployment's capture just served, as the callback says it to the
+ * account's screen in its address: sealed, so only the site can say it, and
+ * good as long as a trip.
+ */
+export const sealServed = (served: Served, secret: string) =>
+	seal(served, secret, Date.now() + TRIP_MS);

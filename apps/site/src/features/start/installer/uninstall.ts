@@ -12,7 +12,7 @@ import { stopCapture, type ZoneCall } from "./capture.ts";
 import { isTableStream, partsOf, tablePartsOf } from "../install.ts";
 import { ApiError, type Rest } from "./rest.ts";
 import { s3Call, s3Of } from "./s3.ts";
-import { groupsNamed, idNamed, type StepContext } from "./steps.ts";
+import { groupsNamed, idNamed, type StepContext, WaitUntil } from "./steps.ts";
 import { bucketTagged, clearTags, databaseTagged, queueTagged, workerTagged } from "./tags.ts";
 
 export interface Uninstall {
@@ -30,6 +30,12 @@ export interface Uninstall {
 	data: boolean;
 	/** Where not all of a deployment goes: only these parts of it (an install's, `Scope`). */
 	only?: Scope;
+	/**
+	 * Where it runs a turn at a time, as an install's object does: the most of
+	 * a bucket's objects one turn deletes, a call each. Past it, it says to go
+	 * on in the next turn (`WaitUntil`), which begins again with what is left.
+	 */
+	aTurn?: number;
 	fetch?: typeof fetch;
 	/** Calls under `/zones`, where the grant may: the routes serving its capture from a domain go too. */
 	zones?: ZoneCall;
@@ -51,10 +57,17 @@ export interface Scope {
 	daily: boolean;
 }
 
+/**
+ * The most of a bucket's objects a turn of a removal deletes: each is a call
+ * to Cloudflare, and a turn may make only so many, so a bucket of any size is
+ * emptied over as many turns as it takes, none of them a failed try.
+ */
+export const EMPTIED_A_TURN = 500;
+
 /** Removes a deployment; what it removed, in words. */
 export async function uninstall(
 	api: Rest,
-	{ name, tables, data, only, fetch: fetcher = fetch, zones }: Uninstall,
+	{ name, tables, data, only, aTurn, fetch: fetcher = fetch, zones }: Uninstall,
 ): Promise<string[]> {
 	const parts = partsOf(name);
 	const takes = (part: Exclude<keyof Scope, "tokens">) => !only || only[part];
@@ -133,7 +146,7 @@ export async function uninstall(
 
 	const named = new Set(only?.tokens ?? [parts.tablesToken, parts.analyticsToken, parts.token]);
 	if (named.size > 0) {
-		const tokens = await api.get<{ id: string; name: string }[]>("/tokens?per_page=50");
+		const tokens = await api.all<{ id: string; name: string }>("/tokens");
 		for (const token of tokens.filter((one) => named.has(one.name)))
 			await remove(`token ${token.name}`, `/tokens/${token.id}`);
 	}
@@ -160,6 +173,7 @@ export async function uninstall(
 		await dropTables(api, parts.bucket, tables);
 		await remove(`catalog of ${parts.bucket}`, `/basin-catalog/${parts.bucket}/disable`, "POST");
 	}
+	let emptied = 0;
 	for (;;) {
 		let objects: { key: string }[];
 		try {
@@ -169,11 +183,16 @@ export async function uninstall(
 			throw error;
 		}
 		if (objects.length === 0) break;
-		for (const { key } of objects)
+		for (const { key } of objects) {
+			if (aTurn !== undefined && emptied >= aTurn)
+				// At once: the next turn is as soon as the engine has one.
+				throw new WaitUntil(`${parts.bucket} is being emptied`, 0);
 			await remove(
 				`object ${key}`,
 				`/r2/buckets/${parts.bucket}/objects/${key.split("/").map(encodeURIComponent).join("/")}`,
 			);
+			emptied += 1;
+		}
 	}
 	if (await api.find(`/r2/buckets/${parts.bucket}`)) {
 		await abortUploads(api, parts.bucket, fetcher);
@@ -218,6 +237,7 @@ export const REMOVE_STEPS = {
 			name: install.name,
 			tables: release.tables,
 			data: made.removal?.data === true,
+			aTurn: EMPTIED_A_TURN,
 			fetch,
 			// The routes serving its capture from a domain, where the removal's consent let it read them.
 			zones: api.zone,

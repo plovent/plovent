@@ -29,7 +29,8 @@
   // feedback@plovent.com, and only from noreply@mail.plovent.com (onboarded to
   // Email Sending); Email Routing forwards feedback@ to a person. Turnstile's
   // site key is the TURNSTILE_SITE_KEY var and its secret TURNSTILE_SECRET.
-  // A few messages a minute from any one address.
+  // A few messages a minute from any one address; the hosted waitlist
+  // (features/start/server.ts) is held to the same, under a key of its own.
   // The widget "plovent.com feedback" (invisible), on plovent.com and this
   // Worker's workers.dev host; made 2026-11-09.
   "vars": { "TURNSTILE_SITE_KEY": "0x4AAAAAAF6rhL4SKgLRcfM9" },

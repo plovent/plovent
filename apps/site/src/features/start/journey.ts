@@ -85,6 +85,22 @@ export function nameProblem(name: string, account: Account): string | null {
 }
 
 /**
+ * A hosted Plovent's waitlist entry as a screen sends it, checked, since
+ * anyone may send one: an email address, and why they asked, a word of the
+ * screens' own (`free_plan`, `no_rights`), left out where it is anything
+ * else. Null where the address isn't one.
+ */
+export function waitlistEntry(sent: unknown): { email: string; reason: string } | null {
+	const { email, reason } = (sent ?? {}) as { email?: unknown; reason?: unknown };
+	const address = typeof email === "string" ? email.trim().toLowerCase() : "";
+	if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(address) || address.length > 254) return null;
+	return {
+		email: address,
+		reason: typeof reason === "string" && /^[a-z_]{1,40}$/u.test(reason) ? reason : "",
+	};
+}
+
+/**
  * Where a deployment keeps its data. Each is an R2 location hint for its
  * buckets, the events table's home, since Basin Catalog refuses a
  * jurisdiction's bucket (DESIGN.md, residency), and where Cloudflare has one,

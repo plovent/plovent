@@ -11,7 +11,7 @@
  */
 
 import { CaptureRefused } from "../cloudflare.ts";
-import { partsOf } from "../install.ts";
+import { CAPTURE_TAG, partsOf } from "../install.ts";
 import type { Release, ReleaseStore } from "./release.ts";
 import { ApiError, type Rest } from "./rest.ts";
 import { nothingMade, upload } from "./steps.ts";
@@ -80,6 +80,11 @@ export async function serveCapture(
 	const zone = await zoneOf(zones, api.accountId, domain);
 	await proxiedOn(zones, zone, domain);
 	const script = partsOf(name).capture;
+	if ((await ownerOf(api, script)) === "other")
+		throw new CaptureRefused(
+			"worker-taken",
+			`A Worker named ${script} is there already, and Plovent didn't make it`,
+		);
 	await upload(
 		{
 			api,
@@ -94,7 +99,7 @@ export async function serveCapture(
 		},
 		release.capture,
 		script,
-		{ secrets: {}, vars: { CAPTURE_PATH } },
+		{ secrets: {}, vars: { CAPTURE_PATH }, tags: [CAPTURE_TAG] },
 	);
 	const pattern = `${domain}${CAPTURE_PATH}/*`;
 	const routes = await zones<Route[]>("GET", `/${zone.id}/workers/routes`);
@@ -104,6 +109,18 @@ export async function serveCapture(
 	if (held) await zones("PUT", `/${zone.id}/workers/routes/${held.id}`, { pattern, script });
 	else await zones("POST", `/${zone.id}/workers/routes`, { pattern, script });
 	return { host: domain, path: CAPTURE_PATH, script };
+}
+
+/**
+ * Whose a Worker of the capture Worker's name is: none where there is none,
+ * the installer's own where it bears its tag (`CAPTURE_TAG`), someone else's
+ * otherwise, which is neither uploaded over nor removed.
+ */
+async function ownerOf(api: Rest, script: string): Promise<"none" | "ours" | "other"> {
+	const scripts = await api.get<{ id: string; tags?: string[] | null }[]>("/workers/scripts");
+	const found = scripts.find((one) => one.id === script);
+	if (!found) return "none";
+	return found.tags?.includes(CAPTURE_TAG) ? "ours" : "other";
 }
 
 /** The account's zone `domain` is on: its own, or the one it is a subdomain of. */
@@ -153,7 +170,8 @@ async function proxiedOn(zones: ZoneCall, zone: Zone, domain: string): Promise<v
  * whichever of the account's zones the grant may read, then the Worker.
  * Routes it can't reach, where the grant has no zone scopes, are left:
  * Cloudflare doesn't say what a route does once its Worker is gone, so
- * removing asks for them.
+ * removing asks for them. Only its own: a Worker of that name the installer
+ * didn't make (`ownerOf`) stays, its routes with it.
  */
 export async function stopCapture(
 	{ api, zones }: { api: Rest; zones: ZoneCall | undefined },
@@ -161,6 +179,7 @@ export async function stopCapture(
 ): Promise<string[]> {
 	const script = partsOf(name).capture;
 	const removed: string[] = [];
+	if ((await ownerOf(api, script)) !== "ours") return removed;
 	// Without the zone scopes Cloudflare refuses each call: the routes are then left, and said so by nothing.
 	const refused = (error: unknown) =>
 		error instanceof ApiError && (error.status === 401 || error.status === 403);
@@ -168,10 +187,16 @@ export async function stopCapture(
 		const listed = await zones<Zone[]>(
 			"GET",
 			`?account.id=${encodeURIComponent(api.accountId)}&per_page=50`,
-		).catch((error: unknown) => (refused(error) ? [] : Promise.reject(error)));
+		).catch((error: unknown) => {
+			if (refused(error)) return [];
+			throw error;
+		});
 		for (const zone of listed) {
 			const routes = await zones<Route[]>("GET", `/${zone.id}/workers/routes`).catch(
-				(error: unknown) => (refused(error) ? [] : Promise.reject(error)),
+				(error: unknown) => {
+					if (refused(error)) return [];
+					throw error;
+				},
 			);
 			for (const route of routes.filter((one) => one.script === script)) {
 				try {
@@ -183,10 +208,7 @@ export async function stopCapture(
 			}
 		}
 	}
-	const there = await api.find(`/workers/scripts/${script}/settings`);
-	if (there) {
-		await api.delete(`/workers/scripts/${script}`);
-		removed.push(`Worker ${script}`);
-	}
+	await api.delete(`/workers/scripts/${script}`);
+	removed.push(`Worker ${script}`);
 	return removed;
 }

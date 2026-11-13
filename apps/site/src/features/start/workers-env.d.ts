@@ -12,6 +12,8 @@ declare module "cloudflare:workers" {
 		delete(keys: string[]): Promise<number>;
 		deleteAll(): Promise<void>;
 		setAlarm(at: number): Promise<void>;
+		/** When the alarm is set for, in ms since the epoch, or null with none set. */
+		getAlarm(): Promise<number | null>;
 	}
 
 	export interface DurableObjectState {

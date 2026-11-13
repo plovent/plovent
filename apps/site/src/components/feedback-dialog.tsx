@@ -1,6 +1,11 @@
 import { type SubmitEvent, useEffect, useRef, useState } from "react";
 
-import { FEEDBACK_KINDS, type FeedbackKind, onOpenFeedback } from "../lib/feedback.ts";
+import {
+	FEEDBACK_ACTION,
+	FEEDBACK_KINDS,
+	type FeedbackKind,
+	onOpenFeedback,
+} from "../lib/feedback.ts";
 
 /** What sending can come back with: sent, or why not. */
 export type FeedbackOutcome = "sent" | "invalid" | "check" | "busy" | "unavailable" | "failed";
@@ -31,6 +36,8 @@ interface Turnstile {
 		element: HTMLElement,
 		options: {
 			sitekey: string;
+			/** Named in the token, and checked on the server with it. */
+			action: string;
 			callback: (token: string) => void;
 			"expired-callback": () => void;
 			"error-callback": () => void;
@@ -102,6 +109,7 @@ export function FeedbackDialog({
 						if (!check.current || widget.current !== null) return;
 						widget.current = turnstile.render(check.current, {
 							sitekey: key,
+							action: FEEDBACK_ACTION,
 							callback: setToken,
 							"expired-callback": () => setToken(""),
 							"error-callback": () => setToken(""),

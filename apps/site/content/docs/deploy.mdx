@@ -31,10 +31,12 @@ pnpm provision --bucket my-events
 ./infra/provision.sh
 ./infra/verify.sh
 
-# 2. The queues and the database the Workers bind: capture's ingest queue, its dead letters
-#    (kept in the bucket and sent again hourly), and the destinations'. To keep data in the EU, US or FedRAMP, add
-#    --jurisdiction eu (us, fedramp) to all four: none can be given one later.
+# 2. The queues and the database the Workers bind: capture's ingest queue, the urgent one a batch's
+#    exceptions go ahead on, their dead letters (kept in the bucket and sent again hourly), and the
+#    destinations'. To keep data in the EU, US or FedRAMP, add --jurisdiction eu (us, fedramp) to all
+#    five: none can be given one later.
 pnpm exec wrangler queues create my-plovent-ingest
+pnpm exec wrangler queues create my-plovent-ingest-urgent
 pnpm exec wrangler queues create my-plovent-ingest-dlq --message-retention-period-secs 1209600
 pnpm exec wrangler queues create my-plovent-destinations
 pnpm exec wrangler d1 create my-plovent-auth

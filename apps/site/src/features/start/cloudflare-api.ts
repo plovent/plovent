@@ -30,7 +30,7 @@ import {
 	tablePartsOf,
 } from "./install.ts";
 import type { SignIn } from "./installer/grant.ts";
-import { DASH, TokenError, tokensFrom } from "./installer/oauth.ts";
+import { DASH, revoke, TokenError, tokensFrom } from "./installer/oauth.ts";
 import { serveCapture } from "./installer/capture.ts";
 import { latestRelease, type Release, releaseAt } from "./installer/release.ts";
 import { ApiError, rest } from "./installer/rest.ts";
@@ -103,6 +103,7 @@ interface InstallStub {
 		by: string,
 		signIn: SignIn & { mayMakeTokens: boolean },
 	): Promise<boolean>;
+	giveWay(accountId: string): Promise<boolean>;
 }
 
 /** The installs begun in one account, each with its name (installer/install-list.ts). */
@@ -117,7 +118,16 @@ export interface ListedInstall {
 	/** The person who began it. */
 	by: string;
 	name: string;
+	/**
+	 * When it was listed, before the account was looked at and its object
+	 * started: until the object says where it stands, one listed a moment ago
+	 * is starting, not gone.
+	 */
+	starting?: number;
 }
+
+/** How long one listed may take to start: the look at the account, a few dozen calls. */
+const STARTING_MS = 2 * 60_000;
 
 /** The installs' namespace, their lists', and where releases are published. */
 export interface Installer {
@@ -205,6 +215,13 @@ interface TrafficAnswer {
 /** Streams, sinks and pipelines an account may hold, each (Basin's limits). */
 const PIPELINES_LIMIT = 20;
 
+/** Times Cloudflare is asked to revoke a grant no run took, where it doesn't agree at once. */
+const REVOKE_TRIES = 3;
+
+/** How many of a list are asked for at a time, and the most pages read of one. */
+const PER_PAGE = 50;
+const MOST_PAGES = 40;
+
 export function cloudflareApi(
 	options: { clientId: string; clientSecret: string; installer?: Installer | undefined },
 	fetcher: Fetch = fetch,
@@ -242,20 +259,39 @@ export function cloudflareApi(
 		}
 		return body.result;
 	};
+	/** Whether one listed, whose object says nothing of it yet, is still starting. */
+	const starting = (entry: ListedInstall) =>
+		entry.starting !== undefined && now() - entry.starting < STARTING_MS;
 	/**
-	 * Holds a deployment's name for an install or update while it's unfinished:
-	 * no other here may take it, as each finds what it makes by name. One that
-	 * ended lets go of it.
+	 * Holds a deployment's name for an install, an update or a removal while
+	 * it's unfinished: no other here may take it, as each finds what it makes
+	 * by name. One that ended lets go of it. One listed a moment ago, its
+	 * object not started yet, holds it too, so two begun at once can't both
+	 * run. And an update or a removal that stopped gives way to a new one
+	 * (`supersedes`), which looks at the account afresh, by the release it
+	 * begins with; an install never does, as what it made is its own to
+	 * carry on or remove.
 	 */
-	const claim = async (accountId: string, entry: ListedInstall) => {
+	const claim = async (
+		accountId: string,
+		entry: Omit<ListedInstall, "starting">,
+		supersedes = false,
+	) => {
 		const list = listOf(accountId);
 		for (;;) {
-			const holder = await list.claim(entry);
+			const holder = await list.claim({ ...entry, starting: now() });
 			if (!holder) return list;
 			const held = await installs(holder.id).progress(accountId, holder.by);
-			if (held && !finished(held))
+			const code = holder.by === entry.by ? "unfinished" : "unfinished-other";
+			if (!held && starting(holder))
+				throw new InstallRefused(code, `${entry.name} is being started`);
+			if (
+				held &&
+				!finished(held) &&
+				!(supersedes && (await installs(holder.id).giveWay(accountId)))
+			)
 				throw new InstallRefused(
-					holder.by === entry.by ? "unfinished" : "unfinished-other",
+					code,
 					held.update
 						? `${entry.name} is being updated`
 						: held.removal
@@ -264,6 +300,17 @@ export function cloudflareApi(
 				);
 			await list.drop([holder.id]);
 		}
+	};
+	/** Every page of a list Cloudflare gives a page at a time, as a person's accounts. */
+	const all = async <T>(token: string, path: string): Promise<T[]> => {
+		const found: T[] = [];
+		for (let page = 1; page <= MOST_PAGES; page++) {
+			const some = await call<T[]>(token, `${path}?per_page=${PER_PAGE}&page=${page}`);
+			found.push(...some);
+			// A page short of full is the last.
+			if (some.length < PER_PAGE) break;
+		}
+		return found;
 	};
 	/** A call whose failure means "Cloudflare won't say", not an error to show. */
 	const maybe = async <T>(token: string, path: string): Promise<T | null> =>
@@ -322,6 +369,16 @@ export function cloudflareApi(
 			}
 		},
 
+		letGo: async (grant) => {
+			// A refresh token takes the tokens it made with it; a grant that can't renew has its token alone.
+			const [token, hint] = grant.refreshToken
+				? ([grant.refreshToken, "refresh_token"] as const)
+				: ([grant.token, "access_token"] as const);
+			// There is nowhere here to keep it for later, so Cloudflare busy is asked again at once.
+			for (let tries = 0; tries < REVOKE_TRIES; tries++)
+				if (await revoke(options, token, fetcher, hint)) return;
+		},
+
 		person: async (token): Promise<Person> => {
 			const user = await call<{ id: string; email: string }>(token, "/user");
 			return { id: user.id, email: user.email };
@@ -329,8 +386,8 @@ export function cloudflareApi(
 
 		accounts: async (token): Promise<Account[]> => {
 			const [accounts, memberships, release] = await Promise.all([
-				call<{ id: string; name: string }[]>(token, "/accounts?per_page=50"),
-				maybe<{ account: { id: string }; roles?: string[] }[]>(token, "/memberships?per_page=50"),
+				all<{ id: string; name: string }>(token, "/accounts"),
+				all<{ account: { id: string }; roles?: string[] }>(token, "/memberships").catch(() => null),
 				// The release updates go to; where it can't be read, none is offered.
 				options.installer
 					? latestRelease(options.installer.release, fetcher)
@@ -420,7 +477,7 @@ export function cloudflareApi(
 				throw new CloudflareError(`${account.name} has no deployment named ${name}`);
 			const id = randomToken();
 			const release = await newest();
-			const list = await claim(account.id, { id, by, name });
+			const list = await claim(account.id, { id, by, name }, true);
 			try {
 				const api = rest(grant.token, account.id, fetcher);
 				// Where its data is kept, as its Worker was told: where any queue the release adds goes.
@@ -451,7 +508,7 @@ export function cloudflareApi(
 				throw new CloudflareError(`${account.name} has no deployment named ${name}`);
 			const id = randomToken();
 			const release = await newest();
-			const list = await claim(account.id, { id, by, name });
+			const list = await claim(account.id, { id, by, name }, true);
 			try {
 				await installs(id).removeDeployment({
 					id,
@@ -517,11 +574,16 @@ export function cloudflareApi(
 			const found = await Promise.all(
 				(await list.entries())
 					.filter((entry) => entry.by === by)
-					.map(async ({ id }) => ({ id, install: await installs(id).progress(accountId, by) })),
+					.map(async (entry) => ({
+						entry,
+						install: await installs(entry.id).progress(accountId, by),
+					})),
 			);
-			// Done, it's a deployment; gone, it was removed or forgotten.
-			const ended = found.filter(({ install }) => !install || finished(install));
-			if (ended.length > 0) await list.drop(ended.map(({ id }) => id));
+			// Done, it's a deployment; gone, it was removed or forgotten, unless it is only starting.
+			const ended = found.filter(({ entry, install }) =>
+				install ? finished(install) : !starting(entry),
+			);
+			if (ended.length > 0) await list.drop(ended.map(({ entry }) => entry.id));
 			return found.flatMap(({ install }) => (install && !finished(install) ? [install] : []));
 		},
 		remove: async (grant, accountId, installId, by) => {
@@ -533,7 +595,7 @@ export function cloudflareApi(
 		carryOn: async (grant, accountId, installId, by) => {
 			const signIn = { ...signInOf(grant), mayMakeTokens: mayMakeTokens(grant.scopes) };
 			if (!(await installs(installId).carryOn(accountId, by, signIn)))
-				throw new CloudflareError("There is no such install");
+				throw new CloudflareError("There is no such install waiting to be carried on");
 			return installId;
 		},
 		revealAdminToken: async (by, accountId, installId) =>
@@ -587,7 +649,8 @@ export async function preflight(
 		);
 		if (held.some((one) => ours.has(one.name))) taken.add("pipelines");
 	}
-	for (const script of [parts.worker, parts.auth])
+	// Its capture Worker's too, made only where capture is served from a domain (installer/capture.ts).
+	for (const script of [parts.worker, parts.auth, parts.capture])
 		if (await api.find(`/workers/scripts/${script}/settings`)) taken.add("worker");
 	for (const queue of [
 		parts.ingestQueue,
@@ -625,7 +688,19 @@ export async function preflight(
 		}
 	};
 	let bucket = false;
-	if (await api.find(`/r2/buckets/${parts.bucket}`)) {
+	let there: unknown;
+	try {
+		there = await api.find(`/r2/buckets/${parts.bucket}`);
+	} catch (error) {
+		// R2's "not entitled": the account hasn't turned R2 on, which only its dashboard does.
+		if (error instanceof ApiError && error.codes.includes(R2_OFF))
+			throw new InstallRefused(
+				"r2",
+				"R2 isn't turned on in this account: turn it on in the dashboard (R2), then install",
+			);
+		throw error;
+	}
+	if (there) {
 		const owner = await deploymentOf(bucketTagged(parts.bucket));
 		const catalog = await api.find<{ status?: string }>(`/basin-catalog/${parts.bucket}`);
 		if ((owner === undefined || owner === name) && catalog?.status === "active") bucket = true;
@@ -663,6 +738,9 @@ export async function preflight(
 		);
 	return { bucket, database };
 }
+
+/** Cloudflare's code where an account hasn't R2 (engine.ts says the same once an install runs). */
+const R2_OFF = 10042;
 
 /** Roles that may create Workers and buckets: the administrators, and Workers' own admin. */
 const DEPLOYING_ROLE = /administrator|workers platform admin|workers admin/iu;

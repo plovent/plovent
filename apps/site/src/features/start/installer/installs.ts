@@ -6,7 +6,8 @@
  * site's secret. The sign-in it renews as it goes (grant.ts) and lets go of,
  * revoking it at Cloudflare, the moment the install is done or stops: able
  * to make tokens of any kind, it is held only while a step runs, and
- * carrying on asks for it again. Done, the install keeps none of those
+ * carrying on asks for it again. Where Cloudflare won't revoke it just then,
+ * that is tried again for a day. Done, the install keeps none of those
  * values but the admin token, until it has been shown once or a day has
  * passed; stopped, it is forgotten a week on, or, as the person asks,
  * removes what it made (uninstall.ts) and then itself.
@@ -20,6 +21,7 @@ import type { Location } from "../journey.ts";
 import { seal, unseal } from "../seal.ts";
 import {
 	advance,
+	afterRateLimit,
 	carryOn,
 	currentStep,
 	type InstallState,
@@ -31,7 +33,7 @@ import { type Held, held, ready, type SignIn } from "./grant.ts";
 import { type Client, revoke } from "./oauth.ts";
 import { releaseAt, ReleaseUnanswered } from "./release.ts";
 import { ApiError, type Rest, rest } from "./rest.ts";
-import { type Kept, type Made, nothingMade, NotYet } from "./steps.ts";
+import { type Kept, type Made, nothingMade, NotYet, WaitUntil } from "./steps.ts";
 import {
 	bucketTagged,
 	databaseTagged,
@@ -42,7 +44,7 @@ import {
 	untaggable,
 	workerTagged,
 } from "./tags.ts";
-import { type Scope, uninstall } from "./uninstall.ts";
+import { EMPTIED_A_TURN, type Scope, uninstall } from "./uninstall.ts";
 
 interface Env {
 	SESSION_SECRET?: string;
@@ -56,10 +58,23 @@ const KEPT_MS = 7 * 24 * 60 * 60_000;
 const SHOW_MS = 24 * 60 * 60_000;
 /** How long a sign-in stays sealed past its hold, for letting go of it late. */
 const LET_GO_MS = 60 * 60_000;
-/** How soon to try again where the release couldn't be read, or Cloudflare couldn't renew. */
+/** How soon to try again where the release couldn't be read, or Cloudflare couldn't renew or revoke. */
 const RETRY_MS = 30_000;
+/** How long revoking a sign-in Cloudflare wouldn't is tried again for, and the longest between tries. */
+const OWED_MS = 24 * 60 * 60_000;
+const OWED_MOST_MS = 60 * 60_000;
 
 const LAPSED = "Cloudflare's sign-in has lapsed: sign in again to carry on";
+
+/** Sign-ins let go of that Cloudflare couldn't revoke then: their refresh tokens, to revoke yet. */
+interface Owed {
+	tokens: string[];
+	/** When the first of them was owed, and how often they have been tried since. */
+	since: number;
+	tries: number;
+	/** When to try next. */
+	next: number;
+}
 
 /** Removing what a stopped install made: under way, or stopped, saying why. */
 interface Removing {
@@ -154,11 +169,68 @@ export class Installs extends DurableObject<Env> {
 		});
 	}
 
-	/** Lets go of the sign-in: revoked at Cloudflare, so no copy of it works, then forgotten. */
+	/**
+	 * Lets go of the sign-in: revoked at Cloudflare, so no copy of it works,
+	 * then forgotten. Where Cloudflare doesn't agree, its refresh token is kept,
+	 * sealed, apart from the install's own, and revoking it is tried again on
+	 * the alarm (`settle`).
+	 */
 	private async letGo(sign?: Held | null) {
 		const client = this.client;
-		if (sign?.refreshToken && client) await revoke(client, sign.refreshToken, fetch);
+		if (sign?.refreshToken && client && !(await revoke(client, sign.refreshToken, fetch))) {
+			const owed = (await this.owed()) ?? { tokens: [], since: Date.now(), tries: 0, next: 0 };
+			if (!owed.tokens.includes(sign.refreshToken)) owed.tokens.push(sign.refreshToken);
+			owed.next = Date.now() + RETRY_MS;
+			await this.owe(owed);
+		}
 		await this.ctx.storage.delete(["grant"]);
+	}
+
+	private async owed() {
+		return unseal<Owed>(await this.ctx.storage.get<string>("owed"), this.secret);
+	}
+
+	private async owe(owed: Owed) {
+		await this.ctx.storage.put({ owed: await seal(owed, this.secret, owed.since + OWED_MS) });
+	}
+
+	/**
+	 * Tries again to revoke the sign-ins Cloudflare couldn't before, once each
+	 * is due: a little later each time, for a day, by when a sign-in's own
+	 * hold is up.
+	 */
+	private async settle() {
+		const owed = await this.owed();
+		const client = this.client;
+		// None, or none still worth trying: nothing of it is kept.
+		if (!owed || !client) {
+			await this.ctx.storage.delete(["owed"]);
+			return;
+		}
+		if (Date.now() < owed.next) return;
+		const gone = new Set<string>();
+		for (const token of owed.tokens) if (await revoke(client, token, fetch)) gone.add(token);
+		// Read again: letting go of another may have added to it meanwhile.
+		const now = (await this.owed()) ?? owed;
+		const tokens = now.tokens.filter((token) => !gone.has(token));
+		if (tokens.length === 0) {
+			await this.ctx.storage.delete(["owed"]);
+			return;
+		}
+		const tries = owed.tries + 1;
+		await this.owe({
+			...now,
+			tokens,
+			tries,
+			next: Date.now() + Math.min(OWED_MOST_MS, RETRY_MS * 2 ** tries),
+		});
+	}
+
+	/** Forgets the install whole, but for a sign-in still to be revoked, which its alarm tries again. */
+	private async forgetAll() {
+		const owed = await this.ctx.storage.get<string>("owed");
+		await this.ctx.storage.deleteAll();
+		if (owed) await this.ctx.storage.put({ owed });
 	}
 
 	/** Done: the sign-in goes, and of the values Cloudflare showed once, all but the admin token. */
@@ -317,7 +389,8 @@ export class Installs extends DurableObject<Env> {
 
 	/**
 	 * Carries on an install waiting on the person, with the sign-in their
-	 * consent gave, or one that failed and has been put right. Whether it did.
+	 * consent gave, or one that failed and has been put right. Whether it did:
+	 * where it didn't, the sign-in isn't taken, and is the caller's to let go of.
 	 */
 	async carryOn(
 		accountId: string,
@@ -329,6 +402,10 @@ export class Installs extends DurableObject<Env> {
 		// Removing, it is too late; stopped removing, carrying on is changing one's mind.
 		const removing = await this.ctx.storage.get<Removing>("removing");
 		if (removing && !removing.error) return false;
+		// Only one that stopped takes a new sign-in: one running holds its own, which this would
+		// take from under it, and one done has let go of its own and has no use for another.
+		const id = currentStep(state);
+		if (!id || !["failed", "needs-you"].includes(stepOf(state, id).state)) return false;
 		// Removing cleared the tags of what it got to, so those it made say nothing now.
 		if (removing?.scope) {
 			delete state.made.tagged;
@@ -339,7 +416,7 @@ export class Installs extends DurableObject<Env> {
 		const before = await this.held();
 		if (before?.refreshToken !== signIn.refreshToken) await this.letGo(before);
 		await this.hold(held(signIn, signIn.mayMakeTokens, Date.now()));
-		if (!carryOn(state, Date.now())) return currentStep(state) !== undefined;
+		carryOn(state, Date.now());
 		await this.ctx.storage.put({ state });
 		await this.ctx.storage.setAlarm(Date.now());
 		return true;
@@ -372,6 +449,23 @@ export class Installs extends DurableObject<Env> {
 		return true;
 	}
 
+	/**
+	 * Gives way to a new run of its deployment, in this account: an update or a
+	 * removal that stopped is forgotten, as the new one looks at the account
+	 * afresh, by the release it begins with. Whether it did. Not an install,
+	 * which knows what it made and is carried on or has that removed; nor one
+	 * running, which the new one waits for.
+	 */
+	async giveWay(accountId: string): Promise<boolean> {
+		const state = await this.ctx.storage.get<InstallState>("state");
+		if (state?.accountId !== accountId || !state.kind) return false;
+		const id = currentStep(state);
+		if (!id || !["failed", "needs-you"].includes(stepOf(state, id).state)) return false;
+		await this.letGo(await this.held());
+		await this.forgetAll();
+		return true;
+	}
+
 	/** Removing, on its alarm: done, it is gone; refused, it says why and lets go. */
 	private async removeNow(state: InstallState, before: Held | null) {
 		let sign: Held | null;
@@ -391,8 +485,21 @@ export class Installs extends DurableObject<Env> {
 				removing.scope = await ownScope(api, state);
 				await this.ctx.storage.put({ removing });
 			}
-			await uninstall(api, { name: state.name, tables, data: true, only: removing.scope });
+			await uninstall(api, {
+				name: state.name,
+				tables,
+				data: true,
+				only: removing.scope,
+				aTurn: EMPTIED_A_TURN,
+			});
 		} catch (error) {
+			// More to remove than a turn takes, or Cloudflare's rate limit: gone on with when it says,
+			// neither a try that failed.
+			if (error instanceof WaitUntil || (error instanceof ApiError && error.status === 429)) {
+				const next = error instanceof WaitUntil ? error.at : afterRateLimit(error, Date.now());
+				await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 1000));
+				return;
+			}
 			const tries = (removing.tries ?? 0) + 1;
 			// Cloudflare busy, or not ready yet: tried again in a while, a few times.
 			const passing =
@@ -410,7 +517,7 @@ export class Installs extends DurableObject<Env> {
 			);
 		}
 		await this.letGo(sign);
-		await this.ctx.storage.deleteAll();
+		await this.forgetAll();
 	}
 
 	/** Removing stopped: it says why, lets go of the sign-in, and waits out its week. */
@@ -424,23 +531,37 @@ export class Installs extends DurableObject<Env> {
 	}
 
 	async alarm(): Promise<void> {
+		await this.settle();
+		await this.turn();
+		// A sign-in still to be revoked is tried again before long, whatever else the alarm waits for.
+		const owed = await this.owed();
+		if (!owed) return;
+		const next = await this.ctx.storage.getAlarm();
+		if (next === null || next > owed.next) await this.ctx.storage.setAlarm(owed.next);
+	}
+
+	/** The alarm's own work: the install's next step, its removal, or what a wait was for. */
+	private async turn(): Promise<void> {
 		const state = await this.ctx.storage.get<InstallState>("state");
 		if (!state) return;
 		const removing = await this.ctx.storage.get<Removing>("removing");
 		if (removing && !removing.error) return this.removeNow(state, await this.held());
 		const id = currentStep(state);
 		const before = await this.held();
-		// Done, and the admin token's day is up.
+		// Done, and the admin token's day is up: or woken sooner, as to revoke a sign-in again,
+		// when the token keeps its day, which its seal ends.
 		if (!id) {
 			await this.letGo(before);
-			await this.ctx.storage.delete(["kept", "admin"]);
+			const admin = await unseal<string>(await this.ctx.storage.get<string>("admin"), this.secret);
+			if (admin === null) await this.ctx.storage.delete(["kept", "admin"]);
+			else await this.ctx.storage.setAlarm(Date.now() + SHOW_MS);
 			return;
 		}
 		// Stopped, and woken at the week's end: all of it goes.
 		if (["failed", "needs-you"].includes(stepOf(state, id).state)) {
 			await this.letGo(before);
 			const forget = (await this.ctx.storage.get<number>("forget")) ?? 0;
-			if (Date.now() >= forget) await this.ctx.storage.deleteAll();
+			if (Date.now() >= forget) await this.forgetAll();
 			else await this.ctx.storage.setAlarm(forget);
 			return;
 		}
@@ -500,6 +621,7 @@ export class Installs extends DurableObject<Env> {
 	// made anew each time, and starting, carrying on or removing an install stores a sign-in
 	// whose refresh the alarm may have spent meanwhile, or sets work going.
 	static {
+		// oxlint-disable-next-line typescript/unbound-method -- retryable() is given the methods themselves and calls none of them
 		retryable(this.prototype.progress);
 	}
 }

@@ -1,7 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cloudflareApi, type Installer, type ListedInstall, preflight } from "../cloudflare-api.ts";
-import { failure, finished, type Install, tablePartsOf, waitingOnYou } from "../install.ts";
+import {
+	DEPLOYMENT_TAG,
+	failure,
+	finished,
+	type Install,
+	releaseOfTags,
+	releaseTag,
+	tablePartsOf,
+	waitingOnYou,
+} from "../install.ts";
 import {
 	advance,
 	carryOn,
@@ -9,15 +18,23 @@ import {
 	type InstallState,
 	installOf,
 	newInstall,
+	RATE_LIMIT_MS,
 } from "./engine.ts";
 import { held, HOLD_MS, ready } from "./grant.ts";
 import { Installs } from "./installs.ts";
 import { revoke, TokenError } from "./oauth.ts";
-import { filled, latestRelease, type Release, releaseAt, type ReleaseStore } from "./release.ts";
+import {
+	filled,
+	latestRelease,
+	type Release,
+	releaseAt,
+	type ReleaseStore,
+	VERSION,
+} from "./release.ts";
 import { rest } from "./rest.ts";
 import { type Binding, type Kept, nothingMade } from "./steps.ts";
 import { DRAIN_MS } from "./update.ts";
-import { uninstall } from "./uninstall.ts";
+import { EMPTIED_A_TURN, uninstall } from "./uninstall.ts";
 
 const ACCOUNT = "a".repeat(32);
 
@@ -119,6 +136,8 @@ function fakeCloudflare() {
 	const calls: Call[] = [];
 	const made = {
 		buckets: new Set<string>(),
+		/** Each bucket's objects' keys, where a test put any in it. */
+		objects: new Map<string, string[]>(),
 		lifecycle: new Map<string, { id: string }[]>([["*", [{ id: "default-multipart-abort" }]]]),
 		catalogs: new Set<string>(),
 		/**
@@ -221,6 +240,8 @@ function fakeCloudflare() {
 		status: number;
 		code?: number;
 		times: number;
+		/** Seconds Cloudflare says to wait, as its rate limit does (`Retry-After`). */
+		retryAfter?: number;
 	}[] = [];
 	let healthy = true;
 
@@ -352,7 +373,10 @@ function fakeCloudflare() {
 		);
 		if (refusal) {
 			refusal.times -= 1;
-			return no(refusal.status, "refused", refusal.code);
+			const answer = no(refusal.status, "refused", refusal.code);
+			if (refusal.retryAfter !== undefined)
+				answer.headers.set("retry-after", String(refusal.retryAfter));
+			return answer;
 		}
 		const json = body as Record<string, unknown>;
 		let match: RegExpMatchArray | null;
@@ -366,9 +390,16 @@ function fakeCloudflare() {
 				list.splice(0, list.length, ...left);
 				return before !== left.length;
 			};
+			if ((match = path.match(/^\/r2\/buckets\/([^/]+)\/objects\/(.+)$/u))) {
+				const key = decodeURIComponent(match[2] ?? "");
+				return gone(without(made.objects.get(match[1] ?? "") ?? [], (one) => one !== key));
+			}
 			if ((match = path.match(/^\/r2\/buckets\/([^/]+)$/u))) {
 				// An upload left half done keeps a bucket, though no listing of objects shows it.
-				if (made.uploads.some((one) => one.bucket === match?.[1]))
+				if (
+					made.uploads.some((one) => one.bucket === match?.[1]) ||
+					(made.objects.get(match[1] ?? "") ?? []).length > 0
+				)
 					return no(409, "The bucket you tried to delete is not empty", 10008);
 				return gone(made.buckets.delete(match[1] ?? ""));
 			}
@@ -412,7 +443,12 @@ function fakeCloudflare() {
 			return made.catalogs.delete(match[1] ?? "")
 				? new Response(null, { status: 204 })
 				: no(404, "no catalog");
-		if (/^\/r2\/buckets\/[^/]+\/objects$/u.test(path)) return ok([]);
+		if ((match = path.match(/^\/r2\/buckets\/([^/]+)\/objects$/u)))
+			return ok(
+				(made.objects.get(match[1] ?? "") ?? [])
+					.slice(0, Number(url.searchParams.get("per_page") ?? 20))
+					.map((key) => ({ key })),
+			);
 		if ((match = path.match(/^\/r2\/buckets\/([^/]+)\/uploads$/u)))
 			return ok(made.uploads.filter((one) => one.bucket === match?.[1]));
 		if ((match = path.match(/^\/r2\/buckets\/([^/]+)$/u)))
@@ -447,7 +483,7 @@ function fakeCloudflare() {
 				const queue = {
 					queue_id: id(),
 					queue_name: String(json.queue_name),
-					...(json.jurisdiction ? { jurisdiction: String(json.jurisdiction) } : {}),
+					...(typeof json.jurisdiction === "string" ? { jurisdiction: json.jurisdiction } : {}),
 					...(json.settings
 						? { settings: json.settings as { message_retention_period?: number } }
 						: {}),
@@ -496,7 +532,12 @@ function fakeCloudflare() {
 					"Workers R2 Storage Bucket Item Write",
 				].map((name, i) => ({ id: `group${i}`, name })),
 			);
-		if (path === "/tokens" && method === "GET") return ok(made.tokens);
+		if (path === "/tokens" && method === "GET") {
+			// A page at a time, as Cloudflare lists them: 20 unless asked for more, 50 at most.
+			const per = Math.min(50, Number(url.searchParams.get("per_page") ?? 20));
+			const page = Number(url.searchParams.get("page") ?? 1);
+			return ok(made.tokens.slice((page - 1) * per, page * per));
+		}
 		if (path === "/tokens" && method === "POST") {
 			const token = {
 				id: id(),
@@ -727,7 +768,7 @@ function fakeCloudflare() {
 		refuse: (
 			path: RegExp,
 			status: number,
-			options: { times?: number; method?: string; code?: number } = {},
+			options: { times?: number; method?: string; code?: number; retryAfter?: number } = {},
 		) => refusals.push({ path, status, times: options.times ?? Infinity, ...options }),
 		/** Each sink's first write: its table made where there is none, as its stream's columns. */
 		write: () => {
@@ -1035,6 +1076,24 @@ describe("an install, against a stand-in Cloudflare", () => {
 		expect(clock.now).toBeGreaterThanOrEqual(2000 + 4000);
 	});
 
+	it("waits out Cloudflare's rate limit for as long as it says, however often, rather than count tries", async () => {
+		const cloudflare = fakeCloudflare();
+		// Ten refusals: more than a step's tries, which together are shorter than the limit lasts.
+		cloudflare.refuse(/^\/r2\/buckets$/u, 429, { times: 10, retryAfter: 45 });
+		const clock = { now: 0 };
+		const state = begin();
+		await run(state, cloudflare, { clock });
+		expect(finished(installOf(state))).toBe(true);
+		expect(cloudflare.calls.filter((call) => call.path === "/r2/buckets")).toHaveLength(11);
+		expect(clock.now).toBeGreaterThanOrEqual(10 * 45_000);
+		// Where it doesn't say for how long, the five minutes its limit lasts.
+		const silent = fakeCloudflare();
+		silent.refuse(/^\/r2\/buckets$/u, 429, { times: 1 });
+		const waited = { now: 0 };
+		await run(begin(), silent, { clock: waited });
+		expect(waited.now).toBeGreaterThanOrEqual(RATE_LIMIT_MS);
+	});
+
 	it("makes each queue and consumer once, though Cloudflare was busy making them", async () => {
 		const cloudflare = fakeCloudflare();
 		cloudflare.refuse(/^\/queues$/u, 503, { method: "POST", times: 1 });
@@ -1262,6 +1321,21 @@ describe("where releases are published", () => {
 				/names no version/u,
 			);
 	});
+
+	it("takes only a version a Worker's tag says back unchanged, so no deployment reads as behind its own release", async () => {
+		for (const version of ["0.4.1", "7eab4ee", "trial-b", "2026.11.12-rc.1"]) {
+			expect(VERSION.test(version), version).toBe(true);
+			expect(releaseOfTags([DEPLOYMENT_TAG, releaseTag(version)]), version).toBe(version);
+		}
+		// A capital or an underscore is lost in the tag: refused where a release is built, published or read.
+		for (const version of ["V2", "rc_1", "Trial-B"]) {
+			expect(VERSION.test(version), version).toBe(false);
+			expect(releaseOfTags([releaseTag(version)]), version).not.toBe(version);
+			await expect(latestRelease("https://releases.example/", at({ version }))).rejects.toThrow(
+				/names no version/u,
+			);
+		}
+	});
 });
 
 describe("starting an install", () => {
@@ -1277,6 +1351,8 @@ describe("starting an install", () => {
 		started: unknown[],
 		standing = new Map<string, Install | null>(),
 		lists = new Map<string, ListedInstall[]>(),
+		/** The stopped updates and removals that give way to a new run, by id, as they do. */
+		gaveWay: string[] = [],
 	): Installer => ({
 		namespace: {
 			idFromName: (name) => name,
@@ -1295,6 +1371,14 @@ describe("starting an install", () => {
 				revealAdminToken: async () => null,
 				ownerLink: async () => null,
 				remove: async () => true,
+				// As its object does: an update or a removal that stopped is forgotten, and no other.
+				giveWay: async () => {
+					const held = standing.get(id as string);
+					if (!held || !(held.update || held.removal) || !failure(held)) return false;
+					standing.set(id as string, null);
+					gaveWay.push(id as string);
+					return true;
+				},
 			}),
 		},
 		lists: {
@@ -1380,13 +1464,36 @@ describe("starting an install", () => {
 		).rejects.toThrow(/no room/u);
 	});
 
+	it("says to turn R2 on where the account hasn't, before anything is made", async () => {
+		const cloudflare = fakeCloudflare();
+		// As R2 answers every call of an account without it: not entitled.
+		cloudflare.refuse(/^\/r2\/buckets/u, 403, { code: 10042 });
+		const started: unknown[] = [];
+		const lists = new Map<string, ListedInstall[]>();
+		const api = cloudflareApi(
+			{ clientId: "c", clientSecret: "s", installer: installer(started, undefined, lists) },
+			withRelease(cloudflare),
+		);
+		await expect(
+			api.install(GRANT, account, { name: "acme", location: "eu", by: "person-1" }),
+		).rejects.toMatchObject({
+			code: "r2",
+			message: expect.stringMatching(/turn it on in the dashboard \(R2\)/u),
+		});
+		expect(started).toEqual([]);
+		expect(lists.get(ACCOUNT)).toEqual([]);
+		expect(cloudflare.calls.filter((call) => call.method !== "GET")).toEqual([]);
+	});
+
 	it("lists the person's unfinished installs, letting go of those that ended", async () => {
 		const cloudflare = fakeCloudflare();
 		const standing = new Map<string, Install | null>();
 		const lists = new Map<string, ListedInstall[]>();
+		const clock = { now: 0 };
 		const api = cloudflareApi(
 			{ clientId: "c", clientSecret: "s", installer: installer([], standing, lists) },
 			withRelease(cloudflare),
+			() => clock.now,
 		);
 		const begun = async (name: string, by = "person-1") =>
 			api.install(GRANT, account, { name, location: "eu", by });
@@ -1400,6 +1507,10 @@ describe("starting an install", () => {
 		standing.set(done, { ...installOf(begin()), id: done, steps: steps("done") });
 		standing.set(forgotten, null);
 		standing.set(theirs, { ...installOf(begin()), id: theirs, steps: steps("failed") });
+		// One listed a moment ago whose object says nothing yet is starting, and stays listed.
+		expect((await api.unfinished("person-1", ACCOUNT)).map((one) => one.id)).toEqual([stopped]);
+		expect(lists.get(ACCOUNT)?.map((one) => one.id)).toEqual([stopped, forgotten, theirs]);
+		clock.now = 10 * 60_000;
 		expect((await api.unfinished("person-1", ACCOUNT)).map((one) => one.id)).toEqual([stopped]);
 		expect(lists.get(ACCOUNT)?.map((one) => one.id)).toEqual([stopped, theirs]);
 	});
@@ -1407,11 +1518,17 @@ describe("starting an install", () => {
 	it("lets no two unfinished installs here share a name, whoever began them", async () => {
 		const cloudflare = fakeCloudflare();
 		const standing = new Map<string, Install | null>();
+		const clock = { now: 0 };
 		const api = cloudflareApi(
 			{ clientId: "c", clientSecret: "s", installer: installer([], standing) },
 			withRelease(cloudflare),
+			() => clock.now,
 		);
 		const first = await api.install(GRANT, account, { name: "acme", location: "eu", by: "p1" });
+		// Listed, its object not started yet: begun at the same moment, a second doesn't run beside it.
+		await expect(
+			api.install(GRANT, account, { name: "acme", location: "eu", by: "p2" }),
+		).rejects.toMatchObject({ code: "unfinished-other", message: "acme is being started" });
 		standing.set(first, { ...installOf(begin()), id: first });
 		await expect(
 			api.install(GRANT, account, { name: "acme", location: "eu", by: "p1" }),
@@ -1421,6 +1538,7 @@ describe("starting an install", () => {
 		).rejects.toMatchObject({ code: "unfinished-other" });
 		// Once it's gone, the name is free again.
 		standing.set(first, null);
+		clock.now = 10 * 60_000;
 		await expect(
 			api.install(GRANT, account, { name: "acme", location: "eu", by: "p2" }),
 		).resolves.toBeTruthy();
@@ -1473,6 +1591,56 @@ describe("starting an install", () => {
 		).rejects.toMatchObject({ code: "unfinished" });
 	});
 
+	it("lets a new update or removal take the place of one that stopped, and an install of none", async () => {
+		const cloudflare = fakeCloudflare();
+		await run(begin(), cloudflare);
+		const standing = new Map<string, Install | null>();
+		const lists = new Map<string, ListedInstall[]>();
+		const gaveWay: string[] = [];
+		const api = cloudflareApi(
+			{ clientId: "c", clientSecret: "s", installer: installer([], standing, lists, gaveWay) },
+			withRelease(cloudflare),
+		);
+		const deployed = {
+			...account,
+			deployments: [{ name: "acme", url: "https://acme.acme.workers.dev" }],
+		};
+		const stoppedAs = (id: string, kind: "update" | "remove") => {
+			const run = installOf(newInstall({ ...begin(), kind, made: nothingMade(), now: 0 }));
+			const [first, ...rest] = run.steps;
+			if (!first) throw new Error("a run has steps");
+			const steps = [{ ...first, state: "failed" as const, error: "the release is bad" }, ...rest];
+			standing.set(id, { ...run, id, steps });
+		};
+		// An update that stopped, as on a bad release: neither carried on nor in the way.
+		const stuck = await api.update(GRANT, deployed, { name: "acme", by: "p1" });
+		stoppedAs(stuck, "update");
+		// An install doesn't take its place: it has the deployment's own names to find free.
+		await expect(
+			api.install(GRANT, account, { name: "acme", location: "eu", by: "p1" }),
+		).rejects.toMatchObject({ code: "unfinished" });
+		// A new update does, whoever begins it, and holds the name in its turn.
+		const next = await api.update(GRANT, deployed, { name: "acme", by: "p2" });
+		expect(gaveWay).toEqual([stuck]);
+		expect(lists.get(ACCOUNT)?.map((one) => one.id)).toEqual([next]);
+		// And a removal takes a stopped update's place, or a stopped removal's.
+		stoppedAs(next, "update");
+		const removing = await api.uninstall(GRANT, deployed, { name: "acme", data: false, by: "p1" });
+		stoppedAs(removing, "remove");
+		const again = await api.uninstall(GRANT, deployed, { name: "acme", data: true, by: "p1" });
+		expect(gaveWay).toEqual([stuck, next, removing]);
+		expect(lists.get(ACCOUNT)?.map((one) => one.id)).toEqual([again]);
+		// One still running is waited for.
+		standing.set(again, {
+			...installOf(newInstall({ ...begin(), kind: "remove", made: nothingMade(), now: 0 })),
+			id: again,
+		});
+		await expect(api.update(GRANT, deployed, { name: "acme", by: "p1" })).rejects.toMatchObject({
+			code: "unfinished",
+			message: "acme is being removed",
+		});
+	});
+
 	it("takes over nothing of another's: every name it would give must be free", async () => {
 		const taken = async (setUp: (cloudflare: ReturnType<typeof fakeCloudflare>) => void) => {
 			const cloudflare = fakeCloudflare();
@@ -1487,6 +1655,8 @@ describe("starting an install", () => {
 		expect(await taken(() => {})).toEqual([]);
 		// A deployment the site didn't install, untagged: its Worker.
 		expect(await taken((cf) => cf.made.scripts.set("acme-auth", []))).toEqual(["worker"]);
+		// A Worker of the name its capture Worker would take, should capture be served from a domain.
+		expect(await taken((cf) => cf.made.scripts.set("acme-capture", []))).toEqual(["worker"]);
 		// Streams another deployment named as this one would.
 		expect(
 			await taken((cf) => cf.made.sinks.push({ id: "x", name: EVENTS.sink, config: {} })),
@@ -1532,6 +1702,43 @@ describe("starting an install", () => {
 			bucket: true,
 			database: false,
 		});
+	});
+
+	it("clears a kept database's signing keys, sealed under a secret that went with its Worker, and says the token is new", async () => {
+		const cleared = (cloudflare: ReturnType<typeof fakeCloudflare>) =>
+			cloudflare.calls.filter(
+				(call) => (call.body as { sql?: string } | undefined)?.sql === 'DELETE FROM "jwks"',
+			).length;
+		// Over data kept from a deployment of its name: its database's keys go, once, before its Workers are there.
+		const cloudflare = fakeCloudflare();
+		cloudflare.made.buckets.add("acme-events");
+		cloudflare.made.catalogs.add("acme-events");
+		cloudflare.made.databases.push({ uuid: "d", name: "acme-auth" });
+		cloudflare.made.migrations.push(RELEASE.migrations[0]?.name ?? "");
+		const kept = await preflight(rest("t", ACCOUNT, cloudflare.fetch), "acme", RELEASE);
+		const state = newInstall({ ...begin(), made: { ...nothingMade(), kept }, now: 0 });
+		// Stopped once at its queues, after the keys went: tried again, they aren't cleared twice.
+		cloudflare.refuse(/^\/tags$/u, 429, { times: 1, retryAfter: 1 });
+		await run(state, cloudflare);
+		expect(finished(installOf(state))).toBe(true);
+		expect(cleared(cloudflare)).toBe(1);
+		const at = (path: RegExp, which: (call: Call) => boolean) =>
+			cloudflare.calls.findIndex((call) => path.test(call.path) && which(call));
+		expect(at(/\/query$/u, (call) => /jwks/u.test(JSON.stringify(call.body)))).toBeLessThan(
+			at(/^\/workers\/scripts\/acme-auth/u, (call) => call.method === "PUT"),
+		);
+		expect(installOf(state).keptData).toBe(true);
+		// A fresh install has none to clear, and an update's database is its deployment's own.
+		const fresh = fakeCloudflare();
+		const first = begin();
+		await run(first, fresh);
+		expect(cleared(fresh)).toBe(0);
+		expect(installOf(first).keptData).toBeUndefined();
+		const update = newInstall({ ...begin(), kind: "update", made: nothingMade(), now: 0 });
+		await run(update, fresh);
+		expect(finished(installOf(update))).toBe(true);
+		expect(cleared(fresh)).toBe(0);
+		expect(installOf(update).keptData).toBeUndefined();
 	});
 
 	it("carries on kept data: a bucket with its catalog on, and auth's database", async () => {
@@ -1641,6 +1848,7 @@ describe("an install's own object", () => {
 				setAlarm: async (at: number) => {
 					alarm.at = at;
 				},
+				getAlarm: async () => alarm.at,
 			},
 			blockConcurrencyWhile: async <T>(callback: () => Promise<T>) => callback(),
 		};
@@ -1650,11 +1858,17 @@ describe("an install's own object", () => {
 			CF_OAUTH_CLIENT_SECRET: "sec",
 		});
 		const revoked: string[] = [];
+		/** Revocations Cloudflare is yet too busy for. */
+		const busy = { revoking: 0 };
 		vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
 			const url = urlOf(input);
 			if (url.endsWith("/release.json")) return Response.json(RELEASE);
 			if (url.startsWith("https://releases.example/")) return new Response(`content of ${url}`);
 			if (url === "https://dash.cloudflare.com/oauth2/revoke") {
+				if (busy.revoking > 0) {
+					busy.revoking -= 1;
+					return new Response(null, { status: 503 });
+				}
 				revoked.push(new URLSearchParams(init?.body as URLSearchParams).get("token") ?? "");
 				return new Response(null);
 			}
@@ -1668,7 +1882,7 @@ describe("an install's own object", () => {
 				await installs.alarm();
 			}
 		};
-		return { installs, storage, alarm, revoked, drive };
+		return { installs, storage, alarm, revoked, busy, drive };
 	}
 
 	const start = (
@@ -1908,6 +2122,33 @@ describe("an install's own object", () => {
 		expect(cloudflare.made.buckets.size).toBe(0);
 	});
 
+	it("removes what a stopped install made though its bucket takes many turns and the rate limit is met", async () => {
+		const cloudflare = fakeCloudflare();
+		const { installs, storage, drive } = object(cloudflare);
+		await start(installs);
+		await drive(10 * 60_000);
+		cloudflare.made.objects.set(
+			"acme-events",
+			Array.from({ length: 1200 }, (_, at) => `ingest/spill/${at}`),
+		);
+		// More refusals than removing has tries: waited out, they aren't tries.
+		cloudflare.refuse(/^\/r2\/buckets\/acme-events\/objects\//u, 429, {
+			method: "DELETE",
+			times: 7,
+			retryAfter: 60,
+		});
+		await installs.remove(ACCOUNT, "person-1", {
+			token: "t2",
+			expiresAt: Date.now() + 24 * HOUR,
+			refreshToken: "r2",
+			mayMakeTokens: true,
+		});
+		await drive(Date.now() + HOUR);
+		expect(storage.size).toBe(0);
+		expect(cloudflare.made.objects.get("acme-events")).toEqual([]);
+		expect([...cloudflare.made.buckets]).toEqual([]);
+	});
+
 	it("says why removing stopped, and can carry on installing after all", async () => {
 		const cloudflare = fakeCloudflare();
 		const { installs, storage, revoked, drive } = object(cloudflare);
@@ -1950,6 +2191,91 @@ describe("an install's own object", () => {
 		expect(storage.has("state")).toBe(true);
 		await drive(8 * DAY);
 		expect(storage.size).toBe(0);
+	});
+
+	it("takes no new sign-in while it runs or once it's done: the one it runs with stays", async () => {
+		const { installs, storage, revoked, drive } = object(fakeCloudflare());
+		await start(installs, undefined, true);
+		const offered = {
+			token: "t2",
+			expiresAt: Date.now() + HOUR,
+			refreshToken: "r2",
+			mayMakeTokens: true,
+		};
+		const running = storage.get("grant");
+		// Running: its sign-in isn't revoked from under it, nor another put in its place.
+		expect(await installs.carryOn(ACCOUNT, "person-1", offered)).toBe(false);
+		expect(revoked).toEqual([]);
+		expect(storage.get("grant")).toBe(running);
+		await drive(10 * 60_000);
+		expect(finished((await installs.progress(ACCOUNT, "person-1")) as Install)).toBe(true);
+		expect(revoked).toEqual(["r1"]);
+		// Done: it has let go of its own, and takes none to hold.
+		expect(await installs.carryOn(ACCOUNT, "person-1", offered)).toBe(false);
+		expect(storage.has("grant")).toBe(false);
+		expect(revoked).toEqual(["r1"]);
+	});
+
+	it("tries again to revoke a sign-in Cloudflare was too busy to, the install and its admin token kept as they were", async () => {
+		const { installs, storage, alarm, revoked, busy, drive } = object(fakeCloudflare());
+		await start(installs);
+		busy.revoking = 2;
+		await drive(10 * 60_000);
+		// Stopped at its tokens: let go of twice in vain, then revoked, and nothing of it kept.
+		expect(revoked).toEqual(["r1"]);
+		expect(storage.has("owed")).toBe(false);
+		expect(storage.has("grant")).toBe(false);
+		expect(waitingOnYou((await installs.progress(ACCOUNT, "person-1")) as Install)?.id).toBe(
+			"tokens",
+		);
+		// Its alarm is back on the week it is kept for.
+		expect(alarm.at).toBe(storage.get("forget"));
+		await installs.carryOn(ACCOUNT, "person-1", {
+			token: "t2",
+			expiresAt: Date.now() + HOUR,
+			refreshToken: "r2",
+			mayMakeTokens: true,
+		});
+		busy.revoking = 1;
+		await drive(Date.now() + 10 * 60_000);
+		const done = (await installs.progress(ACCOUNT, "person-1")) as Install;
+		expect(finished(done)).toBe(true);
+		expect(revoked).toEqual(["r1", "r2"]);
+		expect(storage.has("owed")).toBe(false);
+		// Woken early to revoke it again, the admin token still waits out its day.
+		expect(done.adminTokenHeld).toBe(true);
+		await drive(Date.now() + DAY);
+		expect([...storage.keys()].sort()).toEqual(["by", "state"]);
+	});
+
+	it("gives way to a new run where it's an update or a removal that stopped, and only then", async () => {
+		const update = object(fakeCloudflare());
+		await update.installs.update({
+			id: "update-1",
+			accountId: ACCOUNT,
+			name: "acme",
+			location: "eu",
+			release: "https://releases.example/test/",
+			by: "person-1",
+			signIn: { token: "t1", expiresAt: HOUR, refreshToken: "r1", mayMakeTokens: true },
+		});
+		// Running, it is waited for.
+		expect(await update.installs.giveWay(ACCOUNT)).toBe(false);
+		await update.drive(10 * 60_000);
+		// Stopped at its first look: there is no such deployment to update.
+		expect(failure((await update.installs.progress(ACCOUNT, "person-1")) as Install)?.id).toBe(
+			"survey",
+		);
+		expect(await update.installs.giveWay("another-account")).toBe(false);
+		expect(await update.installs.giveWay(ACCOUNT)).toBe(true);
+		expect(update.storage.size).toBe(0);
+		expect(await update.installs.progress(ACCOUNT, "person-1")).toBeNull();
+		// An install that stopped keeps what it knows it made, to carry on or remove.
+		const install = object(fakeCloudflare());
+		await start(install.installs);
+		await install.drive(10 * 60_000);
+		expect(await install.installs.giveWay(ACCOUNT)).toBe(false);
+		expect(install.storage.has("state")).toBe(true);
 	});
 });
 
@@ -2090,6 +2416,28 @@ describe("uninstalling", () => {
 			error: expect.stringMatching(/^This account already has a token named acme-tables/u),
 		});
 		expect(cloudflare.made.tokens.map((one) => one.id)).toEqual(["theirs"]);
+	});
+
+	it("finds a token of its names past the first page of an account's, to leave or to remove", async () => {
+		// Sixty tokens of the account's own, so anything of acme's is listed on a later page.
+		const others = Array.from({ length: 60 }, (_, at) => ({
+			id: `other-${at}`,
+			name: `other-${at}`,
+			policies: [],
+		}));
+		const theirs = fakeCloudflare();
+		theirs.made.tokens.push(...others, { id: "theirs", name: "acme-tables", policies: [] });
+		const state = begin();
+		await run(state, theirs);
+		expect(failure(installOf(state))?.error).toMatch(/already has a token named acme-tables/u);
+		expect(theirs.made.tokens).toHaveLength(61);
+		// And an install's own, made after them, go with it.
+		const cloudflare = fakeCloudflare();
+		cloudflare.made.tokens.push(...others);
+		await run(begin(), cloudflare);
+		expect(cloudflare.made.tokens.length).toBeGreaterThan(60);
+		await uninstall(api(cloudflare), { name: "acme", tables: RELEASE.tables, data: false });
+		expect(cloudflare.made.tokens.map((one) => one.name)).toEqual(others.map((one) => one.name));
 	});
 
 	it("stops where the bucket holds a table of that name Pipelines didn't make", async () => {
@@ -2563,6 +2911,29 @@ describe("removing a whole deployment", () => {
 		expect(cloudflare.made.databases).toEqual([]);
 	});
 
+	it("empties a bucket of any size over as many turns as it takes, the rate limit met on the way waited out", async () => {
+		const { cloudflare, clock } = await installed();
+		cloudflare.made.objects.set(
+			"acme-events",
+			Array.from({ length: 1700 }, (_, at) => `plovent/events/data/${at} of 1700.parquet`),
+		);
+		cloudflare.refuse(/^\/r2\/buckets\/acme-events\/objects\//u, 429, {
+			method: "DELETE",
+			times: 8,
+			retryAfter: 120,
+		});
+		const state = removal(true, clock.now);
+		const began = clock.now;
+		const { turns } = await run(state, cloudflare, { clock });
+		expect(finished(installOf(state))).toBe(true);
+		expect(cloudflare.made.objects.get("acme-events")).toEqual([]);
+		expect([...cloudflare.made.buckets]).toEqual([]);
+		// Twelve turns or more, where a step has six tries: none of them was one.
+		expect(turns).toBeGreaterThanOrEqual(8 + Math.ceil(1700 / EMPTIED_A_TURN));
+		expect(state.attempts).toBe(0);
+		expect(clock.now - began).toBeGreaterThanOrEqual(8 * 120_000);
+	});
+
 	it("removes the streams its Worker writes to, though another release's columns named them", async () => {
 		const { cloudflare, clock } = await installed();
 		const persons = cloudflare.made.streams.find((one) => one.name === PERSONS.stream);
@@ -2603,6 +2974,7 @@ describe("removing a whole deployment", () => {
 							revealAdminToken: async () => null,
 							ownerLink: async () => null,
 							remove: async () => true,
+							giveWay: async () => false,
 						}),
 					},
 					lists: {

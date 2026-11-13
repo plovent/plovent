@@ -1,7 +1,7 @@
 /**
  * The install's engine: one step at a time, each run until it is done,
- * waiting on the person, or failed. Cloudflare busy or rate limiting is
- * tried again, a little later each time; a Worker not answering yet is asked
+ * waiting on the person, or failed. Cloudflare busy is tried again, a little
+ * later each time, and its rate limit waited out for as long as it says; a Worker not answering yet is asked
  * again until it does or the wait runs out; a refusal stops the install with
  * words to act on. Pure apart from the context it is handed, so every turn
  * of it is tested against a stand-in Cloudflare.
@@ -93,6 +93,17 @@ export const currentStep = (state: InstallState) =>
 const TRIES = 6;
 /** The longest wait between those tries. */
 const MOST_MS = 60_000;
+/**
+ * How long a rate limit is waited out where Cloudflare doesn't say: its
+ * API's limit is 1,200 calls in five minutes, and past it every call is
+ * refused until the five are up. And the longest it is believed for.
+ */
+export const RATE_LIMIT_MS = 5 * 60_000;
+const RATE_LIMIT_MOST_MS = 15 * 60_000;
+
+/** When to try again after Cloudflare's rate limit: as long as it said, not counted as a try. */
+export const afterRateLimit = (error: ApiError, now: number) =>
+	now + Math.min(RATE_LIMIT_MOST_MS, error.retryAfterMs ?? RATE_LIMIT_MS);
 /** How often a Worker not answering yet is asked again, and for how long. */
 const ASK_EVERY_MS = 15_000;
 const ASK_FOR_MS = 5 * 60_000;
@@ -165,6 +176,9 @@ async function turn(
 			};
 			return null;
 		}
+		// Rate limited: waited out, however often, rather than counted as a try, as the tries
+		// together are shorter than Cloudflare's limit lasts. The sign-in's own day ends it.
+		if (error instanceof ApiError && error.status === 429) return afterRateLimit(error, now());
 		const passing =
 			(error instanceof ApiError && error.passing) || error instanceof ReleaseUnanswered;
 		if (passing && state.attempts < TRIES) {
@@ -229,6 +243,9 @@ export function installOf(state: InstallState): Install {
 				}
 			: {}),
 		...(state.kind === "remove" ? { removal: { data: state.made.removal?.data === true } } : {}),
+		...(state.kind === undefined && (state.made.kept?.bucket || state.made.kept?.database)
+			? { keptData: true }
+			: {}),
 		steps: (state.kind === "update"
 			? updateStepsOf(state.name)
 			: state.kind === "remove"

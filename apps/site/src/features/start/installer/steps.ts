@@ -52,6 +52,8 @@ export interface Made {
 	databaseId?: string;
 	/** auth's migrations applied, by name. */
 	migrated?: string[];
+	/** A kept database's signing keys cleared, as its new sign-in couldn't open them (`queue`). */
+	keysCleared?: boolean;
 	/**
 	 * The tokens it has begun making, by name: one of these found is its own,
 	 * made by a try that stopped before keeping its value. Any other of the
@@ -326,6 +328,21 @@ export async function queue(context: StepContext) {
 	}
 	made.migrated = release.migrations.map((migration) => migration.name);
 	await save();
+	// A database kept from a deployment of this name holds the key its sign-in signed tokens
+	// with, sealed under that deployment's secret, which went with its Worker. This install's
+	// Worker has a secret of its own and couldn't open it, so every token it signs would fail:
+	// the key goes, before that Worker is there, which makes its own at its first use. Only an
+	// install over kept data does this: an update's database is its deployment's own.
+	if (made.kept?.database && !made.keysCleared) {
+		try {
+			await query('DELETE FROM "jwks"');
+		} catch (error) {
+			// No such table, as before sign-in kept keys there: nothing to clear.
+			if (!(error instanceof ApiError) || error.status !== 400) throw error;
+		}
+		made.keysCleared = true;
+		await save();
+	}
 	if (made.ingestQueueId) await tag(context, "ingest-queue", queueTagged(made.ingestQueueId));
 	if (made.urgentQueueId) await tag(context, "urgent-queue", queueTagged(made.urgentQueueId));
 	if (made.deadLettersId) await tag(context, "dead-letters", queueTagged(made.deadLettersId));
@@ -360,7 +377,7 @@ export async function freshToken(
 	name: string,
 	policies: unknown[],
 ) {
-	const tokens = await api.get<{ id: string; name: string }[]>("/tokens?per_page=50");
+	const tokens = await api.all<{ id: string; name: string }>("/tokens");
 	const found = tokens.filter((one) => one.name === name);
 	if (found.length > 0 && !made.tokensBegun?.includes(name))
 		throw new FixFirst(

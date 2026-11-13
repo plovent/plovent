@@ -87,13 +87,21 @@ export async function tokensFrom(
 export const renew = (client: Client, refreshToken: string, fetcher: Fetch, now: number) =>
 	tokensFrom(client, { grant_type: "refresh_token", refresh_token: refreshToken }, fetcher, now);
 
-/** Revokes a refresh token, and the tokens made from it. Whether Cloudflare agreed. */
-export async function revoke(client: Client, refreshToken: string, fetcher: Fetch) {
+/**
+ * Revokes a refresh token, and the tokens made from it; or, where a grant
+ * has none, its token alone (`hint`). Whether Cloudflare agreed.
+ */
+export async function revoke(
+	client: Client,
+	token: string,
+	fetcher: Fetch,
+	hint: "refresh_token" | "access_token" = "refresh_token",
+) {
 	try {
 		const response = await post(
 			client,
 			"/oauth2/revoke",
-			{ token: refreshToken, token_type_hint: "refresh_token" },
+			{ token, token_type_hint: hint },
 			fetcher,
 		);
 		return response.ok;

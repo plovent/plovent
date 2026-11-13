@@ -3,7 +3,7 @@
  * feedback@plovent.com, which Email Routing forwards to a person.
  *
  * Three guards stand before a message is sent. Turnstile, Cloudflare's bot
- * check, must pass; each visitor's address may send a few a minute (the
+ * check, must pass, for this form and on this host; each visitor's address may send a few a minute (the
  * `FEEDBACK_LIMIT` rate limit); and the `FEEDBACK` binding can send only to
  * feedback@plovent.com, from noreply@mail.plovent.com, so the form can't be
  * turned into a relay. A field people don't see catches the simplest bots.
@@ -16,7 +16,13 @@
 
 import { createServerFn } from "@tanstack/react-start";
 
-import { FEEDBACK_KINDS, type FeedbackKind } from "../../../lib/feedback.ts";
+import {
+	FEEDBACK_KINDS,
+	type FeedbackKind,
+	oneLine,
+	passes,
+	type Verdict,
+} from "../../../lib/feedback.ts";
 import { reportError } from "../../../lib/report.ts";
 
 /** What the form sends. `website` is the field people don't see; `token` is Turnstile's. */
@@ -65,6 +71,7 @@ const requestFacts = async () => {
 	const request = getRequest();
 	const host = new URL(request.url).hostname;
 	return {
+		host,
 		local: host === "localhost" || host === "127.0.0.1",
 		ip: request.headers.get("cf-connecting-ip") ?? "",
 	};
@@ -89,7 +96,7 @@ export const feedbackConfig = createServerFn({ method: "GET" }).handler(async ()
 export const sendFeedback = createServerFn({ method: "POST" })
 	.validator((input: FeedbackInput) => ({
 		kind: String(input?.kind ?? ""),
-		subject: String(input?.subject ?? "").trim(),
+		subject: oneLine(String(input?.subject ?? "")),
 		message: String(input?.message ?? "").trim(),
 		reply: String(input?.reply ?? "").trim(),
 		website: String(input?.website ?? ""),
@@ -114,7 +121,7 @@ export const sendFeedback = createServerFn({ method: "POST" })
 		const set = await keys();
 		const binding = env.FEEDBACK as SendEmail | undefined;
 		if (!set || !binding) return { ok: false, reason: "unavailable" };
-		const { ip } = await requestFacts();
+		const { ip, host } = await requestFacts();
 
 		const limit = env.FEEDBACK_LIMIT as RateLimit | undefined;
 		if (limit && !(await limit.limit({ key: ip || "unknown" })).success)
@@ -129,8 +136,8 @@ export const sendFeedback = createServerFn({ method: "POST" })
 			body: check,
 		})
 			.then((response) => response.json())
-			.catch(() => null)) as { success?: boolean } | null;
-		if (!verdict?.success) return { ok: false, reason: "check" };
+			.catch(() => null)) as Verdict | null;
+		if (!passes(verdict, host)) return { ok: false, reason: "check" };
 
 		const lines = [
 			`Kind: ${kind.label}`,

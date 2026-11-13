@@ -15,6 +15,32 @@ export const FEEDBACK_KINDS = [
 
 export type FeedbackKind = (typeof FEEDBACK_KINDS)[number]["id"];
 
+/** The action the form's Turnstile widget is drawn with, which its check says back. */
+export const FEEDBACK_ACTION = "feedback";
+
+/** A subject on one line: a line break in it would end the header a mail server reads it in. */
+export const oneLine = (text: string) => text.replace(/[\r\n]+/gu, " ").trim();
+
+/** Turnstile's verdict on a token, as its siteverify answers. */
+export interface Verdict {
+	success?: boolean;
+	hostname?: string;
+	action?: string;
+	metadata?: { result_with_testing_key?: boolean };
+}
+
+/**
+ * Whether Turnstile's verdict passes the form on this host: a success, for
+ * the form's own action, solved on the page's own host, so a token from
+ * another widget's page or another form won't do. Cloudflare's test keys,
+ * which stand in on localhost, answer no action and "example.com", and say
+ * so (`result_with_testing_key`), which a real secret's answer never does.
+ */
+export const passes = (verdict: Verdict | null, host: string) =>
+	verdict?.success === true &&
+	(verdict.metadata?.result_with_testing_key === true ||
+		(verdict.action === FEEDBACK_ACTION && verdict.hostname === host));
+
 const listeners = new Set<(kind: FeedbackKind) => void>();
 
 /** Opens the dialog on `kind`. */

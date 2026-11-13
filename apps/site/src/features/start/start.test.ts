@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+	type Cloudflare,
+	DOMAIN_SCOPES,
 	FAKE_FAILING_NAME,
 	fakeCloudflare,
+	type Grant,
 	INSTALL_SCOPES,
+	InstallRefused,
 	mayInstall,
 	mayMakeTokens,
 	NeedsWorkersPaid,
@@ -21,8 +25,28 @@ import {
 	tablePartsOf,
 	waitingOnYou,
 } from "./install.ts";
-import { type Account, branchOf, locationNear, nameProblem, statusOf } from "./journey.ts";
+import { RENEW_SCOPE } from "./installer/oauth.ts";
+import {
+	type Account,
+	branchOf,
+	locationNear,
+	nameProblem,
+	statusOf,
+	waitlistEntry,
+} from "./journey.ts";
 import { challengeOf, seal, unseal } from "./seal.ts";
+import type { Trip } from "./session.ts";
+import {
+	asksForMore,
+	backFrom,
+	begunBy,
+	type Intent,
+	intentOf,
+	land,
+	type Served,
+	scopesOf,
+	servedTo,
+} from "./trip.ts";
 
 const account = (over: Partial<Account> = {}): Account => ({
 	id: "a",
@@ -207,6 +231,269 @@ describe("sealed cookies", () => {
 		expect(await challengeOf("dBjftJeZ4CVP-mJ92K9pYfDX0WjHCVJcmtxv5ZXaFlYvaEf2yJA4fFoz54k")).toBe(
 			"O-SjLrLHe3cLd_S7faGnTRu9V_aBHaYZ5J2dWUtKyZM",
 		);
+	});
+});
+
+describe("a trip to Cloudflare's consent and back", () => {
+	const PERSON = { id: "fake-person", email: "you@example.com" };
+	const INSTALL: Intent = { install: { accountId: "acc-new", name: "plovent", location: "eu" } };
+	/** A trip as the person's session begins one, and the code the stand-in's consent answers it with. */
+	const trip = (intent: Intent, by: string | null = PERSON.id): Trip => ({
+		state: "s",
+		verifier: "v",
+		...(by === null ? {} : { by }),
+		...intent,
+	});
+	const codeFor = (scopes: readonly string[]) => `fake ${scopes.join(" ")}`;
+	/** The stand-in, noting what was begun in it and which grants it was told to let go of. */
+	function standIn(over: Partial<Cloudflare> = {}) {
+		const base = fakeCloudflare(() => 0);
+		const letGo: Grant[] = [];
+		const begun: string[] = [];
+		const cloudflare: Cloudflare = {
+			...base,
+			install: async (...args) => {
+				begun.push("install");
+				return base.install(...args);
+			},
+			update: async (...args) => {
+				begun.push("update");
+				return base.update(...args);
+			},
+			uninstall: async (...args) => {
+				begun.push("uninstall");
+				return base.uninstall(...args);
+			},
+			serveCapture: async (...args) => {
+				begun.push("serve");
+				return base.serveCapture(...args);
+			},
+			carryOn: async (...args) => {
+				begun.push("carry");
+				return base.carryOn(...args);
+			},
+			remove: async (...args) => {
+				begun.push("remove");
+				return base.remove(...args);
+			},
+			letGo: async (grant) => {
+				letGo.push(grant);
+			},
+			...over,
+		};
+		return { cloudflare, letGo, begun };
+	}
+	const back = (cloudflare: Cloudflare, journey: Trip, scopes = scopesOf(journey)) =>
+		land(cloudflare, journey, codeFor(scopes), "https://x/auth/cloudflare/callback");
+
+	it("lets a link sign in and no more: what once began a run from one is refused", () => {
+		expect(asksForMore(new URLSearchParams(""))).toBe(false);
+		for (const link of [
+			"account=a&uninstall=plovent&confirm=plovent&data=1",
+			"account=a&update=plovent",
+			"account=a&serve=plovent&domain=example.com",
+			"account=a&name=plovent&location=eu",
+			"account=a&retry=install-1",
+			"account=a&tokens=install-1",
+			"account=a&remove=install-1",
+			"uninstall=plovent",
+		])
+			expect(asksForMore(new URLSearchParams(link)), link).toBe(true);
+	});
+
+	it("signing in reads and can't renew; a run asks for all it takes at once, and to renew", () => {
+		expect(scopesOf()).toEqual([...SIGN_IN_SCOPES, ...TRAFFIC_SCOPES]);
+		const run = scopesOf(INSTALL);
+		for (const scope of [...INSTALL_SCOPES, ...TOKEN_SCOPES, RENEW_SCOPE])
+			expect(run, scope).toContain(scope);
+		expect(run).not.toContain("workers-routes.write");
+		// A removal takes any route serving its capture; serving it asks for no more than that takes.
+		const removal = scopesOf({ uninstall: { accountId: "a", name: "plovent", data: false } });
+		for (const scope of DOMAIN_SCOPES) expect(removal, scope).toContain(scope);
+		const serving = scopesOf({ serve: { accountId: "a", name: "plovent", domain: "example.com" } });
+		expect(serving).toContain(INSTALL_SCOPES[0]);
+		for (const scope of [INSTALL_SCOPES[1], TOKEN_SCOPES[0], RENEW_SCOPE])
+			expect(serving, scope).not.toContain(scope);
+	});
+
+	it("checks what a screen asks to begin: a removal's name typed, a domain that is one", () => {
+		expect(
+			intentOf({
+				kind: "uninstall",
+				accountId: "a",
+				name: "plovent",
+				confirm: " plovent ",
+				data: true,
+			}),
+		).toEqual({ uninstall: { accountId: "a", name: "plovent", data: true } });
+		for (const confirm of ["", "ploven", "Plovent"])
+			expect(
+				intentOf({ kind: "uninstall", accountId: "a", name: "plovent", confirm, data: true }),
+			).toEqual({ problem: "Type the deployment's name exactly to remove it." });
+		// Only `true` deletes the data: anything else sent keeps it.
+		expect(
+			intentOf({
+				kind: "uninstall",
+				accountId: "a",
+				name: "plovent",
+				confirm: "plovent",
+				data: "1" as unknown as boolean,
+			}),
+		).toEqual({ uninstall: { accountId: "a", name: "plovent", data: false } });
+		expect(intentOf({ kind: "update", accountId: "a", name: "plovent" })).toEqual({
+			update: { accountId: "a", name: "plovent" },
+		});
+		expect(
+			intentOf({ kind: "serve", accountId: "a", name: "plovent", domain: "https://Example.com/x" }),
+		).toEqual({ serve: { accountId: "a", name: "plovent", domain: "example.com" } });
+		expect(
+			intentOf({ kind: "serve", accountId: "a", name: "plovent", domain: "not a domain" }),
+		).toHaveProperty("problem");
+		// Removing what a stopped install made deletes its tokens, so asks for what they take.
+		expect(intentOf({ kind: "carry", accountId: "a", installId: "i", why: "remove" })).toEqual({
+			carry: { accountId: "a", installId: "i", tokens: true, remove: true },
+		});
+		expect(intentOf({ kind: "carry", accountId: "a", installId: "i", why: "retry" })).toEqual({
+			carry: { accountId: "a", installId: "i", tokens: false, remove: false },
+		});
+		// Whatever else is sent begins nothing.
+		for (const sent of [
+			{ kind: "update", accountId: "", name: "plovent" },
+			{ kind: "update", accountId: "a", name: ["plovent"] },
+			{ kind: "carry", accountId: "a", installId: "i", why: "else" },
+			{ kind: "install", accountId: "a", name: "plovent" },
+			{},
+		])
+			expect(intentOf(sent as never), JSON.stringify(sent)).toHaveProperty("problem");
+	});
+
+	it("starts the session of someone signing in, which is the grant's to keep", async () => {
+		const { cloudflare, letGo, begun } = standIn();
+		expect(await back(cloudflare, trip({}, null))).toEqual({
+			to: "/start",
+			session: { person: PERSON, token: "fake", expiresAt: 3_600_000 },
+		});
+		expect(letGo).toEqual([]);
+		expect(begun).toEqual([]);
+	});
+
+	it("starts a run the person began from their session, its sign-in the run's and never the session's", async () => {
+		const { cloudflare, letGo, begun } = standIn();
+		const landing = await back(cloudflare, trip(INSTALL));
+		expect(landing.to).toMatch(/^\/start\/acc-new\/install\/[^/?]+$/u);
+		expect(landing.session).toBeUndefined();
+		expect(begun).toEqual(["install"]);
+		expect(letGo).toEqual([]);
+		for (const [intent, what] of [
+			[{ update: { accountId: "acc-installed", name: "plovent" } }, "update"],
+			[{ uninstall: { accountId: "acc-installed", name: "plovent", data: true } }, "uninstall"],
+		] as const) {
+			const again = standIn();
+			const landed = await back(again.cloudflare, trip(intent));
+			expect(landed.to, what).toMatch(/^\/start\/acc-installed\/install\//u);
+			expect(landed.session, what).toBeUndefined();
+			expect(again.begun, what).toEqual([what]);
+			expect(again.letGo, what).toEqual([]);
+		}
+	});
+
+	it("runs nothing for a trip no session began, or one another person's began, and lets its sign-in go", async () => {
+		for (const by of [null, "someone-else"])
+			for (const intent of [
+				INSTALL,
+				{ update: { accountId: "acc-installed", name: "plovent" } },
+				{ uninstall: { accountId: "acc-installed", name: "plovent", data: true } },
+				{ serve: { accountId: "acc-installed", name: "plovent", domain: "example.com" } },
+				{ carry: { accountId: "acc-new", installId: "i", tokens: true, remove: true } },
+			] satisfies Intent[]) {
+				const { cloudflare, letGo, begun } = standIn();
+				const journey = trip(intent, by);
+				expect(begunBy(journey, PERSON)).toBe(false);
+				const landing = await back(cloudflare, journey);
+				expect(landing.to, JSON.stringify(intent)).toBe(backFrom(journey, "someone-else"));
+				expect(landing.session).toBeUndefined();
+				expect(begun, JSON.stringify(intent)).toEqual([]);
+				expect(letGo.map((grant) => grant.token)).toEqual(["fake"]);
+			}
+	});
+
+	it("lets go of a sign-in no run took: a permission left off, an account that can't take it, a refusal", async () => {
+		const narrowed = standIn();
+		const offTokens = scopesOf(INSTALL).filter((scope) => scope !== TOKEN_SCOPES[0]);
+		expect((await back(narrowed.cloudflare, trip(INSTALL), offTokens)).to).toBe(
+			"/start/acc-new?error=tokens-off&name=plovent&location=eu",
+		);
+		const offWorkers = scopesOf(INSTALL).filter((scope) => scope !== INSTALL_SCOPES[0]);
+		expect((await back(narrowed.cloudflare, trip(INSTALL), offWorkers)).to).toMatch(
+			/error=narrowed/u,
+		);
+		// An account with a deployment already takes no install.
+		const there = { install: { accountId: "acc-installed", name: "second", location: "eu" } };
+		expect((await back(narrowed.cloudflare, trip(there as Intent))).to).toMatch(
+			/error=unavailable-install/u,
+		);
+		expect(narrowed.begun).toEqual([]);
+		expect(narrowed.letGo).toHaveLength(3);
+		// Refused before anything was made, as where its names are taken.
+		const taken = standIn({
+			install: async () => {
+				throw new InstallRefused("taken", "taken", ["worker"]);
+			},
+		});
+		expect((await back(taken.cloudflare, trip(INSTALL))).to).toBe(
+			"/start/acc-new?error=taken&name=plovent&location=eu&taken=worker",
+		);
+		expect(taken.letGo).toHaveLength(1);
+		// Not a stopped install's to carry on: nothing took the sign-in.
+		const running = standIn({
+			carryOn: async () => {
+				throw new Error("not stopped");
+			},
+		});
+		const carry = { carry: { accountId: "acc-new", installId: "i", tokens: false } };
+		expect((await back(running.cloudflare, trip(carry))).to).toBe(
+			"/start/acc-new/install/i?error=failed",
+		);
+		expect(running.letGo).toHaveLength(1);
+	});
+
+	it("serves capture at once, lets the sign-in go, and says so only as the site's own sealed word", async () => {
+		const { cloudflare, letGo, begun } = standIn();
+		const serve = { serve: { accountId: "acc-installed", name: "plovent", domain: "example.com" } };
+		const landing = await back(cloudflare, trip(serve));
+		const served: Served = {
+			by: PERSON.id,
+			accountId: "acc-installed",
+			name: "plovent",
+			at: "https://example.com/_p",
+		};
+		expect(landing).toEqual({ to: "/start/acc-installed", served });
+		expect(begun).toEqual(["serve"]);
+		expect(letGo).toHaveLength(1);
+		// What the account's screen shows: the sealed notice, to its person, on its account.
+		const sealed = await seal(served, "secret", 2000);
+		const shown = { name: "plovent", at: "https://example.com/_p" };
+		expect(servedTo(await unseal<Served>(sealed, "secret", 1000), PERSON, "acc-installed")).toEqual(
+			shown,
+		);
+		expect(
+			servedTo(await unseal<Served>(sealed, "secret", 1000), PERSON, "acc-two"),
+		).toBeUndefined();
+		expect(
+			servedTo(
+				await unseal<Served>(sealed, "secret", 1000),
+				{ ...PERSON, id: "other" },
+				"acc-installed",
+			),
+		).toBeUndefined();
+		// A link's own word for it, unsealed, shows nothing.
+		expect(
+			servedTo(
+				await unseal<Served>("https://evil.example/_p", "secret", 1000),
+				PERSON,
+				"acc-installed",
+			),
+		).toBeUndefined();
 	});
 });
 
@@ -411,12 +698,12 @@ describe("Cloudflare's API", () => {
 	it("reads each account's role and deployments, and lets through what Cloudflare won't say", async () => {
 		const tagged = `?tags=${encodeURIComponent(`${DEPLOYMENT_TAG}:yes`)}`;
 		const { cloudflare } = api({
-			"/accounts?per_page=50": ok([
+			"/accounts?per_page=50&page=1": ok([
 				{ id: "a1", name: "Paid, admin, installed" },
 				{ id: "a2", name: "Free, member" },
 				{ id: "a3", name: "Silent" },
 			]),
-			"/memberships?per_page=50": ok([
+			"/memberships?per_page=50&page=1": ok([
 				{ account: { id: "a1" }, roles: ["Super Administrator - All Privileges"] },
 				{ account: { id: "a2" }, roles: ["Analytics"] },
 			]),
@@ -437,10 +724,73 @@ describe("Cloudflare's API", () => {
 		]);
 	});
 
+	it("reads every page of a person's accounts and roles, not the first fifty alone", async () => {
+		const first = Array.from({ length: 50 }, (_, at) => ({ id: `a${at}`, name: `Account ${at}` }));
+		const { asked, cloudflare } = api({
+			"/accounts?per_page=50&page=1": ok(first),
+			"/accounts?per_page=50&page=2": ok([{ id: "a50", name: "The fifty-first" }]),
+			"/memberships?per_page=50&page=1": ok(
+				first.map((account) => ({ account: { id: account.id }, roles: ["Analytics"] })),
+			),
+			"/memberships?per_page=50&page=2": ok([{ account: { id: "a50" }, roles: ["Administrator"] }]),
+		});
+		const accounts = await cloudflare.accounts("t");
+		expect(accounts).toHaveLength(51);
+		expect(accounts.at(-1)).toMatchObject({ id: "a50", name: "The fifty-first", canDeploy: true });
+		expect(accounts[0]?.canDeploy).toBe(false);
+		// A page short of full is the last: no third is asked for.
+		expect(asked.some((request) => request.url.includes("page=3"))).toBe(false);
+	});
+
+	it("lets go of a grant no run took: its refresh token revoked, or its token alone, and asked again where Cloudflare is busy", async () => {
+		const asked: Record<string, string>[] = [];
+		let busy = 1;
+		const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			expect(new Request(input).url).toBe("https://dash.cloudflare.com/oauth2/revoke");
+			asked.push(Object.fromEntries(new URLSearchParams(init?.body as URLSearchParams)));
+			return new Response(null, { status: busy-- > 0 ? 503 : 200 });
+		}) as typeof fetch;
+		const cloudflare = cloudflareApi({ clientId: "cid", clientSecret: "sec" }, fetcher, () => 0);
+		await cloudflare.letGo({ token: "tok", expiresAt: 0, refreshToken: "ref", scopes: [] });
+		const refresh = { token: "ref", token_type_hint: "refresh_token" };
+		expect(asked).toEqual([refresh, refresh]);
+		await cloudflare.letGo({ token: "tok", expiresAt: 0, scopes: [] });
+		expect(asked.at(-1)).toEqual({ token: "tok", token_type_hint: "access_token" });
+		// Never an error of its own: its token lapses within the hour whatever Cloudflare says.
+		busy = Infinity;
+		await expect(
+			cloudflare.letGo({ token: "tok", expiresAt: 0, refreshToken: "ref", scopes: [] }),
+		).resolves.toBeUndefined();
+	});
+
 	it("says who signed in, and why a call failed", async () => {
 		const { cloudflare } = api({ "/user": ok({ id: "u", email: "a@b.co", extra: 1 }) });
 		expect(await cloudflare.person("t")).toEqual({ id: "u", email: "a@b.co" });
 		await expect(api({}).cloudflare.person("t")).rejects.toThrow("no");
+	});
+});
+
+describe("the hosted waitlist", () => {
+	it("takes an address and a reason of the screens' own, and nothing else that is sent", () => {
+		expect(waitlistEntry({ email: " You@Example.com ", reason: "free_plan" })).toEqual({
+			email: "you@example.com",
+			reason: "free_plan",
+		});
+		for (const email of [
+			"",
+			"not an address",
+			"a@b",
+			["a@b.co"],
+			3,
+			undefined,
+			`${"a".repeat(250)}@b.co`,
+		])
+			expect(waitlistEntry({ email, reason: "free_plan" }), String(email)).toBeNull();
+		// A reason that isn't a short word of its own is left out, however much was sent as one.
+		for (const reason of [["x".repeat(1_000_000)], "x".repeat(41), "<b>", { a: 1 }, undefined])
+			expect(waitlistEntry({ email: "a@b.co", reason })).toEqual({ email: "a@b.co", reason: "" });
+		expect(waitlistEntry(null)).toBeNull();
+		expect(waitlistEntry("a@b.co")).toBeNull();
 	});
 });
 
