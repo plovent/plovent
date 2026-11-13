@@ -24,6 +24,12 @@
  *    deployed again. Failed at 4, the previous version alone is deployed
  *    again, and the new one never served.
  *
+ *    `wrangler deploy` uploads the Worker again and deploys that: the same
+ *    code under a version id of its own, which is then the one expected to
+ *    answer and the one the script names at its end. A previous version put
+ *    back after it leaves the container on the new image, which no version
+ *    carries; the script says so.
+ *
  * What it cannot do: deploy a version that adds, renames or deletes a Durable
  * Object class. Cloudflare will not upload one as a version, and no rollback
  * goes back past one, so it says so and stops; deploy it alone, with nothing
@@ -106,6 +112,15 @@ export function targetOf(app: string, configText: string): Target {
 export function uploadedVersion(output: string): string | null {
 	return (
 		/Worker Version ID:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(
+			output,
+		)?.[1] ?? null
+	);
+}
+
+/** The version `wrangler deploy` made and deployed, from what it printed. */
+export function deployedVersion(output: string): string | null {
+	return (
+		/Current Version ID:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(
 			output,
 		)?.[1] ?? null
 	);
@@ -198,17 +213,20 @@ export async function deploy(target: Target, options: Options, io: Io): Promise<
 		return 1;
 	};
 	const message = options.message ?? `scripts/deploy.ts ${target.app}`;
-	// The version every request is sent to, before it serves; or the one expected to answer, once it does.
-	const checked = (version: string, sent: "override" | "serving", waitMs: number) =>
+	// The version every request is sent to, before it serves; or the one expected to answer, once
+	// it does: none named where the one serving could not be read, and whichever answers is checked.
+	const checked = (version: string | null, sent: "override" | "serving", waitMs: number) =>
 		untilPassing(
 			() =>
 				io.checks({
 					kind: target.kind,
 					url: target.url,
 					...(options.apiToken ? { apiToken: options.apiToken } : {}),
-					...(sent === "override"
-						? { override: { worker: target.worker, version } }
-						: { expect: version }),
+					...(version === null
+						? {}
+						: sent === "override"
+							? { override: { worker: target.worker, version } }
+							: { expect: version }),
 				}),
 			{ waitMs, now: io.now, sleep: io.sleep, log },
 		);
@@ -318,6 +336,9 @@ export async function deploy(target: Target, options: Options, io: Io): Promise<
 
 	// What a version does not carry: the container, where its image changed, and the triggers.
 	let rolledOut = false;
+	// The version expected to answer from here on: the one uploaded; or, the container rolled
+	// out, the one `wrangler deploy` made of the same code and deployed in its place.
+	let serving: string | null = version;
 	if (target.container && options.dryRun) {
 		log(
 			`$ wrangler deploy, if ${target.container.application} runs another image than the config's`,
@@ -335,6 +356,16 @@ export async function deploy(target: Target, options: Options, io: Io): Promise<
 			if (rollout.code !== 0)
 				log("the container was not rolled out: deploy it with `wrangler deploy`");
 			rolledOut = rollout.code === 0;
+			if (rolledOut) {
+				serving =
+					deployedVersion(rollout.out) ??
+					servingVersion((await wrangler(["deployments", "status", "--json"])).out);
+				log(
+					serving
+						? `the rollout deployed the same code as ${serving}, in ${version}'s place`
+						: `the rollout deployed the same code as a version of its own, in ${version}'s place, which could not be read: whichever answers is checked`,
+				);
+			}
 		}
 	}
 	if (!rolledOut) await wrangler(["triggers", "deploy"]);
@@ -342,7 +373,7 @@ export async function deploy(target: Target, options: Options, io: Io): Promise<
 	log("checking what now serves:");
 	const after = options.dryRun
 		? { ok: true, checks: [] }
-		: await checked(version, "serving", options.waitMs);
+		: await checked(serving, "serving", options.waitMs);
 	if (after.checks.length > 0) log(report(after.checks));
 	if (!after.ok) {
 		await wrangler([
@@ -353,9 +384,18 @@ export async function deploy(target: Target, options: Options, io: Io): Promise<
 			"--message",
 			`${message}: rolled back`,
 		]);
-		return stop(`${version} failed its checks once it served, so ${current} serves again`);
+		if (rolledOut && target.container) {
+			log(
+				`${target.container.application} still runs ${target.container.image}, which ${current} was not deployed with: \`wrangler deploy\` from the commit that named its image puts that back.`,
+			);
+		}
+		return stop(
+			`${serving ?? "the version the rollout made"} failed its checks once it served, so ${current} serves again`,
+		);
 	}
-	log(`${target.worker} serves ${version}. To put ${current} back:`);
+	log(
+		`${target.worker} serves ${serving ?? "the version the rollout made"}. To put ${current} back:`,
+	);
 	log(`  pnpm --filter @plovent/${target.app} exec wrangler rollback ${current} --message "<why>"`);
 	return 0;
 }

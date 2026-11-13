@@ -31,6 +31,9 @@ import {
 
 const CURRENT = "11111111-1111-4111-8111-111111111111";
 const NEW = "22222222-2222-4222-8222-222222222222";
+/** The version `wrangler deploy` makes of the same code, rolling out the container. */
+const ROLLED = "33333333-3333-4333-8333-333333333333";
+const OLD_IMAGE = "registry.cloudflare.com/acct/plovent-daily:old";
 
 const EDGE: Target = {
 	app: "edge-self",
@@ -256,6 +259,82 @@ describe("a deploy", () => {
 		expect(await deploy(EDGE, OPTIONS, io)).toBe(0);
 		expect(ran).toContain("deploy --message scripts/deploy.ts edge-self: the daily job's image");
 		expect(ran).not.toContain("triggers deploy");
+	});
+
+	it("expects the version the rollout deployed to answer, not the one uploaded before it", async () => {
+		// As on plovent-test, 2026-11-13: `wrangler deploy` made the same code a version of its own,
+		// the one uploaded was waited for until the wait ran out, and the previous one was to go back.
+		const answers = {
+			"deployments status": STATUS,
+			"versions upload": UPLOADED,
+			"containers list": {
+				out: JSON.stringify([{ name: "plovent-test-dailyjob", image: OLD_IMAGE }]),
+			},
+		};
+		const printed = harness(
+			{
+				...answers,
+				"deploy --message": {
+					out: `Deployed plovent-test triggers\nCurrent Version ID: ${ROLLED}\n`,
+				},
+			},
+			() => true,
+		);
+		expect(await deploy(EDGE, OPTIONS, printed.io)).toBe(0);
+		expect(printed.asked).toEqual([
+			{ override: NEW, expect: undefined },
+			{ override: undefined, expect: ROLLED },
+		]);
+		expect(printed.lines.at(-2)).toBe(`plovent-test serves ${ROLLED}. To put ${CURRENT} back:`);
+
+		// Not printed: read from the deployment, which the rollout's version then serves alone.
+		let statuses = 0;
+		const read = harness(
+			{ ...answers, "deploy --message": { out: "Deployed plovent-test triggers\n" } },
+			() => true,
+		);
+		const wrangler = read.io.wrangler;
+		read.io.wrangler = async (dir, args) => {
+			if (args[0] === "deployments" && ++statuses > 1) {
+				read.ran.push(args.join(" "));
+				return {
+					code: 0,
+					out: JSON.stringify({ versions: [{ version_id: ROLLED, percentage: 100 }] }),
+				};
+			}
+			return wrangler(dir, args);
+		};
+		expect(await deploy(EDGE, OPTIONS, read.io)).toBe(0);
+		expect(read.asked.at(-1)).toEqual({ override: undefined, expect: ROLLED });
+
+		// Readable from neither: whichever version answers is checked, and none is waited for by name.
+		const unread = harness({ ...answers, "deploy --message": { out: "" } }, () => true);
+		const first = unread.io.wrangler;
+		let asked = 0;
+		unread.io.wrangler = async (dir, args) =>
+			args[0] === "deployments" && ++asked > 1 ? { code: 1, out: "" } : first(dir, args);
+		expect(await deploy(EDGE, OPTIONS, unread.io)).toBe(0);
+		expect(unread.asked.at(-1)).toEqual({ override: undefined, expect: undefined });
+	});
+
+	it("says the container keeps the new image where the previous version is put back after a rollout", async () => {
+		const { io, ran, lines } = harness(
+			{
+				"deployments status": STATUS,
+				"versions upload": UPLOADED,
+				"containers list": {
+					out: JSON.stringify([{ name: "plovent-test-dailyjob", image: OLD_IMAGE }]),
+				},
+				"deploy --message": { out: `Current Version ID: ${ROLLED}\n` },
+			},
+			(_round, override) => override !== undefined,
+		);
+		expect(await deploy(EDGE, { ...OPTIONS, waitMs: 20_000 }, io)).toBe(1);
+		expect(ran.at(-1)).toBe(
+			`versions deploy ${CURRENT}@100% --yes --message scripts/deploy.ts edge-self: rolled back`,
+		);
+		expect(lines.at(-2)).toContain(`plovent-test-dailyjob still runs ${EDGE.container?.image}`);
+		expect(lines.at(-1)).toContain(`${ROLLED} failed its checks once it served`);
 	});
 
 	it("stops at a version that changes a Durable Object class, saying how to deploy it", async () => {
