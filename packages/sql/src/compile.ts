@@ -772,6 +772,7 @@ class Walk {
 				at,
 			);
 		}
+		this.checkArgs("convertCurrency", exprs as Json[], (range as NonNullable<typeof range>).args);
 		for (const expr of exprs) this.expr(expr as Json, scope);
 		// What was rewritten inside the call, applied to each argument's own text.
 		const start = this.offset(ident.span.start);
@@ -850,6 +851,7 @@ class Walk {
 		) {
 			return false;
 		}
+		this.checkArgs(nameOf(ident), exprs as Json[], range.args);
 		if (this.expression) this.call(fn);
 		for (const expr of exprs) this.expr(expr as Json, scope);
 		// What was rewritten inside the call, applied to each argument's own text.
@@ -872,6 +874,53 @@ class Walk {
 			text: this.dialect.jsonCall(nameOf(ident), args),
 		});
 		return true;
+	}
+
+	/**
+	 * Each argument of a spliced call checked before its text is written into
+	 * a template (`convertCurrency`, `jsonCall`): its slice holds no comment,
+	 * and is exactly the one expression the parser read as that argument. A
+	 * slice that is anything else — two expressions where `callArguments` and
+	 * the parser disagreed on a bound, a fragment, an unterminated string — is
+	 * refused, saying which value and where.
+	 */
+	private checkArgs(name: string, exprs: Json[], parts: Array<{ from: number; to: number }>): void {
+		for (const [i, part] of parts.entries()) {
+			const raw = this.text.slice(part.from, part.to);
+			const at = this.position(part.from);
+			if (hasComment(raw)) {
+				this.refuse(
+					`a comment inside \`${name}\`'s argument ${i + 1} is not read here: take it out`,
+					at,
+				);
+			}
+			const lone = loneExpression(raw);
+			if (lone === null || !sameTree(lone, exprs[i] as Json)) {
+				this.refuse(
+					`\`${name}\`'s argument ${i + 1} is not one value this reads: write each argument as a plain expression`,
+					at,
+				);
+			}
+		}
+	}
+
+	/** The position in the text at an offset: a line and a column, as the parser counts them. */
+	private position(offset: number): Position {
+		let line = 1;
+		let at = 0;
+		for (let i = 0; i < offset && i < this.text.length; i++) {
+			if (this.text.charCodeAt(i) === 0x0a) {
+				line++;
+				at = i + 1;
+			}
+		}
+		let column = 1;
+		for (let i = at; i < offset && i < this.text.length; i++) {
+			const code = this.text.charCodeAt(i);
+			i += code >= 0xd800 && code <= 0xdbff ? 1 : 0;
+			column++;
+		}
+		return { line, column };
 	}
 
 	/** A call, in an expression: no window, and an aggregate only where the expression is one. */
@@ -1166,6 +1215,135 @@ function apply(text: string, edits: Edit[]): string {
 		out = out.slice(0, edit.from) + edit.text + out.slice(edit.to);
 	}
 	return out;
+}
+
+// ---------------------------------------------------------------------------
+// The spliced calls: `convertCurrency` and the JSON functions write each
+// argument's own text into a template of this API's (`dialect.ts`). What
+// keeps that safe — so that no argument can read a table the walk never saw
+// (API.md §6.3) — is three things, each of which stands on its own:
+//
+// 1. Each argument's text is exactly the one expression the parser read as
+//    that argument (`checkArgs`): its slice, parsed alone, is one query of a
+//    `SELECT` reading nothing, whose projection equals the argument's tree,
+//    spans aside. So the scan that found the argument's bounds in the text
+//    (`callArguments`) and the parser agree on where it starts and ends,
+//    whatever the escapes, quotes, brackets or strings around it; a slice
+//    that is two expressions, a fragment, or an unterminated string or
+//    comment is refused.
+// 2. No argument holds a comment (`hasComment`): a comment spliced into a
+//    one-line template would hide the template's own text to the line's end.
+// 3. Whatever the edits, the compiled query reads no qualified name and no
+//    table function but inside the CTEs this API wrote
+//    (`assertNoInjectedTables`): the asker's own text reads only the virtual
+//    tables and its CTEs, as the walk required, and nothing a splice placed
+//    can change that.
+
+/** A text with any `span` dropped, for comparing two parses by their shape alone. */
+function stripSpans(node: Json): Json {
+	if (Array.isArray(node)) return node.map(stripSpans);
+	if (!isObj(node)) return node;
+	const out: Obj = {};
+	for (const [key, value] of Object.entries(node)) if (key !== "span") out[key] = stripSpans(value);
+	return out;
+}
+
+/** Whether two parse trees are the same but for where in the text each node came from. */
+function sameTree(a: Json, b: Json): boolean {
+	return JSON.stringify(stripSpans(a)) === JSON.stringify(stripSpans(b));
+}
+
+/**
+ * Whether `text` holds a comment outside its strings: `--` to a line's end,
+ * or `/* … *` + `/`. Strings and quoted names are stepped over as the scan
+ * that found the argument steps over them (`callArguments`), so a `--` inside
+ * one is none. What such a comment could hide once spliced is why an argument
+ * may not hold one.
+ */
+function hasComment(text: string): boolean {
+	for (let i = 0; i < text.length; i++) {
+		const c = text[i];
+		if (c === "'" || c === '"' || c === "`") {
+			for (i++; i < text.length; i++) {
+				if (text[i] === c) {
+					if (text[i + 1] === c) i++;
+					else break;
+				}
+			}
+		} else if (c === "-" && text[i + 1] === "-") return true;
+		else if (c === "/" && text[i + 1] === "*") return true;
+	}
+	return false;
+}
+
+/** The one expression a `SELECT <text>` reads, where it is exactly one and reads nothing; null otherwise. */
+function loneExpression(text: string): Json | null {
+	let statements: unknown[];
+	try {
+		statements = parseStatements(`SELECT ${text}`);
+	} catch {
+		return null;
+	}
+	if (statements.length !== 1) return null;
+	const statement = statements[0];
+	if (!isObj(statement) || !isObj(statement.Query)) return null;
+	const query = statement.Query;
+	if (query.with != null || query.order_by != null || query.limit_clause != null) return null;
+	if (Array.isArray(query.pipe_operators) && query.pipe_operators.length > 0) return null;
+	const select = isObj(query.body) ? query.body.Select : null;
+	if (!isObj(select) || !Array.isArray(select.projection) || select.projection.length !== 1)
+		return null;
+	if ((Array.isArray(select.from) && select.from.length > 0) || select.selection != null)
+		return null;
+	const item = select.projection[0];
+	const expr = isObj(item) ? item.UnnamedExpr : undefined;
+	return expr === undefined || expr === null ? null : (expr as Json);
+}
+
+/**
+ * The compiled query reads no raw table but through the CTEs this API wrote:
+ * every table it names is a bare identifier — a CTE, or a virtual table —
+ * except inside those first `compilerCtes` CTEs, which are the only place a
+ * qualified name (`plovent.events`, a synced table's location, a view's) or a
+ * table function is read. A rewrite that placed one anywhere else, however it
+ * slipped past the walk, is refused here, so the guarantee does not rest on
+ * the splice being right. The query parses by now (`parsesAsOne`).
+ */
+export function assertNoInjectedTables(sql: string, compilerCtes: number): void {
+	const statement = parseStatements(sql)[0];
+	if (!isObj(statement) || !isObj(statement.Query)) return;
+	const top = statement.Query;
+	// The CTEs this API prepended, by their query node: raw tables are theirs to read.
+	const own = new Set<object>();
+	const topWith = isObj(top.with) ? top.with : null;
+	const list = topWith && Array.isArray(topWith.cte_tables) ? topWith.cte_tables : [];
+	for (let i = 0; i < Math.min(compilerCtes, list.length); i++) {
+		const cte = list[i];
+		if (isObj(cte) && isObj(cte.query)) own.add(cte.query);
+	}
+	const refuse = (message: string): never => {
+		throw new SqlError("refused", message);
+	};
+	const visit = (node: Json, mine: boolean): void => {
+		if (Array.isArray(node)) {
+			for (const value of node) visit(value, mine);
+			return;
+		}
+		if (!isObj(node)) return;
+		const here = mine || own.has(node);
+		if (!here && isObj(node.Table)) {
+			const table = node.Table;
+			const parts = Array.isArray(table.name) ? table.name : [];
+			if (parts.length > 1) {
+				refuse("a qualified table name is read where this API reads only its own tables (§6.3)");
+			}
+			if (table.args !== undefined && table.args !== null) {
+				refuse("a table function is read where this API reads only its own tables (§6.3)");
+			}
+		}
+		for (const value of Object.values(node)) visit(value, here);
+	};
+	visit(top, false);
 }
 
 /** How many times each definition is evaluated, the query itself once. */
@@ -1473,6 +1651,9 @@ export function compileSql(ask: SqlAsk, given: TableOptions = {}): Compiled {
 	// A raised `LIMIT` the rewrite could not keep leaves the query's own: no row more is asked.
 	const probed = probe?.raised && sql !== build(true) ? { ...probe, limit: null } : probe;
 
+	// Whatever the rewrite wrote, the query reads no table but through this API's own CTEs.
+	assertNoInjectedTables(sql, ctes.length);
+
 	const scans: Scan[] = [];
 	const eventsReads = new Set(["project_id", "__ingest_ts", "timestamp"]);
 	for (const column of EVENTS_COLUMNS) {
@@ -1747,6 +1928,12 @@ export function compileExpression(
 ): CompiledExpression {
 	if (text.includes("\u0000"))
 		throw new SqlError("refused", "an expression holds no NUL character");
+	// Its text is spliced whole into a question's SQL (`expressionSql` in
+	// `@plovent/query`), so a comment in it could hide what follows the splice:
+	// none, as none may hide a spliced call's template (API.md §6.3).
+	if (hasComment(text)) {
+		throw new SqlError("refused", "an expression holds no comment: take it out");
+	}
 	const dialect = DIALECTS[dialectName];
 	const head = "SELECT (\n";
 	const tail = "\n) AS __x FROM events";

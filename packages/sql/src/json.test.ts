@@ -91,6 +91,21 @@ describe("a JSON function written into SQL", () => {
 		expect(sql).not.toMatch(/^json_as_text\(\(/);
 	});
 
+	it("refuses a comment in a question's expression, and a call argument that could escape (§6.3)", () => {
+		// The expression is spliced whole into a question's SQL, so a comment anywhere in
+		// it — the line's trailing one, or inside a spliced call — could hide what follows.
+		expect(() => compileExpression("properties.plan = 'pro' -- note", "filter")).toThrow(
+			/an expression holds no comment/,
+		);
+		expect(() =>
+			compileExpression("json_as_text(properties, 'plan' /* x */) = 'pro'", "filter"),
+		).toThrow(/an expression holds no comment/);
+		// A call argument the scan and the parser disagree on is refused all the same.
+		expect(() => compileExpression("json_length($$ ) $$)", "value")).toThrow(
+			/`json_length`'s argument 1 is not one value/,
+		);
+	});
+
 	it("leaves DuckDB's SQL its own: it has none of these functions", () => {
 		expect(
 			tail(compiled("SELECT json_as_text(properties, 'plan') AS a FROM events", "duckdb")),

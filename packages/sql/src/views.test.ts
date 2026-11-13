@@ -179,6 +179,28 @@ describe("the views", () => {
 		);
 	});
 
+	it("refuse a `convertCurrency` whose argument could escape its template (§6.3)", () => {
+		// A comment would hide the template's own text once the argument is spliced.
+		expect(() =>
+			compiled(
+				"SELECT convertCurrency('USD', 'EUR', 100 --\n, DATE '2020-01-01') FROM exchange_rate",
+			),
+		).toThrow(/comment inside `convertCurrency`'s argument 3/);
+		expect(() =>
+			compiled("SELECT convertCurrency('USD' /* x */, 'EUR', 100) FROM exchange_rate"),
+		).toThrow(/comment inside `convertCurrency`'s argument 1/);
+		// A dollar string whose `)` the scan ends the call at, but the parser does not.
+		expect(() =>
+			compiled("SELECT convertCurrency('USD', 'EUR', $$ ) $$) FROM exchange_rate"),
+		).toThrow(/`convertCurrency`'s argument 3 is not one value/);
+		// The legitimate forms, with parens and a subquery in a value, still write out.
+		expect(() =>
+			compiled(
+				"SELECT convertCurrency('USD', 'EUR', (100 + 1), DATE '2020-01-01') FROM exchange_rate",
+			),
+		).not.toThrow();
+	});
+
 	it("are of no account to a query without them", () => {
 		const out = compileSql({ query: "SELECT count(*) FROM persons", project_id: "p" });
 		expect(out.views).toBeUndefined();

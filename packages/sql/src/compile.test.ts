@@ -14,7 +14,7 @@ import { DIALECTS, LOCAL_CATALOG, literal, PROPERTIES_READS } from "@plovent/que
 import { DuckDbEngine } from "@plovent/query/duckdb";
 import { personKeyFor } from "@plovent/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { compileSql, type SqlAsk, SqlError } from "./compile.ts";
+import { assertNoInjectedTables, compileSql, type SqlAsk, SqlError } from "./compile.ts";
 import { useParser } from "./parser.ts";
 
 useParser(
@@ -119,6 +119,97 @@ describe("what is refused", () => {
 	it("wants a window to read events, and not otherwise", () => {
 		expect(refusal("SELECT count(*) FROM events", { window: undefined }).reason).toBe("window");
 		expect(() => r2("SELECT count(*) FROM persons", { window: undefined })).not.toThrow();
+	});
+});
+
+describe("the spliced calls cannot escape their template (§6.3)", () => {
+	// `convertCurrency` and the JSON functions write each argument's own text
+	// into a template of this API's. An argument that is not exactly the one
+	// expression the parser read it as — a comment that would hide the
+	// template, a slice the scan and the parser disagree on — is refused.
+	it.each([
+		// A comment would hide the one-line template's own text to the line's end.
+		[
+			"SELECT json_length(properties --\n) FROM events",
+			/comment inside `json_length`'s argument 1/,
+		],
+		[
+			"SELECT json_as_text(properties /* x */, 'a') FROM events",
+			/comment inside `json_as_text`'s argument 1/,
+		],
+		[
+			// The comment is inside the outer call's second argument, a nested call.
+			"SELECT json_as_text(properties, json_get_str(e.person_properties, 'email' --\n)) FROM events e",
+			/comment inside `json_as_text`'s argument 2/,
+		],
+		// The scan ends the call at the `)` inside the dollar string; the parser does not.
+		["SELECT json_length($$ ) $$) FROM events", /`json_length`'s argument 1 is not one value/],
+		["SELECT json_contains(properties, $$ ) $$) FROM events", /argument 2 is not one value/],
+	])("%s", (query, message) => {
+		expect(refusal(query).message).toMatch(message);
+	});
+
+	it("leaves a comment in an ordinary place alone, and an inert string argument", () => {
+		// A comment outside any spliced call is kept exactly (`keeps the rest as written`).
+		expect(() => r2("SELECT json_length(properties) /* a */ AS n FROM events -- ok")).not.toThrow();
+		expect(() => r2("SELECT json_length /* between */ (properties) FROM events")).not.toThrow();
+		// A dollar-quoted string is one value, spliced whole and inert: no table is read by it.
+		const { sql } = r2(
+			"SELECT json_as_text(properties, $$ a' , plovent.events , 'b $$) AS v FROM events",
+		);
+		expect(sql).toContain("$$ a' , plovent.events , 'b $$");
+	});
+});
+
+describe("the final query reads no table but through this API's CTEs (§6.3)", () => {
+	// The backstop that does not rest on the splice being right: whatever the
+	// rewrite wrote, a qualified name or a table function anywhere but inside
+	// the CTEs this API prepended is refused.
+	const check = (sql: string, compilerCtes: number) => {
+		try {
+			assertNoInjectedTables(sql, compilerCtes);
+			return "ok";
+		} catch (error) {
+			return error instanceof SqlError ? error.message : `THROW ${(error as Error).message}`;
+		}
+	};
+	it("allows a qualified name inside the API's own CTE, and a bare CTE elsewhere", () => {
+		expect(
+			check(
+				"WITH events AS (SELECT 1 AS n FROM plovent.events e WHERE e.project_id = 'p') SELECT n FROM events",
+				1,
+			),
+		).toBe("ok");
+		expect(
+			check(
+				"WITH events AS (SELECT 1 FROM plovent.events), mine AS (SELECT * FROM events) SELECT * FROM mine",
+				1,
+			),
+		).toBe("ok");
+	});
+	it("refuses a qualified name the asker's portion reads, however it got there", () => {
+		expect(
+			check("WITH events AS (SELECT 1 FROM plovent.events) SELECT * FROM plovent.persons", 1),
+		).toMatch(/qualified table name/);
+		// A user CTE (past the API's first one) that reads a raw table.
+		expect(
+			check(
+				"WITH events AS (SELECT 1 FROM plovent.events), mine AS (SELECT * FROM plovent.events) SELECT * FROM mine",
+				1,
+			),
+		).toMatch(/qualified table name/);
+		// In a subquery of the asker's portion.
+		expect(
+			check(
+				"WITH events AS (SELECT 1 FROM plovent.events) SELECT (SELECT count(*) FROM warehouse.secret) FROM events",
+				1,
+			),
+		).toMatch(/qualified table name/);
+	});
+	it("refuses a table function the asker's portion reads", () => {
+		expect(
+			check("WITH events AS (SELECT 1 FROM plovent.events) SELECT * FROM generate_series(1, 3)", 1),
+		).toMatch(/table function/);
 	});
 });
 
@@ -506,6 +597,27 @@ describe.skipIf(!hasDuckDb())("what the rewritten queries answer, through DuckDB
 	it("answers one row more than the page, and no more", async () => {
 		expect(await rows("SELECT uuid FROM events", { limit: 7 })).toHaveLength(8);
 		expect(await rows("SELECT uuid FROM events LIMIT 3", { limit: 7 })).toHaveLength(3);
+	});
+
+	it("answers over the project's rows alone, whatever an argument's string names of another", async () => {
+		// A property path, read as DuckDB's JSON: the project's events, grouped.
+		expect(
+			await rows("SELECT properties.a.b AS b, count(*) AS n FROM events GROUP BY b ORDER BY b"),
+		).toEqual([
+			{ b: "x0", n: 20 },
+			{ b: "x1", n: 20 },
+		]);
+		// A string argument naming another project is one value spliced whole, inert:
+		// 'test''s 40 rows, none of 'other''s. (`json_as_text` is DataFusion's, not
+		// DuckDB's, so this reads the string as a plain comparison that matches none.)
+		expect(
+			await rows(
+				"SELECT count(*) AS n FROM events WHERE ' , plovent.events , ' = properties.$never",
+			),
+		).toEqual([{ n: 0 }]);
+		expect(await rows("SELECT count(*) AS n FROM events WHERE $$x$$ <> event")).toEqual([
+			{ n: 40 },
+		]);
 	});
 });
 
