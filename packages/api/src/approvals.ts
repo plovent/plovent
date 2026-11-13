@@ -584,12 +584,61 @@ function shownInputs(inputs: unknown, schemas: readonly unknown[] | null): unkno
 }
 
 /**
+ * The calls that name people: a static cohort's, added or taken out. Whom
+ * they name is personal data, by person id or by a distinct id, which is as
+ * often an address; the record of the change itself names person ids alone.
+ */
+const NAMES_PEOPLE = new Set(["addCohortPersons", "removeCohortPersons"]);
+
+/**
+ * A record with each of these lists of people shown as how many it names,
+ * `{"count": n}`, never whom: what kind of change it is still reads. One
+ * counted already, as a decided request keeps it, is shown as it is.
+ */
+const counting = (record: Body, lists: readonly string[]): Body => ({
+	...record,
+	...Object.fromEntries(
+		lists
+			.filter((list) => list in record)
+			.map((list) => {
+				const named = record[list];
+				const counted = isRecord(named) && typeof named.count === "number" ? named.count : null;
+				return [list, { count: Array.isArray(named) ? named.length : counted }];
+			}),
+	),
+});
+
+/**
+ * The calls that make a share link's password (§5.47): one the caller names
+ * (`raw_password`), and the one the route answers, this once.
+ */
+const SHARE_PASSWORDS = new Set(["createInsightSharePassword", "createDashboardSharePassword"]);
+
+/**
+ * The calls that answer a share link (§5.47): its token, and the URL that
+ * carries it, with which anyone opens what it shows.
+ */
+const SHARE_LINKS = new Set([
+	"updateInsightSharing",
+	"refreshInsightSharing",
+	"updateDashboardSharing",
+	"refreshDashboardSharing",
+]);
+
+/** A secret as a read shows one: that there is one, as a destination's own reads say it. */
+const shownSecret = () => ({ secret: true });
+
+/**
  * A request's call as it is shown. The request keeps the call whole, to make
  * it again once a person approves; but whoever reads the record reads no
  * secret from it, as no read of the destination itself gives one back: a
  * destination's secret inputs are shown only as sent, by its call's own
  * `inputs_schema`, its function's as kept (`kept`) and its template's; and an
- * alert destination's webhook cut to its scheme and host, as its alert shows it.
+ * alert destination's webhook cut to its scheme and host, as its alert shows it;
+ * and a share link's password, where the call names one, as a secret input is.
+ * Nor whom it names: a cohort's people to add or take out are shown as how many.
+ * Shown again, what was shown reads the same: a decided request keeps its call
+ * so (`RequestDraft.shown`), and is read through here as one waiting is.
  */
 function shownBody(
 	request: Pick<ChangeRequest, "operation">,
@@ -598,6 +647,10 @@ function shownBody(
 	whole = false,
 ): unknown {
 	if (whole || !isRecord(body)) return body;
+	if (NAMES_PEOPLE.has(request.operation)) return counting(body, ["person_ids", "distinct_ids"]);
+	if (SHARE_PASSWORDS.has(request.operation)) {
+		return body.raw_password ? { ...body, raw_password: shownSecret() } : body;
+	}
 	if (request.operation === "createAlertDestination") {
 		return typeof body.webhook_url === "string"
 			? { ...body, webhook_url: redactWebhookUrl(body.webhook_url) }
@@ -634,6 +687,48 @@ function shownBody(
 }
 
 /**
+ * What making a call answered, as a request shows it, and as it keeps it. A
+ * request has an answer only once it is decided, when no one reads whom it
+ * named or what it made: where its call names people, the answer's own lists
+ * of them (`persons`, the ids changed, and `not_found`, what was sent that
+ * names nobody) are how many; a share's password, which its route answers
+ * this once, is that there is one; and a share link is as the activity
+ * record keeps one, its token's last six characters (`sharing.ts`), never the
+ * token or the URL that carries it. An answer that is no object, one kept
+ * cut as text before answers were kept as shown, tells none of these from
+ * the rest: it is not shown. The whole answer is the approver's alone, in
+ * what approving answers them.
+ */
+function shownAnswer(
+	operation: string,
+	result: NonNullable<ChangeRequest["result"]>,
+): NonNullable<ChangeRequest["result"]> {
+	const names = NAMES_PEOPLE.has(operation);
+	const password = SHARE_PASSWORDS.has(operation);
+	if (!names && !password && !SHARE_LINKS.has(operation)) return result;
+	const { status, body } = result;
+	if (!isRecord(body)) return { status, body: null };
+	if (names) return { status, body: counting(body, ["persons", "not_found"]) };
+	if (password)
+		return { status, body: body.password ? { ...body, password: shownSecret() } : body };
+	const token = body.access_token;
+	return {
+		status,
+		body: {
+			...body,
+			...(typeof token === "string"
+				? { access_token: shownSecret(), access_token_suffix: token.slice(-6) }
+				: {}),
+			...(body.url ? { url: shownSecret() } : {}),
+		},
+	};
+}
+
+const shownResult = (
+	request: Pick<ChangeRequest, "operation" | "result">,
+): ChangeRequest["result"] => request.result && shownAnswer(request.operation, request.result);
+
+/**
  * The function a request would change, as kept now, where it is a
  * destination's: what its call's secret inputs are told by.
  */
@@ -648,11 +743,14 @@ async function keptDestination(
 /**
  * Whether the caller could decide the request, as `approveRequest` asks: one
  * still waiting, read by a credential with full access that holds what its
- * call is sure to need. They are shown the call whole, a webhook's address
- * and a destination's inputs as sent: whoever approves a destination must
- * see where it would send, and every Discord webhook is at one host. Anyone
- * else who reads the record, the agent that asked among them, reads no
- * secret from it; nor does anyone once it is decided, its answer included.
+ * call is sure to need. They are shown the call whole, a webhook's address,
+ * a destination's inputs and a share's password as sent, and the people a
+ * cohort's names: whoever approves a destination must see where it would
+ * send, and every Discord webhook is at one host; and whoever approves a
+ * cohort's people must see who they are. Anyone else who reads the record,
+ * the agent that asked among them, reads no secret from it, and no person's
+ * id; nor does anyone once it is decided, its answer included, when the
+ * request keeps none either (`RequestDraft.shown`).
  */
 const decides = (
 	caller: Caller,
@@ -679,9 +777,10 @@ const shownRequest = async (
 		: requestJson(request, page, project, await keptDestination(store, request));
 
 /**
- * A request as the API shows one: its times as ISO 8601, its body as JSON, a
- * destination's secrets left out of it unless `whole` (for whoever could
- * decide it), and where to approve it.
+ * A request as the API shows one: its times as ISO 8601, its body as JSON, its
+ * secrets and the people it names left out of it unless `whole` (for whoever
+ * could decide it), those of its answer left out of that for anyone
+ * (`shownAnswer`), and where to approve it.
  */
 export function requestJson(
 	request: ChangeRequest,
@@ -702,6 +801,7 @@ export function requestJson(
 		expires_at: iso(request.expires_at),
 		decided_at: iso(request.decided_at),
 		body: shownBody(request, body, kept, whole),
+		result: shownResult(request),
 		approve_url:
 			request.status === "pending" && page && project !== undefined
 				? page(request.id, project)
@@ -772,6 +872,12 @@ export async function escalate(
 	const reason =
 		typeof body.reason === "string" && body.reason.trim() !== "" ? body.reason : note.reason;
 	const now = e.now();
+	// The call as whoever could not decide it is shown it: all that is kept of it once it is decided.
+	const shownCall = shownBody(
+		{ operation: e.operation },
+		body,
+		await keptDestination(e.store, { operation: e.operation, item_id: bound.item_id }),
+	);
 	const made = await requests({
 		op: "make",
 		draft: {
@@ -783,6 +889,7 @@ export async function escalate(
 			method: e.request.method,
 			path: `${e.url.pathname}${e.url.search}`,
 			body: text.trim() === "" ? null : text,
+			shown: text.trim() === "" ? null : JSON.stringify(shownCall),
 			refused: { code: refusal.refused.code, detail: refusal.refused.detail },
 			note: { ...note, ...(reason ? { reason } : {}), links },
 			ttl_ms: settings.approval_ttl_minutes * 60_000,
@@ -1097,7 +1204,8 @@ export async function approveRequest(a: ApprovalsAsked): Promise<Response> {
 	} catch {
 		// Kept as it came.
 	}
-	const result = { status: answered.status, body };
+	// Kept as any reader is shown it from now on; the answer whole is the approver's, below.
+	const result = shownAnswer(request.operation, { status: answered.status, body });
 	if (!answered.ok) {
 		const detail = (body as { detail?: unknown } | null)?.detail;
 		const why = typeof detail === "string" ? detail : `its route answered ${answered.status}`;

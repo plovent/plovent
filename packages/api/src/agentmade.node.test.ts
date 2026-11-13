@@ -180,6 +180,206 @@ describe("an insight's share link a limited credential opens (§5.47)", () => {
 		expect(off.status, JSON.stringify(off.body)).toBe(202);
 		expect(off.body).toMatchObject({ refused: { code: "agent_not_yours" } });
 	});
+
+	/** Tokens that read requests: the agent that asks, a reader who decides nothing, and a person. */
+	const readers = async (p: ReturnType<typeof project>) => ({
+		agent: await p.issue([...WRITES, "activity_log:read"]),
+		reader: await p.issue(["activity_log:read"]),
+		person: await p.issue([...WRITES, "sql:read", "activity_log:read"], true),
+	});
+	/** Every read of a request by a token, as text; and the request as the store keeps it. */
+	const reads = (p: ReturnType<typeof project>) => ({
+		shown: async (id: unknown, token: string) => {
+			const answers = [];
+			for (const path of ["/v0/approvals", `/v0/approvals/${id}`]) {
+				const got = await p.call("GET", path, undefined, token);
+				expect(got.status, JSON.stringify(got.body)).toBe(200);
+				answers.push(JSON.stringify(got.body));
+			}
+			return answers.join("\n");
+		},
+		kept: async (id: unknown) =>
+			JSON.stringify(await p.flags.requests({ op: "get", id: Number(id), now: p.now() })),
+	});
+
+	it("shows a password asked of a link, and the one made, to no one who reads the request but whoever could decide it", async () => {
+		const p = project();
+		const { agent, reader, person } = await readers(p);
+		const { shown, kept } = reads(p);
+		// A person's insight, its link asking for a password.
+		const { id } = await p.insight();
+		const path = `/v0/insights/${id}/sharing`;
+		const on = await p.call("PATCH", path, { enabled: true, password_required: true });
+		expect(on.status, JSON.stringify(on.body)).toBe(200);
+		// The agent names the password: its answer, and anyone's read, say only that it did.
+		const named = { raw_password: "hunter2-hunter2", note: "for the board" };
+		const asked = await p.call("POST", `${path}/passwords`, named, agent);
+		expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+		const request = asked.body.request as Json;
+		expect(request.body).toEqual({ raw_password: { secret: true }, note: "for the board" });
+		for (const token of [agent, reader]) {
+			expect(await shown(request.id, token)).not.toContain("hunter2");
+		}
+		// What is shown is no call: sent as one, it is refused.
+		expect((await p.call("POST", `${path}/passwords`, request.body, person)).status).toBe(400);
+		// Whoever could decide it reads the call whole while it waits; the store keeps it, to make it.
+		const waiting = await p.call("GET", `/v0/approvals/${request.id}`, undefined, person);
+		expect(waiting.body.body).toEqual(named);
+		expect(await kept(request.id)).toContain("hunter2");
+		// Approved, the password is the approver's answer, this once; the request shows and keeps none.
+		const approved = await p.call("POST", `/v0/approvals/${request.id}/approve`, {}, person);
+		expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+		expect(approved.body.answer).toMatchObject({ password: "hunter2-hunter2" });
+		expect(approved.body.request).toMatchObject({
+			status: "applied",
+			body: { raw_password: { secret: true }, note: "for the board" },
+			result: { status: 201, body: { password: { secret: true }, note: "for the board" } },
+		});
+		expect(JSON.stringify(approved.body.request)).not.toContain("hunter2");
+		for (const token of [agent, reader, person]) {
+			expect(await shown(request.id, token)).not.toContain("hunter2");
+		}
+		expect(await kept(request.id)).not.toContain("hunter2");
+		// One the route makes is the same: answered to whoever approved, read by no one after.
+		const made = await p.call("POST", `${path}/passwords`, { note: "made" }, agent);
+		expect(made.status, JSON.stringify(made.body)).toBe(202);
+		const second = (made.body.request as Json).id;
+		const answered = await p.call("POST", `/v0/approvals/${second}/approve`, {}, person);
+		expect(answered.status, JSON.stringify(answered.body)).toBe(200);
+		const password = (answered.body.answer as Json).password as string;
+		expect(password.length).toBeGreaterThanOrEqual(8);
+		expect((answered.body.request as Json).result).toMatchObject({
+			body: { password: { secret: true }, note: "made" },
+		});
+		for (const token of [agent, reader, person]) {
+			expect(await shown(second, token)).not.toContain(password);
+		}
+		expect(await kept(second)).not.toContain(password);
+		// Denied, a request keeps the password it named no more than one made does.
+		const again = await p.call(
+			"POST",
+			`${path}/passwords`,
+			{ raw_password: "correct-horse" },
+			agent,
+		);
+		const third = (again.body.request as Json).id;
+		expect(await kept(third)).toContain("correct-horse");
+		const denied = await p.call("POST", `/v0/approvals/${third}/deny`, {}, person);
+		expect(denied.status, JSON.stringify(denied.body)).toBe(200);
+		expect(await kept(third)).not.toContain("correct-horse");
+		expect(await shown(third, person)).not.toContain("correct-horse");
+	});
+
+	it("shows a link a request made as the record keeps one, by its token's last characters: the link is read from the share", async () => {
+		const p = project();
+		const { agent, reader, person } = await readers(p);
+		const { shown, kept } = reads(p);
+		// The agent's own insight: its link is a person's to turn on.
+		const { id } = await p.insight(agent);
+		const path = `/v0/insights/${id}/sharing`;
+		const asked = await p.call("PATCH", path, { enabled: true }, agent);
+		expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+		const request = (asked.body.request as Json).id;
+		const approved = await p.call("POST", `/v0/approvals/${request}/approve`, {}, person);
+		expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+		// The approver is answered the link, as the route answers anyone who turns one on.
+		const { access_token: token, url } = approved.body.answer as {
+			access_token: string;
+			url: string;
+		};
+		expect(token.length).toBeGreaterThan(20);
+		expect(url).toContain(token);
+		// The request shows that there is one, and which: never the token, nor the URL that carries it.
+		const link = {
+			enabled: true,
+			access_token: { secret: true },
+			access_token_suffix: token.slice(-6),
+			url: { secret: true },
+		};
+		expect(approved.body.request).toMatchObject({ status: "applied", result: { body: link } });
+		for (const reading of [agent, reader, person]) {
+			const text = await shown(request, reading);
+			expect(text).not.toContain(token);
+			expect(text).toContain(`"access_token_suffix":"${token.slice(-6)}"`);
+		}
+		expect(await kept(request)).not.toContain(token);
+		// As the record of the change keeps it.
+		const entries = (await p.call("GET", `/v0/activity?scope=Insight&item_id=${id}&limit=5`)).body
+			.entries as Json[];
+		const entry = await p.call("GET", `/v0/activity/${entries[0]?.id}`, undefined, reader);
+		expect(entry.body.after).toMatchObject({ access_token_suffix: token.slice(-6) });
+		// The agent reads the link where a link is read: the share itself, with what that needs.
+		const read = await p.call("GET", path, undefined, agent);
+		expect(read.body).toMatchObject({ enabled: true, access_token: token, url });
+		expect((await p.call("GET", path, undefined, reader)).status).toBe(403);
+		// A person's link rotated at an agent's asking is shown and kept the same.
+		const theirs = await p.insight();
+		const other = `/v0/insights/${theirs.id}/sharing`;
+		expect((await p.call("PATCH", other, { enabled: true })).status).toBe(200);
+		const rotating = await p.call("POST", `${other}/refresh`, undefined, agent);
+		expect(rotating.status, JSON.stringify(rotating.body)).toBe(202);
+		const second = (rotating.body.request as Json).id;
+		const rotated = await p.call("POST", `/v0/approvals/${second}/approve`, {}, person);
+		expect(rotated.status, JSON.stringify(rotated.body)).toBe(200);
+		const fresh = (rotated.body.answer as Json).access_token as string;
+		expect((rotated.body.request as Json).result).toMatchObject({
+			body: { access_token: { secret: true }, access_token_suffix: fresh.slice(-6) },
+		});
+		for (const reading of [agent, reader, person]) {
+			expect(await shown(second, reading)).not.toContain(fresh);
+		}
+		expect(await kept(second)).not.toContain(fresh);
+	});
+
+	it("shows and keeps a dashboard's link and its password as an insight's", async () => {
+		const p = project();
+		const scopes = [...BOARD_WRITES, "activity_log:read"];
+		const agent = await p.issue(scopes);
+		const person = await p.issue(scopes, true);
+		const reader = await p.issue(["activity_log:read"]);
+		const { shown, kept } = reads(p);
+		// The agent's own dashboard: its link is a person's to turn on.
+		const own = `/v0/dashboards/${await p.dashboard(agent)}/sharing`;
+		const asked = await p.call("PATCH", own, { enabled: true }, agent);
+		expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+		const approved = await p.call("POST", "/v0/approvals/1/approve", {}, person);
+		expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+		const token = (approved.body.answer as Json).access_token as string;
+		expect((approved.body.request as Json).result).toMatchObject({
+			body: {
+				access_token: { secret: true },
+				access_token_suffix: token.slice(-6),
+				url: { secret: true },
+			},
+		});
+		// A person's dashboard: a password the agent names for its link.
+		const theirs = `/v0/dashboards/${await p.dashboard()}/sharing`;
+		const on = await p.call("PATCH", theirs, { enabled: true, password_required: true });
+		expect(on.status, JSON.stringify(on.body)).toBe(200);
+		const named = await p.call(
+			"POST",
+			`${theirs}/passwords`,
+			{ raw_password: "hunter2-hunter2" },
+			agent,
+		);
+		expect(named.status, JSON.stringify(named.body)).toBe(202);
+		expect((named.body.request as Json).body).toEqual({ raw_password: { secret: true } });
+		const made = await p.call("POST", "/v0/approvals/2/approve", {}, person);
+		expect(made.status, JSON.stringify(made.body)).toBe(200);
+		expect(made.body.answer).toMatchObject({ password: "hunter2-hunter2" });
+		expect((made.body.request as Json).result).toMatchObject({
+			body: { password: { secret: true } },
+		});
+		for (const id of [1, 2]) {
+			for (const reading of [agent, reader, person]) {
+				const text = await shown(id, reading);
+				expect(text).not.toContain(token);
+				expect(text).not.toContain("hunter2");
+			}
+		}
+		expect(await kept(1)).not.toContain(token);
+		expect(await kept(2)).not.toContain("hunter2");
+	});
 });
 
 const BOARD_WRITES = ["dashboard:write", "insight:write", "query:read"];

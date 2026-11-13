@@ -344,7 +344,20 @@ const decide = async (decision) => {
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.detail || data.message || "That did not work (" + r.status + ")");
   form.remove();
-  document.getElementById("error").textContent = decision === "approve" ? "Approved, and made." : "Denied.";
+  const said = document.getElementById("error");
+  said.textContent = decision === "approve" ? "Approved, and made." : "Denied.";
+  // What the call answered, to its approver alone and this once: the request shows no one
+  // a share's password or its link again (API.md §5.45), so they are shown here, as text.
+  const made = decision === "approve" && data.answer && typeof data.answer === "object" ? data.answer : {};
+  const once = [["The password it made, shown this once", made.password], ["The link", made.url]];
+  for (const [label, value] of once.reverse()) {
+    if (typeof value !== "string" || value === "") continue;
+    const line = document.createElement("p");
+    const text = document.createElement("code");
+    text.textContent = value;
+    line.append(label + ": ", text);
+    said.after(line);
+  }
 };
 form.addEventListener("submit", async (e) => { e.preventDefault(); try { await decide("approve"); } catch (err) { fail(err); } });
 document.getElementById("deny").addEventListener("click", async () => { try { await decide("deny"); } catch (err) { fail(err); } });`

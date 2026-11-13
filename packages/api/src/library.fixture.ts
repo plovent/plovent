@@ -29,6 +29,8 @@ export interface ProjectOptions {
 	at?: string;
 	engine?: QueryEngine;
 	cache?: QueryCache;
+	/** The project's erasure epoch, which its kept answers are keyed by (§3.8). */
+	erasureEpoch?: ApiOptions["erasureEpoch"];
 	build?: ApiOptions["build"];
 	tableFiles?: ApiOptions["tableFiles"];
 	flags?: MemoryFlagStore;
@@ -53,6 +55,8 @@ export interface ProjectOptions {
 	monthlyBudget?: number | null;
 	/** The project's error tracking (§5.22). */
 	issues?: ApiOptions["issues"];
+	/** The project's people, as their objects answer: a static cohort's members are changed on them. */
+	people?: ApiOptions["people"];
 	waitUntil?: ApiOptions["waitUntil"];
 }
 
@@ -73,6 +77,7 @@ export function libraryProject(sql: Sql, options: ProjectOptions = {}) {
 		...(options.noLibrary ? {} : { library }),
 		...(options.engine ? { engine: options.engine } : {}),
 		...(options.cache ? { cache: options.cache } : {}),
+		...(options.erasureEpoch ? { erasureEpoch: options.erasureEpoch } : {}),
 		...(options.build ? { build: options.build } : {}),
 		...(options.tableFiles ? { tableFiles: options.tableFiles } : {}),
 		...(options.recordings ? { recordings: options.recordings } : {}),
@@ -84,6 +89,7 @@ export function libraryProject(sql: Sql, options: ProjectOptions = {}) {
 		...(options.agentCalls ? { agentCalls: options.agentCalls } : {}),
 		...(options.waitUntil ? { waitUntil: options.waitUntil } : {}),
 		...(options.issues ? { issues: options.issues } : {}),
+		...(options.people ? { people: options.people } : {}),
 		...(options.monthlyBudget !== undefined ? { monthlyBudget: options.monthlyBudget } : {}),
 	};
 	const call = async (

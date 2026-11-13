@@ -13,6 +13,13 @@
  * its expiry, an approval that could not be made; and an approved change is
  * the change's own entry, linked to the request.
  *
+ * The call is kept whole only while it may be made: a decided request is
+ * never made again, so the write that decides it, whichever it is, leaves of
+ * its call what any reader is shown of one (`RequestDraft.shown`), the
+ * people it names as how many and its secrets as that there were some. An
+ * erasure then has nothing of a person to reach in it, and the store holds
+ * no secret of it.
+ *
  * Kept in the project's flags object beside the record, as its own table:
  * the request and its entry are written in the same synchronous stretch.
  */
@@ -60,7 +67,11 @@ export interface ChangeRequest {
 	item_key: string;
 	/** The object's version the request was asked against; null for one it would make. */
 	version: number | null;
-	/** The API's operation asked, and the call as made: what an approval makes again. */
+	/**
+	 * The API's operation asked, and the call as made: what an approval makes
+	 * again. Its body is whole while it waits or is being made; decided, it is
+	 * the body as any reader is shown it (`RequestDraft.shown`).
+	 */
 	operation: string;
 	method: string;
 	path: string;
@@ -79,7 +90,7 @@ export interface ChangeRequest {
 	decided_at: number | null;
 	/** What they said. */
 	note: string | null;
-	/** Why it failed or expired; what applying it answered. */
+	/** Why it failed or expired; what applying it answered, as any reader is shown it. */
 	outcome: string | null;
 	result: { status: number; body: unknown } | null;
 	/** Its entry in the record, and its outcome's. */
@@ -97,6 +108,12 @@ export interface RequestDraft {
 	method: string;
 	path: string;
 	body: string | null;
+	/**
+	 * The call's body as whoever could not decide the request is shown it: what
+	 * is kept of the body once the request is decided, in its place. Without
+	 * one, the body is kept as it is.
+	 */
+	shown?: string | null;
 	refused: { code: string; detail: string };
 	/** The agent's note, as its write would have been recorded with. */
 	note: ActivityNote;
@@ -253,7 +270,7 @@ const tooMany = (max: number): RequestRefused => ({
 // ---------------------------------------------------------------------------
 // In the flags object's SQLite.
 
-export const CHANGE_REQUESTS_SCHEMA = `
+const CHANGE_REQUESTS_SCHEMA = `
 CREATE TABLE IF NOT EXISTS change_requests (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	at INTEGER NOT NULL,
@@ -267,6 +284,7 @@ CREATE TABLE IF NOT EXISTS change_requests (
 	method TEXT NOT NULL,
 	path TEXT NOT NULL,
 	body TEXT,
+	shown_body TEXT,
 	refused_code TEXT NOT NULL,
 	refused_detail TEXT NOT NULL,
 	principal_id TEXT NOT NULL,
@@ -289,6 +307,21 @@ CREATE INDEX IF NOT EXISTS change_requests_status ON change_requests (status, id
 CREATE INDEX IF NOT EXISTS change_requests_item ON change_requests (scope, item_id, id);
 `;
 
+/** The requests' table made, and the column one made before it had gained. */
+export function ensureChangeRequests(sql: SqlStorage): void {
+	sql.exec(CHANGE_REQUESTS_SCHEMA);
+	const columns = sql.exec<{ name: string }>("PRAGMA table_info(change_requests)").toArray();
+	if (!columns.some((column) => column.name === "shown_body")) {
+		sql.exec("ALTER TABLE change_requests ADD COLUMN shown_body TEXT");
+	}
+}
+
+/**
+ * A request decided keeps its call as it is shown: the whole one goes in the
+ * write that decides it. One made without a shown call keeps the one it has.
+ */
+const AS_SHOWN = "body = COALESCE(shown_body, body), shown_body = NULL";
+
 interface RequestRow extends Record<string, SqlStorageValue> {
 	id: number;
 	at: number;
@@ -302,6 +335,7 @@ interface RequestRow extends Record<string, SqlStorageValue> {
 	method: string;
 	path: string;
 	body: string | null;
+	shown_body: string | null;
 	refused_code: string;
 	refused_detail: string;
 	principal_id: string;
@@ -394,7 +428,8 @@ function expireDue(sql: SqlStorage, now: number, keeping: Keeping): void {
 				keeping.archiving,
 			);
 			sql.exec(
-				`UPDATE change_requests SET status = 'expired', outcome = ?, outcome_entry = ? WHERE id = ?`,
+				`UPDATE change_requests SET status = 'expired', outcome = ?, outcome_entry = ?, ${AS_SHOWN}
+				 WHERE id = ?`,
 				"no person approved or denied it in time",
 				entry.id,
 				request.id,
@@ -413,7 +448,8 @@ function expireDue(sql: SqlStorage, now: number, keeping: Keeping): void {
 				keeping.archiving,
 			);
 			sql.exec(
-				`UPDATE change_requests SET status = 'failed', outcome = ?, outcome_entry = ? WHERE id = ?`,
+				`UPDATE change_requests SET status = 'failed', outcome = ?, outcome_entry = ?, ${AS_SHOWN}
+				 WHERE id = ?`,
 				why,
 				entry.id,
 				request.id,
@@ -434,9 +470,9 @@ function answerFromSql(sql: SqlStorage, call: RequestCall, keeping: Keeping): un
 			const id = sql
 				.exec<{ id: number }>(
 					`INSERT INTO change_requests (at, expires_at, status, scope, item_id, item_key, version,
-					 operation, method, path, body, refused_code, refused_detail, principal_id, principal_label,
-					 via, tool, client, reason, links)
-					 VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+					 operation, method, path, body, shown_body, refused_code, refused_detail, principal_id,
+					 principal_label, via, tool, client, reason, links)
+					 VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 					call.now,
 					call.now + draft.ttl_ms,
 					draft.scope,
@@ -447,6 +483,7 @@ function answerFromSql(sql: SqlStorage, call: RequestCall, keeping: Keeping): un
 					draft.method,
 					draft.path,
 					draft.body,
+					draft.shown ?? null,
 					draft.refused.code,
 					draft.refused.detail,
 					note.principal.id,
@@ -523,7 +560,8 @@ function answerFromSql(sql: SqlStorage, call: RequestCall, keeping: Keeping): un
 			const { outcome } = call;
 			if (outcome.status === "applied") {
 				sql.exec(
-					`UPDATE change_requests SET status = 'applied', outcome_entry = ?, result = ? WHERE id = ?`,
+					`UPDATE change_requests SET status = 'applied', outcome_entry = ?, result = ?, ${AS_SHOWN}
+					 WHERE id = ?`,
 					outcome.entry,
 					JSON.stringify(keptResult(outcome.result)),
 					call.id,
@@ -541,8 +579,8 @@ function answerFromSql(sql: SqlStorage, call: RequestCall, keeping: Keeping): un
 					keeping.archiving,
 				);
 				sql.exec(
-					`UPDATE change_requests SET status = 'failed', outcome = ?, outcome_entry = ?, result = ?
-					 WHERE id = ?`,
+					`UPDATE change_requests SET status = 'failed', outcome = ?, outcome_entry = ?, result = ?,
+					 ${AS_SHOWN} WHERE id = ?`,
 					outcome.why.slice(0, MAX_NOTE),
 					entry.id,
 					outcome.result ? JSON.stringify(keptResult(outcome.result)) : null,
@@ -565,7 +603,7 @@ function answerFromSql(sql: SqlStorage, call: RequestCall, keeping: Keeping): un
 			);
 			sql.exec(
 				`UPDATE change_requests SET status = 'denied', decided_by_id = ?, decided_by_label = ?,
-				 decided_at = ?, note = ?, outcome_entry = ? WHERE id = ?`,
+				 decided_at = ?, note = ?, outcome_entry = ?, ${AS_SHOWN} WHERE id = ?`,
 				call.by.id,
 				call.by.label,
 				call.now,
@@ -600,6 +638,8 @@ function pruneRequests(sql: SqlStorage): void {
 /** The project's requests in memory, as `MemoryFlagStore` keeps them, its record beside. */
 export class MemoryChangeRequests {
 	private readonly requests: ChangeRequest[] = [];
+	/** Each waiting request's call as it is shown, where it was made with one: `shown_body`. */
+	private readonly shown = new Map<number, string>();
 	private nextId = 1;
 	private readonly record: MemoryActivity;
 
@@ -616,6 +656,12 @@ export class MemoryChangeRequests {
 		return this.record.record(draft);
 	}
 
+	/** A request decided keeps its call as it is shown, as the object's does (`AS_SHOWN`). */
+	private asShown(request: ChangeRequest): void {
+		request.body = this.shown.get(request.id) ?? request.body;
+		this.shown.delete(request.id);
+	}
+
 	private expireDue(now: number): void {
 		for (const request of this.requests) {
 			if (request.status === "pending" && request.expires_at <= now) {
@@ -625,6 +671,7 @@ export class MemoryChangeRequests {
 				request.status = "expired";
 				request.outcome = "no person approved or denied it in time";
 				request.outcome_entry = entry.id;
+				this.asShown(request);
 			} else if (
 				request.status === "applying" &&
 				request.decided_at !== null &&
@@ -642,6 +689,7 @@ export class MemoryChangeRequests {
 				request.status = "failed";
 				request.outcome = why;
 				request.outcome_entry = entry.id;
+				this.asShown(request);
 			}
 		}
 	}
@@ -686,6 +734,7 @@ export class MemoryChangeRequests {
 					outcome_entry: null,
 				};
 				this.requests.push(request);
+				if (typeof draft.shown === "string") this.shown.set(request.id, draft.shown);
 				request.request_entry = this.keep(requestEntry(request, "requested", note, call.now)).id;
 				if (this.requests.length > MAX_REQUESTS) {
 					const gone = this.requests.findIndex(
@@ -729,6 +778,7 @@ export class MemoryChangeRequests {
 				const request = this.find(call.id);
 				if (!request || request.status !== "applying") return request ?? null;
 				const { outcome } = call;
+				this.asShown(request);
 				if (outcome.status === "applied") {
 					request.status = "applied";
 					request.outcome_entry = outcome.entry;
@@ -760,6 +810,7 @@ export class MemoryChangeRequests {
 				request.decided_by = { ...call.by };
 				request.decided_at = call.now;
 				request.note = note;
+				this.asShown(request);
 				return { request };
 			}
 		}

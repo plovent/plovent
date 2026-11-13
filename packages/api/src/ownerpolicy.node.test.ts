@@ -9,6 +9,7 @@ import { type GuardrailRun, type PointSteps, runGuardrailCheck } from "@plovent/
 import { describe, expect, it } from "vitest";
 import { nodeSql } from "../../destinations/src/sql.fixture.ts";
 import { type Json, libraryProject } from "./library.fixture.ts";
+import type { People } from "./people.ts";
 import { experimentFilters } from "./savedexperiments.fixture.ts";
 
 const MINUTE = 60_000;
@@ -17,11 +18,12 @@ const MINUTE = 60_000;
 const PAGE = (id: number, project: string) =>
 	`https://auth.example.com/approve?request=${id}&project=${project}`;
 
-function setup() {
+function setup(options: Parameters<typeof libraryProject>[1] = {}) {
 	const p = libraryProject(nodeSql(), {
 		// The points' Workflow bound: guardrails are checked, and hold an agent after a rollback.
 		experimentPoints: { start: async () => {} },
 		approvalPage: PAGE,
+		...options,
 	});
 	/** A token: a person's has full access; an agent's is limited, as every token is unless it says. */
 	const token = async (scopes: string[], agent = true) => {
@@ -740,6 +742,214 @@ describe("a cohort, by a limited credential", () => {
 		await p.call("PATCH", `/v0/cohorts/${lone.body.id}`, { filters: cohortFilters("di@a.b") });
 		const [quiet] = await p.entries(`scope=Cohort&item_id=${lone.body.id}`);
 		expect(quiet).toMatchObject({ activity: "updated", exposure: "none" });
+	});
+
+	it("shows whom a request would add only to whoever could decide it, while it waits: anyone else reads how many", async () => {
+		// People who answer to an address each, and to their ids; one address and one id are no one's.
+		const byAddress: Record<string, string> = {
+			"ada@example.com": "person-ada",
+			"grace@example.com": "person-grace",
+		};
+		const alive = new Set(["person-ada", "person-grace", "person-linus"]);
+		const people: People = {
+			byDistinctId: async (distinctId) => {
+				const id = byAddress[distinctId];
+				return id
+					? {
+							id,
+							distinct_ids: [distinctId],
+							properties: {},
+							created_at: 0,
+							is_identified: true,
+							last_seen_at: null,
+						}
+					: null;
+			},
+			byId: async () => null,
+			erase: async () => ({}),
+			erasures: async () => null,
+			cohortMembership: async (personId) => (alive.has(personId) ? personId : null),
+		};
+		const p = setup({ people });
+		const agent = await p.token(COHORTS);
+		const reader = await p.token(["activity_log:read"]);
+		// Full access, and not what the call needs: no decider of it.
+		const flagsOnly = await p.token(["feature_flag:write", "activity_log:read"], false);
+		const person = await p.token(["cohort:write", "activity_log:read"], false);
+		const cohort = await p.call("POST", "/v0/cohorts", { name: "Testers", is_static: true });
+		const id = cohort.body.id as number;
+		await p.call("POST", "/v0/flags", { key: "beta", filters: readsCohort(id) });
+		const sent = {
+			person_ids: ["person-linus", "person-nobody"],
+			distinct_ids: ["ada@example.com", "grace@example.com", "stranger@example.com"],
+		};
+		const counted = { person_ids: { count: 2 }, distinct_ids: { count: 3 } };
+		// What the agent is answered: what it asked, by how many, never by whom.
+		const answered = await p.call("POST", `/v0/cohorts/${id}/persons`, sent, agent);
+		const request = asked(answered, "agent_cohort_read");
+		expect(request.body).toEqual(counted);
+		/** Every read of the request by this token, as text. */
+		const read = async (token: string) => {
+			const answers = [];
+			for (const path of ["/v0/approvals", `/v0/approvals/${request.id}`]) {
+				const got = await p.call("GET", path, undefined, token);
+				expect(got.status, JSON.stringify(got.body)).toBe(200);
+				answers.push(JSON.stringify(got.body));
+			}
+			return answers.join("\n");
+		};
+		const names = (text: string) => /person-|@example\.com/.test(text);
+		/** A request as the store keeps it, read from the store. */
+		const kept = async (requested: unknown) =>
+			JSON.stringify(await p.flags.requests({ op: "get", id: Number(requested), now: p.now() }));
+		expect(names(JSON.stringify(answered.body))).toBe(false);
+		for (const token of [agent, reader, flagsOnly]) expect(names(await read(token))).toBe(false);
+		expect(await read(reader)).toContain('"distinct_ids":{"count":3}');
+		// What is shown is no call: sent as one, it is refused, and changes nothing.
+		const echoed = await p.call("POST", `/v0/cohorts/${id}/persons`, counted, agent);
+		expect(echoed.status, JSON.stringify(echoed.body)).toBe(400);
+		// Whoever could decide it is shown whom it would add, to see what they would approve.
+		const waiting = await p.call("GET", `/v0/approvals/${request.id}`, undefined, person);
+		expect(waiting.body.body).toEqual(sent);
+		const listed = await p.call("GET", "/v0/approvals", undefined, person);
+		expect((listed.body.requests as Json[])[0]?.body).toEqual(sent);
+		// Waiting, the store keeps the call whole: it is what approving makes.
+		expect(names(await kept(request.id))).toBe(true);
+		// Approved, it is made as it was asked; its own answer is the approver's, whole, as the call's is.
+		const approved = await p.call("POST", `/v0/approvals/${request.id}/approve`, {}, person);
+		expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+		expect(approved.body.answer).toEqual({
+			count: 3,
+			persons: ["person-linus", "person-ada", "person-grace"],
+			not_found: ["person-nobody", "stranger@example.com"],
+		});
+		// Decided, the request names no one to anyone, in its call or in what making it answered.
+		const result = {
+			status: 200,
+			body: { count: 3, persons: { count: 3 }, not_found: { count: 2 } },
+		};
+		expect(approved.body.request).toMatchObject({ status: "applied", body: counted, result });
+		expect(names(JSON.stringify(approved.body.request))).toBe(false);
+		for (const token of [agent, reader, flagsOnly, person]) {
+			expect(names(await read(token))).toBe(false);
+		}
+		const applied = await p.call("GET", `/v0/approvals/${request.id}`, undefined, agent);
+		expect(applied.body).toMatchObject({ status: "applied", body: counted, result });
+		// Nor does the store, from the write that decided it: an erasure has no one to reach in it.
+		expect(names(await kept(request.id))).toBe(false);
+		// The record of the change names who was added by person id, as any such change's does: never an address.
+		const entries = await p.entries(`scope=Cohort&item_id=${id}`);
+		expect(entries[0]).toMatchObject({
+			activity: "members_added",
+			links: { request: String(request.id) },
+		});
+		const added = await p.call("GET", `/v0/activity/${entries[0]?.id}`, undefined, reader);
+		expect(added.body.after).toMatchObject({
+			persons_added: ["person-linus", "person-ada", "person-grace"],
+		});
+		expect(JSON.stringify([entries, added.body])).not.toContain("@example.com");
+		// And the request's own entries, kept beside it, hold nothing of its call.
+		for (const entry of entries.slice(1)) {
+			const one = await p.call("GET", `/v0/activity/${entry.id}`, undefined, reader);
+			expect(names(JSON.stringify(one.body)), String(entry.activity)).toBe(false);
+		}
+		// Taking people out is shown the same, and denied, the same again.
+		const out = asked(
+			await p.call(
+				"POST",
+				`/v0/cohorts/${id}/persons/remove`,
+				{ distinct_ids: ["ada@example.com"] },
+				agent,
+			),
+			"agent_cohort_read",
+		);
+		expect(out.body).toEqual({ distinct_ids: { count: 1 } });
+		expect((await p.call("GET", `/v0/approvals/${out.id}`, undefined, person)).body.body).toEqual({
+			distinct_ids: ["ada@example.com"],
+		});
+		const denied = await p.call("POST", `/v0/approvals/${out.id}/deny`, {}, person);
+		expect(denied.status, JSON.stringify(denied.body)).toBe(200);
+		expect(denied.body.request).toMatchObject({
+			status: "denied",
+			body: { distinct_ids: { count: 1 } },
+			result: null,
+		});
+		for (const token of [agent, reader, person]) expect(names(await read(token))).toBe(false);
+		expect(names(await kept(out.id))).toBe(false);
+		// One no person decides in its time is kept so too, from when it expires.
+		const late = asked(
+			await p.call(
+				"POST",
+				`/v0/cohorts/${id}/persons`,
+				{ distinct_ids: ["grace@example.com"] },
+				agent,
+			),
+			"agent_cohort_read",
+		);
+		expect(names(await kept(late.id))).toBe(true);
+		p.later(25 * 60 * MINUTE);
+		const expired = await p.call("GET", `/v0/approvals/${late.id}`, undefined, person);
+		expect(expired.body).toMatchObject({ status: "expired", body: { distinct_ids: { count: 1 } } });
+		expect(names(await kept(late.id))).toBe(false);
+	});
+
+	it("keeps a long answer as it is shown, how many, where one kept whole was cut as text and is not shown", async () => {
+		const people: People = {
+			byDistinctId: async () => null,
+			byId: async () => null,
+			erase: async () => ({}),
+			erasures: async () => null,
+			cohortMembership: async () => null,
+		};
+		const p = setup({ people });
+		const agent = await p.token(COHORTS);
+		const person = await p.token(["cohort:write", "activity_log:read"], false);
+		const cohort = await p.call("POST", "/v0/cohorts", { name: "Testers", is_static: true });
+		const id = cohort.body.id as number;
+		await p.call("POST", "/v0/flags", { key: "beta", filters: readsCohort(id) });
+		// A hundred addresses no one answers to, each long: the answer naming them is past what a request keeps.
+		const strangers = Array.from({ length: 100 }, (_, i) => `${"x".repeat(170)}${i}@example.com`);
+		const request = asked(
+			await p.call("POST", `/v0/cohorts/${id}/persons`, { distinct_ids: strangers }, agent),
+			"agent_cohort_read",
+		);
+		const approved = await p.call("POST", `/v0/approvals/${request.id}/approve`, {}, person);
+		expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+		expect((approved.body.answer as Json).not_found).toHaveLength(100);
+		for (const token of [agent, person]) {
+			const read = await p.call("GET", `/v0/approvals/${request.id}`, undefined, token);
+			expect(read.body).toMatchObject({
+				status: "applied",
+				body: { distinct_ids: { count: 100 } },
+				result: {
+					status: 200,
+					body: { count: 0, persons: { count: 0 }, not_found: { count: 100 } },
+				},
+			});
+			expect(JSON.stringify(read.body)).not.toContain("@example.com");
+		}
+		// A request decided before answers were kept as shown: its answer whole, cut as text.
+		const before = asked(
+			await p.call("POST", `/v0/cohorts/${id}/persons`, { distinct_ids: strangers }, agent),
+			"agent_cohort_read",
+		);
+		const by = { id: "tok_ada", label: "Ada" };
+		await p.flags.requests({ op: "claim", id: Number(before.id), by, note: null, now: p.now() });
+		await p.flags.requests({
+			op: "settle",
+			id: Number(before.id),
+			outcome: {
+				status: "applied",
+				entry: null,
+				result: { status: 200, body: { count: 0, persons: [], not_found: strangers } },
+			},
+			now: p.now(),
+		});
+		for (const token of [agent, person]) {
+			const read = await p.call("GET", `/v0/approvals/${before.id}`, undefined, token);
+			expect(read.body).toMatchObject({ status: "applied", result: { status: 200, body: null } });
+			expect(JSON.stringify(read.body)).not.toContain("@example.com");
+		}
 	});
 });
 

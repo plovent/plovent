@@ -192,10 +192,15 @@ describe("a destination a limited credential writes (§5.25)", () => {
 		expect(waiting.body.body).toMatchObject({
 			inputs: { url: { value: "https://hooks.example/a" }, key: { value: "sk-first-secret" } },
 		});
+		/** A request as the store keeps it: its call whole while it may be made, as shown once decided. */
+		const kept = async (id: number) =>
+			JSON.stringify(await p.flags.requests({ op: "get", id, now: p.clock.now }));
+		expect(await kept(1)).toContain("sk-first-secret");
 		// Approved, it is made with the key it was asked with, sealed; the answer shows none either.
 		const approved = await p.call("POST", "/v0/approvals/1/approve", {}, person);
 		expect(approved.status, JSON.stringify(approved.body)).toBe(200);
 		expect(JSON.stringify(approved.body)).not.toContain("sk-first-secret");
+		expect(await kept(1)).not.toContain("sk-first-secret");
 		const [made] = (await p.flags.listHogFunctions()) as unknown as Array<{
 			id: string;
 			encrypted_inputs: string | null;
@@ -217,11 +222,14 @@ describe("a destination a limited credential writes (§5.25)", () => {
 		});
 		expect(await read()).not.toContain("sk-next-secret");
 		expect(await read()).toContain("https://hooks.example/b");
-		// Decided, it is shown the same.
+		expect(await kept(2)).toContain("sk-next-secret");
+		// Decided, it is shown the same, and kept so.
 		const denied = await p.call("POST", "/v0/approvals/2/deny", {}, person);
 		expect(denied.status, JSON.stringify(denied.body)).toBe(200);
 		expect(JSON.stringify(denied.body)).not.toContain("sk-");
 		expect(await read()).not.toContain("sk-");
+		expect(await kept(2)).not.toContain("sk-");
+		expect(await kept(2)).toContain("https://hooks.example/b");
 	});
 
 	it("tests with mocked sends at once, and refuses a real send", async () => {

@@ -2054,6 +2054,10 @@ describe("an alert's own destinations (Plovent's own)", () => {
 		});
 		const waiting = await p.call("GET", "/v0/approvals/1", undefined, person);
 		expect(waiting.body.body).toEqual({ type: "discord", webhook_url });
+		/** The request as the store keeps it: whole while it may be made, cut once it is decided. */
+		const kept = async () =>
+			JSON.stringify(await p.flags.requests({ op: "get", id: 1, now: p.now() }));
+		expect(await kept()).toContain("its-token");
 		// Approved, the destination posts to the webhook as it was asked, whole; the answer, and
 		// the record from then on, show it cut again, to them too.
 		const approved = await p.call("POST", "/v0/approvals/1/approve", {}, person);
@@ -2061,6 +2065,7 @@ describe("an alert's own destinations (Plovent's own)", () => {
 		expect(JSON.stringify(approved.body)).not.toContain("its-token");
 		const after = await p.call("GET", "/v0/approvals/1", undefined, person);
 		expect(JSON.stringify(after.body)).not.toContain("its-token");
+		expect(await kept()).not.toContain("its-token");
 		expect(JSON.stringify(await fns(p))).toContain(webhook_url);
 	});
 

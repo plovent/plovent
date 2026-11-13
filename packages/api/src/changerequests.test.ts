@@ -3,8 +3,11 @@
 // on, held to one set of cases; then the whole approval flow through the API
 // on the object itself. A request and its entry are kept together; a request
 // is decided once; one that waits too long expires; one outlived by a change
-// to its object fails; and an agent never decides one.
+// to its object fails; and an agent never decides one. Its call is kept whole
+// only while it may be made: decided, whichever way, the object keeps of it
+// what a reader is shown, in no table the people it named or its secrets.
 
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import {
 	type ActivityNote,
@@ -15,7 +18,8 @@ import {
 	type RequestDraft,
 } from "@plovent/flags";
 import { describe, expect, it } from "vitest";
-import { type ApiEnv, handleApi } from "./api.ts";
+import { type ApiEnv, type ApiOptions, handleApi } from "./api.ts";
+import type { People } from "./people.ts";
 import { MemoryTokenStore } from "./tokens.ts";
 
 let projects = 0;
@@ -55,6 +59,159 @@ const draft = (over: Partial<RequestDraft> = {}): RequestDraft => ({
 /** The store's `requests`, which both of these keep. */
 const ask = <C extends RequestCall>(store: FlagStore, call: C) =>
 	(store.requests as NonNullable<FlagStore["requests"]>)(call);
+
+/** Every row of every table a project's flags object keeps, as text: what a leak of it would hold. */
+const everyRow = (project: string, only?: string) =>
+	runInDurableObject(env.FLAGS.getByName(`flags:${project}`), (_object, state) => {
+		const { sql } = state.storage;
+		const tables = sql
+			.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")
+			.toArray()
+			.map((table) => table.name)
+			.filter((name) => !name.startsWith("_cf_") && !name.startsWith("sqlite_"))
+			.filter((name) => only === undefined || name === only);
+		return JSON.stringify(
+			Object.fromEntries(tables.map((name) => [name, sql.exec(`SELECT * FROM ${name}`).toArray()])),
+		);
+	});
+
+/** A call that names a person and holds a secret, and the same as a reader is shown it. */
+const WHOLE = JSON.stringify({
+	distinct_ids: ["ada@example.com"],
+	raw_password: "hunter2-hunter2",
+});
+const SHOWN = JSON.stringify({ distinct_ids: { count: 1 }, raw_password: { secret: true } });
+
+/**
+ * One request decided each way a store decides one, and one left waiting:
+ * applied (1), failed where its call was refused (2), denied (3), expired
+ * (4), failed where its approval never finished (5), and waiting (6). And
+ * one made without a shown call, denied (7).
+ */
+async function decidedEachWay(store: FlagStore) {
+	const make = (over: Partial<RequestDraft>) =>
+		ask(store, {
+			op: "make",
+			draft: draft({ body: WHOLE, shown: SHOWN, ttl_ms: 3_600_000, ...over }),
+			now: 1_000,
+			max_pending: 100,
+		});
+	for (const over of [{}, {}, {}, { ttl_ms: 60_000 }, {}, {}]) await make(over);
+	await ask(store, {
+		op: "make",
+		draft: draft({ body: WHOLE, ttl_ms: 3_600_000 }),
+		now: 1_000,
+		max_pending: 100,
+	});
+	const answer = { status: 200, body: { count: 1, persons: { count: 1 } } };
+	await ask(store, { op: "claim", id: 1, by: ADA, note: null, now: 2_000 });
+	// Claimed, its call is still to be made: whole.
+	const claimed = await ask(store, { op: "get", id: 1, now: 2_000 });
+	await ask(store, {
+		op: "settle",
+		id: 1,
+		outcome: { status: "applied", entry: null, result: answer },
+		now: 2_001,
+	});
+	await ask(store, { op: "claim", id: 2, by: ADA, note: null, now: 2_000 });
+	await ask(store, {
+		op: "settle",
+		id: 2,
+		outcome: { status: "failed", why: "its route answered 400", result: { status: 400, body: {} } },
+		now: 2_001,
+	});
+	await ask(store, { op: "deny", id: 3, by: ADA, note: null, now: 2_000 });
+	await ask(store, { op: "deny", id: 7, by: ADA, note: null, now: 2_000 });
+	// Past the minute the fourth waits, and five minutes past the fifth's claim.
+	const later = 2_000 + 5 * 60_000;
+	await ask(store, { op: "claim", id: 5, by: ADA, note: null, now: 2_000 });
+	const { requests } = await ask(store, { op: "list", query: { limit: 10 }, now: later });
+	return { claimed, requests: requests.toReversed() };
+}
+
+describe.each(stores)("%s: a decided request", (_name, open) => {
+	it("keeps its call as it is shown, whichever way it was decided: whole only while it may be made", async () => {
+		const { claimed, requests } = await decidedEachWay(open());
+		expect(claimed).toMatchObject({ status: "applying", body: WHOLE });
+		expect(requests.map((request) => [request.id, request.status, request.body])).toEqual([
+			[1, "applied", SHOWN],
+			[2, "failed", SHOWN],
+			[3, "denied", SHOWN],
+			[4, "expired", SHOWN],
+			[5, "failed", SHOWN],
+			[6, "pending", WHOLE],
+			// Made with no shown call, as nothing but this API's own writes makes one: kept as it was.
+			[7, "denied", WHOLE],
+		]);
+		expect(requests[4]).toMatchObject({ outcome: "the approval did not finish being made" });
+	});
+});
+
+describe("the flags object's own tables", () => {
+	it("hold a decided request's call in no column: neither whom it named nor its secret", async () => {
+		const project = unique();
+		await decidedEachWay(objectFlagStore(env.FLAGS, project));
+		const rows = JSON.parse(await everyRow(project, "change_requests")).change_requests as Array<{
+			id: number;
+			body: string;
+			shown_body: string | null;
+		}>;
+		const decided = rows.filter((row) => row.id <= 5);
+		expect(decided.map((row) => [row.body, row.shown_body])).toEqual(
+			Array.from({ length: 5 }, () => [SHOWN, null]),
+		);
+		for (const held of ["ada@example.com", "hunter2"]) {
+			expect(JSON.stringify(decided)).not.toContain(held);
+			// One still waiting keeps its call, to be made; and what it shows beside it.
+			expect(JSON.stringify(rows.find((row) => row.id === 6))).toContain(held);
+		}
+		expect(rows.find((row) => row.id === 6)).toMatchObject({ body: WHOLE, shown_body: SHOWN });
+	});
+
+	it("gain the column of a table made before it, and decide its requests as they were", async () => {
+		const project = unique();
+		const stub = env.FLAGS.getByName(`flags:${project}`);
+		// The table as it was made before the shown call was kept, a request waiting in it.
+		await runInDurableObject(stub, (_object, state) => {
+			const { sql } = state.storage;
+			sql.exec(`CREATE TABLE change_requests (
+				id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+				status TEXT NOT NULL, scope TEXT NOT NULL, item_id TEXT, item_key TEXT NOT NULL,
+				version INTEGER, operation TEXT NOT NULL, method TEXT NOT NULL, path TEXT NOT NULL,
+				body TEXT, refused_code TEXT NOT NULL, refused_detail TEXT NOT NULL,
+				principal_id TEXT NOT NULL, principal_label TEXT NOT NULL, via TEXT NOT NULL, tool TEXT,
+				client TEXT, reason TEXT, links TEXT NOT NULL, decided_by_id TEXT, decided_by_label TEXT,
+				decided_at INTEGER, note TEXT, outcome TEXT, result TEXT, request_entry INTEGER,
+				outcome_entry INTEGER)`);
+			sql.exec(
+				`INSERT INTO change_requests (at, expires_at, status, scope, item_id, item_key, version,
+				 operation, method, path, body, refused_code, refused_detail, principal_id,
+				 principal_label, via, links)
+				 VALUES (1000, 3601000, 'pending', 'Cohort', '1', 'Testers', 1, 'addCohortPersons', 'POST',
+				 '/v0/cohorts/1/persons', ?, 'agent_cohort_read', 'asked', 'tok_1', 'an agent', 'api', '{}')`,
+				WHOLE,
+			);
+		});
+		const store = objectFlagStore(env.FLAGS, project);
+		expect(await ask(store, { op: "get", id: 1, now: 2_000 })).toMatchObject({
+			status: "pending",
+			body: WHOLE,
+		});
+		// One made since is kept as shown once decided; the one from before, as it was.
+		await ask(store, {
+			op: "make",
+			draft: draft({ body: WHOLE, shown: SHOWN }),
+			now: 2_000,
+			max_pending: 100,
+		});
+		for (const id of [1, 2]) await ask(store, { op: "deny", id, by: ADA, note: null, now: 2_001 });
+		const { requests } = await ask(store, { op: "list", query: { limit: 10 }, now: 2_002 });
+		expect(requests.map((request) => [request.id, request.status, request.body])).toEqual([
+			[2, "denied", SHOWN],
+			[1, "denied", WHOLE],
+		]);
+	});
+});
 
 describe.each(stores)("%s", (_name, open) => {
 	it("keeps a request with its entry, which links it and changes nothing", async () => {
@@ -180,7 +337,9 @@ describe.each(stores)("%s", (_name, open) => {
 
 const ADMIN = "admin-secret";
 
-function deployment() {
+const FLAG_SCOPES = ["feature_flag:write", "experiment:write", "activity_log:read"];
+
+function deployment(more: Partial<ApiOptions> = {}, scopes = FLAG_SCOPES) {
 	let now = Date.parse("2026-10-08T12:00:00Z");
 	const project = unique();
 	const apiEnv: ApiEnv = { ADMIN_TOKEN: ADMIN, PROJECT_ID: project };
@@ -190,6 +349,7 @@ function deployment() {
 		now: () => now,
 		approvalPage: (id: number, p: string) =>
 			`https://auth.example/approve?request=${id}&project=${p}`,
+		...more,
 	};
 	const call = async (method: string, path: string, body?: unknown, token = ADMIN) => {
 		const response = await handleApi(
@@ -211,7 +371,7 @@ function deployment() {
 	const token = async (agent: boolean, label: string) => {
 		const made = await call("POST", "/v0/tokens", {
 			label,
-			scopes: ["feature_flag:write", "experiment:write", "activity_log:read"],
+			scopes,
 			// A person's token has full access; an agent's is limited, as every token is unless it says.
 			...(agent ? {} : { full_access: true }),
 		});
@@ -223,7 +383,7 @@ function deployment() {
 		};
 		return flag.filters.rules[0]?.rollout_percentage;
 	};
-	return { call, token, rollout, later: (ms: number) => (now += ms) };
+	return { project, call, token, rollout, later: (ms: number) => (now += ms) };
 }
 
 const oneRule = {
@@ -294,5 +454,118 @@ describe("the approval flow, on the flags object", () => {
 		d.later(24 * 60 * 60_000);
 		expect((await d.call("GET", "/v0/approvals/3")).body.status).toBe("expired");
 		expect(await d.rollout()).toBe(1);
+	});
+
+	it("keeps the people a request named only while it waits: decided each way, no row of its table names them", async () => {
+		// People who answer to an address each; their objects unbound while `away`, failing while `broken`.
+		const byAddress: Record<string, string> = { "ada@example.com": "person-ada" };
+		const state = { away: false, broken: false };
+		const member = async (personId: string) => (personId.startsWith("person-") ? personId : null);
+		const people: People = {
+			byDistinctId: async (distinctId) => {
+				if (state.broken) throw new Error("the person's object failed");
+				const id = byAddress[distinctId];
+				return id
+					? {
+							id,
+							distinct_ids: [distinctId],
+							properties: {},
+							created_at: 0,
+							is_identified: true,
+							last_seen_at: null,
+						}
+					: null;
+			},
+			byId: async () => null,
+			erase: async () => ({}),
+			erasures: async () => null,
+			get cohortMembership() {
+				return state.away ? undefined : member;
+			},
+		};
+		const d = deployment({ people }, ["cohort:read", "cohort:write", "activity_log:read"]);
+		const agent = await d.token(true, "an agent");
+		const ada = await d.token(false, "Ada");
+		const cohort = await d.call("POST", "/v0/cohorts", { name: "Testers", is_static: true });
+		const id = cohort.body.id as number;
+		const reading = {
+			version: 2,
+			return_type: "boolean",
+			default_value: false,
+			rules: [
+				{
+					rule_type: "targeted_release",
+					value: true,
+					targeting: { properties: [{ type: "cohort", key: "id", value: id }] },
+				},
+			],
+		};
+		expect((await d.call("POST", "/v0/flags", { key: "beta", filters: reading })).status).toBe(201);
+		const sent = {
+			person_ids: ["person-linus"],
+			distinct_ids: ["ada@example.com", "stranger@example.com"],
+		};
+		for (let i = 0; i < 6; i++) {
+			const asked = await d.call("POST", `/v0/cohorts/${id}/persons`, sent, agent);
+			expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+		}
+		const names = (text: string) => /person-|@example\.com/.test(text);
+		const requests = () => everyRow(d.project, "change_requests");
+		// Waiting, each keeps its call whole, to be made: a read of the table would find them.
+		expect(names(await requests())).toBe(true);
+		// Denied.
+		expect((await d.call("POST", "/v0/approvals/1/deny", {}, ada)).status).toBe(200);
+		// Approved, and its call refused by its route: the people's objects not bound.
+		state.away = true;
+		const refused = await d.call("POST", "/v0/approvals/2/approve", {}, ada);
+		expect([refused.status, refused.body.code]).toEqual([409, "request_failed"]);
+		state.away = false;
+		// Approved, and its call failed outright.
+		state.broken = true;
+		expect((await d.call("POST", "/v0/approvals/3/approve", {}, ada)).status).toBe(500);
+		state.broken = false;
+		// Approved and made: the answer whole is the approver's, the request's kept as it is shown.
+		const approved = await d.call("POST", "/v0/approvals/4/approve", {}, ada);
+		expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+		expect(approved.body.answer).toEqual({
+			count: 2,
+			persons: ["person-linus", "person-ada"],
+			not_found: ["stranger@example.com"],
+		});
+		// Gone stale: the cohort changed since it was asked.
+		expect((await d.call("PATCH", `/v0/cohorts/${id}`, { name: "Beta testers" })).status).toBe(200);
+		const stale = await d.call("POST", "/v0/approvals/5/approve", {}, ada);
+		expect([stale.status, stale.body.code]).toEqual([409, "request_stale"]);
+		// And expired, a day on.
+		d.later(25 * 60 * 60_000);
+		const listed = (await d.call("GET", "/v0/approvals", undefined, ada)).body.requests as Array<{
+			id: number;
+			status: string;
+			body: unknown;
+			result: { body: unknown } | null;
+		}>;
+		expect(listed.toReversed().map((request) => [request.id, request.status])).toEqual([
+			[1, "denied"],
+			[2, "failed"],
+			[3, "failed"],
+			[4, "applied"],
+			[5, "failed"],
+			[6, "expired"],
+		]);
+		// What a reader is shown is what it was shown before any was decided.
+		for (const request of listed) {
+			expect(request.body).toEqual({ person_ids: { count: 1 }, distinct_ids: { count: 2 } });
+		}
+		expect(listed.find((request) => request.id === 4)?.result?.body).toEqual({
+			count: 2,
+			persons: { count: 2 },
+			not_found: { count: 1 },
+		});
+		// And it is what the table holds: no row names anyone, by id or by address.
+		const rows = await requests();
+		expect(names(rows)).toBe(false);
+		expect(rows).toContain('\\"distinct_ids\\":{\\"count\\":2}');
+		// Nor does any table of the object hold an address: the change's own record names person ids.
+		expect(await everyRow(d.project)).not.toContain("@example.com");
 	});
 });

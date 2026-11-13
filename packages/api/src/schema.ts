@@ -3810,7 +3810,12 @@ export const ChangeRequest = v.object({
 	),
 	method: v.string(),
 	path: v.string(),
-	body: v.pipe(v.unknown(), v.description("The call's body, as the agent sent it")),
+	body: v.pipe(
+		v.unknown(),
+		v.description(
+			"The call's body, as the agent sent it: whole only to whoever could decide it, while it waits. To anyone else, and to everyone once it is decided, a destination's secret input or a share link's password reads `{\"secret\": true}`, an alert destination's webhook its scheme and host, and the people a cohort's call names how many, `{\"count\": n}`; decided, that is all of it that is kept",
+		),
+	),
 	refused: v.pipe(
 		v.object({ code: v.string(), detail: v.string() }),
 		v.description("Why the agent policy would not let the agent make it"),
@@ -3833,7 +3838,9 @@ export const ChangeRequest = v.object({
 	outcome: v.pipe(v.nullable(v.string()), v.description("Why it failed or expired")),
 	result: v.pipe(
 		v.nullable(v.object({ status: v.number(), body: v.unknown() })),
-		v.description("What making it answered: its route's own answer"),
+		v.description(
+			'What making it answered: its route\'s own answer, kept and shown with the people it names as how many (`{"count": n}`), a share link\'s password as `{"secret": true}` and its link by `access_token_suffix`, the token\'s last six characters',
+		),
 	),
 	request_entry: v.pipe(
 		v.nullable(v.number()),

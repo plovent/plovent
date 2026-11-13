@@ -137,6 +137,12 @@ describe("the approval page", () => {
 		expect(html).not.toContain("<script>alert");
 		expect(html).toContain("About 300 people of 1,200");
 		expect(html).toContain('<form id="decide">');
+		// What approving answers its approver alone, a share's password and its link, is shown
+		// on the page once, as text: the request itself shows no one either again.
+		expect(html).toContain('["The password it made, shown this once", made.password]');
+		expect(html).toContain('["The link", made.url]');
+		expect(html).toContain("text.textContent = value;");
+		expect(html).not.toContain("innerHTML");
 	});
 
 	it("shows nothing to decide for a request decided already, or one not the person's to see", async () => {

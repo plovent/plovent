@@ -55,7 +55,7 @@ import {
 } from "./activity.ts";
 import { type ActivityArchive, archiveDue, archiveOldest, withArchive } from "./activityarchive.ts";
 import {
-	CHANGE_REQUESTS_SCHEMA,
+	ensureChangeRequests,
 	MemoryChangeRequests,
 	type RequestAnswer,
 	type RequestCall,
@@ -1859,7 +1859,7 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 		if (!this.ready) {
 			sql.exec(SCHEMA);
 			sql.exec(ACTIVITY_SCHEMA);
-			sql.exec(CHANGE_REQUESTS_SCHEMA);
+			ensureChangeRequests(sql);
 			this.ready = true;
 		}
 		return sql;
