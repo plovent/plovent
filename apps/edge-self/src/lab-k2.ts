@@ -34,6 +34,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { type CapturedBatch, type EdgeOptions, ingestCaptured, type LabArm } from "@plovent/edge";
 import { IngestError } from "@plovent/ingest";
+import { authorized } from "@plovent/query";
 import { extractDistinctId } from "@plovent/wire-posthog";
 import { captured, type Stored, stored } from "./ingest-queue.ts";
 
@@ -367,7 +368,8 @@ export async function handleLabK2(
 ): Promise<Response | null> {
 	const { pathname, searchParams } = new URL(request.url);
 	if (env.LAB_ARMS !== "1" || !pathname.startsWith("/lab/k2/")) return null;
-	if (!env.ADMIN_TOKEN || request.headers.get("authorization") !== `Bearer ${env.ADMIN_TOKEN}`) {
+	// Compared as every route's bearer token is, without telling where the two first differ.
+	if (!env.ADMIN_TOKEN || !authorized(request, env.ADMIN_TOKEN)) {
 		return new Response("unauthorized", { status: 401 });
 	}
 	if (request.method !== "POST") return new Response("method not allowed", { status: 405 });

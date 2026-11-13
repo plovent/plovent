@@ -674,12 +674,14 @@ async function handleCapture(
 		// (`STAMPED_MAX_BYTES`), after the events within it are stored. Where the
 		// same batch sent again gets further (`advances`: the deduplicator drops
 		// what was stored, and the rest are the ones stamped), the 503 every SDK
-		// sends again: posthog-js ten times, posthog-python and posthog-node
-		// three, each a request's worth more. Where it would not, the same
-		// events stored again and the rest never, the 413 of an event too big:
-		// posthog-node halves its batch until each half is within it;
-		// posthog-js and posthog-python send no status below 500 again, so they
-		// keep what was stored and stop.
+		// sends again, each send a request's worth more while the deduplicator
+		// remembers the first (ten minutes): posthog-node's three (three seconds
+		// apart), and the first seven of posthog-js's ten, whose wait doubles
+		// from three seconds (posthog-js 1.435.6's `retry-queue`, @posthog/core
+		// 1.55.3). Where it would not, the same events stored again and the
+		// rest never, the 413 of an event too big: posthog-node halves its
+		// batch until each half is within it; posthog-js and posthog-python
+		// send no status below 500 again, so they keep what was stored and stop.
 		if (result.too_many > 0) {
 			return result.advances
 				? errorResponse(request, 503, "Temporarily unavailable")
