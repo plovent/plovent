@@ -9,6 +9,30 @@
  * limits look back; and the coding agents' alerts sent, kept as long as
  * the queue may deliver a batch again.
  *
+ * The logs are the one table here that what is logged decides the size of,
+ * and the object holds ten gigabytes, the bookkeeping above with them. So
+ * they are held (`LOG_LIMITS`), as each report is written: of a function's
+ * routine lines, `debug` and `info`, the newest ten thousand are kept; every
+ * warning and error is, its 90 days; and the table holds a gigabyte at
+ * most, past which the function that holds the most gives up its oldest,
+ * routine lines before warnings and errors. A function that fails on every
+ * run, at any length, costs itself its own history and no one else's. The
+ * metrics count every run whatever is kept of its lines.
+ *
+ * What the table holds is kept in `log_sizes`, a function's bytes, so the
+ * limit asks nothing of the table. What is cut is found by the logs' own
+ * indexes, never by what was kept: a function's routine lines are counted
+ * through their index before any is cut, and the lines past their days are
+ * found a function at a time from the functions the index has, listed or
+ * not. An object that kept logs before they were held reads them through
+ * once, a piece a call, where it has got to kept between calls
+ * (`log_count`); and it reads them through again where the sizes cannot be
+ * the lines': lines after the last it left, written by a version that
+ * keeps no sizes (one put back, then this one again), or a function with
+ * lines and not a line's bytes. A call counts and deletes no more than its
+ * work, in statements and in bytes, and what it leaves the alarm goes on
+ * with a second later, the logs alone.
+ *
  * The queue's consumer calls it twice a batch: `admit`, for the states and
  * the masking counts before it runs anything, and `report`, after; and,
  * between them, `reserve` where a function to run has delivery limits,
@@ -44,6 +68,8 @@ const HOUR_MS = 60 * 60 * 1000;
  */
 export const SENT_KEPT_MS = (4 + 14 + 90) * 24 * HOUR_MS;
 const PRUNE_EVERY_MS = 24 * HOUR_MS;
+/** How soon the alarm goes on where a report or a run of it left logs to count or delete. */
+const PRUNE_AGAIN_MS = 1_000;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS watcher (
@@ -77,6 +103,18 @@ CREATE TABLE IF NOT EXISTS logs (
 	message TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS logs_by_function ON logs (function_id, timestamp);
+CREATE INDEX IF NOT EXISTS logs_routine ON logs (function_id, timestamp) WHERE level IN ('debug', 'info');
+CREATE TABLE IF NOT EXISTS log_sizes (
+	function_id TEXT PRIMARY KEY,
+	routine INTEGER NOT NULL,
+	bytes INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS log_count (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	through INTEGER NOT NULL,
+	upto INTEGER NOT NULL,
+	last INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS metrics (
 	function_id TEXT NOT NULL,
 	hour INTEGER NOT NULL,
@@ -104,6 +142,78 @@ CREATE INDEX IF NOT EXISTS sent_by_time ON sent (at);
 `;
 
 const DAY_MS = 24 * HOUR_MS;
+
+/** What the logs are held to (the module's note): Plovent's own, PostHog's being a table in ClickHouse. */
+export interface LogLimits {
+	/** A function's routine lines kept, `debug` and `info`: its newest. */
+	routine: number;
+	/** How many more it may write before they are counted and cut back to that, so not every report cuts. */
+	slack: number;
+	/** The most the table holds, in bytes: each line's text as UTF-8, and `LOG_ROW_BYTES` for the rest of its row. */
+	bytes: number;
+	/** The rows one statement deletes. */
+	chunk: number;
+	/** The statements' worth of rows one report deletes, and ten times that an alarm. */
+	chunks: number;
+	/** The bytes of lines one report deletes, a statement's over at most, and ten times that an alarm. */
+	work: number;
+	/** The bytes of lines one report reads of a count of the table (`countLogs`), and ten times that an alarm. */
+	count: number;
+}
+
+export const LOG_LIMITS: LogLimits = {
+	routine: 10_000,
+	slack: 1_000,
+	bytes: 1024 ** 3,
+	chunk: 1_000,
+	chunks: 20,
+	// A statement's worth of lines as long as a line may be.
+	work: 32 * 1024 ** 2,
+	count: 4 * 1024 ** 2,
+};
+
+/** What a log row takes beside its message: its ids, time and level, and its place in two indexes. */
+export const LOG_ROW_BYTES = 200;
+
+/**
+ * The lines a count's first statement reads in a call, before it knows what
+ * a line takes: 6 MB where every one is as long as a line may be. And the
+ * most any statement of it reads, which it groups by function.
+ */
+const COUNT_FIRST = 200;
+const COUNT_MOST = 20_000;
+
+/** Where a count of the table's lines has got to (`log_count`). */
+interface Count {
+	/** The last line read of those there when it began. */
+	through: number;
+	/** The last of those: every line after it was counted as it was written. */
+	upto: number;
+	/** The table's last line as this left it: a line after it was written by a version that keeps no sizes. */
+	last: number;
+}
+
+/** What a call may still delete of the logs. */
+interface Work {
+	statements: number;
+	bytes: number;
+}
+
+const spent = (work: Work) => work.statements <= 0 || work.bytes <= 0;
+
+/**
+ * A function's oldest lines and each one's bytes: its routine lines alone,
+ * by their own index, or those before a time, by the function's; never the
+ * table read through.
+ */
+export const oldestLogs = (routine: boolean, before: boolean): string =>
+	`SELECT rowid AS id, length(CAST(message AS BLOB)) AS bytes FROM logs
+	 WHERE function_id = ?${routine ? " AND level IN ('debug', 'info')" : ""}${
+			before ? " AND timestamp < ?" : ""
+		}
+	 ORDER BY timestamp, rowid LIMIT ?`;
+
+const encoder = new TextEncoder();
 
 /** The part of a Durable Object's SQL this reads and writes, which `node:sqlite` can stand in for. */
 export interface Sql {
@@ -277,13 +387,24 @@ class SqlWatcherStore implements WatcherStore {
 export class DestinationsState {
 	readonly sql: Sql;
 	readonly watcher: Watcher;
+	private readonly limits: LogLimits;
+	/** The bytes the logs hold, as `log_sizes` sums them: read once, then kept as they change. */
+	private logBytes: number | null = null;
+	/** Where the count of the table's lines is (`countState`), as `log_count` keeps it: read once. */
+	private counting: Count | null = null;
+	/** Whether the last report or prune left logs to count or delete: what its alarm goes on with. */
+	private behind = false;
+	/** Whether the last prune went through every function's lines past their days. */
+	private aged = true;
 
 	constructor(
 		sql: Sql,
 		now: () => number = Date.now,
 		config: WatcherConfig = DEFAULT_WATCHER_CONFIG,
+		limits: Partial<LogLimits> = {},
 	) {
 		this.sql = sql;
+		this.limits = { ...LOG_LIMITS, ...limits };
 		for (const statement of SCHEMA.split(";")
 			.map((part) => part.trim())
 			.filter(Boolean))
@@ -441,16 +562,35 @@ export class DestinationsState {
 	}
 
 	report(report: Report): StateChange[] {
+		const added = new Map<string, { routine: number; bytes: number }>();
+		// Before any is added: the lines there are held against where they were left.
+		if (report.logs.length > 0) this.checkLines();
 		for (const log of report.logs) {
+			// Every line, however it was made, no longer than one `sanitizeLogMessage` leaves.
+			const message = keptLogMessage(log.message);
 			this.sql.exec(
 				"INSERT INTO logs (function_id, instance_id, timestamp, level, message) VALUES (?, ?, ?, ?, ?)",
 				log.functionId,
 				log.instanceId,
 				log.timestamp,
 				log.level,
-				// Every line, however it was made, no longer than one `sanitizeLogMessage` leaves.
-				keptLogMessage(log.message),
+				message,
 			);
+			const sum = added.get(log.functionId) ?? { routine: 0, bytes: 0 };
+			if (log.level === "debug" || log.level === "info") sum.routine++;
+			sum.bytes += encoder.encode(message).length + LOG_ROW_BYTES;
+			added.set(log.functionId, sum);
+		}
+		if (added.size > 0) {
+			for (const [functionId, sum] of added) this.sized(functionId, sum.routine, sum.bytes);
+			// A count read on a piece, and these functions held to their limits. What is left is the
+			// alarm's: the logs past what this deletes, and the functions whose lines the count read.
+			const count = this.countState();
+			const reading = count.through < count.upto;
+			this.countLogs(this.limits.count);
+			const held = this.holdLogs([...added.keys()], this.work(1));
+			const counted = this.ended();
+			this.behind = !held || !counted || reading;
 		}
 		for (const metric of report.metrics) {
 			if (metric.count === 0) continue;
@@ -547,18 +687,378 @@ export class DestinationsState {
 			.toArray();
 	}
 
+	/** The table's last line. */
+	private lastLine(): number {
+		const row = this.sql
+			.exec<{ id: number }>("SELECT COALESCE(MAX(rowid), 0) AS id FROM logs")
+			.toArray()[0];
+		return row?.id ?? 0;
+	}
+
+	private keepCount(count: Count): Count {
+		this.sql.exec(
+			"INSERT OR REPLACE INTO log_count (id, through, upto, last) VALUES (1, ?, ?, ?)",
+			count.through,
+			count.upto,
+			count.last,
+		);
+		return (this.counting = count);
+	}
+
+	/**
+	 * Every line counted again, from the first: the sizes emptied, the lines
+	 * there now to be read through in pieces (`countLogs`), and those written
+	 * from now on counted as they are.
+	 */
+	private recount(): Count {
+		const end = this.lastLine();
+		this.sql.exec("DELETE FROM log_sizes");
+		this.logBytes = null;
+		return this.keepCount({ through: 0, upto: end, last: end });
+	}
+
+	/** Where the count is, read once: an object whose lines were never counted counts them. */
+	private countState(): Count {
+		if (this.counting) return this.counting;
+		const kept = this.sql
+			.exec<{ through: number; upto: number; last: number }>(
+				"SELECT through, upto, last FROM log_count WHERE id = 1",
+			)
+			.toArray()[0];
+		if (!kept) return this.recount();
+		return (this.counting = { through: kept.through, upto: kept.upto, last: kept.last });
+	}
+
+	/**
+	 * Before lines are written or deleted, the table held against where this
+	 * left it: lines after its last were written by a version that keeps no
+	 * sizes (one put back, then this one again), and every line is counted
+	 * again.
+	 */
+	private checkLines(): void {
+		const end = this.lastLine();
+		if (end > this.countState().last) this.recount();
+		else this.ended(end);
+	}
+
+	/**
+	 * After lines were written or deleted: where the table ends now is kept,
+	 * and a count ends there at the latest, so that no line written after is
+	 * read as one there before (a new line takes the number after the last
+	 * there is). Whether every line is counted.
+	 */
+	private ended(end = this.lastLine()): boolean {
+		const count = this.countState();
+		const upto = Math.min(count.upto, end);
+		const through = Math.min(count.through, upto);
+		if (end !== count.last || upto !== count.upto || through !== count.through) {
+			this.keepCount({ through, upto, last: end });
+		}
+		return through >= upto;
+	}
+
+	/**
+	 * A count read on, `bytes` of lines at most and a statement's over, in
+	 * the order they were written: each function's bytes added to its sizes,
+	 * and its routine lines to those to be counted through their index
+	 * (`holdLogs`). Where it has got to is kept with what it added, so a call
+	 * that fails, or an object put to sleep, starts no count over. A statement
+	 * reads as many lines as what is left takes, by what the last ones took.
+	 */
+	private countLogs(bytes: number): void {
+		let count = this.countState();
+		let left = bytes;
+		for (let rows = COUNT_FIRST; rows > 0 && count.through < count.upto;) {
+			const sums = this.sql
+				.exec<{ function_id: string; routine: number; bytes: number; lines: number; last: number }>(
+					`SELECT function_id, SUM(routine) AS routine, SUM(bytes) AS bytes, COUNT(*) AS lines,
+					 MAX(id) AS last FROM (
+					 SELECT rowid AS id, function_id, level IN ('debug', 'info') AS routine,
+					 length(CAST(message AS BLOB)) + ${LOG_ROW_BYTES} AS bytes FROM logs
+					 WHERE rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?) GROUP BY function_id`,
+					count.through,
+					count.upto,
+					rows,
+				)
+				.toArray();
+			let lines = 0;
+			let read = 0;
+			let last = count.through;
+			for (const sum of sums) {
+				this.sized(sum.function_id, sum.routine, sum.bytes);
+				lines += sum.lines;
+				read += sum.bytes;
+				last = Math.max(last, sum.last);
+			}
+			// Fewer than were asked for: there are no more.
+			count = this.keepCount({ ...count, through: lines < rows ? count.upto : last });
+			left -= read;
+			rows = lines > 0 && left > 0 ? Math.min(COUNT_MOST, Math.floor((left * lines) / read)) : 0;
+		}
+	}
+
+	/** The bytes the logs hold. */
+	private heldBytes(): number {
+		if (this.logBytes === null) {
+			const row = this.sql
+				.exec<{ bytes: number }>("SELECT COALESCE(SUM(bytes), 0) AS bytes FROM log_sizes")
+				.toArray()[0];
+			this.logBytes = row?.bytes ?? 0;
+		}
+		return this.logBytes;
+	}
+
+	/**
+	 * A function holds so many more bytes; and wrote so many more routine
+	 * lines since they were last counted through their index (`holdLogs`),
+	 * which is all that number is.
+	 */
+	private sized(functionId: string, routine: number, bytes: number): void {
+		const held = this.heldBytes();
+		this.sql.exec(
+			`INSERT INTO log_sizes (function_id, routine, bytes) VALUES (?, ?, ?)
+			 ON CONFLICT (function_id) DO UPDATE SET
+			 routine = routine + excluded.routine, bytes = bytes + excluded.bytes`,
+			functionId,
+			routine,
+			bytes,
+		);
+		this.logBytes = held + bytes;
+	}
+
+	/** A function holds so many fewer bytes, its lines deleted: never fewer than none. */
+	private unsized(functionId: string, bytes: number): void {
+		const held = this.heldBytes();
+		const row = this.sql
+			.exec<{ bytes: number }>("SELECT bytes FROM log_sizes WHERE function_id = ?", functionId)
+			.toArray()[0];
+		if (!row) return;
+		const less = Math.min(row.bytes, bytes);
+		this.sql.exec(
+			"UPDATE log_sizes SET bytes = ? WHERE function_id = ?",
+			row.bytes - less,
+			functionId,
+		);
+		this.logBytes = held - less;
+	}
+
+	/** What a report may delete of the logs, or `times` that. */
+	private work(times: number): Work {
+		return { statements: this.limits.chunks * times, bytes: this.limits.work * times };
+	}
+
+	/**
+	 * A statement's worth of a function's oldest lines deleted, `most` at
+	 * most: its routine lines alone (`routine`), those from before `before`,
+	 * or any. What was counted of them is taken off its sizes, and all of
+	 * them off the call's work. How many went.
+	 */
+	private dropLogs(
+		functionId: string,
+		which: { routine?: boolean; before?: number },
+		work: Work,
+		most = this.limits.chunk,
+	): number {
+		const rows = this.sql
+			.exec<{ id: number; bytes: number }>(
+				oldestLogs(which.routine === true, which.before !== undefined),
+				functionId,
+				...(which.before === undefined ? [] : [which.before]),
+				Math.min(most, this.limits.chunk),
+			)
+			.toArray();
+		if (rows.length === 0) return 0;
+		this.sql.exec(
+			"DELETE FROM logs WHERE rowid IN (SELECT value FROM json_each(?))",
+			JSON.stringify(rows.map((row) => row.id)),
+		);
+		const count = this.countState();
+		let bytes = 0;
+		let counted = 0;
+		for (const row of rows) {
+			bytes += row.bytes + LOG_ROW_BYTES;
+			// A line a count has yet to read was never added to the sizes.
+			if (row.id <= count.through || row.id > count.upto) counted += row.bytes + LOG_ROW_BYTES;
+		}
+		if (counted > 0) this.unsized(functionId, counted);
+		work.statements--;
+		work.bytes -= bytes;
+		return rows.length;
+	}
+
+	/**
+	 * The logs held to their limits, within the call's work. Each of
+	 * `functions` that wrote more than the slack since its routine lines were
+	 * counted (every one that did, where none is given; and each of them
+	 * whatever it wrote, where `every`, a day's check) has them counted
+	 * through their index, so that nothing is cut on a number that was only
+	 * kept, and the oldest past what it keeps cut. Then the table to its
+	 * bytes, once every line is counted: the function that holds the most
+	 * gives up its oldest, routine lines before warnings and errors. Whether
+	 * the logs are within their limits: where not, the rest is the alarm's.
+	 */
+	private holdLogs(functions: readonly string[] | null, work: Work, every = false): boolean {
+		const { routine: kept, slack, bytes, chunk } = this.limits;
+		const written = new Map(
+			this.sql
+				.exec<{ function_id: string; routine: number }>(
+					"SELECT function_id, routine FROM log_sizes WHERE routine > ? ORDER BY function_id",
+					every ? -1 : slack,
+				)
+				.toArray()
+				.map((row) => [row.function_id, row.routine]),
+		);
+		let within = true;
+		for (const functionId of functions ?? written.keys()) {
+			if (!every && !written.has(functionId)) continue;
+			// No more counted than this call could cut: the rest is the next one's.
+			const lines =
+				this.sql
+					.exec<{ n: number }>(
+						`SELECT COUNT(*) AS n FROM (SELECT 1 FROM logs
+						 WHERE function_id = ? AND level IN ('debug', 'info') LIMIT ?)`,
+						functionId,
+						kept + Math.max(0, work.statements) * chunk + 1,
+					)
+					.toArray()[0]?.n ?? 0;
+			let over = lines - kept;
+			while (over > 0 && !spent(work)) {
+				const dropped = this.dropLogs(functionId, { routine: true }, work, over);
+				over = dropped === 0 ? 0 : over - dropped;
+			}
+			if (over > 0) {
+				within = false;
+				// More than this call could cut: the next counts them again, whatever it wrote.
+				const short = slack + 1 - (written.get(functionId) ?? 0);
+				if (short > 0) this.sized(functionId, short, 0);
+			}
+			// Its newest kept and no more: counted again once it has written the slack more.
+			else if (written.get(functionId)) {
+				this.sql.exec("UPDATE log_sizes SET routine = 0 WHERE function_id = ?", functionId);
+			}
+		}
+		if (!within) return false;
+		// What the table holds is known once every line is counted: until then nothing is cut for it.
+		const count = this.countState();
+		if (count.through < count.upto) return false;
+		if (this.heldBytes() <= bytes) return true;
+		// Cut back a twentieth under, so that a table at its limit does not cut on every report.
+		const target = bytes - Math.floor(bytes / 20);
+		while (this.heldBytes() > target) {
+			if (spent(work)) return false;
+			const most = this.sql
+				.exec<{ function_id: string }>(
+					"SELECT function_id FROM log_sizes ORDER BY bytes DESC LIMIT 1",
+				)
+				.toArray()[0];
+			if (!most) break;
+			const dropped =
+				this.dropLogs(most.function_id, { routine: true }, work) ||
+				this.dropLogs(most.function_id, {}, work);
+			if (dropped === 0) {
+				// It has no line left to give up: its sizes were more than its lines.
+				this.sql.exec("DELETE FROM log_sizes WHERE function_id = ?", most.function_id);
+				this.logBytes = null;
+			}
+		}
+		return true;
+	}
+
+	/** The functions that have lines, by the logs' own index: a seek each, whatever `log_sizes` lists. */
+	private loggingFunctions(): string[] {
+		const functions: string[] = [];
+		const first = "SELECT MIN(function_id) AS id FROM logs";
+		const next = (after?: string) =>
+			(after === undefined
+				? this.sql.exec<{ id: string | null }>(first)
+				: this.sql.exec<{ id: string | null }>(`${first} WHERE function_id > ?`, after)
+			).toArray()[0]?.id ?? null;
+		for (let id = next(); id !== null; id = next(id)) functions.push(id);
+		return functions;
+	}
+
+	/**
+	 * The sizes held against the functions that have lines, once every line
+	 * is counted: a function listed that has none is forgotten, and no other
+	 * is; and where one has lines and is not listed, or not with the bytes of
+	 * a line, the sizes are not these lines', and every line is counted again.
+	 */
+	private rightSizes(functions: readonly string[]): void {
+		const listed = new Map(
+			this.sql
+				.exec<{ function_id: string; bytes: number }>("SELECT function_id, bytes FROM log_sizes")
+				.toArray()
+				.map((row) => [row.function_id, row.bytes]),
+		);
+		for (const functionId of functions) {
+			if ((listed.get(functionId) ?? 0) < LOG_ROW_BYTES) {
+				this.recount();
+				return;
+			}
+			listed.delete(functionId);
+		}
+		for (const functionId of listed.keys()) {
+			this.sql.exec("DELETE FROM log_sizes WHERE function_id = ?", functionId);
+		}
+		if (listed.size > 0) this.logBytes = null;
+	}
+
 	/**
 	 * Logs and metrics past their 90 days, masking counters past their window,
-	 * and deliveries past the longest any limit looks back, dropped.
+	 * and deliveries past the longest any limit looks back, dropped; and the
+	 * logs held to their limits (`LOG_LIMITS`). The logs go a function at a
+	 * time, by the functions their index has and the lines it finds past
+	 * their days, so what is read is what is deleted, never the whole table,
+	 * and nothing depends on what `log_sizes` lists. False where there was
+	 * more to count or delete than one run does: asked again soon, with
+	 * `logsOnly`, it goes on with that and leaves the other tables, which the
+	 * run before went through.
 	 */
-	prune(now: number): void {
+	prune(now: number, logsOnly = false): boolean {
 		const cutoff = now - RETENTION_MS;
-		this.sql.exec("DELETE FROM logs WHERE timestamp < ?", cutoff);
+		const work = this.work(10);
+		this.checkLines();
+		this.countLogs(this.limits.count * 10);
+		if (!logsOnly || !this.aged) {
+			this.aged = true;
+			for (const functionId of this.loggingFunctions()) {
+				let dropped = this.limits.chunk;
+				while (dropped === this.limits.chunk && !spent(work)) {
+					dropped = this.dropLogs(functionId, { before: cutoff }, work);
+				}
+				// A statement's worth went and the work with it: there may be more.
+				if (dropped === this.limits.chunk) {
+					this.aged = false;
+					break;
+				}
+			}
+		}
+		// Once a day, of the functions that have lines still: the sizes held against them, and each
+		// one's routine lines counted whatever it wrote.
+		const functions = logsOnly ? null : this.loggingFunctions();
+		if (functions && this.ended()) this.rightSizes(functions);
+		const held = this.holdLogs(functions, work, !logsOnly);
+		const counted = this.ended();
+		this.behind = !held || !this.aged || !counted;
+		if (logsOnly) return !this.behind;
 		this.sql.exec("DELETE FROM metrics WHERE hour < ?", Math.floor(cutoff / HOUR_MS) * HOUR_MS);
 		this.sql.exec("DELETE FROM masks WHERE expires_at <= ?", now);
 		this.sql.exec("DELETE FROM mask_admitted WHERE expires_at <= ?", now);
 		this.sql.exec("DELETE FROM deliveries WHERE at <= ?", now - MAX_LOOK_BACK_MS);
 		this.sql.exec("DELETE FROM sent WHERE at <= ?", now - SENT_KEPT_MS);
+		return !this.behind;
+	}
+
+	/** Whether the last report or prune left logs to count or delete: its alarm goes on with them. */
+	logsBehind(): boolean {
+		return this.behind;
+	}
+
+	/** What is kept in memory of the logs forgotten, after a write of them that was undone: read again. */
+	forget(): void {
+		this.logBytes = null;
+		this.counting = null;
+		this.aged = false;
 	}
 }
 
@@ -572,6 +1072,8 @@ const MAX_LOOK_BACK_MS = MAX_DELIVERY_PERIOD_HOURS * HOUR_MS;
 /** A project's destinations' object. */
 export class DestinationsDO<Env = Cloudflare.Env> extends DurableObject<Env> {
 	private state: DestinationsState | null = null;
+	/** When this instance last pruned everything: an alarm sooner than a day after goes on with the logs alone. */
+	private pruned = 0;
 
 	private tables(): DestinationsState {
 		this.state ??= new DestinationsState(
@@ -580,9 +1082,24 @@ export class DestinationsDO<Env = Cloudflare.Env> extends DurableObject<Env> {
 		return this.state;
 	}
 
-	private async pruneLater(): Promise<void> {
-		if ((await this.ctx.storage.getAlarm()) === null)
-			await this.ctx.storage.setAlarm(Date.now() + PRUNE_EVERY_MS);
+	/**
+	 * A write of the logs with what is counted of them, all of it or none:
+	 * where it is undone, what the state kept of them in memory is read again.
+	 */
+	private whole<T>(state: DestinationsState, write: () => T): T {
+		try {
+			return this.ctx.storage.transactionSync(write);
+		} catch (error) {
+			state.forget();
+			throw error;
+		}
+	}
+
+	/** The alarm set a day on where none is; or, where a report left logs to count or delete, at once. */
+	private async pruneLater(soon = false): Promise<void> {
+		const set = await this.ctx.storage.getAlarm();
+		const at = Date.now() + (soon ? PRUNE_AGAIN_MS : PRUNE_EVERY_MS);
+		if (set === null || (soon && set > at)) await this.ctx.storage.setAlarm(at);
 	}
 
 	async admit(request: AdmitRequest): Promise<Admitted> {
@@ -605,8 +1122,10 @@ export class DestinationsDO<Env = Cloudflare.Env> extends DurableObject<Env> {
 	}
 
 	async report(report: Report): Promise<StateChange[]> {
-		const changes = this.tables().report(report);
-		await this.pruneLater();
+		const state = this.tables();
+		const changes = this.whole(state, () => state.report(report));
+		// What a report left of the logs to count or delete, the alarm goes on with.
+		await this.pruneLater(state.logsBehind());
 		return changes;
 	}
 
@@ -627,8 +1146,14 @@ export class DestinationsDO<Env = Cloudflare.Env> extends DurableObject<Env> {
 	}
 
 	override async alarm(): Promise<void> {
-		this.tables().prune(Date.now());
-		await this.ctx.storage.setAlarm(Date.now() + PRUNE_EVERY_MS);
+		const state = this.tables();
+		const now = Date.now();
+		// Everything once a day, and first in an instance. Sooner than that it was set to go on with
+		// the logs a report or the last run left, and leaves the other tables.
+		const logsOnly = now - this.pruned < PRUNE_EVERY_MS;
+		const done = this.whole(state, () => state.prune(now, logsOnly));
+		if (!logsOnly) this.pruned = now;
+		await this.ctx.storage.setAlarm(done ? this.pruned + PRUNE_EVERY_MS : now + PRUNE_AGAIN_MS);
 	}
 
 	// Safe to run again where the runtime cannot tell a call arrived: reads;

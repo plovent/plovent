@@ -5,6 +5,7 @@
 
 import { objectDestinations, WatcherState } from "@plovent/destinations";
 import { MemoryFlagStore, objectFlagStore } from "@plovent/flags";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
@@ -102,6 +103,43 @@ describe("DestinationsDO", () => {
 		expect(logs.map((log) => log.message)).toEqual([long]);
 		const metrics = { breakdownBy: "kind" as const, kinds: many("failure"), names: many("failed") };
 		expect(await object.metrics("g", metrics)).toHaveLength(1);
+	});
+
+	it("drops lines past their days in its alarm, and keeps what the rest take", async () => {
+		const name = project();
+		const object = objectDestinations(env.DESTINATIONS, name);
+		const stub = env.DESTINATIONS.getByName(`destinations:${name}`);
+		const now = Date.now();
+		const old = now - 91 * 86_400_000;
+		const line = (functionId: string, instanceId: string, timestamp: number) => ({
+			functionId,
+			instanceId,
+			timestamp,
+			level: "info" as const,
+			message: "a line",
+		});
+		await object.report({
+			results: [],
+			logs: [line("f", "old", old), line("f", "new", now), line("g", "old", old)],
+			metrics: [],
+		});
+		// A report sets it a day on; run now, it goes through every table and sets itself a day on again.
+		const set = () => runInDurableObject(stub, (_, state) => state.storage.getAlarm());
+		expect(await set()).toBeGreaterThan(now + 23 * 3_600_000);
+		expect(await runDurableObjectAlarm(stub)).toBe(true);
+		expect(await set()).toBeGreaterThan(now + 23 * 3_600_000);
+		const kept = async (functionId: string) =>
+			(await object.logs(functionId, { limit: 10, after: 0 })).map((log) => log.instance_id);
+		expect([await kept("f"), await kept("g")]).toEqual([["new"], []]);
+		// A function with no line left is forgotten; the other holds its one line's bytes, counted.
+		const rows = (query: string) =>
+			runInDurableObject(stub, (_, state) => state.storage.sql.exec(query).toArray());
+		expect(await rows("SELECT function_id, bytes FROM log_sizes")).toEqual([
+			{ function_id: "f", bytes: "a line".length + 200 },
+		]);
+		expect(await rows("SELECT through, upto, last FROM log_count")).toEqual([
+			{ through: 0, upto: 0, last: 2 },
+		]);
 	});
 
 	it("reserves a function's deliveries for consumers at once: never one past its limit", async () => {
