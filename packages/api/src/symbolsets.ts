@@ -643,6 +643,10 @@ export async function batchGetFrames(a: SymbolAsked): Promise<Response> {
 const POSTHOG_PATH =
 	/^(?:\/posthog)?\/api\/(?:projects|environments)\/[^/]+\/error_tracking\/((?:symbol_sets|releases|stack_frames)(?:\/.*)?)$/u;
 
+/** Whether a path is one of PostHog's that `fromPostHogPath` takes as the API's own. */
+export const isPostHogPath = (pathname: string): boolean =>
+	POSTHOG_PATH.test(pathname.replace(/\/+$/u, ""));
+
 /**
  * A request to PostHog's paths as the API's own: posthog-cli calls
  * `/api/projects/{id}/error_tracking/…` under its host, and insists its key

@@ -9,18 +9,22 @@
  * `$agent_tool_failed`, and an answer that claims its tool's recovery as
  * `$agent_tool_recovered`.
  *
- * And which REST requests are recorded: one from the internet. Not the MCP
- * server's own, which it asks the API in-process as each tool call's part,
- * already recorded as that call; nor one through a service binding's
- * entrypoint — the auth Worker's pages', a person's (`AuthPages`), or a
- * site's own Worker's (`Site`). An entrypoint is reached only by a Worker on
- * the account that binds it, and its mark is the `Request` object itself,
- * never a header, so no caller from outside can wear it to hide its calls.
+ * And which REST requests are recorded: one from the internet, to one of the
+ * API's paths, `/v0`'s or PostHog's that the API answers as its own
+ * (`isApiPath`), so posthog-cli's call is recorded as the same call by
+ * `/v0`'s is. Not the MCP server's own, which it asks the API in-process as
+ * each tool call's part, already recorded as that call; nor one through a
+ * service binding's entrypoint — the auth Worker's pages', a person's
+ * (`AuthPages`), or a site's own Worker's (`Site`). An entrypoint is reached
+ * only by a Worker on the account that binds it, and its mark is the
+ * `Request` object itself, never a header, so no caller from outside can
+ * wear it to hide its calls.
  */
 
 import {
 	type AgentCall,
 	type ApiOptions,
+	isApiPath,
 	isFailure,
 	toolFailedEvent,
 	toolRecoveredEvent,
@@ -101,10 +105,12 @@ export function throughBinding(request: Request): Request {
 }
 
 /**
- * What records a REST request (API.md §5.48): a request from the internet,
- * where the library object is bound. Nothing for one through an entrypoint,
- * whatever it carries. The MCP server's calls never come here: they are
- * asked in-process, with options of their own.
+ * What records a REST request (API.md §5.48): a request from the internet to
+ * one of the API's paths, PostHog's among them, where the library object is
+ * bound. Nothing for one through an entrypoint, whatever it carries; nor for
+ * any other path, ingest's, which the API answers nothing of. The MCP
+ * server's calls never come here: they are asked in-process, with options of
+ * their own.
  */
 export function restCallsOf(
 	env: { LIBRARY?: DurableObjectNamespace<LibraryDO> },
@@ -113,7 +119,7 @@ export function restCallsOf(
 	tell?: Tell,
 	failuresToTell?: FailuresToTell,
 ): Pick<ApiOptions, "agentCalls"> {
-	if (BOUND.has(request)) return {};
+	if (BOUND.has(request) || !isApiPath(new URL(request.url).pathname)) return {};
 	const recorder = agentCallsOf(env, tell, failuresToTell);
 	if (!recorder) return {};
 	return {

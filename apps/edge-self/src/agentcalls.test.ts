@@ -4,12 +4,14 @@
  * events' streams, nor the usage object that counts a project's day against
  * its quota — one recorder an isolate. A failing tool told once, its claim
  * given back where the telling failed. And which REST requests are
- * recorded: one from the internet, whatever headers it carries; never one
- * marked as come through an entrypoint, the auth Worker's pages' or a site's.
+ * recorded: one from the internet, whatever headers it carries, by `/v0`'s
+ * paths or PostHog's that the API answers; never one marked as come through
+ * an entrypoint, the auth Worker's pages' or a site's, nor ingest's.
  */
 
 import { type AgentCall, handleApi, MemoryTokenStore } from "@plovent/api";
 import type { InternalEvent } from "@plovent/destinations";
+import { memoryIssueStore } from "@plovent/error-tracking";
 import { describe, expect, it } from "vitest";
 import { nodeSql } from "../../../packages/destinations/src/sql.fixture.ts";
 import { LibraryDO, objectLibrary, savepoints } from "../../../packages/library/src/index.ts";
@@ -243,7 +245,11 @@ describe("which REST requests are recorded", () => {
 		const env = { LIBRARY };
 		const tokens = new MemoryTokenStore();
 		const apiEnv = { ADMIN_TOKEN: ADMIN, PROJECT_ID: "test" };
-		const options = { tokens, library: objectLibrary(LIBRARY, "test") };
+		const options = {
+			tokens,
+			library: objectLibrary(LIBRARY, "test"),
+			issues: memoryIssueStore(),
+		};
 		const made = await handleApi(
 			new Request("https://example.com/v0/tokens", {
 				method: "POST",
@@ -304,6 +310,58 @@ describe("which REST requests are recorded", () => {
 		const copy = new Request(request);
 		expect(Object.keys(restCallsOf(d.env, copy, () => {}))).toEqual(["agentCalls"]);
 		expect(await d.calls()).toEqual([]);
+	});
+
+	it("records one by PostHog's paths as by `/v0`'s: posthog-cli's call, as its operation", async () => {
+		const d = await deployment();
+		// As posthog-cli asks: PostHog's path, its key behind `phx_`.
+		const request = new Request(
+			"https://example.com/api/projects/7/error_tracking/releases?limit=5",
+			{ headers: { authorization: `Bearer phx_${d.agent}`, "user-agent": "posthog-cli/0.5.0" } },
+		);
+		expect(Object.keys(restCallsOf(d.env, request, () => {}))).toEqual(["agentCalls"]);
+		expect(await d.ask(request)).toBe(200);
+		expect(await d.calls()).toMatchObject([
+			{
+				tool: "listReleases",
+				via: "api",
+				outcome: "ok",
+				status: 200,
+				template: "agent",
+				user_agent: "posthog-cli/0.5.0",
+				arg_keys: ["limit"],
+			},
+		]);
+	});
+
+	it("is handed a recorder for the API's paths alone, PostHog's among them: none for ingest's", async () => {
+		const d = await deployment();
+		const handed = (path: string) =>
+			Object.keys(restCallsOf(d.env, new Request(`https://example.com${path}`), () => {}));
+		for (const path of [
+			"/v0",
+			"/v0/agent_gaps?project=test",
+			"/api/projects/7/error_tracking/symbol_sets/bulk_start_upload",
+			"/api/environments/7/error_tracking/releases/hash/cli-hash/",
+			"/posthog/api/projects/7/error_tracking/stack_frames/batch_get",
+			"/posthog/flags/definitions?token=phc_test",
+			"/posthog/api/environments/@current/llm_prompts/name/welcome/",
+		]) {
+			expect([path, handed(path)]).toEqual([path, ["agentCalls"]]);
+		}
+		for (const path of [
+			"/",
+			"/i/v0/e/",
+			"/posthog/i/v0/e/",
+			"/flags?v=2",
+			"/posthog/flags",
+			"/posthog/batch",
+			"/mcp",
+			"/api/projects/7/feature_flags",
+			"/api/projects/7/error_tracking/issues",
+		]) {
+			expect([path, handed(path)]).toEqual([path, []]);
+		}
 	});
 
 	it("none without the library object", () => {

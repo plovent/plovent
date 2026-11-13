@@ -10,10 +10,11 @@
  */
 
 import type { InternalEvent } from "@plovent/destinations";
+import { memoryIssueStore } from "@plovent/error-tracking";
 import type { AgentCall } from "@plovent/library";
 import { describe, expect, it } from "vitest";
 import { nodeSql } from "../../destinations/src/sql.fixture.ts";
-import { handleApi } from "./api.ts";
+import { handleApi, isApiPath } from "./api.ts";
 import { ADMIN, type Json, libraryProject } from "./library.fixture.ts";
 
 const GAP = {
@@ -419,5 +420,111 @@ describe("a REST request by a limited credential", () => {
 		}
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(recorded).toEqual([]);
+	});
+
+	it("is recorded by PostHog's paths as by `/v0`'s: posthog-cli's call, its operation and every field the same", async () => {
+		const p = recording({ issues: memoryIssueStore() });
+		const agent = await p.issue(["agent"]);
+		// As posthog-cli asks: PostHog's path, under `/posthog` or not, its key behind `phx_`.
+		const made = await p.call(
+			"POST",
+			"/api/environments/7/error_tracking/releases/",
+			{ hash_id: "cli-hash", version: "1.0.0", project: "web" },
+			`phx_${agent}`,
+		);
+		expect(made.status, JSON.stringify(made.body)).toBe(201);
+		const cli = await p.call(
+			"GET",
+			"/posthog/api/projects/7/error_tracking/releases?limit=5",
+			undefined,
+			`phx_${agent}`,
+		);
+		expect(cli.status, JSON.stringify(cli.body)).toBe(200);
+		const own = await p.call("GET", "/v0/error_tracking/releases?limit=5", undefined, agent);
+		expect(own.body).toEqual(cli.body);
+		// One no token of the deployment's asked: no call of anyone's.
+		const stranger = await p.call(
+			"GET",
+			"/api/projects/7/error_tracking/releases",
+			undefined,
+			"phx_not_a_token",
+		);
+		expect(stranger.status).toBe(401);
+		const recorded = await p.settled();
+		expect(
+			recorded.map(({ call }) => [call.tool, call.via, call.status, call.template, call.arg_keys]),
+		).toEqual([
+			["createRelease", "api", 201, "agent", ["hash_id", "version", "project"]],
+			["listReleases", "api", 200, "agent", ["limit"]],
+			["listReleases", "api", 200, "agent", ["limit"]],
+		]);
+		expect({ ...recorded[1]?.call, ms: 0 }).toEqual({ ...recorded[2]?.call, ms: 0 });
+		// Never a value, nor the token.
+		const text = JSON.stringify(recorded);
+		for (const value of ["cli-hash", "1.0.0", "web", agent]) expect(text).not.toContain(value);
+	});
+
+	it("is asked of the API's paths, PostHog's among them, and of no other: what a deployment hands its recorder for", async () => {
+		const answered = async (path: string) =>
+			(await handleApi(
+				new Request(`https://example.com${path}`),
+				{ ADMIN_TOKEN: ADMIN, PROJECT_ID: "test" },
+				{},
+			)) !== null;
+		const theApis = [
+			"/v0",
+			"/v0/",
+			"/v0/agent_gaps",
+			"/v0/flags/local",
+			"/v0/no/such/path",
+			"/api/projects/7/error_tracking/symbol_sets",
+			"/api/projects/7/error_tracking/symbol_sets/bulk_start_upload/",
+			"/api/environments/7/error_tracking/releases/hash/cli-hash/",
+			"/posthog/api/projects/@current/error_tracking/stack_frames/batch_get",
+			"/posthog/api/environments/7/error_tracking/releases",
+			"/posthog/flags/definitions",
+			"/posthog/flags/definitions/",
+			"/posthog/api/environments/@current/llm_prompts",
+			"/posthog/api/environments/@current/llm_prompts/name/welcome/",
+		];
+		// Ingest's, the MCP server's and the rest of PostHog's API, which other parts answer or none does.
+		const others = [
+			"/",
+			"/v0x",
+			"/flags",
+			"/posthog/flags",
+			"/flags/definitions",
+			"/i/v0/e/",
+			"/posthog/i/v0/e/",
+			"/posthog/batch",
+			"/mcp",
+			"/api/projects/7/feature_flags",
+			"/api/projects/7/error_tracking/issues",
+			"/posthog/api/projects/7/insights",
+			"/posthog/api/environments/7/llm_prompts",
+		];
+		for (const path of theApis) {
+			expect([path, isApiPath(path), await answered(path)]).toEqual([path, true, true]);
+		}
+		for (const path of others) {
+			expect([path, isApiPath(path), await answered(path)]).toEqual([path, false, false]);
+		}
+	});
+
+	it("is not a server's poll of its feeds, which are no operation: the flags', PostHog's definitions and its prompts", async () => {
+		const p = recording({ env: { PROJECT_TOKEN: "phc_test" } });
+		// What a server's SDK is given: PostHog's local evaluation preset, and the prompts' read.
+		const server = await p.issue(["local_evaluation", "llm_prompt:read"]);
+		for (const path of [
+			"/posthog/flags/definitions?token=phc_test",
+			"/v0/flags/local?token=phc_test",
+			"/posthog/api/environments/@current/llm_prompts/?token=phc_test",
+		]) {
+			const polled = await p.call("GET", path, undefined, server);
+			expect([path, polled.status]).toEqual([path, 200]);
+		}
+		// Its own request to an operation is recorded, as any limited credential's is.
+		expect((await p.call("GET", "/v0", undefined, server)).status).toBe(200);
+		expect((await p.settled()).map(({ call }) => call.tool)).toEqual(["project"]);
 	});
 });
