@@ -73,7 +73,15 @@ import {
 	withActions,
 	type Written,
 } from "@plovent/flags";
-import { carryKeyFor, consentRuleOf, encodeCarryKey } from "@plovent/cookieless/portable";
+import {
+	type CookielessStore,
+	carryKeyFor,
+	consentRuleOf,
+	DEFAULT_COOKIELESS_MODE,
+	daySaltsFor,
+	encodeCarryKey,
+	STRICT_COUNTRIES,
+} from "@plovent/cookieless/portable";
 import type { InternalEvent } from "@plovent/destinations";
 import {
 	type IssueStore,
@@ -810,6 +818,15 @@ export interface ApiOptions {
 	 * it (§5.46). Without it, the feed carries none.
 	 */
 	carryKey?: () => Promise<Uint8Array>;
+	/**
+	 * The deployment's daily salts, given only where the caller is a site's
+	 * own Worker through the `Site` entrypoint, which the account's Workers
+	 * alone can hold: the local flags feed then carries the days' salts
+	 * (`cookieless`), so the site's Worker works out a cookieless visitor's
+	 * id as `/flags` does, for their first page (§5.46). Never over the
+	 * internet, where a token's holder could keep a salt past its day.
+	 */
+	siteSalts?: Pick<CookielessStore, "salt">;
 	/** Session replay's blocks, rows and hiding (REPLAY.md §5). Without them, recordings are 404. */
 	recordings?: Recordings;
 	/** Destinations' health, logs and metrics, and their secrets' key (§5.25). Without them, hog functions are 501. */
@@ -1057,8 +1074,18 @@ async function localFlags(request: Request, env: ApiEnv, options: ApiOptions): P
 	const carryKey = options.carryKey
 		? encodeCarryKey(await carryKeyFor(await options.carryKey(), id))
 		: undefined;
-	const body = JSON.stringify(
-		localFeed(definitions, {
+	// The days' salts, for the site's own Worker alone, where cookieless mode runs (§5.46).
+	const mode = definitions.cookielessMode ?? DEFAULT_COOKIELESS_MODE;
+	const cookieless =
+		options.siteSalts && mode !== 0
+			? {
+					mode,
+					salts: await daySaltsFor(options.siteSalts, now()),
+					strict: definitions.consentStrictCountries ?? [...STRICT_COUNTRIES],
+				}
+			: undefined;
+	const body = JSON.stringify({
+		...localFeed(definitions, {
 			id,
 			timezone: zoneOf(project),
 			weekStart: weekStartOf(project),
@@ -1069,7 +1096,8 @@ async function localFlags(request: Request, env: ApiEnv, options: ApiOptions): P
 				definitions.consentPrivacySignal,
 			),
 		}),
-	);
+		...(cookieless ? { cookieless } : {}),
+	});
 	const digest = new Uint8Array(
 		await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)),
 	);

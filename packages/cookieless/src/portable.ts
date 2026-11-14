@@ -28,6 +28,8 @@ export {
 	sendsPrivacySignal,
 	visitorCountry,
 } from "./consent.ts";
+export type { EdgeCookieless, EdgeCookielessInput } from "./edge.ts";
+export { daySaltsFor, edgeCookielessId, readEdgeCookieless } from "./edge.ts";
 export type { CookielessFlagsId, CookielessFlagsInput } from "./flags.ts";
 export { cookielessDistinctId } from "./flags.ts";
 export {

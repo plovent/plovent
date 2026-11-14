@@ -15,8 +15,11 @@ import {
 	type ConsentRule,
 	consentFor,
 	decodeCarryKey,
+	edgeCookielessId,
+	networkOf,
 	openCarry,
 	readConsentRule,
+	readEdgeCookieless,
 } from "@plovent/cookieless/portable";
 import { askingBot, botRequestOf, cloudflareVerdictOf } from "@plovent/edge/bots";
 import { v3Records } from "@plovent/edge/records";
@@ -51,6 +54,48 @@ export function requiredFor(
 export function isBotRequest(request: Request): boolean {
 	const cf = (request as { cf?: unknown }).cf;
 	return askingBot(botRequestOf(request, true, null, cloudflareVerdictOf(cf))) !== null;
+}
+
+/**
+ * A cookieless visitor's id today, as `/flags` would evaluate their
+ * browser's request (`@plovent/cookieless`'s `edgeCookielessId`): their
+ * visit's daily hash, from the days' salts the feed carries to the
+ * deployment's own account (`cookieless`), their address, network and user
+ * agent, the page's origin, and the time zone Cloudflare placed them in.
+ * Null where the feed carries no salts (over the internet, or cookieless
+ * mode off) or the request lacks what is hashed.
+ */
+export async function cookielessIdOf(
+	feed: LocalFeed,
+	request: Request,
+	now: number,
+): Promise<string | null> {
+	const given = readEdgeCookieless((feed as { cookieless?: unknown }).cookieless);
+	if (!given) return null;
+	const cf = (request as { cf?: { timezone?: unknown } }).cf;
+	return edgeCookielessId(given, {
+		project: feed.project,
+		timezone: feed.timezone,
+		ip: request.headers.get("cf-connecting-ip"),
+		network: networkOf(cf),
+		origin: new URL(request.url).origin,
+		userAgent: request.headers.get("user-agent"),
+		visitorTimezone: typeof cf?.timezone === "string" ? cf.timezone : undefined,
+		now,
+	});
+}
+
+/**
+ * The running experiments a cookieless visitor in `country` is held in the
+ * control of whatever their treatment: every one, in a country whose
+ * regulators read the rule strictly (the feed's `cookieless.strict`, the
+ * project's `consent_strict_countries`), where nothing of the visit is
+ * linked to measure a split by; none elsewhere.
+ */
+export function strictlyHeld(feed: LocalFeed, country: string | null): number[] {
+	const given = readEdgeCookieless((feed as { cookieless?: unknown }).cookieless);
+	if (!given || country === null || !given.strict.includes(country)) return [];
+	return Object.keys(feed.cookielessExperiments).map(Number);
 }
 
 /** A page's flags, as `/flags` answers them, and how many were left to the browser. */
@@ -126,6 +171,10 @@ export async function localFlags(
 		readonly distinctId: string;
 		readonly cookielessCarry?: string | undefined;
 		readonly bot?: boolean | undefined;
+		/** A cookieless visitor, `distinctId` their visit's daily hash (`cookielessIdOf`), as `/flags` evaluates them. */
+		readonly cookieless?: boolean | undefined;
+		/** The experiments that hold them in their control whatever their treatment says, by id. */
+		readonly held?: readonly number[] | undefined;
 	},
 	input: {
 		readonly cf?: unknown;
@@ -133,7 +182,7 @@ export async function localFlags(
 		readonly now: number;
 	},
 ): Promise<LocalFlags> {
-	let carried: { hashKey: string; held: number[] } | undefined;
+	let carried: { hashKey: string; held: readonly number[] } | undefined;
 	if (visitor.cookielessCarry && feed.carryKey) {
 		const key = decodeCarryKey(feed.carryKey);
 		const visit = key ? await openCarry(key, feed.project, visitor.cookielessCarry) : null;
@@ -152,7 +201,9 @@ export async function localFlags(
 			disableFlags: false,
 			geoipDisable: false,
 			...(carried ? { hashKey: carried.hashKey } : {}),
-			...(carried && carried.held.length > 0 ? { held: carried.held } : {}),
+			...(carried && carried.held.length > 0 ? { held: [...carried.held] } : {}),
+			...(visitor.held && visitor.held.length > 0 ? { held: [...visitor.held] } : {}),
+			...(visitor.cookieless ? { cookieless: true } : {}),
 			...(visitor.bot ? { bot: true } : {}),
 		},
 		runtimeOf("client", new Headers()),

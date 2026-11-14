@@ -10,7 +10,10 @@
 import {
 	carryKeyFor,
 	consentRuleOf,
+	cookielessDistinctId,
+	daySaltsFor,
 	encodeCarryKey,
+	MemoryCookielessStore,
 	sealCarry,
 } from "@plovent/cookieless/portable";
 import { v3Records } from "@plovent/edge/records";
@@ -26,7 +29,15 @@ import {
 	type StoredFlag,
 } from "@plovent/flags";
 import { describe, expect, it } from "vitest";
-import { isBotRequest, localFlags, pagesOf, readLocalFeed, requiredFor } from "./local.ts";
+import {
+	cookielessIdOf,
+	isBotRequest,
+	localFlags,
+	pagesOf,
+	readLocalFeed,
+	requiredFor,
+	strictlyHeld,
+} from "./local.ts";
 
 const NOW = 1_760_000_000_000;
 const ruleId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -415,6 +426,87 @@ describe("a page's flags, decided from the local flags feed", () => {
 		}
 		expect(shown).toBeGreaterThan(0);
 		expect(control).toBeGreaterThan(0);
+	});
+
+	it("decides a cookieless visitor's page as /flags decides their browser's: by the same daily hash", async () => {
+		const store = new MemoryCookielessStore();
+		const definitions = definitionsOf(flagsFor(4), {
+			"107": { mode: "visit_days", control: "control" },
+			"108": { mode: "control", control: "control" },
+			"109": { mode: "visit_days", control: "control" },
+		});
+		const plain = feedOf(definitions) as NonNullable<ReturnType<typeof feedOf>>;
+		const feed = {
+			...plain,
+			cookieless: { mode: 2, salts: await daySaltsFor(store, NOW), strict: ["DE"] },
+		} as typeof plain;
+		const UA =
+			"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
+		let compared = 0;
+		for (let n = 0; n < 25; n++) {
+			const ip = `203.0.113.${n}`;
+			const page = new Request("https://www.shop.example/landing", {
+				headers: { "cf-connecting-ip": ip, "user-agent": UA },
+			});
+			Object.defineProperty(page, "cf", { value: { timezone: "Europe/Paris", asn: 3215 } });
+			const id = await cookielessIdOf(feed, page, NOW);
+			// Their browser's `/flags` request, from a page of the same site.
+			const asked = await cookielessDistinctId(
+				{
+					distinctId: "$posthog_cookieless",
+					project: "site",
+					mode: 2,
+					timezone: "UTC",
+					ip,
+					network: { asn: 3215, asOrganization: null },
+					origin: "https://www.shop.example",
+					userAgent: UA,
+					eventTimeZone: "Europe/Paris",
+					sentAt: null,
+					now: NOW,
+				},
+				store,
+			);
+			expect(asked).toEqual({ distinctId: id });
+			const local = await localFlags(
+				feed,
+				{ distinctId: id as string, cookieless: true },
+				{ cf: { country: "FR" }, now: NOW },
+			);
+			const evaluation = await answerFlags(
+				{
+					token: null,
+					distinctId: id as string,
+					personProperties: {},
+					groups: {},
+					groupProperties: {},
+					runtime: "client",
+					disableFlags: false,
+					geoipDisable: false,
+					cookieless: true,
+				},
+				runtimeOf("client", new Headers()),
+				{
+					definitions: async () => definitions,
+					person: async () => null,
+					timezone: "UTC",
+					geoip: geoipProperties({ country: "FR" }),
+				},
+				NOW,
+			);
+			const expected = v3Records(evaluation.flags);
+			for (const [flag, record] of Object.entries(local.response.flags)) {
+				expect(record).toEqual(expected[flag]);
+				compared++;
+			}
+		}
+		expect(compared).toBeGreaterThan(200);
+		// Without the days' salts, none.
+		expect(await cookielessIdOf(plain, new Request("https://www.shop.example/"), NOW)).toBeNull();
+		// Held in every running experiment's control in a strict country alone.
+		expect(strictlyHeld(feed, "DE").sort()).toEqual([107, 108, 109]);
+		expect(strictlyHeld(feed, "FR")).toEqual([]);
+		expect(strictlyHeld(plain, "DE")).toEqual([]);
 	});
 
 	it("counts the pages a route's experiments can make, paused and inactive ones aside", () => {

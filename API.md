@@ -12135,6 +12135,16 @@ schema.
   cohort, or a person property the page's request does not send, needs the
   stored person, and the site's server leaves it, and every flag depending
   on one, to the browser.
+- **The days' salts, to the deployment's own account alone.** Asked through
+  the `Site` entrypoint, where cookieless mode runs, the feed also carries
+  `cookieless`: `{ mode, salts, strict }`, the project's mode, the salt and
+  scheme of each day it is now somewhere on Earth (at most three, base64url;
+  never a day past, whose salt ingest still uses for late events), and the
+  strict countries. Only a Worker on the deployment's account, which could
+  read the salts anyway, holds such a binding; over the internet, with a
+  token, they are never given, as a token's holder could keep a salt past
+  the day it is deleted and undo the hash of every cookieless visitor of
+  theirs.
 - **An ETag** spares a poll that finds nothing new, with a 304.
 - **Carried visits.** A visit carried over at a yes is sealed under the
   project's own carry key, HKDF-SHA-256 over the deployment's for the
@@ -12167,6 +12177,27 @@ variant in the first response.
   The page is private whatever the site says of its cache, as no one else
   may be given the id. `Server-Timing` says `visitor new`.
   `bootstrap: { firstVisit: false }` leaves first visits to the browser.
+- **Where they must be asked first**, and have not answered, no id is made
+  and nothing kept: their page is decided as their browser's `/flags`
+  decides a cookieless visitor's, for their visit's daily hash, and written
+  for posthog-js's sentinel, which their browser is, so the hash is never
+  the page's. An experiment that splits cookieless visitors by their visit's
+  day (`visit_days`, opted into per experiment) shows them their variant on
+  the first page; one that holds them (`control`, the default) gives its
+  control, `cookieless_control`; and in a country whose regulators read the
+  rule strictly (`consent_strict_countries`, Germany by default), every
+  running experiment holds them in its control. The Worker works the hash
+  out with `/flags`' own code (`@plovent/cookieless`'s `edgeCookielessId`)
+  from the days' salts the local feed carries (below), the visitor's
+  address, network and user agent, the page's origin, and the time zone
+  Cloudflare placed them in. Where it cannot see what their browser sends,
+  it goes without: the browser's own time zone (a visitor whose day is not
+  their place's, near midnight), a site's `$cookieless_extra`, and in
+  stateful mode their identifies that day, taken as none; for those alone
+  the page's variant may differ from their browser's `/flags`. Without the
+  salts (a Worker reading the feed over the internet, or cookieless mode
+  off), the page is told what was decided of consent, as before.
+  `Server-Timing` says `visitor cookieless`.
 - **A page showing a variant, kept by its variants.** Flags decided from
   the local feed are decided before the site's handler renders the page,
   and handed to it: the experiments split to a variant other than their

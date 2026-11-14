@@ -1,0 +1,160 @@
+/**
+ * A cookieless visitor's first page decided at the site's edge (API.md
+ * §5.46, the internal plan's A1): the site's own Worker
+ * (`@plovent/worker`), given the days' salts in its project's local flags
+ * feed, works out the id `/flags` would evaluate the visitor's browser with
+ * that day, by `/flags`' own code (`cookielessDistinctId`), so an
+ * experiment that splits cookieless visitors by their visit's day
+ * (`visit_days`) shows them their variant in the page's first response, and
+ * their browser's own `/flags` answers the same.
+ *
+ * The salts are the deployment's, every project's: given only to the
+ * deployment's own account, through its `Site` entrypoint, whose Workers
+ * could read the deployment's salts anyway; never over the internet, where
+ * a token's holder could keep them past the day they are deleted, and undo
+ * the hash of every cookieless visitor of theirs. Only the days whose salts
+ * may be used now are given: the salt of a day past its window is never
+ * sent again.
+ *
+ * What the edge cannot see, it does without, as `/flags` does without what
+ * a request does not send: the visitor's time zone is where Cloudflare
+ * placed them, not their browser's, which differs only for a visitor whose
+ * day is not the place's (a VPN's, near midnight); a site's
+ * `$cookieless_extra` is not hashed; and in stateful mode a visitor's
+ * identifies that day are taken as none. For any of those the page's
+ * variant may be another than the one their browser's `/flags` answers.
+ */
+
+import { COOKIELESS_SENTINEL } from "@plovent/wire-posthog";
+import { cookielessDistinctId } from "./flags.ts";
+import { isCalendarDateValid } from "./hash.ts";
+import { schemeOf, type VisitorNetwork } from "./identity.ts";
+import type { CookielessMode, CookielessStore, DaySalt } from "./step.ts";
+
+/** What a site's Worker is given of cookieless mode, in its project's local flags feed. */
+export interface EdgeCookieless {
+	/** The project's mode: 1 stateless, 2 stateful. A project whose mode is 0 is given none. */
+	readonly mode: Exclude<CookielessMode, 0>;
+	/** Each day's salt that may be used now, base64url, and the scheme it was made under. */
+	readonly salts: Readonly<Record<string, { readonly salt: string; readonly scheme: number }>>;
+	/** The countries whose regulators read the rule strictly (`consent_strict_countries`): no one there is split. */
+	readonly strict: readonly string[];
+}
+
+const HOUR_MS = 3_600_000;
+
+const day = (at: number): string => new Date(at).toISOString().slice(0, 10);
+
+const base64url = (bytes: Uint8Array): string => {
+	let binary = "";
+	for (const byte of bytes) binary += String.fromCharCode(byte);
+	return btoa(binary).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/u, "");
+};
+
+function fromBase64url(text: string): Uint8Array | null {
+	try {
+		const binary = atob(text.replace(/-/gu, "+").replace(/_/gu, "/"));
+		return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * The salts a site's Worker is given now: of each day it is now somewhere on
+ * Earth, from UTC−12 to UTC+14, at most three, as the deployment's store
+ * gives them, made on first use as ingest's are. A day past, whose salt
+ * ingest still uses for late events, is never given: no visitor's page is of
+ * it.
+ */
+export async function daySaltsFor(
+	store: Pick<CookielessStore, "salt">,
+	now: number,
+): Promise<EdgeCookieless["salts"]> {
+	const days = new Set([day(now - 12 * HOUR_MS), day(now), day(now + 14 * HOUR_MS)]);
+	const salts: Record<string, { salt: string; scheme: number }> = {};
+	for (const each of [...days].sort()) {
+		if (!isCalendarDateValid(each, now)) continue;
+		const kept = await store.salt(each, now);
+		if (kept) salts[each] = { salt: base64url(kept.salt), scheme: kept.scheme };
+	}
+	return salts;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The feed's `cookieless`, checked as far as reading it needs; null for anything else. */
+export function readEdgeCookieless(value: unknown): EdgeCookieless | null {
+	if (!isRecord(value) || (value.mode !== 1 && value.mode !== 2)) return null;
+	if (!isRecord(value.salts) || !Array.isArray(value.strict)) return null;
+	const salts: Record<string, { salt: string; scheme: number }> = {};
+	for (const [each, entry] of Object.entries(value.salts)) {
+		if (!/^\d{4}-\d{2}-\d{2}$/u.test(each) || !isRecord(entry)) continue;
+		if (typeof entry.salt !== "string" || fromBase64url(entry.salt)?.length !== 16) continue;
+		salts[each] = { salt: entry.salt, scheme: schemeOf(entry.scheme) };
+	}
+	const strict = value.strict.filter((code): code is string => typeof code === "string");
+	return { mode: value.mode, salts, strict };
+}
+
+/** What the visitor's request gives the hash, as their browser's `/flags` request would. */
+export interface EdgeCookielessInput {
+	readonly project: string;
+	/** The project's time zone, for a visitor placed in none. */
+	readonly timezone: string;
+	/** `cf-connecting-ip`. */
+	readonly ip: string | null;
+	/** Their network, `request.cf`'s (`networkOf`). */
+	readonly network: VisitorNetwork | null;
+	/** The page's origin, which their browser's `/flags` request sends as `Origin`. */
+	readonly origin: string;
+	readonly userAgent: string | null;
+	/** Where Cloudflare placed them, `request.cf.timezone`: their browser's own, as a rule. */
+	readonly visitorTimezone?: string | undefined;
+	readonly now: number;
+}
+
+/**
+ * The id `/flags` evaluates a cookieless visitor with today (their visit's
+ * daily hash), from the salts given: by `/flags`' own code, with a store of
+ * those salts alone, every identify taken as none. Null where it cannot be
+ * worked out: no address or user agent, or no salt for their day here.
+ */
+export async function edgeCookielessId(
+	given: EdgeCookieless,
+	input: EdgeCookielessInput,
+): Promise<string | null> {
+	const store: CookielessStore = {
+		salt: async (each) => {
+			const kept = given.salts[each];
+			const salt = kept ? fromBase64url(kept.salt) : null;
+			return kept && salt ? ({ salt, scheme: kept.scheme } satisfies DaySalt) : null;
+		},
+		identifies: async () => 0,
+		track: () => Promise.reject(new Error("a site's edge tracks no one")),
+	};
+	try {
+		const answer = await cookielessDistinctId(
+			{
+				distinctId: COOKIELESS_SENTINEL,
+				project: input.project,
+				mode: given.mode,
+				timezone: input.timezone,
+				ip: input.ip,
+				network: input.network,
+				origin: input.origin,
+				userAgent: input.userAgent,
+				eventTimeZone: input.visitorTimezone,
+				sentAt: null,
+				now: input.now,
+			},
+			store,
+		);
+		return "distinctId" in answer && answer.distinctId !== COOKIELESS_SENTINEL
+			? answer.distinctId
+			: null;
+	} catch {
+		return null;
+	}
+}

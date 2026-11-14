@@ -6,6 +6,7 @@
  */
 
 import { identityCookieName, serializeIdentityCookie } from "@plovent/browser/cookie";
+import { daySaltsFor, MemoryCookielessStore } from "@plovent/cookieless/portable";
 import { localFeed, type StoredFlag } from "@plovent/flags";
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
@@ -55,6 +56,18 @@ const navigation = (headers: Record<string, string> = {}) =>
 	new Request("https://site.example.com/", {
 		headers: { accept: "text/html,application/xhtml+xml", "cf-ray": RAY, ...headers },
 	});
+
+/** A browser's user agent. */
+const UA =
+	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
+
+/** The bootstrap a page was written with. */
+const bootstrapOf = (html: string) =>
+	JSON.parse(/window\.__PLOVENT_BOOTSTRAP__=(\{.*?\});<\/script>/u.exec(html)?.[1] ?? "null") as {
+		distinctId?: string;
+		isIdentified?: boolean;
+		response?: unknown;
+	} | null;
 
 describe("a returning visitor's page", () => {
 	it("starts with their flags, written first into its head", async () => {
@@ -345,13 +358,6 @@ describe("a first visit, decided at the edge", () => {
 		};
 		return { options, askedFor };
 	};
-	const bootstrapOf = (html: string) =>
-		JSON.parse(/window\.__PLOVENT_BOOTSTRAP__=(\{.*?\});<\/script>/u.exec(html)?.[1] ?? "null") as {
-			distinctId?: string;
-			isIdentified?: boolean;
-			response?: unknown;
-		} | null;
-
 	it("gives a visitor who may be kept an id, their page its flags, and the identity cookie the same id", async () => {
 		const { options, askedFor } = deployment("first", { ask: "none" });
 		const response = await handle(
@@ -488,15 +494,23 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 		},
 	});
 	/** A deployment whose local flags feed has `flags`, through a token. */
-	const deployment = async (name: string, flags: StoredFlag[]) => {
-		const feed = localFeed(
+	const deployment = async (
+		name: string,
+		flags: StoredFlag[],
+		more: {
+			modes?: Record<number, "control" | "visit_days">;
+			cookieless?: unknown;
+			consent?: { ask: "required" | "auto" | "none" } | false;
+		} = {},
+	) => {
+		const made = localFeed(
 			{
 				flags,
 				groupTypes: {},
 				cookielessExperiments: Object.fromEntries(
 					flags.map((flag) => [
 						String(100 + flag.id),
-						{ mode: "control" as const, control: "control" },
+						{ mode: more.modes?.[flag.id] ?? ("control" as const), control: "control" },
 					]),
 				),
 			},
@@ -507,11 +521,12 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 				consent: { required: ["DE"], unknown_country: true },
 			},
 		);
+		const feed = more.cookieless ? { ...made, cookieless: more.cookieless } : made;
 		const options = {
 			projectToken: TOKEN,
 			host: `https://${name}.plovent.example.com`,
 			servedPages: false,
-			consent: false as const,
+			consent: more.consent ?? (false as const),
 			flagsToken: "phx_local",
 			fetch: async (input: RequestInfo | URL) => {
 				const url = new URL(input instanceof Request ? input.url : input.toString());
@@ -687,6 +702,87 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 			await settle();
 		}
 		expect(released.seen).toHaveLength(2);
+	});
+
+	it("decides a cookieless first visit by their visit's daily hash, as their browser's /flags does, and keeps nothing", async () => {
+		const salts = new MemoryCookielessStore();
+		const given = { mode: 2, salts: await daySaltsFor(salts, Date.now()), strict: ["DE"] };
+		const flags = [
+			experiment(1, "hero", "bold"),
+			experiment(2, "pricing", "annual", ["control", "annual"]),
+		];
+		const options = await deployment("cookieless-first", flags, {
+			modes: { 1: "visit_days", 2: "control" },
+			cookieless: given,
+			consent: { ask: "required" },
+		});
+		const { seen, handler } = site("private");
+		const visit = (country: string) =>
+			new Request("https://site.example.com/cookieless-landing", {
+				headers: {
+					accept: "text/html",
+					"cf-connecting-ip": "203.0.113.7",
+					"cf-ipcountry": country,
+					"user-agent": UA,
+				},
+			});
+		const response = await handle(visit("FR"), handler, options);
+		const html = await response.text();
+		// No id, no cookie: the page is written for posthog-js's sentinel, which their browser is.
+		expect(response.headers.get("set-cookie")).toBeNull();
+		const bootstrap = bootstrapOf(html) as {
+			distinctId: string;
+			consent: unknown;
+			response: {
+				flags: Record<string, { metadata: { variant_key: string }; reason: { code: string } }>;
+			};
+		};
+		expect(bootstrap.distinctId).toBe("$posthog_cookieless");
+		expect(bootstrap.consent).toEqual({ required: true, country: "FR" });
+		// Split by the visit's day where the experiment says so; held in control where it does not.
+		expect(bootstrap.response.flags.hero).toMatchObject({
+			metadata: { variant_key: "bold" },
+			reason: { code: "experiment_split" },
+		});
+		expect(bootstrap.response.flags.pricing).toMatchObject({
+			metadata: { variant_key: "control" },
+			reason: { code: "cookieless_control" },
+		});
+		expect(seen[0]?.variants).toEqual({ hero: "bold" });
+		expect(response.headers.get("server-timing")).toContain("visitor cookieless, flags local");
+		// The hash is never the page's.
+		expect(html).not.toMatch(/cookieless_[A-Za-z0-9+/]{16}/u);
+
+		// In a country that reads the rule strictly, every experiment's control.
+		const strict = bootstrapOf(
+			await (await handle(visit("DE"), handler, options)).text(),
+		) as typeof bootstrap;
+		expect(strict.response.flags.hero).toMatchObject({
+			metadata: { variant_key: "control" },
+			reason: { code: "cookieless_control" },
+		});
+		expect(seen[1]?.variants).toEqual({});
+
+		// No one who said no, nor a bot, is decided for: the page says what was decided, and no more.
+		for (const [what, headers] of [
+			["said no", { "sec-gpc": "1" }],
+			["a bot", { "user-agent": "Googlebot/2.1 (+http://www.google.com/bot.html)" }],
+		] as const) {
+			const request = new Request(visit("FR"), {
+				headers: { ...Object.fromEntries(visit("FR").headers), ...headers },
+			});
+			const written = bootstrapOf(await (await handle(request, handler, options)).text()) as {
+				response?: unknown;
+			} | null;
+			expect(written?.response, what).toBeUndefined();
+		}
+		// Over the internet the feed carries no salts: the page says what was decided, and no more.
+		const bare = await deployment("cookieless-bare", flags, {
+			modes: { 1: "visit_days" },
+			consent: { ask: "required" },
+		});
+		const without = bootstrapOf(await (await handle(visit("FR"), handler, bare)).text());
+		expect(without).toEqual({ consent: { required: true, country: "FR" } });
 	});
 
 	it("keeps none where a route's experiments make more pages than the cap, and says so", async () => {

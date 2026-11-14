@@ -30,7 +30,17 @@ import {
 import { hashOf, MemoryTokenStore } from "./tokens.ts";
 import { verifyProxySecret } from "./auth.ts";
 import { MemoryFlagStore } from "@plovent/flags";
-import { carryKeyFor, decodeCarryKey, openCarry, sealCarry } from "@plovent/cookieless/portable";
+import {
+	carryKeyFor,
+	decodeCarryKey,
+	MemoryCookielessStore,
+	openCarry,
+	readEdgeCookieless,
+	sealCarry,
+} from "@plovent/cookieless/portable";
+
+const decodeBase64url = (text: string): Uint8Array =>
+	Uint8Array.from(atob(text.replace(/-/gu, "+").replace(/_/gu, "/")), (char) => char.charCodeAt(0));
 
 const ADMIN = "admin-secret-for-tests";
 
@@ -3387,6 +3397,29 @@ describe("the local flags feed, for a site's own server (§5.46)", () => {
 		});
 		expect(changed.status).toBe(200);
 		expect(changed.headers.get("etag")).not.toBe(etag);
+	});
+
+	it("carries the days' salts to the account's own Worker alone, through the Site entrypoint", async () => {
+		const salts = new MemoryCookielessStore();
+		const site = {
+			id: "site",
+			label: "a site's service binding",
+			scopes: ["feature_flag:read" as const],
+			projects: ["*"],
+		};
+		const bound = await feedOf({ caller: site, siteSalts: salts }).get(`?token=${PROJECT_TOKEN}`);
+		expect(bound.status).toBe(200);
+		const given = readEdgeCookieless(at(bound.body, "cookieless"));
+		expect(given).toMatchObject({ mode: 2, strict: ["DE"] });
+		const days = Object.keys(given?.salts ?? {});
+		expect(days.length).toBeGreaterThan(0);
+		for (const day of days) {
+			expect(decodeBase64url(given?.salts[day]?.salt ?? "")).toEqual(salts.salts.get(day)?.salt);
+		}
+		// Over the internet, with a token: never, whatever it holds.
+		const { get } = feedOf({ siteSalts: undefined });
+		const overInternet = await get(`?token=${PROJECT_TOKEN}`, { token: ADMIN });
+		expect(at(overInternet.body, "cookieless")).toBeUndefined();
 	});
 
 	it("carries no key where cookieless mode is off", async () => {

@@ -26,7 +26,10 @@ The first release.
   their page written with it and its flags, and the identity cookie set with it on that
   response, so their first page shows the variant every page after it does. The browser
   library takes the same visitor up, and its identity cookie replaces the server's copy on the
-  page's host.
+  page's host. A first visit that must be asked first is given no id: their page is decided
+  for their visit's daily hash, as their browser's `/flags` decides it, from the days' salts
+  the feed carries through the `Site` entrypoint, so a `visit_days` experiment shows its
+  variant on the first page; strict countries are held in every control.
 - **A page renders with its variants, and is kept by them:** flags decided from the local feed
   are decided before the handler is called, and `handle` gives it them (`PageContext`: the
   experiments shown other than their control, their vector, the page's snapshot). A page

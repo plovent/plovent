@@ -359,6 +359,22 @@ flicker (`bootstrap.firstVisit`, on by default):
   `bootstrap.cache` says: no one else may be given their id.
   `Server-Timing` says `visitor new`.
 
+A first visit that **must be asked first**, and has not answered, is given
+no id and nothing is kept: their page is decided as their browser's
+`/flags` decides a cookieless visitor's, for their visit's daily hash
+(`cookielessIdOf`), and written for posthog-js's sentinel, which their
+browser is. An experiment that splits cookieless visitors by their visit's
+day (`visit_days`) shows them their variant on the first page; one that
+holds them gives its control; and in a strict country (Germany by default)
+every one does. The hash is worked out here, by `/flags`' own code, from
+the days' salts the local feed carries only through the deployment's `Site`
+entrypoint; with a token over the internet there are none, and the page is
+told what was decided of consent, as before. What the Worker cannot see
+(the browser's own time zone, a site's `$cookieless_extra`, a stateful
+visitor's identifies that day) it goes without, so for those the page may
+differ from what the browser's `/flags` answers. `Server-Timing` says
+`visitor cookieless`.
+
 `bootstrap: { firstVisit: false }` leaves first visits to the browser.
 
 ## A page showing a variant

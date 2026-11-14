@@ -51,7 +51,17 @@
  *   replacing the server's copy on the page's host with the one it shares
  *   across the site's subdomains. Only where their flags are decided here or
  *   asked: else the browser makes its own, as before. No cookie is set for
- *   anyone else.
+ *   anyone else. A first visit that must be asked first, and has not
+ *   answered, is given no id: their page is decided as their browser's
+ *   `/flags` decides a cookieless visitor's, for their visit's daily hash
+ *   (`cookielessIdOf`), worked out here from the days' salts the local feed
+ *   carries to the deployment's own account through its `Site` entrypoint,
+ *   and written for posthog-js's sentinel, which their browser is: an
+ *   experiment splitting cookieless visitors by their visit's day shows
+ *   them their variant on their first page, every other holding them in its
+ *   control, and every one does in a country that reads the rule strictly
+ *   (`strictlyHeld`). Nothing is kept on their device, and the hash is
+ *   never the page's.
  * - **A page showing a variant, kept by its variants.** Flags decided here
  *   are decided before the page renders, and the handler is given them
  *   (`PageContext`): the experiments split to a variant other than their
@@ -127,6 +137,7 @@ import {
 	readBeacon,
 } from "@plovent/browser/page-view";
 import {
+	cookielessIdOf,
 	isBotRequest,
 	type LocalFeed,
 	localFlags,
@@ -134,6 +145,7 @@ import {
 	readConsentRule,
 	readLocalFeed,
 	requiredFor,
+	strictlyHeld,
 } from "./local.ts";
 
 /** The headers `@plovent/browser`'s tracing headers add to the page's own requests. */
@@ -266,8 +278,11 @@ export interface BootstrapOptions {
 	 * given an id here (`firstVisitor`), their page written with it and its
 	 * flags, and the identity cookie set on the page's response, so the next
 	 * page knows them before any script runs and the browser library takes
-	 * the same visitor up. A visitor who must be asked first is given none.
-	 * `false` leaves a first visit's flags to the browser, as before.
+	 * the same visitor up. A visitor who must be asked first is given none:
+	 * their page is decided as their browser's `/flags` decides a cookieless
+	 * visitor's, by their visit's daily hash, where the feed carries the
+	 * days' salts (`cookielessIdOf`). `false` leaves a first visit's flags to
+	 * the browser, as before.
 	 */
 	firstVisit?: boolean | undefined;
 	/**
@@ -1979,20 +1994,31 @@ async function planFlags(
 	if (!visitor || !options.host || visitor.distinctId === COOKIELESS_SENTINEL) {
 		return { way: "not asked" };
 	}
-	const source = await feedSourceOf(options, bound);
-	if (source) {
-		const kept = localFeedOf(options, source);
-		if (kept.state !== "refused") {
-			if (!kept.feed) return { way: "cold" };
-			const age = kept.ageMs === undefined ? {} : { ageMs: kept.ageMs };
-			return kept.feed.hasFeatureFlags
-				? { way: "local", feed: kept.feed, ...age }
-				: { way: "none", ...age };
-		}
-	}
+	const local = await localPlanned(options, bound);
+	if (local) return local;
 	const plan = flagsPlan(options);
 	if (plan === "ask" && visitor.bot) return { way: "bot" };
 	return { way: plan === "ask" ? "asked" : plan };
+}
+
+/**
+ * How a page's flags are had from the local flags feed, where the Worker may
+ * read it: decided here (`local`), `none` for a project with none, or `cold`
+ * before it is had; undefined where it may not be read, or was refused.
+ */
+async function localPlanned(
+	options: WorkerOptions,
+	bound: boolean,
+): Promise<FlagsPlanned | undefined> {
+	const source = await feedSourceOf(options, bound);
+	if (!source) return undefined;
+	const kept = localFeedOf(options, source);
+	if (kept.state === "refused") return undefined;
+	if (!kept.feed) return { way: "cold" };
+	const age = kept.ageMs === undefined ? {} : { ageMs: kept.ageMs };
+	return kept.feed.hasFeatureFlags
+		? { way: "local", feed: kept.feed, ...age }
+		: { way: "none", ...age };
 }
 
 /**
@@ -2013,6 +2039,12 @@ const writesBootstrap = (
 const decidesFlags = (planned: FlagsPlanned): boolean =>
 	planned.way === "asked" || (planned.way === "local" && planned.feed !== undefined);
 
+/** A cookieless visitor's first page, as decided here: their visit's daily hash, and the experiments holding them in control. */
+interface CookielessVisit {
+	readonly id: string;
+	readonly held: readonly number[];
+}
+
 /** What a page is written with: its snapshot, and the experiments it shows a variant of. */
 interface PageDecided {
 	/** `window.__PLOVENT_BOOTSTRAP__`'s value; undefined where nothing is written. */
@@ -2030,6 +2062,7 @@ async function snapshotFor(
 	options: WorkerOptions,
 	consent: VisitorConsent | undefined,
 	cf: unknown,
+	cookieless?: CookielessVisit,
 ): Promise<PageDecided> {
 	const bootstrap = bootstrapOptionsOf(options);
 	if (!bootstrap) return NOTHING_DECIDED;
@@ -2047,6 +2080,25 @@ async function snapshotFor(
 					: undefined,
 		variants: {},
 	};
+	// A cookieless visitor's first page: decided for their visit's daily hash, as `/flags` decides
+	// their browser's, and written for posthog-js's sentinel, which their browser is.
+	if (cookieless && !visitor && planned.way === "local" && planned.feed) {
+		const answered = await localFlags(
+			planned.feed,
+			{ distinctId: cookieless.id, cookieless: true, held: cookieless.held },
+			{ cf, flagKeys: bootstrap.flagKeys, now: Date.now() },
+		);
+		return {
+			snapshot: {
+				distinctId: COOKIELESS_SENTINEL,
+				isIdentified: false,
+				response: answered.response as PageSnapshot["response"],
+				...(answered.unavailable > 0 ? { partial: true } : {}),
+				...decided,
+			},
+			variants: answered.variants,
+		};
+	}
 	if (!visitor || !options.host) return consentOnly;
 	if (planned.way === "local" && planned.feed) {
 		const answered = await localFlags(
@@ -2457,6 +2509,7 @@ export async function handle(
 	let feedAgeMs: number | undefined;
 	let decided: VisitorConsent | undefined;
 	let traceId: string | undefined;
+	let cookieless: CookielessVisit | undefined;
 	const settings = bootstrapOptionsOf(options);
 	try {
 		decided = await consent;
@@ -2486,6 +2539,29 @@ export async function handle(
 				planned = tried;
 			}
 		}
+		// A first visit that must be asked before anything is kept, and has not answered: no id,
+		// decided as their browser's `/flags` decides a cookieless visitor, by their visit's daily
+		// hash, where the feed carries the days' salts; held in every experiment's control in a
+		// country that reads the rule strictly.
+		if (
+			!visitor &&
+			page &&
+			settings &&
+			settings.firstVisit !== false &&
+			options.host &&
+			decided?.choice === "pending" &&
+			decided.required === true &&
+			!isBotRequest(request)
+		) {
+			const local = await localPlanned(options, bound);
+			if (local?.way === "local" && local.feed) {
+				const id = await cookielessIdOf(local.feed, request, started);
+				if (id) {
+					cookieless = { id, held: strictlyHeld(local.feed, decided.country) };
+					planned = local;
+				}
+			}
+		}
 		await annotateSpan(visitor, options);
 		traceId = options.serverTiming === false ? undefined : await spanTraceId(options);
 		if ((visitor || decided?.required !== undefined) && page && settings) {
@@ -2499,6 +2575,7 @@ export async function handle(
 				options,
 				decided,
 				(request as { cf?: unknown }).cf,
+				cookieless,
 			).catch(() => NOTHING_DECIDED);
 		}
 	} catch {
@@ -2603,7 +2680,7 @@ export async function handle(
 					flags: flagsDone,
 					consent: decided?.decidedBy,
 					feedAgeMs,
-					visitor: made ? "new" : undefined,
+					visitor: made ? "new" : cookieless ? "cookieless" : undefined,
 					variant: hit ? "hit" : cacheDone,
 				});
 			}

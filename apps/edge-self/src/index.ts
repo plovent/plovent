@@ -3271,8 +3271,12 @@ const worker = {
 		// A site's own server through the `Site` entrypoint: its project's local flags feed (§5.46).
 		if (SITE_REQUESTS.has(request) && pathname === "/v0/flags/local") {
 			return (
-				(await handleApi(request, apiEnv, { ...apiOptions, caller: SITE_CALLER })) ??
-				new Response(null, { status: 404 })
+				(await handleApi(request, apiEnv, {
+					...apiOptions,
+					caller: SITE_CALLER,
+					// The days' salts, for the account's own Worker alone (§5.46).
+					...(carrying ? { siteSalts: carrying } : {}),
+				})) ?? new Response(null, { status: 404 })
 			);
 		}
 		// A REST request from the internet, recorded as a tool call is where a
