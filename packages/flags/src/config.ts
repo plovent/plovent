@@ -11,13 +11,15 @@
  * Reading, the check is the contract's alone. Writing adds refusals the
  * contract leaves to evaluation time or to PostHog's writer: a pattern RE2
  * cannot compile (`regex.ts`); a group property that names no group type
- * where the flag has none, which reads no group; and the string value
- * `$false`.
+ * where the flag has none, which reads no group; the string value `$false`;
+ * and a request property, `$request.*` (`request.ts`), that is no request
+ * property, is a group's, or is compared in a way it cannot hold.
  */
 
 import { Zone } from "@plovent/query";
 import { dateOf } from "./dates.ts";
 import { pattern } from "./regex.ts";
+import { isRequestKey, requestPropertyProblem } from "./request.ts";
 import { versionOf } from "./semver.ts";
 import { type Config, OPERATORS } from "./types.ts";
 
@@ -568,6 +570,11 @@ function checkProperty(check: Check, property: unknown, path: string, grouped: b
 	);
 	if (!typeOk) return;
 	const type = property.type as string;
+	const key = typeof property.key === "string" ? property.key : "";
+	if (check.writing && type === "group" && isRequestKey(key)) {
+		check.add("invalid", `${path}.type`, "A request property is read as a person property's.");
+		return;
+	}
 	if (type === "group") {
 		// PostHog's mixed targeting: a group property reads the group of its own
 		// type, or of the flag's when it names none (`group_filter_index`).
@@ -648,6 +655,14 @@ function checkProperty(check: Check, property: unknown, path: string, grouped: b
 			"Must be true, false or a non-empty string.",
 		);
 		return;
+	}
+	// The request's own, `$request.*`: a name it has, compared as it can hold.
+	if (check.writing && isRequestKey(key)) {
+		const problem = requestPropertyProblem(key, property.operator, property.value);
+		if (problem) {
+			check.add("invalid", `${path}.${problem.attr}`, problem.detail);
+			return;
+		}
 	}
 	checkPropertyValue(check, property, path);
 }

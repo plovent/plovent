@@ -5,6 +5,9 @@
  * - the definitions;
  * - the request's person properties, with `distinct_id` and the location
  *   added;
+ * - the request's own properties, `$request.*` (`request.ts`), apart from
+ *   them: those it sends, over what the deployment read of the visitor's
+ *   request, over its page's;
  * - the stored person, only if a flag reads a property the request did not
  *   send, or names a cohort: the person's object holds the static cohorts
  *   they were added to and the tallies of their events, so the one read
@@ -35,6 +38,7 @@ import {
 	needsStoredPerson,
 } from "./evaluate.ts";
 import { mergePersonProperties } from "./person.ts";
+import { isRequestKey, type PageFacts, readPage, requestPropertiesFor } from "./request.ts";
 import type { Runtime } from "./runtime.ts";
 import type { EvaluationError, FlagDefinition, GroupProperties } from "./types.ts";
 
@@ -77,6 +81,20 @@ export interface FlagsAsk {
 	 * (API.md §5.46): every experiment gives it its control.
 	 */
 	bot?: boolean;
+	/**
+	 * The body's `page`, Plovent's: the page the flags are for, its URL,
+	 * referrer and whether the visitor is returning, from which the page's
+	 * `$request.*` properties are worked out (`request.ts`). Read from any
+	 * caller: it is what the caller says of its own page.
+	 */
+	page?: PageFacts;
+	/**
+	 * The `$request.*` properties the deployment, or the site's server, read
+	 * of the visitor's own request (`requestPropertiesOf`), never the body:
+	 * absent for a request that is not the visitor's, a server's SDK's.
+	 * Those the body sends in `person_properties` go over them.
+	 */
+	request?: Record<string, unknown>;
 }
 
 export class FlagsRequestError extends Error {}
@@ -126,6 +144,7 @@ export function readFlagsRequest(body: unknown): FlagsAsk {
 	const hashExtra =
 		typeof b.cookieless_hash_extra === "string" ? b.cookieless_hash_extra : undefined;
 	const sentAt = typeof b.sent_at === "string" ? Date.parse(b.sent_at) : Number.NaN;
+	const page = readPage(b.page);
 	const carry =
 		b.cookieless_carry === true
 			? true
@@ -149,6 +168,7 @@ export function readFlagsRequest(body: unknown): FlagsAsk {
 		...(hashExtra === undefined ? {} : { cookielessHashExtra: hashExtra }),
 		...(Number.isFinite(sentAt) ? { sentAt } : {}),
 		...(carry === undefined ? {} : { cookielessCarry: carry }),
+		...(page === undefined ? {} : { page }),
 	};
 }
 
@@ -207,7 +227,11 @@ export async function answerFrom(
 ): Promise<Evaluation> {
 	if (ask.disableFlags) return { flags: new Map(), errors: false };
 	const { flags, cohorts, groupTypes, tallies, tallyZone, cookielessExperiments } = definitions;
-	const overrides: Record<string, unknown> = { ...ask.personProperties };
+	// The request's own properties are read apart from the person's, and never as theirs.
+	const overrides: Record<string, unknown> = Object.fromEntries(
+		Object.entries(ask.personProperties).filter(([key]) => !isRequestKey(key)),
+	);
+	const request = requestPropertiesFor(ask.personProperties, ask.request, ask.page);
 	if (!Object.hasOwn(overrides, "distinct_id")) overrides.distinct_id = ask.distinctId;
 	if (!ask.geoipDisable) {
 		for (const [key, value] of Object.entries(port.geoip)) {
@@ -254,6 +278,7 @@ export async function answerFrom(
 			...(ask.hashKey === undefined ? {} : { hashKey: ask.hashKey }),
 			...(ask.held && ask.held.length > 0 ? { held: ask.held } : {}),
 			...(ask.bot ? { bot: true } : {}),
+			request,
 		},
 		{
 			timezone: port.timezone,

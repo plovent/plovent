@@ -23,6 +23,7 @@
 
 import { answerBehaviour, type TallyReading } from "./behaviour.ts";
 import { type ConfigProblem, valueProblem } from "./config.ts";
+import { isRequestKey } from "./request.ts";
 import { type MatchContext, matchProperty } from "./properties.ts";
 import {
 	BEHAVIOURS,
@@ -136,6 +137,14 @@ export function checkCohortFilters(filters: unknown, writing: boolean): ConfigPr
 		}
 		if (typeof value.key !== "string" || value.key === "") {
 			add("invalid", `${path}.key`, "Must be a non-empty string.");
+		} else if (writing && isRequestKey(value.key)) {
+			// A cohort is of people; a request property is no one's, and is never kept.
+			add(
+				"invalid",
+				`${path}.key`,
+				"A request property, `$request.*`, is a request's and no person's: a flag's rule reads it, a cohort cannot.",
+			);
+			return;
 		}
 		const operator = value.operator ?? "exact";
 		if (typeof operator !== "string" || !PERSON_OPERATORS.has(operator)) {

@@ -92,6 +92,21 @@ export type {
 	Written,
 } from "./store.ts";
 export { type CloudflareLocation, geoipProperties } from "./geo.ts";
+export {
+	CLICK_ID_KINDS,
+	DEVICES,
+	isRequestKey,
+	type PageFacts,
+	REFERRER_CLASSES,
+	type ReferrerClass,
+	REQUEST_PREFIX,
+	REQUEST_PROPERTIES,
+	type RequestFacts,
+	type RequestPlace,
+	type RequestPropertySpec,
+	readPage,
+	requestPropertiesOf,
+} from "./request.ts";
 export { type Runtime, runtimeOf } from "./runtime.ts";
 export {
 	answerFlags,

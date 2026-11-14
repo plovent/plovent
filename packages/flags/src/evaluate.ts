@@ -15,6 +15,7 @@ import { dependenciesOf, hasExperiment } from "./config.ts";
 import { hash01, inRollout, selectVariant, truncated } from "./hash.ts";
 import { type MatchContext, type MatchError, matchProperty } from "./properties.ts";
 import { pattern } from "./regex.ts";
+import { isRequestKey } from "./request.ts";
 import type {
 	CohortPredicate,
 	Config,
@@ -74,6 +75,12 @@ export interface RuleContext {
 	bot?: boolean;
 	/** The variant key a running experiment names its control, where it is known; null elsewhere. */
 	baselineFor?: (experimentId: number) => string | null;
+	/**
+	 * The request's own properties, `$request.*` (`request.ts`): all there
+	 * are, so one missing is missing. A person predicate naming one reads it
+	 * here, never the person's.
+	 */
+	request?: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -113,8 +120,15 @@ function compare(
 	return typeof matched === "string" ? error(matched) : matched;
 }
 
+/**
+ * A person's property; or, named `$request.*`, the request's, from its own
+ * map alone: never the stored person's, whatever they hold, and known
+ * missing where the request has none.
+ */
 const person = (predicate: PersonPredicate, context: RuleContext) =>
-	compare(predicate, context.properties, context.complete, context);
+	isRequestKey(predicate.key)
+		? compare(predicate, context.request ?? {}, true, context)
+		: compare(predicate, context.properties, context.complete, context);
 
 /**
  * A group's property, as PostHog's mixed targeting reads one
@@ -504,6 +518,7 @@ export async function evaluateFlags(
 			return holds ? treatment.control : null;
 		},
 		...(subject.bot ? { bot: true } : {}),
+		request: subject.request ?? {},
 		baselineFor: (experimentId) =>
 			context.cookielessExperiments?.[String(experimentId)]?.control ?? null,
 	};
@@ -563,7 +578,8 @@ export function groupReads(flag: FlagDefinition): Map<number, Set<string>> {
 /**
  * Whether a flag needs the stored person (`requires_db_preparation`): it
  * reads a person property the request did not send, or names a cohort, whose
- * membership reads them all.
+ * membership reads them all. A request property, `$request.*`, is the
+ * request's alone: never a reason to read the person.
  */
 export function needsStoredPerson(
 	flag: FlagDefinition,
@@ -573,7 +589,9 @@ export function needsStoredPerson(
 		rule.targeting.properties.some(
 			(predicate) =>
 				predicate.type === "cohort" ||
-				(predicate.type === "person" && !Object.hasOwn(overrides, predicate.key)),
+				(predicate.type === "person" &&
+					!isRequestKey(predicate.key) &&
+					!Object.hasOwn(overrides, predicate.key)),
 		),
 	);
 }

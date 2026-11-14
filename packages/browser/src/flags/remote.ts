@@ -70,6 +70,33 @@ const getTimezone = (): string | undefined => {
 	}
 };
 
+/**
+ * The page the flags are for, from which the deployment works out its
+ * `$request.*` properties (FLAGS.md §3): its URL without its fragment, each
+ * query value but a UTM tag's, `gad_source`'s and a `plv_` one's sent as `1`,
+ * so a click id goes by its name alone and nothing else of the query leaves;
+ * and its referrer's scheme and host, no more of it. Undefined off a page.
+ */
+const pageOf = (): { url: string; referrer: string } | undefined => {
+	try {
+		const url = new URL(globalThis.location.href);
+		url.hash = "";
+		for (const [name, value] of [...url.searchParams]) {
+			if (value && !/^(utm_|plv_|gad_source$)/.test(name)) url.searchParams.set(name, "1");
+		}
+		let referrer = "";
+		try {
+			const from = new URL(globalThis.document.referrer);
+			referrer = `${from.protocol}//${from.host}`;
+		} catch {
+			// None, or none that is a URL: the page was reached directly.
+		}
+		return { url: url.href, referrer };
+	} catch {
+		return undefined;
+	}
+};
+
 type ReloadCompletion = (result: FeatureFlagsReloadResult) => void;
 
 export class FlagsRemote {
@@ -397,6 +424,10 @@ export class FlagsRemote {
 		}
 		if (client.deviceId !== undefined) {
 			data.$device_id = client.deviceId;
+		}
+		const page = pageOf();
+		if (page) {
+			data.page = page;
 		}
 		if (carry?.token) {
 			data.cookieless_carry = carry.token;

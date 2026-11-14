@@ -114,7 +114,10 @@ export interface LocalAnswer extends Evaluation {
  * code (`answerFrom`), with no stored person or group, whose flags, and
  * every flag depending on one, come back `unavailable`. `geoip` is the
  * visitor's location (`geoipProperties` of their request's `cf`), as their
- * browser's own request to `/flags` is placed.
+ * browser's own request to `/flags` is placed; `ask.request` is what the
+ * page's own request says for rules on `$request.*`
+ * (`requestPropertiesOf({ headers, place: cf, page, bot })`), which never
+ * need the stored person.
  */
 export async function answerLocally(
 	feed: LocalFeed,

@@ -11775,7 +11775,9 @@ properties match them now, of all of them; its rollout is a share of those.
   holds where its test does not, a missing property passing, as a flag
   inverts a conclusive result. A condition on another flag's value is
   counted as though it held and named in `neutral`, where PostHog weighs
-  each person by its odds. A flag's rules are added up, each its matches
+  each person by its odds; so is one on a request property, `$request.*`,
+  which is each request's and no person's (FLAGS.md §3), whatever a person
+  was once `$set` with. A flag's rules are added up, each its matches
   times its share, at most everyone: someone two rules reach is counted
   twice before that cap, and a rule's misses that go on to the next rule are
   not followed. Each count is priced and metered as a question is (§3.9).
@@ -12622,6 +12624,19 @@ nothing kept, is shown that page too, so it is no cloaking.
   (`FLAGS_BOT_FILTER_MODE`, `log_only`), and enforced answering a bot no
   flags at all (`rust/feature-flags/src/api/endpoint.rs` at 3ea71162b7). A
   difference recorded in COMPATIBILITY.md.
+
+**What a page's flags read of its request [built 2026-11-14].** A flag's
+rule may read the request its flags are asked for as well as the person:
+`$request.*`, the page's UTM tags, the kind of its ad click id (never its
+value), its referrer's host and class, its path, and the visitor's country,
+region, whether in the EU, language, device and whether a bot (FLAGS.md §3
+lists them). Each is the request's alone, worked out for it and never kept,
+on the person or anywhere, and no value of one is ever part of a cache's
+key. The visitor's request's are read only of a browser library's own
+request, as a bot is (above): a server's or an app's SDK's headers and
+address are its own, so for one only what it sends counts, in
+`person_properties`. `@plovent/browser` sends its page as `page`, the query's
+values left out but its tags', the referrer by its host.
 
 **A visit carried over at a yes [built 2026-10-14].** Plovent's, which
 PostHog has not: a visitor who says yes on a cookieless visit keeps what

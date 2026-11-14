@@ -16,7 +16,8 @@
  *   a request and never kept are not there at all.
  * - A condition on another flag's value is counted as though it held, where
  *   PostHog weighs each person by the odds that it does; it is named in
- *   `neutral`.
+ *   `neutral`. So is one on a request property, `$request.*`, which is each
+ *   request's and no person's (FLAGS.md §3).
  * - `distinct_id` is any of a person's distinct ids, as PostHog joins them.
  * - A negated condition holds where its test does not: a missing property
  *   passes it, as a flag inverts a conclusive result.
@@ -25,7 +26,7 @@
  *   and a rule's misses that go on to the next rule are not followed.
  */
 
-import { dateOf, type StoredFlag } from "@plovent/flags";
+import { dateOf, isRequestKey, type StoredFlag } from "@plovent/flags";
 import {
 	AnswerError,
 	type FilterNode,
@@ -44,7 +45,7 @@ import { BlastRadiusRequest } from "./schema.ts";
 
 /** How a reach is worked out, said with every answer. */
 export const REACH_METHOD =
-	"People (or a group flag's groups) whose properties match each rule's conditions now, in the persons table, which is up to about five minutes behind; times the rule's rollout; added up and capped at everyone. A condition on another flag's value is counted as though it held.";
+	"People (or a group flag's groups) whose properties match each rule's conditions now, in the persons table, which is up to about five minutes behind; times the rule's rollout; added up and capped at everyone. A condition on another flag's value, or on a request property (`$request.*`), is counted as though it held.";
 
 type Condition = Record<string, unknown>;
 
@@ -100,6 +101,17 @@ export function conditionsOf(
 		const negated = condition.negation === true;
 		if (condition.type === "flag") {
 			neutral.push(`the value of the flag ${String(condition.key)}`);
+			return;
+		}
+		// Each request's own, never kept on anyone: no person can be counted by it.
+		if (
+			condition.type === "person" &&
+			typeof condition.key === "string" &&
+			isRequestKey(condition.key)
+		) {
+			neutral.push(
+				`the request property ${condition.key}, which is each request's, not a person's`,
+			);
 			return;
 		}
 		if (condition.type === "cohort") {

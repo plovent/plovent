@@ -243,7 +243,88 @@ stored ones when a flag reads a property the request did not send.
 **GeoIP.** Unless `geoip_disable` is set, missing `$geoip_*` properties come
 from Cloudflare's own location of the request (`request.cf`), where PostHog
 uses MaxMind. Like PostHog, this locates the server, not the person, when a
-server SDK calls.
+server SDK calls. The region is PostHog's first subdivision,
+`$geoip_subdivision_1_code` and `_name` (Cloudflare's `regionCode` and
+`region`), since 2026-11-14, as PostHog's flags service fills them
+(`rust/common/geoip/src/lib.rs` at e060b5d349); like it, no second
+subdivision, latitude or longitude.
+
+**Request properties, `$request.*` [built 2026-11-14].** Plovent's: a rule
+may read the request its flags are asked for, as well as the person, for a
+page that answers its visitor by where they came from, where they are or
+what they use (the internal plan's routers, A2). A rule names one as a
+person property, `$request.<name>`. Each is the request's alone, worked out
+for it and never kept, on the person or anywhere: a rule reads it from the
+request's own map, never from the stored person, so it never waits on a
+read of them, and one the request lacks is missing (a positive operator
+fails, a negative one holds), never unknown. A person with a property of the
+same name, `$set` by an event, is not read for it.
+
+| Property | What it is | Where it is learned |
+| --- | --- | --- |
+| `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | the page's UTM tags, as given | the page's URL |
+| `click_id_kind` | which ad click id the URL has, never its value: `gclid`, `gbraid`, `wbraid`, `dclid`, `gclsrc`, `msclkid`, `fbclid`, `ttclid`, `li_fat_id`, `twclid`, `rdt_cid`, `sccid`, `epik`, `qclid`, `oppref`, `irclid`, `igshid` or `_kx`, the first in that order | the page's URL |
+| `referrer_host` | the referrer's host, lower case | the page's referrer |
+| `referrer_class` | `paid`, `search`, `social`, `video`, `shopping`, `ai`, `email`, `referral`, `internal`, `direct` or `other` | the URL and the referrer |
+| `path` | the page's path | the page's URL |
+| `returning` | whether the visitor was here before | the caller, where it knows |
+| `country`, `region` | the visitor's country (ISO 3166-1, upper case) and its first subdivision (`TX`, `IDF`) | Cloudflare's location of the visitor's request |
+| `is_eu` | whether that country is one of the EU's 27 | the same |
+| `language` | the primary language the browser wants most (`de` of `de-AT,de;q=0.9`) | `Accept-Language` |
+| `device` | `mobile`, `tablet`, `desktop`, `console` or `wearable`, as posthog-js names `$device_type` from the user agent; a desktop user agent with `Sec-CH-UA-Mobile: ?1` is `mobile` | `User-Agent` |
+| `bot` | whether the request is a bot's, as `bot_control` reads it (above) | the visitor's request |
+
+- **`referrer_class`** is the visit's channel: PostHog's default channel
+  type (`posthog/hogql/database/schema/channel_type.py`, the same table and
+  rules the questions' channel type runs, `@plovent/query`'s
+  `defaultChannelType`, held to the SQL), taken to its family: every paid
+  type, Cross Network and Display are `paid`; Organic Search, Social, Video
+  and Shopping are `search`, `social`, `video` and `shopping`; AI, Email,
+  Referral and Direct are themselves; Push, SMS, Audio, Affiliate and Unknown
+  are `other`. Plovent's beyond it: an ad's own click id (all of the above
+  but `fbclid`, `igshid`, `irclid` and `_kx`, which shared links, email and
+  affiliates carry) makes it `paid`, where PostHog's rules count only
+  `gclid` and `gad_source`; and a page reached from its own site, `www.` or
+  not, with no tag or click id, is `internal`. A project's own channel rules
+  do not apply.
+- **Where they come from.** The page's are worked out from `page` in the
+  body, `{url, referrer, returning}`, Plovent's, from any caller: it is what
+  the caller says of its own page. The visitor's request's (`country`,
+  `region`, `is_eu`, `language`, `device`, `bot`) are read only of a browser
+  library's own request, as `bot_control`'s are (`askedFromBrowser`, above):
+  a server's or an app's SDK's headers and address are its own, never its
+  visitor's, so for one only what it sends counts; nor is a site's server
+  through the `Site` entrypoint read. A visitor's request their site's
+  Worker passes on is placed where the Worker says. `geoip_disable` leaves
+  out the country, region and `is_eu`.
+- **Sent itself.** Any caller may send any of them in `person_properties`,
+  `"$request.utm_campaign": "spring"`, over what was read of its request,
+  which is over what its page gives: the way a PostHog SDK on a site's
+  server passes its visitor's. They are kept apart from the person's
+  properties, so a cohort never reads them.
+- **Plovent's browser library** sends `page` with every `/flags` request:
+  the URL without its fragment, every query value but a UTM tag's,
+  `gad_source`'s and a `plv_` one's sent as `1` (so a click id goes by its
+  name, and nothing else of the query leaves the page), and the referrer's
+  scheme and host. It does not yet say `returning`.
+- **A site's own Worker** (`@plovent/worker`) fills them for the flags it
+  answers from the local feed, from its page's own request, with
+  `requestPropertiesOf` (`@plovent/flags`' `request.ts`), so a rule on
+  `$request.utm_campaign` decides on the landing request with no stored
+  person.
+- **Never a cache's key.** No value of one is part of any cache key or
+  kept: what a cache may be keyed by is the flags' answer, never what
+  decided it.
+- **PostHog** has no request namespace. Its flags service fills the
+  `$geoip_*` person properties from the request's address for every caller,
+  a server SDK's own address included, unless sent or `geoip_disable`d
+  (`rust/feature-flags/src/handler/properties.rs` at e060b5d349); and a page
+  is targeted by posthog-js's (1.435.6)
+  `setAllPersonProfilePropertiesAsPersonPropertiesForFlags`,
+  which copies the page's `$current_url`, `$referrer`, UTM tags and click
+  ids, their values included, into the person properties posthog-js keeps
+  on the device and sends with every `/flags` request after. Those are
+  served here as PostHog serves them, as person properties.
 
 ## 4. Evaluation
 
@@ -373,6 +454,10 @@ group flag's own type when it names none (`group_filter_index`).
   PostHog's would; the writer refuses it, since it can only ever read
   nothing.
 
+**Request properties**, `$request.*` (§3), are matched as a person's are,
+from the request's own map: all it has, so one missing is missing, never
+`missing_context`, and the stored person is never read for one.
+
 **Operators** (`properties/property_matching.rs`):
 - **Missing properties.** A missing property fails every positive operator
   and matches every negative one: `is_not`, and every `not_*`. A filter
@@ -483,7 +568,13 @@ writer gives them. The API sends the first as the error, and all of them in
 - a regular expression RE2 compiles (§4);
 - each dependency is a flag here, and none leads back to this one;
 - each cohort a property names is here;
-- `return_type` cannot change once the flag is made.
+- `return_type` cannot change once the flag is made;
+- a request property (§3) is one there is, a person property's, compared as
+  text (no number, version or date operator) or, `returning`, `is_eu` and
+  `bot`, by `exact`, `is_not`, `is_set` or `is_not_set` alone; `exact` and
+  `is_not` with values it can have: one of its few for `click_id_kind`,
+  `referrer_class` and `device`, two letters for `country`, true or false.
+  A cohort's person condition cannot name one: a cohort is of people.
 
 A flag made without `filters` is off for everyone.
 

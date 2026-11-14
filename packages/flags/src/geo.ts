@@ -1,8 +1,11 @@
 /**
  * PostHog's `$geoip_*` person properties, from Cloudflare's own location of
  * the request (`request.cf`) where PostHog's service uses MaxMind
- * (`rust/feature-flags/src/handler/properties.rs`). Cloudflare gives codes;
- * the names are made from them.
+ * (`rust/feature-flags/src/handler/properties.rs`, the names from
+ * `rust/common/geoip/src/lib.rs` at e060b5d349). Cloudflare gives codes;
+ * the country's and continent's names are made from them. Its region is the
+ * first subdivision, `regionCode` and `region`; it names no second, nor
+ * PostHog's flags any latitude or longitude.
  */
 
 const CONTINENTS: Readonly<Record<string, string>> = {
@@ -22,6 +25,8 @@ export interface CloudflareLocation {
 	continent?: unknown;
 	postalCode?: unknown;
 	timezone?: unknown;
+	region?: unknown;
+	regionCode?: unknown;
 }
 
 let countries: Intl.DisplayNames | null = null;
@@ -47,6 +52,8 @@ export function geoipProperties(cf: CloudflareLocation | undefined): Record<stri
 		$geoip_country_code: realCountry,
 		$geoip_country_name: realCountry ? countryName(realCountry) : null,
 		$geoip_city_name: text(cf.city),
+		$geoip_subdivision_1_code: realCountry ? text(cf.regionCode) : null,
+		$geoip_subdivision_1_name: realCountry ? text(cf.region) : null,
 		$geoip_continent_code: continent,
 		$geoip_continent_name: continent ? (CONTINENTS[continent] ?? null) : null,
 		$geoip_postal_code: text(cf.postalCode),

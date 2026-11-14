@@ -3097,7 +3097,7 @@ export const FlagProperty = v.pipe(
 		}),
 	]),
 	v.description(
-		"A condition on one of the person's properties (`person`, `exact` when there is no `operator`); on one of a group's properties (`group`: the group the request names for the type `group_type_index` names, or for a group flag's own type when it is null); on a cohort (`cohort`, with `key` `id` and the cohort's id: `in` it, the default, or `not_in` it); or on another flag's value (`flag`, with its key and `flag_evaluates_to`: `true` for any value but `false` and none, `false` for those, or a string value). `negation` inverts it.",
+		"A condition on one of the person's properties (`person`, `exact` when there is no `operator`), or, named `$request.<name>`, on one of the request's own, never kept on anyone: `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `click_id_kind`, `referrer_host`, `referrer_class`, `path`, `returning`, `country`, `region`, `is_eu`, `language`, `device` or `bot` (FLAGS.md §3); on one of a group's properties (`group`: the group the request names for the type `group_type_index` names, or for a group flag's own type when it is null); on a cohort (`cohort`, with `key` `id` and the cohort's id: `in` it, the default, or `not_in` it); or on another flag's value (`flag`, with its key and `flag_evaluates_to`: `true` for any value but `false` and none, `false` for those, or a string value). `negation` inverts it.",
 	),
 );
 

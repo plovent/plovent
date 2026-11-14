@@ -1249,3 +1249,146 @@ describe("/flags for a bot", () => {
 		});
 	});
 });
+
+describe("/flags and the request's own properties, `$request.*`", () => {
+	const CHROME =
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+	const GOOGLEBOT =
+		"Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Googlebot/2.1; +http://www.google.com/bot.html) Chrome/131.0.6778.204 Safari/537.36";
+	/** What a page's `fetch` sends beside its user agent. */
+	const browser = (userAgent = CHROME) => ({
+		"user-agent": userAgent,
+		"accept-language": "fr-CH, fr;q=0.9, en;q=0.8",
+		origin: "https://shop.example.test",
+		"sec-fetch-mode": "cors",
+		"sec-fetch-site": "cross-site",
+	});
+	/** A flag per request property read of the visitor's own request, and one of the page's. */
+	const flags = () =>
+		project(
+			[
+				stored({
+					id: 11,
+					key: "visitor",
+					filters: config([
+						release(1, true, [
+							person("$request.country", "exact", "DE"),
+							person("$request.is_eu", "exact", true),
+							person("$request.language", "exact", "fr"),
+							person("$request.device", "exact", "desktop"),
+							person("$request.bot", "exact", false),
+						]),
+					]),
+				}),
+				stored({
+					id: 12,
+					key: "spring",
+					filters: config([
+						release(2, true, [
+							person("$request.utm_campaign", "exact", "spring"),
+							person("$request.referrer_class", "exact", "search"),
+						]),
+					]),
+				}),
+				stored({
+					id: 13,
+					key: "crawler",
+					filters: config([release(3, true, [person("$request.bot", "exact", true)])]),
+				}),
+			],
+			// A person who once had them all, which no rule reads.
+			{
+				"$request.country": "DE",
+				"$request.utm_campaign": "spring",
+				"$request.referrer_class": "search",
+			},
+		);
+	const asked = { token: TOKEN, distinct_id: "ada" };
+	const landing = {
+		page: {
+			url: "https://shop.example.test/?utm_campaign=Spring",
+			referrer: "https://www.google.de",
+		},
+	};
+
+	it("reads a browser library's request's place, language, device and bot, never the person", async () => {
+		const { ask, reads } = flags();
+		const body = await json(await ask(asked, { headers: browser() }));
+		expect(body.flags.visitor?.value).toBe(true);
+		expect(body.flags.crawler?.value).toBe(false);
+		expect(body.flags.spring?.value).toBe(false);
+		expect(reads).toEqual([]);
+	});
+
+	it("reads the page the body names, from any caller", async () => {
+		const { ask, reads } = flags();
+		const fromBrowser = await json(await ask({ ...asked, ...landing }, { headers: browser() }));
+		expect(fromBrowser.flags.spring?.value).toBe(true);
+		const fromServer = await json(await ask({ ...asked, ...landing }));
+		expect(fromServer.flags.spring?.value).toBe(true);
+		expect(reads).toEqual([]);
+	});
+
+	it("says a bot is one", async () => {
+		const { ask } = flags();
+		const body = await json(await ask(asked, { headers: browser(GOOGLEBOT) }));
+		expect(body.flags.crawler?.value).toBe(true);
+		expect(body.flags.visitor?.value).toBe(false);
+	});
+
+	it("never reads a server's SDK's own headers or place: only what it sends counts", async () => {
+		const { ask } = flags();
+		for (const init of [
+			// A server SDK says neither `Origin` nor `Sec-Fetch-*`.
+			{ headers: { "user-agent": CHROME, "accept-language": "fr" } },
+			// A request asking for the server's flags.
+			{ headers: browser(), body: { evaluation_runtime: "server" } },
+			// A PostHog library naming itself.
+			{ headers: { ...browser(), "user-agent": "posthog-node/5.1.0" } },
+			// A site's own server through the `Site` entrypoint.
+			{ headers: browser(), bots: { visitor: false } },
+		]) {
+			const body = await json(
+				await ask(
+					{ ...asked, ...("body" in init ? init.body : {}) },
+					{
+						headers: init.headers,
+						...("bots" in init ? { bots: init.bots as BotOptions } : {}),
+					},
+				),
+			);
+			expect(body.flags.visitor?.value).toBe(false);
+			expect(body.flags.crawler?.value).toBe(false);
+		}
+		const sent = await json(
+			await ask({
+				...asked,
+				person_properties: {
+					"$request.country": "DE",
+					"$request.is_eu": true,
+					"$request.language": "fr",
+					"$request.device": "desktop",
+					"$request.bot": false,
+				},
+			}),
+		);
+		expect(sent.flags.visitor?.value).toBe(true);
+	});
+
+	it("takes what a browser's request sends itself over what was read of it", async () => {
+		const { ask } = flags();
+		const body = await json(
+			await ask(
+				{ ...asked, person_properties: { "$request.language": "de" } },
+				{ headers: browser() },
+			),
+		);
+		expect(body.flags.visitor?.value).toBe(false);
+	});
+
+	it("places no one where the request says `geoip_disable`", async () => {
+		const { ask } = flags();
+		const body = await json(await ask({ ...asked, geoip_disable: true }, { headers: browser() }));
+		expect(body.flags.visitor?.value).toBe(false);
+	});
+});

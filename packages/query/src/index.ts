@@ -581,8 +581,10 @@ export {
 	CHANNEL_TYPES,
 	type ChannelCondition,
 	type ChannelField,
+	type ChannelGiven,
 	type ChannelOperator,
 	type ChannelRule,
+	defaultChannelType,
 } from "./channels.ts";
 export {
 	AI_BOTS,

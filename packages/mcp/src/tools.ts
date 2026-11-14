@@ -3237,7 +3237,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		name: "blast_radius",
 		title: "Whom a condition would reach",
 		description:
-			"PostHog's user blast radius: how many people (with `group_type_index`, a group type's groups) a flag condition's properties match now, of all of them, before a flag has it; with `rollout_percentage`, its share too. `condition.properties` are written as a flag rule's `targeting.properties`.",
+			"PostHog's user blast radius: how many people (with `group_type_index`, a group type's groups) a flag condition's properties match now, of all of them, before a flag has it; with `rollout_percentage`, its share too. `condition.properties` are written as a flag rule's `targeting.properties`; one on another flag's value, or on a request property (`$request.*`, each request's and no person's), is counted as though it held, and named in `neutral`.",
 		scopes: ["feature_flag:read"],
 		// A count of people by any condition: a question's scope too, as the API asks both.
 		alsoScopes: ["query:read"],

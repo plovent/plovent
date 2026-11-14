@@ -35,7 +35,9 @@ import {
 	type FlagsAsk,
 	type FlagsPort,
 	FlagsRequestError,
+	type RequestPlace,
 	readFlagsRequest,
+	requestPropertiesOf,
 	runtimeOf,
 } from "@plovent/flags/portable";
 import {
@@ -1361,6 +1363,10 @@ async function handleWebExperiments(request: Request, options: EdgeOptions): Pro
  * - **A bot is shown every experiment's control** (`bot_control`), where a
  *   browser library's request says for certain that it is one (`askingBot`):
  *   no split, no exposure counted. Releases decide for it as for anyone.
+ * - **The request's own properties**, `$request.*`, for rules to read: of a
+ *   browser library's request, its headers' and its place's; of any, the
+ *   page its body names and those it sends itself (`@plovent/flags`'
+ *   `request.ts`).
  */
 async function handleFlags(request: Request, options: EdgeOptions): Promise<Response> {
 	const now = Date.now();
@@ -1428,11 +1434,21 @@ async function handleFlags(request: Request, options: EdgeOptions): Promise<Resp
 	// A bot, by what its own request says for certain, is shown every experiment's control
 	// (API.md §5.46). Read only of a browser library's request: a server's SDK's user agent and
 	// headers are its own, never its visitor's.
-	const bot =
-		askedFromBrowser(request.headers, carried.ask.runtime) &&
-		askingBot(botRequestFor(request, options.bots ?? { visitor: true }, options)) !== null;
+	const bots = options.bots ?? { visitor: true };
+	const browser = bots.visitor && askedFromBrowser(request.headers, carried.ask.runtime);
+	const bot = browser && askingBot(botRequestFor(request, bots, options)) !== null;
+	// The request's own properties, `$request.*` (FLAGS.md §3): of a browser library's request,
+	// what its headers and Cloudflare's location of it say, the visitor's own; of a server's SDK,
+	// none, as its headers and address are its own: only what it sends counts.
+	const read = browser
+		? requestPropertiesOf({
+				headers: request.headers,
+				place: carried.ask.geoipDisable ? null : placeOfGeoip(port.geoip),
+				bot,
+			})
+		: undefined;
 	const evaluation = await answerFlags(
-		bot ? { ...carried.ask, bot: true } : carried.ask,
+		{ ...carried.ask, ...(bot ? { bot: true } : {}), ...(read ? { request: read } : {}) },
 		runtimeOf(carried.ask.runtime, request.headers),
 		port,
 		now,
@@ -1454,6 +1470,15 @@ async function handleFlags(request: Request, options: EdgeOptions): Promise<Resp
 				}
 			: {}),
 	});
+}
+
+/**
+ * Where the visitor's request was placed, as the deployment's `$geoip_*`
+ * properties say it (`geoipProperties` of the visitor's own place, a proxied
+ * visitor's included): their country and first subdivision.
+ */
+function placeOfGeoip(geoip: Readonly<Record<string, string>>): RequestPlace {
+	return { country: geoip.$geoip_country_code, regionCode: geoip.$geoip_subdivision_1_code };
 }
 
 /**

@@ -13,6 +13,7 @@ import {
 	type ChannelCondition,
 	channelStages,
 	customChannelSql,
+	defaultChannelType,
 } from "./channels.ts";
 import { checkDialect, DIALECTS, literal } from "./dialect.ts";
 import { datafusion, duckRows, hasUv } from "./engines.fixture.ts";
@@ -277,6 +278,77 @@ describe("the channel type", () => {
 			Object.fromEntries(CASES.map(([name, , channel]) => [name, channel])),
 		);
 	});
+});
+
+/** A case as `defaultChannelType` takes it. */
+const givenOf = (given: Given) => ({
+	source: given.source ?? null,
+	medium: given.medium ?? null,
+	campaign: given.campaign ?? null,
+	referring_domain: given.referrer ?? null,
+	has_gclid: given.gclid === true,
+	has_fbclid: given.fbclid === true,
+	gad_source: given.gad ?? null,
+});
+
+describe("the channel type as values (`defaultChannelType`)", () => {
+	it("is PostHog's, case by case", () => {
+		expect(
+			Object.fromEntries(CASES.map(([name, given]) => [name, defaultChannelType(givenOf(given))])),
+		).toEqual(Object.fromEntries(CASES.map(([name, , channel]) => [name, channel])));
+	});
+
+	/**
+	 * Every combination of a spread of each input, through both: the SQL is
+	 * the one held to PostHog's cases, so the two are one classification.
+	 * Sources and referrers reach each kind as given, cut at two labels and
+	 * at three, and none; mediums each type, paid and not.
+	 */
+	it.skipIf(!hasDuckDb())(
+		"gives what the SQL gives, for every combination of a spread of inputs",
+		() => {
+			const sources = [undefined, "", "null", "Google", "facebook", "news.ycombinator.com", "what"];
+			const mediums = [undefined, "cpc", "Paid-social", "email", "banner", "push", "who"];
+			const campaigns = [undefined, "Cross-Network", "shop_now", "video-q4"];
+			const referrers = [
+				undefined,
+				"$direct",
+				"www.google.co.uk",
+				"uk.search.yahoo.com",
+				"m.youtube.com",
+				"chatgpt.com",
+				"example.com",
+				"com.google.android.gm",
+			];
+			const flags: Array<Pick<Given, "gclid" | "fbclid" | "gad">> = [
+				{},
+				{ gclid: true },
+				{ fbclid: true },
+				{ gad: "1" },
+				{ gad: "2", fbclid: true },
+			];
+			const cases: Given[] = [];
+			for (const source of sources)
+				for (const medium of mediums)
+					for (const campaign of campaigns)
+						for (const referrer of referrers)
+							for (const more of flags) {
+								cases.push({
+									...(source === undefined ? {} : { source }),
+									...(medium === undefined ? {} : { medium }),
+									...(campaign === undefined ? {} : { campaign }),
+									...(referrer === undefined ? {} : { referrer }),
+									...more,
+								});
+							}
+			const sql = channels(cases);
+			const values = cases.map((given) => defaultChannelType(givenOf(given)));
+			const differing = cases.filter((_, i) => sql[i] !== values[i]);
+			expect(differing).toEqual([]);
+			// The spread reaches most of the types, so agreeing is no accident of a few.
+			expect(new Set(values).size).toBeGreaterThan(14);
+		},
+	);
 });
 
 /**

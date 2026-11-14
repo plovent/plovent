@@ -67,7 +67,10 @@ interface Labelled {
 	group_key_names?: Record<string, string> | null;
 }
 
-/** A condition on one of the person's properties. */
+/**
+ * A condition on one of the person's properties; or, its key `$request.*`,
+ * on one of the request's own, read from the request alone (`request.ts`).
+ */
 export interface PersonPredicate extends Labelled {
 	type: "person";
 	key: string;
@@ -448,6 +451,12 @@ export interface Subject {
 	 * release decides for it as for anyone.
 	 */
 	bot?: boolean;
+	/**
+	 * The request's own properties, each `$request.<name>` (`request.ts`):
+	 * all it has, so one missing is missing. Never kept, and never read from
+	 * the stored person.
+	 */
+	request?: Readonly<Record<string, unknown>>;
 }
 
 /** A running experiment's treatment of cookieless visitors, as evaluation reads it. */

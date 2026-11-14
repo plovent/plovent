@@ -73,6 +73,9 @@ posthog-js — https://github.com/PostHog/posthog-js
       type-utils.ts, string-utils.ts, number-utils.ts and index.ts
     packages/browser/src/web/user-agent.ts and webview-app.ts
       packages/core/src/utils/user-agent-utils.ts and webview-app-utils.ts
+    packages/flags/src/request.ts (deviceOf)
+      detectDevice and detectDeviceType of packages/core/src/utils/
+      user-agent-utils.ts, by way of packages/browser/src/web/user-agent.ts
     packages/browser/tests/*.spec.ts, tests/common/, tests/web/webview-app.test.ts
       packages/browser-next/tests/, packages/browser-common/tests/ (pubsub,
       disposable, the client conformance suite, request-utils), and
@@ -1785,3 +1788,6 @@ PostHog — https://github.com/PostHog/posthog
     packages/flags/src/properties.test.ts
       the tests of rust/feature-flags/src/properties/property_matching.rs,
       ported case by case
+    packages/flags/src/geo.ts
+      the `$geoip_*` names, the first subdivision's among them, from
+      rust/common/geoip/src/lib.rs at commit e060b5d349 (2026-11-14)

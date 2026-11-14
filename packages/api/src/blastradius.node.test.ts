@@ -172,6 +172,23 @@ describe.skipIf(!hasDuckDb())("PostHog's TestBlastRadius, ported", () => {
 		expect(body.method).toContain("five minutes");
 	});
 
+	it("counts a request property's condition as though it held, as no person has one (Plovent's)", async () => {
+		const d = await deployment({
+			persons: [...tenGroups(4), person("p9", { group: "0", "$request.utm_source": "nope" })],
+		});
+		const { status, body } = await d.radius({
+			properties: [exact("group", ["0", "1"]), exact("$request.utm_source", "google")],
+		});
+		expect(status, JSON.stringify(body)).toBe(200);
+		expect(body).toMatchObject({
+			affected: 3,
+			total: 5,
+			neutral: [
+				"the request property $request.utm_source, which is each request's, not a person's",
+			],
+		});
+	});
+
 	it("test_user_blast_radius_rejects_unevaluable_filters: an event filter, a cohort id not a number, and a cohort not there", async () => {
 		const d = await deployment({ persons: tenGroups(2) });
 		const event = await d.radius({ properties: [exact("$browser", ["Chrome"], "event")] });

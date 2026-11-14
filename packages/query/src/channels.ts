@@ -412,3 +412,139 @@ END`;
 	const channel = own === null ? builtin : `coalesce(${own}, ${builtin})`;
 	return [normal, kinds, [`${channel} AS channel_type`]];
 }
+
+/** One visit's inputs to the default channel type, as values: `channelStages`' `ChannelInputs`. */
+export interface ChannelGiven {
+	source?: string | null;
+	medium?: string | null;
+	campaign?: string | null;
+	/** The referrer's host, `$direct` for none: posthog-js's `$referring_domain`. */
+	referring_domain?: string | null;
+	has_gclid?: boolean;
+	has_fbclid?: boolean;
+	gad_source?: string | null;
+}
+
+/** Each source key's kind, the lowest where the SQL's `CASE` would find two; by how a source reaches it. */
+let lookups: {
+	all: Map<string, number>;
+	two: Map<string, number>;
+	three: Map<string, number>;
+	paid: Map<string, string>;
+	organic: Map<string, string>;
+} | null = null;
+
+function lookupsOf() {
+	if (lookups) return lookups;
+	const index = (by: Map<number, string[]>) => {
+		const keyed = new Map<string, number>();
+		for (const [kind, keys] of [...by].sort(([a], [b]) => a - b)) {
+			for (const key of keys) if (!keyed.has(key)) keyed.set(key, kind);
+		}
+		return keyed;
+	};
+	const paid = new Map<string, string>();
+	const organic = new Map<string, string>();
+	for (const [key, kind, , paidType, organicType] of ROWS) {
+		if (kind !== "medium") continue;
+		if (paidType !== null && !paid.has(key)) paid.set(key, paidType);
+		if (organicType !== null && !organic.has(key)) organic.set(key, organicType);
+	}
+	lookups = {
+		all: index(SOURCES.all),
+		two: index(SOURCES.two),
+		three: index(SOURCES.three),
+		paid,
+		organic,
+	};
+	return lookups;
+}
+
+/** `lastLabels`, as a value: the last `n` labels, or the text itself where it has fewer. */
+function lastLabelsOf(x: string, n: number): string {
+	const labels = Array.from({ length: n }, () => "[^.]+").join("\\.");
+	return x.replace(new RegExp(`^(?:.*\\.)?(${labels})$`, "u"), "$1");
+}
+
+/** `cutKindSql`, as a value. */
+function cutKindOf(x: string): number | undefined {
+	const found = lookupsOf();
+	const two = lastLabelsOf(x, 2);
+	if (SUFFIXES.has(two)) return found.three.get(lastLabelsOf(x, 3));
+	return x.includes(".") ? found.two.get(two) : undefined;
+}
+
+/**
+ * PostHog's default channel type of one visit, as values rather than SQL:
+ * `channelStages`' default rules, from the same table, step for step, held
+ * to them by `channels.test.ts`. No project's own rules: what reads a single
+ * request (`$request.referrer_class` in `@plovent/flags`) classes every
+ * project's alike.
+ */
+export function defaultChannelType(given: ChannelGiven): string {
+	const blank = (x: string | null | undefined) =>
+		x === undefined || x === null || x === "" || x === "null" ? null : x;
+	const source = blank(given.source)?.toLowerCase() ?? null;
+	const medium = blank(given.medium)?.toLowerCase() ?? null;
+	const campaign = blank(given.campaign)?.toLowerCase() ?? null;
+	const referrer = given.referring_domain ?? null;
+	const gclid = given.has_gclid === true;
+	const fbclid = given.has_fbclid === true;
+	const gad = blank(given.gad_source);
+	const found = lookupsOf();
+	const typeOf = (kind: number | undefined, paid: boolean) => {
+		if (kind === undefined) return null;
+		const pair = KINDS[kind - 1];
+		return pair ? (paid ? pair[0] : pair[1]) : null;
+	};
+	const sourceType = (x: string | null, paid: boolean) =>
+		typeOf(found.all.get(x ?? ""), paid) ?? typeOf(cutKindOf(x ?? ""), paid);
+	const matches = (x: string | null, re: RegExp) => x !== null && re.test(x);
+	const shopping = /^(.*(([^a-df-z]|^)shop|shopping).*)$/u;
+	const video = /^(.*video.*)$/u;
+	if (matches(campaign, /cross-network/u)) return "Cross Network";
+	const paid =
+		(medium !== null &&
+			(["cpc", "cpm", "cpv", "cpa", "ppc", "retargeting"].includes(medium) ||
+				medium.startsWith("paid"))) ||
+		gclid ||
+		gad !== null;
+	if (paid) {
+		return (
+			sourceType(source, true) ??
+			(matches(campaign, shopping) ? "Paid Shopping" : null) ??
+			found.paid.get(medium ?? "") ??
+			sourceType(referrer, true) ??
+			(gad === "1"
+				? "Paid Search"
+				: matches(campaign, video)
+					? "Paid Video"
+					: fbclid
+						? "Paid Social"
+						: "Paid Unknown")
+		);
+	}
+	const direct =
+		referrer === "$direct" &&
+		medium === null &&
+		(source === null || ["(direct)", "direct", "$direct"].includes(source)) &&
+		!fbclid;
+	if (direct) return "Direct";
+	return (
+		sourceType(source, false) ??
+		(matches(campaign, shopping) ? "Organic Shopping" : null) ??
+		found.organic.get(medium ?? "") ??
+		sourceType(referrer, false) ??
+		(matches(campaign, video)
+			? "Organic Video"
+			: matches(medium, /push$/u)
+				? "Push"
+				: fbclid
+					? "Organic Social"
+					: referrer === "$direct"
+						? "Direct"
+						: referrer !== null
+							? "Referral"
+							: "Unknown")
+	);
+}

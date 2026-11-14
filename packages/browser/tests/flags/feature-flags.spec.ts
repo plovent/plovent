@@ -625,11 +625,43 @@ describe("featureflags", () => {
 							project: { region: "eu-west" },
 						},
 						timezone: expect.any(String),
+						page: { url: "http://localhost:3000/", referrer: "" },
 						evaluation_contexts: ["production", "web"],
 						flag_keys: ["checkout-redesign", "new-dashboard"],
 					},
 				},
 			]);
+		});
+
+		it("sends the page, its query's values but its tags' left out, its referrer by its host (Plovent's `$request.*`)", async () => {
+			window.history.replaceState(
+				null,
+				"",
+				"/pricing?utm_source=Google&utm_campaign=Spring%20Sale&gclid=Cj0KCQ-secret&email=ada%40example.com&plv_ag=123&gad_source=1&empty=#plans",
+			);
+			vi.spyOn(document, "referrer", "get").mockReturnValue(
+				"https://www.google.com/search?q=private+words",
+			);
+			try {
+				featureFlags.reloadFeatureFlags();
+				await vi.runOnlyPendingTimersAsync();
+				const page = requests(client).calls[0]![1].body.page as { url: string; referrer: string };
+				const url = new URL(page.url);
+				expect(`${url.origin}${url.pathname}`).toBe("http://localhost:3000/pricing");
+				expect(url.hash).toBe("");
+				expect(Object.fromEntries(url.searchParams)).toEqual({
+					utm_source: "Google",
+					utm_campaign: "Spring Sale",
+					gclid: "1",
+					email: "1",
+					plv_ag: "123",
+					gad_source: "1",
+					empty: "",
+				});
+				expect(page.referrer).toBe("https://www.google.com");
+			} finally {
+				window.history.replaceState(null, "", "/");
+			}
 		});
 
 		it("should always include timezone in request data", async () => {
@@ -981,6 +1013,7 @@ describe("featureflags", () => {
 					$lib_version: expect.any(String),
 				},
 				timezone: expect.any(String),
+				page: { url: "http://localhost:3000/", referrer: "" },
 			});
 		});
 
