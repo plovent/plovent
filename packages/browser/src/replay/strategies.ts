@@ -118,7 +118,21 @@ export class V1RecordingStrategy implements RecordingStrategy {
 		private readonly _onTriggerActivated: () => void,
 		// the recorder's config as it is now, which posthog-js reads from persistence each time
 		private readonly _currentConfig: () => ReplayConfig | undefined = () => undefined,
+		// the visitor's experiment arms, variant keys by flag, where the flags are known
+		private readonly _variants: () => Record<string, string> | undefined = () => undefined,
 	) {}
+
+	/**
+	 * Plovent's floor (API.md §5.8): whether the visitor is in an experiment
+	 * arm the deployment still wants today's recordings of, so a session the
+	 * sample rate left out is recorded all the same, whatever the arm's weight.
+	 */
+	private _inShortArm(): boolean {
+		const short = this._currentConfig()?.shortArms ?? {};
+		if (Object.keys(short).length === 0) return false;
+		const variants = this._variants() ?? {};
+		return Object.entries(variants).some(([flag, variant]) => short[flag]?.includes(variant));
+	}
 
 	onRemoteConfig(config: ReplayConfig): void {
 		this._sampleRate = typeof config.sampleRate === "number" ? config.sampleRate : null;
@@ -220,11 +234,18 @@ export class V1RecordingStrategy implements RecordingStrategy {
 		const sampleRateChanged =
 			typeof storedSampleRate === "number" && storedSampleRate !== currentSampleRate;
 		const makeDecision = sampleRateChanged || typeof storedIsSampled !== "boolean";
-		const shouldSample = makeDecision
+		let shouldSample = makeDecision
 			? sampleOnProperty(sessionId, currentSampleRate)
 			: (storedIsSampled as boolean);
+		// Left out by the rate, kept for an arm short of its day's recordings: decided at a
+		// page's start, so a recording starts whole, with its first snapshot.
+		const floor = !shouldSample && this._inShortArm();
+		if (floor) {
+			shouldSample = true;
+			this._reportStarted("experiment_arm");
+		}
 
-		if (makeDecision) {
+		if (makeDecision && !floor) {
 			if (shouldSample) {
 				this._reportStarted("sampled");
 			} else {

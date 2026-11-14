@@ -295,6 +295,26 @@ recordings to order by their TTL.
   `canvasQuality` `"0.4"`; and `version` 1, or 2 with `triggerGroups` where
   the project has them. Unset ones are `null` or empty, as a project
   without them gets them.
+- **Plovent's floor for experiments' arms**: `experimentArms: {perDay,
+  short}` beside PostHog's fields, which posthog-js does not read. `short`
+  is each running experiment's flag (a person's, not paused) with the
+  variants that have not yet had `perDay` recordings, 20, this UTC day,
+  whatever their weights; `@plovent/browser`'s recorder records a session
+  its `sampleRate` left out where the visitor is in one of them
+  (`$feature_variants`), decided as a page starts so a recording begins
+  with its first snapshot, its `$recording_started` reason
+  `experiment_arm`. `/s/` counts each session it stores toward the arms its
+  batches name (a cookieless visitor's none), each once, in the project's
+  usage object, up to 20 an arm a day (`recording_arms`; the isolate adds
+  them with the day's usage, at most every 10 s, and stops sending an arm
+  it has heard is full), and the tenant carries the full ones to remote
+  config. An arm can pass its 20 by what is recorded between an arm
+  filling and remote config's five-minute cache turning, and by sessions
+  the rate kept anyway, which count too; it is a floor, never a cap. None
+  is asked past the project's budget, where it keeps only some visitors
+  (API.md §3.10), nor where the integrator set its own `sampleRate`; the
+  quota still refuses recordings past it. Version 2's trigger groups decide
+  for themselves, without the floor.
 - `capturePerformance` is `{network_timing: true, web_vitals: false,
   web_vitals_allowed_metrics: null}` where the project's
   `capture_performance_opt_in` is on, and `false` otherwise: Plovent keeps

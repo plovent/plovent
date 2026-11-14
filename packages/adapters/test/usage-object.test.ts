@@ -26,6 +26,32 @@ describe("UsageDO", () => {
 		expect(await usage.events(day)).toBe(125);
 	});
 
+	it("counts recorded sessions toward each experiment arm's day, each once, up to its share", async () => {
+		const usage = objectUsage(env.USAGE, project());
+		const day = utcDay(HOUR);
+		const entry = (arm: string, session: number) => `hero\u0000${arm}\u0000s${session}`;
+		const first = Array.from({ length: 3 }, (_, i) => entry("test", i));
+		expect(await usage.addArms?.(day, [...first, entry("control", 0)], 3)).toEqual([
+			"hero\u0000test",
+		]);
+		// The same sessions again are counted once; past its share none more is kept.
+		expect(await usage.addArms?.(day, [...first, entry("test", 9)], 3)).toEqual(["hero\u0000test"]);
+		expect(await usage.addArms?.(day, [entry("control", 1), entry("control", 1)], 3)).toEqual([
+			"hero\u0000test",
+		]);
+		expect(await usage.addArms?.(day, [entry("control", 2)], 3)).toEqual([
+			"hero\u0000control",
+			"hero\u0000test",
+		]);
+		// Past its share none was kept: four would fill a share of four.
+		expect(await usage.addArms?.(day, [], 4)).toEqual([]);
+		// The day says them, at the deployment's share: three are not 20.
+		expect((await usage.day(day)).arms_full).toBeUndefined();
+		// The next day starts again, and the day before it goes.
+		expect(await usage.addArms?.("2026-10-18", [entry("test", 0)], 1)).toEqual(["hero\u0000test"]);
+		expect(await usage.addArms?.(day, [], 3)).toEqual([]);
+	});
+
 	it("adds each batch's rows to its day in bytes, and says them with the day's total", async () => {
 		const usage = objectUsage(env.USAGE, project());
 		const day = utcDay(HOUR);

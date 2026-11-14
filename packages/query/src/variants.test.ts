@@ -123,6 +123,15 @@ const EVENTS: Made[] = [
 		session: "g1",
 		properties: called("test"),
 	},
+	// h: test, exposed late in a session whose recording had stopped before it.
+	{ person: "h", event: "$pageview", at: "2020-01-13 09:00:00", session: "h1" },
+	{
+		person: "h",
+		event: "$feature_flag_called",
+		at: "2020-01-13 11:00:00",
+		session: "h1",
+		properties: called("test"),
+	},
 ];
 
 const TEST = '{"hero":"test"}';
@@ -207,6 +216,7 @@ const BLOCKS: Block[] = [
 		exposures: TEST,
 	},
 	{ session: "f1", block: "x6", first: "2020-01-12 13:00:00", last: "2020-01-12 13:05:00" },
+	{ session: "h1", block: "x7", first: "2020-01-13 08:59:00", last: "2020-01-13 09:30:00" },
 ];
 
 const iso = (at: string) => at;
@@ -440,7 +450,8 @@ describe.skipIf(!hasDuckDb())("a variant's recordings and heatmap, in DuckDB", (
 				row.duration,
 			]),
 		).toEqual([
-			// Newest first. Not a0, ended before a's exposure; not d1, a bot's; not f1, in both.
+			// Newest first. Not a0, ended before a's exposure, nor h1, its recording stopped before
+			// h's; not d1, a bot's; not f1, in both.
 			["b1", false, false, true, 240],
 			["a1", true, true, false, 420],
 		]);
@@ -461,8 +472,8 @@ describe.skipIf(!hasDuckDb())("a variant's recordings and heatmap, in DuckDB", (
 	});
 
 	it("counts each variant's exposed sessions: a heatmap's per 1,000 is of these", async () => {
-		// a1, b1 and g1 for test (a0 came before a's exposure, d1 is a bot's); c1 for control.
-		expect((await run("test's sessions")).map((row) => Number(row.sessions))).toEqual([3]);
+		// a1, b1, g1 and h1 for test (a0 came before a's exposure, d1 is a bot's); c1 for control.
+		expect((await run("test's sessions")).map((row) => Number(row.sessions))).toEqual([4]);
 		expect((await run("control's sessions")).map((row) => Number(row.sessions))).toEqual([1]);
 	});
 

@@ -63,6 +63,7 @@ export { DAILY_SHARES, dailyQuotaFor, DEFAULT_DAILY_EVENT_QUOTA, FLOOR_BUDGET } 
 
 export type { HeatmapRow } from "./heatmap.ts";
 export {
+	ARM_SEPARATOR,
 	armsOf,
 	EXPOSURE_COOKIELESS,
 	EXPOSURE_MORE,
@@ -70,6 +71,8 @@ export {
 	EXPOSURE_SPECS,
 	EXPOSURES_MAX_BYTES,
 	exposuresOf,
+	RECORDINGS_PER_ARM,
+	recordingArms,
 } from "./exposures.ts";
 export { HEATMAP_SCALE_FACTOR, HEATMAPS_SCHEMA, HEATMAPS_TABLE } from "./heatmap.ts";
 export type {

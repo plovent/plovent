@@ -695,3 +695,63 @@ describe("what capture left out as bots', in the day's quota and the audit", () 
 		]);
 	});
 });
+
+describe("each experiment arm's day of recordings (API.md §5.8)", () => {
+	const entry = (arm: string, session: number) => `hero\u0000${arm}\u0000s${session}`;
+	const recorded = (arms: string[]) => ({
+		events: 0,
+		bytes_in: 0,
+		do_touches: 0,
+		recording_blocks: arms.length,
+		recording_arms: arms,
+	});
+
+	it("adds the sessions to their arms' day, and says the arms that have theirs on each tenant", async () => {
+		const { store, tenants, meter, settle, advance } = setup();
+		meter.record(
+			"p",
+			recorded([...Array.from({ length: 20 }, (_, i) => entry("b", i)), entry("control", 0)]),
+		);
+		await settle();
+		expect(store.calls).toContain(`addArms ${utcDay(DAY)} 21`);
+		expect((await tenants.byToken("phc_p"))?.recording_arms_full).toEqual(["hero\u0000b"]);
+		// An arm known full is sent no more; another's sessions still are.
+		advance(FLUSH_MS);
+		meter.record("p", recorded([entry("b", 99), entry("control", 1)]));
+		await settle();
+		expect(store.calls.at(-1)).toBe(`addArms ${utcDay(DAY)} 1`);
+	});
+
+	it("hears the full arms from the object where it adds none, and none on a day without", async () => {
+		const { store, tenants, settle } = setup();
+		await store.addArms(
+			utcDay(DAY),
+			Array.from({ length: 20 }, (_, i) => entry("b", i)),
+			20,
+		);
+		await tenants.byToken("phc_p");
+		await settle();
+		expect((await tenants.byToken("phc_p"))?.recording_arms_full).toEqual(["hero\u0000b"]);
+		const other = setup();
+		expect((await other.tenants.byToken("phc_p"))?.recording_arms_full).toBeUndefined();
+	});
+
+	it("keeps an add that failed to send again", async () => {
+		const { store, meter, settle, advance } = setup();
+		const adding = store.addArms.bind(store);
+		store.addArms = async () => {
+			throw new Error("the object is down");
+		};
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		meter.record("p", recorded([entry("b", 0)]));
+		await settle();
+		store.addArms = adding;
+		advance(FLUSH_MS);
+		meter.record("p", recorded([entry("b", 1)]));
+		await settle();
+		expect([...(store.arms.get(utcDay(DAY))?.get("hero\u0000b") ?? [])].sort()).toEqual([
+			"s0",
+			"s1",
+		]);
+	});
+});

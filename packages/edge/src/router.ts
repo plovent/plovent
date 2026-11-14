@@ -40,6 +40,7 @@ import {
 	readFlagsRequest,
 	requestPropertiesOf,
 	runtimeOf,
+	type StoredFlag,
 } from "@plovent/flags/portable";
 import {
 	type BotFilter,
@@ -59,7 +60,7 @@ import {
 	type TenantQuota,
 	type TenantResolver,
 } from "@plovent/ingest";
-import type { IngestionWarning } from "@plovent/schema";
+import { ARM_SEPARATOR, type IngestionWarning, RECORDINGS_PER_ARM } from "@plovent/schema";
 import {
 	AI_LIMITS,
 	ANALYTICS_LIMITS,
@@ -1172,6 +1173,12 @@ interface Published {
 	suppressionRules: Record<string, unknown>[];
 	/** The project's replay settings, which its `sessionRecording` block is built from. */
 	replay: ReplayTeamSettings;
+	/**
+	 * Each running experiment's flag and its variants' keys, by flag: the arms
+	 * remote config asks the recorder to record past the sample rate until
+	 * each has its day's recordings (API.md §5.8).
+	 */
+	experimentArms: Record<string, string[]>;
 	/** The project's `capture_performance_opt_in`. */
 	capturePerformance: boolean;
 	/** The project's `consent_required` and `consent_required_unknown_country` (API.md §5.46). */
@@ -1188,6 +1195,7 @@ const NOTHING_PUBLISHED: Published = {
 	autocaptureOptOut: false,
 	suppressionRules: [],
 	replay: {},
+	experimentArms: {},
 	capturePerformance: false,
 	// Consent's defaults: the default countries, and an unknown country asked.
 	consentRequired: null,
@@ -1218,6 +1226,7 @@ async function publishedOf(
 		autocaptureOptOut: definitions.autocaptureOptOut === true,
 		// As the API checked them (API.md §5.16).
 		replay: (definitions.sessionReplay ?? {}) as ReplayTeamSettings,
+		experimentArms: experimentArmsOf(definitions.flags),
 		capturePerformance: definitions.capturePerformance === true,
 		consentRequired: definitions.consentRequired ?? null,
 		consentRequiredUnknownCountry: definitions.consentRequiredUnknownCountry !== false,
@@ -1699,6 +1708,45 @@ function badCountry(request: Request): Response {
 }
 
 /**
+ * Each active flag's running experiment rules' variants, by flag: a person's,
+ * not a group's, whose sessions are no one's; a paused one's none.
+ */
+export function experimentArmsOf(flags: readonly StoredFlag[]): Record<string, string[]> {
+	const arms: Record<string, string[]> = {};
+	for (const flag of flags) {
+		if (!flag.active || flag.deleted || flag.filters.aggregation_group_type_index !== undefined) {
+			continue;
+		}
+		for (const rule of flag.filters.rules) {
+			if (rule.rule_type !== "experiment" || rule.paused) continue;
+			const keys = rule.variants.map((variant) => variant.key);
+			arms[flag.key] = [...new Set([...(arms[flag.key] ?? []), ...keys])];
+		}
+	}
+	return arms;
+}
+
+/**
+ * The arms whose sessions the recorder records past the sample rate (API.md
+ * §5.8): every running experiment's, less those with today's
+ * `RECORDINGS_PER_ARM` already; none past the project's budget, where it
+ * keeps only some visitors, so the floor never adds what the budget holds back.
+ */
+function shortArms(
+	tenant: { sample?: number; recording_arms_full?: readonly string[] },
+	published: Pick<Published, "experimentArms">,
+): Record<string, string[]> | null {
+	if ((tenant.sample ?? 1) > 1) return null;
+	const full = new Set(tenant.recording_arms_full ?? []);
+	const short: Record<string, string[]> = {};
+	for (const [flag, variants] of Object.entries(published.experimentArms)) {
+		const left = variants.filter((variant) => !full.has(`${flag}${ARM_SEPARATOR}${variant}`));
+		if (left.length > 0) short[flag] = left;
+	}
+	return Object.keys(short).length > 0 ? short : null;
+}
+
+/**
  * What remote config says of a project: its flags and surveys, whether it
  * records and how, its heatmaps and dead clicks, whether it autocaptures,
  * and whether a visitor from `country` is asked for consent (API.md §5.46):
@@ -1708,6 +1756,8 @@ function badCountry(request: Request): Response {
 function configFor(
 	tenant: {
 		session_recording?: { console_logs: boolean } | null;
+		sample?: number;
+		recording_arms_full?: readonly string[];
 		heatmaps_opt_in?: boolean;
 		capture_dead_clicks?: boolean;
 		quota?: TenantQuota | null;
@@ -1725,7 +1775,11 @@ function configFor(
 		hasFeatureFlags: published.hasFeatureFlags,
 		surveys: published.surveys,
 		sessionRecording: recording
-			? sessionRecordingConfig(recording.console_logs, published.replay)
+			? withArmFloor(
+					sessionRecordingConfig(recording.console_logs, published.replay),
+					tenant,
+					published,
+				)
 			: false,
 		capturePerformance: capturePerformanceConfig(published.capturePerformance),
 		// Only where the points can be kept: the heatmaps table bound.
@@ -1747,6 +1801,20 @@ function configFor(
 			),
 		},
 	};
+}
+
+/**
+ * A `sessionRecording` block with Plovent's `experimentArms`, which
+ * posthog-js does not read: `{perDay, short}`, the arms still short of their
+ * day's recordings, by flag. Absent where none is.
+ */
+function withArmFloor<T extends object>(
+	block: T,
+	tenant: { sample?: number; recording_arms_full?: readonly string[] },
+	published: Pick<Published, "experimentArms">,
+): T & { experimentArms?: { perDay: number; short: Record<string, string[]> } } {
+	const short = shortArms(tenant, published);
+	return short ? { ...block, experimentArms: { perDay: RECORDINGS_PER_ARM, short } } : block;
 }
 
 /** A project's client suppression rules, where the deployment tracks errors. */

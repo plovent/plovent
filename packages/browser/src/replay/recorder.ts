@@ -687,6 +687,7 @@ export class SessionRecorder implements Recorder {
 						(reason, payload) => this._reportStarted(reason, payload),
 						() => this._onTriggerActivated(),
 						() => this._config,
+						() => this._variantKeys(),
 					);
 
 		// Let the strategy configure itself

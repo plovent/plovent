@@ -201,6 +201,43 @@ describe("sampling", () => {
 		expect(sent).toHaveLength(1);
 	});
 
+	it("records a session sampled out where its visitor is in an arm short of its day's recordings, and no other", async () => {
+		const flagsIn = (variantKey: string) => ({
+			name: "featureFlags",
+			onFeatureFlags: () => ({ dispose: () => {} }),
+			getAllFeatureFlags: () => [
+				{ key: "hero", value: { slot: "hero" }, enabled: true, variant: undefined, variantKey },
+			],
+		});
+		const shortArms = { hero: ["b"] };
+		const kept = setup(
+			{ sampleRate: 0, shortArms },
+			{ client: { extensions: { featureFlags: flagsIn("b") } } },
+		);
+		expect(kept.recorder.status).toBe("sampled");
+		expect(kept.values.sampled).toBe("session-1");
+		kept.rrweb.emit(click());
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(kept.sent).toHaveLength(1);
+		expect(kept.sent[0]?.events[0]?.properties.$snapshot_data).toContainEqual(
+			expect.objectContaining({
+				type: 5,
+				data: expect.objectContaining({
+					tag: "$recording_started",
+					payload: { reason: "experiment_arm" },
+				}),
+			}),
+		);
+		// The control has had its day's: left out, as the rate says.
+		const left = setup(
+			{ sampleRate: 0, shortArms },
+			{ client: { extensions: { featureFlags: flagsIn("control") } } },
+		);
+		expect(left.recorder.status).toBe("disabled");
+		// No flags, no arm.
+		expect(setup({ sampleRate: 0, shortArms }).recorder.status).toBe("disabled");
+	});
+
 	it("records a session sampled out once sampling is overridden", async () => {
 		const { recorder, rrweb, sent } = setup({ sampleRate: 0 });
 		recorder.overrideSampling();
@@ -440,5 +477,26 @@ describe("stopping", () => {
 		recorder.discard();
 		await vi.advanceTimersByTimeAsync(10_000);
 		expect(sent).toEqual([]);
+	});
+});
+
+describe("remote config's experiment arms (API.md §5.8)", () => {
+	it("reads the arms short of their day's recordings, and none over an integrator's own rate", async () => {
+		const { resolveReplayConfig } = await import("../../src/replay/config.ts");
+		const logger = { warn: () => {}, error: () => {}, info: () => {} } as never;
+		const block = {
+			endpoint: "/s/",
+			sampleRate: "0.1",
+			experimentArms: { perDay: 20, short: { hero: ["b", 3], bad: "x", none: [] } },
+		};
+		expect((resolveReplayConfig(block, {}, logger) as ReplayConfig).shortArms).toEqual({
+			hero: ["b"],
+		});
+		expect(
+			(resolveReplayConfig(block, { sampleRate: 0.5 }, logger) as ReplayConfig).shortArms,
+		).toEqual({});
+		expect(
+			(resolveReplayConfig({ endpoint: "/s/" }, {}, logger) as ReplayConfig).shortArms,
+		).toEqual({});
 	});
 });

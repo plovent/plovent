@@ -68,6 +68,8 @@ export interface StoredRecordings {
 	events: number;
 	/** Their bytes as written, gzipped, times the months they are kept: what R2 bills them for. */
 	byteMonths: number;
+	/** Each session a block was written for, with the experiment arms its row names (`exposures`). */
+	sessions: Array<{ session_id: string; exposures: string | null }>;
 	/** Why the rest were not kept, as PostHog's consumer names it, with how many. */
 	dropped: Partial<Record<Extract<BlockOutcome, { kind: "dropped" }>["reason"], number>>;
 }
@@ -91,7 +93,13 @@ export async function storeRecordings(
 	ports: { store: RecordingStore; rows: RecordingRowSink; console?: ConsoleLogSink },
 ): Promise<StoredRecordings> {
 	const { projectId, settings } = input;
-	const result: StoredRecordings = { blocks: 0, events: 0, byteMonths: 0, dropped: {} };
+	const result: StoredRecordings = {
+		blocks: 0,
+		events: 0,
+		byteMonths: 0,
+		sessions: [],
+		dropped: {},
+	};
 	const rows: RecordingRow[] = [];
 	const lines: ConsoleLogRow[] = [];
 
@@ -163,6 +171,7 @@ export async function storeRecordings(
 			});
 			result.blocks += 1;
 			result.events += summary.event_count;
+			result.sessions.push({ session_id: session.sessionId, exposures: session.exposures ?? null });
 		}),
 	);
 	if (lines.length > 0 && ports.console) await ports.console.emit(lines);

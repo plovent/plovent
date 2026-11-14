@@ -73,10 +73,12 @@ import {
 	type UsageRecord,
 } from "@plovent/ingest";
 import {
+	ARM_SEPARATOR,
 	dailyQuotaFor,
 	objectSql,
 	PRICING,
 	USD_PER_MILLION_EVENTS,
+	RECORDINGS_PER_ARM,
 	USD_PER_MILLION_RECORDING_BLOCKS,
 } from "@plovent/schema";
 import { retryable } from "cloudflare:durable-objects";
@@ -94,6 +96,17 @@ export const DEFAULT_MONTHLY_BUDGET = 100;
 
 /** The shares of a budget the hourly check tells of, in percent. */
 export const BUDGET_MARKS = [50, 80, 100] as const;
+
+/**
+ * The most arm entries an isolate holds for a project's day, and an add
+ * takes: an arm needs `RECORDINGS_PER_ARM` sessions, so a few hundred cover
+ * every running experiment's arms, and no flood of sessions grows either.
+ */
+export const MAX_ARM_ENTRIES = 500;
+
+/** The UTC day before one, `YYYY-MM-DD`. */
+const dayBefore = (day: string): string =>
+	new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 
 /** How often, at most, an isolate adds what it counted to a project's object. */
 export const FLUSH_MS = 10_000;
@@ -176,6 +189,13 @@ export interface UsageStore {
 	events(day: string): Promise<number>;
 	/** A UTC day's events taken, and the one visitor in how many it keeps. */
 	day(day: string): Promise<DayTotal>;
+	/**
+	 * Counts recorded sessions toward their experiment arms' UTC day (API.md
+	 * §5.8): each `<flag>\0<variant>\0<session>`, kept while its arm has
+	 * fewer than `perArm` that day. The arms, `<flag>\0<variant>`, that have
+	 * them all, after.
+	 */
+	addArms?(day: string, entries: readonly string[], perArm: number): Promise<string[]>;
 	/**
 	 * Keeps one visitor in at least `n` for the rest of a UTC day: never fewer
 	 * than it kept, so a visitor left out is left out until the day turns.
@@ -315,6 +335,8 @@ export interface DayTotal {
 	budget?: number | null;
 	/** The day's rows, in bytes as sent to the stream: what the quota's bytes hold. */
 	bytes?: number;
+	/** The experiment arms that have had their day's recordings (`addArms`); absent for none. */
+	arms_full?: string[];
 }
 
 /** What a project kept besides events, which its budget counts (API.md §3.10). */
@@ -374,6 +396,12 @@ CREATE TABLE IF NOT EXISTS bot_days (
 	reason TEXT NOT NULL,
 	events INTEGER NOT NULL,
 	PRIMARY KEY (day, verdict, reason)
+);
+CREATE TABLE IF NOT EXISTS recording_arms (
+	day TEXT NOT NULL,
+	arm TEXT NOT NULL,
+	session TEXT NOT NULL,
+	PRIMARY KEY (day, arm, session)
 );
 CREATE TABLE IF NOT EXISTS bot_samples (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -747,7 +775,50 @@ export class UsageDO<Env = unknown> extends DurableObject<Env> {
 			events: await this.events(day),
 			...heldOf(this.sampledOf(day)),
 			...this.bytesOf(day),
+			...this.armsOf(day),
 		};
+	}
+
+	/** The arms that have had their day's recordings: as many as `RECORDINGS_PER_ARM` or more. */
+	private armsOf(day: string, perArm = RECORDINGS_PER_ARM): { arms_full?: string[] } {
+		const full = this.sql
+			.exec<{ arm: string }>(
+				"SELECT arm FROM recording_arms WHERE day = ? GROUP BY arm HAVING count(*) >= ? ORDER BY arm",
+				day,
+				perArm,
+			)
+			.toArray()
+			.map((row) => row.arm);
+		return full.length > 0 ? { arms_full: full } : {};
+	}
+
+	async addArms(day: string, entries: readonly string[], perArm: number): Promise<string[]> {
+		const sql = this.sql;
+		this.ctx.storage.transactionSync(() => {
+			// Yesterday's are kept, as a day turns at different times in different isolates.
+			sql.exec("DELETE FROM recording_arms WHERE day < ?", dayBefore(day));
+			for (const entry of entries.slice(0, MAX_ARM_ENTRIES)) {
+				const cut = entry.lastIndexOf(ARM_SEPARATOR);
+				if (cut <= 0) continue;
+				const arm = entry.slice(0, cut);
+				const session = entry.slice(cut + 1);
+				const had = sql
+					.exec<{ n: number }>(
+						"SELECT count(*) AS n FROM recording_arms WHERE day = ? AND arm = ?",
+						day,
+						arm,
+					)
+					.one().n;
+				if (had >= perArm) continue;
+				sql.exec(
+					"INSERT OR IGNORE INTO recording_arms (day, arm, session) VALUES (?, ?, ?)",
+					day,
+					arm,
+					session,
+				);
+			}
+		});
+		return this.armsOf(day, perArm).arms_full ?? [];
 	}
 
 	async sample(day: string, n: number, budget?: number | null): Promise<number> {
@@ -866,6 +937,7 @@ export function objectUsage(
 		addEvents: (day, events, spend, sampledOut, bots, bytes) =>
 			stub().addEvents(day, events, spend, sampledOut, bots, bytes),
 		day: (day) => stub().day(day),
+		addArms: (day, entries, perArm) => stub().addArms(day, entries, perArm),
 		sample: (day, n, budget) => stub().sample(day, n, budget),
 		events: (day) => stub().events(day),
 		spending: (month, from) => stub().spending(month, from),
@@ -918,7 +990,37 @@ export class MemoryUsageStore implements UsageStore {
 
 	async day(day: string): Promise<DayTotal> {
 		this.calls.push(`day ${day}`);
-		return { events: this.taken(day), ...this.held(day), ...this.bytesOf(day) };
+		const full = this.fullArms(day, RECORDINGS_PER_ARM);
+		return {
+			events: this.taken(day),
+			...this.held(day),
+			...this.bytesOf(day),
+			...(full.length > 0 ? { arms_full: full } : {}),
+		};
+	}
+
+	/** Each day's arms' recorded sessions, by `<flag>\0<variant>`. */
+	readonly arms = new Map<string, Map<string, Set<string>>>();
+
+	private fullArms(day: string, perArm: number): string[] {
+		return [...(this.arms.get(day) ?? new Map<string, Set<string>>())]
+			.filter(([, sessions]) => sessions.size >= perArm)
+			.map(([arm]) => arm)
+			.sort();
+	}
+
+	async addArms(day: string, entries: readonly string[], perArm: number): Promise<string[]> {
+		this.calls.push(`addArms ${day} ${entries.length}`);
+		const arms = this.arms.get(day) ?? new Map<string, Set<string>>();
+		this.arms.set(day, arms);
+		for (const entry of entries.slice(0, MAX_ARM_ENTRIES)) {
+			const cut = entry.lastIndexOf(ARM_SEPARATOR);
+			if (cut <= 0) continue;
+			const sessions = arms.get(entry.slice(0, cut)) ?? new Set<string>();
+			arms.set(entry.slice(0, cut), sessions);
+			if (sessions.size < perArm) sessions.add(entry.slice(cut + 1));
+		}
+		return this.fullArms(day, perArm);
 	}
 
 	private bytesOf(day: string): { bytes?: number } {
@@ -1228,6 +1330,10 @@ interface Day {
 	botsDropped: number;
 	/** One visitor in how many the project keeps today, as the object last said: 1 for all. */
 	sample: number;
+	/** Recorded sessions by arm counted here and not yet added (`<flag>\0<variant>\0<session>`). */
+	arms: Set<string>;
+	/** The arms the object last said have had their day's recordings. */
+	armsFull: Set<string>;
 	/** The budget the hourly check held today to, as the object last said; absent before. */
 	budget?: number | null;
 	/** When this isolate last began adding to the object, epoch ms. */
@@ -1283,6 +1389,8 @@ export class DailyQuotas {
 			botSamples: [],
 			botsDropped: 0,
 			sample: 1,
+			arms: new Set(),
+			armsFull: new Set(),
 			flushedAt: 0,
 			askedAt: 0,
 			busy: false,
@@ -1312,6 +1420,7 @@ export class DailyQuotas {
 		return {
 			record: (project: string, usage: UsageRecord) => {
 				const blocks = usage.recording_blocks ?? 0;
+				const arms = usage.recording_arms ?? [];
 				const byteMonths = usage.recording_byte_months ?? 0;
 				const ai = usage.ai_usd ?? 0;
 				const dropped = usage.sampled_out ?? 0;
@@ -1323,11 +1432,18 @@ export class DailyQuotas {
 					byteMonths <= 0 &&
 					ai <= 0 &&
 					dropped <= 0 &&
-					!tallied
+					!tallied &&
+					arms.length === 0
 				) {
 					return;
 				}
 				const day = this.dayOf(project);
+				// Only an arm still short of its day's recordings, and only so many at once.
+				for (const entry of arms) {
+					if (day.arms.size >= MAX_ARM_ENTRIES) break;
+					if (!day.armsFull.has(entry.slice(0, entry.lastIndexOf(ARM_SEPARATOR))))
+						day.arms.add(entry);
+				}
 				if (bots) addTally(day, bots);
 				day.pending += Math.max(0, usage.events);
 				day.bytes += Math.max(0, usage.row_bytes ?? 0);
@@ -1348,6 +1464,8 @@ export class DailyQuotas {
 		const dropped = day.dropped;
 		const spent = day.spend;
 		const bots = tallyOf(day);
+		const arms = [...day.arms];
+		day.arms = new Set();
 		day.pending = 0;
 		day.bytes = 0;
 		day.dropped = 0;
@@ -1381,6 +1499,9 @@ export class DailyQuotas {
 			day.total = total.events;
 			if (total.bytes !== undefined) day.totalBytes = total.bytes;
 			day.sample = total.sample;
+			if (arms.length > 0 && store.addArms) {
+				day.armsFull = new Set(await store.addArms(day.day, arms, RECORDINGS_PER_ARM));
+			}
 			if (total.budget !== undefined) day.budget = total.budget;
 		} catch (error) {
 			// Counted again with the next: a call that failed added nothing.
@@ -1391,6 +1512,7 @@ export class DailyQuotas {
 			day.spend.byte_months += spent.byte_months;
 			day.spend.ai_usd += spent.ai_usd;
 			if (bots) addTally(day, bots);
+			for (const entry of arms) day.arms.add(entry);
 			console.error("usage not counted", error instanceof Error ? error.message : "error");
 		} finally {
 			day.busy = false;
@@ -1408,6 +1530,7 @@ export class DailyQuotas {
 			if (total.bytes !== undefined) day.totalBytes = Math.max(day.totalBytes ?? 0, total.bytes);
 			day.sample = Math.max(day.sample, total.sample);
 			if (total.budget !== undefined) day.budget = total.budget;
+			day.armsFull = new Set(total.arms_full ?? []);
 		} catch (error) {
 			console.error("usage not read", error instanceof Error ? error.message : "error");
 		} finally {
@@ -1436,8 +1559,12 @@ export class DailyQuotas {
 				const heard = Math.max(day.flushedAt, day.askedAt);
 				const old = this.now() - heard >= (this.options.flushMs ?? FLUSH_MS);
 				if ((day.total === null || old) && !day.busy) waitUntil(this.ask(tenant.project_id, day));
-				// Past its budget, one visitor in how many it keeps (API.md §3.10).
-				const sampled = day.sample > 1 ? { sample: day.sample } : {};
+				// Past its budget, one visitor in how many it keeps (API.md §3.10); and
+				// the experiment arms that have had their day's recordings (§5.8).
+				const sampled = {
+					...(day.sample > 1 ? { sample: day.sample } : {}),
+					...(day.armsFull.size > 0 ? { recording_arms_full: [...day.armsFull] } : {}),
+				};
 				const quota = this.quotaOf(tenant, day.budget);
 				if (quota === null) return { ...tenant, ...sampled, quota: null };
 				// Taken, not only stored: a visitor sampled out, or a bot left out, cost a Worker too.

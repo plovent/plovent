@@ -120,3 +120,34 @@ export function exposuresOf(properties: Readonly<Record<string, unknown>>): stri
 	for (const [flag, variant] of kept) object[flag] = variant;
 	return JSON.stringify(object);
 }
+
+/**
+ * Recordings a day each experiment arm is recorded for, at least, whatever
+ * its weight (API.md §5.8): its sessions are recorded past the project's
+ * sample rate until it has this many that UTC day.
+ */
+export const RECORDINGS_PER_ARM = 20;
+
+/** Between an arm's flag and variant, and a session after them, in a counted arm. */
+export const ARM_SEPARATOR = "\u0000";
+
+/**
+ * The arms a recording's block was taken in, `<flag>\0<variant>`, from its
+ * `exposures`: none for a cookieless visitor's, whom an experiment holds in
+ * its control unless it splits them by visit day.
+ */
+export function recordingArms(exposures: string | null | undefined): string[] {
+	if (!exposures) return [];
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(exposures);
+	} catch {
+		return [];
+	}
+	if (!isObject(parsed) || parsed[EXPOSURE_COOKIELESS] === true) return [];
+	return Object.entries(parsed).flatMap(([flag, variant]) =>
+		flag.startsWith("$") || typeof variant !== "string"
+			? []
+			: [`${flag}${ARM_SEPARATOR}${variant}`],
+	);
+}

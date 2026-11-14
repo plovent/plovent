@@ -6,6 +6,7 @@
  */
 
 import { type IngestDeps, keepsVisitor, personIdFor } from "@plovent/ingest";
+import { ARM_SEPARATOR, recordingArms } from "@plovent/schema";
 import {
 	type ConsoleLogSink,
 	RecordingRequestError,
@@ -98,14 +99,19 @@ export async function handleRecordings(
 			console.error("recordings not stored", error);
 			return errorResponse(request, 503, "transient error, please retry");
 		}
-		// Counted toward the project's monthly budget (API.md §3.10).
+		// Counted toward the project's monthly budget (API.md §3.10), and each
+		// session toward its experiment arms' day of recordings (§5.8).
 		if (stored.blocks > 0) {
+			const arms = stored.sessions.flatMap((one) =>
+				recordingArms(one.exposures).map((arm) => `${arm}${ARM_SEPARATOR}${one.session_id}`),
+			);
 			deps.meter.record(tenant.project_id, {
 				events: 0,
 				bytes_in: 0,
 				do_touches: 0,
 				recording_blocks: stored.blocks,
 				recording_byte_months: stored.byteMonths,
+				...(arms.length > 0 ? { recording_arms: arms } : {}),
 			});
 		}
 		return captureOk(request);

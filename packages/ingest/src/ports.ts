@@ -86,6 +86,13 @@ export interface Tenant {
 	 */
 	sample?: number;
 	/**
+	 * The experiment arms, `<flag>\u0000<variant>`, that have had today's
+	 * `RECORDINGS_PER_ARM` recordings (UTC; API.md §5.8): remote config asks
+	 * the recorder for recordings of the rest. Absent for none full, or where
+	 * the host does not count.
+	 */
+	recording_arms_full?: readonly string[];
+	/**
 	 * The requests a minute the project's capture, flags and replay take in
 	 * each Cloudflare location (API.md §3.10), and from each client address:
 	 * false for no limit; absent for the deployment's.
@@ -341,6 +348,13 @@ export interface UsageRecord {
 	row_bytes?: number;
 	/** A recording's blocks written (API.md §3.10). */
 	recording_blocks?: number;
+	/**
+	 * The experiment arms the blocks were recorded in, each
+	 * `<flag>\u0000<variant>\u0000<session>` (`recordingArms`): the sessions
+	 * an arm's day of recordings counts, up to `RECORDINGS_PER_ARM` (API.md
+	 * §5.8).
+	 */
+	recording_arms?: readonly string[];
 	/** Their bytes as written times the months they are kept: what R2 bills them for. */
 	recording_byte_months?: number;
 	/** What AI evaluations' model calls cost the deployment, in US dollars: none on a project's own key. */

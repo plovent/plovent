@@ -165,7 +165,8 @@ export type StartReason =
 	| "linked_flag_matched"
 	| "linked_flag_overridden"
 	| "url_trigger_matched"
-	| "event_trigger_matched";
+	| "event_trigger_matched"
+	| "experiment_arm";
 
 /** What `startRecording` overrides, as posthog-js's `startSessionRecording` does. */
 export interface RecordingOverrides {
@@ -221,6 +222,18 @@ export type SessionRecordingStatus =
 	| "paused"
 	| "rrweb_error";
 
+/** Remote config's `experimentArms.short`: variant keys by flag, anything else none. */
+function shortArmsOf(value: unknown): Record<string, readonly string[]> {
+	const short = isRecord(value) && isRecord(value.short) ? value.short : {};
+	const arms: Record<string, readonly string[]> = {};
+	for (const [flag, variants] of Object.entries(short)) {
+		if (!Array.isArray(variants)) continue;
+		const keys = variants.filter((variant): variant is string => typeof variant === "string");
+		if (keys.length > 0) arms[flag] = keys;
+	}
+	return arms;
+}
+
 /** What a recording follows, once the project records. */
 export interface ReplayConfig {
 	/** The path under `apiHost` recordings are sent to. */
@@ -228,6 +241,12 @@ export interface ReplayConfig {
 	readonly consoleLogs: boolean;
 	/** The share of sessions to record, or null for all of them. */
 	readonly sampleRate: number | null;
+	/**
+	 * Plovent's `experimentArms.short`: the experiment arms, variant keys by
+	 * flag, still short of their day's recordings, whose sessions are
+	 * recorded past `sampleRate` (API.md §5.8). Empty for none.
+	 */
+	readonly shortArms?: Readonly<Record<string, readonly string[]>>;
 	readonly minimumDurationMs: number | null;
 	readonly maskAllInputs: boolean;
 	readonly maskTextSelector: string | undefined;
@@ -407,6 +426,8 @@ export function resolveReplayConfig(
 		sampleRate:
 			sampleRateOf(options.sampleRate, "sessionReplay's sampleRate", logger) ??
 			sampleRateOf(block.sampleRate, "remote config sampleRate", logger),
+		// An integrator's own rate is theirs: no floor over it.
+		shortArms: options.sampleRate === undefined ? shortArmsOf(block.experimentArms) : {},
 		minimumDurationMs:
 			typeof minimumDuration === "number" && minimumDuration > 0 ? minimumDuration : null,
 		maskAllInputs: options.maskAllInputs ?? remoteMaskAllInputs ?? true,

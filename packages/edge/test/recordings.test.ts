@@ -582,3 +582,101 @@ describe("the scripts posthog-js loads from here", () => {
 		expect((await get("/static/1.435.6/lazy-recorder.js", "POST")).status).toBe(405);
 	});
 });
+
+/**
+ * Plovent's floor of recordings an experiment arm a day (API.md §5.8): each
+ * recorded session counted toward its arms, and remote config asking for the
+ * arms still short of their day's.
+ */
+describe("each experiment arm's day of recordings", () => {
+	it("counts each recorded session toward the arms its batches name, a cookieless visitor's none", async () => {
+		const { send } = setup();
+		const event = fresh();
+		(event.properties as Record<string, unknown>).$feature_variants = {
+			hero: "b",
+			pricing: "test",
+		};
+		expect((await send(gzipped([event]))).status).toBe(200);
+		expect(metered[0]?.[1].recording_arms).toEqual([
+			`hero\u0000b\u0000${SESSION}`,
+			`pricing\u0000test\u0000${SESSION}`,
+		]);
+		const cookieless = fresh();
+		Object.assign(cookieless.properties as Record<string, unknown>, {
+			$feature_variants: { hero: "b" },
+			$cookieless_mode: true,
+		});
+		expect((await send(gzipped([cookieless]))).status).toBe(200);
+		expect(metered[0]?.[1]).not.toHaveProperty("recording_arms");
+	});
+
+	const config = async (tenant: Partial<Tenant>, paused = false) => {
+		const flags = new MemoryFlagStore();
+		const empty = await definitionsOf(flags, "arms", NOW);
+		const hero = {
+			id: 1,
+			key: "hero",
+			active: true,
+			filters: {
+				version: 2,
+				return_type: "string",
+				default_value: null,
+				rules: [
+					{
+						id: "r1",
+						rule_type: "experiment",
+						experiment_id: 1,
+						paused,
+						targeting: { properties: [] },
+						rollout_percentage: 100,
+						on_rollout_miss: "continue",
+						variants: [
+							{ key: "control", value: "control", weight: 95 },
+							{ key: "b", value: "b", weight: 5 },
+						],
+					},
+				],
+			},
+		};
+		const groupFlag = {
+			...hero,
+			id: 2,
+			key: "accounts",
+			filters: { ...hero.filters, aggregation_group_type_index: 0 },
+		};
+		const port: FlagsPort = {
+			definitions: async () => ({ ...empty, flags: [hero, groupFlag] as never }),
+			person: async () => null,
+			timezone: "UTC",
+			geoip: {},
+		};
+		const response = await handleRequest(
+			new Request(`https://ingest.example.test/posthog/array/${TOKEN}/config`),
+			{
+				deps: deps(tenant),
+				recordings: { store: new MemoryRecordingStore(), rows: new MemoryRecordingSink() },
+				flags: () => port,
+			},
+		);
+		return ((await response.json()) as { sessionRecording: Record<string, unknown> })
+			.sessionRecording;
+	};
+
+	it("asks remote config for the running experiments' arms short of their day's, whatever their weights", async () => {
+		expect((await config({})).experimentArms).toEqual({
+			perDay: 20,
+			short: { hero: ["control", "b"] },
+		});
+		expect((await config({ recording_arms_full: ["hero\u0000control"] })).experimentArms).toEqual({
+			perDay: 20,
+			short: { hero: ["b"] },
+		});
+		// None once each has its day's, while it is paused, or past the budget, where only some are kept.
+		const none = [
+			await config({ recording_arms_full: ["hero\u0000control", "hero\u0000b"] }),
+			await config({}, true),
+			await config({ sample: 4 }),
+		];
+		for (const block of none) expect(block).not.toHaveProperty("experimentArms");
+	});
+});
