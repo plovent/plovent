@@ -97,6 +97,45 @@ export function exitPreview(request: Request): Response {
 	});
 }
 
+/**
+ * A link's opening answered: its token kept in the cookie where it shows
+ * something (or could not be checked yet, as on a cold isolate, the cookie
+ * checked again on each page), and a `303` to the same page without the
+ * query, so the token never stays in the address bar, the history, a
+ * `Referer` or an analytics event's `$current_url`. One redirect only: the
+ * page it lands on carries no token, so a browser that refuses the cookie
+ * is shown the page as its own, never sent round again. A token that shows
+ * nothing sets no cookie.
+ */
+export function openPreview(
+	request: Request,
+	token: string,
+	kept: { readonly expiresAt: number } | "unchecked" | undefined,
+	now: number,
+	timing?: string,
+): Response {
+	const headers = new Headers({
+		location: withoutPreview(request.url).href,
+		"cache-control": "private, no-store",
+		"x-robots-tag": "noindex",
+		// Not even the token's host is told where the link came from.
+		"referrer-policy": "no-referrer",
+	});
+	if (kept) {
+		headers.append(
+			"set-cookie",
+			previewCookie(
+				token,
+				request.url,
+				kept === "unchecked" ? now + PREVIEW_COOKIE_SECONDS * 1000 : kept.expiresAt,
+				now,
+			),
+		);
+	}
+	if (timing) headers.append("server-timing", timing);
+	return new Response(null, { status: 303, headers });
+}
+
 const ESCAPES: Readonly<Record<string, string>> = {
 	"&": "&amp;",
 	"<": "&lt;",

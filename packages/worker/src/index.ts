@@ -168,8 +168,8 @@ import {
 	PREVIEW_FEED_WAIT_MS,
 	type PreviewAsked,
 	previewAsked,
+	openPreview,
 	previewBar,
-	previewCookie,
 	previewHeaders,
 	withPreviewBar,
 } from "./preview.ts";
@@ -2754,6 +2754,17 @@ export async function handle(
 				preview = checked;
 				previewDone = "shown";
 			}
+			// A link's opening: its token kept in the cookie, and the page asked again without it, so
+			// the token stays out of the address bar, history, referrers and `$current_url`.
+			if (previewing.from === "link") {
+				return openPreview(
+					request,
+					previewing.token,
+					preview ?? (previewDone === "unchecked" ? "unchecked" : undefined),
+					Date.now(),
+					options.serverTiming === false ? undefined : `plovent;desc="preview ${previewDone}"`,
+				);
+			}
 		}
 	} catch {
 		// shown as the visitor's own, then
@@ -2943,12 +2954,6 @@ export async function handle(
 					previewBar(preview, request.url, scriptNonce(response) ?? options.nonce),
 				),
 			);
-			if (previewing && "from" in previewing && previewing.from === "link") {
-				response.headers.append(
-					"set-cookie",
-					previewCookie(previewing.token, request.url, preview.expiresAt, Date.now()),
-				);
-			}
 		} else if (
 			previewing &&
 			"from" in previewing &&

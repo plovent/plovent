@@ -162,6 +162,30 @@ const cookieOf = (response: Response) =>
 
 const HOUR = 3600_000;
 
+/**
+ * A link opened as a browser opens it: answered with a `303` to the page
+ * without its query, and the page then asked with the cookie it set (none,
+ * for a browser that refuses cookies, or a link that shows nothing).
+ */
+async function open(
+	link: string,
+	handler: (context: PageContext) => Response | Promise<Response>,
+	options: Parameters<typeof handle>[2],
+	{ cookie, refuseCookies = false }: { cookie?: string; refuseCookies?: boolean } = {},
+) {
+	const redirect = await handle(at(link, cookie), handler, options);
+	expect(redirect.status).toBe(303);
+	const kept = (cookieOf(redirect) ?? "").split(";")[0] ?? "";
+	const location = new URL(redirect.headers.get("location") ?? "");
+	const sent = [cookie, refuseCookies ? "" : kept].filter(Boolean).join("; ");
+	const page = await handle(
+		at(`${location.pathname}${location.search}`, sent || undefined),
+		handler,
+		options,
+	);
+	return { redirect, location, kept, page };
+}
+
 describe("a preview link", () => {
 	it("shows its variant over the visitor's own, written into the page, the bar and its headers", async () => {
 		const { options, project } = await deployment("pv-shown", [experiment(1, "hero", "control")]);
@@ -172,8 +196,25 @@ describe("a preview link", () => {
 			expiresAt: Date.now() + HOUR,
 		});
 		const { seen, handler } = site();
-		const response = await handle(at(linkTo("/pricing", token), visitor("ada")), handler, options);
+		const {
+			redirect,
+			location,
+			page: response,
+		} = await open(linkTo("/pricing?plan=team", token), handler, options, {
+			cookie: visitor("ada"),
+		});
+		// The link is answered at once, its token kept in the cookie, and the page asked again
+		// without it: never rendered with the token in its address, referrers or history.
+		expect(location.href).toBe("https://site.example.com/pricing?plan=team");
+		expect(redirect.headers.get("x-robots-tag")).toBe("noindex");
+		expect(redirect.headers.get("referrer-policy")).toBe("no-referrer");
+		expect(redirect.headers.get("cache-control")).toBe("private, no-store");
+		expect(timingOf(redirect)).toContain("preview shown");
+		const cookie = cookieOf(redirect);
+		expect(cookie).toContain(`${PREVIEW_COOKIE}=${encodeURIComponent(token)}`);
+		expect(cookie).toMatch(/Max-Age=3[56]\d\d; HttpOnly; SameSite=Lax; Secure$/u);
 		const html = await response.text();
+		expect(html).not.toContain(token);
 		// The handler renders the variant, though the visitor's own is the control.
 		expect(seen[0]?.variants).toEqual({ hero: "bold" });
 		expect(html).toContain("<main>hero=bold #1</main>");
@@ -188,13 +229,12 @@ describe("a preview link", () => {
 		expect((await seen[0]?.snapshot())?.preview?.hero?.value).toBe("bold-value");
 		// The bar, at the end of the body: the flag, the variant, the way out, and its hide button.
 		expect(html).toMatch(
-			/<\/main><dialog open id="plovent-preview" aria-label="Plovent preview">.*Previewing <code>hero<\/code> = <code>bold<\/code>.*<a href="\/pricing\?__plovent_preview=exit">Exit<\/a>.*<button type="submit" aria-label="Hide the preview bar">.*<\/dialog><\/body>/su,
+			/<\/main><dialog open id="plovent-preview" aria-label="Plovent preview">.*Previewing <code>hero<\/code> = <code>bold<\/code>.*<a href="\/pricing\?plan=team&amp;__plovent_preview=exit">Exit<\/a>.*<button type="submit" aria-label="Hide the preview bar">.*<\/dialog><\/body>/su,
 		);
 		expect(response.headers.get("x-robots-tag")).toBe("noindex");
 		expect(response.headers.get("cache-control")).toBe("private, no-store");
-		const cookie = cookieOf(response);
-		expect(cookie).toContain(`${PREVIEW_COOKIE}=${encodeURIComponent(token)}`);
-		expect(cookie).toMatch(/Max-Age=3[56]\d\d; HttpOnly; SameSite=Lax; Secure$/u);
+		// The cookie, once set, is not set again.
+		expect(cookieOf(response)).toBeUndefined();
 		expect(timingOf(response)).toContain("preview shown");
 	});
 
@@ -206,10 +246,9 @@ describe("a preview link", () => {
 			variant: "bold",
 			expiresAt: Date.now() + HOUR,
 		});
-		const { handler } = site();
-		const opened = await handle(at(linkTo("/", token)), handler, options);
-		await opened.text();
-		const cookie = (cookieOf(opened) ?? "").split(";")[0] ?? "";
+		const { seen, handler } = site();
+		const { kept: cookie, page: opened } = await open(linkTo("/", token), handler, options);
+		expect(await opened.text()).toContain("<main>hero=bold");
 		const next = await handle(at("/pricing", cookie), handler, options);
 		expect(await next.text()).toContain("<main>hero=bold");
 		expect(timingOf(next)).toContain("preview shown");
@@ -227,6 +266,12 @@ describe("a preview link", () => {
 		const after = await handle(at("/pricing?plan=team"), handler, options);
 		expect(await after.text()).toContain("<main>control");
 		expect(after.headers.get("x-robots-tag")).toBeNull();
+		// A browser that refuses the cookie is sent round once, and shown the page as its own.
+		const before = seen.length;
+		const refused = await open(linkTo("/", token), handler, options, { refuseCookies: true });
+		expect(refused.page.status).toBe(200);
+		expect(await refused.page.text()).toContain("<main>control");
+		expect(seen.length).toBe(before + 1);
 	});
 
 	it("is never served from the variant cache, nor kept in it", async () => {
@@ -258,7 +303,9 @@ describe("a preview link", () => {
 		}
 		expect(seen).toHaveLength(3);
 		// And a preview of a page no one was kept for leaves it unkept.
-		await (await handle(at(linkTo("/other", token), visitor("lin")), handler, options)).text();
+		await (
+			await open(linkTo("/other", token), handler, options, { cookie: visitor("lin") })
+		).page.text();
 		await settle();
 		const first = await handle(at("/other", visitor("ada")), handler, options);
 		expect(timingOf(first)).toContain("variant miss");
@@ -277,7 +324,7 @@ describe("a preview link", () => {
 			variant: "calm",
 			expiresAt: Date.now() + HOUR,
 		});
-		const response = await handle(at(linkTo("/", draft)), handler, options);
+		const { page: response } = await open(linkTo("/", draft), handler, options);
 		const html = await response.text();
 		expect(seen[0]?.variants).toEqual({ hero: "calm" });
 		expect(bootstrapOf(html)?.preview?.hero?.value).toBe("calm-value");
@@ -288,7 +335,7 @@ describe("a preview link", () => {
 			variant: "control",
 			expiresAt: Date.now() + HOUR,
 		});
-		const shown = await handle(at(linkTo("/", control)), handler, options);
+		const { page: shown } = await open(linkTo("/", control), handler, options);
 		expect(seen[1]?.variants).toEqual({});
 		expect(bootstrapOf(await shown.text())?.preview?.hero?.value).toBe("control-value");
 	});
@@ -306,7 +353,8 @@ describe("a preview link", () => {
 			expiresAt: Date.now() + HOUR,
 		});
 		const { seen, handler } = site();
-		const response = await handle(at(linkTo("/", token)), handler, options);
+		const { redirect, page: response } = await open(linkTo("/", token), handler, options);
+		expect(timingOf(redirect)).toContain("preview shown");
 		await response.text();
 		expect(feedAsked()).toBe(1);
 		expect(seen[0]?.variants).toEqual({ hero: "bold" });
@@ -366,7 +414,18 @@ describe("a preview link", () => {
 		];
 		for (const [token, said] of cases) {
 			const before = seen.length;
-			const response = await handle(at(linkTo("/", token), visitor("ada")), handler, options);
+			const {
+				redirect,
+				location,
+				page: response,
+			} = await open(linkTo("/", token), handler, options, {
+				cookie: visitor("ada"),
+			});
+			// Sent to the page without it all the same, with no cookie, and rendered once.
+			expect(location.search).toBe("");
+			expect(cookieOf(redirect), said).toBeUndefined();
+			expect(timingOf(redirect)).toContain(said);
+			expect(seen.length).toBe(before + 1);
 			const html = await response.text();
 			expect(seen[before]?.variants, said).toEqual({});
 			expect(html).toContain("<main>control");
@@ -374,7 +433,6 @@ describe("a preview link", () => {
 			expect(bootstrapOf(html)?.preview).toBeUndefined();
 			expect(response.headers.get("x-robots-tag")).toBeNull();
 			expect(cookieOf(response)).toBeUndefined();
-			expect(timingOf(response)).toContain(said);
 			// Kept in a cookie, it is forgotten.
 			const kept = await handle(
 				at("/", `${visitor("ada")}; ${PREVIEW_COOKIE}=${encodeURIComponent(token)}`),
@@ -401,7 +459,10 @@ describe("a preview link", () => {
 			expiresAt: Date.now() + HOUR,
 		});
 		const { seen, handler } = site();
-		const response = await handle(at(linkTo("/", token)), handler, options);
+		// Kept, as one not checked yet is, and checked again on each page.
+		const { redirect, kept, page: response } = await open(linkTo("/", token), handler, options);
+		expect(timingOf(redirect)).toContain("preview unchecked");
+		expect(kept).toContain(PREVIEW_COOKIE);
 		await response.text();
 		expect(seen[0]?.variants).toEqual({});
 		expect(timingOf(response)).toContain("preview unchecked");

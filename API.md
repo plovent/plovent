@@ -12279,26 +12279,34 @@ signed in; GrowthBook's, its "include drafts".
   so the site's Worker checks a link with no call; a Worker holding it
   could make links for its own project's variants, which it could show
   anyway.
-- **At the site's edge** (`@plovent/worker`): a page's request with the
-  query, or the `plovent_preview` cookie, is checked with the feed's key
-  (waiting at most 2 seconds for the feed where the isolate has none yet).
-  Shown: the variant is laid over the visitor's own, their other flags as
+- **Opening a link** (`@plovent/worker`): its token is checked with the
+  feed's key (waiting at most 2 seconds for the feed where the isolate has
+  none yet), kept in the `plovent_preview` cookie (`HttpOnly`,
+  `SameSite=Lax`, `Path=/`, an hour or the link's own lapse if sooner), and
+  answered with a 303 to the same page without `__plovent_preview` (its
+  other query kept), `Referrer-Policy: no-referrer`, so the token stays out
+  of the address bar, the history, a `Referer` and an analytics event's
+  `$current_url`; the cookie carries the preview from then on. A token that
+  shows nothing is redirected the same, with no cookie; one that could not
+  be checked yet (no feed in time) is kept, and checked on each page. One
+  redirect only: the page it lands on has no token, so a browser that
+  refuses the cookie is shown the page as its own, never sent round again.
+- **At the site's edge**: a page's request with the `plovent_preview`
+  cookie is checked with the feed's key. Shown: the variant is laid over the visitor's own, their other flags as
   decided; the handler is given it in `variants` (none where it is the
   control); the page's bootstrap carries `preview`, `{flag: record}`, the
   record as `/flags` v3 would have it, its reason `preview`; the page is
   never served from the variant cache nor kept in it; it is `Cache-Control:
-  private, no-store` and `X-Robots-Tag: noindex`; a link sets the
-  `plovent_preview` cookie (`HttpOnly`, `SameSite=Lax`, `Path=/`, an hour or
-  the link's own lapse if sooner), so the site's other pages keep showing
-  it; and a bar is appended to the body: a non-modal `<dialog open>`,
+  private, no-store` and `X-Robots-Tag: noindex`; and a bar is appended to the body: a non-modal `<dialog open>`,
   fixed to the bottom of the viewport, "Previewing `flag` = `variant` ·
   Exit", whose hide button closes it with no script (`method="dialog"`),
   and whose Exit is the page with `__plovent_preview=exit`, answered 303 to
   the page without it, the cookie forgotten. A token that is forged, for
   another project, names no variant the flag has, or has lapsed is ignored:
   the page is the visitor's own, a cookie holding it forgotten.
-  `Server-Timing` says `preview shown`, `invalid`, `expired`, or
-  `unchecked` where the feed carries no key or is not had.
+  `Server-Timing`, on the redirect and on each page, says `preview shown`,
+  `invalid`, `expired`, or `unchecked` where the feed carries no key or is
+  not had.
 - **No exposure.** The browser library lays the bootstrap's `preview` over
   every flag it holds, `/flags`' later answers among them, for as long as
   the page lives, so the variant holds; never keeps it, nor puts it on an

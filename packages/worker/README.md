@@ -502,8 +502,14 @@ waits. Shown:
   reports no exposure; `<Experiment>` and `<Exposure>` read it and report
   nothing.
 - **Kept across the site's pages** by the `plovent_preview` cookie
-  (`HttpOnly`, `SameSite=Lax`, an hour, or the link's own lapse if sooner),
-  set where a link opened it.
+  (`HttpOnly`, `SameSite=Lax`, an hour, or the link's own lapse if sooner).
+  Opening the link sets it and answers a 303 to the same page without
+  `__plovent_preview` (its other query kept, `Referrer-Policy:
+  no-referrer`), so the token never stays in the address bar, the history,
+  a `Referer` or an event's `$current_url`. A token that shows nothing is
+  redirected the same with no cookie. One redirect only: the page it lands
+  on has no token, so a browser refusing the cookie sees the page as its
+  own and is never sent round again.
 - **Never the variant cache's**: neither served a kept page nor kept, nor
   any page asked with a preview's query or cookie.
 - **Its own visitor's, out of search**: `Cache-Control: private, no-store`,
@@ -648,9 +654,10 @@ attributes, which take random ids only and never an email, the Ray ID and
 the bootstrap's request. `src/pageviews.test.ts` runs in Node too: which
 responses are page views, the cookieless `$pageview` sent for one, through
 a binding or with the proxy secret, and the page served whatever happens.
-`test/preview.test.ts` runs a preview link's pages in workerd: the
-variant over the visitor's own, the bar, its headers and cookie, the next
-page by the cookie and the way out, the variant cache never used, a
+`test/preview.test.ts` runs a preview link's pages in workerd: the link
+answered with its cookie and a redirect to the page without its token, the
+variant over the visitor's own, the bar, its headers, the next page by the
+cookie and the way out, a browser refusing the cookie sent round once, the variant cache never used, a
 draft's variant and a control, a cold isolate, and every token that shows
 nothing.
 `test/handle.test.ts` runs in workerd (`@cloudflare/vitest-pool-workers`):

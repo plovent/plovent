@@ -51,7 +51,10 @@ The first release.
 - **Preview links** (`?__plovent_preview=<token>`, API.md §5.46): a link's token, checked
   with the project's preview key from the local feed, shows its flag's variant over the
   visitor's own (in `variants` and the bootstrap's `preview`, its reason `preview`, a draft
-  experiment's too), kept across the site's pages by an hour's `plovent_preview` cookie; the
+  experiment's too), kept across the site's pages by an hour's `plovent_preview` cookie, which
+  opening the link sets before a 303 to the page without its token, so the token stays out of
+  the address bar, history, referrers and `$current_url` (once only: no loop without
+  cookies); the
   page is never the variant cache's, is `private, no-store` and `X-Robots-Tag: noindex`, and
   shows a small bar to hide or exit (`?__plovent_preview=exit`). A forged or lapsed token is
   ignored, and `Server-Timing` says why.

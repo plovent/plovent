@@ -169,7 +169,9 @@ export function PreviewLink({
 				<Stack gap="xs" aria-live="polite">
 					<ClipboardText text={make.data.url} />
 					<Text variant="small" tone="muted">
-						Shows <code>{make.data.variant}</code> until {formatMoment(make.data.expires_at)}.{" "}
+						Shows <code>{make.data.variant}</code> until {formatMoment(make.data.expires_at)}.
+						Whoever opens it keeps seeing it across the site, in that browser, for an hour or until
+						they exit from the bar; its token leaves the address bar at once.{" "}
 						<Link href={make.data.url} target="_blank" rel="noreferrer">
 							Open it
 						</Link>
