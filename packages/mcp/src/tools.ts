@@ -1365,6 +1365,31 @@ const TOOLS_ALL: readonly Tool[] = [
 		},
 	},
 	{
+		name: "put_asset",
+		title: "Upload a slot image",
+		description:
+			"An image for a variant's image prop: base64 PNG/JPEG/WebP/AVIF, at most 2 MiB, no SVG; its size is read from its bytes. Answers `id`, `w`, `h`: put `{id, w, h, alt}` in `propose_variant`'s props. A generated one needs `model` and `prompt_sha256`, and stands only where the slot's schema allows generated images. No text in images.",
+		scopes: ["experiment:write"],
+		feature: "flags",
+		writes: true,
+		destructive: false,
+		idempotent: true,
+		inputSchema: {
+			type: "object",
+			properties: {
+				data: { type: "string", description: "base64" },
+				alt: { type: "string" },
+				source: { type: "string", enum: ["generated", "uploaded"] },
+				model: { type: "string" },
+				prompt_sha256: { type: "string" },
+			},
+			required: ["data", "alt", "source"],
+			additionalProperties: false,
+		},
+		outputSchema: answer("SlotAsset"),
+		request: (args) => ({ method: "POST", path: "/v0/slots/assets", body: args }),
+	},
+	{
 		name: "check_experiment_seo",
 		title: "An experiment's check for search engines",
 		description:

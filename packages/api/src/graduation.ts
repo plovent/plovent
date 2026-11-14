@@ -22,11 +22,13 @@
 import {
 	type ActivityNote,
 	ARCHIVE_GRACE_DAYS,
+	ASSET_ID,
 	type CodeManifest,
 	experimentOfFlag,
 	type FlagReferences,
 	type FlagStore,
 	graduationChecks,
+	namedImages,
 	type Observed,
 	observedDeploy,
 	readManifest,
@@ -45,6 +47,7 @@ import { ApiError, conflict, json, notConfigured, notFound } from "./errors.ts";
 import { problemOf } from "./issues.ts";
 import { GraduationRequest } from "./graduationschema.ts";
 import { readQuestion, type WholeQuestion } from "./question.ts";
+import { apiUrl } from "./slotassets.ts";
 import { problemsError } from "./slots.ts";
 import { iso } from "./time.ts";
 
@@ -71,6 +74,8 @@ export interface GraduationAsked {
 	ask?: (question: WholeQuestion) => Promise<unknown>;
 	/** An experiment's results, as `GET /v0/experiments/{id}/results` answers them. */
 	results?: (id: number) => Promise<Json>;
+	/** The project's public token, which an image's address on the deployment carries (B5). */
+	token?: string | null;
 }
 
 /** Why something needs a person: a limited credential asked past the rules. */
@@ -358,6 +363,8 @@ export async function graduationPlan(a: GraduationAsked): Promise<Response> {
 		calls_7d: calls,
 	};
 	const pull = pullRequest(flag, experiment, checked, standing, calls, refs, slot);
+	// The winner's images (B5), each to copy into the repository with its alt text.
+	const images = slot ? imagesOfWinner(checked.value, props, a.token ?? null) : [];
 	return json({
 		key: flag.key,
 		version: flag.version,
@@ -388,10 +395,46 @@ export async function graduationPlan(a: GraduationAsked): Promise<Response> {
 		unseen: "unseen" in seen ? seen.unseen : null,
 		holdout: "none",
 		evidence,
-		brief: briefOf(flag, checked, refs, slot),
+		assets: images,
+		brief: briefOf(flag, checked, refs, slot, images),
 		pull_request: pull,
 		graduation: read.graduation ? graduationJson(read.graduation) : null,
 	});
+}
+
+/** An image the winner's props name, to copy into the repository. */
+interface WinnerImage {
+	id: string;
+	w: number | null;
+	h: number | null;
+	alt: string | null;
+	/** Where the deployment serves it, with the project's token. */
+	url: string;
+}
+
+/** The images a winning slot variant names: its `assets`, with each one's alt text from its props. */
+function imagesOfWinner(value: unknown, props: Json | null, token: string | null): WinnerImage[] {
+	const named = new Map(namedImages(props).map((one) => [one.id, one.alt]));
+	const listed = Array.isArray((value as Json | null)?.assets)
+		? ((value as Json).assets as unknown[])
+		: [];
+	const images = new Map<string, WinnerImage>();
+	for (const asset of listed) {
+		if (typeof asset !== "object" || asset === null) continue;
+		const { id, w, h } = asset as Json;
+		if (typeof id !== "string" || !ASSET_ID.test(id) || images.has(id)) continue;
+		images.set(id, {
+			id,
+			w: typeof w === "number" ? w : null,
+			h: typeof h === "number" ? h : null,
+			alt: named.get(id) ?? null,
+			url: apiUrl(id, token),
+		});
+	}
+	for (const [id, alt] of named) {
+		if (!images.has(id)) images.set(id, { id, w: null, h: null, alt, url: apiUrl(id, token) });
+	}
+	return [...images.values()];
 }
 
 /** The steps an agent takes, in order, from the plan. */
@@ -400,6 +443,7 @@ function briefOf(
 	checked: ReturnType<typeof graduationChecks>,
 	refs: FlagReferences,
 	slot: string | null,
+	images: readonly WinnerImage[] = [],
 ): string[] {
 	const failing = checked.checks.filter((one) => one.status === "fail");
 	if (failing.length > 0) {
@@ -414,13 +458,21 @@ function briefOf(
 		list.map((one) => `${one.file}:${one.line} (${one.kind})`).join(", ");
 	const declared = refs.references.filter((one) => one.kind === "defineSlot");
 	const edit = slot
-		? `Make the winner's props (\`props\`) the slot \`${slot}\`'s own: its \`Default\`'s props${declared.length > 0 ? ` where it is declared, ${where(declared)}` : ""}, as typed by its schema; the slot stays, and its \`version\` stays unless its schema changes. Copy any asset the props name into the repository.`
+		? `Make the winner's props (\`props\`) the slot \`${slot}\`'s own: its \`Default\`'s props${declared.length > 0 ? ` where it is declared, ${where(declared)}` : ""}, as typed by its schema; the slot stays, and its \`version\` stays unless its schema changes. ${images.length > 0 ? "" : " Copy any asset the props name into the repository."}`
 		: reads.length > 0
 			? `At each place the code reads it, ${where(reads)}, keep the branch for ${value}${checked.variant ? ` (\`${checked.variant}\`)` : ""} as the code's own: \`useVariant\`/\`getVariant\`/\`plovent.variant\` read as that value, \`<Experiment>\` replaced by that variant's children.`
 			: `No build kept reads \`${flag.key}\` by key: search the code for it (a server SDK's call, an \`isFeatureEnabled\`), and keep the branch for ${value} as the code's own.`;
+	// A slot's images live on the deployment until the code holds them: the repository is the source.
+	const copy =
+		images.length > 0
+			? [
+					`Copy each image the winner names (\`assets\`) into the repository, where the site keeps its own (\`public/\`, or imported by the module): ${images.map((one) => `\`${one.id}\` from ${one.url}${one.alt ? `, alt "${one.alt}"` : ""}`).join("; ")}. In the \`Default\`'s props, name each by \`src\` (the file's URL in the site) in place of \`id\`, keeping its \`w\`, \`h\` and \`alt\` as they are: the alt text says what it shows, and the size keeps its box. Commit the files with the change.`,
+				]
+			: [];
 	return [
 		`Read the flag again (the \`flag\` tool) before you edit: at version ${flag.version} it gives everyone ${value}. Changed since, stop and ask for the plan again.`,
 		edit,
+		...copy,
 		"Delete the other branches, and code only they reached. Keep a helper other code still calls, and name each one you kept in the pull request.",
 		"Run the tests and the build.",
 		"Read the flag again before you push: changed since, stop.",

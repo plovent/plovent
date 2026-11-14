@@ -35,6 +35,7 @@ import type { ConfigProblem } from "./config.ts";
 import { canonical } from "./experimentquestions.ts";
 import { isRunning, type StoredExperiment, baselineKeyOf } from "./experiments.ts";
 import { sha256Hex } from "./sha256.ts";
+import { slotImageProblems } from "./slotassets.ts";
 import type { StoredFlag } from "./store.ts";
 import type { Config, Experiment as ExperimentRule, FlagValue } from "./types.ts";
 
@@ -451,6 +452,9 @@ export function slotValueProblems(
 		}
 		if (said.size === 0)
 			problems.push(problem(`${attr}.props`, "Not allowed by the slot's schema."));
+	} else {
+		// Its images (B5): each an uploaded one by `id`, with alt text, listed in `assets` at its own size.
+		problems.push(...slotImageProblems(value, entry.schema, attr));
 	}
 	return problems;
 }

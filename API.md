@@ -110,6 +110,8 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `POST /v0/slots/catalogue` | `experiment:write` | A build's slot catalogue, kept as the deployed one; refused where it strands a live slot variant, unless forced (§5.52) **[built]** |
 | | `POST /v0/slots/{key}/proposals` | `experiment:write` | A slot variant proposed: its props checked against the slot's schema, written to the slot's draft experiment, and gated (brand lints, its page rendered against the control at two viewports for axe, overflow, layout shift and screenshots); its checks kept with the draft (§5.52) **[built]** |
 | | `GET /v0/slots/screenshots/{name}` | `experiment:read` | A screenshot a slot variant's gates kept, by its SHA-256: a PNG on the deployment's own origin (§5.52) **[built]** |
+| | `POST /v0/slots/assets` | `experiment:write` | An image for a slot variant's image prop: PNG, JPEG, WebP or AVIF of at most 2 MiB as base64, its type and size read from its bytes, SVG refused, with its alt text and provenance; kept immutable by its SHA-256 (§5.52) **[built]** |
+| | `GET /v0/slots/assets/{id}?token=…` | none: its name is its bytes' hash | A slot's image, immutable, which a site's Worker serves its visitors at `/_p/a/<id>` (§5.52) **[built]** |
 | | `GET /v0/brand` | `project:read` | The project's brand pack: `plovent/brand.json`'s DTCG tokens, components, voice, link allow-list and assets, its token enums, by its content hash; a kept one by `?hash=` (§5.53) **[built]** |
 | | `PUT /v0/brand` | `project:write` | Upload the brand pack, as `plovent brand push` does: checked strictly, kept as current by its hash, the last 20 kept (§5.53) **[built]** |
 | | `GET /v0/flags/{key}/graduation` | `feature_flag:read`; its evidence `query:read` and `experiment:read` too | Whether a decided flag may graduate, and how: its value, checks (one answer, its ship's 7-day soak, no guardrail breach, dependent flag or pending change, holdouts), where the deployed build reads it, whether a deploy without it is seen, the evidence, a brief and the pull request's body (§5.54) **[built]** |
@@ -13969,6 +13971,8 @@ plan's B1; the design is `research/generative-ui-2026-10-22.md`).
 | `GET /v0/slots/{key}` | `experiment:read` | One slot: its schema whole, the control, its live variants and their checks, the brand pack as its copy reads it |
 | `POST /v0/slots/{key}/proposals` | `experiment:write` | A variant proposed: written to the slot's draft and gated (below) |
 | `GET /v0/slots/screenshots/{name}` | `experiment:read` | A screenshot the gates kept |
+| `POST /v0/slots/assets` | `experiment:write` | An image for a variant's image prop, kept by its hash (below) |
+| `GET /v0/slots/assets/{id}?token=…` | none | The image, immutable: what a site's Worker serves at `/_p/a/<id>` |
 
 ```json
 {
@@ -14214,12 +14218,78 @@ build) shows the control and reports no exposure (`slot_fragment_missing`
 in `Server-Timing`). By the route map, a page's view and variant vector
 hold only the slot experiments whose slot its route renders.
 
+**Images** (B5). A slot's image prop is `{ id?, src?, w, h, alt }`, its
+schema marked `"x-plovent": "image"` (`@plovent/vite/slots`' `SLOT_IMAGE`:
+Zod 4's `.meta(SLOT_IMAGE)`, Valibot's `v.metadata(SLOT_IMAGE)`; an `id`
+held to `SLOT_IMAGE_ID` is read as one too, for a library whose JSON Schema
+keeps no metadata). The code's own props may name a file of the site's by
+`src`; a variant's names an uploaded image by `id`, never a `src`.
+
+- **Upload** (`POST /v0/slots/assets`, the MCP server's `put_asset`):
+  `{data, alt, source, model?, prompt_sha256?}`, `data` the image as base64
+  (a `data:` URL's prefix taken off), at most 2 MiB (the MCP server's
+  messages are at most 3 MiB for it); `alt` 1 to 300 characters; `source`
+  `generated` or `uploaded`, a generated image naming its `model` and the
+  SHA-256 of its prompt. Its type, width and height are read from its own
+  bytes, never the sender's word: PNG's IHDR, a JPEG's frame (its EXIF
+  orientation turning it on its side as a browser shows it), WebP's VP8,
+  VP8L or VP8X, AVIF's largest `ispe` (a quarter-turn `irot` swapping
+  them); at most 16,384 pixels a side and 40 megapixels. SVG is refused,
+  not sanitised: it is a document that may run scripts and load other
+  files, and a raster serves every slot. Kept in the deployment's bucket
+  (`SLOT_ASSETS`) under `assets/<project>/<sha256>.<ext>`, never replaced:
+  the same bytes again answer 200 with what was kept first. Answers `{id,
+  sha256, w, h, type, bytes, alt, source, model, prompt_sha256, url,
+  api_url, existing}`, `id` `<sha256>.<ext>`, `url` the site's path.
+- **A variant's images.** Every write of a slot variant (an experiment's,
+  a flag's, a proposal's) checks each image prop: an `id`, no `src`, alt
+  text, and listed in the value's `assets` at the same `w` and `h`, an
+  asset's `sha256` its id's. A proposal also checks that each is an image
+  of this project at its own size (400 at the prop, nothing written) and
+  fills the variant's `assets` from its image props, in the schema's order.
+- **Provenance** (a gate beside the brand lints, `lint.image_provenance`).
+  A generated image fails where the prop's schema does not allow one
+  (`"x-plovent-generated": "allowed"`, `SLOT_IMAGE_GENERATED`): a generated
+  picture of the product is a claim about it, so by default only an image
+  a person uploaded may stand, and the code says per prop where a generated
+  one may. A failed check holds the launch, as every gate's does. The
+  source is the uploader's word, recorded with who uploaded it. Text in an
+  image cannot be read reliably here: images carry no text by policy, the
+  gate says so, the approver sees the screenshots, and a vision check may
+  read it later.
+- **Delivery.** Never from the deployment to a visitor: `@plovent/worker`
+  serves an image at `/_p/a/<id>` on the site, had once a location from
+  `GET /v0/slots/assets/{id}?token=<project token>` (through the `Site`
+  binding, else over the internet to `PLOVENT_HOST`; no secret, the name
+  being its bytes' hash), its bytes checked against the name before they
+  are served or kept, then kept a year, `immutable`. `slotImage(image)`
+  (`@plovent/vite/slots`, `@plovent/astro/slots`) and `<SlotImage>`
+  (`@plovent/vite/react`) write the `<img>` with its `width` and `height`,
+  so it shifts nothing as it loads; with `widths`, a `srcset` of Cloudflare
+  Images' sizes (`/cdn-cgi/image/width=…,fit=scale-down,format=auto/_p/a/<id>`),
+  for a zone with Images transformations on, which is free to a monthly
+  quota of unique transformations and paid past it, so off unless asked.
+- **The largest paint.** `defineSlot({ lcp: true })` (or `{ widths, sizes
+  }`) puts the slot in the Worker's slot data; the Worker writes `<link
+  rel="preload" as="image" href="/_p/a/<id>" fetchpriority="high">` first
+  into the `<head>` of a page whose view shows a variant of it, for that
+  variant's first asset (with `imagesrcset` and `imagesizes` where it has
+  `widths`), on its route only, on the way out, so a kept page has it too;
+  the control's image is the code's own, which its own markup preloads.
+- **Graduation** (§5.54). A slot winner's plan lists its images (`assets`,
+  each with its alt text and where the deployment serves it), and its
+  brief says to commit each into the repository and name it by `src` in
+  the `Default`'s props, keeping its `w`, `h` and `alt`.
+
 - **Not yet**: rendering a variant made since the build on demand in the
   Worker (measured: cheap, but without the page's props for the slot and
   its context it would not hydrate as rendered); regions (one payload a
   region, nested slots each a slot of its own, within the same 8 KB); tier
   2, a variant in code by a pull request, its CI running the same gates;
-  the vision check's model; assets (B5); graduation (B8).
+  the vision check's model, which would read text in images; generating an
+  image in the customer's account (`generate_asset` on Workers AI); an
+  image's existence checked again at a launch written without a proposal;
+  reading C2PA provenance from an upload.
 
 ### 5.53 The brand pack **[built: the format, the extractor, the lints, the API and `get_brand`; the lints run on each proposed slot variant (§5.52)]**
 
@@ -14412,11 +14482,14 @@ before read that this one does not.
 `props`, `checks`, `eligible`, `soak_ends_at`, `code_references`, `observed`
 or `unseen` (why no deploy without it is seen yet), `holdout`, `evidence`
 (the winner's lift and interval from its verdict, the guardrails, and the
-flag's `$feature_flag_called` these 7 days by value), `brief` (the steps, in
-order: read the flag again before editing and before pushing, make the
-winner the code's own, delete the losers, keep and name helpers, run the
-tests, open the pull request, mark it once deployed) and `pull_request`
-(`title`, and a `body` that carries the evidence).
+flag's `$feature_flag_called` these 7 days by value), `assets` (a slot
+winner's images, `{id, w, h, alt, url}`, `url` where the deployment serves
+it with the project's token; §5.52), `brief` (the steps, in order: read the
+flag again before editing and before pushing, make the winner the code's
+own, copy a slot winner's images into the repository and name each by
+`src` with its `w`, `h` and alt text, delete the losers, keep and name
+helpers, run the tests, open the pull request, mark it once deployed) and
+`pull_request` (`title`, and a `body` that carries the evidence).
 
 **Marking** is allowed once eligible and a deploy without it is seen: its
 references extinct, or, where no kept build ever read it by key (a slot
@@ -15952,6 +16025,7 @@ the extension.
 | `slots` | `GET /v0/slots`, `/v0/slots/{key}` | `experiment:read` |
 | `get_brand` | `GET /v0/brand` | `project:read` |
 | `propose_variant` | `POST /v0/slots/{key}/proposals` | `experiment:write` |
+| `put_asset` | `POST /v0/slots/assets` | `experiment:write` |
 | `survey_stats`, `survey_responses` | `GET /v0/surveys/{id}/stats`, `/v0/surveys/stats`, `/v0/surveys/{id}/responses` | `survey:read` |
 | `group_types` | `GET /v0/group_types` | `group:read` |
 | `project_settings` | `GET /v0/project/settings` | `project:read` |

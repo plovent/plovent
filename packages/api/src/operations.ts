@@ -893,6 +893,15 @@ export const OPERATIONS = [
 		path: "/v0/slots/screenshots/{name}",
 		needs: "experiment:read",
 	},
+	// A slot variant's image (§5.52, B5): uploaded as a proposal is written; read by anyone naming
+	// its hash with the project's public token, as a site's Worker serves it to every visitor.
+	{
+		id: "putSlotAsset",
+		method: "POST",
+		path: "/v0/slots/assets",
+		needs: "experiment:write",
+	},
+	{ id: "slotAsset", method: "GET", path: "/v0/slots/assets/{name}", needs: "nothing" },
 	// Generative Slots' catalogue (§5.52): uploaded with a build, which may hold a live experiment's
 	// variants back from rendering, so `experiment:write`; read with the experiments.
 	{ id: "listSlots", method: "GET", path: "/v0/slots", needs: "experiment:read" },

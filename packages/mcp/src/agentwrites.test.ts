@@ -374,6 +374,8 @@ describe("the tools' list", () => {
 			"preview_url",
 			// A comment on a change request decides nothing (§5.45).
 			"comment_change_request",
+			// An image uploaded shows nowhere until a proposal names it, which the policy holds (§5.52).
+			"put_asset",
 		]);
 		for (const tool of TOOLS.filter((one) => one.writes && !outside.has(one.name))) {
 			expect(tool.feature, tool.name).toEqual(["flags", "agent_writes"]);

@@ -45,6 +45,8 @@ export interface CatalogueSlot {
 	schema_hash: string;
 	locked: string[];
 	migrate: boolean;
+	/** Its image's options, where it holds the page's largest paint (`lcp`, B5). */
+	lcp?: { widths?: readonly number[] | undefined; sizes?: string | undefined };
 	/** The module, from the Vite root, with `/`. */
 	file: string;
 	line: number;
@@ -369,6 +371,7 @@ export function buildCatalogue(input: CatalogueInput): {
 			schema_hash: hashOf(schema),
 			locked: [...definition.locked].sort(),
 			migrate: typeof definition.migrate === "function",
+			...(definition.lcp ? { lcp: { ...definition.lcp } } : {}),
 			file: relative(input.root, at.file).split(sep).join("/"),
 			line: at.line,
 			routes: [...(input.routes.get(at.file) ?? [])].sort(),

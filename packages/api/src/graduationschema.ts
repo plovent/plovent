@@ -122,6 +122,18 @@ export const GraduationPlan = describe(
 			Json,
 			"Its verdict's lift and interval, guardrails, and its calls these 7 days, each `{error}` where it could not be read (`query:read`)",
 		),
+		assets: describe(
+			v.array(
+				v.object({
+					id: v.string(),
+					w: v.nullable(v.number()),
+					h: v.nullable(v.number()),
+					alt: v.nullable(v.string()),
+					url: describe(v.string(), "Where the deployment serves it, with the project's token"),
+				}),
+			),
+			"A slot winner's images, each to copy into the repository with its alt text",
+		),
 		brief: describe(v.array(v.string()), "What to do, in order"),
 		pull_request: v.object({ title: v.string(), body: v.string() }),
 		graduation: v.nullable(FlagGraduation),

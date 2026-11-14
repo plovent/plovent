@@ -31,6 +31,7 @@
  * and reports no exposure, as the visitor was shown no variant.
  */
 
+import type { SlotImageOptions } from "@plovent/worker/slot-images";
 import { sha256Hex } from "./sha256.ts";
 import {
 	headSnapshot,
@@ -71,6 +72,20 @@ export interface SlotSchema<Input = unknown, Output = Input> {
 	};
 }
 
+// A slot's images (B5): the image prop's marker and shape, and an `<img>`'s attributes for one.
+export {
+	SLOT_ASSET_PATH,
+	SLOT_IMAGE,
+	SLOT_IMAGE_ALT_MAX,
+	SLOT_IMAGE_GENERATED,
+	SLOT_IMAGE_ID,
+	type SlotImage,
+	type SlotImageAttributes,
+	type SlotImageOptions,
+	slotAssetUrl,
+	slotImage,
+} from "@plovent/worker/slot-images";
+
 /** The JSON Schema draft a slot's schema is exported as, and hashed. */
 export const SLOT_SCHEMA_TARGET = "draft-2020-12";
 
@@ -94,6 +109,15 @@ export interface SlotOptions<K extends string, P extends object> {
 	 * version while they are live.
 	 */
 	readonly migrate?: ((from: number, props: unknown) => unknown) | undefined;
+	/**
+	 * The slot holds the page's largest paint, an image (B5): the site's
+	 * Worker preloads the image of the variant a page shows
+	 * (`<link rel="preload" as="image" fetchpriority="high">` in its head),
+	 * its value's first asset, the first image prop in the schema's order.
+	 * With `widths` (and `sizes`), as its `<img>` asks Cloudflare Images for
+	 * it: pass the same to `slotImage(image, { ...definition.lcp, priority: true })`.
+	 */
+	readonly lcp?: boolean | SlotImageOptions | undefined;
 }
 
 /** A slot's definition, as `defineSlot` makes it. */
@@ -103,6 +127,8 @@ export interface SlotDefinition<P extends object = Record<string, unknown>> {
 	readonly schema: SlotSchema<unknown, Partial<P>>;
 	readonly locked: readonly string[];
 	readonly migrate?: ((from: number, props: unknown) => unknown) | undefined;
+	/** Its image's options, where it holds the page's largest paint (`lcp`). */
+	readonly lcp?: SlotImageOptions | undefined;
 }
 
 /** Where the build collects the definitions of the modules it loads (`Symbol.for`, as it may load another copy of this package). */
@@ -115,7 +141,7 @@ export const SLOT_COLLECTOR = Symbol.for("plovent.slots.collect");
 export function defineSlotDefinition<const K extends string, P extends object>(
 	options: SlotOptions<K, P>,
 ): SlotDefinition<P> {
-	const { key, version, schema, locked = [], migrate } = options;
+	const { key, version, schema, locked = [], migrate, lcp } = options;
 	if (typeof key !== "string" || key === "") throw new TypeError("Plovent: a slot needs a key");
 	if (!Number.isInteger(version) || version < 1)
 		throw new TypeError(`Plovent: slot ${key}'s version is a whole number from 1`);
@@ -132,6 +158,7 @@ export function defineSlotDefinition<const K extends string, P extends object>(
 		schema,
 		locked: [...locked],
 		...(migrate ? { migrate } : {}),
+		...(lcp ? { lcp: lcp === true ? {} : lcp } : {}),
 	};
 	const collector = (globalThis as Record<symbol, unknown>)[SLOT_COLLECTOR];
 	if (Array.isArray(collector)) collector.push(definition);

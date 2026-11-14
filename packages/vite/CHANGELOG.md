@@ -46,6 +46,11 @@ The first release.
   (`assets.run_worker_first`, `assets.binding`). The browser renders a slot of a page whose view
   names none of its experiments from what the head says the Worker swapped in
   (`__PLOVENT_BOOTSTRAP__.slots`), and reports that exposure.
+- **A slot's images** (B5): an image prop's schema marked with `SLOT_IMAGE` (Zod's `.meta()`,
+  Valibot's `v.metadata()`), its id held to `SLOT_IMAGE_ID`; `slotImage()` and `<SlotImage>`
+  (`@plovent/vite/react`) write its `<img>` with width and height, and with `widths` a `srcset`
+  of Cloudflare Images' sizes; `defineSlot({ lcp })` puts the slot in the catalogue and the
+  Worker's slot data, whose variant's image the Worker preloads.
 - **Flags and experiments in React, from the page's view** (`@plovent/vite/react`):
   `PloventProvider`, `useVariant`, `<Experiment>` and loaders' `getVariant` read the variant the
   server rendered with, the same on the server and in the browser, so nothing flickers and

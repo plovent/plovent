@@ -20,7 +20,12 @@ interval, guardrails, the flag's calls these 7 days). Follow the brief:
    keep the winner's branch, so `useVariant`, `getVariant` and
    `plovent.variant` read as that value and `<Experiment>` becomes that
    variant's children. A slot experiment: the winner's `props` become the
-   slot's `Default` props where it is declared; the slot stays.
+   slot's `Default` props where it is declared; the slot stays. Its images
+   (the plan's `assets`) live on the deployment until the code holds them:
+   download each from its `url`, commit it where the site keeps its own
+   images (`public/`, or imported by the module), and name it in the
+   props by `src` in place of `id`, keeping its `w`, `h` and `alt` as they
+   are. The alt text is what it shows; never drop it.
 4. **Delete the losing branches** and code only they reached. Keep a helper
    other code still calls, and name each one you kept in the pull request.
 5. **Run the tests and the build. Read the flag again before you push**:

@@ -64,6 +64,8 @@ export interface ProjectOptions {
 	slotGates?: ApiOptions["slotGates"];
 	/** Where a proposed slot variant's render runs, apart from its request (§5.52). */
 	slotRenders?: ApiOptions["slotRenders"];
+	/** Where a slot variant's images are kept (§5.52, B5). */
+	slotAssets?: ApiOptions["slotAssets"];
 }
 
 /** A project over this SQL: its API, its library object's work, and its clock. */
@@ -100,6 +102,7 @@ export function libraryProject(sql: Sql, options: ProjectOptions = {}) {
 		...(options.previewKey ? { previewKey: options.previewKey } : {}),
 		...(options.slotGates ? { slotGates: options.slotGates } : {}),
 		...(options.slotRenders ? { slotRenders: options.slotRenders } : {}),
+		...(options.slotAssets ? { slotAssets: options.slotAssets } : {}),
 	};
 	const call = async (
 		method: string,

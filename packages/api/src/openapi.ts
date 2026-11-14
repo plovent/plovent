@@ -29,6 +29,7 @@ import * as seoSchema from "./seoschema.ts";
 import * as slotSchema from "./slotschema.ts";
 import * as brandSchema from "./brandschema.ts";
 import * as graduationSchema from "./graduationschema.ts";
+import * as assetSchema from "./assetschema.ts";
 
 const COMPONENTS = {
 	// A slot variant proposed, and its checks (§5.52).
@@ -449,6 +450,7 @@ const COMPONENTS = {
 	...agentSchema.COMPONENTS,
 	...seoSchema.COMPONENTS,
 	...slotSchema.COMPONENTS,
+	...assetSchema.COMPONENTS,
 	...brandSchema.COMPONENTS,
 	...graduationSchema.COMPONENTS,
 	Error: schema.ErrorBody,
@@ -3347,6 +3349,8 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	...seoSchema.seoDocs({ answer, body, failures, id: ID }),
 	// Generative Slots' catalogue (§5.52), described beside its shapes.
 	...slotSchema.slotDocs({ answer, body, failures, key: KEY }),
+	// A slot variant's images (§5.52, B5), described beside their shapes.
+	...assetSchema.assetDocs({ answer, body, failures }),
 	// The brand pack (§5.53), described beside its shapes.
 	...brandSchema.brandDocs({ answer, body, failures, query }),
 	// Graduating a flag, its code references and stale flags (§5.54), described beside their shapes.

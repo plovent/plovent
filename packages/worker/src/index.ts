@@ -215,6 +215,14 @@ export {
 	specHashOf,
 	swapSlots,
 } from "./slots.ts";
+import {
+	SLOT_ASSET_PATH,
+	SLOT_IMAGE_ID,
+	SLOT_IMAGE_TYPES,
+	slotImagePreloads,
+} from "./slot-images.ts";
+
+export * from "./slot-images.ts";
 
 /** The headers `@plovent/browser`'s tracing headers add to the page's own requests. */
 export const DISTINCT_ID_HEADER = "x-plovent-distinct-id";
@@ -2532,6 +2540,102 @@ export function injectBootstrap(
 }
 
 /**
+ * The page with `links` (a slot's `<link rel="preload">`s) written first
+ * into its `<head>` as it streams; unchanged where there are none, or no
+ * `HTMLRewriter`.
+ */
+export function withPreloads(response: Response, links: Promise<readonly string[]>): Response {
+	if (typeof HTMLRewriter === "undefined" || !isHtml(response)) return response;
+	return new HTMLRewriter()
+		.on("head", {
+			async element(head) {
+				const had = await links.catch(() => []);
+				if (had.length > 0) head.prepend(had.join(""), { html: true });
+			},
+		})
+		.transform(response);
+}
+
+/** How long a slot's image is kept by browsers and the location: a year, its name being its bytes. */
+const IMMUTABLE = "public, max-age=31536000, immutable";
+
+/**
+ * A slot's uploaded image (B5), asked of the site at `/_p/a/<sha256>.<ext>`
+ * (`SLOT_ASSET_PATH`): from the location's cache, else from the deployment
+ * (`GET /v0/slots/assets/<id>?token=`, which needs no secret: the name is its
+ * bytes' SHA-256), through the service binding where the Worker has one,
+ * else over the internet to `host`. Its bytes are checked against the name
+ * before they are served or kept, then kept a year, immutable. Undefined for
+ * any other request.
+ */
+export async function slotAsset(
+	request: Request,
+	options: Pick<WorkerOptions, "binding" | "fetch" | "env" | "host" | "projectToken" | "waitUntil">,
+): Promise<Response | undefined> {
+	const url = new URL(request.url);
+	if (!url.pathname.startsWith(SLOT_ASSET_PATH)) return undefined;
+	const name = url.pathname.slice(SLOT_ASSET_PATH.length);
+	const plain = (status: number, text: string, headers: Record<string, string> = {}) =>
+		new Response(request.method === "HEAD" ? null : text, {
+			status,
+			headers: { "content-type": "text/plain", "cache-control": "no-store", ...headers },
+		});
+	if (!SLOT_IMAGE_ID.test(name)) return plain(404, "No such image");
+	if (request.method !== "GET" && request.method !== "HEAD") {
+		return plain(405, "An image is read", { allow: "GET, HEAD" });
+	}
+	const head = (response: Response) =>
+		request.method === "HEAD" ? new Response(null, response) : response;
+	const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
+	const key = new Request(`${url.origin}${SLOT_ASSET_PATH}${name}`);
+	const kept = await cache?.match(key).catch(() => undefined);
+	if (kept) return head(new Response(kept.body, kept));
+	const bound = options.binding ? await bindingFetch(options.binding, options.env) : undefined;
+	const host = options.host ?? (await envString("PLOVENT_HOST", options.env));
+	const send = bound ?? (host ? (options.fetch ?? globalThis.fetch) : options.fetch);
+	if (!send) {
+		warnOnce(
+			"slot-assets",
+			`Plovent: a slot's image (${SLOT_ASSET_PATH}…) has no way to the deployment: bind its \`Site\` entrypoint, or set PLOVENT_HOST to its URL`,
+		);
+		return plain(503, "No way to the deployment");
+	}
+	let answered: Response;
+	try {
+		answered = await send(
+			new Request(
+				new URL(
+					`/v0/slots/assets/${name}?token=${encodeURIComponent(options.projectToken)}`,
+					host ?? "https://deployment.invalid",
+				),
+				{ method: "GET", redirect: "manual" },
+			),
+		);
+	} catch {
+		return plain(502, "The deployment did not answer");
+	}
+	if (answered.status === 404) return plain(404, "No such image");
+	if (!answered.ok) return plain(502, "The deployment did not give the image");
+	const bytes = new Uint8Array(await answered.arrayBuffer());
+	const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+	const hex = [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+	// Never kept for a year under a name that is not its bytes'.
+	if (`${hex}.${name.slice(65)}` !== name) return plain(502, "The image is not what its name says");
+	const type = SLOT_IMAGE_TYPES[name.slice(65) as keyof typeof SLOT_IMAGE_TYPES];
+	const response = new Response(bytes, {
+		headers: {
+			"content-type": type,
+			"cache-control": IMMUTABLE,
+			etag: `"${hex}"`,
+			"x-content-type-options": "nosniff",
+			"content-security-policy": "default-src 'none'; sandbox",
+		},
+	});
+	if (cache) inBackground(cache.put(key, response.clone()), options);
+	return head(response);
+}
+
+/**
  * The response, saying in `Server-Timing` what Plovent's step did: how long
  * its consent decision took (`dur`), how it was had (`consent cached`,
  * `assumed required` before the project's rule is kept, `answered`, `set`
@@ -3098,6 +3202,9 @@ export async function handle(
 	given: WorkerOptions,
 ): Promise<Response> {
 	const started = Date.now();
+	// A slot's uploaded image (B5): the site's own, from the deployment once a location.
+	const image = await slotAsset(request, given).catch(() => undefined);
+	if (image) return image;
 	// A page's view, as its beacon reports it, where the site's server records them.
 	const reported = await pageviewBeacon(request, given, started).catch(() => undefined);
 	if (reported) return reported;
@@ -3356,6 +3463,16 @@ export async function handle(
 				flags,
 				options.nonce,
 				writes ? bootstrapOptionsOf(options)?.cache : "keep",
+			);
+		}
+		// A slot defined with `lcp` (B5): the image of the variant its view shows asked for as soon
+		// as the head is read. Of the view alone, as the page's cache key is, so a kept page too; the
+		// view holds no slot experiment the route cannot show (`offRouteFlags`).
+		const lcp = manifest?.lcp;
+		if (page && lcp && Object.keys(lcp).length > 0 && isHtml(response)) {
+			response = withPreloads(
+				response,
+				context.view().then((shown) => slotImagePreloads(shown?.experiments ?? {}, lcp)),
 			);
 		}
 		// A visitor made here kept in the identity cookie, for the next page to know them by: on

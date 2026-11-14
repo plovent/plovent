@@ -31,4 +31,12 @@ export {
 	type SlotResult,
 	type SlotSchema,
 	specHashOf,
+	// A slot's images (B5): the image prop's marker and shape, and an `<img>`'s attributes.
+	SLOT_IMAGE,
+	SLOT_IMAGE_ALT_MAX,
+	SLOT_IMAGE_GENERATED,
+	SLOT_IMAGE_ID,
+	type SlotImage,
+	type SlotImageOptions,
+	slotImage,
 } from "@plovent/vite/slots";

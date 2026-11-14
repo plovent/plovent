@@ -567,6 +567,58 @@ export const Hero = defineSlot({
   any slot hydrates: no fragment, no swap, and nothing shown until the
   browser has the flags, as with `<Experiment>`.
 
+### A slot's images
+
+An image prop is `{ id?, src?, w, h, alt }`: the code's own props name a
+file of the site's by `src`, a variant's an image uploaded to the project
+(`POST /v0/slots/assets`, the MCP server's `put_asset`; API.md §5.52) by
+`id`. Mark its schema with `SLOT_IMAGE`, so the deployment knows it, and
+render it with `<SlotImage>` (React) or `slotImage()` (any framework's
+`<img>`), which set its `width` and `height`, so nothing shifts as it loads:
+
+```tsx
+import { defineSlot, SlotImage, SLOT_IMAGE, SLOT_IMAGE_ALT_MAX, SLOT_IMAGE_ID } from "@plovent/vite/react";
+
+const image = z
+  .object({
+    id: z.string().regex(SLOT_IMAGE_ID).optional(),
+    src: z.string().optional(),
+    w: z.int().positive(),
+    h: z.int().positive(),
+    alt: z.string().min(1).max(SLOT_IMAGE_ALT_MAX),
+  })
+  .meta(SLOT_IMAGE); // Valibot: v.pipe(v.object({...}), v.metadata(SLOT_IMAGE))
+
+export const Hero = defineSlot({
+  key: "hero",
+  version: 1,
+  schema: z.object({ headline: z.string().max(80), image }),
+  lcp: true, // its image is the page's largest paint: the Worker preloads a variant's
+  Default: ({ headline, image }) => (
+    <header>
+      <h1>{headline}</h1>
+      <SlotImage image={image} priority />
+    </header>
+  ),
+});
+
+<Hero headline="Ship faster" image={{ src: "/hero.webp", w: 1600, h: 900, alt: "The team at a desk" }} />;
+```
+
+- **Served from the site:** an uploaded image is `/_p/a/<sha256>.<ext>`,
+  which `@plovent/worker` serves from the deployment once a location and
+  keeps a year, immutable.
+- **Sizes:** `widths` (and `sizes`) ask Cloudflare Images for each width no
+  wider than the image (`/cdn-cgi/image/width=…`), for a zone with Images
+  transformations on (free to a monthly quota, then paid); off unless
+  given. A slot with `lcp: { widths, sizes }` gives its image the same:
+  `<SlotImage image={image} {...Hero.slot.lcp} priority />`.
+- **Generated images** stand only where the prop's schema allows them,
+  `.meta(SLOT_IMAGE_GENERATED)`: never the product, as a generated picture
+  of it is a claim about it. Images show no text; copy is the props' own.
+- ArkType's JSON Schema keeps no metadata: an `id` held to `SLOT_IMAGE_ID`
+  marks the prop as well.
+
 ## Consent and privacy
 
 Plovent handles consent for the site, by default (`capture.consent:

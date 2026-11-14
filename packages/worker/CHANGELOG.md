@@ -61,6 +61,11 @@ The first release.
   build rendered for its spec hash, swapped into its `<plovent-slot>`, with the same value in
   the head's `slots`; a variant with no fragment shows the control, writes nothing, and says
   `slot_fragment_missing` in `Server-Timing`.
+- **A slot's images** (B5): served from the site at `/_p/a/<sha256>.<ext>`, had once a
+  location from the deployment (`GET /v0/slots/assets/{id}`), checked against their name and
+  kept a year, immutable; and a slot defined with `lcp` given a `<link rel="preload"
+  as="image" fetchpriority="high">` of its variant's image in the head. `@plovent/worker/slot-images`
+  is the pure part: `slotImage`, `slotImagePreload`, `slotImagePreloads`, `SLOT_IMAGE`.
 - **Preview links** (`?__plovent_preview=<token>`, API.md §5.46): a link's token, checked
   with the project's preview key from the local feed, shows its flag's variant over the
   visitor's own (in `variants` and the bootstrap's `preview`, its reason `preview`, a draft

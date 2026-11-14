@@ -53,6 +53,7 @@ export {
 	type SlotGateOptions,
 	type VisionCheck,
 } from "./slotgates.ts";
+export { type AssetRecord, type AssetStore, MemoryAssets } from "./slotassets.ts";
 export {
 	type RenderSteps,
 	runSlotRender,

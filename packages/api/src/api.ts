@@ -521,6 +521,7 @@ import { CHECK_INCREMENTAL_MAX_QUERY_LENGTH } from "./view-incremental.ts";
 import * as webhooks from "./webhooks.ts";
 import * as experimentsApi from "./savedexperiments.ts";
 import * as proposals from "./proposals.ts";
+import * as slotAssets from "./slotassets.ts";
 import * as slotGates from "./slotgates.ts";
 import type { SlotRenders } from "./slotrenders.ts";
 import * as estimates from "./experimentestimate.ts";
@@ -941,6 +942,12 @@ export interface ApiOptions {
 	 * it, the render warns and nothing is rendered.
 	 */
 	slotRenders?: SlotRenders;
+	/**
+	 * Where a slot variant's images are kept (§5.52, `slotassets.ts`): the
+	 * deployment's bucket, under `assets/<project>/`. Without it, uploading one
+	 * is 501 and an image prop names none.
+	 */
+	slotAssets?: slotAssets.AssetStore;
 }
 
 /** A deployment's projects, and what each one's requests are answered with. */
@@ -1721,10 +1728,20 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		proposals.proposeVariant({
 			experiments: experimentsAsked(a),
 			key: a.id,
-			body: await readBody(a.request),
+			// Its image props each an image of the project's, the variant's `assets` filled from them (B5).
+			body: await slotAssets.withImageAssets(await readBody(a.request), {
+				store: a.options.slotAssets,
+				flags: flagsOf(a),
+				project: projectOf(a.env),
+				key: a.id,
+			}),
 			settings: slotGates.slotCheckSettingsOf((await flagsOf(a).projectSettings()).slot_checks),
 			// The brand pack's lints are pure, so every deployment runs them (B4); the rest are its own.
-			gates: { lint: brand.lintWithBrand, ...a.options.slotGates },
+			// Each image's provenance is linted beside them (B5).
+			gates: {
+				lint: slotAssets.imageLints(brand.lintWithBrand, a.options.slotAssets, projectOf(a.env)),
+				...a.options.slotGates,
+			},
 			hosts: () =>
 				seoCheck.hostsOf(async (question) => ask(question, await prepared(a, question)), a.now()),
 			previewKey: a.options.previewKey,
@@ -1733,6 +1750,17 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		}),
 	// A screenshot a slot variant's gates kept, the project's own, on the deployment's origin (§5.52).
 	slotScreenshot: (a) => proposals.screenshotAnswer(projectOf(a.env), a.id, a.options.slotGates),
+	// A slot variant's image, kept by its hash, and read by anyone naming it (§5.52, B5).
+	putSlotAsset: async (a) =>
+		slotAssets.putAsset({
+			store: a.options.slotAssets,
+			project: projectOf(a.env),
+			token: a.env.PROJECT_TOKEN ?? null,
+			body: await readBody(a.request, slotAssets.ASSET_BODY_BYTES),
+			by: a.caller.id,
+			now: a.now(),
+		}),
+	slotAsset: (a) => answerSlotAsset(a),
 	// Generative Slots' catalogue: a build's, kept as deployed unless it strands live variants (§5.52).
 	listSlots: (a) => slots.listSlots(flagsOf(a)),
 	uploadSlotCatalogue: async (a) =>
@@ -5851,6 +5879,26 @@ async function testAccountsName(a: Asked, cohortId: number): Promise<boolean> {
  * rest of the API's (§3.2); as JSON, unless it asks for Markdown or HTML. Cached five minutes
  * by whoever fetches it, and fetchable from any page.
  */
+/**
+ * `GET /v0/slots/assets/{name}?token=`: the image of the project whose
+ * public token is sent (the deployment's one project's where it has one),
+ * to anyone naming its hash (§5.52, B5).
+ */
+async function answerSlotAsset(a: Unauthenticated): Promise<Response> {
+	const token = a.url.searchParams.get("token");
+	let { env, options } = a;
+	if (token) {
+		const found = options.projects?.list().find((candidate) => candidate.token === token);
+		if (options.projects && found) ({ env, options } = forProject(env, options, found));
+		else if (options.projects || token !== env.PROJECT_TOKEN) {
+			throw notFound("no project here has that token: send the one its SDKs send, as `token`");
+		}
+	} else if (options.projects) {
+		throw invalid("missing_field", "send the project's token as `token`", "token");
+	}
+	return slotAssets.assetAnswer(options.slotAssets, projectOf(env), a.id, a.request.method);
+}
+
 async function answerPrivacyNotice(a: Unauthenticated): Promise<Response> {
 	const format = a.url.searchParams.get("format") ?? "json";
 	if (format !== "markdown" && format !== "html" && format !== "json") {
@@ -6186,6 +6234,7 @@ function graduationAsked(a: Asked): graduation.GraduationAsked {
 		limited: isLimited(a.caller),
 		note: () => agentWrites.noteOf(writesAsked(a)),
 		forget: () => forgetDefinitions(projectOf(a.env), a.options.flagsCache),
+		token: a.env.PROJECT_TOKEN ?? null,
 		...(queries ? { ask: async (question) => ask(question, await prepared(a, question)) } : {}),
 		...(results
 			? {

@@ -379,6 +379,11 @@
     // A lifecycle rule expiring the `slots/` prefix after 180 days keeps it
     // as long as the checks that name them.
     { "binding": "SCREENSHOTS", "bucket_name": "plovent-test" },
+    // A slot variant's images (API.md §5.52, B5), under
+    // `assets/<project>/<sha256>.<ext>`: written once, never replaced, read
+    // by sites' Workers through GET /v0/slots/assets. No lifecycle rule: a
+    // graduated variant's image is still served to stale pages.
+    { "binding": "SLOT_ASSETS", "bucket_name": "plovent-test" },
     // { "binding": "BACKUP", "bucket_name": "plovent-test-backup" },
   ],
 

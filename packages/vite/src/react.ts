@@ -86,7 +86,10 @@ import {
 	type SlotDefinition,
 	type SlotOptions,
 	shownSpec,
+	type SlotImage as SlotImageValue,
+	type SlotImageOptions,
 	slotFragments,
+	slotImage,
 	slotView,
 	swappedSlot,
 } from "./slots.ts";
@@ -95,7 +98,12 @@ import {
 const FragmentContext = createContext(false);
 
 export {
+	SLOT_IMAGE,
+	SLOT_IMAGE_ALT_MAX,
+	SLOT_IMAGE_GENERATED,
+	SLOT_IMAGE_ID,
 	type SlotDefinition,
+	type SlotImageOptions,
 	type SlotOptions,
 	type SlotResult,
 	type SlotSchema,
@@ -491,6 +499,37 @@ export function defineSlot<const K extends string, P extends object>(
 	}
 	Slot.displayName = `Slot(${definition.key})`;
 	return Object.assign(Slot, { slot: definition }) as SlotComponent<P>;
+}
+
+export interface SlotImageProps extends SlotImageOptions {
+	/** A slot's image prop: an uploaded image by `id`, or the code's own by `src`. */
+	readonly image: SlotImageValue | null | undefined;
+	/** The page's largest paint: loaded eagerly and asked for first, as the Worker's preload asks. */
+	readonly priority?: boolean | undefined;
+	readonly className?: string | undefined;
+}
+
+/**
+ * A slot's image (B5): an `<img>` with its width and height, so nothing
+ * shifts as it loads, its alt text, and with `widths` Cloudflare Images'
+ * sizes of an uploaded image. For a slot defined with `lcp`, give it the
+ * same options with `priority`: `<SlotImage image={props.image} {...Hero.slot.lcp} priority />`.
+ * Nothing where the image names no source.
+ */
+export function SlotImage({ image, priority, className, ...options }: SlotImageProps): ReactNode {
+	const shown = slotImage(image, { ...options, priority });
+	if (!shown) return null;
+	return createElement("img", {
+		src: shown.src,
+		width: shown.width,
+		height: shown.height,
+		alt: shown.alt,
+		...(shown.srcset ? { srcSet: shown.srcset, sizes: shown.sizes } : {}),
+		loading: shown.loading,
+		decoding: shown.decoding,
+		...(shown.fetchpriority ? { fetchPriority: shown.fetchpriority } : {}),
+		...(className ? { className } : {}),
+	});
 }
 
 /** How long a navigation waits for the page's client before keeping the snapshot it shows. */

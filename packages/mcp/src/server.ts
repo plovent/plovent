@@ -88,8 +88,11 @@ const CAPABILITIES = {
 /** How long a client may keep `tools/list`: the list moves only with the token or a deploy. */
 const TOOLS_TTL_MS = 300_000;
 const DISCOVER_TTL_MS = 3_600_000;
-/** A request body larger than this is not a tool call. */
-const MAX_BODY = 256 * 1024;
+/**
+ * A request body larger than this is not a tool call: room for `put_asset`'s
+ * image, at most 2 MiB as base64 (2,796,204 characters), and its JSON-RPC.
+ */
+const MAX_BODY = 3 * 1024 * 1024;
 
 const PARSE_ERROR = -32700;
 const INVALID_REQUEST = -32600;

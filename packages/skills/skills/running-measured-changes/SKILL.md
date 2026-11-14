@@ -245,7 +245,11 @@ launched once a person has seen it.
    `enums` (a colour prop names a token, never a literal), its voice
    (`samples` of this slot's real copy, `do`, `dont`, `banned`,
    `max_grade`). `get_brand` gives the whole pack. Write props the schema
-   takes, no locked prop among them, in the voice of the samples.
+   takes, no locked prop among them, in the voice of the samples. An image
+   prop (`"x-plovent": "image"`) takes `{id, w, h, alt}`: upload the image
+   with `put_asset` first and use the `id`, `w` and `h` it answers. A
+   generated image stands only where its schema says so; it shows no text
+   and never the product.
 2. **Propose.** `propose_variant` with `key`, `props` and a `rationale`
    (what it tries, and why you think it wins), and `evidence_ids` for what
    you read: insights, recordings, issues, past experiments. Off-schema

@@ -564,6 +564,23 @@ handle(request, next, { ...options, slots: await slotData() });
   served is kept by its variants as any page, where its headers let a
   shared cache keep it (`s-maxage`; the static assets' own `max-age=0` keeps
   none), its view's digest covering each value, so each fragment.
+- **A slot's images** (API.md §5.52, B5) are served from the site, never
+  from the deployment: `/_p/a/<sha256>.<ext>` (`SLOT_ASSET_PATH`, whatever
+  `firstParty` says) is had once a location from the deployment's
+  `GET /v0/slots/assets/<id>?token=<projectToken>`, through the `Site`
+  binding or over the internet to `host` (no secret: the name is its bytes'
+  hash), its bytes checked against the name (else 502, nothing kept), and
+  kept a year in `caches.default`, `immutable`, `nosniff`. A route of the
+  site's own at that path is never reached.
+- **A slot holding the page's largest paint** (`defineSlot({ lcp })`, in
+  the slot data as `lcp`) gets `<link rel="preload" as="image" href="/_p/a/<id>"
+  fetchpriority="high">` first in the `<head>` of each page whose view shows
+  a variant of it, on its route: that variant's first asset, with
+  `imagesrcset` and `imagesizes` where the slot asks Cloudflare Images for
+  `widths` (`slotImagePreloads`). Written on the way out, so a kept page
+  has it too; none for the control, whose image is the code's own.
+  `@plovent/worker/slot-images` holds the pure part (`slotImage`,
+  `slotImagePreload`, `SLOT_IMAGE`), which `@plovent/vite/slots` re-exports.
 
 ## A preview link's page
 

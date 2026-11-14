@@ -28,6 +28,7 @@
 
 import type { FlagValue } from "@plovent/browser/flags";
 import type { LocalFeed } from "./local.ts";
+import type { SlotImageOptions } from "./slot-images.ts";
 
 /** The element a slot's markup is rendered in, which a fragment is swapped into. */
 export const SLOT_ELEMENT = "plovent-slot";
@@ -53,6 +54,11 @@ export interface SlotManifest {
 	readonly html: readonly string[];
 	/** The Worker's static assets binding, a prerendered page is had from. */
 	readonly binding?: string | undefined;
+	/**
+	 * The slots defined with `lcp` (B5), by key, each with its image's
+	 * options: the image of the variant a page shows is preloaded in its head.
+	 */
+	readonly lcp?: Readonly<Record<string, SlotImageOptions>> | undefined;
 }
 
 /** A slot's value as a page shows it: what the bootstrap's `slots` holds for each, and the browser renders. */

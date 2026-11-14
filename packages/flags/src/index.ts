@@ -477,6 +477,22 @@ export {
 	type StoredCatalogue,
 } from "./slots.ts";
 export {
+	ASSET_ALT,
+	ASSET_BYTES,
+	ASSET_ID,
+	ASSET_TYPES,
+	type AssetExt,
+	assetKey,
+	type ImageProp,
+	imagesIn,
+	isImageSchema,
+	namedImages,
+	type SniffedImage,
+	slotImageProblems,
+	sniffImage,
+	type ValueAsset,
+} from "./slotassets.ts";
+export {
 	BRANDS_KEPT,
 	type BrandPut,
 	type BrandVersion,

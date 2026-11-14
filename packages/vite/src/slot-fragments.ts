@@ -57,6 +57,8 @@ export interface SlotData {
 	pages: Record<string, Record<string, Record<string, number[]>>>;
 	html: string[];
 	binding?: string;
+	/** The slots defined with `lcp`, each with its image's options (B5). */
+	lcp?: Record<string, { widths?: readonly number[] | undefined; sizes?: string | undefined }>;
 }
 
 /** A module whose default export is `data`, for the Worker to import. */

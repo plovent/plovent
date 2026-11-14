@@ -92,6 +92,7 @@ import { PRERENDER_HEADER } from "./prerender.ts";
 import { type ReleaseInfo, type ReleaseOptions, releaseInfo } from "./release.ts";
 import {
 	buildCatalogue,
+	type CatalogueSlot,
 	catalogueFile,
 	fileOf,
 	type FoundSlot,
@@ -771,8 +772,15 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 	 */
 	const slotData = async (
 		server: string,
-		made: { slots: Array<{ key: string }>; routes: Record<string, string[]> },
+		made: {
+			slots: Array<{ key: string; lcp?: CatalogueSlot["lcp"] }>;
+			routes: Record<string, string[]>;
+		},
 	) => {
+		// The slots holding a page's largest paint, whose variant's image the Worker preloads (B5).
+		const lcp = Object.fromEntries(
+			made.slots.flatMap((slot) => (slot.lcp ? [[slot.key, slot.lcp]] : [])),
+		);
 		const data: SlotData = {
 			format: 1,
 			build: buildId,
@@ -780,6 +788,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			routes: made.routes,
 			pages: {},
 			html: [],
+			...(Object.keys(lcp).length > 0 ? { lcp } : {}),
 		};
 		try {
 			await readFile(join(server, SLOT_DATA_FILE));

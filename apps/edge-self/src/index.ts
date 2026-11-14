@@ -337,6 +337,7 @@ import {
 import { sendIssueNotices } from "./issue-notices.ts";
 import { placed, placedEnv } from "./jurisdiction.ts";
 import { offeredEnv, productsFor, publishedDefinitions } from "./products.ts";
+import { bucketAssets } from "./slot-assets.ts";
 import { slotGatesOf, slotRenderWorkflow, workflowRenders } from "./slot-browser.ts";
 import type { BrowserWorker } from "@cloudflare/puppeteer";
 import {
@@ -2283,6 +2284,8 @@ interface Env {
 	BROWSER?: BrowserWorker;
 	/** A proposed slot variant's screenshots, under `slots/<project>/` (§5.52). */
 	SCREENSHOTS?: R2Bucket;
+	/** A slot variant's images, under `assets/<project>/` (§5.52, B5): immutable, by their hash. */
+	SLOT_ASSETS?: R2Bucket;
 	/**
 	 * A proposed slot variant's render, apart from its request (§5.52): one
 	 * instance a proposal. Without it, the render warns and none is made.
@@ -3185,6 +3188,8 @@ const worker = {
 			...(env.SYMBOL_SETS ? { symbolSets: env.SYMBOL_SETS } : {}),
 			// A proposed slot variant's gates: Browser Run, and where its screenshots are kept (§5.52).
 			...(slotGates ? { slotGates } : {}),
+			// …and where a slot variant's images are kept, by their hash (§5.52, B5).
+			...(env.SLOT_ASSETS ? { slotAssets: bucketAssets(env.SLOT_ASSETS) } : {}),
 			// …and where its render runs, apart from the request: a Workflow instance each.
 			...(env.SLOT_RENDERS ? { slotRenders: workflowRenders(env.SLOT_RENDERS) } : {}),
 			...(replay ? { recordings: replay.api } : {}),
