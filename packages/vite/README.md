@@ -115,7 +115,12 @@ Other options:
   or `{ ask, banner }`. See [Consent and privacy](#consent-and-privacy).
 - `server: false`: give the site's server nothing (`virtual:plovent/server`
   is then null, and the middleware does nothing). `server.bootstrap`:
-  `false`, or `{ timeoutMs, flagKeys }` (150 ms, every flag);
+  `false`, or `{ timeoutMs, flagKeys, cache, firstVisit, variantCache }`
+  (150 ms, every flag; as `@plovent/worker`'s `bootstrap`). A first visit is
+  given an id and the identity cookie on its first page where consent is
+  handled here; with `capture.consent: false`, where the site's own banner
+  decides, only with `firstVisit: true`, and never with `capture: "beacon"`
+  or `"server"`;
   `server.serverTiming: false` names no Ray ID, nor Plovent's step;
   `server.binding`: a service binding's name, which the site's server asks
   the deployment through (below).

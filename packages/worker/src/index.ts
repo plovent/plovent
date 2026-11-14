@@ -41,7 +41,9 @@
  * - **A first visit decided too.** A visitor with no identity cookie, where
  *   they may be kept on their device as the browser library would keep them
  *   (`mayKeep`: they said yes or need not be asked, by their country and the
- *   project's rule; never a no, Global Privacy Control or a bot), is given
+ *   project's rule; never a no, Global Privacy Control or a bot; where the
+ *   site handles consent itself, only where it says so, and never where
+ *   page views are recorded here: `makesFirstVisitors`), is given
  *   an id here (`firstVisitor`, a version 7 UUID as the library makes one):
  *   their page is written with it and the flags decided for it, and its
  *   response sets the identity cookie with the same id (`firstVisitCookie`),
@@ -278,8 +280,10 @@ export interface BootstrapOptions {
 	 */
 	cache?: "private" | "keep" | undefined;
 	/**
-	 * A first visit's flags decided here too (default on): a visitor with no
-	 * identity cookie, where they may be kept on their device (`mayKeep`), is
+	 * A first visit's flags decided here too (default on where consent is
+	 * handled here; where the site handles it itself, `consent: false`, only
+	 * when `true`, and never with `pageviews`: `makesFirstVisitors`): a
+	 * visitor with no identity cookie, where they may be kept on their device (`mayKeep`), is
 	 * given an id here (`firstVisitor`), their page written with it and its
 	 * flags, and the identity cookie set on the page's response, so the next
 	 * page knows them before any script runs and the browser library takes
@@ -392,7 +396,9 @@ export interface WorkerOptions {
 	 * must be (by their country, `?country=`), their identity cookie left
 	 * unread unless not, and each page told what was decided. Default
 	 * `{ ask: "auto" }`; `false` reads the cookie whatever the visitor said,
-	 * but for a no.
+	 * but for a no, and makes no first visit's visitor unless
+	 * `bootstrap.firstVisit` is `true` (`makesFirstVisitors`): the site's own
+	 * banner decides, and nothing here knows its answer.
 	 */
 	consent?: false | ConsentOptions | undefined;
 	/**
@@ -1796,6 +1802,26 @@ export function mayKeep(
 }
 
 /**
+ * Whether a first visit's visitor is made here at all (`firstVisit`): by
+ * default where consent is handled here (`consent`), which decides for each
+ * visitor whether they may be kept (`mayKeep`). Where the site handles
+ * consent itself (`consent: false`), only where it says so
+ * (`firstVisit: true`): nothing here knows whether its own banner was
+ * answered, and a cookie set on every first page, in every country, would
+ * come before it. Never where page views are recorded here (`pageviews`),
+ * cookieless by the site's choice, with no browser library to take the
+ * visitor up.
+ */
+export function makesFirstVisitors(
+	options: Pick<WorkerOptions, "consent" | "pageviews">,
+	settings: Pick<BootstrapOptions, "firstVisit">,
+): boolean {
+	if (options.pageviews) return false;
+	if (options.consent === false) return settings.firstVisit === true;
+	return settings.firstVisit !== false;
+}
+
+/**
  * A first visit's visitor, made here: a version 7 UUID, as the browser
  * library makes a new visitor's distinct id and anonymous id, which its
  * client takes up from the page's bootstrap or the identity cookie
@@ -2613,7 +2639,7 @@ export async function handle(
 			!visitor &&
 			page &&
 			settings &&
-			settings.firstVisit !== false &&
+			makesFirstVisitors(options, settings) &&
 			options.host &&
 			!isBotRequest(request) &&
 			mayKeep(request, options.projectToken, decided)

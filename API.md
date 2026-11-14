@@ -12159,10 +12159,14 @@ is written with its flags, so a landing page's first visitor sees their
 variant in the first response.
 - **Where they may be kept** on their device as the browser library would
   keep them: they said yes, or need not be asked, by their country and the
-  project's rule as the Worker keeps it, or the site handles consent
-  itself; never a no, Global Privacy Control, a bot, or before the rule is
-  had. The Worker makes them an id, a UUIDv7 as `@plovent/browser` makes a
-  new visitor's, decides their flags for it (from the local feed, or
+  project's rule as the Worker keeps it; never a no, Global Privacy
+  Control, a bot, or before the rule is had. Where the site handles consent
+  itself (`consent: false`), the Worker cannot know whether its own banner
+  was answered, so it makes no one unless the site says so
+  (`bootstrap: { firstVisit: true }`); where it records page views itself
+  (`pageviews`, `@plovent/vite`'s `capture: "beacon"` or `"server"`),
+  cookieless by the site's choice, never. The Worker makes them an id, a
+  UUIDv7 as `@plovent/browser` makes a new visitor's, decides their flags for it (from the local feed, or
   `/flags`), writes it into the page's bootstrap, and sets the identity
   cookie (`plovent_<token>`, `{"d":"<id>"}`, `Path=/`, a year,
   `SameSite=Lax`, `Secure` on https) on that response, as GrowthBook's

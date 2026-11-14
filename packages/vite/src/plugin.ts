@@ -189,9 +189,22 @@ export interface ServerOptions {
 	 * the head waits for them (default 150). A page that may be written with
 	 * them is marked `Cache-Control: private`, so no shared cache gives one
 	 * visitor's page to the next; `cache: "keep"` leaves its headers as the
-	 * site set them. Default `true`.
+	 * site set them. A first visit is given an id and the identity cookie on
+	 * its first page where consent is handled here (`capture.consent`), as
+	 * `@plovent/worker` decides it (`firstVisit`); where the site handles
+	 * consent itself (`capture.consent: false`) only with `firstVisit: true`,
+	 * and never with `capture: "beacon"` or `"server"`, which are cookieless.
+	 * `variantCache: false` keeps no page showing a variant. Default `true`.
 	 */
-	bootstrap?: boolean | { timeoutMs?: number; flagKeys?: string[]; cache?: "private" | "keep" };
+	bootstrap?:
+		| boolean
+		| {
+				timeoutMs?: number;
+				flagKeys?: string[];
+				cache?: "private" | "keep";
+				firstVisit?: boolean;
+				variantCache?: boolean;
+		  };
 	/**
 	 * Each response's Ray ID named in `Server-Timing`, which recordings keep,
 	 * and what Plovent's step did (`plovent;dur=…;desc="flags …"`). Default `true`.

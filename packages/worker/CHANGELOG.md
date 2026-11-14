@@ -20,7 +20,8 @@ The first release.
   without a CDN's own caching headers and with a weak `ETag`, so no shared cache in front of
   the Worker gives it to the next visitor. `bootstrap: { cache: "keep" }` leaves the headers
   as the site set them.
-- **A first visit decided at the edge** (`bootstrap.firstVisit`, on by default): a visitor
+- **A first visit decided at the edge** (`bootstrap.firstVisit`, on by default where consent is
+  handled here; with `consent: false` only when `true`, and never with `pageviews`): a visitor
   with no identity cookie, where they may be kept on their device (a yes, or no need to ask by
   their country; never a no, Global Privacy Control or a bot), is given an id here, a UUIDv7,
   their page written with it and its flags, and the identity cookie set with it on that

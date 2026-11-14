@@ -339,7 +339,15 @@ export interface ServerConfig {
 	projectToken: string;
 	host?: string;
 	release?: { name?: string; version?: string; commit?: string };
-	bootstrap?: boolean | { timeoutMs?: number; flagKeys?: string[]; cache?: "private" | "keep" };
+	bootstrap?:
+		| boolean
+		| {
+				timeoutMs?: number;
+				flagKeys?: string[];
+				cache?: "private" | "keep";
+				firstVisit?: boolean;
+				variantCache?: boolean;
+		  };
 	serverTiming?: boolean;
 	/** The site's service binding to the deployment, by name: asked through it, not the internet. */
 	binding?: string;

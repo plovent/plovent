@@ -336,10 +336,16 @@ flicker (`bootstrap.firstVisit`, on by default):
 
 - **Only where they may be kept** on their device, as the browser library
   would keep its own visitor (`mayKeep`): they said yes, or need not be
-  asked by their country and the project's rule, or the site handles
-  consent itself (`consent: false`). Never a visitor who said no, whose
-  browser sends Global Privacy Control, a bot, one who must be asked first,
-  nor anyone before the project's rule is had.
+  asked by their country and the project's rule. Never a visitor who said
+  no, whose browser sends Global Privacy Control, a bot, one who must be
+  asked first, nor anyone before the project's rule is had.
+- **Where the site handles consent itself** (`consent: false`), nothing
+  here knows whether its own banner was answered, so no one is made unless
+  the site says so (`bootstrap: { firstVisit: true }`, for a site that
+  needs no consent, or answers for its visitors); a no and Global Privacy
+  Control still are no one's. And never where page views are recorded here
+  (`pageviews`, `@plovent/vite`'s `capture: "beacon"` or `"server"`),
+  which are cookieless by the site's choice (`makesFirstVisitors`).
 - **An id made here** (`firstVisitor`): a UUIDv7, as `@plovent/browser`
   makes a new visitor's. Their flags are decided for it as a returning
   visitor's are, and the bootstrap names it.
@@ -375,7 +381,8 @@ visitor's identifies that day) it goes without, so for those the page may
 differ from what the browser's `/flags` answers. `Server-Timing` says
 `visitor cookieless`.
 
-`bootstrap: { firstVisit: false }` leaves first visits to the browser.
+`bootstrap: { firstVisit: false }` leaves first visits to the browser;
+`true` makes them where the site handles consent itself.
 
 ## A page showing a variant
 
@@ -551,7 +558,7 @@ replay reads them. `serverTiming: false` turns both off.
 | `projectToken` | The project's public token: whose cookie to read, and whose flags |
 | `host` | The deployment's origin. Without it, no flags are written into pages |
 | `release` | A version, or `{ name, version, commit }`, set on the span |
-| `bootstrap` | `false`, or `{ timeoutMs, flagKeys, cache, firstVisit, variantCache }`. Default on where `host` is set. `cache: "keep"` leaves a written page's caching headers as they were; by default it is marked `private`. `firstVisit: false` leaves a first visit to the browser rather than give them an id here. `variantCache: false` renders every page showing a variant rather than keep one the handler lets be shared |
+| `bootstrap` | `false`, or `{ timeoutMs, flagKeys, cache, firstVisit, variantCache }`. Default on where `host` is set. `cache: "keep"` leaves a written page's caching headers as they were; by default it is marked `private`. `firstVisit: false` leaves a first visit to the browser rather than give them an id here; with `consent: false` a first visit is given one only with `firstVisit: true`, and never with `pageviews`. `variantCache: false` renders every page showing a variant rather than keep one the handler lets be shared |
 | `serverTiming` | `false` names no Ray ID |
 | `tracing` | `cloudflare:workers`' `tracing`, read from the runtime by default; `null` sets nothing |
 | `fetch` | The `fetch` flags and consent are asked with: `binding`'s, else the global one, by default |

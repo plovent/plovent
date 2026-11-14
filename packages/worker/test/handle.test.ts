@@ -452,6 +452,32 @@ describe("a first visit, decided at the edge", () => {
 		expect(response.headers.get("set-cookie")).toBeNull();
 		expect(askedFor).toEqual([]);
 	});
+
+	it("gives none where the site handles consent itself, unless it says to, and never where it records page views cookieless", async () => {
+		const { options, askedFor } = deployment("own-consent", { ask: "none" });
+		const own = { ...options, consent: false as const };
+		// The site's own banner has not been answered: nothing is kept before it, in any country.
+		for (const country of ["US", "DE"]) {
+			const response = await handle(navigation({ "cf-ipcountry": country }), () => page(), own);
+			expect(response.headers.get("set-cookie"), country).toBeNull();
+			expect(bootstrapOf(await response.text())?.distinctId, country).toBeUndefined();
+		}
+		expect(askedFor).toEqual([]);
+		// Said to: the site answers for its visitors, a no and GPC still nobody's.
+		const told = { ...own, bootstrap: { firstVisit: true } };
+		const made = await handle(navigation({ "cf-ipcountry": "US" }), () => page(), told);
+		expect(made.headers.get("set-cookie")).toContain(identityCookieName(TOKEN));
+		const gpc = await handle(navigation({ "sec-gpc": "1" }), () => page(), told);
+		expect(gpc.headers.get("set-cookie")).toBeNull();
+		// Page views recorded here, cookieless by the site's choice: never, even said to.
+		for (const pageviews of ["beacon", "requests", true] as const) {
+			const response = await handle(navigation({ "cf-ipcountry": "US" }), () => page(), {
+				...told,
+				pageviews,
+			});
+			expect(response.headers.get("set-cookie"), String(pageviews)).toBeNull();
+		}
+	});
 });
 
 describe("a page showing a variant, and the cache it is kept in", () => {
@@ -625,7 +651,11 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 	});
 
 	it("keeps no first visitor's cookie with the page, and gives each their own", async () => {
-		const options = { ...(await deployment("vv-first", [experiment(1, "hero", "bold")])) };
+		// The site handles consent itself, and says its first visitors may be kept.
+		const options = {
+			...(await deployment("vv-first", [experiment(1, "hero", "bold")])),
+			bootstrap: { firstVisit: true },
+		};
 		const { seen, handler } = site();
 		const first = await handle(at("/landing"), handler, options);
 		const ada = first.headers.get("set-cookie");
