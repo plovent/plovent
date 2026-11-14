@@ -47,6 +47,7 @@ import { type NoticeHtmlOptions, noticeHtml, type PrivacyNotice } from "@plovent
 import type { FeatureFlags } from "@plovent/browser/flags";
 import {
 	type ButtonHTMLAttributes,
+	type ComponentType,
 	createContext,
 	createElement,
 	type ReactElement,
@@ -77,6 +78,19 @@ import {
 	type VariantResult,
 	viewOf,
 } from "./variants.ts";
+import {
+	defineSlotDefinition,
+	resolveSlot,
+	type SlotDefinition,
+	type SlotOptions,
+} from "./slots.ts";
+
+export {
+	type SlotDefinition,
+	type SlotOptions,
+	type SlotResult,
+	type SlotSchema,
+} from "./slots.ts";
 
 export {
 	type ExposureClient,
@@ -346,6 +360,97 @@ export function Experiment<const K extends FlagKey>({
 		{ ref: wrapper, style: { display: "contents" }, "data-plovent-experiment": flag },
 		content,
 	);
+}
+
+export interface SlotComponentOptions<K extends string, P extends object> extends SlotOptions<
+	K,
+	P
+> {
+	/** What renders the slot: the code's own, with the code's props or a variant's over them. */
+	readonly Default: ComponentType<P>;
+	/** Report the exposure once the slot is on screen rather than once it is shown, as `<Experiment visible>`. */
+	readonly visible?: boolean | undefined;
+}
+
+/** A slot's component: rendered with the code's own props, the control's. */
+export interface SlotComponent<P extends object> {
+	(props: P): ReactNode;
+	/** The slot's definition, as the catalogue reads it. */
+	readonly slot: SlotDefinition<P>;
+	displayName?: string;
+}
+
+/**
+ * A slot: a part of the page whose props a slot experiment may change
+ * within `schema` (Generative Slots, the internal plan's B1). Render
+ * it with the code's own props, the control's:
+ *
+ * ```tsx
+ * export const Hero = defineSlot({
+ *   key: "hero",
+ *   version: 1,
+ *   schema: z.object({ headline: z.string().max(80), cta: z.enum(["Start free", "Book a demo"]) }),
+ *   locked: ["price"],
+ *   Default: HeroView,
+ * });
+ * <Hero headline="Ship faster" cta="Start free" price={9} />
+ * ```
+ *
+ * Shows the variant of the experiment in the page's view whose value names
+ * the slot, its props over the code's (`locked` ones always the code's),
+ * where it is the deployed slot's and passes the schema, read from the view
+ * alone, so the browser hydrates with the props the server rendered; else
+ * the code's props, and no exposure. A variant's exposure, and the
+ * control's, is reported as `<Experiment>` reports one, with `$slot` and
+ * `$slot_spec_hash`.
+ */
+export function defineSlot<const K extends string, P extends object>(
+	options: SlotComponentOptions<K, P>,
+): SlotComponent<P> {
+	const definition = defineSlotDefinition<K, P>(options);
+	const { Default, visible = false } = options;
+	function Slot(props: P): ReactNode {
+		const { snapshot, client, preview } = useContext(PloventContext);
+		const shown = resolveSlot(definition, snapshot, props);
+		const wrapper = useRef<HTMLDivElement>(null);
+		const { flag, exposed, specHash } = shown;
+		useEffect(() => {
+			// Only what was shown, the control or a valid variant: a variant that could not be, never.
+			const decided = exposed && flag ? exposureOf(snapshot, flag) : undefined;
+			if (!flag || !decided) return;
+			const expose = () =>
+				exposeVariant(flag, decided.record, {
+					client,
+					preview,
+					feedVersion: decided.feedVersion,
+					slot: definition.key,
+					slotSpecHash: specHash,
+				});
+			if (!visible) {
+				expose();
+				return;
+			}
+			let live = true;
+			let stop: (() => void) | undefined;
+			void import("./visible.ts").then(({ whenVisible }) => {
+				const element = wrapper.current as { readonly children: ArrayLike<unknown> } | null;
+				if (live && element) stop = whenVisible(element, expose);
+			});
+			return () => {
+				live = false;
+				stop?.();
+			};
+		}, [flag, exposed, specHash, snapshot, client, preview]);
+		const content = createElement(Default as ComponentType<object>, shown.props);
+		if (!visible) return content;
+		return createElement(
+			"div",
+			{ ref: wrapper, style: { display: "contents" }, "data-plovent-slot": definition.key },
+			content,
+		);
+	}
+	Slot.displayName = `Slot(${definition.key})`;
+	return Object.assign(Slot, { slot: definition }) as SlotComponent<P>;
 }
 
 /** How long a navigation waits for the page's client before keeping the snapshot it shows. */

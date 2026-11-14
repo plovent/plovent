@@ -1,7 +1,7 @@
 /**
  * `Astro.locals.plovent`: the page's view and an experiment's variant in it,
  * and the visitor's own snapshot, for a page rendered on demand, each had
- * once and only when the page asks, a variant never reading the snapshot;
+ * once and only when the page asks, a variant or a slot never reading the snapshot;
  * none for a prerendered page, built for no one.
  */
 
@@ -22,9 +22,36 @@ const snapshot = {
 	},
 };
 
+/** A slot's schema, by hand: Standard Schema, and its JSON Schema. */
+const titleSchema = {
+	"~standard": {
+		version: 1 as const,
+		vendor: "test",
+		validate: (value: unknown) =>
+			typeof (value as { title?: unknown }).title === "string"
+				? { value: value as { title: string } }
+				: { issues: [{ message: "a title" }] },
+		jsonSchema: {
+			input: () => ({ type: "object", properties: { title: { type: "string" } } }),
+			output: () => ({ type: "object", properties: { title: { type: "string" } } }),
+		},
+	},
+};
+const { defineSlot, schemaHashOf, hashOf } = await import("./slots.ts");
+const heading = defineSlot({ key: "heading", version: 1, schema: titleSchema });
+const headingVariant = {
+	slot: "heading",
+	v: 1,
+	schema: schemaHashOf(heading),
+	props: { title: "Measured" },
+};
+
 /** The page's view, as `@plovent/worker` gives it: the experiments shown, nothing of the visitor's. */
 const view = {
-	experiments: { "hero-test": { variant: "bold", value: { headline: "Ship faster" } } },
+	experiments: {
+		"hero-test": { variant: "bold", value: { headline: "Ship faster" } },
+		"heading-test": { variant: "short", value: headingVariant },
+	},
 };
 
 const asked: Request[] = [];
@@ -101,6 +128,36 @@ describe("Astro.locals.plovent", () => {
 		// The page may be kept for the next visitor shown its variants.
 		expect(asked).toEqual([]);
 		expect(handled).toEqual([request]);
+	});
+
+	it("gives a slot's props from the view, a variant's over the code's where it fits the slot, never reading the snapshot", async () => {
+		const { read } = await render(false, async (plovent) => [
+			await plovent.slot(heading, { title: "Sign up" }),
+			await plovent.slot(defineSlot({ key: "heading", version: 2, schema: titleSchema }), {
+				title: "Sign up",
+			}),
+		]);
+		expect(read).toEqual([
+			{
+				slot: "heading",
+				props: { title: "Measured" },
+				state: "variant",
+				flag: "heading-test",
+				variant: "short",
+				specHash: hashOf(headingVariant),
+				exposed: true,
+			},
+			{
+				slot: "heading",
+				props: { title: "Sign up" },
+				state: "invalid",
+				flag: "heading-test",
+				variant: "short",
+				reason: "it is version 1's, the slot 2's",
+				exposed: false,
+			},
+		]);
+		expect(asked).toEqual([]);
 	});
 
 	it("gives the visitor's own snapshot where the page asks for it", async () => {
