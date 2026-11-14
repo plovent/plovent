@@ -27,6 +27,7 @@ import {
 	openCarry,
 	sealCarry,
 	sendsPrivacySignal,
+	STRICT_COUNTRIES,
 	type VisitorNetwork,
 	visitorCountry,
 } from "@plovent/cookieless/portable";
@@ -1419,8 +1420,13 @@ async function handleFlags(request: Request, options: EdgeOptions): Promise<Resp
 	}
 	// A cookieless visitor's sentinel, replaced by the id ingest gives them today (API.md
 	// §5.46), so that each is bucketed on their own. Never answered to the client.
-	const resolved = await withCookielessId(ask, request, url, tenant.project_id, options, now);
-	if ("status" in resolved) return errorResponse(request, resolved.status, resolved.message);
+	const cookieless = await withCookielessId(ask, request, url, tenant.project_id, options, now);
+	if ("status" in cookieless) return errorResponse(request, cookieless.status, cookieless.message);
+	// In a country that reads the rule strictly, every running experiment holds them in its
+	// control, as the site's Worker holds their first page, so the two never differ.
+	const resolved = cookieless.cookieless
+		? withHeld(cookieless, await strictlyHeld(port, now))
+		: cookieless;
 	// A visitor carried over from a cookieless visit when they said yes, bucketed as it was.
 	const carried = await withCarriedVisit(
 		resolved,
@@ -1531,6 +1537,35 @@ async function withCookielessId(
 }
 
 /**
+ * The running experiments a cookieless visitor is held in the control of
+ * whatever their treatment: every one, where the deployment placed them
+ * (`$geoip_country_code`, a proxied visitor's own place included, as capture
+ * places their events) in a country whose regulators read the rule strictly
+ * (the project's `consent_strict_countries`, Germany unless set), where
+ * nothing of the visit is linked to measure a split by; none elsewhere, nor
+ * where they were not placed. As `@plovent/worker`'s `strictlyHeld` holds
+ * their first page (API.md §5.46).
+ */
+async function strictlyHeld(port: FlagsPort, now: number): Promise<number[]> {
+	const country = port.geoip.$geoip_country_code;
+	if (!country) return [];
+	try {
+		const definitions = await port.definitions(now);
+		const strict = definitions.consentStrictCountries ?? STRICT_COUNTRIES;
+		if (!strict.includes(country)) return [];
+		return Object.keys(definitions.cookielessExperiments ?? {}).map(Number);
+	} catch {
+		// Without the definitions there is nothing held; the flags' own read fails as it would.
+		return [];
+	}
+}
+
+/** `ask` held in the control of the experiments `held` names too. */
+function withHeld(ask: FlagsAsk, held: readonly number[]): FlagsAsk {
+	return held.length === 0 ? ask : { ...ask, held: [...new Set([...(ask.held ?? []), ...held])] };
+}
+
+/**
  * Plovent's carry (API.md §5.46): a visitor who said yes keeps the buckets
  * of the cookieless visit they said it on, so that nothing moves.
  * - **A request carrying `cookieless_carry`**, a visit sealed before, is
@@ -1591,6 +1626,8 @@ async function withCarriedVisit(
 	} catch {
 		// Without the definitions there is nothing held; the flags' own read fails as it would.
 	}
+	// Held in every one in a country that reads the rule strictly, as the visit was.
+	held = [...new Set([...held, ...(await strictlyHeld(port, now))])];
 	const token = await sealCarry(key, project, { hash: day.distinctId, held });
 	return { ask: { ...ask, hashKey: day.distinctId, held }, token };
 }

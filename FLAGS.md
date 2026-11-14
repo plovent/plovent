@@ -219,8 +219,9 @@ Plovent's one exception (API.md §5.46): a request carrying a cookieless
 visit sealed when its visitor said yes (`cookieless_carry`) is hashed by the
 visit's daily hash, a person's rules only, and held in the control of the
 experiments that held the visit out; a cookieless visitor (the sentinel) is
-held in the control of a running experiment that holds them out, the reason
-`cookieless_control`. A bot, where a browser library's request says for
+held in the control of a running experiment that holds them out, and of
+every running one in a country that reads the rule strictly
+(`consent_strict_countries`), the reason `cookieless_control`. A bot, where a browser library's request says for
 certain that it is one, is shown every experiment's control, unsplit, the
 reason `bot_control`, and decided for by releases as anyone is; a server's
 or an app's SDK is never read by its own user agent (API.md §5.46).

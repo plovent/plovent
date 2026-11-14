@@ -12601,6 +12601,14 @@ questions ask with it (§5.18); changed at any time, from then on.
 - **`visit_days`.** A cookieless visitor is split by their daily id, as
   anyone; each visitor's day is one participant, counted for metrics
   reached within the day, and left out of those spanning days.
+- **In a strict country** (`consent_strict_countries`, Germany unless set)
+  [built 2026-11-14], every running experiment holds a cookieless visitor
+  in its control, a `visit_days` one too, `cookieless_control`, as nothing
+  of the visit is linked to measure a split by: placed by the deployment as
+  their events are (`$geoip_country_code`, a proxied visitor's own place),
+  and not where unplaced. The site's Worker holds their first page the
+  same way (`strictlyHeld`), so the page and their browser's `/flags` never
+  differ.
 - **Gradual rollouts and their guardrails (§5.45)** count everyone: errors
   and latency are per event, and their questions name no `cookieless`.
 
@@ -12675,7 +12683,8 @@ they were shown. `@plovent/browser`, making a new identity for them, keeps
 the flags it holds and asks its next `/flags` with `"cookieless_carry":
 true`. The deployment works out the visit's daily hash from that request as
 it would the sentinel's, notes the running experiments holding cookieless
-visitors in their control, and answers beside the flags:
+visitors in their control (every running one, in a strict country, above),
+and answers beside the flags:
 
 ```json
 "cookielessCarry": "c2.…"
