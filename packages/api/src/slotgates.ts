@@ -23,6 +23,10 @@
  * 6. a vision check, where the project turns it on and the deployment has
  *    a model for it (`SlotGateOptions.vision`): off by default.
  *
+ * Gates 1 and 2 run in the proposal's request (`inlineGates`); gates 3 to
+ * 6, which render, run apart from it (`renderGates`, a Workflow instance in
+ * a deployment, `slotrenders.ts`), their checks kept `pending` meanwhile.
+ *
  * Rendering is skipped, a warning, where the deployment has no browser or
  * no screenshot store, the project has no page to render on, its daily
  * cap on renders is reached, or the site has no Worker showing previews
@@ -48,6 +52,7 @@ import {
 	type SlotChecksOp,
 	type SlotEntry,
 	CONTROL_RENDER_MS,
+	PENDING_RENDER_MS,
 } from "@plovent/flags";
 import type { Fetcher } from "./crawlers.ts";
 import { fetchPage, refusalOf, workerTiming } from "./seocheck.ts";
@@ -437,22 +442,48 @@ export function clsCheck(pairs: readonly Pair[]): SlotCheck {
 // ---------------------------------------------------------------------------
 // The gates.
 
-/** What one proposal's gates are run with. */
-export interface GatesAsked {
-	project: string;
+/** What a proposal's gates in its request are run with: gates 1 and 2, and whether it renders. */
+export interface InlineAsked {
 	store: FlagStore;
 	slot: SlotEntry;
-	/** The deployed catalogue's id: a control's render is reused only within one build's. */
-	catalogue: number;
 	props: Json;
-	flag: string;
-	variant: string;
-	control: string;
-	/** The site's page to render on: sent, or the slot's first route on the project's busiest host. */
+	/** The page sent, else null for the slot's first route on the project's busiest host. */
 	page: string | null;
 	settings: SlotCheckSettings;
 	/** The project's own hosts, as the SEO check reads them: where its page views were. */
 	hosts: () => Promise<Set<string>>;
+	previewKey?: (() => Promise<Uint8Array>) | undefined;
+	gates: SlotGateOptions;
+	/** Whether the deployment runs renders apart from the request (`SLOT_RENDERS`). */
+	jobs: boolean;
+	now: () => number;
+}
+
+/** What gates 1 and 2 found, and the render owed where one is. */
+export interface InlineFound {
+	/** Gates 1 and 2's checks, and the render's `pending` where one is owed, else its warning. */
+	checks: SlotCheck[];
+	/** The brand pack's hash the lints read, where they read one. */
+	brand: string | null;
+	hosts: string[];
+	/** The page to render on, where a render is owed. */
+	render: { page: string } | null;
+}
+
+/** What a proposal's render is run with, apart from its request: plain data, but the deployment's own. */
+export interface RenderAsked {
+	project: string;
+	store: FlagStore;
+	/** The slot's key. */
+	slot: string;
+	/** The deployed catalogue's id: a control's render is reused only within one build's. */
+	catalogue: number;
+	flag: string;
+	variant: string;
+	control: string;
+	page: string;
+	hosts: readonly string[];
+	settings: SlotCheckSettings;
 	previewKey?: (() => Promise<Uint8Array>) | undefined;
 	/** The deployment's own origin, which a rendered page never reaches: its ingest, its flags. */
 	deployment: string | null;
@@ -460,16 +491,15 @@ export interface GatesAsked {
 	now: () => number;
 }
 
-/** What the gates found. */
-export interface GatesFound {
+/** What the render found: its checks (gates 3 to 6), and the screenshots taken. */
+export interface RenderFound {
 	checks: SlotCheck[];
 	screenshots: EvidenceScreenshot[];
 	rendered: boolean;
-	page: string | null;
-	/** The brand pack's hash the lints read, where they read one. */
-	brand: string | null;
 	/** What each arm measured at each viewport. */
 	measures: ArmMeasure[];
+	/** Why it is worth trying again (the browser not opened), where it is. */
+	retry: string | null;
 }
 
 const checksOf = (store: FlagStore) => (asked: SlotChecksOp) =>
@@ -477,7 +507,7 @@ const checksOf = (store: FlagStore) => (asked: SlotChecksOp) =>
 
 /** Gate 2: the brand pack's lints, each lint one check, its findings beside it. */
 export async function lintChecks(
-	asked: Pick<GatesAsked, "gates" | "props" | "slot" | "store">,
+	asked: Pick<InlineAsked, "gates" | "props" | "slot" | "store">,
 	hosts: readonly string[],
 ): Promise<{ checks: SlotCheck[]; brand: string | null }> {
 	if (!asked.gates.lint) {
@@ -549,7 +579,7 @@ const waiter = (gates: SlotGateOptions) =>
  * `previewWaitMs`. Null where it shows it, else why not.
  */
 async function previewShown(
-	asked: GatesAsked,
+	asked: RenderAsked,
 	page: string,
 	hosts: ReadonlySet<string>,
 	cookie: string,
@@ -588,7 +618,7 @@ async function previewShown(
 /** One arm at one viewport: loaded, settled, measured, axe run, shot. */
 async function measureArm(
 	session: RenderSession,
-	asked: GatesAsked,
+	asked: RenderAsked,
 	given: {
 		viewport: Viewport;
 		arm: "control" | "variant";
@@ -648,7 +678,7 @@ async function measureArm(
 			return result;
 		}
 		await page.evaluate(SCRIPTS.settle(given.limits.settleMs));
-		result.layout = asJson<Layout>(await page.evaluate(SCRIPTS.layout(asked.slot.key)));
+		result.layout = asJson<Layout>(await page.evaluate(SCRIPTS.layout(asked.slot)));
 		result.cls = asJson<{ cls: number | null }>(await page.evaluate(SCRIPTS.shifts()))?.cls ?? null;
 		if (given.axe) {
 			await page.evaluate(given.axe);
@@ -684,8 +714,8 @@ async function measureArm(
 	return result;
 }
 
-const controlKey = (asked: GatesAsked, page: string, viewport: Viewport) =>
-	`${asked.catalogue}:${asked.slot.key}:${page}:${viewport.name}`;
+const controlKey = (asked: RenderAsked, page: string, viewport: Viewport) =>
+	`${asked.catalogue}:${asked.slot}:${page}:${viewport.name}`;
 
 /** Gate 3's outcome where nothing was rendered: one warning saying why. */
 const skipped = (detail: string): SlotCheck => ({
@@ -695,12 +725,28 @@ const skipped = (detail: string): SlotCheck => ({
 	detail: `Not rendered: ${detail}. The layout, axe, layout shift and screenshot gates did not run.`,
 });
 
+/** The checks the render owes, `pending` until it is done or its time is up. */
+export function pendingChecks(settings: SlotCheckSettings, now: number): SlotCheck[] {
+	const until = new Date(now + PENDING_RENDER_MS).toISOString();
+	const detail = `Pending: the page is being rendered against the control, apart from the proposal; final by ${until}.`;
+	return [
+		{ id: "render", name: "Rendered at two viewports", status: "pending", detail },
+		{ id: "axe", name: "Accessibility (axe), new against the control", status: "pending", detail },
+		{ id: "overflow", name: "Horizontal overflow", status: "pending", detail },
+		{ id: "cls", name: "Layout shift (CLS) against the control", status: "pending", detail },
+		{ id: "screenshots", name: "Screenshots", status: "pending", detail },
+		...(settings.vision
+			? [{ id: "vision", name: "Vision check", status: "pending" as const, detail }]
+			: []),
+	];
+}
+
 /**
- * Gates 2 to 6 for one variant already written to its draft (gate 1, its
- * schema, ran before the write): each a check, and the screenshots taken.
+ * Gates 1 and 2 for one variant already written to its draft (gate 1, its
+ * schema, ran before the write, so it passed), and whether its page is
+ * rendered: the render's checks `pending` where it is, else its warning.
  */
-export async function runGates(asked: GatesAsked): Promise<GatesFound> {
-	const limits = { ...GATE_LIMITS, ...asked.gates.limits };
+export async function inlineGates(asked: InlineAsked): Promise<InlineFound> {
 	const checks: SlotCheck[] = [
 		{
 			id: "schema",
@@ -717,26 +763,47 @@ export async function runGates(asked: GatesAsked): Promise<GatesFound> {
 	}
 	const lints = await lintChecks(asked, [...hosts]);
 	checks.push(...lints.checks);
-	const found: GatesFound = {
-		checks,
-		screenshots: [],
-		rendered: false,
-		page: null,
-		brand: lints.brand,
-		measures: [],
-	};
+	const found: InlineFound = { checks, brand: lints.brand, hosts: [...hosts], render: null };
 	const why = await renderRefusal(asked, hosts);
 	if (typeof why === "string") {
 		checks.push(skipped(why));
 		return found;
 	}
-	const { page, browser } = why;
-	found.page = page;
+	checks.push(...pendingChecks(asked.settings, asked.now()));
+	found.render = why;
+	return found;
+}
+
+/**
+ * Gates 3 to 6 for one variant on its page: the render's checks, and the
+ * screenshots taken. Run apart from the proposal; a browser not opened is
+ * said in `retry` beside its warning, so a job may try it again.
+ */
+export async function renderGates(asked: RenderAsked): Promise<RenderFound> {
+	const limits = { ...GATE_LIMITS, ...asked.gates.limits };
+	const checks: SlotCheck[] = [];
+	const found: RenderFound = {
+		checks,
+		screenshots: [],
+		rendered: false,
+		measures: [],
+		retry: null,
+	};
+	const { browser } = asked.gates;
+	if (!browser || !asked.previewKey) {
+		checks.push(
+			skipped(
+				browser
+					? "this deployment signs no preview links"
+					: "this deployment has no Browser Run binding (`BROWSER`)",
+			),
+		);
+		return found;
+	}
+	const hosts = new Set(asked.hosts);
+	const { page } = asked;
 	const deadline = asked.now() + limits.budgetMs;
-	const key = await previewKeyFor(
-		await (asked.previewKey as () => Promise<Uint8Array>)(),
-		asked.project,
-	);
+	const key = await previewKeyFor(await asked.previewKey(), asked.project);
 	const tokenOf = (variant: string) =>
 		mintPreview(key, {
 			project: asked.project,
@@ -796,11 +863,10 @@ export async function runGates(asked: GatesAsked): Promise<GatesFound> {
 			pairs.push({ viewport: viewport.name, control, variant });
 		}
 	} catch (error) {
-		checks.push(
-			skipped(
-				`the browser could not be opened (${error instanceof Error ? error.message.slice(0, 200) : "error"})`,
-			),
-		);
+		const why = `the browser could not be opened (${error instanceof Error ? error.message.slice(0, 200) : "error"})`;
+		found.rendered = false;
+		found.retry = why;
+		checks.push(skipped(why));
 		return found;
 	} finally {
 		await session?.close().catch(() => undefined);
@@ -828,14 +894,16 @@ const timedOut = (viewport: Viewport, arm: "control" | "variant"): ArmMeasure =>
 	ms: 0,
 });
 
-/** Why the variant is not rendered, or the page and browser it is rendered with. */
+/** Why the variant is not rendered, or the page it is rendered on. */
 async function renderRefusal(
-	asked: GatesAsked,
+	asked: InlineAsked,
 	hosts: ReadonlySet<string>,
-): Promise<string | { page: string; browser: SlotBrowser }> {
+): Promise<string | { page: string }> {
 	if (!asked.settings.render) return "the project turned rendering off (`slot_checks.render`)";
-	const { browser } = asked.gates;
-	if (!browser) return "this deployment has no Browser Run binding (`BROWSER`)";
+	if (!asked.gates.browser) return "this deployment has no Browser Run binding (`BROWSER`)";
+	if (!asked.jobs) {
+		return "this deployment runs no renders apart from a request (its `SLOT_RENDERS` Workflow is not bound)";
+	}
 	if (!asked.previewKey) {
 		return "this deployment signs no preview links (its `COOKIELESS` Durable Object is not bound)";
 	}
@@ -856,7 +924,7 @@ async function renderRefusal(
 	if ((renders ?? 0) >= asked.settings.renders_per_day) {
 		return `the project's ${asked.settings.renders_per_day} renders a day are spent (\`slot_checks.renders_per_day\`)`;
 	}
-	return { page: url.href, browser };
+	return { page: url.href };
 }
 
 /** Gate 3: whether each page rendered, and its slot was found on it. */
@@ -964,7 +1032,7 @@ function screenshotCheck(pairs: readonly Pair[], kept: boolean): SlotCheck {
 }
 
 /** Gate 6: a vision model's look, where the project turned it on. */
-async function visionCheck(asked: GatesAsked, pairs: readonly Pair[]): Promise<SlotCheck> {
+async function visionCheck(asked: RenderAsked, pairs: readonly Pair[]): Promise<SlotCheck> {
 	const base = { id: "vision", name: "Vision check" };
 	const { vision, screenshots } = asked.gates;
 	if (!vision || !screenshots) {
@@ -993,7 +1061,7 @@ async function visionCheck(asked: GatesAsked, pairs: readonly Pair[]): Promise<S
 		if (!a || !b) continue;
 		try {
 			const looked = await vision({
-				slot: asked.slot.key,
+				slot: asked.slot,
 				viewport: pair.viewport,
 				control: a,
 				variant: b,

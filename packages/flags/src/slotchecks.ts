@@ -11,16 +11,25 @@
  * Kept beside them: each proposal that rendered, which the project's daily
  * cap on renders counts, and the control's renders a few hours, so a second
  * proposal on the same page renders its variant alone.
+ *
+ * The gates that render run apart from the proposal (a Workflow instance in
+ * a deployment, `slotrenders.ts`): its checks are kept at once with those
+ * checks `pending`, until `pending_until`, and settled once (`settle`, only
+ * over a record still pending), by the render or, past its deadline, by
+ * whoever reads it first (`settledByDeadline`): never pending for good.
  */
 
 import type { CheckStatus, EvidenceScreenshot } from "./changerequests.ts";
+
+/** A check's status, or `pending` while the render it waits on runs. */
+export type SlotStatus = CheckStatus | "pending";
 
 /** One gate's finding on a variant. */
 export interface SlotCheck {
 	/** Stable: `schema`, `lint.text_length`, `render`, `axe`, `overflow`, `cls`, `screenshots`, `vision`. */
 	id: string;
 	name: string;
-	status: CheckStatus;
+	status: SlotStatus;
 	/** Plovent's own words: never text read from the page. */
 	detail: string;
 	/**
@@ -44,17 +53,21 @@ export interface SlotChecksRecord {
 	variant: string;
 	/** The page rendered on, where one was. */
 	page: string | null;
-	/** The worst of `checks`. */
-	status: CheckStatus;
+	/** The worst of `checks`: `pending` while a render runs, unless one already failed. */
+	status: SlotStatus;
 	checks: SlotCheck[];
 	screenshots: EvidenceScreenshot[];
 	/** Why the proposer wants it, and what it cites. */
 	rationale: string | null;
 	evidence_ids: string[];
-	/** Whether a browser rendered it, which the daily cap counts. */
+	/** Whether a browser rendered it, which the daily cap counts: held while its render is pending. */
 	rendered: boolean;
 	at: number;
 	by: string;
+	/** While pending, when it is settled as not rendered if its render has not finished; else null. */
+	pending_until?: number | null;
+	/** When its pending checks were settled; null for checks final when kept. */
+	settled_at?: number | null;
 }
 
 /** A control's render kept a few hours: what a page at a viewport measured, and its screenshots. */
@@ -68,6 +81,8 @@ export interface ControlRender {
 export type SlotChecksOp =
 	| { op: "get"; id: string }
 	| { op: "put"; record: SlotChecksRecord }
+	/** Replaces a record only while it is still pending: the one kept after, answered. */
+	| { op: "settle"; record: SlotChecksRecord }
 	/** Proposals rendered since `since`, epoch ms. */
 	| { op: "renders"; since: number }
 	| { op: "control"; key: string; since: number }
@@ -79,14 +94,43 @@ export type SlotChecksAnswer = SlotChecksRecord | ControlRender | number | null;
 export const SLOT_CHECKS_KEPT_MS = 180 * 86_400_000;
 /** How long a control's render is reused for. */
 export const CONTROL_RENDER_MS = 6 * 3_600_000;
+/**
+ * How long a proposal's render may take before its pending checks are
+ * settled as not rendered: a render is 90 s at most, tried three times.
+ */
+export const PENDING_RENDER_MS = 10 * 60_000;
 
-const ORDER: Record<CheckStatus, number> = { pass: 0, warn: 1, fail: 2 };
+const ORDER: Record<SlotStatus, number> = { pass: 0, warn: 1, pending: 2, fail: 3 };
 
-/** The worst of some checks' statuses; `pass` for none. */
-export function worstStatus(checks: readonly { status: CheckStatus }[]): CheckStatus {
-	let worst: CheckStatus = "pass";
+/** The worst of some checks' statuses, a failure past a pending one; `pass` for none. */
+export function worstStatus(checks: readonly { status: SlotStatus }[]): SlotStatus {
+	let worst: SlotStatus = "pass";
 	for (const check of checks) if (ORDER[check.status] > ORDER[worst]) worst = check.status;
 	return worst;
+}
+
+/**
+ * A pending record past its deadline, settled as not rendered: each pending
+ * check a warning saying so. Null where it is final, or its time is not up.
+ */
+export function settledByDeadline(record: SlotChecksRecord, now: number): SlotChecksRecord | null {
+	if (record.status !== "pending" || now < (record.pending_until ?? 0)) return null;
+	const checks = record.checks.map((check): SlotCheck =>
+		check.status === "pending"
+			? {
+					...check,
+					status: "warn",
+					detail: `Not rendered: the render did not finish within ${PENDING_RENDER_MS / 60_000} minutes of the proposal. The visual gates did not run; propose it again to render it.`,
+				}
+			: check,
+	);
+	return {
+		...record,
+		checks,
+		status: worstStatus(checks),
+		pending_until: null,
+		settled_at: now,
+	};
 }
 
 const SCHEMA = `
@@ -127,6 +171,22 @@ export function sqlSlotChecks(sql: SqlStorage): (asked: SlotChecksOp) => SlotChe
 				sql.exec("DELETE FROM slot_checks WHERE at < ?", record.at - SLOT_CHECKS_KEPT_MS);
 				sql.exec("DELETE FROM slot_control_renders WHERE at < ?", record.at - CONTROL_RENDER_MS);
 				return null;
+			}
+			case "settle": {
+				const { record } = asked;
+				const row = sql
+					.exec<{ doc: string }>("SELECT doc FROM slot_checks WHERE id = ?", record.id)
+					.toArray()[0];
+				if (!row) return null;
+				const kept = JSON.parse(row.doc) as SlotChecksRecord;
+				if (kept.status !== "pending") return kept;
+				sql.exec(
+					"UPDATE slot_checks SET rendered = ?, doc = ? WHERE id = ?",
+					record.rendered ? 1 : 0,
+					JSON.stringify(record),
+					record.id,
+				);
+				return record;
 			}
 			case "renders": {
 				const row = sql
@@ -177,6 +237,13 @@ export function memorySlotChecks(): (asked: SlotChecksOp) => SlotChecksAnswer {
 					if (one.at < asked.record.at - SLOT_CHECKS_KEPT_MS) records.delete(id);
 				}
 				return null;
+			case "settle": {
+				const kept = records.get(asked.record.id);
+				if (!kept) return null;
+				if (kept.status !== "pending") return structuredClone(kept);
+				records.set(asked.record.id, structuredClone(asked.record));
+				return structuredClone(asked.record);
+			}
 			case "renders":
 				return [...records.values()].filter((one) => one.rendered && one.at >= asked.since).length;
 			case "control": {

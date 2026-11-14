@@ -7,12 +7,15 @@
 // on the deployment's origin; and the draft's checks read at its launch and
 // carried by its change request. Done when a variant that overflows on a
 // phone, or breaks contrast, is a failed check on the draft, not a live page.
+// The render runs apart from the proposal, as a job (`slotrenders.ts`): the
+// proposal answers at once with its checks pending, and `render()` here
+// runs the jobs started, as a Workflow's steps would, retries and all.
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
-import { MemoryFlagStore, previewKeyFor, readPreview } from "@plovent/flags";
+import { MemoryFlagStore, PENDING_RENDER_MS, previewKeyFor, readPreview } from "@plovent/flags";
 import { LOCAL_CATALOG } from "@plovent/query";
 import { type Made, madeEngine } from "@plovent/query/made";
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright";
@@ -34,6 +37,7 @@ import {
 	slotCheckSettingsOf,
 } from "./slotgates.ts";
 import { clsOf, SCRIPTS } from "./slotmeasure.ts";
+import { type RenderSteps, runSlotRender, type SlotRenderParams } from "./slotrenders.ts";
 
 const require = createRequire(import.meta.url);
 const AXE = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
@@ -314,6 +318,8 @@ async function setup(
 	cleanups.push(done);
 	let clock = (): number => now;
 	const gates = given.gates?.(flags, () => clock()) ?? {};
+	// Each render started: run by `render()`, as a Workflow instance runs it.
+	const started: SlotRenderParams[] = [];
 	const p = libraryProject(nodeSql(), {
 		at: NOW,
 		flags,
@@ -323,6 +329,12 @@ async function setup(
 			`https://auth.example.com/approve?request=${id}&project=${project}`,
 		...(given.previewKey === false ? {} : { previewKey: async () => DEPLOYMENT_KEY }),
 		slotGates: gates,
+		slotRenders: {
+			start: async (params) => {
+				// A Workflow's params are plain data.
+				started.push(structuredClone(params));
+			},
+		},
 	});
 	clock = p.now;
 	const uploaded = await p.call("POST", "/v0/slots/catalogue", CATALOGUE);
@@ -337,7 +349,40 @@ async function setup(
 		expect(made.status, JSON.stringify(made.body)).toBe(201);
 		return made.body.token as string;
 	};
-	return { ...p, flags, gates, propose, agent };
+	/** Each render started and not yet run, run as a Workflow's steps would: each step tried its limit. */
+	const render = async () => {
+		const attempts: string[] = [];
+		const steps: RenderSteps = {
+			async do(name, config, run) {
+				const limit = (config.retries?.limit ?? 0) + 1;
+				let failed: unknown;
+				for (let attempt = 1; attempt <= limit; attempt++) {
+					attempts.push(name);
+					try {
+						return await run({ attempt });
+					} catch (error) {
+						failed = error;
+					}
+				}
+				throw failed;
+			},
+		};
+		for (const params of started.splice(0)) {
+			await runSlotRender(
+				steps,
+				{ store: flags, gates, previewKey: async () => DEPLOYMENT_KEY, now: () => p.now() },
+				params,
+			);
+		}
+		return attempts;
+	};
+	/** A variant's checks as the slot's read answers them now. */
+	const checksNow = async (variant = "variant_1") => {
+		const slot = (await p.call("GET", "/v0/slots/hero")).body;
+		const one = (slot.variants as Json[]).find((each) => each.variant === variant);
+		return { checks: one?.checks as Json };
+	};
+	return { ...p, flags, gates, propose, agent, started, render, checksNow };
 }
 
 const checkOf = (answer: Json, id: string) =>
@@ -608,8 +653,137 @@ describe.skipIf(!hasDuckDb())("a proposal without a browser", () => {
 			}),
 		});
 		const made = await p.propose({ props: { headline: "Ship today" } });
-		expect(checkOf(made.body, "render")?.detail).toMatch(/no `Server-Timing: plovent/);
+		expect(made.status).toBe(202);
+		await p.render();
+		expect(checkOf(await p.checksNow(), "render")?.detail).toMatch(/no `Server-Timing: plovent/);
 		expect(opened).toBe(0);
+	});
+
+	it("answers at once with the render's checks pending, holds a limited launch, and settles them at the deadline", async () => {
+		let opened = 0;
+		const p = await setup({
+			gates: (flags, now) => ({
+				browser: {
+					open: async () => {
+						opened++;
+						throw new Error("never opened");
+					},
+				},
+				fetch: async (url, init) => site(flags, now).answer(new Request(url, init)),
+			}),
+		});
+		const agent = await p.agent();
+		const made = await p.propose({ props: { headline: "Ship today" } }, agent);
+		expect(made.status, JSON.stringify(made.body)).toBe(202);
+		expect(made.body.checks).toMatchObject({
+			status: "pending",
+			rendered: true,
+			page: PAGE,
+			pending_until: new Date(p.now() + PENDING_RENDER_MS).toISOString(),
+			settled_at: null,
+		});
+		for (const id of ["render", "axe", "overflow", "cls", "screenshots"]) {
+			expect(checkOf(made.body, id)?.status, id).toBe("pending");
+		}
+		expect(checkOf(made.body, "schema")?.status).toBe("pass");
+		expect(made.body.next).toMatch(/GET \/v0\/slots\/hero/);
+		expect(made.body.preview_url).toMatch(/^https:\/\/shop\.example\.com\/\?__plovent_preview=/u);
+		// One job started, its params plain data.
+		expect(p.started).toEqual([
+			expect.objectContaining({
+				id: (made.body.checks as Json).id,
+				slot: "hero",
+				variant: "variant_1",
+				page: PAGE,
+				hosts: [HOST],
+				deadline: p.now() + PENDING_RENDER_MS,
+			}),
+		]);
+		expect((await p.checksNow()).checks).toMatchObject({ status: "pending", current: true });
+		// A limited credential's launch waits for the render.
+		const id = (made.body.experiment as Json).id;
+		const launch = await p.call("POST", `/v0/experiments/${id}/launch`, {}, agent);
+		expect(launch.status).toBe(409);
+		expect(launch.body).toMatchObject({ code: "slot_checks_failed" });
+		expect(launch.body.detail).toMatch(/pending/);
+		// Not yet due: still pending a minute before the deadline.
+		p.later(PENDING_RENDER_MS - 60_000);
+		expect((await p.checksNow()).checks.status).toBe("pending");
+		// Past it, whoever reads them settles them as not rendered.
+		p.later(60_000);
+		const settled = await p.checksNow();
+		expect(settled.checks).toMatchObject({ status: "warn", pending_until: null });
+		expect(checkOf(settled, "render")).toMatchObject({
+			status: "warn",
+			detail: expect.stringMatching(/did not finish within 10 minutes/),
+		});
+		expect((settled.checks.checks as Json[]).filter((one) => one.status === "pending")).toEqual([]);
+		// The late job renders nothing and changes nothing.
+		await p.render();
+		expect(opened).toBe(0);
+		expect((await p.checksNow()).checks).toEqual(settled.checks);
+		// Settled, a limited launch is no longer held for it (a person decides, as for any generated variant).
+		const again = await p.call("POST", `/v0/experiments/${id}/launch`, {}, agent);
+		expect(again.status, JSON.stringify(again.body)).toBe(202);
+	});
+
+	it("starts no render that could not finish before the deadline", async () => {
+		let opened = 0;
+		const p = await setup({
+			gates: (flags, now) => ({
+				browser: {
+					open: async () => {
+						opened++;
+						throw new Error("never opened");
+					},
+				},
+				fetch: async (url, init) => site(flags, now).answer(new Request(url, init)),
+			}),
+		});
+		expect((await p.propose({ props: { headline: "Ship today" } })).status).toBe(202);
+		// A queue that ran the job 9.5 minutes late: 90 s of render would pass the deadline.
+		p.later(PENDING_RENDER_MS - 30_000);
+		await p.render();
+		expect(opened).toBe(0);
+		const settled = await p.checksNow();
+		expect(settled.checks).toMatchObject({ status: "warn", rendered: false });
+		expect(checkOf(settled, "render")?.detail).toMatch(/time ran out/);
+	});
+
+	it("tries a browser that will not open three times, then warns, and counts a pending render against the day", async () => {
+		let opened = 0;
+		const p = await setup({
+			gates: (flags, now) => ({
+				browser: {
+					open: async () => {
+						opened++;
+						throw new Error("429 Too Many Requests");
+					},
+				},
+				fetch: async (url, init) => site(flags, now).answer(new Request(url, init)),
+			}),
+		});
+		await p.call("PATCH", "/v0/project/settings", { slot_checks: { renders_per_day: 1 } });
+		const first = await p.propose({ props: { headline: "Ship today" } });
+		expect(first.status).toBe(202);
+		// The day's one render is held by the pending one.
+		const capped = await p.propose({ props: { headline: "Ship now" } });
+		expect(capped.status).toBe(201);
+		expect(checkOf(capped.body, "render")?.detail).toMatch(/1 renders a day are spent/);
+		const job = structuredClone(p.started[0]) as SlotRenderParams;
+		const attempts = await p.render();
+		expect(attempts.filter((name) => name === "render")).toHaveLength(3);
+		expect(opened).toBe(3);
+		// The same job run again (a Workflow instance restarted) renders nothing: its checks are final.
+		p.started.push(job);
+		await p.render();
+		expect(opened).toBe(3);
+		const settled = await p.checksNow();
+		expect(settled.checks).toMatchObject({ status: "warn", rendered: false });
+		expect(checkOf(settled, "render")?.detail).toMatch(/could not be opened \(429/);
+		expect(checkOf(settled, "axe")).toBeUndefined();
+		// Nothing was rendered, so the day's render is free again.
+		expect((await p.propose({ props: { headline: "Ship it" } })).status).toBe(202);
 	});
 
 	it("renders nothing past the project's renders a day, nor where it turned rendering off", async () => {
@@ -763,13 +937,15 @@ describe.skipIf(!hasDuckDb() || !hasChromium)("a proposal rendered in a browser"
 		const made = await p.propose({
 			props: { headline: "Unbelievablyfastcheckoutforeveryoneeverywhereallday" },
 		});
-		expect(made.status, JSON.stringify(made.body)).toBe(201);
-		const overflow = checkOf(made.body, "overflow");
+		expect(made.status, JSON.stringify(made.body)).toBe(202);
+		await p.render();
+		const settled = await p.checksNow();
+		const overflow = checkOf(settled, "overflow");
 		expect(overflow?.status).toBe("fail");
 		expect(overflow?.detail).toMatch(/at mobile/);
 		expect(overflow?.detail).not.toMatch(/at desktop/);
-		expect((made.body.checks as Json).status).toBe("fail");
-		expect(checkOf(made.body, "render")?.status).toBe("pass");
+		expect(settled.checks.status).toBe("fail");
+		expect(checkOf(settled, "render")?.status).toBe("pass");
 		// What the page said is kept apart, as data.
 		expect((overflow?.artifacts as Json | undefined)?.page).toBeDefined();
 		const id = (made.body.experiment as Json).id;
@@ -786,8 +962,10 @@ describe.skipIf(!hasDuckDb() || !hasChromium)("a proposal rendered in a browser"
 
 	it("fails a variant that breaks contrast, the page's markup kept as data", async () => {
 		const p = await rendered();
-		const made = await p.propose({ props: { headline: "Ship today", tone: "faint" } });
-		const axe = checkOf(made.body, "axe");
+		await p.propose({ props: { headline: "Ship today", tone: "faint" } });
+		await p.render();
+		const settled = await p.checksNow();
+		const axe = checkOf(settled, "axe");
 		expect(axe?.status).toBe("fail");
 		expect(axe?.detail).toMatch(/`color-contrast` \(serious\)/);
 		// The detail is Plovent's words: the page's markup is under `artifacts.page` alone.
@@ -795,13 +973,14 @@ describe.skipIf(!hasDuckDb() || !hasChromium)("a proposal rendered in a browser"
 		expect(JSON.stringify((axe?.artifacts as Json | undefined)?.page)).toMatch(
 			/<h1 class=\\"faint\\">/,
 		);
-		expect(checkOf(made.body, "overflow")?.status).toBe("pass");
+		expect(checkOf(settled, "overflow")?.status).toBe("pass");
 	}, 60_000);
 
 	it("fails a variant whose page shifts as it loads", async () => {
 		const p = await rendered();
-		const made = await p.propose({ props: { headline: "Ship today", banner: true } });
-		expect(checkOf(made.body, "cls")?.status).toBe("fail");
+		await p.propose({ props: { headline: "Ship today", banner: true } });
+		await p.render();
+		expect(checkOf(await p.checksNow(), "cls")?.status).toBe("fail");
 	}, 60_000);
 
 	it("passes a good variant, keeps its screenshots on the deployment, and asks a person to launch it with them", async () => {
@@ -815,17 +994,19 @@ describe.skipIf(!hasDuckDb() || !hasChromium)("a proposal rendered in a browser"
 			},
 			agent,
 		);
-		expect(made.status, JSON.stringify(made.body)).toBe(201);
+		expect(made.status, JSON.stringify(made.body)).toBe(202);
+		await p.render();
+		const settled = await p.checksNow();
 		for (const id of ["render", "axe", "overflow", "cls", "screenshots"]) {
-			expect(checkOf(made.body, id)?.status, id).toBe("pass");
+			expect(checkOf(settled, id)?.status, id).toBe("pass");
 		}
 		// The brand pack's lints ran, with no pack: nothing failed.
-		const lints = ((made.body.checks as Json).checks as Json[]).filter((one) =>
+		const lints = (settled.checks.checks as Json[]).filter((one) =>
 			String(one.id).startsWith("lint."),
 		);
 		expect(lints.length).toBeGreaterThan(0);
 		expect(lints.filter((one) => one.status === "fail")).toEqual([]);
-		const screenshots = (made.body.checks as Json).screenshots as Json[];
+		const screenshots = settled.checks.screenshots as Json[];
 		expect(screenshots.map((one) => `${one.arm}:${one.viewport}`).sort()).toEqual([
 			"control:desktop",
 			"control:mobile",
@@ -880,9 +1061,31 @@ describe.skipIf(!hasDuckDb() || !hasChromium)("a proposal rendered in a browser"
 		]);
 		// A second proposal on the page renders its variant alone: the control's renders are reused.
 		const pagesBefore = p.fake.asked.length;
-		await p.propose({ props: { headline: "Ship it now" } }, agent);
+		const second = await p.propose({ props: { headline: "Ship it now" } }, agent);
+		expect(second.status).toBe(202);
+		// The request waiting on the draft carries the new variant once its checks settle, not before.
+		const waiting = async () =>
+			(await p.call("GET", `/v0/approvals/${request.id as number}`)).body.evidence as Json;
+		expect(((await waiting()).checks as Json[]).map((one) => one.id)).not.toContain(
+			"slot.variant_2.axe",
+		);
+		await p.render();
 		const loads = p.fake.asked.slice(pagesBefore).filter((one) => one.url === PAGE);
 		// One preflight, and the variant at two viewports.
 		expect(loads).toHaveLength(3);
+		// Once it settled, the request carries its final checks and screenshots, the first variant's kept.
+		const told = await waiting();
+		const ids = (told.checks as Json[]).map((one) => one.id);
+		expect(ids).toEqual(
+			expect.arrayContaining(["slot.variant_1.axe", "slot.variant_2.axe", "slot.variant_2.cls"]),
+		);
+		expect(
+			(told.checks as Json[]).filter((one) => String(one.id).startsWith("slot.variant_2.")),
+		).not.toContainEqual(expect.objectContaining({ detail: expect.stringMatching(/Pending/) }));
+		expect(ids.some((id) => String(id).startsWith("agent_policy."))).toBe(true);
+		expect((told.screenshots as Json[]).filter((one) => one.variant === "variant_2")).toHaveLength(
+			2,
+		);
+		expect(told.screenshots).toHaveLength(8);
 	}, 90_000);
 });

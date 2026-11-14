@@ -522,6 +522,7 @@ import * as webhooks from "./webhooks.ts";
 import * as experimentsApi from "./savedexperiments.ts";
 import * as proposals from "./proposals.ts";
 import * as slotGates from "./slotgates.ts";
+import type { SlotRenders } from "./slotrenders.ts";
 import * as estimates from "./experimentestimate.ts";
 import { askEligible } from "./experiments.ts";
 import { journeySegmentFunnel } from "./journeys.ts";
@@ -934,6 +935,12 @@ export interface ApiOptions {
 	 * and a vision model. Each missing skips what needs it, as a warning.
 	 */
 	slotGates?: slotGates.SlotGateOptions;
+	/**
+	 * Where a proposed slot variant's render runs, apart from its request
+	 * (§5.52, `slotrenders.ts`): a Workflow instance in a deployment. Without
+	 * it, the render warns and nothing is rendered.
+	 */
+	slotRenders?: SlotRenders;
 }
 
 /** A deployment's projects, and what each one's requests are answered with. */
@@ -1721,6 +1728,8 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			hosts: () =>
 				seoCheck.hostsOf(async (question) => ask(question, await prepared(a, question)), a.now()),
 			previewKey: a.options.previewKey,
+			// The gates that render run apart from the request, as a job (§5.52).
+			renders: a.options.slotRenders,
 		}),
 	// A screenshot a slot variant's gates kept, the project's own, on the deployment's origin (§5.52).
 	slotScreenshot: (a) => proposals.screenshotAnswer(projectOf(a.env), a.id, a.options.slotGates),
@@ -1733,7 +1742,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			a.caller.id,
 			a.now(),
 		),
-	slot: (a) => slots.slotAt(flagsOf(a), a.id),
+	slot: (a) => slots.slotAt(flagsOf(a), a.id, a.now()),
 	// The brand pack: `plovent/brand.json`, kept by its hash (§5.53).
 	brand: (a) => brand.readBrand(flagsOf(a), a.url),
 	putBrand: async (a) =>

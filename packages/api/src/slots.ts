@@ -28,7 +28,6 @@ import {
 	readCatalogue,
 	ruleOf,
 	slotConfigProblems,
-	type SlotChecksRecord,
 	slotEntry,
 	type SlotEntry,
 	slotValueOf,
@@ -40,6 +39,7 @@ import {
 import { ingestionWarning } from "@plovent/schema";
 import { currentBrandHash, slotBrand } from "./brand.ts";
 import { ApiError, conflict, invalid, json, notConfigured, notFound } from "./errors.ts";
+import { checksJson, checksRecord } from "./slotlaunch.ts";
 import { iso } from "./time.ts";
 
 type Json = Record<string, unknown>;
@@ -324,20 +324,21 @@ export async function listSlots(store: FlagStore): Promise<Response> {
  * project's current brand pack as the slot's copy reads it (B4), `evidence`
  * the evidence pack once built (D1).
  */
-export async function slotAt(store: FlagStore, key: string): Promise<Response> {
+export async function slotAt(store: FlagStore, key: string, now: number): Promise<Response> {
 	const catalogue = await deployedCatalogue(store);
 	const entry = slotEntry(catalogue, key);
 	if (!entry) throw notFound(`the deployed catalogue has no slot \`${key}\``);
 	const { live, experiments, flags } = await liveBySlot(store);
 	const byId = new Map(experiments.map((one) => [one.id, one]));
-	// Each proposed variant's checks (B3), as `POST /v0/slots/{key}/proposals` kept them.
+	// Each proposed variant's checks (B3), as `POST /v0/slots/{key}/proposals` kept them, or
+	// as its render settled them since: `pending` until it does.
 	const checksOf = async (value: unknown) => {
 		const id = (value as Json | null)?.checks;
 		if (typeof id !== "string" || !store.slotChecks) return null;
-		const record = (await store.slotChecks({ op: "get", id })) as SlotChecksRecord | null;
+		const record = await checksRecord(store, id, now);
 		if (!record) return { id, status: null, current: false };
 		const props = (value as Json).props;
-		return { id, status: record.status, current: record.props_hash === specHash(props) };
+		return { ...checksJson(record), current: record.props_hash === specHash(props) };
 	};
 	const checks = new Map(
 		await Promise.all(

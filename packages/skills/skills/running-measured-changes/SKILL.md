@@ -250,18 +250,25 @@ launched once a person has seen it.
    (what it tries, and why you think it wins), and `evidence_ids` for what
    you read: insights, recordings, issues, past experiments. Off-schema
    props are refused, 400, and nothing is written; otherwise the variant
-   joins the slot's draft experiment and the gates run: the brand lints,
-   then its page rendered at desktop and mobile against the control, for
-   accessibility (axe), sideways overflow, layout shift, and screenshots.
-3. **Read the checks.** `checks.status` is the worst of them. A `fail`
+   joins the slot's draft experiment and the gates run: the brand lints at
+   once, then, in the background, its page rendered at desktop and mobile
+   against the control, for accessibility (axe), sideways overflow, layout
+   shift, and screenshots. The answer comes at once, those checks
+   `pending`.
+3. **Poll until final.** While `checks.status` is `pending`, call `slots`
+   with the slot's `key` every 15 s or so and read this variant's `checks`:
+   a render takes about a minute, and is settled by `pending_until` either
+   way. Do not launch, or tell the person it passed, while it is pending.
+4. **Read the checks.** `checks.status` is the worst of them. A `fail`
    never launches: fix the props and propose again with the same
    `variant`, which replaces it. Read each `warn`'s `detail` and say in
    your reason why it is fine, or fix it. A `render` warning means the page
    was not rendered (no browser, no page, no Worker showing previews, the
-   day's renders spent): the visual gates did not run, so tell the person.
-4. **Show it.** Give the person `preview_url`, the variant on the real
+   day's renders spent, or the render ran out of time): the visual gates
+   did not run, so tell the person.
+5. **Show it.** Give the person `preview_url`, the variant on the real
    page, logging no exposure.
-5. **Launch.** `launch_experiment` on the draft. Your launch of variants
+6. **Launch.** `launch_experiment` on the draft. Your launch of variants
    you generated waits for a person where the project says (it does by
    default): you are answered 202 with a change request carrying the
    checks, screenshots, your props against the control, your rationale and

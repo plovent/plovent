@@ -52,7 +52,10 @@ const SlotCheck = v.object({
 		"`schema`, `lint.<lint>`, `render`, `axe`, `overflow`, `cls`, `screenshots`, `vision`",
 	),
 	name: v.string(),
-	status: v.picklist(["pass", "warn", "fail"]),
+	status: describe(
+		v.picklist(["pass", "warn", "fail", "pending"]),
+		"`pending` while the page is rendered, apart from the proposal",
+	),
 	detail: describe(v.string(), "Plovent's own words"),
 	artifacts: v.optional(
 		describe(
@@ -73,7 +76,10 @@ const Screenshot = v.object({
 
 export const SlotChecks = v.object({
 	id: describe(v.string(), "The checks' id, which the variant's value names (`checks`)"),
-	status: describe(v.picklist(["pass", "warn", "fail"]), "The worst of `checks`"),
+	status: describe(
+		v.picklist(["pass", "warn", "fail", "pending"]),
+		"The worst of `checks`: `pending` until the render settles, unless one already failed",
+	),
 	checks: v.array(SlotCheck),
 	screenshots: v.array(Screenshot),
 	page: v.nullable(v.string()),
@@ -81,6 +87,11 @@ export const SlotChecks = v.object({
 	rationale: v.nullable(v.string()),
 	evidence_ids: v.array(v.string()),
 	checked_at: v.string(),
+	pending_until: describe(
+		v.nullable(v.string()),
+		"While pending, when its render's checks are settled as not rendered if it has not finished",
+	),
+	settled_at: describe(v.nullable(v.string()), "When its pending checks were settled"),
 });
 
 export const SlotProposal = v.object({
@@ -95,7 +106,7 @@ export const SlotProposal = v.object({
 		v.nullable(v.string()),
 		"The variant on its page for an hour, no exposure logged; null where none can be made",
 	),
-	next: v.string(),
+	next: describe(v.string(), "What to do next: while pending, poll `GET /v0/slots/{key}`"),
 });
 
 export const COMPONENTS = { SlotProposalRequest, SlotProposal, SlotChecks };
@@ -119,11 +130,15 @@ export function proposalDocs(h: DocHelpers): Record<ProposalOperation, Doc> {
 	return {
 		proposeSlotVariant: {
 			summary:
-				"A slot variant proposed (§5.52): its props checked against the slot's schema and locked props (400 where they fail, nothing written), written as a test variant of the slot's draft experiment (made where it has none; a variant's key replaces its own), then gated: the brand pack's lints, its page rendered at 1280×800 and 390×844 with Browser Run against the control through preview links, axe's violations, overflow and layout shift new against the control, screenshots, and a vision check where the project turns it on. The checks are kept with the draft; a variant whose checks failed is never launched",
+				"A slot variant proposed (§5.52): its props checked against the slot's schema and locked props (400 where they fail, nothing written), written as a test variant of the slot's draft experiment (made where it has none; a variant's key replaces its own), then gated: the brand pack's lints at once, then, apart from the request, its page rendered at 1280×800 and 390×844 with Browser Run against the control through preview links, axe's violations, overflow and layout shift new against the control, screenshots, and a vision check where the project turns it on. 202 with those checks `pending` while it renders (`GET /v0/slots/{key}` answers them as they settle), 201 where nothing is rendered. The checks are kept with the draft; a variant whose checks failed is never launched",
 			parameters: [key],
 			requestBody: { required: true, ...body("SlotProposalRequest") },
 			responses: {
-				"201": answer("The draft, the variant's checks and a preview link", "SlotProposal"),
+				"201": answer("The draft, the variant's checks, final, and a preview link", "SlotProposal"),
+				"202": answer(
+					"The draft, the variant's checks with the render's `pending`, and a preview link",
+					"SlotProposal",
+				),
 				...failures(400, 401, 403, 404, 409, 429),
 			},
 		},

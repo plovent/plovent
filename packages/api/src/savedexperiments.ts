@@ -917,7 +917,7 @@ async function plainAction(a: ExperimentsAsked, change: Lifecycle, what: string)
 export async function launchExperiment(a: ExperimentsAsked): Promise<Response> {
 	const { expected_version, dry_run } = await lifecycleBody(a, ExperimentLaunchRequest, "a launch");
 	// A slot variant whose checks failed never goes live; one unchecked, not by a limited credential (§5.52).
-	await checkSlotLaunch(a.store, idOf(a.id, noExperiment), a.limited === true);
+	await checkSlotLaunch(a.store, idOf(a.id, noExperiment), a.limited === true, a.now());
 	const said: Said = async (id) => {
 		const read = await a.store.experiments({ op: "get", id });
 		const estimate = read ? await estimateSaid(a, read) : { error: noExperiment(a.id).body };

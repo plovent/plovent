@@ -9,7 +9,10 @@
  * experiment a slot), the variant's value naming the checks' id; then the
  * gates run (`slotgates.ts`) and their checks are kept under that id, so
  * the draft carries them, and whoever decides its launch reads them. The
- * answer is the draft, the checks and a preview link of the variant.
+ * answer is the draft, the checks and a preview link of the variant, at
+ * once: the gates that render run apart from the request (`slotrenders.ts`),
+ * their checks `pending` until they settle, which `GET /v0/slots/{key}`
+ * answers.
  *
  * Every write here is an experiment's create or change through its own
  * route's code, so the agent policy holds it as it holds those, unchanged.
@@ -28,6 +31,7 @@ import {
 	experimentStatus,
 	type FlagStore,
 	mintPreview,
+	PENDING_RENDER_MS,
 	PREVIEW_PARAMETER,
 	previewKeyFor,
 	ruleOf,
@@ -46,12 +50,13 @@ import { problemOf } from "./issues.ts";
 import { SlotProposalRequest } from "./proposalschema.ts";
 import { createExperiment, type ExperimentsAsked, updateExperiment } from "./savedexperiments.ts";
 import {
-	type GatesAsked,
-	runGates,
+	inlineGates,
 	screenshotKey,
 	type SlotCheckSettings,
 	type SlotGateOptions,
 } from "./slotgates.ts";
+import { checksJson } from "./slotlaunch.ts";
+import { type SlotRenders, settleRender } from "./slotrenders.ts";
 import { deployedCatalogue, problemsError, slotOfExperiment } from "./slots.ts";
 
 type Json = Record<string, unknown>;
@@ -67,6 +72,8 @@ export interface ProposeAsked {
 	gates: SlotGateOptions;
 	hosts: () => Promise<Set<string>>;
 	previewKey?: (() => Promise<Uint8Array>) | undefined;
+	/** Where the render runs apart from the request: none, and the render warns. */
+	renders?: SlotRenders | undefined;
 }
 
 /** The slot's experiment not ended, where it has one: its read, and where it stands. */
@@ -241,24 +248,20 @@ export async function proposeVariant(asked: ProposeAsked): Promise<Response> {
 	const read = await a.store.experiments({ op: "get", id: experimentId });
 	if (!read) throw notFound(`the slot's draft ${experimentId} is gone`);
 	const flagKey = read.experiment.feature_flag_key;
-	const gatesAsked: GatesAsked = {
-		project: a.project,
+	const now = a.now();
+	const found = await inlineGates({
 		store: a.store,
 		slot: entry,
-		catalogue: catalogue.id,
 		props: body.props as Json,
-		flag: flagKey,
-		variant,
-		control: "control",
 		page: body.page ?? null,
 		settings: asked.settings,
 		hosts: asked.hosts,
 		previewKey: asked.previewKey,
-		deployment: a.url.origin,
 		gates: asked.gates,
+		jobs: asked.renders !== undefined,
 		now: a.now,
-	};
-	const found = await runGates(gatesAsked);
+	});
+	const pending = found.render !== null;
 	const record: SlotChecksRecord = {
 		id,
 		slot: entry.key,
@@ -268,47 +271,76 @@ export async function proposeVariant(asked: ProposeAsked): Promise<Response> {
 		flag: flagKey,
 		experiment_id: experimentId,
 		variant,
-		page: found.page,
+		page: found.render?.page ?? null,
 		status: worstStatus(found.checks),
 		checks: found.checks,
-		screenshots: found.screenshots,
+		screenshots: [],
 		rationale: body.rationale,
 		evidence_ids: body.evidence_ids ?? [],
-		rendered: found.rendered,
-		at: a.now(),
+		// A render owed is counted against the day's at once, so a burst of proposals keeps to the cap.
+		rendered: pending,
+		at: now,
 		by: a.by,
+		pending_until: pending ? now + PENDING_RENDER_MS : null,
+		settled_at: null,
 	};
 	await a.store.slotChecks({ op: "put", record });
-	const preview = await previewLink(asked, flagKey, variant, found.page);
+	let answered = record;
+	if (found.render && asked.renders) {
+		try {
+			await asked.renders.start({
+				project: a.project,
+				id,
+				slot: entry.key,
+				catalogue: catalogue.id,
+				flag: flagKey,
+				variant,
+				control: "control",
+				page: found.render.page,
+				hosts: found.hosts,
+				settings: asked.settings,
+				deployment: a.url.origin,
+				deadline: now + PENDING_RENDER_MS,
+			});
+		} catch (error) {
+			answered =
+				(await settleRender({ store: a.store, now: a.now }, id, {
+					checks: [
+						{
+							id: "render",
+							name: "Rendered at two viewports",
+							status: "warn",
+							detail: `Not rendered: its render could not be started (${error instanceof Error ? error.message.slice(0, 200) : "error"}). The layout, axe, layout shift and screenshot gates did not run.`,
+						},
+					],
+					screenshots: [],
+					rendered: false,
+				})) ?? record;
+		}
+	}
+	const preview = await previewLink(asked, flagKey, variant, answered.page);
 	return json(
 		{
 			experiment: written,
 			variant,
 			value: valueOf(read.flag, read.experiment, variant),
-			checks: checksJson(record),
+			checks: checksJson(answered),
 			preview_url: preview,
-			next:
-				record.status === "fail"
-					? "A check failed: change the props and propose again under the same `variant` to replace it. A variant whose checks failed is never launched."
-					: "Launch the draft (`POST /v0/experiments/{id}/launch`) once its variants are ready: a limited credential's launch of generated variants waits for a person where the project says, as a change request carrying these checks.",
+			next: nextOf(answered, entry.key),
 		},
-		201,
+		answered.status === "pending" ? 202 : 201,
 	);
 }
 
-/** A variant's checks as answered. */
-export function checksJson(record: SlotChecksRecord) {
-	return {
-		id: record.id,
-		status: record.status,
-		checks: record.checks,
-		screenshots: record.screenshots,
-		page: record.page,
-		rendered: record.rendered,
-		rationale: record.rationale,
-		evidence_ids: record.evidence_ids,
-		checked_at: new Date(record.at).toISOString(),
-	};
+/** What the proposer does next, by where its checks stand. */
+function nextOf(record: SlotChecksRecord, slot: string): string {
+	if (record.status === "fail") {
+		return "A check failed: change the props and propose again under the same `variant` to replace it. A variant whose checks failed is never launched.";
+	}
+	if (record.status === "pending") {
+		return `Its page is being rendered against the control, a minute or so: read \`GET /v0/slots/${slot}\` (MCP: \`slots\` with \`key\`) every 15 s or so until this variant's \`checks.status\` is no longer \`pending\`, then read its checks. A limited credential's launch waits until they are final.`;
+	}
+	return "Launch the draft (`POST /v0/experiments/{id}/launch`) once its variants are ready: a limited credential's launch of generated variants waits for a person where the project says, as a change request carrying these checks.";
 }
 
 /** A preview link of the variant on its page, an hour long, where one can be made. */

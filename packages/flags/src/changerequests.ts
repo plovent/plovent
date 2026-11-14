@@ -257,7 +257,13 @@ export type RequestCall =
 	| { op: "claim"; id: number; by: Principal; note: string | null; now: number }
 	| { op: "settle"; id: number; outcome: Settled; now: number }
 	| { op: "deny"; id: number; by: Principal; note: string | null; now: number }
-	| { op: "comment"; id: number; by: Principal; text: string; now: number };
+	| { op: "comment"; id: number; by: Principal; text: string; now: number }
+	/**
+	 * A waiting request's evidence made again, as what it carries came to be
+	 * known after it was made (a slot variant's render, settled): pending
+	 * alone, else it is left as decided.
+	 */
+	| { op: "evidence"; id: number; evidence: RequestEvidence; now: number };
 
 export type RequestAnswer<C extends RequestCall> = C extends { op: "make" }
 	? { request: ChangeRequest } | RequestRefused
@@ -273,7 +279,9 @@ export type RequestAnswer<C extends RequestCall> = C extends { op: "make" }
 						? { request: ChangeRequest } | RequestRefused
 						: C extends { op: "comment" }
 							? { request: ChangeRequest; comment: RequestComment } | RequestRefused
-							: never;
+							: C extends { op: "evidence" }
+								? ChangeRequest | null
+								: never;
 
 /** Who expires a request: the deployment itself. */
 export const NOBODY: Principal = { id: "plovent", label: "plovent" };
@@ -793,6 +801,15 @@ function answerFromSql(sql: SqlStorage, call: RequestCall, keeping: Keeping): un
 			);
 			return { request: requestOf(rowOf(sql, call.id) as RequestRow), comment };
 		}
+		case "evidence": {
+			sql.exec(
+				"UPDATE change_requests SET evidence = ? WHERE id = ? AND status = 'pending'",
+				JSON.stringify(keptEvidence(call.evidence)),
+				call.id,
+			);
+			const row = rowOf(sql, call.id);
+			return row ? requestOf(row) : null;
+		}
 	}
 }
 
@@ -1003,6 +1020,12 @@ export class MemoryChangeRequests {
 				const comment = commentOf(request, call.by, call.text, call.now);
 				request.comments.push(comment);
 				return { request, comment };
+			}
+			case "evidence": {
+				const request = this.find(call.id);
+				if (!request) return null;
+				if (request.status === "pending") request.evidence = keptEvidence(call.evidence);
+				return request;
 			}
 		}
 	}

@@ -62,6 +62,8 @@ export interface ProjectOptions {
 	previewKey?: ApiOptions["previewKey"];
 	/** What a proposed slot variant's gates are given: a browser, a screenshot store (§5.52). */
 	slotGates?: ApiOptions["slotGates"];
+	/** Where a proposed slot variant's render runs, apart from its request (§5.52). */
+	slotRenders?: ApiOptions["slotRenders"];
 }
 
 /** A project over this SQL: its API, its library object's work, and its clock. */
@@ -97,6 +99,7 @@ export function libraryProject(sql: Sql, options: ProjectOptions = {}) {
 		...(options.monthlyBudget !== undefined ? { monthlyBudget: options.monthlyBudget } : {}),
 		...(options.previewKey ? { previewKey: options.previewKey } : {}),
 		...(options.slotGates ? { slotGates: options.slotGates } : {}),
+		...(options.slotRenders ? { slotRenders: options.slotRenders } : {}),
 	};
 	const call = async (
 		method: string,

@@ -339,8 +339,34 @@ describe.each(stores)("%s", (_name, open) => {
 			previews: evidence.previews,
 			cites: ["insight:1"],
 		});
+		// Told what came to be known since (a slot's render, settled), while it waits.
+		const checks = [
+			{
+				id: "b",
+				name: "B",
+				status: "pass" as const,
+				detail: "rendered",
+				source: "plovent" as const,
+			},
+		];
+		const told = await ask(store, {
+			op: "evidence",
+			id: 1,
+			evidence: { ...evidence, diff: null, checks },
+			now: 1_500,
+		});
+		expect(told?.evidence).toMatchObject({ checks, cites: ["insight:1"], diff: null });
 		await ask(store, { op: "comment", id: 1, by: ADA, text: " why 25? ", now: 2_000 });
 		await ask(store, { op: "deny", id: 1, by: ADA, note: null, now: 2_001 });
+		// Decided, it is left as it was.
+		const decided = await ask(store, {
+			op: "evidence",
+			id: 1,
+			evidence: { ...evidence, diff: null, checks: [] },
+			now: 2_001,
+		});
+		expect(decided?.evidence?.checks).toEqual(checks);
+		expect(await ask(store, { op: "evidence", id: 9, evidence, now: 2_001 })).toBeNull();
 		const after = await ask(store, {
 			op: "comment",
 			id: 1,

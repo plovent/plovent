@@ -53,6 +53,13 @@ export {
 	type SlotGateOptions,
 	type VisionCheck,
 } from "./slotgates.ts";
+export {
+	type RenderSteps,
+	runSlotRender,
+	type SlotRenderKit,
+	type SlotRenderParams,
+	type SlotRenders,
+} from "./slotrenders.ts";
 export { ApiError, type ErrorBody, type ErrorType } from "./errors.ts";
 export { cacheApiEndpointCache, type EndpointCache, memoryEndpointCache } from "./endpoints.ts";
 export {

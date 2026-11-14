@@ -424,7 +424,7 @@ async function evidenceOf(
 	// A slot experiment's: its variants' gates' checks and screenshots, props and proposers' words (§5.52).
 	const slot =
 		asked.bound.scope === "Experiment" && asked.bound.item_id !== null
-			? await slotEvidence(e.store, Number(asked.bound.item_id)).catch(() => null)
+			? await slotEvidence(e.store, Number(asked.bound.item_id), e.now()).catch(() => null)
 			: null;
 	const diff = await requestDiff(e, asked.bound, asked.shownCall).catch(() => null);
 	return {

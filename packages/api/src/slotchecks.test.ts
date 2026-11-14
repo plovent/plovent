@@ -8,8 +8,10 @@ import {
 	type FlagStore,
 	MemoryFlagStore,
 	objectFlagStore,
+	PENDING_RENDER_MS,
 	SLOT_CHECKS_KEPT_MS,
 	type SlotChecksRecord,
+	settledByDeadline,
 } from "@plovent/flags";
 import { describe, expect, it } from "vitest";
 
@@ -56,6 +58,39 @@ describe.each(stores)("%s", (_name, open) => {
 		await ask({ op: "put", record: record("chk_4", 3_000 + SLOT_CHECKS_KEPT_MS, false) });
 		expect(await ask({ op: "get", id: "chk_1" })).toBeNull();
 		expect(await ask({ op: "get", id: "chk_4" })).not.toBeNull();
+	});
+
+	it("settles a pending record once, never over one already final, and counts it rendered meanwhile", async () => {
+		const store = open();
+		const ask = store.slotChecks?.bind(store);
+		if (!ask) throw new Error("no slot checks");
+		const pending: SlotChecksRecord = {
+			...record("chk_p", 1_000, true),
+			status: "pending",
+			checks: [{ id: "render", name: "Rendered", status: "pending", detail: "Pending" }],
+			pending_until: 1_000 + PENDING_RENDER_MS,
+			settled_at: null,
+		};
+		expect(await ask({ op: "settle", record: pending })).toBeNull();
+		await ask({ op: "put", record: pending });
+		// Held against the day's renders while it is pending.
+		expect(await ask({ op: "renders", since: 0 })).toBe(1);
+		expect(settledByDeadline(pending, 1_000 + PENDING_RENDER_MS - 1)).toBeNull();
+		const late = settledByDeadline(pending, 1_000 + PENDING_RENDER_MS) as SlotChecksRecord;
+		expect(late).toMatchObject({ status: "warn", pending_until: null });
+		const rendered: SlotChecksRecord = {
+			...pending,
+			status: "pass",
+			checks: [{ id: "render", name: "Rendered", status: "pass", detail: "Rendered" }],
+			rendered: false,
+			pending_until: null,
+			settled_at: 5_000,
+		};
+		expect(await ask({ op: "settle", record: rendered })).toEqual(rendered);
+		expect(await ask({ op: "renders", since: 0 })).toBe(0);
+		// The deadline's settling, after the render's, changes nothing.
+		expect(await ask({ op: "settle", record: late })).toEqual(rendered);
+		expect(await ask({ op: "get", id: "chk_p" })).toEqual(rendered);
 	});
 
 	it("reuses a control's render within its hours, never past them", async () => {

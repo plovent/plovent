@@ -10,17 +10,25 @@
  * guardrails to the project's hosts and common CDNs, and its pages to the
  * gates' `allows`: no navigation off the project's hosts, nothing but `GET`
  * and `HEAD`, so no analytics leave a rendered page.
+ *
+ * The render runs apart from the proposal's request, as a Workflow instance
+ * a proposal (`SLOT_RENDERS`, `SlotRenderWorkflow`), named by its checks' id.
  */
 
 import { type BrowserWorker, launch } from "@cloudflare/puppeteer";
-import type {
-	LoadGiven,
-	RenderPage,
-	RenderSession,
-	ScreenshotStore,
-	SlotBrowser,
-	SlotGateOptions,
+import {
+	type LoadGiven,
+	type RenderPage,
+	type RenderSession,
+	runSlotRender,
+	type ScreenshotStore,
+	type SlotBrowser,
+	type SlotGateOptions,
+	type SlotRenderKit,
+	type SlotRenderParams,
+	type SlotRenders,
 } from "@plovent/api";
+import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 
 /** The page's hosts a session may reach: Browser Run takes 50 at most, beside its CDN preset. */
 const MOST_HOSTS = 48;
@@ -130,5 +138,39 @@ export function slotGatesOf(env: {
 	return {
 		...(env.BROWSER ? { browser: browserRun(env.BROWSER), axe } : {}),
 		...(env.SCREENSHOTS ? { screenshots: bucketScreenshots(env.SCREENSHOTS) } : {}),
+	};
+}
+
+/** The Workflow class a Worker exports, given what a project's render is run with. */
+export function slotRenderWorkflow<Env>(kit: (env: Env, project: string) => SlotRenderKit) {
+	return class SlotRenderWorkflow extends WorkflowEntrypoint<Env, SlotRenderParams> {
+		override async run(event: WorkflowEvent<SlotRenderParams>, step: WorkflowStep): Promise<void> {
+			const params = event.payload;
+			await runSlotRender(
+				{ do: (name, config, run) => step.do(name, config as never, run as never) as never },
+				kit(this.env, params.project),
+				params,
+			);
+		}
+	};
+}
+
+/**
+ * How long Cloudflare keeps an instance's params and steps' answers: what
+ * the render measured is kept with the checks, so a week is for looking
+ * into one that failed.
+ */
+const RENDER_RETENTION = { successRetention: "1 day", errorRetention: "7 days" } as const;
+
+/** How the API starts a render: one instance a proposal, named by its checks' id. */
+export function workflowRenders(workflow: Workflow<SlotRenderParams>): SlotRenders {
+	return {
+		async start(params) {
+			await workflow.create({
+				id: `slot-${params.id}`,
+				params,
+				retention: RENDER_RETENTION,
+			});
+		},
 	};
 }

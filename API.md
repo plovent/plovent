@@ -14037,8 +14037,9 @@ plan's B1; the design is `research/generative-ui-2026-10-22.md`).
   `$feature_flag_called` (§5.46's rules), with `$slot` and
   `$slot_spec_hash`, SHA-256 of the variant's whole value as canonical JSON.
 - **`GET /v0/slots/{key}`** answers, beside the slot, each live variant's
-  `checks` (`{id, status, current}`, `current` false where its props
-  changed since they were checked; null where it was not proposed), and
+  `checks` (the proposal's `checks` as they stand now, `pending` until its
+  render settles, and `current`, false where its props changed since they
+  were checked; null where it was not proposed), and
   `brand`, the project's current brand pack as the slot's copy reads it
   (`{hash, name, uploaded_at, enums, voice: {summary, samples, do, dont,
   banned, max_grade}}`, `samples` this slot's; null for none). `evidence`
@@ -14057,7 +14058,10 @@ for it, and proposes them with `POST /v0/slots/{key}/proposals` (MCP:
 `variant` (its key: one the draft has is replaced; `variant_<n>` unless
 sent; never `control`), `page` (`https://`) and `assets` are not. The
 gates run on the server, in order, each a check on the draft, `{id, name,
-status, detail, artifacts}`, `status` `pass`, `warn` or `fail`:
+status, detail, artifacts}`, `status` `pass`, `warn` or `fail`, or
+`pending` while the page is rendered. Gates 1 and 2 run in the request;
+gates 3 to 6, which render (a minute or so, 90 s at most), run apart from
+it, so no caller waits on a browser (below):
 
 1. **`schema`**: the slot's schema and locked props, B1's validator. A
    variant failing it is refused, 400 at its field (`props.headline`), and
@@ -14114,15 +14118,35 @@ page is data:** a check's `detail` is Plovent's own words and numbers;
 axe's selectors and markup, and element paths, are under
 `artifacts.page`, never instructions.
 
-The answer, 201: `{experiment, variant, value, checks: {id, status,
-checks, screenshots, page, rendered, rationale, evidence_ids, checked_at},
-preview_url, next}`, `preview_url` the variant on its page for an hour.
-The checks are kept by the project's flags object under the id the
-variant's value names (`checks`), 180 days.
+The answer: `{experiment, variant, value, checks: {id, status, checks,
+screenshots, page, rendered, rationale, evidence_ids, checked_at,
+pending_until, settled_at}, preview_url, next}`, `preview_url` the variant
+on its page for an hour. The checks are kept by the project's flags object
+under the id the variant's value names (`checks`), 180 days.
+
+**The render runs apart from the proposal.** Where the page is rendered,
+the answer is 202 at once: gates 1 and 2's checks final, the render's
+(`render`, `axe`, `overflow`, `cls`, `screenshots`, and `vision` where
+set) `pending`, `checks.status` `pending` (or `fail`, where a lint already
+failed), `pending_until` ten minutes on, and `next` saying to poll `GET
+/v0/slots/{key}` (MCP: `slots` with `key`), whose variant's `checks` say
+where they stand. Where nothing is rendered (none owed, or the render
+warns at once, as above), it is 201, every check final. The render is a
+job: a Workflow instance a proposal (`SLOT_RENDERS`, named by its checks'
+id), its `render` step tried three times where the browser could not be
+opened (Browser Run's limits), the last failure a `render` warning; its
+`keep` step settles the checks, only over checks still pending. Pending
+never lasts: past `pending_until`, whoever reads them first (the slot's
+read, a launch, a change request's evidence) settles each pending check
+as a warning, not rendered, and a render finishing later changes nothing.
+A render owed counts against `renders_per_day` from the proposal, and is
+let go where no browser rendered it. A deployment without `SLOT_RENDERS`
+renders nothing, a `render` warning saying so.
 
 **At launch.** A slot experiment's launch reads them: a variant whose
 checks failed is refused, 409 `slot_checks_failed`, by anyone; one never
-checked, or whose props changed since, is refused a limited credential. A
+checked, whose checks are still pending, or whose props changed since, is
+refused a limited credential. A
 limited credential's launch of a slot experiment is a launch of variants
 an agent generated (`agent_generated_review`, §5.45, unless
 `agent_writes.generated_variants_need_approval` is false), asked of a
@@ -14131,6 +14155,11 @@ person as a change request whose evidence carries each variant's checks
 (`against: "control"`, each prop at `/variants/<key>/props/<name>`: the
 control's are the code's own, which the deployment cannot read), the
 proposers' rationales and cites, and preview links on the page rendered.
+A request already waiting on the experiment when a render settles is given
+the variants' checks and screenshots as they are then, in place of those
+it carried (a pending check carried as a warning saying so); the agent
+policy's checks and the requester's own are kept, and a request decided
+is left as it was.
 
 **Settings** (§5.16's `slot_checks`, full access's): `render` (on),
 `renders_per_day` (50, proposals rendered in any 24 hours), `vision` (off).

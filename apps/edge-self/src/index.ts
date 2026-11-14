@@ -50,6 +50,7 @@ import {
 	readWorkerTraces,
 	diagnosisReads,
 	type DiagnosisParams,
+	type SlotRenderParams,
 	reconcileIssueHour,
 	settledHour,
 	type Caller,
@@ -336,7 +337,7 @@ import {
 import { sendIssueNotices } from "./issue-notices.ts";
 import { placed, placedEnv } from "./jurisdiction.ts";
 import { offeredEnv, productsFor, publishedDefinitions } from "./products.ts";
-import { slotGatesOf } from "./slot-browser.ts";
+import { slotGatesOf, slotRenderWorkflow, workflowRenders } from "./slot-browser.ts";
 import type { BrowserWorker } from "@cloudflare/puppeteer";
 import {
 	appChangerOf,
@@ -639,6 +640,29 @@ export const IssueDiagnosisWorkflow = placed(
 					traceIds,
 					around,
 				),
+			now: () => Date.now(),
+		};
+	}),
+);
+
+/**
+ * A proposed slot variant's render (API.md §5.52), as this Worker's
+ * Workflow: Browser Run and the screenshots' bucket (`slotGatesOf`), the
+ * project's flags object, where its checks are kept and settled, and the
+ * deployment's preview key.
+ */
+export const SlotRenderWorkflow = placed(
+	slotRenderWorkflow<Env>((env, project) => {
+		const { FLAGS } = env;
+		if (!FLAGS) throw new Error("a slot's render needs the FLAGS object");
+		const carrying = env.COOKIELESS ? objectCookielessStore(env.COOKIELESS) : undefined;
+		return {
+			store: objectFlagStore(FLAGS, project),
+			gates: slotGatesOf(env) ?? {},
+			// The same deployment key the API's preview links are signed with, each project's derived apart.
+			...(carrying?.carryKey
+				? { previewKey: () => (carrying.carryKey as () => Promise<Uint8Array>)() }
+				: {}),
 			now: () => Date.now(),
 		};
 	}),
@@ -2259,6 +2283,11 @@ interface Env {
 	BROWSER?: BrowserWorker;
 	/** A proposed slot variant's screenshots, under `slots/<project>/` (§5.52). */
 	SCREENSHOTS?: R2Bucket;
+	/**
+	 * A proposed slot variant's render, apart from its request (§5.52): one
+	 * instance a proposal. Without it, the render warns and none is made.
+	 */
+	SLOT_RENDERS?: Workflow<SlotRenderParams>;
 	/** The project's time zone, for flags' dates without an offset; UTC when unset. */
 	PROJECT_TIMEZONE?: string;
 	/** How often, in hours, flags' tallies are made again; 24 unless set, 0 never. */
@@ -3156,6 +3185,8 @@ const worker = {
 			...(env.SYMBOL_SETS ? { symbolSets: env.SYMBOL_SETS } : {}),
 			// A proposed slot variant's gates: Browser Run, and where its screenshots are kept (§5.52).
 			...(slotGates ? { slotGates } : {}),
+			// …and where its render runs, apart from the request: a Workflow instance each.
+			...(env.SLOT_RENDERS ? { slotRenders: workflowRenders(env.SLOT_RENDERS) } : {}),
 			...(replay ? { recordings: replay.api } : {}),
 			// Views are materialized where their runs can read R2 SQL and write the catalog (§5.37).
 			models: {
