@@ -46,7 +46,8 @@ The first release.
   said once in words (`bootstrap.variantCache`).
 - **`$request.*` read of the page's own request** for the flags decided here, with
   `returning` said (the identity cookie named them, or a first visit's), and sent to `/flags`
-  as `page` and `person_properties` where it is asked; never a cache's key.
+  as `page` and `person_properties` where it is asked; never a cache's key. `disableGeoip`
+  reads no place, as `/flags` reads none for a browser asking with `geoip_disable`.
 - **A bot is never shown a variant:** a page whose request says for certain it is a bot's (a
   user agent naming a crawler, an AI agent's fetcher, an automated browser or an HTTP library,
   or Cloudflare's verified bot) has every experiment's control decided from the feed

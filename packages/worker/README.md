@@ -412,7 +412,10 @@ bot) is decided from the page's own request, as `/flags` decides its
 browser's: from the local feed here, or, asking `/flags`, with the page as
 `page` and what was read of the visitor's request in `person_properties`.
 `returning` is true for a visitor their identity cookie named, false for a
-first visit's. None of it is ever part of the page's cache key: only its
+first visit's. Where the site's browser asks `/flags` with `geoip_disable`,
+`disableGeoip: true` makes the Worker read no place either (no `$geoip_*`,
+no `$request.country`, `region` or `is_eu`), as `/flags` then reads none,
+so the first page and the browser agree. None of it is ever part of the page's cache key: only its
 variants are.
 
 **Kept by its variants** (`bootstrap.variantCache`, on by default). A page
@@ -575,6 +578,7 @@ replay reads them. `serverTiming: false` turns both off.
 | `projectToken` | The project's public token: whose cookie to read, and whose flags |
 | `host` | The deployment's origin. Without it, no flags are written into pages |
 | `release` | A version, or `{ name, version, commit }`, set on the span |
+| `disableGeoip` | The visitor's place read by no flag, as `/flags` reads none for a browser asking with `geoip_disable`: for a site whose browser library disables GeoIP |
 | `buildId` | This build's own id, new each build, which the variant cache's keys carry beside the release's name, version and commit: `@plovent/vite` sets one |
 | `bootstrap` | `false`, or `{ timeoutMs, flagKeys, cache, firstVisit, variantCache }`. Default on where `host` is set. `cache: "keep"` leaves a written page's caching headers as they were; by default it is marked `private`. `firstVisit: false` leaves a first visit to the browser rather than give them an id here; with `consent: false` a first visit is given one only with `firstVisit: true`, and never with `pageviews`. `variantCache: false` renders every page showing a variant rather than keep one the handler lets be shared |
 | `serverTiming` | `false` names no Ray ID |

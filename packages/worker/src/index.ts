@@ -362,6 +362,15 @@ export interface WorkerOptions {
 	 * where `host` is set; `false` turns it off.
 	 */
 	bootstrap?: boolean | BootstrapOptions | undefined;
+	/**
+	 * The visitor's place read by no flag, as `/flags` reads none where the
+	 * site's browser asks it with `geoip_disable`: flags decided here read no
+	 * `$geoip_*` property and no `$request.country`, `region` or `is_eu`, and
+	 * `/flags` asked from here is asked with `geoip_disable` and sent no
+	 * place. Set it where the site's browser library disables GeoIP, so its
+	 * first page and its browser agree. Default off.
+	 */
+	disableGeoip?: boolean | undefined;
 	/** Each response's Ray ID and trace id named in `Server-Timing`. Default on; `false` turns it off. */
 	serverTiming?: boolean | undefined;
 	/** `cloudflare:workers`' `tracing`; read from the runtime by default. `null` sets nothing. */
@@ -2135,7 +2144,13 @@ async function snapshotFor(
 		const answered = await localFlags(
 			planned.feed,
 			{ distinctId: cookieless.id, cookieless: true, held: cookieless.held },
-			{ request, cf, flagKeys: bootstrap.flagKeys, now: Date.now() },
+			{
+				request,
+				cf,
+				flagKeys: bootstrap.flagKeys,
+				now: Date.now(),
+				geoipDisable: options.disableGeoip,
+			},
 		);
 		return {
 			snapshot: {
@@ -2158,7 +2173,13 @@ async function snapshotFor(
 				bot: visitor.bot,
 				returning: visitor.source !== "new",
 			},
-			{ request, cf, flagKeys: bootstrap.flagKeys, now: Date.now() },
+			{
+				request,
+				cf,
+				flagKeys: bootstrap.flagKeys,
+				now: Date.now(),
+				geoipDisable: options.disableGeoip,
+			},
 		);
 		return {
 			snapshot: {
@@ -2189,12 +2210,13 @@ async function snapshotFor(
 					page: pageFactsOf(request, visitor.source !== "new"),
 					personProperties: requestPropertiesOf({
 						headers: request.headers,
-						place: cf as RequestPlace | undefined,
+						place: options.disableGeoip ? undefined : (cf as RequestPlace | undefined),
 						bot: visitor.bot === true,
 					}),
 				}
 			: {}),
 		timeoutMs,
+		...(options.disableGeoip ? { disableGeoip: true } : {}),
 		...(bootstrap.flagKeys ? { flagKeys: bootstrap.flagKeys } : {}),
 		...(options.fetch ? { fetch: options.fetch } : {}),
 	});

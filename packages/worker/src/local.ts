@@ -215,6 +215,12 @@ export async function localFlags(
 		readonly cf?: unknown;
 		readonly flagKeys?: readonly string[] | undefined;
 		readonly now: number;
+		/**
+		 * The visitor's place read by no rule, as `/flags` reads none where the
+		 * site's browser asks it with `geoip_disable`: no `$geoip_*` property,
+		 * and no `$request.country`, `region` or `is_eu`.
+		 */
+		readonly geoipDisable?: boolean | undefined;
 	},
 ): Promise<LocalFlags> {
 	let carried: { hashKey: string; held: readonly number[] } | undefined;
@@ -234,7 +240,7 @@ export async function localFlags(
 			...(input.flagKeys ? { keys: [...input.flagKeys] } : {}),
 			runtime: "client",
 			disableFlags: false,
-			geoipDisable: false,
+			geoipDisable: input.geoipDisable === true,
 			...(carried ? { hashKey: carried.hashKey } : {}),
 			...(carried && carried.held.length > 0 ? { held: [...carried.held] } : {}),
 			...(visitor.held && visitor.held.length > 0 ? { held: [...visitor.held] } : {}),
@@ -244,7 +250,7 @@ export async function localFlags(
 				? {
 						request: requestPropertiesOf({
 							headers: input.request.headers,
-							place: input.cf as RequestPlace | undefined,
+							place: input.geoipDisable ? undefined : (input.cf as RequestPlace | undefined),
 							page: pageFactsOf(input.request, visitor.returning),
 							bot: visitor.bot === true,
 						}),

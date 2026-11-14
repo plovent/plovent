@@ -557,6 +557,30 @@ describe("a page's flags, decided from the local flags feed", () => {
 		});
 		// A first visit is not returning; and without the page, nothing of it is read.
 		expect((await values(false, page))["request-2"]).toBe(false);
+		// Where the site's browser asks /flags with `geoip_disable`, its place is no rule's here either:
+		// neither `$request.country` nor `$geoip_country_code`, as /flags leaves both out.
+		const placed = [...flags, on(5, "$geoip_country_code", "FR")];
+		const placedFeed = feedOf(definitionsOf(placed)) as NonNullable<ReturnType<typeof feedOf>>;
+		const unplaced = await localFlags(
+			placedFeed,
+			{ distinctId: "v", returning: true },
+			{ request: page, cf: { country: "FR" }, now: NOW, geoipDisable: true },
+		);
+		expect(unplaced.response.flags).toMatchObject({
+			"request-1": { value: true },
+			"request-3": { value: false },
+		});
+		// The place left out, a rule on `$geoip_*` reads the stored person: left to the browser.
+		expect(unplaced.response.flags).not.toHaveProperty("request-5");
+		const placedToo = await localFlags(
+			placedFeed,
+			{ distinctId: "v", returning: true },
+			{ request: page, cf: { country: "FR" }, now: NOW },
+		);
+		expect(placedToo.response.flags).toMatchObject({
+			"request-3": { value: true },
+			"request-5": { value: true },
+		});
 		expect(await values(true)).toMatchObject({ "request-1": false, "request-4": false });
 		// What is sent of the page is what the browser library sends: the click id by its name.
 		expect(pageFactsOf(page, true)).toEqual({

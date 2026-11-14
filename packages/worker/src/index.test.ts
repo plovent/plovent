@@ -834,6 +834,22 @@ describe("handle", () => {
 			"$request.language": "fr",
 			"$request.bot": false,
 		});
+		// Where the site's browser asks with `geoip_disable`, so does this, and sends no place.
+		fetch.mockClear();
+		await handle(asked, () => new Response(""), {
+			projectToken: TOKEN,
+			host: "https://plovent.example.com",
+			fetch: fetch as unknown as typeof globalThis.fetch,
+			tracing: null,
+			consent: false,
+			disableGeoip: true,
+		});
+		const unplaced = fetch.mock.calls.find((made) =>
+			String((made as unknown[])[0]).includes("/flags/"),
+		) as unknown[];
+		const sent = JSON.parse(String((unplaced[1] as RequestInit).body)) as Record<string, unknown>;
+		expect(sent.geoip_disable).toBe(true);
+		expect(sent.person_properties).toEqual({ "$request.language": "fr", "$request.bot": false });
 	});
 
 	it("asks for flags only for a visitor's page: a known one's, or a first visit's made here", async () => {
@@ -1465,6 +1481,50 @@ describe("the local flags feed (API.md §5.46)", () => {
 		expect(fetch.mock.calls.filter((call) => urlOf(call[0]).includes("/posthog/flags/"))).toEqual(
 			[],
 		);
+	});
+
+	it("reads no place where the site's browser disables GeoIP, as /flags then reads none", async () => {
+		const inFrance: StoredFlag = {
+			...alwaysOn("in-france", 7),
+			filters: {
+				...alwaysOn("in-france", 7).filters,
+				rules: [
+					{
+						...alwaysOn("in-france", 7).filters.rules[0],
+						targeting: {
+							properties: [
+								{ type: "person", key: "$request.country", operator: "exact", value: "FR" },
+							],
+						},
+					} as StoredFlag["filters"]["rules"][number],
+				],
+			},
+		};
+		const fetch = vi.fn(async (input: RequestInfo | URL) =>
+			urlOf(input).includes("/v0/flags/local")
+				? Response.json(feedOf([inFrance]))
+				: Response.json(configOf()),
+		);
+		const given = { ...options(fetch), host: "https://geo.plovent.example.com" };
+		const valueOf = async (more: Partial<WorkerOptions> = {}) => {
+			let value: unknown;
+			const asked = request({ accept: "text/html", cookie });
+			Object.defineProperty(asked, "cf", { value: { country: "FR" } });
+			await handle(
+				asked,
+				async (context) => {
+					const snapshot = await context.snapshot();
+					value = snapshot?.response?.flags["in-france"]?.value;
+					return new Response("");
+				},
+				{ ...given, ...more },
+			);
+			return value;
+		};
+		await valueOf();
+		await settle();
+		expect(await valueOf()).toBe(true);
+		expect(await valueOf({ disableGeoip: true })).toBe(false);
 	});
 
 	it("is used stale while it is had again, with its ETag, never waited for", async () => {
