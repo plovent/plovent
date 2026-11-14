@@ -15,7 +15,12 @@ import { handleRequest } from "../packages/edge/src/index.ts";
 import { type FlagsPort, MemoryFlagStore } from "../packages/flags/src/index.ts";
 import type { IngestDeps } from "../packages/ingest/src/index.ts";
 import { MemoryPersonObjects, PersonLayer } from "../packages/person/src/portable.ts";
-import { bootstrapFor, visitorOf } from "../packages/worker/src/index.ts";
+import {
+	bootstrapFor,
+	firstVisitCookie,
+	firstVisitor,
+	visitorOf,
+} from "../packages/worker/src/index.ts";
 
 const TOKEN = "phc_plovent_worker_bootstrap";
 const PROJECT = "test";
@@ -192,6 +197,53 @@ describe("a returning visitor's page, rendered with their flags", () => {
 		);
 		expect(deployed.asked).not.toContain("POST /posthog/flags/");
 		await second.shutdown();
+	});
+
+	it("is rendered with them for a first visit made at the edge, whose visitor the browser takes up", async () => {
+		const deployed = await deployment();
+		const { createPostHog, flags, identityCookie } = await library();
+		current = new Browser();
+		// The site's server makes the visitor, decides their flags, and sets the identity cookie
+		// with the page (`handle`, where they may be kept).
+		const made = firstVisitor();
+		const script = await bootstrapFor(made, {
+			projectToken: TOKEN,
+			host: HOST,
+			fetch: deployed.fetch,
+		});
+		current.jar.cookie = firstVisitCookie(made, TOKEN, `${SITE}/landing`);
+		const window: Record<string, unknown> = {};
+		runInNewContext(script ?? "", { window });
+		const bootstrap = window.__PLOVENT_BOOTSTRAP__ as Record<string, unknown>;
+		expect(bootstrap.distinctId).toBe(made.distinctId);
+		deployed.asked.length = 0;
+		// The page's client starts as that visitor, with the flags its page was written with.
+		const page = await createPostHog({
+			projectToken: TOKEN,
+			apiHost: `${HOST}/posthog`,
+			fetch: deployed.fetch,
+			navigator: false,
+			storage: current.localStorage,
+			capturePageview: false,
+			remoteConfigLoader: false,
+			analytics: false,
+			bootstrap,
+			extensions: [
+				flags({ bootstrap }),
+				identityCookie({ jar: current.jar, hostname: "shop.example.test", secure: true }),
+			],
+		});
+		expect(page.distinctId).toBe(made.distinctId);
+		expect(
+			page.getExtension("featureFlags")?.getFeatureFlagValue("new-checkout", { sendEvent: false }),
+		).toBe("one-page");
+		expect(deployed.asked).not.toContain("POST /posthog/flags/");
+		await page.shutdown();
+		// The next page's server knows them by the cookie the client now keeps.
+		const next = new Request(`${SITE}/pricing`, {
+			headers: { accept: "text/html", cookie: current.jar.cookie },
+		});
+		expect(visitorOf(next, TOKEN)).toMatchObject({ distinctId: made.distinctId, source: "cookie" });
 	});
 
 	it("is rendered without them for a first visit, which the browser then asks for", async () => {

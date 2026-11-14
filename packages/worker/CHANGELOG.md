@@ -20,6 +20,13 @@ The first release.
   without a CDN's own caching headers and with a weak `ETag`, so no shared cache in front of
   the Worker gives it to the next visitor. `bootstrap: { cache: "keep" }` leaves the headers
   as the site set them.
+- **A first visit decided at the edge** (`bootstrap.firstVisit`, on by default): a visitor
+  with no identity cookie, where they may be kept on their device (a yes, or no need to ask by
+  their country; never a no, Global Privacy Control or a bot), is given an id here, a UUIDv7,
+  their page written with it and its flags, and the identity cookie set with it on that
+  response, so their first page shows the variant every page after it does. The browser
+  library takes the same visitor up, and its identity cookie replaces the server's copy on the
+  page's host.
 - **A bot is never shown a variant:** a page whose request says for certain it is a bot's (a
   user agent naming a crawler, an AI agent's fetcher, an automated browser or an HTTP library,
   or Cloudflare's verified bot) has every experiment's control decided from the feed

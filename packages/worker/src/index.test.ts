@@ -19,12 +19,15 @@ import {
 	deploymentFetch,
 	DISTINCT_ID_HEADER,
 	FLAGS_PAUSE_MS,
+	firstVisitCookie,
+	firstVisitor,
 	flagsPlan,
 	forgetConsentRequirements,
 	handle,
 	isRandomId,
 	LOCAL_FEED_STALE_MS,
 	LOCAL_FEED_TTL_MS,
+	mayKeep,
 	oneVisitors,
 	privateCacheControl,
 	projectConfig,
@@ -300,6 +303,62 @@ describe("visitorOf", () => {
 		expect(
 			visitorOf(request({ [DISTINCT_ID_HEADER]: "a\u0085b\u009fc" }), TOKEN, NOW)?.distinctId,
 		).toBe("abc");
+	});
+});
+
+describe("a first visit's visitor, made here", () => {
+	const consent = (choice: "granted" | "denied" | "pending", required: boolean | undefined) => ({
+		choice,
+		required,
+		country: "US",
+		mayRead: choice === "granted" || (choice === "pending" && required === false),
+	});
+
+	it("is a random id, version 7, as the browser library makes a new visitor's", () => {
+		const made = firstVisitor(NOW);
+		expect(isRandomId(made.distinctId)).toBe(true);
+		expect(made.distinctId[14]).toBe("7");
+		expect(made).toEqual({
+			distinctId: made.distinctId,
+			anonymousId: made.distinctId,
+			isIdentified: false,
+			source: "new",
+		});
+		expect(firstVisitor(NOW).distinctId).not.toBe(made.distinctId);
+	});
+
+	it("is kept only where the browser library would keep its own", () => {
+		const page = request();
+		// Consent handled: a yes, or no need to ask.
+		expect(mayKeep(page, TOKEN, consent("granted", true))).toBe(true);
+		expect(mayKeep(page, TOKEN, consent("pending", false))).toBe(true);
+		expect(mayKeep(page, TOKEN, consent("pending", true))).toBe(false);
+		// The rule not had yet: taken as asked.
+		expect(mayKeep(page, TOKEN, consent("pending", undefined))).toBe(false);
+		expect(mayKeep(page, TOKEN, consent("denied", false))).toBe(false);
+		// Consent not handled: kept, but never for a no or a browser's privacy signal.
+		expect(mayKeep(page, TOKEN, undefined)).toBe(true);
+		expect(mayKeep(request({ cookie: `__ph_opt_in_out_${TOKEN}=0` }), TOKEN, undefined)).toBe(
+			false,
+		);
+		expect(mayKeep(request({ "sec-gpc": "1" }), TOKEN, undefined)).toBe(false);
+		expect(mayKeep(request({ "sec-gpc": "1" }), TOKEN, consent("pending", false))).toBe(false);
+	});
+
+	it("is kept in the identity cookie the browser library and the next page read", () => {
+		const made = firstVisitor(NOW);
+		const line = firstVisitCookie(made, TOKEN, "https://site.example.com/pricing");
+		expect(line).toBe(
+			`${cookieOf({ distinctId: made.distinctId, isIdentified: false })}; Path=/; Max-Age=31536000; SameSite=Lax; Secure`,
+		);
+		expect(visitorOf(request({ cookie: line.split(";")[0] as string }), TOKEN)).toMatchObject({
+			distinctId: made.distinctId,
+			anonymousId: made.distinctId,
+			isIdentified: false,
+			source: "cookie",
+		});
+		// Not `Secure` on a plain http page, which would not keep it.
+		expect(firstVisitCookie(made, TOKEN, "http://localhost:8787/")).not.toContain("Secure");
 	});
 });
 
@@ -658,7 +717,7 @@ describe("handle", () => {
 		expect(await response.text()).toBe("<html><head></head></html>");
 	});
 
-	it("asks for flags only for a known visitor's page", async () => {
+	it("asks for flags only for a visitor's page: a known one's, or a first visit's made here", async () => {
 		const fetch = vi.fn(async () => flagsAnswer());
 		const options = {
 			projectToken: TOKEN,
@@ -674,7 +733,10 @@ describe("handle", () => {
 			() => new Response("{}"),
 			options,
 		);
-		await handle(request({ accept: "text/html" }), () => new Response(""), options);
+		await handle(request({ accept: "text/html" }), () => new Response(""), {
+			...options,
+			bootstrap: { firstVisit: false },
+		});
 		await handle(
 			request({ accept: "text/html", cookie }, { method: "POST" }),
 			() => new Response(""),
@@ -682,10 +744,22 @@ describe("handle", () => {
 		);
 		expect(fetch).not.toHaveBeenCalled();
 		await handle(request({ accept: "text/html", cookie }), () => new Response(""), options);
-		const flagCalls = fetch.mock.calls.filter((call) =>
-			String((call as unknown[])[0]).includes("/flags/"),
-		);
-		expect(flagCalls).toHaveLength(1);
+		const flagCalls = () =>
+			fetch.mock.calls
+				.filter((call) => String((call as unknown[])[0]).includes("/flags/"))
+				.map(
+					(call) =>
+						(
+							JSON.parse(
+								String((call as unknown[])[1] && ((call as unknown[])[1] as RequestInit).body),
+							) as { distinct_id: string }
+						).distinct_id,
+				);
+		expect(flagCalls()).toEqual(["visitor-1"]);
+		// A first visit, where the site lets the Worker decide it: asked for the visitor made here.
+		await handle(request({ accept: "text/html" }), () => new Response(""), options);
+		expect(flagCalls()).toHaveLength(2);
+		expect(isRandomId(flagCalls()[1])).toBe(true);
 	});
 });
 

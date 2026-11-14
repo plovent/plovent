@@ -11,9 +11,10 @@ visitors a request served. This package tells it, and links back:
   Issues shows beside each occurrence of an error, so an error leads to the
   person and the session recording in Plovent. Never their distinct id: see
   [Privacy](#privacy).
-- **Flags without a flicker.** A returning visitor's flags are asked of
-  Plovent while their page renders and written into its head, so the page
-  starts with them and asks `/flags` nothing.
+- **Flags without a flicker.** A visitor's flags are decided while their
+  page renders and written into its head, so the page starts with them and
+  asks `/flags` nothing: a returning visitor's, and a first visit's, given
+  an id here where they may be kept on their device.
 - **The Ray ID.** Each response names its request's Ray ID in
   `Server-Timing`, which a session recording's network capture keeps, so a
   failed request in a recording leads to what Cloudflare kept of it.
@@ -68,7 +69,8 @@ the other two do: `import options from "virtual:plovent/server"` (with
 
 Ids are stripped of control characters, and one over 200 characters is no
 id; posthog-js's cookieless sentinel, `$posthog_cookieless`, is no one's. A
-first visit has none of these: no visitor. Nor does a visitor whose consent
+first visit has none of these: no visitor, unless one is made here
+([A first visit's page](#a-first-visits-page)). Nor does a visitor whose consent
 cookie (`__ph_opt_in_out_<project token>`) says they opted out, or whose
 browser sends Global Privacy Control; and the cookies are not read of a
 visitor who must be asked and has not said yes (below).
@@ -96,7 +98,9 @@ The page is told what was decided, `__PLOVENT_BOOTSTRAP__.consent = {
 required, country }`, so the browser starts with it rather than waiting to
 hear. Flags are written in only for a visitor with an identity of their own:
 the server never asks `/flags` for the sentinel, which the deployment would
-hash as the server, not the visitor. Nothing here writes a cookie.
+hash as the server, not the visitor. Nothing here writes a cookie but a
+first visit's identity cookie, where they may be kept
+([A first visit's page](#a-first-visits-page)).
 `consent: { ask: "required" }` or `"none"` decides without asking;
 `consent: false` reads the cookie whatever the answer, but for a no.
 
@@ -324,6 +328,39 @@ a new one is told through `derive(page, response)`: TanStack Start up to
 `transferResponseBodyOwnership` where it has one); from 1.169 it tells by
 the page's body being read, and nothing is passed.
 
+## A first visit's page
+
+A page asked for with no identity cookie is decided here too, so a landing
+page's first visitor sees their variant in the first response, with no
+flicker (`bootstrap.firstVisit`, on by default):
+
+- **Only where they may be kept** on their device, as the browser library
+  would keep its own visitor (`mayKeep`): they said yes, or need not be
+  asked by their country and the project's rule, or the site handles
+  consent itself (`consent: false`). Never a visitor who said no, whose
+  browser sends Global Privacy Control, a bot, one who must be asked first,
+  nor anyone before the project's rule is had.
+- **An id made here** (`firstVisitor`): a UUIDv7, as `@plovent/browser`
+  makes a new visitor's. Their flags are decided for it as a returning
+  visitor's are, and the bootstrap names it.
+- **Kept in the identity cookie** on that response (`firstVisitCookie`):
+  `plovent_<project token>`, `Path=/`, a year, `SameSite=Lax`, `Secure` on
+  https, on the page's own host. The next page knows them by it before any
+  script runs. The browser library takes the same visitor up, from the
+  bootstrap or the cookie (`createPostHog`'s `bootstrap`, which a first
+  visit starts as), and its `identityCookie()`, writing the copy it shares
+  across the site's subdomains, deletes the host's own. A site wiring the
+  client by hand gives it `bootstrap: window.__PLOVENT_BOOTSTRAP__ ??
+  readIdentityCookie(document.cookie, token)`, as `@plovent/vite` does.
+- **Only where flags are decided here or asked.** Where the project has no
+  flags, or the feed is not had yet, nothing is made, and the browser makes
+  its own visitor as before.
+- **The page is theirs alone**, `Cache-Control: private`, whatever
+  `bootstrap.cache` says: no one else may be given their id.
+  `Server-Timing` says `visitor new`.
+
+`bootstrap: { firstVisit: false }` leaves first visits to the browser.
+
 ## Page views without the browser library
 
 `pageviews` records page views on the site's own server, each a cookieless
@@ -422,7 +459,7 @@ replay reads them. `serverTiming: false` turns both off.
 | `projectToken` | The project's public token: whose cookie to read, and whose flags |
 | `host` | The deployment's origin. Without it, no flags are written into pages |
 | `release` | A version, or `{ name, version, commit }`, set on the span |
-| `bootstrap` | `false`, or `{ timeoutMs, flagKeys, cache }`. Default on where `host` is set. `cache: "keep"` leaves a written page's caching headers as they were; by default it is marked `private` |
+| `bootstrap` | `false`, or `{ timeoutMs, flagKeys, cache, firstVisit }`. Default on where `host` is set. `cache: "keep"` leaves a written page's caching headers as they were; by default it is marked `private`. `firstVisit: false` leaves a first visit to the browser rather than give them an id here |
 | `serverTiming` | `false` names no Ray ID |
 | `tracing` | `cloudflare:workers`' `tracing`, read from the runtime by default; `null` sets nothing |
 | `fetch` | The `fetch` flags and consent are asked with: `binding`'s, else the global one, by default |

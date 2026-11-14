@@ -34,11 +34,24 @@
  *   by what its request says for certain (`isBotRequest`), is shown every
  *   experiment's control where its flags are decided here, and never asked
  *   `/flags` for: its browser, where it runs one, is shown the same there.
- *   No cookie is set here for anyone, a bot or not: the browser keeps its
- *   id. A page that may be written with any of it, or with what was decided
+ *   A page that may be written with any of it, or with what was decided
  *   of consent, is one visitor's, and its headers say so: `Cache-Control:
  *   private`, so no shared cache gives it to the next visitor
  *   (`oneVisitors`).
+ * - **A first visit decided too.** A visitor with no identity cookie, where
+ *   they may be kept on their device as the browser library would keep them
+ *   (`mayKeep`: they said yes or need not be asked, by their country and the
+ *   project's rule; never a no, Global Privacy Control or a bot), is given
+ *   an id here (`firstVisitor`, a version 7 UUID as the library makes one):
+ *   their page is written with it and the flags decided for it, and its
+ *   response sets the identity cookie with the same id (`firstVisitCookie`),
+ *   as GrowthBook's edge app persists its id on the first response. The next
+ *   page knows them by it before any script runs, and the browser library
+ *   takes the same visitor up, from the page's bootstrap or the cookie,
+ *   replacing the server's copy on the page's host with the one it shares
+ *   across the site's subdomains. Only where their flags are decided here or
+ *   asked: else the browser makes its own, as before. No cookie is set for
+ *   anyone else.
  * - **The Ray ID and the trace.** Each response names its request's Ray ID
  *   in `Server-Timing`, and the Worker's trace id
  *   (`tracing.getActiveSpan().spanContext().traceId`, the id Cloudflare keeps
@@ -86,7 +99,13 @@
  * a Worker on its own zone with error 1042.
  */
 
-import { type IdentityCookie, liveSessionOf, readIdentityCookie } from "@plovent/browser/cookie";
+import {
+	type IdentityCookie,
+	identityCookieName,
+	liveSessionOf,
+	readIdentityCookie,
+	serializeIdentityCookie,
+} from "@plovent/browser/cookie";
 import { bootstrapScript, fetchFlags } from "@plovent/browser/flags";
 import {
 	BEACON_MAX_BYTES,
@@ -168,9 +187,11 @@ export interface Visitor {
 	readonly windowId?: string | undefined;
 	/**
 	 * Where it was read from: the page's tracing headers, its identity cookie,
-	 * or the cookie posthog-js keeps, for a site moving from posthog-js.
+	 * or the cookie posthog-js keeps, for a site moving from posthog-js; or
+	 * `new`, a first visit's id made here (`firstVisitor`), which the page's
+	 * response keeps in the identity cookie.
 	 */
-	readonly source: "headers" | "cookie" | "posthog-cookie";
+	readonly source: "headers" | "cookie" | "posthog-cookie" | "new";
 	/**
 	 * The cookieless visit they were carried from when they said yes, sealed,
 	 * from their identity cookie (API.md §5.46): what their flags are asked
@@ -225,6 +246,16 @@ export interface BootstrapOptions {
 	 * for a site that knows no shared cache stores its pages.
 	 */
 	cache?: "private" | "keep" | undefined;
+	/**
+	 * A first visit's flags decided here too (default on): a visitor with no
+	 * identity cookie, where they may be kept on their device (`mayKeep`), is
+	 * given an id here (`firstVisitor`), their page written with it and its
+	 * flags, and the identity cookie set on the page's response, so the next
+	 * page knows them before any script runs and the browser library takes
+	 * the same visitor up. A visitor who must be asked first is given none.
+	 * `false` leaves a first visit's flags to the browser, as before.
+	 */
+	firstVisit?: boolean | undefined;
 }
 
 export interface WorkerOptions {
@@ -1667,6 +1698,54 @@ export function visitorOf(
 }
 
 /**
+ * Whether a first visit's id may be kept on the visitor's device, as the
+ * browser library would keep its own there: never for a visitor who said no
+ * (the consent cookie) or whose browser sends Global Privacy Control; where
+ * consent is handled (`consent`), only for one who said yes or need not be
+ * asked, by their country and the project's rule as kept, so never before
+ * the rule is had, nor in a country where it asks first, the strict ones
+ * among them.
+ */
+export function mayKeep(
+	request: Request,
+	projectToken: string,
+	consent: VisitorConsent | undefined,
+): boolean {
+	if (optedOut(request.headers.get("cookie") ?? "", projectToken)) return false;
+	if (request.headers.get("sec-gpc")?.trim() === "1") return false;
+	return consent === undefined || (consent.choice !== "denied" && consent.mayRead);
+}
+
+/**
+ * A first visit's visitor, made here: a version 7 UUID, as the browser
+ * library makes a new visitor's distinct id and anonymous id, which its
+ * client takes up from the page's bootstrap or the identity cookie
+ * (`createPostHog`'s `bootstrap`, which takes a server's visitor on a first
+ * visit only).
+ */
+export function firstVisitor(at: number = Date.now()): Visitor {
+	const id = uuidv7(at);
+	return { distinctId: id, anonymousId: id, isIdentified: false, source: "new" };
+}
+
+/** How long a first visit's identity cookie lasts: the browser library's year (`identityCookie`'s `days`). */
+const FIRST_VISIT_COOKIE_SECONDS = 365 * 24 * 60 * 60;
+
+/**
+ * The identity cookie for a visitor made here, as the browser library writes
+ * its own (`identityCookie`): `plovent_<token>`, the visitor's id alone,
+ * `SameSite=Lax`, `path=/`, a year, `Secure` on https. On the page's own
+ * host only: which of its parent domains is the site's is the browser's to
+ * find (`chooseCookieDomain`), and its library, writing the cookie it shares
+ * across the site's subdomains, deletes this one.
+ */
+export function firstVisitCookie(visitor: Visitor, projectToken: string, url: string): string {
+	const value = serializeIdentityCookie({ distinctId: visitor.distinctId, isIdentified: false });
+	const secure = new URL(url).protocol === "https:";
+	return `${identityCookieName(projectToken)}=${encodeURIComponent(value)}; Path=/; Max-Age=${FIRST_VISIT_COOKIE_SECONDS}; SameSite=Lax${secure ? "; Secure" : ""}`;
+}
+
+/**
  * A random id, as the browser library and posthog-js make theirs (version 7),
  * or a version 4, as the browser library's first releases made: the only kind
  * of id set on a span.
@@ -1868,14 +1947,20 @@ async function planFlags(
 /**
  * Whether `scriptFor` may give a script at all, which is what makes a page
  * one visitor's: what was decided of their consent, or a known visitor's
- * flags, decided here or asked. Not where the project has no flags, the
- * feed is not had yet, or `/flags` failed a moment ago, with no consent to
- * tell: nothing is written then, and the page's headers stay as they were.
+ * flags, decided here or asked; and a visitor made here, whose id it always
+ * names. Not where the project has no flags, the feed is not had yet, or
+ * `/flags` failed a moment ago, with no consent to tell: nothing is written
+ * then, and the page's headers stay as they were.
  */
-const writesBootstrap = (planned: FlagsPlanned, consent: VisitorConsent | undefined): boolean =>
-	consent?.required !== undefined ||
-	planned.way === "asked" ||
-	(planned.way === "local" && planned.feed !== undefined);
+const writesBootstrap = (
+	planned: FlagsPlanned,
+	consent: VisitorConsent | undefined,
+	visitor: Visitor | undefined,
+): boolean => consent?.required !== undefined || visitor?.source === "new" || decidesFlags(planned);
+
+/** Whether a page's flags are had as planned: decided here from the feed, or asked of `/flags`. */
+const decidesFlags = (planned: FlagsPlanned): boolean =>
+	planned.way === "asked" || (planned.way === "local" && planned.feed !== undefined);
 
 /** The page's bootstrap script, as planned. */
 async function scriptFor(
@@ -1891,7 +1976,13 @@ async function scriptFor(
 		consent?.required === undefined
 			? {}
 			: { consent: { required: consent.required, country: consent.country } };
-	const consentOnly = decided.consent ? bootstrapScript(decided) : undefined;
+	// A visitor made here is named whatever else is had: the browser takes them up from it.
+	const consentOnly =
+		visitor?.source === "new"
+			? bootstrapScript({ distinctId: visitor.distinctId, isIdentified: false, ...decided })
+			: decided.consent
+				? bootstrapScript(decided)
+				: undefined;
 	if (!visitor || !options.host) return consentOnly;
 	if (planned.way === "local" && planned.feed) {
 		const answered = await localFlags(
@@ -2036,6 +2127,10 @@ export function oneVisitors(response: Response): Response {
 	return own;
 }
 
+/** Whether a response is a page: HTML, which a bootstrap is written into. */
+const isHtml = (response: Response): boolean =>
+	(response.headers.get("content-type") ?? "").includes("text/html");
+
 /**
  * The response with `script` written first into its `<head>`, while the page
  * streams: the head waits for the script, and nothing else does. It runs
@@ -2052,10 +2147,7 @@ export function injectBootstrap(
 	nonce?: string,
 	cache: "private" | "keep" = "private",
 ): Response {
-	if (typeof HTMLRewriter === "undefined") {
-		return response;
-	}
-	if (!(response.headers.get("content-type") ?? "").includes("text/html")) {
+	if (typeof HTMLRewriter === "undefined" || !isHtml(response)) {
 		return response;
 	}
 	const runsUnder = scriptNonce(response) ?? (nonce && NONCE.test(nonce) ? nonce : undefined);
@@ -2081,7 +2173,8 @@ export function injectBootstrap(
  * or `not asked`), and how the page's flags were had (`flags local`, decided
  * here from the feed, with its age; `cold` before the feed is had; `asked`,
  * the head waiting for `/flags` at most the bootstrap's `timeoutMs`; `none`;
- * `paused`; or `not asked`).
+ * `paused`; or `not asked`); and `visitor new` where a first visit's
+ * visitor was made here (`firstVisitor`).
  */
 export function withPloventTiming(
 	response: Response,
@@ -2090,6 +2183,8 @@ export function withPloventTiming(
 		readonly flags: string;
 		readonly consent?: string | undefined;
 		readonly feedAgeMs?: number | undefined;
+		/** `new` for a first visit's visitor made here. */
+		readonly visitor?: string | undefined;
 	},
 ): Response {
 	if (response.status === 101 || response.webSocket) {
@@ -2098,6 +2193,7 @@ export function withPloventTiming(
 	try {
 		const parts = [
 			...(timing.consent ? [`consent ${timing.consent}`] : []),
+			...(timing.visitor ? [`visitor ${timing.visitor}`] : []),
 			`flags ${timing.flags}`,
 			...(timing.feedAgeMs === undefined
 				? []
@@ -2170,13 +2266,33 @@ export async function handle(
 				: visitorOf(request, options.projectToken, Date.now(), {
 						cookies: decided ? decided.mayRead : true,
 					});
+		const settings = bootstrapOptionsOf(options);
+		let planned: FlagsPlanned | undefined;
+		// A first visit, where they may be kept on their device: made here, where their flags are
+		// decided here or asked, so their first page is decided as every page after it.
+		if (
+			!visitor &&
+			page &&
+			settings &&
+			settings.firstVisit !== false &&
+			options.host &&
+			!isBotRequest(request) &&
+			mayKeep(request, options.projectToken, decided)
+		) {
+			const made = firstVisitor(started);
+			const tried = await planFlags(made, options, bound);
+			if (decidesFlags(tried)) {
+				visitor = made;
+				planned = tried;
+			}
+		}
 		await annotateSpan(visitor, options);
 		traceId = options.serverTiming === false ? undefined : await spanTraceId(options);
-		if ((visitor || decided?.required !== undefined) && page && bootstrapOptionsOf(options)) {
-			const planned = await planFlags(visitor, options, bound);
+		if ((visitor || decided?.required !== undefined) && page && settings) {
+			planned ??= await planFlags(visitor, options, bound);
 			flagsDone = planned.way;
 			feedAgeMs = planned.ageMs;
-			writes = writesBootstrap(planned, decided);
+			writes = writesBootstrap(planned, decided, visitor);
 			// Decided here, or asked while the page renders, not after.
 			flags = scriptFor(planned, visitor, options, decided, (request as { cf?: unknown }).cf).catch(
 				() => undefined,
@@ -2187,6 +2303,7 @@ export async function handle(
 	}
 	const served = await rendering;
 	let response = served;
+	const made = visitor?.source === "new" ? visitor : undefined;
 	try {
 		if (flags) {
 			// Private where something of the visitor's may be written, the headers going first.
@@ -2195,6 +2312,16 @@ export async function handle(
 				flags,
 				options.nonce,
 				writes ? bootstrapOptionsOf(options)?.cache : "keep",
+			);
+		}
+		// A visitor made here kept in the identity cookie, for the next page to know them by: on
+		// their page, which is theirs alone whatever the site says of its cache (`cache: "keep"`),
+		// as no one else may be given their id.
+		if (made && isHtml(response)) {
+			response = oneVisitors(response);
+			response.headers.append(
+				"set-cookie",
+				firstVisitCookie(made, options.projectToken, request.url),
 			);
 		}
 		// The page's view, where the site's server records them: cookieless, as the browser
@@ -2231,6 +2358,7 @@ export async function handle(
 					flags: flagsDone,
 					consent: decided?.decidedBy,
 					feedAgeMs,
+					visitor: made ? "new" : undefined,
 				});
 			}
 		}

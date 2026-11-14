@@ -264,8 +264,11 @@ describe("a page written for one visitor, and the caches in front of it", () => 
 		});
 		expect(await asked.text()).toContain("<head><script>window.__PLOVENT_BOOTSTRAP__=");
 		kept(asked);
-		// A first visit, consent not handled: nothing of anyone's is written.
-		const first = await handle(navigation(), () => page(shared), options("kept"));
+		// A first visit the site leaves to the browser: nothing of anyone's is written.
+		const first = await handle(navigation(), () => page(shared), {
+			...options("kept"),
+			bootstrap: { firstVisit: false },
+		});
 		expect(await first.text()).not.toContain("__PLOVENT_BOOTSTRAP__");
 		kept(first);
 		// And what is not a page.
@@ -312,6 +315,133 @@ describe("consent", () => {
 			'<head><script>window.__PLOVENT_BOOTSTRAP__={"consent":{"required":true,"country":"DE"}};</script><title>',
 		);
 		expect(asked).toEqual([`/posthog/array/${TOKEN}/config`]);
+	});
+});
+
+describe("a first visit, decided at the edge", () => {
+	const V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+	/** A deployment of its own, whose `/flags` says whom it was asked for. */
+	const deployment = (name: string, consent: { ask: "auto" | "required" | "none" }) => {
+		const askedFor: string[] = [];
+		const options = {
+			projectToken: TOKEN,
+			host: `https://${name}.plovent.example.com`,
+			servedPages: false,
+			consent,
+			fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+				const url = new URL(input instanceof Request ? input.url : input.toString());
+				if (url.pathname.endsWith("/config")) {
+					return Response.json({
+						hasFeatureFlags: true,
+						consent: { rule: { required: ["DE", "FR"], unknown_country: true } },
+					});
+				}
+				askedFor.push((JSON.parse(String(init?.body)) as { distinct_id: string }).distinct_id);
+				return flags();
+			},
+		};
+		return { options, askedFor };
+	};
+	const bootstrapOf = (html: string) =>
+		JSON.parse(/window\.__PLOVENT_BOOTSTRAP__=(\{.*?\});<\/script>/u.exec(html)?.[1] ?? "null") as {
+			distinctId?: string;
+			isIdentified?: boolean;
+			response?: unknown;
+		} | null;
+
+	it("gives a visitor who may be kept an id, their page its flags, and the identity cookie the same id", async () => {
+		const { options, askedFor } = deployment("first", { ask: "none" });
+		const response = await handle(
+			navigation({ "cf-ipcountry": "US" }),
+			() => page({ "cache-control": "public, max-age=300" }),
+			options,
+		);
+		const html = await response.text();
+		const bootstrap = bootstrapOf(html);
+		expect(bootstrap?.distinctId).toMatch(V7);
+		expect(bootstrap?.isIdentified).toBe(false);
+		expect(bootstrap?.response).toBeDefined();
+		// Its flags were asked for the visitor it names, and the cookie keeps the same one.
+		expect(askedFor).toEqual([bootstrap?.distinctId]);
+		const set = response.headers.get("set-cookie") ?? "";
+		expect(set).toBe(
+			`${identityCookieName(TOKEN)}=${encodeURIComponent(serializeIdentityCookie({ distinctId: bootstrap?.distinctId as string, isIdentified: false }))}; Path=/; Max-Age=31536000; SameSite=Lax; Secure`,
+		);
+		// The page is theirs alone, and says the visitor was made here.
+		expect(response.headers.get("cache-control")).toBe("private, max-age=300");
+		expect(response.headers.get("server-timing")).toMatch(
+			/desc="consent set, visitor new, flags asked"/u,
+		);
+
+		// Their next page knows them by it, and sets nothing.
+		const next = await handle(
+			navigation({ "cf-ipcountry": "US", cookie: set.split(";")[0] as string }),
+			() => page(),
+			options,
+		);
+		expect(bootstrapOf(await next.text())?.distinctId).toBe(bootstrap?.distinctId);
+		expect(next.headers.get("set-cookie")).toBeNull();
+		expect(askedFor).toEqual([bootstrap?.distinctId, bootstrap?.distinctId]);
+	});
+
+	it("keeps the page private where it sets the id, whatever the site says of its cache", async () => {
+		const { options } = deployment("kept-first", { ask: "none" });
+		const response = await handle(
+			navigation(),
+			() => page({ "cache-control": "public, s-maxage=600" }),
+			{ ...options, bootstrap: { cache: "keep" } },
+		);
+		expect(response.headers.get("set-cookie")).not.toBeNull();
+		expect(response.headers.get("cache-control")).toBe("private");
+	});
+
+	it("gives no id to a visitor who must be asked first, said no, sends Global Privacy Control, or is a bot", async () => {
+		const asked = deployment("asked-first", { ask: "required" });
+		const kept = deployment("kept-first-2", { ask: "none" });
+		const cases: Array<[string, Request, typeof asked.options]> = [
+			["must be asked", navigation(), asked.options],
+			["said no", navigation({ cookie: `__ph_opt_in_out_${TOKEN}=0` }), kept.options],
+			["sends GPC", navigation({ "sec-gpc": "1" }), kept.options],
+			[
+				"a bot",
+				navigation({ "user-agent": "Googlebot/2.1 (+http://www.google.com/bot.html)" }),
+				kept.options,
+			],
+		];
+		for (const [what, request, options] of cases) {
+			const response = await handle(request, () => page(), options);
+			expect(response.headers.get("set-cookie"), what).toBeNull();
+			expect(bootstrapOf(await response.text())?.distinctId, what).toBeUndefined();
+		}
+		expect(asked.askedFor).toEqual([]);
+		expect(kept.askedFor).toEqual([]);
+	});
+
+	it("gives none before the project's rule is had, nor in a country it asks first in", async () => {
+		forgetConsentRequirements();
+		const { options, askedFor } = deployment("auto-first", { ask: "auto" });
+		// Before the rule is had: taken as one who must be asked.
+		const cold = await handle(navigation({ "cf-ipcountry": "US" }), () => page(), options);
+		expect(cold.headers.get("set-cookie")).toBeNull();
+		await settle();
+		const asking = await handle(navigation({ "cf-ipcountry": "DE" }), () => page(), options);
+		expect(asking.headers.get("set-cookie")).toBeNull();
+		expect(askedFor).toEqual([]);
+		// Once had, a country it does not ask first in.
+		const free = await handle(navigation({ "cf-ipcountry": "US" }), () => page(), options);
+		expect(free.headers.get("set-cookie")).toContain(identityCookieName(TOKEN));
+		expect(askedFor).toHaveLength(1);
+		forgetConsentRequirements();
+	});
+
+	it("is left to the browser where the site says so", async () => {
+		const { options, askedFor } = deployment("off-first", { ask: "none" });
+		const response = await handle(navigation(), () => page(), {
+			...options,
+			bootstrap: { firstVisit: false },
+		});
+		expect(response.headers.get("set-cookie")).toBeNull();
+		expect(askedFor).toEqual([]);
 	});
 });
 

@@ -12140,6 +12140,32 @@ schema.
   project's visits and nothing else: it can open no other project's, nor
   the deployment's key.
 
+**A first visit, decided at the site's edge [built 2026-11-14].**
+`@plovent/worker` decides a first visit's page as it does a returning
+visitor's (the internal plan's A1): a page with no identity cookie
+is written with its flags, so a landing page's first visitor sees their
+variant in the first response.
+- **Where they may be kept** on their device as the browser library would
+  keep them: they said yes, or need not be asked, by their country and the
+  project's rule as the Worker keeps it, or the site handles consent
+  itself; never a no, Global Privacy Control, a bot, or before the rule is
+  had. The Worker makes them an id, a UUIDv7 as `@plovent/browser` makes a
+  new visitor's, decides their flags for it (from the local feed, or
+  `/flags`), writes it into the page's bootstrap, and sets the identity
+  cookie (`plovent_<token>`, `{"d":"<id>"}`, `Path=/`, a year,
+  `SameSite=Lax`, `Secure` on https) on that response, as GrowthBook's
+  Cloudflare app persists its id on the first response. On the page's own
+  host: which parent domain is the site's is the browser's to find, and
+  `@plovent/browser`'s `identityCookie()`, writing the copy it shares
+  across the site's subdomains, deletes the host's own. The next page is
+  known by it before any script runs; the browser library takes the same
+  visitor up from the bootstrap or the cookie, as it takes a server's
+  visitor on a first visit. Only where flags are decided here or asked:
+  with none, or the feed not had yet, the browser makes its own as before.
+  The page is private whatever the site says of its cache, as no one else
+  may be given the id. `Server-Timing` says `visitor new`.
+  `bootstrap: { firstVisit: false }` leaves first visits to the browser.
+
 **Cookieless events: PostHog's cookieless mode, at ingest.** On every
 capture path (`/e/`, `/batch/`, `/i/v0/e/`, `/i/v0/ai/batch/`, the OTLP AI
 path, and v1's `/i/v1/…`, whose event option `cookieless_mode` is the
@@ -12573,8 +12599,8 @@ nothing kept, is shown that page too, so it is no cloaking.
   decides from the local flags feed show a bot every experiment's control
   (`bot_control`); where it would ask `/flags`, it asks nothing for a bot
   (`Server-Timing`'s `flags bot`), and the page's browser, where it runs
-  one, is shown the control by `/flags` itself. The Worker sets no cookie,
-  a bot's or anyone's.
+  one, is shown the control by `/flags` itself. A bot is never given a
+  first visit's id (below).
 - **PostHog's** flags service has a bot filter of its own, by user agent
   and a few crawlers' addresses, counting only by default
   (`FLAGS_BOT_FILTER_MODE`, `log_only`), and enforced answering a bot no

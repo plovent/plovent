@@ -35,7 +35,9 @@ import { createTestClient, type TestClient } from "../support/test-client.ts";
  */
 class FakeJar {
 	readonly writes: string[] = [];
-	private readonly _cookies = new Map<string, { value: string; domain: string }>();
+	// By name and where it is kept, as a browser keeps them: a cookie on the page's own host
+	// alone and one on its domain are two, listed in the order they were made.
+	private readonly _cookies = new Map<string, { name: string; value: string; domain: string }>();
 	constructor(
 		private readonly _hostname: string,
 		private readonly _publicSuffixes: readonly string[] = [
@@ -49,7 +51,7 @@ class FakeJar {
 	) {}
 
 	get cookie(): string {
-		return [...this._cookies.entries()].map(([name, { value }]) => `${name}=${value}`).join("; ");
+		return [...this._cookies.values()].map(({ name, value }) => `${name}=${value}`).join("; ");
 	}
 
 	set cookie(line: string) {
@@ -59,26 +61,38 @@ class FakeJar {
 		const name = pair.slice(0, index);
 		const value = pair.slice(index + 1);
 		let domain = this._hostname;
+		let hostOnly = true;
 		let expired = false;
 		for (const attribute of attributes) {
 			const [key = "", raw = ""] = attribute.split("=");
 			const lower = key.toLowerCase();
-			if (lower === "domain") domain = raw.replace(/^\./, "");
+			if (lower === "domain") {
+				domain = raw.replace(/^\./, "");
+				hostOnly = false;
+			}
 			if (lower === "max-age" && Number(raw) <= 0) expired = true;
 			if (lower === "expires" && Date.parse(raw) < Date.now()) expired = true;
 		}
 		// a cookie for a domain the page is not under, or for a public suffix, is refused
 		if (!(this._hostname === domain || this._hostname.endsWith(`.${domain}`))) return;
 		if (this._publicSuffixes.includes(domain)) return;
+		const key = `${name}\u0000${hostOnly ? "" : domain}`;
 		if (expired) {
-			this._cookies.delete(name);
+			this._cookies.delete(key);
+		} else if (this._cookies.has(key)) {
+			(this._cookies.get(key) as { value: string }).value = value;
 		} else {
-			this._cookies.set(name, { value, domain });
+			this._cookies.set(key, { name, value, domain });
 		}
 	}
 
 	domainOf(name: string): string | undefined {
-		return this._cookies.get(name)?.domain;
+		return [...this._cookies.values()].find((cookie) => cookie.name === name)?.domain;
+	}
+
+	/** How many cookies of the name it keeps, wherever. */
+	count(name: string): number {
+		return [...this._cookies.values()].filter((cookie) => cookie.name === name).length;
 	}
 }
 
@@ -227,7 +241,7 @@ describe("identityCookie()", () => {
 			sessionId: "session-1",
 			sessionStartTimestamp: 1_000,
 		});
-		const line = jar.writes.find((write) => write.startsWith(`${NAME}=`)) ?? "";
+		const line = jar.writes.find((write) => write.startsWith(`${NAME}=%`)) ?? "";
 		expect(line).toContain("; SameSite=Lax; path=/");
 		expect(line).toMatch(/; expires=[^;]+ GMT/);
 		expect(line).not.toContain("; secure");
@@ -302,7 +316,7 @@ describe("identityCookie()", () => {
 	it("writes activity at most once a minute, and a new session at once", () => {
 		vi.useFakeTimers({ now: 100_000 });
 		const { jar, client, extension } = installed();
-		const writes = () => jar.writes.filter((write) => write.startsWith(`${NAME}=`)).length;
+		const writes = () => jar.writes.filter((write) => write.startsWith(`${NAME}=%`)).length;
 		expect(writes()).toBe(1);
 
 		vi.advanceTimersByTime(30_000);
@@ -346,6 +360,47 @@ describe("identityCookie()", () => {
 		client.publishConsent(false);
 		expect(extension.read()).toBeUndefined();
 		expect(jar.cookie).not.toContain(NAME);
+	});
+
+	it("takes over the copy a server set on the page's own host for a first visit, and a no deletes both", () => {
+		// `@plovent/worker`'s, set with the page: on its own host alone, made first.
+		const jar = new FakeJar("www.example.com");
+		jar.cookie = `${NAME}=${encodeURIComponent(serializeIdentityCookie({ distinctId: "visitor-1", isIdentified: false }))}; Path=/; Max-Age=31536000; SameSite=Lax`;
+		const client = createTestClient({
+			projectToken: TOKEN,
+			distinctId: "visitor-1",
+			anonymousId: "visitor-1",
+			session: { sessionId: "session-1", windowId: "window-1", sessionStartTimestamp: 1_000 },
+		});
+		const extension = identityCookie({ jar, hostname: "www.example.com", secure: false });
+		void extension.setup(client);
+		// One cookie, shared across the site's subdomains: the server's own host's copy, which
+		// would be sent first and read in its place once this one changes, is gone.
+		expect(jar.count(NAME)).toBe(1);
+		expect(jar.domainOf(NAME)).toBe("example.com");
+		expect(extension.read()).toMatchObject({ distinctId: "visitor-1", sessionId: "session-1" });
+		// Deleted once a page, not at every write.
+		const deletions = () =>
+			jar.writes.filter(
+				(write) =>
+					write === `${NAME}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax; path=/`,
+			).length;
+		expect(deletions()).toBe(1);
+		client.distinctId = "ada@example.com";
+		client.publishIdentify({
+			distinctId: "ada@example.com",
+			previousDistinctId: "visitor-1",
+			wasIdentified: false,
+			set: undefined,
+			setOnce: undefined,
+		});
+		expect(deletions()).toBe(1);
+		expect(extension.read()?.distinctId).toBe("ada@example.com");
+		// A server's copy set again, then a no: neither is left.
+		jar.cookie = `${NAME}=${encodeURIComponent(serializeIdentityCookie({ distinctId: "visitor-1", isIdentified: false }))}; Path=/`;
+		expect(jar.count(NAME)).toBe(2);
+		client.publishConsent(false);
+		expect(jar.count(NAME)).toBe(0);
 	});
 
 	it("stops with the client", () => {

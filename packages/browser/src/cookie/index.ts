@@ -248,17 +248,25 @@ export const identityCookie = (options: IdentityCookieOptions = {}): IdentityCoo
 	const jar = (): CookieJar | undefined => options.jar ?? defaultJar();
 	const hostname = (): string => options.hostname ?? pageLocation()?.hostname ?? "";
 
-	const attributes = (): string => {
+	/** The `; domain=…` the cookie is shared on, or nothing for the page's own host alone. */
+	const domain = (): string =>
+		chooseCookieDomain(
+			hostname(),
+			options.crossSubdomain ?? isCrossDomainCookie(hostname()),
+			jar(),
+		);
+
+	const attributes = (shared: string): string => {
 		const days = options.days ?? 365;
 		const expires = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toUTCString();
-		const crossSubdomain = options.crossSubdomain ?? isCrossDomainCookie(hostname());
 		const secure = options.secure ?? pageLocation()?.protocol === "https:";
-		return (
-			`; expires=${expires}; SameSite=Lax; path=/` +
-			chooseCookieDomain(hostname(), crossSubdomain, jar()) +
-			(secure ? "; secure" : "")
-		);
+		return `; expires=${expires}; SameSite=Lax; path=/${shared}${secure ? "; secure" : ""}`;
 	};
+
+	const DELETED = "=; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax; path=/";
+	// Whether the page's own host's copy, which a server sets on a first visit (`@plovent/worker`),
+	// has been deleted in favour of the one shared across the site's subdomains: once a page.
+	let hostOnlyDeleted = false;
 
 	const remove = (): void => {
 		const cookies = jar();
@@ -268,8 +276,10 @@ export const identityCookie = (options: IdentityCookieOptions = {}): IdentityCoo
 			return;
 		}
 		try {
-			const crossSubdomain = options.crossSubdomain ?? isCrossDomainCookie(hostname());
-			cookies.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax; path=/${chooseCookieDomain(hostname(), crossSubdomain, cookies)}`;
+			const shared = domain();
+			cookies.cookie = `${name}${DELETED}${shared}`;
+			// The page's own host's copy too, where a server set one: a no leaves neither.
+			if (shared) cookies.cookie = `${name}${DELETED}`;
 		} catch {
 			// a jar that refuses writes keeps what it has
 		}
@@ -324,11 +334,18 @@ export const identityCookie = (options: IdentityCookieOptions = {}): IdentityCoo
 			return;
 		}
 		try {
-			const line = `${name}=${encodeURIComponent(value)}${attributes()}`;
+			const shared = domain();
+			const line = `${name}=${encodeURIComponent(value)}${attributes(shared)}`;
 			// 4096 bytes is the size at which some browsers (e.g. firefox) will not store a cookie
 			if (line.length > 4096 * 0.9) {
 				owner.logger.warn("the identity cookie is too large to keep");
 				return;
+			}
+			// A server's copy on the page's own host would be sent ahead of the shared one, and read
+			// in its place once this one changes: deleted before the shared one is written.
+			if (shared && !hostOnlyDeleted) {
+				cookies.cookie = `${name}${DELETED}`;
+				hostOnlyDeleted = true;
 			}
 			cookies.cookie = line;
 			written = value;
