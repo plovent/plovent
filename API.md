@@ -143,6 +143,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | Experiments | `GET`, `POST /v0/experiments`; `GET`, `PATCH /v0/experiments/{id}`; `POST …/{id}/launch`, `/end`, `/ship_variant`, `/pause`, `/resume`, `/rollout`, `/reset`, `/archive`, `/unarchive`, `/duplicate`, `/exposure_cohort` | `experiment:read`; `experiment:write` to change; `feature_flag:write` too to archive with its flag off, `cohort:write` for its cohort | PostHog's experiments as objects: the experiment rule of a flag it reads, its metrics, its settings and its lifecycle (§5.39) **[built]** |
 | | `GET /v0/experiments/{id}/results`, `/timeseries`; `POST …/timeseries/backfill` | `experiment:read` and `query:read`; `experiment:write` to backfill | Its metrics' results now, and day by day **[built]** |
 | | `POST /v0/experiments/estimate`, `/v0/experiments/{id}/estimate` | `experiment:read`, and `query:read` where it reads events | How long it needs, and whether it can conclude (§5.39) **[built]** |
+| | `POST /v0/experiments/seo_check`, `/v0/experiments/{id}/seo_check` | `experiment:read` and `query:read` | Whether it is safe for search engines: its pages fetched as each variant and as Googlebot, and its age and split (§5.39) **[built]** |
 | | `GET`, `POST /v0/experiment_saved_metrics`, `/v0/experiment_holdouts`; `GET`, `PATCH`, `DELETE …/{id}` | `experiment:read`; `experiment:write` to change | Shared metrics experiments link, and holdouts their rules name **[built]** |
 | Error tracking | `GET /v0/error_tracking/issues`; `GET`, `PATCH /v0/error_tracking/issues/{id}`; `POST /v0/error_tracking/issues/{id}/merge`, `/split`; `POST /v0/error_tracking/issues/bulk`; `GET /v0/error_tracking/fingerprints`, `/fingerprints/resolve` | `error_tracking:read`; `error_tracking:write` to change | PostHog's issues, each the exceptions of its fingerprints, grouped as they are ingested (§5.22) **[built]** |
 | | `GET`, `PATCH /v0/error_tracking/spike_detection_config`; `GET /v0/error_tracking/spike_events` | `error_tracking:read`; `error_tracking:write` to change | When an issue is spiking, and the spikes found, as PostHog's spike detection judges them (§5.22) **[built]** |
@@ -10025,14 +10026,16 @@ that sum once, on its token. Reading points, and every write, reads nothing.
 | `POST /v0/experiments/{id}/exposure_cohort` | `experiment:write` and `cohort:write` | Its exposure cohort, 201 |
 | `GET /v0/experiments/{id}/results`, `/timeseries` | `experiment:read` and `query:read` | Its results now, and its verdict; a metric's day by day |
 | `POST /v0/experiments/estimate`, `/v0/experiments/{id}/estimate` | `experiment:read`, and `query:read` where it reads events | How long it needs |
+| `POST /v0/experiments/seo_check`, `/v0/experiments/{id}/seo_check` | `experiment:read` and `query:read` | Whether it is safe for search engines (below) |
 | `POST /v0/experiments/{id}/timeseries/backfill` | `experiment:write` and `query:read` | A metric's days asked again |
 | `GET`, `POST /v0/experiment_saved_metrics`; `GET`, `PATCH`, `DELETE …/{id}` | `experiment:read`; `experiment:write` | Shared metrics |
 | `GET`, `POST /v0/experiment_holdouts`; `GET`, `PATCH`, `DELETE …/{id}` | `experiment:read`; `experiment:write` | Holdouts, and the rules naming them |
 
 The MCP server's `experiments`, `saved_experiment`, `saved_experiment_results`
-(with its verdict), `estimate_experiment`, `saved_experiment_timeseries`,
-`experiment_saved_metrics` and `experiment_holdouts` tools read them;
-`create_experiment` and `launch_experiment` answer with the estimate.
+(with its verdict), `estimate_experiment`, `check_experiment_seo`,
+`saved_experiment_timeseries`, `experiment_saved_metrics` and
+`experiment_holdouts` tools read them; `create_experiment` and
+`launch_experiment` answer with the estimate.
 
 Where this deliberately differs from PostHog's:
 - **Rules v2.** An experiment reads a rule by its id: pause is the rule's
@@ -10093,6 +10096,64 @@ Where this deliberately differs from PostHog's:
 - **A new experiment's `filter_test_accounts`** is the project's
   `test_account_filters_default_checked` unless sent, where PostHog's is
   always true.
+
+**Search engines [built 2026-11-14].** `POST /v0/experiments/{id}/seo_check`
+checks one experiment, a draft's too, and `POST /v0/experiments/seo_check`
+every running one, the ten launched first, against Google's rules for
+testing pages: no cloaking, `rel=canonical` on a variant's page, a
+temporary redirect to a variant and never a permanent one, and tests
+removed once done (the internal plan's A7; PostHog and GrowthBook
+check none of it). It needs `query:read` beside `experiment:read`, as it
+reads its pages and the project's hosts from events, and takes
+`{"urls": [...], "max_pages": 3}`, both optional: `urls` only with an id.
+It answers `{ok, checked_at, experiments, findings, fetches}`: each
+finding its `severity` (`error`, `warning` or `info`, what could not be
+checked), `code`, `experiment_id`, `flag`, `url` (null for the
+experiment's own), `variant` (`googlebot` for Googlebot's page), `message`
+and `fix`, a line; `ok` where none is an `error`.
+
+- **Its own.** `running_long`, a warning at 90 days running;
+  `arm_held`, a warning where one arm has held more than 90% of the split
+  for 14 days with nothing shipped (`ship_variant` ends it), from the
+  split's last change in the record of changes, the flag's own or one
+  made through the experiment, else its launch.
+- **Its pages.** The `urls` sent, else its busiest of the last 30 days:
+  the `$current_url` of its flag's `$feature_flag_called` and of the page
+  views carrying `$feature/<flag>`, without query or fragment, three
+  unless `max_pages` (five at most). Each is fetched as each variant, with
+  a preview link's token (§5.46, ten minutes) in the `plovent_preview`
+  cookie and a browser's user agent, and once with Googlebot Smartphone's;
+  both end with `PloventSEOCheck/1.0`. Against the control's page:
+  `variant_noindex` (a `robots` or `googlebot` meta `noindex` the
+  control's lacks; the Worker's own `X-Robots-Tag` on a preview is not
+  read), `canonical_mismatch` (a canonical other than the control's, or
+  than the control's URL where it names none), `canonical_missing` (an
+  error where the variant drops the control's or is redirected to with
+  none; a warning where no page names one), `permanent_redirect` (a 301 or
+  308 the control's way has not), all errors; `title_changed`,
+  `h1_changed`, `description_changed` and `structured_data_changed`
+  (JSON-LD, its keys sorted), warnings: allowed, but for review.
+  Googlebot's page: `googlebot_shown_variant` where its bootstrap gives
+  the flag a variant other than the control, and `googlebot_not_control`
+  where it ends elsewhere or differs from the control's in any of those,
+  both errors; `googlebot_refused` (a firewall may refuse a Googlebot that
+  is not Google's) and `googlebot_noindex` (`X-Robots-Tag`), info.
+- **What it could not check**, info: `no_worker` (no `Server-Timing` from
+  `@plovent/worker`, so a variant decided in the browser is not seen),
+  `preview_not_shown`, `preview_unavailable` (no deployment key; Googlebot
+  alone fetched), `pages_not_checked` (another service's flag, or a web
+  experiment), `no_pages`, `hosts_unknown`, `page_truncated`,
+  `page_not_html`, `budget_spent`; `page_unreachable`, `page_refused` and
+  `redirect_refused` are warnings.
+- **Only the project's own pages are fetched**, by the deployment:
+  `https://` on the default port; a host among those the project's page
+  views of the last 30 days were on, each with at least 1% of them, the
+  top 20; never an address, `localhost`, a name with no domain or a
+  private network's (`.internal`, `.local`, `.lan`, …), and a redirect's
+  target held to the same before it is followed. A `url` that is not is
+  refused, 400. Five redirects, 5 seconds and 1 MiB a page, four requests
+  at once and 60 a check. A page is read by parse5 as data: its scripts
+  never run, and the Worker's bootstrap is read as JSON.
 
 Not built: freezing exposure (a static cohort of those exposed), cleanup
 pull requests, copying to another project, prompt experiments, `migrate`,
@@ -12846,7 +12907,9 @@ bot's, every experiment rule its targeting reaches gives it the
 experiment's control, unsplit: the reason `bot_control`, "Rule N shows bots
 its control" (v2: "Bots shown the control"), with the variant's key as
 `metadata.variant_key`. A person in the same state, a first visit with
-nothing kept, is shown that page too, so it is no cloaking.
+nothing kept, is shown that page too, so it is no cloaking. Whether a
+site keeps to it, and to Google's other rules for tests, is checked by
+`POST /v0/experiments/{id}/seo_check` (§5.39).
 
 - **Certain** (`@plovent/edge`'s `askingBot`), as capture's certain
   reasons are (§4.9): a user agent naming a crawler, an AI agent's fetcher
@@ -15206,6 +15269,7 @@ the extension.
 | `experiments`, `saved_experiment`, `experiment_saved_metrics`, `experiment_holdouts` | `GET /v0/experiments`, `/{id}`; `GET /v0/experiment_saved_metrics`, `/v0/experiment_holdouts` | `experiment:read` |
 | `saved_experiment_results`, `saved_experiment_timeseries` | `GET /v0/experiments/{id}/results`, `/timeseries` | `experiment:read` and `query:read` |
 | `estimate_experiment` | `POST /v0/experiments/estimate`, `/v0/experiments/{id}/estimate` | `experiment:read`, and `query:read` where it reads events |
+| `check_experiment_seo` | `POST /v0/experiments/seo_check`, `/v0/experiments/{id}/seo_check` | `experiment:read` and `query:read` |
 | `survey_stats`, `survey_responses` | `GET /v0/surveys/{id}/stats`, `/v0/surveys/stats`, `/v0/surveys/{id}/responses` | `survey:read` |
 | `group_types` | `GET /v0/group_types` | `group:read` |
 | `project_settings` | `GET /v0/project/settings` | `project:read` |

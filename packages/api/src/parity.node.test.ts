@@ -392,6 +392,10 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 		"an estimate's traffic and metric, asked as an `experiment` question is, through /v0/query's own preparation",
 	"/v0/experiments/{id}/estimate":
 		"an estimate's traffic and metric, asked as an `experiment` question is, through /v0/query's own preparation",
+	"/v0/experiments/seo_check":
+		"the experiments' pages and the project's hosts, asked as `trend` questions by /v0/query's own `ask()`",
+	"/v0/experiments/{id}/seo_check":
+		"an experiment's pages and the project's hosts, asked as `trend` questions by /v0/query's own `ask()`",
 	"/v0/experiment_saved_metrics": "shared metrics, kept in the flags object: read no event",
 	"/v0/experiment_saved_metrics/{id}": "a shared metric",
 	"/v0/experiment_holdouts": "holdouts, kept in the flags object: read no event",

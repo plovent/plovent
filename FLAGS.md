@@ -224,7 +224,11 @@ every running one in a country that reads the rule strictly
 (`consent_strict_countries`), the reason `cookieless_control`. A bot, where a browser library's request says for
 certain that it is one, is shown every experiment's control, unsplit, the
 reason `bot_control`, and decided for by releases as anyone is; a server's
-or an app's SDK is never read by its own user agent (API.md §5.46).
+or an app's SDK is never read by its own user agent (API.md §5.46). Whether
+a site's pages keep to it, and to Google's other rules for tests (a
+variant's canonical, no `noindex`, no permanent redirect, tests removed
+once done), is checked by `POST /v0/experiments/{id}/seo_check` and the MCP
+server's `check_experiment_seo` (API.md §5.39).
 
 **Person properties** are the request's `person_properties`, and the person's
 stored ones when a flag reads a property the request did not send.

@@ -24,6 +24,7 @@ import * as experimentSchema from "./experimentschema.ts";
 import * as subscriptionSchema from "./subscriptionschema.ts";
 import * as agentSchema from "./agentschema.ts";
 import * as sharingSchema from "./sharingschema.ts";
+import * as seoSchema from "./seoschema.ts";
 
 const COMPONENTS = {
 	Instant: schema.Instant,
@@ -438,6 +439,7 @@ const COMPONENTS = {
 	...subscriptionSchema.COMPONENTS,
 	...sharingSchema.COMPONENTS,
 	...agentSchema.COMPONENTS,
+	...seoSchema.COMPONENTS,
 	Error: schema.ErrorBody,
 };
 
@@ -3318,6 +3320,8 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	...evaluationSchema.evaluationDocs({ answer, body, failures, query, id: ID }),
 	// Saved experiments (§5.39), described beside their shapes.
 	...experimentSchema.experimentDocs({ answer, body, failures, query, id: ID }),
+	// An experiment's check for search engines (§5.39), described beside its shapes.
+	...seoSchema.seoDocs({ answer, body, failures, id: ID }),
 	setExperimentRollout: {
 		summary:
 			"Set the share of people an experiment's rule enrolls, its split unchanged (§5.45): an agent's widening judged as a flag's",

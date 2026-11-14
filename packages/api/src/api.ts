@@ -193,6 +193,7 @@ import * as approvals from "./approvals.ts";
 import * as ownerPolicy from "./ownerpolicy.ts";
 import * as blastRadius from "./blastradius.ts";
 import * as previews from "./previews.ts";
+import * as seoCheck from "./seocheck.ts";
 import * as guardrails from "./guardrails.ts";
 import { openApi } from "./openapi.ts";
 import {
@@ -564,7 +565,7 @@ import {
 } from "./projects.ts";
 import type { EvaluationRoute, EvaluationsDeps } from "./evaluationroutes.ts";
 import { type Health, healthJson } from "./health.ts";
-import { type CrawlerDeps, crawlerReaderOf } from "./crawlers.ts";
+import { type CrawlerDeps, crawlerReaderOf, type Fetcher } from "./crawlers.ts";
 import { askWebAiBots } from "./aibots.ts";
 import {
 	servedReaderOf,
@@ -916,6 +917,11 @@ export interface ApiOptions {
 	 * Cloudflare is asked every time, where `ACCOUNT_ANALYTICS_TOKEN` is set.
 	 */
 	crawlers?: CrawlerDeps;
+	/**
+	 * How an experiment's check for search engines fetches the site's pages
+	 * (§5.39, `seocheck.ts`): the global `fetch` unless a test says.
+	 */
+	seoFetch?: Fetcher;
 }
 
 /** A deployment's projects, and what each one's requests are answered with. */
@@ -2817,6 +2823,17 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		read: () => null,
 		scope: () => "query:read",
 		handle: (a) => estimates.estimateSavedExperiment(experimentsAsked(a)),
+	}),
+	// Its check for search engines (§5.39): `seocheck.ts`, its pages and hosts read from events.
+	experimentsSeoCheck: choosing({
+		read: (a) => readBodyOrNothing(a.request),
+		scope: () => "query:read",
+		handle: (a, body) => seoCheck.checkExperimentSeo(seoAsked(a, body, undefined)),
+	}),
+	experimentSeoCheck: choosing({
+		read: (a) => readBodyOrNothing(a.request),
+		scope: () => "query:read",
+		handle: (a, body) => seoCheck.checkExperimentSeo(seoAsked(a, body, a.id)),
 	}),
 	experiment: (a) => experimentsApi.experimentAt(experimentsAsked(a)),
 	updateExperiment: (a) => experimentsApi.updateExperiment(experimentsAsked(a)),
@@ -6038,6 +6055,20 @@ function experimentsAsked(a: Asked): experimentsApi.ExperimentsAsked {
 		eligible: async (question) =>
 			askEligible(question as ExperimentQuestion, await prepared(a, question)),
 		queries: grants(a.caller.scopes, "query:read"),
+	};
+}
+
+/** What an experiment's check for search engines is given (§5.39). */
+function seoAsked(a: Asked, body: unknown, id: string | undefined): seoCheck.SeoAsked {
+	return {
+		store: flagsOf(a),
+		id,
+		body,
+		project: projectOf(a.env),
+		now: a.now(),
+		ask: async (question) => ask(question, await prepared(a, question)),
+		fetch: a.options.seoFetch ?? ((url, init) => fetch(url, init)),
+		deploymentKey: a.options.previewKey,
 	};
 }
 

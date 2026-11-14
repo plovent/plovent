@@ -863,6 +863,19 @@ export const OPERATIONS = [
 		path: "/v0/experiments/{id}/estimate",
 		needs: { scope: "experiment:read", and: ["query:read"] },
 	},
+	// Its check for search engines (§5.39): its pages and hosts are read from events.
+	{
+		id: "experimentsSeoCheck",
+		method: "POST",
+		path: "/v0/experiments/seo_check",
+		needs: { scope: "experiment:read", and: ["query:read"] },
+	},
+	{
+		id: "experimentSeoCheck",
+		method: "POST",
+		path: "/v0/experiments/{id}/seo_check",
+		needs: { scope: "experiment:read", and: ["query:read"] },
+	},
 	{ id: "experiment", method: "GET", path: "/v0/experiments/{id}", needs: "experiment:read" },
 	{
 		id: "updateExperiment",

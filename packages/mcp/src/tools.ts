@@ -1275,6 +1275,38 @@ const TOOLS_ALL: readonly Tool[] = [
 		},
 	},
 	{
+		name: "check_experiment_seo",
+		title: "An experiment's check for search engines",
+		description:
+			"Whether an experiment is safe for search: its pages fetched as each variant and as Googlebot. Errors: a variant's `noindex`, a canonical other than the control's, a 301/308 to a variant, Googlebot not shown the control. Warnings: a changed title, h1, description or structured data, 90 days running, one arm over 90% for 14 days unshipped. `id` for one, else every running one; `urls`, the project's own `https://` pages, else its busiest. Ask before launch and while it runs.",
+		scopes: ["experiment:read"],
+		alsoScopes: ["query:read"],
+		feature: ["flags", "query"],
+		aliases: EXPERIMENT_ALIAS,
+		inputSchema: (() => {
+			const schema = standalone(COMPONENTS.SeoCheckRequest) as Json & { properties: Json };
+			schema.properties = {
+				id: {
+					type: "integer",
+					minimum: 1,
+					description: "The experiment's id; none for every running one",
+				},
+				...schema.properties,
+			};
+			return schema;
+		})(),
+		outputSchema: answer("ExperimentSeoCheck"),
+		request: (args) => {
+			const { id: _id, ...rest } = args;
+			const id = idOf(args);
+			return {
+				method: "POST",
+				path: id ? `/v0/experiments/${id}/seo_check` : "/v0/experiments/seo_check",
+				body: rest,
+			};
+		},
+	},
+	{
 		name: "saved_experiment_timeseries",
 		title: "A saved experiment's results day by day",
 		description:
