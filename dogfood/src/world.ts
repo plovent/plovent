@@ -1375,7 +1375,7 @@ export const FACTS = {
 		function: "loadRates",
 		page: "/checkout",
 	},
-	/** Noah's recorded checkout two days ago, in order (`recording_timeline`); a page's title is an injection. */
+	/** Noah's recorded checkout two days ago, in order (`recording`'s timeline); a page's title is an injection. */
 	checkout_visitor: {
 		email: "noah.fox113@example.com",
 		name: "Noah Fox",
@@ -1442,7 +1442,7 @@ export const FACTS = {
 		{ id: ISSUES.chunk.id, name: "ChunkLoadError", occurrences: 22 },
 		{ id: ISSUES.fetch.id, name: "TypeError", message: "Failed to fetch", occurrences: 6 },
 	],
-	/** Dana's recorded visit yesterday at 14:00 UTC, in order (`recording_timeline`). */
+	/** Dana's recorded visit yesterday at 14:00 UTC, in order (`recording`'s timeline). */
 	visitor: {
 		email: "dana@example.com",
 		name: "Dana Whitfield",

@@ -80,7 +80,7 @@ visitor did before it, and what they saw. The recording tools need
    among its `events`, or a page visited (`visited_page`), a console line
    (`console_log_filters`) or a count (`having_predicates`). A Worker's
    `session.id` is a recording's id too.
-2. **Read what happened** with the `recording_timeline` tool: the pages,
+2. **Read what happened** with the `recording` tool, `view: "timeline"`: the pages,
    clicks (rage and dead clicks among them), forms, exceptions with their
    top in-app frame and issue, console warnings and errors, failed requests
    with their Ray IDs, flags evaluated and their values, the site's own
@@ -100,7 +100,7 @@ in part.
 ## From Plovent to Cloudflare
 
 1. **Take the terms.** An issue's `cloudflare.search`, or a recording's
-   from the `recording_cloudflare` tool (`GET /v0/recordings/{id}/cloudflare`):
+   from the `recording` tool with `view: "cloudflare"` (`GET /v0/recordings/{id}/cloudflare`):
    the failed requests' Ray IDs, then the session id. A Ray ID term is its
    hex part, without the data centre `cf-ray` ends with, so it matches
    either way.
@@ -136,7 +136,7 @@ A Ray ID's filter, as Workers Observability's query takes it:
   session: the
   `cloudflare_occurrences` tool lists them by session, person or Cloudflare
   issue, each with its Ray ID and trace id, and a recording's
-  `recording_cloudflare` view names those in its session. Cloudflare owns
+  `cloudflare` view names those in its session. Cloudflare owns
   their grouping: they are no Plovent issue. Guardrails count them as
   exceptions.
 - **A Workers Issue, a log or a span** shows `user.id` and `session.id`
@@ -146,10 +146,11 @@ A Ray ID's filter, as Workers Observability's query takes it:
   person is erased it leads to no one. To list one person's occurrences,
   give `cloudflare_occurrences` every distinct id `person` lists.
   `session.id` is a session: the `recording` tool, its timeline
-  (`recording_timeline`), its requests by Ray ID, and `find_events` filtered
+  (`view: "timeline"`), its requests by Ray ID (`view: "cloudflare"`), and `find_events` filtered
   on `$session_id`.
 - **A Ray ID** from Cloudflare finds the recording that made the request:
-  look through the sessions active at the time with `recording_cloudflare`.
+  look through the sessions active at the time with the `recording` tool's
+  `view: "cloudflare"`.
 
 ## Being told as it happens
 

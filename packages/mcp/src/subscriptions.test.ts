@@ -1,8 +1,10 @@
 /**
- * The MCP server's subscription tools (API.md §5.40, §9), Plovent's own:
- * three reads — the list, one subscription, its deliveries — each built
- * from the API's contract, each needing `subscription:read` and the library
- * object, and each turned into the API request it stands for.
+ * The MCP server's subscription tool (API.md §5.40, §9), Plovent's own:
+ * three reads in one — the list, one subscription by `id`, its deliveries
+ * with `deliveries: true` — each built from the API's contract, needing
+ * `subscription:read` and the library object, and each turned into the API
+ * request it stands for; `subscription` and `subscription_deliveries`, the
+ * tools they were, still answer by those names.
  */
 
 import { describe, expect, it } from "vitest";
@@ -16,10 +18,12 @@ const tool = (name: string) => {
 
 describe("the subscription tools", () => {
 	it("read with subscription:read alone, where the library object is", () => {
-		for (const name of ["subscriptions", "subscription", "subscription_deliveries"]) {
-			expect(tool(name)).toMatchObject({ scopes: ["subscription:read"], feature: "library" });
-			expect(tool(name).writes).toBeUndefined();
-		}
+		expect(tool("subscriptions")).toMatchObject({
+			scopes: ["subscription:read"],
+			feature: "library",
+			retired: { subscription: {}, subscription_deliveries: {} },
+		});
+		expect(tool("subscriptions").writes).toBeUndefined();
 	});
 
 	it("take the list's parameters, and answer its shape", () => {
@@ -37,7 +41,15 @@ describe("the subscription tools", () => {
 				"offset",
 			]),
 		);
-		expect(list.outputSchema).toMatchObject({ properties: { subscriptions: { type: "array" } } });
+		expect(list.outputSchema.anyOf).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					properties: expect.objectContaining({
+						subscriptions: expect.objectContaining({ type: "array" }),
+					}),
+				}),
+			]),
+		);
 		expect(list.request({ resource_type: "dashboard", limit: 5 })).toEqual({
 			method: "GET",
 			path: "/v0/subscriptions",
@@ -49,18 +61,22 @@ describe("the subscription tools", () => {
 	});
 
 	it("name one subscription by its id, and refuse a call without one", () => {
-		expect(tool("subscription").request({ id: 12 })).toEqual({
+		const subscriptions = tool("subscriptions");
+		expect(subscriptions.request({ id: 12 })).toEqual({
 			method: "GET",
 			path: "/v0/subscriptions/12",
 			query: [],
 		});
-		expect(tool("subscription").request({})).toHaveProperty("refused");
-		expect(tool("subscription_deliveries").request({ id: 12, status: "failed" })).toEqual({
+		expect(subscriptions.request({ id: "12" })).toHaveProperty("refused");
+		expect(subscriptions.request({ id: 12, deliveries: true, status: "failed" })).toEqual({
 			method: "GET",
 			path: "/v0/subscriptions/12/deliveries",
 			query: [["status", "failed"]],
 		});
-		expect(tool("subscription_deliveries").request({ id: "12" })).toHaveProperty("refused");
-		expect(tool("subscription_deliveries").inputSchema.required).toEqual(["id"]);
+		expect(subscriptions.request({ deliveries: true })).toEqual({
+			refused: "`subscriptions` so asked needs `id`",
+		});
+		// A delivery's `status` is not one subscription's: each read takes only its own.
+		expect(subscriptions.request({ id: 12, status: "failed" })).toHaveProperty("refused");
 	});
 });

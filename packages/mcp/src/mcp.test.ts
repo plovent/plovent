@@ -106,9 +106,7 @@ describe("the official client", () => {
 			// People and SQL are not set up here: their tools are not offered.
 			expect(tools.map((t) => t.name)).toEqual([
 				"project",
-				"skills",
 				"skill",
-				"skill_file",
 				"tool_schema",
 				"event_names",
 				"property_names",
@@ -124,20 +122,14 @@ describe("the official client", () => {
 				"stickiness",
 				"lifecycle",
 				"paths",
-				"paths_funnel",
 				"paths_v1",
-				"web_overview",
 				"web_stats",
 				"web_ai_bots",
 				"web_vitals",
 				"heatmap",
-				"scroll_depth",
-				"heatmap_events",
 				"experiment",
-				"experiment_exposures",
 				"error_issues",
 				"error_issue_breakdowns",
-				"error_issue_releases",
 				"error_issue_correlation",
 				"error_issue",
 				"diagnose_error_issue",
@@ -324,9 +316,7 @@ describe("the 2026-07-28 revision, on the wire", () => {
 		expect(result.cacheScope).toBe("private");
 		expect(result.tools.map((t) => t.name)).toEqual([
 			"project",
-			"skills",
 			"skill",
-			"skill_file",
 			"tool_schema",
 			"event_names",
 			"property_names",
@@ -338,14 +328,11 @@ describe("the 2026-07-28 revision, on the wire", () => {
 			"stickiness",
 			"lifecycle",
 			"paths",
-			"paths_funnel",
 			"paths_v1",
-			"web_overview",
 			"web_stats",
 			"web_ai_bots",
 			"web_vitals",
 			"experiment",
-			"experiment_exposures",
 		]);
 		for (const tool of result.tools) {
 			expect(tool.name, "a tool name the spec allows").toMatch(/^[A-Za-z0-9_.-]{1,128}$/);
@@ -585,10 +572,7 @@ describe("what the server may answer from", () => {
 	it("offers every tool API.md names, each built from the API's contract", () => {
 		expect(TOOLS.map((t) => t.name)).toEqual([
 			"project",
-			"skills",
 			"skill",
-			"skill_file",
-			"create_skill",
 			"publish_skill",
 			"tool_schema",
 			"event_names",
@@ -597,14 +581,11 @@ describe("what the server may answer from", () => {
 			"describe_event",
 			"describe_property",
 			"actions",
-			"action_references",
 			"surveys",
 			"survey_stats",
 			"survey_responses",
 			"early_access_features",
-			"web_experiments",
 			"experiments",
-			"saved_experiment",
 			"saved_experiment_results",
 			"estimate_experiment",
 			"slots",
@@ -613,38 +594,25 @@ describe("what the server may answer from", () => {
 			"propose_variant",
 			"put_asset",
 			"check_experiment_seo",
-			"saved_experiment_timeseries",
-			"experiment_saved_metrics",
-			"experiment_holdouts",
 			"group_types",
 			"project_settings",
-			"privacy_notice",
 			"ingestion_warnings",
 			"bots",
 			"insights",
-			"insight",
 			"insight_answer",
 			"dashboards",
-			"dashboard",
 			"dashboard_answers",
 			"alerts",
-			"alert",
 			"alert_simulate",
 			"create_alert",
 			"update_alert",
-			"delete_alert",
 			"subscriptions",
-			"subscription",
-			"subscription_deliveries",
 			"annotations",
 			"create_annotation",
 			"notebooks",
-			"notebook",
 			"recording_playlists",
-			"recording_playlist",
 			"playlist_recordings",
 			"endpoints",
-			"endpoint",
 			"endpoint_run",
 			"endpoint_usage",
 			"trend",
@@ -654,20 +622,14 @@ describe("what the server may answer from", () => {
 			"stickiness",
 			"lifecycle",
 			"paths",
-			"paths_funnel",
 			"paths_v1",
-			"web_overview",
 			"web_stats",
 			"web_ai_bots",
 			"web_vitals",
 			"heatmap",
-			"scroll_depth",
-			"heatmap_events",
 			"experiment",
-			"experiment_exposures",
 			"error_issues",
 			"error_issue_breakdowns",
-			"error_issue_releases",
 			"error_issue_correlation",
 			"error_issue",
 			"diagnose_error_issue",
@@ -678,24 +640,16 @@ describe("what the server may answer from", () => {
 			"ai_sessions",
 			"ai_users",
 			"evaluations",
-			"evaluation",
 			"evaluation_results",
 			"evaluation_summary",
 			"prompts",
-			"prompt",
 			"find_events",
 			"find_persons",
 			"find_actors",
 			"person",
 			"find_recordings",
 			"recording",
-			"recording_timeline",
-			"recording_cloudflare",
 			"destinations",
-			"destination",
-			"destination_logs",
-			"destination_metrics",
-			"destination_templates",
 			"batch_exports",
 			"batch_export_runs",
 			"batch_export_logs",
@@ -709,29 +663,18 @@ describe("what the server may answer from", () => {
 			"sql",
 			// Flags, experiments and their activity (API.md §5.45).
 			"flags",
-			"flag",
-			"flag_blast_radius",
 			"preview_url",
 			"blast_radius",
 			"changes",
-			"change",
 			"change_requests",
-			"change_request",
 			"comment_change_request",
 			"guardrails",
 			"set_guardrails",
 			"create_flag",
 			"set_budget",
-			"set_flag_rollout",
-			"enable_flag",
-			"disable_flag",
+			"update_flag",
 			"create_experiment",
-			"launch_experiment",
-			"pause_experiment",
-			"resume_experiment",
-			"end_experiment",
-			"ship_variant",
-			"set_experiment_rollout",
+			"update_experiment",
 			"revert_change",
 			"graduation",
 			"global_holdout",
@@ -773,12 +716,8 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		"survey_responses",
 		"early_access_features",
 		"subscriptions",
-		"subscription",
-		"subscription_deliveries",
 		"notebooks",
-		"notebook",
 		"endpoints",
-		"endpoint",
 		"endpoint_run",
 		"endpoint_usage",
 		"ai_traces",
@@ -786,11 +725,9 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		"ai_sessions",
 		"ai_users",
 		"evaluations",
-		"evaluation",
 		"evaluation_results",
 		"evaluation_summary",
 		"prompts",
-		"prompt",
 		"batch_exports",
 		"batch_export_runs",
 		"batch_export_logs",
@@ -802,12 +739,15 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		"view_lineage",
 	];
 
+	/** What an agent on a default deployment chooses from: the tools no parked product holds. */
+	const NONPARKED = 83;
+
 	it("offers none of a parked product's tools, and every one of the loop's it can", async () => {
 		const offered = await listed(bound(new Set()));
 		for (const name of PARKED_TOOLS) expect(offered, name).not.toContain(name);
 		for (const name of [
 			"project",
-			"skills",
+			"skill",
 			"trend",
 			"funnel",
 			"web_stats",
@@ -822,7 +762,6 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 			"error_issues",
 			"experiments",
 			"saved_experiment_results",
-			"web_experiments",
 			"find_recordings",
 			"destinations",
 		])
@@ -838,8 +777,10 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		// skills (§4.6, §5.44), a variant's preview link (§5.46), an experiment's check for
 		// search engines (§5.39), the site's slot catalogue (§5.52), its brand pack (§5.53), and a
 		// slot variant proposed and gated (§5.52); a decided flag's graduation (§5.54); the
-		// global holdout's lift (§5.55); and the evidence pack its hypotheses cite (§5.56).
-		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(121);
+		// global holdout's lift (§5.55); and the evidence pack its hypotheses cite (§5.56). 121
+		// until 2026-11-14, when related tools were folded into one each (an `action`, a `view`,
+		// or one by its `id`), their old names still answered (`RETIRED`).
+		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(NONPARKED);
 	});
 
 	it("offers a parked product's tools where the deployment names it, or names none", async () => {
@@ -915,9 +856,7 @@ describe("saved insights and dashboards (API.md §5.28)", () => {
 	it("offers their tools where the deployment keeps them; an answer's to a token that may ask its question too", async () => {
 		const { mcp, issue } = setup({}, { library });
 		const reading = await listed(mcp, await issue(["dashboard:read", "insight:read"]));
-		expect(reading).toEqual(
-			expect.arrayContaining(["insights", "insight", "dashboards", "dashboard"]),
-		);
+		expect(reading).toEqual(expect.arrayContaining(["insights", "dashboards"]));
 		expect(reading).not.toContain("insight_answer");
 		expect(reading).not.toContain("dashboard_answers");
 		const asking = await listed(mcp, await issue(["dashboard:read", "insight:read", "query:read"]));
@@ -934,11 +873,11 @@ describe("saved insights and dashboards (API.md §5.28)", () => {
 		const { mcp, issue } = setup({}, { flags: new MemoryFlagStore() });
 		// A server library's key, PostHog's `local_evaluation`: the flags' scope alone.
 		const flagsOnly = await listed(mcp, await issue(["feature_flag:read"]));
-		expect(flagsOnly).toContain("flag_blast_radius");
+		expect(flagsOnly).toContain("flags");
 		expect(flagsOnly).not.toContain("blast_radius");
 		expect(await listed(mcp, await issue(["query:read"]))).not.toContain("blast_radius");
 		expect(await listed(mcp, await issue(["feature_flag:read", "query:read"]))).toEqual(
-			expect.arrayContaining(["flag_blast_radius", "blast_radius"]),
+			expect.arrayContaining(["flags", "blast_radius"]),
 		);
 	});
 
@@ -1016,13 +955,7 @@ describe("annotations, notebooks and recording playlists (API.md §5.30 to §5.3
 		);
 		const names = reading.map((tool) => tool.name);
 		expect(names).toEqual(
-			expect.arrayContaining([
-				"annotations",
-				"notebooks",
-				"notebook",
-				"recording_playlists",
-				"recording_playlist",
-			]),
+			expect.arrayContaining(["annotations", "notebooks", "recording_playlists"]),
 		);
 		// Recordings are their own read, and this deployment does not record.
 		expect(names).not.toContain("playlist_recordings");
@@ -1286,7 +1219,7 @@ describe("endpoints' tools (API.md §5.36)", () => {
 		expect(made.status).toBe(201);
 		const client = await connected(mcp, { pin: MODERN }, await issue(["endpoint:read"]));
 		expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(
-			expect.arrayContaining(["endpoints", "endpoint", "endpoint_run", "endpoint_usage"]),
+			expect.arrayContaining(["endpoints", "endpoint_run", "endpoint_usage"]),
 		);
 		const listed = await client.callTool({ name: "endpoints", arguments: {} });
 		expect(listed.isError).toBe(false);
@@ -1294,8 +1227,12 @@ describe("endpoints' tools (API.md §5.36)", () => {
 			endpoints: [{ name: "pageviews", current_version: 1 }],
 			has_more: false,
 		});
-		for (const args of [{ name: "pageviews" }, { name: "pageviews", version: 1 }]) {
-			const one = await client.callTool({ name: "endpoint", arguments: args });
+		// One by its name, as the tool `endpoint` was, which still answers by that name.
+		for (const [tool, args] of [
+			["endpoints", { name: "pageviews" }],
+			["endpoint", { name: "pageviews", version: 1 }],
+		] as const) {
+			const one = await client.callTool({ name: tool, arguments: args });
 			expect(one.isError).toBe(false);
 			expect(one.structuredContent).toMatchObject({ name: "pageviews", query: { kind: "trend" } });
 		}
@@ -1579,9 +1516,7 @@ describe("OAuth at the endpoint", () => {
 		expect(status).toBe(200);
 		expect((body.result as { tools: Array<{ name: string }> }).tools.map((t) => t.name)).toEqual([
 			"project",
-			"skills",
 			"skill",
-			"skill_file",
 			"tool_schema",
 			"event_names",
 			"property_names",
@@ -1593,14 +1528,11 @@ describe("OAuth at the endpoint", () => {
 			"stickiness",
 			"lifecycle",
 			"paths",
-			"paths_funnel",
 			"paths_v1",
-			"web_overview",
 			"web_stats",
 			"web_ai_bots",
 			"web_vitals",
 			"experiment",
-			"experiment_exposures",
 		]);
 		const called = await read(
 			await mcp(
@@ -1913,7 +1845,6 @@ describe("event and property definitions (API.md §4.6)", () => {
 		// global holdout, changed by a person alone (§5.55). No other: no delete of a definition, nor
 		// archive of a skill.
 		expect(TOOLS.filter((tool) => tool.writes).map((tool) => tool.name)).toEqual([
-			"create_skill",
 			"publish_skill",
 			"describe_event",
 			"describe_property",
@@ -1921,7 +1852,6 @@ describe("event and property definitions (API.md §4.6)", () => {
 			"put_asset",
 			"create_alert",
 			"update_alert",
-			"delete_alert",
 			"create_annotation",
 			"diagnose_error_issue",
 			"preview_url",
@@ -1929,16 +1859,9 @@ describe("event and property definitions (API.md §4.6)", () => {
 			"set_guardrails",
 			"create_flag",
 			"set_budget",
-			"set_flag_rollout",
-			"enable_flag",
-			"disable_flag",
+			"update_flag",
 			"create_experiment",
-			"launch_experiment",
-			"pause_experiment",
-			"resume_experiment",
-			"end_experiment",
-			"ship_variant",
-			"set_experiment_rollout",
+			"update_experiment",
 			"revert_change",
 			"graduation",
 			"global_holdout",

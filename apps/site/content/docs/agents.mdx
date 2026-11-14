@@ -54,7 +54,7 @@ Plovent's skills teach an agent its API, and the deployment serves them, so they
 | `modeling-plovent-views`       | Views over the data, revenue among them                                    |
 | `publishing-plovent-endpoints` | Questions published as endpoints                                           |
 
-The last two are for products a deployment parks unless its `PRODUCTS` offers them. A client that loads MCP's skills extension finds them as `skill://plovent/<name>/SKILL.md`; any other reads them with the `skills`, `skill` and `skill_file` tools. Your project can add skills of its own beside them.
+The last two are for products a deployment parks unless its `PRODUCTS` offers them. A client that loads MCP's skills extension finds them as `skill://plovent/<name>/SKILL.md`; any other reads them with the `skill` tool: the list without a name, one by its `name`, and one of its files by `path`. Your project can add skills of its own beside them.
 
 `installing-plovent` ships two whole example sites, TanStack Start and Astro, which Plovent's tests build on every change, so an agent copies from a site that works.
 

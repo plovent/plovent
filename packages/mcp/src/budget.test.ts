@@ -44,9 +44,24 @@ type Json = Record<string, unknown>;
  * gain, so the budget was raised instead, by 4,600, to 45,000, for the tools
  * coming next. A tool's by 100, 2026-11-14, to 1,350, for `experiment`'s
  * `cut_variants` (about 75), the windows a guardrail's cut ends: it was
- * 1,232, and is 1,307.
+ * 1,232, and is 1,307. Then, 2026-11-14, the list was at 44,560 of its
+ * 45,000 with tools still to come (findings, triage, bandits, routers, agent
+ * analytics), so related tools were folded into one each, as `graduation`
+ * and `global_holdout` already were: a lifecycle's writes by an `action`
+ * (`update_flag`, `update_experiment`), a tool's other answers by a `view`
+ * (`recording`, `heatmap`, `destinations`, `experiment`'s exposures), and a
+ * list and its one by an `id` (`changes`, `insights`, `flags`…), their old
+ * names still answered (`RETIRED`); the policy and the Cloudflare pivot said
+ * shorter, and the longest descriptions trimmed. The MCP spec (2026-07-28)
+ * has no deferred listing, and a list must not change with other calls, so
+ * nothing is hidden behind a discovery tool. The agent template's list went
+ * from 121 tools and 44,560 to 80 and 36,402; `project:read`'s from 9 and
+ * 1,955 to 6 and 1,528; the whole list from 153 and 53,474 to 109 and
+ * 45,039. The budget stays, the room under it the next tools'. A tool's by
+ * 100, to 1,450, for `experiment`, which took its exposures' `view` (1,307
+ * and 627 apart; 1,417 together).
  */
-const BUDGET = { agent: 45_000, projectRead: 2_000, tool: 1_350 } as const;
+const BUDGET = { agent: 45_000, projectRead: 2_000, tool: 1_450 } as const;
 
 /**
  * claude.ai drops a tool whose `inputSchema` reaches this many characters,
@@ -149,7 +164,7 @@ describe("the tools' list", () => {
 			await report("admin", ["*"]);
 		}
 		const { bytes, tools } = await listed(PRESETS.agent);
-		expect(tools.length).toBeGreaterThan(80);
+		expect(tools.length).toBeGreaterThan(60);
 		expect(Math.ceil(bytes / 4)).toBeLessThanOrEqual(BUDGET.agent);
 		const reader = await listed(["project:read"]);
 		expect(Math.ceil(reader.bytes / 4)).toBeLessThanOrEqual(BUDGET.projectRead);

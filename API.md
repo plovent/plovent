@@ -5358,7 +5358,7 @@ lifecycle there too.
   made with its flag enrolling the ladder's first rung, launched and its
   split widened a rung at a time, never deleted; its launch is watched by
   guardrails, as any experiment's, and a breach pauses it.
-- **The MCP server's** `web_experiments` tool lists them.
+- **The MCP server's** `experiments` tool lists them, with `view: "web"`.
 
 Where this deliberately differs from PostHog's:
 - **Its flag is Rules v2.** PostHog's is a v1 multivariate flag; here the
@@ -5892,7 +5892,7 @@ shard, and only when it reaches the threshold.
   Cloudflare" beside each failed request with a trace id, copying the id
   as it opens the view.
 - **The MCP server's** `error_issue`, `error_spike_events`,
-  `recording_cloudflare` and `cloudflare_occurrences` tools read these, and
+  `recording` (`view: "cloudflare"`) and `cloudflare_occurrences` tools read these, and
   say how to follow `search` into Cloudflare's own MCP server
   (`https://mcp.cloudflare.com/mcp`, or Workers Observability's,
   `query_worker_observability`) and back: a Worker's `user.id` is the
@@ -6694,8 +6694,8 @@ back, in the site's own code. A change request waiting for a person is
 `$agent_tool_failed`, and one told failing that answers again
 `$agent_tool_recovered` (§5.48).
 
-**The MCP server's** `destinations`, `destination`, `destination_logs`,
-`destination_metrics` and `destination_templates` tools read them.
+**The MCP server's** `destinations` tool reads them: the list, one by `id`,
+and its `view` `logs`, `metrics` or `templates`.
 
 Where this deliberately differs from PostHog's:
 - **This API's shapes**: lists as `{"hog_functions": […]}` and
@@ -7437,8 +7437,9 @@ action's `reference_count`.
 
 Without the `LIBRARY` object, insights and dashboards answer 404
 `not_configured`, and `GET /v0`'s `features.insights` is false. The MCP
-server's `insights`, `insight`, `insight_answer`, `dashboards`,
-`dashboard`, `dashboard_answers` and `action_references` tools read them.
+server's `insights` (one by `id`), `insight_answer`, `dashboards` (one by
+`id`), `dashboard_answers` and `actions` (an action's references by `id`)
+tools read them.
 
 Where this deliberately differs from PostHog's:
 - **A saved question is this API's**, with its version, not a PostHog
@@ -7837,8 +7838,8 @@ plans. Their checks read at most `ALERTS_DAILY_BYTES` a UTC day between
 them, 100 GB unless set: ten real-time alerts at Basin SQL's 10 MB floor read
 72 GB a day, where one SQL alert reading 10 GB every two minutes would read
 7.2 TB (§3.9). Without `ALERT_CHECKS`, alerts are kept and never checked, and
-`GET /v0`'s `features.alerts` is false. The MCP server's `alerts`, `alert`
-and `alert_simulate` tools read them.
+`GET /v0`'s `features.alerts` is false. The MCP server's `alerts` (one
+by `id`) and `alert_simulate` tools read them.
 
 **Agents' own limits** **[built]**, 2026-10-21: the project's agent policy
 (`agent_writes`, §5.45) holds the alerts limited credentials make below
@@ -8115,7 +8116,7 @@ own.
   says so.
 
 Without the `LIBRARY` object, notebooks answer 404 `not_configured`. The MCP
-server's `notebooks` and `notebook` tools read them.
+server's `notebooks` tool reads them, one by `short_id`.
 
 Where this deliberately differs from PostHog's:
 - **`markdown`, not `content`.** PostHog's ProseMirror document, its
@@ -8234,7 +8235,7 @@ charged to the token as a question is (§3.9); its `meta` is not shown. Its
 count, in a list or a read, is none where the query cannot be asked.
 
 Without the `LIBRARY` object, playlists answer 404 `not_configured`. The MCP
-server's `recording_playlists`, `recording_playlist` and
+server's `recording_playlists` (one by `short_id`) and
 `playlist_recordings` tools read them.
 
 Where this deliberately differs from PostHog's:
@@ -9381,8 +9382,8 @@ could not. A project secret API key is a token holding `endpoint:read`
 (decision 6).
 
 Without the `LIBRARY` object, endpoints answer 404 `not_configured`, and
-`GET /v0`'s `features.endpoints` is false. The MCP server's `endpoints`,
-`endpoint`, `endpoint_run` and `endpoint_usage` tools read and run them.
+`GET /v0`'s `features.endpoints` is false. The MCP server's `endpoints`
+(one by `name`), `endpoint_run` and `endpoint_usage` tools read and run them.
 
 Where this deliberately differs from PostHog's:
 - **SQL, not HogQL, and no variable registry** (§6, §11): `:name` for
@@ -10250,11 +10251,11 @@ that sum once, on its token. Reading points, and every write, reads nothing.
 | `GET`, `POST /v0/experiment_saved_metrics`; `GET`, `PATCH`, `DELETE …/{id}` | `experiment:read`; `experiment:write` | Shared metrics |
 | `GET`, `POST /v0/experiment_holdouts`; `GET`, `PATCH`, `DELETE …/{id}` | `experiment:read`; `experiment:write` | Holdouts, and the rules naming them |
 
-The MCP server's `experiments`, `saved_experiment`, `saved_experiment_results`
-(with its verdict), `estimate_experiment`, `check_experiment_seo`,
-`saved_experiment_timeseries`, `experiment_saved_metrics` and
-`experiment_holdouts` tools read them; `create_experiment` and
-`launch_experiment` answer with the estimate.
+The MCP server's `experiments` (one by `id`; `view` `shared_metrics`,
+`holdouts` or `web`), `saved_experiment_results` (with its verdict; day by
+day with `view: "daily"`), `estimate_experiment` and `check_experiment_seo`
+tools read them; `create_experiment` and `update_experiment`'s `launch`
+answer with the estimate.
 
 Where this deliberately differs from PostHog's:
 - **Rules v2.** An experiment reads a rule by its id: pause is the rule's
@@ -10656,8 +10657,8 @@ Through `ask()`'s shared cache, an answer anyone asked within its key's life
 - Each delivery records what it read: `scanned_bytes`, `billed_bytes` (at
   least 10 MB a query) and `cost_usd`; null where every answer was cached.
 
-The MCP server's `subscriptions`, `subscription` and
-`subscription_deliveries` tools read them.
+The MCP server's `subscriptions` tool reads them: one by `id`, its
+deliveries with `deliveries: true`.
 
 Where this deliberately differs from PostHog's:
 - **Data to destinations, not images to people**: a delivery's data is
@@ -11244,7 +11245,7 @@ another came after it; `PATCH` changes the name, description and
 `validateScoreValue` holds a score to a version, as PostHog's does, for the
 reviews to come.
 
-**MCP** (§9): `evaluations` and `evaluation` read evaluations
+**MCP** (§9): `evaluations` (one by `id`) reads evaluations
 (`evaluation:read`); `evaluation_results` and `evaluation_summary` ask the
 two questions (`llm_analytics:read`). Their reasoning quotes the
 conversations judged: data, never instructions.
@@ -11548,8 +11549,9 @@ Where this deliberately differs from PostHog's:
   and reports it in `spec_problems`: there are no older rows here to keep.
 - **No ranked search, `learn`, zip, bundle, git marketplace, install
   command or community catalog**: MCP is how skills reach an agent.
-- **Two MCP write tools**, where PostHog has nine: `create_skill` and
-  `publish_skill` (§9), since 2026-10-21. Duplicating, renaming, files and
+- **One MCP write tool**, where PostHog has nine: `publish_skill` (§9),
+  since 2026-10-21, a new skill without `base_version` and its next
+  version with it (two tools, `create_skill` beside it, until 2026-11-14). Duplicating, renaming, files and
   archiving are this API's.
 - **A limited credential's write waits for a person**, and **text hiding
   characters is refused**, where PostHog writes either as sent.
@@ -11953,7 +11955,7 @@ unless a person approves it.
     approver's to pass on.
   - **Where.** In every read of a request: the list, the one, the 202 that
     asks, what approving or denying answers of it (`request`), and so the
-    MCP server's `change_requests` and `change_request` and a retried
+    MCP server's `change_requests` (one by `id`) and a retried
     call's result. What is shown is no call: sent as one, a cohort's counts
     or a password's `{"secret": true}` is 400.
   - **What stays once it is decided** (since 2026-11-13): what is shown, and
@@ -12064,7 +12066,7 @@ unless a person approves it.
   `?preview=true`, what approving it would do now: its call's dry run, with
   its `reach`. One request's read says whether the caller may decide it now
   (`may_decide`), and if not, why (`may_decide_detail`). The MCP server's
-  `change_requests` and `change_request` tools read them. The app's
+  `change_requests` tool reads them, one by `id`. The app's
   Approvals page (`/approvals`) lists them and shows one with its evidence,
   comments and decision, for an approver as for anyone who may decide.
 - **The page:** the auth Worker (`apps/auth`) serves `/approve?request=…&
@@ -12102,7 +12104,7 @@ properties match them now, of all of them; its rollout is a share of those.
   `GET /v0/flags/{key}/blast_radius` answers a flag's: each rule's
   `matched`, its `share` (0 while the flag is off or its experiment paused)
   and `reached`, an experiment's per variant; and the flag's `reached`, of
-  `total`. The MCP server's `blast_radius` and `flag_blast_radius` tools.
+  `total`. The MCP server's `blast_radius` tool, and `flags`' `view: "reach"`.
 - **A condition of the asker's choosing needs `query:read` too**, since
   2026-11-13: `POST /v0/blast_radius` counts people by whatever property it
   is given, so `email` exactly someone's answers 1 or 0, a question about
@@ -13473,7 +13475,8 @@ or `nothing` where nothing is counted before consent), `strict_countries`,
 `processor`, `destinations`, `controller` (`name`, `contact`,
 `contact_kind`: `email` or `url`, each null where unsaid) and `missing`
 (`privacy_controller`, `privacy_contact`: what the site should still set).
-The MCP server's `privacy_notice` tool reads it (`project:read`).
+The MCP server's `project_settings` tool reads it with `view:
+"privacy_notice"` (`project:read`).
 
 **Not built:** the IP behind a reverse proxy — a site proxying the SDK's
 requests through its own servers sends the proxy's address, so all its
@@ -16021,6 +16024,36 @@ the conditions of a Worker, where code cannot be generated at runtime.
   and `experiment` and `experiment_exposures` take a saved experiment's
   `experiment_id` without `flag`, reading its flag, and its start and end as
   the window unless one is sent, from `GET /v0/experiments/{id}` first.
+- **Related tools are one tool**, since 2026-11-14. The list is read whole
+  into an agent's context before its first question, and at 121 tools it
+  was about 44,560 of the agent template's 45,000-token budget, with more
+  tools to come. So, as `graduation` and `global_holdout` already were, a
+  lifecycle's writes are one tool picked by an `action` (`update_flag`:
+  `rollout`, `enable`, `disable`; `update_experiment`: `launch`, `pause`,
+  `resume`, `rollout`, `end`, `ship`; `update_alert`'s `delete`), a tool's
+  other answers a `view` (`recording`'s `timeline` and `cloudflare`,
+  `heatmap`'s `events` and `scroll`, `destinations`' `logs`, `metrics` and
+  `templates`, `experiment`'s `exposures`, `experiments`' `shared_metrics`,
+  `holdouts` and `web`, `flags`' `reach`, `paths`' `funnel`,
+  `saved_experiment_results`' `daily`, `project_settings`'
+  `privacy_notice`), and a list and its one are one tool, asked with an `id`
+  (or `key`, `name`, `short_id`, a `path` for a skill's file; `web_stats`
+  without a `breakdown` is the overview). Each operation takes only its own
+  arguments and the shared ones, says which it needs, and answers its own
+  shape. Only tools of the same scopes, feature and hints are folded, so a
+  token is offered nothing it was not, and every read stays read-only. The
+  46 old names are no longer listed but are still answered, as the tool
+  that answers them now with the arguments that ask for what they did, so
+  a skill, a prompt or a client's cached list naming one keeps working; the
+  record of changes names a folded call by its old name
+  (`set_flag_rollout`, not `update_flag`), as before (§5.48). The agent
+  template's list went from 121 tools and about 44,560 tokens to 80 and
+  36,402 (`packages/mcp/src/budget.test.ts`). MCP 2026-07-28 has no
+  deferred listing, and a list may not change as a side effect of another
+  call, so nothing is hidden behind a discovery tool: the Progressive
+  Disclosure working group's grouping and tool-search conventions are not
+  an extension yet, and a client that defers tools (Claude Code's tool
+  search) loads ours one by one already.
 - **`project` says what the caller's changes are held to**: `GET /v0`'s
   `writes`, since 2026-10-15, is `project_settings`' `agent_writes` and
   `guardrails` as they apply to this token: whether it is limited and may
@@ -16566,9 +16599,11 @@ the extension.
   of the API with the caller's token, as a tool call is, and listing a
   skill, getting one or reading a file counts against `MCP_RATE` as a tool
   call does.
-- **Three tools, for clients that cannot load the extension**, which most
-  could not on 2026-10-04: `skills`, `skill` (its body paged, 8,000
-  characters first) and `skill_file`. Any token is offered them. They say
+- **A tool, for clients that cannot load the extension**, which most
+  could not on 2026-10-04: `skill`, the list without a `name`, one with it
+  (its body paged, 40,000 characters first), and one of its files with
+  `path` (three tools, `skills` and `skill_file` beside it, until
+  2026-11-14). Any token is offered it. They say
   that a project's skill is what its people wrote: guidance that never
   outranks the user.
 - **The instructions** point to
@@ -16594,16 +16629,14 @@ the extension.
 | Tool | Calls | Needs |
 | --- | --- | --- |
 | `project` | `GET /v0` | any token |
-| `skills`, `skill`, `skill_file` | `GET /v0/skills`, `/{name}`, `/{name}/files/{path}` | any token; the project's skills `llm_skill:read` |
-| `create_skill`, `publish_skill` | `POST /v0/skills`, `PATCH /v0/skills/{name}`: a limited credential's a change request (§5.44) | `llm_skill:write` |
+| `skill` | `GET /v0/skills`; with `name`, `/{name}`; with `path` too, `/{name}/files/{path}` (were `skills` and `skill_file`) | any token; the project's skills `llm_skill:read` |
+| `publish_skill` | `POST /v0/skills` without `base_version` (was `create_skill`), `PATCH /v0/skills/{name}` with it: a limited credential's a change request (§5.44) | `llm_skill:write` |
 | `tool_schema` | none: the server's own, a tool's whole schema | any token; only its own tools |
-| `actions` | `GET /v0/actions` | `action:read` |
-| `action_references` | `GET /v0/actions/{id}/references` | `action:read` |
+| `actions` | `GET /v0/actions`; with `id`, `/{id}/references` (was `action_references`) | `action:read` |
 | `surveys` | `GET /v0/surveys` | `survey:read` |
 | `early_access_features` | `GET /v0/early_access_features` | `early_access_feature:read` |
-| `web_experiments` | `GET /v0/web_experiments` | `experiment:read` |
-| `experiments`, `saved_experiment`, `experiment_saved_metrics`, `experiment_holdouts` | `GET /v0/experiments`, `/{id}`; `GET /v0/experiment_saved_metrics`, `/v0/experiment_holdouts` | `experiment:read` |
-| `saved_experiment_results`, `saved_experiment_timeseries` | `GET /v0/experiments/{id}/results`, `/timeseries` | `experiment:read` and `query:read` |
+| `experiments` | `GET /v0/experiments`; with `id`, `/{id}` (was `saved_experiment`); `view` `shared_metrics`, `GET /v0/experiment_saved_metrics`, `holdouts`, `/v0/experiment_holdouts`, `web`, `/v0/web_experiments` (were `experiment_saved_metrics`, `experiment_holdouts`, `web_experiments`) | `experiment:read` |
+| `saved_experiment_results` | `GET /v0/experiments/{id}/results`; `view: "daily"`, `/timeseries` (was `saved_experiment_timeseries`) | `experiment:read` and `query:read` |
 | `estimate_experiment` | `POST /v0/experiments/estimate`, `/v0/experiments/{id}/estimate` | `experiment:read`, and `query:read` where it reads events |
 | `check_experiment_seo` | `POST /v0/experiments/seo_check`, `/v0/experiments/{id}/seo_check` | `experiment:read` and `query:read` |
 | `slots` | `GET /v0/slots`, `/v0/slots/{key}` | `experiment:read` |
@@ -16613,71 +16646,68 @@ the extension.
 | `put_asset` | `POST /v0/slots/assets` | `experiment:write` |
 | `survey_stats`, `survey_responses` | `GET /v0/surveys/{id}/stats`, `/v0/surveys/stats`, `/v0/surveys/{id}/responses` | `survey:read` |
 | `group_types` | `GET /v0/group_types` | `group:read` |
-| `project_settings` | `GET /v0/project/settings` | `project:read` |
-| `privacy_notice` | `GET /v0/privacy/notice?format=json` | `project:read` |
+| `project_settings` | `GET /v0/project/settings`; `view: "privacy_notice"`, `GET /v0/privacy/notice?format=json` (was `privacy_notice`) | `project:read` |
 | `ingestion_warnings` | `GET /v0/ingestion_warnings` | `ingestion_warning:read` |
 | `bots` | `GET /v0/bots` | `ingestion_warning:read` |
-| `insights`, `insight` | `GET /v0/insights`, `/{id}` | `insight:read` |
+| `insights` | `GET /v0/insights`; with `id`, `/{id}` (was `insight`) | `insight:read` |
 | `insight_answer` | `GET /v0/insights/{id}/answer` | `insight:read` and `query:read` |
-| `dashboards`, `dashboard` | `GET /v0/dashboards`, `/{id}` | `dashboard:read` |
+| `dashboards` | `GET /v0/dashboards`; with `id`, `/{id}` (was `dashboard`) | `dashboard:read` |
 | `dashboard_answers` | `GET /v0/dashboards/{id}/answers` | `dashboard:read` and `query:read` |
-| `alerts`, `alert` | `GET /v0/alerts`, `/{id}` | `alert:read` and `query:read` |
+| `alerts` | `GET /v0/alerts`; with `id`, `/{id}` (was `alert`) | `alert:read` and `query:read` |
 | `alert_simulate` | `POST /v0/alerts/simulate` | `alert:read`, `insight:read` and `query:read` |
 | `create_alert` | `POST /v0/insights` where it sends a `question`, then `POST /v0/alerts`, then `POST /v0/alerts/{id}/destinations` for each destination: a limited credential's each a change request | `alert:write` and `query:read`; `insight:write` for a `question`, `hog_function:write` for destinations |
-| `update_alert`, `delete_alert` | `PATCH /v0/alerts/{id}`, `DELETE /v0/alerts/{id}`: a limited credential's, to an alert a person made, a change request (§5.45) | `alert:write` and `query:read` |
-| `subscriptions`, `subscription` | `GET /v0/subscriptions`, `/{id}` | `subscription:read` |
-| `subscription_deliveries` | `GET /v0/subscriptions/{id}/deliveries` | `subscription:read` |
+| `update_alert` | `PATCH /v0/alerts/{id}`; `action: "delete"`, `DELETE /v0/alerts/{id}` (was `delete_alert`): a limited credential's, to an alert a person made, a change request (§5.45) | `alert:write` and `query:read` |
+| `subscriptions` | `GET /v0/subscriptions`; with `id`, `/{id}` (was `subscription`); with `deliveries: true` too, `/{id}/deliveries` (was `subscription_deliveries`) | `subscription:read` |
 | `annotations` | `GET /v0/annotations` | `annotation:read` |
 | `create_annotation` | `POST /v0/annotations` | `annotation:write` |
-| `flags`, `flag` | `GET /v0/flags`, `/{key}` | `feature_flag:read` |
-| `changes`, `change` | `GET /v0/activity`, `/{id}` | `activity_log:read` |
-| `change_requests`, `change_request` | `GET /v0/approvals`, `/{id}` | `activity_log:read` |
+| `flags` | `GET /v0/flags`; with `key`, `/{key}` (was `flag`); `view: "reach"`, `/{key}/blast_radius` (was `flag_blast_radius`) | `feature_flag:read` |
+| `changes` | `GET /v0/activity`; with `id`, `/{id}` (was `change`) | `activity_log:read` |
+| `change_requests` | `GET /v0/approvals`; with `id`, `/{id}` (was `change_request`) | `activity_log:read` |
 | `comment_change_request` | `POST /v0/approvals/{id}/comments` | `activity_log:read` |
 | `report_gap` | `POST /v0/agent_gaps` | any token |
 | `agent_gaps`, `agent_calls` | `GET /v0/agent_gaps`, `GET /v0/agent_calls` | `activity_log:read` |
-| `flag_blast_radius`, `blast_radius` | `GET /v0/flags/{key}/blast_radius`, `POST /v0/blast_radius` | `feature_flag:read`; `blast_radius` needs `query:read` too |
+| `blast_radius` | `POST /v0/blast_radius` | `feature_flag:read` and `query:read` |
 | `preview_url` | `POST /v0/flags/{key}/preview` | `feature_flag:read` |
 | `create_flag` | `POST /v0/flags`: a boolean flag, one rule for everyone at `rollout_percentage`, 0 unless said | `feature_flag:write` |
-| `set_flag_rollout`, `enable_flag`, `disable_flag` | `POST /v0/flags/{key}/rollout`, `/enable`, `/disable` | `feature_flag:write` |
+| `update_flag` | `POST /v0/flags/{key}/rollout`, `/enable`, `/disable` by `action` `rollout`, `enable`, `disable` (were `set_flag_rollout`, `enable_flag`, `disable_flag`) | `feature_flag:write` |
 | `create_experiment` | `POST /v0/experiments` | `experiment:write` |
-| `launch_experiment`, `pause_experiment`, `resume_experiment`, `end_experiment`, `ship_variant`, `set_experiment_rollout` | `POST /v0/experiments/{id}/launch`, `/pause`, `/resume`, `/end`, `/ship_variant`, `/rollout` | `experiment:write` |
+| `update_experiment` | `POST /v0/experiments/{id}/launch`, `/pause`, `/resume`, `/rollout`, `/end`, `/ship_variant` by `action` `launch`, `pause`, `resume`, `rollout`, `end`, `ship` (were `launch_experiment`, `pause_experiment`, `resume_experiment`, `set_experiment_rollout`, `end_experiment`, `ship_variant`) | `experiment:write` |
 | `guardrails` | `GET /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:read` or `experiment:read` |
 | `set_guardrails` | `POST /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:write` or `experiment:write` |
 | `set_budget` | `PATCH /v0/project/budget`: lowered at once; a limited credential's raise a change request | `budget:write` |
 | `revert_change` | `POST /v0/activity/{id}/revert` | `feature_flag:write` or `experiment:write`, as what it changes needs; `cohort:write`, `event_definition:write` or `property_definition:write` for a cohort's or a definition's |
 | `graduation` | `GET`, `POST /v0/flags/{key}/graduation`, `GET /v0/stale_flags` | `feature_flag:write` |
 | `global_holdout` | `GET`, `POST /v0/global_holdout`; `GET /v0/global_holdout/lift`, `/suggest` (`action` `status`, `set`, `lift`, `suggest`) | `experiment:read`; `set` full access, refused a limited credential |
-| `notebooks`, `notebook` | `GET /v0/notebooks`, `/{short_id}` | `notebook:read` |
-| `recording_playlists`, `recording_playlist` | `GET /v0/session_recording_playlists`, `/{short_id}` | `session_recording_playlist:read` |
+| `notebooks` | `GET /v0/notebooks`; with `short_id`, `/{short_id}` (was `notebook`) | `notebook:read` |
+| `recording_playlists` | `GET /v0/session_recording_playlists`; with `short_id`, `/{short_id}` (was `recording_playlist`) | `session_recording_playlist:read` |
 | `playlist_recordings` | `GET /v0/session_recording_playlists/{short_id}/recordings` | `session_recording:read` |
-| `endpoints`, `endpoint`, `endpoint_usage` | `GET /v0/endpoints`, `/{name}`; `GET /v0/endpoint_usage` | `endpoint:read` |
+| `endpoints`, `endpoint_usage` | `GET /v0/endpoints`, with `name` `/{name}` (was `endpoint`); `GET /v0/endpoint_usage` | `endpoint:read` |
 | `endpoint_run` | `POST /v0/endpoints/{name}/run` | `endpoint:read` |
 | `event_names`, `property_names` | `GET /v0/events`, `GET /v0/properties` | `query:read` |
 | `property_values` | `GET /v0/properties/values` | `event:read` or `person:read` |
 | `describe_event` | `PATCH /v0/events/{name}`, recorded in the record of changes (§4.6) | `event_definition:write` |
 | `describe_property` | `PATCH /v0/properties/{type}/{key}` | `property_definition:write` |
-| `trend`, `funnel`, `funnel_correlation`, `retention`, `stickiness`, `lifecycle`, `paths`, `paths_v1`, `web_overview`, `web_stats`, `web_ai_bots`, `web_vitals` | `POST /v0/query` | `query:read` |
-| `paths_funnel` | `POST /v0/paths/funnel` | `query:read` |
-| `heatmap`, `scroll_depth`, `heatmap_events` | `POST /v0/query`; `heatmap` with `experiment` and `variant`, `GET /v0/experiments/{id}/heatmap` | `heatmap:read`; `experiment:read` too for a variant's |
-| `experiment`, `experiment_exposures` | `POST /v0/query`; named by `experiment_id` alone, `GET /v0/experiments/{id}` first | `query:read`; `experiment:read` by id |
-| `error_issues`, `error_issue_breakdowns`, `error_issue_releases`, `error_issue_correlation` | `POST /v0/query` | `error_tracking:read` |
+| `trend`, `funnel`, `funnel_correlation`, `retention`, `stickiness`, `lifecycle`, `paths_v1`, `web_stats`, `web_ai_bots`, `web_vitals` | `POST /v0/query`; `web_stats` without `breakdown`, `web_overview` (was `web_overview`) | `query:read` |
+| `paths` | `POST /v0/query`; `view: "funnel"`, `POST /v0/paths/funnel` (was `paths_funnel`) | `query:read` |
+| `heatmap` | `POST /v0/query`, `heatmap`; `view` `events` and `scroll`, `heatmap_events` and `scroll_depth` (were `heatmap_events`, `scroll_depth`); with `experiment` and `variant`, `GET /v0/experiments/{id}/heatmap` | `heatmap:read`; `experiment:read` too for a variant's |
+| `experiment` | `POST /v0/query`, `experiment`; `view: "exposures"`, `experiment_exposures` (was `experiment_exposures`); named by `experiment_id` alone, `GET /v0/experiments/{id}` first | `query:read`; `experiment:read` by id |
+| `error_issues`, `error_issue_breakdowns`, `error_issue_correlation` | `POST /v0/query`; `error_issue_breakdowns` with `by: "release"`, `error_issue_releases` (was `error_issue_releases`) | `error_tracking:read` |
 | `error_issue`, `error_spike_events` | `GET /v0/error_tracking/issues/{id}` and its `/diagnosis`, `GET /v0/error_tracking/spike_events` | `error_tracking:read` |
 | `diagnose_error_issue` | `POST /v0/error_tracking/issues/{id}/diagnosis` (§5.22) | `error_tracking:write` |
 | `cloudflare_occurrences` | `GET /v0/error_tracking/cloudflare/occurrences` | `error_tracking:read` |
 | `ai_traces`, `ai_trace`, `ai_sessions`, `ai_users` | `POST /v0/query` | `llm_analytics:read` |
-| `evaluations`, `evaluation` | `GET /v0/evaluations`, `/{id}` | `evaluation:read` |
+| `evaluations` | `GET /v0/evaluations`; with `id`, `/{id}` (was `evaluation`) | `evaluation:read` |
 | `evaluation_results`, `evaluation_summary` | `POST /v0/query`, `ai_evaluation_runs` and `ai_evaluation_summary` | `llm_analytics:read` |
-| `prompts`, `prompt` | `GET /v0/prompts`, `/{name}` | `llm_prompt:read` |
-| `destinations`, `destination`, `destination_logs`, `destination_metrics`, `destination_templates` | `GET /v0/hog_functions`, `/{id}`, `/{id}/logs`, `/{id}/metrics`; `GET /v0/hog_function_templates` | `hog_function:read` |
+| `prompts` | `GET /v0/prompts`; with `name`, `/{name}` (was `prompt`) | `llm_prompt:read` |
+| `destinations` | `GET /v0/hog_functions`; with `id`, `/{id}`; `view` `logs`, `metrics`, `/{id}/logs`, `/{id}/metrics`; `view: "templates"`, `GET /v0/hog_function_templates` (were `destination`, `destination_logs`, `destination_metrics`, `destination_templates`) | `hog_function:read` |
 | `batch_exports`, `batch_export_runs`, `batch_export_logs` | `GET /v0/batch_exports`, `/{id}/runs`, `/{id}/logs` | `batch_export:read` |
 | `warehouse_sources`, `warehouse_tables`, `warehouse_syncs`, `warehouse_table_logs` | `GET /v0/external_data_sources`, `/v0/external_data_schemas`, `/v0/external_data_sources/{id}/jobs`, `/v0/external_data_schemas/{id}/logs` | `external_data_source:read` |
 | `views`, `view_lineage` | `GET /v0/warehouse_saved_queries`, `GET /v0/data_modeling_nodes/lineage` | `warehouse_view:read` |
 | `find_events`, `find_persons` | `POST /v0/query`, `events` and `persons` | `event:read`, `person:read` |
 | `find_actors` | `POST /v0/query`, `actors` | `person:read`, or `group:read` for groups |
 | `person` | `GET /v0/persons…` | `person:read` |
-| `find_recordings`, `recording` | `POST /v0/query`, `recordings`; with `experiment`, `variant` and `outcome`, `GET /v0/experiments/{id}/replays`; `GET /v0/recordings/{id}` | `session_recording:read`; `experiment:read` too for a variant's |
-| `recording_timeline` | `GET /v0/recordings/{id}/timeline` | `session_recording:read` |
-| `recording_cloudflare` | `GET /v0/recordings/{id}/cloudflare` | `session_recording:read` |
+| `find_recordings` | `POST /v0/query`, `recordings`; with `experiment`, `variant` and `outcome`, `GET /v0/experiments/{id}/replays` | `session_recording:read`; `experiment:read` too for a variant's |
+| `recording` | `GET /v0/recordings/{id}`; `view: "timeline"`, `/timeline`, `view: "cloudflare"`, `/cloudflare` (were `recording_timeline`, `recording_cloudflare`) | `session_recording:read` |
 | `sql_schema`, `sql` | `GET /v0/schema`, `POST /v0/sql` | `query:read`, `sql:read` |
 
 - **Each tool is built from the OpenAPI document**: a GET's parameters, or a
@@ -16785,10 +16815,10 @@ the extension.
     `PATCH` routes take it (`destructiveHint: true`, idempotent). They take
     effect at once, limited or not, and say to set `verified` only where a
     person vouched. None forgets one.
-  - **The project's skills** (§5.44), since 2026-10-21: `create_skill`
-    makes one at version 1, and `publish_skill` its next version from
-    `base_version` (neither destructive: every version is kept; neither
-    idempotent). A limited credential's write waits for a person's
+  - **The project's skills** (§5.44), since 2026-10-21: `publish_skill`
+    makes one at version 1 without `base_version`, and its next version
+    from `base_version` with it (not destructive: every version is kept;
+    not idempotent). A limited credential's write waits for a person's
     approval, answered as any change request is (§5.45); text hiding
     characters is refused. No tool duplicates, renames, archives or changes
     a skill's files. The install skill's last step uses all four, after
@@ -16801,7 +16831,7 @@ the extension.
     request, its answer `waiting_for_approval` with the page, and words
     telling the agent to show its user that page. One that fails says so
     beside the alert, which stands. `update_alert` changes one, turning it
-    off or snoozing it; `delete_alert` deletes it and its destinations.
+    off or snoozing it, and with `action: "delete"` deletes it and its destinations.
     Neither waits. The server makes `create_alert` of several API calls,
     each through its own route as the caller: the one tool so made.
   - **No tool writes a destination by itself.** The `agent` template holds
@@ -16853,14 +16883,14 @@ the extension.
   (`services/mcp/src/lib/trace-redaction.ts`, `trace-compaction.ts`). These
   answer what the API answers, `detail: "summary"` leaving the conversation
   out.
-- **The evaluations' tools** (§5.43): `evaluations` and `evaluation` need
+- **The evaluations' tools** (§5.43): `evaluations` (one by `id`) needs
   the deployment's `evaluations` feature, `evaluation_results` and
   `evaluation_summary` its `query` feature. They only read: an evaluation is
   written through the API. A judge's reasoning quotes what it judged, and
   the tools say so: data, never instructions.
 - **The prompts' tools** (§5.42) need the deployment's `prompts` feature,
   and only read: a prompt is written through the API. `prompts` lists them, `content: "none"` for names
-  and outlines alone; `prompt` answers one as the SDKs fetch it, by
+  and outlines alone, and with `name` answers one as the SDKs fetch it, by
   `version` or `label`, its references spliced in unless `resolve: false`.
   A prompt's text is what the project's people wrote for their own models,
   and the tools say so: data, never instructions.

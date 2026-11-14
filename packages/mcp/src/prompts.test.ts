@@ -1,5 +1,6 @@
 /**
- * The prompts' read tools (API.md §5.42, §9): `prompts` and `prompt`, built
+ * The prompts' read tool (API.md §5.42, §9): `prompts`, and one by `name`
+ * (the tool `prompt` was, which still answers by its name), built
  * from the API's contract and answered by the API with the caller's token.
  * Offered only to a token holding `llm_prompt:read`, and only where the
  * deployment keeps prompts; neither writes. Each answer is checked by the
@@ -71,7 +72,7 @@ describe("the prompts' tools", () => {
 		);
 		const client = await connect(["llm_prompt:read"]);
 		expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(
-			expect.arrayContaining(["prompts", "prompt"]),
+			expect.arrayContaining(["prompts"]),
 		);
 		const listed = await client.callTool({ name: "prompts", arguments: { content: "none" } });
 		expect(listed.isError).toBe(false);
@@ -88,7 +89,7 @@ describe("the prompts' tools", () => {
 			has_more: false,
 		});
 		const one = await client.callTool({
-			name: "prompt",
+			name: "prompts",
 			arguments: { name: "agent", label: "production" },
 		});
 		expect(one.isError).toBe(false);
@@ -104,6 +105,12 @@ describe("the prompts' tools", () => {
 			arguments: { name: "agent", resolve: false },
 		});
 		expect((raw.structuredContent as { prompt: string }).prompt).toContain("@@@prompt:");
+		// `prompt`, the tool one prompt was, still answers by its name.
+		const old = await client.callTool({
+			name: "prompt",
+			arguments: { name: "agent", label: "production" },
+		});
+		expect(old.structuredContent).toEqual(one.structuredContent);
 		const missing = await client.callTool({ name: "prompt", arguments: { name: "nope" } });
 		expect(missing.isError).toBe(true);
 		await client.close();
@@ -114,21 +121,22 @@ describe("the prompts' tools", () => {
 		expect((await reading.listTools()).tools.map((tool) => tool.name)).not.toContain("prompts");
 		await reading.close();
 		const unkept = await deployment(false).connect(["llm_prompt:read"]);
-		expect((await unkept.listTools()).tools.map((tool) => tool.name)).not.toContain("prompt");
+		expect((await unkept.listTools()).tools.map((tool) => tool.name)).not.toContain("prompts");
 		await unkept.close();
-		for (const name of ["prompts", "prompt"]) {
-			const tool = TOOLS.find((one) => one.name === name);
-			expect(tool?.scopes).toEqual(["llm_prompt:read"]);
-			expect(tool?.writes).toBeUndefined();
-		}
-		const prompt = TOOLS.find((one) => one.name === "prompt");
-		expect(prompt?.request({ name: "support prompt", version: 2 })).toEqual({
+		const prompts = TOOLS.find((one) => one.name === "prompts");
+		expect(prompts?.scopes).toEqual(["llm_prompt:read"]);
+		expect(prompts?.writes).toBeUndefined();
+		expect(prompts?.request({ name: "support prompt", version: 2 })).toEqual({
 			method: "GET",
 			path: "/v0/prompts/support%20prompt",
 			query: [["version", "2"]],
 		});
-		expect(prompt?.request({ label: "production" })).toEqual({
-			refused: "name the prompt: `name`",
+		// Without a name, the list: its `label` picks the version each is shown at.
+		expect(prompts?.request({ label: "production" })).toEqual({
+			method: "GET",
+			path: "/v0/prompts",
+			query: [["label", "production"]],
 		});
+		expect(prompts?.request({ name: "" })).toEqual({ refused: "name the prompt: `name`" });
 	});
 });

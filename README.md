@@ -143,8 +143,8 @@ at `<auth host>/setup` with a token holding `token:write` and each scope
 it gives; everything, `admin`, only with one that holds everything), a passkey,
 Cloudflare Access (`scripts/setup-access.ts`) or an API token; the consent
 page ticks the `agent` template. The deployment serves Plovent's skills
-(`packages/skills/skills`) over MCP's Skills extension and the `skills`,
-`skill` and `skill_file` tools, so an agent learns the API it is talking
+(`packages/skills/skills`) over MCP's Skills extension and the `skill`
+tool, so an agent learns the API it is talking
 to.
 
 ## Deploy your own

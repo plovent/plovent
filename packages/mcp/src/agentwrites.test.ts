@@ -112,7 +112,7 @@ describe("the flag and experiment writes", () => {
 			destructiveHint: false,
 			idempotentHint: false,
 		});
-		for (const name of ["set_flag_rollout", "disable_flag", "launch_experiment", "revert_change"]) {
+		for (const name of ["update_flag", "update_experiment", "revert_change"]) {
 			expect(hints(name), name).toMatchObject({
 				readOnlyHint: false,
 				destructiveHint: true,
@@ -125,17 +125,28 @@ describe("the flag and experiment writes", () => {
 		const answerOf = async (name: string) =>
 			((await tool(agent, "tool_schema", { name, answer: true })).structuredContent as Json)
 				.schema as Json;
-		const output = await answerOf("set_flag_rollout");
+		const output = await answerOf("update_flag");
 		expect(output.type).toBe("object");
 		const either = output.anyOf as Json[];
 		expect(either).toHaveLength(2);
 		expect(either[1]).toMatchObject({ required: ["refused"] });
-		expect(tools.find((one) => one.name === "flags")).toBeDefined();
-		expect((await answerOf("flags")).anyOf).toBeUndefined();
+		expect(tools.find((one) => one.name === "guardrails")).toBeDefined();
+		expect((await answerOf("guardrails")).anyOf).toBeUndefined();
 		// A reader is offered none of them.
 		const reader = await list(await issue(["feature_flag:read"], false));
-		expect(reader.map((tool) => tool.name)).toEqual(expect.arrayContaining(["flags", "flag"]));
-		expect(reader.map((tool) => tool.name)).not.toContain("set_flag_rollout");
+		expect(reader.map((tool) => tool.name)).toEqual(expect.arrayContaining(["flags"]));
+		expect(reader.map((tool) => tool.name)).not.toContain("update_flag");
+		// Nor by the names they had: a reader's call of one is a tool it does not have, a protocol
+		// error with no result.
+		const refused = await tool(await issue(["feature_flag:read"], false), "set_flag_rollout", {
+			key: "x",
+			rollout_percentage: 1,
+		});
+		expect(refused).toBeUndefined();
+		// Arguments of the wrong shape, by an old name, are the model's to fix, as by any name.
+		const shapeless = await tool(agent, "disable_flag", "oops" as unknown as Json);
+		expect(shapeless).toMatchObject({ isError: true });
+		expect(JSON.stringify(shapeless)).toContain("`arguments` is an object");
 	});
 
 	it("record what they write with the tool, the client, and the writer's own words", async () => {

@@ -1,6 +1,7 @@
 /**
- * A recording's timeline over MCP (API.md §5.8, §9): `recording_timeline`,
- * built from the API's contract and answered by the API with the caller's
+ * A recording's timeline over MCP (API.md §5.8, §9): `recording` with
+ * `view: "timeline"`, which was `recording_timeline` and still answers by
+ * that name, built from the API's contract and answered by the API with the caller's
  * token. Offered to a token that may watch recordings, the `agent`
  * template's among them, and only where the deployment records; it only
  * reads. Its answer is checked by the official client against its output
@@ -126,29 +127,48 @@ async function deployment(records = true) {
 const textOf = (result: Json) =>
 	((result.content as Array<{ text?: string }> | undefined) ?? []).map((one) => one.text).join("");
 
-describe("recording_timeline", () => {
-	const tool = TOOLS.find((one) => one.name === "recording_timeline");
+describe("a recording's timeline", () => {
+	const tool = TOOLS.find((one) => one.name === "recording");
 
 	it("takes a recording by its session id, and how many entries, nothing else", () => {
 		expect(tool?.scopes).toEqual(["session_recording:read"]);
+		expect(tool?.retired).toMatchObject({ recording_timeline: { view: "timeline" } });
 		expect(tool?.inputSchema).toMatchObject({
 			type: "object",
 			required: ["id"],
 			additionalProperties: false,
 			properties: {
+				view: { enum: ["summary", "timeline", "cloudflare"] },
 				id: { type: "string" },
 				limit: { type: "integer", minimum: 1, maximum: 1000 },
 			},
 		});
-		expect(Object.keys(tool?.inputSchema.properties as Json).sort()).toEqual(["id", "limit"]);
-		expect(tool?.request({ id: SESSION, limit: 50 })).toEqual({
+		expect(Object.keys(tool?.inputSchema.properties as Json).sort()).toEqual([
+			"id",
+			"limit",
+			"view",
+		]);
+		expect(tool?.request({ id: SESSION, view: "timeline", limit: 50 })).toEqual({
 			method: "GET",
 			path: `/v0/recordings/${SESSION}/timeline`,
 			query: [["limit", "50"]],
 		});
-		expect(tool?.request({})).toEqual({ refused: "name the recording: `id`, its session id" });
+		expect(tool?.request({ id: SESSION })).toEqual({
+			method: "GET",
+			path: `/v0/recordings/${SESSION}`,
+			query: [],
+		});
+		// The summary takes no `limit`: each view only its own arguments.
+		expect(tool?.request({ id: SESSION, limit: 5 })).toEqual({
+			refused: '`view: "summary"` takes no `limit`: it takes `id`',
+		});
+		expect(tool?.request({ view: "timeline" })).toEqual({
+			refused: '`view: "timeline"` needs `id`',
+		});
 		// Its answer's schema: the entries, and where a person watches it.
-		const answer = tool?.outputSchema as { properties: Json };
+		const answer = ((tool?.outputSchema.anyOf ?? []) as Json[]).find(
+			(one) => (one.properties as Json | undefined)?.entries,
+		) as { properties: Json };
 		expect(Object.keys(answer.properties)).toEqual(
 			expect.arrayContaining(["entries", "player_url", "truncated", "omitted", "partial"]),
 		);
@@ -157,11 +177,12 @@ describe("recording_timeline", () => {
 	it("answers on the agent template, what happened in order, as its schema says", async () => {
 		const client = await (await deployment()).connect(["agent"]);
 		const { tools } = await client.listTools();
-		const listed = tools.find((one) => one.name === "recording_timeline");
+		const listed = tools.find((one) => one.name === "recording");
 		expect(listed?.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+		expect(tools.map((one) => one.name)).not.toContain("recording_timeline");
 		const result = (await client.callTool({
-			name: "recording_timeline",
-			arguments: { id: SESSION },
+			name: "recording",
+			arguments: { id: SESSION, view: "timeline" },
 		})) as Json;
 		expect(result.isError).toBe(false);
 		const answer = result.structuredContent as { entries: Json[] };
@@ -186,15 +207,18 @@ describe("recording_timeline", () => {
 			{ offset: "1:00", time: iso(T0 + 60_000), kind: "left", url: "https://shop.example/" },
 		]);
 		expect(textOf(result)).toBe(JSON.stringify(answer));
+		// Its old name, as a skill or a client's cached list may still call it: the same answer.
+		const old = (await client.callTool({
+			name: "recording_timeline",
+			arguments: { id: SESSION },
+		})) as Json;
+		expect(old.structuredContent).toEqual(answer);
 	});
 
 	it("says what the API refused, and what it was not asked", async () => {
 		const client = await (await deployment()).connect(["session_recording:read"]);
 		const unnamed = (await client.callTool({ name: "recording_timeline", arguments: {} })) as Json;
-		expect([unnamed.isError, textOf(unnamed)]).toEqual([
-			true,
-			"name the recording: `id`, its session id",
-		]);
+		expect([unnamed.isError, textOf(unnamed)]).toEqual([true, '`view: "timeline"` needs `id`']);
 		const over = (await client.callTool({
 			name: "recording_timeline",
 			arguments: { id: SESSION, limit: 5000 },
@@ -211,15 +235,11 @@ describe("recording_timeline", () => {
 
 	it("is not offered to a token that may not watch recordings, nor where nothing records", async () => {
 		const counts = await (await deployment()).connect(["query:read", "event:read"]);
-		expect((await counts.listTools()).tools.map((one) => one.name)).not.toContain(
-			"recording_timeline",
-		);
+		expect((await counts.listTools()).tools.map((one) => one.name)).not.toContain("recording");
 		await expect(
 			counts.callTool({ name: "recording_timeline", arguments: { id: SESSION } }),
 		).rejects.toThrow(/Unknown tool/);
 		const unrecorded = await (await deployment(false)).connect(["agent"]);
-		expect((await unrecorded.listTools()).tools.map((one) => one.name)).not.toContain(
-			"recording_timeline",
-		);
+		expect((await unrecorded.listTools()).tools.map((one) => one.name)).not.toContain("recording");
 	});
 });

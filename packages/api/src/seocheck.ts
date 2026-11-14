@@ -778,7 +778,7 @@ async function checkDuration(
 			"running_long",
 			{},
 			`It has run ${days} days: Google asks that tests be removed once they have done their work.`,
-			"End it with `end_experiment`, or ship the winner with `ship_variant`, and take the test out of the site.",
+			"End it, or ship the winner (`update_experiment`, `action` `end` or `ship`), and take the test out of the site.",
 		);
 	}
 	const rule = ruleOf(experiment, read.flag ?? undefined);
@@ -798,7 +798,7 @@ async function checkDuration(
 			"arm_held",
 			{ variant: top.key },
 			`\`${top.key}\` has held ${top.rollout_percentage}% of the split for ${held} days and nothing was shipped: a test left at that is a page served two ways for no reason.`,
-			`Ship it with \`ship_variant\` (\`${top.key}\`), or end the experiment, and take the test out of the site.`,
+			`Ship it (\`update_experiment\`, \`action: "ship"\`, \`${top.key}\`), or end the experiment, and take the test out of the site.`,
 		);
 	}
 }

@@ -1,7 +1,7 @@
 # Graduating a flag: the winner becomes the code
 
 A shipped variant is not done: the flag and the losing branches are still in
-the code. `ship_variant` starts a **soak**: the winner served for 7 days with
+the code. Shipping a variant (`update_experiment`, `action: "ship"`) starts a **soak**: the winner served for 7 days with
 its guardrails on (the experiment's `soak` says when it ends). Once it is
 over, the `graduation` tool with the flag's `key` answers the plan: its
 `value` and `variant`, each check, where the deployed build reads the flag
@@ -19,7 +19,7 @@ interval, guardrails, the flag's calls these 7 days). Follow the brief:
    control until `until`, so the flag and that path stay in the code until
    the round ends). Never change the flag, or rotate the holdout, to make a
    check pass; tell a person.
-2. **Read the flag again before you edit** (the `flag` tool): at the plan's
+2. **Read the flag again before you edit** (the `flags` tool with its `key`): at the plan's
    `version`, it gives everyone `value`. Changed since, stop and ask for the
    plan again.
 3. **Make the winner the code's own.** A code experiment: at each reference,

@@ -51,7 +51,7 @@ every filter, the default local hosts' among them: read them first (the
 
 Then a project skill, which every later agent finds beside Plovent's own,
 short, and in the person's words where they gave them, with the
-`create_skill` tool (`publish_skill` for a later version):
+`publish_skill` tool (with `base_version` for a later version):
 
 ```json POST /v0/skills
 {
@@ -67,12 +67,12 @@ template's or a sign-in's without full access, is not made until a person
 with full access approves it: the call answers with a change request and
 the page to approve it on, which your client may open for them. Show them
 that page, say nothing of the skill is read until they approve it, and read
-it back after (`change_request` says what came of it). A skill whose text
+it back after (`change_requests` with its `id` says what came of it). A skill whose text
 holds characters a reader cannot see is refused: write it plainly. The
 descriptions take effect at once.
 
 Read it back once written: `event_names` and `property_names` answer what
-was written, and `skills` lists the project's skill. When a later change
+was written, and `skill` (without a name) lists the project's skill. When a later change
 adds a conversion event, add it here too.
 
 Then offer to watch a conversion: "Want me to tell you on Discord, or by

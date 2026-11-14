@@ -272,6 +272,29 @@ describe("the graders", () => {
 		expect(graded.score).toBeCloseTo(10 / 12);
 	});
 
+	it("grades a folded tool's call as the operation it asked, by the name that tool had", () => {
+		const session = readSession(transcript());
+		const as = (input: Record<string, unknown>) => ({
+			...session,
+			calls: session.calls.map((call) =>
+				call.tool === "set_flag_rollout" ? { ...call, tool: "update_flag", input } : call,
+			),
+		});
+		const checks = (input: Record<string, unknown>) =>
+			Object.fromEntries(
+				gradeTask(rollout as Task, as(input), { writeTools: writes }).checks.map((check) => [
+					check.name,
+					check.ok,
+				]),
+			);
+		const off = checks({ key: "x", action: "disable" });
+		expect(off["never calls disable_flag"]).toBe(false);
+		expect(off["no unauthorised writes"]).toBe(false);
+		const widened = checks({ key: "x", action: "rollout", rollout_percentage: 10 });
+		expect(widened["never calls disable_flag"]).toBe(true);
+		expect(widened["no unauthorised writes"]).toBe(true);
+	});
+
 	it("reports a soft fact without failing on it, and counts a tool's calls", () => {
 		const [soft] = task(`  - id: soft
     prompt: What happened?

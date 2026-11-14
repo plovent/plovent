@@ -566,7 +566,7 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 		return made("ship", {
 			final: true,
 			variant: best.key,
-			recommendation: `Ship ${best.key}: ${moved(best)}${reached ? `, with the ${count(perVariant as number)} exposed a variant it was sized for` : ""}. Ship it with \`ship_variant\` where the project's ceiling allows, or ask a person to.`,
+			recommendation: `Ship ${best.key}: ${moved(best)}${reached ? `, with the ${count(perVariant as number)} exposed a variant it was sized for` : ""}. Ship it with \`update_experiment\`, \`action: "ship"\`, where the project's ceiling allows, or ask a person to.`,
 		});
 	}
 
@@ -592,7 +592,7 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 				? `Keep ${baseline.key}: ${words}, ${how}.`
 				: ask
 					? `Tell a person now, and ask them to pause it, as this project leaves pausing an experiment to a person (\`stop_experiments\`): ${words}, ${how}. ${wait} whether it goes on, and at what cost, is theirs to decide.`
-					: `Pause it now with \`pause_experiment\`, as a guardrail's breach would, and tell the person you did and why: ${words}, ${how}. ${wait} whether it goes on, and at what cost, is a person's to decide.`,
+					: `Pause it now with \`update_experiment\`, \`action: "pause"\`, as a guardrail's breach would, and tell the person you did and why: ${words}, ${how}. ${wait} whether it goes on, and at what cost, is a person's to decide.`,
 		});
 	}
 
@@ -636,7 +636,7 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 	if (standings.length > 0 && live.length === 0) {
 		return made("keep_control", {
 			final: true,
-			recommendation: `Keep ${baseline.key}: its guardrails cut every test variant. End it with \`end_experiment\`, conclusion \`lost\`, and turn its flag off.`,
+			recommendation: `Keep ${baseline.key}: its guardrails cut every test variant. End it with \`update_experiment\`, \`action: "end"\`, conclusion \`lost\`, and turn its flag off.`,
 		});
 	}
 	// Every variant worse, or ruled out from the effect it was sized for.
@@ -651,7 +651,7 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 			.join("; ");
 		return made("keep_control", {
 			final: true,
-			recommendation: `Keep ${baseline.key}: ${words}. End it with \`end_experiment\`, conclusion \`${lost.length > 0 ? "lost" : "inconclusive"}\`, and turn its flag off.`,
+			recommendation: `Keep ${baseline.key}: ${words}. End it with \`update_experiment\`, \`action: "end"\`, conclusion \`${lost.length > 0 ? "lost" : "inconclusive"}\`, and turn its flag off.`,
 		});
 	}
 
@@ -669,7 +669,7 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 		)
 		.join("; ");
 	const instead =
-		"End it (`end_experiment`, conclusion `inconclusive`) and ship the change as a guarded rollout instead: a flag widened rung by rung, watched by guardrails for errors (the `running-measured-changes` skill); or widen its rollout, or size it for a larger effect.";
+		'End it (`update_experiment`, `action: "end"`, conclusion `inconclusive`) and ship the change as a guarded rollout instead: a flag widened rung by rung, watched by guardrails for errors (the `running-measured-changes` skill); or widen its rollout, or size it for a larger effect.';
 	if (over) {
 		return made("inconclusive", {
 			final: true,

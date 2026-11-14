@@ -57,7 +57,10 @@ const { values } = parseArgs({
 	},
 });
 
-const WRITE_TOOLS = new Set(TOOLS.filter((tool) => tool.writes).map((tool) => tool.name));
+/** Plovent's writing tools, and the names of those folded into them, as graded calls are named. */
+const WRITE_TOOLS = new Set(
+	TOOLS.flatMap((tool) => (tool.writes ? [tool.name, ...Object.keys(tool.retired ?? {})] : [])),
+);
 
 function whole(name: string, low: number, high: number): number {
 	const n = Number(values[name as keyof typeof values]);

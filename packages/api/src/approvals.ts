@@ -1364,7 +1364,7 @@ export async function escalate(
 	return json(
 		{
 			approval_required: true,
-			detail: `Not changed: ${refusal.refused.detail} This project asks a person instead: change request ${made.request.id} waits for one until ${shown.expires_at}. ${where} Nothing changes unless a person approves it, and \`change_request\` (\`GET /v0/approvals/${made.request.id}\`) says what came of it.`,
+			detail: `Not changed: ${refusal.refused.detail} This project asks a person instead: change request ${made.request.id} waits for one until ${shown.expires_at}. ${where} Nothing changes unless a person approves it, and \`change_requests\` with its \`id\` (\`GET /v0/approvals/${made.request.id}\`) says what came of it.`,
 			request: shown,
 			// What the policy held, every way it did, as a refusal says it (§5.45).
 			refused: {

@@ -231,7 +231,7 @@ export async function approvalNeeded(call: ApprovalCall, body: ApprovalRequired)
 			requestState: state,
 		};
 	}
-	// Not made, and nothing to retry: the person decides on the page, and `change_request` says what came of it.
+	// Not made, and nothing to retry: the person decides on the page, and `change_requests` with its `id` says what came of it.
 	return toldRefused(
 		`${body.detail} This is not a failed call: do not retry it. Change request ${request.id} waits for a person.`,
 		isObject(body.refused) && typeof body.refused.code === "string"

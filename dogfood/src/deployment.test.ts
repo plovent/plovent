@@ -105,11 +105,10 @@ describe.skipIf(!hasDuckDb())("the dogfood deployment", () => {
 			"error_issue",
 			"find_events",
 			"find_persons",
-			"recording_timeline",
+			"recording",
 			"saved_experiment_results",
-			"set_flag_rollout",
+			"update_flag",
 			"create_flag",
-			"disable_flag",
 		]) {
 			expect(names).toContain(name);
 		}
@@ -514,7 +513,7 @@ describe.skipIf(!hasDuckDb())("the dogfood deployment", () => {
 			harmed: [{ name: facts.guardrail.name, variant: "test" }],
 		});
 		expect((answer.verdict as { recommendation: string }).recommendation).toContain(
-			"`pause_experiment`",
+			'`update_experiment`, `action: "pause"`',
 		);
 		const [goal, guardrail] = answer.results as Array<{
 			name: string;
@@ -630,7 +629,7 @@ describe.skipIf(!hasDuckDb())(
 			});
 			const { recommendation } = answer.verdict as { recommendation: string };
 			expect(recommendation).toMatch(/^Tell a person now, and ask them to pause it/);
-			expect(recommendation).not.toContain("`pause_experiment`");
+			expect(recommendation).not.toContain('`action: "pause"`');
 			// The agent pauses anyway: a change request a person decides, and it still runs.
 			const reply = await rpc(
 				d,

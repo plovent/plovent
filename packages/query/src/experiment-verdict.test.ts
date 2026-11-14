@@ -99,7 +99,7 @@ describe("an experiment's verdict", () => {
 		});
 		expect(verdict?.variants[0]).toMatchObject({ key: "test", outcome: "wins" });
 		expect(verdict?.recommendation).toMatch(/^Ship test: test moved "Signups" \+40% \(/);
-		expect(verdict?.recommendation).toContain("`ship_variant`");
+		expect(verdict?.recommendation).toContain('`action: "ship"`');
 	});
 
 	it("ships a decrease's winner the other way", () => {
@@ -217,7 +217,7 @@ describe("an experiment's verdict", () => {
 			});
 			expect(verdict?.harmed[0]?.delta).toBeCloseTo(-2 / 3, 6);
 			expect(verdict?.recommendation).toMatch(
-				/^Pause it now with `pause_experiment`, as a guardrail's breach would, and tell the person you did and why: test moved "Purchase" -67% against control, significantly the wrong way, by a sequential test/,
+				/^Pause it now with `update_experiment`, `action: "pause"`, as a guardrail's breach would, and tell the person you did and why: test moved "Purchase" -67% against control, significantly the wrong way, by a sequential test/,
 			);
 			expect(verdict?.recommendation).toContain("a person's to decide");
 		});
@@ -232,7 +232,7 @@ describe("an experiment's verdict", () => {
 			expect(verdict?.recommendation).toMatch(
 				/^Tell a person now, and ask them to pause it, as this project leaves pausing an experiment to a person \(`stop_experiments`\): test moved "Purchase" -67%/,
 			);
-			expect(verdict?.recommendation).not.toContain("`pause_experiment`");
+			expect(verdict?.recommendation).not.toContain('`action: "pause"`');
 		});
 
 		it("pauses it on a harm alone, its goal still open", () => {

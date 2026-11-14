@@ -589,7 +589,7 @@ function briefOf(
 				]
 			: [];
 	return [
-		`Read the flag again (the \`flag\` tool) before you edit: at version ${flag.version} it gives everyone ${value}. Changed since, stop and ask for the plan again.`,
+		`Read the flag again (the \`flags\` tool with its \`key\`) before you edit: at version ${flag.version} it gives everyone ${value}. Changed since, stop and ask for the plan again.`,
 		edit,
 		...copy,
 		"Delete the other branches, and code only they reached. Keep a helper other code still calls, and name each one you kept in the pull request.",

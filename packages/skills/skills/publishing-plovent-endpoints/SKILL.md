@@ -15,7 +15,7 @@ endpoint's `data_freshness_seconds` says, so a busy endpoint mostly reads
 nothing.
 
 - **Reading and running** endpoints needs `endpoint:read`: over MCP, the
-  `endpoints`, `endpoint`, `endpoint_run` and `endpoint_usage` tools.
+  `endpoints` (one by `name`), `endpoint_run` and `endpoint_usage` tools.
 - **Making and changing** them is over HTTP only, with `endpoint:write` and
   what the query itself needs, `query:read` for a question and `sql:read`
   for SQL. The MCP server has no tool that writes an endpoint: make one with

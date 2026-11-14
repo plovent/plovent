@@ -708,13 +708,13 @@ describe("skills over MCP: the official client", () => {
 	}
 });
 
-describe("the three skills tools, and the tools the skills name", () => {
+describe("the skills tool, and the tools the skills name", () => {
 	it("reads skills through tools, for a client that cannot load the extension", async () => {
 		const { mcp, rest } = setup();
 		await ourSkill(rest);
 		const tool = async (name: string, args: Json) =>
 			(await call(mcp, "2026-07-28", "tools/call", { name, arguments: args })).result as Json;
-		const listed = await tool("skills", { source: "plovent" });
+		const listed = await tool("skill", { source: "plovent" });
 		expect(listed.isError).toBe(false);
 		expect(
 			((listed.structuredContent as Json).skills as Json[]).map((skill) => skill.name),
@@ -734,13 +734,21 @@ describe("the three skills tools, and the tools the skills name", () => {
 			.structuredContent as Json;
 		expect(String(paged.body).length).toBe(1000);
 		expect(paged.body_next_offset).toBe(1000);
-		const file = await tool("skill_file", {
+		const file = await tool("skill", {
 			name: "our-habits",
 			path: "references/naming guide.md",
 		});
 		expect(file.structuredContent).toMatchObject({ content: "# Naming\n\nsnake_case." });
-		const missing = await tool("skill_file", { name: "our-habits" });
+		const missing = await tool("skill", { name: "our-habits", path: "" });
 		expect(missing.isError).toBe(true);
+		// The tools they were, `skills` and `skill_file`, still answer by their names.
+		expect((await tool("skills", { source: "plovent" })).structuredContent).toEqual(
+			listed.structuredContent,
+		);
+		expect(
+			(await tool("skill_file", { name: "our-habits", path: "references/naming guide.md" }))
+				.structuredContent,
+		).toEqual(file.structuredContent);
 	});
 
 	it("are offered to any token, the project's skills inside them only with `llm_skill:read`", async () => {
@@ -748,11 +756,9 @@ describe("the three skills tools, and the tools the skills name", () => {
 		await ourSkill(rest);
 		const plain = await issue(["query:read"]);
 		const tools = (await call(mcp, "2026-07-28", "tools/list", {}, plain)).result?.tools as Json[];
-		expect(tools.map((tool) => tool.name)).toEqual(
-			expect.arrayContaining(["skills", "skill", "skill_file"]),
-		);
+		expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["skill"]));
 		const listed = (
-			await call(mcp, "2026-07-28", "tools/call", { name: "skills", arguments: {} }, plain)
+			await call(mcp, "2026-07-28", "tools/call", { name: "skill", arguments: {} }, plain)
 		).result as Json;
 		expect(
 			((listed.structuredContent as Json).skills as Json[]).every(
