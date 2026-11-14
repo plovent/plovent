@@ -37,7 +37,7 @@ import {
 	type Statistic,
 	StatisticError,
 } from "./experiment-stats.ts";
-import type { BrokenDownSums, VariantSums } from "./experiments.ts";
+import { type BrokenDownSums, isMatchedKey, matchedKey, type VariantSums } from "./experiments.ts";
 
 /** Why a variant has no statistics: PostHog's `ExperimentStatsValidationFailure`. */
 export type ValidationFailure =
@@ -121,7 +121,17 @@ export interface ValidatedSums extends VariantSums {
 	validation_failures: ValidationFailure[];
 }
 
-export interface BayesianVariant extends ValidatedSums {
+/**
+ * Plovent's (API.md §5.45): a variant compared over matched windows, one
+ * that was cut or whose baseline was, carries the baseline's sums over the
+ * same windows as `matched_baseline`, what it was compared with; its own
+ * sums are its own over them.
+ */
+interface Matched {
+	matched_baseline?: ValidatedSums;
+}
+
+export interface BayesianVariant extends ValidatedSums, Matched {
 	method: "bayesian";
 	chance_to_win: number | null;
 	credible_interval: [number, number] | null;
@@ -129,7 +139,7 @@ export interface BayesianVariant extends ValidatedSums {
 	delta: number | null;
 }
 
-export interface FrequentistVariant extends ValidatedSums {
+export interface FrequentistVariant extends ValidatedSums, Matched {
 	method: "frequentist";
 	p_value: number | null;
 	confidence_interval: [number, number] | null;
@@ -348,6 +358,7 @@ export function experimentResults(
 	variants: readonly (VariantSums & Partial<ValidatedSums>)[],
 	baselineKey: string,
 	settings: StatsSettings,
+	matched: readonly string[] = [],
 ): ExperimentResults {
 	const baselineSums = variants.find((variant) => variant.key === baselineKey);
 	if (!baselineSums) {
@@ -355,25 +366,43 @@ export function experimentResults(
 			`No exposures for the '${baselineKey}' variant yet. Results can be calculated once it has data.`,
 		);
 	}
-	const baseline = validateVariant(baselineSums, metric, true, settings.difference_type);
-	let baselineStat: Statistic | null = null;
-	if (baseline.validation_failures.length === 0) {
-		try {
-			baselineStat = statisticOf(metric, baseline);
-		} catch (error) {
-			if (!(error instanceof StatisticError)) throw error;
+	const sided = (sums: VariantSums, isBaseline: boolean) => {
+		const validated = validateVariant(sums, metric, isBaseline, settings.difference_type);
+		let stat: Statistic | null = null;
+		if (validated.validation_failures.length === 0) {
+			try {
+				stat = statisticOf(metric, validated);
+			} catch (error) {
+				if (!(error instanceof StatisticError)) throw error;
+			}
 		}
-	}
+		return { validated, stat };
+	};
+	const { validated: baseline, stat: baselineStat } = sided(baselineSums, true);
+	// Plovent's (§5.45): a variant cut, or compared with a baseline cut, is compared over the
+	// windows both were live in: each side's sums of its matched plan, none where it has no row.
+	const sidesOf = (key: string, own: VariantSums) => {
+		if (!matched.includes(key)) return { against: null, own };
+		const side = (which: "baseline" | "variant", as: string) => {
+			const found = variants.find((one) => one.key === matchedKey(key, which));
+			return found ? { ...found, key: as } : zeroSums(as);
+		};
+		return { against: sided(side("baseline", baselineKey), true), own: side("variant", key) };
+	};
 	const variant_results = variants
-		.filter((variant) => variant.key !== baselineKey)
+		.filter((variant) => variant.key !== baselineKey && !isMatchedKey(variant.key))
 		.map((sums): VariantResult => {
-			const validated = validateVariant(sums, metric);
+			const { against, own } = sidesOf(sums.key, sums);
+			const validated = validateVariant(own, metric);
+			const base = against ? against.validated : baseline;
+			const baseStat = against ? against.stat : baselineStat;
 			const compared =
-				baselineStat && validated.validation_failures.length === 0
-					? compare(metric, settings, baseline, baselineStat, validated)
+				baseStat && validated.validation_failures.length === 0
+					? compare(metric, settings, base, baseStat, validated)
 					: null;
 			const interval = compared ? intervalOf(compared.interval) : null;
 			const delta = interval ? (interval[0] + interval[1]) / 2 : null;
+			const matchedBaseline = against ? { matched_baseline: against.validated } : {};
 			if (settings.method === "bayesian") {
 				return {
 					...validated,
@@ -382,6 +411,7 @@ export function experimentResults(
 					credible_interval: interval,
 					significant: compared ? compared.significant : null,
 					delta,
+					...matchedBaseline,
 				};
 			}
 			return {
@@ -391,6 +421,7 @@ export function experimentResults(
 				confidence_interval: interval,
 				significant: compared ? compared.significant : null,
 				delta,
+				...matchedBaseline,
 			};
 		});
 	return { baseline, variant_results };
@@ -523,8 +554,9 @@ export function experimentAnswer(
 	baselineKey: string,
 	settings: StatsSettings,
 	cookieless?: CookielessReading,
+	matched: readonly string[] = [],
 ): ExperimentAnswer {
-	if (!cookieless) return answerOf(metric, rows, keys, baselineKey, settings);
+	if (!cookieless) return answerOf(metric, rows, keys, baselineKey, settings, matched);
 	const stable = rows.filter((row) => row.segment !== "cookieless");
 	const visits = rows.filter((row) => row.segment === "cookieless");
 	const units = (list: readonly BrokenDownSums[]) =>
@@ -536,6 +568,7 @@ export function experimentAnswer(
 		keys,
 		baselineKey,
 		settings,
+		matched,
 	);
 	if (cookieless.mode === "control") {
 		return {
@@ -553,7 +586,7 @@ export function experimentAnswer(
 	const segment = (list: readonly BrokenDownSums[]): ExperimentResults => {
 		const sums = aggregateAcrossBreakdowns(list);
 		for (const key of keys) if (!sums.some((one) => one.key === key)) sums.push(zeroSums(key));
-		return experimentResults(metric, sums, baselineKey, settings);
+		return experimentResults(metric, sums, baselineKey, settings, matched);
 	};
 	return {
 		...verdict,
@@ -586,6 +619,7 @@ function answerOf(
 	keys: readonly string[],
 	baselineKey: string,
 	settings: StatsSettings,
+	matched: readonly string[],
 ): ExperimentAnswer {
 	const all = addMissingVariants(rows, keys);
 	if (!all.some((row) => row.breakdown !== null)) {
@@ -594,6 +628,7 @@ function answerOf(
 			all.map((row) => row.sums),
 			baselineKey,
 			settings,
+			matched,
 		);
 	}
 	const combinations: string[][] = [];
@@ -608,7 +643,7 @@ function answerOf(
 			.map((row) => row.sums);
 		const present = new Set(variants.map((sums) => sums.key));
 		for (const key of keys) if (!present.has(key)) variants.push(zeroSums(key));
-		const results = experimentResults(metric, variants, baselineKey, settings);
+		const results = experimentResults(metric, variants, baselineKey, settings, matched);
 		return {
 			breakdown_value: tuple,
 			baseline: results.baseline,
@@ -616,7 +651,7 @@ function answerOf(
 		};
 	});
 	return {
-		...experimentResults(metric, aggregateAcrossBreakdowns(all), baselineKey, settings),
+		...experimentResults(metric, aggregateAcrossBreakdowns(all), baselineKey, settings, matched),
 		breakdown_results,
 	};
 }

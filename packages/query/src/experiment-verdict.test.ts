@@ -10,7 +10,7 @@
 import { describe, expect, it } from "vitest";
 import { type StatsSettings, experimentResults } from "./experiment-results.ts";
 import { DEFAULT_MAX_DURATION_DAYS, type VerdictMetric, verdictOf } from "./experiment-verdict.ts";
-import type { VariantSums } from "./experiments.ts";
+import { matchedKey, type VariantSums } from "./experiments.ts";
 
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-10-16T12:00:00Z");
@@ -250,6 +250,26 @@ describe("an experiment's verdict", () => {
 				reason: "early_significance",
 				harmed: [],
 			});
+		});
+
+		it("judges a cut variant's harm against the control over the same windows", () => {
+			// test bought 14 where the control bought 42 in all, but the control bought 14 over test's
+			// windows, the days test was cut left out of both (§5.45): no harm.
+			const sums = [
+				converted("control", 210, 42),
+				converted("test", 210, 14),
+				{ ...converted("control", 210, 14), key: matchedKey("test", "baseline") },
+				{ ...converted("test", 210, 14), key: matchedKey("test", "variant") },
+			];
+			const cut: VerdictMetric = {
+				...purchases(42, 14),
+				results: experimentResults({ kind: "funnel" }, sums, "control", BAYESIAN, ["test"]),
+			};
+			expect(cut.results?.variant_results[0]?.matched_baseline).toMatchObject({
+				key: "control",
+				sum: 14,
+			});
+			expect(judged([clicks, cut], 7)).toMatchObject({ harmed: [] });
 		});
 
 		it("judges none short of the guardrails' exposures, and judges at their level", () => {

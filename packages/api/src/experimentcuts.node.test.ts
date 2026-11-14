@@ -223,6 +223,76 @@ describe.skipIf(!hasDuckDb())("a cut variant's results, through the API", () => 
 		expect(backwards.body.attr).toBe("cut_variants[0].restored_at");
 	});
 
+	it("compares a cut variant with the control over the windows both were live in", async () => {
+		// 60 a variant, each buying as often each day on the 10th to the 13th, whatever its variant:
+		// no effect. b cut on the 12th and restored on the 13th, its people shown the control then.
+		const days = ["10", "11", "12", "13"];
+		const events: Made[] = ["control", "b", "c"].flatMap((variant) =>
+			Array.from({ length: 60 }, (_, i): Made[] => {
+				const person = `${variant}-${i}`;
+				return [
+					call(person, variant, "2020-01-10T09:00:00Z"),
+					...days.flatMap((day) =>
+						Array.from({ length: (i % 3) + 1 }, (_, n) =>
+							buy(person, `2020-01-${day}T1${n}:00:00Z`),
+						),
+					),
+				];
+			}).flat(),
+		);
+		const { engine, done } = madeEngine(events);
+		cleanups.push(done);
+		const p = project({
+			now: "2020-01-10T00:00:00Z",
+			options: {
+				engine,
+				cache: new MemoryQueryCache(),
+				build: { catalog: LOCAL_CATALOG, dialect: "duckdb" },
+			},
+		});
+		const made = await p.create({
+			name: "Pricing page",
+			feature_flag_key: FLAG,
+			variants: [
+				{ key: "control", rollout_percentage: 34 },
+				{ key: "b", rollout_percentage: 33 },
+				{ key: "c", rollout_percentage: 33 },
+			],
+			metrics: [{ type: "mean", source: { event: "purchase" }, name: "Purchases" }],
+		});
+		expect((await p.action(made.id, "launch")).status).toBe(200);
+		p.clock.now = Date.parse(CUT_AT);
+		const cut = await p.flags.experiments({
+			op: "lifecycle",
+			id: made.id,
+			change: { action: "cut_variants", variant_keys: ["b"], reason: "Purchases fell." },
+			now: p.clock.now,
+		});
+		expect(cut && "refused" in cut ? cut.refused : null).toBeNull();
+		p.clock.now = Date.parse(RESTORED_AT);
+		expect(
+			(await p.call("POST", `/v0/experiments/${made.id}/guardrails`, { restore: ["b"] })).status,
+		).toBe(200);
+		p.clock.now = Date.parse("2020-01-14T00:00:00Z");
+		const read = await p.call("GET", `/v0/experiments/${made.id}/results`);
+		expect(read.status, JSON.stringify(read.body)).toBe(200);
+		const answer = ((read.body.results as Json[])[0] as Json).answer as Json;
+		const results = answer.results as { baseline: Json; variant_results: Json[] };
+		const [b, c] = results.variant_results as [Json, Json];
+		// Each buys 2 a day on average: the control 8 a person over four days, b 6 over the three
+		// it was live; read over b's windows the control is 6 too, so b moved nothing.
+		expect([results.baseline.number_of_samples, results.baseline.sum]).toEqual([60, 480]);
+		expect([b.number_of_samples, b.sum]).toEqual([60, 360]);
+		expect(b.matched_baseline).toMatchObject({ key: "control", number_of_samples: 60, sum: 360 });
+		expect(Math.abs(b.delta as number)).toBeLessThan(0.01);
+		// c was never cut: against the control whole, as before.
+		expect(c.matched_baseline).toBeUndefined();
+		expect(Math.abs(c.delta as number)).toBeLessThan(0.01);
+		expect((answer.meta as Json).matched_windows).toEqual([
+			{ variant: "b", sql: expect.any(String) },
+		]);
+	});
+
 	it("checks the split of a run with a variant cut and restored by stretch, each one where they first came", async () => {
 		// 34, 33 and 33 a stretch of each live variant, as the split gives: before b's cut, while it
 		// is cut (b's people shown the control, 20 of them back after the restore, exposed to b

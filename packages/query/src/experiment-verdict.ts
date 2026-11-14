@@ -80,6 +80,7 @@ import {
 	DEFAULT_SEQUENTIAL_TUNING_PARAMETER,
 	varianceOf as statisticVariance,
 } from "./experiment-stats.ts";
+import { matchedKey } from "./experiments.ts";
 
 /** What to do. */
 export type Decision = "ship" | "keep_control" | "keep_running" | "inconclusive";
@@ -615,17 +616,29 @@ function harmsOf(input: VerdictInput, decides: VerdictMetric, early: boolean): V
 		let read: readonly VariantResult[] = tested;
 		if (early) {
 			const judged = tested.filter(
-				(one) => Math.min(effectiveSamples(one), effectiveSamples(baseline)) >= least,
+				(one) =>
+					Math.min(effectiveSamples(one), effectiveSamples(one.matched_baseline ?? baseline)) >=
+					least,
 			);
 			if (judged.length === 0) continue;
 			const kind = kindOf(metric);
 			// CUPED's sums are there where it was asked, as a guardrail check keeps it.
 			const cuped = baseline.covariate_sum !== undefined;
+			// A cut variant against the baseline over the same windows, as its results were (§5.45).
+			const matched = judged.filter((one) => one.matched_baseline !== undefined);
 			read = experimentResults(
 				cuped ? { ...kind, cuped } : kind,
-				[baseline, ...judged],
+				[
+					baseline,
+					...judged,
+					...matched.flatMap((one) => [
+						{ ...(one.matched_baseline as ValidatedSums), key: matchedKey(one.key, "baseline") },
+						{ ...one, key: matchedKey(one.key, "variant") },
+					]),
+				],
 				baseline.key,
 				test,
+				matched.map((one) => one.key),
 			).variant_results;
 		}
 		const toward = metric.goal === "decrease" ? -1 : 1;

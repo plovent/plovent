@@ -29,6 +29,8 @@ import {
 	type ExperimentAnswer,
 	experimentAnswer,
 	experimentResults,
+	isMatchedKey,
+	matchedKey,
 	type MetricKind,
 	pythonRound,
 	type StatsSettings,
@@ -314,6 +316,11 @@ export interface PointSums {
 	rows: BrokenDownSums[];
 	/** What the answer said of cookieless visitors, each segment's sums where it showed them (API.md §5.46). */
 	cookieless?: CookielessPoint;
+	/**
+	 * The variants compared with the baseline over matched windows (API.md
+	 * §5.45), each side's sums among `rows` under its `matchedKey`.
+	 */
+	matched?: string[];
 }
 
 /** A point's `cookieless`: the answer's, each segment's results kept as sums. */
@@ -341,6 +348,26 @@ function sumsOf(result: Json): VariantSums {
 	for (const field of SUM_FIELDS) if (result[field] !== undefined) sums[field] = result[field];
 	return sums as unknown as VariantSums;
 }
+
+/**
+ * A result's sums, and, where it was compared over matched windows (API.md
+ * §5.45), each side's under its `matchedKey`, so a point compares them again.
+ */
+function sidesOf(result: Json): VariantSums[] {
+	const own = sumsOf(result);
+	if (!isObject(result.matched_baseline)) return [own];
+	return [
+		own,
+		{ ...sumsOf(result.matched_baseline), key: matchedKey(own.key, "baseline") },
+		{ ...own, key: matchedKey(own.key, "variant") },
+	];
+}
+
+/** The variants an answer's results compared over matched windows. */
+const matchedOf = (results: Json): string[] =>
+	((results.variant_results as Json[] | undefined) ?? [])
+		.filter((one) => isObject(one) && isObject(one.matched_baseline))
+		.map((one) => String(one.key));
 
 /** What the statistics read a metric as: a mean with a threshold is a proportion; CUPED's sums where they are. */
 export function metricKindOf(metric: Json, rows: readonly BrokenDownSums[]): MetricKind {
@@ -405,7 +432,8 @@ function topBreakdowns(rows: readonly BrokenDownSums[]): BrokenDownSums[] {
 		const breakdown = row.breakdown ?? [];
 		const id = JSON.stringify(breakdown);
 		const one = units.get(id) ?? { breakdown, units: 0 };
-		one.units += row.sums.number_of_samples ?? 0;
+		// A matched side's units are counted already, as its variant's or its baseline's.
+		if (!isMatchedKey(row.sums.key)) one.units += row.sums.number_of_samples ?? 0;
 		units.set(id, one);
 	}
 	if (units.size <= POINT_BREAKDOWN_LIMIT) return [...rows];
@@ -451,7 +479,7 @@ export function pointSumsOf(
 		for (const one of results.breakdown_results as Json[]) {
 			const breakdown = (one.breakdown_value as string[]).map(String);
 			for (const variant of [one.baseline, ...((one.variants as Json[]) ?? [])] as Json[]) {
-				rows.push({ breakdown, sums: sumsOf(variant) });
+				for (const sums of sidesOf(variant)) rows.push({ breakdown, sums });
 			}
 		}
 		rows = topBreakdowns(rows);
@@ -460,15 +488,18 @@ export function pointSumsOf(
 			results.baseline,
 			...((results.variant_results as Json[]) ?? []),
 		] as Json[]) {
-			if (isObject(variant)) rows.push({ breakdown: null, sums: sumsOf(variant) });
+			if (isObject(variant))
+				for (const sums of sidesOf(variant)) rows.push({ breakdown: null, sums });
 		}
 	}
 	const cookieless = cookielessPointOf(results.cookieless);
+	const matched = matchedOf(results);
 	return {
 		kind: metricKindOf(metric, rows),
 		keys: [...keys],
 		rows,
 		...(cookieless ? { cookieless } : {}),
+		...(matched.length > 0 ? { matched } : {}),
 	};
 }
 
@@ -480,7 +511,7 @@ function cookielessPointOf(given: unknown): CookielessPoint | undefined {
 	const sumsIn = (results: Json) =>
 		[results.baseline, ...((results.variant_results as Json[]) ?? [])]
 			.filter(isObject)
-			.map((variant) => sumsOf(variant));
+			.flatMap((variant) => sidesOf(variant));
 	return {
 		...rest,
 		...(segments
@@ -516,7 +547,16 @@ export function pointAnswer(
 ): ExperimentAnswer {
 	const baseline = baselineKeyOf(experiment.baseline, point.keys);
 	const settings = statsSettingsOf(experiment.stats ?? {});
-	const answer = experimentAnswer(point.kind, point.rows, point.keys, baseline, settings);
+	const matched = point.matched ?? [];
+	const answer = experimentAnswer(
+		point.kind,
+		point.rows,
+		point.keys,
+		baseline,
+		settings,
+		undefined,
+		matched,
+	);
 	if (!point.cookieless) return answer;
 	const { segments, ...rest } = point.cookieless;
 	const results = (sums: VariantSums[]) => {
@@ -525,7 +565,7 @@ export function pointAnswer(
 			if (!all.some((one) => one.key === key))
 				all.push({ key, number_of_samples: 0, sum: 0, sum_squares: 0 });
 		}
-		return experimentResults(point.kind, all, baseline, settings);
+		return experimentResults(point.kind, all, baseline, settings, matched);
 	};
 	return {
 		...answer,

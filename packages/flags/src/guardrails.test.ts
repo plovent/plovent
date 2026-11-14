@@ -96,6 +96,20 @@ describe("a metric judged", () => {
 		).toBe("clear");
 	});
 
+	it("counts a cut variant's exposures against the control's over the same windows", () => {
+		// 500 in the control in all, 60 of them over the windows the cut variant was live in (§5.45).
+		const cut = answer(500, { n: 480, delta: -0.12, significant: true });
+		const [variant] = cut.results.variant_results as Array<Record<string, unknown>>;
+		(variant as Record<string, unknown>).matched_baseline = {
+			key: "control",
+			number_of_samples: 60,
+			validation_failures: [],
+		};
+		const judged = judgeAnswer(metric("increase"), cut, 100);
+		expect(judged).toMatchObject({ verdict: "insufficient" });
+		expect(judged.detail).toContain("60 exposed on the smaller side, of the 100 needed");
+	});
+
 	it("is unclear, never a breach, with too few exposed or no statistic", () => {
 		const few = judgeAnswer(
 			metric("increase"),

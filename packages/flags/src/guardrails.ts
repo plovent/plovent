@@ -594,6 +594,11 @@ interface VariantNumbers {
 	confidence_interval?: [number, number] | null;
 	credible_interval?: [number, number] | null;
 	validation_failures?: string[];
+	/**
+	 * A variant cut, or compared with a baseline cut: the baseline over the
+	 * windows both were live in, what it was compared with (API.md §5.45).
+	 */
+	matched_baseline?: VariantNumbers;
 }
 
 /** Whether a variant's lift goes against its metric's goal. */
@@ -777,14 +782,16 @@ export function judgeAnswer(
 	let nothing = 0;
 	for (const variant of variants) {
 		exposures[variant.key] = variant.number_of_samples ?? 0;
-		const fewest = Math.min(drawnOf(baseline), drawnOf(variant));
+		// A cut variant is judged against the baseline over the same windows (§5.45).
+		const against = variant.matched_baseline ?? baseline;
+		const fewest = Math.min(drawnOf(against), drawnOf(variant));
 		if (fewest < minExposures) {
 			unclear ??= `${variant.key} against ${baseline.key}: ${Math.round(fewest)} exposed on the smaller side, of the ${minExposures} needed before it is judged.`;
 			continue;
 		}
 		judged++;
 		// None of it on either side: nothing moved.
-		if (baseline.sum === 0 && variant.sum === 0) {
+		if (against.sum === 0 && variant.sum === 0) {
 			nothing++;
 			continue;
 		}
@@ -813,8 +820,8 @@ export function judgeAnswer(
 				exposures,
 				detail: said(
 					margin === undefined
-						? `${ask.name} ${movedBy(ask, baseline, variant)} for ${variant.key} against ${baseline.key}, significantly${variant.p_value == null ? "" : ` (p = ${variant.p_value.toPrecision(2)})`}, where ${ask.goal === "decrease" ? "less" : "more"} is better.`
-						: `${ask.name} ${movedBy(ask, baseline, variant)} for ${variant.key} against ${baseline.key}, past its ${Number((margin * 100).toPrecision(3))}% margin${interval ? ` (${percent(interval[0])} to ${percent(interval[1])})` : ""}, by a sequential test valid at every check: a clear loser, where ${ask.goal === "decrease" ? "less" : "more"} is better.`,
+						? `${ask.name} ${movedBy(ask, against, variant)} for ${variant.key} against ${baseline.key}, significantly${variant.p_value == null ? "" : ` (p = ${variant.p_value.toPrecision(2)})`}, where ${ask.goal === "decrease" ? "less" : "more"} is better.`
+						: `${ask.name} ${movedBy(ask, against, variant)} for ${variant.key} against ${baseline.key}, past its ${Number((margin * 100).toPrecision(3))}% margin${interval ? ` (${percent(interval[0])} to ${percent(interval[1])})` : ""}, by a sequential test valid at every check: a clear loser, where ${ask.goal === "decrease" ? "less" : "more"} is better.`,
 				),
 			};
 			// The worst lift against the goal, where more than one variant breaches.

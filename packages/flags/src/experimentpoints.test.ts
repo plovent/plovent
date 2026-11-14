@@ -4,7 +4,12 @@
  * them, each segment's statistics worked out again when read.
  */
 
-import { type BrokenDownSums, experimentAnswer, type StatsSettings } from "@plovent/query";
+import {
+	type BrokenDownSums,
+	experimentAnswer,
+	matchedKey,
+	type StatsSettings,
+} from "@plovent/query";
 import { describe, expect, it } from "vitest";
 import { cutChanges } from "./experimentdesk.ts";
 import {
@@ -154,6 +159,32 @@ describe("a point's cookieless visitors", () => {
 			);
 			const point = pointSumsOf({ results: answer }, metric.metric, ["control", "test"]);
 			expect(point?.cookieless?.mode).toBe(reading.mode);
+			const again = pointAnswer(point as NonNullable<typeof point>, experiment());
+			expect(again).toEqual(answer);
+		});
+
+		it(`keeps a cut variant's comparison over matched windows in a ${reading.mode} answer${reading.counted ? " counting visit days" : ""}`, () => {
+			// The control over test's windows (§5.45): fewer than in all, as test's are.
+			const matched = [
+				row(matchedKey("test", "baseline"), 70, 4, "stable"),
+				row(matchedKey("test", "variant"), 100, 20, "stable"),
+				row(matchedKey("test", "baseline"), 50, 3, "cookieless"),
+				row(matchedKey("test", "variant"), 40, 8, "cookieless"),
+			];
+			const answer = experimentAnswer(
+				{ kind: "funnel" },
+				[...rows, ...matched],
+				["control", "test"],
+				"control",
+				settings,
+				reading,
+				["test"],
+			);
+			expect(answer.variant_results[0]?.matched_baseline?.number_of_samples).toBe(
+				reading.mode === "visit_days" && reading.counted ? 120 : 70,
+			);
+			const point = pointSumsOf({ results: answer }, metric.metric, ["control", "test"]);
+			expect(point?.matched).toEqual(["test"]);
 			const again = pointAnswer(point as NonNullable<typeof point>, experiment());
 			expect(again).toEqual(answer);
 		});

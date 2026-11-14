@@ -17,6 +17,7 @@ import type { Experiment as ExperimentRule, FlagDefinition, FlagValue } from "@p
 import {
 	aggregateAcrossBreakdowns,
 	baselineOf,
+	type BuildOptions,
 	COOKIELESS_SEGMENT,
 	cutPeriods,
 	type CutSpan,
@@ -31,11 +32,14 @@ import {
 	experimentExposuresQuery,
 	experimentAnswer,
 	experimentQuery,
+	matchedScope,
+	matchedVariants,
 	type MetricKind,
 	MULTIPLE_VARIANT_KEY,
 	type Outliers,
 	type Property,
 	readExperimentRows,
+	readMatchedRows,
 	sampleRatioMismatch,
 	SESSION_MATHS,
 	type SplitStratum,
@@ -50,7 +54,14 @@ import { namedOf, withAction } from "./actions.ts";
 import { invalid } from "./errors.ts";
 import { askable, expressionOf, readOwnFilters } from "./filters.ts";
 import { groupTypeAt } from "./groups.ts";
-import { type Answering, answerAll, outcomeMeta, type Setting, settingOf } from "./question.ts";
+import {
+	type Answering,
+	answerAll,
+	type Outcome,
+	outcomeMeta,
+	type Setting,
+	settingOf,
+} from "./question.ts";
 import type { ExperimentExposuresQuestion, ExperimentQuestion, TrendQuestion } from "./schema.ts";
 import { type Clock, instantOf } from "./time.ts";
 
@@ -775,27 +786,83 @@ export async function askExperiment(question: ExperimentQuestion, answering: Ans
 	}
 	const stats = statsOf(question);
 	const window: TimeWindow = { from: scope.from, to: scope.to };
-	const [outcome] = await answerAll(
-		[{ build: (given) => experimentQuery(scope, metric, given), window }],
+	// Plovent's (§5.45): each variant cut, or compared with a baseline cut, is compared with it
+	// over the windows both were live in, each pair read by a plan of its own.
+	const matched = matchedVariants(scope, baseline);
+	const [outcome, ...pairs] = await answerAll(
+		[
+			{ build: (given) => experimentQuery(scope, metric, given), window },
+			...matched.map((variant) => ({
+				build: (given: BuildOptions) =>
+					experimentQuery(matchedScope(scope, baseline, variant), metric, given),
+				window,
+			})),
+		],
 		question,
 		setting,
 		answering,
 	);
 	if (!outcome) throw new Error("an experiment's plan answered nothing");
-	const meta = outcomeMeta(outcome, setting.zone);
+	const meta = withPairsMeta(outcomeMeta(outcome, setting.zone), pairs, matched, setting);
 	if (outcome.dry) return { kind: "experiment", results: null, meta };
-	const rows = readExperimentRows(scope, metric, outcome.answered.result.rows);
+	const rows = [
+		...readExperimentRows(scope, metric, outcome.answered.result.rows),
+		...pairs.flatMap((pair, i) =>
+			pair.dry
+				? []
+				: readMatchedRows(scope, metric, pair.answered.result.rows, baseline, matched[i] as string),
+		),
+	];
 	const cookieless = scope.cookieless
 		? { mode: scope.cookieless, counted: withinVisitDay(metric) }
 		: undefined;
 	return {
 		kind: "experiment",
 		results: {
-			...experimentAnswer(kind, rows, keys, baseline, stats, cookieless),
+			...experimentAnswer(kind, rows, keys, baseline, stats, cookieless, matched),
 			// Plovent's (§5.45): where a variant's window ended at its cut, and resumed.
 			...cutSaid(scope),
 		},
 		meta,
+	};
+}
+
+/**
+ * An answer's meta with its matched plans' (§5.45): what they read and would
+ * cost added to the main plan's, each one's SQL beside it, and cached only
+ * where every plan was.
+ */
+function withPairsMeta(
+	meta: Record<string, unknown>,
+	pairs: readonly Outcome[],
+	matched: readonly string[],
+	setting: Setting,
+): Record<string, unknown> {
+	if (pairs.length === 0) return meta;
+	const metas = pairs.map((pair) => outcomeMeta(pair, setting.zone));
+	const sum = (field: string, of: (one: Record<string, unknown>) => unknown) => {
+		const values = [meta, ...metas].map(of).filter((one) => typeof one === "number");
+		return values.length > 0 ? { [field]: values.reduce((a, b) => a + b, 0) } : {};
+	};
+	const estimates = [meta, ...metas].map(
+		(one) => one.estimate as Record<string, number> | undefined,
+	);
+	return {
+		...meta,
+		cached: [meta, ...metas].every((one) => one.cached === true),
+		...sum("scanned_bytes", (one) => one.scanned_bytes),
+		...sum("files_scanned", (one) => one.files_scanned),
+		...(estimates.every((one) => one !== undefined)
+			? {
+					estimate: Object.fromEntries(
+						["bytes", "billed_bytes", "cost_usd", "files"].map((field) => [
+							field,
+							estimates.reduce((total, one) => total + Number(one?.[field] ?? 0), 0),
+						]),
+					),
+				}
+			: {}),
+		matched_windows: metas.map((one, i) => ({ variant: matched[i], sql: one.sql })),
 	};
 }
 

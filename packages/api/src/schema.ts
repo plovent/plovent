@@ -8066,6 +8066,14 @@ const variantResult = {
 			"The lift: the middle of its interval, as PostHog's interface shows it; relative, `0.1` for 10%, unless asked absolute",
 		),
 	),
+	matched_baseline: v.optional(
+		v.pipe(
+			v.object(variantSums),
+			v.description(
+				"Plovent's: a variant its guardrails cut, or one compared with a baseline cut, is compared over the windows both were live in (§5.45): the baseline's sums over them, what its statistics are against; its own sums are its own over them",
+			),
+		),
+	),
 };
 
 const VariantResult = v.variant("method", [

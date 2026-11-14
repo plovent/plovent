@@ -116,6 +116,11 @@
  * variant in them none of their assignment (`variantSql`). CUPED's
  * covariate, before the first exposure, is unchanged. The other variants'
  * exposed, and their events, are as without the cut.
+ *
+ * A comparison of a cut variant with the baseline reads both over the same
+ * windows: `matchedScope`'s plan, the baseline cut in the variant's spans as
+ * well, whose rows of the two the results compare (`matchedVariants`), so
+ * neither is counted over time the other was not.
  */
 
 import {
@@ -425,6 +430,73 @@ export function cutPeriods(scope: Pick<ExperimentScope, "arms" | "cut" | "everyo
 			to: end === null ? null : new Date(end),
 			live,
 		};
+	});
+}
+
+/**
+ * The variants a comparison with `baseline` needs matched windows for
+ * (API.md §5.45): each whose cut spans, or the baseline's, leave the two
+ * live over different times. A cut variant's window ends at its cut and
+ * starts again at its restore, so compared with the baseline over all of
+ * its own it would be counted over less time: fewer outcomes where more is
+ * better, as fewer where less is. Empty where nothing was cut.
+ */
+export function matchedVariants(
+	scope: Pick<ExperimentScope, "arms" | "cut" | "everyone">,
+	baseline: string,
+): string[] {
+	const cuts = cutsOf(scope);
+	if (cuts.length === 0) return [];
+	const cut = new Set(cuts.map(([key]) => key));
+	return scope.arms
+		.map((arm) => arm.key)
+		.filter((key) => key !== baseline && (cut.has(key) || cut.has(baseline)));
+}
+
+/**
+ * The scope a comparison of `variant` with `baseline` reads both over
+ * (API.md §5.45): each cut in the spans either was, as a cut variant's are,
+ * so no one is exposed to either in them and none of either's outcomes in
+ * them counts. The baseline's people first exposed in those spans are left
+ * out of it, as the cut variant's would have been; the other variants are
+ * as they were. Its plan's rows of the two are what the comparison reads.
+ */
+export function matchedScope(
+	scope: ExperimentScope,
+	baseline: string,
+	variant: string,
+): ExperimentScope {
+	const spans = [...(scope.cut?.[baseline] ?? []), ...(scope.cut?.[variant] ?? [])];
+	return { ...scope, cut: { ...scope.cut, [baseline]: spans, [variant]: spans } };
+}
+
+/**
+ * The keys a matched plan's rows are read under (`readMatchedRows`), beside
+ * the variants': the baseline's over a variant's windows, and the variant's
+ * own over them. Never a variant's key, as none holds a NUL; never answered.
+ */
+export const matchedKey = (variant: string, side: "baseline" | "variant"): string =>
+	`\u0000matched\u0000${side}\u0000${variant}`;
+
+/** Whether a key is a `matchedKey`, no variant's. */
+export const isMatchedKey = (key: string): boolean => key.startsWith("\u0000matched\u0000");
+
+/**
+ * A matched plan's rows (`matchedScope`'s, for `variant` and `baseline`), as
+ * `readExperimentRows` reads them: the baseline's and the variant's alone,
+ * each under its `matchedKey`, which `experimentAnswer` compares.
+ */
+export function readMatchedRows(
+	scope: Pick<ExperimentScope, "arms" | "breakdowns" | "cookieless">,
+	metric: ExperimentMetric,
+	rows: ReadonlyArray<Record<string, unknown>>,
+	baseline: string,
+	variant: string,
+): BrokenDownSums[] {
+	return readExperimentRows(scope, metric, rows).flatMap((row) => {
+		const side =
+			row.sums.key === baseline ? "baseline" : row.sums.key === variant ? "variant" : null;
+		return side ? [{ ...row, sums: { ...row.sums, key: matchedKey(variant, side) } }] : [];
 	});
 }
 

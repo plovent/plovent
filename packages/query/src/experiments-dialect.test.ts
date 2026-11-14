@@ -18,6 +18,8 @@ import {
 	experimentQuery,
 	type ExperimentScope,
 	type ExperimentSource,
+	matchedScope,
+	matchedVariants,
 } from "./experiments.ts";
 import {
 	type Made,
@@ -1345,8 +1347,37 @@ function cutPlans(given: BuildOptions): Array<[string, QueryPlan]> {
 		["activated, a sum", experimentQuery(activated, sum, given)],
 		["activated, a funnel", experimentQuery(activated, SIGNUP_FUNNEL, given)],
 		["the exposures, by day", experimentExposuresQuery(CUT_SCOPE, "UTC", given)],
+		// The control over each cut variant's windows, as its comparison with it reads both (§5.45).
+		["a sum, matched to test", experimentQuery(toTest(CUT_SCOPE), sum, given)],
+		[
+			"a sum, matched to other",
+			experimentQuery(matchedScope(CUT_SCOPE, "control", "other"), sum, given),
+		],
+		[
+			"a sum in a day's window, matched to test",
+			experimentQuery(toTest(CUT_SCOPE), { ...sum, window_s: 86_400 }, given),
+		],
+		[
+			"a ratio, matched to test",
+			experimentQuery(
+				toTest(CUT_SCOPE),
+				{
+					kind: "ratio",
+					numerator: AMOUNT,
+					denominator: { event: "signup", math: "total" },
+					window_s: 0,
+				},
+				given,
+			),
+		],
+		["a funnel, matched to test", experimentQuery(toTest(CUT_SCOPE), SIGNUP_FUNNEL, given)],
+		["retention, matched to test", experimentQuery(toTest(CUT_SCOPE), BOUGHT_AFTER_SIGNUP, given)],
+		["activated, a sum, matched to test", experimentQuery(toTest(activated), sum, given)],
 	];
 }
+
+/** A scope as a comparison of `test` with the control reads it. */
+const toTest = (scope: ExperimentScope) => matchedScope(scope, "control", "test");
 
 for (const [label, events] of [
 	["", CUT_EVENTS],
@@ -1465,6 +1496,44 @@ for (const [label, events] of [
 				expect(sums(await answer("activated, a sum"))).toEqual({ control: [1, 15], test: [2, 9] });
 			});
 
+			it("reads the control over a cut variant's windows for their comparison", async () => {
+				// c1's purchase while `test` was cut not counted; c2, first exposed then, no one's.
+				const matched = sums(await answer("a sum, matched to test"));
+				expect({ control: matched.control, test: matched.test }).toEqual({
+					control: [1, 10],
+					test: [4, 33],
+				});
+				// `other` cut at noon for good: c1's and c2's purchases before it counted, none after.
+				const other = sums(await answer("a sum, matched to other"));
+				expect({ control: other.control, other: other.other }).toEqual({
+					control: [2, 18],
+					other: [1, 9],
+				});
+				const day = sums(await answer("a sum in a day's window, matched to test"));
+				expect({ control: day.control, test: day.test }).toEqual({
+					control: [1, 10],
+					test: [4, 24],
+				});
+				const ratio = await answer("a ratio, matched to test");
+				expect(column(ratio, "total_sum").control).toBe(10);
+				expect(column(ratio, "denominator_sum").control).toBe(1);
+				const funnel = sums(await answer("a funnel, matched to test"));
+				expect({ control: funnel.control, test: funnel.test }).toEqual({
+					control: [1, 1],
+					test: [4, 1],
+				});
+				const retention = sums(await answer("retention, matched to test"));
+				expect({ control: retention.control, test: retention.test }).toEqual({
+					control: [1, 1],
+					test: [2, 1],
+				});
+				const activated = sums(await answer("activated, a sum, matched to test"));
+				expect({ control: activated.control, test: activated.test }).toEqual({
+					control: [1, 10],
+					test: [2, 9],
+				});
+			});
+
 			it("counts no exposure of a cut variant while cut among the exposures", async () => {
 				const counted: Record<string, number> = {};
 				for (const row of await answer("the exposures, by day")) {
@@ -1534,6 +1603,19 @@ describe("a run's stretches between its cuts and restores", () => {
 		}).sql;
 		expect(plain).not.toContain("split_arrivals");
 		expect(plain).not.toContain("period");
+	});
+});
+
+describe("the comparisons a run's cuts match", () => {
+	it("matches each cut variant with the baseline, and every variant with a cut baseline", () => {
+		expect(matchedVariants(CUT_SCOPE, "control")).toEqual(["test", "other"]);
+		expect(matchedVariants(CUT_SCOPE, "test")).toEqual(["control", "other"]);
+		expect(matchedVariants({ ...CUT_SCOPE, cut: undefined }, "control")).toEqual([]);
+		// Both cut in the spans either was, the other variants as they were.
+		expect(matchedScope(CUT_SCOPE, "control", "test").cut).toEqual({
+			...CUT_SCOPE.cut,
+			control: CUT_SCOPE.cut?.test,
+		});
 	});
 });
 

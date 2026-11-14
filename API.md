@@ -4766,7 +4766,19 @@ Both kinds take:
   another variant while it is cut, the control from a client that sends no
   reason, decides none of their assignment, so the other variants' people
   and split are as without the cut. CUPED's covariate, before the first
-  exposure, is unchanged.
+  exposure, is unchanged. Its comparison with the baseline reads both over
+  the same windows: the baseline's people's events in the variant's cut
+  spans are left out of it too, and those first exposed to the baseline in
+  them, as the variant's would have been, by a plan of its own (the
+  baseline cut in the variant's spans as well), so neither side is counted
+  over time the other was not. Read over all of its own, the baseline would
+  have more time to act in: more outcomes than the cut variant where more is
+  better, which reads the variant worse, and where less is better, better.
+  Each comparison is matched apart, the shared baseline over each variant's
+  own windows: matching every variant to the union of every cut would end
+  the windows of the variants never cut at another's cut. A baseline asked
+  that was itself cut is matched with every variant over the spans either
+  was.
 
 **Another service's flag.** Where Cloudflare Flagship, or any OpenFeature
 provider, splits the people, `@plovent/openfeature` sends each split as a
@@ -4860,7 +4872,13 @@ Where a variant was cut by its guardrails (`cut_variants`, §5.45), the
 answer says where its window ended: `"cut_variants": [{"key": "b",
 "window_ended_at": "…", "window_resumed_at": null}]`, one a span, its
 outcomes counted up to `window_ended_at` and again from
-`window_resumed_at`, null while it stays cut. A saved experiment's days
+`window_resumed_at`, null while it stays cut. Each variant compared over
+matched windows (one cut, or every one where the baseline was) carries
+`matched_baseline`, the baseline's sums over those windows, which its
+statistics are against; its own sums are its own over them, and `baseline`
+stays the baseline's over the whole run. Each such comparison is a plan of
+its own, read beside the main one: `meta` adds what each read and would cost,
+and lists each one's SQL under `matched_windows`. A saved experiment's days
 are kept under the same fingerprint through a cut: a cut or a restore
 takes the days from its own on again, as an end moved does, and keeps
 those before.
@@ -12043,7 +12061,13 @@ the variant that breached.
     totals against the whole split paused nearly every sound run within
     days of its restore; a split broken after the restore still pauses it.
     Where that question is not answered, the check says so and judges
-    nothing of the split.
+    nothing of the split. A person's change to a running experiment's split
+    (its `variants`' shares, with `update_feature_flag_params`) is not
+    stratified so: the experiment keeps its split as last set, not when each
+    share held, so the whole run is checked against the new shares and a
+    large enough change can pause it for a mismatch that is the change. A
+    person's resume acknowledges that breach, as any; keeping each share's
+    span, as cuts' are kept, would let each be checked against its own.
   - **Two severities**: a guardrail of a variant's is `rollback`: the
     variant is cut, its share shown the control unsplit (`arm_cut`, below),
     and the run watched on; where it is the last test variant left, as in an
@@ -12064,7 +12088,9 @@ the variant that breached.
     shows the control). Those exposed to it before stay its own in the
     results, their outcomes counted up to the cut and none after, its
     window ending there (§5.18, `cut_variants`), so its estimate does not
-    drift toward the control's; it is reported cut, never shipped: the
+    drift toward the control's, and compared with the control over the same
+    windows (`matched_baseline`), so it is not read worse, or better, for
+    the time it was not live; it is reported cut, never shipped: the
     verdict's `variants` say `cut` with
     when and why, its decision is of the rest, a cut variant is waited on for
     nothing, and every test variant cut keeps the control. The exposures'
@@ -12074,7 +12100,9 @@ the variant that breached.
     reaches it while it is cut.
   - **Overridden by a person**: a cut variant goes out again only by a
     person's `restore`, its window starting again then, the span it was cut
-    left out of its results, and its guardrails judging it again on that, a
+    left out of its results and of the control's it is compared with, and
+    its guardrails judging it again on that, so a primary metric counted per
+    exposed one does not cut it again for the span it gained nothing in, a
     limited credential's asked of one where the
     project has approvals (`agent_guardrail_breached`); the experiment's
     resume after a pause is held the same way. Either way, the breaches a
