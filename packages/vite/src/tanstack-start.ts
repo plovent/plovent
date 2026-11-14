@@ -67,10 +67,13 @@ const derive = ((): ((source: Response, derived: Response) => Response) | undefi
  */
 export async function ploventRequest<Result extends { response: Response }>({
 	request,
+	pathname,
 	next,
 	context,
 }: {
 	request: Request;
+	/** The request's path, as TanStack Start gives it. */
+	pathname?: string;
 	next: (options?: { context: { plovent: PloventRequestContext } }) => Promise<Result> | Result;
 	/** What middleware outside this one passed on: `nonce`, the page's CSP nonce, where it made one. */
 	context?: unknown;
@@ -89,7 +92,16 @@ export async function ploventRequest<Result extends { response: Response }>({
 		},
 		{ ...config, ...(derive ? { derive } : {}), nonce: nonceOf(context) },
 	);
-	return { ...(result as Result), response };
+	if (result) return { ...result, response };
+	// A page kept by its variants, served without the rest of the request (`next` not called): a
+	// result as Start's own, the request's and the context it was given, with that page.
+	const served = {
+		request,
+		pathname: pathname ?? new URL(request.url).pathname,
+		context: context ?? {},
+		response,
+	};
+	return served as unknown as Result;
 }
 
 /** The CSP nonce an outer middleware put in the request's context, where it is a string. */

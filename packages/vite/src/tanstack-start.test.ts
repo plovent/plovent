@@ -9,6 +9,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const handled: Array<Record<string, unknown>> = [];
+// A page `handle` serves from its variant cache, without calling `next`, where set.
+let kept: Response | undefined;
 
 vi.mock("virtual:plovent/server", () => ({
 	default: { projectToken: "phc_test", host: "https://plovent.example.com" },
@@ -38,7 +40,7 @@ vi.mock("@plovent/worker", () => ({
 		options: Record<string, unknown>,
 	) => {
 		handled.push(options);
-		return next();
+		return kept ?? next();
 	},
 }));
 
@@ -51,6 +53,33 @@ describe("ploventRequest", () => {
 	beforeEach(() => {
 		handled.length = 0;
 		snapshots.length = 0;
+		kept = undefined;
+	});
+
+	it("gives Start a result of its own shape for a page served from the variant cache, rendering nothing", async () => {
+		kept = new Response("<html>kept</html>");
+		const rendered: unknown[] = [];
+		const outer = { nonce: "abc-123" };
+		const result = await ploventRequest({
+			request,
+			pathname: "/",
+			context: outer,
+			next: async (options) => {
+				rendered.push(options);
+				return { request, pathname: "/", context: {}, response: new Response("<html></html>") };
+			},
+		});
+		expect(rendered).toEqual([]);
+		expect(result.response).toBe(kept);
+		expect(result.request).toBe(request);
+		expect(result.pathname).toBe("/");
+		expect(result.context).toBe(outer);
+		// Without a path given, the request's own.
+		const bare = await ploventRequest({
+			request: new Request("https://site.example/pricing?plan=pro"),
+			next: async () => ({ request, pathname: "/", context: {}, response: new Response("") }),
+		});
+		expect(bare).toMatchObject({ pathname: "/pricing", context: {}, response: kept });
 	});
 
 	it("puts the request's snapshot in the render's context, had once and only when asked", async () => {
