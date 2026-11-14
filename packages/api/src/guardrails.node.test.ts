@@ -793,6 +793,35 @@ describe("a flag's guardrails", () => {
 		expect(metrics.status).toBe(400);
 	});
 
+	it("never let an agent take one away by sending null where the project's default would be off", async () => {
+		const p = setup();
+		const agent = await p.token(AGENT, true);
+		const settings = await p.call("PATCH", "/v0/project/settings", {
+			guardrails: { exceptions: false, limited: false },
+		});
+		expect(settings.status, JSON.stringify(settings.body)).toBe(200);
+		expect(
+			(await p.call("POST", "/v0/flags", { key: "own", filters: oneRule(1) }, agent)).status,
+		).toBe(201);
+		const added = await p.call(
+			"POST",
+			"/v0/flags/own/guardrails",
+			{ enabled: true, exceptions: true },
+			agent,
+		);
+		expect(added.status, JSON.stringify(added.body)).toBe(200);
+		for (const sent of [{ exceptions: null }, { enabled: null }]) {
+			const dropped = await p.call("POST", "/v0/flags/own/guardrails", sent, agent);
+			expect(dropped.status, JSON.stringify(sent)).toBe(403);
+			expect(dropped.body).toMatchObject({ code: "agent_no_limits" });
+		}
+		// Where the project's default is on, null takes nothing away.
+		await p.call("PATCH", "/v0/project/settings", { guardrails: { exceptions: true } });
+		expect(
+			(await p.call("POST", "/v0/flags/own/guardrails", { exceptions: null }, agent)).status,
+		).toBe(200);
+	});
+
 	it("watch a person's widening unless the project says not to, and take guardrail settings from a person only", async () => {
 		const p = setup();
 		const agent = await p.token([...AGENT, "project:read", "project:write"], true);

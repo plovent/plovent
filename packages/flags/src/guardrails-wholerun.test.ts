@@ -13,6 +13,7 @@ import { armsOf, withoutCut } from "./experimentquestions.ts";
 import {
 	cookielessTreatments,
 	cutVariantsOf,
+	endedCuts,
 	type ExperimentContext,
 	planLifecycle,
 	type StoredExperiment,
@@ -232,6 +233,23 @@ describe("cutting a variant", () => {
 		expect(refusedFor(e, ["b"], flagOf({ aggregation_group_type_index: 0 }))).not.toBeNull();
 		expect(refusedFor(experiment({ end_date: now }), ["b"])).not.toBeNull();
 		expect(refusedFor(e, ["b"])).toBeNull();
+	});
+
+	it("keeps an ended run's cut variants cut, apart from the running ones' treatments, until a ship or a restore", () => {
+		const cutAt = { key: "b", at: now, reason: "r", restored_at: null, restored_by: null };
+		const ended = experiment({ end_date: now, cut_variants: [cutAt] });
+		expect(endedCuts([ended], [flagOf()])).toEqual({ "7": ["b"] });
+		expect(cookielessTreatments([ended], [flagOf()])).toEqual({});
+		// Running, its cut is its treatment's; restored, shipped, deleted or a group's, none.
+		expect(endedCuts([experiment({ cut_variants: [cutAt] })], [flagOf()])).toEqual({});
+		const restored = { ...cutAt, restored_at: now, restored_by: "a person" };
+		expect(
+			endedCuts([experiment({ end_date: now, cut_variants: [restored] })], [flagOf()]),
+		).toEqual({});
+		const soak = { variant: "c", started_at: now, ends_at: now + 7 * 86_400_000 };
+		expect(endedCuts([{ ...ended, soak }], [flagOf()])).toEqual({});
+		expect(endedCuts([{ ...ended, deleted: true }], [flagOf()])).toEqual({});
+		expect(endedCuts([ended], [flagOf({ aggregation_group_type_index: 0 })])).toEqual({});
 	});
 
 	it("weighs the split's check without the cut variants, to 100", () => {

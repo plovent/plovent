@@ -308,6 +308,102 @@ describe("an experiment's whole run", () => {
 		});
 	});
 
+	it("pauses at once where an alert fires in the same check a variant breaches, an alert's breach a pause", async () => {
+		const p = setup();
+		const id = await threeArms(p);
+		const named = await p.call("POST", `/v0/experiments/${id}/guardrails`, { alerts: ["a1"] });
+		expect(named.status, JSON.stringify(named.body)).toBe(200);
+		p.later(15 * MINUTE);
+		await p.check(
+			p.kitOf(
+				(question) =>
+					exceptionsAsked(question)
+						? answer(600, [
+								{ key: "b", delta: 0.05, significant: true },
+								{ key: "c", delta: 0 },
+							])
+						: answer(600, [{ key: "b" }, { key: "c" }]),
+				{ a1: { name: "Checkout errors", state: "Firing", firing_started_at: p.now() - MINUTE } },
+			),
+		);
+		// The alert speaks of the whole run, not of b: paused now, for a person, not a check later.
+		const read = (await p.call("GET", `/v0/experiments/${id}`)).body;
+		expect(read.status).toBe("paused");
+		const watch = (await p.call("GET", `/v0/experiments/${id}/guardrails`)).body.watch as Json;
+		expect(watch).toMatchObject({ rollback: { action: "paused" } });
+	});
+
+	it("ships a cut variant only where its shipper says they know, a limited credential's ship of one asked of a person", async () => {
+		const p = setup();
+		const agent = await p.token(AGENT, true);
+		const id = await threeArms(p);
+		p.later(15 * MINUTE);
+		await p.check(
+			p.kitOf((question) =>
+				exceptionsAsked(question)
+					? answer(600, [
+							{ key: "b", delta: 0.05, significant: true },
+							{ key: "c", delta: 0 },
+						])
+					: answer(600, [{ key: "b" }, { key: "c" }]),
+			),
+		);
+		expect((await p.call("GET", `/v0/experiments/${id}`)).body.cut_variants).toHaveLength(1);
+		// A person's ship of it, or its dry run, says it was cut and ships nothing.
+		for (const body of [{ variant_key: "b" }, { variant_key: "b", dry_run: true }]) {
+			const refused = await p.call("POST", `/v0/experiments/${id}/ship_variant`, body);
+			expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+			expect(refused.body).toMatchObject({
+				code: "variant_cut",
+				attr: "acknowledge_cut",
+				extra: { cut: [{ key: "b", restored_at: null }] },
+			});
+		}
+		// An agent's too; and with `acknowledge_cut`, a person's to decide, asked of one.
+		const unsaid = await p.call(
+			"POST",
+			`/v0/experiments/${id}/ship_variant`,
+			{ variant_key: "b" },
+			agent,
+		);
+		expect(unsaid.status, JSON.stringify(unsaid.body)).toBe(409);
+		const asked = await p.call(
+			"POST",
+			`/v0/experiments/${id}/ship_variant`,
+			{ variant_key: "b", acknowledge_cut: true },
+			agent,
+		);
+		expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+		const checks = ((asked.body.request as Json).evidence as Json).checks as Json[];
+		expect(checks.map((one) => one.id)).toContain("agent_policy.agent_guardrail_breached");
+		expect((await p.call("GET", `/v0/experiments/${id}`)).body.end_date).toBeNull();
+		// A person approves it: shipped as sent, its soak b's.
+		const approved = await p.call(
+			"POST",
+			`/v0/approvals/${(asked.body.request as Json).id}/approve`,
+			{ note: "the errors were a logging change" },
+		);
+		expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+		const read = (await p.call("GET", `/v0/experiments/${id}`)).body;
+		expect(read.end_date).not.toBeNull();
+		expect(read.soak).toMatchObject({ variant: "b" });
+		// Another variant, never cut, needs no word: c ships as any variant does.
+		const other = await threeArms(p, { feature_flag_key: "other-page", name: "Other page" });
+		// An agent's ship of a run its guardrails have not checked yet waits on its first check.
+		const early = await p.call(
+			"POST",
+			`/v0/experiments/${other}/ship_variant`,
+			{ variant_key: "c" },
+			agent,
+		);
+		const earlyChecks = ((early.body.request as Json).evidence as Json).checks as Json[];
+		expect(earlyChecks.map((one) => one.id)).toContain("agent_policy.agent_guardrail_pending");
+		const shipped = await p.call("POST", `/v0/experiments/${other}/ship_variant`, {
+			variant_key: "c",
+		});
+		expect(shipped.status, JSON.stringify(shipped.body)).toBe(200);
+	});
+
 	it("ends an A/B test with its control shipped where it says to roll back, and pauses a broken split instead", async () => {
 		const p = setup();
 		const made = await p.call("POST", "/v0/experiments", {

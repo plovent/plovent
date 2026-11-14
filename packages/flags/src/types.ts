@@ -521,4 +521,10 @@ export interface EvaluationContext {
 	 * one ended, splits everyone.
 	 */
 	cookielessExperiments?: Readonly<Record<string, CookielessTreatmentOf>>;
+	/**
+	 * The variants still cut of each experiment ended unshipped, by the id
+	 * its rule carries (`endedCuts`, API.md §5.45): shown the control as a
+	 * running one's cut variants are (`arm_cut`).
+	 */
+	endedCuts?: Readonly<Record<string, readonly string[]>>;
 }

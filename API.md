@@ -12087,7 +12087,28 @@ the variant that breached.
     and `@plovent/worker` read the cut beside the experiment's cookieless
     treatment (a Worker built before this serves the cut variant in what it
     decides at the edge until it is built again; the browser's next `/flags`
-    shows the control). Those exposed to it before stay its own in the
+    shows the control). It stays cut after the experiment **ends** unshipped,
+    as an end leaves the flag splitting: an ended experiment's cuts are
+    carried apart from the running ones' treatments (`endedCuts` in the
+    definitions and the local feed, so a strict country's visitors are not
+    held in an ended experiment), until a person restores it, a ship
+    replaces the split or a reset makes it a draft. Writing the flag at the
+    end instead was weighed and not done: the split is cumulative hash
+    ranges in variant order, so a cut variant's share given the control
+    moves no one else only where it sits next to the control, and anywhere
+    else either its people see another test variant or that variant's people
+    move; and its value rewritten to the control's would leave its key, which
+    `useVariant`, `<Experiment>` and the page's view branch on. An evaluator
+    that reads no cut, the `v=2` definitions feed's local evaluation and a
+    Worker built before cuts, serves a cut variant during the run as after
+    it. **Shipping** a cut variant is refused, 409 `variant_cut` (`attr`
+    `acknowledge_cut`, its cut in `extra`), unless the ship sends
+    `acknowledge_cut: true`, its dry run too; a limited credential's ship of
+    one is the guardrails' hold, `agent_guardrail_breached`, asked of a
+    person where the project has approvals, whose approval ships it as
+    sent; and a limited credential's ship of any variant waits on the
+    guardrails as a widening does (`agent_guardrail_pending` until a check
+    has run, `agent_guardrail_breached` where they rolled it back). Those exposed to it before stay its own in the
     results, their outcomes counted up to the cut and none after, its
     window ending there (§5.18, `cut_variants`), so its estimate does not
     drift toward the control's, and compared with the control over the same

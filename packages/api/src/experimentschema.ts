@@ -456,6 +456,12 @@ export const ExperimentShipRequest = v.strictObject({
 			"Its rule then targets everyone, at 100%, before the flag's other rules, its holdout kept",
 		),
 	),
+	acknowledge_cut: v.optional(
+		describe(
+			v.boolean(),
+			"Ship a variant its guardrails cut all the same: refused 409 `variant_cut` without it, and a limited credential's ship of one is a person's to decide (§5.45)",
+		),
+	),
 	conclusion: v.optional(v.nullable(CONCLUSION)),
 	conclusion_comment: v.optional(v.nullable(text(4000))),
 	expected_version: ExpectedVersion,

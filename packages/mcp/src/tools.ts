@@ -3843,6 +3843,10 @@ const FLAG_TOOLS: readonly Tool[] = [
 				type: "boolean",
 				description: "Everyone, not only those the rule targets",
 			},
+			acknowledge_cut: {
+				type: "boolean",
+				description: "Ship a variant its guardrails cut all the same, a person's to decide",
+			},
 			conclusion: {
 				type: "string",
 				enum: ["won", "lost", "inconclusive", "stopped_early", "invalid"],

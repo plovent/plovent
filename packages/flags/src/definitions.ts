@@ -150,6 +150,12 @@ export interface Definitions {
 	 * from before, which holds no one out for 30 seconds.
 	 */
 	cookielessExperiments?: Record<string, CookielessTreatmentOf>;
+	/**
+	 * The variants still cut of each experiment ended unshipped, by the id
+	 * its rule carries (`endedCuts`, API.md §5.45); absent in a copy from
+	 * before, which shows them for 30 seconds.
+	 */
+	endedCuts?: Record<string, string[]>;
 	/** The flags surveys own, by id, which servers' local evaluation leaves out, as PostHog's does. */
 	surveyFlags?: number[];
 	/** What posthog-js lists from `/api/early_access_features`, every stage: the endpoint keeps those asked. */
@@ -269,6 +275,7 @@ async function readDefinitions(
 		...(listed.cookielessExperiments
 			? { cookielessExperiments: listed.cookielessExperiments }
 			: {}),
+		...(listed.endedCuts ? { endedCuts: listed.endedCuts } : {}),
 		revision: listed.revision,
 		read_at: now,
 	};

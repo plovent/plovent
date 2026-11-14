@@ -7,12 +7,20 @@
 import { env } from "cloudflare:workers";
 import {
 	type ActivityNote,
+	answerFrom,
+	answerLocally,
+	definitionsOf,
 	type FlagStore,
+	forgetDefinitions,
+	type FlagsAsk,
 	GUARDRAIL_ROLLBACK_EVENT,
 	type GuardrailRun,
+	type Lifecycle,
+	localFeed,
 	MemoryFlagStore,
 	objectFlagStore,
 	type PointSteps,
+	readLocalFeed,
 	runGuardrailCheck,
 } from "@plovent/flags";
 import { describe, expect, it } from "vitest";
@@ -25,6 +33,16 @@ const stores: [string, () => FlagStore][] = [
 ];
 
 const MINUTE = 60_000;
+
+const askOf = (distinctId: string): FlagsAsk => ({
+	token: null,
+	distinctId,
+	personProperties: {},
+	groups: {},
+	groupProperties: {},
+	disableFlags: false,
+	geoipDisable: true,
+});
 const START = Date.parse("2026-10-08T12:00:00Z");
 
 const oneRule = (rollout: number) => ({
@@ -371,5 +389,93 @@ describe.each(stores)("%s, every flag's owner", (_name, open) => {
 			rollback: { action: "cut", variants: ["b"] },
 		});
 		expect(emitted).toEqual([GUARDRAIL_ROLLBACK_EVENT]);
+	});
+
+	it("keeps a cut variant shown the control once its experiment ends unshipped, to `/flags` and a site's own feed", async () => {
+		const store = open();
+		const made = await store.experiments({
+			op: "create",
+			fields: {
+				name: "Pricing",
+				feature_flag_key: "pricing",
+				variants: [
+					{ key: "control", rollout_percentage: 34 },
+					{ key: "b", rollout_percentage: 33 },
+					{ key: "c", rollout_percentage: 33 },
+				],
+			},
+			by: "tok_a",
+			now: START,
+			note: PERSON,
+		});
+		if (!("read" in made)) throw new Error(JSON.stringify(made));
+		const id = made.read.experiment.id;
+		const life = (change: Lifecycle, at: number) =>
+			store.experiments({ op: "lifecycle", id, change, now: at, note: PERSON });
+		await life({ action: "launch" }, START + MINUTE);
+		await life(
+			{ action: "cut_variants", variant_keys: ["b"], reason: "Purchases fell." },
+			START + 2 * MINUTE,
+		);
+		const ended = await life({ action: "end" }, START + 3 * MINUTE);
+		if (!ended || !("read" in ended)) throw new Error(JSON.stringify(ended));
+		// As `/flags`, the edge and a site's feed read them: the project's definitions.
+		const project = `ended-cut-${Math.random()}`;
+		const listed = await definitionsOf(store, project, START + 4 * MINUTE);
+		// Its run's treatment is gone with its run, cookieless visitors split as after any end.
+		expect(listed.cookielessExperiments ?? {}).toEqual({});
+		const port = {
+			person: async () => null,
+			group: async () => null,
+			timezone: "UTC",
+			geoip: {},
+		};
+		const feed = readLocalFeed(
+			JSON.parse(
+				JSON.stringify(
+					localFeed(listed, {
+						id: "p",
+						timezone: "UTC",
+						weekStart: "monday",
+						consent: { required: false, unknown_country: false },
+					}),
+				),
+			),
+		);
+		if (!feed) throw new Error("feed unread");
+		let seen = 0;
+		for (let i = 0; i < 120; i++) {
+			const ask = askOf(`visitor-${i}`);
+			const served = (await answerFrom(ask, null, listed, port, START + 4 * MINUTE)).flags.get(
+				"pricing",
+			);
+			const local = (await answerLocally(feed, ask, null, {}, START + 4 * MINUTE)).flags.get(
+				"pricing",
+			);
+			expect(local?.outcome).toEqual(served?.outcome);
+			const outcome = served?.outcome;
+			// No one is shown b again: its share sees the control, unsplit, the rest as they were.
+			expect(outcome && "variant_key" in outcome ? outcome.variant_key : null).not.toBe("b");
+			if (outcome?.reason === "arm_cut") seen++;
+		}
+		expect(seen).toBeGreaterThan(20);
+		// A person's restore puts it back, ended or not.
+		await life(
+			{ action: "restore_variants", variant_keys: ["b"], by: "a person" },
+			START + 5 * MINUTE,
+		);
+		await forgetDefinitions(project);
+		const restored = await definitionsOf(store, project, START + 6 * MINUTE);
+		const back = await Promise.all(
+			Array.from({ length: 120 }, (_, i) =>
+				answerFrom(askOf(`visitor-${i}`), null, restored, port, START + 6 * MINUTE),
+			),
+		);
+		expect(
+			back.some((one) => {
+				const outcome = one.flags.get("pricing")?.outcome;
+				return outcome && "variant_key" in outcome && outcome.variant_key === "b";
+			}),
+		).toBe(true);
 	});
 });

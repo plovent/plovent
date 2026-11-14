@@ -210,7 +210,13 @@ export async function answerFlags(
 /** What answering reads of the definitions. */
 export type Evaluable = Pick<
 	Definitions,
-	"flags" | "cohorts" | "groupTypes" | "tallies" | "tallyZone" | "cookielessExperiments"
+	| "flags"
+	| "cohorts"
+	| "groupTypes"
+	| "tallies"
+	| "tallyZone"
+	| "cookielessExperiments"
+	| "endedCuts"
 >;
 
 /**
@@ -226,7 +232,8 @@ export async function answerFrom(
 	now: number,
 ): Promise<Evaluation> {
 	if (ask.disableFlags) return { flags: new Map(), errors: false };
-	const { flags, cohorts, groupTypes, tallies, tallyZone, cookielessExperiments } = definitions;
+	const { flags, cohorts, groupTypes, tallies, tallyZone, cookielessExperiments, endedCuts } =
+		definitions;
 	// The request's own properties are read apart from the person's, and never as theirs.
 	const overrides: Record<string, unknown> = Object.fromEntries(
 		Object.entries(ask.personProperties).filter(([key]) => !isRequestKey(key)),
@@ -291,6 +298,7 @@ export async function answerFrom(
 			...(tallyZone ? { tallyZone } : {}),
 			...(port.weekStart ? { weekStart: port.weekStart } : {}),
 			...(cookielessExperiments ? { cookielessExperiments } : {}),
+			...(endedCuts ? { endedCuts } : {}),
 		},
 		selection,
 	);

@@ -212,6 +212,8 @@ export {
 	type CookielessTreatment,
 	cookielessTreatments,
 	cutVariantsOf,
+	endedCuts,
+	shipCutProblem,
 	type VariantCut,
 	SOAK_DAYS,
 	type Soak,

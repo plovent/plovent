@@ -41,6 +41,7 @@ import {
 	type ResolvedMetric,
 	resolvedMetrics,
 	ruleOf,
+	shipCutProblem,
 	statsSettingsOf,
 	type StoredAction,
 	type StoredBackfill,
@@ -949,6 +950,23 @@ export async function shipVariant(a: ExperimentsAsked): Promise<Response> {
 		"a variant shipped",
 	);
 	const change: Lifecycle = { action: "ship_variant", ...body };
+	// A variant its guardrails cut, before the policy: whoever ships it says they know, a limited
+	// credential's request with it then asked of a person (§5.45), whose approval ships it as sent.
+	const read = await a.store.experiments({ op: "get", id: idOf(a.id, noExperiment) });
+	const cutProblem = read ? shipCutProblem(read.experiment, body) : null;
+	if (cutProblem) {
+		throw new ApiError(409, {
+			type: "invalid_request",
+			code: "variant_cut",
+			detail: cutProblem,
+			attr: "acknowledge_cut",
+			extra: {
+				cut: (read?.experiment.cut_variants ?? []).filter(
+					(one) => one.key === body.variant_key && one.restored_at === null,
+				),
+			},
+		});
+	}
 	if (dry_run) return lifecycleShown(a, change, expected_version);
 	return lifecycle(a, change, expected_version);
 }

@@ -168,7 +168,7 @@ import {
 	MemoryExperimentState,
 	SqlExperimentState,
 } from "./experimentdesk.ts";
-import { cookielessTreatments, type StoredExperiment } from "./experiments.ts";
+import { cookielessTreatments, endedCuts, type StoredExperiment } from "./experiments.ts";
 import {
 	cohortExposure,
 	cohortReaders,
@@ -450,6 +450,8 @@ export interface Listed {
 	 * their rule carries (`cookielessTreatments`, API.md §5.46).
 	 */
 	cookielessExperiments?: Record<string, CookielessTreatmentOf>;
+	/** The variants still cut of each experiment ended unshipped (`endedCuts`, API.md §5.45). */
+	endedCuts?: Record<string, string[]>;
 	revision: number;
 }
 
@@ -2118,6 +2120,7 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 				this.experimentState(sql).experiments(),
 				this.live(sql),
 			),
+			endedCuts: endedCuts(this.experimentState(sql).experiments(), this.live(sql)),
 			revision,
 		};
 	}
@@ -4011,6 +4014,7 @@ export class MemoryFlagStore implements FlagStore {
 			),
 			evaluations: this.evaluationStore.listed(),
 			cookielessExperiments: cookielessTreatments(this.experimentStore.experiments(), this.live()),
+			endedCuts: endedCuts(this.experimentStore.experiments(), this.live()),
 			revision: this.revision,
 		};
 	}

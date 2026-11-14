@@ -44,6 +44,11 @@ export interface LocalFeed {
 	groupTypes: Record<string, string>;
 	/** The running experiments' treatment of cookieless visitors, by the id their rule carries. */
 	cookielessExperiments: Record<string, CookielessTreatmentOf>;
+	/**
+	 * The variants still cut of each experiment ended unshipped, by the id
+	 * its rule carries (`endedCuts`, API.md §5.45); absent where there are none.
+	 */
+	endedCuts?: Record<string, string[]>;
 	/** The project's IANA time zone. */
 	timezone: string;
 	weekStart: WeekStart;
@@ -63,7 +68,7 @@ export interface LocalFeed {
 
 /** The feed for a project, from the definitions `/flags` reads. */
 export function localFeed(
-	definitions: Pick<Definitions, "flags" | "groupTypes" | "cookielessExperiments">,
+	definitions: Pick<Definitions, "flags" | "groupTypes" | "cookielessExperiments" | "endedCuts">,
 	project: {
 		id: string;
 		timezone: string;
@@ -80,6 +85,9 @@ export function localFeed(
 		flags,
 		groupTypes: definitions.groupTypes,
 		cookielessExperiments: definitions.cookielessExperiments ?? {},
+		...(definitions.endedCuts && Object.keys(definitions.endedCuts).length > 0
+			? { endedCuts: definitions.endedCuts }
+			: {}),
 		timezone: project.timezone,
 		weekStart: project.weekStart,
 		...(project.carryKey ? { carryKey: project.carryKey } : {}),
@@ -146,6 +154,7 @@ export async function answerLocally(
 			tallies: [],
 			tallyZone: feed.timezone,
 			cookielessExperiments: feed.cookielessExperiments,
+			...(isRecord(feed.endedCuts) ? { endedCuts: feed.endedCuts } : {}),
 		},
 		{
 			person: () => Promise.reject(new Error("the stored person is /flags' alone")),

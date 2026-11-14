@@ -1852,7 +1852,8 @@ function rollbackEvents(watch: GuardrailWatch): GuardrailRecorded["events"] {
 				watch_started_at: new Date(watch.started_at).toISOString(),
 				widened_by_limited: watch.limited,
 				// Plovent's whole-run guardrails' (§5.45): what its breach does, and the variants it cut.
-				severity: breach.severity ?? "rollback",
+				severity:
+					watch.scope === "Experiment" ? severityOf(breach) : (breach.severity ?? "rollback"),
 				variants: rollback.variants ?? (breach.variant ? [breach.variant] : []),
 				whole_run: watch.whole_run === true,
 			},
@@ -2357,7 +2358,7 @@ export async function rollBack(
 	how: { ab_action: AbAction } = { ab_action: "pause" },
 ): Promise<Omit<GuardrailRollback, "annotation">> {
 	// The breach said first: a pause's, which acts on the whole, else the worst variant's.
-	const breach = (breaches.find((one) => one.severity === "pause") ??
+	const breach = (breaches.find((one) => severityOf(one) === "pause") ??
 		breaches[0]) as GuardrailVerdict;
 	const done = (
 		action: GuardrailRollback["action"],
@@ -2411,7 +2412,7 @@ export async function rollBack(
 				: undefined;
 		};
 		// Each variant a breach that cuts is of, where a variant can be cut alone.
-		const whole = breaches.some((one) => (one.severity ?? "rollback") === "pause");
+		const whole = breaches.some((one) => severityOf(one) === "pause");
 		const arms = whole ? [] : breachedArms(breaches);
 		const keys = rule?.variants.map((variant) => variant.key) ?? [];
 		const control = baselineKeyOf(experiment.baseline, keys);
@@ -2484,14 +2485,23 @@ export async function rollBack(
 	);
 }
 
+/**
+ * What a breach does to an experiment: its own severity, else an alert's and
+ * the split's `pause`, as each speaks of the whole run and of no variant, else
+ * `rollback`. An alert's verdict carries none, as a flag's watch puts a flag
+ * back for it: read here, it pauses the run in the check it fires in, not one
+ * later once the variants' breaches are cut.
+ */
+function severityOf(one: GuardrailVerdict): Severity {
+	return one.severity ?? (one.kind === "alert" || one.kind === "srm" ? "pause" : "rollback");
+}
+
 /** The variants breaches are of, each once, the worst first. */
 function breachedArms(breaches: readonly GuardrailVerdict[]): string[] {
 	return [
 		...new Set(
 			breaches.flatMap((one) =>
-				(one.severity ?? "rollback") === "rollback"
-					? (one.arms ?? (one.variant ? [one.variant] : []))
-					: [],
+				severityOf(one) === "rollback" ? (one.arms ?? (one.variant ? [one.variant] : [])) : [],
 			),
 		),
 	];

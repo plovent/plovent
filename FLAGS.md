@@ -393,9 +393,12 @@ separator. The first 60 bits are divided by 2⁶⁰−1, both in binary64
   4. a member of the holdout gets the default: `holdout`;
   5. someone outside the rollout misses it, as a percentage rule's miss;
   6. everyone else gets a variant's value: `experiment_split`, with the
-     variant's key; where the running experiment's guardrails cut that
-     variant, the control instead, unsplit and uncounted, the control's key
-     and the cut variant's: `arm_cut` (API.md §5.45). No one else moves.
+     variant's key; where the experiment's guardrails cut that variant, the
+     control instead, unsplit and uncounted, the control's key and the cut
+     variant's: `arm_cut` (API.md §5.45), a running experiment's cut read
+     beside its cookieless treatment and an ended one's, until a person
+     restores it or a ship replaces the split, from `endedCuts`. No one
+     else moves.
 - **No rule decides:** the default, `no_rule_match`. A null default leaves
   the value to the SDK caller.
 

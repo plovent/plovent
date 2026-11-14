@@ -1187,6 +1187,22 @@ export function experimentGuard(w: WritesAsked): ExperimentGuard {
 					extra: { ceiling: settings.ceiling },
 				});
 			}
+			if (change.action === "ship_variant") {
+				// A ship serves a variant to everyone: its guardrails' holds hold it as a widening's do,
+				// and a variant they cut goes out again only as a person decides (§5.45).
+				held.add(await guardrailGate(w, "Experiment", String(id), thing));
+				const cut = (found.experiment.cut_variants ?? []).find(
+					(one) => one.key === change.variant_key && one.restored_at === null,
+				);
+				if (cut) {
+					held.add({
+						code: "agent_guardrail_breached",
+						status: 403,
+						detail: `Guardrails cut ${cut.key} of ${thing} at ${isoAt(cut.at)}: ${cut.reason} Whether it ships to everyone is a person's to decide. A change request asks one where this project has approvals on.`,
+						extra: { variants: [cut.key] },
+					});
+				}
+			}
 			if (change.action === "launch" || change.action === "resume") {
 				const flag = found.flag;
 				const rule = ruleOf(found.experiment, flag ?? undefined);

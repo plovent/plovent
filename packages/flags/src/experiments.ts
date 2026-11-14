@@ -450,6 +450,36 @@ export function cookielessTreatments(
 	return treatments;
 }
 
+/**
+ * The variants still cut of each experiment ended unshipped whose rule still
+ * splits on its flag, by the id the rule carries (API.md §5.45): an end
+ * leaves the flag splitting as it was, and a variant its guardrails cut stays
+ * shown the control, no one else moved, until a person restores it, a ship
+ * replaces the split or a reset makes it a draft. Kept apart from
+ * `cookielessTreatments`, whose ids are the running experiments a strict
+ * country's visitors are held in.
+ */
+export function endedCuts(
+	experiments: readonly StoredExperiment[],
+	flags: readonly StoredFlag[],
+): Record<string, string[]> {
+	const byId = new Map(flags.map((flag) => [flag.id, flag]));
+	const cuts: Record<string, string[]> = {};
+	for (const experiment of experiments) {
+		if (experiment.deleted || experiment.external || !isStopped(experiment)) continue;
+		// A ship serves its variant to everyone the rule splits: nothing is left to cut.
+		if (experiment.soak) continue;
+		const cut = cutVariantsOf(experiment);
+		if (cut.length === 0) continue;
+		const flag =
+			experiment.feature_flag_id === null ? undefined : byId.get(experiment.feature_flag_id);
+		const rule = ruleOf(experiment, flag);
+		if (!flag || !rule || flag.filters.aggregation_group_type_index !== undefined) continue;
+		cuts[String(rule.experiment_id)] = cut;
+	}
+	return cuts;
+}
+
 /** The baseline: the one set, else `control` where there is one, else the first. PostHog's `get_baseline_variant_key`. */
 export function baselineKeyOf(baseline: string | null, keys: readonly string[]): string {
 	if (baseline) return baseline;
@@ -1391,6 +1421,8 @@ export type Lifecycle =
 			action: "ship_variant";
 			variant_key: string;
 			release_to_everyone?: boolean;
+			/** A variant its guardrails cut is shipped only where this says so (API.md §5.45). */
+			acknowledge_cut?: boolean;
 			conclusion?: Conclusion | null;
 			conclusion_comment?: string | null;
 	  }
@@ -1404,6 +1436,23 @@ export type Lifecycle =
 	| { action: "cut_variants"; variant_keys: string[]; reason: string }
 	/** Plovent's: a person restores variants its guardrails cut, split as before. */
 	| { action: "restore_variants"; variant_keys: string[]; by: string };
+
+/**
+ * Why a ship of a variant its guardrails cut, and no person restored, is not
+ * made as sent: a variant cut for breaching a guardrail goes to everyone only
+ * where its shipper says they know (`acknowledge_cut`); null where it may go.
+ */
+export function shipCutProblem(
+	experiment: Pick<StoredExperiment, "cut_variants">,
+	change: { variant_key: string; acknowledge_cut?: boolean },
+): string | null {
+	if (change.acknowledge_cut === true) return null;
+	const cut = (experiment.cut_variants ?? []).find(
+		(one) => one.key === change.variant_key && one.restored_at === null,
+	);
+	if (!cut) return null;
+	return `Its guardrails cut the variant '${cut.key}' at ${new Date(cut.at).toISOString()}: ${cut.reason} Shipping it serves it to everyone its rule targets: send \`acknowledge_cut: true\` to ship it all the same.`;
+}
 
 /**
  * A lifecycle action, as PostHog's service takes it (`launch_experiment`,
@@ -1551,6 +1600,8 @@ export function planLifecycle(
 			if (!rule.variants.some((variant) => variant.key === change.variant_key)) {
 				return refusal("variant_key", `Variant '${change.variant_key}' not found on feature flag.`);
 			}
+			const cutProblem = shipCutProblem(current, change);
+			if (cutProblem) return refusal("acknowledge_cut", cutProblem);
 			let shipped: ExperimentRule = {
 				...rule,
 				variants: rule.variants.map((variant) => ({

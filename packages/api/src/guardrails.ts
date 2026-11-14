@@ -303,10 +303,24 @@ async function judgeAgentConfig(
 		sent !== undefined && kept !== null && !kept.every((one) => (sent ?? []).includes(one));
 	// A wider margin lets a worse variant run longer: a person's, as turning one off is.
 	const margin = config.primary_margin ?? settings.primary_margin;
+	// Null is the project's default, which may be off: taking a guardrail set on back to it is
+	// taking it away, unless the default is on whoever made the object.
+	const toDefault = (
+		kept: boolean | null | undefined,
+		sent: boolean | null | undefined,
+		on: boolean,
+	) => sent === null && kept === true && !on;
 	if (
 		change.enabled === false ||
 		change.exceptions === false ||
 		change.primary === false ||
+		toDefault(
+			config.enabled,
+			change.enabled,
+			settings.enabled && settings.limited && settings.full_access,
+		) ||
+		toDefault(config.exceptions, change.exceptions, settings.exceptions) ||
+		toDefault(config.primary, change.primary, settings.primary) ||
 		(change.primary_margin !== undefined &&
 			(change.primary_margin ?? settings.primary_margin) > margin) ||
 		(change.ab_action !== undefined && change.ab_action !== config.ab_action) ||

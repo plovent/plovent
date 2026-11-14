@@ -540,7 +540,9 @@ export async function evaluateFlags(
 		request: subject.request ?? {},
 		baselineFor: (experimentId) =>
 			context.cookielessExperiments?.[String(experimentId)]?.control ?? null,
-		cutFor: (experimentId) => context.cookielessExperiments?.[String(experimentId)]?.cut,
+		cutFor: (experimentId) =>
+			context.cookielessExperiments?.[String(experimentId)]?.cut ??
+			context.endedCuts?.[String(experimentId)],
 	};
 	const flags = new Map<string, FlagResult>();
 	let errors = false;
