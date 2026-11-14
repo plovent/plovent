@@ -14,6 +14,12 @@ The first release.
   which gives a slot experiment's variant's props where they fit the deployed slot, and
   `<Exposure slot>`, reporting `$slot` and `$slot_spec_hash`; the build's catalogue is the Vite
   plugin's.
+- **Slots on static pages:** `<Slot of={slot} props={…}>{(props) => …}</Slot>` renders a slot
+  in its `<plovent-slot>` with its exposure, and, as the build prerenders a page, each live
+  variant beside it (an island's serialised props with it) for the build to keep as fragments;
+  `@plovent/astro/worker`, the site's Worker entry, serves such a page through
+  `@plovent/worker`, which swaps in the visitor's variant, as Astro serves it without its
+  middleware.
 - **Components** for what a site shows of consent: `ConsentBanner`, `PrivacyChoices` and
   `PrivacyNotice`.
 - **Page views alone:** `capture: "beacon"` gives each page a page-view beacon of under a

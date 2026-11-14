@@ -13,7 +13,8 @@
  * recordings. See README.md.
  */
 
-import { type PloventOptions, plovent as vitePlugin } from "@plovent/vite";
+import { fileURLToPath } from "node:url";
+import { finishSlotFragments, type PloventOptions, plovent as vitePlugin } from "@plovent/vite";
 import type { AstroIntegration } from "astro";
 import { middlewareFile } from "./middleware-file.ts";
 
@@ -26,10 +27,17 @@ export type {
 } from "@plovent/vite";
 
 export default function plovent(options: PloventOptions = {}): AstroIntegration {
+	let root: string | undefined;
 	return {
 		name: "@plovent/astro",
 		hooks: {
+			// The prerendered pages written: their slots' fragments taken out of them, for the Worker.
+			"astro:build:done": async () => {
+				if (root) await finishSlotFragments(root);
+			},
 			"astro:config:setup": ({ config, updateConfig, injectScript, addMiddleware, logger }) => {
+				// Vite's root, which the plugin keys the build's slots by: the site's, without a trailing slash.
+				root = fileURLToPath(config.root.href).replace(/[\\/]+$/u, "");
 				const capture = options.capture;
 				// A page script for the client, or for the page-view beacon; none where the server
 				// records each page it serves.

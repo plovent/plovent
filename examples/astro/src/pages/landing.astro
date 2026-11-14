@@ -1,0 +1,24 @@
+---
+// Prerendered by the build, for no one: the heading's own props in the page,
+// and each live variant of it rendered beside them as a fragment, which
+// Plovent's Worker (`@plovent/astro/worker`) swaps in for a visitor shown it,
+// with its exposure.
+import Slot from "@plovent/astro/components/Slot.astro";
+import Layout from "../layouts/Layout.astro";
+import { heading } from "../slots";
+---
+
+<Layout title="Plovent example: a prerendered page">
+	<main>
+		<Slot of={heading} props={{ title: "Plovent on Astro", lead: "Measured changes, built ahead." }}>
+			{
+				(props: { title: string; lead?: string }) => (
+					<>
+						<h2 id="heading">{props.title}</h2>
+						{props.lead && <p id="lead">{props.lead}</p>}
+					</>
+				)
+			}
+		</Slot>
+	</main>
+</Layout>

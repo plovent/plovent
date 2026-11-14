@@ -187,6 +187,38 @@ uncounted.
   <Exposure slot={shown} />
   ```
 
+- **A slot on a static page:** `<Slot>` renders a slot in its
+  `<plovent-slot>` element with its exposure, its content a function of the
+  props shown. On a page rendered on demand it renders the visitor's
+  variant; on a prerendered page, the code's own props, and, as the build
+  prerenders it, each live variant beside them, for the build to keep as the
+  variant's fragment (an island's `<astro-island>` with the variant's props
+  serialised on it), the Vite plugin's README says how. Astro serves a
+  prerendered page from the static assets without its middleware, so the
+  site's Worker entry is `@plovent/astro/worker` (Astro's own, with
+  `@plovent/worker` in front of the pages with slots), which swaps in the
+  visitor's variant and writes its value into the page's head; a site with
+  an entry of its own wraps its handler with `ploventFetch(handler)` from it.
+
+  ```astro
+  ---
+  import Slot from "@plovent/astro/components/Slot.astro";
+  import { heading } from "../slots";
+  ---
+  <Slot of={heading} props={{ title: "Sign up" }}>
+    {(props) => <h1>{props.title}</h1>}
+  </Slot>
+  ```
+
+  ```jsonc
+  // wrangler.jsonc
+  { "main": "@plovent/astro/worker" }
+  ```
+
+  Astro's CLI reads the site's `.env` and `.env.local` over the process's own
+  environment, so a `PLOVENT_HOST` or `PLOVENT_API_TOKEN` a build machine
+  sets is the one in those files where they name one.
+
 ## Consent and privacy
 
 The integration handles consent as the Vite plugin does (`capture.consent`,

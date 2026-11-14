@@ -36,15 +36,27 @@
  * middleware passes the nonce on as `next({ context: { nonce } })`, and the
  * script runs under it; a policy already on the response names its own.
  *
+ * Generative Slots (B2): the build's slot data (`slotData()` of
+ * `virtual:plovent/server`) gives `handle` the catalogue's route map, so a
+ * page's view and variant vector hold only the slot experiments its route
+ * can show, and the fragments of the prerendered pages' slot variants: a
+ * prerendered route with slots, which the Worker runs first for, is had
+ * from the static assets with each slot's variant swapped in, not
+ * rendered. The build's own prerender, a request naming the build
+ * (`x-plovent-prerender`), renders each slot's live variants beside the
+ * page, for the build to take out as their fragments; never a visitor's.
+ *
  * A page that the bootstrap is written into gets a new body. TanStack Start
  * cancels a middleware's response it does not recognise as the page's own:
  * up to 1.168 it is told (`transferResponseBodyOwnership`); from 1.169 it
  * tells by the page's body being read, and exports no such function.
  */
 
-import { handle } from "@plovent/worker";
+import { handle, readSlotManifest, type SlotManifest } from "@plovent/worker";
 import * as start from "@tanstack/react-start/server";
-import config from "virtual:plovent/server";
+import config, { prerenderSlots, slotData } from "virtual:plovent/server";
+import { PRERENDER_HEADER } from "./prerender.ts";
+import { type PrerenderVariant, setPrerenderSlots } from "./slots.ts";
 import { pageSnapshot } from "./snapshot.ts";
 import type { PloventRequestContext } from "./variants.ts";
 
@@ -85,7 +97,17 @@ export async function ploventRequest<Result extends { response: Response }>({
 	if (!config) {
 		return next();
 	}
+	// The build's own prerender: the page built for no one, each slot's live variants beside it.
+	if (
+		prerenderSlots &&
+		config.buildId &&
+		request.headers.get(PRERENDER_HEADER) === config.buildId
+	) {
+		setPrerenderSlots(prerenderSlots as Record<string, PrerenderVariant[]>);
+		return next();
+	}
 	const options = config;
+	const slots = await slotManifest();
 	let result: Result | undefined;
 	const response = await handle(
 		request,
@@ -94,7 +116,12 @@ export async function ploventRequest<Result extends { response: Response }>({
 			result = await next({ context: { plovent } });
 			return result.response;
 		},
-		{ ...config, ...(derive ? { derive } : {}), nonce: nonceOf(context) },
+		{
+			...config,
+			...(derive ? { derive } : {}),
+			nonce: nonceOf(context),
+			...(slots ? { slots } : {}),
+		},
 	);
 	if (result) return { ...result, response };
 	// A page kept by its variants, served without the rest of the request (`next` not called): a
@@ -106,6 +133,14 @@ export async function ploventRequest<Result extends { response: Response }>({
 		response,
 	};
 	return served as unknown as Result;
+}
+
+let manifest: Promise<SlotManifest | undefined> | undefined;
+
+/** The build's slot data, had once an isolate; undefined where the build wrote none. */
+function slotManifest(): Promise<SlotManifest | undefined> {
+	manifest ??= slotData().then(readSlotManifest, () => undefined);
+	return manifest;
 }
 
 /** The CSP nonce an outer middleware put in the request's context, where it is a string. */

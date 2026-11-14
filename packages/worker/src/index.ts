@@ -80,6 +80,15 @@
  *   is the handler's, cached as it was. Past `MAX_VARIANT_PAGES` pages a
  *   route's experiments could make besides the control's, none is kept
  *   (`withinVectorCap`), said once in words.
+ * - **Generative Slots** (`slots`, `slots.ts`). The build's route map
+ *   leaves a slot experiment out of the view and vector of a page whose
+ *   route renders none of its slot, so a route is as many pages as its own
+ *   experiments make; and a prerendered page, had from the static assets
+ *   (`run_worker_first`), is shown each slot's variant by the fragment the
+ *   build rendered for it, swapped into its `<plovent-slot>`, with the same
+ *   value written into the page's bootstrap (`slots`), which the browser
+ *   hydrates the slot from. A variant with no fragment is shown as the
+ *   control, with no exposure.
  * - **The Ray ID and the trace.** Each response names its request's Ray ID
  *   in `Server-Timing`, and the Worker's trace id
  *   (`tracing.getActiveSpan().spanContext().traceId`, the id Cloudflare keeps
@@ -175,6 +184,37 @@ import {
 	previewHeaders,
 	withPreviewBar,
 } from "./preview.ts";
+import {
+	canonicalJson,
+	offRouteFlags,
+	pagePath,
+	prerenderedPage,
+	type SlotManifest,
+	type SlotSwaps,
+	shownSlots,
+	slotSwaps,
+	swapSlots,
+} from "./slots.ts";
+
+export {
+	canonicalJson,
+	offRouteFlags,
+	pagePath,
+	prerenderedPage,
+	readSlotManifest,
+	routeMatches,
+	routeSlots,
+	SLOT_ELEMENT,
+	type ShownSlot,
+	type SlotManifest,
+	type SlotSwap,
+	type SlotSwaps,
+	shownSlots,
+	slotFlags,
+	slotSwaps,
+	specHashOf,
+	swapSlots,
+} from "./slots.ts";
 
 /** The headers `@plovent/browser`'s tracing headers add to the page's own requests. */
 export const DISTINCT_ID_HEADER = "x-plovent-distinct-id";
@@ -563,6 +603,16 @@ export interface WorkerOptions {
 	 * count none. On unless set, wherever there is a way to the deployment.
 	 */
 	servedPages?: boolean | undefined;
+	/**
+	 * What the site's build says of its Generative Slots (`@plovent/vite`'s
+	 * `plovent/slots.js`, `SlotManifest`): which routes render each slot,
+	 * so a page's view and variant vector hold only the slot experiments its
+	 * route can show; and the fragments rendered for each prerendered page's
+	 * live slot variants, which such a page, had from the static assets
+	 * (`binding`) rather than `next`, is shown its variant by. None: every
+	 * experiment on every page, as before.
+	 */
+	slots?: SlotManifest | null | undefined;
 }
 
 /** Where a site serves its visitors' capture from its own address, unless it says. */
@@ -2504,6 +2554,8 @@ export function withPloventTiming(
 		readonly variant?: string | undefined;
 		/** A preview link's: `shown`, or why not (`unchecked`, `invalid`, `expired`). */
 		readonly preview?: string | undefined;
+		/** A prerendered page's slots: each `<slot> swapped`, or `<slot> slot_fragment_missing`. */
+		readonly slots?: string | undefined;
 	},
 ): Response {
 	if (response.status === 101 || response.webSocket) {
@@ -2519,6 +2571,7 @@ export function withPloventTiming(
 				: [`feed ${Math.round(timing.feedAgeMs / 1000)}s old`]),
 			...(timing.variant ? [`variant ${timing.variant}`] : []),
 			...(timing.preview ? [`preview ${timing.preview}`] : []),
+			...(timing.slots ? [`slots ${timing.slots}`] : []),
 		];
 		return withServerTiming(response, [
 			`plovent;dur=${Math.max(0, timing.consentMs).toFixed(1)};desc="${parts.join(", ")}"`,
@@ -2558,19 +2611,6 @@ export function variantVector(variants: Readonly<Record<string, string>>): strin
 	return pairs.length === 0 ? "" : base64url(JSON.stringify(pairs));
 }
 
-/** JSON with every object's keys sorted, at any depth, so equal values are equal text. */
-const stableJson = (value: unknown): string => {
-	if (Array.isArray(value)) return `[${value.map((item) => stableJson(item ?? null)).join(",")}]`;
-	if (value !== null && typeof value === "object") {
-		const fields = Object.entries(value)
-			.filter(([, field]) => field !== undefined)
-			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-			.map(([key, field]) => `${JSON.stringify(key)}:${stableJson(field)}`);
-		return `{${fields.join(",")}}`;
-	}
-	return JSON.stringify(value) ?? "null";
-};
-
 /**
  * What a page's view shows as a key: its experiments, by flag key, each with
  * its variant, value, payload and whether it is the control, as JSON with
@@ -2582,7 +2622,7 @@ const stableJson = (value: unknown): string => {
  * not told of) leaves the page kept.
  */
 export async function viewDigest(view: PageView | undefined): Promise<string> {
-	const text = stableJson(view?.experiments ?? {});
+	const text = canonicalJson(view?.experiments ?? {});
 	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
 	return base64urlOf(new Uint8Array(digest, 0, 16));
 }
@@ -2590,16 +2630,20 @@ export async function viewDigest(view: PageView | undefined): Promise<string> {
 /**
  * Whether a route's experiments make few enough pages for each to be kept:
  * at most `MAX_VARIANT_PAGES` besides the control's. The route's are those
- * of `flagKeys`, else every one in the feed, until a build says which flags
- * each route reads. Past it nothing showing a variant is kept, said once in
- * words; the pages are rendered for each visitor, and the control's page is
- * as it was.
+ * of `flagKeys`, else every one in the feed, less the slot experiments the
+ * build's route map puts on other routes (`skip`, `offRouteFlags`). Past it
+ * nothing showing a variant is kept, said once in words; the pages are
+ * rendered for each visitor, and the control's page is as it was.
  */
-export function withinVectorCap(feed: LocalFeed, flagKeys?: readonly string[]): boolean {
-	const pages = pagesOf(feed, flagKeys);
+export function withinVectorCap(
+	feed: LocalFeed,
+	flagKeys?: readonly string[],
+	skip?: ReadonlySet<string>,
+): boolean {
+	const pages = pagesOf(feed, flagKeys, skip);
 	if (pages - 1 <= MAX_VARIANT_PAGES) return true;
 	warnOnce(
-		`vectors:${feed.project}:${flagKeys?.join(",") ?? ""}`,
+		`vectors:${feed.project}:${flagKeys?.join(",") ?? ""}:${[...(skip ?? [])].sort().join(",")}`,
 		`Plovent: the running experiments ${flagKeys ? "among bootstrap.flagKeys " : ""}can make a page into ${pages - 1} pages besides the control's, over the ${MAX_VARIANT_PAGES} kept for a route: pages showing a variant are rendered for each visitor and none is kept. Name only a route's flags in bootstrap.flagKeys, or end an experiment.`,
 	);
 	return false;
@@ -2617,10 +2661,11 @@ async function viewOf(
 	way: string,
 	variants: Readonly<Record<string, string>>,
 	flagKeys: readonly string[] | undefined,
+	skip?: ReadonlySet<string>,
 ): Promise<PageView | undefined> {
 	if (!decision) return undefined;
 	if (way === "local" && planned?.feed) {
-		const shown = shownExperiments(planned.feed, variants, flagKeys);
+		const shown = shownExperiments(planned.feed, variants, flagKeys, skip);
 		return { experiments: shown };
 	}
 	const records = (await decision).snapshot?.response?.flags;
@@ -2628,7 +2673,7 @@ async function viewOf(
 	const experiments: Record<string, PageVariant> = {};
 	for (const [key, record] of Object.entries(records)) {
 		const variant = record.metadata?.variant_key;
-		if (record.failed || typeof variant !== "string" || variant === "") continue;
+		if (record.failed || typeof variant !== "string" || variant === "" || skip?.has(key)) continue;
 		const payload = record.metadata?.payload;
 		experiments[key] = {
 			variant,
@@ -2948,6 +2993,91 @@ function previewedVariants(
 	return preview.control ? rest : { ...rest, [preview.flag]: preview.variant };
 }
 
+/** A page's variants without those of `skip`: slot experiments on other routes than the page's. */
+function withoutFlags(
+	variants: Readonly<Record<string, string>>,
+	skip: ReadonlySet<string> | undefined,
+): Readonly<Record<string, string>> {
+	if (!skip || skip.size === 0) return variants;
+	return Object.fromEntries(Object.entries(variants).filter(([key]) => !skip.has(key)));
+}
+
+/**
+ * The static assets' fetch a prerendered page is had from: the binding the
+ * build names (`SlotManifest.binding`, `ASSETS` unless it says), from
+ * `env`. Undefined where the Worker has none, said once: its pages are then
+ * the handler's.
+ */
+async function assetsFetch(
+	manifest: SlotManifest,
+	options: Pick<WorkerOptions, "env">,
+): Promise<typeof fetch | undefined> {
+	const name = manifest.binding ?? "ASSETS";
+	const bound = (options.env ?? (await workersEnv()))?.[name] as { fetch?: unknown } | undefined;
+	if (bound && typeof bound.fetch === "function") {
+		const call = bound.fetch as typeof fetch;
+		return ((input: RequestInfo | URL, init?: RequestInit) =>
+			call.call(bound, input, init)) as typeof fetch;
+	}
+	warnOnce(
+		`assets:${name}`,
+		`Plovent: the Worker has no static assets binding \`${name}\`, so its prerendered pages are not shown their slots' variants: give its assets the binding (\`"assets": { "binding": "${name}" }\` in its wrangler config).`,
+	);
+	return undefined;
+}
+
+/**
+ * A prerendered page's request as its static asset is asked for: without
+ * what makes it conditional, so the whole page is had to swap slots into,
+ * never a 304 the visitor's browser would answer with a page swapped for
+ * another value.
+ */
+function assetRequest(request: Request): Request {
+	const headers = new Headers(request.headers);
+	for (const name of ["if-none-match", "if-modified-since", "if-match", "if-range", "range"]) {
+		headers.delete(name);
+	}
+	return new Request(request.url, { method: request.method, headers, redirect: "manual" });
+}
+
+/**
+ * The page with its slots' fragments swapped in (`swapSlots`), and without
+ * the validators of the file it was built as, which name bytes it no longer
+ * is.
+ */
+function withSwaps(response: Response, shown: SlotSwaps): Response {
+	if (shown.swaps.length === 0) return response;
+	const own = new Response(response.body, response);
+	own.headers.delete("etag");
+	own.headers.delete("last-modified");
+	own.headers.delete("content-length");
+	return swapSlots(own, shown.swaps);
+}
+
+/**
+ * A prerendered page's slots, as `Server-Timing` names them: each swapped,
+ * or `slot_fragment_missing`, a variant made or changed since the build,
+ * which the page shows as the control, reporting no exposure; said once in
+ * words too.
+ */
+function slotsTiming(
+	shown: SlotSwaps,
+	manifest: SlotManifest | undefined,
+	path: string,
+): string | undefined {
+	for (const slot of shown.missing) {
+		warnOnce(
+			`fragment:${manifest?.build ?? ""}:${pagePath(path)}:${slot}`,
+			`Plovent: slot_fragment_missing: the variant of the slot \`${slot}\` shown on ${pagePath(path)} has no fragment in this build, made or changed since it was built: the page shows its control, and no exposure is reported. Build and deploy the site again to render it.`,
+		);
+	}
+	const parts = [
+		...shown.swaps.map((one) => `${one.slot} swapped`),
+		...shown.missing.map((slot) => `${slot} slot_fragment_missing`),
+	];
+	return parts.length === 0 ? undefined : parts.join(" ");
+}
+
 /**
  * Plovent around a Worker's own handler: the visitor and release set on the
  * request's span, a visitor's flags written into their page (a first
@@ -3118,8 +3248,18 @@ export async function handle(
 		}));
 		writes = true;
 	}
+	// The build's slots (B2, and A1's route map): the slot experiments the page's route cannot
+	// show left out of its view and vector, and a prerendered page shown its slots' variants.
+	const manifest = options.slots ?? undefined;
+	const path = new URL(request.url).pathname;
+	let skip: ReadonlySet<string> | undefined;
+	try {
+		if (manifest && planned?.feed) skip = offRouteFlags(planned.feed, manifest, path);
+	} catch {
+		// every experiment, then
+	}
 	let variants: Readonly<Record<string, string>> = {};
-	if (decision && flagsDone === "local") variants = (await decision).variants;
+	if (decision && flagsDone === "local") variants = withoutFlags((await decision).variants, skip);
 	if (preview) variants = previewedVariants(variants, preview);
 	const vector = variantVector(variants);
 	// Whether the handler read the visitor's own snapshot: their id and every flag of theirs, which
@@ -3133,8 +3273,8 @@ export async function handle(
 		},
 		// Anyone's shown these variants: reading it leaves the page keepable.
 		view: () =>
-			(view ??= viewOf(decision, planned, flagsDone, variants, settings?.flagKeys).then((had) =>
-				preview ? withPreview(had, preview) : had,
+			(view ??= viewOf(decision, planned, flagsDone, variants, settings?.flagKeys, skip).then(
+				(had) => (preview ? withPreview(had, preview) : had),
 			)),
 		variants,
 		vector,
@@ -3144,7 +3284,7 @@ export async function handle(
 	let cacheDone: string | undefined;
 	try {
 		if (vector && settings && settings.variantCache !== false && planned?.feed && !previewing) {
-			const within = withinVectorCap(planned.feed, settings.flagKeys);
+			const within = withinVectorCap(planned.feed, settings.flagKeys, skip);
 			cacheDone = within ? undefined : "over cap";
 			// Keyed by what the page could render of them too: a flag edit changing it is a page of its own.
 			if (within) {
@@ -3155,6 +3295,23 @@ export async function handle(
 	} catch {
 		// rendered, then
 	}
+	// A prerendered page with slots: had from the static assets, as the build wrote it, each slot
+	// shown the variant of the page's view by the fragment rendered for it.
+	let swapped: Promise<SlotSwaps> | undefined;
+	let fromAssets: typeof fetch | undefined;
+	try {
+		if (page && manifest && prerenderedPage(manifest, path)) {
+			fromAssets = await assetsFetch(manifest, options);
+			if (fromAssets) {
+				swapped = context
+					.view()
+					.then((shown) => slotSwaps(shown?.experiments ?? {}, manifest, path))
+					.catch(() => ({ swaps: [], missing: [] }));
+			}
+		}
+	} catch {
+		// the handler's page, then
+	}
 	let hit = false;
 	const rendering = (async () => {
 		const kept = cached ? await cached.match() : undefined;
@@ -3162,7 +3319,10 @@ export async function handle(
 			hit = true;
 			return kept;
 		}
-		const rendered = await next(context);
+		let rendered = fromAssets ? await fromAssets(assetRequest(request)) : await next(context);
+		if (swapped && rendered.status === 200 && isHtml(rendered)) {
+			rendered = withSwaps(rendered, await swapped);
+		}
 		if (cached && !theirs && storable(rendered)) {
 			inBackground(
 				keepWhole(cached, rendered.clone(), () => theirs),
@@ -3175,7 +3335,15 @@ export async function handle(
 	rendering.catch(() => {});
 	let flags: Promise<string | undefined> | undefined;
 	if (decision) {
-		flags = decision.then(({ snapshot }) => (snapshot ? bootstrapScript(snapshot) : undefined));
+		const shown = swapped;
+		flags = decision.then(async ({ snapshot }) => {
+			if (!snapshot) return undefined;
+			// The slots swapped into a prerendered page, which the browser renders them with.
+			const swaps = shown ? (await shown).swaps : [];
+			return bootstrapScript(
+				swaps.length > 0 ? { ...snapshot, slots: shownSlots(swaps) } : snapshot,
+			);
+		});
 	}
 	const served = await rendering;
 	let response = served;
@@ -3255,6 +3423,7 @@ export async function handle(
 					visitor: made ? "new" : cookieless ? "cookieless" : undefined,
 					variant: hit ? "hit" : cacheDone,
 					preview: previewDone,
+					slots: swapped ? slotsTiming(await swapped, manifest, path) : undefined,
 				});
 			}
 		}

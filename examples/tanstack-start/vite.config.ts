@@ -9,7 +9,10 @@ export default defineConfig({
 		// The deployment and the project's token are in .env; the banner links to this site's notice.
 		plovent({ capture: { consent: { banner: { privacyUrl: "/privacy" } } } }),
 		cloudflare({ viteEnvironment: { name: "ssr" } }),
-		tanstackStart(),
+		// The landing page is prerendered: Plovent's Worker shows it each visitor's slot variant.
+		tanstackStart({
+			pages: [{ path: "/landing", prerender: { enabled: true, crawlLinks: false } }],
+		}),
 		react(),
 	],
 });

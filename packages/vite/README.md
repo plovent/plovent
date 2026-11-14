@@ -501,6 +501,71 @@ export const Hero = defineSlot({
   `PLOVENT_SLOTS_FORCE=1`), when those variants show the control. A token
   that may not send it is a warning (`slots: { failOnError: true }` fails
   the build); `slots: false` leaves the catalogue out.
+- **The element.** A slot renders in `<plovent-slot data-slot="hero"
+  data-spec="…" style="display:contents">`, which takes no box: `data-spec`
+  is the spec hash of the value shown, empty for the code's own props with
+  no experiment's.
+- **The route map** (the catalogue's `routes`) goes to the site's Worker in
+  `plovent/slots.js`, a module of the server's own build
+  (`virtual:plovent/slot-data`, a chunk at that name, written whole once the
+  catalogue is made; `slotData()` of `virtual:plovent/server` imports it).
+  `@plovent/worker` leaves a slot experiment out of the view and variant
+  vector of a page whose route renders none of its slot, so a route is kept
+  as as many pages as its own experiments make, and the 16 a route may make
+  are counted by them. Every experiment that is no slot's stays as before,
+  and a slot the catalogue holds on no route is on every one. In
+  development, and for a build with no catalogue, there is none: every
+  experiment on every page.
+- **Prerendered pages** are built for no one, so the build renders each
+  slot's live variants into fragments as it prerenders them. As it starts,
+  it asks the deployment for them (`GET /v0/slots/{key}`, a token with
+  `experiment:read`, which `experiment:write` holds): every variant of a
+  slot experiment not ended that renders with the slot as deployed, and its
+  control. TanStack Start's prerender, run on a preview of the build, is
+  sent with the build's id (`x-plovent-prerender`), so `ploventRequest`
+  renders the page for no one with each variant beside the slot, in the
+  same place and context, in a `<template data-plovent-fragment="<spec
+  hash>">`; never for a request without it. Once the pages are written the
+  build takes the templates out (the page left as the browser hydrates it),
+  keeps them in `plovent/slots.js` by page, slot, spec hash and place (never
+  with the client's assets), and writes into the Worker's deploy config
+  (`dist/server/wrangler.json`) `assets.run_worker_first` for those pages
+  and an `assets.binding` (`ASSETS` unless it names its own). The Worker
+  then has such a page from its static assets, swaps in the fragment of the
+  visitor's variant, the control's too, and writes the same value into the
+  page's head (`window.__PLOVENT_BOOTSTRAP__.slots`).
+
+  ```ts
+  // vite.config.ts: a route TanStack Start prerenders
+  tanstackStart({ pages: [{ path: "/landing", prerender: { enabled: true } }] });
+  ```
+
+- **The hydration rule:** the bootstrap is the only source of a slot's
+  props in the browser. A slot whose page's view names no experiment of it
+  (a prerendered page's) renders with what the head says was swapped into
+  it, and reports that exposure; markup is never swapped without the head
+  saying so. A variant with no fragment, made or changed since the build or
+  refused by its schema there, is shown as the control and nothing is
+  written: no exposure (`Server-Timing` says `slot_fragment_missing`);
+  build and deploy again to render it.
+- **Not rendered on demand.** Rendering such a variant in the Worker was
+  measured: a renderer of the example's hero (React, `react-dom/server`,
+  its Zod schema) is 694 KB minified, 169 KB gzipped (Zod 443 KB,
+  `react-dom` 208 KB), and adds about 32 ms to a workerd isolate's start
+  and 26 ms to its first request, nothing to the next; a TanStack Start
+  Worker holds all of it already. Cheap enough, but not right: the fragment
+  would be rendered without the props the page gave the slot in place
+  (materialised only in the prerendered page) and outside the page's React
+  context (its router, its providers), so it would not be what the browser
+  hydrates.
+- **A fragment is rendered in the page's tree**, beside the slot, so a
+  `Default` that calls `useId` renders other ids in it than in place, and a
+  page swapped with it mismatches as it hydrates: give such a slot its ids
+  by prop. A slot within another's fragment renders none of its own.
+- **A route rendered only in the browser** (`ssr: false`, a navigation)
+  renders its slots there, from the page's view or the browser's flags, as
+  any slot hydrates: no fragment, no swap, and nothing shown until the
+  browser has the flags, as with `<Experiment>`.
 
 ## Consent and privacy
 

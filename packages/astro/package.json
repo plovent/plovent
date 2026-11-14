@@ -46,10 +46,16 @@
       "types": "./dist/slots.d.ts",
       "default": "./src/slots.ts"
     },
+    "./worker": {
+      "@plovent/source": "./src/worker.ts",
+      "types": "./dist/worker.d.ts",
+      "default": "./src/worker.ts"
+    },
     "./components/ConsentBanner.astro": "./components/ConsentBanner.astro",
     "./components/Exposure.astro": "./components/Exposure.astro",
     "./components/PrivacyChoices.astro": "./components/PrivacyChoices.astro",
     "./components/PrivacyNotice.astro": "./components/PrivacyNotice.astro",
+    "./components/Slot.astro": "./components/Slot.astro",
     "./client": {
       "types": "./client.d.ts"
     }
@@ -70,10 +76,15 @@
         "types": "./dist/slots.d.ts",
         "default": "./dist/slots.js"
       },
+      "./worker": {
+        "types": "./dist/worker.d.ts",
+        "default": "./dist/worker.js"
+      },
       "./components/ConsentBanner.astro": "./components/ConsentBanner.astro",
       "./components/Exposure.astro": "./components/Exposure.astro",
       "./components/PrivacyChoices.astro": "./components/PrivacyChoices.astro",
       "./components/PrivacyNotice.astro": "./components/PrivacyNotice.astro",
+      "./components/Slot.astro": "./components/Slot.astro",
       "./client": {
         "types": "./client.d.ts"
       },

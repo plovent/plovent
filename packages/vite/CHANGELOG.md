@@ -38,6 +38,14 @@ The first release.
   `$slot_spec_hash`; a production build writes `plovent/slots.json` (schemas, hashes, locked
   props, routes) under the server's output and sends it to `POST /v0/slots/catalogue`, failing
   in the deployment's words where it would strand live variants (`slots: { force }` overrides).
+- **Generative Slots on prerendered pages and the route map:** a slot renders in
+  `<plovent-slot data-slot data-spec>` (`display: contents`); a build asks the deployment for
+  its live slot variants, TanStack Start's prerender (and Astro's) renders each beside the slot
+  in a template, and the build takes them out into `plovent/slots.js` beside the Worker, with
+  the catalogue's route map, and runs the Worker first for those pages
+  (`assets.run_worker_first`, `assets.binding`). The browser renders a slot of a page whose view
+  names none of its experiments from what the head says the Worker swapped in
+  (`__PLOVENT_BOOTSTRAP__.slots`), and reports that exposure.
 - **Flags and experiments in React, from the page's view** (`@plovent/vite/react`):
   `PloventProvider`, `useVariant`, `<Experiment>` and loaders' `getVariant` read the variant the
   server rendered with, the same on the server and in the browser, so nothing flickers and

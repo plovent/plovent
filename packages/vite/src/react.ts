@@ -80,10 +80,19 @@ import {
 } from "./variants.ts";
 import {
 	defineSlotDefinition,
+	FRAGMENT_ATTRIBUTE,
 	resolveSlot,
+	SLOT_ELEMENT,
 	type SlotDefinition,
 	type SlotOptions,
+	shownSpec,
+	slotFragments,
+	slotView,
+	swappedSlot,
 } from "./slots.ts";
+
+/** Whether a slot renders in a variant's fragment: a slot within it renders none of its own. */
+const FragmentContext = createContext(false);
 
 export {
 	type SlotDefinition,
@@ -411,12 +420,21 @@ export function defineSlot<const K extends string, P extends object>(
 	const { Default, visible = false } = options;
 	function Slot(props: P): ReactNode {
 		const { snapshot, client, preview } = useContext(PloventContext);
-		const shown = resolveSlot(definition, snapshot, props);
-		const wrapper = useRef<HTMLDivElement>(null);
+		const inFragment = useContext(FragmentContext);
+		const direct = resolveSlot(definition, snapshot, props);
+		// A prerendered page's slot, built for no one: shown as the page's bootstrap says
+		// `@plovent/worker` swapped it, the one source of its props in the browser.
+		const swapped = useMemo(
+			() => (direct.state === "none" ? swappedSlot(definition.key) : undefined),
+			[direct.state],
+		);
+		const source = swapped ? slotView(swapped) : snapshot;
+		const shown = swapped ? resolveSlot(definition, source, props) : direct;
+		const wrapper = useRef<HTMLElement>(null);
 		const { flag, exposed, specHash } = shown;
 		useEffect(() => {
 			// Only what was shown, the control or a valid variant: a variant that could not be, never.
-			const decided = exposed && flag ? exposureOf(snapshot, flag) : undefined;
+			const decided = exposed && flag ? exposureOf(source, flag) : undefined;
 			if (!flag || !decided) return;
 			const expose = () =>
 				exposeVariant(flag, decided.record, {
@@ -440,13 +458,35 @@ export function defineSlot<const K extends string, P extends object>(
 				live = false;
 				stop?.();
 			};
-		}, [flag, exposed, specHash, snapshot, client, preview]);
+		}, [flag, exposed, specHash, source, client, preview]);
 		const content = createElement(Default as ComponentType<object>, shown.props);
-		if (!visible) return content;
+		// A page prerendered by the build: each live variant rendered beside the code's own props,
+		// in a template the build takes out as the variant's fragment. Never in the browser, nor in
+		// a fragment itself.
+		const fragments =
+			inFragment || (globalThis as { document?: unknown }).document !== undefined
+				? []
+				: slotFragments(definition, props);
 		return createElement(
-			"div",
-			{ ref: wrapper, style: { display: "contents" }, "data-plovent-slot": definition.key },
+			SLOT_ELEMENT,
+			{
+				ref: wrapper,
+				"data-slot": definition.key,
+				"data-spec": shownSpec(shown),
+				style: { display: "contents" },
+			},
 			content,
+			...fragments.map((fragment) =>
+				createElement(
+					"template",
+					{ key: fragment.spec, [FRAGMENT_ATTRIBUTE]: fragment.spec },
+					createElement(
+						FragmentContext.Provider,
+						{ value: true },
+						createElement(Default as ComponentType<object>, fragment.result.props),
+					),
+				),
+			),
 		);
 	}
 	Slot.displayName = `Slot(${definition.key})`;

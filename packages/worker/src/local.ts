@@ -172,13 +172,18 @@ function controlOf(feed: LocalFeed, flagKey: string, experimentId: number): stri
  * How many pages the experiments among `flagKeys` (all of the feed's where
  * none are named) can make a page into: each active flag with an experiment
  * that is not paused gives as many as its variants, and the pages are their
- * product, the control's one of them.
+ * product, the control's one of them. Those in `skip` (a route's slot
+ * experiments on other routes, `offRouteFlags`) make none.
  */
-export function pagesOf(feed: LocalFeed, flagKeys?: readonly string[]): number {
+export function pagesOf(
+	feed: LocalFeed,
+	flagKeys?: readonly string[],
+	skip?: ReadonlySet<string>,
+): number {
 	const named = flagKeys ? new Set(flagKeys) : undefined;
 	let pages = 1;
 	for (const flag of feed.flags) {
-		if (!flag.active || (named && !named.has(flag.key))) continue;
+		if (!flag.active || (named && !named.has(flag.key)) || skip?.has(flag.key)) continue;
 		const keys = new Set(
 			experimentRules(flag)
 				.filter((rule) => !rule.paused)
@@ -210,17 +215,19 @@ export interface ShownVariant {
  * rollout's miss, a holdout and a flag left to the browser are each shown
  * the control's page, as its cache key (`variantVector`) has them. What a
  * kept page is keyed by besides its variants (`viewDigest`), so a change to
- * any of it is a page of its own.
+ * any of it is a page of its own. Those in `skip` (slot experiments on other
+ * routes than the page's, `offRouteFlags`) are not shown.
  */
 export function shownExperiments(
 	feed: LocalFeed,
 	variants: Readonly<Record<string, string>>,
 	flagKeys?: readonly string[],
+	skip?: ReadonlySet<string>,
 ): Record<string, ShownVariant> {
 	const named = flagKeys ? new Set(flagKeys) : undefined;
 	const shown: Record<string, ShownVariant> = {};
 	for (const flag of feed.flags) {
-		if (!flag.active || (named && !named.has(flag.key))) continue;
+		if (!flag.active || (named && !named.has(flag.key)) || skip?.has(flag.key)) continue;
 		const rules = experimentRules(flag);
 		const running = rules.filter((rule) => !rule.paused);
 		const keys = new Set(running.flatMap((rule) => rule.variants.map((variant) => variant.key)));

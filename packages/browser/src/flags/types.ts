@@ -112,6 +112,18 @@ export interface FlagsBootstrap {
 	 */
 	readonly preview?: Readonly<Record<string, FlagRecord>> | undefined;
 	/**
+	 * Plovent's: the Generative Slots a prerendered page was shown a variant
+	 * of by `@plovent/worker`, which swapped the build's fragment for it into
+	 * the page (API.md §5.46), by slot: the experiment's flag, the variant and
+	 * its value. What the page's slots render with in the browser, so they
+	 * hydrate as the page was swapped; read by `@plovent/vite`, not here.
+	 */
+	readonly slots?:
+		| Readonly<
+				Record<string, { readonly flag: string; readonly variant: string; readonly value: FlagValue }>
+		  >
+		| undefined;
+	/**
 	 * `response` is not the whole answer: the server that wrote it left out the
 	 * flags that need what only `/flags` has (the stored person, a cohort, a
 	 * stored group), as `@plovent/worker` does where it decides a page's flags

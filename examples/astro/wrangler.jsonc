@@ -1,6 +1,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "plovent-example-astro",
+  // Astro's own Worker, with Plovent in front of the prerendered pages that render a slot: each
+  // visitor shown their variant of it.
+  "main": "@plovent/astro/worker",
   "compatibility_date": "2026-08-15",
   "compatibility_flags": ["nodejs_compat"],
   // Where Plovent's middleware puts the visitor's random ids, for Workers Issues.

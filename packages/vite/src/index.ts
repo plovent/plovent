@@ -18,5 +18,6 @@ export {
 	type SourcemapOptions,
 } from "./plugin.ts";
 export type { ReleaseOptions } from "./release.ts";
+export { finishSlotFragments } from "./slot-fragments.ts";
 
 export default plovent;

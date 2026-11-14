@@ -526,6 +526,45 @@ to be kept once whole.
   those of `bootstrap.flagKeys`, else every one in the feed, until a build
   says which flags each route reads.
 
+## Generative Slots
+
+A site's build says which routes render each of its slots, and renders each
+live slot variant of a prerendered page into a fragment (`@plovent/vite`'s
+README, "Generative Slots"); `slots` gives it `handle` (`SlotManifest`,
+`plovent/slots.js` beside the Worker, which `@plovent/vite/tanstack-start`
+and `@plovent/astro` pass on themselves):
+
+```ts
+handle(request, next, { ...options, slots: await slotData() });
+```
+
+- **The route map.** A slot experiment (one whose variants' values name a
+  slot, `{ slot, … }`) whose slot the catalogue routes only elsewhere is
+  left out of the page's view, its variants and vector, and the pages its
+  route is counted to make (`offRouteFlags`), so a route is kept as as many
+  pages as its own experiments make and `MAX_VARIANT_PAGES` counts those.
+  Routes are read as TanStack Start and Astro write them (`/posts/$id`,
+  `/blog/[slug]`, `/docs/$`, `[...rest]`, `*` every route); one written
+  otherwise is taken to be any page. Every experiment that is no slot's,
+  and a slot the catalogue does not route, is on every page, as without it.
+- **A prerendered page** with slots is had from the static assets (the
+  binding `slots.binding` names, `ASSETS` unless it says; the Worker runs
+  first for it), asked for whole (no `If-None-Match`), and each
+  `<plovent-slot data-slot>` is given the fragment the build rendered for
+  the spec hash of the value the page's view shows (`slotSwaps`, the
+  control's too), place by place, its `data-spec` set (`swapSlots`,
+  `HTMLRewriter`), and its `ETag` and `Last-Modified` dropped. The same
+  value goes into the page's head, `window.__PLOVENT_BOOTSTRAP__.slots`
+  (`{ [slot]: { flag, variant, value } }`), which the browser renders the
+  slot with, so markup is never swapped without its props. A variant with no
+  fragment (made or changed since the build, or refused by its schema
+  there) is shown as built, the control, nothing is written and no exposure
+  reported: `Server-Timing` says `slots hero slot_fragment_missing` (and
+  `slots hero swapped` for one swapped), said once in words too. A page so
+  served is kept by its variants as any page, where its headers let a
+  shared cache keep it (`s-maxage`; the static assets' own `max-age=0` keeps
+  none), its view's digest covering each value, so each fragment.
+
 ## A preview link's page
 
 A preview link (`POST /v0/flags/{key}/preview`, the MCP server's

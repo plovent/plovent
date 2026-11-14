@@ -353,3 +353,57 @@ export async function deployedSlotCount(deployment: Deployment): Promise<number 
 		return undefined;
 	}
 }
+
+/** A live slot variant, as a build renders a prerendered page's fragment for it. */
+export interface LiveSlotVariant {
+	readonly slot: string;
+	readonly flag: string;
+	readonly variant: string;
+	readonly value: unknown;
+}
+
+/** A slot experiment's control's variant key: always `control`, the baseline (API.md §5.52). */
+const SLOT_CONTROL = "control";
+
+/**
+ * The project's live slot variants, by slot (`GET /v0/slots`, then
+ * `GET /v0/slots/{key}` for each slot with any, `experiment:read`, which a
+ * token with `experiment:write` holds): every variant of a slot experiment
+ * not ended (a draft's, a running and a paused one's) that renders with the
+ * slot as deployed, and its experiment's control, `{ slot }`, once a flag.
+ * What a build renders a prerendered page's slots with, ahead of any
+ * visitor; and how many slots the deployment's catalogue holds. Throws
+ * where the deployment cannot be asked.
+ */
+export async function liveSlotVariants(
+	deployment: Deployment,
+): Promise<{ variants: Record<string, LiveSlotVariant[]>; deployed: number }> {
+	const listed = await call(deployment, "GET", SLOTS);
+	if (listed.status !== 200) throw refused("GET", SLOTS, listed);
+	const slots = Array.isArray(listed.json.slots) ? (listed.json.slots as unknown[]) : [];
+	const live: Record<string, LiveSlotVariant[]> = {};
+	for (const entry of slots) {
+		const { key, live_variants: count } = (entry ?? {}) as {
+			key?: unknown;
+			live_variants?: unknown;
+		};
+		if (typeof key !== "string" || !(typeof count === "number" && count > 0)) continue;
+		const path = `${SLOTS}/${encodeURIComponent(key)}`;
+		const answer = await call(deployment, "GET", path);
+		if (answer.status !== 200) throw refused("GET", path, answer);
+		const variants = Array.isArray(answer.json.variants) ? (answer.json.variants as unknown[]) : [];
+		const found: LiveSlotVariant[] = [];
+		const flags = new Set<string>();
+		for (const one of variants) {
+			const { flag, variant, value, renders } = (one ?? {}) as Record<string, unknown>;
+			if (typeof flag !== "string" || typeof variant !== "string" || renders === false) continue;
+			found.push({ slot: key, flag, variant, value });
+			flags.add(flag);
+		}
+		for (const flag of flags) {
+			found.push({ slot: key, flag, variant: SLOT_CONTROL, value: { slot: key } });
+		}
+		if (found.length > 0) live[key] = found;
+	}
+	return { variants: live, deployed: slots.length };
+}

@@ -108,6 +108,21 @@ declare module "virtual:plovent/server" {
 	 */
 	const config: WorkerOptions | null;
 	export default config;
+	/**
+	 * The project's live slot variants, by slot, as the build had them from
+	 * the deployment: what the build's own prerender renders each slot's
+	 * fragments with. Null where it had none.
+	 */
+	export const prerenderSlots: Readonly<
+		Record<string, ReadonlyArray<{ flag: string; variant: string; value: unknown }>>
+	> | null;
+	/**
+	 * The build's slot data for `@plovent/worker` (`SlotManifest`, from
+	 * `plovent/slots.js` beside the Worker): the catalogue's route map and
+	 * the prerendered pages' slot fragments. Null in development, and where
+	 * the build wrote none.
+	 */
+	export function slotData(): Promise<unknown>;
 }
 
 interface ImportMetaEnv {

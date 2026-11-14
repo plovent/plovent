@@ -16,9 +16,9 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { handleApi, MemoryTokenStore } from "@plovent/api";
-import { memoryIssueStore, type SymbolBucket } from "@plovent/error-tracking";
 // Borrowed by path: the plugin itself never needs the flags object.
 import { MemoryFlagStore } from "../../../flags/src/index.ts";
+import { memoryIssueStore, type SymbolBucket } from "@plovent/error-tracking";
 
 const ADMIN = "admin-secret-for-the-plugin-tests";
 
@@ -151,7 +151,49 @@ export const LOCAL_FEED = {
 	hasFeatureFlags: true,
 };
 
-export async function startDeployment(): Promise<TestDeployment> {
+/**
+ * What a deployment's slots answer, where a test gives them: the catalogue's
+ * slots as `GET /v0/slots` lists them, and each slot's variants as
+ * `GET /v0/slots/{key}` gives them (API.md §5.52). A catalogue sent is kept
+ * (`POST /v0/slots/catalogue`), as the API keeps one it takes.
+ */
+export interface TestSlots {
+	readonly slots: ReadonlyArray<{ key: string; live_variants: number }>;
+	readonly variants: Readonly<
+		Record<
+			string,
+			ReadonlyArray<{ flag: string; variant: string; value: unknown; renders?: boolean }>
+		>
+	>;
+}
+
+export interface DeploymentOptions {
+	/** The local flags feed `/v0/flags/local` gives: `LOCAL_FEED` unless said. */
+	readonly feed?: unknown;
+	/** The project's slots and their live variants. */
+	readonly slots?: TestSlots;
+}
+
+/** What the stand-in answers of slots: undefined for a path that is not theirs. */
+function slotsAnswer(path: string, method: string, slots: TestSlots): Response | undefined {
+	if (method === "POST" && path === "/v0/slots/catalogue") {
+		return Response.json({
+			catalogue: { slots: slots.slots.length },
+			migrated: [],
+			forced: [],
+		});
+	}
+	if (method !== "GET") return undefined;
+	if (path === "/v0/slots")
+		return Response.json({ catalogue: null, slots: slots.slots, routes: {} });
+	const key = /^\/v0\/slots\/([^/]+)$/u.exec(path)?.[1];
+	if (key === undefined) return undefined;
+	const slot = decodeURIComponent(key);
+	const variants = (slots.variants[slot] ?? []).map((one) => ({ renders: true, ...one }));
+	return Response.json({ key: slot, live_variants: variants.length, variants });
+}
+
+export async function startDeployment(options: DeploymentOptions = {}): Promise<TestDeployment> {
 	const issues = memoryIssueStore();
 	const tokens = new MemoryTokenStore();
 	const flags = new MemoryFlagStore();
@@ -174,12 +216,18 @@ export async function startDeployment(): Promise<TestDeployment> {
 				headers,
 				...(req.method === "GET" || req.method === "HEAD" ? {} : { body }),
 			});
-			const response =
-				url.pathname === "/posthog/flags/"
+			const slotted = options.slots
+				? slotsAnswer(url.pathname, req.method ?? "GET", options.slots)
+				: undefined;
+			const response = slotted
+				? slotted
+				: url.pathname === "/posthog/flags/"
 					? flagsAnswer(await request.json().catch(() => ({})))
 					: url.pathname === "/v0/flags/local"
 						? request.headers.get("authorization") === `Bearer ${FLAGS_TOKEN}`
-							? Response.json(LOCAL_FEED, { headers: { etag: `W/"${FEED_VERSION}"` } })
+							? Response.json(options.feed ?? LOCAL_FEED, {
+									headers: { etag: `W/"${FEED_VERSION}"` },
+								})
 							: Response.json({ error: "forbidden" }, { status: 403 })
 						: await handleApi(
 								request,

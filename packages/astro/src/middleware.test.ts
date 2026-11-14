@@ -6,6 +6,7 @@
  */
 
 import type { APIContext, MiddlewareNext } from "astro";
+import { prerenderVariants, setPrerenderSlots } from "@plovent/vite/slots";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const snapshot = {
@@ -60,6 +61,10 @@ const handled: Request[] = [];
 
 vi.mock("virtual:plovent/server", () => ({
 	default: { projectToken: "phc_test", host: "https://plovent.example.com" },
+	prerenderSlots: {
+		heading: [{ flag: "heading-test", variant: "plain", value: { slot: "heading" } }],
+	},
+	slotData: async () => null,
 }));
 vi.mock("@plovent/vite/snapshot", () => ({
 	pageSnapshot: (_page: unknown, request: Request) => {
@@ -84,6 +89,7 @@ vi.mock("@plovent/vite/snapshot", () => ({
 	},
 }));
 vi.mock("@plovent/worker", () => ({
+	readSlotManifest: (value: unknown) => value ?? undefined,
 	handle: async (request: Request, next: () => Promise<Response>) => {
 		handled.push(request);
 		return next();
@@ -179,5 +185,15 @@ describe("Astro.locals.plovent", () => {
 		]);
 		expect(read).toEqual([{ variant: undefined, payload: undefined }, null, null]);
 		expect([...asked, ...viewed, ...handled]).toEqual([]);
+		// Built with each slot's live variants beside the page, for the build to take out (B2).
+		expect(prerenderVariants("heading")).toEqual([
+			{ flag: "heading-test", variant: "plain", value: { slot: "heading" } },
+		]);
+	});
+
+	it("renders no slot variant beside a page rendered on demand", async () => {
+		setPrerenderSlots(undefined);
+		await render(false, async (plovent) => [await plovent.view()]);
+		expect(prerenderVariants("heading")).toBeUndefined();
 	});
 });

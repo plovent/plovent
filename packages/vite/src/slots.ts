@@ -33,6 +33,7 @@
 
 import { sha256Hex } from "./sha256.ts";
 import {
+	headSnapshot,
 	type LiteralKey,
 	type PloventSource,
 	isView,
@@ -339,3 +340,125 @@ export function resolveSlot<P extends object>(
 
 const touchesLocked = (props: Record<string, unknown>, locked: readonly string[]) =>
 	locked.some((key) => Object.hasOwn(props, key));
+
+/**
+ * The element a slot is rendered in (B2): `<plovent-slot data-slot="key"
+ * data-spec="hash">`, `display: contents`, so it takes no box and changes no
+ * layout. `data-spec` is the spec hash of the value shown, the control's or
+ * a variant's, empty where the page shows the code's own props with no
+ * experiment's (a prerendered page, a variant that could not be shown).
+ * `@plovent/worker` swaps a prerendered page's slot variant into it.
+ */
+export const SLOT_ELEMENT = "plovent-slot";
+
+/** The attribute of a `<template>` holding a slot variant rendered as a prerendered page is built: its spec hash. */
+export const FRAGMENT_ATTRIBUTE = "data-plovent-fragment";
+
+/** A slot's control's value, as its experiment's flag gives it: `{ slot }`, the code's own props. */
+export const controlValue = (key: string): { slot: string } => ({ slot: key });
+
+/** What a slot's element says it shows: the spec hash of the value shown, empty for the code's own props alone. */
+export const shownSpec = (result: Pick<SlotResult<unknown>, "exposed" | "specHash">): string =>
+	result.exposed && result.specHash ? result.specHash : "";
+
+/** A slot variant a build renders for a prerendered page: its experiment's flag, the variant and its value. */
+export interface PrerenderVariant {
+	readonly flag: string;
+	readonly variant: string;
+	readonly value: unknown;
+}
+
+/**
+ * Where a prerendering server holds the live variants of each slot, by
+ * slot (`Symbol.for`, read by any copy of this package): set only while a
+ * build prerenders its pages, as `@plovent/vite/tanstack-start` and
+ * `@plovent/astro` do for a request the build makes, never for a visitor's.
+ */
+export const PRERENDER_SLOTS = Symbol.for("plovent.slots.prerender");
+
+/** The live variants a prerendering server renders `key`'s slot with; undefined where none is prerendering. */
+export function prerenderVariants(key: string): readonly PrerenderVariant[] | undefined {
+	const held = (globalThis as Record<symbol, unknown>)[PRERENDER_SLOTS];
+	if (!isObject(held) || !Object.hasOwn(held, key)) return undefined;
+	const variants = held[key];
+	return Array.isArray(variants) ? (variants as PrerenderVariant[]) : undefined;
+}
+
+/** Sets, or with undefined clears, the variants a prerendering server renders each slot with. */
+export function setPrerenderSlots(
+	slots: Readonly<Record<string, readonly PrerenderVariant[]>> | undefined,
+): void {
+	const holder = globalThis as Record<symbol, unknown>;
+	if (slots) holder[PRERENDER_SLOTS] = slots;
+	else delete holder[PRERENDER_SLOTS];
+}
+
+/** A view showing one slot variant: what a variant's fragment is rendered from, and a swapped slot hydrates from. */
+export const slotView = (shown: PrerenderVariant): PloventSource => ({
+	experiments: { [shown.flag]: { variant: shown.variant, value: shown.value as never } },
+});
+
+/**
+ * The slot `key` as the page's bootstrap says `@plovent/worker` swapped it
+ * into a prerendered page (`window.__PLOVENT_BOOTSTRAP__.slots`): the one
+ * source of its props in the browser where the page was built for no one.
+ * Undefined on a server, and where it was not swapped.
+ */
+export function swappedSlot(key: string): PrerenderVariant | undefined {
+	const slots = (headSnapshot() as { slots?: unknown } | undefined)?.slots;
+	if (!isObject(slots) || !Object.hasOwn(slots, key)) return undefined;
+	const shown = slots[key];
+	if (!isObject(shown) || typeof shown.flag !== "string" || typeof shown.variant !== "string")
+		return undefined;
+	return { flag: shown.flag, variant: shown.variant, value: shown.value };
+}
+
+/**
+ * The slot as the page shows it (`resolveSlot`), from its source, and where
+ * that names no experiment of the slot (a prerendered page, built for no
+ * one), from what the page's bootstrap says was swapped into it: so the
+ * browser renders a swapped slot with the props its markup was rendered
+ * with, and reports its exposure.
+ */
+export function resolvePageSlot<P extends object>(
+	definition: SlotDefinition<P>,
+	source: PloventSource | null | undefined,
+	props: P,
+): SlotResult<P> {
+	const shown = resolveSlot(definition, source, props);
+	if (shown.state !== "none") return shown;
+	const swapped = swappedSlot(definition.key);
+	return swapped ? resolveSlot(definition, slotView(swapped), props) : shown;
+}
+
+/** A slot variant's fragment, as a prerendering server renders it: its spec hash, and the slot as it shows. */
+export interface SlotFragment<P> {
+	readonly spec: string;
+	readonly shown: PrerenderVariant;
+	readonly result: SlotResult<P>;
+}
+
+/**
+ * The fragments a prerendering server renders for `definition`'s slot,
+ * beside the code's own props: one for each live variant (the control's
+ * too) that is the deployed slot's and passes its schema, by its spec hash;
+ * none for one that does not, which the page then shows as the control.
+ * Empty where none is prerendering.
+ */
+export function slotFragments<P extends object>(
+	definition: SlotDefinition<P>,
+	props: P,
+): SlotFragment<P>[] {
+	const variants = prerenderVariants(definition.key);
+	if (!variants) return [];
+	const seen = new Set<string>();
+	const fragments: SlotFragment<P>[] = [];
+	for (const shown of variants) {
+		const result = resolveSlot(definition, slotView(shown), props);
+		// Shown, the control or a variant: one that could not be has no spec hash, and no fragment.
+		if (!result.specHash || seen.has(result.specHash)) continue;
+		seen.add(result.specHash);
+		fragments.push({ spec: result.specHash, shown, result });
+	}
+	return fragments;
+}

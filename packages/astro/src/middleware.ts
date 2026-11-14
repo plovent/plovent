@@ -20,9 +20,22 @@
  * and a page that reads it is theirs, never kept. Had the first time a
  * page asks, so a page that reads no flag waits for nothing; none on a
  * prerendered page, whose flags give no variant.
+ *
+ * Generative Slots (B2): `handle` is given the build's slot data, so a
+ * page's view and variant vector hold only the slot experiments its route
+ * can show. A prerendered page is built with each slot's live variants
+ * rendered beside it (`<Slot>`), which the build takes out as fragments;
+ * it is then served through `@plovent/astro/worker`, which swaps a
+ * visitor's variant into it, as Astro serves it without this middleware.
  */
 
-import { resolveSlot, type SlotDefinition, type SlotResult } from "@plovent/vite/slots";
+import {
+	type PrerenderVariant,
+	resolveSlot,
+	setPrerenderSlots,
+	type SlotDefinition,
+	type SlotResult,
+} from "@plovent/vite/slots";
 import { pageSnapshot } from "@plovent/vite/snapshot";
 import {
 	type FlagKey,
@@ -34,9 +47,9 @@ import {
 	variantOf,
 	type VariantResult,
 } from "@plovent/vite/variants";
-import { handle } from "@plovent/worker";
+import { handle, readSlotManifest, type SlotManifest } from "@plovent/worker";
 import type { MiddlewareHandler } from "astro";
-import config from "virtual:plovent/server";
+import config, { prerenderSlots, slotData } from "virtual:plovent/server";
 
 /** `Astro.locals.plovent`: the page's view, an experiment's variant in it, and the visitor's own snapshot. */
 export interface PloventLocals {
@@ -82,20 +95,33 @@ export function ploventLocals(source: PloventRequestContext | undefined): Ploven
 	};
 }
 
-export const onRequest: MiddlewareHandler = (context, next) => {
+let manifest: Promise<SlotManifest | undefined> | undefined;
+
+/** The build's slot data, had once an isolate; undefined where the build wrote none. */
+export function slotManifest(): Promise<SlotManifest | undefined> {
+	manifest ??= slotData().then(readSlotManifest, () => undefined);
+	return manifest;
+}
+
+export const onRequest: MiddlewareHandler = async (context, next) => {
 	// Typed for sites by `@plovent/astro/client`, which this package's own build does not read.
 	const locals = context.locals as { plovent?: PloventLocals };
 	if (!config || context.isPrerendered) {
+		// The build's own prerender: each slot's live variants rendered beside the page (`<Slot>`).
+		if (context.isPrerendered && prerenderSlots) {
+			setPrerenderSlots(prerenderSlots as Record<string, PrerenderVariant[]>);
+		}
 		locals.plovent = ploventLocals(undefined);
 		return next();
 	}
 	const serving = config;
+	const slots = await slotManifest();
 	return handle(
 		context.request,
 		(page?: unknown) => {
 			locals.plovent = ploventLocals(pageSnapshot(page, context.request, serving));
 			return next();
 		},
-		serving,
+		slots ? { ...serving, slots } : serving,
 	);
 };

@@ -14142,8 +14142,24 @@ browser-seconds (15 with the control's renders reused): about 1,400
 proposals a month free, then $0.000625 each (`bench/src/bill.ts`'s
 `proposalUse`).
 
-- **Not yet**: the site's Worker keeping a route's view to the experiments
-  the catalogue says it renders (A1's manifest); regions (one payload a
+**On the site** (B2, `@plovent/vite`'s and `@plovent/worker`'s READMEs).
+A slot renders in `<plovent-slot data-slot data-spec>`. The site's build
+reads the slot's live variants here (`GET /v0/slots/{key}`, as above) as
+it starts and, where it prerenders a page with a slot, renders each beside
+it, the control too, into fragments kept beside its Worker
+(`plovent/slots.js`, with the catalogue's route map), never with its
+client's assets. The Worker has such a page from the static assets and
+swaps in the fragment of the variant the visitor's page shows, writing the
+same flag, variant and value into the page's bootstrap
+(`window.__PLOVENT_BOOTSTRAP__.slots`), the only source of a slot's props
+in the browser. A variant with no fragment (made or changed since the
+build) shows the control and reports no exposure (`slot_fragment_missing`
+in `Server-Timing`). By the route map, a page's view and variant vector
+hold only the slot experiments whose slot its route renders.
+
+- **Not yet**: rendering a variant made since the build on demand in the
+  Worker (measured: cheap, but without the page's props for the slot and
+  its context it would not hydrate as rendered); regions (one payload a
   region, nested slots each a slot of its own, within the same 8 KB); tier
   2, a variant in code by a pull request, its CI running the same gates;
   the vision check's model; assets (B5); graduation (B8).

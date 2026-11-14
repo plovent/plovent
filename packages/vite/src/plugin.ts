@@ -51,6 +51,8 @@ import {
 	type Deployment,
 	DeploymentError,
 	deployedSlotCount,
+	type LiveSlotVariant,
+	liveSlotVariants,
 	resolveRelease,
 	type SymbolSet,
 	uploadSlotCatalogue,
@@ -81,10 +83,12 @@ import {
 	RELEASE_ID,
 	releaseModule,
 	SERVER_ID,
+	SLOT_DATA_ID,
 	serverClientModule,
 	serverModule,
 } from "./client-module.ts";
 import { type Env, ploventEnv, proxySecretSet } from "./env.ts";
+import { PRERENDER_HEADER } from "./prerender.ts";
 import { type ReleaseInfo, type ReleaseOptions, releaseInfo } from "./release.ts";
 import {
 	buildCatalogue,
@@ -97,6 +101,14 @@ import {
 	SLOT_SOURCE,
 	scanSlots,
 } from "./slot-catalogue.ts";
+import {
+	finishSlotFragments,
+	pendingSlots,
+	SLOT_DATA_FILE,
+	type SlotData,
+	slotDataModule,
+	writeSlotData,
+} from "./slot-fragments.ts";
 import { COMPRESSES, encodeSourceAndMap, MAX_SOURCE_AND_MAP_BYTES } from "./symbol-data.ts";
 
 /**
@@ -377,7 +389,15 @@ const PLACEHOLDER = "/*plovent-chunk-id-snippet*/";
 /** Vite's own test for a stylesheet's module id, `CSS_LANGS_RE`. */
 const CSS_ID = /\.(?:css|less|sass|scss|styl|stylus|pcss|postcss|sss)(?:$|\?)/u;
 /** The modules the plugin serves, by their ids. */
-const VIRTUAL = new Set([CLIENT_ID, RELEASE_ID, BOOTSTRAP_ID, SERVER_ID, CONSENT_ID, PRIVACY_ID]);
+const VIRTUAL = new Set([
+	CLIENT_ID,
+	RELEASE_ID,
+	BOOTSTRAP_ID,
+	SERVER_ID,
+	CONSENT_ID,
+	PRIVACY_ID,
+	SLOT_DATA_ID,
+]);
 /** Those that import the browser library, resolved from this package. */
 const OWN = new Set([`\0${CLIENT_ID}`, `\0${CONSENT_ID}`, `\0${PRIVACY_ID}`]);
 /** What has been said once in this process: one note however many builds run in it. */
@@ -467,6 +487,23 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 	const slotRoutes = new Map<string, Set<string>>();
 	/** Where the server environments write, by name: the catalogue goes in the server's own (`serverOutDir`). */
 	const serverOutDirs: Array<{ name: string; dir: string }> = [];
+	/** Where the client's build writes, which the framework writes its prerendered pages under. */
+	let clientOutDir: string | undefined;
+	/**
+	 * The project's live slot variants, by slot, had once a build from the
+	 * deployment as it starts, and how many slots it holds; or why they could
+	 * not be had, said once the build knows it has slots.
+	 */
+	let liveVariants:
+		| Promise<
+				{ variants: Record<string, LiveSlotVariant[]>; deployed: number } | { error: string } | null
+		  >
+		| undefined;
+	/** The live variants as a prerender renders them, where they were had: none where the deployment had none. */
+	const prerenderVariants = async (): Promise<Record<string, LiveSlotVariant[]> | null> => {
+		const had = await (liveVariants ?? Promise.resolve(null));
+		return had && "variants" in had && Object.keys(had.variants).length > 0 ? had.variants : null;
+	};
 	let alias: unknown = [];
 	/** Whether the whole app is built by Vite's builder, whose `buildApp` ends it. */
 	let builderMode = false;
@@ -686,16 +723,24 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 		if (built.errors.length > 0) throw new Error(built.errors.join("\n"));
 		for (const warning of built.warnings) logger.warn(warning);
 		const { catalogue: made } = built;
+		const server = serverOutDir(serverOutDirs);
 		if (made.slots.length > 0) {
 			// Under the server's output, which no one is served; a static site's beside its own.
-			const server = serverOutDir(serverOutDirs);
 			const file = server ? catalogueFile(server) : resolve(root, ".plovent", "slots.json");
 			await mkdir(dirname(file), { recursive: true });
 			await writeFile(file, `${JSON.stringify(made, null, "\t")}\n`);
 		}
+		if (server) await slotData(server, made);
 		if (!target) return;
 		// A site with no slot is asked of only where the deployment holds some: its last one removed.
-		if (made.slots.length === 0 && !((await deployedSlotCount(target)) ?? 0)) return;
+		const had = await (liveVariants ?? Promise.resolve(null));
+		// The listing had as the build started, where it was: asked again only where it was not.
+		const deployed = had
+			? "deployed" in had
+				? had.deployed
+				: undefined
+			: await deployedSlotCount(target);
+		if (made.slots.length === 0 && !(deployed ?? 0)) return;
 		const force = slotOptions.force === true || env.PLOVENT_SLOTS_FORCE === "1";
 		try {
 			const kept = await uploadSlotCatalogue(target, made, force);
@@ -715,6 +760,49 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			if (slotOptions.failOnError || !(error instanceof DeploymentError))
 				throw new Error(message, { cause: error });
 			logger.warn(message);
+		}
+	};
+
+	/**
+	 * The Worker's slot data (`plovent/slots.js`), where the server's build
+	 * made its module: the catalogue's route map, and, once the framework has
+	 * prerendered its pages with the live variants, their fragments
+	 * (`finishSlotFragments`), handed on in `pendingSlots`.
+	 */
+	const slotData = async (
+		server: string,
+		made: { slots: Array<{ key: string }>; routes: Record<string, string[]> },
+	) => {
+		const data: SlotData = {
+			format: 1,
+			build: buildId,
+			slots: made.slots.map((slot) => slot.key),
+			routes: made.routes,
+			pages: {},
+			html: [],
+		};
+		try {
+			await readFile(join(server, SLOT_DATA_FILE));
+		} catch {
+			return; // no module of the Worker's to write
+		}
+		await writeSlotData(server, data);
+		const had = await (liveVariants ?? Promise.resolve(null));
+		if (had && "error" in had && made.slots.length > 0) {
+			warnOnce(
+				"slot-variants",
+				`Plovent: the live slot variants could not be had (${had.error}), so prerendered pages show each slot's control: a token with experiment:read (PLOVENT_API_TOKEN) lets the build render their fragments.`,
+			);
+		}
+		const prerender = await prerenderVariants();
+		if (clientOutDir && prerender) {
+			pendingSlots.set(root, {
+				clientDir: clientOutDir,
+				serverDir: server,
+				data,
+				warn: (message) => logger.warn(message),
+				info: (message) => logger.info(message),
+			});
 		}
 	};
 
@@ -740,6 +828,20 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 		configResolved(config) {
 			root = config.root;
 			logger = config.logger;
+			// The live slot variants a prerendered page renders fragments of, asked once as the build
+			// starts: a deployment that cannot be asked leaves its pages with their controls alone.
+			const preview = (config as { isPreview?: boolean }).isPreview === true;
+			if (command === "build" && !preview && slotOptions && !liveVariants) {
+				const origin = host();
+				const token = sourcemapOptions?.apiToken ?? env.PLOVENT_API_TOKEN;
+				const project = options.project ?? env.PLOVENT_PROJECT;
+				liveVariants =
+					origin && token
+						? liveSlotVariants({ host: origin, token, ...(project ? { project } : {}) }).catch(
+								(error: unknown) => ({ error: (error as Error).message }),
+							)
+						: Promise.resolve(null);
+			}
 			alias = config.resolve?.alias ?? [];
 			builderMode = (config as { builder?: unknown }).builder !== undefined;
 			// Capture at /_p with no binding needs the Worker's proxy secret, which only
@@ -863,8 +965,18 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 					isClient(this.environment),
 				);
 			}
-			if (id === `\0${SERVER_ID}`)
-				return serverModule(isClient(this.environment) ? null : serverConfig());
+			if (id === `\0${SERVER_ID}`) {
+				if (isClient(this.environment)) return serverModule(null);
+				const built = command === "build" && slotOptions !== undefined;
+				const config = serverConfig();
+				if (!built || !liveVariants) return serverModule(config, { prerender: null, data: built });
+				// The live slot variants, asked as the build started: what its prerender renders.
+				return prerenderVariants().then((prerender) =>
+					serverModule(config, { prerender, data: true }),
+				);
+			}
+			// The Worker's slot data: written whole once the build has its catalogue and pages.
+			if (id === `\0${SLOT_DATA_ID}`) return slotDataModule(null);
 			if (id !== `\0${CLIENT_ID}`) return null;
 			if (!isClient(this.environment)) return serverClientModule();
 			if (pageviews === "beacon")
@@ -884,6 +996,23 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 				return inertClientModule();
 			}
 			return browserClientModule(clientConfig(origin, token));
+		},
+
+		configurePreviewServer(server) {
+			// TanStack Start's prerender, run on a preview of the build just made: its requests carry
+			// the build's id, so the site's server renders each slot's live variants beside the page
+			// (`PRERENDER_HEADER`), and the fragments are taken out once it has written the pages.
+			const pending = pendingSlots.get(root);
+			if (!pending || process.env.TSS_PRERENDERING !== "true") return;
+			server.middlewares.use((request, _response, next) => {
+				request.headers[PRERENDER_HEADER] = pending.data.build;
+				next();
+			});
+			const close = server.close.bind(server);
+			server.close = async () => {
+				await close();
+				await finishSlotFragments(root);
+			};
 		},
 
 		onLog(_level, log) {
@@ -966,7 +1095,14 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 		},
 
 		async buildStart() {
-			if (!isClient(this.environment)) return;
+			if (!isClient(this.environment)) {
+				// The Worker's slot data, a module of its own at a name of its own, which the build
+				// writes whole once it knows the catalogue and the prerendered pages.
+				if (command === "build" && slotOptions && serverOptions) {
+					this.emitFile({ type: "chunk", id: SLOT_DATA_ID, fileName: SLOT_DATA_FILE });
+				}
+				return;
+			}
 			// Whether the site's privacy notice names who runs it: asked as an uploading build
 			// starts, which talks to the deployment anyway, and said as it ends.
 			const token = options.projectToken ?? env.PLOVENT_PROJECT_TOKEN;
@@ -1070,6 +1206,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			const outDir = environment?.config?.build?.outDir;
 			if (outDir && environment && !isClient(environment))
 				serverOutDirs.push({ name: environment.name ?? "", dir: resolve(root, outDir) });
+			if (outDir && environment && isClient(environment)) clientOutDir = resolve(root, outDir);
 			const files = new Set(
 				[...slotsFound].filter(([, found]) => found.length > 0).map(([file]) => file),
 			);

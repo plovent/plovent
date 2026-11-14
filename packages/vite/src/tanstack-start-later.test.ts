@@ -11,10 +11,13 @@ const handled: Array<Record<string, unknown>> = [];
 
 vi.mock("virtual:plovent/server", () => ({
 	default: { projectToken: "phc_test", host: "https://plovent.example.com" },
+	prerenderSlots: null,
+	slotData: async () => null,
 }));
 // As 1.169's `@tanstack/react-start/server`: other exports, and not that one.
 vi.mock("@tanstack/react-start/server", () => ({ createStartHandler: () => undefined }));
 vi.mock("@plovent/worker", () => ({
+	readSlotManifest: (value: unknown) => value ?? undefined,
 	handle: async (
 		_request: Request,
 		next: () => Promise<Response>,

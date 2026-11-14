@@ -1,0 +1,77 @@
+---
+/**
+ * A Generative Slot on an Astro page (`defineSlot` of `@plovent/astro/slots`),
+ * rendered in its `<plovent-slot>` element with its exposure: the code's own
+ * props, the control's, or a slot experiment's variant of them, from the
+ * page's view (`Astro.locals.plovent.slot`). Its content is a function of
+ * the props shown, so it can be rendered with any variant's:
+ *
+ * ```astro
+ * <Slot of={hero} props={{ headline: "Ship faster", cta: "Start free" }}>
+ *   {(props) => <Hero {...props} client:load />}
+ * </Slot>
+ * ```
+ *
+ * On a page rendered on demand, the visitor's variant is rendered in place.
+ * On a prerendered page, built for no one, the code's own props are, and
+ * while the build prerenders it each live variant of the slot is rendered
+ * beside them, in a template the build takes out as that variant's
+ * fragment: for an island, its `<astro-island>` with the variant's props
+ * serialised on it. `@plovent/astro/worker` swaps the visitor's variant's
+ * fragment into the element, and its exposure with it. The scripts Astro
+ * writes once a page ahead of what needs them (an island's runtime, the
+ * exposure's element) go before the element, so a swap never takes them.
+ */
+import type { SlotDefinition, SlotResult } from "@plovent/vite/slots";
+import { FRAGMENT_ATTRIBUTE, resolveSlot, shownSpec, slotFragments } from "@plovent/vite/slots";
+import Exposure from "./Exposure.astro";
+
+interface Props {
+	/** The slot, as `defineSlot` makes it. */
+	of: SlotDefinition<Record<string, unknown>>;
+	/** The code's own props: the control's. */
+	props: Record<string, unknown>;
+}
+
+const { of: definition, props } = Astro.props;
+const locals = Astro.locals as {
+	plovent?: {
+		slot(
+			definition: SlotDefinition<Record<string, unknown>>,
+			props: Record<string, unknown>,
+		): Promise<SlotResult<Record<string, unknown>>>;
+	};
+};
+const shown = locals.plovent
+	? await locals.plovent.slot(definition, props)
+	: resolveSlot(definition, null, props);
+
+/** What Astro writes ahead of the markup once a page: its leading `<script>`s and `<style>`s. */
+const LEADING = /^(?:\s*(?:<script\b[^>]*>[\s\S]*?<\/script\s*>|<style\b[^>]*>[\s\S]*?<\/style\s*>))+/iu;
+const split = (html: string) => {
+	const lead = LEADING.exec(html)?.[0] ?? "";
+	return { lead, rest: html.slice(lead.length) };
+};
+const render = async (shownProps: Record<string, unknown>) =>
+	split((await Astro.slots.render("default", [shownProps])) ?? "");
+
+const own = await render(shown.props);
+const fragments = [];
+for (const fragment of slotFragments(definition, props)) {
+	fragments.push({ ...fragment, html: (await render(fragment.result.props)).rest });
+}
+---
+
+<Fragment set:html={own.lead} /><Exposure /><plovent-slot
+	data-slot={definition.key}
+	data-spec={shownSpec(shown)}
+	style="display: contents"
+	><Fragment set:html={own.rest} /><Exposure slot={shown} />{
+		fragments.map((fragment) => (
+			<template {...{ [FRAGMENT_ATTRIBUTE]: fragment.spec }}>
+				<Fragment set:html={fragment.html} />
+				<Exposure slot={fragment.result} />
+			</template>
+		))
+	}</plovent-slot
+>

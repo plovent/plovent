@@ -54,6 +54,13 @@ The first release.
   `returning` said (the identity cookie named them, or a first visit's), and sent to `/flags`
   as `page` and `person_properties` where it is asked; never a cache's key. `disableGeoip`
   reads no place, as `/flags` reads none for a browser asking with `geoip_disable`.
+- **Generative Slots** (`slots`, `@plovent/vite`'s `plovent/slots.js`): a slot experiment whose
+  slot the build's route map puts on other routes is left out of a page's view and variant
+  vector, and of the pages its route is counted to make; a prerendered page with slots is had
+  from the static assets (`ASSETS`) and shown the visitor's variant of each by the fragment the
+  build rendered for its spec hash, swapped into its `<plovent-slot>`, with the same value in
+  the head's `slots`; a variant with no fragment shows the control, writes nothing, and says
+  `slot_fragment_missing` in `Server-Timing`.
 - **Preview links** (`?__plovent_preview=<token>`, API.md §5.46): a link's token, checked
   with the project's preview key from the local feed, shows its flag's variant over the
   visitor's own (in `variants` and the bootstrap's `preview`, its reason `preview`, a draft

@@ -26,12 +26,17 @@ import {
 	defineSlot as defineSlotDefinition,
 	hashOf,
 	jsonSchemaOf,
+	resolvePageSlot,
 	resolveSlot,
 	SLOT_COLLECTOR,
 	SLOT_VALUE_LIMIT,
 	schemaHashOf,
+	setPrerenderSlots,
+	slotFragments,
 	specHashOf,
+	swappedSlot,
 } from "./slots.ts";
+import { takeFragments } from "./slot-fragments.ts";
 import { type ExposureClient, forgetExposures, type PloventView } from "./variants.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
@@ -415,5 +420,198 @@ describe("a slot in React", () => {
 		const { html } = await serveAndHydrate({ experiments: {} }, client);
 		expect(html).toContain("<h1>Ship</h1>");
 		expect(shown).toEqual([]);
+	});
+});
+
+describe("a prerendered page's slot (B2)", () => {
+	const shown = (variant: string, value: unknown) => ({ flag: "hero-slot", variant, value });
+	const BAD = variantValue({ headline: "x".repeat(81), cta: "Start free" });
+	/** The page as a build's prerender renders it: on a server, each slot's live variants given. */
+	const prerendered = (node: ReactNode, live: Record<string, unknown[]>) => {
+		const holder = globalThis as { document?: unknown };
+		const own = holder.document;
+		delete holder.document;
+		setPrerenderSlots(live as never);
+		try {
+			return renderToString(node);
+		} finally {
+			setPrerenderSlots(undefined);
+			holder.document = own;
+		}
+	};
+	/** A page as `@plovent/worker` serves it: `fragment` swapped into the slot's element, its spec said. */
+	const swapped = (html: string, spec: string, fragment: string) =>
+		html.replace(
+			/<plovent-slot data-slot="hero" data-spec="" style="display:contents">[\s\S]*?<\/plovent-slot>/u,
+			`<plovent-slot data-slot="hero" data-spec="${spec}" style="display:contents">${fragment}</plovent-slot>`,
+		);
+
+	beforeEach(() => {
+		forgetExposures();
+		container = document.createElement("div");
+		document.body.append(container);
+	});
+	afterEach(async () => {
+		await act(async () => root?.unmount());
+		root = undefined;
+		container.remove();
+		delete window.__PLOVENT_BOOTSTRAP__;
+	});
+
+	async function hydrate(html: string, client: ExposureClient) {
+		container.innerHTML = html;
+		const parsed = container.innerHTML;
+		const problems: unknown[] = [];
+		const errors = vi.spyOn(console, "error").mockImplementation((...args) => problems.push(args));
+		await act(async () => {
+			root = hydrateRoot(
+				container as unknown as Parameters<typeof hydrateRoot>[0],
+				app(null, client),
+				{
+					onRecoverableError: (error) => problems.push(error),
+				},
+			);
+		});
+		await settle();
+		errors.mockRestore();
+		return { parsed, problems };
+	}
+
+	it("renders the code's props in its element, and each live variant it can show beside them in a template, the control's too", () => {
+		const html = prerendered(app(null), {
+			hero: [shown("control", CONTROL), shown("bold", BOLD), shown("long", BAD)],
+		});
+		expect(html).toContain('<plovent-slot data-slot="hero" data-spec="" style="display:contents">');
+		const { html: page, slots } = takeFragments(html);
+		expect(page).not.toContain("<template");
+		expect(page).toContain("<h1>Ship</h1>");
+		// The variant's and the control's, by spec hash; none for one its schema refuses.
+		expect(Object.keys(slots.hero ?? {}).sort()).toEqual([hashOf(BOLD), hashOf(CONTROL)].sort());
+		expect(slots.hero?.[hashOf(BOLD)]).toEqual([
+			"<section><h1>Ship faster</h1>Book a demo $9</section>",
+		]);
+		expect(slots.hero?.[hashOf(CONTROL)]).toEqual([
+			"<section><h1>Ship</h1>Start free $9</section>",
+		]);
+		// A visitor's page, rendered on demand, has none.
+		expect(renderToString(app(null))).not.toContain("<template");
+	});
+
+	it("renders no fragment of a slot within another's fragment, and none in the browser", () => {
+		const Inner = defineSlot({
+			key: "inner",
+			version: 1,
+			schema: z.object({ text: z.string() }),
+			Default: ({ text }: { text: string }) => createElement("em", null, text),
+		});
+		const innerHash = schemaHashOf(Inner.slot) as string;
+		const Outer = defineSlot({
+			key: "outer",
+			version: 1,
+			schema: z.object({ title: z.string() }),
+			Default: ({ title }: { title: string }) =>
+				createElement("div", null, title, createElement(Inner, { text: "own" })),
+		});
+		const outerHash = schemaHashOf(Outer.slot) as string;
+		const html = prerendered(
+			createElement(PloventProvider, { bootstrap: null }, createElement(Outer, { title: "Own" })),
+			{
+				outer: [
+					{
+						flag: "outer-slot",
+						variant: "b",
+						value: { slot: "outer", v: 1, schema: outerHash, props: { title: "B" } },
+					},
+				],
+				inner: [
+					{
+						flag: "inner-slot",
+						variant: "b",
+						value: { slot: "inner", v: 1, schema: innerHash, props: { text: "b" } },
+					},
+				],
+			},
+		);
+		// The outer's template and the inner's own: never the inner's within the outer's.
+		expect(html.match(/<template/gu)).toHaveLength(2);
+		const { slots } = takeFragments(html);
+		expect(Object.values(slots.outer ?? {})[0]?.[0]).toBe(
+			'<div>B<plovent-slot data-slot="inner" data-spec="" style="display:contents"><em>own</em></plovent-slot></div>',
+		);
+		expect(Object.values(slots.inner ?? {})[0]).toEqual(["<em>b</em>"]);
+		expect(
+			prerendered(
+				createElement(PloventProvider, { bootstrap: null }, createElement(Inner, { text: "x" })),
+				{},
+			),
+		).not.toContain("<template");
+	});
+
+	it("hydrates the page swapped by the Worker with the props its head names, with no mismatch, and reports the variant with $slot and $slot_spec_hash", async () => {
+		const { html, slots } = takeFragments(
+			prerendered(app(null), { hero: [shown("control", CONTROL), shown("bold", BOLD)] }),
+		);
+		const fragment = slots.hero?.[hashOf(BOLD)]?.[0] as string;
+		window.__PLOVENT_BOOTSTRAP__ = { ...head("bold", BOLD), slots: { hero: shown("bold", BOLD) } };
+		const { client, shown: reported } = clientReporting();
+		const { parsed, problems } = await hydrate(swapped(html, hashOf(BOLD), fragment), client);
+		expect(parsed).toContain("Ship faster");
+		expect(problems).toEqual([]);
+		expect(container.innerHTML).toBe(parsed);
+		expect(
+			reported.map((one) => [one.key, one.properties.$slot, one.properties.$slot_spec_hash]),
+		).toEqual([["hero-slot", "hero", hashOf(BOLD)]]);
+	});
+
+	it("reports the control's exposure where the Worker said it showed the control, its markup the page's own", async () => {
+		const { html, slots } = takeFragments(
+			prerendered(app(null), { hero: [shown("control", CONTROL), shown("bold", BOLD)] }),
+		);
+		window.__PLOVENT_BOOTSTRAP__ = {
+			...head("control", CONTROL),
+			slots: { hero: shown("control", CONTROL) },
+		};
+		const { client, shown: reported } = clientReporting();
+		const { problems } = await hydrate(
+			swapped(html, hashOf(CONTROL), slots.hero?.[hashOf(CONTROL)]?.[0] as string),
+			client,
+		);
+		expect(problems).toEqual([]);
+		expect(reported.map((one) => one.properties.$slot_spec_hash)).toEqual([hashOf(CONTROL)]);
+	});
+
+	it("hydrates the page as built, the control, and reports nothing, where nothing was swapped (a variant with no fragment)", async () => {
+		const { html } = takeFragments(prerendered(app(null), { hero: [shown("bold", BOLD)] }));
+		window.__PLOVENT_BOOTSTRAP__ = head("long", BAD);
+		const { client, shown: reported } = clientReporting();
+		const { parsed, problems } = await hydrate(html, client);
+		expect(parsed).toContain("<h1>Ship</h1>");
+		expect(problems).toEqual([]);
+		expect(reported).toEqual([]);
+	});
+
+	it("is a mismatch React reports where markup is swapped without its props in the head, which the Worker never serves", async () => {
+		const { html, slots } = takeFragments(prerendered(app(null), { hero: [shown("bold", BOLD)] }));
+		window.__PLOVENT_BOOTSTRAP__ = head("bold", BOLD);
+		const { client } = clientReporting();
+		const { problems } = await hydrate(
+			swapped(html, hashOf(BOLD), slots.hero?.[hashOf(BOLD)]?.[0] as string),
+			client,
+		);
+		expect(problems.length).toBeGreaterThan(0);
+	});
+
+	it("reads what the head says was swapped, and nothing else", () => {
+		window.__PLOVENT_BOOTSTRAP__ = { slots: { hero: shown("bold", BOLD), broken: { flag: 1 } } };
+		expect(swappedSlot("hero")).toEqual(shown("bold", BOLD));
+		expect(swappedSlot("broken")).toBeUndefined();
+		expect(swappedSlot("other")).toBeUndefined();
+		expect(resolvePageSlot(Hero.slot, null, CODE)).toMatchObject({
+			state: "variant",
+			props: { headline: "Ship faster", cta: "Book a demo", price: "$9" },
+		});
+		// A source naming the slot's experiment is read first: a navigation's view.
+		expect(resolvePageSlot(Hero.slot, viewOf("control", CONTROL), CODE).state).toBe("control");
+		expect(slotFragments(Hero.slot, CODE)).toEqual([]);
 	});
 });

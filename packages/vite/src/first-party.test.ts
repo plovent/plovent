@@ -40,12 +40,12 @@ describe("the site's server's configuration", () => {
 			{ root },
 			{ command: "build", mode: "production" },
 		);
-		const load = plugin.load as (this: object, id: string) => string | null;
-		const code = load.call(
+		const load = plugin.load as (this: object, id: string) => string | Promise<string> | null;
+		const code = await load.call(
 			{ environment: { name: "ssr", config: { consumer: "server" } } },
 			"\0virtual:plovent/server",
 		);
-		return JSON.parse((code ?? "").replace(/^export default /u, "").replace(/;\n$/u, "")) as Record<
+		return JSON.parse(/^export default (.*);$/mu.exec(code ?? "")?.[1] ?? "null") as Record<
 			string,
 			unknown
 		> | null;

@@ -33,6 +33,8 @@ export const BOOTSTRAP_ID = "virtual:plovent/bootstrap";
 export const SERVER_ID = "virtual:plovent/server";
 export const CONSENT_ID = "virtual:plovent/consent";
 export const PRIVACY_ID = "virtual:plovent/privacy";
+/** The Worker's slot data (`plovent/slots.js`), a chunk of the server's own: never the client's. */
+export const SLOT_DATA_ID = "virtual:plovent/slot-data";
 
 /** Where a server-rendered page leaves its bootstrap for the client. */
 export const BOOTSTRAP_GLOBAL = "__PLOVENT_BOOTSTRAP__";
@@ -361,12 +363,37 @@ export interface ServerConfig {
 	pageviews?: "beacon" | "requests";
 }
 
+/** What `virtual:plovent/server` gives a server's build besides its configuration: its slots. */
+export interface ServerSlots {
+	/**
+	 * The live variants of each slot, by slot, as the build had them from the
+	 * deployment: what its prerendered pages render each slot's fragments with.
+	 */
+	readonly prerender: Readonly<Record<string, readonly unknown[]>> | null;
+	/** Whether the build writes the Worker's slot data (`plovent/slots.js`), which `slotData()` imports. */
+	readonly data: boolean;
+}
+
 /**
  * `virtual:plovent/server`: the default export is the server's configuration
  * for `@plovent/worker` (the project's public token, the deployment's origin,
  * the release, and the server options), or null where the server does
- * nothing: capture or the server off, or no token or host.
+ * nothing: capture or the server off, or no token or host. `prerenderSlots`
+ * is the live slot variants a prerendered page renders fragments of, and
+ * `slotData()` the Worker's slot data (`SlotManifest`), the route map and
+ * the prerendered pages' fragments, or null where the build has none.
  */
-export function serverModule(config: ServerConfig | null): string {
-	return `export default ${JSON.stringify(config)};\n`;
+export function serverModule(
+	config: ServerConfig | null,
+	slots: ServerSlots = { prerender: null, data: false },
+): string {
+	const data = slots.data
+		? `() => import(${JSON.stringify(SLOT_DATA_ID)}).then((module) => module.default, () => null)`
+		: "async () => null";
+	return [
+		`export default ${JSON.stringify(config)};`,
+		`export const prerenderSlots = ${JSON.stringify(slots.prerender)};`,
+		`export const slotData = ${data};`,
+		"",
+	].join("\n");
 }

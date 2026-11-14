@@ -428,14 +428,24 @@ describe("the server's configuration", () => {
 			release: { name: "site", version: "1.0" },
 			bootstrap: { timeoutMs: 300 },
 		};
-		const { default: read } = (await run(
-			serverModule(config).replace("export default", "exports.default ="),
-			{},
-		)) as {
+		const asScript = (code: string) =>
+			code
+				.replace("export default", "exports.default =")
+				.replace(/export const (\w+) =/gu, "exports.$1 =");
+		const {
+			default: read,
+			prerenderSlots,
+			slotData,
+		} = (await run(asScript(serverModule(config)), {})) as {
 			default: unknown;
+			prerenderSlots: unknown;
+			slotData: () => Promise<unknown>;
 		};
 		expect(read).toEqual(config);
-		expect(serverModule(null)).toBe("export default null;\n");
+		// No slots unless the build has them.
+		expect(prerenderSlots).toBeNull();
+		expect(await slotData()).toBeNull();
+		expect(serverModule(null)).toContain("export default null;\n");
 	});
 });
 

@@ -146,6 +146,12 @@ async function check(site: string): Promise<string[]> {
 	try {
 		await writeFile(join(dir, "plovent-flags.d.ts"), flagTypes(flags));
 		await writeFile(join(dir, "page.tsx"), site);
+		// `virtual:plovent/server`'s type, which client.d.ts names: the Worker's built declarations
+		// reach its unpublished dependencies' sources, which need the Workers' own types. Not read here.
+		await writeFile(
+			join(dir, "worker.d.ts"),
+			"export type WorkerOptions = Record<string, unknown>;\n",
+		);
 		const types = join(PACKAGE, "node_modules", "@types", "react");
 		await writeFile(
 			join(dir, "tsconfig.json"),
@@ -164,6 +170,7 @@ async function check(site: string): Promise<string[]> {
 					paths: {
 						"@plovent/vite/variants": [join(SRC, "variants.ts")],
 						"@plovent/vite/react": [join(SRC, "react.ts")],
+						"@plovent/worker": [join(dir, "worker.d.ts")],
 						"react/jsx-runtime": [join(types, "jsx-runtime.d.ts")],
 						react: [join(types, "index.d.ts")],
 					},

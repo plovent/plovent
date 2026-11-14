@@ -14,6 +14,8 @@ let kept: Response | undefined;
 
 vi.mock("virtual:plovent/server", () => ({
 	default: { projectToken: "phc_test", host: "https://plovent.example.com" },
+	prerenderSlots: null,
+	slotData: async () => null,
 }));
 vi.mock("@tanstack/react-start/server", () => ({
 	transferResponseBodyOwnership: (_source: Response, derived: Response) => derived,
@@ -34,6 +36,7 @@ vi.mock("./snapshot.ts", () => ({
 	},
 }));
 vi.mock("@plovent/worker", () => ({
+	readSlotManifest: (value: unknown) => value ?? undefined,
 	handle: async (
 		_request: Request,
 		next: () => Promise<Response>,
