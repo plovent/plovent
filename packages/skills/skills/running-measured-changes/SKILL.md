@@ -463,3 +463,16 @@ an annotation, and the project's destinations heard `$guardrail_rollback`.
 Read why from the `guardrails` tool, fix the cause in a new pull request, and
 start again with a new rung once a person has decided. Never resume or
 re-enable it yourself to see if it holds: a person's change lifts the hold.
+
+## 8. Graduate it: the winner becomes the code
+
+`ship_variant` starts a 7-day **soak**, guardrails on. Once it is over, the
+`graduation` tool with the flag's `key` answers the plan: checks, where the
+deployed build reads the flag, a `brief` and a `pull_request` body carrying
+the evidence. Refuse a flag with any `fail` check (soak not over, a breach in
+it, dependent flags, a change waiting on a person, several answers); read the
+flag again before you edit and before you push; make the winner the code's
+own, delete the losers, keep and name helpers; open the PR as given; once
+deployed, `action: "mark"`, and after 30 days with no calls `"archive"`.
+`override` is a person's. With no `key` it lists stale flags. The whole loop:
+[references/graduating-flags.md](references/graduating-flags.md).

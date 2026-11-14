@@ -44,6 +44,8 @@ import {
 	sqlBrandRows,
 	type StoredBrand,
 } from "./brandrows.ts";
+import type { StoredGraduation, StoredManifest } from "./graduation.ts";
+import { type GraduationRows, MemoryGraduationRows, sqlGraduationRows } from "./graduationrows.ts";
 import { exceptionAutocaptureOf } from "./capture.ts";
 import {
 	memorySlotChecks,
@@ -751,6 +753,18 @@ export interface FlagStore {
 	brandVersions?(): Promise<BrandVersion[]>;
 	/** Makes a checked pack the current one, the oldest past `BRANDS_KEPT` dropped. */
 	putBrandPack?(brand: StoredBrand): Promise<BrandPut>;
+	/**
+	 * The code-reference manifests builds uploaded (API.md §5.54,
+	 * `graduation.ts`), the newest first, `MANIFESTS_KEPT` at most. Absent
+	 * where a store keeps none, and so the next three.
+	 */
+	codeManifests?(): Promise<StoredManifest[]>;
+	/** Keeps a checked manifest as the latest. */
+	putCodeManifest?(manifest: Omit<StoredManifest, "id">): Promise<StoredManifest>;
+	/** Every flag marked graduated, archived ones too. */
+	flagGraduations?(): Promise<StoredGraduation[]>;
+	/** Keeps a flag's graduation, by its key. */
+	putFlagGraduation?(graduation: StoredGraduation): Promise<void>;
 }
 
 /** The longest group type name kept, PostHog's column's. */
@@ -3562,6 +3576,30 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 		return this.brandRows().put(brand);
 	}
 
+	private graduationTables: GraduationRows | null = null;
+
+	/** The code-reference manifests and flags' graduations, in this object's SQLite (API.md §5.54). */
+	private graduationRows(): GraduationRows {
+		this.graduationTables ??= sqlGraduationRows(this.sql());
+		return this.graduationTables;
+	}
+
+	async codeManifests(): Promise<StoredManifest[]> {
+		return this.graduationRows().manifests();
+	}
+
+	async putCodeManifest(manifest: Omit<StoredManifest, "id">): Promise<StoredManifest> {
+		return this.graduationRows().putManifest(manifest);
+	}
+
+	async flagGraduations(): Promise<StoredGraduation[]> {
+		return this.graduationRows().graduations();
+	}
+
+	async putFlagGraduation(graduation: StoredGraduation): Promise<void> {
+		this.graduationRows().putGraduation(graduation);
+	}
+
 	// Safe to run again where the runtime cannot tell a call arrived: reads
 	// (`list` brings tallies in step, which a second run finds done, and
 	// `ownerEffect` only plans), and writes that set what they are given and
@@ -3600,6 +3638,9 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 			this.prototype.slotCatalogue,
 			this.prototype.brandPack,
 			this.prototype.brandVersions,
+			this.prototype.codeManifests,
+			this.prototype.flagGraduations,
+			this.prototype.putFlagGraduation,
 		);
 		/* oxlint-enable typescript/unbound-method */
 	}
@@ -3832,6 +3873,13 @@ export function objectFlagStore(
 		brandPack: async (hash) => (await stub().brandPack(hash)) as StoredBrand | null,
 		brandVersions: async () => await stub().brandVersions(),
 		putBrandPack: async (brand) => (await stub().putBrandPack(structuredClone(brand))) as BrandPut,
+		codeManifests: async () => (await stub().codeManifests()) as StoredManifest[],
+		putCodeManifest: async (manifest) =>
+			(await stub().putCodeManifest(structuredClone(manifest))) as StoredManifest,
+		flagGraduations: async () => (await stub().flagGraduations()) as StoredGraduation[],
+		putFlagGraduation: async (graduation) => {
+			await stub().putFlagGraduation(structuredClone(graduation));
+		},
 	};
 }
 
@@ -5088,5 +5136,23 @@ export class MemoryFlagStore implements FlagStore {
 
 	async putBrandPack(brand: StoredBrand) {
 		return this.brandRows.put(brand);
+	}
+
+	private readonly graduationRows = new MemoryGraduationRows();
+
+	async codeManifests() {
+		return this.graduationRows.manifests();
+	}
+
+	async putCodeManifest(manifest: Omit<StoredManifest, "id">) {
+		return this.graduationRows.putManifest(manifest);
+	}
+
+	async flagGraduations() {
+		return this.graduationRows.graduations();
+	}
+
+	async putFlagGraduation(graduation: StoredGraduation) {
+		this.graduationRows.putGraduation(graduation);
 	}
 }

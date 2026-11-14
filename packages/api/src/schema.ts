@@ -3508,6 +3508,7 @@ export const ActivityEntry = v.object({
 		"sharing_updated",
 		"access_token_refreshed",
 		"previewed",
+		"graduated",
 	]),
 	principal: v.pipe(
 		v.object({ id: v.string(), label: v.string() }),

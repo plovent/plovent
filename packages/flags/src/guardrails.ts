@@ -55,6 +55,7 @@ import {
 	type Json,
 	type Lifecycle,
 	ruleOf,
+	SOAK_DAYS,
 	type StoredExperiment,
 } from "./experiments.ts";
 import type { FlagStore, StoredFlag } from "./store.ts";
@@ -401,6 +402,12 @@ export interface GuardrailWatch {
 	metrics_at?: number | null;
 	/** When a breach marked it `rolling_back`: an entry of the guardrails' own since is the action taken. */
 	pending_at?: number | null;
+	/**
+	 * A ship's soak's breaches (API.md §5.54): when the first was told, and
+	 * the guardrails that breached. A flag whose soak breached does not
+	 * graduate on its own. Absent where none did.
+	 */
+	soak_breached?: { at: number; guardrails: string[] };
 }
 
 /** What a check asks: a metric's question, and how it is judged. */
@@ -1317,8 +1324,10 @@ export class GuardrailDesk {
 		if (entry.activity === "shipped") {
 			if (!run || !watch) return watch === null;
 			const soaking = config.alerts.length > 0 || soakBaseline() !== null;
+			// A ship again starts a soak of its own: what breached in the last is of that one.
+			const { soak_breached: _before, ...kept } = watch;
 			this.rows.putWatch({
-				...watch,
+				...kept,
 				status: soaking ? "watching" : "stopped",
 				phase: "soak",
 				limited: entry.limited,
@@ -1416,12 +1425,12 @@ export class GuardrailDesk {
 		for (const watch of this.rows.dueWatches(now)) {
 			// Past its watch with no check answered since the last widening: none could run. A
 			// whole run has no such end: it is watched until it ends.
-			const over = watch.last_increase_at + settings.watch_hours * HOUR;
+			const over = watch.last_increase_at + watchedHours(watch, settings) * HOUR;
 			const run = watch.whole_run === true && watch.phase !== "soak";
 			if (!run && now > over + settings.check_minutes * MINUTE && !checkedSince(watch)) {
 				this.stop(
 					watch,
-					`No check was recorded in the ${settings.watch_hours} hours watched since its last widening.`,
+					`No check was recorded in the ${watchedHours(watch, settings)} hours watched since its last ${watch.phase === "soak" ? "ship" : "widening"}.`,
 					now,
 				);
 				continue;
@@ -1542,7 +1551,8 @@ export class GuardrailDesk {
 			return { kind: "rollback", watch: marked, breaches };
 		}
 		const run = watch.whole_run === true && !soak;
-		const ends = watch.last_increase_at + settings.watch_hours * HOUR;
+		const hours = watchedHours(watch, settings);
+		const ends = watch.last_increase_at + hours * HOUR;
 		const next = now + settings.check_minutes * MINUTE;
 		const over = !run && next > ends;
 		// A check whose every question failed checked nothing: the last one that answered stands.
@@ -1559,13 +1569,27 @@ export class GuardrailDesk {
 			metrics_at,
 			// A soak's breach is told once: said at each check after, not told again.
 			...(soak && breaches.length > 0
-				? { acknowledged: [...overridden, ...breaches.flatMap(breachKeys)] }
+				? {
+						acknowledged: [...overridden, ...breaches.flatMap(breachKeys)],
+						// Kept for its graduation, which a breached soak holds (§5.54).
+						soak_breached: {
+							at: watch.soak_breached?.at ?? now,
+							guardrails: [
+								...new Set([
+									...(watch.soak_breached?.guardrails ?? []),
+									...breaches.map((one) => one.name),
+								]),
+							],
+						},
+					}
 				: {}),
 			next_check_at: over ? null : Math.max(next, watch.next_check_at ?? 0),
 			reason: over
 				? unchecked
-					? `No check answered in the ${settings.watch_hours} hours watched since its last ${soak ? "ship" : "widening"}.`
-					: `No guardrail breached in the ${settings.watch_hours} hours watched${soak ? " after its ship" : ""}.`
+					? `No check answered in the ${hours} hours watched since its last ${soak ? "ship" : "widening"}.`
+					: soak && (watch.soak_breached || breaches.length > 0)
+						? `Its soak ended, ${hours} hours after its ship; a guardrail breached in it.`
+						: `No guardrail breached in the ${hours} hours watched${soak ? " after its ship" : ""}.`
 				: null,
 			updated_at: now,
 		};
@@ -1729,6 +1753,15 @@ function runWatch(
  */
 export function soakBaseline(): null {
 	return null;
+}
+
+/**
+ * How long a watch lasts past its last change: a ship's soak `SOAK_DAYS`
+ * (§5.54), which its flag's graduation waits on; a widening the project's
+ * `watch_hours`.
+ */
+function watchedHours(watch: GuardrailWatch, settings: GuardrailSettings): number {
+	return watch.phase === "soak" ? SOAK_DAYS * 24 : settings.watch_hours;
 }
 
 /** Why a ship's soak is not watched: nothing to compare it against, and no alert named. */

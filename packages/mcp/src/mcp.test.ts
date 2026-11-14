@@ -729,6 +729,7 @@ describe("what the server may answer from", () => {
 			"ship_variant",
 			"set_experiment_rollout",
 			"revert_change",
+			"graduation",
 			"report_gap",
 			"agent_gaps",
 			"agent_calls",
@@ -831,8 +832,8 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		// agents' own record (§5.48), what an agent writes for the next one: definitions and
 		// skills (§4.6, §5.44), a variant's preview link (§5.46), an experiment's check for
 		// search engines (§5.39), the site's slot catalogue (§5.52), its brand pack (§5.53), and a
-		// slot variant proposed and gated (§5.52).
-		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(117);
+		// slot variant proposed and gated (§5.52); and a decided flag's graduation (§5.54).
+		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(118);
 	});
 
 	it("offers a parked product's tools where the deployment names it, or names none", async () => {
@@ -1930,6 +1931,7 @@ describe("event and property definitions (API.md §4.6)", () => {
 			"ship_variant",
 			"set_experiment_rollout",
 			"revert_change",
+			"graduation",
 			"report_gap",
 		]);
 	});

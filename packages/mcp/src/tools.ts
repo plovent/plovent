@@ -3889,6 +3889,37 @@ const FLAG_TOOLS: readonly Tool[] = [
 			return posting(id ? `/v0/activity/${id}/revert` : null, rest, args, "name the change: `id`");
 		},
 	},
+	{
+		name: "graduation",
+		title: "Graduate a decided flag",
+		description:
+			"Retire a decided flag (§5.54). `key` alone: its plan — value, checks (one answer, its ship's 7-day soak over, no guardrail breach, dependent flag or pending change), where the deployed build reads it, `brief`, and `pull_request` to open with the evidence. `action` `mark` once the PR is deployed and Plovent sees the build without it; `archive` (off, kept) after 30 days with no calls. No `key`: stale flags, one answer for 30 days. `override`, past the agent policy, is a person's.",
+		scopes: ["feature_flag:write"],
+		feature: ["flags", "agent_writes"],
+		writes: true,
+		destructive: false,
+		idempotent: false,
+		aliases: FLAG_ALIAS,
+		inputSchema: {
+			type: "object",
+			properties: {
+				...keyArg("The flag's key"),
+				action: { type: "string", enum: ["plan", "mark", "archive"] },
+				override: { type: "boolean" },
+				reason: { type: "string", maxLength: 500 },
+			},
+			additionalProperties: false,
+		},
+		outputSchema: { type: "object" },
+		request: (args) => {
+			if (flagPath(args) === null) return { method: "GET", path: "/v0/stale_flags", query: [] };
+			const path = flagPath(args, "/graduation") as string;
+			if (args.action === undefined || args.action === "plan")
+				return { method: "GET", path, query: [] };
+			const { key: _key, ...body } = args;
+			return posting(path, body, args, NAME_FLAG);
+		},
+	},
 ];
 
 /** Every tool, in the order `tools/list` answers them. */

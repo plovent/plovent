@@ -34,6 +34,14 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
+import {
+	buildManifest,
+	type FoundReference,
+	REFERENCE_SOURCE,
+	REFERENCES_FILE,
+	scanReferences,
+	uploadCodeReferences,
+} from "./code-references.ts";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -326,6 +334,14 @@ export interface PloventOptions {
 	 * `virtual:plovent/server`. `false` to leave it out.
 	 */
 	server?: boolean | ServerOptions;
+	/**
+	 * Where the site's source reads each flag, written to
+	 * `plovent/code-references.json` and sent to the deployment
+	 * (`POST /v0/code_references`, `experiment:write`) with each production
+	 * build, so a flag's graduation sees the deploy that stops reading it.
+	 * `false` to leave it out.
+	 */
+	codeReferences?: false;
 }
 
 export interface SlotsOptions {
@@ -575,6 +591,60 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			version: release.version,
 			...(release.git ? { commit: release.git.commit_id, branch: release.git.branch } : {}),
 		};
+
+	/** Where the site's source reads each flag, by module, found as the build transforms it (§5.54). */
+	const referencesFound = new Map<string, FoundReference[]>();
+	let referenced = false;
+	/**
+	 * The build's code references, once it is done: written beside the
+	 * catalogue, and sent to the deployment, where a flag's graduation reads
+	 * them. Never fails the build: a flag it cannot name is said, and a
+	 * deployment that refuses them is said. Once a build.
+	 */
+	const references = async () => {
+		if (referenced || command !== "build" || options.codeReferences === false) return;
+		referenced = true;
+		const shown = publicRelease();
+		const { manifest, problems } = buildManifest({
+			root,
+			buildId,
+			release: shown
+				? {
+						name: shown.name,
+						version: shown.version,
+						...(shown.commit ? { commit: shown.commit } : {}),
+					}
+				: null,
+			found: referencesFound,
+		});
+		for (const problem of problems) warnOnce(problem, problem);
+		const origin = host();
+		const token = sourcemapOptions?.apiToken ?? env.PLOVENT_API_TOKEN;
+		const project = options.project ?? env.PLOVENT_PROJECT;
+		if (manifest.references.length > 0) {
+			const server = serverOutDir(serverOutDirs);
+			const file = server
+				? resolve(server, REFERENCES_FILE)
+				: resolve(root, ".plovent", "code-references.json");
+			await mkdir(dirname(file), { recursive: true });
+			await writeFile(file, `${JSON.stringify(manifest, null, "\t")}\n`);
+		}
+		if (!origin || !token) return;
+		try {
+			const kept = await uploadCodeReferences(
+				{ host: origin, token, ...(project ? { project } : {}) },
+				manifest,
+			);
+			const flags = `${kept.flags} ${kept.flags === 1 ? "flag" : "flags"}`;
+			logger.info(
+				`Plovent: code references: ${kept.references} to ${flags} sent${kept.extinct.length > 0 ? `; no longer read: ${kept.extinct.join(", ")}` : ""}.`,
+			);
+		} catch (error) {
+			logger.warn(
+				`Plovent: the code references were not sent, so a flag's graduation cannot see this deploy: ${(error as Error).message}.`,
+			);
+		}
+	};
 
 	/**
 	 * The build's slot catalogue, once it is done: written beside the server's
@@ -848,6 +918,19 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 		},
 
 		async transform(code, id) {
+			if (command === "build" && options.codeReferences !== false) {
+				// Where the site's own source reads a flag, read from the module's own text once (§5.54).
+				const file = fileOf(id);
+				if (
+					!referencesFound.has(file) &&
+					REFERENCE_SOURCE.test(file) &&
+					file.startsWith(root) &&
+					!file.includes("/node_modules/")
+				) {
+					const source = await readFile(file, "utf8").catch(() => null);
+					referencesFound.set(file, source === null ? [] : await scanReferences(source, file));
+				}
+			}
 			if (command === "build" && slotOptions && code.includes("defineSlot")) {
 				const file = fileOf(id);
 				if (
@@ -1007,12 +1090,16 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 					for (const environment of environments) await builder.build(environment);
 				}
 				await catalogue();
+				await references();
 			},
 		},
 
 		async closeBundle() {
 			// A build of one environment, not the builder's: its catalogue once it is done.
-			if (!builderMode && (!this.environment || isClient(this.environment))) await catalogue();
+			if (!builderMode && (!this.environment || isClient(this.environment))) {
+				await catalogue();
+				await references();
+			}
 			if (!noticeCheck || (this.environment && !isClient(this.environment))) return;
 			const message = await noticeCheck.catch(() => undefined);
 			// Once a process, however many builds a framework runs in it; never failing one.

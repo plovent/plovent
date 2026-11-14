@@ -98,6 +98,11 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/slots/catalogue": "a build's slot catalogue (§5.52): writes",
 	"/v0/slots/{key}": "a slot and its live variants (§5.52): reads no event",
 	"/v0/brand": "the brand pack (§5.53): kept in the flags object, reads no event",
+	"/v0/flags/{key}/graduation":
+		"a flag's graduation (§5.54): its plan reads its calls as a trend does, held to the trend's tests; marking and archiving write",
+	"/v0/stale_flags": "flags giving one answer (§5.54): read from the flags object, no event",
+	"/v0/code_references":
+		"a build's code references (§5.54): kept in the flags object, reads no event",
 	"/v0/flags/{key}/blast_radius":
 		"whom a flag reaches (§5.45): persons counted, held to PostHog's own blast radius tests in `blastradius.node.test.ts`",
 	"/v0/blast_radius": "PostHog's user blast radius: likewise",

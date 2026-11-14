@@ -247,6 +247,26 @@ describe("a TanStack Start site on Cloudflare", () => {
 		expect(first.output.split("the privacy notice does not say")).toHaveLength(2);
 	});
 
+	it("sends where the source reads each flag, by its literal key, with the release (§5.54)", async () => {
+		expect(first.output).toContain("Plovent: code references: 3 to 1 flag sent.");
+		const [kept] = await deployment.flags.codeManifests();
+		expect(kept).toMatchObject({
+			format: 1,
+			release: { name: "fixture-site", version: sha, commit: sha },
+			references: [
+				{ key: "new-checkout", kind: "getVariant", file: "src/routes/index.tsx", line: 7 },
+				{ key: "new-checkout", kind: "useVariant", file: "src/routes/index.tsx", line: 14 },
+				{ key: "new-checkout", kind: "Experiment", file: "src/routes/index.tsx", line: 21 },
+			],
+		});
+		expect(kept?.references).toHaveLength(3);
+		// Beside the server's build, which no one is served.
+		const written = JSON.parse(
+			await readFile(join(dir, "dist", "server", "plovent", "code-references.json"), "utf8"),
+		) as { references: unknown[] };
+		expect(written.references).toEqual(kept?.references);
+	});
+
 	it("makes the release from git: the repository's name, the commit, and no credential", async () => {
 		const releases = await deployment.issues.releases();
 		expect(releases).toHaveLength(1);

@@ -554,6 +554,14 @@ export function experimentJson(read: ExperimentRead, zone: string, full = true):
 			at: iso(cut.at),
 			restored_at: cut.restored_at === null ? null : iso(cut.restored_at),
 		})),
+		// Plovent's (§5.54): the soak its last ship started, before its flag may graduate.
+		soak: e.soak
+			? {
+					variant: e.soak.variant,
+					started_at: iso(e.soak.started_at),
+					ends_at: iso(e.soak.ends_at),
+				}
+			: null,
 		snapshot: e.snapshot,
 		tags: e.tags,
 		version: e.version,

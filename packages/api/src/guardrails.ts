@@ -88,6 +88,9 @@ export function watchJson(watch: GuardrailWatch | null, checksRun = true) {
 				}
 			: {}),
 		...(watch.metrics_at === undefined ? {} : { metrics_at: iso(watch.metrics_at) }),
+		...(watch.soak_breached
+			? { soak_breached: { ...watch.soak_breached, at: iso(watch.soak_breached.at) } }
+			: {}),
 	};
 }
 

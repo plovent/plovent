@@ -112,6 +112,8 @@ export const ACTIVITY_VERBS = [
 	"access_token_refreshed",
 	// Plovent's: a preview link made for one of a flag's variants (A5), which changes nothing.
 	"previewed",
+	// Plovent's: a flag marked graduated once a deploy without it was seen (§5.54), which changes nothing it serves.
+	"graduated",
 ] as const;
 /** What happened, as PostHog's activity names it where it has the verb. */
 export type ActivityVerb = (typeof ACTIVITY_VERBS)[number];
@@ -496,6 +498,13 @@ export function reversibility(
 			reversible: false,
 			irreversible:
 				"A preview link changes nothing and is not taken back: it shows its variant to whoever opens it until it lapses.",
+		};
+	}
+	if (activity === "graduated") {
+		return {
+			reversible: false,
+			irreversible:
+				"A graduation changes nothing the flag serves: its code no longer reads the flag, and the flag answers its value until it is archived.",
 		};
 	}
 	if (scope === "Skill") {

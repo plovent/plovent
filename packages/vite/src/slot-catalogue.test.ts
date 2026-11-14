@@ -402,16 +402,20 @@ describe("a build with a slot, sent to the deployment", () => {
 			deployment.answer(200, { catalogue: { slots: [] }, migrated: [], forced: [] });
 			deployment.list(404, {});
 			expect((await build(bare)).code).toBe(0);
-			expect(deployment.sent.map((one) => `${one.method} ${one.path}`)).toEqual(["GET /v0/slots"]);
+			// The slots' calls: the build's code references (§5.54) go to a path of their own.
+			const slotCalls = () =>
+				deployment.sent
+					.filter((one) => one.path.startsWith("/v0/slots"))
+					.map((one) => `${one.method} ${one.path}`);
+			expect(slotCalls()).toEqual(["GET /v0/slots"]);
+			expect(deployment.sent.map((one) => one.path)).toContain("/v0/code_references");
 			deployment.sent.length = 0;
 			deployment.list(200, { slots: [{ key: "hero" }] });
 			const run = await build(bare);
 			expect(run.code, run.output).toBe(0);
-			expect(deployment.sent.map((one) => `${one.method} ${one.path}`)).toEqual([
-				"GET /v0/slots",
-				"POST /v0/slots/catalogue",
-			]);
-			expect((deployment.sent[1]?.body as { slots?: unknown } | undefined)?.slots).toEqual([]);
+			expect(slotCalls()).toEqual(["GET /v0/slots", "POST /v0/slots/catalogue"]);
+			const sent = deployment.sent.find((one) => one.path === "/v0/slots/catalogue");
+			expect((sent?.body as { slots?: unknown } | undefined)?.slots).toEqual([]);
 		},
 		BUILD_TIMEOUT,
 	);

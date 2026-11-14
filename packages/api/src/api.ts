@@ -196,6 +196,7 @@ import * as blastRadius from "./blastradius.ts";
 import * as previews from "./previews.ts";
 import * as slots from "./slots.ts";
 import * as brand from "./brand.ts";
+import * as graduation from "./graduation.ts";
 import * as seoCheck from "./seocheck.ts";
 import * as guardrails from "./guardrails.ts";
 import { openApi } from "./openapi.ts";
@@ -962,6 +963,8 @@ export const DEFAULT_HOURLY_BYTES = 20_000_000_000;
 
 /** A question is small. This is room for a long funnel of long names. */
 export const MAX_BODY_BYTES = 64 * 1024;
+/** A code-reference manifest's body: 5,000 references, each a key, a kind, a path and a line. */
+const CODE_REFERENCES_BYTES = 4 * 1024 * 1024;
 /** A brand pack's body: its cap as canonical JSON (256 KiB), and room for the file's own whitespace. */
 const BRAND_BODY_BYTES = 1024 * 1024;
 
@@ -1668,6 +1671,19 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	flagActivity: (a) => agentWrites.flagActivity(writesAsked(a)),
 	flagGuardrails: (a) => guardrails.flagGuardrails(writesAsked(a)),
 	setFlagGuardrails: (a) => guardrails.setFlagGuardrails(writesAsked(a)),
+	// Graduating a flag once its change is decided, and the flags that are dead code (§5.54).
+	flagGraduation: (a) => graduation.graduationPlan(graduationAsked(a)),
+	graduateFlag: async (a) =>
+		graduation.graduateFlag(graduationAsked(a), await readBodyOrNothing(a.request)),
+	staleFlags: (a) => graduation.listStaleFlags(flagsOf(a), a.now()),
+	codeReferences: (a) => graduation.codeReferences(flagsOf(a), a.url),
+	uploadCodeReferences: async (a) =>
+		graduation.uploadCodeReferences(
+			flagsOf(a),
+			await readBody(a.request, CODE_REFERENCES_BYTES),
+			a.caller.id,
+			a.now(),
+		),
 	// Agents' tool calls and reported gaps (§5.48), in the library object.
 	listAgentCalls: async (a) => json(await agents.listAgentCalls(libraryOf(a), a.url, clockOf(a))),
 	listAgentGaps: async (a) => json(await agents.listAgentGaps(libraryOf(a), a.url, clockOf(a))),
@@ -6142,6 +6158,38 @@ function experimentsAsked(a: Asked): experimentsApi.ExperimentsAsked {
 			askEligible(question as ExperimentQuestion, await prepared(a, question)),
 		queries: grants(a.caller.scopes, "query:read"),
 		limited: isLimited(a.caller),
+	};
+}
+
+/**
+ * What a flag's graduation is given (§5.54): its events read only where the
+ * caller may read them, its experiment's results only where it may read
+ * those too.
+ */
+function graduationAsked(a: Asked): graduation.GraduationAsked {
+	const queries = grants(a.caller.scopes, "query:read");
+	const results = queries && grants(a.caller.scopes, "experiment:read");
+	return {
+		store: flagsOf(a),
+		key: a.id,
+		now: a.now(),
+		by: a.caller.id,
+		limited: isLimited(a.caller),
+		note: () => agentWrites.noteOf(writesAsked(a)),
+		forget: () => forgetDefinitions(projectOf(a.env), a.options.flagsCache),
+		...(queries ? { ask: async (question) => ask(question, await prepared(a, question)) } : {}),
+		...(results
+			? {
+					results: async (id: number) => {
+						const answered = await experimentsApi.experimentResults({
+							...experimentsAsked(a),
+							id: String(id),
+							url: new URL(`/v0/experiments/${id}/results`, a.url),
+						});
+						return (await answered.json()) as Record<string, unknown>;
+					},
+				}
+			: {}),
 	};
 }
 

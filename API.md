@@ -112,6 +112,11 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/slots/screenshots/{name}` | `experiment:read` | A screenshot a slot variant's gates kept, by its SHA-256: a PNG on the deployment's own origin (§5.52) **[built]** |
 | | `GET /v0/brand` | `project:read` | The project's brand pack: `plovent/brand.json`'s DTCG tokens, components, voice, link allow-list and assets, its token enums, by its content hash; a kept one by `?hash=` (§5.53) **[built]** |
 | | `PUT /v0/brand` | `project:write` | Upload the brand pack, as `plovent brand push` does: checked strictly, kept as current by its hash, the last 20 kept (§5.53) **[built]** |
+| | `GET /v0/flags/{key}/graduation` | `feature_flag:read`; its evidence `query:read` and `experiment:read` too | Whether a decided flag may graduate, and how: its value, checks (one answer, its ship's 7-day soak, no guardrail breach, dependent flag or pending change, holdouts), where the deployed build reads it, whether a deploy without it is seen, the evidence, a brief and the pull request's body (§5.54) **[built]** |
+| | `POST /v0/flags/{key}/graduation` | `feature_flag:write` | `mark` it graduated once a deploy without it is seen, its value served to stale clients; `archive` it, off and kept, after 30 days with no calls; `override` a person's (§5.54) **[built]** |
+| | `GET /v0/stale_flags` | `feature_flag:read` | Flags giving one answer, unchanged for 30 days, with how often the latest build reads each; those held back apart (§5.54) **[built]** |
+| | `GET /v0/code_references` | `feature_flag:read` | Where the latest build reads each flag, and flags no build reads since (`extinct`); one by `?flag=` (§5.54) **[built]** |
+| | `POST /v0/code_references` | `experiment:write` | A build's code-reference manifest, as `@plovent/vite` sends it with each production build, the last 20 kept (§5.54) **[built]** |
 | Guardrails | `GET`, `POST /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:read`, `experiment:read`; their writes to set | What guards a widening or an experiment's whole run, its watch, its rollback and the variants it cut: checked as it widens or runs, a breach put back or its variant cut as `system`, a cut variant restored by a person (§5.45) **[built]** |
 | | `GET /posthog/flags/definitions?token=…` | `feature_flag:read` | The flags for server SDKs to evaluate themselves, at PostHog's path, where PostHog takes a personal API key (FLAGS.md §5) **[built]** |
 | | `GET /v0/flags/local?token=…` | `feature_flag:read`, or none through the deployment's `Site` entrypoint | The project's local flags feed: what a site's own server keeps to decide its pages' flags itself, as `/flags` would, with the project's carry key, consent rule and own cookieless salts (§5.46) **[built]** |
@@ -14279,6 +14284,101 @@ without a `brand` is stamped with the current pack's hash.
 
 **Not yet**: Figma import; a tone judge.
 
+### 5.54 Graduating a flag: soak, code references, stale flags **[built]**
+
+The internal plan's B8: a decided experiment's winner becomes the
+code's own by a pull request, and its flag is retired once the deploy
+without it is seen, never deleted.
+
+| Route | Scope | What |
+|---|---|---|
+| `GET /v0/flags/{key}/graduation` | `feature_flag:read` | The plan; its evidence needs `query:read` (and `experiment:read` for the verdict), said `{error}` without |
+| `POST /v0/flags/{key}/graduation` | `feature_flag:write` | `{action: "mark" \| "archive", override?, reason?}` |
+| `GET /v0/stale_flags` | `feature_flag:read` | Flags giving one answer, unchanged for 30 days |
+| `POST /v0/code_references` | `experiment:write` | A build's manifest, kept as the latest |
+| `GET /v0/code_references` | `feature_flag:read` | Each flag's references in the latest build, and those gone; `?flag=` one |
+
+**The soak.** `ship_variant` starts one: the experiment's `soak`,
+`{variant, started_at, ends_at}`, 7 days, a ship of another variant starting
+it again, a reset dropping it. Its whole run's guardrail watch (§5.45) turns
+to `phase: "soak"` and lasts the 7 days, not `watch_hours`; a breach in it is
+told and nothing is put back, as before, and kept on the watch as
+`soak_breached: {at, guardrails}`, which holds the graduation. Where no alert
+is named and there is no global holdout (C2 is not built), nothing watches
+it: said as a `warn`, not held.
+
+**Code references.** `@plovent/vite` reads each module of the site's own
+source as a production build transforms it, and lists every literal flag key
+read by `useVariant(key)`, `getVariant(ctx, key)`, `<Experiment flag={key}>`
+and `plovent.variant(key)`, and each `defineSlot({key})` (the slot's key,
+kind `defineSlot`, never a read of a flag), with its file from the Vite root
+and its key's line; an `.astro` file is read by its text. A key that is not a
+literal is said at the build and left out: the `literal-flag-key` lint
+(`@plovent/vite/lint`) refuses it in CI. The manifest,
+`{format: 1, build_id, release, references: [{key, kind, file, line}]}` at
+most 5,000 references, is written to `plovent/code-references.json` beside
+the slot catalogue and sent as the catalogue is, with `PLOVENT_API_TOKEN`
+(`experiment:write`); refused or unreachable, the build says so and goes on.
+`codeReferences: false` leaves it out. The project keeps the last 20. A flag
+read by key in a kept manifest and in none since is **extinct**: the deploy
+that stopped reading it is out. The upload's answer names the flags the build
+before read that this one does not.
+
+**Eligibility.** Each check `pass`, `warn` or `fail`; any `fail` holds it:
+- `one_answer`: every rule anyone reaches gives the same value (a ship at
+  100% to everyone, a rollout at 100%, or the flag off); several fail.
+- `soak`: its ship's soak is over; an experiment shipped before soaks were
+  kept, 7 days after its end; a plain flag, 7 days after its last change.
+- `guardrails`: no guardrail breached in the soak; an unwatched soak warns.
+- `dependents`: no other flag reads it in its conditions.
+- `pending_changes`: no change request on it waits on a person.
+- `holdout`: `none`, as no global holdout is built; an experiment's own
+  holdout warns, as graduating gives its held people the winner too.
+
+**The plan** answers `value`, `variant`, a slot experiment's winning
+`props`, `checks`, `eligible`, `soak_ends_at`, `code_references`, `observed`
+or `unseen` (why no deploy without it is seen yet), `holdout`, `evidence`
+(the winner's lift and interval from its verdict, the guardrails, and the
+flag's `$feature_flag_called` these 7 days by value), `brief` (the steps, in
+order: read the flag again before editing and before pushing, make the
+winner the code's own, delete the losers, keep and name helpers, run the
+tests, open the pull request, mark it once deployed) and `pull_request`
+(`title`, and a `body` that carries the evidence).
+
+**Marking** is allowed once eligible and a deploy without it is seen: its
+references extinct, or, where no kept build ever read it by key (a slot
+experiment, a flag read only by a server SDK), a build or slot catalogue
+uploaded after its soak ended. It keeps
+`{key, flag_id, value, variant, experiment_id, graduated_at, graduated_by, observed: {how: extinct|deployed|override, at, detail}, archive_after, archived_at, archived_by}`
+and records `graduated` in the activity record. Nothing it serves changes:
+the flag answers its value to clients still on an old page.
+
+**Archiving** is allowed once graduated, 30 days on, where no client asked
+for the flag in the last 30 days (`$feature_flag_called`, read with the
+caller's `query:read`; unreadable holds it): the flag is turned off, recorded
+as `archived`, and kept, never deleted.
+
+`override` marks without a seen deploy, or archives inside the grace or while
+clients may ask: a person's, refused a limited credential, 403
+`agent_graduation_held`. Within the rules a limited credential marks and
+archives as anyone does. A refusal of what is there is 409
+`graduation_held`, the checks in `extra`.
+
+**Stale flags** give one answer and have not changed in 30 days (Statsig's
+rule), each with its value, `why` (`rolled_out`, `off`, `default`),
+`unchanged_days`, `code_references` (places the latest build reads it; null
+before any build sent them) and whether it is `graduated`; archived ones are
+left out. Held back, each with why, as PostHog's cleanup skill refuses them:
+another flag reads it, a change request waits, an experiment on it is not
+ended or its soak runs, or it changed in the last 30 days.
+
+The MCP server's `graduation` tool is all of it: a flag's plan with `key`,
+`action` `mark` or `archive`, and the stale list without `key`.
+
+**Open**: who archives on their own, an agent under its limits or only a
+person; the global holdout (C2), under which a graduated winner keeps its
+held path until the holdout rotates.
+
 ## 6. SQL: `POST /v0/sql` **[built]**
 
 For what the questions cannot say yet. Needs `sql:read`.
@@ -15813,6 +15913,7 @@ the extension.
 | `set_guardrails` | `POST /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:write` or `experiment:write` |
 | `set_budget` | `PATCH /v0/project/budget`: lowered at once; a limited credential's raise a change request | `budget:write` |
 | `revert_change` | `POST /v0/activity/{id}/revert` | `feature_flag:write` or `experiment:write`, as what it changes needs; `cohort:write`, `event_definition:write` or `property_definition:write` for a cohort's or a definition's |
+| `graduation` | `GET`, `POST /v0/flags/{key}/graduation`, `GET /v0/stale_flags` | `feature_flag:write` |
 | `notebooks`, `notebook` | `GET /v0/notebooks`, `/{short_id}` | `notebook:read` |
 | `recording_playlists`, `recording_playlist` | `GET /v0/session_recording_playlists`, `/{short_id}` | `session_recording_playlist:read` |
 | `playlist_recordings` | `GET /v0/session_recording_playlists/{short_id}/recordings` | `session_recording:read` |

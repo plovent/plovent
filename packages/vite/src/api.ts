@@ -36,7 +36,7 @@ const ATTEMPTS = 3;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A request to the deployment, tried again after a network error or a 5xx. */
-async function call(
+export async function call(
 	deployment: Deployment,
 	method: string,
 	path: string,

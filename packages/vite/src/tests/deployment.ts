@@ -2,9 +2,11 @@
  * A Plovent deployment for the plugin's tests: the API's own handlers
  * (`handleApi`), with the issues object and R2 in memory, served over HTTP on
  * a local port, so a build uploads to it as it would to a Worker. A token
- * holding `error_tracking:write` alone is issued through the API, as a person
- * would issue one. `/posthog/flags/` answers every visitor one flag, as a
- * site's server asks it for a returning visitor's page: Plovent's own `/flags`
+ * holding `error_tracking:write` and `experiment:write` is issued through the
+ * API, as a person would issue one; the project's flags object is in memory,
+ * where its slot catalogue and code references are kept. `/posthog/flags/`
+ * answers every visitor one flag, as a site's server asks it for a returning
+ * visitor's page: Plovent's own `/flags`
  * is held to its tests elsewhere (conformance/plovent-worker-bootstrap.test.ts).
  * `/v0/flags/local` gives a site's Worker holding a flags token
  * (`PLOVENT_FLAGS_TOKEN`) the local feed (`LOCAL_FEED`): the same flag, an
@@ -15,14 +17,18 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { handleApi, MemoryTokenStore } from "@plovent/api";
 import { memoryIssueStore, type SymbolBucket } from "@plovent/error-tracking";
+// Borrowed by path: the plugin itself never needs the flags object.
+import { MemoryFlagStore } from "../../../flags/src/index.ts";
 
 const ADMIN = "admin-secret-for-the-plugin-tests";
 
 export interface TestDeployment {
 	/** `http://127.0.0.1:<port>` */
 	url: string;
-	/** A `prc_` token with `error_tracking:write`. */
+	/** A `prc_` token with `error_tracking:write` and `experiment:write`. */
 	token: string;
+	/** The project's flags object, in memory: what the builds' code references were kept by. */
+	flags: MemoryFlagStore;
 	issues: ReturnType<typeof memoryIssueStore>;
 	/** R2's objects, by key. */
 	objects: Map<string, Uint8Array>;
@@ -148,6 +154,7 @@ export const LOCAL_FEED = {
 export async function startDeployment(): Promise<TestDeployment> {
 	const issues = memoryIssueStore();
 	const tokens = new MemoryTokenStore();
+	const flags = new MemoryFlagStore();
 	const objects = new Map<string, Uint8Array>();
 	const r2 = bucket(objects);
 	const requests: string[] = [];
@@ -182,7 +189,7 @@ export async function startDeployment(): Promise<TestDeployment> {
 									PROJECT_ID: "test",
 									PROJECT_TOKEN: "phc_fixture_public_token",
 								},
-								{ tokens, issues, symbolSets: r2, now: () => Date.now() },
+								{ tokens, issues, flags, symbolSets: r2, now: () => Date.now() },
 							);
 			const answer = response ?? new Response("not found", { status: 404 });
 			res.writeHead(answer.status, Object.fromEntries(answer.headers));
@@ -201,7 +208,10 @@ export async function startDeployment(): Promise<TestDeployment> {
 	const issued = await fetch(`${url}/v0/tokens`, {
 		method: "POST",
 		headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" },
-		body: JSON.stringify({ label: "vite plugin", scopes: ["error_tracking:write"] }),
+		body: JSON.stringify({
+			label: "vite plugin",
+			scopes: ["error_tracking:write", "experiment:write"],
+		}),
 	});
 	const { token } = (await issued.json()) as { token: string };
 	requests.length = 0;
@@ -220,6 +230,7 @@ export async function startDeployment(): Promise<TestDeployment> {
 	return {
 		url,
 		token,
+		flags,
 		issues,
 		objects,
 		symbols,

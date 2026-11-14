@@ -159,6 +159,13 @@ export interface StoredExperiment {
 	 * is kept, with when and by whom.
 	 */
 	cut_variants?: VariantCut[];
+	/**
+	 * Plovent's (API.md §5.54): the soak its ship started, the shipped variant
+	 * served to everyone its rule reaches for `SOAK_DAYS` with its guardrails
+	 * on before it may graduate. Absent before a ship, and in one shipped
+	 * before soaks were kept.
+	 */
+	soak?: Soak;
 	snapshot: Snapshot | null;
 	version: number;
 	created_at: number;
@@ -177,6 +184,17 @@ export interface VariantCut {
 	/** When a person restored it, and who; null while it stays cut. */
 	restored_at: number | null;
 	restored_by: string | null;
+}
+
+/** How long a ship soaks before its flag may graduate (API.md §5.54): a week, guardrails on. */
+export const SOAK_DAYS = 7;
+const DAY_MS = 86_400_000;
+
+/** A ship's soak: the variant shipped, and when its soak started and ends. */
+export interface Soak {
+	variant: string;
+	started_at: number;
+	ends_at: number;
 }
 
 /** The variants an experiment's guardrails cut that stay cut. */
@@ -1469,6 +1487,7 @@ export function planLifecycle(
 			experiment.snapshot = null;
 			// A draft again splits as its rule says: what its guardrails cut was of the run.
 			delete experiment.cut_variants;
+			delete experiment.soak;
 			return plan();
 		}
 		case "cut_variants": {
@@ -1546,6 +1565,12 @@ export function planLifecycle(
 				rules = [shipped, ...flag.filters.rules.filter((one) => one !== rule)];
 			}
 			if (isRunning(current)) experiment.end_date = ctx.now;
+			// Its soak starts now, a ship of another variant starting it again (§5.54).
+			experiment.soak = {
+				variant: change.variant_key,
+				started_at: ctx.now,
+				ends_at: ctx.now + SOAK_DAYS * DAY_MS,
+			};
 			if (change.conclusion !== undefined && change.conclusion !== null) {
 				experiment.conclusion = change.conclusion;
 			}

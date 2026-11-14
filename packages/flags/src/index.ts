@@ -213,6 +213,8 @@ export {
 	cookielessTreatments,
 	cutVariantsOf,
 	type VariantCut,
+	SOAK_DAYS,
+	type Soak,
 } from "./experiments.ts";
 export {
 	type Arms,
@@ -478,3 +480,32 @@ export {
 	MemoryBrandRows,
 	type StoredBrand,
 } from "./brandrows.ts";
+export {
+	answersOf,
+	ARCHIVE_GRACE_DAYS,
+	type CodeManifest,
+	type CodeReference,
+	dependentsOf,
+	experimentOfFlag,
+	type FlagReferences,
+	type GraduationCheck,
+	graduationChecks,
+	type HeldFlag,
+	MANIFESTS_KEPT,
+	MAX_REFERENCES,
+	type Observed,
+	observedDeploy,
+	oneAnswerOf,
+	readManifest,
+	REFERENCE_KINDS,
+	type ReferenceKind,
+	referenceCounts,
+	referencesOf,
+	soakEndOf,
+	STALE_DAYS,
+	type StaleFlag,
+	staleFlags,
+	type StoredGraduation,
+	type StoredManifest,
+} from "./graduation.ts";
+export { MemoryGraduationRows } from "./graduationrows.ts";

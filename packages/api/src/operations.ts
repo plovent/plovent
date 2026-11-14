@@ -169,6 +169,28 @@ export const OPERATIONS = [
 		path: "/v0/flags/{key}/blast_radius",
 		needs: "feature_flag:read",
 	},
+	// Graduating a flag once its change is decided, and the flags that are dead code (§5.54): read
+	// as a flag is, written as one; a build's code references written as its slot catalogue is.
+	{
+		id: "flagGraduation",
+		method: "GET",
+		path: "/v0/flags/{key}/graduation",
+		needs: "feature_flag:read",
+	},
+	{
+		id: "graduateFlag",
+		method: "POST",
+		path: "/v0/flags/{key}/graduation",
+		needs: "feature_flag:write",
+	},
+	{ id: "staleFlags", method: "GET", path: "/v0/stale_flags", needs: "feature_flag:read" },
+	{ id: "codeReferences", method: "GET", path: "/v0/code_references", needs: "feature_flag:read" },
+	{
+		id: "uploadCodeReferences",
+		method: "POST",
+		path: "/v0/code_references",
+		needs: "experiment:write",
+	},
 	// A condition of the asker's own choosing is a counting question about people, and needs the
 	// scope one needs: with the flags' alone, a server library's key could ask whether anyone
 	// has a given email. PostHog's asks the flags' scope only.

@@ -561,6 +561,12 @@ export const SavedExperiment = describe(
 		saved_metrics: v.optional(v.array(Json)),
 		running_time_calculation: v.optional(Json),
 		max_duration_days: v.optional(v.nullable(v.number())),
+		soak: v.optional(
+			describe(
+				v.nullable(v.object({ variant: v.string(), started_at: v.string(), ends_at: v.string() })),
+				"Plovent's (§5.54): the soak its last ship started, the variant served with its guardrails on for 7 days before its flag may graduate; null before a ship",
+			),
+		),
 		version: v.number(),
 		created_at: v.string(),
 		created_by: v.string(),

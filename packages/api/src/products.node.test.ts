@@ -67,6 +67,11 @@ const LOOP_SEGMENTS = new Set<string | undefined>([
 	"experiment_holdouts",
 	// Generative Slots' catalogue (§5.52): the experiments' own.
 	"slots",
+	// The brand pack slot variants are held to (§5.53): the slots' own.
+	"brand",
+	// A flag's graduation's code references and stale flags (§5.54): the flags' own.
+	"code_references",
+	"stale_flags",
 	"error_tracking",
 	"project",
 	// The project's privacy notice (§5.46).
