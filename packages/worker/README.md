@@ -418,7 +418,7 @@ variants are.
 **Kept by its variants** (`bootstrap.variantCache`, on by default). A page
 showing a variant that is genuinely anyone's shown those variants is kept
 in the location's cache (`caches.default`) under
-`<origin>/__pv/<vector>[@<release>]/<path>?<query>`, and the next visitor
+`<origin>/__pv/<vector>[@<deploy>]/<path>?<query>`, and the next visitor
 shown the same variants is served it without the handler. The vector is the
 experiments shown other than their control, `key:variant`, sorted, as JSON,
 base64url (`variantVector`), as Vercel's precompute and Contentful's
@@ -450,8 +450,21 @@ only where all of this holds:
   policy set outside this writes: a nonce is one request's.
 
 What is the visitor's own, their bootstrap and a first visit's identity
-cookie, is added on the way out, per request, and never kept. Each release
-keeps its own, so a deploy is not served the page of the one before.
+cookie, is added on the way out, per request, and never kept. Each deploy
+keeps its own, so none is served a page kept by the one before, whose
+hashed assets are gone: the key's `<deploy>` is the release's name and
+version, its commit, and the build's own id (`buildId`), those given;
+`@plovent/vite` gives the commit and a new build id each build. A Worker
+of its own should give `release` a commit, or `buildId`, that changes with
+each deploy: a version alone may be a `package.json`'s.
+
+The key's query leaves out the ad click ids (`gclid`, `fbclid`, `msclkid`
+and the rest of `$request.click_id_kind`'s), each one click's own: kept by
+them, no paid visitor would be served a kept page and every click would
+write one. No page is rendered by a click's id, and one that writes it (a
+canonical link of its own address, say) is never kept. A campaign's UTM
+tags stay in the key: a campaign has few values, each kept once, and a
+page may be rendered by them.
 `Server-Timing` says `variant hit`, or `variant miss` for a page rendered
 to be kept once whole.
 
@@ -562,6 +575,7 @@ replay reads them. `serverTiming: false` turns both off.
 | `projectToken` | The project's public token: whose cookie to read, and whose flags |
 | `host` | The deployment's origin. Without it, no flags are written into pages |
 | `release` | A version, or `{ name, version, commit }`, set on the span |
+| `buildId` | This build's own id, new each build, which the variant cache's keys carry beside the release's name, version and commit: `@plovent/vite` sets one |
 | `bootstrap` | `false`, or `{ timeoutMs, flagKeys, cache, firstVisit, variantCache }`. Default on where `host` is set. `cache: "keep"` leaves a written page's caching headers as they were; by default it is marked `private`. `firstVisit: false` leaves a first visit to the browser rather than give them an id here; with `consent: false` a first visit is given one only with `firstVisit: true`, and never with `pageviews`. `variantCache: false` renders every page showing a variant rather than keep one the handler lets be shared |
 | `serverTiming` | `false` names no Ray ID |
 | `tracing` | `cloudflare:workers`' `tracing`, read from the runtime by default; `null` sets nothing |

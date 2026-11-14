@@ -39,7 +39,8 @@ The first release.
   showing a variant that the handler lets a shared cache keep, rendered from its variants alone
   (never where the handler read the visitor's own snapshot, before returning or as it streamed),
   under no nonce, for a request carrying no credentials and no cookie but Plovent's and
-  Cloudflare's own, is kept in the location's cache under its variants and release, and served
+  Cloudflare's own, is kept in the location's cache under its variants and deploy (the release,
+  its commit and the build's own id, `buildId`), its query without the ad click ids, and served
   to the next such visitor shown the same without the handler, their own head and cookie added
   on the way out; the control's page is the handler's, as it was. Past 16 pages besides the control's a route could make, none is kept,
   said once in words (`bootstrap.variantCache`).

@@ -875,8 +875,14 @@ describe("handle", () => {
 						).distinct_id,
 				);
 		expect(flagCalls()).toEqual(["visitor-1"]);
-		// A first visit, where the site lets the Worker decide it: asked for the visitor made here.
+		// A first visit, where the site handles consent itself: no one is made unless it says so.
 		await handle(request({ accept: "text/html" }), () => new Response(""), options);
+		expect(flagCalls()).toHaveLength(1);
+		// Said so: asked for the visitor made here.
+		await handle(request({ accept: "text/html" }), () => new Response(""), {
+			...options,
+			bootstrap: { firstVisit: true },
+		});
 		expect(flagCalls()).toHaveLength(2);
 		expect(isRandomId(flagCalls()[1])).toBe(true);
 	});

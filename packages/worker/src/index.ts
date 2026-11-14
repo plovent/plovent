@@ -140,6 +140,7 @@ import {
 	pageViewProperties,
 	readBeacon,
 } from "@plovent/browser/page-view";
+import { CLICK_ID_KINDS } from "@plovent/flags/portable";
 import {
 	cookielessIdOf,
 	isBotRequest,
@@ -348,6 +349,14 @@ export interface WorkerOptions {
 	host?: string | undefined;
 	/** The release this Worker serves, set on its spans. */
 	release?: Release | undefined;
+	/**
+	 * This build's own id, new each build, which the variant cache's keys
+	 * carry beside the release's name, version and commit, so a deploy is
+	 * never served a page kept by the one before, its hashed assets gone:
+	 * `@plovent/vite`'s plugin sets one. Without it, give `release` a
+	 * version or commit that changes with each deploy.
+	 */
+	buildId?: string | undefined;
 	/**
 	 * A returning visitor's flags written into their HTML pages. Default on,
 	 * where `host` is set; `false` turns it off.
@@ -2448,6 +2457,8 @@ export function withinVectorCap(feed: LocalFeed, flagKeys?: readonly string[]): 
 interface VariantCache {
 	match(): Promise<Response | undefined>;
 	put(response: Response): Promise<void>;
+	/** Whether a page writes a value its key left out (`UNKEYED_PARAMETERS`): its request's own, never kept. */
+	echoes(body: string): boolean;
 }
 
 /**
@@ -2476,13 +2487,26 @@ export function carriesCredentials(request: Request): boolean {
 	});
 }
 
+/**
+ * The query parameters a kept page's key leaves out: the ad click ids
+ * (`CLICK_ID_KINDS`, `$request.click_id_kind`'s), each one click's own, so
+ * kept by them no paid visitor would ever be served a kept page and each
+ * click would write one. No page is rendered by a click's id; one that
+ * writes it (its own address, say) is never kept (`echoes`). A campaign's
+ * UTM tags stay in the key: a campaign has few values, each kept once, and
+ * a page may well be rendered by them.
+ */
+const UNKEYED_PARAMETERS: readonly string[] = CLICK_ID_KINDS;
+
 /** An element carrying a nonce: a script or style that runs under one visitor's policy. */
 const NONCED_ELEMENT = /<[a-z][^>]*\snonce\s*=/iu;
 
 /**
  * The location's cache for a page showing `vector`'s variants: keyed
- * `<origin>/__pv/<vector>[@<release>]/<path>?<query>`, so each set of
- * variants, and each release, is its own entry, and the control's page none.
+ * `<origin>/__pv/<vector>[@<deploy>]/<path>?<query>`, so each set of
+ * variants, and each deploy (`deployKey`), is its own entry, and the
+ * control's page none; the query without the ad click ids
+ * (`UNKEYED_PARAMETERS`), so each click is not an entry of its own.
  * Undefined where the runtime has no `caches.default`; where the request
  * carries credentials or the site's own cookies (`carriesCredentials`),
  * whose page no one else is given and who is given no one else's; and where
@@ -2491,17 +2515,25 @@ const NONCED_ELEMENT = /<[a-z][^>]*\snonce\s*=/iu;
 function variantCache(
 	request: Request,
 	vector: string,
-	options: Pick<WorkerOptions, "release" | "nonce">,
+	options: Pick<WorkerOptions, "release" | "nonce" | "buildId">,
 ): VariantCache | undefined {
 	const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
 	if (!cache || options.nonce || carriesCredentials(request)) return undefined;
-	const release = options.release;
 	const url = new URL(request.url);
-	const named = releaseName(release);
+	const unkeyed: string[] = [];
+	for (const name of UNKEYED_PARAMETERS) {
+		// Only where there is one: deleting re-encodes the rest of the query.
+		if (!url.searchParams.has(name)) continue;
+		unkeyed.push(...url.searchParams.getAll(name).filter((value) => value !== ""));
+		url.searchParams.delete(name);
+	}
+	const deploy = deployKey(options);
 	const key = new Request(
-		`${url.origin}${VARIANT_CACHE_PATH}/${vector}${named ? `@${encodeURIComponent(named)}` : ""}${url.pathname}${url.search}`,
+		`${url.origin}${VARIANT_CACHE_PATH}/${vector}${deploy ? `@${encodeURIComponent(deploy)}` : ""}${url.pathname}${url.search}`,
 	);
 	return {
+		echoes: (body) =>
+			unkeyed.some((value) => body.includes(value) || body.includes(encodeURIComponent(value))),
 		match: async () => {
 			const kept = await cache.match(key).catch(() => undefined);
 			// A copy, its headers the Worker's to add to.
@@ -2509,6 +2541,20 @@ function variantCache(
 		},
 		put: (response) => cache.put(key, response).catch(() => undefined),
 	};
+}
+
+/**
+ * What tells one deploy's kept pages from another's: the release's name and
+ * version, its commit, and the build's own id (`buildId`), those given.
+ * A version alone may be a `package.json`'s, the same over many deploys.
+ */
+function deployKey(options: Pick<WorkerOptions, "release" | "buildId">): string | undefined {
+	const release = options.release;
+	const commit = typeof release === "object" ? release.commit : undefined;
+	const parts = [releaseName(release), commit, options.buildId].filter(
+		(part): part is string => typeof part === "string" && part !== "",
+	);
+	return parts.length === 0 ? undefined : parts.join("~");
 }
 
 /** Whether a `Vary` names more than the encoding, which one entry by the page's variants cannot hold. */
@@ -2548,9 +2594,10 @@ export function storable(response: Response): boolean {
 /**
  * A page kept once the whole of it is had, and only then decided: not where
  * the handler read the visitor's own snapshot by its end (`theirs`), as a
- * streaming render may once its headers are out, nor where an element runs
+ * streaming render may once its headers are out, where an element runs
  * under a nonce (`NONCED_ELEMENT`), as one written by a policy set outside
- * this, which names it in no header here.
+ * this, which names it in no header here, nor where it writes an ad click's
+ * id its key left out (`echoes`).
  */
 async function keepWhole(
 	cache: VariantCache,
@@ -2560,7 +2607,8 @@ async function keepWhole(
 	try {
 		const body = await copy.arrayBuffer();
 		if (theirs()) return;
-		if (NONCED_ELEMENT.test(new TextDecoder().decode(body))) return;
+		const text = new TextDecoder().decode(body);
+		if (NONCED_ELEMENT.test(text) || cache.echoes(text)) return;
 		await cache.put(new Response(body, copy));
 	} catch {
 		// not kept, then

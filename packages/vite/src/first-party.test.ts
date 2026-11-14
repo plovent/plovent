@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { proxySecretSet } from "./env.ts";
-import { firstPartyPathOf } from "./plugin.ts";
+import { firstPartyPathOf, plovent } from "./plugin.ts";
 
 describe("where the site serves capture", () => {
 	it("is /_p where the deployment is bound, the path given, or nowhere", () => {
@@ -28,5 +28,34 @@ describe("whether development has the proxy secret", () => {
 		expect(proxySecretSet(dir, { PLOVENT_PROXY_SECRET: "prx_x" })).toBe(true);
 		writeFileSync(join(dir, ".dev.vars"), 'PLOVENT_PROXY_SECRET="prx_y"\n');
 		expect(proxySecretSet(dir, {})).toBe(true);
+	});
+});
+
+describe("the site's server's configuration", () => {
+	/** `virtual:plovent/server` as a build's server environment loads it. */
+	const serverConfigOf = async (): Promise<Record<string, unknown> | null> => {
+		const plugin = plovent({ projectToken: "phc_build", release: { name: "s", version: "1" } });
+		const root = mkdtempSync(join(tmpdir(), "plovent-build-"));
+		(plugin.config as (config: object, env: object) => unknown)(
+			{ root },
+			{ command: "build", mode: "production" },
+		);
+		const load = plugin.load as (this: object, id: string) => string | null;
+		const code = load.call(
+			{ environment: { name: "ssr", config: { consumer: "server" } } },
+			"\0virtual:plovent/server",
+		);
+		return JSON.parse((code ?? "").replace(/^export default /u, "").replace(/;\n$/u, "")) as Record<
+			string,
+			unknown
+		> | null;
+	};
+
+	it("carries an id of its own each build, so a deploy's kept pages are never the last one's", async () => {
+		const one = await serverConfigOf();
+		const two = await serverConfigOf();
+		expect(one?.release).toEqual(two?.release);
+		expect(one?.buildId).toMatch(/^[0-9a-f-]{36}$/u);
+		expect(two?.buildId).not.toBe(one?.buildId);
 	});
 });

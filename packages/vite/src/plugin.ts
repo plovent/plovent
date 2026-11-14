@@ -33,7 +33,7 @@
  * map shifted by Rolldown, and is swapped for the snippet in `generateBundle`.
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -464,6 +464,8 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 	const uploads = () => command === "build" && deployment() !== undefined;
 	const injecting = () => uploads() && (maps === "ours" || maps === "app");
 
+	/** This build's own id, new each build (`@plovent/worker`'s `buildId`). */
+	const buildId = randomUUID();
 	const serverOptions =
 		options.server === false ? undefined : typeof options.server === "object" ? options.server : {};
 	const firstParty = () => firstPartyPathOf(serverOptions);
@@ -476,6 +478,8 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 		return {
 			projectToken: token,
 			...(origin ? { host: origin } : {}),
+			// New each build: what tells a deploy's kept variant pages from the one before's.
+			buildId,
 			...(shown
 				? {
 						release: {

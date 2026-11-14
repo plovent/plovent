@@ -476,7 +476,10 @@ describe("a first visit, decided at the edge", () => {
 				pageviews,
 			});
 			expect(response.headers.get("set-cookie"), String(pageviews)).toBeNull();
+			// Read through, so the view it records behind the page is had.
+			await response.text();
 		}
+		await settle();
 	});
 });
 
@@ -732,6 +735,68 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 			await settle();
 		}
 		expect(released.seen).toHaveLength(2);
+		// A deploy of the same version, its commit or its build another, keeps its own too.
+		const deploys = site();
+		for (const release of [
+			{ release: { name: "shop", version: "1.0.0", commit: "aaa111" } },
+			{ release: { name: "shop", version: "1.0.0", commit: "aaa111" } },
+			{ release: { name: "shop", version: "1.0.0", commit: "bbb222" } },
+			{ release: { name: "shop", version: "1.0.0", commit: "bbb222" }, buildId: "build-2" },
+			{ buildId: "build-3" },
+		]) {
+			await (
+				await handle(at("/deployed", { cookie: visitor("ada") }), deploys.handler, {
+					...variant,
+					...release,
+				})
+			).text();
+			await settle();
+		}
+		expect(deploys.seen).toHaveLength(4);
+	});
+
+	it("keeps one page for every ad click's id, which no page is rendered by, but never one that writes it", async () => {
+		const options = await deployment("vv-clicks", [experiment(1, "hero", "bold")]);
+		const { seen, handler } = site();
+		for (const query of [
+			"?gclid=Cj0KCQ-first&utm_source=google",
+			"?gclid=Cj0KCQ-second&utm_source=google",
+			"?fbclid=IwAR-third&gclid=Cj0KCQ-fourth&utm_source=google",
+		]) {
+			const response = await handle(
+				at(`/ad${query}`, { cookie: visitor("ada") }),
+				handler,
+				options,
+			);
+			expect(await response.text()).toContain("<main>hero=bold #1</main>");
+			await settle();
+		}
+		expect(seen).toHaveLength(1);
+		// A campaign's tags are kept apart: a page may well be rendered by them.
+		await (
+			await handle(at("/ad?utm_source=bing", { cookie: visitor("ada") }), handler, options)
+		).text();
+		expect(seen).toHaveLength(2);
+		await settle();
+		// A page that writes the click's id (its own address, say) is its click's, never kept.
+		let echoed = 0;
+		for (const id of ["Cj0KCQ-fifth", "Cj0KCQ-sixth"]) {
+			const url = `https://site.example.com/echo?gclid=${id}`;
+			const response = await handle(
+				new Request(url, { headers: { accept: "text/html", cookie: visitor("ada") } }),
+				() => {
+					echoed++;
+					return new Response(
+						`<!doctype html><html><head><link rel="canonical" href="${url}"></head><body></body></html>`,
+						{ headers: { "content-type": "text/html", "cache-control": "public, s-maxage=60" } },
+					);
+				},
+				options,
+			);
+			expect(await response.text()).toContain(id);
+			await settle();
+		}
+		expect(echoed).toBe(2);
 	});
 
 	it("never keeps a page written with the visitor's own snapshot, read before it returns or as it streams", async () => {

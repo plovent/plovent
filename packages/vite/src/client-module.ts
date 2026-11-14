@@ -339,6 +339,8 @@ export interface ServerConfig {
 	projectToken: string;
 	host?: string;
 	release?: { name?: string; version?: string; commit?: string };
+	/** This build's own id, new each build: the variant cache's keys carry it, so no deploy is served a page kept by the one before. */
+	buildId?: string;
 	bootstrap?:
 		| boolean
 		| {

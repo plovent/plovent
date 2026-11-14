@@ -12224,7 +12224,10 @@ variant in the first response.
   `ploventContext` and `Astro.locals.plovent` do), runs no script under a
   nonce, and the request carries no `Authorization` and no cookie but
   Plovent's and Cloudflare's own, the Worker keeps it in the location's
-  cache under `<origin>/__pv/<vector>[@<release>]/<path>`, and serves the
+  cache under `<origin>/__pv/<vector>[@<deploy>]/<path>?<query>` (the
+  deploy: the release's name, version and commit and the build's own id;
+  the query: without the ad click ids, each one click's, a page writing
+  one never kept), and serves the
   next such request shown the same variants from it, the visitor's own
   bootstrap and cookie added on the way out, never kept. The
   control's page is never kept there: it is the handler's, cached as it
