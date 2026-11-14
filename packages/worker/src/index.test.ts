@@ -762,6 +762,43 @@ describe("handle", () => {
 		expect(await response.text()).toBe("<html><head></head></html>");
 	});
 
+	it("sends /flags the page, and what it read of the visitor's own request, which /flags cannot", async () => {
+		const fetch = vi.fn(async () => flagsAnswer());
+		const page = request({
+			accept: "text/html",
+			cookie: cookieOf({ distinctId: "visitor-1", isIdentified: false }),
+			referer: "https://news.example/story/1",
+			"accept-language": "fr-FR,fr;q=0.9",
+		});
+		const url = new URL(page.url);
+		url.search = "?utm_source=news&fbclid=xyz";
+		const asked = new Request(url, page);
+		Object.defineProperty(asked, "cf", { value: { country: "FR", regionCode: "IDF" } });
+		await handle(asked, () => new Response(""), {
+			projectToken: TOKEN,
+			host: "https://plovent.example.com",
+			fetch: fetch as unknown as typeof globalThis.fetch,
+			tracing: null,
+			consent: false,
+		});
+		const call = fetch.mock.calls.find((made) =>
+			String((made as unknown[])[0]).includes("/flags/"),
+		) as unknown[];
+		const body = JSON.parse(String((call[1] as RequestInit).body)) as Record<string, unknown>;
+		expect(body.page).toEqual({
+			url: "https://site.example.com/?utm_source=news&fbclid=1",
+			referrer: "https://news.example",
+			returning: true,
+		});
+		expect(body.person_properties).toEqual({
+			"$request.country": "FR",
+			"$request.is_eu": true,
+			"$request.region": "IDF",
+			"$request.language": "fr",
+			"$request.bot": false,
+		});
+	});
+
 	it("asks for flags only for a visitor's page: a known one's, or a first visit's made here", async () => {
 		const fetch = vi.fn(async () => flagsAnswer());
 		const options = {

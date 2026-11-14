@@ -394,6 +394,16 @@ Flags asked of `/flags` (no local feed) are had while the page renders, and
 give it no variants: it renders the control's, and the browser shows the
 variant.
 
+**What a page's flags read of its request.** A rule on `$request.*`
+(FLAGS.md §3: the page's UTM tags and click id's kind, its referrer, the
+visitor's country, language and device, whether they are returning or a
+bot) is decided from the page's own request, as `/flags` decides its
+browser's: from the local feed here, or, asking `/flags`, with the page as
+`page` and what was read of the visitor's request in `person_properties`.
+`returning` is true for a visitor their identity cookie named, false for a
+first visit's. None of it is ever part of the page's cache key: only its
+variants are.
+
 **Kept by its variants** (`bootstrap.variantCache`, on by default). A page
 showing a variant whose handler lets a shared cache keep it (`storable`: a
 200 of HTML, `public` or `s-maxage`, none of `private`, `no-store` or

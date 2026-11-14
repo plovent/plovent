@@ -311,7 +311,12 @@ same name, `$set` by an event, is not read for it.
   answers from the local feed, from its page's own request, with
   `requestPropertiesOf` (`@plovent/flags`' `request.ts`), so a rule on
   `$request.utm_campaign` decides on the landing request with no stored
-  person.
+  person. Its page is read as the browser library sends its own, and
+  `returning` is said: true where the visitor's identity cookie or headers
+  named them, false for a first visit's visitor it made. Where it asks
+  `/flags` instead, its request being a server's, it sends the page as
+  `page` and what it read of the visitor's own request in
+  `person_properties`.
 - **Never a cache's key.** No value of one is part of any cache key or
   kept: what a cache may be keyed by is the flags' answer, never what
   decided it.

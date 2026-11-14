@@ -141,9 +141,12 @@ import {
 	isBotRequest,
 	type LocalFeed,
 	localFlags,
+	pageFactsOf,
 	pagesOf,
 	readConsentRule,
+	type RequestPlace,
 	readLocalFeed,
+	requestPropertiesOf,
 	requiredFor,
 	strictlyHeld,
 } from "./local.ts";
@@ -2063,6 +2066,7 @@ async function snapshotFor(
 	consent: VisitorConsent | undefined,
 	cf: unknown,
 	cookieless?: CookielessVisit,
+	request?: Request,
 ): Promise<PageDecided> {
 	const bootstrap = bootstrapOptionsOf(options);
 	if (!bootstrap) return NOTHING_DECIDED;
@@ -2086,7 +2090,7 @@ async function snapshotFor(
 		const answered = await localFlags(
 			planned.feed,
 			{ distinctId: cookieless.id, cookieless: true, held: cookieless.held },
-			{ cf, flagKeys: bootstrap.flagKeys, now: Date.now() },
+			{ request, cf, flagKeys: bootstrap.flagKeys, now: Date.now() },
 		);
 		return {
 			snapshot: {
@@ -2107,8 +2111,9 @@ async function snapshotFor(
 				distinctId: visitor.distinctId,
 				cookielessCarry: visitor.cookielessCarry,
 				bot: visitor.bot,
+				returning: visitor.source !== "new",
 			},
-			{ cf, flagKeys: bootstrap.flagKeys, now: Date.now() },
+			{ request, cf, flagKeys: bootstrap.flagKeys, now: Date.now() },
 		);
 		return {
 			snapshot: {
@@ -2132,6 +2137,18 @@ async function snapshotFor(
 		distinctId: visitor.distinctId,
 		// Carried from a cookieless visit, the page answers with the visit's buckets, as the browser does.
 		...(visitor.cookielessCarry ? { cookielessCarry: visitor.cookielessCarry } : {}),
+		// The page, and what this read of the visitor's own request: `/flags` reads none of this
+		// server's request, which is not theirs (FLAGS.md §3).
+		...(request
+			? {
+					page: pageFactsOf(request, visitor.source !== "new"),
+					personProperties: requestPropertiesOf({
+						headers: request.headers,
+						place: cf as RequestPlace | undefined,
+						bot: visitor.bot === true,
+					}),
+				}
+			: {}),
 		timeoutMs,
 		...(bootstrap.flagKeys ? { flagKeys: bootstrap.flagKeys } : {}),
 		...(options.fetch ? { fetch: options.fetch } : {}),
@@ -2576,6 +2593,7 @@ export async function handle(
 				decided,
 				(request as { cf?: unknown }).cf,
 				cookieless,
+				request,
 			).catch(() => NOTHING_DECIDED);
 		}
 	} catch {

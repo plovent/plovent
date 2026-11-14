@@ -33,6 +33,7 @@ import {
 	cookielessIdOf,
 	isBotRequest,
 	localFlags,
+	pageFactsOf,
 	pagesOf,
 	readLocalFeed,
 	requiredFor,
@@ -507,6 +508,66 @@ describe("a page's flags, decided from the local flags feed", () => {
 		expect(strictlyHeld(feed, "DE").sort()).toEqual([107, 108, 109]);
 		expect(strictlyHeld(feed, "FR")).toEqual([]);
 		expect(strictlyHeld(plain, "DE")).toEqual([]);
+	});
+
+	it("reads the page's own request as /flags reads its browser's: $request.*, never a cache key", async () => {
+		const on = (n: number, key: string, value: unknown) =>
+			stored(n, `request-${n}`, {
+				version: 2,
+				return_type: "boolean",
+				default_value: false,
+				rules: [
+					{
+						id: ruleId(n),
+						rule_type: "targeted_release",
+						targeting: {
+							properties: [{ type: "person", key, operator: "exact", value }] as Predicate[],
+						},
+						value: true,
+					} as Rule,
+				],
+			});
+		const flags = [
+			on(1, "$request.utm_campaign", "spring"),
+			on(2, "$request.returning", true),
+			on(3, "$request.country", "FR"),
+			on(4, "$request.referrer_host", "www.google.com"),
+		];
+		const feed = feedOf(definitionsOf(flags)) as NonNullable<ReturnType<typeof feedOf>>;
+		const page = new Request("https://shop.example/landing?utm_campaign=spring&gclid=abc", {
+			headers: { referer: "https://www.google.com/search?q=shoes", "user-agent": "Mozilla/5.0" },
+		});
+		const values = async (returning: boolean | undefined, request?: Request) => {
+			const local = await localFlags(
+				feed,
+				{ distinctId: "v", returning },
+				{ request, cf: { country: "FR" }, now: NOW },
+			);
+			return Object.fromEntries(
+				Object.entries(local.response.flags as Record<string, { value: unknown }>).map(
+					([key, record]) => [key, record.value],
+				),
+			);
+		};
+		expect(await values(true, page)).toEqual({
+			"request-1": true,
+			"request-2": true,
+			"request-3": true,
+			"request-4": true,
+		});
+		// A first visit is not returning; and without the page, nothing of it is read.
+		expect((await values(false, page))["request-2"]).toBe(false);
+		expect(await values(true)).toMatchObject({ "request-1": false, "request-4": false });
+		// What is sent of the page is what the browser library sends: the click id by its name.
+		expect(pageFactsOf(page, true)).toEqual({
+			url: "https://shop.example/landing?utm_campaign=spring&gclid=1",
+			referrer: "https://www.google.com",
+			returning: true,
+		});
+		expect(pageFactsOf(new Request("https://shop.example/#top"))).toEqual({
+			url: "https://shop.example/",
+			referrer: "",
+		});
 	});
 
 	it("counts the pages a route's experiments can make, paused and inactive ones aside", () => {

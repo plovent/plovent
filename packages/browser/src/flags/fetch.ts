@@ -38,6 +38,14 @@ export interface FetchFlagsOptions {
 	 * browser does, with the buckets of the visit they said yes on (API.md §5.46).
 	 */
 	cookielessCarry?: string;
+	/**
+	 * The page the flags are for, Plovent's `page` (FLAGS.md §3): its URL,
+	 * referrer and whether the visitor was here before, from which the
+	 * deployment works out its `$request.*` properties. A server's request is
+	 * not the visitor's, so nothing else of it is read: what the server read
+	 * of the visitor's own request goes in `personProperties`.
+	 */
+	page?: { url?: string; referrer?: string; returning?: boolean };
 	/** Abort after this many milliseconds. Default 3000. */
 	timeoutMs?: number;
 	/** The `fetch` to use; the global one by default. */
@@ -76,6 +84,7 @@ export async function fetchFlags(options: FetchFlagsOptions): Promise<FlagsRespo
 			: {}),
 		...(options.disableGeoip ? { geoip_disable: true } : {}),
 		...(options.cookielessCarry ? { cookieless_carry: options.cookielessCarry } : {}),
+		...(options.page ? { page: options.page } : {}),
 	};
 	const controller = typeof AbortController === "function" ? new AbortController() : undefined;
 	const timer = controller

@@ -785,6 +785,38 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 		expect(without).toEqual({ consent: { required: true, country: "FR" } });
 	});
 
+	it("says whether the visitor is returning to the flags it decides: the cookie named them, or a first visit's was made", async () => {
+		const returning: StoredFlag = {
+			...experiment(9, "returning", "bold"),
+			filters: {
+				version: 2,
+				return_type: "boolean",
+				default_value: false,
+				rules: [
+					{
+						id: "00000000-0000-4000-8000-000000000099",
+						rule_type: "targeted_release",
+						targeting: {
+							properties: [
+								{ type: "person", key: "$request.returning", operator: "exact", value: true },
+							],
+						},
+						value: true,
+					},
+				],
+			},
+		} as StoredFlag;
+		const options = await deployment("returning", [returning], { consent: { ask: "none" } });
+		const valueOf = async (request: Request) =>
+			(
+				bootstrapOf(await (await handle(request, () => page(), options)).text()) as {
+					response: { flags: Record<string, { value: unknown }> };
+				}
+			).response.flags.returning?.value;
+		expect(await valueOf(at("/r", { cookie: visitor("ada") }))).toBe(true);
+		expect(await valueOf(at("/r"))).toBe(false);
+	});
+
 	it("keeps none where a route's experiments make more pages than the cap, and says so", async () => {
 		const many = [1, 2, 3, 4, 5].map((id) => experiment(id, `test-${id}`, "bold"));
 		const options = await deployment("vv-cap", many);

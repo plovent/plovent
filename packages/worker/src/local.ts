@@ -28,12 +28,14 @@ import {
 	type CloudflareLocation,
 	geoipProperties,
 	type LocalFeed,
+	type RequestPlace,
 	readLocalFeed,
+	requestPropertiesOf,
 	runtimeOf,
 } from "@plovent/flags/portable";
 
-export type { ConsentRule, LocalFeed };
-export { readConsentRule, readLocalFeed };
+export type { ConsentRule, LocalFeed, RequestPlace };
+export { readConsentRule, readLocalFeed, requestPropertiesOf };
 
 /** Whether a visitor in `country` is asked before anything is kept on their device, by the project's rule. */
 export function requiredFor(
@@ -96,6 +98,34 @@ export function strictlyHeld(feed: LocalFeed, country: string | null): number[] 
 	const given = readEdgeCookieless((feed as { cookieless?: unknown }).cookieless);
 	if (!given || country === null || !given.strict.includes(country)) return [];
 	return Object.keys(feed.cookielessExperiments).map(Number);
+}
+
+/**
+ * The page a request is for, as `@plovent/browser` sends its own to `/flags`
+ * (`page`): its URL without its fragment, each query value but a UTM tag's,
+ * `gad_source`'s and a `plv_` one's sent as `1`, so a click id goes by its
+ * name alone; its referrer's scheme and host; and whether the visitor was
+ * here before, where it is known. What its `$request.*` properties are
+ * worked out from, here or by `/flags`.
+ */
+export function pageFactsOf(
+	request: Request,
+	returning?: boolean,
+): { url: string; referrer: string; returning?: boolean } {
+	const url = new URL(request.url);
+	url.hash = "";
+	// Named first, then set: setting while iterating the live list would skip names.
+	for (const [name, value] of Array.from(url.searchParams)) {
+		if (value && !/^(utm_|plv_|gad_source$)/u.test(name)) url.searchParams.set(name, "1");
+	}
+	let referrer = "";
+	try {
+		const from = new URL(request.headers.get("referer") ?? "");
+		referrer = `${from.protocol}//${from.host}`;
+	} catch {
+		// None, or none that is a URL: the page was reached directly.
+	}
+	return { url: url.href, referrer, ...(returning === undefined ? {} : { returning }) };
 }
 
 /** A page's flags, as `/flags` answers them, and how many were left to the browser. */
@@ -175,8 +205,12 @@ export async function localFlags(
 		readonly cookieless?: boolean | undefined;
 		/** The experiments that hold them in their control whatever their treatment says, by id. */
 		readonly held?: readonly number[] | undefined;
+		/** Whether they were here before this page: their identity was known; undefined where it is not known. */
+		readonly returning?: boolean | undefined;
 	},
 	input: {
+		/** The page's own request: its `$request.*` properties are read of it, as `/flags` reads its browser's. */
+		readonly request?: Request | undefined;
 		readonly cf?: unknown;
 		readonly flagKeys?: readonly string[] | undefined;
 		readonly now: number;
@@ -205,6 +239,16 @@ export async function localFlags(
 			...(visitor.held && visitor.held.length > 0 ? { held: [...visitor.held] } : {}),
 			...(visitor.cookieless ? { cookieless: true } : {}),
 			...(visitor.bot ? { bot: true } : {}),
+			...(input.request
+				? {
+						request: requestPropertiesOf({
+							headers: input.request.headers,
+							place: input.cf as RequestPlace | undefined,
+							page: pageFactsOf(input.request, visitor.returning),
+							bot: visitor.bot === true,
+						}),
+					}
+				: {}),
 		},
 		runtimeOf("client", new Headers()),
 		geoipProperties(input.cf as CloudflareLocation | undefined),

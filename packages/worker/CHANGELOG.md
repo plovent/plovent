@@ -38,6 +38,9 @@ The first release.
   handler, their own head and cookie added on the way out; the control's page is the
   handler's, as it was. Past 16 pages besides the control's a route could make, none is kept,
   said once in words (`bootstrap.variantCache`).
+- **`$request.*` read of the page's own request** for the flags decided here, with
+  `returning` said (the identity cookie named them, or a first visit's), and sent to `/flags`
+  as `page` and `person_properties` where it is asked; never a cache's key.
 - **A bot is never shown a variant:** a page whose request says for certain it is a bot's (a
   user agent naming a crawler, an AI agent's fetcher, an automated browser or an HTTP library,
   or Cloudflare's verified bot) has every experiment's control decided from the feed
