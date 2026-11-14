@@ -26,7 +26,7 @@ import {
 	type StoredFlag,
 } from "@plovent/flags";
 import { describe, expect, it } from "vitest";
-import { localFlags, readLocalFeed, requiredFor } from "./local.ts";
+import { isBotRequest, localFlags, readLocalFeed, requiredFor } from "./local.ts";
 
 const NOW = 1_760_000_000_000;
 const ruleId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -214,6 +214,7 @@ async function server(
 	distinctId: string,
 	cf: { country: string },
 	carried?: { hashKey: string; held: number[] },
+	bot = false,
 ) {
 	const ask: FlagsAsk = {
 		token: null,
@@ -225,6 +226,7 @@ async function server(
 		disableFlags: false,
 		geoipDisable: false,
 		...(carried ? { hashKey: carried.hashKey, held: carried.held } : {}),
+		...(bot ? { bot: true } : {}),
 	};
 	const evaluation = await answerFlags(
 		ask,
@@ -344,6 +346,67 @@ describe("a page's flags, decided from the local flags feed", () => {
 				),
 			),
 		);
+	});
+
+	it("shows a bot every experiment's control, as /flags shows its browser", async () => {
+		const definitions = definitionsOf(flagsFor(5), {
+			"107": { mode: "visit_days", control: "control" },
+		});
+		const feed = feedOf(definitions) as NonNullable<ReturnType<typeof feedOf>>;
+		let held = 0;
+		for (let n = 0; n < 30; n++) {
+			const expected = await server(definitions, `bot-${n}`, { country: "US" }, undefined, true);
+			const local = await localFlags(
+				feed,
+				{ distinctId: `bot-${n}`, bot: true },
+				{ cf: { country: "US" }, now: NOW },
+			);
+			const answered = local.response.flags as Record<
+				string,
+				{ reason: { code: string }; metadata: Record<string, unknown> }
+			>;
+			for (const [flag, record] of Object.entries(answered)) expect(record).toEqual(expected[flag]);
+			for (const flag of ["experiment-7", "experiment-8", "experiment-9"]) {
+				const record = answered[flag];
+				if (record?.reason.code === "experiment_paused") continue;
+				expect(record).toMatchObject({
+					reason: { code: "bot_control" },
+					metadata: { variant_key: "control" },
+				});
+				held++;
+			}
+		}
+		expect(held).toBeGreaterThan(0);
+	});
+
+	it("reads a page's request as a bot's only where it says so for certain", () => {
+		const page = (headers: Record<string, string>, cf?: unknown) => {
+			const request = new Request("https://shop.example.test/", { headers });
+			if (cf !== undefined) Object.defineProperty(request, "cf", { value: cf });
+			return request;
+		};
+		const chrome =
+			"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+		expect(isBotRequest(page({ "user-agent": chrome }))).toBe(false);
+		expect(
+			isBotRequest(
+				page({
+					"user-agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+				}),
+			),
+		).toBe(true);
+		expect(isBotRequest(page({ "user-agent": "curl/8.7.1" }))).toBe(true);
+		expect(
+			isBotRequest(
+				page({ "user-agent": chrome }, { botManagement: { score: 1, verifiedBot: true } }),
+			),
+		).toBe(true);
+		// A low score is a sign, never certain.
+		expect(
+			isBotRequest(
+				page({ "user-agent": chrome }, { botManagement: { score: 1, verifiedBot: false } }),
+			),
+		).toBe(false);
 	});
 
 	it("is read only in the version this reader knows, whole", () => {

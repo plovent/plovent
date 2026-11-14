@@ -72,6 +72,11 @@ export interface FlagsAsk {
 	hashKey?: string;
 	/** The experiments holding the carried person in their control, by id. */
 	held?: readonly number[];
+	/**
+	 * Asked by a bot, as the deployment read the request, never the body
+	 * (API.md §5.46): every experiment gives it its control.
+	 */
+	bot?: boolean;
 }
 
 export class FlagsRequestError extends Error {}
@@ -248,6 +253,7 @@ export async function answerFrom(
 			...(ask.cookieless ? { cookieless: true } : {}),
 			...(ask.hashKey === undefined ? {} : { hashKey: ask.hashKey }),
 			...(ask.held && ask.held.length > 0 ? { held: ask.held } : {}),
+			...(ask.bot ? { bot: true } : {}),
 		},
 		{
 			timezone: port.timezone,

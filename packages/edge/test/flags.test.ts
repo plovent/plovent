@@ -24,7 +24,7 @@ import values from "../../../conformance/flag-rules/corpus/v2_value_evaluation.j
 import responses from "../../../conformance/flag-rules/fixtures/wire/responses.json";
 import producer from "../../../conformance/flag-rules/schemas/flags_response_v3.schema.json";
 import presence from "../../../conformance/flag-rules/schemas/flags_response_v3_presence.schema.json";
-import { handleRequest } from "../src/router.ts";
+import { type BotOptions, handleRequest } from "../src/router.ts";
 
 const TOKEN = "phc_flags_test";
 const ORIGIN = "https://ingest.example.test/posthog";
@@ -136,7 +136,12 @@ function project(
 	};
 	const ask = (
 		body: unknown,
-		init: { query?: string; headers?: Record<string, string>; method?: string } = {},
+		init: {
+			query?: string;
+			headers?: Record<string, string>;
+			method?: string;
+			bots?: BotOptions;
+		} = {},
 	) =>
 		handleRequest(
 			new Request(`${ORIGIN}/flags/${init.query ?? ""}`, {
@@ -147,6 +152,7 @@ function project(
 			{
 				deps: { tenants: new StaticTenantResolver(TOKEN, "p1") } as unknown as IngestDeps,
 				flags: () => port,
+				...(init.bots ? { bots: init.bots } : {}),
 			},
 		);
 	return { ask, reads };
@@ -1083,5 +1089,163 @@ describe("/flags?v=2, the legacy projection", () => {
 			},
 		);
 		expect((await json(response)).flags["beta-search"]?.enabled).toBe(true);
+	});
+});
+
+describe("/flags for a bot", () => {
+	const GOOGLEBOT =
+		"Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Googlebot/2.1; +http://www.google.com/bot.html) Chrome/131.0.6778.204 Safari/537.36";
+	const CHROME =
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+	/** What a page's `fetch` sends beside its user agent. */
+	const page = (userAgent: string) => ({
+		"user-agent": userAgent,
+		origin: "https://shop.example.test",
+		"sec-fetch-mode": "cors",
+		"sec-fetch-site": "cross-site",
+	});
+	const flags = () =>
+		project([
+			stored({
+				id: 3,
+				key: "checkout",
+				filters: config([experiment(1)], { return_type: "string", default_value: "standard" }),
+			}),
+			stored({ id: 4, key: "new-nav", filters: config([release(2, true)]) }),
+		]);
+	const asked = { token: TOKEN, distinct_id: "ada" };
+
+	it("is shown an experiment's control, unsplit, where a browser library's request names a crawler", async () => {
+		const { ask } = flags();
+		const body = await json(await ask(asked, { headers: page(GOOGLEBOT) }));
+		expect(body.flags.checkout).toEqual({
+			key: "checkout",
+			value: "standard",
+			reason: {
+				code: "bot_control",
+				condition_index: 0,
+				description: "Rule 1 shows bots its control",
+			},
+			metadata: {
+				id: 3,
+				version: 1,
+				config_version: 2,
+				description: null,
+				payload: null,
+				has_experiment: true,
+				rule_type: "experiment",
+				rule_id: ruleId(1),
+				experiment_id: 301,
+				variant_key: "control",
+			},
+		});
+		// A release decides for it as for anyone.
+		expect(body.flags["new-nav"]).toMatchObject({
+			value: true,
+			reason: { code: "targeting_match" },
+		});
+	});
+
+	it("is split as anyone where a person's browser asks", async () => {
+		const { ask } = flags();
+		const body = await json(await ask(asked, { headers: page(CHROME) }));
+		expect(body.flags.checkout).toMatchObject({
+			value: "compact",
+			reason: { code: "experiment_split" },
+			metadata: { variant_key: "compact" },
+		});
+	});
+
+	it("is read for each certain sign in a browser's request: an AI agent, automation, Client Hints, an HTTP library", async () => {
+		const { ask } = flags();
+		for (const headers of [
+			page(
+				"Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)",
+			),
+			page(CHROME.replace("Chrome/", "HeadlessChrome/")),
+			{ ...page(CHROME), "sec-ch-ua": '"HeadlessChrome";v="131"' },
+			page("python-requests/2.32.3"),
+		]) {
+			const body = await json(await ask(asked, { headers }));
+			expect(body.flags.checkout?.reason.code).toBe("bot_control");
+		}
+	});
+
+	it("is split as anyone where only signs that add up say so", async () => {
+		const { ask } = flags();
+		// A user agent no browser sends, and a request with no languages: marked at capture, never certain.
+		const body = await json(
+			await ask(asked, {
+				headers: page(
+					"Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+				),
+			}),
+		);
+		expect(body.flags.checkout?.reason.code).toBe("experiment_split");
+	});
+
+	it("never reads a server's or an app's SDK by its own user agent or headers", async () => {
+		const { ask } = flags();
+		for (const init of [
+			// A server SDK says neither `Origin` nor `Sec-Fetch-*`.
+			{ headers: { "user-agent": "python-requests/2.32.3" } },
+			{ headers: { "user-agent": GOOGLEBOT } },
+			// A PostHog library naming itself, whatever else it sends.
+			{ headers: { ...page("posthog-node/5.1.0"), "user-agent": "posthog-node/5.1.0" } },
+			// A request asking for the server's flags.
+			{ headers: page(GOOGLEBOT), body: { evaluation_runtime: "server" } },
+			// A site's own server through the `Site` entrypoint.
+			{ headers: page(GOOGLEBOT), bots: { visitor: false } },
+		]) {
+			const body = await json(
+				await ask(
+					{ ...asked, ...("body" in init ? init.body : {}) },
+					{
+						headers: init.headers,
+						...("bots" in init ? { bots: init.bots as BotOptions } : {}),
+					},
+				),
+			);
+			expect(body.flags.checkout?.reason.code).toBe("experiment_split");
+		}
+	});
+
+	it("is shown the control where Cloudflare verified the bot its site passed on", async () => {
+		const { ask } = flags();
+		const verified = { visitor: true, cloudflare: { score: 1, verifiedBot: true } };
+		const body = await json(await ask(asked, { headers: page(CHROME), bots: verified }));
+		expect(body.flags.checkout?.reason.code).toBe("bot_control");
+		const scored = { visitor: true, cloudflare: { score: 1, verifiedBot: false } };
+		const person = await json(await ask(asked, { headers: page(CHROME), bots: scored }));
+		expect(person.flags.checkout?.reason.code).toBe("experiment_split");
+	});
+
+	it("reads a proxied request by the name its user agent gives alone", async () => {
+		const { ask } = flags();
+		const proxied = (userAgent: string) => ({
+			...page(userAgent),
+			"x-forwarded-for": "203.0.113.9, 198.51.100.4",
+			"cf-connecting-ip": "198.51.100.4",
+		});
+		const named = await json(await ask(asked, { headers: proxied(GOOGLEBOT) }));
+		expect(named.flags.checkout?.reason.code).toBe("bot_control");
+		// The proxy's own library, and Cloudflare's verdict on the proxy, are not the visitor's.
+		const library = await json(
+			await ask(asked, {
+				headers: proxied("node-fetch/1.0"),
+				bots: { visitor: true, cloudflare: { score: 1, verifiedBot: true } },
+			}),
+		);
+		expect(library.flags.checkout?.reason.code).toBe("experiment_split");
+	});
+
+	it("is given the legacy projection's control, with the reason Rules v1 has no word for", async () => {
+		const { ask } = flags();
+		const body = await json(await ask(asked, { query: "?v=2", headers: page(GOOGLEBOT) }));
+		expect(body.flags.checkout).toMatchObject({
+			enabled: true,
+			variant: "standard",
+			reason: { code: "bot_control", condition_index: 0, description: "Bots shown the control" },
+		});
 	});
 });

@@ -20,6 +20,7 @@ import type {
 	Config,
 	DecidingRule,
 	EvaluationContext,
+	Experiment,
 	FlagDefinition,
 	FlagPredicate,
 	FlagResult,
@@ -66,6 +67,27 @@ export interface RuleContext {
 	 * cookieless visit (API.md §5.46); null where it splits them.
 	 */
 	controlFor?: (experimentId: number) => string | null;
+	/**
+	 * A bot (`Subject.bot`): an experiment rule its targeting reaches gives it
+	 * the experiment's control, unsplit, whomever the rule assigns.
+	 */
+	bot?: boolean;
+	/** The variant key a running experiment names its control, where it is known; null elsewhere. */
+	baselineFor?: (experimentId: number) => string | null;
+}
+
+/**
+ * The variant an experiment's rule gives a bot: its baseline where the
+ * experiment names one, else the variant keyed `control`, else the first,
+ * as `baselineKeyOf` picks for an experiment that names none.
+ */
+function botVariant(rule: Experiment, context: RuleContext) {
+	const baseline = context.baselineFor?.(rule.experiment_id) ?? null;
+	return (
+		(baseline === null ? undefined : rule.variants.find((one) => one.key === baseline)) ??
+		rule.variants.find((one) => one.key === "control") ??
+		rule.variants[0]
+	);
 }
 
 type Failure = Extract<Outcome, { reason: "error" | "dependency_error" }>;
@@ -197,6 +219,20 @@ export async function evaluateRules(
 				rule: decided,
 				experiment_id: rule.experiment_id,
 			};
+		}
+		// A bot gets the experiment's control, unsplit, as a visitor it cannot tell apart does:
+		// what a person in that state sees, so no cloaking, and no exposure (API.md §5.46).
+		if (rule.rule_type === "experiment" && context.bot) {
+			const variant = botVariant(rule, context);
+			if (variant) {
+				return {
+					reason: "bot_control",
+					value: variant.value,
+					rule: decided,
+					experiment_id: rule.experiment_id,
+					variant_key: variant.key,
+				};
+			}
 		}
 		// A cookieless visitor the experiment holds out, or one carried from a cookieless visit
 		// while it ran, gets its control, unsplit: no exposure (API.md §5.46).
@@ -467,6 +503,9 @@ export async function evaluateFlags(
 				(subject.cookieless === true && treatment.mode === "control") || held.has(experimentId);
 			return holds ? treatment.control : null;
 		},
+		...(subject.bot ? { bot: true } : {}),
+		baselineFor: (experimentId) =>
+			context.cookielessExperiments?.[String(experimentId)]?.control ?? null,
 	};
 	const flags = new Map<string, FlagResult>();
 	let errors = false;
@@ -477,7 +516,8 @@ export async function evaluateFlags(
 		} else {
 			// A group flag assigns its group, by the key the request names for it.
 			const named = groupOf(flag.filters, context.groupTypes, subject.groups);
-			// Its group is split as it comes: whether a person said yes holds no group out.
+			// Its group is split as it comes: whether a person said yes holds no group out. A bot
+			// is still shown the control: what it is says nothing of whose group it names.
 			const { controlFor: _person, ...forGroups } = ruleContext;
 			outcome = named
 				? await evaluateRules(flag.filters, {

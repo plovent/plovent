@@ -105,6 +105,8 @@ import {
 	type WirePayload,
 } from "@plovent/wire-posthog";
 import {
+	askedFromBrowser,
+	askingBot,
 	type BotReason,
 	type BotRequest,
 	botRequestOf,
@@ -1356,6 +1358,9 @@ async function handleWebExperiments(request: Request, options: EdgeOptions): Pro
  * - **`v=2` is a legacy projection**, kept only because every PostHog SDK
  *   still asks for it. It goes when they ask for v3 (FLAGS.md §3).
  * - Nothing older is served.
+ * - **A bot is shown every experiment's control** (`bot_control`), where a
+ *   browser library's request says for certain that it is one (`askingBot`):
+ *   no split, no exposure counted. Releases decide for it as for anyone.
  */
 async function handleFlags(request: Request, options: EdgeOptions): Promise<Response> {
 	const now = Date.now();
@@ -1420,8 +1425,14 @@ async function handleFlags(request: Request, options: EdgeOptions): Promise<Resp
 		port,
 		now,
 	);
+	// A bot, by what its own request says for certain, is shown every experiment's control
+	// (API.md §5.46). Read only of a browser library's request: a server's SDK's user agent and
+	// headers are its own, never its visitor's.
+	const bot =
+		askedFromBrowser(request.headers, carried.ask.runtime) &&
+		askingBot(botRequestFor(request, options.bots ?? { visitor: true }, options)) !== null;
 	const evaluation = await answerFlags(
-		carried.ask,
+		bot ? { ...carried.ask, bot: true } : carried.ask,
 		runtimeOf(carried.ask.runtime, request.headers),
 		port,
 		now,

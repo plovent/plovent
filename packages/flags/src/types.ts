@@ -369,6 +369,18 @@ export type Outcome =
 			experiment_id: number;
 			variant_key: string;
 	  }
+	/**
+	 * Plovent's (API.md §5.46): an experiment's control, given without a split
+	 * to a bot, by what its request says for certain (`Subject.bot`). Not
+	 * counted: no exposure.
+	 */
+	| {
+			reason: "bot_control";
+			value: FlagValue;
+			rule: DecidingRule;
+			experiment_id: number;
+			variant_key: string;
+	  }
 	| { reason: "no_rule_match"; value: FlagValue | null }
 	/** A group flag whose group the request does not name: the SDK caller's default. */
 	| { reason: "missing_group_key" }
@@ -428,6 +440,14 @@ export interface Subject {
 	hashKey?: string;
 	/** The experiments that held them in their control when they were carried, by id. */
 	held?: readonly number[];
+	/**
+	 * A bot, by what its request says for certain: a user agent that names a
+	 * crawler, an AI agent's fetcher, an automated browser or an HTTP library,
+	 * or Cloudflare's verified bot (API.md §5.46). Every experiment gives it
+	 * its control, unsplit, as it gives any visitor it cannot tell apart; a
+	 * release decides for it as for anyone.
+	 */
+	bot?: boolean;
 }
 
 /** A running experiment's treatment of cookieless visitors, as evaluation reads it. */

@@ -18,6 +18,7 @@ import {
 	openCarry,
 	readConsentRule,
 } from "@plovent/cookieless/portable";
+import { askingBot, botRequestOf, cloudflareVerdictOf } from "@plovent/edge/bots";
 import { v3Records } from "@plovent/edge/records";
 import {
 	answerLocally,
@@ -39,6 +40,19 @@ export function requiredFor(
 	return consentFor(country, rule.required, rule.unknown_country).required;
 }
 
+/**
+ * Whether a page's request is a bot's, by what it says for certain, as
+ * `/flags` reads its browser's own (`@plovent/edge`'s `askingBot`): a user
+ * agent naming a crawler, an AI agent's fetcher, an automated browser or an
+ * HTTP library, Client Hints naming HeadlessChrome, or Cloudflare's verified
+ * bot where the site's zone has Bot Management. The page's request is the
+ * visitor's own, so it is read as theirs.
+ */
+export function isBotRequest(request: Request): boolean {
+	const cf = (request as { cf?: unknown }).cf;
+	return askingBot(botRequestOf(request, true, null, cloudflareVerdictOf(cf))) !== null;
+}
+
 /** A page's flags, as `/flags` answers them, and how many were left to the browser. */
 export interface LocalFlags {
 	readonly response: {
@@ -54,13 +68,18 @@ export interface LocalFlags {
  * The visitor's flags from the feed, as their browser's `/flags` would be
  * answered: the same request the site's server would have sent
  * (`evaluation_runtime: "client"`, their distinct id, their carried visit),
- * placed where they are (`cf`). The flags that need what only `/flags` has —
+ * placed where they are (`cf`); a bot's (`isBotRequest`) shown every
+ * experiment's control, as `/flags` shows its browser. The flags that need what only `/flags` has —
  * the stored person, a cohort, a stored group — and every flag depending on
  * one are left out, for the browser to ask.
  */
 export async function localFlags(
 	feed: LocalFeed,
-	visitor: { readonly distinctId: string; readonly cookielessCarry?: string | undefined },
+	visitor: {
+		readonly distinctId: string;
+		readonly cookielessCarry?: string | undefined;
+		readonly bot?: boolean | undefined;
+	},
 	input: {
 		readonly cf?: unknown;
 		readonly flagKeys?: readonly string[] | undefined;
@@ -87,6 +106,7 @@ export async function localFlags(
 			geoipDisable: false,
 			...(carried ? { hashKey: carried.hashKey } : {}),
 			...(carried && carried.held.length > 0 ? { held: carried.held } : {}),
+			...(visitor.bot ? { bot: true } : {}),
 		},
 		runtimeOf("client", new Headers()),
 		geoipProperties(input.cf as CloudflareLocation | undefined),

@@ -48,6 +48,10 @@
  * passed on by a proxy over the internet (`X-Forwarded-For` naming another
  * address before Cloudflare's, or a user agent not the event's) has the
  * proxy's headers and network, so only the event is read.
+ *
+ * `/flags`, and a site's Worker serving a page, read a request by the same
+ * certain reasons, and no others, to show a bot every experiment's control
+ * (`askingBot`, API.md §5.46): a browser library's request alone, as here.
  */
 
 import {
@@ -792,6 +796,57 @@ export function senderOf(wire: WireEvent, request: BotRequest): BotSender {
  */
 export function requestBotName(request: BotRequest): string | null {
 	return request.userAgent === null ? null : (userAgentBot(request.userAgent)?.name ?? null);
+}
+
+/** What `/flags` and a site's Worker hold a bot to its experiments' control for: the certain reasons. */
+export type AskingBotReason =
+	| "cloudflare_verified_bot"
+	| "ua_bot"
+	| "ua_ai_agent"
+	| "ua_automation"
+	| "client_hints_headless"
+	| "ua_http_client";
+
+/**
+ * Whether a request for flags was sent by a browser's library, as a page's
+ * `fetch` sends it: with `Origin`, or `Sec-Fetch-Mode` or `Sec-Fetch-Site`,
+ * which a browser sets and its page cannot. Not one asking for the server's
+ * flags (`evaluation_runtime: "server"`), nor one whose user agent is a
+ * PostHog library's own (`posthog-node/5.1.0`): a server's or an app's SDK,
+ * whose user agent and headers are its own, never its visitor's.
+ */
+export function askedFromBrowser(headers: Headers, runtime: string | undefined): boolean {
+	if (runtime?.toLowerCase() === "server") return false;
+	if ((headers.get("user-agent") ?? "").startsWith("posthog-")) return false;
+	const origin = headers.get("origin");
+	return (
+		(origin !== null && origin !== "") ||
+		headers.has("sec-fetch-mode") ||
+		headers.has("sec-fetch-site")
+	);
+}
+
+/**
+ * Why a visitor asking for flags is a bot, by what their own request says
+ * for certain, as capture leaves out a browser library's events (API.md
+ * §5.46): a user agent naming a crawler, an AI agent's fetcher or an
+ * automated browser, or Client Hints naming HeadlessChrome; and, where no
+ * proxy passed the request on, an HTTP library's user agent or Cloudflare's
+ * verified bot, which before a proxy's hop would be the proxy's own. Null
+ * for any other, every sign that only adds up among them: precision over
+ * recall, as a person held to the control loses the test their visit, a bot
+ * given a variant costs a page's worth of it. A site's own server's request
+ * (`visitor: false`) is never read.
+ */
+export function askingBot(request: BotRequest): AskingBotReason | null {
+	if (!request.visitor) return null;
+	const said = request.userAgent === null ? null : userAgentReason(request.userAgent);
+	const direct = !request.forwarded;
+	if (direct && request.cloudflare?.verifiedBot) return "cloudflare_verified_bot";
+	if (said === "ua_bot" || said === "ua_ai_agent" || said === "ua_automation") return said;
+	if (request.headlessHints) return "client_hints_headless";
+	if (direct && said === "ua_http_client") return said;
+	return null;
 }
 
 /** Whether the event's user agent is its request's: one posthog-js cut short at 1,000 characters too. */

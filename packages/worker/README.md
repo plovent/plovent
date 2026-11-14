@@ -282,6 +282,13 @@ need:
 - **A minute's pause.** After `/flags` failed or ran out of time, no page
   asks it for a minute (`FLAGS_PAUSE_MS`), per isolate: their browsers ask.
 - **At most 150 ms** (`bootstrap.timeoutMs`).
+- **Not for a bot.** A page's request that says for certain it is a bot's
+  (a user agent naming a crawler, an AI agent's fetcher, an automated
+  browser or an HTTP library, or Cloudflare's verified bot) never asks
+  `/flags`; its browser, where it runs one, is shown every
+  experiment's control by `/flags` itself. With the feed, its flags are
+  decided here as for anyone, but that every experiment shows it its
+  control (`bot_control`): a test never shows a crawler a variant.
 
 **Said in `Server-Timing`.** A page names Plovent's step:
 `plovent;dur=<ms>;desc="consent <how>, flags <what>[, feed <age>s old]"`:
@@ -289,7 +296,7 @@ the consent decision's milliseconds; how it was had (`cached`, `assumed
 required` before the rule is kept, `answered`, `set` by the site, or `not
 asked`); and the flags `local` (decided here, with the feed's age), `cold`
 (the feed not had yet), `asked` (the head waits for `/flags`, at most
-`timeoutMs`), `none`, `paused` or `not asked` (`withPloventTiming`).
+`timeoutMs`), `none`, `paused`, `bot` or `not asked` (`withPloventTiming`).
 `serverTiming: false` turns it off.
 
 **A service binding to the deployment.** Cloudflare answers a Worker's

@@ -241,6 +241,29 @@ describe("visitorOf", () => {
 		).toMatchObject({ distinctId: ANONYMOUS, anonymousId: ANONYMOUS, source: "headers" });
 	});
 
+	it("knows a bot by what its request says for certain, and nothing else", () => {
+		const cookie = cookieOf({ distinctId: ANONYMOUS, isIdentified: false, anonymousId: ANONYMOUS });
+		const bot = visitorOf(
+			request({
+				cookie,
+				"user-agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+			}),
+			TOKEN,
+			NOW,
+		);
+		expect(bot).toMatchObject({ distinctId: ANONYMOUS, bot: true });
+		const person = visitorOf(
+			request({
+				cookie,
+				"user-agent":
+					"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+			}),
+			TOKEN,
+			NOW,
+		);
+		expect(person).not.toHaveProperty("bot");
+	});
+
 	it("knows no one who opted out in posthog-js's consent cookie", () => {
 		const cookie = `__ph_opt_in_out_${TOKEN}=0; ${cookieOf({ distinctId: ANONYMOUS, isIdentified: false })}`;
 		expect(
@@ -554,6 +577,20 @@ describe("bootstrapFor", () => {
 			distinctId: "visitor-1",
 			response: { flags: { "new-checkout": { enabled: true } } },
 		});
+	});
+
+	it("asks /flags nothing for a bot's page: its browser, where it runs one, is shown the control there", async () => {
+		const fetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => flagsAnswer());
+		const script = await bootstrapFor(
+			{ ...visitor, bot: true },
+			{
+				projectToken: TOKEN,
+				host: "https://plovent.example.com/",
+				fetch: fetch as unknown as typeof globalThis.fetch,
+			},
+		);
+		expect(script).toBeUndefined();
+		expect(fetch.mock.calls.filter(([asked]) => urlOf(asked).includes("/flags/"))).toEqual([]);
 	});
 
 	it("is nothing without a host, a visitor or an answer in time", async () => {

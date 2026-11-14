@@ -20,6 +20,11 @@ The first release.
   without a CDN's own caching headers and with a weak `ETag`, so no shared cache in front of
   the Worker gives it to the next visitor. `bootstrap: { cache: "keep" }` leaves the headers
   as the site set them.
+- **A bot is never shown a variant:** a page whose request says for certain it is a bot's (a
+  user agent naming a crawler, an AI agent's fetcher, an automated browser or an HTTP library,
+  or Cloudflare's verified bot) has every experiment's control decided from the feed
+  (`bot_control`), and never asks `/flags`, whose answer to its browser is the same. Releases
+  decide for it as for anyone.
 - **Consent read as the browser library keeps it:** the visitor's answer, Global Privacy
   Control as a no, and whether they must be asked, by their country and the project's rule.
 - **Page views without the browser library** (`pageviews`): each a cookieless `$pageview`

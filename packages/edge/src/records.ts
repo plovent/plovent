@@ -18,7 +18,7 @@
  *     not name is `no_group_type`, off;
  *   - PostHog has not projected experiments yet. Here an experiment's
  *     variant gives its value like any rule, and the reasons Rules v1 has no
- *     word for (`experiment_paused`, `cookieless_control`,
+ *     word for (`experiment_paused`, `cookieless_control`, `bot_control`,
  *     `dependency_error`) are sent as they are.
  */
 
@@ -60,6 +60,8 @@ function v3Description(outcome: Outcome): string {
 			return `Held out by rule ${n}`;
 		case "cookieless_control":
 			return `Rule ${n} holds cookieless visitors in its control`;
+		case "bot_control":
+			return `Rule ${n} shows bots its control`;
 		case "no_rule_match":
 			return "No rule matched";
 		case "missing_group_key":
@@ -92,7 +94,11 @@ export function v3Records(
 		if ("experiment_id" in outcome && outcome.experiment_id !== undefined) {
 			metadata.experiment_id = outcome.experiment_id;
 		}
-		if (outcome.reason === "experiment_split" || outcome.reason === "cookieless_control") {
+		if (
+			outcome.reason === "experiment_split" ||
+			outcome.reason === "cookieless_control" ||
+			outcome.reason === "bot_control"
+		) {
 			metadata.variant_key = outcome.variant_key;
 		}
 		if (outcome.reason === "holdout") metadata.holdout_id = outcome.holdout_id;
@@ -146,6 +152,12 @@ function v2Reason(outcome: Outcome): FeatureFlagDetail["reason"] {
 				code: "cookieless_control",
 				condition_index: index,
 				description: "Cookieless visitors held in the control",
+			};
+		case "bot_control":
+			return {
+				code: "bot_control",
+				condition_index: index,
+				description: "Bots shown the control",
 			};
 		case "no_rule_match":
 			return {

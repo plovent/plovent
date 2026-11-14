@@ -176,13 +176,14 @@ A Rules v2 flag projects into it as PostHog's service projects one
   | `rollout_miss` | `out_of_rollout_bound` | the rule's |
   | `holdout` | `holdout_condition_value` | the rule's |
   | `experiment_paused` | `experiment_paused` | the rule's |
+  | `cookieless_control`, `bot_control` | as they are | the rule's |
   | `no_rule_match` | `no_condition_match` | null |
   | `error` | `flag_evaluation_error`, or `database_unavailable` when the person could not be read; `failed` | null |
   | `dependency_error` | `dependency_error`, `failed` | null |
 
   PostHog has projected only the first three rows and errors. Rules v1 has
-  no word for a paused experiment or a dependency error, so those are sent
-  as they are.
+  no word for a paused experiment, a control given unsplit or a dependency
+  error, so those are sent as they are.
 - **What it loses:** the rule, the experiment, the variant's key and the
   holdout. An experiment run through a PostHog SDK reports an arm by its
   value, so two arms with one value cannot be told apart.
@@ -219,7 +220,10 @@ visit sealed when its visitor said yes (`cookieless_carry`) is hashed by the
 visit's daily hash, a person's rules only, and held in the control of the
 experiments that held the visit out; a cookieless visitor (the sentinel) is
 held in the control of a running experiment that holds them out, the reason
-`cookieless_control`.
+`cookieless_control`. A bot, where a browser library's request says for
+certain that it is one, is shown every experiment's control, unsplit, the
+reason `bot_control`, and decided for by releases as anyone is; a server's
+or an app's SDK is never read by its own user agent (API.md §5.46).
 
 **Person properties** are the request's `person_properties`, and the person's
 stored ones when a flag reads a property the request did not send.
@@ -279,10 +283,13 @@ separator. The first 60 bits are divided by 2⁶⁰−1, both in binary64
   against PostHog's when it has one:
   1. paused, everyone the rule targets gets the default:
      `experiment_paused`;
-  2. an empty identifier misses the rollout, as above;
-  3. a member of the holdout gets the default: `holdout`;
-  4. someone outside the rollout misses it, as a percentage rule's miss;
-  5. everyone else gets a variant's value: `experiment_split`, with the
+  2. a bot gets the control, unsplit: `bot_control`; so does a cookieless
+     visitor the experiment holds out, `cookieless_control` (API.md
+     §5.46);
+  3. an empty identifier misses the rollout, as above;
+  4. a member of the holdout gets the default: `holdout`;
+  5. someone outside the rollout misses it, as a percentage rule's miss;
+  6. everyone else gets a variant's value: `experiment_split`, with the
      variant's key.
 - **No rule decides:** the default, `no_rule_match`. A null default leaves
   the value to the SDK caller.

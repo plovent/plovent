@@ -30,10 +30,15 @@
  *   left to the browser. Elsewhere, `/flags` is asked while the page renders
  *   (`fetchFlags`): never for a project with no active flags, as its remote
  *   config says; for at most 150 ms; and not for a minute after the
- *   deployment failed to answer, when the browser asks itself. A page that
- *   may be written with any of it, or with what was decided of consent, is
- *   one visitor's, and its headers say so: `Cache-Control: private`, so no
- *   shared cache gives it to the next visitor (`oneVisitors`).
+ *   deployment failed to answer, when the browser asks itself. A bot's page,
+ *   by what its request says for certain (`isBotRequest`), is shown every
+ *   experiment's control where its flags are decided here, and never asked
+ *   `/flags` for: its browser, where it runs one, is shown the same there.
+ *   No cookie is set here for anyone, a bot or not: the browser keeps its
+ *   id. A page that may be written with any of it, or with what was decided
+ *   of consent, is one visitor's, and its headers say so: `Cache-Control:
+ *   private`, so no shared cache gives it to the next visitor
+ *   (`oneVisitors`).
  * - **The Ray ID and the trace.** Each response names its request's Ray ID
  *   in `Server-Timing`, and the Worker's trace id
  *   (`tracing.getActiveSpan().spanContext().traceId`, the id Cloudflare keeps
@@ -90,6 +95,7 @@ import {
 	readBeacon,
 } from "@plovent/browser/page-view";
 import {
+	isBotRequest,
 	type LocalFeed,
 	localFlags,
 	readConsentRule,
@@ -171,6 +177,13 @@ export interface Visitor {
 	 * with, so that the page answers as their browser does.
 	 */
 	readonly cookielessCarry?: string | undefined;
+	/**
+	 * The request says it is a bot's, for certain (`isBotRequest`): its user
+	 * agent names a crawler, an AI agent's fetcher, an automated browser or an
+	 * HTTP library, or Cloudflare verified it. Its page is shown every
+	 * experiment's control, as `/flags` shows its browser (API.md §5.46).
+	 */
+	readonly bot?: boolean | undefined;
 }
 
 /** The release a Worker serves: a name and version, or a version alone. */
@@ -1630,6 +1643,7 @@ export function visitorOf(
 			distinctId,
 			...(anonymousId ? { anonymousId } : {}),
 			...(carry ? { cookielessCarry: carry } : {}),
+			...(isBotRequest(request) ? { bot: true } : {}),
 			isIdentified: same?.isIdentified ?? false,
 			...(sessionId ? { sessionId } : {}),
 			...(windowId ? { windowId } : {}),
@@ -1645,6 +1659,7 @@ export function visitorOf(
 		distinctId: cookie.distinctId,
 		...(cookie.anonymousId ? { anonymousId: cookie.anonymousId } : {}),
 		...(carry ? { cookielessCarry: carry } : {}),
+		...(isBotRequest(request) ? { bot: true } : {}),
 		isIdentified: cookie.isIdentified,
 		...(sessionId ? { sessionId } : {}),
 		source: ploventCookie ? "cookie" : "posthog-cookie",
@@ -1808,7 +1823,7 @@ const bootstrapOptionsOf = (options: WorkerOptions): BootstrapOptions | undefine
 			: {};
 
 /** How a page's flags are had: where the head's flags come from, as `Server-Timing` names it. */
-export type FlagsWay = "local" | "cold" | "asked" | "none" | "paused" | "not asked";
+export type FlagsWay = "local" | "cold" | "asked" | "none" | "paused" | "bot" | "not asked";
 
 /** How a visitor's page has its flags: the way, and the feed and its age where they are decided here. */
 interface FlagsPlanned {
@@ -1820,9 +1835,11 @@ interface FlagsPlanned {
 /**
  * How a visitor's page has its flags, from what is kept, never waiting:
  * decided here from the local flags feed (`local`), or not yet had (`cold`);
- * else `/flags` asked (`asked`), unless the project has none (`none`) or it
- * failed a moment ago (`paused`); and `not asked` for no one, or the
- * sentinel, whose flags a server cannot ask.
+ * else `/flags` asked (`asked`), unless the project has none (`none`), it
+ * failed a moment ago (`paused`), or the visitor is a bot (`bot`), whose
+ * browser, where it runs one, is shown the experiments' control by
+ * `/flags` itself; and `not asked` for no one, or the sentinel, whose flags
+ * a server cannot ask.
  */
 async function planFlags(
 	visitor: Visitor | undefined,
@@ -1844,6 +1861,7 @@ async function planFlags(
 		}
 	}
 	const plan = flagsPlan(options);
+	if (plan === "ask" && visitor.bot) return { way: "bot" };
 	return { way: plan === "ask" ? "asked" : plan };
 }
 
@@ -1878,7 +1896,11 @@ async function scriptFor(
 	if (planned.way === "local" && planned.feed) {
 		const answered = await localFlags(
 			planned.feed,
-			{ distinctId: visitor.distinctId, cookielessCarry: visitor.cookielessCarry },
+			{
+				distinctId: visitor.distinctId,
+				cookielessCarry: visitor.cookielessCarry,
+				bot: visitor.bot,
+			},
 			{ cf, flagKeys: bootstrap.flagKeys, now: Date.now() },
 		);
 		return bootstrapScript({

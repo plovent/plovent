@@ -135,8 +135,9 @@ function deployment(mode: "control" | "visit_days", address: string) {
 		request.headers.set("cf-connecting-ip", address);
 		request.headers.set("cf-ipcountry", "DE");
 		request.headers.set("origin", "https://shop.example");
-		if (!request.headers.has("user-agent"))
-			request.headers.set("user-agent", page.navigator.userAgent);
+		// A person's browser: jsdom names itself in its own user agent, which `/flags` reads as
+		// an automated browser's, and shows only the control.
+		if (!request.headers.has("user-agent")) request.headers.set("user-agent", BROWSER_AGENT);
 		return route(request);
 	};
 	/** The site's server's own requests: from its address, never the visitor's. */
@@ -165,11 +166,13 @@ function deployment(mode: "control" | "visit_days", address: string) {
 	return { sink, fetch, server, feed };
 }
 
+const BROWSER_AGENT =
+	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
+
 const page = globalThis as unknown as {
 	document: { cookie: string };
 	localStorage: { clear(): void };
 	sessionStorage: { clear(): void };
-	navigator: { userAgent: string };
 };
 
 interface Flags {

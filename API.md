@@ -2143,6 +2143,10 @@ filter. Since 2026-11-04 (`@plovent/edge`'s `bots.ts`).
   through it, or a trusted proxy with its proxy secret, is the visitor's,
   with their network and Cloudflare's verdict as the Worker or the proxy
   said them (§5.46).
+- **Flags.** A browser library's `/flags` request that says for certain it
+  is a bot's, by the certain reasons above, and a page a site's Worker
+  serves one, are shown every experiment's control, unsplit
+  (`bot_control`, §5.46); a release decides for it as for anyone.
 - **What it costs.** An event left out is dropped before its batch is
   queued, as a sampled-out visitor's is (§3.10): answered as taken
   (`{"status": "Ok"}`, Capture V1's `ok`), never stored, and counted toward
@@ -12524,6 +12528,58 @@ questions ask with it (§5.18); changed at any time, from then on.
   reached within the day, and left out of those spanning days.
 - **Gradual rollouts and their guardrails (§5.45)** count everyone: errors
   and latency are per event, and their questions name no `cookieless`.
+
+**A bot and an experiment [built 2026-11-13].** A visitor that cannot be
+told apart from one visit to the next gets the default, and a bot is one:
+where a browser library's `/flags` request says for certain that it is a
+bot's, every experiment rule its targeting reaches gives it the
+experiment's control, unsplit: the reason `bot_control`, "Rule N shows bots
+its control" (v2: "Bots shown the control"), with the variant's key as
+`metadata.variant_key`. A person in the same state, a first visit with
+nothing kept, is shown that page too, so it is no cloaking.
+
+- **Certain** (`@plovent/edge`'s `askingBot`), as capture's certain
+  reasons are (§4.9): a user agent naming a crawler, an AI agent's fetcher
+  or an automated browser, or Client Hints naming HeadlessChrome; and,
+  where no proxy passed the request on, an HTTP library's user agent or
+  Cloudflare's verified bot, which before a proxy's hop are the proxy's.
+  Signs that only add up (a user agent no browser sends, a cloud's network,
+  a low Bot Management score) are not: a person held in the control is lost
+  to the test for their visit.
+- **Only a browser library's request is read** (`askedFromBrowser`): one
+  carrying `Origin`, `Sec-Fetch-Mode` or `Sec-Fetch-Site`, not asking for
+  the server's flags (`evaluation_runtime: "server"`), whose user agent is
+  not a PostHog library's own (`posthog-node/…`). A server's or an app's
+  SDK sends its own user agent and headers, never its visitor's, so it is
+  never read by them; nor is a site's own server through the `Site`
+  entrypoint. A visitor's request their site's Worker passes on (first
+  party, above) is read with the Cloudflare verdict the Worker passed.
+- **Whose control**: a running experiment's baseline, as a cookieless
+  visitor's; a draft's or another's not running, the variant keyed
+  `control`, else the first. Ahead of the rollout and the holdout, so a
+  bot is never bucketed or held out; a group experiment's too, whatever
+  group it names. A paused experiment gives it its default, and a rule its
+  targeting does not reach passes it on, as for anyone.
+- **Releases decide for it as for anyone**: a targeted release or a
+  rollout is no test, nothing of it is measured, and a monitor or a
+  synthetic check, bots by their user agents, is to see what people see
+  while a release rolls out.
+- **Its exposures**: its `$feature_flag_called` says `bot_control`, and is
+  left out at capture where the project's `bot_filter` is `drop`, the
+  default, or kept marked (`$browser_type: "bot"`) where it is `mark`
+  (§4.9), which experiments' results leave out (§5.18).
+- **A site's own Worker** (`@plovent/worker`) reads its page's request the
+  same way (`isBotRequest`), the page's being the visitor's own: flags it
+  decides from the local flags feed show a bot every experiment's control
+  (`bot_control`); where it would ask `/flags`, it asks nothing for a bot
+  (`Server-Timing`'s `flags bot`), and the page's browser, where it runs
+  one, is shown the control by `/flags` itself. The Worker sets no cookie,
+  a bot's or anyone's.
+- **PostHog's** flags service has a bot filter of its own, by user agent
+  and a few crawlers' addresses, counting only by default
+  (`FLAGS_BOT_FILTER_MODE`, `log_only`), and enforced answering a bot no
+  flags at all (`rust/feature-flags/src/api/endpoint.rs` at 3ea71162b7). A
+  difference recorded in COMPATIBILITY.md.
 
 **A visit carried over at a yes [built 2026-10-14].** Plovent's, which
 PostHog has not: a visitor who says yes on a cookieless visit keeps what
