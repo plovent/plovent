@@ -104,6 +104,14 @@ export interface FlagsBootstrap {
 	/** A `/flags` v3 answer, as `fetchFlags` returns it, used whole: exposures then carry its reasons. */
 	readonly response?: FlagsResponse | undefined;
 	/**
+	 * Plovent's: the flags a preview link shows this page (`@plovent/worker`,
+	 * API.md §5.46), by key, each its record as shown, reason `preview`. Laid
+	 * over whatever the flags are, `/flags`' later answers too, for as long as
+	 * the page lives; never kept, never on an event's `$feature/…`, and never
+	 * reported as an exposure.
+	 */
+	readonly preview?: Readonly<Record<string, FlagRecord>> | undefined;
+	/**
 	 * `response` is not the whole answer: the server that wrote it left out the
 	 * flags that need what only `/flags` has (the stored person, a cohort, a
 	 * stored group), as `@plovent/worker` does where it decides a page's flags

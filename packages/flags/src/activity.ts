@@ -107,6 +107,8 @@ export const ACTIVITY_VERBS = [
 	"sharing_disabled",
 	"sharing_updated",
 	"access_token_refreshed",
+	// Plovent's: a preview link made for one of a flag's variants (A5), which changes nothing.
+	"previewed",
 ] as const;
 /** What happened, as PostHog's activity names it where it has the verb. */
 export type ActivityVerb = (typeof ACTIVITY_VERBS)[number];
@@ -479,6 +481,13 @@ export function reversibility(
 		return {
 			reversible: false,
 			irreversible: "A request changes nothing: what came of it is its own entry.",
+		};
+	}
+	if (activity === "previewed") {
+		return {
+			reversible: false,
+			irreversible:
+				"A preview link changes nothing and is not taken back: it shows its variant to whoever opens it until it lapses.",
 		};
 	}
 	if (scope === "Skill") {

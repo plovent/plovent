@@ -370,6 +370,8 @@ describe("the tools' list", () => {
 			"set_budget",
 			// A diagnosis changes nothing of the site, held to the project's day's allowance.
 			"diagnose_error_issue",
+			// A preview link shows a variant to whoever opens it, and changes nothing (§5.46).
+			"preview_url",
 		]);
 		for (const tool of TOOLS.filter((one) => one.writes && !outside.has(one.name))) {
 			expect(tool.feature, tool.name).toEqual(["flags", "agent_writes"]);

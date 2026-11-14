@@ -133,7 +133,12 @@ import {
 	readIdentityCookie,
 	serializeIdentityCookie,
 } from "@plovent/browser/cookie";
-import { bootstrapScript, type FlagsBootstrap, fetchFlags } from "@plovent/browser/flags";
+import {
+	bootstrapScript,
+	type FlagRecord,
+	type FlagsBootstrap,
+	fetchFlags,
+} from "@plovent/browser/flags";
 import {
 	BEACON_MAX_BYTES,
 	oneSite,
@@ -148,6 +153,8 @@ import {
 	localFlags,
 	pageFactsOf,
 	pagesOf,
+	type Previewed,
+	previewOf,
 	readConsentRule,
 	type RequestPlace,
 	readLocalFeed,
@@ -155,6 +162,17 @@ import {
 	requiredFor,
 	strictlyHeld,
 } from "./local.ts";
+import {
+	exitPreview,
+	forgetPreviewCookie,
+	PREVIEW_FEED_WAIT_MS,
+	type PreviewAsked,
+	previewAsked,
+	previewBar,
+	previewCookie,
+	previewHeaders,
+	withPreviewBar,
+} from "./preview.ts";
 
 /** The headers `@plovent/browser`'s tracing headers add to the page's own requests. */
 export const DISTINCT_ID_HEADER = "x-plovent-distinct-id";
@@ -2406,6 +2424,8 @@ export function withPloventTiming(
 		readonly visitor?: string | undefined;
 		/** A page showing a variant: `hit`, `miss` (rendered to be kept once whole), or `over cap` (`variantCache`). */
 		readonly variant?: string | undefined;
+		/** A preview link's: `shown`, or why not (`unchecked`, `invalid`, `expired`). */
+		readonly preview?: string | undefined;
 	},
 ): Response {
 	if (response.status === 101 || response.webSocket) {
@@ -2420,6 +2440,7 @@ export function withPloventTiming(
 				? []
 				: [`feed ${Math.round(timing.feedAgeMs / 1000)}s old`]),
 			...(timing.variant ? [`variant ${timing.variant}`] : []),
+			...(timing.preview ? [`preview ${timing.preview}`] : []),
 		];
 		return withServerTiming(response, [
 			`plovent;dur=${Math.max(0, timing.consentMs).toFixed(1)};desc="${parts.join(", ")}"`,
@@ -2638,6 +2659,51 @@ async function keepWhole(
 }
 
 /**
+ * The project's local flags feed, to check a preview link's token by: what
+ * is kept, else, before it is had, waited for at most
+ * `PREVIEW_FEED_WAIT_MS`, as a preview is one person's look, worth the wait
+ * on a cold isolate where a visitor's page waits for nothing. Undefined
+ * where the Worker may not read it, or it is not had in time.
+ */
+async function previewFeed(options: WorkerOptions, bound: boolean): Promise<LocalFeed | undefined> {
+	const source = await feedSourceOf(options, bound);
+	if (!source) return undefined;
+	let kept = localFeedOf(options, source);
+	const until = Date.now() + PREVIEW_FEED_WAIT_MS;
+	while (!kept.feed && kept.state !== "refused" && Date.now() < until) {
+		if (!feeds.get(projectKey(options))?.refreshing) break;
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		kept = localFeedOf(options, source);
+	}
+	return kept.feed;
+}
+
+/**
+ * What a page's preview link, or its cookie, shows (`previewOf`), checked
+ * with the project's preview key: the flag and variant, or why nothing is
+ * shown, as `Server-Timing` names it (`preview unchecked` where the feed is
+ * not had or carries no key, `invalid`, `expired`).
+ */
+async function checkPreview(
+	asked: Extract<PreviewAsked, { token: string }>,
+	options: WorkerOptions,
+	bound: boolean,
+	now: number,
+): Promise<Previewed | "unchecked" | "invalid" | "expired"> {
+	const feed = await previewFeed(options, bound);
+	return feed ? previewOf(feed, asked.token, now) : "unchecked";
+}
+
+/** The page's variants with a preview's laid over: its variant, or none where it is its control's. */
+function previewedVariants(
+	variants: Readonly<Record<string, string>>,
+	preview: Previewed,
+): Readonly<Record<string, string>> {
+	const { [preview.flag]: _own, ...rest } = variants;
+	return preview.control ? rest : { ...rest, [preview.flag]: preview.variant };
+}
+
+/**
  * Plovent around a Worker's own handler: the visitor and release set on the
  * request's span, a visitor's flags written into their page (a first
  * visit's too, where they may be kept), and the Ray ID named for
@@ -2673,6 +2739,26 @@ export async function handle(
 		// the internet, then
 	}
 	const page = isPageRequest(request);
+	// A preview link's, or its cookie's (A5): its way out answered at once, else checked here, the
+	// variant then shown whatever the visitor's own, and the page never the variant cache's.
+	let previewing: PreviewAsked | undefined;
+	let preview: Previewed | undefined;
+	let previewDone: string | undefined;
+	try {
+		previewing = page && options.host ? previewAsked(request) : undefined;
+		if (previewing && "exit" in previewing) return exitPreview(request);
+		if (previewing) {
+			const checked = await checkPreview(previewing, options, bound, started);
+			if (typeof checked === "string") previewDone = checked;
+			else {
+				preview = checked;
+				previewDone = "shown";
+			}
+		}
+	} catch {
+		// shown as the visitor's own, then
+		previewDone = "unchecked";
+	}
 	let consent: Promise<VisitorConsent | undefined> = Promise.resolve(undefined);
 	try {
 		if (options.consent !== false) {
@@ -2766,8 +2852,19 @@ export async function handle(
 	}
 	// Decided here, from the feed: before the page renders, which is given them, as nothing waits
 	// on the deployment. Asked of `/flags`: while it renders, not after.
+	// A preview's variant written into the page's snapshot over what was decided, never in place of
+	// the visitor's own flags: the browser lays it over whatever `/flags` answers, and reports none.
+	if (preview && settings) {
+		const shown = preview;
+		decision = (decision ?? Promise.resolve(NOTHING_DECIDED)).then((had) => ({
+			snapshot: { ...had.snapshot, preview: { [shown.flag]: shown.record as FlagRecord } },
+			variants: had.variants,
+		}));
+		writes = true;
+	}
 	let variants: Readonly<Record<string, string>> = {};
 	if (decision && flagsDone === "local") variants = (await decision).variants;
+	if (preview) variants = previewedVariants(variants, preview);
 	const vector = variantVector(variants);
 	// Whether the handler read the visitor's own snapshot: their id and every flag of theirs, which
 	// makes the page theirs, never kept for anyone else.
@@ -2784,7 +2881,7 @@ export async function handle(
 	let cached: VariantCache | undefined;
 	let cacheDone: string | undefined;
 	try {
-		if (vector && settings && settings.variantCache !== false && planned?.feed) {
+		if (vector && settings && settings.variantCache !== false && planned?.feed && !previewing) {
 			const within = withinVectorCap(planned.feed, settings.flagKeys);
 			cacheDone = within ? undefined : "over cap";
 			if (within) cached = variantCache(request, vector, options);
@@ -2837,6 +2934,30 @@ export async function handle(
 				firstVisitCookie(made, options.projectToken, request.url),
 			);
 		}
+		// A preview's page: its bar, its headers, and the cookie keeping it, set where a link opened
+		// it; a cookie that shows nothing any more is forgotten.
+		if (preview && isHtml(response)) {
+			response = previewHeaders(
+				withPreviewBar(
+					response,
+					previewBar(preview, request.url, scriptNonce(response) ?? options.nonce),
+				),
+			);
+			if (previewing && "from" in previewing && previewing.from === "link") {
+				response.headers.append(
+					"set-cookie",
+					previewCookie(previewing.token, request.url, preview.expiresAt, Date.now()),
+				);
+			}
+		} else if (
+			previewing &&
+			"from" in previewing &&
+			previewing.from === "cookie" &&
+			(previewDone === "invalid" || previewDone === "expired")
+		) {
+			response = new Response(response.body, response);
+			response.headers.append("set-cookie", forgetPreviewCookie(request.url));
+		}
 		// The page's view, where the site's server records them: cookieless, as the browser
 		// library counts anyone it may not yet keep, and never a visitor who said no (the consent
 		// cookie), as the library counts them no more.
@@ -2873,6 +2994,7 @@ export async function handle(
 					feedAgeMs,
 					visitor: made ? "new" : cookieless ? "cookieless" : undefined,
 					variant: hit ? "hit" : cacheDone,
+					preview: previewDone,
 				});
 			}
 		}

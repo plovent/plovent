@@ -12,6 +12,8 @@
  *   day its weeks start.
  * - **The project's carry key** (`carryKeyFor`), where cookieless mode
  *   runs, so the site's server opens a carried visit as `/flags` does.
+ * - **The project's preview key** (`previewKeyFor`), so the site's server
+ *   checks a preview link's token itself (`preview.ts`).
  * - **Its consent rule** (`consentRuleOf`), and whether it has active flags.
  *
  * No cohorts, tallies or people. A flag that names a cohort, or reads a
@@ -47,6 +49,12 @@ export interface LocalFeed {
 	weekStart: WeekStart;
 	/** The project's carry key, base64url (`encodeCarryKey`); absent where cookieless mode is off. */
 	carryKey?: string;
+	/**
+	 * The project's preview key, base64url (`encodePreviewKey`): what checks a
+	 * preview link's token (`readPreview`). Absent where the deployment keeps
+	 * no key to derive it from.
+	 */
+	previewKey?: string;
 	/** The project's consent rule, as remote config's `consent.rule` (`consentRuleOf`). */
 	consent: { required: boolean | string[]; unknown_country: boolean };
 	/** Whether some flag is active: remote config's `hasFeatureFlags`. */
@@ -61,6 +69,7 @@ export function localFeed(
 		timezone: string;
 		weekStart: WeekStart;
 		carryKey?: string | undefined;
+		previewKey?: string | undefined;
 		consent: LocalFeed["consent"];
 	},
 ): LocalFeed {
@@ -74,6 +83,7 @@ export function localFeed(
 		timezone: project.timezone,
 		weekStart: project.weekStart,
 		...(project.carryKey ? { carryKey: project.carryKey } : {}),
+		...(project.previewKey ? { previewKey: project.previewKey } : {}),
 		consent: project.consent,
 		hasFeatureFlags: flags.some((flag) => flag.active),
 	};

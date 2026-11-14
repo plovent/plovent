@@ -480,6 +480,47 @@ to be kept once whole.
   those of `bootstrap.flagKeys`, else every one in the feed, until a build
   says which flags each route reads.
 
+## A preview link's page
+
+A preview link (`POST /v0/flags/{key}/preview`, the MCP server's
+`preview_url`, or the app's flag and experiment pages; API.md §5.46) is the
+site's page with `__plovent_preview=<token>` in its query: it shows one
+variant of a flag's experiment, a draft's too, to whoever opens it, so an
+approver sees it on the real site with no account anywhere. The Worker
+checks the token with the project's preview key, which the local flags
+feed carries (through the `Site` binding or with `PLOVENT_FLAGS_TOKEN`), so
+nothing is asked per page; on an isolate that has no feed yet, the
+preview's page waits for it at most 2 seconds, where a visitor's page never
+waits. Shown:
+
+- **The variant over the visitor's own**: the handler is given it in
+  `variants` (none where it is the control, whose page is the handler's),
+  and the page's bootstrap carries it as `preview`, the record as `/flags`
+  would have it, its reason `preview`. The visitor's other flags are
+  decided as ever. The browser library lays it over whatever `/flags`
+  answers, keeps none of it, puts none on an event's `$feature/…`, and
+  reports no exposure; `<Experiment>` and `<Exposure>` read it and report
+  nothing.
+- **Kept across the site's pages** by the `plovent_preview` cookie
+  (`HttpOnly`, `SameSite=Lax`, an hour, or the link's own lapse if sooner),
+  set where a link opened it.
+- **Never the variant cache's**: neither served a kept page nor kept, nor
+  any page asked with a preview's query or cookie.
+- **Its own visitor's, out of search**: `Cache-Control: private, no-store`,
+  `X-Robots-Tag: noindex`.
+- **A bar** at the end of the body, fixed to the bottom of the viewport and
+  out of the page's flow: "Previewing `flag` = `variant` · Exit". A
+  non-modal `<dialog open>`, hidden by its button with no script
+  (`method="dialog"`), styled under the page's nonce where it has one. Exit
+  is the page with `__plovent_preview=exit`, answered with a 303 to the page
+  without it and the cookie forgotten.
+
+A token that is forged, for another project, names no variant the flag has,
+or has lapsed shows nothing: the page is the visitor's own, as if it were
+not there, and a cookie holding it is forgotten. `Server-Timing` says
+`preview shown`, `invalid`, `expired`, or `unchecked` (no key in the feed,
+or no feed in time).
+
 ## Page views without the browser library
 
 `pageviews` records page views on the site's own server, each a cookieless
@@ -607,6 +648,11 @@ attributes, which take random ids only and never an email, the Ray ID and
 the bootstrap's request. `src/pageviews.test.ts` runs in Node too: which
 responses are page views, the cookieless `$pageview` sent for one, through
 a binding or with the proxy secret, and the page served whatever happens.
+`test/preview.test.ts` runs a preview link's pages in workerd: the
+variant over the visitor's own, the bar, its headers and cookie, the next
+page by the cookie and the way out, the variant cache never used, a
+draft's variant and a control, a cold isolate, and every token that shows
+nothing.
 `test/handle.test.ts` runs in workerd (`@cloudflare/vitest-pool-workers`):
 the bootstrap written into a streamed page's head, under a CSP nonce,
 within its timeout, a page view's title read as its page streams past, a

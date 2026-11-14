@@ -48,6 +48,13 @@ The first release.
   `returning` said (the identity cookie named them, or a first visit's), and sent to `/flags`
   as `page` and `person_properties` where it is asked; never a cache's key. `disableGeoip`
   reads no place, as `/flags` reads none for a browser asking with `geoip_disable`.
+- **Preview links** (`?__plovent_preview=<token>`, API.md §5.46): a link's token, checked
+  with the project's preview key from the local feed, shows its flag's variant over the
+  visitor's own (in `variants` and the bootstrap's `preview`, its reason `preview`, a draft
+  experiment's too), kept across the site's pages by an hour's `plovent_preview` cookie; the
+  page is never the variant cache's, is `private, no-store` and `X-Robots-Tag: noindex`, and
+  shows a small bar to hide or exit (`?__plovent_preview=exit`). A forged or lapsed token is
+  ignored, and `Server-Timing` says why.
 - **A bot is never shown a variant:** a page whose request says for certain it is a bot's (a
   user agent naming a crawler, an AI agent's fetcher, an automated browser or an HTTP library,
   or Cloudflare's verified bot) has every experiment's control decided from the feed

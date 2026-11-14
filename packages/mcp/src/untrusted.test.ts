@@ -283,6 +283,8 @@ describe("no writing tool", () => {
 		// never fetched, never sent to. `create_alert`'s destinations are where an alert tells,
 		// each a change request a person approves on a page naming its hosts and addresses
 		// before anything is sent (API.md §5.25): never a limited credential's to aim alone.
+		// `preview_url`'s `url` is the site's page its link is made from, given back with the
+		// token in its query: never fetched, never sent to (§5.46).
 		// Any other such field is a new path to review.
 		const RISKY =
 			/^(url|urls|webhook|hook|email|emails|recipient|recipients|address|addresses|payload|payloads|script|html|code|template|hog|inputs|destination|destinations)$/i;
@@ -290,6 +292,7 @@ describe("no writing tool", () => {
 			(field) =>
 				!/\.links(\.|$)/.test(field) &&
 				!/^create_alert\.destinations(\.|$)/.test(field) &&
+				field !== "preview_url.url" &&
 				(field.split(".").pop() ?? "").split("_").some((word) => RISKY.test(word)),
 		);
 		expect(risky).toEqual([]);

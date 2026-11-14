@@ -3484,6 +3484,7 @@ export const ActivityEntry = v.object({
 		"sharing_disabled",
 		"sharing_updated",
 		"access_token_refreshed",
+		"previewed",
 	]),
 	principal: v.pipe(
 		v.object({ id: v.string(), label: v.string() }),
@@ -3701,6 +3702,55 @@ export const FlagBlastRadius = v.object({
 	total: Reached,
 	neutral: Neutral,
 	method: Method,
+});
+
+/** `POST /v0/flags/{key}/preview`: a link that shows one of the flag's variants on the site (§5.46). */
+export const FlagPreviewRequest = v.strictObject({
+	variant: v.pipe(
+		v.string(),
+		v.minLength(1),
+		v.description(
+			"The variant to show: the key of one of the flag's experiment variants, a draft's too",
+		),
+	),
+	url: v.pipe(
+		v.string(),
+		v.maxLength(2048),
+		v.description(
+			"The site's page to open it on, whole: `https://` (or `http://localhost`) and its path; its query is kept",
+		),
+	),
+	expires_in: v.optional(
+		v.pipe(
+			v.number(),
+			v.integer(),
+			v.minValue(60),
+			v.maxValue(604_800),
+			v.description("Seconds it lasts: an hour unless sent, seven days at most"),
+		),
+	),
+});
+
+export const FlagPreview = v.object({
+	url: v.pipe(
+		v.string(),
+		v.description(
+			"The page with `__plovent_preview=<token>` in its query: whoever opens it sees the variant",
+		),
+	),
+	token: v.pipe(
+		v.string(),
+		v.description(
+			"The signed token alone, for another page of the site: `?__plovent_preview=<token>`",
+		),
+	),
+	flag: v.string(),
+	variant: v.string(),
+	expires_at: v.pipe(v.string(), v.description("When it lapses, ISO 8601")),
+	activity_id: v.pipe(
+		v.nullable(v.number()),
+		v.description("Its entry in the record of changes, where the record is kept"),
+	),
 });
 
 export const Reach = v.pipe(

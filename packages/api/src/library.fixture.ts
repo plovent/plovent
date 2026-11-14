@@ -58,6 +58,8 @@ export interface ProjectOptions {
 	/** The project's people, as their objects answer: a static cohort's members are changed on them. */
 	people?: ApiOptions["people"];
 	waitUntil?: ApiOptions["waitUntil"];
+	/** The deployment's key preview links' keys are derived from (§5.46). */
+	previewKey?: ApiOptions["previewKey"];
 }
 
 /** A project over this SQL: its API, its library object's work, and its clock. */
@@ -91,6 +93,7 @@ export function libraryProject(sql: Sql, options: ProjectOptions = {}) {
 		...(options.issues ? { issues: options.issues } : {}),
 		...(options.people ? { people: options.people } : {}),
 		...(options.monthlyBudget !== undefined ? { monthlyBudget: options.monthlyBudget } : {}),
+		...(options.previewKey ? { previewKey: options.previewKey } : {}),
 	};
 	const call = async (
 		method: string,

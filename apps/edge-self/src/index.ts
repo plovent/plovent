@@ -3109,6 +3109,10 @@ const worker = {
 			...(carrying?.carryKey
 				? { carryKey: () => (carrying.carryKey as () => Promise<Uint8Array>)() }
 				: {}),
+			// The same deployment key, each project's preview key derived from it apart (§5.46).
+			...(carrying?.carryKey
+				? { previewKey: () => (carrying.carryKey as () => Promise<Uint8Array>)() }
+				: {}),
 			// The daily salts each project's own are derived from, for the same feed (§5.46).
 			...(carrying ? { cookielessSalts: carrying } : {}),
 			// Colo-local and free: a reload is served from the colo that ran it. Each answer

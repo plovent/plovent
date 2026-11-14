@@ -155,6 +155,13 @@ export const OPERATIONS = [
 		path: "/v0/flags/{key}/guardrails",
 		needs: "feature_flag:write",
 	},
+	// A link that shows one of a flag's variants on the site: whoever may read it (§5.46).
+	{
+		id: "flagPreview",
+		method: "POST",
+		path: "/v0/flags/{key}/preview",
+		needs: "feature_flag:read",
+	},
 	// Who a flag reaches, and who a condition would: PostHog's user blast radius (§5.45).
 	{
 		id: "flagBlastRadius",

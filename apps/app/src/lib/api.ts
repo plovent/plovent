@@ -418,6 +418,23 @@ export const rolloutFlag = (
 		body: rollout,
 	});
 
+/** A preview link made (API.md §5.46): the page with its token, and until when. */
+export interface FlagPreview {
+	url: string;
+	token: string;
+	flag: string;
+	variant: string;
+	expires_at: string;
+	activity_id: number | null;
+}
+
+/** A link that shows one of a flag's variants on the site's page, to whoever opens it (§5.46). */
+export const previewFlag = (
+	project: string,
+	key: string,
+	preview: { variant: string; url: string; expires_in?: number },
+) => call<FlagPreview>(`/flags/${encodeURIComponent(key)}/preview`, { project, body: preview });
+
 /** What guards a flag's widening, and its watch (API.md §5.45). */
 export const flagGuardrails = (project: string, key: string, signal?: AbortSignal) =>
 	call<Guardrails>(`/flags/${encodeURIComponent(key)}/guardrails`, { project, signal });

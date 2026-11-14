@@ -61,6 +61,7 @@ import { PendingRequests } from "../changes/requests.tsx";
 import { RolloutControl } from "../changes/rollout.tsx";
 import { draftOf, flagChangeOf, type FlagDraft, type Problems } from "./draft.ts";
 import { FlagForm } from "./flag-form.tsx";
+import { PreviewLink } from "./preview.tsx";
 import { experimentReading, type Rule, valueOf, whatOf, whoOf } from "./rules.ts";
 
 const route = getRouteApi("/flags/$key");
@@ -188,6 +189,11 @@ function FlagShown({ flagKey }: { flagKey: string }) {
 					</Card>
 				)}
 				{changes && <Rollouts flag={flag} rules={rules} onChanged={reread} />}
+				{previewable(rules).length > 0 && (
+					<Card title="Preview" wide>
+						<PreviewLink flagKey={flag.key} variants={previewable(rules)} onMade={reread} />
+					</Card>
+				)}
 				<Card title="Guardrails">
 					<GuardrailsPanel
 						query={flagGuards(project.id, flag.key)}
@@ -474,6 +480,14 @@ function Toggled({ flagKey }: { flagKey: string }) {
 		);
 	}
 	return null;
+}
+
+/** The variants a preview link can show: each experiment rule's, a draft's too, each once. */
+function previewable(rules: Rule[]): string[] {
+	const keys = rules.flatMap((rule) =>
+		rule.rule_type === "experiment" ? rule.variants.map((variant) => variant.key) : [],
+	);
+	return [...new Set(keys)];
 }
 
 /** A moment as how long ago, in full on hover. */

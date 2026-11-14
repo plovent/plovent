@@ -39,6 +39,7 @@ import {
 import { useProject } from "../../lib/search.ts";
 import { GuardrailsPanel } from "../changes/guardrails.tsx";
 import { ChangeRecord } from "../changes/record.tsx";
+import { PreviewLink } from "../flags/preview.tsx";
 import { PendingRequests } from "../changes/requests.tsx";
 import { statsDraftOf } from "./edit.ts";
 import { EditExperiment, ExperimentActions } from "./edit-experiment.tsx";
@@ -183,6 +184,15 @@ function ExperimentShown() {
 							/>
 							{changes && <ExperimentActions experiment={experiment} onChanged={reread} />}
 						</Stack>
+					</Card>
+				)}
+				{!experiment.external && experiment.variants.length > 0 && (
+					<Card title="Preview" wide>
+						<PreviewLink
+							flagKey={experiment.feature_flag_key}
+							variants={experiment.variants.map((variant) => variant.key)}
+							onMade={reread}
+						/>
 					</Card>
 				)}
 				<Card title="Guardrails">

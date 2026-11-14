@@ -703,6 +703,7 @@ describe("what the server may answer from", () => {
 			"flags",
 			"flag",
 			"flag_blast_radius",
+			"preview_url",
 			"blast_radius",
 			"changes",
 			"change",
@@ -822,9 +823,9 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		);
 		// What an agent on a default deployment chooses from, SQL's two among them: the loop's tools
 		// alone, the flag and experiment writes, their record, change requests and reach among them (§5.45),
-		// agents' own record (§5.48), and what an agent writes for the next one: definitions and
-		// skills (§4.6, §5.44).
-		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(111);
+		// agents' own record (§5.48), what an agent writes for the next one: definitions and
+		// skills (§4.6, §5.44), and a variant's preview link (§5.46).
+		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(112);
 	});
 
 	it("offers a parked product's tools where the deployment names it, or names none", async () => {
@@ -1891,7 +1892,8 @@ describe("event and property definitions (API.md §4.6)", () => {
 		// what is written about events and properties (§4.6); `create_annotation`; the flag and
 		// experiment writes the agent policy holds (API.md §9, §5.45); the monthly budget, which it
 		// lowers and asks a person to raise (§3.10); an issue's AI diagnosis asked again (§5.22);
-		// and a gap an agent reports (§5.48). No other: no delete of a definition, nor archive of a skill.
+		// a gap an agent reports (§5.48); and a preview link, recorded though it changes nothing
+		// (§5.46). No other: no delete of a definition, nor archive of a skill.
 		expect(TOOLS.filter((tool) => tool.writes).map((tool) => tool.name)).toEqual([
 			"create_skill",
 			"publish_skill",
@@ -1902,6 +1904,7 @@ describe("event and property definitions (API.md §4.6)", () => {
 			"delete_alert",
 			"create_annotation",
 			"diagnose_error_issue",
+			"preview_url",
 			"set_guardrails",
 			"create_flag",
 			"set_budget",

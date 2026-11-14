@@ -104,6 +104,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | Principals | `GET /v0/principals?ids=…` | any token | Who made what: each id an object names its maker by, with the label it last wrote here with (§5.51) **[built]** |
 | | `POST /v0/approvals/{id}/approve`, `…/deny` | the write scope of what it changes: a survey's, a feature's or a cohort's their own; a person only | A request decided, once (§5.45) **[built]** |
 | | `GET /v0/flags/{key}/blast_radius`; `POST /v0/blast_radius` | `feature_flag:read`; the second `query:read` too | Whom a flag reaches, rule by rule, and whom a condition would: PostHog's user blast radius, estimated (§5.45) **[built]** |
+| | `POST /v0/flags/{key}/preview` | `feature_flag:read` | A preview link: the site's page showing one of the flag's experiment variants, a draft's too, to whoever opens it, until it lapses; recorded as `previewed` (§5.46) **[built]** |
 | Guardrails | `GET`, `POST /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:read`, `experiment:read`; their writes to set | What guards a widening, its watch, and its rollback: checked as it widens, a breach put back as `system` (§5.45) **[built]** |
 | | `GET /posthog/flags/definitions?token=…` | `feature_flag:read` | The flags for server SDKs to evaluate themselves, at PostHog's path, where PostHog takes a personal API key (FLAGS.md §5) **[built]** |
 | | `GET /v0/flags/local?token=…` | `feature_flag:read`, or none through the deployment's `Site` entrypoint | The project's local flags feed: what a site's own server keeps to decide its pages' flags itself, as `/flags` would, with the project's carry key, consent rule and own cookieless salts (§5.46) **[built]** |
@@ -11545,6 +11546,10 @@ not one, or not the web's, is refused (400, `attr` `links.change`).
   keeps them out, `increase`, the other way `decrease`; a change to its
   conditions while one reads it, `increase`, as whom it holds may grow and
   no write counts them; `none` where no running flag reads it.
+- **A preview link made** (§5.46) **[built]** is a `FeatureFlag` entry,
+  `previewed`: whoever made it, the experiment its variant is of, and in
+  `after` the variant, until when and the page, never the token. Its
+  exposure is `none`, and it is never put back (409): it changes nothing.
 - **Kept as long as Cloudflare allows:** no time limit. Past a budget of
   1 GB of the object's 10 GB, the oldest entries move to R2, to the
   deployment's `TABLES` bucket under `activity/<project>/`, in files of up
@@ -12130,8 +12135,9 @@ schema.
   the project's id; `flags`, every flag not deleted, whole, seeds included;
   `groupTypes`; `cookielessExperiments`, the running experiments' treatment
   of cookieless visitors; `timezone` and `weekStart`; `carryKey`, the
-  project's carry key, where cookieless mode runs; `consent`, its rule;
-  `hasFeatureFlags`. No cohorts, tallies or people: a flag that names a
+  project's carry key, where cookieless mode runs; `previewKey`, the
+  project's preview key, which checks a preview link (below); `consent`,
+  its rule; `hasFeatureFlags`. No cohorts, tallies or people: a flag that names a
   cohort, or a person property the page's request does not send, needs the
   stored person, and the site's server leaves it, and every flag depending
   on one, to the browser.
@@ -12236,6 +12242,69 @@ variant in the first response.
   Worker says so in words. A route's experiments are those the Worker is
   told (`bootstrap.flagKeys`), else all of them, until a build manifest
   names each route's (B1, A3).
+
+**Preview links [built 2026-11-14].** A link that shows one of a flag's
+experiment variants on the site's own page to whoever opens it, a draft
+experiment's too, so a person with no account anywhere (an approver before
+launch) sees the variant on the real site; the internal plan's A5.
+PostHog's nearest is its toolbar's override, set in the browser of someone
+signed in; GrowthBook's, its "include drafts".
+- **Made by `POST /v0/flags/{key}/preview`** (`feature_flag:read`: whoever
+  may read the flag, whose definition already says what each variant is),
+  the MCP server's `preview_url`, or the app's flag and experiment pages:
+  `{"variant", "url", "expires_in"?}`, `variant` the key of a variant of
+  one of the flag's experiment rules (running, paused or a draft's; 422
+  for another), `url` the site's page, whole, `https://` (or `http://` on
+  localhost), no credentials in it, and `expires_in` seconds, an hour unless
+  sent, 60 to 604,800 (a week). Answered 201 with `url`, the page with
+  `__plovent_preview=<token>` added to its query, `token` alone (for another
+  page of the site), `flag`, `variant`, `expires_at` and `activity_id`.
+  404 `not_configured` where the deployment keeps no key to sign with (the
+  `COOKIELESS` object unbound).
+- **Recorded** in the record of changes (§5.45): scope `FeatureFlag`,
+  activity `previewed`, the experiment its variant is of, `exposure`
+  `none`, and in `after` the variant, until when and the page without its
+  query, never the token. It changes nothing and is never put back (409).
+- **The token**: `pv1.<payload>.<signature>`, the payload base64url of
+  `{"p": project, "f": flag, "v": variant, "x": expiry in epoch seconds}`,
+  the signature HMAC-SHA-256 over `pv1.` and the payload, base64url, under
+  the project's preview key: HKDF-SHA-256 (RFC 5869) over the deployment's
+  key, the one each project's carry key is derived from, with
+  `plovent-preview-link-v1` as HKDF's salt and the project's id as its
+  info, 32 bytes. A PRF of the deployment's key: one project's tells
+  nothing of another's, nor of the deployment's. No new secret; no API
+  request is taken with the token, and it shows its one variant, until it
+  lapses, and nothing else. The local feed carries the project's key
+  (`previewKey`) to whoever may read the feed, as it carries the carry key,
+  so the site's Worker checks a link with no call; a Worker holding it
+  could make links for its own project's variants, which it could show
+  anyway.
+- **At the site's edge** (`@plovent/worker`): a page's request with the
+  query, or the `plovent_preview` cookie, is checked with the feed's key
+  (waiting at most 2 seconds for the feed where the isolate has none yet).
+  Shown: the variant is laid over the visitor's own, their other flags as
+  decided; the handler is given it in `variants` (none where it is the
+  control); the page's bootstrap carries `preview`, `{flag: record}`, the
+  record as `/flags` v3 would have it, its reason `preview`; the page is
+  never served from the variant cache nor kept in it; it is `Cache-Control:
+  private, no-store` and `X-Robots-Tag: noindex`; a link sets the
+  `plovent_preview` cookie (`HttpOnly`, `SameSite=Lax`, `Path=/`, an hour or
+  the link's own lapse if sooner), so the site's other pages keep showing
+  it; and a bar is appended to the body: a non-modal `<dialog open>`,
+  fixed to the bottom of the viewport, "Previewing `flag` = `variant` ·
+  Exit", whose hide button closes it with no script (`method="dialog"`),
+  and whose Exit is the page with `__plovent_preview=exit`, answered 303 to
+  the page without it, the cookie forgotten. A token that is forged, for
+  another project, names no variant the flag has, or has lapsed is ignored:
+  the page is the visitor's own, a cookie holding it forgotten.
+  `Server-Timing` says `preview shown`, `invalid`, `expired`, or
+  `unchecked` where the feed carries no key or is not had.
+- **No exposure.** The browser library lays the bootstrap's `preview` over
+  every flag it holds, `/flags`' later answers among them, for as long as
+  the page lives, so the variant holds; never keeps it, nor puts it on an
+  event's `$feature/…`; and reports no `$feature_flag_called` for it.
+  `<Experiment>` and `<Exposure>` (`@plovent/vite`, `@plovent/astro`) read
+  it first and report nothing for a record whose reason is `preview`.
 
 **Cookieless events: PostHog's cookieless mode, at ingest.** On every
 capture path (`/e/`, `/batch/`, `/i/v0/e/`, `/i/v0/ai/batch/`, the OTLP AI
@@ -15044,6 +15113,7 @@ the extension.
 | `report_gap` | `POST /v0/agent_gaps` | any token |
 | `agent_gaps`, `agent_calls` | `GET /v0/agent_gaps`, `GET /v0/agent_calls` | `activity_log:read` |
 | `flag_blast_radius`, `blast_radius` | `GET /v0/flags/{key}/blast_radius`, `POST /v0/blast_radius` | `feature_flag:read`; `blast_radius` needs `query:read` too |
+| `preview_url` | `POST /v0/flags/{key}/preview` | `feature_flag:read` |
 | `create_flag` | `POST /v0/flags`: a boolean flag, one rule for everyone at `rollout_percentage`, 0 unless said | `feature_flag:write` |
 | `set_flag_rollout`, `enable_flag`, `disable_flag` | `POST /v0/flags/{key}/rollout`, `/enable`, `/disable` | `feature_flag:write` |
 | `create_experiment` | `POST /v0/experiments` | `experiment:write` |

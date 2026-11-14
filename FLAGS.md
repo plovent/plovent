@@ -878,6 +878,21 @@ personal API key.
 a test over random flags, rollouts, experiments, countries and visitors,
 record for record (`packages/worker/src/local.test.ts`), and end to end with
 a carried visit (`conformance/plovent-browser-cookieless-experiment.test.ts`).
+It also carries the project's preview key (`previewKey`), with which the
+site's server checks a preview link.
+
+**Preview links** (API.md §5.46), Plovent's own: `POST
+/v0/flags/{key}/preview` (`feature_flag:read`, or the MCP server's
+`preview_url`) makes a link to the site's page that shows one variant of the
+flag's experiment rules, a draft's too, to whoever opens it, until it lapses
+(an hour unless asked, a week at most). Its token is signed with the
+project's preview key and grants nothing else. `/flags` itself never sees
+it: the site's Worker checks it and writes the variant into the page's
+bootstrap as `preview`, its record's reason `preview`, which the browser
+library lays over whatever `/flags` answers for as long as the page lives,
+and never reports as an exposure. No one is split by it, so no experiment
+counts it. A PostHog SDK has no such thing; posthog-js's nearest is a
+toolbar override, set in a signed-in browser.
 
 ## 6. Build order
 

@@ -3234,6 +3234,34 @@ const FLAG_TOOLS: readonly Tool[] = [
 		},
 	},
 	{
+		name: "preview_url",
+		title: "A preview link",
+		description:
+			"A link that shows one of a flag's experiment variants on the site's real page to whoever opens it, a draft's too, so a person approves it before launch with no account: `url` is the page, whole. It lasts `expires_in` seconds (an hour; a week at most), logs no exposure, and grants nothing else; the site's Worker shows a bar to leave it. Recorded as `previewed`.",
+		scopes: ["feature_flag:read"],
+		feature: "flags",
+		writes: true,
+		destructive: false,
+		idempotent: false,
+		aliases: FLAG_ALIAS,
+		inputSchema: {
+			type: "object",
+			properties: {
+				...keyArg("The flag's key"),
+				variant: { type: "string", description: "The variant's key" },
+				url: { type: "string", description: "The site's page, `https://…`" },
+				expires_in: { type: "integer", minimum: 60, maximum: 604800 },
+			},
+			required: ["key", "variant", "url"],
+			additionalProperties: false,
+		},
+		outputSchema: answer("FlagPreview"),
+		request: (args) => {
+			const { key: _key, ...body } = args;
+			return posting(flagPath(args, "/preview"), body, args, NAME_FLAG);
+		},
+	},
+	{
 		name: "blast_radius",
 		title: "Whom a condition would reach",
 		description:

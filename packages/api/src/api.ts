@@ -53,6 +53,7 @@ import {
 	currentTallies,
 	definitionsFeed,
 	definitionsOf,
+	encodePreviewKey,
 	EXCEPTIONS_UNSEEN,
 	localFeed,
 	type FlagStore,
@@ -61,6 +62,7 @@ import {
 	legacyFeed,
 	type Listed,
 	MEMBERS_PER_CALL,
+	previewKeyFor,
 	type Refusal,
 	type StoredCohort,
 	type StoredFeature,
@@ -190,6 +192,7 @@ import * as agentWrites from "./agentwrites.ts";
 import * as approvals from "./approvals.ts";
 import * as ownerPolicy from "./ownerpolicy.ts";
 import * as blastRadius from "./blastradius.ts";
+import * as previews from "./previews.ts";
 import * as guardrails from "./guardrails.ts";
 import { openApi } from "./openapi.ts";
 import {
@@ -819,6 +822,14 @@ export interface ApiOptions {
 	 */
 	carryKey?: () => Promise<Uint8Array>;
 	/**
+	 * The deployment's key each project's preview key is derived from
+	 * (`previewKeyFor`): the one the carry keys are, which the deployment
+	 * hands here too. Preview links are signed with the project's (§5.46),
+	 * and the local flags feed carries it, so the site's Worker checks them.
+	 * Without it, no link is made and the feed carries none.
+	 */
+	previewKey?: () => Promise<Uint8Array>;
+	/**
 	 * The deployment's daily salts, where cookieless mode runs: the local
 	 * flags feed carries the project's own salts of the days, derived from
 	 * them (`cookieless`, `projectSaltsFor`), so its site's Worker works out
@@ -1073,6 +1084,10 @@ async function localFlags(request: Request, env: ApiEnv, options: ApiOptions): P
 	const carryKey = options.carryKey
 		? encodeCarryKey(await carryKeyFor(await options.carryKey(), id))
 		: undefined;
+	// The project's own preview key, never the deployment's: what checks a preview link (§5.46).
+	const previewKey = options.previewKey
+		? encodePreviewKey(await previewKeyFor(await options.previewKey(), id))
+		: undefined;
 	// The project's own salts of the days, where cookieless mode runs: never a day's own (§5.46).
 	const mode = definitions.cookielessMode ?? DEFAULT_COOKIELESS_MODE;
 	const cookieless =
@@ -1089,6 +1104,7 @@ async function localFlags(request: Request, env: ApiEnv, options: ApiOptions): P
 			timezone: zoneOf(project),
 			weekStart: weekStartOf(project),
 			carryKey,
+			previewKey,
 			consent: consentRuleOf(
 				definitions.consentRequired ?? null,
 				definitions.consentRequiredUnknownCountry,
@@ -1655,6 +1671,17 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		scope: (scope) => scope,
 		handle: (a) => agentWrites.revertActivity(writesAsked(a)),
 	}),
+	// A link that shows one of the flag's variants on the site, recorded as its actions are (§5.46).
+	flagPreview: async (a) =>
+		previews.mintFlagPreview({
+			store: flagsOf(a),
+			key: a.id,
+			body: await readBody(a.request),
+			project: projectOf(a.env),
+			now: a.now(),
+			deploymentKey: a.options.previewKey,
+			note: agentWrites.noteOf(writesAsked(a)),
+		}),
 	flagBlastRadius: async (a) => {
 		const flag = await flagsOf(a).get(a.id);
 		if (!flag) throw notFound(`there is no flag with the key ${a.id}`);

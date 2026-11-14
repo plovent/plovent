@@ -26,10 +26,12 @@ import { v3Records } from "@plovent/edge/records";
 import {
 	answerLocally,
 	type CloudflareLocation,
+	decodePreviewKey,
 	geoipProperties,
 	type LocalFeed,
 	type RequestPlace,
 	readLocalFeed,
+	readPreview,
 	requestPropertiesOf,
 	runtimeOf,
 } from "@plovent/flags/portable";
@@ -279,4 +281,75 @@ export async function localFlags(
 		unavailable: answer.unavailable.size,
 		variants,
 	};
+}
+
+/** A preview link's flag and variant, as the page shows them: checked, and its record. */
+export interface Previewed {
+	readonly flag: string;
+	readonly variant: string;
+	/** Whether it is its experiment's control, whose page is the handler's own. */
+	readonly control: boolean;
+	/** Until when the link lasts, epoch ms. */
+	readonly expiresAt: number;
+	/** The flag's `/flags` v3 record as shown, its reason `preview`: no split, never an exposure. */
+	readonly record: ReturnType<typeof v3Records>[string];
+}
+
+/**
+ * What a preview link's token shows (`@plovent/flags`' `preview.ts`), checked
+ * with the project's preview key the feed carries: the flag and variant it
+ * names, where the feed has the flag (on or off, a draft's too) and an
+ * experiment of it gives that variant; else why not: `unchecked` where the
+ * feed carries no key, `invalid` for a token this key did not sign for this
+ * project, or that names no variant the flag has, `expired` past its lapse.
+ */
+export async function previewOf(
+	feed: LocalFeed,
+	token: string,
+	now: number,
+): Promise<Previewed | "unchecked" | "invalid" | "expired"> {
+	const key = decodePreviewKey(feed.previewKey);
+	if (!key) return "unchecked";
+	const grant = await readPreview(key, feed.project, token, now);
+	if (grant === "expired") return "expired";
+	if (typeof grant === "string") return "invalid";
+	const flag = feed.flags.find((candidate) => candidate.key === grant.flag && !candidate.deleted);
+	if (!flag) return "invalid";
+	for (const [index, rule] of flag.filters.rules.entries()) {
+		if (rule.rule_type !== "experiment") continue;
+		const variant = rule.variants.find((one) => one.key === grant.variant);
+		if (!variant) continue;
+		const record = v3Records(
+			new Map([
+				[
+					flag.key,
+					{
+						key: flag.key,
+						id: flag.id,
+						version: flag.version ?? 0,
+						has_experiment: true,
+						outcome: {
+							reason: "experiment_split",
+							value: variant.value,
+							rule: { id: rule.id, rule_type: "experiment", index },
+							experiment_id: rule.experiment_id,
+							variant_key: variant.key,
+						},
+					},
+				],
+			]),
+		)[flag.key];
+		if (!record) return "invalid";
+		return {
+			flag: flag.key,
+			variant: variant.key,
+			control: variant.key === controlOf(feed, flag.key, rule.experiment_id),
+			expiresAt: grant.expiresAt,
+			record: {
+				...record,
+				reason: { code: "preview", condition_index: index, description: "Shown by a preview link" },
+			},
+		};
+	}
+	return "invalid";
 }

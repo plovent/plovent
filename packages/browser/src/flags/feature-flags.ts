@@ -575,19 +575,54 @@ export class FeatureFlagsCore implements FlagsHost {
 		return Object.keys(this.getFlagValues());
 	}
 
+	/** The flags' values, those a preview link shows laid over (`FlagsBootstrap.preview`). */
 	getFlagValues(): Record<string, FlagValue> {
-		return this.read(ENABLED_FEATURE_FLAGS) ?? {};
+		const values = this.read(ENABLED_FEATURE_FLAGS) ?? {};
+		const preview = this._preview();
+		if (!preview) return values;
+		const shown: Record<string, FlagValue> = { ...values };
+		for (const [key, flag] of Object.entries(preview)) shown[key] = flag.value;
+		return shown;
 	}
 
+	/** The flags' records, those a preview link shows laid over (`FlagsBootstrap.preview`). */
 	getFlagsWithDetails(): Record<string, StoredFlag> {
+		const kept = this._keptFlagsWithDetails();
+		const preview = this._preview();
+		return preview ? { ...kept, ...preview } : kept;
+	}
+
+	/** The flags' records as kept: what an answer laid over the kept ones is merged with, never a preview's. */
+	private _keptFlagsWithDetails(): Record<string, StoredFlag> {
 		const details = this.read(PERSISTENCE_FEATURE_FLAG_DETAILS);
 		if (details) {
 			return details;
 		}
 		// Values kept without their records: each is its own record.
 		return Object.fromEntries(
-			Object.entries(this.getFlagValues()).map(([key, value]) => [key, { key, value }]),
+			Object.entries(this.read(ENABLED_FEATURE_FLAGS) ?? {}).map(([key, value]) => [
+				key,
+				{ key, value },
+			]),
 		);
+	}
+
+	/**
+	 * The flags a preview link shows this page, as its server wrote them
+	 * (`FlagsBootstrap.preview`, `@plovent/worker`): laid over what is kept and
+	 * whatever `/flags` answers, for as long as the page lives, so the variant
+	 * holds; never kept, so never on an event's `$feature/…` nor on a later
+	 * page; and never reported. Undefined where there are none.
+	 */
+	private _preview(): Record<string, StoredFlag> | undefined {
+		const preview = this.config.bootstrap?.preview;
+		if (!isRecordObject(preview)) return undefined;
+		let shown: Record<string, StoredFlag> | undefined;
+		for (const [key, record] of Object.entries(preview)) {
+			const stored = storedFlagOf(key, record);
+			if (stored) (shown ??= {})[key] = stored;
+		}
+		return shown;
 	}
 
 	getAllFeatureFlags(): FeatureFlagResult[] {
@@ -658,6 +693,9 @@ export class FeatureFlagsCore implements FlagsHost {
 	 * with `deduplicateCallsPerSession`), as experiments count exposures.
 	 */
 	getFeatureFlagResult(key: string, options: FlagReadOptions = {}): FeatureFlagResult | undefined {
+		// A flag a preview link shows is read as shown, and never reported: no one was split.
+		if (this._preview()?.[key]) options = { ...options, sendEvent: false };
+
 		if (options.fresh && !this._flagsLoadedFromRemote) {
 			return undefined;
 		}
@@ -789,7 +827,7 @@ export class FeatureFlagsCore implements FlagsHost {
 		}
 		this._hasLoadedFlags = true;
 
-		const statePatch = parseFlagsResponse(response, this.getFlagsWithDetails(), options?.partial);
+		const statePatch = parseFlagsResponse(response, this._keptFlagsWithDetails(), options?.partial);
 		if (statePatch) {
 			if (options?.persist === false) {
 				const hasPersistedFlags = this._client.kv.get(ENABLED_FEATURE_FLAGS) !== undefined;

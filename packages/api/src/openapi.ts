@@ -182,6 +182,8 @@ const COMPONENTS = {
 	BlastRadiusRequest: schema.BlastRadiusRequest,
 	BlastRadius: schema.BlastRadius,
 	FlagBlastRadius: schema.FlagBlastRadius,
+	FlagPreviewRequest: schema.FlagPreviewRequest,
+	FlagPreview: schema.FlagPreview,
 	Reach: schema.Reach,
 	FlagList: schema.FlagList,
 	CohortPersonCondition: schema.CohortPersonCondition,
@@ -932,6 +934,16 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 		responses: {
 			"200": answer("What was put back", "RevertAnswer"),
 			...failures(400, 401, 403, 404, 409, 413, 429),
+		},
+	},
+	flagPreview: {
+		summary:
+			"A preview link: the site's page that shows one of the flag's variants to whoever opens it, a draft experiment's too, until it lapses (an hour unless asked, seven days at most), and logs no exposure (§5.46). Signed with the project's preview key, which the site's Worker is given in the local flags feed; it grants nothing else. Whoever may read the flag may make one, and each is recorded in the record of changes (`previewed`)",
+		parameters: [KEY],
+		requestBody: { required: true, ...body("FlagPreviewRequest") },
+		responses: {
+			"201": answer("The link", "FlagPreview"),
+			...failures(400, 401, 403, 404, 413, 422, 429),
 		},
 	},
 	flagBlastRadius: {
