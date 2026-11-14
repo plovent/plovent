@@ -103,13 +103,17 @@ import {
 	type FoundSlot,
 	loadSlots,
 	routesFrom,
+	routeTree,
 	type ModuleGraph,
 	SLOT_SOURCE,
 	scanSlots,
 } from "./slot-catalogue.ts";
 import {
+	checkSlotFragmentsOnExit,
+	exactRoutes,
 	finishSlotFragments,
 	pendingSlots,
+	routerBaseOf,
 	SLOT_DATA_FILE,
 	type SlotData,
 	slotDataModule,
@@ -491,10 +495,14 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 	const slotsFound = new Map<string, FoundSlot[]>();
 	const slotProblems = new Set<string>();
 	const slotRoutes = new Map<string, Set<string>>();
+	/** Every route the build's module graphs hold, by id: the route tree a layout's pages are read from. */
+	const routeIds = new Set<string>();
 	/** Where the server environments write, by name: the catalogue goes in the server's own (`serverOutDir`). */
 	const serverOutDirs: Array<{ name: string; dir: string }> = [];
 	/** Where the client's build writes, which the framework writes its prerendered pages under. */
 	let clientOutDir: string | undefined;
+	/** The router's base path (`/docs`), which the catalogue's routes are below; none at the root. */
+	let routerBase: string | undefined;
 	/**
 	 * The project's live slot variants, by slot, had once a build from the
 	 * deployment as it starts, and how many slots it holds; or why they could
@@ -803,10 +811,12 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			format: 1,
 			build: buildId,
 			slots: made.slots.map((slot) => slot.key),
-			routes: made.routes,
+			// Each layout's routes read from the module graph's, so its slot is on its own pages alone.
+			routes: exactRoutes(made.routes, routeIds),
 			pages: {},
 			html: [],
 			...(Object.keys(lcp).length > 0 ? { lcp } : {}),
+			...(routerBase ? { base: routerBase } : {}),
 		};
 		try {
 			await readFile(join(server, SLOT_DATA_FILE));
@@ -830,6 +840,8 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 				warn: (message) => logger.warn(message),
 				info: (message) => logger.info(message),
 			});
+			// Taken out as the framework's prerender ends; where it never does, as the process exits.
+			checkSlotFragmentsOnExit(root);
 		}
 	};
 
@@ -855,6 +867,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 		configResolved(config) {
 			root = config.root;
 			logger = config.logger;
+			routerBase = routerBaseOf(config);
 			// The live slot variants a prerendered page renders fragments of, asked once as the build
 			// starts: a deployment that cannot be asked leaves its pages with their controls alone.
 			const preview = (config as { isPreview?: boolean }).isPreview === true;
@@ -1238,6 +1251,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 				[...slotsFound].filter(([, found]) => found.length > 0).map(([file]) => file),
 			);
 			if (files.size === 0) return;
+			for (const id of routeTree(this as unknown as ModuleGraph, root)) routeIds.add(id);
 			for (const [file, routes] of routesFrom(this as unknown as ModuleGraph, files, root)) {
 				const known = slotRoutes.get(file) ?? new Set<string>();
 				for (const route of routes) known.add(route);

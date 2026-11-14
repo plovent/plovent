@@ -547,10 +547,21 @@ handle(request, next, { ...options, slots: await slotData() });
   left out of the page's view, its variants and vector, and the pages its
   route is counted to make (`offRouteFlags`), so a route is kept as as many
   pages as its own experiments make and `MAX_VARIANT_PAGES` counts those.
-  Routes are read as TanStack Start and Astro write them (`/posts/$id`,
-  `/blog/[slug]`, `/docs/$`, `[...rest]`, `*` every route); one written
-  otherwise is taken to be any page. Every experiment that is no slot's,
-  and a slot the catalogue does not route, is on every page, as without it.
+  Routes are read as TanStack Start and Astro write them, below the site's
+  base path (`slots.base`: `/docs` of `/docs/pricing`; a path outside it
+  is any page): `/posts/$id`, `{$id}`, `{-$lang}` (one segment or none),
+  `file-{$id}.json`, `/docs/$` (the rest, none or more), a pathless
+  layout's `_auth` and a group's `(app)` no part of the path, an un-nested
+  `posts_` its parent's path, Astro's `/blog/[slug]`, `[lang]-[v]` and
+  `[...rest]`, and `*` every route. An index route (`/posts/`, `/`) is its
+  own page alone; any other may be a layout, so it is its subtree too
+  (`/posts` of `/posts/42`, `/_auth` of every page), save where the build
+  wrote it as its route tree's pages (`@plovent/vite`'s, `/_auth/` and
+  `/_auth/dashboard/`). One written otherwise is taken to be any page, so
+  a slot is never left out of one it may be on. Every experiment that is
+  no slot's, and a slot the catalogue does not route, is on every page, as
+  without it. A slot whose fragments the build left out of a prerendered
+  page (`slots.left`) has its experiment left out of that page so too.
 - **A prerendered page** with slots is had from the static assets (the
   binding `slots.binding` names, `ASSETS` unless it says; the Worker runs
   first for it), asked for whole (no `If-None-Match`), and each
@@ -564,7 +575,13 @@ handle(request, next, { ...options, slots: await slotData() });
   fragment (made or changed since the build, or refused by its schema
   there) is shown as built, the control, nothing is written and no exposure
   reported: `Server-Timing` says `slots hero slot_fragment_missing` (and
-  `slots hero swapped` for one swapped), said once in words too. A page so
+  `slots hero swapped` for one swapped), said once in words too. A slot
+  within another that is swapped (`slots.nested`), whose fragment renders
+  it as the code's own props, is swapped nowhere on the page and written
+  nowhere in the head, so the browser hydrates the markup sent and reports
+  it to no one: `slot_nested`. A page the framework wrote without the
+  site's base (TanStack Start's prerender does) is found below it and had
+  from the static assets at its file's path. A page so
   served is kept by its variants as any page, where its headers let a
   shared cache keep it (`s-maxage`; the static assets' own `max-age=0` keeps
   none), its view's digest covering each value, so each fragment.

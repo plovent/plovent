@@ -108,7 +108,12 @@ async function render(isPrerendered: boolean, page: (plovent: Locals) => Promise
 		read = await page(locals.plovent as Locals);
 		return new Response("<html></html>");
 	}) as MiddlewareNext;
-	await onRequest({ request, locals, isPrerendered } as unknown as APIContext, next);
+	const response = await onRequest(
+		{ request, locals, isPrerendered } as unknown as APIContext,
+		next,
+	);
+	// Read to its end, as Astro reads a page it renders.
+	if (response instanceof Response) await response.text();
 	return { request, read };
 }
 
@@ -182,13 +187,50 @@ describe("Astro.locals.plovent", () => {
 			await plovent.variant("hero-test"),
 			await plovent.view(),
 			await plovent.snapshot(),
+			// Built with each slot's live variants beside the page, for the build to take out (B2).
+			prerenderVariants("heading"),
 		]);
-		expect(read).toEqual([{ variant: undefined, payload: undefined }, null, null]);
+		expect(read).toEqual([
+			{ variant: undefined, payload: undefined },
+			null,
+			null,
+			[{ flag: "heading-test", variant: "plain", value: { slot: "heading" } }],
+		]);
 		expect([...asked, ...viewed, ...handled]).toEqual([]);
-		// Built with each slot's live variants beside the page, for the build to take out (B2).
-		expect(prerenderVariants("heading")).toEqual([
-			{ flag: "heading-test", variant: "plain", value: { slot: "heading" } },
-		]);
+	});
+
+	it("clears the slot variants once the prerendered page is read, so nothing after it renders them", async () => {
+		setPrerenderSlots(undefined);
+		const locals: { plovent?: Locals } = {};
+		const page = (await onRequest(
+			{
+				request: new Request("https://site.example/landing"),
+				locals,
+				isPrerendered: true,
+			} as unknown as APIContext,
+			(async () => {
+				expect(prerenderVariants("heading")).toHaveLength(1);
+				return new Response("<html>page</html>");
+			}) as MiddlewareNext,
+		)) as Response;
+		// Held while the page streams.
+		expect(prerenderVariants("heading")).toHaveLength(1);
+		expect(await page.text()).toBe("<html>page</html>");
+		expect(prerenderVariants("heading")).toBeUndefined();
+		// A render that fails lets go too.
+		await expect(
+			onRequest(
+				{
+					request: new Request("https://site.example/x"),
+					locals,
+					isPrerendered: true,
+				} as unknown as APIContext,
+				(async () => {
+					throw new Error("render failed");
+				}) as MiddlewareNext,
+			),
+		).rejects.toThrow("render failed");
+		expect(prerenderVariants("heading")).toBeUndefined();
 	});
 
 	it("renders no slot variant beside a page rendered on demand", async () => {

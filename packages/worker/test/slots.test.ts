@@ -77,7 +77,7 @@ async function site(
 	name: string,
 	flags: StoredFlag[],
 	slots: SlotManifest,
-	assets: { cacheControl?: string } | false = {},
+	assets: { cacheControl?: string; page?: string } | false = {},
 ) {
 	const feed = localFeed(
 		{
@@ -112,7 +112,7 @@ async function site(
 						ASSETS: {
 							fetch: async (request: Request) => {
 								fetched.push(request);
-								return new Response(PAGE("Own"), {
+								return new Response(assets.page ?? PAGE("Own"), {
 									headers: {
 										"content-type": "text/html; charset=utf-8",
 										"cache-control": assets.cacheControl ?? "public, max-age=0, must-revalidate",
@@ -325,6 +325,110 @@ describe("the route map", () => {
 		// Without the build's slots, every experiment on every page, as before.
 		await (await handle(at("/privacy", "ada"), handler, { ...options, slots: null })).text();
 		expect(seen.at(-1)?.view).toEqual(["hero-test", "pricing-test"]);
+		await settle();
+	});
+
+	it("gives a slot in a layout route the pages within it, and reads paths below the router's base", async () => {
+		const { options } = await site(
+			"slots-layouts",
+			[slotExperiment(1, "hero-test", { control: CONTROL, bold: BOLD }, "bold")],
+			{
+				...(await builtSlots()),
+				base: "/app",
+				routes: { "/_auth": ["hero"], "/pricing": ["pricing"] },
+			},
+		);
+		const views: string[][] = [];
+		const handler = async (page: PageContext) => {
+			views.push(Object.keys((await page.view())?.experiments ?? {}));
+			return new Response("<html><body>page</body></html>", {
+				headers: { "content-type": "text/html", "cache-control": "private" },
+			});
+		};
+		for (const path of ["/app/dashboard", "/app/settings/profile"]) {
+			await (await handle(at(path, "ada"), handler, options)).text();
+		}
+		expect(views).toEqual([["hero-test"], ["hero-test"]]);
+		await settle();
+	});
+});
+
+describe("nested slots and the router's base", () => {
+	const NEW = { slot: "badge", v: 1, schema: "hash", props: { text: "New" } };
+	const NESTED_PAGE = `<!doctype html><html><head><title>Landing</title></head><body><plovent-slot data-slot="hero" data-spec="" style="display:contents"><h1>Own</h1><plovent-slot data-slot="badge" data-spec="" style="display:contents">own badge</plovent-slot></plovent-slot><plovent-slot data-slot="badge" data-spec="" style="display:contents">own badge 2</plovent-slot></body></html>`;
+
+	const nestedSlots = async (): Promise<SlotManifest> => ({
+		format: 1,
+		build: "build-nested",
+		slots: ["hero", "badge"],
+		routes: { "/landing": ["hero", "badge"] },
+		pages: {
+			"/landing": {
+				hero: { [await specHashOf(BOLD)]: [0], [await specHashOf(CONTROL)]: [1] },
+				badge: { [await specHashOf(NEW)]: [2, 3], [await specHashOf({ slot: "badge" })]: [4, 5] },
+			},
+		},
+		html: [
+			'<h1>Ship faster</h1><plovent-slot data-slot="badge" data-spec="" style="display:contents">own badge</plovent-slot>',
+			'<h1>Own</h1><plovent-slot data-slot="badge" data-spec="" style="display:contents">own badge</plovent-slot>',
+			"New badge",
+			"New badge 2",
+			"own badge",
+			"own badge 2",
+		],
+		nested: { "/landing": { badge: ["hero"] } },
+		binding: "ASSETS",
+	});
+
+	it("shows a slot within a swapped one as built everywhere on the page, and writes nothing of it into the head", async () => {
+		const { options } = await site(
+			"slots-nested",
+			[
+				slotExperiment(1, "hero-test", { control: CONTROL, bold: BOLD }, "bold"),
+				slotExperiment(2, "badge-test", { control: { slot: "badge" }, new: NEW }, "new"),
+			],
+			await nestedSlots(),
+			{ page: NESTED_PAGE },
+		);
+		const response = await handle(at("/landing", "ada"), notCalled, options);
+		const html = await response.text();
+		expect(html).toContain("<h1>Ship faster</h1>");
+		expect(html).toContain(">own badge</plovent-slot>");
+		expect(html).toContain(">own badge 2</plovent-slot>");
+		expect(html).not.toContain("New badge");
+		expect(html).toContain(
+			`"slots":{"hero":${JSON.stringify({ flag: "hero-test", variant: "bold", value: BOLD })}}`,
+		);
+		expect(response.headers.get("server-timing")).toContain("slots hero swapped badge slot_nested");
+		await settle();
+	});
+
+	it("swaps a slot within another where that one is not swapped", async () => {
+		const { options } = await site(
+			"slots-nested-alone",
+			[slotExperiment(2, "badge-test", { control: { slot: "badge" }, new: NEW }, "new")],
+			await nestedSlots(),
+			{ page: NESTED_PAGE },
+		);
+		const html = await (await handle(at("/landing", "ada"), notCalled, options)).text();
+		expect(html).toContain("<h1>Own</h1>");
+		expect(html).toContain(">New badge</plovent-slot>");
+		expect(html).toContain(">New badge 2</plovent-slot>");
+		expect(html).toContain('"slots":{"badge":');
+		await settle();
+	});
+
+	it("finds a page the framework wrote without the router's base, and has it from the static assets at its file's path", async () => {
+		const { options, fetched } = await site(
+			"slots-base",
+			[slotExperiment(1, "hero-test", { control: CONTROL, bold: BOLD }, "bold")],
+			{ ...(await builtSlots()), base: "/docs" },
+		);
+		const response = await handle(at("/docs/landing/", "ada"), notCalled, options);
+		const html = await response.text();
+		expect(new URL(fetched.at(-1)?.url ?? "").pathname).toBe("/landing");
+		expect(html).toContain("<h1>Ship faster</h1>");
+		expect(html).toContain('"slots":{"hero":');
 		await settle();
 	});
 });

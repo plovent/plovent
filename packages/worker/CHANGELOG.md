@@ -60,7 +60,13 @@ The first release.
   from the static assets (`ASSETS`) and shown the visitor's variant of each by the fragment the
   build rendered for its spec hash, swapped into its `<plovent-slot>`, with the same value in
   the head's `slots`; a variant with no fragment shows the control, writes nothing, and says
-  `slot_fragment_missing` in `Server-Timing`.
+  `slot_fragment_missing` in `Server-Timing`. Routes are read below the site's base path
+  (`slots.base`), TanStack Start's route ids as the paths they render (a pathless layout's
+  `_auth`, a group's `(app)` and an un-nested `posts_` read, `{$id}`, `{-$lang}` and
+  `file-{$id}.json` too), a route that is no index route as its subtree (a layout's), and one not
+  read as every page; a slot within another that is swapped is swapped nowhere and written
+  nowhere in the head (`slot_nested`), as the fragment around it renders it as built; a slot
+  whose fragments the build left out of a page has its experiment left out of that page.
 - **A slot's images** (B5): served from the site at `/_p/a/<sha256>.<ext>`, had once a
   location from the deployment (`GET /v0/slots/assets/{id}`), checked against their name and
   kept a year, immutable; and a slot defined with `lcp` given a `<link rel="preload"

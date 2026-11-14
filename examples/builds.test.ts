@@ -181,7 +181,8 @@ describe("examples/tanstack-start", () => {
 					locked: ["price"],
 					migrate: false,
 					file: "src/hero.tsx",
-					routes: ["/", "/landing"],
+					// Its layouts' too: a pathless one's id, and a parent's, each its pages' below it.
+					routes: ["/", "/_marketing", "/docs", "/landing"],
 					schema: {
 						type: "object",
 						properties: { headline: { type: "string", maxLength: 80 } },
@@ -189,7 +190,7 @@ describe("examples/tanstack-start", () => {
 					},
 				},
 			],
-			routes: { "/": ["hero"], "/landing": ["hero"] },
+			routes: { "/": ["hero"], "/_marketing": ["hero"], "/docs": ["hero"], "/landing": ["hero"] },
 		});
 		expect(catalogue.slots[0].schema_hash).toMatch(/^[0-9a-f]{64}$/u);
 		expect([...client.keys()].filter((file) => file.includes("slots.json"))).toEqual([]);
@@ -334,7 +335,15 @@ describe("examples/tanstack-start: a prerendered page's slot, swapped by the Wor
 		const data = await import(
 			`${join(dir, "dist", "server", "plovent", "slots.js")}?t=${Date.now()}`
 		).then((module) => module.default);
-		expect(data.routes).toEqual({ "/": ["hero"], "/landing": ["hero"] });
+		// Each layout's own pages, from the build's route tree: never every page for the pathless one.
+		expect(data.routes).toEqual({
+			"/": ["hero"],
+			"/_marketing/": ["hero"],
+			"/_marketing/pricing/": ["hero"],
+			"/docs/": ["hero"],
+			"/docs/$page/": ["hero"],
+			"/landing/": ["hero"],
+		});
 		const page = data.pages["/landing"].hero;
 		// The variant's and the control's, never the one its schema refuses.
 		expect(Object.keys(page).sort()).toEqual([specHash(bold), specHash({ slot: "hero" })].sort());
@@ -342,6 +351,12 @@ describe("examples/tanstack-start: a prerendered page's slot, swapped by the Wor
 		// Kept with the server, never served from the client's assets.
 		const client = await texts(join(dir, "dist", "client"), /\.(js|html|json)$/u);
 		expect(withText(client, "Ship it on your own Cloudflare")).toEqual([]);
+		// No page ships a template: every variant's is beside the Worker, read by no visitor.
+		expect(
+			withText(client, /<template\b[^>]*data-plovent-fragment/u)
+				.map(([file]) => file)
+				.filter((file) => file.endsWith(".html")),
+		).toEqual([]);
 		const deploy = JSON.parse(await readFile(join(dir, "dist", "server", "wrangler.json"), "utf8"));
 		expect(deploy.assets.binding).toBe("ASSETS");
 		expect(deploy.assets.run_worker_first).toEqual(
@@ -430,6 +445,15 @@ describe("examples/tanstack-start: a prerendered page's slot, swapped by the Wor
 				const privacyBody = bodyOf(await privacy.text());
 				expect(privacyBody).toContain('"new-checkout"');
 				expect(privacyBody).not.toContain('"hero-test"');
+				// A page within a pathless layout (`/_marketing`) and one below a parent layout
+				// (`/docs`), each rendering the layout's hero: the hero's experiment in its view.
+				for (const path of ["/pricing", "/docs/intro"]) {
+					const within = await visit(worker, path, "visitor-2");
+					expect(within.status, path).toBe(200);
+					const body = bodyOf(await within.text());
+					expect(body, path).toContain('id="hero"');
+					expect(body, path).toContain('"hero-test"');
+				}
 			} finally {
 				await worker.dispose();
 			}

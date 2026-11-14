@@ -55,6 +55,29 @@ export interface SlotManifest {
 	/** The Worker's static assets binding, a prerendered page is had from. */
 	readonly binding?: string | undefined;
 	/**
+	 * The router's base path (`/docs`: Vite's `base`, TanStack Start's
+	 * `basepath`, Astro's `base`), which `routes` are below: a request's path
+	 * is read without it. None at the domain's root.
+	 */
+	readonly base?: string | undefined;
+	/**
+	 * Each prerendered page's slots held within others, by path and slot: the
+	 * slots around each, in the page or in one of their fragments. A fragment
+	 * is rendered with the slots within it as the code's own props, so where
+	 * one of those around it is swapped, the slot is shown as built there and
+	 * not swapped anywhere on the page (`nested`).
+	 */
+	readonly nested?:
+		| Readonly<Record<string, Readonly<Record<string, readonly string[]>>>>
+		| undefined;
+	/**
+	 * Each prerendered page's slots whose fragments the build left out, by
+	 * path: every arm's, the control's too (past the build's cap, or a place
+	 * on the page without one), so their experiments are left out of that
+	 * page's view, and no arm is shown or exposed there.
+	 */
+	readonly left?: Readonly<Record<string, readonly string[]>> | undefined;
+	/**
 	 * The slots defined with `lcp` (B5), by key, each with its image's
 	 * options: the image of the variant a page shows is preloaded in its head.
 	 */
@@ -117,55 +140,147 @@ export function pagePath(pathname: string): string {
 	return path === "" ? "/" : path;
 }
 
-/** A route's segments as a pattern: each a literal, one segment (`$id`, `[slug]`), or the rest (`$`, `[...rest]`). */
-type Segment = { readonly literal: string } | "one" | "rest" | "unknown";
+/**
+ * A route's segment as a pattern: a literal; one segment, any (`$id`,
+ * `{$id}`, `[slug]`) or of a pattern (`post-{$id}.json`, `[lang]-[ver]`);
+ * one or none (`{-$lang}`); or the rest, any number (`$`, `[...rest]`).
+ */
+type Segment =
+	| { readonly kind: "literal"; readonly text: string; readonly written?: string }
+	| { readonly kind: "one"; readonly pattern?: RegExp }
+	| { readonly kind: "optional" }
+	| { readonly kind: "rest" };
 
-function segmentOf(part: string): Segment {
-	if (part === "$" || /^\[\.\.\.[^\]]*\]$/u.test(part)) return "rest";
-	if (/^\$[A-Za-z_][\w]*$/u.test(part) || /^\[[^\].]+\]$/u.test(part)) return "one";
-	// An optional segment, a group, or anything else a route may be written with: not read.
-	if (/[$[\]{}()*?]/u.test(part)) return "unknown";
-	return { literal: part };
+const NAME = "[A-Za-z_][\\w]*";
+const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+
+/**
+ * A route id's segment read as the page paths it matches: null where it is
+ * no part of the path (a pathless layout's `_auth`, a group's `(marketing)`),
+ * undefined where it is written in a way not read here.
+ */
+function segmentOf(written: string): Segment | null | undefined {
+	// TanStack Router: a group, and a pathless layout (`_auth`, the root's `__root`), are no part of the path.
+	if (/^\(.+\)$/u.test(written) || written.startsWith("_")) return null;
+	// `posts_`: a route un-nested from its parent's layout, at the same path.
+	const part = written.length > 1 && written.endsWith("_") ? written.slice(0, -1) : written;
+	if (part === "$" || part === "{$}" || new RegExp(`^\\[\\.\\.\\.${NAME}\\]$`, "u").test(part))
+		return { kind: "rest" };
+	if (new RegExp(`^(?:\\$${NAME}|\\{\\$${NAME}\\}|\\[${NAME}\\])$`, "u").test(part))
+		return { kind: "one" };
+	if (new RegExp(`^\\{-\\$${NAME}\\}$`, "u").test(part)) return { kind: "optional" };
+	if (!/[$[\]{}()*?\\]/u.test(part))
+		return { kind: "literal", text: part, ...(part === written ? {} : { written }) };
+	// A segment with a parameter inside it: TanStack's `post-{$id}.json`, Astro's `[lang]-[version]`.
+	const pieces = part.split(new RegExp(`(\\{\\$${NAME}\\}|\\[${NAME}\\])`, "u"));
+	const literals = pieces.filter((_, index) => index % 2 === 0);
+	if (literals.some((text) => /[$[\]{}()*?\\]/u.test(text))) return undefined;
+	const pattern = pieces
+		.map((piece, index) => (index % 2 === 0 ? escaped(piece) : "[^/]+"))
+		.join("");
+	return { kind: "one", pattern: new RegExp(`^${pattern}$`, "u") };
+}
+
+/** A catalogue route read as a pattern of page paths, or undefined where it is not read here. */
+interface RoutePattern {
+	readonly segments: readonly Segment[];
+	/** An index route's (`/`, `/posts/`): its own page alone. Else its subtree's too, as a layout's is. */
+	readonly exact: boolean;
+}
+
+function routePattern(route: string): RoutePattern | undefined {
+	const segments: Segment[] = [];
+	for (const written of route.split("/").filter((part) => part !== "")) {
+		const segment = segmentOf(written);
+		if (segment === undefined) return undefined;
+		if (segment !== null) segments.push(segment);
+	}
+	// An index route ends in `/` (TanStack Start's `/posts/`, and `/` itself); any other may be a
+	// layout, whose pages are below it (`/posts` of `/posts/42`, `/_auth` of every page), which a
+	// catalogue cannot tell from a leaf, so its subtree is taken: a slot is never left out of a
+	// page it may be on.
+	return { segments, exact: route.endsWith("/") };
+}
+
+function matchesFrom(
+	pattern: RoutePattern,
+	at: number,
+	parts: readonly string[],
+	from: number,
+): boolean {
+	if (at === pattern.segments.length) return pattern.exact ? from === parts.length : true;
+	const segment = pattern.segments[at] as Segment;
+	if (segment.kind === "rest") return true;
+	if (segment.kind === "optional") {
+		return (
+			matchesFrom(pattern, at + 1, parts, from) ||
+			(from < parts.length && matchesFrom(pattern, at + 1, parts, from + 1))
+		);
+	}
+	const part = parts[from];
+	if (part === undefined) return false;
+	let decoded = part;
+	try {
+		decoded = decodeURIComponent(part);
+	} catch {
+		// as it is, then
+	}
+	if (
+		segment.kind === "literal" &&
+		![segment.text, segment.written].some((text) => text === decoded || text === part)
+	)
+		return false;
+	if (segment.kind === "one" && segment.pattern && !segment.pattern.test(decoded)) return false;
+	return matchesFrom(pattern, at + 1, parts, from + 1);
 }
 
 /**
- * Whether a catalogue route (`/`, `/posts/$id`, `/blog/[slug]`, `/docs/$`,
- * `/[...rest]`, `*`) is the page at `path`. A route written in a way not
- * read here is taken to match every page, so a slot is never left out of
- * one it may be on.
+ * Whether a catalogue route is the page at `path` (below the router's base,
+ * `routePath`), or a layout around it: route ids as TanStack Start writes
+ * them (`/`, `/posts/`, `/posts/$id`, `/_auth/dashboard`, `/(marketing)/about`,
+ * `/posts_/$id/edit`, `/docs/$`, `/{-$lang}/about`, `/file-{$id}.json`) and
+ * Astro's (`/blog/[slug]`, `/[...rest]`), and `*`. A route that is not an
+ * index route matches its subtree too, as a layout's slot renders on every
+ * page below it; one written in a way not read here matches every page, so a
+ * slot is never left out of one it may be on.
  */
 export function routeMatches(route: string, path: string): boolean {
 	if (route === "*") return true;
-	const want = route
-		.split("/")
-		.filter((part) => part !== "")
-		.map(segmentOf);
-	if (want.includes("unknown")) return true;
-	const have = pagePath(path)
+	const pattern = routePattern(route);
+	if (!pattern) return true;
+	const parts = pagePath(path)
 		.split("/")
 		.filter((part) => part !== "");
-	for (const [index, segment] of want.entries()) {
-		if (segment === "rest") return true;
-		const part = have[index];
-		if (part === undefined) return false;
-		if (segment === "one") continue;
-		if (segment === "unknown") return true;
-		let decoded = part;
-		try {
-			decoded = decodeURIComponent(part);
-		} catch {
-			// as it is, then
-		}
-		if (segment.literal !== decoded && segment.literal !== part) return false;
-	}
-	return have.length === want.length;
+	return matchesFrom(pattern, 0, parts, 0);
+}
+
+/** The router's base path, as the manifest has it (`/docs`), or none. */
+const baseOf = (manifest: Pick<SlotManifest, "base">): string => {
+	const base = (manifest.base ?? "").replace(/\/+$/u, "");
+	return base.startsWith("/") ? base : "";
+};
+
+/**
+ * The page at `path` as the router has it, below the site's base (`/docs`
+ * of `/docs/landing` is `/landing`); undefined for a path outside it, which
+ * the router renders no route of.
+ */
+export function routePath(manifest: Pick<SlotManifest, "base">, path: string): string | undefined {
+	const base = baseOf(manifest);
+	const page = pagePath(path);
+	if (base === "") return page;
+	if (page === base) return "/";
+	return page.startsWith(`${base}/`) ? page.slice(base.length) : undefined;
 }
 
 /** The slots the page at `path` may render, by the catalogue's routes: every one `*` names among them. */
 export function routeSlots(manifest: SlotManifest, path: string): Set<string> {
 	const slots = new Set<string>();
+	const page = routePath(manifest, path);
+	// Outside the base: no route the catalogue read, so every slot it holds may be there.
+	if (page === undefined) return new Set(manifest.slots);
 	for (const [route, keys] of Object.entries(manifest.routes)) {
-		if (routeMatches(route, path)) for (const key of keys) slots.add(key);
+		if (routeMatches(route, page)) for (const key of keys) slots.add(key);
 	}
 	// A slot the catalogue holds on no route at all: it may be on any.
 	const routed = new Set(Object.values(manifest.routes).flat());
@@ -199,9 +314,11 @@ const offRoute = new WeakMap<object, Map<string, ReadonlySet<string>>>();
 
 /**
  * The slot experiments the page at `path` cannot show, by flag key: those
- * whose slot the catalogue holds and routes only elsewhere. Left out of the
- * page's view, variants and vector, and of the pages its route is counted to
- * make. Kept per feed and path, the feed being replaced whole when it changes.
+ * whose slot the catalogue holds and routes only elsewhere, and those whose
+ * slot's fragments the build left out of the prerendered page at `path`
+ * (`left`). Left out of the page's view, variants and vector, and of the
+ * pages its route is counted to make. Kept per feed and path, the feed being
+ * replaced whole when it changes.
  */
 export function offRouteFlags(
 	feed: Pick<LocalFeed, "flags">,
@@ -218,14 +335,34 @@ export function offRouteFlags(
 	if (known) return known;
 	const catalogued = new Set(manifest.slots);
 	const here = routeSlots(manifest, key);
+	const page = prerenderedPath(manifest, key);
+	const left = new Set(page !== undefined && manifest.left ? (manifest.left[page] ?? []) : []);
 	const skip = new Set<string>();
 	for (const [flag, slot] of slotFlags(feed)) {
-		if (catalogued.has(slot) && !here.has(slot)) skip.add(flag);
+		if ((catalogued.has(slot) && !here.has(slot)) || left.has(slot)) skip.add(flag);
 	}
 	// Bounded: a site's paths are many, its routes few.
 	if (byPath.size > 500) byPath.clear();
 	byPath.set(key, skip);
 	return skip;
+}
+
+/**
+ * The prerendered page at `path`, as the build keeps it: its file's path
+ * under the static assets (`/landing`), which is the request's, or the
+ * request's below the router's base, where the framework writes its pages
+ * without it (TanStack Start's prerender does). Undefined for any other.
+ */
+export function prerenderedPath(
+	manifest: Pick<SlotManifest, "pages" | "base">,
+	path: string,
+): string | undefined {
+	const own = pagePath(path);
+	if (Object.hasOwn(manifest.pages, own)) return own;
+	const routed = routePath(manifest, path);
+	return routed !== undefined && routed !== own && Object.hasOwn(manifest.pages, routed)
+		? routed
+		: undefined;
 }
 
 /** The prerendered page at `path`'s slots, where the build made fragments for it. */
@@ -234,8 +371,8 @@ export function prerenderedPage(
 	path: string,
 ): SlotManifest["pages"][string] | undefined {
 	if (!manifest) return undefined;
-	const key = pagePath(path);
-	return Object.hasOwn(manifest.pages, key) ? manifest.pages[key] : undefined;
+	const key = prerenderedPath(manifest, path);
+	return key === undefined ? undefined : manifest.pages[key];
 }
 
 /** A slot as a prerendered page shows it: the value, and the fragment for each place it is on the page. */
@@ -245,11 +382,16 @@ export interface SlotSwap extends ShownSlot {
 	readonly fragments: readonly string[];
 }
 
-/** What a prerendered page's slots show: those swapped, and those whose variant has no fragment. */
+/** What a prerendered page's slots show: those swapped, and those shown as built, with no exposure. */
 export interface SlotSwaps {
 	readonly swaps: readonly SlotSwap[];
 	/** Slots whose variant has no fragment: shown as built, the control, and no exposure. */
 	readonly missing: readonly string[];
+	/**
+	 * Slots within another that is swapped, whose fragment holds them as the
+	 * code's own props: shown as built everywhere on the page, and no exposure.
+	 */
+	readonly nested: readonly string[];
 }
 
 /**
@@ -258,21 +400,25 @@ export interface SlotSwaps {
  * first by key, as the browser's `resolveSlot` picks), and the fragment the
  * build rendered for that value's spec hash; a value the build did not
  * render, or validated and refused (it rendered none), is `missing`. A slot
- * no experiment of the view names is left as built.
+ * no experiment of the view names is left as built. A slot within another
+ * that is swapped (`nested`) is not swapped, nor written into the head: the
+ * fragment around it renders it with the code's own props, which it would
+ * otherwise be hydrated against, and reported shown, with another's.
  */
 export async function slotSwaps(
 	experiments: Readonly<Record<string, { readonly variant: string; readonly value: unknown }>>,
 	manifest: SlotManifest,
 	path: string,
 ): Promise<SlotSwaps> {
-	const page = prerenderedPage(manifest, path);
-	if (!page) return { swaps: [], missing: [] };
+	const key = prerenderedPath(manifest, path);
+	const page = key === undefined ? undefined : manifest.pages[key];
+	if (key === undefined || !page) return { swaps: [], missing: [], nested: [] };
 	const swaps: SlotSwap[] = [];
 	const missing: string[] = [];
 	const flags = Object.keys(experiments).sort();
 	for (const slot of Object.keys(page).sort()) {
-		const flag = flags.find((key) => {
-			const value = experiments[key]?.value;
+		const flag = flags.find((name) => {
+			const value = experiments[name]?.value;
 			return isObject(value) && value.slot === slot;
 		});
 		const shown = flag === undefined ? undefined : experiments[flag];
@@ -294,7 +440,17 @@ export async function slotSwaps(
 			fragments: fragments as string[],
 		});
 	}
-	return { swaps, missing };
+	// Every slot around one is listed, so one swapped around it is found whatever lies between.
+	const around = manifest.nested?.[key] ?? {};
+	const swapped = new Set(swaps.map((one) => one.slot));
+	const nested = swaps
+		.filter((one) => (around[one.slot] ?? []).some((outer) => swapped.has(outer)))
+		.map((one) => one.slot);
+	return {
+		swaps: swaps.filter((one) => !nested.includes(one.slot)),
+		missing,
+		nested,
+	};
 }
 
 /** The bootstrap's `slots`: each slot swapped, its flag, variant and value, which the browser renders it with. */

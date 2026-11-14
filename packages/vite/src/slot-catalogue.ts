@@ -25,7 +25,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import { relative, resolve, sep } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { hashOf, jsonSchemaOf, SLOT_COLLECTOR, type SlotDefinition } from "./slots.ts";
 
 /** A `defineSlot` call found in a module's source. */
@@ -182,13 +182,25 @@ export function astroRoute(path: string): string {
 	return `/${parts.join("/")}`;
 }
 
-/** A TanStack Start route's path, from its file name, where it names none: `index` is `/`, `posts.$id` is `/posts/$id`. */
+/**
+ * A TanStack Start route's id, from its file name, where it names none, as
+ * its router writes it: `posts.$id` and `posts/$id` are `/posts/$id`, an
+ * index route ends in `/` (`index` is `/`, `posts.index` is `/posts/`), a
+ * directory's `route` is the directory's (`/posts`), and a pathless
+ * layout's `_auth`, a group's `(app)` and an un-nested `posts_` are kept,
+ * which `@plovent/worker` reads as the paths they are.
+ */
 function fileRoute(path: string): string {
 	const parts = path
 		.replace(/\.[^./]+$/u, "")
+		.replace(/\.lazy$/u, "")
 		.split(/[/.]/u)
-		.filter((part) => part !== "" && !/^\(.*\)$/u.test(part) && !part.startsWith("_"));
-	if (parts.at(-1) === "index") parts.pop();
+		.filter((part) => part !== "");
+	if (parts.at(-1) === "route") parts.pop();
+	if (parts.at(-1) === "index") {
+		parts.pop();
+		return parts.length === 0 ? "/" : `/${parts.join("/")}/`;
+	}
 	return `/${parts.join("/")}`;
 }
 
@@ -206,9 +218,9 @@ export function routeOf(file: string, root: string): string | undefined {
 	const code = sourceOf(file);
 	if (code === null) return undefined;
 	if (/\bcreateRootRoute(?:WithContext\s*<[^>]*>\s*\(\s*\))?\s*\(/u.test(code)) return "*";
-	const named = /\bcreateFileRoute\s*\(\s*(["'`])([^"'`]*)\1/u.exec(code);
+	const named = /\bcreate(?:Lazy)?FileRoute\s*\(\s*(["'`])([^"'`]*)\1/u.exec(code);
 	if (named) return named[2] as string;
-	if (/\bcreateFileRoute\s*\(/u.test(code)) {
+	if (/\bcreate(?:Lazy)?FileRoute\s*\(/u.test(code)) {
 		const routes = /^src\/routes\/(.+)$/u.exec(path);
 		return routes ? fileRoute(routes[1] as string) : undefined;
 	}
@@ -264,6 +276,28 @@ export function routesFrom(
 		routes.set(start, found);
 	}
 	return routes;
+}
+
+/**
+ * Every route a build's module graph holds (`routeOf`), the root's `*`
+ * left out: the route tree a layout's pages are read from
+ * (`exactRoutes`).
+ */
+export function routeTree(graph: Pick<ModuleGraph, "getModuleIds">, root: string): Set<string> {
+	const tree = new Set<string>();
+	const seen = new Set<string>();
+	for (const id of graph.getModuleIds()) {
+		const file = fileOf(id);
+		if (seen.has(file)) continue;
+		seen.add(file);
+		// The site's own modules: a route is never a dependency's.
+		const path = relative(root, file);
+		if (path.startsWith("..") || isAbsolute(path) || path.split(sep).includes("node_modules"))
+			continue;
+		const route = routeOf(file, root);
+		if (route !== undefined && route !== "*") tree.add(route);
+	}
+	return tree;
 }
 
 /** What loading the site's modules gave: the definitions, and what could not be loaded. */

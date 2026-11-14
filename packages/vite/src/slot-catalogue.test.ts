@@ -19,6 +19,7 @@ import {
 	type ModuleGraph,
 	routeOf,
 	routesFrom,
+	routeTree,
 	scanSlots,
 } from "./slot-catalogue.ts";
 import { defineSlot, hashOf, jsonSchemaOf } from "./slots.ts";
@@ -72,6 +73,15 @@ describe("routes", () => {
 			"src/routes/about.tsx": 'export const Route = createFileRoute("/about")({});',
 			"src/hero.tsx": "export const Hero = defineSlot({});",
 			"src/layout.tsx": 'import { Hero } from "./hero";',
+			// Named by their files alone, as TanStack Router writes their ids.
+			"src/routes/_auth.tsx": "export const Route = createFileRoute()({});",
+			"src/routes/_auth.dashboard.tsx": "export const Route = createFileRoute()({});",
+			"src/routes/posts.index.tsx": "export const Route = createFileRoute()({});",
+			"src/routes/posts_.$id.edit.tsx": "export const Route = createFileRoute()({});",
+			"src/routes/(app)/settings/route.tsx": "export const Route = createFileRoute()({});",
+			"src/routes/docs.$page.lazy.tsx":
+				'export const Route = createLazyFileRoute("/docs/$page")({});',
+			"node_modules/dep/routes.ts": 'export const Route = createFileRoute("/dep")({});',
 		};
 		for (const [path, text] of Object.entries(files)) {
 			await (await import("node:fs/promises")).mkdir(join(dir, path, ".."), { recursive: true });
@@ -90,6 +100,34 @@ describe("routes", () => {
 		expect(routeOf(join(dir, "src/pages/blog/[slug].astro"), dir)).toBe("/blog/[slug]");
 		expect(astroRoute("index.astro")).toBe("/");
 		expect(astroRoute("docs/index.md")).toBe("/docs");
+		// A layout's id kept whole, an index route's ending in `/`, which the Worker reads as paths.
+		expect(routeOf(join(dir, "src/routes/_auth.tsx"), dir)).toBe("/_auth");
+		expect(routeOf(join(dir, "src/routes/_auth.dashboard.tsx"), dir)).toBe("/_auth/dashboard");
+		expect(routeOf(join(dir, "src/routes/posts.index.tsx"), dir)).toBe("/posts/");
+		expect(routeOf(join(dir, "src/routes/posts_.$id.edit.tsx"), dir)).toBe("/posts_/$id/edit");
+		expect(routeOf(join(dir, "src/routes/(app)/settings/route.tsx"), dir)).toBe("/(app)/settings");
+		expect(routeOf(join(dir, "src/routes/docs.$page.lazy.tsx"), dir)).toBe("/docs/$page");
+	});
+
+	it("reads every route of the site's own a build's module graph holds, never a dependency's", () => {
+		const ids = [
+			"src/routes/index.tsx",
+			"src/routes/__root.tsx",
+			"src/routes/_auth.tsx",
+			"src/routes/_auth.dashboard.tsx",
+			"src/routes/posts.index.tsx?tsr-split=component",
+			"src/routes/docs.$page.lazy.tsx",
+			"src/hero.tsx",
+			"node_modules/dep/routes.ts",
+		].map((path) => join(dir, path));
+		const graph = { getModuleIds: () => [...ids, "\0routeTree"][Symbol.iterator]() };
+		expect([...routeTree(graph, dir)].sort()).toEqual([
+			"/",
+			"/_auth",
+			"/_auth/dashboard",
+			"/docs/$page",
+			"/posts/",
+		]);
 	});
 
 	it("follows a slot's importers through the module graph, dynamic and split ones too, up to the routes", () => {

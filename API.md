@@ -14237,8 +14237,21 @@ same flag, variant and value into the page's bootstrap
 (`window.__PLOVENT_BOOTSTRAP__.slots`), the only source of a slot's props
 in the browser. A variant with no fragment (made or changed since the
 build) shows the control and reports no exposure (`slot_fragment_missing`
-in `Server-Timing`). By the route map, a page's view and variant vector
-hold only the slot experiments whose slot its route renders.
+in `Server-Timing`). A slot's fragments on a page are kept whole or not at
+all: every arm's, the control's too, at every place it is on the page,
+within the build's 4 MB of fragments, else none, said in the build, and
+its experiment is then shown on that page to no arm, so no arm is exposed
+there where another is not. A slot within another is rendered in the
+outer one's fragments as the code's own props, never its variants'
+templates: where the outer one is swapped, the inner one is shown as built
+everywhere on the page, written nowhere in the head and reported to no one
+(`slot_nested`). By the route map, a page's view and variant vector hold
+only the slot experiments whose slot its route renders, below the site's
+base path (Vite's `base`, TanStack Start's `basepath`, Astro's `base`):
+route ids as TanStack Start and Astro write them, a layout's slot on every
+page the build's route tree puts within it (a pathless layout's `/_auth`
+on its pages alone, a parent's `/posts` on `/posts/42`), any other route
+taken as its whole subtree, and one not read as every page.
 
 **Images** (B5). A slot's image prop is `{ id?, src?, w, h, alt }`, its
 schema marked `"x-plovent": "image"` (`@plovent/vite/slots`' `SLOT_IMAGE`:

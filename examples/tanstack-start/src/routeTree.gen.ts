@@ -10,12 +10,25 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as MarketingRouteImport } from './routes/_marketing'
+import { Route as DocsRouteImport } from './routes/docs'
 import { Route as LandingRouteImport } from './routes/landing'
 import { Route as PrivacyRouteImport } from './routes/privacy'
+import { Route as MarketingPricingRouteImport } from './routes/_marketing.pricing'
+import { Route as DocsPageRouteImport } from './routes/docs.$page'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MarketingRoute = MarketingRouteImport.update({
+  id: '/_marketing',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DocsRoute = DocsRouteImport.update({
+  id: '/docs',
+  path: '/docs',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LandingRoute = LandingRouteImport.update({
@@ -28,33 +41,64 @@ const PrivacyRoute = PrivacyRouteImport.update({
   path: '/privacy',
   getParentRoute: () => rootRouteImport,
 } as any)
+const MarketingPricingRoute = MarketingPricingRouteImport.update({
+  id: '/pricing',
+  path: '/pricing',
+  getParentRoute: () => MarketingRoute,
+} as any)
+const DocsPageRoute = DocsPageRouteImport.update({
+  id: '/$page',
+  path: '/$page',
+  getParentRoute: () => DocsRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/docs': typeof DocsRouteWithChildren
   '/landing': typeof LandingRoute
   '/privacy': typeof PrivacyRoute
+  '/pricing': typeof MarketingPricingRoute
+  '/docs/$page': typeof DocsPageRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/docs': typeof DocsRouteWithChildren
   '/landing': typeof LandingRoute
   '/privacy': typeof PrivacyRoute
+  '/pricing': typeof MarketingPricingRoute
+  '/docs/$page': typeof DocsPageRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/_marketing': typeof MarketingRouteWithChildren
+  '/docs': typeof DocsRouteWithChildren
   '/landing': typeof LandingRoute
   '/privacy': typeof PrivacyRoute
+  '/_marketing/pricing': typeof MarketingPricingRoute
+  '/docs/$page': typeof DocsPageRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/landing' | '/privacy'
+  fullPaths:
+    '/' | '/docs' | '/landing' | '/privacy' | '/pricing' | '/docs/$page'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/landing' | '/privacy'
-  id: '__root__' | '/' | '/landing' | '/privacy'
+  to: '/' | '/docs' | '/landing' | '/privacy' | '/pricing' | '/docs/$page'
+  id:
+    | '__root__'
+    | '/'
+    | '/_marketing'
+    | '/docs'
+    | '/landing'
+    | '/privacy'
+    | '/_marketing/pricing'
+    | '/docs/$page'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  MarketingRoute: typeof MarketingRouteWithChildren
+  DocsRoute: typeof DocsRouteWithChildren
   LandingRoute: typeof LandingRoute
   PrivacyRoute: typeof PrivacyRoute
 }
@@ -66,6 +110,20 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_marketing': {
+      id: '/_marketing'
+      path: ''
+      fullPath: '/'
+      preLoaderRoute: typeof MarketingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/docs': {
+      id: '/docs'
+      path: '/docs'
+      fullPath: '/docs'
+      preLoaderRoute: typeof DocsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/landing': {
@@ -82,11 +140,49 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PrivacyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_marketing/pricing': {
+      id: '/_marketing/pricing'
+      path: '/pricing'
+      fullPath: '/pricing'
+      preLoaderRoute: typeof MarketingPricingRouteImport
+      parentRoute: typeof MarketingRoute
+    }
+    '/docs/$page': {
+      id: '/docs/$page'
+      path: '/$page'
+      fullPath: '/docs/$page'
+      preLoaderRoute: typeof DocsPageRouteImport
+      parentRoute: typeof DocsRoute
+    }
   }
 }
 
+interface MarketingRouteChildren {
+  MarketingPricingRoute: typeof MarketingPricingRoute
+}
+
+const MarketingRouteChildren: MarketingRouteChildren = {
+  MarketingPricingRoute: MarketingPricingRoute,
+}
+
+const MarketingRouteWithChildren = MarketingRoute._addFileChildren(
+  MarketingRouteChildren,
+)
+
+interface DocsRouteChildren {
+  DocsPageRoute: typeof DocsPageRoute
+}
+
+const DocsRouteChildren: DocsRouteChildren = {
+  DocsPageRoute: DocsPageRoute,
+}
+
+const DocsRouteWithChildren = DocsRoute._addFileChildren(DocsRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  MarketingRoute: MarketingRouteWithChildren,
+  DocsRoute: DocsRouteWithChildren,
   LandingRoute: LandingRoute,
   PrivacyRoute: PrivacyRoute,
 }

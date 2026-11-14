@@ -56,7 +56,7 @@ import { handle, readSlotManifest, type SlotManifest } from "@plovent/worker";
 import * as start from "@tanstack/react-start/server";
 import config, { prerenderSlots, slotData } from "virtual:plovent/server";
 import { PRERENDER_HEADER } from "./prerender.ts";
-import { type PrerenderVariant, setPrerenderSlots } from "./slots.ts";
+import { holdPrerenderSlots, type PrerenderVariant, releasedOnceRead } from "./slots.ts";
 import { pageSnapshot } from "./snapshot.ts";
 import type { PloventRequestContext } from "./variants.ts";
 
@@ -103,8 +103,20 @@ export async function ploventRequest<Result extends { response: Response }>({
 		config.buildId &&
 		request.headers.get(PRERENDER_HEADER) === config.buildId
 	) {
-		setPrerenderSlots(prerenderSlots as Record<string, PrerenderVariant[]>);
-		return next();
+		// Held while the page renders, which goes on as its body streams, and cleared after.
+		const release = holdPrerenderSlots(prerenderSlots as Record<string, PrerenderVariant[]>);
+		try {
+			const result = await next();
+			const read = releasedOnceRead(result.response, release);
+			return {
+				...result,
+				response:
+					derive && result.response.body && read.body ? derive(result.response, read) : read,
+			};
+		} catch (error) {
+			release();
+			throw error;
+		}
 	}
 	const options = config;
 	const slots = await slotManifest();

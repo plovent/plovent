@@ -17,7 +17,9 @@ import {
 	pagePath,
 	prerenderedPage,
 	readSlotManifest,
+	prerenderedPath,
 	routeMatches,
+	routePath,
 	routeSlots,
 	type SlotManifest,
 	shownSlots,
@@ -116,7 +118,8 @@ describe("the route map", () => {
 		expect(routeMatches("/landing", "/landing/index.html")).toBe(true);
 		expect(routeMatches("/posts/$id", "/posts/42")).toBe(true);
 		expect(routeMatches("/posts/$id", "/posts")).toBe(false);
-		expect(routeMatches("/posts/$id", "/posts/42/edit")).toBe(false);
+		// Any route but an index route may be a layout: its slot renders on every page below it.
+		expect(routeMatches("/posts/$id", "/posts/42/edit")).toBe(true);
 		expect(routeMatches("/blog/[slug]", "/blog/hello")).toBe(true);
 		expect(routeMatches("/docs/$", "/docs/a/b")).toBe(true);
 		expect(routeMatches("/[...rest]", "/anything/at/all")).toBe(true);
@@ -124,7 +127,94 @@ describe("the route map", () => {
 		expect(routeMatches("/caf%C3%A9", "/café")).toBe(false);
 		expect(routeMatches("/café", "/caf%C3%A9")).toBe(true);
 		// Written in a way not read here: taken to be any page, so no slot is left out of one.
-		expect(routeMatches("/(group)/{-$lang}/about", "/x")).toBe(true);
+		expect(routeMatches("/{-$lang}.x/about", "/x")).toBe(true);
+		expect(routeMatches("/script[.]js", "/anything")).toBe(true);
+	});
+
+	it("reads TanStack Start's route ids as the paths their routes render: layouts, groups, un-nested routes and parameters", () => {
+		const cases: Array<[string, string, boolean]> = [
+			// A pathless layout is no part of the path, and renders on every page within it.
+			["/_auth/dashboard", "/dashboard", true],
+			["/_auth/dashboard", "/_auth/dashboard", false],
+			["/_auth", "/dashboard", true],
+			["/_auth", "/", true],
+			["/_auth/", "/", true],
+			["/_auth/", "/dashboard", false],
+			// A parent layout renders on its children's pages; its index route on its own alone.
+			["/posts", "/posts", true],
+			["/posts", "/posts/42", true],
+			["/posts", "/postscript", false],
+			["/posts/", "/posts", true],
+			["/posts/", "/posts/42", false],
+			["/", "/", true],
+			["/", "/landing", false],
+			// `posts_` un-nests a route from its parent's layout, at the same path.
+			["/posts_/$postId/edit", "/posts/1/edit", true],
+			["/posts_/$postId/edit", "/posts/1", false],
+			["/posts/$postId_/edit", "/posts/1/edit", true],
+			["/(marketing)/about", "/about", true],
+			["/(marketing)/about", "/contact", false],
+			["/landing", "/docs/landing", false],
+			// Parameters: one segment, one or none, the rest, and one within a segment.
+			["/{$id}", "/7", true],
+			["/{-$lang}/about", "/about", true],
+			["/{-$lang}/about", "/en/about", true],
+			["/{-$lang}/about/", "/en/x/about", false],
+			["/files/$", "/files", true],
+			["/files/$", "/files/a/b", true],
+			["/files/{$}", "/files/a", true],
+			["/files/$", "/other", false],
+			["/file-{$id}.json", "/file-7.json", true],
+			["/file-{$id}.json", "/file-.json", false],
+			["/file-{$id}.json", "/file-7.txt", false],
+			// Astro's: the rest is none or more, and parameters within a segment.
+			["/blog/[...slug]", "/blog", true],
+			["/blog/[...slug]", "/blog/a/b", true],
+			["/[lang]-[version]/docs", "/en-1/docs", true],
+			["/[lang]-[version]/docs", "/en/docs", false],
+			["/foo_", "/foo_", true],
+		];
+		for (const [route, path, matches] of cases) {
+			expect([route, path, routeMatches(route, path)]).toEqual([route, path, matches]);
+		}
+	});
+
+	it("reads paths below the router's base, and gives a path outside it every slot", () => {
+		const based = manifest({ base: "/docs" });
+		expect(routePath(based, "/docs/posts/7/")).toBe("/posts/7");
+		expect(routePath(based, "/docs")).toBe("/");
+		expect(routePath(based, "/docsearch")).toBeUndefined();
+		expect(routePath(manifest({ base: "/docs/" }), "/docs/landing")).toBe("/landing");
+		expect(routePath(manifest(), "/docs/landing")).toBe("/docs/landing");
+		expect([...routeSlots(based, "/docs/posts/7")].sort()).toEqual(["footer", "loose", "pricing"]);
+		expect([...routeSlots(based, "/docs/")].sort()).toEqual(["footer", "hero", "loose"]);
+		// The router renders nothing outside its base: no route read, so none left out.
+		expect([...routeSlots(based, "/posts/7")].sort()).toEqual([
+			"footer",
+			"hero",
+			"loose",
+			"pricing",
+		]);
+	});
+
+	it("gives a slot in a layout route the pages within it", () => {
+		const layouts = manifest({
+			slots: ["nav", "sidebar", "hero"],
+			routes: { "/_auth": ["nav"], "/posts": ["sidebar"], "/posts/": ["hero"] },
+		});
+		expect([...routeSlots(layouts, "/dashboard")]).toEqual(["nav"]);
+		expect([...routeSlots(layouts, "/posts/42")].sort()).toEqual(["nav", "sidebar"]);
+		expect([...routeSlots(layouts, "/posts")].sort()).toEqual(["hero", "nav", "sidebar"]);
+		const feed = feedOf([
+			slotExperiment(1, "nav-test", "nav"),
+			slotExperiment(2, "sidebar-test", "sidebar"),
+			slotExperiment(3, "hero-test", "hero"),
+		]);
+		expect([...offRouteFlags(feed, layouts, "/posts/42")]).toEqual(["hero-test"]);
+		expect([...offRouteFlags(feed, layouts, "/dashboard")].sort()).toEqual([
+			"hero-test",
+			"sidebar-test",
+		]);
 	});
 
 	it("gives a page its route's slots, the root's, and every slot the catalogue routes nowhere", () => {
@@ -258,6 +348,7 @@ describe("a prerendered page's slots", () => {
 				},
 			],
 			missing: [],
+			nested: [],
 		});
 		expect(shownSlots(shown.swaps)).toEqual({
 			hero: { flag: "hero-test", variant: "bold", value: BOLD },
@@ -272,12 +363,12 @@ describe("a prerendered page's slots", () => {
 		const changed = { ...BOLD, props: { headline: "Ship it" } };
 		expect(
 			await slotSwaps({ "hero-test": { variant: "bold", value: changed } }, built, "/landing"),
-		).toEqual({ swaps: [], missing: ["hero"] });
+		).toEqual({ swaps: [], missing: ["hero"], nested: [] });
 		// No experiment on the page's slots, and no prerendered page: nothing.
-		expect(await slotSwaps({}, built, "/landing")).toEqual({ swaps: [], missing: [] });
+		expect(await slotSwaps({}, built, "/landing")).toEqual({ swaps: [], missing: [], nested: [] });
 		expect(
 			await slotSwaps({ "hero-test": { variant: "bold", value: BOLD } }, built, "/elsewhere"),
-		).toEqual({ swaps: [], missing: [] });
+		).toEqual({ swaps: [], missing: [], nested: [] });
 		// A fragment for some places of the slot and not all: no variant's page.
 		const half = manifest({
 			pages: { "/landing": { hero: { [hashOf(BOLD)]: [0, 9] } } },
@@ -287,6 +378,96 @@ describe("a prerendered page's slots", () => {
 			(await slotSwaps({ "hero-test": { variant: "bold", value: BOLD } }, half, "/landing"))
 				.missing,
 		).toEqual(["hero"]);
+	});
+
+	it("swap no slot within another that is swapped, nor write it into the head: its fragment holds it as built", async () => {
+		const INNER = { slot: "badge", v: 1, schema: "s", props: { text: "New" } };
+		const built = manifest({
+			pages: {
+				"/landing": {
+					hero: { [hashOf(BOLD)]: [0], [hashOf(CONTROL)]: [1] },
+					badge: { [hashOf(INNER)]: [2, 2], [hashOf({ slot: "badge" })]: [3, 3] },
+				},
+			},
+			html: [
+				'<h1>Ship</h1><plovent-slot data-slot="badge">Own</plovent-slot>',
+				"<h1>Own</h1>",
+				"New",
+				"Own",
+			],
+			// The badge's first place is within the hero, its second outside it.
+			nested: { "/landing": { badge: ["hero"] } },
+		});
+		const both = await slotSwaps(
+			{
+				"badge-test": { variant: "new", value: INNER },
+				"hero-test": { variant: "bold", value: BOLD },
+			},
+			built,
+			"/landing",
+		);
+		expect(both.swaps.map((one) => one.slot)).toEqual(["hero"]);
+		expect(both.nested).toEqual(["badge"]);
+		expect(Object.keys(shownSlots(both.swaps))).toEqual(["hero"]);
+		// The hero's control is swapped too, so its badge is still the page's own.
+		const control = await slotSwaps(
+			{
+				"badge-test": { variant: "new", value: INNER },
+				"hero-test": { variant: "control", value: CONTROL },
+			},
+			built,
+			"/landing",
+		);
+		expect(control.nested).toEqual(["badge"]);
+		// The hero in no experiment, or its variant without a fragment: the page's own around the badge.
+		const alone = await slotSwaps(
+			{ "badge-test": { variant: "new", value: INNER } },
+			built,
+			"/landing",
+		);
+		expect(alone).toEqual({
+			swaps: [expect.objectContaining({ slot: "badge", fragments: ["New", "New"] })],
+			missing: [],
+			nested: [],
+		});
+		const changed = { ...BOLD, props: { headline: "Ship it" } };
+		const missing = await slotSwaps(
+			{
+				"badge-test": { variant: "new", value: INNER },
+				"hero-test": { variant: "bold", value: changed },
+			},
+			built,
+			"/landing",
+		);
+		expect(missing.swaps.map((one) => one.slot)).toEqual(["badge"]);
+		expect(missing.missing).toEqual(["hero"]);
+	});
+
+	it("find a page written without the router's base by its path below it, and leave out the slots the build left out of it", async () => {
+		const based = manifest({
+			base: "/docs",
+			pages: { "/landing": { hero: { [hashOf(BOLD)]: [0] } } },
+			html: ["<h1>Ship</h1>"],
+			left: { "/landing": ["pricing"] },
+		});
+		expect(prerenderedPath(based, "/docs/landing/")).toBe("/landing");
+		expect(prerenderedPath(based, "/landing")).toBe("/landing");
+		expect(prerenderedPath(based, "/docs/other")).toBeUndefined();
+		// A page at the request's own path is that page, whatever the base.
+		const both = manifest({ base: "/docs", pages: { "/docs/landing": {}, "/landing": {} } });
+		expect(prerenderedPath(both, "/docs/landing")).toBe("/docs/landing");
+		expect(
+			(await slotSwaps({ "hero-test": { variant: "bold", value: BOLD } }, based, "/docs/landing"))
+				.swaps,
+		).toHaveLength(1);
+		const flags = [
+			slotExperiment(1, "hero-test", "hero"),
+			slotExperiment(2, "pricing-test", "pricing"),
+		];
+		// The pricing slot's fragments left out there: its experiment out of the page's view, every arm.
+		const routed = { ...based, routes: { "/landing": ["hero", "pricing"] } };
+		expect([...offRouteFlags(feedOf(flags), routed, "/docs/landing")]).toEqual(["pricing-test"]);
+		expect([...offRouteFlags(feedOf(flags), { ...routed, left: {} }, "/docs/landing")]).toEqual([]);
 	});
 
 	it("read only a manifest of the format this knows", () => {

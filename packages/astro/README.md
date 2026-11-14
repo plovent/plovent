@@ -193,7 +193,10 @@ uncounted.
   variant; on a prerendered page, the code's own props, and, as the build
   prerenders it, each live variant beside them, for the build to keep as the
   variant's fragment (an island's `<astro-island>` with the variant's props
-  serialised on it), the Vite plugin's README says how. Astro serves a
+  serialised on it), the Vite plugin's README says how. A `<Slot>` within
+  another's content is rendered in the outer one's fragments as the code's
+  own props alone, its variants taken out of them, and the Worker shows it
+  as built wherever the outer one is swapped. Astro serves a
   prerendered page from the static assets without its middleware, so the
   site's Worker entry is `@plovent/astro/worker` (Astro's own, with
   `@plovent/worker` in front of the pages with slots), which swaps in the

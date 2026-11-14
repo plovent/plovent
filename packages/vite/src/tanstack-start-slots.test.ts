@@ -65,7 +65,7 @@ describe("ploventRequest and the build's slots", () => {
 
 	it("renders the build's own prerender for no one, each slot's live variants beside the page", async () => {
 		const page = rendered();
-		await ploventRequest({
+		const served = await ploventRequest({
 			request: new Request("https://site.example/landing", {
 				headers: { "x-plovent-prerender": "build-1" },
 			}),
@@ -74,6 +74,9 @@ describe("ploventRequest and the build's slots", () => {
 		expect(handled).toEqual([]);
 		expect(page.contexts).toEqual([undefined]);
 		expect(prerenderVariants("hero")).toEqual(LIVE.hero);
+		// Cleared once the page is read: no request after it is rendered with them.
+		expect(await served.response.text()).toBe("<html></html>");
+		expect(prerenderVariants("hero")).toBeUndefined();
 	});
 
 	it("goes through handle for a request naming another build, and renders no variant beside it", async () => {
@@ -84,6 +87,57 @@ describe("ploventRequest and the build's slots", () => {
 			...rendered(),
 		});
 		expect(handled).toHaveLength(1);
+		expect(prerenderVariants("hero")).toBeUndefined();
+	});
+
+	it("holds the live variants while a prerendered page streams, each of the build's requests at once, and clears them once the last is read", async () => {
+		/** A page whose body is written as the test says, as a stream a render goes on into. */
+		const streamed = () => {
+			let write!: ReadableStreamDefaultController<Uint8Array>;
+			const body = new ReadableStream<Uint8Array>({
+				start(controller) {
+					write = controller;
+				},
+			});
+			// Set as the stream is made: `start` runs at once.
+			return { controller: write, next: async () => ({ response: new Response(body) }) };
+		};
+		const prerender = (page: ReturnType<typeof streamed>) =>
+			ploventRequest({
+				request: new Request("https://site.example/landing", {
+					headers: { "x-plovent-prerender": "build-1" },
+				}),
+				next: page.next,
+			});
+		const first = streamed();
+		const second = streamed();
+		const one = await prerender(first);
+		const two = await prerender(second);
+		const reading = [one.response.text(), two.response.text()];
+		// Rendering after `next` answered: a slot deep in the page reads them as it streams.
+		expect(prerenderVariants("hero")).toEqual(LIVE.hero);
+		first.controller.enqueue(new TextEncoder().encode("<html>one</html>"));
+		first.controller.close();
+		expect(await reading[0]).toBe("<html>one</html>");
+		// The other page still rendering: still held.
+		expect(prerenderVariants("hero")).toEqual(LIVE.hero);
+		second.controller.close();
+		await reading[1];
+		expect(prerenderVariants("hero")).toBeUndefined();
+		// A render that fails lets go too.
+		await expect(
+			ploventRequest({
+				request: new Request("https://site.example/landing", {
+					headers: { "x-plovent-prerender": "build-1" },
+				}),
+				next: async () => {
+					throw new Error("render failed");
+				},
+			}),
+		).rejects.toThrow("render failed");
+		expect(prerenderVariants("hero")).toBeUndefined();
+		// Nor is any request after them rendered with them.
+		await ploventRequest({ request: new Request("https://site.example/"), ...rendered() });
 		expect(prerenderVariants("hero")).toBeUndefined();
 	});
 });

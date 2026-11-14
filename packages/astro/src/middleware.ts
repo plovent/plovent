@@ -30,9 +30,10 @@
  */
 
 import {
+	holdPrerenderSlots,
 	type PrerenderVariant,
+	releasedOnceRead,
 	resolveSlot,
-	setPrerenderSlots,
 	type SlotDefinition,
 	type SlotResult,
 } from "@plovent/vite/slots";
@@ -107,12 +108,17 @@ export const onRequest: MiddlewareHandler = async (context, next) => {
 	// Typed for sites by `@plovent/astro/client`, which this package's own build does not read.
 	const locals = context.locals as { plovent?: PloventLocals };
 	if (!config || context.isPrerendered) {
-		// The build's own prerender: each slot's live variants rendered beside the page (`<Slot>`).
-		if (context.isPrerendered && prerenderSlots) {
-			setPrerenderSlots(prerenderSlots as Record<string, PrerenderVariant[]>);
-		}
 		locals.plovent = ploventLocals(undefined);
-		return next();
+		if (!context.isPrerendered || !prerenderSlots) return next();
+		// The build's own prerender: each slot's live variants rendered beside the page (`<Slot>`),
+		// held while it renders, which goes on as its body streams, and cleared after.
+		const release = holdPrerenderSlots(prerenderSlots as Record<string, PrerenderVariant[]>);
+		try {
+			return releasedOnceRead(await next(), release);
+		} catch (error) {
+			release();
+			throw error;
+		}
 	}
 	const serving = config;
 	const slots = await slotManifest();

@@ -420,6 +420,120 @@ export function setPrerenderSlots(
 	else delete holder[PRERENDER_SLOTS];
 }
 
+/** How many of a build's prerender requests hold the variants (`holdPrerenderSlots`), any copy of this package's. */
+const PRERENDERING = Symbol.for("plovent.slots.prerendering");
+
+/**
+ * Holds `slots` as the variants a prerendering server renders each slot
+ * with, for one of the build's own prerender requests, until the release it
+ * answers is called: cleared once the last request held is released, as a
+ * build's prerender asks for its pages at once, so no request after them is
+ * rendered with them. The release does nothing twice.
+ */
+export function holdPrerenderSlots(
+	slots: Readonly<Record<string, readonly PrerenderVariant[]>>,
+): () => void {
+	const holder = globalThis as Record<symbol, unknown>;
+	const count = () => (typeof holder[PRERENDERING] === "number" ? holder[PRERENDERING] : 0);
+	holder[PRERENDERING] = count() + 1;
+	setPrerenderSlots(slots);
+	let released = false;
+	return () => {
+		if (released) return;
+		released = true;
+		const left = count() - 1;
+		if (left > 0) {
+			holder[PRERENDERING] = left;
+			return;
+		}
+		delete holder[PRERENDERING];
+		setPrerenderSlots(undefined);
+	};
+}
+
+/**
+ * `response` with `release` called once its body is read to its end, fails
+ * or is cancelled, as a page streams while it renders, its slots too; at
+ * once where it has no body. A prerender request's, held until then.
+ */
+export function releasedOnceRead(response: Response, release: () => void): Response {
+	const body = response.body;
+	if (!body) {
+		release();
+		return response;
+	}
+	const reader = body.getReader();
+	const stream = new ReadableStream<Uint8Array>({
+		async pull(controller) {
+			try {
+				const read = await reader.read();
+				if (read.done) {
+					release();
+					controller.close();
+				} else controller.enqueue(read.value);
+			} catch (error) {
+				release();
+				controller.error(error);
+			}
+		},
+		async cancel(reason) {
+			release();
+			await reader.cancel(reason);
+		},
+	});
+	return new Response(stream, {
+		status: response.status,
+		statusText: response.statusText,
+		headers: response.headers,
+	});
+}
+
+/** Each `<template data-plovent-fragment>` opening tag. */
+const FRAGMENT_TEMPLATE = new RegExp(`<template\\b[^>]*\\s${FRAGMENT_ATTRIBUTE}\\b[^>]*>`, "giu");
+
+/**
+ * Where a template whose body starts at `body` ends: its body's end and its
+ * closing tag's, past every template it holds; undefined where it is never
+ * closed.
+ */
+export function templateEnd(
+	html: string,
+	body: number,
+): { end: number; close: number } | undefined {
+	const tags = /<template\b[^>]*>|<\/template\s*>/giu;
+	tags.lastIndex = body;
+	let depth = 1;
+	for (let next = tags.exec(html); next; next = tags.exec(html)) {
+		depth += next[0].startsWith("</") ? -1 : 1;
+		if (depth === 0) return { end: next.index, close: next.index + next[0].length };
+	}
+	return undefined;
+}
+
+/**
+ * `html` without a slot fragment's template (`<template
+ * data-plovent-fragment>`) anywhere in it, each taken out whole with all it
+ * holds, and all after one never closed: a fragment as it is kept, holding
+ * the slots within it as the code's own props and none of their variants,
+ * which ship to no one. What a slot rendering within another's fragment
+ * renders of its own (Astro's `<Slot>`, which has no context to say it is
+ * within one) is taken out so.
+ */
+export function withoutFragments(html: string): string {
+	if (!html.includes(FRAGMENT_ATTRIBUTE)) return html;
+	const open = new RegExp(FRAGMENT_TEMPLATE.source, FRAGMENT_TEMPLATE.flags);
+	let out = "";
+	let from = 0;
+	for (let found = open.exec(html); found; found = open.exec(html)) {
+		out += html.slice(from, found.index);
+		const ended = templateEnd(html, found.index + found[0].length);
+		if (!ended) return out;
+		from = ended.close;
+		open.lastIndex = ended.close;
+	}
+	return out + html.slice(from);
+}
+
 /** A view showing one slot variant: what a variant's fragment is rendered from, and a swapped slot hydrates from. */
 export const slotView = (shown: PrerenderVariant): PloventSource => ({
 	experiments: { [shown.flag]: { variant: shown.variant, value: shown.value as never } },

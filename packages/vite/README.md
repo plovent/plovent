@@ -512,7 +512,12 @@ export const Hero = defineSlot({
   `@plovent/worker` leaves a slot experiment out of the view and variant
   vector of a page whose route renders none of its slot, so a route is kept
   as as many pages as its own experiments make, and the 16 a route may make
-  are counted by them. Every experiment that is no slot's stays as before,
+  are counted by them. A layout's route (TanStack Start's pathless
+  `/_auth`, a parent's `/posts`) is written there as the routes the
+  build's module graph puts within it, each its own page alone, so its slot
+  is on its pages and no other; the site's base path (`base`, TanStack
+  Start's `basepath`) goes with it, which the Worker reads paths below.
+  Every experiment that is no slot's stays as before,
   and a slot the catalogue holds on no route is on every one. In
   development, and for a build with no catalogue, there is none: every
   experiment on every page.
@@ -530,7 +535,16 @@ export const Hero = defineSlot({
   keeps them in `plovent/slots.js` by page, slot, spec hash and place (never
   with the client's assets), and writes into the Worker's deploy config
   (`dist/server/wrangler.json`) `assets.run_worker_first` for those pages
-  and an `assets.binding` (`ASSETS` unless it names its own). The Worker
+  and an `assets.binding` (`ASSETS` unless it names its own). A slot's
+  fragments on a page are kept whole or not at all: every arm's, the
+  control's too, at every place it is on the page, within 4 MB of
+  fragments in all, else none of them, said in the build, and its
+  experiment is shown there to no arm. A fragment holds no template of a
+  slot within it, which renders there as the code's own props; the Worker
+  then shows that slot as built wherever the one around it is swapped. A
+  page left holding a template fails the build, and so does a prerender
+  that never let the build take them out, the templates taken out of its
+  pages as the process exits: no variant ships to visitors. The Worker
   then has such a page from its static assets, swaps in the fragment of the
   visitor's variant, the control's too, and writes the same value into the
   page's head (`window.__PLOVENT_BOOTSTRAP__.slots`).

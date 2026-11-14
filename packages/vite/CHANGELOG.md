@@ -45,7 +45,13 @@ The first release.
   the catalogue's route map, and runs the Worker first for those pages
   (`assets.run_worker_first`, `assets.binding`). The browser renders a slot of a page whose view
   names none of its experiments from what the head says the Worker swapped in
-  (`__PLOVENT_BOOTSTRAP__.slots`), and reports that exposure.
+  (`__PLOVENT_BOOTSTRAP__.slots`), and reports that exposure. A slot's fragments on a page are
+  kept whole or not at all, the control's with every variant's (else its experiment is shown
+  there to no arm); a fragment holds no template of a slot within it; a page left holding one,
+  or a prerender that never let them be taken out, fails the build. A layout's route is written
+  for the Worker as the routes the build's module graph puts within it, and the site's base path
+  goes with them. The variants a prerender renders are held while each of its pages streams and
+  cleared once the last is read.
 - **A slot's images** (B5): an image prop's schema marked with `SLOT_IMAGE` (Zod's `.meta()`,
   Valibot's `v.metadata()`), its id held to `SLOT_IMAGE_ID`; `slotImage()` and `<SlotImage>`
   (`@plovent/vite/react`) write its `<img>` with width and height, and with `widths` a `srcset`

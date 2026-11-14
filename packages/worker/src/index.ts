@@ -188,7 +188,7 @@ import {
 	canonicalJson,
 	offRouteFlags,
 	pagePath,
-	prerenderedPage,
+	prerenderedPath,
 	type SlotManifest,
 	type SlotSwaps,
 	shownSlots,
@@ -201,8 +201,10 @@ export {
 	offRouteFlags,
 	pagePath,
 	prerenderedPage,
+	prerenderedPath,
 	readSlotManifest,
 	routeMatches,
+	routePath,
 	routeSlots,
 	SLOT_ELEMENT,
 	type ShownSlot,
@@ -3147,14 +3149,18 @@ async function assetsFetch(
  * A prerendered page's request as its static asset is asked for: without
  * what makes it conditional, so the whole page is had to swap slots into,
  * never a 304 the visitor's browser would answer with a page swapped for
- * another value.
+ * another value; and at its file's path (`page`) where that is not the
+ * request's, below the router's base, the static assets serving each file at
+ * its own path.
  */
-function assetRequest(request: Request): Request {
+function assetRequest(request: Request, page?: string): Request {
 	const headers = new Headers(request.headers);
 	for (const name of ["if-none-match", "if-modified-since", "if-match", "if-range", "range"]) {
 		headers.delete(name);
 	}
-	return new Request(request.url, { method: request.method, headers, redirect: "manual" });
+	const url = new URL(request.url);
+	if (page !== undefined && page !== pagePath(url.pathname)) url.pathname = page;
+	return new Request(url, { method: request.method, headers, redirect: "manual" });
 }
 
 /**
@@ -3191,6 +3197,7 @@ function slotsTiming(
 	const parts = [
 		...shown.swaps.map((one) => `${one.slot} swapped`),
 		...shown.missing.map((slot) => `${slot} slot_fragment_missing`),
+		...shown.nested.map((slot) => `${slot} slot_nested`),
 	];
 	return parts.length === 0 ? undefined : parts.join(" ");
 }
@@ -3419,14 +3426,16 @@ export async function handle(
 	// shown the variant of the page's view by the fragment rendered for it.
 	let swapped: Promise<SlotSwaps> | undefined;
 	let fromAssets: typeof fetch | undefined;
+	let prerendered: string | undefined;
 	try {
-		if (page && manifest && prerenderedPage(manifest, path)) {
+		prerendered = manifest ? prerenderedPath(manifest, path) : undefined;
+		if (page && manifest && prerendered !== undefined) {
 			fromAssets = await assetsFetch(manifest, options);
 			if (fromAssets) {
 				swapped = context
 					.view()
 					.then((shown) => slotSwaps(shown?.experiments ?? {}, manifest, path))
-					.catch(() => ({ swaps: [], missing: [] }));
+					.catch(() => ({ swaps: [], missing: [], nested: [] }));
 			}
 		}
 	} catch {
@@ -3439,7 +3448,9 @@ export async function handle(
 			hit = true;
 			return kept;
 		}
-		let rendered = fromAssets ? await fromAssets(assetRequest(request)) : await next(context);
+		let rendered = fromAssets
+			? await fromAssets(assetRequest(request, prerendered))
+			: await next(context);
 		if (swapped && rendered.status === 200 && isHtml(rendered)) {
 			rendered = withSwaps(rendered, await swapped);
 		}

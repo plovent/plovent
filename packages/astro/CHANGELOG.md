@@ -19,7 +19,8 @@ The first release.
   variant beside it (an island's serialised props with it) for the build to keep as fragments;
   `@plovent/astro/worker`, the site's Worker entry, serves such a page through
   `@plovent/worker`, which swaps in the visitor's variant, as Astro serves it without its
-  middleware.
+  middleware. A `<Slot>` within another's renders in the outer one's fragments as the code's
+  own props alone.
 - **Components** for what a site shows of consent: `ConsentBanner`, `PrivacyChoices` and
   `PrivacyNotice`.
 - **Page views alone:** `capture: "beacon"` gives each page a page-view beacon of under a

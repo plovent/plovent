@@ -23,7 +23,13 @@
  * exposure's element) go before the element, so a swap never takes them.
  */
 import type { SlotDefinition, SlotResult } from "@plovent/vite/slots";
-import { FRAGMENT_ATTRIBUTE, resolveSlot, shownSpec, slotFragments } from "@plovent/vite/slots";
+import {
+	FRAGMENT_ATTRIBUTE,
+	resolveSlot,
+	shownSpec,
+	slotFragments,
+	withoutFragments,
+} from "@plovent/vite/slots";
 import Exposure from "./Exposure.astro";
 
 interface Props {
@@ -58,7 +64,10 @@ const render = async (shownProps: Record<string, unknown>) =>
 const own = await render(shown.props);
 const fragments = [];
 for (const fragment of slotFragments(definition, props)) {
-	fragments.push({ ...fragment, html: (await render(fragment.result.props)).rest });
+	// A slot within this one renders its own variants beside it, as Astro has no context to say it
+	// is within a fragment: taken out, so a fragment holds it as the code's own props alone.
+	const html = withoutFragments((await render(fragment.result.props)).rest);
+	fragments.push({ ...fragment, html });
 }
 ---
 

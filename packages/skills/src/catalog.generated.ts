@@ -386,6 +386,42 @@ export const SHIPPED: readonly ShippedSkill[] = [
 				"size": 1026
 			},
 			{
+				"path": "references/examples/tanstack-start/src/routes/_marketing.pricing.tsx",
+				"content": "import { createFileRoute } from \"@tanstack/react-router\";\n\n// A page within the pathless layout, at `/pricing`: the layout's hero is on it.\nexport const Route = createFileRoute(\"/_marketing/pricing\")({\n\tcomponent: () => <h1>Plovent example: pricing</h1>,\n});\n",
+				"content_type": "text/plain",
+				"line_count": 7,
+				"char_count": 259,
+				"sha256": "f634c356d79ed88eac7aa4b9902e72594e9223175f8c53b52d3f632cd0e016d1",
+				"size": 259
+			},
+			{
+				"path": "references/examples/tanstack-start/src/routes/_marketing.tsx",
+				"content": "import { createFileRoute, Outlet } from \"@tanstack/react-router\";\nimport { Hero } from \"../hero\";\n\n// A pathless layout: no part of its pages' paths (`/pricing`, not `/_marketing/pricing`), its hero\n// on every one of them. Plovent's route map reads its id, `/_marketing`, as each page within it.\nexport const Route = createFileRoute(\"/_marketing\")({\n\tcomponent: Marketing,\n});\n\nfunction Marketing() {\n\treturn (\n\t\t<main>\n\t\t\t<Hero headline=\"Analytics on your own Cloudflare\" cta=\"Start free\" price=\"$9 a month\" />\n\t\t\t<Outlet />\n\t\t</main>\n\t);\n}\n",
+				"content_type": "text/plain",
+				"line_count": 18,
+				"char_count": 543,
+				"sha256": "77b2ac780f38acf21622517dae72dc35b2210879e0dae8c50787db41e71cd861",
+				"size": 543
+			},
+			{
+				"path": "references/examples/tanstack-start/src/routes/docs.$page.tsx",
+				"content": "import { createFileRoute } from \"@tanstack/react-router\";\n\n// A page within the parent layout, its hero above it.\nexport const Route = createFileRoute(\"/docs/$page\")({\n\tcomponent: () => <h1>Plovent example: {Route.useParams().page}</h1>,\n});\n",
+				"content_type": "text/plain",
+				"line_count": 7,
+				"char_count": 242,
+				"sha256": "da5023548f0136ec8c6996a59ffe8d9c893e6c6b48149750d60b22ecb52f484f",
+				"size": 242
+			},
+			{
+				"path": "references/examples/tanstack-start/src/routes/docs.tsx",
+				"content": "import { createFileRoute, Outlet } from \"@tanstack/react-router\";\nimport { Hero } from \"../hero\";\n\n// A parent layout: its hero on each page below it (`/docs/intro`), which Plovent's route map reads\n// from its route, `/docs`, as every page under it.\nexport const Route = createFileRoute(\"/docs\")({\n\tcomponent: Docs,\n});\n\nfunction Docs() {\n\treturn (\n\t\t<main>\n\t\t\t<Hero headline=\"Analytics on your own Cloudflare\" cta=\"Start free\" price=\"$9 a month\" />\n\t\t\t<Outlet />\n\t\t</main>\n\t);\n}\n",
+				"content_type": "text/plain",
+				"line_count": 18,
+				"char_count": 481,
+				"sha256": "ec8b02e19a6a53e9b5c63223bab4cc99949e247157fe196883a81852b74133f7",
+				"size": 481
+			},
+			{
 				"path": "references/examples/tanstack-start/src/routes/index.tsx",
 				"content": "import { Experiment, useVariant } from \"@plovent/vite/react\";\nimport { createFileRoute } from \"@tanstack/react-router\";\nimport { Hero } from \"../hero\";\nimport { capture, captureException, useBrowserFlag } from \"../plovent\";\n\nexport const Route = createFileRoute(\"/\")({\n\t// Rendered from the page's view alone, anyone's shown its variants: a shared cache may keep\n\t// it, and Plovent's Worker serves it to the next visitor shown the same, their own head added.\n\theaders: () => ({ \"cache-control\": \"public, s-maxage=300\" }),\n\tcomponent: Home,\n});\n\nfunction Home() {\n\t// An experiment's variant as the page was rendered with it: the same on the server and in\n\t// the browser, and nothing reported by reading it.\n\tconst cta = useVariant(\"signup-cta-test\").variant ?? \"control\";\n\t// A flag that is no experiment's: the browser's, shown once its flags are had.\n\tconst newPricing = useBrowserFlag(\"new-pricing\");\n\tconst signUp = (label: string) => (\n\t\t<button type=\"button\" onClick={() => capture(\"signed_up\", { plan: \"pro\", cta })}>\n\t\t\t{label}\n\t\t</button>\n\t);\n\treturn (\n\t\t<main>\n\t\t\t<h1>Plovent example</h1>\n\t\t\t{/* A slot: the code's props, or a slot experiment's variant of them, shown as the server rendered it. */}\n\t\t\t<Hero headline=\"Analytics on your own Cloudflare\" cta=\"Start free\" price=\"$9 a month\" />\n\t\t\t{/* A boolean flag: the new pricing shows only where it is on. */}\n\t\t\t{newPricing && <p id=\"new-pricing\">New pricing: $9 a month.</p>}\n\t\t\t{/* An experiment: the visitor's branch, its exposure reported once it is shown. */}\n\t\t\t<Experiment\n\t\t\t\tflag=\"signup-cta-test\"\n\t\t\t\tvariants={{ control: signUp(\"Sign up\"), test: signUp(\"Start free\") }}\n\t\t\t/>\n\t\t\t<button\n\t\t\t\ttype=\"button\"\n\t\t\t\tonClick={() => {\n\t\t\t\t\ttry {\n\t\t\t\t\t\tJSON.parse(\"{ not json\");\n\t\t\t\t\t} catch (error) {\n\t\t\t\t\t\tcaptureException(error, { step: \"import\" });\n\t\t\t\t\t}\n\t\t\t\t}}\n\t\t\t>\n\t\t\t\tCaught error\n\t\t\t</button>\n\t\t\t<button\n\t\t\t\ttype=\"button\"\n\t\t\t\tonClick={() => {\n\t\t\t\t\tthrow new Error(\"Plovent example: an uncaught error\");\n\t\t\t\t}}\n\t\t\t>\n\t\t\t\tUncaught error\n\t\t\t</button>\n\t\t</main>\n\t);\n}\n",
 				"content_type": "text/plain",
