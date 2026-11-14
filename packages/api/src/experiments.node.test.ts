@@ -4473,6 +4473,22 @@ describe.skipIf(!hasDuckDb())(
 				expect(got.bots.sample_ratio_mismatch_with_bots?.p_value).toBeLessThan(0.001);
 			});
 
+			it("checks the split with the bots of an arm whose every exposure was a bot's", async () => {
+				// 120 people in the control; the test exposed 60 bots and no one else.
+				const bot = { $browser_type: "bot", $bot_reason: "ua_crawler" };
+				const events = [
+					...split(120, 0),
+					...Array.from({ length: 60 }, (_, i) => expo(`bot_${i}`, "test", day(2), bot)),
+				];
+				const got = await exposures(events, { window: WEEK }, WEEK_ASKED);
+				expect(got.total_exposures).toEqual({ control: 120, test: 0 });
+				expect(got.bots.excluded).toEqual({ control: 0, test: 60 });
+				expect(got.bots.sample_ratio_mismatch_with_bots?.expected).toEqual({
+					control: 90,
+					test: 90,
+				});
+			});
+
 			it("says no bot was left out where none was", async () => {
 				const got = await exposures(split(50, 50), { window: WEEK }, WEEK_ASKED);
 				expect(got.bots).toEqual({

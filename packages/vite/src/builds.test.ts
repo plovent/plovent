@@ -421,10 +421,6 @@ describe("a TanStack Start site on Cloudflare", () => {
 					},
 				});
 				const html = await page.text();
-				console.log(
-					"DEBUG-HTML",
-					html.slice(html.indexOf("<body>"), html.indexOf("<body>") + 1500),
-				);
 				expect(page.status).toBe(200);
 				expect(html).toContain(
 					'<script>window.__PLOVENT_BOOTSTRAP__={"distinctId":"visitor-7","isIdentified":false,"response":{"flags":{"new-checkout"',
