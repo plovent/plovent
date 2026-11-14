@@ -34,11 +34,20 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Logger, Plugin } from "vite";
-import { type Deployment, resolveRelease, type SymbolSet, uploadSymbolSets } from "./api.ts";
+import {
+	CatalogueRefused,
+	type Deployment,
+	DeploymentError,
+	deployedSlotCount,
+	resolveRelease,
+	type SymbolSet,
+	uploadSlotCatalogue,
+	uploadSymbolSets,
+} from "./api.ts";
 import {
 	chunkIdOf,
 	createChunkIdComment,
@@ -69,6 +78,17 @@ import {
 } from "./client-module.ts";
 import { type Env, ploventEnv, proxySecretSet } from "./env.ts";
 import { type ReleaseInfo, type ReleaseOptions, releaseInfo } from "./release.ts";
+import {
+	buildCatalogue,
+	catalogueFile,
+	fileOf,
+	type FoundSlot,
+	loadSlots,
+	routesFrom,
+	type ModuleGraph,
+	SLOT_SOURCE,
+	scanSlots,
+} from "./slot-catalogue.ts";
 import { COMPRESSES, encodeSourceAndMap, MAX_SOURCE_AND_MAP_BYTES } from "./symbol-data.ts";
 
 /**
@@ -292,11 +312,31 @@ export interface PloventOptions {
 	sourcemaps?: boolean | SourcemapOptions;
 	release?: ReleaseOptions;
 	/**
+	 * Generative Slots' catalogue: every `defineSlot` of the site's, written
+	 * to `plovent/slots.json` under the server's build output and sent to the
+	 * deployment (`POST /v0/slots/catalogue`, a token with `experiment:write`
+	 * in `PLOVENT_API_TOKEN`), which refuses one that would leave live slot
+	 * variants a schema they no longer fit, and the build fails with its
+	 * words. `false` to leave it out.
+	 */
+	slots?: false | SlotsOptions;
+	/**
 	 * The site's own server, with `@plovent/worker`, as `@plovent/astro`'s
 	 * middleware and `@plovent/vite/tanstack-start`'s read it from
 	 * `virtual:plovent/server`. `false` to leave it out.
 	 */
 	server?: boolean | ServerOptions;
+}
+
+export interface SlotsOptions {
+	/**
+	 * Keep the catalogue however the project's live slot experiments compare
+	 * with it: their variants a changed slot cannot show go back to the
+	 * control. Also `PLOVENT_SLOTS_FORCE=1`. Default: false.
+	 */
+	force?: boolean;
+	/** Fail the build where the catalogue cannot be sent at all (no access, the deployment down), not only where it is refused. */
+	failOnError?: boolean;
 }
 
 /** What a framework's integration tells the plugin; `@plovent/astro`'s, not an app's. */
@@ -405,6 +445,17 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 	let releaseId: string | undefined;
 	/** Whose maps the client's are: turned on here, the app's own, or none to upload. */
 	let maps: "ours" | "app" | "off" | "inline" = "off";
+	/** Slots found as the build transforms the site's modules, by module; and the routes each module renders on. */
+	const slotsFound = new Map<string, FoundSlot[]>();
+	const slotProblems = new Set<string>();
+	const slotRoutes = new Map<string, Set<string>>();
+	/** Where the server environments write, by name: the catalogue goes in the server's own (`serverOutDir`). */
+	const serverOutDirs: Array<{ name: string; dir: string }> = [];
+	let alias: unknown = [];
+	/** Whether the whole app is built by Vite's builder, whose `buildApp` ends it. */
+	let builderMode = false;
+	let catalogued = false;
+	const slotOptions = options.slots === false ? undefined : (options.slots ?? {});
 	const records = new Map<string, Map<string, ChunkRecord>>();
 	const warned = new Set<string>();
 	const warnOnce = (key: string, message: string) => {
@@ -525,6 +576,78 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			...(release.git ? { commit: release.git.commit_id, branch: release.git.branch } : {}),
 		};
 
+	/**
+	 * The build's slot catalogue, once it is done: written beside the server's
+	 * output and sent to the deployment, which may refuse it in words, which
+	 * fail the build. Once a build.
+	 */
+	const catalogue = async () => {
+		if (catalogued || command !== "build" || !slotOptions) return;
+		catalogued = true;
+		if (slotProblems.size > 0) throw new Error([...slotProblems].join("\n"));
+		const found = [...slotsFound.values()].flat();
+		const origin = host();
+		const token = sourcemapOptions?.apiToken ?? env.PLOVENT_API_TOKEN;
+		const project = options.project ?? env.PLOVENT_PROJECT;
+		const target: Deployment | undefined =
+			origin && token ? { host: origin, token, ...(project ? { project } : {}) } : undefined;
+		if (found.length === 0 && !target) return;
+		const loaded = await loadSlots([...new Set(found.map((one) => one.file))], root, alias);
+		for (const failure of loaded.failed) {
+			logger.warn(
+				`Plovent: ${failure.file.slice(root.length + 1)} could not be loaded to read its slots' schemas (${failure.error}), so they are left out of the catalogue.`,
+			);
+		}
+		const shown = publicRelease();
+		const built = buildCatalogue({
+			root,
+			buildId,
+			release: shown
+				? {
+						name: shown.name,
+						version: shown.version,
+						...(shown.commit ? { commit: shown.commit } : {}),
+					}
+				: null,
+			found,
+			definitions: loaded.definitions,
+			routes: slotRoutes,
+		});
+		if (built.errors.length > 0) throw new Error(built.errors.join("\n"));
+		for (const warning of built.warnings) logger.warn(warning);
+		const { catalogue: made } = built;
+		if (made.slots.length > 0) {
+			// Under the server's output, which no one is served; a static site's beside its own.
+			const server = serverOutDir(serverOutDirs);
+			const file = server ? catalogueFile(server) : resolve(root, ".plovent", "slots.json");
+			await mkdir(dirname(file), { recursive: true });
+			await writeFile(file, `${JSON.stringify(made, null, "\t")}\n`);
+		}
+		if (!target) return;
+		// A site with no slot is asked of only where the deployment holds some: its last one removed.
+		if (made.slots.length === 0 && !((await deployedSlotCount(target)) ?? 0)) return;
+		const force = slotOptions.force === true || env.PLOVENT_SLOTS_FORCE === "1";
+		try {
+			const kept = await uploadSlotCatalogue(target, made, force);
+			const more = [
+				kept.migrated.length > 0 ? `${kept.migrated.length} live variants migrated` : null,
+				kept.forced.length > 0
+					? `${kept.forced.length} live variants forced back to their control`
+					: null,
+			].filter(Boolean);
+			logger.info(
+				`Plovent: slot catalogue: ${kept.slots} ${kept.slots === 1 ? "slot" : "slots"} sent${more.length > 0 ? `, ${more.join(", ")}` : ""}.`,
+			);
+		} catch (error) {
+			if (error instanceof CatalogueRefused)
+				throw new Error(`Plovent: ${error.message}`, { cause: error });
+			const message = `Plovent: the slot catalogue was not sent: ${(error as Error).message}.`;
+			if (slotOptions.failOnError || !(error instanceof DeploymentError))
+				throw new Error(message, { cause: error });
+			logger.warn(message);
+		}
+	};
+
 	return {
 		name: "plovent",
 
@@ -547,6 +670,8 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 		configResolved(config) {
 			root = config.root;
 			logger = config.logger;
+			alias = config.resolve?.alias ?? [];
+			builderMode = (config as { builder?: unknown }).builder !== undefined;
 			// Capture at /_p with no binding needs the Worker's proxy secret, which only
 			// development can see here (`.dev.vars`, `.env`); a build's is set on Cloudflare.
 			const served = firstParty();
@@ -722,7 +847,32 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			},
 		},
 
-		transform(code, id) {
+		async transform(code, id) {
+			if (command === "build" && slotOptions && code.includes("defineSlot")) {
+				const file = fileOf(id);
+				if (
+					!slotsFound.has(file) &&
+					SLOT_SOURCE.test(file) &&
+					file.startsWith(root) &&
+					!file.includes("/node_modules/")
+				) {
+					// The module's own source, whose lines are the ones to name.
+					const source = await readFile(file, "utf8").catch(() => code);
+					const found = await scanSlots(source, file);
+					slotsFound.set(
+						file,
+						found.flatMap((one) =>
+							one.key === null ? [] : [{ key: one.key, file, line: one.line }],
+						),
+					);
+					for (const one of found) {
+						if (one.key === null)
+							slotProblems.add(
+								`Plovent: the slot at ${file.slice(root.length + 1)}:${one.line} has no string literal key, so the catalogue cannot name it: write its key as a string literal.`,
+							);
+					}
+				}
+			}
 			if (command !== "build" || !injects()) return null;
 			if (hints.injectsCapture || !isClient(this.environment)) return null;
 			if (id.startsWith("\0") || /\.html(?:$|\?)/u.test(id)) return null;
@@ -829,7 +979,40 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			},
 		},
 
+		buildEnd() {
+			if (command !== "build" || !slotOptions) return;
+			const environment = this.environment as
+				| (EnvironmentLike & { config?: { build?: { outDir?: string } } })
+				| undefined;
+			const outDir = environment?.config?.build?.outDir;
+			if (outDir && environment && !isClient(environment))
+				serverOutDirs.push({ name: environment.name ?? "", dir: resolve(root, outDir) });
+			const files = new Set(
+				[...slotsFound].filter(([, found]) => found.length > 0).map(([file]) => file),
+			);
+			if (files.size === 0) return;
+			for (const [file, routes] of routesFrom(this as unknown as ModuleGraph, files, root)) {
+				const known = slotRoutes.get(file) ?? new Set<string>();
+				for (const route of routes) known.add(route);
+				slotRoutes.set(file, known);
+			}
+		},
+
+		buildApp: {
+			order: "post",
+			async handler(builder) {
+				const environments = Object.values(builder.environments);
+				// Built here where nothing built them yet, as Vite's own fallback would after this.
+				if (environments.every((environment) => !environment.isBuilt)) {
+					for (const environment of environments) await builder.build(environment);
+				}
+				await catalogue();
+			},
+		},
+
 		async closeBundle() {
+			// A build of one environment, not the builder's: its catalogue once it is done.
+			if (!builderMode && (!this.environment || isClient(this.environment))) await catalogue();
 			if (!noticeCheck || (this.environment && !isClient(this.environment))) return;
 			const message = await noticeCheck.catch(() => undefined);
 			// Once a process, however many builds a framework runs in it; never failing one.
@@ -931,6 +1114,19 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			},
 		},
 	};
+}
+
+/**
+ * The server's own output, where the catalogue is written: the `ssr`
+ * environment's (TanStack Start's Worker, Astro's server), else the first
+ * that is not a hidden one (Astro's `.prerender`, removed once it has run).
+ */
+function serverOutDir(dirs: ReadonlyArray<{ name: string; dir: string }>): string | undefined {
+	return (
+		dirs.find((one) => one.name === "ssr")?.dir ??
+		dirs.find((one) => !/[\\/]\./u.test(one.dir))?.dir ??
+		dirs[0]?.dir
+	);
 }
 
 const sourceText = (source: string | Uint8Array) =>

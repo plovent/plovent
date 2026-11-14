@@ -22,6 +22,7 @@
  * prerendered page, whose flags give no variant.
  */
 
+import { resolveSlot, type SlotDefinition, type SlotResult } from "@plovent/vite/slots";
 import { pageSnapshot } from "@plovent/vite/snapshot";
 import {
 	type FlagKey,
@@ -57,6 +58,14 @@ export interface PloventLocals {
 	 * `snapshot()` for one).
 	 */
 	variant<const K extends FlagKey>(key: K & LiteralKey<K>): Promise<VariantResult<VariantOf<K>>>;
+	/**
+	 * A slot (`defineSlot` of `@plovent/astro/slots`) as the page shows it,
+	 * from the view: `props`, the code's own (the control's) or a variant's
+	 * over them, `locked` ones always the code's, where the variant is the
+	 * deployed slot's and passes its schema; else the code's, never reported.
+	 * Hand the result to `<Exposure slot={…}>` where the page shows it.
+	 */
+	slot<P extends object>(definition: SlotDefinition<P>, props: P): Promise<SlotResult<P>>;
 }
 
 /** `Astro.locals.plovent` over a request's context, or over none. */
@@ -69,6 +78,7 @@ export function ploventLocals(source: PloventRequestContext | undefined): Ploven
 		view,
 		snapshot: async () => (source ? ((await source.snapshot()) ?? null) : null),
 		variant: async (key) => variantOf(await view(), key),
+		slot: async (definition, props) => resolveSlot(definition, await view(), props),
 	};
 }
 

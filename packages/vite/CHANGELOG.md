@@ -27,6 +27,13 @@ The first release.
   site's own in every mode: through the client, or with `capture: "beacon"`, the beacon.
 - **Replay's entry loads only where the project records sessions** (`@plovent/browser/on-demand`):
   about 4 KB gzipped less at page load for a project that records none.
+- **Generative Slots' catalogue** (`defineSlot`, `@plovent/vite/react` and `@plovent/vite/slots`):
+  a slot renders the code's props or a slot experiment's variant of them, from the page's view,
+  only where the variant is the deployed slot's and passes its Standard Schema (Zod 4.2+,
+  Valibot's `toStandardJsonSchema`, ArkType), its exposure carrying `$slot` and
+  `$slot_spec_hash`; a production build writes `plovent/slots.json` (schemas, hashes, locked
+  props, routes) under the server's output and sends it to `POST /v0/slots/catalogue`, failing
+  in the deployment's words where it would strand live variants (`slots: { force }` overrides).
 - **Flags and experiments in React, from the page's view** (`@plovent/vite/react`):
   `PloventProvider`, `useVariant`, `<Experiment>` and loaders' `getVariant` read the variant the
   server rendered with, the same on the server and in the browser, so nothing flickers and

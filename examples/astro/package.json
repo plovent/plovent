@@ -13,7 +13,9 @@
     "@astrojs/cloudflare": "catalog:",
     "@plovent/astro": "workspace:*",
     "@plovent/browser": "workspace:*",
-    "astro": "catalog:"
+    "@valibot/to-json-schema": "catalog:",
+    "astro": "catalog:",
+    "valibot": "catalog:"
   },
   "devDependencies": {
     "wrangler": "catalog:"

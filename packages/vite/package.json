@@ -49,6 +49,11 @@
       "types": "./dist/variants.d.ts",
       "default": "./src/variants.ts"
     },
+    "./slots": {
+      "@plovent/source": "./src/slots.ts",
+      "types": "./dist/slots.d.ts",
+      "default": "./src/slots.ts"
+    },
     "./snapshot": {
       "@plovent/source": "./src/snapshot.ts",
       "types": "./dist/snapshot.d.ts",
@@ -86,6 +91,10 @@
       "./variants": {
         "types": "./dist/variants.d.ts",
         "default": "./dist/variants.js"
+      },
+      "./slots": {
+        "types": "./dist/slots.d.ts",
+        "default": "./dist/slots.js"
       },
       "./snapshot": {
         "types": "./dist/snapshot.d.ts",
@@ -127,12 +136,15 @@
     "@types/node": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
+    "@valibot/to-json-schema": "catalog:",
     "@vitejs/plugin-react": "catalog:",
     "jsdom": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
+    "valibot": "catalog:",
     "vite": "catalog:",
-    "wrangler": "catalog:"
+    "wrangler": "catalog:",
+    "zod": "catalog:"
   },
   "peerDependencies": {
     "@tanstack/react-start": "^1.168.0",

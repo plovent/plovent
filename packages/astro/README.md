@@ -166,6 +166,26 @@ uncounted.
   is in no arm, a bot shown the control, an automated browser or a preview.
   `plovent types` and the `literal-flag-key` lint are the Vite plugin's (its
   README).
+- **Generative Slots:** a slot is defined in a module of its own with
+  `defineSlot` of `@plovent/astro/slots` (no component: the page renders
+  it), and read with `Astro.locals.plovent.slot(slot, props)`, the code's
+  own props the control's, which gives `{ props, state, flag, variant,
+  specHash, exposed }` from the view: a slot experiment's variant's props
+  over the code's where it fits the deployed slot, else the code's.
+  `<Exposure slot={shown} />` reports it with `$slot` and `$slot_spec_hash`,
+  and nothing for a variant that could not be shown. The build's catalogue,
+  `dist/server/plovent/slots.json`, and its upload are the Vite plugin's
+  (its README, "Generative Slots").
+
+  ```astro
+  ---
+  import Exposure from "@plovent/astro/components/Exposure.astro";
+  import { heading } from "../slots"; // defineSlot({ key: "heading", version: 1, schema })
+  const shown = await Astro.locals.plovent.slot(heading, { title: "Sign up" });
+  ---
+  <h1>{shown.props.title}</h1>
+  <Exposure slot={shown} />
+  ```
 
 ## Consent and privacy
 

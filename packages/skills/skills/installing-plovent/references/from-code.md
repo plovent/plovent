@@ -104,6 +104,17 @@ a React island takes `await Astro.locals.plovent.view()` as a prop for its
 `<PloventProvider>`. `Astro.locals.plovent.snapshot()` is the visitor's own,
 and a page that reads it is never kept for anyone else.
 
+A slot (Generative Slots) is a part of a page a slot experiment may change
+within a schema: `defineSlot({ key: "hero", version: 1, schema, locked:
+["price"], Default: HeroView })` from `@plovent/vite/react`, rendered with
+the code's own props (`<Hero headline="Ship" price="$9" />`); the schema a
+Zod 4.2+ object, or Valibot through `toStandardJsonSchema()`. In Astro,
+`defineSlot` from `@plovent/astro/slots` in a module of its own, `await
+Astro.locals.plovent.slot(hero, props)`, and `<Exposure slot={shown} />`.
+The build writes `plovent/slots.json` and sends it with `PLOVENT_API_TOKEN`
+(`experiment:write`); a refusal fails the build in words: raise `version`
+and give `migrate`, end the experiment, or set `PLOVENT_SLOTS_FORCE=1`.
+
 In Astro, a page's `<script>` imports `virtual:plovent/client` the same way.
 
 Options, all optional: `capture: false` to start the client yourself;

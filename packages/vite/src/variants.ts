@@ -284,6 +284,10 @@ export interface ExposureOptions {
 	readonly preview?: boolean | undefined;
 	/** The version of the flags feed that decided the variant (the snapshot's `feedVersion`), which the exposure names. */
 	readonly feedVersion?: string | undefined;
+	/** The slot the variant was shown in (`$slot`): a slot experiment's. */
+	readonly slot?: string | undefined;
+	/** The hash of the slot variant's value as shown (`$slot_spec_hash`): what was rendered. */
+	readonly slotSpecHash?: string | undefined;
 }
 
 /** The query parameter a preview link carries (the internal plan's A5): its views are no exposure. */
@@ -433,18 +437,26 @@ export function exposeVariant(
 
 /**
  * What an exposure of a variant rendered on the site's server adds to the
- * flag's own report: the snapshot's value as the bootstrap's, and the feed
- * that decided it. A server-rendered slot's own (`$slot`, `$slot_spec_hash`:
- * the internal plan's phase 2) are added here, from options of
- * `exposeVariant`'s.
+ * flag's own report: the snapshot's value as the bootstrap's, the feed that
+ * decided it, and for a slot's variant the slot (`$slot`) and the hash of
+ * the value shown (`$slot_spec_hash`), so a replay or a heatmap can be
+ * filtered by what was rendered.
  */
 function exposureProperties(record: FlagRecord, options: ExposureOptions): Record<string, unknown> {
 	return {
 		$feature_flag_bootstrapped_response: record.value,
 		$used_bootstrap_value: true,
 		...(options.feedVersion ? { [FEED_VERSION_PROPERTY]: options.feedVersion } : {}),
+		...(options.slot ? { [SLOT_PROPERTY]: options.slot } : {}),
+		...(options.slotSpecHash ? { [SLOT_SPEC_HASH_PROPERTY]: options.slotSpecHash } : {}),
 	};
 }
+
+/** The property a slot variant's exposure names its slot by. */
+export const SLOT_PROPERTY = "$slot";
+
+/** The property a slot variant's exposure names what was rendered by: its value's hash. */
+export const SLOT_SPEC_HASH_PROPERTY = "$slot_spec_hash";
 
 async function reportExposure(key: string, record: FlagRecord, options: ExposureOptions) {
 	const client = await (options.client ?? pageClient());

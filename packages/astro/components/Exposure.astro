@@ -17,19 +17,42 @@ import { variantOf } from "@plovent/vite/variants";
 
 interface Props {
 	/** The flag, as a string literal. */
-	flag: string;
+	flag?: string;
+	/**
+	 * A slot as the page shows it (`Astro.locals.plovent.slot(…)`): its
+	 * experiment's exposure, with `$slot` and `$slot_spec_hash`, where the
+	 * page showed its control or a variant; nothing where a variant could not
+	 * be shown, the visitor having been shown none.
+	 */
+	slot?: {
+		readonly slot: string;
+		readonly flag?: string | undefined;
+		readonly variant?: string | undefined;
+		readonly specHash?: string | undefined;
+		readonly exposed: boolean;
+	};
 }
-const { flag } = Astro.props;
+const { slot } = Astro.props;
 const locals = Astro.locals as { plovent?: { view(): Promise<unknown> } };
-const shown = variantOf(
-	(await locals.plovent?.view()) as Parameters<typeof variantOf>[0],
-	flag,
-).variant;
+const flag = slot ? (slot.exposed ? slot.flag : undefined) : Astro.props.flag;
+const shown = slot
+	? slot.exposed
+		? slot.variant
+		: undefined
+	: flag === undefined
+		? undefined
+		: variantOf((await locals.plovent?.view()) as Parameters<typeof variantOf>[0], flag).variant;
 ---
 
 {
-	shown !== undefined && (
-		<plovent-exposure data-flag={flag} data-variant={String(shown)} hidden />
+	flag !== undefined && shown !== undefined && (
+		<plovent-exposure
+			data-flag={flag}
+			data-variant={String(shown)}
+			data-slot={slot?.slot}
+			data-spec-hash={slot?.specHash}
+			hidden
+		/>
 	)
 }
 
@@ -46,7 +69,12 @@ const shown = variantOf(
 				{ experiments: { [flag]: { variant, value: variant } } },
 				flag,
 			);
-			if (exposed) exposeVariant(flag, exposed.record, { feedVersion: exposed.feedVersion });
+			if (exposed)
+				exposeVariant(flag, exposed.record, {
+					feedVersion: exposed.feedVersion,
+					slot: this.dataset.slot,
+					slotSpecHash: this.dataset.specHash,
+				});
 		}
 	}
 	if (!customElements.get("plovent-exposure")) {
