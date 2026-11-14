@@ -88,6 +88,27 @@ describe("the guard", () => {
 		expect((await check(changed)).join("\n")).toContain("reads by other relay ASNs");
 	});
 
+	it("fails where what keys a scheme's hash changed, the day's salt or the project's", async () => {
+		const { salt: _salt, ...dayKeyed } = CURRENT;
+		expect(CURRENT.salt).toBe("project");
+		const changed: SchemeFixture = {
+			...RECORDED,
+			schemes: { ...RECORDED.schemes, [scheme]: dayKeyed },
+		};
+		expect((await check(changed)).join("\n")).toContain(
+			`scheme ${scheme} keys its hash with the project's salt, recorded the day's`,
+		);
+		const before = RECORDED.schemes["3"] as SchemeFixture["schemes"][string];
+		const projectKeyed: SchemeFixture = {
+			...RECORDED,
+			schemes: { ...RECORDED.schemes, "3": { ...before, salt: "project" } },
+		};
+		expect((await check(projectKeyed)).join("\n")).toContain(
+			"scheme 3 keys its hash with the day's salt, recorded the project's",
+		);
+		expect((await record(projectKeyed)).refused.join("\n")).toContain("scheme 3 keys its hash");
+	});
+
 	it("fails when the current scheme is not recorded", async () => {
 		const { [scheme]: _current, ...others } = RECORDED.schemes;
 		const missing = { ...RECORDED, schemes: others };

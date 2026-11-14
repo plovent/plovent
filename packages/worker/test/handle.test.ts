@@ -6,7 +6,7 @@
  */
 
 import { identityCookieName, serializeIdentityCookie } from "@plovent/browser/cookie";
-import { daySaltsFor, MemoryCookielessStore } from "@plovent/cookieless/portable";
+import { MemoryCookielessStore, projectSaltsFor } from "@plovent/cookieless/portable";
 import { localFeed, type StoredFlag } from "@plovent/flags";
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
@@ -860,7 +860,11 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 
 	it("decides a cookieless first visit by their visit's daily hash, as their browser's /flags does, and keeps nothing", async () => {
 		const salts = new MemoryCookielessStore();
-		const given = { mode: 2, salts: await daySaltsFor(salts, Date.now()), strict: ["DE"] };
+		const given = {
+			mode: 2,
+			salts: await projectSaltsFor(salts, "cookieless-first", Date.now()),
+			strict: ["DE"],
+		};
 		const flags = [
 			experiment(1, "hero", "bold"),
 			experiment(2, "pricing", "annual", ["control", "annual"]),

@@ -11,9 +11,9 @@ import {
 	carryKeyFor,
 	consentRuleOf,
 	cookielessDistinctId,
-	daySaltsFor,
 	encodeCarryKey,
 	MemoryCookielessStore,
+	projectSaltsFor,
 	sealCarry,
 } from "@plovent/cookieless/portable";
 import { v3Records } from "@plovent/edge/records";
@@ -439,7 +439,7 @@ describe("a page's flags, decided from the local flags feed", () => {
 		const plain = feedOf(definitions) as NonNullable<ReturnType<typeof feedOf>>;
 		const feed = {
 			...plain,
-			cookieless: { mode: 2, salts: await daySaltsFor(store, NOW), strict: ["DE"] },
+			cookieless: { mode: 2, salts: await projectSaltsFor(store, "site", NOW), strict: ["DE"] },
 		} as typeof plain;
 		const UA =
 			"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";

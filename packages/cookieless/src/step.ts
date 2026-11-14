@@ -19,6 +19,9 @@
  *   address as its block and any other IPv6 address as its /64; under one
  *   kept from before schemes were, both exact, as PostHog hashes them. The
  *   request's network, which says what is a relay, is the caller's to give.
+ * - **The hash is keyed with the project's salt** from scheme 4 on, derived
+ *   from the day's (`project-salt.ts`), not the day's itself, which PostHog
+ *   keys every team's with; the wire and the id's form are unchanged.
  * - **The time is the event's as stored**, its skew corrected, which
  *   PostHog's capture has already done to the timestamp its step reads.
  * - **Salts and state are a Durable Object's** (`object.ts`), not Redis's,
@@ -66,6 +69,7 @@ import {
 	type StrictCounting,
 } from "./consent.ts";
 import { type HashScheme, inputsForHash, type VisitorNetwork } from "./identity.ts";
+import { saltForHash } from "./project-salt.ts";
 import type { Track, Tracked } from "./state.ts";
 
 /**
@@ -82,9 +86,15 @@ export const DEFAULT_COOKIELESS_MODE: CookielessMode = 2;
  * the day reads the address and user agent (`HashScheme`).
  */
 export interface DaySalt {
-	/** 16 random bytes. */
+	/** 16 random bytes; or, where `project` is set, that project's salt of the day. */
 	salt: Uint8Array;
 	scheme: HashScheme;
+	/**
+	 * Set where `salt` is not the day's but this project's, derived from it
+	 * (`project-salt.ts`): what a site's edge is given (`edge.ts`). A store
+	 * of the deployment's never sets it.
+	 */
+	project?: string;
 }
 
 /** Where salts and stateful mode's state are kept: the deployment's object (`object.ts`), or memory. */
@@ -225,12 +235,17 @@ async function processBatch(
 	outcomes: CookielessOutcome[],
 ): Promise<CookielessOutcome[]> {
 	const hashes = new Map<string, Uint8Array>();
-	const salts = new Map<string, Promise<DaySalt | null>>();
+	// Each day's scheme and what the project's hash is keyed with that day (`saltForHash`).
+	const salts = new Map<string, Promise<{ scheme: HashScheme; salt: Uint8Array } | null>>();
 	const saltOf = (day: string) => {
 		let salt = salts.get(day);
 		if (!salt) {
 			salt = isCalendarDateValid(day, context.now)
-				? store.salt(day, context.now)
+				? store
+						.salt(day, context.now)
+						.then(async (kept) =>
+							kept ? { scheme: kept.scheme, salt: await saltForHash(kept, context.project) } : null,
+						)
 				: Promise.resolve(null);
 			salts.set(day, salt);
 		}
@@ -317,6 +332,7 @@ async function processBatch(
 			userAgent,
 			context.network,
 		);
+		// The project's salt of the day from scheme 4 on, the day's before (`saltForHash`).
 		const salt = daySalt.salt;
 		const base = doHash(salt, context.project, address, rootDomain, agent, 0, extra, {
 			day,

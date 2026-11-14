@@ -78,8 +78,8 @@ import {
 	carryKeyFor,
 	consentRuleOf,
 	DEFAULT_COOKIELESS_MODE,
-	daySaltsFor,
 	encodeCarryKey,
+	projectSaltsFor,
 	STRICT_COUNTRIES,
 } from "@plovent/cookieless/portable";
 import type { InternalEvent } from "@plovent/destinations";
@@ -819,14 +819,13 @@ export interface ApiOptions {
 	 */
 	carryKey?: () => Promise<Uint8Array>;
 	/**
-	 * The deployment's daily salts, given only where the caller is a site's
-	 * own Worker through the `Site` entrypoint, which the account's Workers
-	 * alone can hold: the local flags feed then carries the days' salts
-	 * (`cookieless`), so the site's Worker works out a cookieless visitor's
-	 * id as `/flags` does, for their first page (§5.46). Never over the
-	 * internet, where a token's holder could keep a salt past its day.
+	 * The deployment's daily salts, where cookieless mode runs: the local
+	 * flags feed carries the project's own salts of the days, derived from
+	 * them (`cookieless`, `projectSaltsFor`), so its site's Worker works out
+	 * a cookieless visitor's id as `/flags` does, for their first page
+	 * (§5.46). Never a day's salt itself, which keys every project's hash.
 	 */
-	siteSalts?: Pick<CookielessStore, "salt">;
+	cookielessSalts?: Pick<CookielessStore, "salt">;
 	/** Session replay's blocks, rows and hiding (REPLAY.md §5). Without them, recordings are 404. */
 	recordings?: Recordings;
 	/** Destinations' health, logs and metrics, and their secrets' key (§5.25). Without them, hog functions are 501. */
@@ -1074,13 +1073,13 @@ async function localFlags(request: Request, env: ApiEnv, options: ApiOptions): P
 	const carryKey = options.carryKey
 		? encodeCarryKey(await carryKeyFor(await options.carryKey(), id))
 		: undefined;
-	// The days' salts, for the site's own Worker alone, where cookieless mode runs (§5.46).
+	// The project's own salts of the days, where cookieless mode runs: never a day's own (§5.46).
 	const mode = definitions.cookielessMode ?? DEFAULT_COOKIELESS_MODE;
 	const cookieless =
-		options.siteSalts && mode !== 0
+		options.cookielessSalts && mode !== 0
 			? {
 					mode,
-					salts: await daySaltsFor(options.siteSalts, now()),
+					salts: await projectSaltsFor(options.cookielessSalts, id, now()),
 					strict: definitions.consentStrictCountries ?? [...STRICT_COUNTRIES],
 				}
 			: undefined;

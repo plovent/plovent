@@ -11,12 +11,14 @@
  * counted and digested. `scheme-guard.test.ts` reads every case again and
  * fails on any difference; `scripts/hash-schemes.ts --record` records a
  * scheme not yet recorded and new cases, and refuses to change a reading
- * already recorded. Plain TypeScript, so that the test in workerd and the
+ * already recorded. What a scheme's hash is keyed with, the day's salt or
+ * the project's (`saltKindOf`), is recorded and held the same way. Plain TypeScript, so that the test in workerd and the
  * script in Node share it.
  */
 
 import { ADDRESSES, DISTINCT, NETWORKS, OS_APART, OS_UPDATES, UPDATES } from "./identity.corpus.ts";
 import {
+	CURRENT_SALT_KIND,
 	CURRENT_SCHEME,
 	CURRENT_USER_AGENT_READING,
 	currentRelayAsns,
@@ -24,6 +26,8 @@ import {
 	inputsForHash,
 	KNOWN_SCHEMES,
 	relayAsnsOf,
+	type SaltKind,
+	saltKindOf,
 	userAgentReadingOf,
 	type VisitorNetwork,
 } from "./identity.ts";
@@ -40,6 +44,8 @@ export type Readings = Record<string, string> | { sameAs: string };
 export interface SchemeRecord {
 	/** The relay ASNs it reads by: how many, and SHA-256 of them ascending, comma-separated. */
 	relayAsns: { count: number; sha256: string };
+	/** What its hash is keyed with, where it is the project's salt; absent, the day's (`saltKindOf`). */
+	salt?: SaltKind;
 	readings: Readings;
 }
 
@@ -158,6 +164,12 @@ export async function differences(fixture: SchemeFixture, scheme: HashScheme): P
 				`recorded ${recorded.relayAsns.count} (${recorded.relayAsns.sha256.slice(0, 12)})`,
 		);
 	}
+	const salt = saltKindOf(scheme);
+	if (salt !== (recorded.salt ?? "day")) {
+		found.push(
+			`scheme ${scheme} keys its hash with the ${salt}'s salt, recorded the ${recorded.salt ?? "day"}'s`,
+		);
+	}
 	const readings = recordedReadings(fixture, String(scheme));
 	for (const [name, guardCase] of Object.entries(fixture.cases)) {
 		const was = readings[name];
@@ -192,6 +204,12 @@ export async function check(fixture: SchemeFixture): Promise<string[]> {
 		found.push(
 			`the current scheme, ${CURRENT_SCHEME}, reads by other relay ASNs than the current list ` +
 				"(relay-asns.json): add a scheme for the list with `pnpm hash-schemes --add-scheme`",
+		);
+	}
+	if (saltKindOf(CURRENT_SCHEME) !== CURRENT_SALT_KIND) {
+		found.push(
+			`the current scheme, ${CURRENT_SCHEME}, keys its hash with the ${saltKindOf(CURRENT_SCHEME)}'s ` +
+				`salt, not the ${CURRENT_SALT_KIND}'s: add a scheme for it with \`pnpm hash-schemes --add-scheme\``,
 		);
 	}
 	if (!fixture.schemes[String(CURRENT_SCHEME)]) {
@@ -239,7 +257,7 @@ export async function record(
 	}
 	const schemes: Record<
 		string,
-		{ relayAsns: SchemeRecord["relayAsns"]; readings: Record<string, string> }
+		{ relayAsns: SchemeRecord["relayAsns"]; salt?: SaltKind; readings: Record<string, string> }
 	> = {};
 	for (const scheme of Object.keys(fixture.schemes)) {
 		if (options.retire?.includes(Number(scheme))) {
@@ -262,12 +280,17 @@ export async function record(
 				if (readings[name] === undefined) readings[name] = readingOf(Number(scheme), guardCase);
 			}
 		}
-		schemes[scheme] = { relayAsns: kept.relayAsns, readings };
+		schemes[scheme] = {
+			relayAsns: kept.relayAsns,
+			...(kept.salt ? { salt: kept.salt } : {}),
+			readings,
+		};
 	}
 	for (const scheme of KNOWN_SCHEMES) {
 		if (schemes[String(scheme)]) continue;
 		schemes[String(scheme)] = {
 			relayAsns: await relayDigest(scheme),
+			...(saltKindOf(scheme) === "day" ? {} : { salt: saltKindOf(scheme) }),
 			readings: readingsOf(scheme, cases),
 		};
 		added.push(`scheme ${scheme}`);
@@ -275,14 +298,18 @@ export async function record(
 	const compressed: Record<string, SchemeRecord> = {};
 	const order = Object.keys(schemes).sort((a, b) => Number(a) - Number(b));
 	for (const scheme of order) {
-		const { relayAsns, readings } = schemes[scheme] as (typeof schemes)[string];
+		const { relayAsns, salt, readings } = schemes[scheme] as (typeof schemes)[string];
 		const same = order.find(
 			(earlier) =>
 				Number(earlier) < Number(scheme) &&
 				!("sameAs" in (compressed[earlier]?.readings ?? {})) &&
 				sameReadings((schemes[earlier] as (typeof schemes)[string]).readings, readings),
 		);
-		compressed[scheme] = { relayAsns, readings: same ? { sameAs: same } : readings };
+		compressed[scheme] = {
+			relayAsns,
+			...(salt ? { salt } : {}),
+			readings: same ? { sameAs: same } : readings,
+		};
 	}
 	return { fixture: { about: fixture.about, cases, schemes: compressed }, refused, added };
 }

@@ -355,6 +355,11 @@ export const CURRENT_USER_AGENT_READING = Math.max(...USER_AGENT_READINGS.keys()
  *   `schemes.json`: 1, the first, `userAgentForHash1` and the hand-kept
  *   list; 2, with ByteDance's in-app browsers' versions taken out too
  *   (`userAgentForHash`).
+ * - **4 and on, a salt of each project's**: what the hash is keyed with is
+ *   not the day's salt but the project's, derived from it
+ *   (`project-salt.ts`, `saltKindOf`), so that a site's server can be given
+ *   its own project's and never one that hashes every project's visitors.
+ *   Up to 3 the day's salt keys every project's hash, as PostHog's does.
  *
  * Changing how either reads a visitor is a new scheme, made the current
  * one, the old one kept here until the last salt made under it is gone, 108
@@ -377,7 +382,19 @@ interface SchemeEntry {
 	userAgent: number;
 	/** The relay ASNs it groups addresses on, ascending. */
 	relayAsns: number[];
+	/** What keys the hash: the day's salt where absent, else each project's own, derived from it. */
+	salt?: SaltKind;
 }
+
+/**
+ * What a scheme's hash is keyed with: `day`, the day's salt itself, every
+ * project's hash under one, as PostHog's is; or `project`, the project's own
+ * salt, derived from the day's (`projectSaltFor`), from scheme 4 on.
+ */
+export type SaltKind = "day" | "project";
+
+/** What a new scheme's hash is keyed with: the project's own salt. */
+export const CURRENT_SALT_KIND: SaltKind = "project";
 
 /** How a scheme reads, as `inputsForHash` reads by it. */
 interface Reading {
@@ -424,6 +441,15 @@ export function schemeOf(kept: unknown): HashScheme {
 /** The ASNs a scheme reads as relays, ascending; none for PostHog's, which reads no network. */
 export function relayAsnsOf(scheme: HashScheme): number[] {
 	return [...(READINGS.get(scheme)?.relayAsns ?? [])];
+}
+
+/**
+ * What a scheme's hash is keyed with: the day's salt for PostHog's and for
+ * any scheme `schemes.json` names no other for, else what it names.
+ */
+export function saltKindOf(scheme: HashScheme): SaltKind {
+	const entry = (SCHEMES as Record<string, SchemeEntry>)[String(scheme)];
+	return entry?.salt === "project" ? "project" : "day";
 }
 
 /** The user agent reading a scheme reads by; null for PostHog's, which reads none. */

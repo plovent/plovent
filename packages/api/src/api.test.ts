@@ -35,6 +35,7 @@ import {
 	decodeCarryKey,
 	MemoryCookielessStore,
 	openCarry,
+	projectSaltFor,
 	readEdgeCookieless,
 	sealCarry,
 } from "@plovent/cookieless/portable";
@@ -3399,7 +3400,7 @@ describe("the local flags feed, for a site's own server (§5.46)", () => {
 		expect(changed.headers.get("etag")).not.toBe(etag);
 	});
 
-	it("carries the days' salts to the account's own Worker alone, through the Site entrypoint", async () => {
+	it("carries the project's own salts of the days, never a day's own, to whoever may read it", async () => {
 		const salts = new MemoryCookielessStore();
 		const site = {
 			id: "site",
@@ -3407,19 +3408,52 @@ describe("the local flags feed, for a site's own server (§5.46)", () => {
 			scopes: ["feature_flag:read" as const],
 			projects: ["*"],
 		};
-		const bound = await feedOf({ caller: site, siteSalts: salts }).get(`?token=${PROJECT_TOKEN}`);
+		const bound = await feedOf({ caller: site, cookielessSalts: salts }).get(
+			`?token=${PROJECT_TOKEN}`,
+		);
 		expect(bound.status).toBe(200);
-		const given = readEdgeCookieless(at(bound.body, "cookieless"));
-		expect(given).toMatchObject({ mode: 2, strict: ["DE"] });
-		const days = Object.keys(given?.salts ?? {});
-		expect(days.length).toBeGreaterThan(0);
-		for (const day of days) {
-			expect(decodeBase64url(given?.salts[day]?.salt ?? "")).toEqual(salts.salts.get(day)?.salt);
+		// Over the internet too, with a token holding `feature_flag:read` for the project.
+		const internet = feedOf({ cookielessSalts: salts });
+		const reader = await internet.issue(["feature_flag:read"]);
+		const overInternet = await internet.get(`?token=${PROJECT_TOKEN}`, { token: reader });
+		expect(overInternet.status).toBe(200);
+		for (const feed of [bound, overInternet]) {
+			const given = readEdgeCookieless(at(feed.body, "cookieless"));
+			expect(given).toMatchObject({ mode: 2, strict: ["DE"] });
+			const days = Object.keys(given?.salts ?? {});
+			expect(days.length).toBeGreaterThan(0);
+			for (const day of days) {
+				const sent = decodeBase64url(given?.salts[day]?.salt ?? "");
+				const daySalt = salts.salts.get(day)?.salt as Uint8Array;
+				// The project's, derived from the day's: never the day's, nor another project's.
+				expect(sent).not.toEqual(daySalt);
+				expect(sent).toEqual(await projectSaltFor(daySalt, "test"));
+				expect(sent).not.toEqual(await projectSaltFor(daySalt, "other"));
+			}
+			// No day's salt of the deployment's anywhere in it, in either base64.
+			const text = JSON.stringify(feed.body);
+			for (const { salt } of salts.salts.values()) {
+				const plain = btoa(String.fromCharCode(...salt)).replace(/=+$/u, "");
+				expect(text).not.toContain(plain);
+				expect(text).not.toContain(plain.replace(/\+/gu, "-").replace(/\//gu, "_"));
+			}
 		}
-		// Over the internet, with a token: never, whatever it holds.
-		const { get } = feedOf({ siteSalts: undefined });
-		const overInternet = await get(`?token=${PROJECT_TOKEN}`, { token: ADMIN });
-		expect(at(overInternet.body, "cookieless")).toBeUndefined();
+		// Never to a project's public token, which no API request is taken with.
+		expect((await internet.get(`?token=${PROJECT_TOKEN}`, { token: PROJECT_TOKEN })).status).toBe(
+			401,
+		);
+		// A day salted before, its salt every project's: nothing of it.
+		const before = new MemoryCookielessStore();
+		const today = new Date().toISOString().slice(0, 10);
+		before.salts.set(today, { salt: new Uint8Array(16).fill(7), scheme: 3 });
+		const old = await feedOf({ caller: site, cookielessSalts: before }).get(
+			`?token=${PROJECT_TOKEN}`,
+		);
+		expect(at(old.body, "cookieless.salts")).not.toHaveProperty(today);
+		// Without the deployment's salts, none.
+		const { get } = feedOf({ cookielessSalts: undefined });
+		const none = await get(`?token=${PROJECT_TOKEN}`, { token: ADMIN });
+		expect(at(none.body, "cookieless")).toBeUndefined();
 	});
 
 	it("carries no key where cookieless mode is off", async () => {

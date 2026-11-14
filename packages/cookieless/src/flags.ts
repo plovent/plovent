@@ -13,7 +13,8 @@
  * `User-Agent`, and the body's `timezone` and `cookieless_hash_extra`; the
  * time, the body's `sent_at`, else the query's, else now. The address and
  * user agent are read as ingest reads them, by the scheme of the day's
- * salt (`identity.ts`), with the request's network.
+ * salt (`identity.ts`), with the request's network, and the hash keyed as
+ * ingest keys it, by the project's salt from scheme 4 on (`project-salt.ts`).
  *
  * In stateless mode `n` is 0, as ingest's is; in stateful mode it is the
  * count of the visitor's identifies that day, read and never written.
@@ -29,6 +30,7 @@ import {
 	unpadded,
 } from "./hash.ts";
 import { inputsForHash, type VisitorNetwork } from "./identity.ts";
+import { saltForHash } from "./project-salt.ts";
 import type { CookielessMode, CookielessStore } from "./step.ts";
 
 /** What a `/flags` request gives the hash. */
@@ -96,7 +98,8 @@ export async function cookielessDistinctId(
 	try {
 		const daySalt = await store.salt(day, input.now);
 		if (!daySalt) return outOfRange;
-		salt = daySalt.salt;
+		// The project's salt of the day from scheme 4 on, as ingest keys its hash (`saltForHash`).
+		salt = await saltForHash(daySalt, input.project);
 		// Read by the scheme of the day's salt, as ingest reads them under it.
 		({ ip, userAgent } = inputsForHash(
 			daySalt.scheme,

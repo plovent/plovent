@@ -3,7 +3,7 @@
  * (`packages/cookieless/src/identity.ts`, `scheme-guard.ts`).
  *
  *   pnpm hash-schemes                 # check, as scheme-guard.test.ts does
- *   pnpm hash-schemes --add-scheme    # a new scheme: the newest user agent reading and relay list
+ *   pnpm hash-schemes --add-scheme    # a new scheme: the newest user agent reading, relay list and salt
  *   pnpm hash-schemes --record        # record a new scheme's readings and new corpus cases
  *   pnpm hash-schemes --retire 1      # drop a scheme whose last salt is deleted
  *
@@ -14,7 +14,8 @@
  * 108 hours after the deploy that made its successor current.
  *
  * `schemes.json` is the schemes' list, each with the date it was added,
- * its user agent reading and its relay ASNs; `--add-scheme` appends to it,
+ * its user agent reading, what keys its hash where it is each project's
+ * salt (`"salt": "project"`), and its relay ASNs; `--add-scheme` appends to it,
  * and `scripts/relay-asns.ts` does when the relay list changes.
  *
  * Exits 1 when the check fails or a record is refused.
@@ -39,6 +40,8 @@ export interface SchemeEntry {
 	since: string;
 	userAgent: number;
 	relayAsns: number[];
+	/** What its hash is keyed with, where it is each project's salt; absent, the day's. */
+	salt?: "project";
 }
 
 /** `schemes.json`, by scheme number. */
@@ -55,6 +58,7 @@ export function writeSchemes(schemes: Record<string, SchemeEntry>): void {
 				`  ${JSON.stringify(scheme)}: {\n` +
 				`    "since": ${JSON.stringify(entry.since)},\n` +
 				`    "userAgent": ${entry.userAgent},\n` +
+				(entry.salt ? `    "salt": ${JSON.stringify(entry.salt)},\n` : "") +
 				`    "relayAsns": [${[...entry.relayAsns].sort((a, b) => a - b).join(", ")}]\n` +
 				"  }",
 		);
@@ -63,12 +67,12 @@ export function writeSchemes(schemes: Record<string, SchemeEntry>): void {
 
 /**
  * Appends a scheme reading by the newest user agent reading and `relayAsns`
- * (the current list, unless given), and records it in a fresh process,
+ * (the current list, unless given), its hash keyed by the newest salt, and records it in a fresh process,
  * which reads the new list of schemes. Its number, or null where the
  * newest scheme reads so already.
  */
 export async function addScheme(relayAsns?: readonly number[]): Promise<number | null> {
-	const { CURRENT_USER_AGENT_READING, currentRelayAsns } =
+	const { CURRENT_SALT_KIND, CURRENT_USER_AGENT_READING, currentRelayAsns } =
 		await import("../packages/cookieless/src/identity.ts");
 	const asns = [...(relayAsns ?? currentRelayAsns())].sort((a, b) => a - b);
 	const schemes = readSchemes();
@@ -77,6 +81,7 @@ export async function addScheme(relayAsns?: readonly number[]): Promise<number |
 	if (
 		last &&
 		last.userAgent === CURRENT_USER_AGENT_READING &&
+		(last.salt ?? "day") === CURRENT_SALT_KIND &&
 		last.relayAsns.join(",") === asns.join(",")
 	) {
 		return null;
@@ -86,6 +91,7 @@ export async function addScheme(relayAsns?: readonly number[]): Promise<number |
 		since: new Date().toISOString().slice(0, 10),
 		userAgent: CURRENT_USER_AGENT_READING,
 		relayAsns: asns,
+		...(CURRENT_SALT_KIND === "project" ? { salt: "project" as const } : {}),
 	};
 	writeSchemes(schemes);
 	runSelf(["--record"]);
@@ -119,7 +125,7 @@ async function main(): Promise<void> {
 		const scheme = await addScheme();
 		console.log(
 			scheme === null
-				? "The newest scheme reads by the newest user agent reading and relay list already."
+				? "The newest scheme reads by the newest user agent reading, relay list and salt already."
 				: `Added scheme ${scheme}, the current one.`,
 		);
 		return;

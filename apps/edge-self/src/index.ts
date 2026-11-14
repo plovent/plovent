@@ -3109,6 +3109,8 @@ const worker = {
 			...(carrying?.carryKey
 				? { carryKey: () => (carrying.carryKey as () => Promise<Uint8Array>)() }
 				: {}),
+			// The daily salts each project's own are derived from, for the same feed (§5.46).
+			...(carrying ? { cookielessSalts: carrying } : {}),
 			// Colo-local and free: a reload is served from the colo that ran it. Each answer
 			// keyed by its project's erasure epoch too (`projectOptions`' `erasureEpoch`).
 			cache: new CacheApiQueryCache({ cache: cacheOf(env) }),
@@ -3271,12 +3273,8 @@ const worker = {
 		// A site's own server through the `Site` entrypoint: its project's local flags feed (§5.46).
 		if (SITE_REQUESTS.has(request) && pathname === "/v0/flags/local") {
 			return (
-				(await handleApi(request, apiEnv, {
-					...apiOptions,
-					caller: SITE_CALLER,
-					// The days' salts, for the account's own Worker alone (§5.46).
-					...(carrying ? { siteSalts: carrying } : {}),
-				})) ?? new Response(null, { status: 404 })
+				(await handleApi(request, apiEnv, { ...apiOptions, caller: SITE_CALLER })) ??
+				new Response(null, { status: 404 })
 			);
 		}
 		// A REST request from the internet, recorded as a tool call is where a

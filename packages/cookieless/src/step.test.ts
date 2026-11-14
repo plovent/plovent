@@ -27,6 +27,7 @@ import {
 	type VisitorNetwork,
 } from "./identity.ts";
 import { MemoryCookielessStore } from "./memory.ts";
+import { projectSaltFor } from "./project-salt.ts";
 import {
 	applyCookieless,
 	type CookielessMode,
@@ -781,10 +782,11 @@ describe("the scheme of the day's salt", () => {
 				doHash(oldSalt.salt, PROJECT, "172.224.226.9", "example.com", CHROME_130, 1, ""),
 			),
 		);
+		// The new day's keyed by the project's salt, derived from its day's (`project-salt.ts`).
 		expect(earlyAnon?.distinct_id).toBe(
 			hashToDistinctId(
 				doHash(
-					newSalt?.salt as Uint8Array,
+					await projectSaltFor(newSalt?.salt as Uint8Array, PROJECT),
 					PROJECT,
 					"172.224.226.0/24",
 					"example.com",

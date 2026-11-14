@@ -29,7 +29,7 @@ export {
 	visitorCountry,
 } from "./consent.ts";
 export type { EdgeCookieless, EdgeCookielessInput } from "./edge.ts";
-export { daySaltsFor, edgeCookielessId, readEdgeCookieless } from "./edge.ts";
+export { edgeCookielessId, projectSaltsFor, readEdgeCookieless } from "./edge.ts";
 export type { CookielessFlagsId, CookielessFlagsInput } from "./flags.ts";
 export { cookielessDistinctId } from "./flags.ts";
 export {
@@ -46,7 +46,7 @@ export {
 	unpadded,
 	uuidv7,
 } from "./hash.ts";
-export type { HashScheme, RelayKind, VisitorNetwork } from "./identity.ts";
+export type { HashScheme, RelayKind, SaltKind, VisitorNetwork } from "./identity.ts";
 export {
 	addressForHash,
 	CURRENT_SCHEME,
@@ -57,9 +57,11 @@ export {
 	RELAY_ASNS,
 	RELAY_NETWORKS,
 	relayKindOf,
+	saltKindOf,
 	schemeOf,
 	userAgentForHash,
 } from "./identity.ts";
+export { projectSaltFor, saltForHash } from "./project-salt.ts";
 export { MemoryCookielessStore, MemoryStateStorage } from "./memory.ts";
 export type { Session, StateStorage, Track, Tracked } from "./state.ts";
 export { SESSION_INACTIVITY_MS, track } from "./state.ts";

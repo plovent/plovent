@@ -61,11 +61,12 @@ export function isBotRequest(request: Request): boolean {
 /**
  * A cookieless visitor's id today, as `/flags` would evaluate their
  * browser's request (`@plovent/cookieless`'s `edgeCookielessId`): their
- * visit's daily hash, from the days' salts the feed carries to the
- * deployment's own account (`cookieless`), their address, network and user
- * agent, the page's origin, and the time zone Cloudflare placed them in.
- * Null where the feed carries no salts (over the internet, or cookieless
- * mode off) or the request lacks what is hashed.
+ * visit's daily hash, from the project's own salts of the days the feed
+ * carries (`cookieless`), their address, network and user agent, the page's
+ * origin, and the time zone Cloudflare placed them in. Null where the feed
+ * carries no salt for their day (cookieless mode off, or a day salted
+ * before the deployment's salts were each project's) or the request lacks
+ * what is hashed.
  */
 export async function cookielessIdOf(
 	feed: LocalFeed,

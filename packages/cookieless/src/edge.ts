@@ -1,20 +1,23 @@
 /**
  * A cookieless visitor's first page decided at the site's edge (API.md
  * §5.46, the internal plan's A1): the site's own Worker
- * (`@plovent/worker`), given the days' salts in its project's local flags
- * feed, works out the id `/flags` would evaluate the visitor's browser with
+ * (`@plovent/worker`), given its project's salts of the days in its local
+ * flags feed, works out the id `/flags` would evaluate the visitor's browser with
  * that day, by `/flags`' own code (`cookielessDistinctId`), so an
  * experiment that splits cookieless visitors by their visit's day
  * (`visit_days`) shows them their variant in the page's first response, and
  * their browser's own `/flags` answers the same.
  *
- * The salts are the deployment's, every project's: given only to the
- * deployment's own account, through its `Site` entrypoint, whose Workers
- * could read the deployment's salts anyway; never over the internet, where
- * a token's holder could keep them past the day they are deleted, and undo
- * the hash of every cookieless visitor of theirs. Only the days whose salts
- * may be used now are given: the salt of a day past its window is never
- * sent again.
+ * The salts are the project's own (`project-salt.ts`), each derived from a
+ * day's salt for this project alone: given to whoever may read the
+ * project's local flags feed, its site's Worker through the deployment's
+ * `Site` entrypoint or over the internet with a token holding
+ * `feature_flag:read` for the project, and never the day's salt itself,
+ * which keys every project's hash. A project's salt hashes no other
+ * project's visitors, and tells nothing of the day's. Only the days whose
+ * salts may be used now are given, and only those made under a scheme keyed
+ * by the project (4 on): of a day salted before, nothing, and the page is
+ * told what was decided of consent, as without salts.
  *
  * What the edge cannot see, it does without, as `/flags` does without what
  * a request does not send: the visitor's time zone is where Cloudflare
@@ -28,14 +31,19 @@
 import { COOKIELESS_SENTINEL } from "@plovent/wire-posthog";
 import { cookielessDistinctId } from "./flags.ts";
 import { isCalendarDateValid } from "./hash.ts";
-import { schemeOf, type VisitorNetwork } from "./identity.ts";
+import { saltKindOf, schemeOf, type VisitorNetwork } from "./identity.ts";
+import { projectSaltFor } from "./project-salt.ts";
 import type { CookielessMode, CookielessStore, DaySalt } from "./step.ts";
 
 /** What a site's Worker is given of cookieless mode, in its project's local flags feed. */
 export interface EdgeCookieless {
 	/** The project's mode: 1 stateless, 2 stateful. A project whose mode is 0 is given none. */
 	readonly mode: Exclude<CookielessMode, 0>;
-	/** Each day's salt that may be used now, base64url, and the scheme it was made under. */
+	/**
+	 * The project's salt of each day that may be used now, base64url, and the
+	 * scheme its day's was made under. A deployment from before scheme 4 gave
+	 * the day's salt itself, which a scheme before 4 keys the hash with.
+	 */
 	readonly salts: Readonly<Record<string, { readonly salt: string; readonly scheme: number }>>;
 	/** The countries whose regulators read the rule strictly (`consent_strict_countries`): no one there is split. */
 	readonly strict: readonly string[];
@@ -61,14 +69,17 @@ function fromBase64url(text: string): Uint8Array | null {
 }
 
 /**
- * The salts a site's Worker is given now: of each day it is now somewhere on
- * Earth, from UTC−12 to UTC+14, at most three, as the deployment's store
- * gives them, made on first use as ingest's are. A day past, whose salt
- * ingest still uses for late events, is never given: no visitor's page is of
- * it.
+ * The project's salts a site's Worker is given now: of each day it is now
+ * somewhere on Earth, from UTC−12 to UTC+14, at most three, derived from the
+ * deployment's store's salts, made on first use as ingest's are, for this
+ * project alone (`projectSaltFor`). A day whose salt keys every project's
+ * hash (a scheme before 4) is left out: its salt is never given. A day
+ * past, whose salt ingest still uses for late events, is never given: no
+ * visitor's page is of it.
  */
-export async function daySaltsFor(
+export async function projectSaltsFor(
 	store: Pick<CookielessStore, "salt">,
+	project: string,
 	now: number,
 ): Promise<EdgeCookieless["salts"]> {
 	const days = new Set([day(now - 12 * HOUR_MS), day(now), day(now + 14 * HOUR_MS)]);
@@ -76,7 +87,11 @@ export async function daySaltsFor(
 	for (const each of [...days].sort()) {
 		if (!isCalendarDateValid(each, now)) continue;
 		const kept = await store.salt(each, now);
-		if (kept) salts[each] = { salt: base64url(kept.salt), scheme: kept.scheme };
+		if (!kept || saltKindOf(kept.scheme) !== "project") continue;
+		// The store's own, never one given already for a project.
+		if (kept.project !== undefined) continue;
+		const salt = await projectSaltFor(kept.salt, project);
+		salts[each] = { salt: base64url(salt), scheme: kept.scheme };
 	}
 	return salts;
 }
@@ -117,8 +132,9 @@ export interface EdgeCookielessInput {
 
 /**
  * The id `/flags` evaluates a cookieless visitor with today (their visit's
- * daily hash), from the salts given: by `/flags`' own code, with a store of
- * those salts alone, every identify taken as none. Null where it cannot be
+ * daily hash), from the project's salts given: by `/flags`' own code, with a
+ * store of those salts alone, each the project's already, every identify
+ * taken as none. Null where it cannot be
  * worked out: no address or user agent, or no salt for their day here.
  */
 export async function edgeCookielessId(
@@ -129,7 +145,10 @@ export async function edgeCookielessId(
 		salt: async (each) => {
 			const kept = given.salts[each];
 			const salt = kept ? fromBase64url(kept.salt) : null;
-			return kept && salt ? ({ salt, scheme: kept.scheme } satisfies DaySalt) : null;
+			// The project's salt already (`DaySalt.project`): never derived again.
+			return kept && salt
+				? ({ salt, scheme: kept.scheme, project: input.project } satisfies DaySalt)
+				: null;
 		},
 		identifies: async () => 0,
 		track: () => Promise.reject(new Error("a site's edge tracks no one")),

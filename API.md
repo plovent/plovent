@@ -106,7 +106,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/flags/{key}/blast_radius`; `POST /v0/blast_radius` | `feature_flag:read`; the second `query:read` too | Whom a flag reaches, rule by rule, and whom a condition would: PostHog's user blast radius, estimated (§5.45) **[built]** |
 | Guardrails | `GET`, `POST /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:read`, `experiment:read`; their writes to set | What guards a widening, its watch, and its rollback: checked as it widens, a breach put back as `system` (§5.45) **[built]** |
 | | `GET /posthog/flags/definitions?token=…` | `feature_flag:read` | The flags for server SDKs to evaluate themselves, at PostHog's path, where PostHog takes a personal API key (FLAGS.md §5) **[built]** |
-| | `GET /v0/flags/local?token=…` | `feature_flag:read`, or none through the deployment's `Site` entrypoint | The project's local flags feed: what a site's own server keeps to decide its pages' flags itself, as `/flags` would, with the project's carry key and consent rule (§5.46) **[built]** |
+| | `GET /v0/flags/local?token=…` | `feature_flag:read`, or none through the deployment's `Site` entrypoint | The project's local flags feed: what a site's own server keeps to decide its pages' flags itself, as `/flags` would, with the project's carry key, consent rule and own cookieless salts (§5.46) **[built]** |
 | Cohorts | `GET`, `POST /v0/cohorts`; `GET`, `PATCH`, `DELETE /v0/cohorts/{id}` | `cohort:read`; `cohort:write` to change | Cohorts for flags to name, dynamic or static (FLAGS.md §5); one that asks what people did says, in `realtime`, whether flags can answer it yet. A limited credential's change to the conditions of one a running flag reads is a person's (§5.45) **[built]** |
 | | `GET`, `POST /v0/cohorts/{id}/persons`; `POST /v0/cohorts/{id}/persons/remove` | `cohort:read`; `cohort:write` to change | A static cohort's people: listed by person id, added and taken out by person id or distinct id; by a limited credential, only where no running flag reads it (§5.45) **[built]** |
 | | `GET`, `PUT /v0/group_types` | `group:read`; `group:write` to set | The project's group types, by the index a group flag names them by; set by hand for a project moved from PostHog (FLAGS.md §5) **[built]** |
@@ -12135,16 +12135,26 @@ schema.
   cohort, or a person property the page's request does not send, needs the
   stored person, and the site's server leaves it, and every flag depending
   on one, to the browser.
-- **The days' salts, to the deployment's own account alone.** Asked through
-  the `Site` entrypoint, where cookieless mode runs, the feed also carries
-  `cookieless`: `{ mode, salts, strict }`, the project's mode, the salt and
-  scheme of each day it is now somewhere on Earth (at most three, base64url;
-  never a day past, whose salt ingest still uses for late events), and the
-  strict countries. Only a Worker on the deployment's account, which could
-  read the salts anyway, holds such a binding; over the internet, with a
-  token, they are never given, as a token's holder could keep a salt past
-  the day it is deleted and undo the hash of every cookieless visitor of
-  theirs.
+- **The project's own salts of the days [decided 2026-11-14].** Where
+  cookieless mode runs, the feed also carries `cookieless`: `{ mode, salts,
+  strict }`, the project's mode; the project's salt and the scheme of each
+  day it is now somewhere on Earth (at most three, base64url; never a day
+  past, whose salt ingest still uses for late events); and the strict
+  countries. To whoever may read the feed: through the `Site` entrypoint,
+  or over the internet with a token holding `feature_flag:read` for the
+  project, so a site's Worker on any account, a self-hosted deployment's
+  other account or a Plovent Hosted tenant's, decides a cookieless first
+  visit as `/flags` does. Never the day's salt itself, which is the
+  deployment's and keys every project's hash until scheme 4, and never to
+  a project's public token, which no API request is taken with. A project's
+  salt is HKDF-SHA-256 over the day's (below), so it hashes no other
+  project's visitors and tells nothing of the day's or of another
+  project's. Of a day salted before scheme 4 nothing is given, and the
+  Worker decides that day's first visits as without salts. What the holder
+  of the project's salt can do is its own visitors' alone: kept past the
+  day it is deleted, it lets them try addresses against that day's hashes
+  of their own site's visitors, which their own Worker saw the addresses of
+  as they came.
 - **An ETag** spares a poll that finds nothing new, with a 304.
 - **Carried visits.** A visit carried over at a yes is sealed under the
   project's own carry key, HKDF-SHA-256 over the deployment's for the
@@ -12192,15 +12202,16 @@ variant in the first response.
   rule strictly (`consent_strict_countries`, Germany by default), every
   running experiment holds them in its control. The Worker works the hash
   out with `/flags`' own code (`@plovent/cookieless`'s `edgeCookielessId`)
-  from the days' salts the local feed carries (below), the visitor's
+  from the project's salts the local feed carries (above), the visitor's
   address, network and user agent, the page's origin, and the time zone
   Cloudflare placed them in. Where it cannot see what their browser sends,
   it goes without: the browser's own time zone (a visitor whose day is not
   their place's, near midnight), a site's `$cookieless_extra`, and in
   stateful mode their identifies that day, taken as none; for those alone
-  the page's variant may differ from their browser's `/flags`. Without the
-  salts (a Worker reading the feed over the internet, or cookieless mode
-  off), the page is told what was decided of consent, as before.
+  the page's variant may differ from their browser's `/flags`. Without a
+  salt for their day (cookieless mode off, a day salted before scheme 4,
+  or a deployment from before 2026-11-14 read over the internet), the page
+  is told what was decided of consent, as before.
   `Server-Timing` says `visitor cookieless`.
 - **A page showing a variant, kept by its variants.** Flags decided from
   the local feed are decided before the site's handler renders the page,
@@ -12235,8 +12246,10 @@ is counted with no identifier from the device:
   its first 100 characters join the hash, as PostHog's do. posthog-js
   also sends `$raw_user_agent`, `$host` and `$timezone`, which are read.
 - **The distinct id is a hash**, PostHog's: SipHash-2-4, 128 bits, keyed
-  with the day's salt, of the project, the request's address
-  (`cf-connecting-ip`, never the event's `$ip`), the root domain of `$host`
+  with the project's salt of the day (the day's salt itself before scheme
+  4, as PostHog keys every team's; see Salts below), of the project, the
+  request's address (`cf-connecting-ip`, never the event's `$ip`), the
+  root domain of `$host`
   (else `$current_url`'s), the user agent (`$raw_user_agent`, else the
   `User-Agent` header; one over 1,000 characters as posthog-js sends it,
   its first 997 and `...`, so the header is hashed as the page's events
@@ -12333,8 +12346,10 @@ is counted with no identifier from the device:
   salt made under it is deleted. The schemes (`packages/cookieless/src/schemes.json`):
   0, PostHog's; 1, the reading above with the first, hand-kept list of
   relay networks; 2, ByteDance's in-app browsers' versions taken out too;
-  3, the generated list of 2026-11-05; and one more for each list the
-  workflow generates after.
+  3, the generated list of 2026-11-05; 4, the same reading with the hash
+  keyed by the project's salt (2026-11-14); and one more for each list the
+  workflow generates after. A scheme names what keys its hash too
+  (`"salt": "project"` from 4), held by the same guard.
   Each scheme names its user agent reading and its relay ASNs, and
   `scheme-guard.test.ts` holds each to what it was recorded reading
   (`fixtures/scheme-readings.json`): a reading changed under a scheme
@@ -12347,10 +12362,25 @@ is counted with no identifier from the device:
 - **Salts**: 128 random bits a calendar day, made on first use and kept in
   the deployment's `COOKIELESS` Durable Object, `salts`, each with its
   scheme (a column added in place, null for a salt made before it); each
-  isolate asks it once a day. A salt may be used from when its day begins at UTC+14 until
+  isolate asks it once a day. **From scheme 4, each project's own**: the
+  hash is keyed not with the day's salt but with the project's,
+  HKDF-SHA-256 (RFC 5869) over the day's, with
+  `plovent-cookieless-project-salt-v1` as HKDF's salt and the project's id
+  as its info, 16 bytes (`@plovent/cookieless`'s `projectSaltFor`), made
+  where it is used, by capture, `/flags` and the feed alike
+  (`saltForHash`), held in an isolate beside its day's and never stored,
+  so it goes with its day's. So a site's
+  server can be given its own project's salt (the local feed, above) and
+  never one that hashes another project's visitors. The switch is the
+  scheme's: a day salted before keeps its scheme, and its hash, to its
+  last late event, and the first salt made after the deploy, a day's, is
+  scheme 4, so no visitor is split on the day it lands.
+  A salt may be used from when its day begins at UTC+14 until
   72 hours, PostHog's lag, after it ends at UTC−12 — 108 hours from the
   start of its UTC day — and is deleted then, by alarm, after which no hash
-  of that day can be recomputed from an address. PostHog's window opens 12
+  of that day can be recomputed from an address (but by a project's own
+  feed reader that kept its project's salt, for that project's visitors
+  alone). PostHog's window opens 12
   hours before the UTC day and closes 86 after, its two time zone limits
   swapped: it turns away UTC+13 and +14 in the first hours of their day.
 - **Two modes**, the project's `cookieless_server_hash_mode`, PostHog's
@@ -12724,8 +12754,9 @@ never read, and its visitor's buckets can move at a yes.
 cookieless mode with the sentinel as `distinct_id`, its `timezone` and no
 device id. As PostHog's flags service does (`handle_distinct_id`), the
 sentinel is replaced, before anything is evaluated, by the id ingest gives
-that visitor that day: the same salt and mode, from the request's address,
-its `Origin`'s host, its `User-Agent`, the body's `timezone` and its
+that visitor that day: the same salt (the project's, from scheme 4) and
+mode, from the request's address, its `Origin`'s host, its `User-Agent`,
+the body's `timezone` and its
 optional `cookieless_hash_extra` (posthog-js's `$cookieless_extra`), on the
 day of the body's `sent_at`, else the query's `_`, else now. In stateful
 mode the visitor's identifies that day are counted in, read and never

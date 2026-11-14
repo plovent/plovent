@@ -373,9 +373,13 @@ browser is. An experiment that splits cookieless visitors by their visit's
 day (`visit_days`) shows them their variant on the first page; one that
 holds them gives its control; and in a strict country (Germany by default)
 every one does. The hash is worked out here, by `/flags`' own code, from
-the days' salts the local feed carries only through the deployment's `Site`
-entrypoint; with a token over the internet there are none, and the page is
-told what was decided of consent, as before. What the Worker cannot see
+the project's own salts of the days, which the local feed carries through
+the deployment's `Site` entrypoint or with a `feature_flag:read` token alike:
+each derived from the deployment's daily salt for this project alone, so it
+hashes no other project's visitors. Where the feed has no salt for the
+visitor's day (cookieless mode off, a day salted before the deployment's
+salts were each project's, or a deployment from before 2026-11-14 read with a
+token), the page is told what was decided of consent, as before. What the Worker cannot see
 (the browser's own time zone, a site's `$cookieless_extra`, a stateful
 visitor's identifies that day) it goes without, so for those the page may
 differ from what the browser's `/flags` answers. `Server-Timing` says
