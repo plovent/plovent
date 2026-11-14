@@ -8,7 +8,9 @@
  * with consent handled by default, what sends events and what asks `/flags`
  * in the files the client loads with itself, the banner pointed at the site's
  * own privacy page, the site's own event, flag and experiment, and Plovent's
- * middleware in the Worker.
+ * middleware in the Worker. And the packages they install, built as they are
+ * released: importing nothing a site would not have, and the sites
+ * typechecking against them (`scripts/check-packages.ts`).
  */
 
 import { createHash } from "node:crypto";
@@ -16,6 +18,15 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+	ensurePackagesBuilt,
+	importProblems,
+	packageDir,
+	publishedManifest,
+	tscErrors,
+	typeProblems,
+} from "../scripts/check-packages.ts";
+import { ORDER } from "../scripts/release-site-packages.ts";
 import {
 	LOCAL_FEED,
 	startDeployment,
@@ -545,5 +556,30 @@ describe("examples/astro: a static page's slot, swapped by the Worker", () => {
 			}
 		},
 		BUILD_TIMEOUT,
+	);
+});
+
+describe("the published packages, built as they are released", () => {
+	beforeAll(() => {
+		ensurePackagesBuilt();
+	}, BUILD_TIMEOUT);
+
+	it("import only what they ship or declare: never the deployment's own packages", () => {
+		for (const name of ORDER) {
+			const dir = packageDir(name);
+			expect(importProblems(dir, publishedManifest(dir)), name).toEqual([]);
+		}
+	});
+
+	it("typecheck with their declarations read and none of the Workers' types", () => {
+		expect(typeProblems()).toEqual([]);
+	}, 60_000);
+
+	it.each(["tanstack-start", "astro"])(
+		"typecheck examples/%s against them, as the site would once installed",
+		(example) => {
+			expect(tscErrors(join(HERE, example))).toEqual([]);
+		},
+		60_000,
 	);
 });

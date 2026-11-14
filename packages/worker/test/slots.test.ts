@@ -245,6 +245,26 @@ describe("a prerendered page's slots", () => {
 		await settle();
 	});
 
+	it("keeps nothing where the static assets' own headers make it stale at once, and says nothing of keeping it", async () => {
+		// Cloudflare's static assets' default, `public, max-age=0, must-revalidate`: `caches.default`
+		// would keep none of it, so a page said kept (`variant miss`) would be had again every time.
+		const { options, fetched } = await site(
+			"slots-stale",
+			[slotExperiment(1, "hero-test", { control: CONTROL, bold: BOLD }, "bold")],
+			await builtSlots(),
+		);
+		// A deploy of its own, so no page an earlier test kept is this one's.
+		const deployed = { ...options, buildId: "stale-build" };
+		for (const visitor of ["ada", "grace"]) {
+			const asked = fetched.length;
+			const response = await handle(at("/landing", visitor), notCalled, deployed);
+			expect(await response.text()).toContain("<h1>Ship faster</h1>");
+			expect(response.headers.get("server-timing")).not.toContain("variant");
+			expect(fetched).toHaveLength(asked + 1);
+			await settle();
+		}
+	});
+
 	it("is the handler's page where the Worker has no static assets binding", async () => {
 		const { options } = await site(
 			"slots-unbound",

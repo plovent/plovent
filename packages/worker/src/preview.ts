@@ -11,7 +11,7 @@
  * variant cache, and reports no exposure.
  */
 
-import { PREVIEW_EXIT, PREVIEW_PARAMETER } from "@plovent/flags/portable";
+import { PREVIEW_EXIT, PREVIEW_PARAMETER } from "./local.ts";
 
 export { PREVIEW_PARAMETER };
 

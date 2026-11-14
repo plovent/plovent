@@ -454,9 +454,13 @@ experiment outside `bootstrap.flagKeys`) leaves the page kept. A page is
 kept only where all of this holds:
 
 - **The handler says it may be shared** (`storable`): a 200 of HTML,
-  `public` or `s-maxage`, none of `private`, `no-store` or `no-cache`, no
-  `Set-Cookie`, a `Vary` of the encoding at most. That is the handler's
-  opt-in; nothing else is kept.
+  `public` or `s-maxage`, none of `private`, `no-store` or `no-cache`, a
+  lifetime for a shared cache (`s-maxage`, else `max-age`) that is not
+  none, no `Set-Cookie`, a `Vary` of the encoding at most. That is the
+  handler's opt-in; nothing else is kept. `public, max-age=0`, what
+  Cloudflare's static assets send by default, is stale at once and
+  `caches.default` would keep none of it, so it is not kept, and
+  `Server-Timing` says nothing of keeping it.
 - **It was rendered from the variants alone**: from `page.variants` or
   `page.view()`. A handler that read the visitor's snapshot
   (`page.snapshot()`: their id and every flag of theirs), before returning

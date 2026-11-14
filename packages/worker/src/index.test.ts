@@ -433,9 +433,18 @@ describe("a page showing a variant, kept by its variants", () => {
 		expect(storable(html({ "cache-control": "public, max-age=60" }))).toBe(true);
 		expect(storable(html({ "cache-control": "s-maxage=60" }))).toBe(true);
 		expect(storable(html({ "cache-control": "s-maxage=60", vary: "accept-encoding" }))).toBe(true);
+		// A shared cache reads `s-maxage` over `max-age`.
+		expect(storable(html({ "cache-control": "public, max-age=0, s-maxage=60" }))).toBe(true);
 		for (const [what, response] of [
 			["no caching said", html({})],
 			["the browser's own", html({ "cache-control": "max-age=60" })],
+			// Stale at once, which `caches.default` keeps not at all: Cloudflare's static assets' own.
+			["stale at once", html({ "cache-control": "public, max-age=0, must-revalidate" })],
+			[
+				"stale at once to a shared cache",
+				html({ "cache-control": "public, max-age=60, s-maxage=0" }),
+			],
+			["a lifetime no cache reads", html({ "cache-control": "public, max-age=soon" })],
 			["private", html({ "cache-control": "private, s-maxage=60" })],
 			["no-store", html({ "cache-control": "public, no-store" })],
 			["no-cache", html({ "cache-control": "s-maxage=60, no-cache" })],

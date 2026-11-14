@@ -25,11 +25,21 @@ import { handle, prerenderedPage } from "@plovent/worker";
 import config from "virtual:plovent/server";
 import { slotManifest } from "./middleware.ts";
 
-/** A Worker's fetch handler, as Astro's is. */
-type Handler = (
+/**
+ * What a Worker's fetch handler is given beside its request: the part this
+ * entry reads of it. The Workers' own `ExecutionContext` is one, and a
+ * site's `env` its bindings, whatever their types: neither needs the
+ * Workers' types here, which a site may not have.
+ */
+export interface FetchContext {
+	waitUntil(promise: Promise<unknown>): void;
+}
+
+/** A Worker's fetch handler, as Astro's is, of the site's own `env` and context. */
+export type Handler<Env = Record<string, unknown>, Context extends FetchContext = FetchContext> = (
 	request: Request,
-	env: Record<string, unknown>,
-	context: ExecutionContext,
+	env: Env,
+	context: Context,
 ) => Response | Promise<Response>;
 
 /**
@@ -37,7 +47,9 @@ type Handler = (
  * build rendered fragments for: each had from the static assets, its
  * slots' variants swapped in. Every other request is `handler`'s.
  */
-export function ploventFetch(handler: Handler): Handler {
+export function ploventFetch<Env, Context extends FetchContext>(
+	handler: Handler<Env, Context>,
+): Handler<Env, Context> {
 	return async (request, env, context) => {
 		if (config && request.method === "GET") {
 			const slots = await slotManifest();
@@ -45,7 +57,7 @@ export function ploventFetch(handler: Handler): Handler {
 				return handle(request, () => handler(request, env, context), {
 					...config,
 					slots,
-					env,
+					env: env as Record<string, unknown>,
 					waitUntil: (promise) => context.waitUntil(promise),
 				});
 			}

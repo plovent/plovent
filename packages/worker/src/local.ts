@@ -7,8 +7,10 @@
  * browser would be answered for the same request: never a call per page.
  *
  * Those packages are the deployment's, and not published: for a tarball or
- * the registry this module is built into one with what it imports
- * (`ploventBundle` in package.json, scripts/build-package.mjs).
+ * the registry this module is built into one with what it imports, its
+ * declarations too (`ploventBundle` in package.json,
+ * scripts/build-package.mjs). The package's other modules have what they
+ * need of them from here, never from them, as nothing else is built so.
  */
 
 import {
@@ -25,10 +27,13 @@ import { askingBot, botRequestOf, cloudflareVerdictOf } from "@plovent/edge/bots
 import { v3Records } from "@plovent/edge/records";
 import {
 	answerLocally,
+	CLICK_ID_KINDS,
 	type CloudflareLocation,
 	decodePreviewKey,
 	geoipProperties,
 	type LocalFeed,
+	PREVIEW_EXIT,
+	PREVIEW_PARAMETER,
 	type RequestPlace,
 	readLocalFeed,
 	readPreview,
@@ -37,7 +42,14 @@ import {
 } from "@plovent/flags/portable";
 
 export type { ConsentRule, LocalFeed, RequestPlace };
-export { readConsentRule, readLocalFeed, requestPropertiesOf };
+export {
+	CLICK_ID_KINDS,
+	PREVIEW_EXIT,
+	PREVIEW_PARAMETER,
+	readConsentRule,
+	readLocalFeed,
+	requestPropertiesOf,
+};
 
 /** Whether a visitor in `country` is asked before anything is kept on their device, by the project's rule. */
 export function requiredFor(

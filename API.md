@@ -12564,8 +12564,9 @@ variant in the first response.
   the feed's ETag), which their exposures carry
   (`$feature_flag_feed_version`).
   Where the handler lets a shared cache keep the page (a 200 of HTML,
-  `public` or `s-maxage`, not `private`, `no-store` or `no-cache`, no
-  `Set-Cookie`, a `Vary` of the encoding at most), rendered it from the
+  `public` or `s-maxage`, not `private`, `no-store` or `no-cache`, a
+  lifetime for a shared cache, `s-maxage` else `max-age`, that is not none,
+  no `Set-Cookie`, a `Vary` of the encoding at most), rendered it from the
   variants or the view alone (it never read the visitor's own snapshot, as
   `ploventContext` with `flags` named and `Astro.locals.plovent.snapshot()`
   do), runs no script under a nonce, and the request carries no

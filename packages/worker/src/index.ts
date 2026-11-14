@@ -155,8 +155,8 @@ import {
 	pageViewProperties,
 	readBeacon,
 } from "@plovent/browser/page-view";
-import { CLICK_ID_KINDS } from "@plovent/flags/portable";
 import {
+	CLICK_ID_KINDS,
 	cookielessIdOf,
 	isBotRequest,
 	type LocalFeed,
@@ -3007,9 +3007,13 @@ const variesBeyondEncoding = (vary: string | null): boolean =>
  * but its encoding, runs no script under a nonce its policy names (one
  * request's, which the next visitor's policy would not), and says a shared
  * cache may keep it (`public` or `s-maxage`, and none of `private`,
- * `no-store` or `no-cache`): the handler's own say that its page is
- * anyone's. What the Worker adds for the visitor (their bootstrap, their
- * identity cookie) is added after, on the way out, and never kept.
+ * `no-store` or `no-cache`) for a while: its lifetime for a shared cache,
+ * `s-maxage` where it says one and `max-age` otherwise, is not none, as
+ * `caches.default` keeps nothing stale at once (`public, max-age=0`, what
+ * Cloudflare's static assets send by default). The handler's own say that
+ * its page is anyone's. What the Worker adds for the visitor (their
+ * bootstrap, their identity cookie) is added after, on the way out, and
+ * never kept.
  */
 export function storable(response: Response): boolean {
 	if (response.status !== 200 || response.webSocket || !isHtml(response)) return false;
@@ -3025,6 +3029,15 @@ export function storable(response: Response): boolean {
 	if (directives.some((directive) => /^(?:private|no-store|no-cache)(?:\s*=|$)/u.test(directive))) {
 		return false;
 	}
+	// Seconds a directive gives, as a cache reads them: one it cannot read is none (RFC 9111 §4.2.1).
+	const seconds = (name: string): number | undefined => {
+		const said = directives.find((directive) => new RegExp(`^${name}\\s*=`, "u").test(directive));
+		if (said === undefined) return undefined;
+		const value = /=\s*"?(\d+)"?$/u.exec(said)?.[1];
+		return value === undefined ? 0 : Number(value);
+	};
+	const lifetime = seconds("s-maxage") ?? seconds("max-age");
+	if (lifetime !== undefined && lifetime <= 0) return false;
 	return directives.some((directive) => /^(?:public$|s-maxage\s*=)/u.test(directive));
 }
 

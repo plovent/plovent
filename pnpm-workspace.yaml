@@ -90,6 +90,10 @@ catalog:
   "re2js": 2.9.1
   "react": 19.3.0
   "react-dom": 19.3.0
+  # The site-facing packages' declarations bundled as their modules are (scripts/build-package.mjs):
+  # Vite's own Rolldown, and its declaration plugin over the .d.ts files tsc writes.
+  "rolldown": 1.2.9
+  "rolldown-plugin-dts": 0.30.0
   # The recording player's Replayer (apps/auth): the recorder's own release, as `@rrweb/record`'s.
   "rrweb": 2.1.6
   "semver": 7.8.5

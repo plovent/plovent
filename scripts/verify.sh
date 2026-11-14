@@ -26,6 +26,9 @@ pnpm install --frozen-lockfile --prefer-offline --silent
 # The site-facing packages' dist/: their dependents, apps/site among them, typecheck
 # against its declarations, as a site that installs them does.
 pnpm --filter=@plovent/browser --filter=@plovent/worker --filter=@plovent/vite --filter=@plovent/astro --filter=@plovent/openfeature run build
+# What they import, a site has: none of the deployment's own packages, nor the Workers' types
+# (scripts/check-packages.ts).
+pnpm run check:packages
 node --experimental-strip-types scripts/check-versions.ts
 # The daily job's pushed image against the scripts it runs: a warning here,
 # a refusal in edge-self's deploy (scripts/check-daily-image.ts).

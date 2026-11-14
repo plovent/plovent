@@ -63,7 +63,8 @@
   },
   "dependencies": {
     "@plovent/browser": "workspace:*",
-    "re2js": "catalog:"
+    "re2js": "catalog:",
+    "tldts": "catalog:"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "catalog:",
