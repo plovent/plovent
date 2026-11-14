@@ -255,6 +255,73 @@
   },
   {
     "type": "cycle",
+    "from": "packages/api/src/question.ts",
+    "to": "packages/api/src/variantviews.ts",
+    "unresolvedTo": "./variantviews.ts",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "packages/api/src/variantviews.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/api/src/question.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "packages/api/src/variantviews.ts",
+    "to": "packages/api/src/experiments.ts",
+    "unresolvedTo": "./experiments.ts",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "packages/api/src/experiments.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/api/src/question.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/api/src/variantviews.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
     "from": "packages/flags/src/behaviour.ts",
     "to": "packages/flags/src/cohorts.ts",
     "unresolvedTo": "./cohorts.ts",

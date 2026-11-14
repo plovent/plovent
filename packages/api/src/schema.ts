@@ -8468,41 +8468,6 @@ export const ExperimentExposuresAnswer = v.object({
 	meta: Meta,
 });
 
-const IssueEventAnswer = v.object({
-	uuid: v.string(),
-	distinct_id: v.string(),
-	timestamp: v.string(),
-	properties: v.pipe(v.string(), v.description("Its properties, as their JSON")),
-});
-
-export const ErrorIssuesAnswer = v.object({
-	kind: v.literal("error_issues"),
-	results: v.pipe(
-		v.nullable(
-			v.object({
-				issues: v.array(
-					v.object({
-						id: v.string(),
-						status: v.picklist(["active", "resolved", "suppressed"]),
-						severity: v.nullable(v.picklist(["low", "medium", "high", "critical"])),
-						name: v.string(),
-						description: v.string(),
-						first_seen: v.pipe(
-							v.string(),
-							v.description("Its earliest fingerprint's first occurrence"),
-						),
-						last_seen: v.pipe(v.string(), v.description("Its latest occurrence in the window")),
-						library: v.pipe(
-							v.nullable(v.string()),
-							v.description("The latest occurrence's `$lib`"),
-						),
-						function: v.pipe(
-							v.nullable(v.string()),
-							v.description("The latest occurrence's last in-app function"),
-						),
-						source: v.pipe(v.nullable(v.string()), v.description("Its last in-app source")),
-						first_event: v.nullable(IssueEventAnswer),
-						last_event: v.nullable(IssueEventAnswer),
 /** `experiment_replays`' answer (§5.18): a variant's recordings, newest first. */
 export const ExperimentReplaysAnswer = v.object({
 	kind: v.literal("experiment_replays"),
@@ -8597,6 +8562,41 @@ export const ExperimentHeatmapAnswer = v.object({
 	meta: Meta,
 });
 
+const IssueEventAnswer = v.object({
+	uuid: v.string(),
+	distinct_id: v.string(),
+	timestamp: v.string(),
+	properties: v.pipe(v.string(), v.description("Its properties, as their JSON")),
+});
+
+export const ErrorIssuesAnswer = v.object({
+	kind: v.literal("error_issues"),
+	results: v.pipe(
+		v.nullable(
+			v.object({
+				issues: v.array(
+					v.object({
+						id: v.string(),
+						status: v.picklist(["active", "resolved", "suppressed"]),
+						severity: v.nullable(v.picklist(["low", "medium", "high", "critical"])),
+						name: v.string(),
+						description: v.string(),
+						first_seen: v.pipe(
+							v.string(),
+							v.description("Its earliest fingerprint's first occurrence"),
+						),
+						last_seen: v.pipe(v.string(), v.description("Its latest occurrence in the window")),
+						library: v.pipe(
+							v.nullable(v.string()),
+							v.description("The latest occurrence's `$lib`"),
+						),
+						function: v.pipe(
+							v.nullable(v.string()),
+							v.description("The latest occurrence's last in-app function"),
+						),
+						source: v.pipe(v.nullable(v.string()), v.description("Its last in-app source")),
+						first_event: v.nullable(IssueEventAnswer),
+						last_event: v.nullable(IssueEventAnswer),
 						provisional: v.pipe(
 							v.boolean(),
 							v.description(
@@ -9078,6 +9078,8 @@ export const Answer = v.variant("kind", [
 	HeatmapEventsAnswer,
 	ExperimentAnswer,
 	ExperimentExposuresAnswer,
+	ExperimentReplaysAnswer,
+	ExperimentHeatmapAnswer,
 	ErrorIssuesAnswer,
 	ErrorIssueBreakdownsAnswer,
 	ErrorIssueReleasesAnswer,
@@ -9113,8 +9115,6 @@ export const TimelineEntry = v.object({
 			"From the recording's first moment, as a clock reads it: `m:ss` or `h:mm:ss`, a minus before it began",
 		),
 	),
-	ExperimentReplaysAnswer,
-	ExperimentHeatmapAnswer,
 	time: v.string(),
 	kind: v.pipe(
 		v.picklist([
