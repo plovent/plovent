@@ -52,6 +52,19 @@
  *   across the site's subdomains. Only where their flags are decided here or
  *   asked: else the browser makes its own, as before. No cookie is set for
  *   anyone else.
+ * - **A page showing a variant, kept by its variants.** Flags decided here
+ *   are decided before the page renders, and the handler is given them
+ *   (`PageContext`): the experiments split to a variant other than their
+ *   control, and their vector (`variantVector`). Where the handler lets a
+ *   shared cache keep its page (`storable`), it is kept in the location's
+ *   cache under the vector, as Vercel's precompute and Contentful's
+ *   rewrites key a variant's page by the variants in its path, and served
+ *   to the next visitor shown the same variants without the handler; what
+ *   is the visitor's own, their bootstrap and identity cookie, is added on
+ *   the way out and never kept. The control's page is never kept here: it
+ *   is the handler's, cached as it was. Past `MAX_VARIANT_PAGES` pages a
+ *   route's experiments could make besides the control's, none is kept
+ *   (`withinVectorCap`), said once in words.
  * - **The Ray ID and the trace.** Each response names its request's Ray ID
  *   in `Server-Timing`, and the Worker's trace id
  *   (`tracing.getActiveSpan().spanContext().traceId`, the id Cloudflare keeps
@@ -106,7 +119,7 @@ import {
 	readIdentityCookie,
 	serializeIdentityCookie,
 } from "@plovent/browser/cookie";
-import { bootstrapScript, fetchFlags } from "@plovent/browser/flags";
+import { bootstrapScript, type FlagsBootstrap, fetchFlags } from "@plovent/browser/flags";
 import {
 	BEACON_MAX_BYTES,
 	oneSite,
@@ -117,6 +130,7 @@ import {
 	isBotRequest,
 	type LocalFeed,
 	localFlags,
+	pagesOf,
 	readConsentRule,
 	readLocalFeed,
 	requiredFor,
@@ -256,6 +270,43 @@ export interface BootstrapOptions {
 	 * `false` leaves a first visit's flags to the browser, as before.
 	 */
 	firstVisit?: boolean | undefined;
+	/**
+	 * A page showing a variant kept in the location's cache (`caches.default`)
+	 * by its variants (`variantCache`), where the handler lets it be shared
+	 * (`storable`), and served from there to the next visitor shown the same
+	 * variants. Default on; `false` renders every such page.
+	 */
+	variantCache?: boolean | undefined;
+}
+
+/**
+ * What a page is written with, as `window.__PLOVENT_BOOTSTRAP__`: the
+ * visitor, their flags and what was decided of consent, `@plovent/browser`'s
+ * `FlagsBootstrap`, which its client starts with.
+ */
+export type PageSnapshot = FlagsBootstrap;
+
+/**
+ * What `handle` gives the handler it wraps: the page's snapshot, and the
+ * variants it is to be rendered with. Flags decided here, from the local
+ * feed, are decided before the handler is called, so a page renders with
+ * the variants its head is written with; flags asked of `/flags` are had
+ * while it renders, and give it no variants.
+ */
+export interface PageContext {
+	/** The page's snapshot (`PageSnapshot`), as its head is written with it; undefined where nothing is. */
+	snapshot(): Promise<PageSnapshot | undefined>;
+	/**
+	 * The experiments the page shows a variant of other than their control,
+	 * by flag key: the variant's key. Empty where every one is its control,
+	 * for a bot, or where the flags were not decided here.
+	 */
+	readonly variants: Readonly<Record<string, string>>;
+	/**
+	 * Those variants as one key (`variantVector`): what the page is kept by.
+	 * Empty for the control's page, which is the handler's own, untouched.
+	 */
+	readonly vector: string;
 }
 
 export interface WorkerOptions {
@@ -1962,27 +2013,40 @@ const writesBootstrap = (
 const decidesFlags = (planned: FlagsPlanned): boolean =>
 	planned.way === "asked" || (planned.way === "local" && planned.feed !== undefined);
 
-/** The page's bootstrap script, as planned. */
-async function scriptFor(
+/** What a page is written with: its snapshot, and the experiments it shows a variant of. */
+interface PageDecided {
+	/** `window.__PLOVENT_BOOTSTRAP__`'s value; undefined where nothing is written. */
+	readonly snapshot: PageSnapshot | undefined;
+	/** The experiments split to a variant other than their control, by flag key; empty where none, or the flags were asked. */
+	readonly variants: Readonly<Record<string, string>>;
+}
+
+const NOTHING_DECIDED: PageDecided = { snapshot: undefined, variants: {} };
+
+/** The page's snapshot, as planned: what its bootstrap is written with. */
+async function snapshotFor(
 	planned: FlagsPlanned,
 	visitor: Visitor | undefined,
 	options: WorkerOptions,
 	consent: VisitorConsent | undefined,
 	cf: unknown,
-): Promise<string | undefined> {
+): Promise<PageDecided> {
 	const bootstrap = bootstrapOptionsOf(options);
-	if (!bootstrap) return undefined;
+	if (!bootstrap) return NOTHING_DECIDED;
 	const decided =
 		consent?.required === undefined
 			? {}
 			: { consent: { required: consent.required, country: consent.country } };
 	// A visitor made here is named whatever else is had: the browser takes them up from it.
-	const consentOnly =
-		visitor?.source === "new"
-			? bootstrapScript({ distinctId: visitor.distinctId, isIdentified: false, ...decided })
-			: decided.consent
-				? bootstrapScript(decided)
-				: undefined;
+	const consentOnly: PageDecided = {
+		snapshot:
+			visitor?.source === "new"
+				? { distinctId: visitor.distinctId, isIdentified: false, ...decided }
+				: decided.consent
+					? decided
+					: undefined,
+		variants: {},
+	};
 	if (!visitor || !options.host) return consentOnly;
 	if (planned.way === "local" && planned.feed) {
 		const answered = await localFlags(
@@ -1994,15 +2058,19 @@ async function scriptFor(
 			},
 			{ cf, flagKeys: bootstrap.flagKeys, now: Date.now() },
 		);
-		return bootstrapScript({
-			distinctId: visitor.distinctId,
-			isIdentified: visitor.isIdentified,
-			response: answered.response,
-			// Flags left out for what only `/flags` has (the stored person, a cohort, a stored group):
-			// the page says so, and its browser asks `/flags` behind these, laying its answer over.
-			...(answered.unavailable > 0 ? { partial: true } : {}),
-			...decided,
-		});
+		return {
+			snapshot: {
+				distinctId: visitor.distinctId,
+				isIdentified: visitor.isIdentified,
+				response: answered.response as PageSnapshot["response"],
+				// Flags left out for what only `/flags` has (the stored person, a cohort, a stored
+				// group): the page says so, and its browser asks `/flags` behind these, laying its
+				// answer over.
+				...(answered.unavailable > 0 ? { partial: true } : {}),
+				...decided,
+			},
+			variants: answered.variants,
+		};
 	}
 	if (planned.way !== "asked") return consentOnly;
 	const timeoutMs = bootstrap.timeoutMs ?? 150;
@@ -2021,12 +2089,27 @@ async function scriptFor(
 		flagsPaused.set(projectKey(options), Date.now() + FLAGS_PAUSE_MS);
 		return consentOnly;
 	}
-	return bootstrapScript({
-		distinctId: visitor.distinctId,
-		isIdentified: visitor.isIdentified,
-		response,
-		...decided,
-	});
+	return {
+		snapshot: {
+			distinctId: visitor.distinctId,
+			isIdentified: visitor.isIdentified,
+			response,
+			...decided,
+		},
+		variants: {},
+	};
+}
+
+/** The page's bootstrap script, as planned. */
+async function scriptFor(
+	planned: FlagsPlanned,
+	visitor: Visitor | undefined,
+	options: WorkerOptions,
+	consent: VisitorConsent | undefined,
+	cf: unknown,
+): Promise<string | undefined> {
+	const { snapshot } = await snapshotFor(planned, visitor, options, consent, cf);
+	return snapshot ? bootstrapScript(snapshot) : undefined;
 }
 
 /**
@@ -2185,6 +2268,8 @@ export function withPloventTiming(
 		readonly feedAgeMs?: number | undefined;
 		/** `new` for a first visit's visitor made here. */
 		readonly visitor?: string | undefined;
+		/** A page showing a variant: `hit`, `stored`, or `over cap` (`variantCache`). */
+		readonly variant?: string | undefined;
 	},
 ): Response {
 	if (response.status === 101 || response.webSocket) {
@@ -2198,6 +2283,7 @@ export function withPloventTiming(
 			...(timing.feedAgeMs === undefined
 				? []
 				: [`feed ${Math.round(timing.feedAgeMs / 1000)}s old`]),
+			...(timing.variant ? [`variant ${timing.variant}`] : []),
 		];
 		return withServerTiming(response, [
 			`plovent;dur=${Math.max(0, timing.consentMs).toFixed(1)};desc="${parts.join(", ")}"`,
@@ -2208,15 +2294,132 @@ export function withPloventTiming(
 }
 
 /**
+ * How many pages besides the control's one route's experiments may make
+ * before none of them is kept (`withinVectorCap`): as many variant vectors
+ * as the cache keeps for a route, which every visitor's variants share.
+ */
+export const MAX_VARIANT_PAGES = 16;
+
+/** Where pages showing a variant are kept in the location's cache, below the page's own origin. */
+export const VARIANT_CACHE_PATH = "/__pv";
+
+const base64url = (text: string): string => {
+	let binary = "";
+	for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
+	return btoa(binary).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/u, "");
+};
+
+/**
+ * A page's variants as one key: its experiments shown a variant other than
+ * their control, `key:variant`, sorted, as JSON, base64url. Empty for none:
+ * the control's page.
+ */
+export function variantVector(variants: Readonly<Record<string, string>>): string {
+	const pairs = Object.entries(variants)
+		.map(([key, variant]) => `${key}:${variant}`)
+		.sort();
+	return pairs.length === 0 ? "" : base64url(JSON.stringify(pairs));
+}
+
+/**
+ * Whether a route's experiments make few enough pages for each to be kept:
+ * at most `MAX_VARIANT_PAGES` besides the control's. The route's are those
+ * of `flagKeys`, else every one in the feed, until a build says which flags
+ * each route reads. Past it nothing showing a variant is kept, said once in
+ * words; the pages are rendered for each visitor, and the control's page is
+ * as it was.
+ */
+export function withinVectorCap(feed: LocalFeed, flagKeys?: readonly string[]): boolean {
+	const pages = pagesOf(feed, flagKeys);
+	if (pages - 1 <= MAX_VARIANT_PAGES) return true;
+	warnOnce(
+		`vectors:${feed.project}:${flagKeys?.join(",") ?? ""}`,
+		`Plovent: the running experiments ${flagKeys ? "among bootstrap.flagKeys " : ""}can make a page into ${pages - 1} pages besides the control's, over the ${MAX_VARIANT_PAGES} kept for a route: pages showing a variant are rendered for each visitor and none is kept. Name only a route's flags in bootstrap.flagKeys, or end an experiment.`,
+	);
+	return false;
+}
+
+/** A page showing a variant, as the location's cache keeps it. */
+interface VariantCache {
+	match(): Promise<Response | undefined>;
+	put(response: Response): Promise<void>;
+}
+
+/**
+ * The location's cache for a page showing `vector`'s variants: keyed
+ * `<origin>/__pv/<vector>[@<release>]/<path>?<query>`, so each set of
+ * variants, and each release, is its own entry, and the control's page none.
+ * Undefined where the runtime has no `caches.default`, or the request names
+ * credentials (`Authorization`), whose page no one else is given.
+ */
+function variantCache(
+	request: Request,
+	vector: string,
+	release: Release | undefined,
+): VariantCache | undefined {
+	const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
+	if (!cache || request.headers.has("authorization")) return undefined;
+	const url = new URL(request.url);
+	const named = releaseName(release);
+	const key = new Request(
+		`${url.origin}${VARIANT_CACHE_PATH}/${vector}${named ? `@${encodeURIComponent(named)}` : ""}${url.pathname}${url.search}`,
+	);
+	return {
+		match: async () => {
+			const kept = await cache.match(key).catch(() => undefined);
+			// A copy, its headers the Worker's to add to.
+			return kept ? new Response(kept.body, kept) : undefined;
+		},
+		put: (response) => cache.put(key, response).catch(() => undefined),
+	};
+}
+
+/** Whether a `Vary` names more than the encoding, which one entry by the page's variants cannot hold. */
+const variesBeyondEncoding = (vary: string | null): boolean =>
+	(vary ?? "")
+		.split(",")
+		.map((field) => field.trim().toLowerCase())
+		.some((field) => field !== "" && field !== "accept-encoding");
+
+/**
+ * Whether the handler's page may be kept and given to the next visitor shown
+ * the same variants: a 200 of HTML that sets no cookie, varies by nothing
+ * but its encoding, and says a shared cache may keep it (`public` or
+ * `s-maxage`, and none of `private`, `no-store` or `no-cache`). What the
+ * Worker adds for the visitor (their bootstrap, their identity cookie) is
+ * added after, on the way out, and never kept.
+ */
+export function storable(response: Response): boolean {
+	if (response.status !== 200 || response.webSocket || !isHtml(response)) return false;
+	if (response.headers.has("set-cookie") || variesBeyondEncoding(response.headers.get("vary"))) {
+		return false;
+	}
+	const directives = cacheDirectives(response.headers.get("cache-control") ?? "").map((directive) =>
+		directive.toLowerCase(),
+	);
+	if (directives.some((directive) => /^(?:private|no-store|no-cache)(?:\s*=|$)/u.test(directive))) {
+		return false;
+	}
+	return directives.some((directive) => /^(?:public$|s-maxage\s*=)/u.test(directive));
+}
+
+/**
  * Plovent around a Worker's own handler: the visitor and release set on the
- * request's span, a returning visitor's flags written into their page, and
- * the Ray ID named for recordings. `next` is the handler. Nothing here waits
- * on the deployment but `/flags`, asked only where the local flags feed
- * cannot be read.
+ * request's span, a visitor's flags written into their page (a first
+ * visit's too, where they may be kept), and the Ray ID named for
+ * recordings. `next` is the handler, given the page's variants and snapshot
+ * (`PageContext`): flags decided here from the local feed are decided
+ * before it is called, so it renders with the variants the head is written
+ * with. A page showing a variant is kept in the location's cache by its
+ * variants (`variantCache`) where the handler lets a shared cache keep it,
+ * and the next visitor shown the same variants is served it without the
+ * handler, their own head and cookie added on the way out; the control's
+ * page is the handler's, as it was. Nothing here waits on the deployment
+ * but `/flags`, asked only where the local flags feed cannot be read.
  */
 export async function handle(
 	request: Request,
-	next: () => Promise<Response> | Response,
+	next: (page: PageContext) => Promise<Response> | Response,
 	given: WorkerOptions,
 ): Promise<Response> {
 	const started = Date.now();
@@ -2245,17 +2448,16 @@ export async function handle(
 	} catch {
 		// the page is served whatever happens here
 	}
-	// The page renders while Plovent's step runs.
-	const rendering = (async () => next())();
-	rendering.catch(() => {});
 	let visitor: Visitor | undefined;
-	let flags: Promise<string | undefined> | undefined;
+	let decision: Promise<PageDecided> | undefined;
+	let planned: FlagsPlanned | undefined;
 	let writes = false;
 	let consentMs = 0;
 	let flagsDone: string = "not asked";
 	let feedAgeMs: number | undefined;
 	let decided: VisitorConsent | undefined;
 	let traceId: string | undefined;
+	const settings = bootstrapOptionsOf(options);
 	try {
 		decided = await consent;
 		consentMs = Date.now() - started;
@@ -2266,8 +2468,6 @@ export async function handle(
 				: visitorOf(request, options.projectToken, Date.now(), {
 						cookies: decided ? decided.mayRead : true,
 					});
-		const settings = bootstrapOptionsOf(options);
-		let planned: FlagsPlanned | undefined;
 		// A first visit, where they may be kept on their device: made here, where their flags are
 		// decided here or asked, so their first page is decided as every page after it.
 		if (
@@ -2293,13 +2493,58 @@ export async function handle(
 			flagsDone = planned.way;
 			feedAgeMs = planned.ageMs;
 			writes = writesBootstrap(planned, decided, visitor);
-			// Decided here, or asked while the page renders, not after.
-			flags = scriptFor(planned, visitor, options, decided, (request as { cf?: unknown }).cf).catch(
-				() => undefined,
-			);
+			decision = snapshotFor(
+				planned,
+				visitor,
+				options,
+				decided,
+				(request as { cf?: unknown }).cf,
+			).catch(() => NOTHING_DECIDED);
 		}
 	} catch {
 		// the page is served whatever happens here
+	}
+	// Decided here, from the feed: before the page renders, which is given them, as nothing waits
+	// on the deployment. Asked of `/flags`: while it renders, not after.
+	let variants: Readonly<Record<string, string>> = {};
+	if (decision && flagsDone === "local") variants = (await decision).variants;
+	const vector = variantVector(variants);
+	const context: PageContext = {
+		snapshot: async () => (decision ? (await decision).snapshot : undefined),
+		variants,
+		vector,
+	};
+	// A page showing a variant, kept by its variants where the site lets its pages be shared.
+	let cached: VariantCache | undefined;
+	let cacheDone: string | undefined;
+	try {
+		if (vector && settings && settings.variantCache !== false && planned?.feed) {
+			const within = withinVectorCap(planned.feed, settings.flagKeys);
+			cacheDone = within ? undefined : "over cap";
+			if (within) cached = variantCache(request, vector, options.release);
+		}
+	} catch {
+		// rendered, then
+	}
+	let hit = false;
+	const rendering = (async () => {
+		const kept = cached ? await cached.match() : undefined;
+		if (kept) {
+			hit = true;
+			return kept;
+		}
+		const rendered = await next(context);
+		if (cached && storable(rendered)) {
+			const store = cached;
+			inBackground(store.put(rendered.clone()), given);
+			cacheDone = "stored";
+		}
+		return rendered;
+	})();
+	rendering.catch(() => {});
+	let flags: Promise<string | undefined> | undefined;
+	if (decision) {
+		flags = decision.then(({ snapshot }) => (snapshot ? bootstrapScript(snapshot) : undefined));
 	}
 	const served = await rendering;
 	let response = served;
@@ -2359,11 +2604,13 @@ export async function handle(
 					consent: decided?.decidedBy,
 					feedAgeMs,
 					visitor: made ? "new" : undefined,
+					variant: hit ? "hit" : cacheDone,
 				});
 			}
 		}
-		// Told of the response served, after both: the Ray ID's wraps the bootstrap's body.
-		if (options.derive && served.body && response.body && response.body !== served.body) {
+		// Told of the response served, after both: the Ray ID's wraps the bootstrap's body. A page
+		// kept by its variants is none of the handler's to be told of.
+		if (options.derive && !hit && served.body && response.body && response.body !== served.body) {
 			response = options.derive(served, response);
 		}
 	} catch {

@@ -35,7 +35,9 @@ import {
 	settle,
 	spanAttributes,
 	spanTraceId,
+	storable,
 	type TracingLike,
+	variantVector,
 	visitorOf,
 	type WorkerOptions,
 	WINDOW_ID_HEADER,
@@ -359,6 +361,49 @@ describe("a first visit's visitor, made here", () => {
 		});
 		// Not `Secure` on a plain http page, which would not keep it.
 		expect(firstVisitCookie(made, TOKEN, "http://localhost:8787/")).not.toContain("Secure");
+	});
+});
+
+describe("a page showing a variant, kept by its variants", () => {
+	it("is keyed by its variants, whatever order they come in, and the control's page by none", () => {
+		expect(variantVector({})).toBe("");
+		const one = variantVector({ hero: "bold", pricing: "annual" });
+		expect(one).toBe(variantVector({ pricing: "annual", hero: "bold" }));
+		expect(one).toMatch(/^[A-Za-z0-9_-]+$/u);
+		expect(JSON.parse(Buffer.from(one, "base64url").toString())).toEqual([
+			"hero:bold",
+			"pricing:annual",
+		]);
+		expect(variantVector({ hero: "bold" })).not.toBe(one);
+	});
+
+	it("is kept only where the handler lets a shared cache keep it", () => {
+		const html = (headers: Record<string, string>, status = 200) =>
+			new Response("<html></html>", {
+				status,
+				headers: { "content-type": "text/html; charset=utf-8", ...headers },
+			});
+		expect(storable(html({ "cache-control": "public, max-age=60" }))).toBe(true);
+		expect(storable(html({ "cache-control": "s-maxage=60" }))).toBe(true);
+		expect(storable(html({ "cache-control": "s-maxage=60", vary: "accept-encoding" }))).toBe(true);
+		for (const [what, response] of [
+			["no caching said", html({})],
+			["the browser's own", html({ "cache-control": "max-age=60" })],
+			["private", html({ "cache-control": "private, s-maxage=60" })],
+			["no-store", html({ "cache-control": "public, no-store" })],
+			["no-cache", html({ "cache-control": "s-maxage=60, no-cache" })],
+			["a cookie", html({ "cache-control": "public", "set-cookie": "a=1" })],
+			["a Vary", html({ "cache-control": "public", vary: "Accept-Encoding, Cookie" })],
+			["a 404", html({ "cache-control": "public" }, 404)],
+			[
+				"not a page",
+				new Response("{}", {
+					headers: { "content-type": "application/json", "cache-control": "public" },
+				}),
+			],
+		] as const) {
+			expect(storable(response), what).toBe(false);
+		}
 	});
 });
 

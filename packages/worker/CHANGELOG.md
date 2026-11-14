@@ -27,6 +27,14 @@ The first release.
   response, so their first page shows the variant every page after it does. The browser
   library takes the same visitor up, and its identity cookie replaces the server's copy on the
   page's host.
+- **A page renders with its variants, and is kept by them:** flags decided from the local feed
+  are decided before the handler is called, and `handle` gives it them (`PageContext`: the
+  experiments shown other than their control, their vector, the page's snapshot). A page
+  showing a variant that the handler lets a shared cache keep is kept in the location's cache
+  under its variants and release, and served to the next visitor shown the same without the
+  handler, their own head and cookie added on the way out; the control's page is the
+  handler's, as it was. Past 16 pages besides the control's a route could make, none is kept,
+  said once in words (`bootstrap.variantCache`).
 - **A bot is never shown a variant:** a page whose request says for certain it is a bot's (a
   user agent naming a crawler, an AI agent's fetcher, an automated browser or an HTTP library,
   or Cloudflare's verified bot) has every experiment's control decided from the feed

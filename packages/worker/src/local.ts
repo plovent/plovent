@@ -62,6 +62,53 @@ export interface LocalFlags {
 		readonly evaluatedAt: number;
 	};
 	readonly unavailable: number;
+	/**
+	 * The experiments that split the visitor to a variant other than their
+	 * control, by flag key: the variant's key. A control, a bot's or a held
+	 * out visitor's, a rollout's miss and a holdout are not here: the page
+	 * they are shown is the control's.
+	 */
+	readonly variants: Readonly<Record<string, string>>;
+}
+
+type Rule = LocalFeed["flags"][number]["filters"]["rules"][number];
+type ExperimentRule = Extract<Rule, { rule_type: "experiment" }>;
+
+const experimentRules = (flag: LocalFeed["flags"][number]): ExperimentRule[] =>
+	flag.filters.rules.filter((rule): rule is ExperimentRule => rule.rule_type === "experiment");
+
+/**
+ * An experiment's control, as `/flags` gives it to a visitor it holds out:
+ * a running experiment's baseline (`cookielessExperiments`), else its
+ * variant keyed `control`, else its first.
+ */
+function controlOf(feed: LocalFeed, flagKey: string, experimentId: number): string | undefined {
+	const running = feed.cookielessExperiments[String(experimentId)]?.control;
+	if (running !== undefined) return running;
+	const flag = feed.flags.find((candidate) => candidate.key === flagKey);
+	const rule = flag && experimentRules(flag).find((one) => one.experiment_id === experimentId);
+	return rule?.variants.find((variant) => variant.key === "control")?.key ?? rule?.variants[0]?.key;
+}
+
+/**
+ * How many pages the experiments among `flagKeys` (all of the feed's where
+ * none are named) can make a page into: each active flag with an experiment
+ * that is not paused gives as many as its variants, and the pages are their
+ * product, the control's one of them.
+ */
+export function pagesOf(feed: LocalFeed, flagKeys?: readonly string[]): number {
+	const named = flagKeys ? new Set(flagKeys) : undefined;
+	let pages = 1;
+	for (const flag of feed.flags) {
+		if (!flag.active || (named && !named.has(flag.key))) continue;
+		const keys = new Set(
+			experimentRules(flag)
+				.filter((rule) => !rule.paused)
+				.flatMap((rule) => rule.variants.map((variant) => variant.key)),
+		);
+		if (keys.size > 1) pages *= keys.size;
+	}
+	return pages;
 }
 
 /**
@@ -112,6 +159,14 @@ export async function localFlags(
 		geoipProperties(input.cf as CloudflareLocation | undefined),
 		input.now,
 	);
+	const variants: Record<string, string> = {};
+	for (const [key, result] of answer.flags) {
+		const { outcome } = result;
+		if (outcome.reason !== "experiment_split") continue;
+		if (outcome.variant_key !== controlOf(feed, key, outcome.experiment_id)) {
+			variants[key] = outcome.variant_key;
+		}
+	}
 	return {
 		response: {
 			flags: v3Records(answer.flags),
@@ -120,5 +175,6 @@ export async function localFlags(
 			evaluatedAt: input.now,
 		},
 		unavailable: answer.unavailable.size,
+		variants,
 	};
 }

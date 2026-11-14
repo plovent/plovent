@@ -26,7 +26,7 @@ import {
 	type StoredFlag,
 } from "@plovent/flags";
 import { describe, expect, it } from "vitest";
-import { isBotRequest, localFlags, readLocalFeed, requiredFor } from "./local.ts";
+import { isBotRequest, localFlags, pagesOf, readLocalFeed, requiredFor } from "./local.ts";
 
 const NOW = 1_760_000_000_000;
 const ruleId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -377,6 +377,60 @@ describe("a page's flags, decided from the local flags feed", () => {
 			}
 		}
 		expect(held).toBeGreaterThan(0);
+	});
+
+	it("names the experiments that split a visitor to a variant other than their control, and no other", async () => {
+		const definitions = definitionsOf(flagsFor(3), {
+			"107": { mode: "control", control: "control" },
+			"108": { mode: "control", control: "control" },
+			"109": { mode: "control", control: "control" },
+		});
+		const feed = feedOf(definitions) as NonNullable<ReturnType<typeof feedOf>>;
+		let shown = 0;
+		let control = 0;
+		for (let n = 0; n < 60; n++) {
+			const local = await localFlags(
+				feed,
+				{ distinctId: `v-${n}` },
+				{ cf: { country: "US" }, now: NOW },
+			);
+			const records = local.response.flags as Record<
+				string,
+				{ reason: { code: string }; metadata: { variant_key?: string } }
+			>;
+			const expected: Record<string, string> = {};
+			for (const [flag, record] of Object.entries(records)) {
+				if (record.reason.code !== "experiment_split") continue;
+				if (record.metadata.variant_key === "control") {
+					control++;
+					continue;
+				}
+				expected[flag] = record.metadata.variant_key as string;
+			}
+			expect(local.variants, `v-${n}`).toEqual(expected);
+			shown += Object.keys(expected).length;
+			// A bot is shown every control: no variant.
+			const bot = await localFlags(feed, { distinctId: `v-${n}`, bot: true }, { now: NOW });
+			expect(bot.variants).toEqual({});
+		}
+		expect(shown).toBeGreaterThan(0);
+		expect(control).toBeGreaterThan(0);
+	});
+
+	it("counts the pages a route's experiments can make, paused and inactive ones aside", () => {
+		const flags = flagsFor(3);
+		const feed = feedOf(definitionsOf(flags)) as NonNullable<ReturnType<typeof feedOf>>;
+		const arms = (key: string) => {
+			const flag = flags.find((one) => one.key === key);
+			const rule = flag?.filters.rules[0] as { paused: boolean; variants: unknown[] };
+			return rule.paused ? 1 : rule.variants.length;
+		};
+		const all = arms("experiment-7") * arms("experiment-8") * arms("experiment-9");
+		expect(pagesOf(feed)).toBe(all);
+		expect(pagesOf(feed, ["experiment-7", "rollout-1"])).toBe(arms("experiment-7"));
+		expect(pagesOf(feed, ["rollout-1"])).toBe(1);
+		const off = { ...feed, flags: feed.flags.map((flag) => ({ ...flag, active: false })) };
+		expect(pagesOf(off)).toBe(1);
 	});
 
 	it("reads a page's request as a bot's only where it says so for certain", () => {

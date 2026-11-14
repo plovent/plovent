@@ -6,6 +6,7 @@
  */
 
 import { identityCookieName, serializeIdentityCookie } from "@plovent/browser/cookie";
+import { localFeed, type StoredFlag } from "@plovent/flags";
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import {
@@ -13,9 +14,11 @@ import {
 	forgetConsentRequirements,
 	handle,
 	injectBootstrap,
+	type PageContext,
 	projectConfig,
 	proxyCapture,
 	settle,
+	variantVector,
 	visitorOf,
 } from "../src/index.ts";
 
@@ -442,6 +445,282 @@ describe("a first visit, decided at the edge", () => {
 		});
 		expect(response.headers.get("set-cookie")).toBeNull();
 		expect(askedFor).toEqual([]);
+	});
+});
+
+describe("a page showing a variant, and the cache it is kept in", () => {
+	/** An experiment on every visitor, its arms weighted so that each one sees `shown`. */
+	const experiment = (
+		id: number,
+		key: string,
+		shown: string,
+		arms = ["control", "bold"],
+	): StoredFlag => ({
+		id,
+		key,
+		name: "",
+		active: true,
+		deleted: false,
+		version: 1,
+		evaluation_runtime: "all",
+		evaluation_contexts: [],
+		created_at: 0,
+		updated_at: 0,
+		created_by: "admin",
+		filters: {
+			version: 2,
+			return_type: "string",
+			default_value: null,
+			rules: [
+				{
+					id: `00000000-0000-4000-8000-${String(id).padStart(12, "0")}`,
+					rule_type: "experiment",
+					targeting: { properties: [] },
+					experiment_id: 100 + id,
+					paused: false,
+					rollout_percentage: 100,
+					on_rollout_miss: "return_default",
+					assignment_algorithm: "sha1_60_v1",
+					seed: `seed-${id}`,
+					variants: arms.map((arm) => ({ key: arm, weight: arm === shown ? 100 : 0, value: arm })),
+				},
+			],
+		},
+	});
+	/** A deployment whose local flags feed has `flags`, through a token. */
+	const deployment = async (name: string, flags: StoredFlag[]) => {
+		const feed = localFeed(
+			{
+				flags,
+				groupTypes: {},
+				cookielessExperiments: Object.fromEntries(
+					flags.map((flag) => [
+						String(100 + flag.id),
+						{ mode: "control" as const, control: "control" },
+					]),
+				),
+			},
+			{
+				id: name,
+				timezone: "UTC",
+				weekStart: "sunday",
+				consent: { required: ["DE"], unknown_country: true },
+			},
+		);
+		const options = {
+			projectToken: TOKEN,
+			host: `https://${name}.plovent.example.com`,
+			servedPages: false,
+			consent: false as const,
+			flagsToken: "phx_local",
+			fetch: async (input: RequestInfo | URL) => {
+				const url = new URL(input instanceof Request ? input.url : input.toString());
+				if (url.pathname === "/v0/flags/local") return Response.json(feed);
+				return Response.json({ hasFeatureFlags: true });
+			},
+		};
+		// The feed, had behind an earlier page: never waited for.
+		await (await handle(navigation({ cookie }), () => page(), options)).text();
+		await settle();
+		return options;
+	};
+	/** A site's handler that renders the page as it is told, and counts the times it is asked. */
+	const site = (cacheControl = "public, s-maxage=60", more: Record<string, string> = {}) => {
+		const seen: PageContext[] = [];
+		return {
+			seen,
+			handler: (context: PageContext) => {
+				seen.push(context);
+				const shown = Object.entries(context.variants)
+					.map(([key, variant]) => `${key}=${variant}`)
+					.join(" ");
+				return page({ "cache-control": cacheControl })
+					.text()
+					.then(
+						(html) =>
+							new Response(
+								html.replace("<body>", `<body><main>${shown || "control"} #${seen.length}</main>`),
+								{
+									headers: {
+										"content-type": "text/html; charset=utf-8",
+										"cache-control": cacheControl,
+										...more,
+									},
+								},
+							),
+					);
+			},
+		};
+	};
+	const visitor = (id: string) =>
+		`${identityCookieName(TOKEN)}=${encodeURIComponent(serializeIdentityCookie({ distinctId: id, isIdentified: false }))}`;
+	const at = (path: string, headers: Record<string, string> = {}) =>
+		new Request(`https://site.example.com${path}`, {
+			headers: { accept: "text/html", "cf-ray": RAY, ...headers },
+		});
+
+	it("renders the page with the variants its head is written with, before it renders", async () => {
+		const options = await deployment("vv-context", [experiment(1, "hero", "bold")]);
+		const { seen, handler } = site("private");
+		const response = await handle(at("/context", { cookie: visitor("ada") }), handler, options);
+		const html = await response.text();
+		expect(seen[0]?.variants).toEqual({ hero: "bold" });
+		expect(seen[0]?.vector).toBe(variantVector({ hero: "bold" }));
+		expect(html).toContain("<main>hero=bold #1</main>");
+		// The same snapshot the head is written with.
+		const snapshot = await seen[0]?.snapshot();
+		expect(snapshot?.distinctId).toBe("ada");
+		expect(html).toContain(`window.__PLOVENT_BOOTSTRAP__=${JSON.stringify(snapshot)}`.slice(0, 60));
+		// A bot is shown the control: no variants, the handler's own page.
+		const bot = await handle(
+			at("/context", {
+				"user-agent": "Googlebot/2.1 (+http://www.google.com/bot.html)",
+				cookie: visitor("ada"),
+			}),
+			handler,
+			options,
+		);
+		expect(seen[1]?.variants).toEqual({});
+		expect(seen[1]?.vector).toBe("");
+		expect(await bot.text()).toContain("<main>control #2</main>");
+	});
+
+	it("keeps a page showing a variant by its variants, and gives it to the next visitor with their own head", async () => {
+		const options = await deployment("vv-cache", [experiment(1, "hero", "bold")]);
+		const { seen, handler } = site();
+		const first = await handle(at("/pricing", { cookie: visitor("ada") }), handler, options);
+		expect(await first.text()).toContain("<main>hero=bold #1</main>");
+		expect(first.headers.get("server-timing")).toContain("variant stored");
+		await settle();
+		const second = await handle(at("/pricing", { cookie: visitor("grace") }), handler, options);
+		const html = await second.text();
+		// Kept: the handler is not asked again, and the head is the second visitor's.
+		expect(seen).toHaveLength(1);
+		expect(html).toContain("<main>hero=bold #1</main>");
+		expect(html).toContain('window.__PLOVENT_BOOTSTRAP__={"distinctId":"grace"');
+		expect(html).not.toContain('"distinctId":"ada"');
+		expect(second.headers.get("server-timing")).toContain("variant hit");
+		expect(second.headers.get("cache-control")).toBe("private");
+		// Another path, and another query, are pages of their own.
+		await (
+			await handle(at("/pricing?plan=team", { cookie: visitor("grace") }), handler, options)
+		).text();
+		expect(seen).toHaveLength(2);
+		await settle();
+	});
+
+	it("keeps no first visitor's cookie with the page, and gives each their own", async () => {
+		const options = { ...(await deployment("vv-first", [experiment(1, "hero", "bold")])) };
+		const { seen, handler } = site();
+		const first = await handle(at("/landing"), handler, options);
+		const ada = first.headers.get("set-cookie");
+		expect(ada).toContain(identityCookieName(TOKEN));
+		await first.text();
+		await settle();
+		const second = await handle(at("/landing"), handler, options);
+		expect(seen).toHaveLength(1);
+		expect(second.headers.get("server-timing")).toContain("variant hit");
+		const grace = second.headers.get("set-cookie");
+		expect(grace).toContain(identityCookieName(TOKEN));
+		expect(grace).not.toBe(ada);
+		expect(await second.text()).toContain(
+			`"distinctId":"${decodeURIComponent((grace ?? "").split(";")[0]?.split("=")[1] ?? "").replace(/^\{"d":"|"\}$/gu, "")}"`,
+		);
+	});
+
+	it("leaves the control's page as the handler serves it, and keeps nothing the handler keeps private", async () => {
+		const options = await deployment("vv-control", [experiment(1, "hero", "control")]);
+		const shared = site();
+		for (let n = 0; n < 2; n++) {
+			const response = await handle(
+				at("/home", { cookie: visitor("ada") }),
+				shared.handler,
+				options,
+			);
+			expect(response.headers.get("server-timing")).not.toContain("variant");
+			await response.text();
+			await settle();
+		}
+		expect(shared.seen).toHaveLength(2);
+		expect(shared.seen[0]?.vector).toBe("");
+		const variant = await deployment("vv-private", [experiment(1, "hero", "bold")]);
+		const cases: Array<[string, string, Record<string, string>, Record<string, string>]> = [
+			["private", "private, max-age=60", {}, {}],
+			["no-cache", "public, no-cache", {}, {}],
+			["no-store", "s-maxage=60, no-store", {}, {}],
+			["the browser's own", "max-age=60", {}, {}],
+			["a cookie", "public, s-maxage=60", { "set-cookie": "session=1; Path=/" }, {}],
+			["a Vary", "public, s-maxage=60", { vary: "Accept-Encoding, Cookie" }, {}],
+			["credentials", "public, s-maxage=60", {}, { authorization: "Basic YTpi" }],
+		];
+		for (const [what, cacheControl, more, asked] of cases) {
+			const own = site(cacheControl, more);
+			for (let n = 0; n < 2; n++) {
+				const response = await handle(
+					at(`/account-${what.replaceAll(" ", "-")}`, { cookie: visitor("ada"), ...asked }),
+					own.handler,
+					variant,
+				);
+				await response.text();
+				await settle();
+			}
+			expect(own.seen, what).toHaveLength(2);
+		}
+		// A Vary of the encoding alone is kept.
+		const encoded = site("public, s-maxage=60", { vary: "Accept-Encoding" });
+		for (let n = 0; n < 2; n++) {
+			await (
+				await handle(at("/encoded", { cookie: visitor("ada") }), encoded.handler, variant)
+			).text();
+			await settle();
+		}
+		expect(encoded.seen).toHaveLength(1);
+		// Each release keeps its own: a deploy is never served the page of the one before.
+		const released = site();
+		for (const version of ["1.0.0", "1.0.0", "1.0.1"]) {
+			await (
+				await handle(at("/released", { cookie: visitor("ada") }), released.handler, {
+					...variant,
+					release: { name: "shop", version },
+				})
+			).text();
+			await settle();
+		}
+		expect(released.seen).toHaveLength(2);
+	});
+
+	it("keeps none where a route's experiments make more pages than the cap, and says so", async () => {
+		const many = [1, 2, 3, 4, 5].map((id) => experiment(id, `test-${id}`, "bold"));
+		const options = await deployment("vv-cap", many);
+		const { seen, handler } = site();
+		for (let n = 0; n < 2; n++) {
+			const response = await handle(at("/many", { cookie: visitor("ada") }), handler, options);
+			expect(response.headers.get("server-timing")).toContain("variant over cap");
+			await response.text();
+			await settle();
+		}
+		expect(seen).toHaveLength(2);
+		expect(Object.keys(seen[0]?.variants ?? {})).toHaveLength(5);
+		// Four experiments of two arms are 15 pages besides the control's: within it.
+		const four = await deployment("vv-cap-4", many.slice(0, 4));
+		const kept = site();
+		for (let n = 0; n < 2; n++) {
+			const response = await handle(at("/four", { cookie: visitor("ada") }), kept.handler, four);
+			await response.text();
+			await settle();
+		}
+		expect(kept.seen).toHaveLength(1);
+		// And naming a route's flags counts only those.
+		const named = site();
+		for (let n = 0; n < 2; n++) {
+			const response = await handle(at("/named", { cookie: visitor("ada") }), named.handler, {
+				...options,
+				bootstrap: { flagKeys: ["test-1", "test-2"] },
+			});
+			await response.text();
+			await settle();
+		}
+		expect(named.seen).toHaveLength(1);
 	});
 });
 

@@ -12165,6 +12165,22 @@ variant in the first response.
   The page is private whatever the site says of its cache, as no one else
   may be given the id. `Server-Timing` says `visitor new`.
   `bootstrap: { firstVisit: false }` leaves first visits to the browser.
+- **A page showing a variant, kept by its variants.** Flags decided from
+  the local feed are decided before the site's handler renders the page,
+  and handed to it: the experiments split to a variant other than their
+  control, and their vector, `key:variant` sorted, as JSON, base64url.
+  Where the handler lets a shared cache keep the page (a 200 of HTML,
+  `public` or `s-maxage`, not `private`, `no-store` or `no-cache`, no
+  `Set-Cookie`, a `Vary` of the encoding at most), the Worker keeps it in
+  the location's cache under `<origin>/__pv/<vector>[@<release>]/<path>`,
+  and serves the next visitor shown the same variants from it, the
+  visitor's own bootstrap and cookie added on the way out, never kept. The
+  control's page is never kept there: it is the handler's, cached as it
+  was. A route's running experiments may make at most 16 pages besides the
+  control's (the product of their variants); past it none is kept, and the
+  Worker says so in words. A route's experiments are those the Worker is
+  told (`bootstrap.flagKeys`), else all of them, until a build manifest
+  names each route's (B1, A3).
 
 **Cookieless events: PostHog's cookieless mode, at ingest.** On every
 capture path (`/e/`, `/batch/`, `/i/v0/e/`, `/i/v0/ai/batch/`, the OTLP AI

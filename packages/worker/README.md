@@ -361,6 +361,48 @@ flicker (`bootstrap.firstVisit`, on by default):
 
 `bootstrap: { firstVisit: false }` leaves first visits to the browser.
 
+## A page showing a variant
+
+Where a page's flags are decided here, from the local feed, they are decided
+before the handler is called, and `handle` gives it them (`PageContext`), so
+the page renders with the variants its head is written with:
+
+```ts
+handle(request, (page) => app.fetch(request, env, { ...ctx, plovent: page }), options);
+// page.variants: { "hero-test": "bold" }, the experiments shown other than their control
+// page.vector:   those, as one key; "" for the control's page
+// page.snapshot(): what the head is written with, `window.__PLOVENT_BOOTSTRAP__`
+```
+
+Flags asked of `/flags` (no local feed) are had while the page renders, and
+give it no variants: it renders the control's, and the browser shows the
+variant.
+
+**Kept by its variants** (`bootstrap.variantCache`, on by default). A page
+showing a variant whose handler lets a shared cache keep it (`storable`: a
+200 of HTML, `public` or `s-maxage`, none of `private`, `no-store` or
+`no-cache`, no `Set-Cookie`, a `Vary` of the encoding at most) is kept in
+the location's cache (`caches.default`) under
+`<origin>/__pv/<vector>[@<release>]/<path>?<query>`, and the next visitor
+shown the same variants is served it without the handler. The vector is the
+experiments shown other than their control, `key:variant`, sorted, as JSON,
+base64url (`variantVector`), as Vercel's precompute and Contentful's
+rewrites key a variant's page by the variants in its path. What is the
+visitor's own, their bootstrap and a first visit's identity cookie, is added
+on the way out, and never kept. Each release keeps its own, so a deploy is
+not served the page of the one before. A request with `Authorization` is
+never served from it. `Server-Timing` says `variant hit` or `variant
+stored`.
+
+- **The control's page is the handler's**, as it was: never kept here,
+  whatever caches it before.
+- **At most 16 pages besides the control's a route** (`MAX_VARIANT_PAGES`):
+  where a route's running experiments could make more (the product of
+  their variants, less the control's), none is kept, said once in words,
+  and `Server-Timing` says `variant over cap`. A route's experiments are
+  those of `bootstrap.flagKeys`, else every one in the feed, until a build
+  says which flags each route reads.
+
 ## Page views without the browser library
 
 `pageviews` records page views on the site's own server, each a cookieless
@@ -459,7 +501,7 @@ replay reads them. `serverTiming: false` turns both off.
 | `projectToken` | The project's public token: whose cookie to read, and whose flags |
 | `host` | The deployment's origin. Without it, no flags are written into pages |
 | `release` | A version, or `{ name, version, commit }`, set on the span |
-| `bootstrap` | `false`, or `{ timeoutMs, flagKeys, cache, firstVisit }`. Default on where `host` is set. `cache: "keep"` leaves a written page's caching headers as they were; by default it is marked `private`. `firstVisit: false` leaves a first visit to the browser rather than give them an id here |
+| `bootstrap` | `false`, or `{ timeoutMs, flagKeys, cache, firstVisit, variantCache }`. Default on where `host` is set. `cache: "keep"` leaves a written page's caching headers as they were; by default it is marked `private`. `firstVisit: false` leaves a first visit to the browser rather than give them an id here. `variantCache: false` renders every page showing a variant rather than keep one the handler lets be shared |
 | `serverTiming` | `false` names no Ray ID |
 | `tracing` | `cloudflare:workers`' `tracing`, read from the runtime by default; `null` sets nothing |
 | `fetch` | The `fetch` flags and consent are asked with: `binding`'s, else the global one, by default |
