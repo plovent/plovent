@@ -8183,7 +8183,48 @@ export const ExperimentExposuresAnswer = v.object({
 						}),
 					),
 					v.description(
-						"Pearson's chi-square test of the exposures against the split, from 100 exposures: PostHog's interface warns below 0.001",
+						"Pearson's chi-square test of the exposures against the split, from 100 exposures: PostHog's interface warns below 0.001. Where variants were cut (§5.45), each `split_periods` stretch's against its live variants' shares, each variant expected its share of each stretch summed",
+					),
+				),
+				split_periods: v.optional(
+					v.pipe(
+						v.array(
+							v.object({
+								from: v.pipe(
+									v.nullable(v.string()),
+									v.description("Its start, as ISO 8601, included; null for the run's"),
+								),
+								to: v.pipe(
+									v.nullable(v.string()),
+									v.description("Its end, as ISO 8601, not included; null for none"),
+								),
+								variants: v.pipe(
+									v.array(v.string()),
+									v.description("The variants live through it: none of them cut"),
+								),
+								exposures: v.pipe(
+									v.record(v.string(), v.number()),
+									v.description(
+										"Each live variant's exposed, of those who first came to the flag in it",
+									),
+								),
+								draws: v.pipe(
+									v.record(v.string(), v.number()),
+									v.description(
+										"The same as draws, which the check counts: `exposures` where nothing is sampled",
+									),
+								),
+								left_out: v.pipe(
+									v.number(),
+									v.description(
+										"Those who first came in it while their variant was cut, shown it only after a restore: none of the check",
+									),
+								),
+							}),
+						),
+						v.description(
+							"Plovent's, where variants were cut (§5.45): the run's stretches between each cut and restore, each exposed one in the stretch they first came to the flag in, whatever they were shown, as the split's checks read them",
+						),
 					),
 				),
 				bias_risk: v.pipe(

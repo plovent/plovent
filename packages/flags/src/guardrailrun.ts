@@ -101,6 +101,31 @@ export async function runGuardrailCheck(
 			results.push({ ...named, verdict: "failed", detail: pointError(thrown).detail });
 		}
 	}
+	// A variant ever cut: its split from its exposures' stretches between cuts and restores.
+	const split = plan.split;
+	if (plan.srm && split !== undefined) {
+		const named = { name: "Sample ratio", kind: "srm" as const, id: null };
+		exposed = undefined;
+		const index = plan.asks.length;
+		const admitted = await steps.do(`admit ${index}`, QUICK, () =>
+			admitPoint(store, kit, split, false, now),
+		);
+		if (!admitted.admitted) {
+			results.push({ ...named, verdict: "failed", detail: admitted.detail });
+		} else {
+			try {
+				const outcome = await steps.do(`ask ${index}`, ASK, () => askPoint(kit, split));
+				await settlePoint(steps, store, `settle ${index}`, admitted, outcome.read);
+				if ("refused" in outcome) {
+					results.push({ ...named, verdict: "failed", detail: outcome.refused.detail });
+				} else {
+					exposed = outcome.answer;
+				}
+			} catch (thrown) {
+				results.push({ ...named, verdict: "failed", detail: pointError(thrown).detail });
+			}
+		}
+	}
 	// Its split, from what its exposures give: a mismatch pauses it, never cuts.
 	if (plan.srm && exposed !== undefined) {
 		results.push(judgeSplit(exposed, plan.srm, plan.min_exposures));

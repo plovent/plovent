@@ -37,10 +37,13 @@ import {
 	sampleMean,
 	sampleRatioMismatch,
 	sequentialSampleRatioMismatch,
+	type SplitStratum,
 	sequentialHalfwidth,
 	sequentialPValue,
 	sequentialRho,
 	StatisticError,
+	stratifiedSampleRatioMismatch,
+	stratifiedSequentialSampleRatioMismatch,
 	standardErrorOf,
 	varianceOf,
 	welchDegreesOfFreedom,
@@ -793,5 +796,68 @@ describe("the sequential sample ratio mismatch (Plovent's, Lindon and Malek 2022
 		);
 		expect(Object.keys(srm?.expected ?? {})).toEqual(["control", "test"]);
 		expect(srm?.p_value).toBe(1);
+	});
+});
+
+describe("the split's checks of a run whose variants were cut and restored (Plovent's, API.md §5.45)", () => {
+	const thirds = { a: 1, b: 1, c: 1 };
+	const halves = { a: 1, c: 1 };
+	// Two days of all three, five with b cut, two after its restore: each stretch as its split gives.
+	const sound: SplitStratum[] = [
+		{ observed: { a: 100, b: 100, c: 100 }, percentages: thirds },
+		{ observed: { a: 250, c: 250 }, percentages: halves },
+		{ observed: { a: 100, b: 100, c: 100 }, percentages: thirds },
+	];
+	const totals = { a: 450, b: 200, c: 450 };
+
+	it("finds a variant restored after a long cut as expected, where its share of the whole run finds it short", () => {
+		expect(stratifiedSampleRatioMismatch(sound)).toEqual({
+			expected: { a: 450, b: 200, c: 450 },
+			p_value: 1,
+		});
+		expect(stratifiedSequentialSampleRatioMismatch(sound)?.p_value).toBe(1);
+		// The whole run against the whole split: b gained no one for five days, and looks broken.
+		expect(sampleRatioMismatch(totals, thirds)?.p_value).toBeLessThan(1e-10);
+		expect(sequentialSampleRatioMismatch(totals, thirds)?.p_value).toBeLessThan(1e-10);
+	});
+
+	it("still finds a split broken after the restore", () => {
+		const short = [
+			...sound.slice(0, 2),
+			{ observed: { a: 300, b: 150, c: 300 }, percentages: thirds },
+		];
+		expect(stratifiedSampleRatioMismatch(short)?.p_value).toBeLessThan(1e-6);
+		expect(stratifiedSequentialSampleRatioMismatch(short)?.p_value).toBeLessThan(0.001);
+	});
+
+	it("multiplies each stretch's Bayes factor: its p-value is theirs multiplied", () => {
+		const even = { control: 50, test: 50 };
+		const one = { observed: { control: 60, test: 40 }, percentages: even };
+		const two = { observed: { control: 600, test: 400 }, percentages: even };
+		expect(stratifiedSequentialSampleRatioMismatch([one, two])?.p_value).toBeCloseTo(
+			0.627354007616292 * 1.2920449424898257e-7,
+			17,
+		);
+		// A stretch with one variant live draws nothing uncertain, and changes nothing.
+		const alone = { observed: { control: 900 }, percentages: { control: 50 } };
+		expect(stratifiedSequentialSampleRatioMismatch([one, alone])).toEqual({
+			expected: { control: 950, test: 50 },
+			p_value: expect.closeTo(0.627354007616292, 10),
+		});
+	});
+
+	it("is the unstratified check itself, to the bit, of one stretch", () => {
+		const observed = { control: 5_230, test: 4_790, other: 5_011 };
+		const percentages = { control: 34, test: 33, other: 33 };
+		const drawn = { control: 1_046, test: 958, other: 1_002 };
+		expect(stratifiedSampleRatioMismatch([{ observed, percentages, drawn }])).toEqual(
+			sampleRatioMismatch(observed, percentages, drawn),
+		);
+		expect(stratifiedSequentialSampleRatioMismatch([{ observed, percentages }])).toEqual(
+			sequentialSampleRatioMismatch(observed, percentages),
+		);
+		expect(
+			stratifiedSampleRatioMismatch([{ observed: { a: 40, c: 40 }, percentages: halves }]),
+		).toBeNull();
 	});
 });

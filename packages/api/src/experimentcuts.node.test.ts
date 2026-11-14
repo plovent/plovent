@@ -158,6 +158,39 @@ describe.skipIf(!hasDuckDb())("a cut variant's results, through the API", () => 
 		expect((answer.results as Json).cut_variants).toEqual([
 			{ key: "b", window_ended_at: CUT_AT, window_resumed_at: RESTORED_AT },
 		]);
+		// Its exposures by stretch between the cut and the restore, each one in the stretch they first
+		// came to the flag in: b2, shown b while cut by an edge still serving it, came then, and is
+		// none of the split's check, though exposed to b after the restore.
+		const exposed = await p.call("GET", `/v0/experiments/${made.id}/results?exposures=true`);
+		expect(exposed.status, JSON.stringify(exposed.body)).toBe(200);
+		const split = (((exposed.body.exposures as Json).answer as Json).results as Json).split_periods;
+		expect(split).toEqual([
+			{
+				from: null,
+				to: CUT_AT,
+				variants: ["control", "b", "c"],
+				exposures: { control: 1, b: 1, c: 1 },
+				draws: { control: 1, b: 1, c: 1 },
+				left_out: 0,
+			},
+			{
+				from: CUT_AT,
+				to: RESTORED_AT,
+				variants: ["control", "c"],
+				exposures: { control: 0, c: 0 },
+				draws: { control: 0, c: 0 },
+				left_out: 1,
+			},
+			{
+				from: RESTORED_AT,
+				to: null,
+				variants: ["control", "b", "c"],
+				exposures: { control: 0, b: 0, c: 0 },
+				draws: { control: 0, b: 0, c: 0 },
+				left_out: 0,
+			},
+		]);
+
 		// Its points keep their question's fingerprint: a cut drops only the days from it on.
 		expect((await p.get(made.id)).metrics[0]?.fingerprint).toBe(fingerprint);
 
@@ -188,5 +221,87 @@ describe.skipIf(!hasDuckDb())("a cut variant's results, through the API", () => 
 		});
 		expect(backwards.status).toBe(400);
 		expect(backwards.body.attr).toBe("cut_variants[0].restored_at");
+	});
+
+	it("checks the split of a run with a variant cut and restored by stretch, each one where they first came", async () => {
+		// 34, 33 and 33 a stretch of each live variant, as the split gives: before b's cut, while it
+		// is cut (b's people shown the control, 20 of them back after the restore, exposed to b
+		// then), and after its restore; and the same with b short from the restore.
+		const at = (day: string, i: number) =>
+			new Date(Date.parse(`2020-01-${day}T01:00:00Z`) + i * 60_000).toISOString();
+		const stretch = (day: string, counts: Record<string, number>, tag: string): Made[] =>
+			Object.entries(counts).flatMap(([variant, n]) =>
+				Array.from({ length: n }, (_, i) => call(`${tag}-${variant}-${i}`, variant, at(day, i))),
+			);
+		const shown = { $feature_flag_reason_code: "arm_cut" };
+		const back: Made[] = Array.from({ length: 20 }, (_, i) => [
+			call(`back-${i}`, "control", at("12", i), shown),
+			call(`back-${i}`, "b", at("13", 200 + i)),
+		]).flat();
+		// m first came on the 10th outside the rollout, and was exposed after the restore: of the first.
+		const missed = [
+			call("m", "false", at("10", 50), { $feature_flag_reason_code: "rollout_miss" }),
+			call("m", "control", at("13", 300)),
+		];
+		const run = (after: Record<string, number>): Made[] => [
+			...missed,
+			...stretch("10", { control: 34, b: 33, c: 33 }, "s0"),
+			...stretch("12", { control: 34, c: 33 }, "s1"),
+			...back,
+			...stretch("13", after, "s2"),
+		];
+		const asked = async (events: Made[]) => {
+			const { engine, done } = madeEngine(events);
+			cleanups.push(done);
+			const p = project({
+				now: "2020-01-10T00:00:00Z",
+				options: {
+					engine,
+					cache: new MemoryQueryCache(),
+					build: { catalog: LOCAL_CATALOG, dialect: "duckdb" },
+				},
+			});
+			const made = await p.create({
+				name: "Pricing page",
+				feature_flag_key: FLAG,
+				variants: [
+					{ key: "control", rollout_percentage: 34 },
+					{ key: "b", rollout_percentage: 33 },
+					{ key: "c", rollout_percentage: 33 },
+				],
+			});
+			expect((await p.action(made.id, "launch")).status).toBe(200);
+			p.clock.now = Date.parse("2020-01-15T00:00:00Z");
+			const answer = await p.call("POST", "/v0/query", {
+				kind: "experiment_exposures",
+				flag: FLAG,
+				window: { from: "2020-01-10T00:00:00Z", to: "2020-01-15T00:00:00Z" },
+				cut_variants: [{ key: "b", at: CUT_AT, restored_at: RESTORED_AT }],
+			});
+			expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+			return answer.body.results as Json;
+		};
+
+		const sound = await asked(run({ control: 34, b: 33, c: 33 }));
+		// The whole run: b 66 and its 20 back, short of its third for the day it was cut.
+		expect(sound.total_exposures).toEqual({ control: 103, b: 86, c: 99 });
+		expect((sound.split_periods as Json[]).map((one) => [one.exposures, one.left_out])).toEqual([
+			[{ control: 35, b: 33, c: 33 }, 0],
+			[{ control: 34, c: 33 }, 20],
+			[{ control: 34, b: 33, c: 33 }, 0],
+		]);
+		const srm = sound.sample_ratio_mismatch as {
+			expected: Record<string, number>;
+			p_value: number;
+		};
+		// Each variant expected its share of each stretch it was live in.
+		expect(srm.expected.b).toBeCloseTo(0.33 * 101 + 0.33 * 100, 10);
+		expect(srm.p_value).toBeGreaterThan(0.9);
+		expect(
+			((sound.bots as Json).sample_ratio_mismatch_with_bots as { p_value: number }).p_value,
+		).toBe(srm.p_value);
+
+		const short = await asked(run({ control: 34, b: 3, c: 33 }));
+		expect((short.sample_ratio_mismatch as { p_value: number }).p_value).toBeLessThan(0.01);
 	});
 });

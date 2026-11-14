@@ -4876,7 +4876,28 @@ listed, 0 where none was; `sample_ratio_mismatch_with_bots` the same check
 of the totals with them in, as they were exposed. A mismatch with the bots
 in and none without is bots split unevenly, which leaving them out
 corrects; none with them and one without says the leaving out was uneven,
-a reason to read the results with care. Asked with `cookieless`, or reading a saved experiment's rule
+a reason to read the results with care.
+
+Where a variant was cut (`cut_variants`, §5.45), Plovent's: the run is
+split into stretches at every cut and restore, `split_periods: [{"from",
+"to", "variants", "exposures", "draws", "left_out"}]`, `variants` those
+live through it, and each exposed one is of the stretch they first came to
+the flag in, by any call of it, whatever they were shown and whyever (the
+control in a cut variant's place, a rollout's miss), not of the one they
+were first exposed in. Each stretch splits those who came in it by its live
+variants' shares alone, so the check is of each against its own, each
+variant expected its share of every stretch it was live in, summed
+(`sample_ratio_mismatch`, and `sample_ratio_mismatch_with_bots` the same
+way): a variant restored after a long cut is expected short by as many as
+the cut stretch gave the rest, not found short of its whole-run share.
+Pearson's statistic of the summed counts is then at most the chi-square it
+is read against (the stretches' covariance is the pooled multinomial's less
+a positive semi-definite part), so the check keeps its level. Those who
+came while their variant was cut and were exposed to it after the restore
+(`left_out`) came when the rest of that stretch did, shown the control; as
+the variant was not live then, they are none of the check, as counting them
+on their exposure would find it over its share after the restore. `draws` is
+`exposures` as draws (§3.10). Asked with `cookieless`, or reading a saved experiment's rule
 without it, which takes that experiment's own: `control` leaves the visit
 days it held out of the timeseries and the split's check,
 `cookieless.held_out` counting them; `visit_days` counts them. Either says
@@ -11996,7 +12017,19 @@ the variant that breached.
     Dirichlet of 100 a variant centred on the split), at p < 0.001, once its
     variants have `min_exposures` each on average. A mismatch pauses it,
     never cuts or rolls back: a broken split says the assignment is wrong,
-    not that a variant is (`srm`, on unless set).
+    not that a variant is (`srm`, on unless set). Once a variant has been
+    cut, the split is read from its `experiment_exposures` question (§5.18),
+    asked at every check, by stretch between cuts and restores, each against
+    its live variants' shares, and the stretches' Bayes factors multiplied:
+    each one counted is a draw whose shares under a sound split are fixed by
+    the stretch they first came in, before their variant is drawn, so the
+    product is a nonnegative martingale however the stretches interleave,
+    and stays valid at every check. A variant a person restored is then not
+    found short for the stretch it gained no one, where the whole run's
+    totals against the whole split paused nearly every sound run within
+    days of its restore; a split broken after the restore still pauses it.
+    Where that question is not answered, the check says so and judges
+    nothing of the split.
   - **Two severities**: a guardrail of a variant's is `rollback`: the
     variant is cut, its share shown the control unsplit (`arm_cut`, below),
     and the run watched on; where it is the last test variant left, as in an
@@ -12021,8 +12054,10 @@ the variant that breached.
     verdict's `variants` say `cut` with
     when and why, its decision is of the rest, a cut variant is waited on for
     nothing, and every test variant cut keeps the control. The exposures'
-    split check leaves a cut variant out, the rest keeping their shares to
-    each other (`sample_ratio_mismatch`), as no one new reaches it.
+    split check reads the run by stretch between cuts and restores, a cut
+    variant left out of those it was cut through, the rest keeping their
+    shares to each other there (`split_periods`, §5.18), as no one new
+    reaches it while it is cut.
   - **Overridden by a person**: a cut variant goes out again only by a
     person's `restore`, its window starting again then, the span it was cut
     left out of its results, and its guardrails judging it again on that, a

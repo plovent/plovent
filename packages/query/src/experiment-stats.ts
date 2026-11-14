@@ -686,26 +686,86 @@ export function sampleRatioMismatch(
 	percentages: Readonly<Record<string, number>>,
 	drawn: Readonly<Record<string, number>> = observed,
 ): SampleRatioMismatch | null {
+	return stratifiedSampleRatioMismatch([{ observed, percentages, drawn }]);
+}
+
+/**
+ * Plovent's: a stretch of a run in which the same variants were live, and
+ * what it counted (API.md §5.45). Whoever first came to the flag in it is
+ * its, and is split by its live variants' shares, `percentages`, a variant
+ * with none not live; one whose variant was not live then is none of it.
+ */
+export interface SplitStratum {
+	/** Each live variant's exposed, of those who first came in the stretch. */
+	observed: Readonly<Record<string, number>>;
+	/** Its live variants' shares; a variant with none was not live. */
+	percentages: Readonly<Record<string, number>>;
+	/** Of a sampled project, `observed` as draws (`sampleRatioMismatch`'s). */
+	drawn?: Readonly<Record<string, number>>;
+}
+
+/** A stretch's live variants, in its shares' order, and each one's share of them, to 1. */
+function sharesOf(percentages: Readonly<Record<string, number>>) {
 	const keys = Object.keys(percentages).filter((key) => (percentages[key] ?? 0) > 0);
-	if (keys.length < 2) return null;
-	const totalPercentage = keys.reduce((sum, key) => sum + (percentages[key] ?? 0), 0);
-	const expectedOf = (counts: Readonly<Record<string, number>>) => {
-		const total = keys.reduce((sum, key) => sum + (counts[key] ?? 0), 0);
-		return keys.map((key) => ((percentages[key] ?? 0) / totalPercentage) * total);
-	};
-	const counts = keys.map((key) => drawn[key] ?? 0);
-	const total = counts.reduce((sum, count) => sum + count, 0);
-	if (total < SRM_MINIMUM_SAMPLE_SIZE) return null;
-	const expected = expectedOf(drawn);
-	let chiSquare = 0;
-	for (const [i, count] of counts.entries()) {
-		const e = expected[i] as number;
-		chiSquare += (count - e) ** 2 / e;
+	const total = keys.reduce((sum, key) => sum + (percentages[key] ?? 0), 0);
+	return { keys, share: (key: string) => (percentages[key] ?? 0) / total };
+}
+
+/**
+ * Pearson's test of the split, `sampleRatioMismatch`'s, of a run whose live
+ * variants changed (a variant cut, then restored): each variant's expected
+ * is its share of each stretch's counted, summed over the stretches, and its
+ * observed theirs summed, so a variant cut for a while is expected to be
+ * short by as many as its stretch gave the rest. One stretch is
+ * `sampleRatioMismatch` itself, to the bit.
+ *
+ * Under a sound split each stretch's counts are a multinomial of its own
+ * shares, and the sum's covariance is the pooled multinomial's less
+ * Σ nₖ (pₖ − p̄)(pₖ − p̄)ᵀ, which is positive semi-definite: the statistic,
+ * the pooled multinomial's quadratic form, is then at most the chi-square
+ * it is read against, so the test keeps its level, conservative by as much
+ * as the stretches' splits differ. Null below 100 counted, or with fewer
+ * than two variants expected any.
+ */
+export function stratifiedSampleRatioMismatch(
+	strata: readonly SplitStratum[],
+): SampleRatioMismatch | null {
+	const keys: string[] = [];
+	const expected = new Map<string, number>();
+	const shown = new Map<string, number>();
+	const counted = new Map<string, number>();
+	let total = 0;
+	for (const stratum of strata) {
+		const { keys: live, share } = sharesOf(stratum.percentages);
+		const drawn = stratum.drawn ?? stratum.observed;
+		const of = (counts: Readonly<Record<string, number>>) =>
+			live.reduce((sum, key) => sum + (counts[key] ?? 0), 0);
+		const drawnTotal = of(drawn);
+		const observedTotal = drawn === stratum.observed ? drawnTotal : of(stratum.observed);
+		total += drawnTotal;
+		for (const key of live) {
+			if (!expected.has(key)) {
+				keys.push(key);
+				expected.set(key, 0);
+				shown.set(key, 0);
+				counted.set(key, 0);
+			}
+			expected.set(key, (expected.get(key) as number) + share(key) * drawnTotal);
+			shown.set(key, (shown.get(key) as number) + share(key) * observedTotal);
+			counted.set(key, (counted.get(key) as number) + (drawn[key] ?? 0));
+		}
 	}
-	const shown = drawn === observed ? expected : expectedOf(observed);
+	// A variant live only in stretches no one came in is expected none: none of the test.
+	const tested = keys.filter((key) => (expected.get(key) as number) > 0);
+	if (tested.length < 2 || total < SRM_MINIMUM_SAMPLE_SIZE) return null;
+	let chiSquare = 0;
+	for (const key of tested) {
+		const e = expected.get(key) as number;
+		chiSquare += ((counted.get(key) as number) - e) ** 2 / e;
+	}
 	return {
-		expected: Object.fromEntries(keys.map((key, i) => [key, shown[i] as number])),
-		p_value: chiSquareSf(chiSquare, keys.length - 1),
+		expected: Object.fromEntries(tested.map((key) => [key, shown.get(key) as number])),
+		p_value: chiSquareSf(chiSquare, tested.length - 1),
 	};
 }
 
@@ -733,24 +793,63 @@ export function sequentialSampleRatioMismatch(
 	percentages: Readonly<Record<string, number>>,
 	concentration = SEQUENTIAL_SRM_CONCENTRATION,
 ): { expected: Record<string, number>; p_value: number } | null {
-	const keys = Object.keys(percentages).filter((key) => (percentages[key] ?? 0) > 0);
-	if (keys.length < 2) return null;
-	const totalPercentage = keys.reduce((sum, key) => sum + (percentages[key] ?? 0), 0);
-	const shares = keys.map((key) => (percentages[key] ?? 0) / totalPercentage);
-	// Counts are whole units; a sampled project's draws, rounded.
-	const n = keys.map((key) => Math.max(0, Math.round(counts[key] ?? 0)));
-	const total = n.reduce((sum, count) => sum + count, 0);
-	if (total < SRM_MINIMUM_SAMPLE_SIZE) return null;
-	const prior = shares.map((share) => share * concentration * keys.length);
-	const priorTotal = prior.reduce((sum, one) => sum + one, 0);
-	// ln BF = ln B(prior + n) − ln B(prior) − Σ nᵢ ln pᵢ, B the multivariate beta.
-	let logFactor = logGamma(priorTotal) - logGamma(priorTotal + total);
-	for (const [i, count] of n.entries()) {
-		const a = prior[i] as number;
-		logFactor += logGamma(a + count) - logGamma(a) - count * Math.log(shares[i] as number);
+	return stratifiedSequentialSampleRatioMismatch(
+		[{ observed: counts, percentages }],
+		concentration,
+	);
+}
+
+/**
+ * Plovent's: `sequentialSampleRatioMismatch` of a run whose live variants
+ * changed, each stretch (`SplitStratum`, its `drawn` or else `observed`, in
+ * whole units) its own Dirichlet-multinomial against its own shares, the
+ * Bayes factors multiplied. Each one counted is a draw whose shares under a
+ * sound split are fixed before it is drawn, by the stretch they first came
+ * in, which their variant does not decide; a draw multiplies the product by
+ * its stretch's mixture's chance of it over its shares' chance, whose
+ * expectation under the split is 1, however the stretches' draws
+ * interleave, a stretch's late ones included. So the product is a
+ * nonnegative martingale under the split, and Ville's inequality holds of
+ * it as of one stretch's: p = 1/BF falls under α at some check with chance
+ * at most α. A stretch with one live variant draws nothing uncertain and
+ * leaves the product as it was. One stretch is
+ * `sequentialSampleRatioMismatch` itself, to the bit; null below 100
+ * counted, or with fewer than two variants live in any stretch.
+ */
+export function stratifiedSequentialSampleRatioMismatch(
+	strata: readonly SplitStratum[],
+	concentration = SEQUENTIAL_SRM_CONCENTRATION,
+): { expected: Record<string, number>; p_value: number } | null {
+	const expected = new Map<string, number>();
+	let total = 0;
+	let logFactor = 0;
+	let tested = false;
+	for (const stratum of strata) {
+		const { keys, share } = sharesOf(stratum.percentages);
+		const shares = keys.map(share);
+		const counts = stratum.drawn ?? stratum.observed;
+		// Counts are whole units; a sampled project's draws, rounded.
+		const n = keys.map((key) => Math.max(0, Math.round(counts[key] ?? 0)));
+		const counted = n.reduce((sum, count) => sum + count, 0);
+		total += counted;
+		for (const [i, key] of keys.entries()) {
+			expected.set(key, (expected.get(key) ?? 0) + (shares[i] as number) * counted);
+		}
+		if (keys.length < 2) continue;
+		tested = true;
+		const prior = shares.map((one) => one * concentration * keys.length);
+		const priorTotal = prior.reduce((sum, one) => sum + one, 0);
+		// ln BF = ln B(prior + n) − ln B(prior) − Σ nᵢ ln pᵢ, B the multivariate beta.
+		let own = logGamma(priorTotal) - logGamma(priorTotal + counted);
+		for (const [i, count] of n.entries()) {
+			const a = prior[i] as number;
+			own += logGamma(a + count) - logGamma(a) - count * Math.log(shares[i] as number);
+		}
+		logFactor += own;
 	}
+	if (!tested || total < SRM_MINIMUM_SAMPLE_SIZE) return null;
 	return {
-		expected: Object.fromEntries(keys.map((key, i) => [key, (shares[i] as number) * total])),
+		expected: Object.fromEntries(expected),
 		p_value: logFactor <= 0 ? 1 : Math.min(1, Math.exp(-logFactor)),
 	};
 }

@@ -368,10 +368,64 @@ export interface CutSpan {
 }
 
 /** The cuts a scope reads: each of its variants' with a span; none of an estimate's one arm. */
-function cutsOf(scope: ExperimentScope): Array<[string, readonly CutSpan[]]> {
+function cutsOf(
+	scope: Pick<ExperimentScope, "arms" | "cut" | "everyone">,
+): Array<[string, readonly CutSpan[]]> {
 	if (!scope.cut || scope.everyone !== undefined) return [];
 	const keys = new Set(scope.arms.map((arm) => arm.key));
 	return Object.entries(scope.cut).filter(([key, spans]) => keys.has(key) && spans.length > 0);
+}
+
+/**
+ * A stretch of a run in which the same variants were live, between its
+ * variants' cuts and restores (API.md §5.45): from `from`, included, to `to`,
+ * not, null for none, so the first starts with the run and the last never
+ * ends.
+ */
+export interface CutPeriod {
+	from: Date | null;
+	to: Date | null;
+	/** The variants none of whose spans it is in, in the scope's order. */
+	live: string[];
+}
+
+/**
+ * The stretches a scope's cuts make of its run, split at every cut and
+ * restore: one, every variant live, where nothing was cut. Whoever first
+ * came to the flag in one is split by its live variants' shares alone, as a
+ * cut variant's people are shown the control unsplit: the split's check is
+ * of each stretch's against its own (`stratifiedSampleRatioMismatch`).
+ */
+export function cutPeriods(scope: Pick<ExperimentScope, "arms" | "cut" | "everyone">): CutPeriod[] {
+	const cuts = cutsOf(scope);
+	const instants = [
+		...new Set(
+			cuts.flatMap(([, spans]) =>
+				spans.flatMap((span) => [span.from.getTime(), ...(span.to ? [span.to.getTime()] : [])]),
+			),
+		),
+	].sort((a, b) => a - b);
+	const bounds = [null, ...instants, null];
+	return bounds.slice(0, -1).map((start, i) => {
+		const end = bounds[i + 1] ?? null;
+		const live = scope.arms
+			.map((arm) => arm.key)
+			.filter((key) => {
+				const spans = cuts.find(([cut]) => cut === key)?.[1] ?? [];
+				// Spans begin and end at the bounds: a stretch is in one whole, or not at all.
+				return !spans.some(
+					(span) =>
+						start !== null &&
+						span.from.getTime() <= start &&
+						(span.to === null || start < span.to.getTime()),
+				);
+			});
+		return {
+			from: start === null ? null : new Date(start),
+			to: end === null ? null : new Date(end),
+			live,
+		};
+	});
 }
 
 /** Whether `time` is in one of the spans. */
@@ -791,8 +845,48 @@ function missedSql(scope: ExperimentScope, b: Built): string {
 	return `(${reason} IN (${reasons}) OR ${code} IN (${reasons}) OR${described})`;
 }
 
-/** An events row that is an exposure, in [from, to]. */
-function exposureSql(scope: ExperimentScope, b: Built, reading: Reading): string {
+/**
+ * Whether a flag call split whoever it was made for: no reason, description
+ * or code — the contract's own property, where a client sends it beside a
+ * description — that says it was not.
+ */
+function splitSql(scope: ExperimentScope, b: Built): string {
+	const { dialect } = b;
+	const reason = `coalesce(${dialect.jsonText("e.properties", literal("$feature_flag_reason"))}, '')`;
+	const code = `coalesce(${dialect.jsonText("e.properties", literal("$feature_flag_reason_code"))}, '')`;
+	// A rollout's misses, where they are an arm, are exposures too.
+	const misses = scope.rollout_misses !== undefined;
+	const missed = missesOf(scope);
+	const notSplit = NOT_SPLIT_REASONS.filter((one) => !(misses && missed.reasons.includes(one)));
+	const descriptions = NOT_SPLIT_DESCRIPTIONS.filter(
+		(pattern) => !(misses && missed.descriptions.includes(pattern)),
+	);
+	const split = (reasons: readonly string[], patterns: readonly string[]) =>
+		[
+			`${reason} NOT IN (${reasons.map(literal).join(", ")})`,
+			...patterns.map((pattern) => `${reason} NOT LIKE ${literal(pattern)}`),
+			`${code} NOT IN (${reasons.map(literal).join(", ")})`,
+		].join(" AND ");
+	if (scope.cookieless === "control") {
+		// A cookieless visitor the experiment held in its control is of the cookieless segment,
+		// counted as held out; a stable visitor so answered, carried over, is no exposure.
+		const held = split(
+			notSplit.filter((one) => !HELD_REASONS.includes(one)),
+			descriptions.filter((pattern) => pattern !== HELD_DESCRIPTION),
+		);
+		return `((${cookielessSql(b)} AND ${held}) OR (NOT (${cookielessSql(b)}) AND ${split(notSplit, descriptions)}))`;
+	}
+	return split(notSplit, descriptions);
+}
+
+/**
+ * An events row that is an exposure, in [from, to]. `arrival`: one that
+ * says when its one first came to the flag (`arrivalsCte`): of a flag's
+ * calls, any, whyever made and whatever answered, the control shown in a cut
+ * variant's place too; of a custom exposure, any of its variants', a cut
+ * one's in its spans too.
+ */
+function exposureSql(scope: ExperimentScope, b: Built, reading: Reading, arrival = false): string {
 	reading.columns.add("properties");
 	const { dialect } = b;
 	const parts = [
@@ -804,48 +898,20 @@ function exposureSql(scope: ExperimentScope, b: Built, reading: Reading): string
 		reading.columns.add("person_key");
 		parts.push(someone("e"));
 	}
-	if (scope.everyone !== undefined && flagCalls(scope)) {
+	const calls = flagCalls(scope);
+	if (scope.everyone !== undefined && calls) {
 		// Every call of the flag, whatever it answered and whyever: eligible traffic, unsplit.
 		parts.push(`e.event = ${literal(scope.exposure?.event ?? "$feature_flag_called")}`);
 		parts.push(
 			`${dialect.jsonText("e.properties", literal("$feature_flag"))} = ${literal(scope.flag)}`,
 		);
 		if (scope.exposure?.filters) parts.push(reading.filter(scope.exposure.filters));
-	} else if (flagCalls(scope)) {
+	} else if (calls) {
 		parts.push(`e.event = ${literal(scope.exposure?.event ?? "$feature_flag_called")}`);
 		parts.push(
 			`${dialect.jsonText("e.properties", literal("$feature_flag"))} = ${literal(scope.flag)}`,
 		);
-		const reason = `coalesce(${dialect.jsonText("e.properties", literal("$feature_flag_reason"))}, '')`;
-		const code = `coalesce(${dialect.jsonText("e.properties", literal("$feature_flag_reason_code"))}, '')`;
-		// A rollout's misses, where they are an arm, are exposures too.
-		const misses = scope.rollout_misses !== undefined;
-		const missed = missesOf(scope);
-		const notSplit = NOT_SPLIT_REASONS.filter((one) => !(misses && missed.reasons.includes(one)));
-		const descriptions = NOT_SPLIT_DESCRIPTIONS.filter(
-			(pattern) => !(misses && missed.descriptions.includes(pattern)),
-		);
-		// Split: no reason, description or code — the contract's own property, where a
-		// client sends it beside a description — that says the flag was not split.
-		const split = (reasons: readonly string[], patterns: readonly string[]) =>
-			[
-				`${reason} NOT IN (${reasons.map(literal).join(", ")})`,
-				...patterns.map((pattern) => `${reason} NOT LIKE ${literal(pattern)}`),
-				`${code} NOT IN (${reasons.map(literal).join(", ")})`,
-			].join(" AND ");
-		if (scope.cookieless === "control") {
-			// A cookieless visitor the experiment held in its control is of the cookieless segment,
-			// counted as held out; a stable visitor so answered, carried over, is no exposure.
-			const held = split(
-				notSplit.filter((one) => !HELD_REASONS.includes(one)),
-				descriptions.filter((pattern) => pattern !== HELD_DESCRIPTION),
-			);
-			parts.push(
-				`((${cookielessSql(b)} AND ${held}) OR (NOT (${cookielessSql(b)}) AND ${split(notSplit, descriptions)}))`,
-			);
-		} else {
-			parts.push(split(notSplit, descriptions));
-		}
+		if (!arrival) parts.push(splitSql(scope, b));
 		// A call naming another experiment, of another rule of the flag, is that one's.
 		if (scope.experiment_id !== undefined) {
 			parts.push(
@@ -857,11 +923,11 @@ function exposureSql(scope: ExperimentScope, b: Built, reading: Reading): string
 		parts.push(reading.spec(scope.exposure));
 	}
 	if (scope.tests) parts.push(reading.filter(scope.tests));
-	if (scope.everyone === undefined)
+	if (scope.everyone === undefined && !(arrival && calls))
 		parts.push(`${armSql(scope, b)} IN (${scope.arms.map((arm) => literal(arm.key)).join(", ")})`);
 	if (scope.group !== undefined) parts.push(`${entityOf(scope, b, reading)} IS NOT NULL`);
 	// No one is exposed to a variant while it is cut: whoever it would have reached was shown the control.
-	const cut = cutSql(scope, armSql(scope, b), "e.timestamp");
+	const cut = arrival ? "" : cutSql(scope, armSql(scope, b), "e.timestamp");
 	if (cut) parts.push(cut);
 	return parts.join("\n      AND ");
 }
@@ -1881,11 +1947,37 @@ export function readExperimentRows(
 }
 
 /**
+ * `split_arrivals`: when each one first came to the flag, `first_called`,
+ * whatever they were shown and whyever: a cut variant's people, shown the
+ * control, came when they did, as the rest did, though none is exposed then;
+ * an exposure of theirs after the restore is no later coming. Each exposed
+ * one's stretch (`cutPeriods`) is the one they first came in.
+ */
+function arrivalsCte(scope: ExperimentScope, b: Built): { cte: string; scans: Scan[] } {
+	const reading = new Reading(b, [scope.exposure?.filters, scope.tests]);
+	const entity = entityOf(scope, b, reading);
+	const where = exposureSql(scope, b, reading, true);
+	const window = exposureWindow(scope);
+	return {
+		cte: `split_arrivals AS (
+    SELECT ${entity} AS entity_id, min(e.timestamp) AS first_called
+    FROM ${reading.from()}
+    WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
+      AND ${where}
+    GROUP BY ${entity}
+)`,
+		scans: reading.scans(window, exposureNames(scope), [scope.exposure?.filters, scope.tests]),
+	};
+}
+
+/**
  * The exposures chart's rows: each exposed one on the day of their first
  * exposure, by variant; the day as its start's epoch seconds, which each
  * engine renders as text in a zone of its own. And by `bot`, 1 for those
  * whose first exposure was bot-marked, whom no result counts: the split's
- * check is asked of both (API.md §5.18).
+ * check is asked of both (API.md §5.18). Where variants were cut, by
+ * `period` too, the index in `cutPeriods` of the stretch each first came to
+ * the flag in (`arrivalsCte`), which the split's check reads apart.
  */
 export function experimentExposuresQuery(
 	scope: ExperimentScope,
@@ -1897,17 +1989,45 @@ export function experimentExposuresQuery(
 	const day = b.dialect.periodStart("day", "first_exposure_time", zone, "sunday");
 	// Each segment's own, where cookieless visitors are counted apart.
 	const segment = scope.cookieless ? `, ${COOKIELESS_SEGMENT}` : "";
-	return planOf(
-		[
-			exposures.cte,
-			`first_exposures AS (SELECT entity_id, variant${segment}, weight, bot, ${day} AS day FROM exposures_seen)`,
-		],
-		`SELECT CAST(date_part('epoch', day) AS BIGINT) AS day, variant${segment}, bot, sum(weight) AS exposed_count, ${WEIGHT_SQUARES}
+	const periods = cutPeriods(scope);
+	if (periods.length === 1) {
+		return planOf(
+			[
+				exposures.cte,
+				`first_exposures AS (SELECT entity_id, variant${segment}, weight, bot, ${day} AS day FROM exposures_seen)`,
+			],
+			`SELECT CAST(date_part('epoch', day) AS BIGINT) AS day, variant${segment}, bot, sum(weight) AS exposed_count, ${WEIGHT_SQUARES}
 FROM first_exposures
 WHERE variant IS NOT NULL AND variant <> ''
 GROUP BY day, variant${segment}, bot
 ORDER BY day, variant${segment}, bot`,
-		exposures.scans,
+			exposures.scans,
+			b,
+		);
+	}
+	const arrivals = arrivalsCte(scope, b);
+	const came = "coalesce(a.first_called, x.first_exposure_time)";
+	const period = `CASE ${periods
+		.slice(0, -1)
+		.map((one, i) => `WHEN ${came} < ${timestamp(one.to as Date)} THEN ${i}`)
+		.join(" ")} ELSE ${periods.length - 1} END`;
+	return planOf(
+		[
+			exposures.cte,
+			arrivals.cte,
+			`first_exposures AS (
+    SELECT x.entity_id, x.variant${carry(scope.cookieless ? [COOKIELESS_SEGMENT] : [], "x.")}, x.weight, x.bot,
+        ${b.dialect.periodStart("day", "x.first_exposure_time", zone, "sunday")} AS day, ${period} AS period
+    FROM exposures_seen x
+    LEFT JOIN split_arrivals a ON a.entity_id = x.entity_id
+)`,
+		],
+		`SELECT CAST(date_part('epoch', day) AS BIGINT) AS day, variant${segment}, bot, period, sum(weight) AS exposed_count, ${WEIGHT_SQUARES}
+FROM first_exposures
+WHERE variant IS NOT NULL AND variant <> ''
+GROUP BY day, variant${segment}, bot, period
+ORDER BY day, variant${segment}, bot, period`,
+		[...exposures.scans, ...arrivals.scans],
 		b,
 	);
 }

@@ -119,7 +119,14 @@ export function resolvedMetrics(
 export interface Arms {
 	experiment_id: number | null;
 	keys: string[];
+	/** The split as people are given variants now: a cut variant's share none (`withoutCut`). */
 	weights: number[];
+	/**
+	 * The split as launched, a cut variant's share kept: what the questions
+	 * ask, whose split's check reads each stretch between cuts and restores
+	 * against its live variants' shares (API.md §5.45).
+	 */
+	split: number[];
 	group: number | null;
 }
 
@@ -131,20 +138,19 @@ export function armsOf(experiment: StoredExperiment, flag: StoredFlag | undefine
 			experiment_id: null,
 			keys: shares.map((share) => share.key),
 			weights: shares.map((share) => share.rollout_percentage),
+			split: shares.map((share) => share.rollout_percentage),
 			group: experiment.aggregation_group_type_index,
 		};
 	}
 	const snapshot = isLaunched(experiment) ? experiment.snapshot : null;
 	if (snapshot) {
 		const keys = snapshot.variants.map((variant) => variant.key);
+		const split = snapshot.variants.map((variant) => variant.weight);
 		return {
 			experiment_id: snapshot.experiment_id,
 			keys,
-			weights: withoutCut(
-				keys,
-				snapshot.variants.map((variant) => variant.weight),
-				cutVariantsOf(experiment),
-			),
+			weights: withoutCut(keys, split, cutVariantsOf(experiment)),
+			split,
 			group: snapshot.aggregation_group_type_index,
 		};
 	}
@@ -154,15 +160,17 @@ export function armsOf(experiment: StoredExperiment, flag: StoredFlag | undefine
 		experiment_id: rule.experiment_id,
 		keys: rule.variants.map((variant) => variant.key),
 		weights: rule.variants.map((variant) => variant.weight),
+		split: rule.variants.map((variant) => variant.weight),
 		group: flag.filters.aggregation_group_type_index ?? null,
 	};
 }
 
 /**
- * The split a run's exposures are checked against, its guardrails' cut
- * variants left out (API.md §5.45): a cut one gains no one from its cut, so
- * its share is none, and the rest keep theirs to each other, to 100. Those
- * exposed to it before stay its own; only the check of the split leaves it out.
+ * The split people are given variants by now, its guardrails' cut variants
+ * left out (API.md §5.45): a cut one gains no one from its cut, so its share
+ * is none, and the rest keep theirs to each other, to 100. What a running
+ * estimate projects by; the split's check reads the split as launched, each
+ * stretch between cuts and restores against its own live variants.
  */
 export function withoutCut(
 	keys: readonly string[],
@@ -197,7 +205,8 @@ export function experimentQuestion(
 		...(experiment.external ? { external: true } : {}),
 		...(arms.experiment_id === null ? {} : { experiment_id: arms.experiment_id }),
 		variants: arms.keys,
-		weights: arms.weights,
+		// As launched: the split's check reads each stretch between cuts and restores apart.
+		weights: arms.split,
 		...(arms.group === null ? {} : { aggregation_group_type_index: arms.group }),
 		...(experiment.excluded_variants && experiment.excluded_variants.length > 0
 			? { excluded_variants: experiment.excluded_variants }

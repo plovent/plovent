@@ -419,4 +419,125 @@ describe("an experiment's whole run", () => {
 			status: "stopped",
 		});
 	});
+
+	it("checks the split of a run whose cut variant a person restored by stretch, so the restore pauses nothing a broken split still would", async () => {
+		const p = setup();
+		const id = await threeArms(p);
+		p.later(15 * MINUTE);
+		await p.check(
+			p.kitOf((question) =>
+				exceptionsAsked(question)
+					? answer(600, [
+							{ key: "b", delta: 0.05, significant: true },
+							{ key: "c", delta: 0 },
+						])
+					: answer(600, [{ key: "b" }, { key: "c" }]),
+			),
+		);
+		const cutAt = ((await p.call("GET", `/v0/experiments/${id}`)).body.cut_variants as Json[])[0]
+			?.at as string;
+		expect(cutAt).toEqual(expect.any(String));
+		// Its exposures by stretch, as the deployment answers them; the exceptions' totals b short.
+		const totals = () =>
+			answer(8_500, [
+				{ key: "b", n: 1_350 },
+				{ key: "c", n: 8_250 },
+			]);
+		const before = {
+			from: null,
+			to: cutAt,
+			variants: ["control", "b", "c"],
+			draws: { control: 340, b: 330, c: 330 },
+		};
+		const kitOf = (periods: () => Json[]) =>
+			p.kitOf((question) =>
+				question.kind === "experiment_exposures"
+					? { kind: "experiment_exposures", results: { split_periods: periods() } }
+					: totals(),
+			);
+		const srmOf = async () =>
+			(
+				((await p.call("GET", `/v0/experiments/${id}/guardrails`)).body.watch as Json)
+					.last_check as {
+					guardrails: Json[];
+				}
+			).guardrails.find((one) => one.kind === "srm");
+
+		// While b is cut: its exposures asked by stretch, against the split as launched.
+		p.later(15 * MINUTE);
+		const cut = kitOf(() => [
+			before,
+			{ from: cutAt, to: null, variants: ["control", "c"], draws: { control: 1_020, c: 990 } },
+		]);
+		await p.check(cut);
+		expect(cut.asked.find((question) => question.kind === "experiment_exposures")).toMatchObject({
+			flag: "pricing-page",
+			weights: [34, 33, 33],
+			cut_variants: [{ key: "b", at: new Date(cutAt).toISOString(), restored_at: null }],
+		});
+		expect(await srmOf()).toMatchObject({
+			verdict: "clear",
+			exposures: { control: 1_360, b: 330, c: 1_320 },
+		});
+
+		// A week on, a person restores b, and a day after that the run is checked.
+		p.later(7 * 24 * 60 * MINUTE);
+		const restored = await p.call("POST", `/v0/experiments/${id}/guardrails`, { restore: ["b"] });
+		expect(restored.status, JSON.stringify(restored.body)).toBe(200);
+		const restoredAt = (
+			(await p.call("GET", `/v0/experiments/${id}`)).body.cut_variants as Json[]
+		)[0]?.restored_at as string;
+		p.later(24 * 60 * MINUTE);
+		const kitWith = (after: Record<string, number>) =>
+			kitOf(() => [
+				before,
+				{
+					from: cutAt,
+					to: restoredAt,
+					variants: ["control", "c"],
+					draws: { control: 7_140, c: 6_930 },
+				},
+				{ from: restoredAt, to: null, variants: ["control", "b", "c"], draws: after },
+			]);
+		// Its exposures unanswered: the split unjudged, never judged by the exceptions' totals instead.
+		const unanswered = p.kitOf((question) => {
+			if (question.kind === "experiment_exposures") throw new Error("the engine is down");
+			return totals();
+		});
+		await p.check(unanswered);
+		expect((await p.call("GET", `/v0/experiments/${id}`)).body.status).toBe("running");
+		expect(await srmOf()).toMatchObject({ verdict: "failed" });
+		p.later(15 * MINUTE);
+		const sound = kitWith({ control: 1_020, b: 1_020, c: 990 });
+		await p.check(sound);
+		// Its exposures asked by stretch, as its own results ask them: the split as launched, its cut.
+		const split = sound.asked.find((question) => question.kind === "experiment_exposures");
+		expect(split).toMatchObject({
+			flag: "pricing-page",
+			weights: [34, 33, 33],
+			cut_variants: [
+				{
+					key: "b",
+					at: new Date(cutAt).toISOString(),
+					restored_at: new Date(restoredAt).toISOString(),
+				},
+			],
+		});
+		expect(split?.metric).toBeUndefined();
+		expect((await p.call("GET", `/v0/experiments/${id}`)).body.status).toBe("running");
+		expect(await srmOf()).toMatchObject({
+			verdict: "clear",
+			exposures: { control: 8_500, b: 1_350, c: 8_250 },
+		});
+
+		// Then b reaches a fifth where it should reach a third: paused, as a broken split is.
+		p.later(15 * MINUTE);
+		const broken = kitWith({ control: 3_400, b: 2_000, c: 3_300 });
+		await p.check(broken);
+		expect((await p.call("GET", `/v0/experiments/${id}`)).body.status).toBe("paused");
+		expect(broken.emitted[0]?.properties).toMatchObject({
+			action: "paused",
+			guardrail_kind: "srm",
+		});
+	});
 });

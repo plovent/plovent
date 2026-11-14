@@ -34,8 +34,9 @@ import {
 	calculatorMetricType,
 	detectableShift,
 	effectiveSamples,
-	sequentialSampleRatioMismatch,
+	type SplitStratum,
 	type Shift,
+	stratifiedSequentialSampleRatioMismatch,
 } from "@plovent/query";
 import type { ActivityEntry, ActivityNote, ActivityScope } from "./activity.ts";
 import type { ExperimentRead } from "./experimentdesk.ts";
@@ -443,10 +444,18 @@ export interface GuardrailPlan {
 	/** An experiment's variants its guardrails cut already: judged no more. */
 	cut?: string[];
 	/**
-	 * Its split, the cut variants left out (`withoutCut`), to check the
-	 * exposures against for a sample ratio mismatch; absent where it is not checked.
+	 * Its split as launched, to check the exposures against for a sample
+	 * ratio mismatch; absent where it is not checked.
 	 */
 	srm?: Record<string, number>;
+	/**
+	 * Where its guardrails ever cut a variant: its `experiment_exposures`
+	 * question, whose answer's stretches between cuts and restores the split
+	 * is checked by, each against its live variants (API.md §5.45), where
+	 * the exceptions' totals would find a restored variant short for the
+	 * stretch it gained no one. Asked at every check, as the split is.
+	 */
+	split?: Json;
 	/** A whole run's soak after a ship: only its alerts are read, and a breach is told, nothing put back. */
 	soak?: boolean;
 }
@@ -886,12 +895,16 @@ export function judgeAlert(id: string, alert: AlertState | null, since: number):
 
 /**
  * A run's split checked (API.md §5.45): each variant's exposed, as the
- * answer counts them in draws, against its share, its guardrails' cut
- * variants left out, by the always-valid multinomial test
- * (`sequentialSampleRatioMismatch`), which may be read at every check. Under
- * `SRM_THRESHOLD` is a breach that pauses the experiment, never one that
- * cuts or rolls back: a broken split says the assignment is wrong, not that a
- * variant is.
+ * answer counts them in draws, against its share, by the always-valid
+ * multinomial test (`sequentialSampleRatioMismatch`), which may be read at
+ * every check. Where a variant was ever cut the answer is the exposures'
+ * (`GuardrailPlan.split`), by stretch between cuts and restores, each
+ * checked against its live variants' shares and the Bayes factors
+ * multiplied (`stratifiedSequentialSampleRatioMismatch`), so a restored
+ * variant is not found short for the stretch it gained no one, and the test
+ * stays valid at every check. Under `SRM_THRESHOLD` is a breach that pauses
+ * the experiment, never one that cuts or rolls back: a broken split says the
+ * assignment is wrong, not that a variant is.
  */
 export function judgeSplit(
 	answer: unknown,
@@ -906,15 +919,43 @@ export function judgeSplit(
 		alpha: SRM_THRESHOLD,
 	};
 	const results = (answer as { results?: unknown } | null)?.results as
-		| { baseline?: VariantNumbers; variant_results?: VariantNumbers[] }
+		| {
+				baseline?: VariantNumbers;
+				variant_results?: VariantNumbers[];
+				split_periods?: Array<{ variants?: string[]; draws?: Record<string, number> }>;
+		  }
 		| null
 		| undefined;
-	const sides = [results?.baseline, ...(results?.variant_results ?? [])].filter(
-		(side): side is VariantNumbers => side !== undefined && (shares[side.key] ?? 0) > 0,
-	);
-	const exposures = Object.fromEntries(sides.map((side) => [side.key, Math.round(drawnOf(side))]));
+	let strata: SplitStratum[];
+	if (Array.isArray(results?.split_periods)) {
+		// The exposures', by stretch: each against the shares of the variants live through it.
+		strata = results.split_periods.map((period) => {
+			const live = (period.variants ?? []).filter((key) => (shares[key] ?? 0) > 0);
+			return {
+				observed: Object.fromEntries(
+					live.map((key) => [key, Math.round(period.draws?.[key] ?? 0)]),
+				),
+				percentages: Object.fromEntries(live.map((key) => [key, shares[key] as number])),
+			};
+		});
+	} else {
+		const sides = [results?.baseline, ...(results?.variant_results ?? [])].filter(
+			(side): side is VariantNumbers => side !== undefined && (shares[side.key] ?? 0) > 0,
+		);
+		strata = [
+			{
+				observed: Object.fromEntries(sides.map((side) => [side.key, Math.round(drawnOf(side))])),
+				percentages: shares,
+			},
+		];
+	}
+	const exposures: Record<string, number> = {};
+	for (const stratum of strata) {
+		for (const [key, n] of Object.entries(stratum.observed))
+			exposures[key] = (exposures[key] ?? 0) + n;
+	}
 	const counted = Object.values(exposures).reduce((sum, n) => sum + n, 0);
-	const tested = sequentialSampleRatioMismatch(exposures, shares);
+	const tested = stratifiedSequentialSampleRatioMismatch(strata);
 	if (
 		!tested ||
 		counted < minExposures * Object.keys(shares).filter((key) => (shares[key] ?? 0) > 0).length
@@ -1981,6 +2022,7 @@ export async function planGuardrails(
 	let blind: string | undefined;
 	let cut: string[] | undefined;
 	let srm: Record<string, number> | undefined;
+	let split: Json | undefined;
 	if (watch.scope === "Experiment") {
 		const read = (await store.experiments({ op: "get", id: Number(watch.item_id) })) as
 			| ExperimentRead
@@ -2131,13 +2173,39 @@ export async function planGuardrails(
 				alpha: each,
 			});
 		}
-		// Its split, checked against what its exposures give, the cut variants left out.
+		// Its split, as launched, checked against what its exposures give.
 		if (settings.srm) {
 			srm = Object.fromEntries(
 				arms.keys
-					.map((one, i) => [one, arms.weights[i] ?? 0] as const)
+					.map((one, i) => [one, arms.split[i] ?? 0] as const)
 					.filter(([one]) => !excluded.includes(one)),
 			);
+			// A variant ever cut: its exposures asked by stretch, each checked against its live variants.
+			if ((experiment.cut_variants ?? []).length > 0) {
+				const {
+					metric: _metric,
+					breakdowns: _breakdowns,
+					stats: _stats,
+					baseline: _baseline,
+					only_matured: _matured,
+					...scope
+				} = experimentQuestion(
+					experiment,
+					{
+						uuid: "split",
+						role: "secondary",
+						saved_metric: null,
+						name: null,
+						goal: "increase",
+						metric: {},
+						breakdowns: null,
+					},
+					arms,
+					window,
+					zone,
+				) as Record<string, Json>;
+				split = { ...scope, kind: "experiment_exposures" };
+			}
 		}
 	} else {
 		const flag = (await store.list()).flags.find((one) => String(one.id) === watch.item_id);
@@ -2182,6 +2250,7 @@ export async function planGuardrails(
 		...(blind === undefined ? {} : { blind }),
 		...(cut && cut.length > 0 ? { cut } : {}),
 		...(srm ? { srm } : {}),
+		...(split ? { split } : {}),
 	};
 }
 

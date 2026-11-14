@@ -12,6 +12,7 @@ import { checkDialect, DIALECTS } from "./dialect.ts";
 import { EXPRESSION_ROW } from "./filters.ts";
 import { comparable, datafusionWith, hasDuckDb, hasUv } from "./engines.fixture.ts";
 import {
+	cutPeriods,
 	experimentExposuresQuery,
 	type ExperimentMetric,
 	experimentQuery,
@@ -1474,6 +1475,25 @@ for (const [label, events] of [
 				expect(counted).toEqual({ control: 2, test: 4, other: 1, $multiple: 1 });
 			});
 
+			it("puts each exposed one in the stretch they first came to the flag in, for the split's check", async () => {
+				const periods: Record<string, number> = {};
+				for (const row of await answer("the exposures, by day")) {
+					const key = `${String(row.variant)}@${Number(row.period)}`;
+					periods[key] = (periods[key] ?? 0) + Number(row.exposed_count);
+				}
+				// Stretches: before the 12th, every variant; to noon, `test` cut; to the 13th, `other`
+				// too; then `test` back. c2 came while `test` was cut; t3 came then too, shown `test` by
+				// an edge still serving it, so it is of that stretch, not the one it was exposed in.
+				expect(periods).toEqual({
+					"control@0": 1,
+					"control@1": 1,
+					"test@0": 3,
+					"test@1": 1,
+					"other@0": 1,
+					"$multiple@0": 1,
+				});
+			});
+
 			for (const [i, [name, plan]] of duckPlans.entries()) {
 				it(`${name}, the same in both`, async () => {
 					const duck = comparable((await engine.run(plan)).rows);
@@ -1487,6 +1507,35 @@ for (const [label, events] of [
 		},
 	);
 }
+
+describe("a run's stretches between its cuts and restores", () => {
+	it("splits it at every cut and restore, each with the variants live through it", () => {
+		expect(cutPeriods(CUT_SCOPE)).toEqual([
+			{ from: null, to: new Date("2020-01-12T00:00:00Z"), live: ["control", "test", "other"] },
+			{
+				from: new Date("2020-01-12T00:00:00Z"),
+				to: new Date("2020-01-12T12:00:00Z"),
+				live: ["control", "other"],
+			},
+			{
+				from: new Date("2020-01-12T12:00:00Z"),
+				to: new Date("2020-01-13T00:00:00Z"),
+				live: ["control"],
+			},
+			{ from: new Date("2020-01-13T00:00:00Z"), to: null, live: ["control", "test"] },
+		]);
+		// Nothing cut: one stretch, every variant live; and the exposures' plan as it was.
+		expect(cutPeriods({ ...CUT_SCOPE, cut: undefined })).toEqual([
+			{ from: null, to: null, live: ["control", "test", "other"] },
+		]);
+		const plain = experimentExposuresQuery({ ...CUT_SCOPE, cut: undefined }, "UTC", {
+			project: "test",
+			dialect: "duckdb",
+		}).sql;
+		expect(plain).not.toContain("split_arrivals");
+		expect(plain).not.toContain("period");
+	});
+});
 
 describe("a cut variant's window, as Basin SQL takes it", () => {
 	for (const [name, plan] of cutPlans({ project: "test", dialect: "r2sql" })) {

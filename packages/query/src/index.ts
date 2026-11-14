@@ -251,6 +251,8 @@ export {
 	type BrokenDownSums,
 	type Cuped,
 	type CutSpan,
+	cutPeriods,
+	type CutPeriod,
 	DEFAULT_CUPED_LOOKBACK_DAYS,
 	type EventSpec,
 	type ExperimentArm,
@@ -355,8 +357,11 @@ export {
 	sampleRatioMismatch,
 	SEQUENTIAL_SRM_CONCENTRATION,
 	sequentialSampleRatioMismatch,
+	type SplitStratum,
 	SRM_MINIMUM_SAMPLE_SIZE,
 	StatisticError,
+	stratifiedSampleRatioMismatch,
+	stratifiedSequentialSampleRatioMismatch,
 } from "./experiment-stats.ts";
 export {
 	itemOf,

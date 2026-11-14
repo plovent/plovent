@@ -43,6 +43,7 @@ const arms = (group: number | null) => ({
 	experiment_id: 3,
 	keys: ["control", "test"],
 	weights: [50, 50],
+	split: [50, 50],
 	group,
 });
 

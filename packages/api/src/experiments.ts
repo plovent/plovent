@@ -18,6 +18,7 @@ import {
 	aggregateAcrossBreakdowns,
 	baselineOf,
 	COOKIELESS_SEGMENT,
+	cutPeriods,
 	type CutSpan,
 	DEFAULT_CUPED_LOOKBACK_DAYS,
 	type DifferenceType,
@@ -37,7 +38,9 @@ import {
 	readExperimentRows,
 	sampleRatioMismatch,
 	SESSION_MATHS,
+	type SplitStratum,
 	type StatsSettings,
+	stratifiedSampleRatioMismatch,
 	type TimeWindow,
 	UNIT_SECONDS,
 	type VariantSums,
@@ -904,6 +907,17 @@ export async function askExperimentExposures(
 	// Those first exposed bot-marked, whom no result counts, by variant; and the weights squared with them.
 	const bots = new Map<string, number>();
 	const squaresWithBots = new Map<string, number>();
+	// Where variants were cut, the same of each stretch between cuts and restores, by when each
+	// first came to the flag: the split's check is of each against its live variants' shares.
+	const periods = cutPeriods(scope);
+	const stretches = periods.map(() => ({
+		exposed: new Map<string, number>(),
+		squares: new Map<string, number>(),
+		bots: new Map<string, number>(),
+		squaresWithBots: new Map<string, number>(),
+	}));
+	const add = (map: Map<string, number>, key: string, n: number) =>
+		map.set(key, (map.get(key) ?? 0) + n);
 	for (const row of outcome.answered.result.rows) {
 		const variant = String(row.variant);
 		const exposed = Number(row.exposed_count ?? 0);
@@ -917,6 +931,12 @@ export async function askExperimentExposures(
 		if (visit && scope.cookieless === "control") continue;
 		const squared = Number(row.weight_sum_squares ?? exposed);
 		squaresWithBots.set(variant, (squaresWithBots.get(variant) ?? 0) + squared);
+		const stretch = stretches[Number(row.period ?? 0)] ?? stretches[0];
+		if (stretch) {
+			add(stretch.squaresWithBots, variant, squared);
+			add(bot ? stretch.bots : stretch.exposed, variant, exposed);
+			if (!bot) add(stretch.squares, variant, squared);
+		}
 		if (bot) {
 			bots.set(variant, (bots.get(variant) ?? 0) + exposed);
 			continue;
@@ -977,6 +997,25 @@ export async function askExperimentExposures(
 				)
 			: counted;
 	const drawn = drawnOf(observed, squares);
+	// Each stretch's live variants, their exposed and their shares; those of a variant not live
+	// in the stretch they came in, shown it only after a restore, none of the check (§5.45).
+	const strataOf = (withBots: boolean): SplitStratum[] =>
+		periods.map((period, i) => {
+			const stretch = stretches[i] as (typeof stretches)[number];
+			const counted = Object.fromEntries(
+				period.live.map((key) => [
+					key,
+					(stretch.exposed.get(key) ?? 0) + (withBots ? (stretch.bots.get(key) ?? 0) : 0),
+				]),
+			);
+			return {
+				observed: counted,
+				percentages: Object.fromEntries(period.live.map((key) => [key, shares[key] ?? 0])),
+				drawn: drawnOf(counted, withBots ? stretch.squaresWithBots : stretch.squares),
+			};
+		});
+	const cut = periods.length > 1;
+	const strata = cut ? strataOf(false) : [];
 	// PostHog's bias risk: while it runs, an uneven split losing more than 0.1% to `$multiple`.
 	const split = scope.arms.map((arm) => shares[arm.key] ?? 0);
 	const even = evenSplit(split.length).every((share, i) => share === split[i]);
@@ -992,16 +1031,41 @@ export async function askExperimentExposures(
 		results: {
 			timeseries,
 			total_exposures,
-			sample_ratio_mismatch: sampleRatioMismatch(observed, shares, drawn),
+			sample_ratio_mismatch: cut
+				? stratifiedSampleRatioMismatch(strata)
+				: sampleRatioMismatch(observed, shares, drawn),
+			// Where variants were cut, each stretch the check reads apart (§5.45).
+			...(cut
+				? {
+						split_periods: periods.map((period, i) => {
+							const stretch = stretches[i] as (typeof stretches)[number];
+							const stratum = strata[i] as SplitStratum;
+							let left = 0;
+							for (const [key, n] of stretch.exposed) {
+								if (key !== MULTIPLE_VARIANT_KEY && !period.live.includes(key)) left += n;
+							}
+							return {
+								from: period.from?.toISOString() ?? null,
+								to: period.to?.toISOString() ?? null,
+								variants: period.live,
+								exposures: stratum.observed,
+								draws: stratum.drawn ?? stratum.observed,
+								left_out: left,
+							};
+						}),
+					}
+				: {}),
 			bias_risk,
 			// Those left out as bots, and the split's check before they were (§5.18).
 			bots: {
 				excluded,
-				sample_ratio_mismatch_with_bots: sampleRatioMismatch(
-					observedWithBots,
-					shares,
-					drawnOf(observedWithBots, squaresWithBots),
-				),
+				sample_ratio_mismatch_with_bots: cut
+					? stratifiedSampleRatioMismatch(strataOf(true))
+					: sampleRatioMismatch(
+							observedWithBots,
+							shares,
+							drawnOf(observedWithBots, squaresWithBots),
+						),
 			},
 			// As a saved experiment's results say it: what is counted, held out, and each segment's.
 			...(scope.cookieless === "control"
