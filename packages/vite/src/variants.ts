@@ -39,11 +39,17 @@ import type {
  */
 export type PloventSnapshot = FlagsBootstrap;
 
-/** A variant a page shows: its key, its value, and a Rules v1 flag's payload. */
+/**
+ * A variant a page shows: its key, its value, a Rules v1 flag's payload, and
+ * whether it is its experiment's control (`true` only, as `@plovent/worker`
+ * decides it from the feed), which a navigation in the browser goes on
+ * showing a visitor in no arm of the experiment, as the server did.
+ */
 export interface PloventViewVariant {
 	readonly variant?: string | undefined;
 	readonly value: FlagValue;
 	readonly payload?: JsonType | undefined;
+	readonly control?: true | undefined;
 }
 
 /**

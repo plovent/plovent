@@ -39,6 +39,7 @@ import {
 	storable,
 	type TracingLike,
 	variantVector,
+	viewDigest,
 	visitorOf,
 	type WorkerOptions,
 	WINDOW_ID_HEADER,
@@ -376,6 +377,51 @@ describe("a page showing a variant, kept by its variants", () => {
 			"pricing:annual",
 		]);
 		expect(variantVector({ hero: "bold" })).not.toBe(one);
+	});
+
+	it("is keyed by its view too: what the page could render, in any order, and nothing else", async () => {
+		const view = {
+			experiments: {
+				hero: { variant: "bold", value: { headline: "Ship faster", size: 2 } },
+				pricing: { variant: "control", value: "control", control: true as const },
+			},
+		};
+		const digest = await viewDigest(view);
+		expect(digest).toMatch(/^[A-Za-z0-9_-]{22}$/u);
+		// SHA-256 of the view as JSON with its keys sorted, its first 16 bytes.
+		const { createHash } = await import("node:crypto");
+		expect(digest).toBe(
+			createHash("sha256")
+				.update(
+					'{"hero":{"value":{"headline":"Ship faster","size":2},"variant":"bold"},"pricing":{"control":true,"value":"control","variant":"control"}}',
+				)
+				.digest()
+				.subarray(0, 16)
+				.toString("base64url"),
+		);
+		// The same view however its keys come, and a field left undefined as one left out.
+		expect(
+			await viewDigest({
+				experiments: {
+					pricing: { control: true, value: "control", variant: "control", payload: undefined },
+					hero: { value: { size: 2, headline: "Ship faster" }, variant: "bold" },
+				},
+			}),
+		).toBe(digest);
+		// Anything the page could render of it is another key.
+		const edits = [
+			{ ...view.experiments, hero: { variant: "bold", value: { headline: "Ship", size: 2 } } },
+			{ ...view.experiments, hero: { ...view.experiments.hero, payload: { color: "red" } } },
+			{ ...view.experiments, hero: { variant: "bolder", value: view.experiments.hero.value } },
+			{
+				...view.experiments,
+				checkout: { variant: "control", value: "control", control: true as const },
+			},
+			{ hero: view.experiments.hero },
+		];
+		const digests = await Promise.all(edits.map((experiments) => viewDigest({ experiments })));
+		expect(new Set([digest, ...digests]).size).toBe(edits.length + 1);
+		expect(await viewDigest(undefined)).toBe(await viewDigest({ experiments: {} }));
 	});
 
 	it("is kept only where the handler lets a shared cache keep it", () => {

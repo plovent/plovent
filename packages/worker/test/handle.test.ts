@@ -827,8 +827,8 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 			{
 				experiments: {
 					hero: { variant: "bold", value: "bold" },
-					pricing: { variant: "control", value: "control" },
-					checkout: { variant: "control", value: "control" },
+					pricing: { variant: "control", value: "control", control: true },
+					checkout: { variant: "control", value: "control", control: true },
 				},
 			},
 		]);
@@ -848,6 +848,82 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 		expect(bootstrapOf(grace)).toMatchObject({ distinctId: "grace", feedVersion: "local-vv-view" });
 		expect(grace).not.toContain('"ada"');
 		await settle();
+	});
+
+	it("keeps a page by what its view shows: an edit changing it is a page of its own, another flag's is not", async () => {
+		const hero = experiment(1, "hero", "bold");
+		/** `hero` with its `bold` arm giving `value`: the variant's value edited. */
+		const valued = (value: string): StoredFlag => ({
+			...hero,
+			filters: {
+				...hero.filters,
+				rules: hero.filters.rules.map((rule) =>
+					rule.rule_type === "experiment"
+						? {
+								...rule,
+								variants: rule.variants.map((arm) =>
+									arm.key === "bold" ? { ...arm, value } : arm,
+								),
+							}
+						: rule,
+				),
+			},
+		});
+		/** A flag that is no experiment's: a rollout to everyone. */
+		const banner = (rollout: number): StoredFlag => ({
+			...experiment(5, "banner", "control"),
+			filters: {
+				version: 2,
+				return_type: "boolean",
+				default_value: null,
+				rules: [
+					{
+						id: "00000000-0000-4000-8000-000000000005",
+						rule_type: "percentage_rollout",
+						targeting: { properties: [] },
+						rollout_percentage: rollout,
+						on_rollout_miss: "return_default",
+						assignment_algorithm: "sha1_60_v1",
+						seed: "seed-5",
+						value: true,
+					},
+				],
+			},
+		});
+		let rendered = 0;
+		const handler = async (context: PageContext) => {
+			rendered++;
+			const view = await context.view();
+			return new Response(
+				`<!doctype html><html><head></head><body><script>view=${JSON.stringify(view)}</script></body></html>`,
+				{ headers: { "content-type": "text/html", "cache-control": "public, s-maxage=60" } },
+			);
+		};
+		// Each the feed after an edit: the page's vector, `hero:bold`, the same throughout.
+		const editions: Array<[string, StoredFlag[], "hit" | "miss", string]> = [
+			["the first feed", [hero], "miss", '"value":"bold"'],
+			["another flag made", [hero, banner(100)], "hit", '"value":"bold"'],
+			["that flag's rollout edited", [hero, banner(30)], "hit", '"value":"bold"'],
+			["the variant's value edited", [valued("bolder")], "miss", '"value":"bolder"'],
+			[
+				"an experiment launched",
+				[valued("bolder"), experiment(2, "pricing", "control")],
+				"miss",
+				'"pricing"',
+			],
+			["it ended, the view as before", [valued("bolder")], "hit", '"value":"bolder"'],
+		];
+		let n = 0;
+		for (const [what, flags, expected, shows] of editions) {
+			const options = await deployment(`vv-edit-${n++}`, flags);
+			const before = rendered;
+			const response = await handle(at("/edited", { cookie: visitor("ada") }), handler, options);
+			const html = await response.text();
+			expect(response.headers.get("server-timing"), what).toContain(`variant ${expected}`);
+			expect(rendered - before, what).toBe(expected === "hit" ? 0 : 1);
+			expect(html.slice(html.indexOf("<body>")), what).toContain(shows);
+			await settle();
+		}
 	});
 
 	it("never keeps a page written with the visitor's own snapshot, read before it returns or as it streams", async () => {

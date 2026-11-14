@@ -624,6 +624,8 @@ describe("a page's flags, decided from the local flags feed", () => {
 				expect(shown[flag.key], `v-${n} ${flag.key}`).toEqual({
 					variant,
 					value: rule.variants.find((arm) => arm.key === variant)?.value,
+					// The control said so, which a navigation in the browser shows a visitor in no arm.
+					...(variant === "control" ? { control: true } : {}),
 				});
 				const record = (local.response.flags as Record<string, { reason: { code: string } }>)[
 					flag.key

@@ -73,8 +73,9 @@
  *   carrying nothing of the site's own (`carriesCredentials`), it is kept in
  *   the location's cache under the vector, as Vercel's precompute and
  *   Contentful's rewrites key a variant's page by the variants in its path,
- *   and served to the next such visitor shown the same variants without the
- *   handler; what is the visitor's own, their bootstrap and identity cookie,
+ *   and the digest of its view (`viewDigest`), so a flag edit changing what
+ *   it could render is a page of its own, and served to the next such
+ *   visitor shown the same variants without the handler; what is the visitor's own, their bootstrap and identity cookie,
  *   is added on the way out and never kept. The control's page is never kept here: it
  *   is the handler's, cached as it was. Past `MAX_VARIANT_PAGES` pages a
  *   route's experiments could make besides the control's, none is kept
@@ -382,17 +383,23 @@ export interface PageContext {
 	 */
 	readonly variants: Readonly<Record<string, string>>;
 	/**
-	 * Those variants as one key (`variantVector`): what the page is kept by.
-	 * Empty for the control's page, which is the handler's own, untouched.
+	 * Those variants as one key (`variantVector`): what the page is kept by,
+	 * with its view's digest (`viewDigest`). Empty for the control's page,
+	 * which is the handler's own, untouched.
 	 */
 	readonly vector: string;
 }
 
-/** A variant a page shows: its key, its value, and a Rules v1 flag's payload. */
+/**
+ * A variant a page shows: its key, its value, a Rules v1 flag's payload, and
+ * whether it is the experiment's control (`true` only, decided here), which
+ * a browser's navigation shows a visitor in no arm of it, as the server did.
+ */
 export interface PageVariant {
 	readonly variant: string;
 	readonly value: unknown;
 	readonly payload?: unknown;
+	readonly control?: true;
 }
 
 /**
@@ -2531,11 +2538,13 @@ export const MAX_VARIANT_PAGES = 16;
 /** Where pages showing a variant are kept in the location's cache, below the page's own origin. */
 export const VARIANT_CACHE_PATH = "/__pv";
 
-const base64url = (text: string): string => {
+const base64urlOf = (bytes: Uint8Array): string => {
 	let binary = "";
-	for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
+	for (const byte of bytes) binary += String.fromCharCode(byte);
 	return btoa(binary).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/u, "");
 };
+
+const base64url = (text: string): string => base64urlOf(new TextEncoder().encode(text));
 
 /**
  * A page's variants as one key: its experiments shown a variant other than
@@ -2547,6 +2556,35 @@ export function variantVector(variants: Readonly<Record<string, string>>): strin
 		.map(([key, variant]) => `${key}:${variant}`)
 		.sort();
 	return pairs.length === 0 ? "" : base64url(JSON.stringify(pairs));
+}
+
+/** JSON with every object's keys sorted, at any depth, so equal values are equal text. */
+const stableJson = (value: unknown): string => {
+	if (Array.isArray(value)) return `[${value.map((item) => stableJson(item ?? null)).join(",")}]`;
+	if (value !== null && typeof value === "object") {
+		const fields = Object.entries(value)
+			.filter(([, field]) => field !== undefined)
+			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+			.map(([key, field]) => `${JSON.stringify(key)}:${stableJson(field)}`);
+		return `{${fields.join(",")}}`;
+	}
+	return JSON.stringify(value) ?? "null";
+};
+
+/**
+ * What a page's view shows as a key: its experiments, by flag key, each with
+ * its variant, value, payload and whether it is the control, as JSON with
+ * sorted keys, SHA-256, its first 16 bytes base64url. Kept pages are keyed
+ * by it beside their variants, so a flag edit that changes what a kept page
+ * could render (a variant's value or payload, an experiment launched or
+ * ended among the page's) makes it a page of its own at once, and one that
+ * changes nothing in it (another flag's rollout, an experiment the page is
+ * not told of) leaves the page kept.
+ */
+export async function viewDigest(view: PageView | undefined): Promise<string> {
+	const text = stableJson(view?.experiments ?? {});
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+	return base64urlOf(new Uint8Array(digest, 0, 16));
 }
 
 /**
@@ -2750,10 +2788,11 @@ const UNKEYED_PARAMETERS: readonly string[] = CLICK_ID_KINDS;
 const NONCED_ELEMENT = /<[a-z][^>]*\snonce\s*=/iu;
 
 /**
- * The location's cache for a page showing `vector`'s variants: keyed
- * `<origin>/__pv/<vector>[@<deploy>]/<path>?<query>`, so each set of
- * variants, and each deploy (`deployKey`), is its own entry, and the
- * control's page none; the query without the ad click ids
+ * The location's cache for a page showing a set of variants: keyed
+ * `<origin>/__pv/<vector>.<view>[@<deploy>]/<path>?<query>` (`entry` the
+ * vector and its view's digest, `viewDigest`), so each set of variants, each
+ * view of them the feed gives, and each deploy (`deployKey`), is its own
+ * entry, and the control's page none; the query without the ad click ids
  * (`UNKEYED_PARAMETERS`), so each click is not an entry of its own.
  * Undefined where the runtime has no `caches.default`; where the request
  * carries credentials or the site's own cookies (`carriesCredentials`),
@@ -2762,7 +2801,7 @@ const NONCED_ELEMENT = /<[a-z][^>]*\snonce\s*=/iu;
  */
 function variantCache(
 	request: Request,
-	vector: string,
+	entry: string,
 	options: Pick<WorkerOptions, "release" | "nonce" | "buildId">,
 	cookies?: VariantCacheCookies,
 ): VariantCache | undefined {
@@ -2778,7 +2817,7 @@ function variantCache(
 	}
 	const deploy = deployKey(options);
 	const key = new Request(
-		`${url.origin}${VARIANT_CACHE_PATH}/${vector}${deploy ? `@${encodeURIComponent(deploy)}` : ""}${url.pathname}${url.search}`,
+		`${url.origin}${VARIANT_CACHE_PATH}/${entry}${deploy ? `@${encodeURIComponent(deploy)}` : ""}${url.pathname}${url.search}`,
 	);
 	return {
 		echoes: (body) =>
@@ -3107,7 +3146,11 @@ export async function handle(
 		if (vector && settings && settings.variantCache !== false && planned?.feed && !previewing) {
 			const within = withinVectorCap(planned.feed, settings.flagKeys);
 			cacheDone = within ? undefined : "over cap";
-			if (within) cached = variantCache(request, vector, options, settings.variantCacheCookies);
+			// Keyed by what the page could render of them too: a flag edit changing it is a page of its own.
+			if (within) {
+				const entry = `${vector}.${await viewDigest(await context.view())}`;
+				cached = variantCache(request, entry, options, settings.variantCacheCookies);
+			}
 		}
 	} catch {
 		// rendered, then

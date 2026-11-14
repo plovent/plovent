@@ -33,7 +33,9 @@ The first release.
   nothing mismatches; `ploventRequest` hands the render the page's view, the experiments it shows
   at the visitor's variant or their control, anyone's shown those variants and nothing of the
   visitor's, and `ploventContext` puts it in the router's context, so `@plovent/worker` keeps
-  the page and serves it to the next visitor shown the same, who hydrates with the same. A flag
+  the page and serves it to the next visitor shown the same, who hydrates with the same; at a
+  navigation in the browser, a visitor in no arm of an experiment is shown the control the server
+  showed them (the view's `control: true`), not the page's default. A flag
   that is no experiment's renders on the server only where named (`ploventContext`'s `flags`),
   read from the visitor's snapshot, which makes the page theirs. `<Experiment>` reports the
   visitor's own decision, their head's, with the feed that decided it

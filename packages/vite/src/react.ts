@@ -62,6 +62,7 @@ import {
 	exposeVariant,
 	exposureOf,
 	type FlagKey,
+	isView,
 	type LiteralKey,
 	type PloventRequestContext,
 	type PloventSnapshot,
@@ -381,8 +382,9 @@ export interface PloventContextOptions {
  * `beforeLoad: (ctx) => ploventContext(ctx, { flags: ["beta-banner"] })`.
  *
  * At a navigation in the browser, the browser's flags as they are now, as
- * a view: the experiments that split the visitor, and the flags named, so a
- * refresh behind the page applies from the next page on; the one shown,
+ * a view: the experiments that split the visitor, the control the page
+ * showed of each they are in no arm of (`control`), and the flags named, so
+ * a refresh behind the page applies from the next page on; the one shown,
  * where they have not loaded.
  */
 export async function ploventContext(
@@ -432,8 +434,28 @@ function withFlags(
 async function latestView(named: readonly string[]): Promise<PloventSource | null> {
 	const snapshot = await latestSnapshot();
 	if (!snapshot) return shown;
-	const view = withFlags(viewOf(snapshot) ?? { experiments: {} }, snapshot, named);
+	const view = withFlags(withControls(viewOf(snapshot), snapshot), snapshot, named);
 	return { ...view, own: snapshot };
+}
+
+/**
+ * The browser's view with the controls the page shows kept (`control`): an
+ * experiment the visitor is in no arm of, its flag still among the
+ * browser's and giving them no variant, is shown its control at a
+ * navigation, as the server shows it from the feed, which the browser has
+ * not, rather than the page's default.
+ */
+function withControls(view: PloventView | undefined, snapshot: PloventSnapshot): PloventView {
+	const experiments: Record<string, PloventViewVariant> = { ...view?.experiments };
+	if (isView(shown)) {
+		const flags = snapshot.response?.flags ?? {};
+		for (const [key, entry] of Object.entries(shown.experiments)) {
+			if (entry.control !== true || Object.hasOwn(experiments, key)) continue;
+			const record = Object.hasOwn(flags, key) ? flags[key] : undefined;
+			if (record && record.failed !== true) experiments[key] = entry;
+		}
+	}
+	return { experiments };
 }
 
 /** The browser's flags as a snapshot; undefined where they have not loaded. */

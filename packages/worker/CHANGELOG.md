@@ -43,7 +43,9 @@ The first release.
   no nonce, for a request carrying no credentials and no cookie of the site's own (Plovent's,
   Cloudflare's and the well-known analytics and ad cookies, `ANALYTICS_COOKIES`, are not;
   `bootstrap.variantCacheCookies` passes over more, or names the only ones the handler reads),
-  is kept in the location's cache under its variants and deploy (the release,
+  is kept in the location's cache under its variants, its view's digest (`viewDigest`, so a
+  flag edit changing what it could render is a page of its own at once, and another flag's
+  edit leaves it kept) and deploy (the release,
   its commit and the build's own id, `buildId`), its query without the ad click ids, and served
   to the next such visitor shown the same without the handler, their own head and cookie added
   on the way out; the control's page is the handler's, as it was. Past 16 pages besides the control's a route could make, none is kept,

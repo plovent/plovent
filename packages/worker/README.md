@@ -398,16 +398,17 @@ the page renders with the variants its head is written with:
 handle(request, (page) => app.fetch(request, env, { ...ctx, plovent: page }), options);
 // page.variants: { "hero-test": "bold" }, the experiments shown other than their control
 // page.vector:   those, as one key; "" for the control's page
-// page.view():   { experiments: { "hero-test": { variant: "bold", value: "bold" }, … } }
+// page.view():   { experiments: { "hero-test": { variant: "bold", value: "bold" },
+//                  "pricing": { variant: "control", value: "control", control: true } } }
 // page.snapshot(): what the head is written with, `window.__PLOVENT_BOOTSTRAP__`
 ```
 
 `page.view()` (`PageView`) is what a page renders its experiments from:
 each running experiment among `bootstrap.flagKeys` (every one in the feed
 where none are named), at the visitor's variant where it is one of
-`page.variants`, else at its control, with the variant's value. It is a
-function of the page's variants and the feed alone, the page's cache key,
-and holds nothing of the visitor's (no distinct id, consent, reason, flag
+`page.variants`, else at its control (`control: true`), with the variant's
+value. It is a function of the page's variants and the feed alone, the
+page's cache key, and holds nothing of the visitor's (no distinct id, consent, reason, flag
 that is no experiment's, or `$request.*` value), so a page rendered from it
 is anyone's shown its variants; `@plovent/vite`'s `ploventContext` and
 `@plovent/astro`'s `Astro.locals.plovent` render from it, and dehydrate it
@@ -437,12 +438,20 @@ variants are.
 **Kept by its variants** (`bootstrap.variantCache`, on by default). A page
 showing a variant that is genuinely anyone's shown those variants is kept
 in the location's cache (`caches.default`) under
-`<origin>/__pv/<vector>[@<deploy>]/<path>?<query>`, and the next visitor
-shown the same variants is served it without the handler. The vector is the
-experiments shown other than their control, `key:variant`, sorted, as JSON,
-base64url (`variantVector`), as Vercel's precompute and Contentful's
-rewrites key a variant's page by the variants in its path. A page is kept
-only where all of this holds:
+`<origin>/__pv/<vector>.<view>[@<deploy>]/<path>?<query>`, and the next
+visitor shown the same variants is served it without the handler. The
+vector is the experiments shown other than their control, `key:variant`,
+sorted, as JSON, base64url (`variantVector`), as Vercel's precompute and
+Contentful's rewrites key a variant's page by the variants in its path. The
+view is the digest of what the page could render of them (`viewDigest`):
+`page.view()`'s experiments, each with its variant, value, payload and
+control, as JSON with sorted keys, SHA-256, its first 16 bytes base64url.
+So a flag edit that changes what a kept page could render (a variant's
+value, an experiment launched or ended among the page's) makes it a page of
+its own as soon as the edited feed is had (30 seconds at most), never the
+old page for its `s-maxage`; an edit that changes none of it (a rollout, an
+experiment outside `bootstrap.flagKeys`) leaves the page kept. A page is
+kept only where all of this holds:
 
 - **The handler says it may be shared** (`storable`): a 200 of HTML,
   `public` or `s-maxage`, none of `private`, `no-store` or `no-cache`, no

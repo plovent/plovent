@@ -189,10 +189,16 @@ export function pagesOf(feed: LocalFeed, flagKeys?: readonly string[]): number {
 	return pages;
 }
 
-/** A variant a page shows, as anyone shown it is: its key, and the value its experiment gives it. */
+/**
+ * A variant a page shows, as anyone shown it is: its key, the value its
+ * experiment gives it, and whether it is the experiment's control (`true`
+ * only), which a browser's navigation shows a visitor in no arm of it, as
+ * the server did.
+ */
 export interface ShownVariant {
 	readonly variant: string;
 	readonly value: unknown;
+	readonly control?: true;
 }
 
 /**
@@ -202,7 +208,9 @@ export interface ShownVariant {
  * its control, with the value its rule gives that variant. A function of the
  * page's variants and the feed alone, never of the visitor: a control, a
  * rollout's miss, a holdout and a flag left to the browser are each shown
- * the control's page, as its cache key (`variantVector`) has them.
+ * the control's page, as its cache key (`variantVector`) has them. What a
+ * kept page is keyed by besides its variants (`viewDigest`), so a change to
+ * any of it is a page of its own.
  */
 export function shownExperiments(
 	feed: LocalFeed,
@@ -218,14 +226,19 @@ export function shownExperiments(
 		const keys = new Set(running.flatMap((rule) => rule.variants.map((variant) => variant.key)));
 		const first = running[0];
 		if (keys.size <= 1 || !first) continue;
-		const variant = Object.hasOwn(variants, flag.key)
-			? variants[flag.key]
-			: controlOf(feed, flag.key, first.experiment_id);
+		const control = controlOf(feed, flag.key, first.experiment_id);
+		const variant = Object.hasOwn(variants, flag.key) ? variants[flag.key] : control;
 		if (variant === undefined) continue;
 		const arm = [...running, ...rules]
 			.flatMap((rule) => rule.variants)
 			.find((candidate) => candidate.key === variant);
-		if (arm) shown[flag.key] = { variant, value: arm.value };
+		if (arm) {
+			shown[flag.key] = {
+				variant,
+				value: arm.value,
+				...(variant === control ? { control: true as const } : {}),
+			};
+		}
 	}
 	return shown;
 }

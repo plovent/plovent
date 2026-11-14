@@ -12316,8 +12316,8 @@ variant in the first response.
   and handed to it: the experiments split to a variant other than their
   control, their vector, `key:variant` sorted, as JSON, base64url, and the
   page's view, each running experiment at the visitor's variant or its
-  control with the variant's value, a function of the vector and the feed
-  alone, nothing of the visitor's, which `ploventContext` and
+  control (said so, `control: true`) with the variant's value, a function
+  of the vector and the feed alone, nothing of the visitor's, which `ploventContext` and
   `Astro.locals.plovent` render from and dehydrate. The visitor's own
   snapshot, their head's, names the feed that decided it (`feedVersion`,
   the feed's ETag), which their exposures carry
@@ -12333,7 +12333,13 @@ variant in the first response.
   `_gcl_*`, `_fbp`, `_fbc`, `_uet*`, `_hj*`, `hubspotutk` and the rest, are
   not; the site may pass over more, or name the only ones its handler
   reads, `bootstrap.variantCacheCookies`), the Worker keeps it in the location's
-  cache under `<origin>/__pv/<vector>[@<deploy>]/<path>?<query>` (the
+  cache under `<origin>/__pv/<vector>.<view>[@<deploy>]/<path>?<query>`
+  (the view: SHA-256 of the view's experiments as JSON with sorted keys,
+  each with its variant, value, payload and control, its first 16 bytes
+  base64url, so a flag edit changing what the page could render, a
+  variant's value or an experiment launched or ended among the page's, is
+  a page of its own once the Worker has the edited feed, and one changing
+  none of it leaves the page kept; the
   deploy: the release's name, version and commit and the build's own id;
   the query: without the ad click ids, each one click's, a page writing
   one never kept), and serves the

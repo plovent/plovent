@@ -471,6 +471,42 @@ describe("ploventContext", () => {
 		expect((named.plovent as PloventView).flags).toEqual({ "beta-banner": { value: true } });
 	});
 
+	it("at a navigation, goes on showing a visitor in no arm the control the server showed them, where the flag is still theirs", async () => {
+		// The server's view: `pricing` and `checkout` at their control (the visitor in no arm of
+		// either), `promo` at a variant that is no control.
+		const served: PloventView = dehydrated({
+			experiments: {
+				"hero-test": { variant: "bold", value: "bold" },
+				pricing: { variant: "control", value: "control", control: true },
+				checkout: { variant: "control", value: "control", control: true },
+				promo: { variant: "wide", value: "wide" },
+			},
+		});
+		container = document.createElement("div");
+		let mounted: Root | undefined;
+		await act(async () => {
+			mounted = hydrateRoot(
+				asContainer(container),
+				createElement(PloventProvider, { bootstrap: served }),
+			);
+		});
+		// The browser's flags: `pricing` and `promo` give no variant (a rollout's miss), `checkout`
+		// is gone (its experiment ended, its flag deleted).
+		page.plovent = Promise.resolve(
+			clientHolding({
+				"hero-test": record("hero-test", "bold", "bold"),
+				pricing: record("pricing", false, undefined, "out_of_rollout_bound"),
+				promo: record("promo", false, undefined, "out_of_rollout_bound"),
+			}).client,
+		);
+		const { plovent } = await ploventContext({});
+		expect((plovent as PloventView).experiments).toEqual({
+			"hero-test": { variant: "bold", value: "bold" },
+			pricing: { variant: "control", value: "control", control: true },
+		});
+		await act(async () => mounted?.unmount());
+	});
+
 	it("at a navigation before the browser's flags have loaded, is what is shown", async () => {
 		const shown = viewShowing({ "hero-test": "bold" });
 		container = document.createElement("div");

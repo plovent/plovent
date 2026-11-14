@@ -350,7 +350,14 @@ export const Route = createFileRoute("/pricing")({
   navigation in the browser `ploventContext` runs again and gives the
   browser's flags as they are then, as a view of the experiments that split
   the visitor: a refresh behind the page applies from the next page on,
-  never under one already shown.
+  never under one already shown. An experiment the visitor is in no arm of
+  (a rollout's miss), which the server showed at its control from the feed,
+  is shown at the same control (the view's `control: true`) while the
+  browser's flags still have its flag, rather than the page's default, as
+  the browser has no feed to know the control by; its flag gone from them
+  (the experiment ended and its flag deleted), the page shows its default.
+  An experiment launched since the page was served is not in its view, and
+  shows the default to a visitor in no arm of it until the next full page.
 - **What may be kept.** A page rendered from the view alone may be kept by
   `@plovent/worker`, where its handler says a shared cache may keep it
   (`Cache-Control: public` or `s-maxage`) and the request carries nothing of
