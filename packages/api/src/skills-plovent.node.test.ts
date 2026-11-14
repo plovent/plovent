@@ -350,7 +350,11 @@ describe("the project's skills", () => {
 				skill_md: { size: bytes(shippedSkillMd(skill)), sha256: sha256(shippedSkillMd(skill)) },
 			});
 			expect((entry.files as Json[]).map((file) => file.uri)).toEqual(
-				skill.files.map((file) => `skill://plovent/${skill.name}/${file.path}`),
+				// Each segment encoded as a project's are: a TanStack route file's `$` as `%24`.
+				skill.files.map(
+					(file) =>
+						`skill://plovent/${skill.name}/${file.path.split("/").map(encodeURIComponent).join("/")}`,
+				),
 			);
 		}
 		const ours = skills.find((one) => one.source === "project") as Json;
