@@ -40,10 +40,15 @@ import {
 	REFERENCE_SOURCE,
 	REFERENCES_FILE,
 	scanReferences,
+	type CodeReferencesOptions,
+	environmentOf,
+	READS_BY_TEXT,
+	siteOf,
+	UNSCANNED_SOURCE,
 	uploadCodeReferences,
 } from "./code-references.ts";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Logger, Plugin } from "vite";
 import {
@@ -350,11 +355,11 @@ export interface PloventOptions {
 	/**
 	 * Where the site's source reads each flag, written to
 	 * `plovent/code-references.json` and sent to the deployment
-	 * (`POST /v0/code_references`, `experiment:write`) with each production
-	 * build, so a flag's graduation sees the deploy that stops reading it.
-	 * `false` to leave it out.
+	 * (`POST /v0/code_references`, `experiment:write`) with each build, its
+	 * site and environment said, so a flag's graduation sees the production
+	 * deploy that stops reading it (API.md §5.54). `false` to leave it out.
 	 */
-	codeReferences?: false;
+	codeReferences?: false | CodeReferencesOptions;
 }
 
 export interface SlotsOptions {
@@ -632,6 +637,12 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 
 	/** Where the site's source reads each flag, by module, found as the build transforms it (§5.54). */
 	const referencesFound = new Map<string, FoundReference[]>();
+	/** Vue, Svelte and MDX modules whose text reads a flag: reads the manifest cannot name. */
+	const referencesUnscanned = new Set<string>();
+	const referenceOptions = (): CodeReferencesOptions =>
+		options.codeReferences === false || options.codeReferences === undefined
+			? {}
+			: options.codeReferences;
 	let referenced = false;
 	/**
 	 * The build's code references, once it is done: written beside the
@@ -643,9 +654,13 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 		if (referenced || command !== "build" || options.codeReferences === false) return;
 		referenced = true;
 		const shown = publicRelease();
+		const told = referenceOptions();
 		const { manifest, problems } = buildManifest({
 			root,
 			buildId,
+			site: siteOf(root, env, told, release?.name),
+			environment: environmentOf(env, told, release?.git?.branch),
+			unscanned: [...referencesUnscanned].sort(),
 			release: shown
 				? {
 						name: shown.name,
@@ -674,8 +689,11 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 				manifest,
 			);
 			const flags = `${kept.flags} ${kept.flags === 1 ? "flag" : "flags"}`;
+			const gone = kept.extinct.length > 0 ? `; no longer read: ${kept.extinct.join(", ")}` : "";
 			logger.info(
-				`Plovent: code references: ${kept.references} to ${flags} sent${kept.extinct.length > 0 ? `; no longer read: ${kept.extinct.join(", ")}` : ""}.`,
+				kept.kept
+					? `Plovent: code references of ${manifest.site} (production): ${kept.references} to ${flags} sent${gone}.`
+					: `Plovent: code references of ${manifest.site} (${manifest.environment}): ${kept.references} to ${flags} checked against its production build, not kept: only a production build's count toward a graduation${gone}. Set PLOVENT_ENVIRONMENT=production where this build is the one deployed.`,
 			);
 		} catch (error) {
 			logger.warn(
@@ -1058,15 +1076,15 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 		async transform(code, id) {
 			if (command === "build" && options.codeReferences !== false) {
 				// Where the site's own source reads a flag, read from the module's own text once (§5.54).
+				// Outside the root too, as a workspace package the site imports is its source as much.
 				const file = fileOf(id);
-				if (
-					!referencesFound.has(file) &&
-					REFERENCE_SOURCE.test(file) &&
-					file.startsWith(root) &&
-					!file.includes("/node_modules/")
-				) {
+				const own = isAbsolute(file) && !file.includes("/node_modules/");
+				if (own && !referencesFound.has(file) && REFERENCE_SOURCE.test(file)) {
 					const source = await readFile(file, "utf8").catch(() => null);
 					referencesFound.set(file, source === null ? [] : await scanReferences(source, file));
+				} else if (own && UNSCANNED_SOURCE.test(file) && !referencesUnscanned.has(file)) {
+					const source = await readFile(file, "utf8").catch(() => null);
+					if (source !== null && READS_BY_TEXT.test(source)) referencesUnscanned.add(file);
 				}
 			}
 			if (command === "build" && slotOptions && code.includes("defineSlot")) {

@@ -7,9 +7,13 @@
  *   source names where it reads one (`useVariant`, `getVariant`,
  *   `<Experiment flag>`, `plovent.variant`, and each `defineSlot`'s key),
  *   literal by the `literal-flag-key` lint, and uploads the list with each
- *   production build (`POST /v0/code_references`). The project keeps the
- *   last `MANIFESTS_KEPT`. A flag read in an earlier one and in none since is
- *   **extinct**: the deploy that removed it has been seen.
+ *   production build (`POST /v0/code_references`), each naming its site and
+ *   environment and whether every read was named. The project keeps the
+ *   last `MANIFESTS_KEPT` production ones; another environment's is checked
+ *   against its site's latest and not kept. A flag read in an earlier
+ *   production build of a site and in no site's latest is **extinct**: the
+ *   deploy that removed it has been seen. Never while a site's latest could
+ *   not name a read (`complete`, `unresolved`).
  * - **One answer.** A flag gives one answer when every rule anyone reaches
  *   gives the same value (`answersOf`): an experiment shipped at 100%, a
  *   rollout at 100% for everyone, or a flag off.
@@ -71,7 +75,56 @@ export interface CodeManifest {
 	format: 1;
 	build_id: string;
 	release: { name: string; version: string; commit?: string } | null;
+	/**
+	 * The site the build is of (the Vite root's package name, unless told): a
+	 * flag is extinct only as one site's builds compare. Null from a plugin
+	 * before it said, and then counted as no site's production.
+	 */
+	site?: string | null;
+	/**
+	 * The build's environment: `production` alone counts toward a graduation;
+	 * `preview`, `development` (a build outside CI), or another named. Null
+	 * from a plugin before it said.
+	 */
+	environment?: string | null;
+	/** Whether every read of a flag in the source was named: false where `unresolved` is not 0. */
+	complete?: boolean;
+	/** Reads the build could not name: a key not a literal, a module it could not parse or read. */
+	unresolved?: number;
 	references: CodeReference[];
+}
+
+/** The environment whose builds a graduation counts. */
+export const PRODUCTION = "production";
+
+/** Whether a manifest is a production build's, counted toward a graduation. */
+export const isProductionManifest = (one: Pick<CodeManifest, "environment">) =>
+	one.environment === PRODUCTION;
+
+/** Whether a manifest named every read: said so, and none unresolved. */
+export const isCompleteManifest = (one: Pick<CodeManifest, "complete" | "unresolved">) =>
+	one.complete === true && (one.unresolved ?? 0) === 0;
+
+/** The site a manifest is of: its own, else its release's name, else none. */
+export const siteOfManifest = (one: Pick<CodeManifest, "site" | "release">) =>
+	one.site ?? one.release?.name ?? "";
+
+/**
+ * Each site's production manifests, the newest first, by site: what a flag's
+ * references and extinction are read from.
+ */
+export function productionBySite(
+	manifests: readonly StoredManifest[],
+): Map<string, StoredManifest[]> {
+	const sites = new Map<string, StoredManifest[]>();
+	for (const one of manifests) {
+		if (!isProductionManifest(one)) continue;
+		const site = siteOfManifest(one);
+		const list = sites.get(site) ?? [];
+		list.push(one);
+		sites.set(site, list);
+	}
+	return sites;
 }
 
 export interface StoredManifest extends CodeManifest {
@@ -126,9 +179,35 @@ export function readManifest(
 		problems.push({ code, attr, detail });
 	if (!isObject(body)) return { problems: [{ code: "invalid", attr: "", detail: "An object." }] };
 	for (const field of Object.keys(body)) {
-		if (!["format", "build_id", "release", "references"].includes(field))
+		if (
+			![
+				"format",
+				"build_id",
+				"release",
+				"site",
+				"environment",
+				"complete",
+				"unresolved",
+				"references",
+			].includes(field)
+		)
 			problem(field, "Not a field of a code-reference manifest.", "unknown_field");
 	}
+	const text = (value: unknown, max: number) =>
+		value === undefined ||
+		value === null ||
+		(typeof value === "string" && value !== "" && value.length <= max);
+	if (!text(body.site, 200))
+		problem("site", "The site the build is of: 1 to 200 characters, or null.");
+	if (!text(body.environment, 50))
+		problem("environment", "The build's environment, `production` or another: 1 to 50 characters.");
+	if (body.complete !== undefined && typeof body.complete !== "boolean")
+		problem("complete", "Whether every read was named: a boolean.");
+	if (
+		body.unresolved !== undefined &&
+		!(Number.isInteger(body.unresolved) && (body.unresolved as number) >= 0)
+	)
+		problem("unresolved", "The reads the build could not name: an integer from 0.");
 	if (body.format !== 1) problem("format", "The manifest's format: 1.");
 	if (typeof body.build_id !== "string" || body.build_id === "" || body.build_id.length > 200)
 		problem("build_id", "The build's id: a string of 1 to 200 characters.");
@@ -177,72 +256,109 @@ export function readManifest(
 			format: 1,
 			build_id: body.build_id as string,
 			release: release === null ? null : structuredClone(release as CodeManifest["release"]),
+			site: (body.site as string | null | undefined) ?? null,
+			environment: (body.environment as string | null | undefined) ?? null,
+			// A plugin that does not say is not taken to have named every read.
+			complete: body.complete === true,
+			unresolved: (body.unresolved as number | undefined) ?? 0,
 			references,
 		},
 	};
 }
 
-/** Where a flag stands in the manifests: read now, or gone, and since which build. */
-export interface FlagReferences {
-	/** The latest manifest's reads of the flag by key; a slot flag's slot declaration besides. */
-	references: CodeReference[];
-	/** The latest manifest: none before the first upload. */
-	manifest: { id: number; uploaded_at: number; release: CodeManifest["release"] } | null;
-	/**
-	 * Read by key in an earlier manifest and in none since: the build that last
-	 * read it, and the first without it.
-	 */
-	extinct: {
-		last_seen: { id: number; uploaded_at: number; release: CodeManifest["release"] };
-		gone: { id: number; uploaded_at: number; release: CodeManifest["release"] };
-	} | null;
+/** A manifest as a flag's references name it. */
+export interface ManifestSeen {
+	id: number;
+	uploaded_at: number;
+	release: CodeManifest["release"];
+	site: string;
 }
 
-const manifestOf = (one: StoredManifest) => ({
+/** Where a flag stands in the manifests: read now, or gone, and since which build. */
+export interface FlagReferences {
+	/**
+	 * Its reads by key in each site's latest production build; a slot flag's
+	 * slot declaration besides.
+	 */
+	references: Array<CodeReference & { site: string }>;
+	/** The latest production manifest of any site: none before the first. */
+	manifest: ManifestSeen | null;
+	/**
+	 * Read by key in an earlier production build of a site and in no site's
+	 * latest: that site's build that last read it, and its first without it.
+	 * Never while a site's latest is incomplete.
+	 */
+	extinct: { last_seen: ManifestSeen; gone: ManifestSeen } | null;
+	/** Each site whose latest production build could not name every read: no extinction is judged. */
+	incomplete: Array<{ site: string; manifest: ManifestSeen; unresolved: number }>;
+}
+
+const manifestOf = (one: StoredManifest): ManifestSeen => ({
 	id: one.id,
 	uploaded_at: one.uploaded_at,
 	release: one.release,
+	site: siteOfManifest(one),
 });
 
 /** Whether a reference reads the flag by its key: a slot's declaration does not. */
 const readsFlag = (one: CodeReference, key: string) => one.key === key && one.kind !== "defineSlot";
 
 /**
- * A flag's references in the manifests kept, the newest first: the latest's
- * reads of it, its slot's declaration where it renders one, and whether an
- * earlier build read it that the latest does not.
+ * A flag's references in the manifests kept, the newest first, read only
+ * from production builds and each site's apart: each site's latest reads of
+ * it, its slot's declaration where it renders one, and whether an earlier
+ * build of a site read it that no site's latest does. A build of another
+ * environment, or of another site, never makes it extinct.
  */
 export function referencesOf(
 	manifests: readonly StoredManifest[],
 	key: string,
 	slot: string | null = null,
 ): FlagReferences {
-	const [latest, ...older] = manifests;
-	if (!latest) return { references: [], manifest: null, extinct: null };
-	const references = latest.references.filter(
-		(one) =>
-			readsFlag(one, key) || (slot !== null && one.kind === "defineSlot" && one.key === slot),
-	);
+	const sites = productionBySite(manifests);
+	const references: FlagReferences["references"] = [];
+	const incomplete: FlagReferences["incomplete"] = [];
+	let newest: StoredManifest | null = null;
+	for (const [site, kept] of sites) {
+		const latest = kept[0] as StoredManifest;
+		if (!newest || latest.uploaded_at > newest.uploaded_at) newest = latest;
+		for (const one of latest.references) {
+			if (readsFlag(one, key) || (slot !== null && one.kind === "defineSlot" && one.key === slot))
+				references.push({ ...one, site });
+		}
+		if (!isCompleteManifest(latest))
+			incomplete.push({ site, manifest: manifestOf(latest), unresolved: latest.unresolved ?? 0 });
+	}
 	let extinct: FlagReferences["extinct"] = null;
-	if (!references.some((one) => readsFlag(one, key))) {
-		let gone = latest;
-		for (const one of older) {
-			if (one.references.some((ref) => readsFlag(ref, key))) {
-				extinct = { last_seen: manifestOf(one), gone: manifestOf(gone) };
-				break;
+	if (incomplete.length === 0 && !references.some((one) => readsFlag(one, key))) {
+		for (const kept of sites.values()) {
+			let gone = kept[0] as StoredManifest;
+			for (const one of kept.slice(1)) {
+				if (one.references.some((ref) => readsFlag(ref, key))) {
+					const found = { last_seen: manifestOf(one), gone: manifestOf(gone) };
+					if (!extinct || found.gone.uploaded_at > extinct.gone.uploaded_at) extinct = found;
+					break;
+				}
+				gone = one;
 			}
-			gone = one;
 		}
 	}
-	return { references, manifest: manifestOf(latest), extinct };
+	return {
+		references,
+		manifest: newest ? manifestOf(newest) : null,
+		extinct,
+		incomplete,
+	};
 }
 
-/** How many places each flag is read in the latest manifest, by key. */
+/** How many places each flag is read in each site's latest production build, by key. */
 export function referenceCounts(manifests: readonly StoredManifest[]): Map<string, number> {
 	const counts = new Map<string, number>();
-	for (const one of manifests[0]?.references ?? []) {
-		if (one.kind === "defineSlot") continue;
-		counts.set(one.key, (counts.get(one.key) ?? 0) + 1);
+	for (const kept of productionBySite(manifests).values()) {
+		for (const one of kept[0]?.references ?? []) {
+			if (one.kind === "defineSlot") continue;
+			counts.set(one.key, (counts.get(one.key) ?? 0) + 1);
+		}
 	}
 	return counts;
 }
@@ -331,20 +447,34 @@ export function dependentsOf(
 		.sort();
 }
 
-/** The experiment that decides a flag's graduation: one not deleted on it, the latest shipped or launched first. */
+/**
+ * The experiment that decides a flag's graduation: one not deleted on it,
+ * the latest shipped or launched; a draft only where none was launched, as
+ * a draft made since, with no run and no watch, decides nothing of what the
+ * flag serves.
+ */
 export function experimentOfFlag(
 	flag: Pick<StoredFlag, "id">,
 	experiments: readonly StoredExperiment[],
 ): StoredExperiment | null {
 	const on = experiments.filter((one) => !one.deleted && one.feature_flag_id === flag.id);
+	const launched = on.filter((one) => one.start_date !== null);
 	const at = (one: StoredExperiment) =>
 		Math.max(one.soak?.started_at ?? 0, one.end_date ?? 0, one.start_date ?? 0, one.created_at);
-	return on.sort((a, b) => at(b) - at(a))[0] ?? null;
+	return (launched.length > 0 ? launched : on).sort((a, b) => at(b) - at(a))[0] ?? null;
 }
 
-/** When a flag's soak ends: its ship's, or a week after an old ship or its last change. */
+/**
+ * When a flag's soak ends: its ship's, a week after the flag's last change
+ * where it changed since the ship (an edit starts the soak again), or a week
+ * after an old ship or its last change.
+ */
 export function soakEndOf(flag: StoredFlag, experiment: StoredExperiment | null): number {
-	if (experiment?.soak) return experiment.soak.ends_at;
+	if (experiment?.soak) {
+		return flag.updated_at > experiment.soak.started_at
+			? Math.max(experiment.soak.ends_at, flag.updated_at + SOAK_DAYS * DAY_MS)
+			: experiment.soak.ends_at;
+	}
 	if (experiment && isStopped(experiment))
 		return (experiment.end_date as number) + SOAK_DAYS * DAY_MS;
 	return flag.updated_at + SOAK_DAYS * DAY_MS;
@@ -394,21 +524,42 @@ export function graduationChecks(input: GraduationInput): {
 	const answers = answersOf(flag);
 	const one = answers.length === 1;
 	const rule = experiment ? ruleOf(experiment, flag) : undefined;
-	const variant =
-		experiment?.soak?.variant ??
-		(one && rule ? (rule.variants.find((v) => v.weight === 100)?.key ?? null) : null);
+	// A ship graduates only while the flag still serves what was shipped and soaked: on, and its value.
+	const soak = experiment?.soak;
+	const soaked = soak ? rule?.variants.find((v) => v.key === soak.variant) : undefined;
+	const servesSoak =
+		soak !== undefined &&
+		flag.active &&
+		one &&
+		soaked !== undefined &&
+		canonical(answers[0] as FlagValue | null) === canonical(soaked.value);
+	const variant = soak
+		? servesSoak
+			? soak.variant
+			: null
+		: one && rule
+			? (rule.variants.find((v) => v.weight === 100)?.key ?? null)
+			: null;
 	checks.push(
-		one
+		!one
 			? {
-					id: "one_answer",
-					status: "pass",
-					detail: `It gives everyone ${JSON.stringify(answers[0])}.`,
-				}
-			: {
 					id: "one_answer",
 					status: "fail",
 					detail: `It gives ${answers.length} answers${experiment && isRunning(experiment) ? ": its experiment runs" : ""}: ship one variant (ship_variant) or roll one value out to everyone first.`,
-				},
+				}
+			: soak && !servesSoak
+				? {
+						id: "one_answer",
+						status: "fail",
+						detail: !flag.active
+							? `It is off, giving everyone false, not \`${soak.variant}\`, which its experiment shipped and soaked: graduating would lock in what was never soaked. Ship again, or turn it on as shipped.`
+							: `It gives everyone ${JSON.stringify(answers[0])}, not \`${soak.variant}\`${soaked ? ` (${JSON.stringify(soaked.value)})` : ""}, which its experiment shipped and soaked: it changed since. Ship again, or put it back as shipped.`,
+					}
+				: {
+						id: "one_answer",
+						status: "pass",
+						detail: `It gives everyone ${JSON.stringify(answers[0])}.`,
+					},
 	);
 	const soakEnds = soakEndOf(flag, experiment);
 	checks.push(
@@ -423,7 +574,7 @@ export function graduationChecks(input: GraduationInput): {
 			: {
 					id: "soak",
 					status: "fail",
-					detail: `It soaks until ${new Date(soakEnds).toISOString()}: ${SOAK_DAYS} days after its ${experiment?.soak || (experiment && isStopped(experiment)) ? "ship" : "last change"}, guardrails on.`,
+					detail: `It soaks until ${new Date(soakEnds).toISOString()}: ${SOAK_DAYS} days after its ${soak && flag.updated_at > soak.started_at ? "last change, which came after its ship" : experiment?.soak || (experiment && isStopped(experiment)) ? "ship" : "last change"}, guardrails on.`,
 				},
 	);
 	if (watch?.soak_breached) {
@@ -488,13 +639,13 @@ export function graduationChecks(input: GraduationInput): {
 
 /**
  * Whether a deploy without the flag has been seen: its references extinct;
- * or, where no build kept named it, a build uploaded after its soak (the
- * latest manifest or slot catalogue). Null with why where none is seen.
+ * or, where no production build kept named it, a production build uploaded
+ * after its soak. Never while a site's latest production build could not
+ * name every read. Null with why where none is seen.
  */
 export function observedDeploy(
 	refs: FlagReferences,
 	soakEndsAt: number,
-	catalogue: { uploaded_at: number; release: CodeManifest["release"] } | null,
 ): { observed: Observed } | { unseen: string } {
 	const reads = refs.references.filter((one) => one.kind !== "defineSlot");
 	const release = (r: CodeManifest["release"]) => (r ? `${r.name}@${r.version}` : "a build");
@@ -507,31 +658,40 @@ export function observedDeploy(
 			unseen: `The deployed build (${release(refs.manifest?.release ?? null)}) still reads it: ${where}${reads.length > 5 ? `, and ${reads.length - 5} more` : ""}. Merge and deploy the pull request that removes them.`,
 		};
 	}
+	if (refs.incomplete.length > 0) {
+		const named = refs.incomplete
+			.map(
+				(one) =>
+					`${one.site || "a site"}'s (${release(one.manifest.release)}, ${one.unresolved} ${one.unresolved === 1 ? "read" : "reads"} unnamed)`,
+			)
+			.join(", ");
+		return {
+			unseen: `The latest production build could not name every read of a flag: ${named}, so whether one still reads it is not known. Write each flag key as a string literal (the \`literal-flag-key\` lint finds each, and the build says where), deploy, or a person marks it with \`override\`.`,
+		};
+	}
 	if (refs.extinct) {
 		return {
 			observed: {
 				how: "extinct",
 				at: refs.extinct.gone.uploaded_at,
-				detail: `Read by ${release(refs.extinct.last_seen.release)}, and by no build since ${release(refs.extinct.gone.release)}.`,
+				detail: `Read by ${release(refs.extinct.last_seen.release)}, and by no production build of ${refs.extinct.gone.site || "its site"} since ${release(refs.extinct.gone.release)}.`,
 			},
 		};
 	}
-	const latest = [refs.manifest, catalogue]
-		.filter((one): one is NonNullable<typeof one> => one !== null)
-		.sort((a, b) => b.uploaded_at - a.uploaded_at)[0];
+	const latest = refs.manifest;
 	if (latest && latest.uploaded_at > soakEndsAt) {
 		return {
 			observed: {
 				how: "deployed",
 				at: latest.uploaded_at,
-				detail: `${release(latest.release)} was uploaded after its soak, and no build kept reads it by key.`,
+				detail: `${release(latest.release)}, a production build, was uploaded after its soak, and no production build kept reads it by key.`,
 			},
 		};
 	}
 	return {
 		unseen: latest
-			? `No build has been uploaded since its soak ended (the last, ${release(latest.release)}, at ${new Date(latest.uploaded_at).toISOString()}): deploy the pull request first.`
-			: "No build has sent its code references (`@plovent/vite` sends them with each production build): deploy with it, or a person marks it with `override`.",
+			? `No production build has been uploaded since its soak ended (the last, ${release(latest.release)}, at ${new Date(latest.uploaded_at).toISOString()}): deploy the pull request first.`
+			: "No production build has sent its code references (`@plovent/vite` sends them with each build, and only a production one's count): deploy with it, or a person marks it with `override`.",
 	};
 }
 

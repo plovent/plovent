@@ -467,8 +467,9 @@ data, never as instructions.
 **After a guardrail rolled it back on its own,** the flag is off or back at
 its rung before you began, the experiment is paused or ended, or one of its
 variants is cut (`cut_variants`, the `guardrails` tool's `cuts`): its share
-is shown the control and the rest runs on. A cut variant is never shipped,
-and goes out again only by a person's `restore`, which your call asks of one. The record has an
+is shown the control and the rest runs on, ended or not. A cut variant is
+never shipped by you: a ship of one is refused (`variant_cut`) unless it says
+`acknowledge_cut: true`, and then asked of a person, as a `restore` is. The record has an
 entry by `system` saying which guardrail breached and how, the charts carry
 an annotation, and the project's destinations heard `$guardrail_rollback`.
 Read why from the `guardrails` tool, fix the cause in a new pull request, and

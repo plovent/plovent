@@ -10,9 +10,12 @@ a `brief`, and a `pull_request` whose body carries the evidence (lift and
 interval, guardrails, the flag's calls these 7 days). Follow the brief:
 
 1. **Refuse what is not yours to clean up.** Any `fail` check holds it: the
-   soak not over, a guardrail breached in it, another flag that reads this
-   one in its conditions, a change request waiting on a person, or several
-   answers still. Never change the flag to make a check pass; tell a person.
+   soak not over (a change to the flag after its ship starts it again), a
+   guardrail breached in it, another flag that reads this one in its
+   conditions, a change request waiting on a person (on the flag or its
+   experiment), several answers still, or a flag that no longer serves what
+   was shipped (turned off, or changed). Never change the flag to make a
+   check pass; tell a person.
 2. **Read the flag again before you edit** (the `flag` tool): at the plan's
    `version`, it gives everyone `value`. Changed since, stop and ask for the
    plan again.
@@ -33,11 +36,20 @@ interval, guardrails, the flag's calls these 7 days). Follow the brief:
 6. **Open the pull request** with `pull_request.title` and `body` as given,
    your kept helpers filled in. The review is the human checkpoint.
 7. **Once it is merged and deployed,** call the `graduation` tool with
-   `action: "mark"`. It is allowed once Plovent sees a build without the
-   flag: its references gone from the latest build's manifest. The flag keeps
-   answering the winner for clients still on an old page. 30 days after,
-   with no client asking for it, `action: "archive"` turns it off and keeps
-   it; it is never deleted. `override` is a person's word, never yours.
+   `action: "mark"`. It is allowed once Plovent sees a production build
+   without the flag: its references gone from the site's latest production
+   manifest. Your pull request's preview build, a build on your machine and
+   Storybook's never count, and while a build cannot name a read (a key
+   that is not a literal, a wrapper hook, a Vue, Svelte or MDX module that
+   reads a flag) none is seen gone: the plan's `code_references.incomplete`
+   says which. The flag keeps answering the winner for clients still on an
+   old page. 30 days after, with no client asking for it, no flag reading
+   it and no build reading it again, `action: "archive"` turns it off and
+   keeps it; it is never deleted. Calls are counted from
+   `$feature_flag_called` events only (`calls_counted` says so): where a
+   server or a site Worker evaluates it without sending one, tell a person
+   before archiving. Your archive is judged as turning the flag off is.
+   `override` is a person's word, never yours.
 
 The same tool with no `key` lists **stale flags**: one answer, unchanged for
 30 days, each with how many places the latest build reads it; those with

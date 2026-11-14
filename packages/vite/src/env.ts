@@ -82,6 +82,19 @@ export function ploventEnv(dir: string, mode: string, processEnv: Env = process.
 		"WORKERS_CI_BRANCH",
 		"CF_PAGES_COMMIT_SHA",
 		"CF_PAGES_BRANCH",
+		// And those a build's environment is read from, for its code references (§5.54).
+		"CI",
+		"GITHUB_EVENT_NAME",
+		"VERCEL_ENV",
+		"NETLIFY",
+		"CONTEXT",
+		"CF_PAGES",
+		"WORKERS_CI",
+		"GITLAB_CI",
+		"CI_COMMIT_BRANCH",
+		"CI_DEFAULT_BRANCH",
+		"CI_PIPELINE_SOURCE",
+		"STORYBOOK",
 	]) {
 		if (processEnv[key] !== undefined) merged[key] = processEnv[key];
 	}

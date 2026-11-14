@@ -222,6 +222,8 @@ describe("a TanStack Start site on Cloudflare", () => {
 			PLOVENT_HOST: deployment.url,
 			PLOVENT_PROJECT_TOKEN: PROJECT_TOKEN,
 			PLOVENT_API_TOKEN: deployment.token,
+			// The deployed build: only a production build's code references are kept (§5.54).
+			PLOVENT_ENVIRONMENT: "production",
 		});
 		firstUploads = [...deployment.requests];
 		clientFiles = await filesUnder(join(dir, "dist", "client"));
@@ -248,11 +250,16 @@ describe("a TanStack Start site on Cloudflare", () => {
 	});
 
 	it("sends where the source reads each flag, by its literal key, with the release (§5.54)", async () => {
-		expect(first.output).toContain("Plovent: code references: 3 to 1 flag sent.");
+		expect(first.output).toMatch(
+			/Plovent: code references of \S+ \(production\): 3 to 1 flag sent\./u,
+		);
 		const [kept] = await deployment.flags.codeManifests();
 		expect(kept).toMatchObject({
 			format: 1,
 			release: { name: "fixture-site", version: sha, commit: sha },
+			environment: "production",
+			complete: true,
+			unresolved: 0,
 			references: [
 				{ key: "new-checkout", kind: "getVariant", file: "src/routes/index.tsx", line: 7 },
 				{ key: "new-checkout", kind: "useVariant", file: "src/routes/index.tsx", line: 14 },

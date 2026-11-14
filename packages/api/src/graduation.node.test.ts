@@ -63,7 +63,8 @@ function setup(options: ProjectOptions = {}) {
 		expect(shipped.status, JSON.stringify(shipped.body)).toBe(200);
 		return shipped.body;
 	};
-	const build = (keys: string[], version: string, token?: string) =>
+	/** A production build of the site, every read named, unless `more` says otherwise. */
+	const build = (keys: string[], version: string, token?: string, more: Json = {}) =>
 		p.call(
 			"POST",
 			"/v0/code_references",
@@ -71,6 +72,11 @@ function setup(options: ProjectOptions = {}) {
 				format: 1,
 				build_id: `build-${version}`,
 				release: { name: "site", version },
+				site: "site",
+				environment: "production",
+				complete: true,
+				unresolved: 0,
+				...more,
 				references: keys.map((key, i) => ({
 					key,
 					kind: "useVariant",
@@ -252,6 +258,12 @@ describe("a flag's graduation", () => {
 		const plan = await p.plan();
 		expect(plan.eligible).toBe(false);
 		expect(p.statuses(plan)).toMatchObject({ soak: "pass", guardrails: "fail" });
+		// A draft made on the flag since, with no run and no watch, decides nothing of it.
+		const copy = await p.call("POST", `/v0/experiments/${id}/duplicate`, {});
+		expect(copy.status, JSON.stringify(copy.body)).toBe(201);
+		const again = await p.plan();
+		expect((again.experiment as Json).id).toBe(id);
+		expect(p.statuses(again)).toMatchObject({ guardrails: "fail" });
 	});
 
 	it("is refused a limited credential's override, and allowed it within the rules", async () => {
@@ -267,7 +279,9 @@ describe("a flag's graduation", () => {
 		expect(override.status).toBe(403);
 		expect(override.body).toMatchObject({ code: "agent_graduation_held" });
 		// No build ever sent its references: nothing seen, and only a person may say otherwise.
-		expect((await p.plan(agent)).unseen).toMatch(/No build has sent its code references/u);
+		expect((await p.plan(agent)).unseen).toMatch(
+			/No production build has sent its code references/u,
+		);
 		expect((await p.graduate({ action: "mark" }, agent)).status).toBe(409);
 		// A build after its soak that does not read it is a deploy without it.
 		await p.build(["other"], "3");
@@ -309,6 +323,157 @@ describe("a flag's graduation", () => {
 		});
 		expect((await p.graduate({ action: "archive" }, reader)).status).toBe(403);
 		expect((await p.build(["x"], "4", reader)).status).toBe(403);
+	});
+
+	it("sees a deploy without it only in a production build of a site that read it, every read named", async () => {
+		const p = setup();
+		await p.build([FLAG], "1");
+		const id = await p.launched();
+		await p.ship(id);
+		p.later(8 * DAY);
+		// The graduation's own branch built as a preview, a build on a laptop, Storybook, and the
+		// site's docs app: none reads it, and none is a deploy of the site without it.
+		const preview = await p.build([], "pr-12", undefined, { environment: "preview" });
+		expect(preview.body).toMatchObject({
+			kept: false,
+			extinct: [FLAG],
+			compared_with: { release: { version: "1" }, site: "site" },
+		});
+		expect(preview.body.detail).toMatch(/only a production build's references count/u);
+		await p.build([], "local", undefined, { environment: "development" });
+		await p.build([], "stories", undefined, { environment: "storybook" });
+		await p.build([], "old", undefined, { site: undefined, environment: undefined });
+		const docs = await p.build([], "d1", undefined, { site: "docs" });
+		expect(docs.body).toMatchObject({ kept: true, extinct: [] });
+		let plan = await p.plan();
+		expect(plan.observed).toBeNull();
+		expect(plan.unseen).toMatch(/still reads it/u);
+		expect((await p.graduate({ action: "mark" })).status).toBe(409);
+		// The site's own production build without it, but one read it could not name: not judged.
+		await p.build([], "2", undefined, { complete: false, unresolved: 1 });
+		plan = await p.plan();
+		expect(plan.unseen).toMatch(/could not name every read/u);
+		expect(plan.code_references).toMatchObject({ incomplete: [{ site: "site", unresolved: 1 }] });
+		expect((await p.graduate({ action: "mark" })).status).toBe(409);
+		// Named: seen.
+		await p.build([], "3");
+		plan = await p.plan();
+		expect(plan.observed).toMatchObject({ how: "extinct" });
+		const listed = await p.call("GET", "/v0/code_references");
+		expect(listed.body).toMatchObject({
+			manifest: { site: "site", environment: "production", release: { version: "3" } },
+			incomplete: [],
+		});
+		expect((await p.graduate({ action: "mark" })).status).toBe(200);
+	});
+
+	it("is held where the flag no longer serves what was shipped, and soaks again from a change after the ship", async () => {
+		const p = setup();
+		const id = await p.launched();
+		await p.ship(id);
+		p.later(8 * DAY);
+		await p.build([], "1");
+		expect((await p.plan()).eligible).toBe(true);
+		// Turned off: not the soaked winner, whatever its one answer.
+		expect((await p.call("POST", `/v0/flags/${FLAG}/disable`, {})).status).toBe(200);
+		let plan = await p.plan();
+		expect(plan).toMatchObject({ eligible: false, variant: null });
+		expect(p.statuses(plan).one_answer).toBe("fail");
+		expect((await p.graduate({ action: "mark" })).status).toBe(409);
+		// Back on as shipped: a week's soak from the change.
+		p.later(DAY);
+		expect((await p.call("POST", `/v0/flags/${FLAG}/enable`, {})).status).toBe(200);
+		plan = await p.plan();
+		expect(p.statuses(plan)).toMatchObject({ one_answer: "pass", soak: "fail" });
+		expect(plan.soak_ends_at).toBe(new Date(p.now() + 7 * DAY).toISOString().replace(".000", ""));
+	});
+
+	it("is held by a change to its experiment waiting on a person, as by one to the flag", async () => {
+		const p = setup();
+		const agent = await p.token(
+			["feature_flag:read", "feature_flag:write", "experiment:read", "experiment:write"],
+			true,
+		);
+		const id = await p.launched();
+		await p.ship(id);
+		p.later(8 * DAY);
+		await p.build([], "1");
+		expect((await p.plan()).eligible).toBe(true);
+		// An agent asks to ship the control instead: a person's to decide, and the graduation waits.
+		const asked = await p.call(
+			"POST",
+			`/v0/experiments/${id}/ship_variant`,
+			{ variant_key: "control" },
+			agent,
+		);
+		expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+		const plan = await p.plan();
+		expect(p.statuses(plan).pending_changes).toBe("fail");
+		expect((await p.graduate({ action: "mark" })).status).toBe(409);
+		const stale = await p.call("GET", "/v0/stale_flags");
+		// The stale list holds it back for it too, before its recent change.
+		expect(stale.body.held).toMatchObject([{ key: FLAG, why: "pending_changes" }]);
+	});
+
+	it("archives only as the agent policy and what reads the flag now allow", async () => {
+		const p = setup();
+		const agent = await p.token(
+			["feature_flag:read", "feature_flag:write", "experiment:read", "experiment:write"],
+			true,
+		);
+		const id = await p.launched();
+		await p.ship(id);
+		p.later(8 * DAY);
+		await p.build([], "1");
+		expect((await p.graduate({ action: "mark" })).status).toBe(200);
+		p.later(31 * DAY);
+		// A person's flag, never opened to limited credentials: turning it off is theirs, as a disable is.
+		const theirs = await p.graduate({ action: "archive" }, agent);
+		expect(theirs.status, JSON.stringify(theirs.body)).toBe(403);
+		expect(theirs.body).toMatchObject({ code: "agent_not_yours" });
+		// Another flag reads it now: off, it would change what that one gives.
+		const reader = await p.call("POST", "/v0/flags", {
+			key: "reader",
+			filters: {
+				version: 2,
+				return_type: "boolean",
+				default_value: false,
+				rules: [
+					{
+						rule_type: "targeted_release",
+						targeting: {
+							properties: [
+								{ type: "flag", key: FLAG, operator: "flag_evaluates_to", value: "test" },
+							],
+						},
+						value: true,
+					},
+				],
+			},
+		});
+		expect(reader.status, JSON.stringify(reader.body)).toBe(201);
+		const dependent = await p.graduate({ action: "archive" });
+		expect(dependent.status).toBe(409);
+		expect(dependent.body.detail).toMatch(/`reader` read it in their conditions/u);
+		expect((await p.call("DELETE", "/v0/flags/reader")).status).toBe(204);
+		// A production build reads it again: off, that code would get false.
+		await p.build([FLAG], "2");
+		const readAgain = await p.graduate({ action: "archive" });
+		expect(readAgain.status).toBe(409);
+		expect(readAgain.body.detail).toMatch(/A production build reads it again/u);
+		await p.build([], "3");
+		// Changed since its graduation, it gives everyone something else: not what graduated.
+		expect((await p.call("POST", `/v0/flags/${FLAG}/disable`, {})).status).toBe(200);
+		const changed = await p.graduate({ action: "archive" });
+		expect(changed.status).toBe(409);
+		expect(changed.body.detail).toMatch(/no longer gives everyone "test"/u);
+		expect((await p.call("POST", `/v0/flags/${FLAG}/enable`, {})).status).toBe(200);
+		// Only then its calls, which say what they count.
+		const unread = await p.graduate({ action: "archive" });
+		expect(unread.body.detail).toMatch(/cannot be read/u);
+		expect((await p.plan()).evidence).toMatchObject({
+			calls_counted: expect.stringMatching(/not counted/u),
+		});
 	});
 
 	it("refuses a manifest it cannot read, at its field, and reads the kept ones back by flag", async () => {
@@ -414,5 +579,6 @@ describe.skipIf(!hasDuckDb())("a flag's calls, read from its events", () => {
 		p.later(31 * DAY);
 		const archived = await p.graduate({ action: "archive" });
 		expect(archived.status, JSON.stringify(archived.body)).toBe(200);
+		expect(archived.body.calls_counted).toMatch(/\$feature_flag_called/u);
 	});
 });

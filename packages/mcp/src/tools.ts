@@ -3926,7 +3926,8 @@ const FLAG_TOOLS: readonly Tool[] = [
 		scopes: ["feature_flag:write"],
 		feature: ["flags", "agent_writes"],
 		writes: true,
-		destructive: false,
+		// `archive` turns the flag off for everyone still asking for it.
+		destructive: true,
 		idempotent: false,
 		aliases: FLAG_ALIAS,
 		inputSchema: {

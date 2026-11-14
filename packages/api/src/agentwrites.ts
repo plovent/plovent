@@ -856,6 +856,32 @@ export async function setFlagRollout(w: WritesAsked): Promise<Response> {
 	});
 }
 
+/**
+ * A graduation's write by a limited credential (§5.54), judged by the agent
+ * policy as the flag's own routes judge one: marking it changes nothing
+ * served, so only the policy's switch holds it; archiving turns the flag off,
+ * so it is judged as a disable is, the flag's `agent_access` and a running
+ * experiment's stop included. People pass.
+ */
+export async function guardGraduation(
+	w: WritesAsked,
+	action: "mark" | "archive",
+	flag: StoredFlag,
+): Promise<void> {
+	if (!isLimited(w.caller)) return;
+	const settings = await admitted(w);
+	if (action === "mark") return;
+	const access = await w.store.activity({
+		op: "access",
+		scope: "FeatureFlag",
+		item_id: String(flag.id),
+	});
+	new Held()
+		.add(mayTouch(access, "rollout", `The flag ${flag.key}`))
+		.add(await stopsOf(w, settings, flag, { ...flag, active: false }))
+		.enforce(w.now());
+}
+
 /** `POST /v0/flags/{key}/enable` and `…/disable`: the flag on or off, nothing else of it. */
 export async function toggleFlag(w: WritesAsked, active: boolean): Promise<Response> {
 	const body = await readBody(w.request, FlagToggleRequest, active ? "an enable" : "a disable");

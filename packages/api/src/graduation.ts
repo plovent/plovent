@@ -23,17 +23,24 @@ import {
 	type ActivityNote,
 	ARCHIVE_GRACE_DAYS,
 	ASSET_ID,
+	canonical,
 	type CodeManifest,
+	dependentsOf,
 	experimentOfFlag,
 	type FlagReferences,
 	type FlagStore,
 	graduationChecks,
+	isProductionManifest,
+	type ManifestSeen,
 	namedImages,
 	type Observed,
 	observedDeploy,
+	oneAnswerOf,
+	productionBySite,
 	readManifest,
 	referencesOf,
 	ruleOf,
+	siteOfManifest,
 	slotOfRule,
 	STALE_DAYS,
 	staleFlags,
@@ -57,6 +64,14 @@ const DAY_MS = 86_400_000;
 /** The days of calls a plan reads, as the evidence a pull request carries. */
 const RECENT_DAYS = 7;
 
+/**
+ * What "no client asked for it" counts, said wherever it decides: the
+ * deployment keeps no count of evaluations, so a call is a
+ * `$feature_flag_called` event, and an evaluation that sends none is unseen.
+ */
+const CALLS_COUNTED =
+	"Calls are `$feature_flag_called` events: a browser's, or a server SDK's where it sends them. An evaluation that sends none, as a site Worker's answer to a page, a `/flags` call whose client sends no event, or a server SDK's local evaluation, is not counted, as this deployment keeps no count of evaluations.";
+
 export interface GraduationAsked {
 	store: FlagStore;
 	/** The flag's key, from the path. */
@@ -68,6 +83,11 @@ export interface GraduationAsked {
 	limited: boolean;
 	/** What a graduation's own record is written with (`noteOf`). */
 	note: () => ActivityNote;
+	/**
+	 * The agent policy on a limited credential's mark or archive, as the
+	 * flag's own routes judge one (`guardGraduation`); refused, it throws.
+	 */
+	policy?: (action: "mark" | "archive", flag: StoredFlag) => Promise<void>;
 	/** Drops the flags' copies evaluation reads, after an archive turns one off. */
 	forget: () => Promise<void>;
 	/** A question asked as `/v0/query` asks it, where the caller may (`query:read`). */
@@ -99,10 +119,24 @@ function keeps(store: FlagStore) {
 const releaseName = (release: CodeManifest["release"]) =>
 	release ? `${release.name}@${release.version}` : null;
 
-const manifestJson = (one: Pick<StoredManifest, "id" | "uploaded_at" | "release">) => ({
+const manifestJson = (one: StoredManifest | ManifestSeen) => ({
 	id: one.id,
 	uploaded_at: iso(one.uploaded_at),
 	release: one.release,
+	site:
+		"site" in one && typeof one.site === "string"
+			? one.site
+			: siteOfManifest(one as StoredManifest),
+});
+
+/** A kept manifest whole, but its references: where it came from and whether it named every read. */
+const keptJson = (one: StoredManifest) => ({
+	...manifestJson(one),
+	build_id: one.build_id,
+	environment: one.environment ?? null,
+	complete: one.complete === true,
+	unresolved: one.unresolved ?? 0,
+	references: one.references.length,
 });
 
 const referencesJson = (refs: FlagReferences) => ({
@@ -111,6 +145,11 @@ const referencesJson = (refs: FlagReferences) => ({
 	extinct: refs.extinct
 		? { last_seen: manifestJson(refs.extinct.last_seen), gone: manifestJson(refs.extinct.gone) }
 		: null,
+	incomplete: refs.incomplete.map((one) => ({
+		site: one.site,
+		manifest: manifestJson(one.manifest),
+		unresolved: one.unresolved,
+	})),
 });
 
 const observedJson = (observed: Observed) => ({ ...observed, at: iso(observed.at) });
@@ -127,8 +166,11 @@ export const graduationJson = (one: StoredGraduation) => ({
 // Code references.
 
 /**
- * `POST /v0/code_references`: a build's manifest, checked strictly and kept
- * as the latest; with the flags the build before read and this one does not.
+ * `POST /v0/code_references`: a build's manifest, checked strictly; a
+ * production build's kept as its site's latest, another's (a preview of a
+ * branch, a build outside CI, Storybook's) compared and not kept, as only a
+ * production build's counts toward a graduation. With the flags its site's
+ * latest production build read and this one does not.
  */
 export async function uploadCodeReferences(
 	store: FlagStore,
@@ -139,30 +181,53 @@ export async function uploadCodeReferences(
 	const keep = keeps(store);
 	const read = readManifest(body);
 	if ("problems" in read) throw problemsError(read.problems);
-	const [before] = await keep.codeManifests();
+	const site = siteOfManifest(read.manifest);
+	const before = productionBySite(await keep.codeManifests()).get(site)?.[0];
+	const reads = (one: CodeManifest) =>
+		new Set(one.references.filter((ref) => ref.kind !== "defineSlot").map((ref) => ref.key));
+	const now_ = reads(read.manifest);
+	const extinct = before ? [...reads(before)].filter((key) => !now_.has(key)).sort() : [];
+	const compared_with = before ? keptJson(before) : null;
+	if (!isProductionManifest(read.manifest)) {
+		return json({
+			kept: false,
+			detail: `Not kept: only a production build's references count toward a graduation, and this build's environment is ${read.manifest.environment ? `\`${read.manifest.environment}\`` : "not said"}. Compared with ${site || "its site"}'s latest production build.`,
+			manifest: {
+				build_id: read.manifest.build_id,
+				release: read.manifest.release,
+				site,
+				environment: read.manifest.environment ?? null,
+				complete: read.manifest.complete === true,
+				unresolved: read.manifest.unresolved ?? 0,
+				references: read.manifest.references.length,
+				flags: now_.size,
+			},
+			compared_with,
+			extinct,
+		});
+	}
 	const stored = await keep.putCodeManifest({
 		...read.manifest,
 		uploaded_at: now,
 		uploaded_by: by,
 	});
-	const reads = (one: CodeManifest) =>
-		new Set(one.references.filter((ref) => ref.kind !== "defineSlot").map((ref) => ref.key));
-	const now_ = reads(stored);
-	const extinct = before ? [...reads(before)].filter((key) => !now_.has(key)).sort() : [];
 	return json({
-		manifest: {
-			...manifestJson(stored),
-			build_id: stored.build_id,
-			references: stored.references.length,
-			flags: now_.size,
-		},
+		kept: true,
+		manifest: { ...keptJson(stored), flags: now_.size },
+		compared_with,
 		extinct,
 	});
 }
 
-/** `GET /v0/code_references`: where the latest build reads each flag, and the flags gone from it. */
+/**
+ * `GET /v0/code_references`: where each site's latest production build reads
+ * each flag, and the flags gone from them; the sites whose latest could not
+ * name every read.
+ */
 export async function codeReferences(store: FlagStore, url: URL): Promise<Response> {
-	const manifests = store.codeManifests ? await store.codeManifests() : [];
+	const manifests = (store.codeManifests ? await store.codeManifests() : []).filter(
+		isProductionManifest,
+	);
 	const only = url.searchParams.get("flag");
 	const keys = new Set<string>();
 	for (const one of manifests)
@@ -173,9 +238,8 @@ export async function codeReferences(store: FlagStore, url: URL): Promise<Respon
 	}
 	const latest = manifests[0];
 	return json({
-		manifest: latest
-			? { ...manifestJson(latest), build_id: latest.build_id, references: latest.references.length }
-			: null,
+		manifest: latest ? keptJson(latest) : null,
+		incomplete: referencesJson(referencesOf(manifests, "")).incomplete,
 		flags: [...keys].sort().map((key) => {
 			const refs = referencesOf(manifests, key);
 			const { references, extinct } = referencesJson(refs);
@@ -250,7 +314,35 @@ interface Read {
 	graduation: StoredGraduation | null;
 	pending: number;
 	watch: Parameters<typeof graduationChecks>[0]["watch"];
-	catalogue: { uploaded_at: number; release: CodeManifest["release"] } | null;
+}
+
+/**
+ * Change requests waiting on a person, on the flag or on any experiment on it
+ * (a ship, a restore): a graduation waits on each.
+ */
+async function pendingOf(
+	store: FlagStore,
+	flag: StoredFlag,
+	experiments: readonly StoredExperiment[],
+	now: number,
+): Promise<number> {
+	if (!store.requests) return 0;
+	const scopes: Array<{ scope: "FeatureFlag" | "Experiment"; item_id: string }> = [
+		{ scope: "FeatureFlag", item_id: String(flag.id) },
+		...experiments
+			.filter((one) => !one.deleted && one.feature_flag_id === flag.id)
+			.map((one) => ({ scope: "Experiment" as const, item_id: String(one.id) })),
+	];
+	let pending = 0;
+	for (const one of scopes) {
+		const listed = await store.requests({
+			op: "list",
+			query: { status: "pending", ...one, limit: 100 },
+			now,
+		});
+		pending += listed.requests.length;
+	}
+	return pending;
 }
 
 /** Everything a plan and a graduation read of the project: the flag, its experiment, its references. */
@@ -267,14 +359,6 @@ async function readAll(a: GraduationAsked): Promise<Read> {
 				item_id: String(experiment.id),
 			})
 		: undefined;
-	const requests = a.store.requests
-		? await a.store.requests({
-				op: "list",
-				query: { status: "pending", scope: "FeatureFlag", item_id: String(flag.id), limit: 100 },
-				now: a.now,
-			})
-		: { requests: [] };
-	const catalogue = a.store.slotCatalogue ? await a.store.slotCatalogue() : null;
 	const graduated = a.store.flagGraduations ? await a.store.flagGraduations() : [];
 	return {
 		flag,
@@ -282,11 +366,8 @@ async function readAll(a: GraduationAsked): Promise<Read> {
 		experiment,
 		manifests: a.store.codeManifests ? await a.store.codeManifests() : [],
 		graduation: graduated.find((one) => one.key === flag.key && one.flag_id === flag.id) ?? null,
-		pending: requests.requests.length,
+		pending: await pendingOf(a.store, flag, experiments, a.now),
 		watch: status?.watch ?? null,
-		catalogue: catalogue
-			? { uploaded_at: catalogue.uploaded_at, release: catalogue.release }
-			: null,
 	};
 }
 
@@ -304,7 +385,7 @@ function planOf(a: GraduationAsked, read: Read) {
 	const rule = experiment ? ruleOf(experiment, flag) : undefined;
 	const slot = rule ? slotOfRule(rule) : null;
 	const refs = referencesOf(read.manifests, flag.key, slot);
-	const seen = observedDeploy(refs, checked.soak_ends_at, slot ? read.catalogue : null);
+	const seen = observedDeploy(refs, checked.soak_ends_at);
 	const winner = rule?.variants.find((one) => one.key === checked.variant);
 	const props =
 		slot && winner && typeof winner.value === "object" && winner.value !== null
@@ -361,6 +442,7 @@ export async function graduationPlan(a: GraduationAsked): Promise<Response> {
 		verdict: standing ?? (resultsError ? { error: resultsError } : null),
 		guardrails: guardrailCheck?.detail ?? null,
 		calls_7d: calls,
+		calls_counted: CALLS_COUNTED,
 	};
 	const pull = pullRequest(flag, experiment, checked, standing, calls, refs, slot);
 	// The winner's images (B5), each to copy into the repository with its alt text.
@@ -571,6 +653,8 @@ export async function graduateFlag(a: GraduationAsked, body: unknown): Promise<R
 	}
 	const read = await readAll(a);
 	const { flag } = read;
+	// A limited credential's, judged by the agent policy as the flag's own routes judge one.
+	await a.policy?.(action, flag);
 	if (action === "mark") {
 		if (read.graduation) {
 			throw conflict(
@@ -638,6 +722,35 @@ export async function graduateFlag(a: GraduationAsked, body: unknown): Promise<R
 		);
 	}
 	if (!override) {
+		// What turning it off would break, as it is now: graduated is not the same as safe to turn off.
+		const now = oneAnswerOf(flag);
+		const kept = read.graduation;
+		const dependents = dependentsOf(flag, read.flags);
+		if (dependents.length > 0) {
+			throw held(
+				`${dependents.map((key) => `\`${key}\``).join(", ")} read it in their conditions: turning it off changes what they give. Change them first.`,
+				{ dependents },
+			);
+		}
+		if (!now || canonical(now.value) !== canonical(kept.value)) {
+			throw held(
+				`It no longer gives everyone ${JSON.stringify(kept.value)}, as it did when it graduated: it changed since. Read its plan again.`,
+				{ value: kept.value },
+			);
+		}
+		const refs = referencesOf(read.manifests, flag.key);
+		const reads = refs.references.filter((one) => one.kind !== "defineSlot");
+		if (reads.length > 0 || refs.incomplete.length > 0) {
+			throw held(
+				reads.length > 0
+					? `A production build reads it again: ${reads
+							.slice(0, 5)
+							.map((one) => `${one.file}:${one.line}`)
+							.join(", ")}. Turned off, that code would get false.`
+					: `${refs.incomplete.map((one) => one.site || "a site").join(", ")}'s latest production build could not name every read of a flag, so whether one reads it again is not known.`,
+				{ code_references: referencesJson(refs) },
+			);
+		}
 		if (a.now < read.graduation.archive_after) {
 			throw held(
 				`It answers stale clients until ${iso(read.graduation.archive_after)}, ${ARCHIVE_GRACE_DAYS} days after its graduation.`,
@@ -654,10 +767,11 @@ export async function graduateFlag(a: GraduationAsked, body: unknown): Promise<R
 		if (calls.total > 0) {
 			throw held(
 				`Clients asked for it ${calls.total} times in the last ${ARCHIVE_GRACE_DAYS} days: they would get the off answer. Wait for them to update.`,
-				{ calls },
+				{ calls, calls_counted: CALLS_COUNTED },
 			);
 		}
 	}
+	const counted = CALLS_COUNTED;
 	const written = await a.store.update(flag.key, { active: false }, a.now, {
 		note: {
 			...a.note(),
@@ -677,7 +791,7 @@ export async function graduateFlag(a: GraduationAsked, body: unknown): Promise<R
 	await a.forget();
 	const archived: StoredGraduation = { ...read.graduation, archived_at: a.now, archived_by: a.by };
 	await store.putFlagGraduation(archived);
-	return json(graduationJson(archived));
+	return json({ ...graduationJson(archived), calls_counted: counted });
 }
 
 // ---------------------------------------------------------------------------
@@ -698,6 +812,19 @@ export async function listStaleFlags(store: FlagStore, now: number): Promise<Res
 		});
 		for (const one of listed.requests)
 			pending.set(one.item_key, (pending.get(one.item_key) ?? 0) + 1);
+		// A ship or a restore waiting on a person holds its experiment's flag as much.
+		const onExperiments = await store.requests({
+			op: "list",
+			query: { status: "pending", scope: "Experiment", limit: 1000 },
+			now,
+		});
+		const keyOf = new Map(
+			experiments.map((one) => [String(one.id), one.feature_flag_key] as const),
+		);
+		for (const one of onExperiments.requests) {
+			const key = keyOf.get(one.item_id ?? "");
+			if (key) pending.set(key, (pending.get(key) ?? 0) + 1);
+		}
 	}
 	const manifests = store.codeManifests ? await store.codeManifests() : [];
 	const graduations = store.flagGraduations ? await store.flagGraduations() : [];

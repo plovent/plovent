@@ -117,8 +117,8 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/flags/{key}/graduation` | `feature_flag:read`; its evidence `query:read` and `experiment:read` too | Whether a decided flag may graduate, and how: its value, checks (one answer, its ship's 7-day soak, no guardrail breach, dependent flag or pending change, holdouts), where the deployed build reads it, whether a deploy without it is seen, the evidence, a brief and the pull request's body (§5.54) **[built]** |
 | | `POST /v0/flags/{key}/graduation` | `feature_flag:write` | `mark` it graduated once a deploy without it is seen, its value served to stale clients; `archive` it, off and kept, after 30 days with no calls; `override` a person's (§5.54) **[built]** |
 | | `GET /v0/stale_flags` | `feature_flag:read` | Flags giving one answer, unchanged for 30 days, with how often the latest build reads each; those held back apart (§5.54) **[built]** |
-| | `GET /v0/code_references` | `feature_flag:read` | Where the latest build reads each flag, and flags no build reads since (`extinct`); one by `?flag=` (§5.54) **[built]** |
-| | `POST /v0/code_references` | `experiment:write` | A build's code-reference manifest, as `@plovent/vite` sends it with each production build, the last 20 kept (§5.54) **[built]** |
+| | `GET /v0/code_references` | `feature_flag:read` | Where each site's latest production build reads each flag, and flags none reads since (`extinct`); one by `?flag=` (§5.54) **[built]** |
+| | `POST /v0/code_references` | `experiment:write` | A build's code-reference manifest, as `@plovent/vite` sends it with each build; a production build's kept, the last 20 (§5.54) **[built]** |
 | Guardrails | `GET`, `POST /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:read`, `experiment:read`; their writes to set | What guards a widening or an experiment's whole run, its watch, its rollback and the variants it cut: checked as it widens or runs, a breach put back or its variant cut as `system`, a cut variant restored by a person (§5.45) **[built]** |
 | | `GET /posthog/flags/definitions?token=…` | `feature_flag:read` | The flags for server SDKs to evaluate themselves, at PostHog's path, where PostHog takes a personal API key (FLAGS.md §5) **[built]** |
 | | `GET /v0/flags/local?token=…` | `feature_flag:read`, or none through the deployment's `Site` entrypoint | The project's local flags feed: what a site's own server keeps to decide its pages' flags itself, as `/flags` would, with the project's carry key, consent rule and own cookieless salts (§5.46) **[built]** |
@@ -14460,8 +14460,8 @@ without it is seen, never deleted.
 | `GET /v0/flags/{key}/graduation` | `feature_flag:read` | The plan; its evidence needs `query:read` (and `experiment:read` for the verdict), said `{error}` without |
 | `POST /v0/flags/{key}/graduation` | `feature_flag:write` | `{action: "mark" \| "archive", override?, reason?}` |
 | `GET /v0/stale_flags` | `feature_flag:read` | Flags giving one answer, unchanged for 30 days |
-| `POST /v0/code_references` | `experiment:write` | A build's manifest, kept as the latest |
-| `GET /v0/code_references` | `feature_flag:read` | Each flag's references in the latest build, and those gone; `?flag=` one |
+| `POST /v0/code_references` | `experiment:write` | A build's manifest: a production build's kept as its site's latest, another's compared and not kept |
+| `GET /v0/code_references` | `feature_flag:read` | Each flag's references in each site's latest production build, and those gone; `?flag=` one |
 
 **The soak.** `ship_variant` starts one: the experiment's `soak`,
 `{variant, started_at, ends_at}`, 7 days, a ship of another variant starting
@@ -14473,30 +14473,66 @@ is named and there is no global holdout (C2 is not built), nothing watches
 it: said as a `warn`, not held.
 
 **Code references.** `@plovent/vite` reads each module of the site's own
-source as a production build transforms it, and lists every literal flag key
+source as a build transforms it, workspace packages outside the Vite root
+included (by their path from it, `../`), and lists every literal flag key
 read by `useVariant(key)`, `getVariant(ctx, key)`, `<Experiment flag={key}>`
-and `plovent.variant(key)`, and each `defineSlot({key})` (the slot's key,
-kind `defineSlot`, never a read of a flag), with its file from the Vite root
-and its key's line; an `.astro` file is read by its text. A key that is not a
-literal is said at the build and left out: the `literal-flag-key` lint
-(`@plovent/vite/lint`) refuses it in CI. The manifest,
-`{format: 1, build_id, release, references: [{key, kind, file, line}]}` at
-most 5,000 references, is written to `plovent/code-references.json` beside
-the slot catalogue and sent as the catalogue is, with `PLOVENT_API_TOKEN`
-(`experiment:write`); refused or unreachable, the build says so and goes on.
-`codeReferences: false` leaves it out. The project keeps the last 20. A flag
-read by key in a kept manifest and in none since is **extinct**: the deploy
-that stopped reading it is out. The upload's answer names the flags the build
-before read that this one does not.
+and `plovent.variant(key)`, through an alias (`import { useVariant as
+useFlag }`) or a namespace (`flags.useVariant`) as well, and each
+`defineSlot({key})` (the slot's key, kind `defineSlot`, never a read of a
+flag), with its file and its key's line; an `.astro` file is read by its
+text. A read it cannot name is **unresolved**: a key that is not a literal
+(a wrapper hook's `useVariant(key)` among them; the `literal-flag-key` lint,
+`@plovent/vite/lint`, refuses each in CI), a module that will not parse
+though its text reads one, and a Vue, Svelte or MDX module whose text reads
+one, which it does not parse; each is said at the build. A package from
+`node_modules` is not read. The manifest,
+`{format: 1, build_id, release, site, environment, complete, unresolved, references: [{key, kind, file, line}]}`
+at most 5,000 references, is written to `plovent/code-references.json`
+beside the slot catalogue and sent as the catalogue is, with
+`PLOVENT_API_TOKEN` (`experiment:write`); refused or unreachable, the build
+says so and goes on. `codeReferences: false` leaves it out;
+`codeReferences: {site, environment, productionBranches}` tells it.
+
+- `site`: what the build is of, so a second app, a docs site or Storybook
+  in the same repository is never compared with the site: `PLOVENT_SITE`,
+  else the Vite root's package name, else the release's name.
+- `environment`: `production` alone counts. `PLOVENT_ENVIRONMENT`, else
+  `storybook` where Storybook builds, Vercel's `VERCEL_ENV`, Netlify's
+  `CONTEXT` (`production`, else `preview`), GitLab's branch against its
+  default, a pull request's build on GitHub `preview`, and in any other CI
+  the branch built (`main` or `master` unless `productionBranches` says) as
+  `production`, else `preview`; outside CI, `development`. A build on a
+  laptop, a preview of the graduation's own branch and Storybook's build
+  never make a flag extinct.
+- `complete` and `unresolved`: whether every read was named, and how many
+  were not. A manifest that does not say is not complete.
+
+The project keeps the last 20 production manifests; another environment's
+is compared with its site's latest production build and answered `kept:
+false`, not kept. Each site's builds are read apart: a flag read by key in
+an earlier production build of a site and in no site's latest is
+**extinct**, the deploy that stopped reading it is out; never while any
+site's latest is incomplete, as a read it could not name may be of the
+flag (`code_references.incomplete` names each). A manifest from before a
+build said its site and environment counts as no production build. The
+upload's answer, `{kept, manifest, compared_with, extinct}`, names the flags
+its site's latest production build read that this one does not, a preview's
+too, so a pull request's build says what it removes.
 
 **Eligibility.** Each check `pass`, `warn` or `fail`; any `fail` holds it:
 - `one_answer`: every rule anyone reaches gives the same value (a ship at
-  100% to everyone, a rollout at 100%, or the flag off); several fail.
-- `soak`: its ship's soak is over; an experiment shipped before soaks were
-  kept, 7 days after its end; a plain flag, 7 days after its last change.
+  100% to everyone, a rollout at 100%, or the flag off); several fail. A
+  shipped experiment's flag passes only while it is on and gives everyone
+  the shipped variant's value: turned off, or changed to give another,
+  graduating would lock in what was never soaked.
+- `soak`: its ship's soak is over, and a week has passed since any change
+  to the flag after the ship (an edit starts the soak again); an
+  experiment shipped before soaks were kept, 7 days after its end; a plain
+  flag, 7 days after its last change.
 - `guardrails`: no guardrail breached in the soak; an unwatched soak warns.
 - `dependents`: no other flag reads it in its conditions.
-- `pending_changes`: no change request on it waits on a person.
+- `pending_changes`: no change request on it, or on any experiment on it (a
+  ship, a restore), waits on a person.
 - `holdout`: `none`, as no global holdout is built; an experiment's own
   holdout warns, as graduating gives its held people the winner too.
 
@@ -14513,39 +14549,63 @@ own, copy a slot winner's images into the repository and name each by
 helpers, run the tests, open the pull request, mark it once deployed) and
 `pull_request` (`title`, and a `body` that carries the evidence).
 
+The experiment that decides it is the latest launched on the flag, its
+soak's or end's or launch's time; a draft only where none was launched, so
+a copy made since, which nothing watched, never sets aside a soak's breach.
+
 **Marking** is allowed once eligible and a deploy without it is seen: its
-references extinct, or, where no kept build ever read it by key (a slot
-experiment, a flag read only by a server SDK), a build or slot catalogue
-uploaded after its soak ended. It keeps
+references extinct, or, where no production build kept ever read it by key
+(a slot experiment, a flag read only by a server SDK), a production build
+uploaded after its soak ended; never while a site's latest production build
+is incomplete. A slot catalogue no longer counts as a build, as it names no
+environment. It keeps
 `{key, flag_id, value, variant, experiment_id, graduated_at, graduated_by, observed: {how: extinct|deployed|override, at, detail}, archive_after, archived_at, archived_by}`
 and records `graduated` in the activity record. Nothing it serves changes:
 the flag answers its value to clients still on an old page.
 
-**Archiving** is allowed once graduated, 30 days on, where no client asked
-for the flag in the last 30 days (`$feature_flag_called`, read with the
-caller's `query:read`; unreadable holds it): the flag is turned off, recorded
-as `archived`, and kept, never deleted.
+**Archiving** is allowed once graduated, where, as it is now, no other flag
+reads it in its conditions, it still gives everyone the value it graduated
+with, and no site's latest production build reads it again or is
+incomplete; then 30 days on, where no client asked for the flag in the last
+30 days. Calls are `$feature_flag_called` events, read with the caller's
+`query:read` (unreadable holds it): the deployment keeps no count of
+evaluations, so an evaluation that sends none (a site Worker's answer to a
+page, a `/flags` call whose client sends no event, a server SDK's local
+evaluation) is not counted, which the plan's `evidence.calls_counted` and
+the archive's answer (`calls_counted`) say. The flag is turned off,
+recorded as `archived`, and kept, never deleted.
 
-`override` marks without a seen deploy, or archives inside the grace or while
-clients may ask: a person's, refused a limited credential, 403
-`agent_graduation_held`. Within the rules a limited credential marks and
-archives as anyone does. A refusal of what is there is 409
-`graduation_held`, the checks in `extra`.
+A limited credential's mark or archive is judged by the agent policy as the
+flag's own routes judge a write: the policy's switch holds either, and an
+archive, which turns the flag off, as a disable is (the flag's
+`agent_access`, `agent_not_yours` where a person made it and opened it to
+no one, and `stop_experiments` where it stops a running experiment); such
+a refusal stands, as no change request is bound to a graduation. `override`
+marks without a seen deploy, or archives past what holds it: a person's,
+refused a limited credential, 403 `agent_graduation_held`. Within the rules
+a limited credential marks and archives as anyone does. A refusal of what is
+there is 409 `graduation_held`, the checks in `extra`.
 
 **Stale flags** give one answer and have not changed in 30 days (Statsig's
 rule), each with its value, `why` (`rolled_out`, `off`, `default`),
-`unchanged_days`, `code_references` (places the latest build reads it; null
-before any build sent them) and whether it is `graduated`; archived ones are
-left out. Held back, each with why, as PostHog's cleanup skill refuses them:
-another flag reads it, a change request waits, an experiment on it is not
-ended or its soak runs, or it changed in the last 30 days.
+`unchanged_days`, `code_references` (places each site's latest production
+build reads it; null before any sent them) and whether it is `graduated`;
+archived ones are left out. Held back, each with why, as PostHog's cleanup
+skill refuses them: another flag reads it, a change request on it or on an
+experiment on it waits, an experiment on it is not ended or its soak runs,
+or it changed in the last 30 days.
 
 The MCP server's `graduation` tool is all of it: a flag's plan with `key`,
-`action` `mark` or `archive`, and the stale list without `key`.
+`action` `mark` or `archive`, and the stale list without `key`; marked
+destructive, as an archive turns a flag off.
 
 **Open**: who archives on their own, an agent under its limits or only a
-person; the global holdout (C2), under which a graduated winner keeps its
-held path until the holdout rotates.
+person; a change request bound to a graduation, so the policy's refusal of
+an agent's archive is asked of a person; a count of evaluations by flag
+(`/flags` and site Workers), which "no client asked for it" could read in
+place of events; a flag read only from a package in `node_modules`, which
+no manifest names; the global holdout (C2), under which a graduated winner
+keeps its held path until the holdout rotates.
 
 ## 6. SQL: `POST /v0/sql` **[built]**
 

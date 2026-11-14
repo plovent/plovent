@@ -8,6 +8,7 @@ import type { StoredExperiment } from "./experiments.ts";
 import {
 	answersOf,
 	type CodeReference,
+	experimentOfFlag,
 	graduationChecks,
 	MAX_REFERENCES,
 	observedDeploy,
@@ -130,15 +131,21 @@ function manifest(
 	id: number,
 	references: CodeReference[],
 	at = NOW - (10 - id) * DAY,
+	more: Partial<StoredManifest> = {},
 ): StoredManifest {
 	return {
 		id,
 		format: 1,
 		build_id: `b${id}`,
 		release: { name: "site", version: `v${id}` },
+		site: "site",
+		environment: "production",
+		complete: true,
+		unresolved: 0,
 		references,
 		uploaded_at: at,
 		uploaded_by: "build",
+		...more,
 	};
 }
 
@@ -224,14 +231,49 @@ describe("a build's manifest", () => {
 			release: { name: "s", version: "1", commit: "abc" },
 			references: [{ ...ref("a"), column: 3 }],
 		});
+		// A plugin that does not say where the build came from, or whether it named every read:
+		// no site, no environment, not complete.
 		expect(read).toEqual({
 			manifest: {
 				format: 1,
 				build_id: "b",
 				release: { name: "s", version: "1", commit: "abc" },
+				site: null,
+				environment: null,
+				complete: false,
+				unresolved: 0,
 				references: [ref("a")],
 			},
 		});
+		const said = readManifest({
+			format: 1,
+			build_id: "b",
+			release: null,
+			site: "web",
+			environment: "production",
+			complete: true,
+			unresolved: 0,
+			references: [],
+		});
+		expect(said).toMatchObject({
+			manifest: { site: "web", environment: "production", complete: true, unresolved: 0 },
+		});
+		const wrong = readManifest({
+			format: 1,
+			build_id: "b",
+			release: null,
+			site: "",
+			environment: 3,
+			complete: "yes",
+			unresolved: -1,
+			references: [],
+		});
+		expect("problems" in wrong && wrong.problems.map((one) => one.attr)).toEqual([
+			"site",
+			"environment",
+			"complete",
+			"unresolved",
+		]);
 	});
 });
 
@@ -247,13 +289,62 @@ describe("where a flag is read", () => {
 		expect(a.extinct).toMatchObject({ last_seen: { id: 1 }, gone: { id: 2 } });
 		expect(referencesOf(kept, "b").extinct).toBeNull();
 		expect(referencesOf(kept, "never").extinct).toBeNull();
-		expect(referencesOf([], "a")).toEqual({ references: [], manifest: null, extinct: null });
+		expect(referencesOf([], "a")).toEqual({
+			references: [],
+			manifest: null,
+			extinct: null,
+			incomplete: [],
+		});
+	});
+
+	it("counts production builds alone, each site against its own, and none while a site's latest is incomplete", () => {
+		const read = manifest(1, [ref("a")]);
+		// A preview build of the graduation's own branch, a local build and a build from before
+		// manifests said where they came from read nothing: none of them makes it extinct.
+		for (const environment of ["preview", "development", null]) {
+			const refs = referencesOf([manifest(2, [], undefined, { environment }), read], "a");
+			expect(refs.extinct).toBeNull();
+			expect(refs.references).toEqual([{ ...ref("a"), site: "site" }]);
+		}
+		// Another site's production build that never read it: the site still reads it.
+		const docs = manifest(2, [], undefined, {
+			site: "docs",
+			release: { name: "docs", version: "1" },
+		});
+		expect(referencesOf([docs, read], "a")).toMatchObject({
+			extinct: null,
+			references: [{ key: "a", site: "site" }],
+		});
+		expect(observedDeploy(referencesOf([docs, read], "a"), NOW - 3 * DAY)).toMatchObject({
+			unseen: expect.stringMatching(/still reads it/u),
+		});
+		// The site's own next production build without it: extinct, whatever the other site's.
+		const gone = manifest(3, []);
+		expect(referencesOf([gone, docs, read], "a").extinct).toMatchObject({
+			last_seen: { id: 1, site: "site" },
+			gone: { id: 3, site: "site" },
+		});
+		// Unless a site's latest could not name every read: not judged, and said.
+		const unnamed = manifest(4, [], undefined, { complete: false, unresolved: 2 });
+		const held = referencesOf([unnamed, gone, docs, read], "a");
+		expect(held.extinct).toBeNull();
+		expect(held.incomplete).toMatchObject([{ site: "site", unresolved: 2 }]);
+		expect(observedDeploy(held, NOW - 30 * DAY)).toMatchObject({
+			unseen: expect.stringMatching(/could not name every read/u),
+		});
+		const otherUnnamed = manifest(4, [], undefined, {
+			site: "docs",
+			release: { name: "docs", version: "2" },
+			complete: false,
+			unresolved: 0,
+		});
+		expect(referencesOf([otherUnnamed, gone, docs, read], "a").extinct).toBeNull();
 	});
 
 	it("names a slot flag's slot declaration, which is no read of the flag", () => {
 		const kept = [manifest(2, [ref("hero", 4, "defineSlot")]), manifest(1, [ref("hero-test", 9)])];
 		const refs = referencesOf(kept, "hero-test", "hero");
-		expect(refs.references).toEqual([ref("hero", 4, "defineSlot")]);
+		expect(refs.references).toEqual([{ ...ref("hero", 4, "defineSlot"), site: "site" }]);
 		expect(refs.extinct).toMatchObject({ last_seen: { id: 1 } });
 		// A slot's own key in a `defineSlot` is never a read of a flag of that key.
 		expect(referencesOf([manifest(1, [ref("hero", 4, "defineSlot")])], "hero").references).toEqual(
@@ -329,6 +420,47 @@ describe("whether a flag may graduate", () => {
 		);
 	});
 
+	it("holds a ship the flag no longer serves as shipped, and soaks again from a change after it", () => {
+		// Turned off after its ship: one answer, false, never what was soaked.
+		const off = graduationChecks(input({ flag: { ...shipped, active: false } }));
+		expect(off).toMatchObject({ eligible: false, variant: null });
+		expect(off.checks.find((one) => one.id === "one_answer")).toMatchObject({
+			status: "fail",
+			detail: expect.stringMatching(/It is off/u),
+		});
+		// Shipped `test`, then given everyone the control by hand: one answer, not the soaked one.
+		const swapped = flag("checkout", [experimentRule([100, 0])], {
+			id: shipped.id,
+			updated_at: NOW - 10 * DAY,
+		});
+		const back = graduationChecks(input({ flag: swapped, flags: [swapped] }));
+		expect(back).toMatchObject({ eligible: false, variant: null, value: "control" });
+		expect(status(back).one_answer).toBe("fail");
+		// Edited two days ago, after its ship, though it still serves `test`: a week from the edit.
+		const edited = { ...shipped, updated_at: NOW - 2 * DAY };
+		const again = graduationChecks(input({ flag: edited, flags: [edited] }));
+		expect(again.soak_ends_at).toBe(NOW + 5 * DAY);
+		expect(status(again)).toMatchObject({ one_answer: "pass", soak: "fail" });
+		expect(again.checks.find((one) => one.id === "soak")?.detail).toMatch(/after its ship/u);
+	});
+
+	it("is decided by the launched experiment, never a draft made since that no guardrail watched", () => {
+		const shippedOne = experiment(shipped);
+		const draft = experiment(shipped, {
+			id: 2,
+			start_date: null,
+			end_date: null,
+			created_at: NOW - DAY,
+			soak: undefined,
+		});
+		delete draft.soak;
+		expect(experimentOfFlag(shipped, [shippedOne, draft])?.id).toBe(1);
+		expect(experimentOfFlag(shipped, [draft])?.id).toBe(2);
+		const later = experiment(shipped, { id: 3, start_date: NOW - DAY, end_date: null });
+		delete later.soak;
+		expect(experimentOfFlag(shipped, [shippedOne, draft, later])?.id).toBe(3);
+	});
+
 	it("says a soak nothing watched, and an experiment's holdout, without holding it", () => {
 		const unwatched = graduationChecks(
 			input({
@@ -364,7 +496,7 @@ describe("whether the deploy without it is seen", () => {
 	const soakEnds = NOW - 3 * DAY;
 
 	it("is not while the latest build reads it, whatever came before", () => {
-		const seen = observedDeploy(referencesOf([manifest(9, [ref("a", 12)])], "a"), soakEnds, null);
+		const seen = observedDeploy(referencesOf([manifest(9, [ref("a", 12)])], "a"), soakEnds);
 		expect(seen).toEqual({
 			unseen: expect.stringMatching(/still reads it: src\/page\.tsx:12/u) as unknown as string,
 		});
@@ -374,26 +506,25 @@ describe("whether the deploy without it is seen", () => {
 		const extinct = observedDeploy(
 			referencesOf([manifest(9, []), manifest(8, [ref("a")])], "a"),
 			soakEnds,
-			null,
 		);
 		expect(extinct).toMatchObject({ observed: { how: "extinct", at: NOW - DAY } });
-		const after = observedDeploy(referencesOf([manifest(9, [])], "a"), soakEnds, null);
+		const after = observedDeploy(referencesOf([manifest(9, [])], "a"), soakEnds);
 		expect(after).toMatchObject({ observed: { how: "deployed", at: NOW - DAY } });
-		// A slot flag's catalogue counts as a build.
-		const catalogue = observedDeploy(referencesOf([], "a"), soakEnds, {
-			uploaded_at: NOW,
-			release: { name: "site", version: "v10" },
-		});
-		expect(catalogue).toMatchObject({ observed: { how: "deployed", at: NOW } });
+		// A preview build after its soak is no deploy of it.
+		const preview = observedDeploy(
+			referencesOf([manifest(9, [], NOW, { environment: "preview" })], "a"),
+			soakEnds,
+		);
+		expect(preview).toMatchObject({ unseen: expect.stringMatching(/No production build/u) });
 	});
 
 	it("is not by a build from before its soak ended, nor with no build at all", () => {
 		expect(
-			observedDeploy(referencesOf([manifest(1, [], NOW - 5 * DAY)], "a"), soakEnds, null),
+			observedDeploy(referencesOf([manifest(1, [], NOW - 5 * DAY)], "a"), soakEnds),
 		).toMatchObject({
-			unseen: expect.stringMatching(/No build has been uploaded since its soak ended/u),
+			unseen: expect.stringMatching(/No production build has been uploaded since its soak ended/u),
 		});
-		expect(observedDeploy(referencesOf([], "a"), soakEnds, null)).toMatchObject({
+		expect(observedDeploy(referencesOf([], "a"), soakEnds)).toMatchObject({
 			unseen: expect.stringMatching(/override/u),
 		});
 	});

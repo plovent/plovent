@@ -6233,6 +6233,7 @@ function graduationAsked(a: Asked): graduation.GraduationAsked {
 		by: a.caller.id,
 		limited: isLimited(a.caller),
 		note: () => agentWrites.noteOf(writesAsked(a)),
+		policy: (action, flag) => agentWrites.guardGraduation(writesAsked(a), action, flag),
 		forget: () => forgetDefinitions(projectOf(a.env), a.options.flagsCache),
 		token: a.env.PROJECT_TOKEN ?? null,
 		...(queries ? { ask: async (question) => ask(question, await prepared(a, question)) } : {}),

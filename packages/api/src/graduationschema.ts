@@ -29,38 +29,82 @@ export const CodeReferenceManifest = describe(
 		format: v.literal(1),
 		build_id: v.string(),
 		release: Release,
+		site: v.optional(
+			describe(
+				v.nullable(v.string()),
+				"The site the build is of, the Vite root's package name unless told: builds are compared within one site",
+			),
+		),
+		environment: v.optional(
+			describe(
+				v.nullable(v.string()),
+				"`production` alone counts toward a graduation and is kept; another (`preview`, `development`, `storybook`) is compared with its site's latest production build and not kept",
+			),
+		),
+		complete: v.optional(
+			describe(v.boolean(), "Whether every read of a flag was named; absent is false"),
+		),
+		unresolved: v.optional(
+			describe(
+				v.number(),
+				"Reads the build could not name (a key not a literal, a module it could not parse or read): no flag is extinct while a site's latest has one",
+			),
+		),
 		references: describe(v.array(Reference), "5,000 at most"),
 	}),
 	"`plovent/code-references.json`: every flag key the site's source reads where it reads one, literal by the `literal-flag-key` lint, as `@plovent/vite` finds it at a production build",
 );
 
 const ManifestSummary = v.object({
-	id: v.number(),
-	uploaded_at: v.string(),
+	id: v.optional(v.number()),
+	uploaded_at: v.optional(v.string()),
 	build_id: v.optional(v.string()),
 	release: Release,
+	site: v.optional(v.string()),
+	environment: v.optional(v.nullable(v.string())),
+	complete: v.optional(v.boolean()),
+	unresolved: v.optional(v.number()),
 	references: v.optional(v.number()),
 	flags: v.optional(v.number()),
 });
 
 export const CodeReferencesUploaded = v.object({
+	kept: describe(
+		v.boolean(),
+		"Kept as its site's latest: a production build's alone, as only those count toward a graduation",
+	),
+	detail: v.optional(v.string()),
 	manifest: ManifestSummary,
+	compared_with: describe(
+		v.nullable(ManifestSummary),
+		"Its site's latest production build before it, which `extinct` is read against",
+	),
 	extinct: describe(
 		v.array(v.string()),
-		"Flags the build before read by key and this one does not: their removal deployed",
+		"Flags its site's latest production build read by key and this one does not: their removal deployed where this is a production build",
 	),
 });
 
 const Extinct = v.nullable(
 	describe(
 		v.object({ last_seen: ManifestSummary, gone: ManifestSummary }),
-		"Read by key in an earlier build kept and in none since: the last that read it, and the first without",
+		"Read by key in an earlier production build of a site and in no site's latest: that site's last that read it, and its first without",
 	),
+);
+
+const SiteReference = v.object({ ...Reference.entries, site: v.string() });
+
+const Incomplete = describe(
+	v.array(v.object({ site: v.string(), manifest: ManifestSummary, unresolved: v.number() })),
+	"Each site whose latest production build could not name every read: no flag is extinct meanwhile",
 );
 
 export const CodeReferences = v.object({
 	manifest: v.nullable(ManifestSummary),
-	flags: v.array(v.object({ key: v.string(), references: v.array(Reference), extinct: Extinct })),
+	incomplete: Incomplete,
+	flags: v.array(
+		v.object({ key: v.string(), references: v.array(SiteReference), extinct: Extinct }),
+	),
 });
 
 const Check = v.object({
@@ -112,8 +156,9 @@ export const GraduationPlan = describe(
 		experiment: v.nullable(Json),
 		code_references: v.object({
 			manifest: v.nullable(ManifestSummary),
-			references: v.array(Reference),
+			references: v.array(SiteReference),
 			extinct: Extinct,
+			incomplete: Incomplete,
 		}),
 		observed: v.nullable(Observed),
 		unseen: describe(v.nullable(v.string()), "Why no deploy without it is seen yet"),
@@ -163,7 +208,7 @@ const Stale = v.object({
 	unchanged_days: v.number(),
 	code_references: describe(
 		v.nullable(v.number()),
-		"Places the latest build reads it; null before any build sent its references",
+		"Places each site's latest production build reads it; null before any sent its references",
 	),
 	graduated: v.boolean(),
 });
@@ -226,7 +271,7 @@ export function graduationDocs(h: DocHelpers): Record<GraduationOperation, Doc> 
 		},
 		graduateFlag: {
 			summary:
-				"`mark` a flag graduated once a deploy without it is seen (its references extinct, or a build after its soak), its value served to stale clients; or `archive` it, turned off and kept, never deleted, once 30 days passed and no client asked for it. `override` is a person's",
+				"`mark` a flag graduated once a deploy without it is seen (its references extinct in a site's production builds, or a production build after its soak), its value served to stale clients; or `archive` it, turned off and kept, never deleted, once 30 days passed, no client asked for it, no flag reads it, it still gives one answer and no production build reads it. A limited credential's is judged by the agent policy as a disable is; `override` is a person's",
 			parameters: [key],
 			requestBody: { required: true, ...body("GraduationRequest") },
 			responses: {
@@ -241,7 +286,7 @@ export function graduationDocs(h: DocHelpers): Record<GraduationOperation, Doc> 
 		},
 		codeReferences: {
 			summary:
-				"Where the latest build reads each flag (§5.54), and flags an earlier build read that none since does (`extinct`)",
+				"Where each site's latest production build reads each flag (§5.54), and flags an earlier production build of a site read that no site's latest does (`extinct`)",
 			parameters: [query("flag", "One flag's key")],
 			responses: {
 				"200": answer("Code references", "CodeReferences"),
@@ -250,7 +295,7 @@ export function graduationDocs(h: DocHelpers): Record<GraduationOperation, Doc> 
 		},
 		uploadCodeReferences: {
 			summary:
-				"A build's code-reference manifest (§5.54), as `@plovent/vite` sends it with each production build: checked strictly and kept as the latest, the last 20 kept",
+				"A build's code-reference manifest (§5.54), as `@plovent/vite` sends it with each build: checked strictly; a production build's kept as its site's latest, the last 20 kept, another's compared with its site's latest production build and not kept",
 			requestBody: { required: true, ...body("CodeReferenceManifest") },
 			responses: {
 				"200": answer("Kept", "CodeReferencesUploaded"),
