@@ -2131,7 +2131,8 @@ filter. Since 2026-11-04 (`@plovent/edge`'s `bots.ts`).
   property, and `$bot_reason`, its reasons, comma-separated; a
   `$pageview` as `$bot_pageview`, as posthog-js and posthog-node name a
   bot's page view when told to capture bots, so web analytics' page views
-  leave it out and nothing else is lost.
+  leave it out and nothing else is lost. Experiments' results leave out
+  anyone first exposed marked, and every marked event (§5.18).
 - **A server's or an app's event** (any other `$lib`, or none) is read only
   by the visitor's user agent it forwards, `$raw_user_agent`, and only
   marked: its request's user agent, headers and network are the server's.
@@ -4713,7 +4714,19 @@ Both kinds take:
   proxy's events; each one once, and the metric over them from their first,
   as the experiment would read it once it runs. Only the visitors its
   verdict would count are counted: cookieless ones not, where it holds them
-  in its control.
+  in its control; bots never.
+- **Bots left out**, Plovent's: one whose first exposure capture kept
+  bot-marked (`$browser_type: "bot"`, §4.9) is not exposed, nor counted in
+  any result; with `activation`, one whose first flag exposure was, and a
+  bot-marked activation is none. A bot-marked event is no metric's either,
+  no funnel step and no retention's start or completion, as a page view
+  capture marked is `$bot_pageview` and none of a `$pageview` metric's.
+  Read at the first exposure, where they were served and before any
+  variant was shown, it leaves out the same of every arm, and a person
+  bot-marked once later is still one: their marked events alone are not
+  counted. `experiment_exposures` counts those left out, by variant, and
+  checks the split with them and without. No setting counts them: what
+  was left out is there to read, which is what a switch would be for.
 
 **Another service's flag.** Where Cloudflare Flagship, or any OpenFeature
 provider, splits the people, `@plovent/openfeature` sends each split as a
@@ -4805,12 +4818,25 @@ when read.
 
 **`experiment_exposures`** answers PostHog's exposures chart:
 `{"timeseries": [{"variant", "days", "exposure_counts"}],
-"total_exposures", "sample_ratio_mismatch", "bias_risk"}` — each exposed
+"total_exposures", "sample_ratio_mismatch", "bias_risk", "bots"}` — each exposed
 one on the day of their first exposure, in the project's zone, cumulative
 over every day from the start; Pearson's chi-square of the totals against
 the split, from 100 exposures, a sampled project's of its kept (§3.10);
 and, while the experiment runs on an uneven split, the share of those exposed to more than one variant, where above
-0.1%. Asked with `cookieless`, or reading a saved experiment's rule
+0.1%. The timeseries, the totals and the check are of those the results
+count, the bots left out; `bots` says what was, Plovent's:
+
+```json
+"bots": { "excluded": { "control": 3, "test": 41 },
+  "sample_ratio_mismatch_with_bots": { "expected": { "control": 552, "test": 552 }, "p_value": 0.0004 } }
+```
+
+`excluded` is each variant's exposed left out as bots, every variant
+listed, 0 where none was; `sample_ratio_mismatch_with_bots` the same check
+of the totals with them in, as they were exposed. A mismatch with the bots
+in and none without is bots split unevenly, which leaving them out
+corrects; none with them and one without says the leaving out was uneven,
+a reason to read the results with care. Asked with `cookieless`, or reading a saved experiment's rule
 without it, which takes that experiment's own: `control` leaves the visit
 days it held out of the timeseries and the split's check,
 `cookieless.held_out` counting them; `visit_days` counts them. Either says
@@ -4834,6 +4860,9 @@ Where this deliberately differs from PostHog's:
   it out from the interval.
 - **Ties are broken by event id**, where ClickHouse's `argMin` and `any`
   take whichever comes first.
+- **Bots are left out**, where PostHog's results count whatever was
+  captured: posthog-js sends no bot's events unless asked, so its results
+  hold few, where Plovent's capture keeps a bot's events marked (§4.9).
 - **A variant is told by its key**, where a flag call carries one, as the
   Rules v2 contract (PostHog's SDK test harness, `e32f08b`) has it, and a
   call naming another experiment is that one's; PostHog's exposure query

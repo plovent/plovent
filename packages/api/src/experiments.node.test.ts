@@ -4200,6 +4200,10 @@ interface Exposures {
 	total_exposures: Record<string, number>;
 	sample_ratio_mismatch: { expected: Record<string, number>; p_value: number } | null;
 	bias_risk: { multiple_variant_percentage: number } | null;
+	bots: {
+		excluded: Record<string, number>;
+		sample_ratio_mismatch_with_bots: { expected: Record<string, number>; p_value: number } | null;
+	};
 }
 
 async function exposures(events: Made[], question: Json, asked: Asked = {}): Promise<Exposures> {
@@ -4442,6 +4446,39 @@ describe.skipIf(!hasDuckDb())(
 				const got = await exposures(split(90, 10), { window: WEEK }, WEEK_ASKED);
 				expect(got.sample_ratio_mismatch?.expected).toEqual({ control: 50, test: 50 });
 				expect(got.sample_ratio_mismatch?.p_value).toBeLessThan(0.001);
+			});
+
+			it("leaves out those first exposed bot-marked, by variant, and checks the split with them and without", async () => {
+				// 50 people a side; 40 bots, capture-marked, all in the test.
+				const bot = { $browser_type: "bot", $bot_reason: "ua_crawler" };
+				const events = [
+					...split(50, 50),
+					...Array.from({ length: 40 }, (_, i) => expo(`bot_${i}`, "test", day(2), bot)),
+					// A person bot-marked after their first exposure is still one.
+					expo("user_control_0", "control", day(3), bot),
+				];
+				const got = await exposures(events, { window: WEEK }, WEEK_ASKED);
+				expect(got.total_exposures).toEqual({ control: 50, test: 50 });
+				expect(got.timeseries.map((series) => series.exposure_counts.at(-1))).toEqual([50, 50]);
+				expect(got.sample_ratio_mismatch).toEqual({
+					expected: { control: 50, test: 50 },
+					p_value: 1,
+				});
+				expect(got.bots.excluded).toEqual({ control: 0, test: 40 });
+				// Before they were left out, 50 against 90: the check that tells the exclusion was uneven.
+				expect(got.bots.sample_ratio_mismatch_with_bots?.expected).toEqual({
+					control: 70,
+					test: 70,
+				});
+				expect(got.bots.sample_ratio_mismatch_with_bots?.p_value).toBeLessThan(0.001);
+			});
+
+			it("says no bot was left out where none was", async () => {
+				const got = await exposures(split(50, 50), { window: WEEK }, WEEK_ASKED);
+				expect(got.bots).toEqual({
+					excluded: { control: 0, test: 0 },
+					sample_ratio_mismatch_with_bots: got.sample_ratio_mismatch,
+				});
 			});
 
 			it("test_srm_returns_none_when_insufficient_samples", async () => {

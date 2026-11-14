@@ -797,7 +797,13 @@ function evenSplit(n: number): number[] {
 	return Array.from({ length: n }, (_, i) => base + (i < 100 - base * n ? 1 : 0));
 }
 
-/** `experiment_exposures`: each day's exposures, cumulative, by variant; the split's check. */
+/**
+ * `experiment_exposures`: each day's exposures, cumulative, by variant; the
+ * split's check. Those first exposed bot-marked are none of them, as no
+ * result counts them: they are counted apart, by variant, and the split
+ * checked with them too, so a check that passes only once they are left out
+ * says the leaving out is uneven.
+ */
 export async function askExperimentExposures(
 	question: ExperimentExposuresQuestion,
 	answering: Answering,
@@ -835,17 +841,27 @@ export async function askExperimentExposures(
 		stable: {},
 		cookieless: {},
 	};
+	// Those first exposed bot-marked, whom no result counts, by variant; and the weights squared with them.
+	const bots = new Map<string, number>();
+	const squaresWithBots = new Map<string, number>();
 	for (const row of outcome.answered.result.rows) {
 		const variant = String(row.variant);
 		const exposed = Number(row.exposed_count ?? 0);
+		const bot = Number(row.bot ?? 0) === 1;
 		const visit = scope.cookieless !== undefined && row[COOKIELESS_SEGMENT] === "cookieless";
-		if (scope.cookieless !== undefined && variant !== MULTIPLE_VARIANT_KEY) {
+		if (scope.cookieless !== undefined && variant !== MULTIPLE_VARIANT_KEY && !bot) {
 			const segment = visit ? "cookieless" : "stable";
 			segments[segment] += exposed;
 			bySegment[segment][variant] = (bySegment[segment][variant] ?? 0) + exposed;
 		}
 		if (visit && scope.cookieless === "control") continue;
-		squares.set(variant, (squares.get(variant) ?? 0) + Number(row.weight_sum_squares ?? exposed));
+		const squared = Number(row.weight_sum_squares ?? exposed);
+		squaresWithBots.set(variant, (squaresWithBots.get(variant) ?? 0) + squared);
+		if (bot) {
+			bots.set(variant, (bots.get(variant) ?? 0) + exposed);
+			continue;
+		}
+		squares.set(variant, (squares.get(variant) ?? 0) + squared);
 		const day = zone.iso(Number(row.day) * 1000).slice(0, 10);
 		const byDay = counts.get(variant) ?? new Map<string, number>();
 		byDay.set(day, (byDay.get(day) ?? 0) + exposed);
@@ -879,21 +895,28 @@ export async function askExperimentExposures(
 	const observed = Object.fromEntries(
 		Object.entries(total_exposures).filter(([key]) => key !== MULTIPLE_VARIANT_KEY),
 	);
-	// The check is of draws, each kept one once (`effectiveSamples`); the exposures where none was sampled.
-	const sampled = Object.keys(observed).some(
-		(key) => (squares.get(key) ?? 0) !== (observed[key] ?? 0),
+	const excluded = Object.fromEntries([
+		...scope.arms.map((arm) => [arm.key, 0] as const),
+		...bots.entries(),
+	]);
+	// And with the bots left in, as they were exposed before any was left out.
+	const observedWithBots = Object.fromEntries(
+		Object.entries(observed).map(([key, n]) => [key, n + (excluded[key] ?? 0)]),
 	);
-	const drawn = sampled
-		? Object.fromEntries(
-				Object.entries(observed).map(([key, n]) => [
-					key,
-					effectiveSamples({
-						number_of_samples: n,
-						...(squares.has(key) ? { weight_sum_squares: squares.get(key) as number } : {}),
-					}),
-				]),
-			)
-		: observed;
+	// The check is of draws, each kept one once (`effectiveSamples`); the exposures where none was sampled.
+	const drawnOf = (counted: Record<string, number>, squared: ReadonlyMap<string, number>) =>
+		Object.keys(counted).some((key) => (squared.get(key) ?? 0) !== (counted[key] ?? 0))
+			? Object.fromEntries(
+					Object.entries(counted).map(([key, n]) => [
+						key,
+						effectiveSamples({
+							number_of_samples: n,
+							...(squared.has(key) ? { weight_sum_squares: squared.get(key) as number } : {}),
+						}),
+					]),
+				)
+			: counted;
+	const drawn = drawnOf(observed, squares);
 	// PostHog's bias risk: while it runs, an uneven split losing more than 0.1% to `$multiple`.
 	const split = scope.arms.map((arm) => shares[arm.key] ?? 0);
 	const even = evenSplit(split.length).every((share, i) => share === split[i]);
@@ -911,6 +934,15 @@ export async function askExperimentExposures(
 			total_exposures,
 			sample_ratio_mismatch: sampleRatioMismatch(observed, shares, drawn),
 			bias_risk,
+			// Those left out as bots, and the split's check before they were (§5.18).
+			bots: {
+				excluded,
+				sample_ratio_mismatch_with_bots: sampleRatioMismatch(
+					observedWithBots,
+					shares,
+					drawnOf(observedWithBots, squaresWithBots),
+				),
+			},
 			// As a saved experiment's results say it: what is counted, held out, and each segment's.
 			...(scope.cookieless === "control"
 				? {

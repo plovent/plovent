@@ -981,3 +981,211 @@ describe.skipIf(!hasDuckDb() || !hasUv())("an event stored twice, in both engine
 		}
 	});
 });
+
+/** What capture sets on an event it kept from a bot (`markedEvent`, `@plovent/edge`). */
+const BOT = { $browser_type: "bot", $bot_reason: "ua_crawler" };
+
+/**
+ * Bots among the exposed, both arms: b1 and b2 first exposed bot-marked, b1
+ * then as a person and buying, b2 buying bot-marked; h3 exposed as a person,
+ * then bot-marked, a bot-marked signup and purchase beside a person's
+ * purchase; h4 activated bot-marked alone; posthog-js's own mark,
+ * `$browser_type` `browser`, on h2's, no bot's.
+ */
+const BOT_EVENTS: Made[] = [
+	expo("h1", "control", "2020-01-10T10:00:00Z"),
+	made("h1", "activated", "2020-01-10T10:05:00Z"),
+	made("h1", "signup", "2020-01-10T10:10:00Z"),
+	buy("h1", "2020-01-10T11:00:00Z", 10),
+	expo("h2", "test", "2020-01-10T10:00:00Z", { $browser_type: "browser" }),
+	made("h2", "activated", "2020-01-10T10:05:00Z"),
+	made("h2", "signup", "2020-01-10T10:10:00Z", { properties: { $browser_type: "browser" } }),
+	buy("h2", "2020-01-10T11:00:00Z", 20),
+	expo("b1", "control", "2020-01-10T09:00:00Z", BOT),
+	expo("b1", "control", "2020-01-10T09:30:00Z"),
+	made("b1", "activated", "2020-01-10T09:40:00Z"),
+	made("b1", "signup", "2020-01-10T09:50:00Z"),
+	buy("b1", "2020-01-10T10:00:00Z", 30),
+	expo("b2", "test", "2020-01-11T09:00:00Z", BOT),
+	made("b2", "activated", "2020-01-11T09:10:00Z", { properties: BOT }),
+	made("b2", "purchase", "2020-01-11T10:00:00Z", { properties: { amount: 40, ...BOT } }),
+	expo("h3", "test", "2020-01-11T10:00:00Z"),
+	made("h3", "activated", "2020-01-11T10:05:00Z"),
+	expo("h3", "test", "2020-01-11T10:30:00Z", BOT),
+	made("h3", "signup", "2020-01-11T10:40:00Z", { properties: BOT }),
+	made("h3", "purchase", "2020-01-11T11:00:00Z", { properties: { amount: 50, ...BOT } }),
+	buy("h3", "2020-01-11T12:00:00Z", 5),
+	expo("h4", "control", "2020-01-12T10:00:00Z"),
+	made("h4", "activated", "2020-01-12T10:05:00Z", { properties: BOT }),
+	buy("h4", "2020-01-12T11:00:00Z", 1),
+];
+
+const BOT_SCOPE: ExperimentScope = { ...SCOPE, tests: undefined };
+const SIGNUP_FUNNEL: Extract<ExperimentMetric, { kind: "funnel" }> = {
+	kind: "funnel",
+	steps: [{ event: "signup" }, { event: "purchase" }],
+	order: "ordered",
+	window_s: 0,
+};
+const BOUGHT_AFTER_SIGNUP: ExperimentMetric = {
+	kind: "retention",
+	start: { event: "signup" },
+	completion: { event: "purchase" },
+	retention: { start: 0, end: 1, unit: "day" },
+	start_handling: "first_seen",
+	window_s: 0,
+	zone: "UTC",
+};
+
+function botPlans(given: BuildOptions): Array<[string, QueryPlan]> {
+	const activated = { ...BOT_SCOPE, activation: { event: "activated" } };
+	return [
+		["a sum", experimentQuery(BOT_SCOPE, { kind: "mean", source: AMOUNT, window_s: 0 }, given)],
+		[
+			"a sum, CUPED",
+			experimentQuery(
+				BOT_SCOPE,
+				{ kind: "mean", source: AMOUNT, window_s: 0, cuped: { lookback_days: 7 } },
+				given,
+			),
+		],
+		[
+			"a ratio",
+			experimentQuery(
+				BOT_SCOPE,
+				{
+					kind: "ratio",
+					numerator: AMOUNT,
+					denominator: { event: "signup", math: "total" },
+					window_s: 0,
+				},
+				given,
+			),
+		],
+		["a funnel", experimentQuery(BOT_SCOPE, SIGNUP_FUNNEL, given)],
+		[
+			"an unordered funnel",
+			experimentQuery(BOT_SCOPE, { ...SIGNUP_FUNNEL, order: "unordered" }, given),
+		],
+		["retention", experimentQuery(BOT_SCOPE, BOUGHT_AFTER_SIGNUP, given)],
+		[
+			"activated, a sum",
+			experimentQuery(activated, { kind: "mean", source: AMOUNT, window_s: 0 }, given),
+		],
+		["activated, a funnel", experimentQuery(activated, SIGNUP_FUNNEL, given)],
+		[
+			"eligible traffic",
+			experimentQuery({ ...BOT_SCOPE, ...ELIGIBLE, flag: FLAG }, PURCHASES, given),
+		],
+		["the exposures, by day", experimentExposuresQuery(BOT_SCOPE, "UTC", given)],
+		["the activated, by day", experimentExposuresQuery(activated, "UTC", given)],
+	];
+}
+
+for (const [label, events] of [
+	["", BOT_EVENTS],
+	[", every event past the cap", inflated(BOT_EVENTS, "stored")],
+] as const) {
+	describe.skipIf(!hasDuckDb() || !hasUv())(
+		`bot-marked exposures and events${label}, in both engines`,
+		() => {
+			const { engine, done } = madeEngine(events, []);
+			afterAll(done);
+			const tables = madeFusionTables(events, []);
+			const local = { project: "test", catalog: LOCAL_CATALOG } as const;
+			const duckPlans = botPlans({ ...local, dialect: "duckdb" });
+			const fusionPlans = botPlans({ ...local, dialect: "r2sql" });
+			const answer = async (name: string) => {
+				const i = duckPlans.findIndex(([one]) => one === name);
+				const duck = (await engine.run((duckPlans[i] as [string, QueryPlan])[1])).rows as Array<
+					Record<string, unknown>
+				>;
+				const fusion = datafusionWith((fusionPlans[i] as [string, QueryPlan])[1].sql, tables);
+				expect(comparable(fusion)).toEqual(comparable(duck));
+				return duck;
+			};
+			const sums = (rows: Array<Record<string, unknown>>) =>
+				Object.fromEntries(
+					rows.map((row) => [String(row.variant), [Number(row.num_users), Number(row.total_sum)]]),
+				);
+
+			it("counts no one first exposed bot-marked, and no bot-marked event of anyone else", async () => {
+				// h1 and h4 of the control, b1 not; h2 and h3 of the test, b2 not, h3's bot-marked purchase none.
+				expect(sums(await answer("a sum"))).toEqual({ control: [2, 11], test: [2, 25] });
+				const ratio = await answer("a ratio");
+				const test = ratio.find((row) => row.variant === "test");
+				// h2's signup alone: h3's was bot-marked.
+				expect([Number(test?.total_sum), Number(test?.denominator_sum)]).toEqual([25, 1]);
+			});
+
+			it("takes no bot-marked event as a funnel's step, or a retention's start", async () => {
+				// h1 and h2 signed up and bought; h3's signup was bot-marked, so no conversion; h4 never signed up.
+				expect(sums(await answer("a funnel"))).toEqual({ control: [2, 1], test: [2, 1] });
+				expect(sums(await answer("an unordered funnel"))).toEqual({
+					control: [2, 1],
+					test: [2, 1],
+				});
+				// Nor a start: h3 none, as h4.
+				expect(sums(await answer("retention"))).toEqual({ control: [1, 1], test: [1, 1] });
+			});
+
+			it("exposes no one at a bot-marked activation, nor anyone first flag-exposed bot-marked", async () => {
+				// h4 activated bot-marked alone; b1 and b2 were first exposed bot-marked.
+				expect(sums(await answer("activated, a sum"))).toEqual({ control: [1, 10], test: [2, 25] });
+				expect(sums(await answer("activated, a funnel"))).toEqual({
+					control: [1, 1],
+					test: [2, 1],
+				});
+			});
+
+			it("leaves bots out of an estimate's eligible traffic", async () => {
+				// h1 to h4; of their purchases, h1's, h2's, h3's own and h4's.
+				expect(sums(await answer("eligible traffic"))).toEqual({ eligible: [4, 4] });
+			});
+
+			it("counts the bots apart among the exposures, by variant", async () => {
+				const count = (rows: Array<Record<string, unknown>>) => {
+					const counted: Record<string, number> = {};
+					for (const row of rows) {
+						const key = `${String(row.variant)}:${Number(row.bot)}`;
+						counted[key] = (counted[key] ?? 0) + Number(row.exposed_count);
+					}
+					return counted;
+				};
+				expect(count(await answer("the exposures, by day"))).toEqual({
+					"control:0": 2,
+					"control:1": 1,
+					"test:0": 2,
+					"test:1": 1,
+				});
+				// h4's bot-marked activation is none; b1 activated, as a person, but was first exposed
+				// bot-marked; b2 never activated but bot-marked, so is not exposed to be left out.
+				expect(count(await answer("the activated, by day"))).toEqual({
+					"control:0": 1,
+					"control:1": 1,
+					"test:0": 2,
+				});
+			});
+
+			for (const [i, [name, plan]] of duckPlans.entries()) {
+				it(`${name}, the same in both`, async () => {
+					const duck = comparable((await engine.run(plan)).rows);
+					const fusion = comparable(
+						datafusionWith((fusionPlans[i] as [string, QueryPlan])[1].sql, tables),
+					);
+					expect(duck.length, "rows").toBeGreaterThan(0);
+					expect(fusion).toEqual(duck);
+				});
+			}
+		},
+	);
+}
+
+describe("bot-marked exposures and events, as Basin SQL takes them", () => {
+	for (const [name, plan] of botPlans({ project: "test", dialect: "r2sql" })) {
+		it(name, () => {
+			expect(checkDialect(plan.sql)).toEqual([]);
+			expect(unkept(plan)).toEqual([]);
+		});
+	}
+});

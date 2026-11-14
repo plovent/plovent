@@ -31,6 +31,11 @@
  * - With an activation event, one is exposed at their first activation from
  *   their first flag exposure on, in the variant the flag gave them, as
  *   PostHog's `activation_config`; one who never activates is not exposed.
+ * - One whose first exposure — first flag exposure, with activation — capture
+ *   bot-marked (`BOT_PROPERTY`) is not exposed, nor anything of theirs read:
+ *   Plovent's. Read where they were served, before any variant was shown, so
+ *   it leaves out the same of every arm; the exposures chart counts them
+ *   apart, and the split is checked with them and without.
  *
  * ## Metrics
  *
@@ -55,7 +60,9 @@
  *   they did the completion event in the retention window from it.
  *
  * Metric events are read from the start to the end plus the conversion
- * window, the end not included, where exposures include it: PostHog's.
+ * window, the end not included, where exposures include it: PostHog's. A
+ * bot-marked one is none, an activation or a funnel's step neither, as a
+ * page view capture marked is `$bot_pageview` and none of a `$pageview`'s.
  *
  * ## Breakdowns
  *
@@ -158,6 +165,15 @@ const HELD_REASONS: readonly string[] = [
 	"cookieless_control",
 ];
 const HELD_DESCRIPTION = "Rule % holds cookieless visitors in its control";
+
+/**
+ * Capture's mark on an event it kept from a bot (`markedEvent`, `@plovent/edge`'s
+ * `bots.ts`), as posthog-js marks one where told to send them: `$browser_type`
+ * `bot`. No result counts a unit whose first exposure carries it, nor any event
+ * that does (API.md §5.18).
+ */
+export const BOT_PROPERTY = "$browser_type";
+export const BOT_VALUE = "bot";
 
 /** A breakdown's value where its property has none: PostHog's `BREAKDOWN_NULL_STRING_LABEL`. */
 export const BREAKDOWN_NULL_LABEL = "$$_posthog_breakdown_null_$$";
@@ -499,6 +515,25 @@ class Reading {
 		return filterSql(node, this.row);
 	}
 
+	/**
+	 * Whether the row is bot-marked (`BOT_PROPERTY`): its member read as
+	 * `$feature_flag_response` is, within Basin SQL's cap on JSON at any size.
+	 */
+	bot(): string {
+		this.columns.add("properties");
+		return `coalesce(${this.b.dialect.jsonText("e.properties", literal(BOT_PROPERTY))}, '') = ${literal(BOT_VALUE)}`;
+	}
+
+	/** `bot()` as 1 or 0: what an exposed one's first exposure says of them. */
+	botFlag(): string {
+		return `CASE WHEN ${this.bot()} THEN 1 ELSE 0 END`;
+	}
+
+	/** A metric's event spec's condition: `spec`'s, a bot-marked event none of it. */
+	counted(spec: EventSpec): string {
+		return `(${this.spec(spec)} AND NOT (${this.bot()}))`;
+	}
+
 	/** A breakdown's value on the row, as PostHog's: its text, or the null label. */
 	breakdown(property: Property): string {
 		for (const column of propertyColumns(property, this.row)) this.columns.add(column);
@@ -754,7 +789,7 @@ function activationSql(scope: ExperimentScope, b: Built, reading: Reading): stri
 	const parts = [
 		`e.timestamp >= ${timestamp(scope.from)}`,
 		`e.timestamp <= ${timestamp(scope.to)}`,
-		reading.spec(scope.activation as EventSpec),
+		reading.counted(scope.activation as EventSpec),
 	];
 	if (scope.tests) parts.push(reading.filter(scope.tests));
 	if (scope.group !== undefined) parts.push(`${entityOf(scope, b, reading)} IS NOT NULL`);
@@ -826,7 +861,29 @@ exposures AS (
 	};
 }
 
-/** `exposures`: one row per exposed one, its variant and its first exposure. */
+/**
+ * `exposures` less the bots: the CTE built as `exposures_seen`, each exposed
+ * one's `bot` 1 where their first exposure — their first flag exposure, with
+ * activation — was bot-marked, and `exposures` its rows whose `bot` is 0.
+ * Read at the first exposure, as it is served and before any variant is
+ * shown, so it is the same for every arm; a later exposure bot-marked leaves
+ * them in, as what marks it could be a variant's doing.
+ * `experimentExposuresQuery` counts both.
+ */
+function withoutBots(built: { cte: string; scans: Scan[] }): { cte: string; scans: Scan[] } {
+	return {
+		cte: `${built.cte.replace(/(^|\n)exposures AS \(/u, "$1exposures_seen AS (")},
+exposures AS (
+    SELECT x.* FROM exposures_seen x WHERE x.bot = 0
+)`,
+		scans: built.scans,
+	};
+}
+
+/**
+ * `exposures`: one row per exposed one, its variant and its first exposure;
+ * and `exposures_seen`, the bots among them too (`withoutBots`).
+ */
 function exposuresCte(
 	scope: ExperimentScope,
 	b: Built,
@@ -855,7 +912,8 @@ function exposuresCte(
 		const flags = `flag_exposures AS (
     SELECT ${entity} AS entity_id,
         ${variantSql(scope, b, arm, "e.timestamp")} AS variant,
-        min(e.timestamp) AS first_flag_time
+        min(e.timestamp) AS first_flag_time,
+        ${b.dialect.first(reading.botFlag(), "e.timestamp, e.event_id")} AS bot
     FROM ${reading.from()}
     WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
       AND ${where}
@@ -871,13 +929,14 @@ function exposuresCte(
 		activating.columns.add("event_id");
 		const breakdowns = firstBreakdowns(scope, b, activating, "e.timestamp, e.event_id");
 		const activatedWeight = entityWeight(scope, rowWeight(activating));
-		return withoutCarried(scope, b, {
-			cte: `${flags},
+		return withoutBots(
+			withoutCarried(scope, b, {
+				cte: `${flags},
 exposures AS (
     SELECT ${activator} AS entity_id, min(f.variant) AS variant,
         min(e.timestamp) AS first_exposure_time,
         ${b.dialect.first("e.event_id", "e.timestamp, e.event_id")} AS exposure_id${breakdowns},
-        ${activatedWeight} AS weight
+        ${activatedWeight} AS weight, min(f.bot) AS bot
     FROM ${activating.from()}
     JOIN flag_exposures f ON f.entity_id = ${activator}
     WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
@@ -885,14 +944,15 @@ exposures AS (
       AND e.timestamp >= f.first_flag_time
     GROUP BY ${activator}${matured}
 )`,
-			scans: [
-				...scans,
-				...activating.scans(window, namesOf([scope.activation]), [
-					scope.activation.filters,
-					scope.tests,
-				]),
-			],
-		});
+				scans: [
+					...scans,
+					...activating.scans(window, namesOf([scope.activation]), [
+						scope.activation.filters,
+						scope.tests,
+					]),
+				],
+			}),
+		);
 	}
 	const breakdowns = firstBreakdowns(scope, b, reading, "e.timestamp, e.event_id");
 	const cte = `exposures AS (
@@ -900,13 +960,14 @@ exposures AS (
         ${variantSql(scope, b, arm, "e.timestamp")} AS variant,
         min(e.timestamp) AS first_exposure_time,
         ${b.dialect.first("e.event_id", "e.timestamp, e.event_id")} AS exposure_id${breakdowns},
-        ${exposedWeight} AS weight
+        ${exposedWeight} AS weight,
+        ${b.dialect.first(reading.botFlag(), "e.timestamp, e.event_id")} AS bot
     FROM ${reading.from()}
     WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
       AND ${where}
     GROUP BY ${entity}${matured}
 )`;
-	return withoutCarried(scope, b, { cte, scans });
+	return withoutBots(withoutCarried(scope, b, { cte, scans }));
 }
 
 /**
@@ -1008,7 +1069,7 @@ function sourceCtes(
 ): { ctes: string[]; scans: Scan[] } {
 	const reading = new Reading(b, [source.filters]);
 	const entity = entityOf(scope, b, reading);
-	const condition = reading.spec(source);
+	const condition = reading.counted(source);
 	const window = metricWindow(scope, window_s, lookback_s);
 	const select = [`${entity} AS entity_id`, "e.timestamp AS ts"];
 	if (scope.group !== undefined) select.push(`${rowWeight(reading)} AS w`);
@@ -1077,7 +1138,7 @@ function sessionValuesCtes(
 	}
 	const reading = new Reading(b, [source.filters]);
 	const entity = entityOf(scope, b, reading);
-	const condition = reading.spec(source);
+	const condition = reading.counted(source);
 	reading.columns.add("session_id");
 	const window = metricWindow(scope, window_s);
 	const sessions = sessionsCtes(window, b);
@@ -1236,7 +1297,7 @@ function meanPlan(
 	} else {
 		const reading = new Reading(b, [source.filters]);
 		const entity = entityOf(scope, b, reading);
-		const condition = reading.spec(source);
+		const condition = reading.counted(source);
 		const value = eventValueSql(source, b, reading);
 		const window = metricWindow(scope, metric.window_s, lookback_s);
 		const rowWeights = scope.group === undefined ? "" : `, ${rowWeight(reading)} AS w`;
@@ -1379,7 +1440,8 @@ function funnelPlan(
 	const entity = entityOf(scope, b, reading);
 	// The first step: the exposure; with activation, an activation, whose exposure is `exposures`.
 	const exposure = activation ? activationSql(scope, b, reading) : exposureSql(scope, b, reading);
-	const steps = metric.steps.map((step) => reading.spec(step));
+	// A bot-marked event is no step; a bot-marked first exposure, no one's (`farm`).
+	const steps = metric.steps.map((step) => reading.counted(step));
 	reading.columns.add("event_id");
 	const rowWeighs = rowWeight(reading);
 	const bk = breakdownColumns(scope);
@@ -1400,7 +1462,7 @@ function funnelPlan(
 	const ctes = [
 		...(exposures ? [exposures.cte] : []),
 		`fev AS (
-    SELECT ${entity} AS person, e.timestamp AS ts, e.event_id AS id, ${rowWeighs} AS w${activation ? "" : `, ${armSql(scope, b)} AS arm`}${rowBreakdowns},
+    SELECT ${entity} AS person, e.timestamp AS ts, e.event_id AS id, ${rowWeighs} AS w${activation ? "" : `, ${armSql(scope, b)} AS arm, ${reading.botFlag()} AS bot`}${rowBreakdowns},
         ${conditions.map((condition, i) => `CASE WHEN ${condition} THEN 1 ELSE 0 END AS s${i + 1}`).join(",\n        ")},
         CASE ${conditions.map((condition, i) => `WHEN ${condition} THEN ${i + 1}`).join(" ")} ELSE 0 END AS o
     FROM ${reading.from()}
@@ -1434,25 +1496,22 @@ function funnelPlan(
 	// Counting cookieless visit days, a visit carried over is the identity it became's alone.
 	const dropping = !activation && scope.cookieless === "visit_days";
 	const carriedVisits = dropping ? carriedCte(scope, b) : null;
-	ctes.push(
-		activation
-			? `farm AS (SELECT entity_id AS person, variant${carry(bk)}, weight FROM exposures)`
-			: `${dropping ? "farm_all" : "farm"} AS (
-    SELECT person, ${variantSql(scope, b, "arm", "ts")} AS variant, ${entityWeight(scope, "w")} AS weight${cuped ? ", min(ts) AS first_ts" : ""}${bk.map((column) => `, ${b.dialect.first(column, "ts, id")} AS ${column}`).join("")}
+	if (activation) {
+		ctes.push(`farm AS (SELECT entity_id AS person, variant${carry(bk)}, weight FROM exposures)`);
+	} else {
+		// One whose first exposure was bot-marked is no one's, as `withoutBots` reads `exposures`.
+		ctes.push(`farm_all AS (
+    SELECT person, ${variantSql(scope, b, "arm", "ts")} AS variant, ${entityWeight(scope, "w")} AS weight${cuped ? ", min(ts) AS first_ts" : ""}${bk.map((column) => `, ${b.dialect.first(column, "ts, id")} AS ${column}`).join("")},
+        ${b.dialect.first("bot", "ts, id")} AS bot
     FROM fev
     WHERE s1 = 1
     GROUP BY person${matured}
-)`,
-	);
-	if (carriedVisits) {
-		ctes.push(
-			carriedVisits.cte,
-			`farm AS (
-    SELECT f.* FROM farm_all f
-    LEFT JOIN carried c ON c.entity_id = f.person
-    WHERE c.entity_id IS NULL
-)`,
-		);
+)`);
+		if (carriedVisits) ctes.push(carriedVisits.cte);
+		ctes.push(`farm AS (
+    SELECT f.* FROM farm_all f${carriedVisits ? "\n    LEFT JOIN carried c ON c.entity_id = f.person" : ""}
+    WHERE f.bot = 0${carriedVisits ? " AND c.entity_id IS NULL" : ""}
+)`);
 	}
 	if (cuped) {
 		// CUPED's covariate: whether they did the last step in the lookback before their first exposure.
@@ -1536,7 +1595,7 @@ function retentionPlan(
 	} else {
 		const reading = new Reading(b, [metric.start.filters]);
 		const entity = entityOf(scope, b, reading);
-		const condition = reading.spec(metric.start);
+		const condition = reading.counted(metric.start);
 		reading.columns.add("event_id");
 		const window = metricWindow(scope, metric.window_s);
 		const within =
@@ -1562,7 +1621,7 @@ function retentionPlan(
 	}
 	const reading = new Reading(b, [metric.completion.filters]);
 	const entity = entityOf(scope, b, reading);
-	const condition = reading.spec(metric.completion);
+	const condition = reading.counted(metric.completion);
 	reading.columns.add("event_id");
 	const completionWindow = metricWindow(scope, metric.window_s + endSeconds);
 	ctes.push(`completion_events AS (
@@ -1714,7 +1773,9 @@ export function readExperimentRows(
 /**
  * The exposures chart's rows: each exposed one on the day of their first
  * exposure, by variant; the day as its start's epoch seconds, which each
- * engine renders as text in a zone of its own.
+ * engine renders as text in a zone of its own. And by `bot`, 1 for those
+ * whose first exposure was bot-marked, whom no result counts: the split's
+ * check is asked of both (API.md §5.18).
  */
 export function experimentExposuresQuery(
 	scope: ExperimentScope,
@@ -1729,13 +1790,13 @@ export function experimentExposuresQuery(
 	return planOf(
 		[
 			exposures.cte,
-			`first_exposures AS (SELECT entity_id, variant${segment}, weight, ${day} AS day FROM exposures)`,
+			`first_exposures AS (SELECT entity_id, variant${segment}, weight, bot, ${day} AS day FROM exposures_seen)`,
 		],
-		`SELECT CAST(date_part('epoch', day) AS BIGINT) AS day, variant${segment}, sum(weight) AS exposed_count, ${WEIGHT_SQUARES}
+		`SELECT CAST(date_part('epoch', day) AS BIGINT) AS day, variant${segment}, bot, sum(weight) AS exposed_count, ${WEIGHT_SQUARES}
 FROM first_exposures
 WHERE variant IS NOT NULL AND variant <> ''
-GROUP BY day, variant${segment}
-ORDER BY day, variant${segment}`,
+GROUP BY day, variant${segment}, bot
+ORDER BY day, variant${segment}, bot`,
 		exposures.scans,
 		b,
 	);

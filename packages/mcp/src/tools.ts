@@ -2223,7 +2223,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		name: "experiment",
 		title: "Experiment results",
 		description:
-			"An experiment's results for one metric, as PostHog's experiments compute them: who saw which variant of its flag from its start — `$feature_flag_called`, a custom exposure, or an activation after it — and each variant's mean, funnel, ratio or retention against the baseline, Bayesian (chance to win, credible interval) or frequentist (p-value, confidence interval, sequential if asked), with CUPED if asked, the lift as `delta`, broken down by up to three properties.",
+			"An experiment's results for one metric, as PostHog's experiments compute them: who saw which variant of its flag from its start — `$feature_flag_called`, a custom exposure, or an activation after it — and each variant's mean, funnel, ratio or retention against the baseline, Bayesian (chance to win, credible interval) or frequentist (p-value, confidence interval, sequential if asked), with CUPED if asked, the lift as `delta`, broken down by up to three properties. Bot-marked exposures and events are left out; `experiment_exposures` counts them.",
 		scopes: ["query:read"],
 		feature: "query",
 		aliases: { id: "experiment_id", key: "flag", flag_key: "flag" },
@@ -2234,7 +2234,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		name: "experiment_exposures",
 		title: "Experiment exposures",
 		description:
-			"Who saw which variant of an experiment's flag, day by day and cumulative, as PostHog's exposures chart counts them, with the sample ratio mismatch check against the flag's split and the bias risk of those who saw more than one variant; and, for a saved experiment's flag or with `cookieless`, how cookieless visitors were counted. Name a saved one by `experiment_id` alone, or its flag by `flag`.",
+			"Who saw which variant of an experiment's flag, day by day and cumulative, as PostHog's exposures chart counts them, with the sample ratio mismatch check against the flag's split and the bias risk of those who saw more than one variant; the bots left out, those first exposed bot-marked, by variant (`bots.excluded`), and the same check with them in (`bots.sample_ratio_mismatch_with_bots`): a mismatch only once they are out says they were left out unevenly; and, for a saved experiment's flag or with `cookieless`, how cookieless visitors were counted. Name a saved one by `experiment_id` alone, or its flag by `flag`.",
 		scopes: ["query:read"],
 		feature: "query",
 		aliases: { id: "experiment_id", key: "flag", flag_key: "flag" },

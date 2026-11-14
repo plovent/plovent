@@ -7802,6 +7802,28 @@ export const ExperimentExposuresAnswer = v.object({
 						"While it runs, on an uneven split, the share of those exposed to more than one variant, where above 0.1%",
 					),
 				),
+				bots: v.pipe(
+					v.object({
+						excluded: v.pipe(
+							v.record(v.string(), v.number()),
+							v.description(
+								"Each variant's exposed whose first exposure capture marked a bot's (`$browser_type` `bot`), left out of the timeseries, the totals, the split's check and every result",
+							),
+						),
+						sample_ratio_mismatch_with_bots: v.pipe(
+							v.nullable(
+								v.object({
+									expected: v.record(v.string(), v.number()),
+									p_value: v.number(),
+								}),
+							),
+							v.description(
+								"The same check as `sample_ratio_mismatch`, of the exposures with those bots in: a mismatch after the exclusion and not before it says the bots were left out unevenly",
+							),
+						),
+					}),
+					v.description("The bots left out, and the split's check before they were (§5.18)"),
+				),
 				cookieless: v.optional(
 					v.pipe(
 						v.object({
