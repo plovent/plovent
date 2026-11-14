@@ -505,7 +505,7 @@ describe("a page's flags, decided from the local flags feed", () => {
 		// Without the days' salts, none.
 		expect(await cookielessIdOf(plain, new Request("https://www.shop.example/"), NOW)).toBeNull();
 		// Held in every running experiment's control in a strict country alone.
-		expect(strictlyHeld(feed, "DE").sort()).toEqual([107, 108, 109]);
+		expect(strictlyHeld(feed, "DE").toSorted((a, b) => a - b)).toEqual([107, 108, 109]);
 		expect(strictlyHeld(feed, "FR")).toEqual([]);
 		expect(strictlyHeld(plain, "DE")).toEqual([]);
 	});

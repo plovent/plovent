@@ -821,7 +821,7 @@ describe("handle", () => {
 		const call = fetch.mock.calls.find((made) =>
 			String((made as unknown[])[0]).includes("/flags/"),
 		) as unknown[];
-		const body = JSON.parse(String((call[1] as RequestInit).body)) as Record<string, unknown>;
+		const body = JSON.parse((call[1] as RequestInit).body as string) as Record<string, unknown>;
 		expect(body.page).toEqual({
 			url: "https://site.example.com/?utm_source=news&fbclid=1",
 			referrer: "https://news.example",
@@ -847,7 +847,7 @@ describe("handle", () => {
 		const unplaced = fetch.mock.calls.find((made) =>
 			String((made as unknown[])[0]).includes("/flags/"),
 		) as unknown[];
-		const sent = JSON.parse(String((unplaced[1] as RequestInit).body)) as Record<string, unknown>;
+		const sent = JSON.parse((unplaced[1] as RequestInit).body as string) as Record<string, unknown>;
 		expect(sent.geoip_disable).toBe(true);
 		expect(sent.person_properties).toEqual({ "$request.language": "fr", "$request.bot": false });
 	});

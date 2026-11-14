@@ -352,7 +352,7 @@ describe("a first visit, decided at the edge", () => {
 						consent: { rule: { required: ["DE", "FR"], unknown_country: true } },
 					});
 				}
-				askedFor.push((JSON.parse(String(init?.body)) as { distinct_id: string }).distinct_id);
+				askedFor.push((JSON.parse(init?.body as string) as { distinct_id: string }).distinct_id);
 				return flags();
 			},
 		};
