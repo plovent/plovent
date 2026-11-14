@@ -267,7 +267,8 @@ describe("a flag's guardrails", () => {
 			item_key: "checkout",
 			checks_run: true,
 			effective: {
-				watches: { limited: true, full_access: false },
+				// Every credential's widening is watched unless the project says (2026-11-14).
+				watches: { limited: true, full_access: true },
 				exceptions: true,
 				exceptions_captured: true,
 				alerts: [],
@@ -381,8 +382,9 @@ describe("a flag's guardrails", () => {
 		});
 		expect(again.body.detail).toContain("Full access decides whether it goes out again");
 		expect((await p.call("POST", "/v0/flags/checkout/enable", {})).status).toBe(200);
+		// Theirs now, the hold lifted; and their widening watched in its turn, as every credential's is.
 		const lifted = await p.call("GET", "/v0/flags/checkout/guardrails", undefined, agent);
-		expect(lifted.body.watch).toMatchObject({ status: "stopped" });
+		expect(lifted.body.watch).toMatchObject({ status: "watching", limited: false, rollback: null });
 	});
 
 	it("hold an agent's putting the rollback itself back, as its turning the flag on again is held", async () => {
@@ -419,7 +421,7 @@ describe("a flag's guardrails", () => {
 		expect(person.status, JSON.stringify(person.body)).toBe(200);
 		expect((await p.call("GET", "/v0/flags/checkout")).body.active).toBe(true);
 		const lifted = await p.call("GET", "/v0/flags/checkout/guardrails", undefined, agent);
-		expect(lifted.body.watch).toMatchObject({ status: "stopped" });
+		expect(lifted.body.watch).toMatchObject({ status: "watching", limited: false, rollback: null });
 	});
 
 	it("hold an agent's next rung until the last one is checked, and let it through once clear", async () => {
@@ -495,9 +497,14 @@ describe("a flag's guardrails", () => {
 
 	it("watch on through an agent's narrowing: its hold stands, and a rollback returns to where the widening began", async () => {
 		const p = setup();
+		// Agents' widenings alone, so the person's 5% is where the agent's widening began.
 		expect(
-			(await p.call("PATCH", "/v0/project/settings", { agent_writes: { approvals: false } }))
-				.status,
+			(
+				await p.call("PATCH", "/v0/project/settings", {
+					agent_writes: { approvals: false },
+					guardrails: { full_access: false },
+				})
+			).status,
 		).toBe(200);
 		const agent = await p.token(AGENT, true);
 		// A person's flag at 5%, opened to agents for its rollout.
@@ -786,38 +793,46 @@ describe("a flag's guardrails", () => {
 		expect(metrics.status).toBe(400);
 	});
 
-	it("watch a person's widening only where the project or the flag asks, and take guardrail settings from a person only", async () => {
+	it("watch a person's widening unless the project says not to, and take guardrail settings from a person only", async () => {
 		const p = setup();
 		const agent = await p.token([...AGENT, "project:read", "project:write"], true);
+		// Every credential's widening is watched unless the project says (2026-11-14).
 		expect((await p.call("POST", "/v0/flags", { key: "mine", filters: oneRule(5) })).status).toBe(
 			201,
 		);
-		expect((await p.call("GET", "/v0/flags/mine/guardrails")).body.watch).toBeNull();
+		expect((await p.call("GET", "/v0/flags/mine/guardrails")).body.watch).toMatchObject({
+			status: "watching",
+			limited: false,
+		});
 		const refused = await p.call(
 			"PATCH",
 			"/v0/project/settings",
-			{ guardrails: { full_access: true } },
+			{ guardrails: { full_access: false } },
 			agent,
 		);
 		expect(refused.status).toBe(403);
 		expect(refused.body).toMatchObject({ code: "agent_no_limits", attr: "guardrails" });
 		const changed = await p.call("PATCH", "/v0/project/settings", {
-			guardrails: { full_access: true, alpha: 0.01 },
+			guardrails: { full_access: false, alpha: 0.01 },
 		});
 		expect(changed.status, JSON.stringify(changed.body)).toBe(200);
 		expect(changed.body.guardrails).toMatchObject({
-			full_access: true,
+			full_access: false,
 			alpha: 0.01,
 			limited: true,
+			whole_run: true,
 		});
+		expect((await p.call("POST", "/v0/flags", { key: "theirs", filters: oneRule(5) })).status).toBe(
+			201,
+		);
 		p.later();
 		expect(
-			(await p.call("POST", "/v0/flags/mine/rollout", { rollout_percentage: 20 })).status,
+			(await p.call("POST", "/v0/flags/theirs/rollout", { rollout_percentage: 20 })).status,
 		).toBe(200);
-		const watch = (await p.call("GET", "/v0/flags/mine/guardrails")).body;
+		const watch = (await p.call("GET", "/v0/flags/theirs/guardrails")).body;
 		expect(watch).toMatchObject({
-			effective: { watches: { full_access: true }, alpha: 0.01 },
-			watch: { status: "watching", limited: false },
+			effective: { watches: { full_access: false, limited: true }, alpha: 0.01 },
+			watch: null,
 		});
 	});
 });
@@ -969,7 +984,7 @@ describe("an experiment's guardrails", () => {
 		).toBeNull();
 	});
 
-	it("are its secondary metrics and its exceptions, against its control; a breach pauses it", async () => {
+	it("are its exceptions, its primary metric against its margin and the metrics it names, against its control; an A/B test's breach pauses it", async () => {
 		const p = setup();
 		const agent = await p.token(AGENT, true);
 		const made = await p.call(
@@ -987,6 +1002,12 @@ describe("an experiment's guardrails", () => {
 		);
 		expect(made.status, JSON.stringify(made.body)).toBe(201);
 		const id = made.body.id as number;
+		// Its secondary metric named as a guardrail: only those named are, beside its defaults.
+		const engagement = ((made.body.metrics_secondary as Json[])[0] as Json).uuid as string;
+		expect(
+			(await p.call("POST", `/v0/experiments/${id}/guardrails`, { metrics: [engagement] }, agent))
+				.status,
+		).toBe(200);
 		const launched = await p.call("POST", `/v0/experiments/${id}/launch`, {}, agent);
 		expect(launched.status, JSON.stringify(launched.body)).toBe(200);
 
@@ -998,27 +1019,39 @@ describe("an experiment's guardrails", () => {
 			effective: {
 				metrics: [{ name: "Engagement", goal: "increase", role: "secondary" }],
 				exceptions: true,
+				whole_run: true,
+				primary: { name: "Purchases", margin: 0.1 },
+				page_speed: false,
+				srm: true,
+				ab_action: "pause",
 			},
-			watch: { status: "watching" },
+			watch: { status: "watching", whole_run: true, phase: "run" },
 		});
+		// 5% split across three guardrails and its one test variant, one-sided.
+		expect((guarded.body.effective as Json).alpha_each).toBeCloseTo(0.05 / 3);
 
 		p.later(15 * MINUTE);
 		const kit = p.kitOf((question) =>
-			((question.metric as Json).source as Json).event === "$pageview"
+			((question.metric as Json).source as Json | undefined)?.event === "$pageview"
 				? answer(EXPERIMENT_KEYS, 600, { delta: -0.2, significant: true })
 				: answer(EXPERIMENT_KEYS, 600, { delta: 0, significant: false }),
 		);
 		await p.check(kit);
-		// The secondary metric, then exceptions; the primary is no guardrail.
-		expect(kit.asked).toHaveLength(2);
+		// The metric it names, its primary metric against its margin, then exceptions.
+		expect(kit.asked).toHaveLength(3);
 		expect(kit.asked[0]).toMatchObject({
 			kind: "experiment",
 			flag: "new-checkout",
 			metric: { source: { event: "$pageview" } },
-			stats: { method: "frequentist", sequential: true, alpha: 0.05 },
+			stats: { method: "frequentist", sequential: true },
 		});
+		// Each asked of the two-sided sequential test at twice its one-sided share.
+		for (const asked of kit.asked) {
+			expect((asked.stats as Json).alpha).toBeCloseTo((2 * 0.05) / 3);
+		}
+		expect(kit.asked[1]).toMatchObject({ metric: { source: { event: "purchase" } } });
 		expect(kit.asked[0]).not.toHaveProperty("breakdowns");
-		expect(kit.asked[1]).toMatchObject({
+		expect(kit.asked[2]).toMatchObject({
 			metric: {
 				source: {
 					event: null,
@@ -1080,20 +1113,27 @@ describe("an experiment's guardrails", () => {
 		);
 		expect(made.status, JSON.stringify(made.body)).toBe(201);
 		const id = made.body.id as number;
+		const engagement = ((made.body.metrics_secondary as Json[])[0] as Json).uuid as string;
+		await p.call("POST", `/v0/experiments/${id}/guardrails`, { metrics: [engagement] }, agent);
 		expect((await p.call("POST", `/v0/experiments/${id}/launch`, {}, agent)).status).toBe(200);
 		p.later(15 * MINUTE);
 		const kit = p.kitOf(() => answer(EXPERIMENT_KEYS, 600, { delta: 0, significant: false }));
 		await p.check(kit);
 		expect(kit.asked[0]).toMatchObject({
 			metric: { source: { event: "$pageview" } },
-			stats: { method: "frequentist", sequential: true, alpha: 0.05, difference: "absolute" },
+			stats: { method: "frequentist", sequential: true, difference: "absolute" },
 		});
+		// Its primary metric's margin is relative, whatever lift the experiment reads.
+		expect(kit.asked[1]).toMatchObject({ metric: { source: { event: "purchase" } } });
+		expect(kit.asked[1]?.stats).not.toHaveProperty("difference");
 		const guarded = await p.call("GET", `/v0/experiments/${id}/guardrails`, undefined, agent);
 		const verdicts = (guarded.body.watch as { last_check: { guardrails: Json[] } }).last_check
 			.guardrails;
-		expect(verdicts.map((one) => [one.kind, one.difference])).toEqual([
+		expect(verdicts.map((one) => [one.kind, one.difference ?? null])).toEqual([
 			["metric", "absolute"],
+			["primary", null],
 			["exceptions", "absolute"],
+			["srm", null],
 		]);
 	});
 
@@ -1109,9 +1149,14 @@ describe("an experiment's guardrails", () => {
 		const uuid = ((made.body.metrics as Json[])[0] as Json).uuid as string;
 		const named = await p.call("POST", `/v0/experiments/${id}/guardrails`, { metrics: [uuid] });
 		expect(named.status, JSON.stringify(named.body)).toBe(200);
+		// Its primary metric guards it against its margin already: named, it is not judged twice.
 		expect(named.body).toMatchObject({
 			config: { metrics: [uuid] },
-			effective: { metrics: [{ uuid, name: "Purchases", role: "primary" }] },
+			effective: { metrics: [], primary: { uuid, name: "Purchases", margin: 0.1 } },
+		});
+		const off = await p.call("POST", `/v0/experiments/${id}/guardrails`, { primary: false });
+		expect(off.body).toMatchObject({
+			effective: { metrics: [{ uuid, name: "Purchases", role: "primary" }], primary: null },
 		});
 		const unknown = await p.call("POST", `/v0/experiments/${id}/guardrails`, {
 			metrics: ["no-such"],

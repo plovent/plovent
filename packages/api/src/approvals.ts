@@ -354,6 +354,8 @@ const BINDINGS: Record<string, (e: Escalation, body: Body) => Promise<Bound | nu
 	archiveExperiment: experimentOf,
 	unarchiveExperiment: experimentOf,
 	setExperimentRollout: experimentOf,
+	// A cut variant restored (§5.45): the guardrails' hold, a person's to lift.
+	setExperimentGuardrails: experimentOf,
 	revertActivity: async (e) => {
 		const id = Number(e.id);
 		const entry =

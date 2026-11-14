@@ -36,6 +36,7 @@ import {
 	ratio,
 	sampleMean,
 	sampleRatioMismatch,
+	sequentialSampleRatioMismatch,
 	sequentialHalfwidth,
 	sequentialPValue,
 	sequentialRho,
@@ -747,5 +748,50 @@ describe("the distributions, where SciPy computes them", () => {
 	it("beyond the least double: 0, and 1", () => {
 		expect(studentTCdf(-1e4, 118)).toBe(0);
 		expect(studentTCdf(774180.7511292532, 117.99999999999858)).toBe(1);
+	});
+});
+
+describe("the sequential sample ratio mismatch (Plovent's, Lindon and Malek 2022)", () => {
+	const even = { control: 50, test: 50 };
+
+	it("is the multinomial's Bayes factor against the split, worked out apart", () => {
+		// A Dirichlet of 100 a variant, centred on the even split: 1 / BF, BF from Python's
+		// math.lgamma: lgamma(200) − lgamma(200 + n) + Σ lgamma(100 + nᵢ) − lgamma(100) − nᵢ ln ½.
+		expect(sequentialSampleRatioMismatch({ control: 60, test: 40 }, even)).toEqual({
+			expected: { control: 50, test: 50 },
+			p_value: expect.closeTo(0.627354007616292, 10),
+		});
+		expect(sequentialSampleRatioMismatch({ control: 600, test: 400 }, even)?.p_value).toBeCloseTo(
+			1.2920449424898257e-7,
+			13,
+		);
+		expect(
+			sequentialSampleRatioMismatch({ control: 5_200, test: 4_800 }, even)?.p_value,
+		).toBeCloseTo(0.0027981968369094074, 10);
+	});
+
+	it("is 1 at the split, and far under 0.001 for a gross mismatch", () => {
+		expect(sequentialSampleRatioMismatch({ control: 5_000, test: 5_000 }, even)?.p_value).toBe(1);
+		expect(
+			sequentialSampleRatioMismatch({ control: 5_600, test: 4_400 }, even)?.p_value,
+		).toBeLessThan(1e-10);
+		expect(sequentialSampleRatioMismatch({ control: 40, test: 40 }, even)).toBeNull();
+	});
+
+	it("is more cautious than Pearson's test at one look: the price of looking at every check", () => {
+		const counts = { control: 5_200, test: 4_800 };
+		const pearson = sampleRatioMismatch(counts, even)?.p_value as number;
+		const sequential = sequentialSampleRatioMismatch(counts, even)?.p_value as number;
+		expect(pearson).toBeLessThan(0.001);
+		expect(sequential).toBeGreaterThan(pearson);
+	});
+
+	it("leaves out a variant with no share, as a cut one is", () => {
+		const srm = sequentialSampleRatioMismatch(
+			{ control: 5_000, test: 5_010, cut: 37 },
+			{ control: 50, test: 50, cut: 0 },
+		);
+		expect(Object.keys(srm?.expected ?? {})).toEqual(["control", "test"]);
+		expect(srm?.p_value).toBe(1);
 	});
 });

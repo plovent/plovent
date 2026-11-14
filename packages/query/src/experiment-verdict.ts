@@ -151,6 +151,14 @@ export interface VerdictInput {
 	 * (`agent_writes.stop_experiments`). True where not given.
 	 */
 	may_stop?: boolean;
+	/**
+	 * The test variants its guardrails cut while it ran (`@plovent/flags`'
+	 * `guardrails.ts`), by key: when, as ISO 8601, and why. A cut one keeps
+	 * those exposed to it before, whose results since are of the control they
+	 * were shown, so it is reported as cut, never shipped, and waited on for
+	 * nothing.
+	 */
+	cut?: Readonly<Record<string, { at: string; reason: string }>>;
 }
 
 /** A test variant against the control: how it stands, and what the data still allow. */
@@ -162,6 +170,8 @@ export interface VariantStanding {
 	/** Its interval, credible or confidence: the effects the data still allow; null without a statistic. */
 	interval: [number, number] | null;
 	exposures: number;
+	/** Where its guardrails cut it: when and why. Its results include those shown the control since. */
+	cut?: { at: string; reason: string };
 }
 
 export interface Verdict {
@@ -348,7 +358,8 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 	for (const variant of tested) exposures[variant.key] = variant.number_of_samples;
 	const total = Object.values(exposures).reduce((sum, n) => sum + n, 0);
 	const rate = calculateExposureRate(total, elapsed);
-	const keys = Object.keys(exposures);
+	// A cut variant gains no one: nothing waits on it.
+	const keys = Object.keys(exposures).filter((key) => !input.cut?.[key]);
 	const weights = keys.map((key) => input.weights?.[key] ?? 1);
 	const weightTotal = weights.reduce((sum, weight) => sum + weight, 0);
 	const armRate = (key: string) => {
@@ -376,18 +387,33 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 			: control && control.value > 0
 				? effect * control.value
 				: null;
-	const standings: VariantStanding[] = tested.map((variant) => ({
-		key: variant.key,
-		outcome: outcomeOf(variant, decides.goal, flat),
-		delta: variant.delta,
-		interval: intervalOf(variant),
-		exposures: variant.number_of_samples,
-	}));
+	const cutOf = (key: string) => input.cut?.[key];
+	const standings: VariantStanding[] = tested.map((variant) => {
+		const cut = cutOf(variant.key);
+		return {
+			key: variant.key,
+			outcome: outcomeOf(variant, decides.goal, flat),
+			delta: variant.delta,
+			interval: intervalOf(variant),
+			exposures: variant.number_of_samples,
+			...(cut ? { cut: { at: cut.at, reason: cut.reason } } : {}),
+		};
+	});
+	// What its guardrails cut, said with whatever is decided of the rest.
+	const cutWords = standings
+		.filter((one) => one.cut)
+		.map(
+			(one) =>
+				` ${one.key} was cut by its guardrails at ${one.cut?.at} (${one.cut?.reason.replace(/\.$/, "")}): those exposed to it before stay its own, shown the control since, so it is never shipped.`,
+		)
+		.join("");
+	const live = standings.filter((one) => !one.cut);
 	const reached = perVariant !== null && keys.every((key) => (exposures[key] ?? 0) >= perVariant);
 	const sequential = sizing.sequential !== null && sizing.sequential !== undefined;
 	// Whether a significance can be acted on now: a sequential test's at any time; else once sized, or over.
 	const actable = sequential || reached || over;
-	const harmed = harmsOf(input, decides, !actable);
+	// A cut variant's harm is acted on already: said as its cut, never asked to be paused again.
+	const harmed = harmsOf(input, decides, !actable).filter((one) => !input.cut?.[one.variant]);
 
 	const name = decides.name;
 	// In the words, quoted, as every name a person gave is in Plovent's messages (agentpolicy's `quoted`).
@@ -415,12 +441,13 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 		variants: standings,
 		harmed,
 		...fields,
+		recommendation: `${fields.recommendation}${cutWords}`,
 	});
 	const sizedWords = `the ${input.minimum_detectable_effect}% change in ${named} it was sized for`;
 
 	// A winner, once its significance can be acted on.
 	const toward = decides.goal === "decrease" ? -1 : 1;
-	const winners = standings
+	const winners = live
 		.filter((one) => one.outcome === "wins")
 		.sort((a, b) => (b.delta ?? 0) * toward - (a.delta ?? 0) * toward);
 	const best = winners[0];
@@ -481,13 +508,17 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 		});
 	}
 
+	// Every variant cut by its guardrails: nothing is left to test.
+	if (standings.length > 0 && live.length === 0) {
+		return made("keep_control", {
+			final: true,
+			recommendation: `Keep ${baseline.key}: its guardrails cut every test variant. End it with \`end_experiment\`, conclusion \`lost\`, and turn its flag off.`,
+		});
+	}
 	// Every variant worse, or ruled out from the effect it was sized for.
-	if (
-		standings.length > 0 &&
-		standings.every((one) => one.outcome === "loses" || one.outcome === "flat")
-	) {
-		const lost = standings.filter((one) => one.outcome === "loses");
-		const words = standings
+	if (live.length > 0 && live.every((one) => one.outcome === "loses" || one.outcome === "flat")) {
+		const lost = live.filter((one) => one.outcome === "loses");
+		const words = live
 			.map((one) =>
 				one.outcome === "loses"
 					? `${one.key} moved ${named} ${lift(one.delta ?? 0, difference)}, significantly the wrong way`
@@ -501,12 +532,12 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 	}
 
 	// Undecided: how long it would take, and whether it has that long.
-	const statistic = standings.filter((one) => one.outcome === "open" && one.interval);
+	const statistic = live.filter((one) => one.outcome === "open" && one.interval);
 	let projected: number | null = null;
 	if (perVariant !== null && !reached) projected = daysTo(perVariant);
 	else if (reached && statistic.length > 0)
 		projected = settleDays(statistic, flat, exposures, armRate, toward);
-	const allowed = standings
+	const allowed = live
 		.map((one) =>
 			one.interval
 				? `${one.key} from ${range(one.interval, difference)}`

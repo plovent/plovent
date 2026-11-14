@@ -265,6 +265,7 @@ export {
 	COOKIELESS_CARRIED_EVENT,
 	COOKIELESS_SEGMENT,
 	withinVisitDay,
+	NOT_SPLIT_DESCRIPTIONS,
 	NOT_SPLIT_REASONS,
 	ROLLOUT_MISS_REASONS,
 	type Outliers,
@@ -351,6 +352,8 @@ export {
 	FREQUENTIST_DEFAULTS,
 	type SampleRatioMismatch,
 	sampleRatioMismatch,
+	SEQUENTIAL_SRM_CONCENTRATION,
+	sequentialSampleRatioMismatch,
 	SRM_MINIMUM_SAMPLE_SIZE,
 	StatisticError,
 } from "./experiment-stats.ts";

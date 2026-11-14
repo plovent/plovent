@@ -1168,6 +1168,12 @@ export class ExperimentDesk {
 		if (tooLarge) throw new ExperimentTooLarge(tooLarge);
 		this.state.putExperiment(experiment);
 		if (experiment.type === "web" || current?.type === "web") this.feedChanged = true;
+		// A variant cut or restored changes whom evaluation shows it (`cookielessTreatments`).
+		if (
+			JSON.stringify(current?.cut_variants ?? []) !== JSON.stringify(experiment.cut_variants ?? [])
+		) {
+			this.feedChanged = true;
+		}
 		if (current) this.settlePoints(experiment);
 		if (current && current.start_date !== experiment.start_date) {
 			for (const run of this.state.runs(experiment.id)) this.state.removeRun(run);

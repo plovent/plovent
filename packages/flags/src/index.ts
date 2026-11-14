@@ -211,6 +211,8 @@ export {
 	COOKIELESS_TREATMENTS,
 	type CookielessTreatment,
 	cookielessTreatments,
+	cutVariantsOf,
+	type VariantCut,
 } from "./experiments.ts";
 export {
 	type Arms,

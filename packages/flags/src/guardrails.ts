@@ -34,6 +34,7 @@ import {
 	calculatorMetricType,
 	detectableShift,
 	effectiveSamples,
+	sequentialSampleRatioMismatch,
 	type Shift,
 } from "@plovent/query";
 import type { ActivityEntry, ActivityNote, ActivityScope } from "./activity.ts";
@@ -43,9 +44,18 @@ import {
 	canonical,
 	experimentQuestion,
 	metricNameOf,
+	type ResolvedMetric,
 	resolvedMetrics,
 } from "./experimentquestions.ts";
-import { experimentStatus, type Json, ruleOf } from "./experiments.ts";
+import {
+	baselineKeyOf,
+	cutVariantsOf,
+	experimentStatus,
+	type Json,
+	type Lifecycle,
+	ruleOf,
+	type StoredExperiment,
+} from "./experiments.ts";
 import type { FlagStore, StoredFlag } from "./store.ts";
 
 // ---------------------------------------------------------------------------
@@ -69,18 +79,63 @@ export interface GuardrailSettings {
 	watch_hours: number;
 	/** Whether exceptions per exposed one are a guardrail unless an object says. */
 	exceptions: boolean;
+	/**
+	 * Whether an experiment is watched for its whole run, from its launch to
+	 * its end, every test variant against its control, whoever launched it
+	 * (the owner's decision of 2026-11-14): off, only its widenings, as a flag's.
+	 */
+	whole_run: boolean;
+	/** Whether an experiment's first primary metric guards it, against `primary_margin`. */
+	primary: boolean;
+	/**
+	 * The primary metric's non-inferiority margin, relative: a variant is cut
+	 * once it is surely worse than its control by more than this.
+	 */
+	primary_margin: number;
+	/**
+	 * Whether the project's pages send web vitals (`$web_vitals`, posthog-js's
+	 * `capture_performance`), so a page-speed guardrail can read them. Plovent
+	 * captures none itself, and its remote config leaves posthog-js's off.
+	 */
+	web_vitals: boolean;
+	/** Whether a sample ratio mismatch pauses an experiment. */
+	srm: boolean;
+	/**
+	 * What a breach does to an experiment's last test variant, where cutting it
+	 * would leave none: `pause` it for a person, or `rollback`, ending it with
+	 * its control shipped.
+	 */
+	ab_action: AbAction;
 }
+
+/** What a breach does where a variant cannot be cut alone: an A/B test's. */
+export type AbAction = "pause" | "rollback";
 
 export const GUARDRAIL_DEFAULTS: GuardrailSettings = {
 	enabled: true,
 	limited: true,
-	full_access: false,
+	full_access: true,
 	alpha: 0.05,
 	min_exposures: 100,
 	check_minutes: 15,
 	watch_hours: 24,
 	exceptions: true,
+	whole_run: true,
+	primary: true,
+	primary_margin: 0.1,
+	web_vitals: false,
+	srm: true,
+	ab_action: "pause",
 };
+
+/** A sample ratio mismatch's always-valid p-value under this pauses an experiment. */
+export const SRM_THRESHOLD = 0.001;
+
+/** How often a whole run's metrics are asked: hourly, its exceptions every check. */
+export const METRICS_EVERY_MS = 60 * 60_000;
+
+const abActionOr = (value: unknown, fallback: AbAction): AbAction =>
+	value === "pause" || value === "rollback" ? value : fallback;
 
 const numberIn = (value: unknown, low: number, high: number, fallback: number) =>
 	typeof value === "number" && Number.isFinite(value) && value >= low && value <= high
@@ -106,6 +161,12 @@ export function guardrailSettingsOf(stored: unknown): GuardrailSettings {
 		check_minutes: Math.round(numberIn(kept.check_minutes, 5, 1_440, d.check_minutes)),
 		watch_hours: numberIn(kept.watch_hours, 1, 720, d.watch_hours),
 		exceptions: flagOr(kept.exceptions, d.exceptions),
+		whole_run: flagOr(kept.whole_run, d.whole_run),
+		primary: flagOr(kept.primary, d.primary),
+		primary_margin: numberIn(kept.primary_margin, 0, 0.9, d.primary_margin),
+		web_vitals: flagOr(kept.web_vitals, d.web_vitals),
+		srm: flagOr(kept.srm, d.srm),
+		ab_action: abActionOr(kept.ab_action, d.ab_action),
 	};
 }
 
@@ -119,6 +180,12 @@ export interface GuardrailConfig {
 	exceptions: boolean | null;
 	/** Insight alerts, by id, whose firing is a breach. */
 	alerts: string[];
+	/** An experiment's first primary metric, against its margin; null: as the project says. */
+	primary?: boolean | null;
+	/** Its non-inferiority margin, relative; null: the project's. */
+	primary_margin?: number | null;
+	/** What a breach does to its last test variant; null: as the project says. */
+	ab_action?: AbAction | null;
 }
 
 export const NO_CONFIG: GuardrailConfig = {
@@ -126,6 +193,9 @@ export const NO_CONFIG: GuardrailConfig = {
 	metrics: null,
 	exceptions: null,
 	alerts: [],
+	primary: null,
+	primary_margin: null,
+	ab_action: null,
 };
 
 const strings = (value: unknown): string[] =>
@@ -136,12 +206,28 @@ export function configOf(stored: unknown): GuardrailConfig {
 		stored !== null && typeof stored === "object" && !Array.isArray(stored)
 			? (stored as Record<string, unknown>)
 			: {};
+	const margin = kept.primary_margin;
 	return {
 		enabled: typeof kept.enabled === "boolean" ? kept.enabled : null,
 		metrics: Array.isArray(kept.metrics) ? strings(kept.metrics) : null,
 		exceptions: typeof kept.exceptions === "boolean" ? kept.exceptions : null,
 		alerts: strings(kept.alerts),
+		primary: typeof kept.primary === "boolean" ? kept.primary : null,
+		primary_margin:
+			typeof margin === "number" && Number.isFinite(margin) && margin >= 0 && margin <= 0.9
+				? margin
+				: null,
+		ab_action: kept.ab_action === "pause" || kept.ab_action === "rollback" ? kept.ab_action : null,
 	};
+}
+
+/**
+ * Whether an experiment is watched for its whole run (API.md §5.45): every
+ * launch, whoever made it, from then to its end, unless the project or the
+ * experiment turns guardrails off, or the project watches widenings only.
+ */
+export function wholeRun(settings: GuardrailSettings, config: GuardrailConfig): boolean {
+	return settings.enabled && settings.whole_run && config.enabled !== false;
 }
 
 /** Whether a widening by a credential, limited or not, is watched, as the object and the project say. */
@@ -163,10 +249,21 @@ export type WatchStatus = "watching" | "rolling_back" | "rolled_back" | "cleared
 /** How one guardrail stood at a check. */
 export type Verdict = "breach" | "clear" | "insufficient" | "failed";
 
+/**
+ * What a breach does: `rollback` cuts the variant it is of, or, where it is
+ * an experiment's last, does as `ab_action` says; `pause` pauses the whole
+ * experiment for a person: a sample ratio mismatch's, an alert's.
+ */
+export type Severity = "rollback" | "pause";
+
 export interface GuardrailVerdict {
 	/** The metric's name, `exceptions`, or the alert's. */
 	name: string;
-	kind: "metric" | "exceptions" | "alert";
+	/**
+	 * `primary`: an experiment's first primary metric, against its margin;
+	 * `page_speed`: its pages' largest contentful paint; `srm`: its split.
+	 */
+	kind: "metric" | "exceptions" | "alert" | "primary" | "page_speed" | "srm";
 	/** The metric's uuid, or the alert's id. */
 	id: string | null;
 	verdict: Verdict;
@@ -191,6 +288,16 @@ export interface GuardrailVerdict {
 	exposures?: Record<string, number>;
 	/** A clear or unclear check's sight: the smallest move against its goal it would call a breach. */
 	detectable?: GuardrailSight;
+	/** What its breach does; `rollback` where not said. */
+	severity?: Severity;
+	/** Every variant that breached, the worst first: each is cut where it can be. */
+	arms?: string[];
+	/** The one-sided level it was judged at: the project's `alpha`, split across a run's guardrails and variants. */
+	alpha?: number;
+	/** The primary metric's non-inferiority margin, relative. */
+	margin?: number;
+	/** A breach a person overrode since, resuming or restoring after it: said, never acted on again. */
+	acknowledged?: boolean;
 }
 
 /**
@@ -220,11 +327,32 @@ export interface GuardrailCheck {
 export interface GuardrailRollback {
 	/** The entry the rollback was recorded as, `system`'s. */
 	entry: number | null;
-	action: "paused" | "turned_off" | "restored" | "already_narrowed";
+	/**
+	 * `cut`: an experiment's variants cut, its run watched on; `ended`: its
+	 * last test variant's breach rolled back, the experiment ended with its
+	 * control shipped (`ab_action: "rollback"`).
+	 */
+	action: "paused" | "turned_off" | "restored" | "already_narrowed" | "cut" | "ended";
 	at: number;
 	breach: GuardrailVerdict;
+	/** Every breach acted on, `breach` the first. */
+	breaches?: GuardrailVerdict[];
+	/** The variants cut. */
+	variants?: string[];
 	/** The annotation made for it on the charts. */
 	annotation: string | null;
+}
+
+/** A variant a whole run's guardrails cut, as its watch keeps it. */
+export interface WatchCut {
+	variant: string;
+	at: number;
+	/** Its entry, `system`'s. */
+	entry: number | null;
+	/** The breaches it was cut for. */
+	breaches: GuardrailVerdict[];
+	/** When a person restored it; null while cut. */
+	restored_at: number | null;
 }
 
 /** A widening watched: what its checks read, and how it ended. */
@@ -257,12 +385,27 @@ export interface GuardrailWatch {
 	/** Why it ended, where it did. */
 	reason: string | null;
 	updated_at: number;
+	/** An experiment watched for its whole run, from its launch to its end (`wholeRun`). */
+	whole_run?: boolean;
+	/** A whole run's: `run`, while it runs; `soak`, once a variant is shipped. */
+	phase?: "run" | "soak";
+	/** The variants its guardrails cut, restored ones kept. */
+	cuts?: WatchCut[];
+	/**
+	 * Breaches a person overrode, resuming it after a pause or restoring a cut
+	 * variant: by guardrail and variant (`breachKeys`), never acted on again.
+	 */
+	acknowledged?: string[];
+	/** When its metrics were last asked: a whole run asks them hourly, its exceptions every check. */
+	metrics_at?: number | null;
+	/** When a breach marked it `rolling_back`: an entry of the guardrails' own since is the action taken. */
+	pending_at?: number | null;
 }
 
 /** What a check asks: a metric's question, and how it is judged. */
 export interface GuardrailAsk {
 	name: string;
-	kind: "metric" | "exceptions";
+	kind: "metric" | "exceptions" | "primary" | "page_speed";
 	id: string | null;
 	goal: "increase" | "decrease";
 	question: Json;
@@ -272,6 +415,12 @@ export interface GuardrailAsk {
 	warning?: string;
 	/** What each exposed one's value is, for its sight: 1 or 0, a count, or any amount. */
 	shape?: Shift["shape"];
+	/** What its breach does; `rollback` where not said. */
+	severity?: Severity;
+	/** The primary metric's: a variant breaches once surely worse than its control by more than this, relative. */
+	margin?: number;
+	/** The one-sided level it is judged at; its question asks the two-sided sequential test at twice it. */
+	alpha?: number;
 }
 
 export interface GuardrailPlan {
@@ -291,6 +440,15 @@ export interface GuardrailPlan {
 	 * no arms to compare (`flagArms`). A check says so, and answers nothing of them.
 	 */
 	blind?: string;
+	/** An experiment's variants its guardrails cut already: judged no more. */
+	cut?: string[];
+	/**
+	 * Its split, the cut variants left out (`withoutCut`), to check the
+	 * exposures against for a sample ratio mismatch; absent where it is not checked.
+	 */
+	srm?: Record<string, number>;
+	/** A whole run's soak after a ship: only its alerts are read, and a breach is told, nothing put back. */
+	soak?: boolean;
 }
 
 /** What a check's record answers: how it stood, and what was done. */
@@ -373,7 +531,13 @@ export type GuardrailCall =
 			now: number;
 	  }
 	| { op: "annotated"; scope: ActivityScope; item_id: string; annotation: string }
-	| { op: "due"; now: number };
+	| { op: "due"; now: number }
+	/**
+	 * A person restored variants its guardrails cut (`restore_variants`): the
+	 * breaches they were cut for are overridden, never acted on again, and the
+	 * rest of the run watched on.
+	 */
+	| { op: "restored"; scope: ActivityScope; item_id: string; variants: string[]; now: number };
 
 export type GuardrailAnswer<C extends GuardrailCall> = C extends { op: "status" }
 	? {
@@ -393,7 +557,9 @@ export type GuardrailAnswer<C extends GuardrailCall> = C extends { op: "status" 
 					? boolean
 					: C extends { op: "due" }
 						? GuardrailDue[]
-						: never;
+						: C extends { op: "restored" }
+							? GuardrailWatch | null
+							: never;
 
 // ---------------------------------------------------------------------------
 // Judging.
@@ -544,11 +710,25 @@ function sightWords(sight: GuardrailSight, minExposures: number, baseline: Varia
  * clear is never read as safe beyond that.
  */
 export function judgeAnswer(
-	ask: Pick<GuardrailAsk, "name" | "kind" | "id" | "goal" | "difference" | "warning" | "shape">,
+	ask: Pick<
+		GuardrailAsk,
+		| "name"
+		| "kind"
+		| "id"
+		| "goal"
+		| "difference"
+		| "warning"
+		| "shape"
+		| "severity"
+		| "margin"
+		| "alpha"
+	>,
 	answer: unknown,
 	minExposures: number,
 	/** The sequential test it was asked with: the project's `alpha`. */
 	test: { alpha: number; tuning_parameter?: number } = { alpha: 0.05 },
+	/** Variants judged no more: an experiment's its guardrails cut already. */
+	skip: readonly string[] = [],
 ): GuardrailVerdict {
 	const named = {
 		name: ask.name,
@@ -556,6 +736,9 @@ export function judgeAnswer(
 		id: ask.id,
 		...(ask.difference ? { difference: ask.difference } : {}),
 		...(ask.warning ? { warning: ask.warning } : {}),
+		...(ask.severity ? { severity: ask.severity } : {}),
+		...(ask.alpha === undefined ? {} : { alpha: ask.alpha }),
+		...(ask.margin === undefined ? {} : { margin: ask.margin }),
 	};
 	// What it cannot see, said with whatever it decides.
 	const said = (detail: string) => (ask.warning ? `${detail} ${ask.warning}` : detail);
@@ -564,7 +747,7 @@ export function judgeAnswer(
 		| null
 		| undefined;
 	const baseline = results?.baseline;
-	const variants = results?.variant_results ?? [];
+	const variants = (results?.variant_results ?? []).filter((one) => !skip.includes(one.key));
 	if (!baseline || variants.length === 0) {
 		return { ...named, verdict: "insufficient", detail: said("No results yet: nobody exposed.") };
 	}
@@ -572,6 +755,7 @@ export function judgeAnswer(
 		[baseline.key]: baseline.number_of_samples ?? 0,
 	};
 	let breach: GuardrailVerdict | null = null;
+	const breached: { key: string; delta: number }[] = [];
 	let unclear: string | null = null;
 	let judged = 0;
 	let nothing = 0;
@@ -592,8 +776,17 @@ export function judgeAnswer(
 			unclear ??= `${variant.key} against ${baseline.key}: no statistic yet (${(variant.validation_failures ?? []).join(", ") || "not enough data"}).`;
 			continue;
 		}
-		if (variant.significant && harmful(variant.delta, ask.goal)) {
-			const interval = variant.confidence_interval ?? variant.credible_interval ?? null;
+		const interval = variant.confidence_interval ?? variant.credible_interval ?? null;
+		// The primary metric's: surely worse than the control by more than its margin, the whole
+		// always-valid interval past it; else, as every other guardrail, significantly against its goal.
+		const margin = ask.margin;
+		const past =
+			margin === undefined
+				? variant.significant && harmful(variant.delta, ask.goal)
+				: interval !== null &&
+					(ask.goal === "decrease" ? interval[0] > margin : interval[1] < -margin);
+		if (past) {
+			breached.push({ key: variant.key, delta: Math.abs(variant.delta ?? 0) });
 			const verdict: GuardrailVerdict = {
 				...named,
 				verdict: "breach",
@@ -603,7 +796,9 @@ export function judgeAnswer(
 				interval,
 				exposures,
 				detail: said(
-					`${ask.name} ${movedBy(ask, baseline, variant)} for ${variant.key} against ${baseline.key}, significantly${variant.p_value == null ? "" : ` (p = ${variant.p_value.toPrecision(2)})`}, where ${ask.goal === "decrease" ? "less" : "more"} is better.`,
+					margin === undefined
+						? `${ask.name} ${movedBy(ask, baseline, variant)} for ${variant.key} against ${baseline.key}, significantly${variant.p_value == null ? "" : ` (p = ${variant.p_value.toPrecision(2)})`}, where ${ask.goal === "decrease" ? "less" : "more"} is better.`
+						: `${ask.name} ${movedBy(ask, baseline, variant)} for ${variant.key} against ${baseline.key}, past its ${Number((margin * 100).toPrecision(3))}% margin${interval ? ` (${percent(interval[0])} to ${percent(interval[1])})` : ""}, by a sequential test valid at every check: a clear loser, where ${ask.goal === "decrease" ? "less" : "more"} is better.`,
 				),
 			};
 			// The worst lift against the goal, where more than one variant breaches.
@@ -615,7 +810,11 @@ export function judgeAnswer(
 			}
 		}
 	}
-	if (breach) return breach;
+	if (breach) {
+		// Every variant that breached, the worst first: each is cut where it can be.
+		breached.sort((a, b) => b.delta - a.delta);
+		return { ...breach, arms: breached.map((one) => one.key) };
+	}
 	// How far it sees: what would have breached, so clear is never read as safe beyond it.
 	const sight = sightOf(ask, baseline, variants, minExposures, test);
 	const seen = sightWords(sight, minExposures, baseline);
@@ -685,11 +884,112 @@ export function judgeAlert(id: string, alert: AlertState | null, since: number):
 	};
 }
 
-/** A check's verdict: a breach anywhere; else clear where every guardrail is; else unclear. */
+/**
+ * A run's split checked (API.md §5.45): each variant's exposed, as the
+ * answer counts them in draws, against its share, its guardrails' cut
+ * variants left out, by the always-valid multinomial test
+ * (`sequentialSampleRatioMismatch`), which may be read at every check. Under
+ * `SRM_THRESHOLD` is a breach that pauses the experiment, never one that
+ * cuts or rolls back: a broken split says the assignment is wrong, not that a
+ * variant is.
+ */
+export function judgeSplit(
+	answer: unknown,
+	shares: Readonly<Record<string, number>>,
+	minExposures: number,
+): GuardrailVerdict {
+	const named = {
+		name: "Sample ratio",
+		kind: "srm" as const,
+		id: null,
+		severity: "pause" as const,
+		alpha: SRM_THRESHOLD,
+	};
+	const results = (answer as { results?: unknown } | null)?.results as
+		| { baseline?: VariantNumbers; variant_results?: VariantNumbers[] }
+		| null
+		| undefined;
+	const sides = [results?.baseline, ...(results?.variant_results ?? [])].filter(
+		(side): side is VariantNumbers => side !== undefined && (shares[side.key] ?? 0) > 0,
+	);
+	const exposures = Object.fromEntries(sides.map((side) => [side.key, Math.round(drawnOf(side))]));
+	const counted = Object.values(exposures).reduce((sum, n) => sum + n, 0);
+	const tested = sequentialSampleRatioMismatch(exposures, shares);
+	if (
+		!tested ||
+		counted < minExposures * Object.keys(shares).filter((key) => (shares[key] ?? 0) > 0).length
+	) {
+		return {
+			...named,
+			verdict: "insufficient",
+			exposures,
+			detail: `The split is checked once each variant has about ${minExposures} exposed: ${counted} so far.`,
+		};
+	}
+	const said = Object.keys(tested.expected)
+		.map(
+			(key) => `${key} ${exposures[key] ?? 0} (expected ${Math.round(tested.expected[key] ?? 0)})`,
+		)
+		.join(", ");
+	if (tested.p_value < SRM_THRESHOLD) {
+		return {
+			...named,
+			verdict: "breach",
+			exposures,
+			p_value: tested.p_value,
+			detail: `The split is off: ${said}, p = ${tested.p_value.toPrecision(2)} by a sequential test valid at every check. Its assignment or its exposures are broken, so its results cannot be trusted until a person finds why.`,
+		};
+	}
+	return {
+		...named,
+		verdict: "clear",
+		exposures,
+		p_value: tested.p_value,
+		detail: `The split holds: ${said}.`,
+	};
+}
+
+/** A check's verdict: a breach anywhere, but one a person overrode; else clear where every guardrail is; else unclear. */
 export function verdictOf(guardrails: readonly GuardrailVerdict[]): GuardrailCheck["verdict"] {
-	if (guardrails.some((one) => one.verdict === "breach")) return "breach";
-	if (guardrails.every((one) => one.verdict === "clear")) return "clear";
+	if (guardrails.some((one) => one.verdict === "breach" && !one.acknowledged)) return "breach";
+	if (guardrails.every((one) => one.verdict === "clear" || one.acknowledged)) return "clear";
 	return "insufficient";
+}
+
+/**
+ * The keys a breach is acknowledged by, one a variant: its kind, which
+ * guardrail, and the variant, so a person's override of one leaves the rest
+ * watched. A split's and an alert's are the experiment's whole.
+ */
+export function breachKeys(verdict: GuardrailVerdict): string[] {
+	const guardrail = `${verdict.kind}:${verdict.id ?? verdict.name}`;
+	if (verdict.kind === "srm" || verdict.kind === "alert") return [guardrail];
+	const arms = verdict.arms ?? (verdict.variant ? [verdict.variant] : []);
+	return arms.length > 0 ? arms.map((arm) => `${guardrail}:${arm}`) : [guardrail];
+}
+
+/**
+ * A breach as a watch reads it: the variants of it a person overrode left
+ * out, and marked `acknowledged` where none is left, said and not acted on.
+ */
+function unacknowledged(
+	verdict: GuardrailVerdict,
+	acknowledged: ReadonlySet<string>,
+): GuardrailVerdict {
+	if (verdict.verdict !== "breach" || acknowledged.size === 0) return verdict;
+	const guardrail = `${verdict.kind}:${verdict.id ?? verdict.name}`;
+	if (verdict.kind === "srm" || verdict.kind === "alert" || !verdict.arms) {
+		return breachKeys(verdict).every((key) => acknowledged.has(key))
+			? { ...verdict, acknowledged: true }
+			: verdict;
+	}
+	const arms = verdict.arms.filter((arm) => !acknowledged.has(`${guardrail}:${arm}`));
+	if (arms.length === 0) return { ...verdict, acknowledged: true };
+	return {
+		...verdict,
+		arms,
+		variant: arms.includes(verdict.variant ?? "") ? verdict.variant : arms[0],
+	};
 }
 
 // ---------------------------------------------------------------------------
@@ -871,13 +1171,22 @@ export class GuardrailDesk {
 	 * A change just recorded, as it bears on its object's watch: a widening
 	 * the guardrails apply to starts one, or checks it again soon; a person's
 	 * change stops one; an agent's narrowing leaves it as it is. `system`'s — the guardrails'
-	 * own, and a survey's schedule — neither start one nor stop one.
+	 * own, and a survey's schedule — neither start one nor stop one. An
+	 * experiment watched for its whole run is watched through every change
+	 * until it ends (`noteRun`).
 	 */
 	note(entry: ActivityEntry, settings: GuardrailSettings): void {
 		if (entry.principal.id === GUARDRAIL_PRINCIPAL.id || entry.scope === "Cohort") return;
 		const target = targetOf(entry);
 		const watch = this.rows.watch(target.scope, target.item_id);
 		const config = this.rows.config(target.scope, target.item_id) ?? NO_CONFIG;
+		if (
+			target.scope === "Experiment" &&
+			wholeRun(settings, config) &&
+			this.noteRun(entry, target, watch, config, settings)
+		) {
+			return;
+		}
 		const live = watch !== null && (watch.status === "watching" || watch.status === "rolling_back");
 		const check = settings.check_minutes * MINUTE;
 		if (entry.exposure === "increase" && watched(settings, config, entry.limited)) {
@@ -931,13 +1240,144 @@ export class GuardrailDesk {
 		// it, a narrowing by a hair would stop the checks and make itself that place.
 	}
 
+	/**
+	 * An experiment's change, where it is watched for its whole run (API.md
+	 * §5.45): its launch starts the watch, whoever made it; a widening checks it
+	 * again soon; a person resuming it after its guardrails paused it
+	 * overrides what paused it, the rest watched on; its ship starts its soak;
+	 * its end, a reset or its deletion ends the watch. Any other change, a
+	 * person's too, leaves it watched: the run is guarded whoever changes it.
+	 * False where the change is left to the widening's rules: a watch kept
+	 * from before, not of its whole run.
+	 */
+	private noteRun(
+		entry: ActivityEntry,
+		target: { scope: ActivityScope; item_id: string; key: string },
+		watch: GuardrailWatch | null,
+		config: GuardrailConfig,
+		settings: GuardrailSettings,
+	): boolean {
+		const run = watch?.whole_run === true;
+		const live = watch !== null && (watch.status === "watching" || watch.status === "rolling_back");
+		const check = settings.check_minutes * MINUTE;
+		if (entry.activity === "ended" || entry.activity === "reset" || entry.activity === "deleted") {
+			if (!run || !watch) return watch === null;
+			if (live || watch.status === "rolled_back") {
+				const how =
+					entry.activity === "ended"
+						? "ended"
+						: entry.activity === "reset"
+							? "was made a draft again"
+							: "was deleted";
+				this.stop(watch, `It ${how} (activity ${entry.id}): nothing is left to watch.`, entry.at);
+			}
+			return true;
+		}
+		if (entry.activity === "shipped") {
+			if (!run || !watch) return watch === null;
+			const soaking = config.alerts.length > 0 || soakBaseline() !== null;
+			this.rows.putWatch({
+				...watch,
+				status: soaking ? "watching" : "stopped",
+				phase: "soak",
+				limited: entry.limited,
+				last_increase_at: entry.at,
+				last_entry: entry.id,
+				next_check_at: soaking ? entry.at + check : null,
+				pending_at: null,
+				reason: soaking ? null : SOAK_UNWATCHED,
+				updated_at: entry.at,
+			});
+			return true;
+		}
+		if (entry.exposure === "increase") {
+			if (watch && run && live) {
+				this.rows.putWatch({
+					...watch,
+					limited: entry.limited,
+					last_increase_at: entry.at,
+					last_entry: entry.id,
+					next_check_at: Math.min(
+						watch.next_check_at ?? Number.POSITIVE_INFINITY,
+						entry.at + check,
+					),
+					updated_at: entry.at,
+				});
+				return true;
+			}
+			if (watch && run && watch.status === "rolled_back" && watch.phase !== "soak") {
+				// Resumed after its guardrails paused it: a person's call, made by them or approved
+				// by them, overrides what paused it. Those breaches are said at every check and
+				// never acted on again; every other guardrail and variant is watched on.
+				const overridden = entry.limited
+					? []
+					: (watch.rollback?.breaches ?? (watch.rollback ? [watch.rollback.breach] : [])).flatMap(
+							breachKeys,
+						);
+				this.rows.putWatch({
+					...watch,
+					status: "watching",
+					limited: entry.limited,
+					acknowledged: [...new Set([...(watch.acknowledged ?? []), ...overridden])],
+					last_increase_at: entry.at,
+					last_entry: entry.id,
+					next_check_at: entry.at + check,
+					pending_at: null,
+					reason: null,
+					updated_at: entry.at,
+				});
+				return true;
+			}
+			this.rows.putWatch(runWatch(target, watch, entry.limited, entry.at, entry.id, check));
+			return true;
+		}
+		return run || watch === null;
+	}
+
+	/**
+	 * Running experiments with no watch of their whole run, given one from
+	 * now: those launched before whole runs were watched, the first check due
+	 * at once. A widening's watch still live becomes its whole run's; one its
+	 * guardrails put back stays theirs, for a person to decide.
+	 */
+	adopt(
+		running: readonly { id: number; name: string }[],
+		now: number,
+		settings: GuardrailSettings,
+	): void {
+		for (const experiment of running) {
+			const itemId = String(experiment.id);
+			const config = this.rows.config("Experiment", itemId) ?? NO_CONFIG;
+			if (!wholeRun(settings, config)) continue;
+			const watch = this.rows.watch("Experiment", itemId);
+			if (watch?.whole_run) continue;
+			if (watch && (watch.status === "watching" || watch.status === "rolling_back")) {
+				this.rows.putWatch({ ...watch, whole_run: true, phase: "run", updated_at: now });
+				continue;
+			}
+			if (watch?.status === "rolled_back") continue;
+			this.rows.putWatch(
+				runWatch(
+					{ scope: "Experiment", item_id: itemId, key: experiment.name },
+					watch,
+					false,
+					now,
+					0,
+					0,
+				),
+			);
+		}
+	}
+
 	/** The checks due, each given its number, and the watch moved on so none starts twice. */
 	due(now: number, settings: GuardrailSettings): GuardrailDue[] {
 		const due: GuardrailDue[] = [];
 		for (const watch of this.rows.dueWatches(now)) {
-			// Past its watch with no check answered since the last widening: none could run.
+			// Past its watch with no check answered since the last widening: none could run. A
+			// whole run has no such end: it is watched until it ends.
 			const over = watch.last_increase_at + settings.watch_hours * HOUR;
-			if (now > over + settings.check_minutes * MINUTE && !checkedSince(watch)) {
+			const run = watch.whole_run === true && watch.phase !== "soak";
+			if (!run && now > over + settings.check_minutes * MINUTE && !checkedSince(watch)) {
 				this.stop(
 					watch,
 					`No check was recorded in the ${settings.watch_hours} hours watched since its last widening.`,
@@ -982,6 +1422,10 @@ export class GuardrailDesk {
 			metrics: change.metrics === undefined ? kept.metrics : change.metrics,
 			exceptions: change.exceptions === undefined ? kept.exceptions : change.exceptions,
 			alerts: change.alerts === undefined ? kept.alerts : change.alerts,
+			primary: change.primary === undefined ? (kept.primary ?? null) : change.primary,
+			primary_margin:
+				change.primary_margin === undefined ? (kept.primary_margin ?? null) : change.primary_margin,
+			ab_action: change.ab_action === undefined ? (kept.ab_action ?? null) : change.ab_action,
 		};
 		this.rows.putConfig(scope, itemId, config);
 		return config;
@@ -997,7 +1441,9 @@ export class GuardrailDesk {
 	/**
 	 * A check's results kept. A check recorded already answers as it did;
 	 * one of a watch that ended answers that; a breach answers that the
-	 * change is to be put back, the watch marked so first.
+	 * change is to be put back, the watch marked so first. A breach a person
+	 * overrode is said and not acted on (`acknowledged`); one in a ship's soak
+	 * is told, and nothing is put back.
 	 */
 	record(
 		scope: ActivityScope,
@@ -1008,7 +1454,7 @@ export class GuardrailDesk {
 		settings: GuardrailSettings,
 	):
 		| { kind: "answered"; answer: GuardrailRecorded }
-		| { kind: "rollback"; watch: GuardrailWatch; breach: GuardrailVerdict } {
+		| { kind: "rollback"; watch: GuardrailWatch; breaches: GuardrailVerdict[] } {
 		const watch = this.rows.watch(scope, itemId);
 		if (!watch) return { kind: "answered", answer: recordedOf(null, null) };
 		// Recorded already: the same answer, whatever was done for it then.
@@ -1016,34 +1462,48 @@ export class GuardrailDesk {
 			return { kind: "answered", answer: recordedOf(watch, null) };
 		}
 		if (watch.status === "rolling_back") {
-			const breach = watch.last_check?.guardrails.find((one) => one.verdict === "breach");
-			if (breach) return { kind: "rollback", watch, breach };
+			const breaches = actionable(watch.last_check?.guardrails ?? []);
+			if (breaches.length > 0) return { kind: "rollback", watch, breaches };
 		}
 		if (watch.status !== "watching" || check > watch.checks) {
 			return { kind: "answered", answer: recordedOf(watch, null) };
 		}
+		const overridden = new Set(watch.acknowledged ?? []);
+		const read = results.map((one) => unacknowledged(one, overridden));
 		const made: GuardrailCheck = {
 			check,
 			at: now,
-			verdict: verdictOf(results),
-			guardrails: results,
+			verdict: verdictOf(read),
+			guardrails: read,
 		};
-		const breach = results.find((one) => one.verdict === "breach");
-		if (breach) {
+		// A whole run asks its metrics hourly: when they last answered.
+		const metricsAsked = read.some(
+			(one) =>
+				(one.kind === "metric" || one.kind === "primary" || one.kind === "page_speed") &&
+				one.verdict !== "failed",
+		);
+		const metrics_at = metricsAsked ? now : (watch.metrics_at ?? null);
+		const soak = watch.phase === "soak";
+		const breaches = actionable(read);
+		if (breaches.length > 0 && !soak) {
 			const marked: GuardrailWatch = {
 				...watch,
 				status: "rolling_back",
 				checked: check,
 				last_check: made,
 				next_check_at: null,
+				answered_at: now,
+				metrics_at,
+				pending_at: now,
 				updated_at: now,
 			};
 			this.rows.putWatch(marked);
-			return { kind: "rollback", watch: marked, breach };
+			return { kind: "rollback", watch: marked, breaches };
 		}
+		const run = watch.whole_run === true && !soak;
 		const ends = watch.last_increase_at + settings.watch_hours * HOUR;
 		const next = now + settings.check_minutes * MINUTE;
-		const over = next > ends;
+		const over = !run && next > ends;
 		// A check whose every question failed checked nothing: the last one that answered stands.
 		const seen: GuardrailWatch = {
 			...watch,
@@ -1055,30 +1515,105 @@ export class GuardrailDesk {
 			status: over ? (unchecked ? "stopped" : "cleared") : "watching",
 			checked: check,
 			last_check: made,
+			metrics_at,
+			// A soak's breach is told once: said at each check after, not told again.
+			...(soak && breaches.length > 0
+				? { acknowledged: [...overridden, ...breaches.flatMap(breachKeys)] }
+				: {}),
 			next_check_at: over ? null : Math.max(next, watch.next_check_at ?? 0),
 			reason: over
 				? unchecked
-					? `No check answered in the ${settings.watch_hours} hours watched since its last widening.`
-					: `No guardrail breached in the ${settings.watch_hours} hours watched.`
+					? `No check answered in the ${settings.watch_hours} hours watched since its last ${soak ? "ship" : "widening"}.`
+					: `No guardrail breached in the ${settings.watch_hours} hours watched${soak ? " after its ship" : ""}.`
 				: null,
 			updated_at: now,
 		};
 		this.rows.putWatch(kept);
-		return { kind: "answered", answer: recordedOf(kept, null) };
+		return {
+			kind: "answered",
+			answer: recordedOf(kept, soak && breaches.length > 0 ? soakEvents(kept, breaches) : null),
+		};
 	}
 
-	/** The rollback made, or found made: the watch ends, and what to tell. */
-	rolledBack(watch: GuardrailWatch, rollback: Omit<GuardrailRollback, "annotation">, now: number) {
+	/**
+	 * The rollback made, or found made: a cut's run watched on, its variants
+	 * kept as cut; anything else ends the watch; and what to tell.
+	 */
+	rolledBack(
+		watch: GuardrailWatch,
+		rollback: Omit<GuardrailRollback, "annotation">,
+		now: number,
+		settings: GuardrailSettings,
+	) {
+		if (rollback.action === "cut") {
+			const variants = rollback.variants ?? [];
+			const breaches = rollback.breaches ?? [rollback.breach];
+			const done: GuardrailWatch = {
+				...watch,
+				status: "watching",
+				rollback: { ...rollback, annotation: null },
+				cuts: [
+					...(watch.cuts ?? []),
+					...variants.map((variant) => ({
+						variant,
+						at: rollback.at,
+						entry: rollback.entry,
+						breaches: breaches.filter((one) =>
+							(one.arms ?? (one.variant ? [one.variant] : [])).includes(variant),
+						),
+						restored_at: null,
+					})),
+				],
+				reason: null,
+				pending_at: null,
+				next_check_at: now + settings.check_minutes * MINUTE,
+				updated_at: now,
+			};
+			this.rows.putWatch(done);
+			return recordedOf(done, rollbackEvents(done));
+		}
 		const done: GuardrailWatch = {
 			...watch,
 			status: "rolled_back",
 			rollback: { ...rollback, annotation: null },
 			reason: `Rolled back: ${rollback.breach.detail}`,
 			next_check_at: null,
+			pending_at: null,
 			updated_at: now,
 		};
 		this.rows.putWatch(done);
 		return recordedOf(done, rollbackEvents(done));
+	}
+
+	/**
+	 * A person restored variants its guardrails cut: each marked restored, and
+	 * the breaches it was cut for overridden, never acted on again. The rest
+	 * of the run is watched on.
+	 */
+	restored(
+		scope: ActivityScope,
+		itemId: string,
+		variants: readonly string[],
+		now: number,
+	): GuardrailWatch | null {
+		const watch = this.rows.watch(scope, itemId);
+		if (!watch) return null;
+		const overridden: string[] = [];
+		const cuts = (watch.cuts ?? []).map((cut) => {
+			if (cut.restored_at !== null || !variants.includes(cut.variant)) return cut;
+			for (const breach of cut.breaches) {
+				overridden.push(...breachKeys({ ...breach, arms: [cut.variant], variant: cut.variant }));
+			}
+			return { ...cut, restored_at: now };
+		});
+		const kept: GuardrailWatch = {
+			...watch,
+			cuts,
+			acknowledged: [...new Set([...(watch.acknowledged ?? []), ...overridden])],
+			updated_at: now,
+		};
+		this.rows.putWatch(kept);
+		return kept;
 	}
 
 	/** The rollback's annotation, linked: made once. */
@@ -1105,6 +1640,59 @@ export class GuardrailDesk {
 		});
 	}
 }
+
+/** The breaches a check acts on: each not overridden by a person. */
+const actionable = (guardrails: readonly GuardrailVerdict[]): GuardrailVerdict[] =>
+	guardrails.filter((one) => one.verdict === "breach" && !one.acknowledged);
+
+/** A watch of an experiment's whole run, from a change now: what a launch, or one adopted, starts. */
+function runWatch(
+	target: { scope: ActivityScope; item_id: string; key: string },
+	before: GuardrailWatch | null,
+	limited: boolean,
+	at: number,
+	entry: number,
+	check: number,
+): GuardrailWatch {
+	return {
+		scope: target.scope,
+		item_id: target.item_id,
+		item_key: before?.item_key && target.scope === "Experiment" ? before.item_key : target.key,
+		status: "watching",
+		limited,
+		started_at: at,
+		first_entry: entry,
+		last_increase_at: at,
+		last_entry: entry,
+		next_check_at: at + check,
+		checks: 0,
+		checked: 0,
+		last_check: null,
+		answered_at: null,
+		rollback: null,
+		reason: null,
+		updated_at: at,
+		whole_run: true,
+		phase: "run",
+		cuts: [],
+		acknowledged: [],
+		metrics_at: null,
+		pending_at: null,
+	};
+}
+
+/**
+ * What a shipped variant's soak is compared against: the project's global
+ * holdout, where it has one (`internal-plan` C2, not built). Null: none, so
+ * a soak is watched by the alerts named for it alone, and only told.
+ */
+export function soakBaseline(): null {
+	return null;
+}
+
+/** Why a ship's soak is not watched: nothing to compare it against, and no alert named. */
+export const SOAK_UNWATCHED =
+	"Shipped: a ship's soak is watched against the project's global holdout where there is one, else by the alerts named for it, and only told; there is neither here, so nothing watches it.";
 
 /** A check's Workflow instance: one per watch and check, whatever starts it again. */
 function instanceOf(watch: GuardrailWatch, check: number): string {
@@ -1137,6 +1725,8 @@ const ACTION_WORDS: Record<GuardrailRollback["action"], string> = {
 	turned_off: "turned it off",
 	restored: "returned it to where it was before the widening began",
 	already_narrowed: "found it narrowed already",
+	cut: "cut a variant, its share shown the control",
+	ended: "ended it, its control shipped",
 };
 
 function annotationOf(watch: GuardrailWatch, rollback: GuardrailRollback): string {
@@ -1145,7 +1735,11 @@ function annotationOf(watch: GuardrailWatch, rollback: GuardrailRollback): strin
 		watch.scope === "Experiment"
 			? `the experiment ${JSON.stringify(watch.item_key)}`
 			: `the flag ${watch.item_key}`;
-	return `Guardrails rolled back ${thing} and ${ACTION_WORDS[rollback.action]} (activity ${rollback.entry}): ${rollback.breach.detail}`.slice(
+	const action =
+		rollback.action === "cut"
+			? `cut ${(rollback.variants ?? []).join(", ")}, ${(rollback.variants ?? []).length === 1 ? "its" : "their"} share shown the control`
+			: ACTION_WORDS[rollback.action];
+	return `Guardrails rolled back ${thing} and ${action} (activity ${rollback.entry}): ${rollback.breach.detail}`.slice(
 		0,
 		400,
 	);
@@ -1176,9 +1770,48 @@ function rollbackEvents(watch: GuardrailWatch): GuardrailRecorded["events"] {
 				p_value: breach.p_value ?? null,
 				watch_started_at: new Date(watch.started_at).toISOString(),
 				widened_by_limited: watch.limited,
+				// Plovent's whole-run guardrails' (§5.45): what its breach does, and the variants it cut.
+				severity: breach.severity ?? "rollback",
+				variants: rollback.variants ?? (breach.variant ? [breach.variant] : []),
+				whole_run: watch.whole_run === true,
 			},
 		},
 	];
+}
+
+/**
+ * What a ship's soak tells of a breach: the same event as a rollback's, its
+ * `action` `alerted`, as nothing is put back without a holdout to read it against.
+ */
+function soakEvents(
+	watch: GuardrailWatch,
+	breaches: readonly GuardrailVerdict[],
+): GuardrailRecorded["events"] {
+	return breaches.map((breach) => ({
+		event: GUARDRAIL_ROLLBACK_EVENT,
+		properties: {
+			scope: watch.scope,
+			item_id: watch.item_id,
+			item_key: watch.item_key,
+			...(watch.scope === "Experiment" ? { experiment_id: Number(watch.item_id) } : {}),
+			action: "alerted",
+			activity_id: null,
+			check: watch.last_check?.check ?? null,
+			guardrail: breach.name,
+			guardrail_kind: breach.kind,
+			guardrail_id: breach.id,
+			detail: breach.detail,
+			variant: breach.variant ?? null,
+			delta: breach.delta ?? null,
+			p_value: breach.p_value ?? null,
+			watch_started_at: new Date(watch.started_at).toISOString(),
+			widened_by_limited: watch.limited,
+			severity: breach.severity ?? "pause",
+			variants: [],
+			whole_run: true,
+			soak: true,
+		},
+	}));
 }
 
 // ---------------------------------------------------------------------------
@@ -1281,9 +1914,41 @@ export const unwatchedWords = (blind: string): string =>
 	`Not watched: ${blind}. Nothing checks its widening for exceptions, and nothing puts it back.`;
 
 /**
- * What a check asks: an experiment's guardrail metrics and its exceptions,
- * each as the experiment's own question with guardrails' statistics; a
- * flag's exceptions, its rollout against its misses; and the alerts named.
+ * Largest contentful paint per page, where a project's pages send web
+ * vitals (`$web_vitals`, posthog-js's `capture_performance`): the sum of
+ * `$web_vitals_LCP_value` over the events that carry it, per exposed one,
+ * over their count — a ratio, so a page view with no vitals neither counts
+ * as a fast one nor as none.
+ */
+export const PAGE_SPEED_METRIC: Json = {
+	type: "ratio",
+	numerator: {
+		event: "$web_vitals",
+		math: "sum",
+		math_property: "$web_vitals_LCP_value",
+		properties: [{ key: "$web_vitals_LCP_value", operator: "is_set", type: "event" }],
+	},
+	denominator: {
+		event: "$web_vitals",
+		math: "total",
+		properties: [{ key: "$web_vitals_LCP_value", operator: "is_set", type: "event" }],
+	},
+};
+
+/**
+ * What a check asks (API.md §5.45). Of an experiment, every test variant
+ * against its control, each question the experiment's own with guardrails'
+ * statistics, frequentist and sequential, always valid:
+ * - its exceptions per exposed one, every check;
+ * - its first primary metric against a non-inferiority margin, where on;
+ * - its pages' largest contentful paint, where the project sends web vitals;
+ * - the metrics it names, by uuid;
+ * those three hourly over a whole run, the exceptions every check; and its
+ * split, from the exceptions' exposures. The project's `alpha` is split
+ * evenly across them and its test variants, one-sided: each is asked of the
+ * two-sided sequential test at twice its share, whose interval is symmetric.
+ * A ship's soak asks only its alerts. Of a flag, its exceptions, its rollout
+ * against its misses; and of either, the alerts named.
  */
 export async function planGuardrails(
 	store: Pick<FlagStore, "experiments" | "list">,
@@ -1298,22 +1963,24 @@ export async function planGuardrails(
 ): Promise<GuardrailPlan | null> {
 	const asks: GuardrailAsk[] = [];
 	const exceptions = config.exceptions ?? settings.exceptions;
-	// Exceptions per exposed one, absolute: a control without any is judged, which a relative
-	// lift, dividing by it, never is; and a few against a few more is seen at a few hundred
-	// people a side, which a relative lift over a small control mean hides. Sequential still.
-	const exceptionsStats = {
-		method: "frequentist",
-		sequential: true,
-		alpha: settings.alpha,
-		difference: "absolute",
-	};
 	const exceptionsSaid = {
 		difference: "absolute" as const,
 		shape: "count" as const,
 		...(captured ? {} : { warning: EXCEPTIONS_UNSEEN }),
 	};
+	// Exceptions per exposed one, absolute: a control without any is judged, which a relative
+	// lift, dividing by it, never is; and a few against a few more is seen at a few hundred
+	// people a side, which a relative lift over a small control mean hides. Sequential still.
+	const exceptionsStats = (alpha: number) => ({
+		method: "frequentist",
+		sequential: true,
+		alpha,
+		difference: "absolute",
+	});
 	let key = watch.item_key;
 	let blind: string | undefined;
+	let cut: string[] | undefined;
+	let srm: Record<string, number> | undefined;
 	if (watch.scope === "Experiment") {
 		const read = (await store.experiments({ op: "get", id: Number(watch.item_id) })) as
 			| ExperimentRead
@@ -1322,56 +1989,155 @@ export async function planGuardrails(
 		const experiment = read?.experiment;
 		if (!read || !experiment || experiment.start_date === null || experiment.deleted) return null;
 		key = experiment.name;
+		if (watch.phase === "soak") {
+			// A ship's soak: only its alerts, firing since the ship, told and never put back.
+			return {
+				scope: watch.scope,
+				item_id: watch.item_id,
+				item_key: key,
+				check,
+				since: watch.last_increase_at,
+				asks: [],
+				alerts: config.alerts,
+				min_exposures: settings.min_exposures,
+				alpha: settings.alpha,
+				soak: true,
+			};
+		}
+		// A whole run ends with it: one ended since is nothing left to check.
+		if (watch.whole_run && experiment.end_date !== null) return null;
 		const arms = armsOf(experiment, read.flag ?? undefined);
 		if (!arms || arms.keys.length < 2) return null;
+		const control = baselineKeyOf(experiment.baseline, arms.keys);
+		const excluded = experiment.excluded_variants ?? [];
+		const tests = arms.keys.filter((one) => one !== control && !excluded.includes(one)).length;
+		cut = cutVariantsOf(experiment);
 		const window = { from: experiment.start_date, to: Math.min(now, experiment.end_date ?? now) };
-		const stats = guardrailStats(experiment.stats as Json | null | undefined, settings.alpha);
-		for (const metric of resolvedMetrics(experiment, read.saved)) {
-			const chosen = config.metrics
-				? config.metrics.includes(metric.uuid)
-				: metric.role === "secondary";
-			if (!chosen) continue;
-			const { breakdowns: _breakdowns, ...question } = experimentQuestion(
+		const metrics = resolvedMetrics(experiment, read.saved);
+		// Its first primary metric, in its display order: what its verdict decides on.
+		const order = experiment.primary_metrics_ordered_uuids ?? [];
+		const primaries = metrics.filter((metric) => metric.role === "primary");
+		const ranked = [...primaries].sort((a, b) => {
+			const at = (one: ResolvedMetric) => {
+				const i = order.indexOf(one.uuid);
+				return i === -1 ? order.length : i;
+			};
+			return at(a) - at(b);
+		});
+		const primary = (config.primary ?? settings.primary) ? ranked[0] : undefined;
+		const named = config.metrics
+			? metrics.filter(
+					(metric) => config.metrics?.includes(metric.uuid) && metric.uuid !== primary?.uuid,
+				)
+			: [];
+		const pageSpeed = settings.web_vitals;
+		// α split evenly, one-sided, across its guardrails and its test variants: Bonferroni's.
+		const guardrails =
+			(exceptions ? 1 : 0) + (primary ? 1 : 0) + (pageSpeed ? 1 : 0) + named.length;
+		const each = settings.alpha / Math.max(1, guardrails * Math.max(1, tests));
+		// The symmetric two-sided sequential test at twice the share: each side carries the share.
+		const asked = Math.min(2 * each, 0.5);
+		const stats = guardrailStats(experiment.stats as Json | null | undefined, asked);
+		// Over a whole run its metrics are asked hourly, its exceptions every check.
+		const metricsDue =
+			watch.whole_run !== true ||
+			watch.metrics_at === null ||
+			watch.metrics_at === undefined ||
+			now - watch.metrics_at >= METRICS_EVERY_MS - settings.check_minutes * MINUTE;
+		const question = (metric: ResolvedMetric) => {
+			const { breakdowns: _breakdowns, ...asked } = experimentQuestion(
 				experiment,
 				{ ...metric, breakdowns: null },
 				arms,
 				window,
 				zone,
 			);
-			asks.push({
-				name: metricNameOf(metric),
-				kind: "metric",
-				id: metric.uuid,
-				goal: metric.goal,
-				question: { ...question, stats },
-				...(stats.difference === "absolute" ? { difference: "absolute" as const } : {}),
-				shape: shapeOf(metric.metric),
-			});
+			return asked;
+		};
+		if (metricsDue) {
+			for (const metric of named) {
+				asks.push({
+					name: metricNameOf(metric),
+					kind: "metric",
+					id: metric.uuid,
+					goal: metric.goal,
+					question: { ...question(metric), stats },
+					...(stats.difference === "absolute" ? { difference: "absolute" as const } : {}),
+					shape: shapeOf(metric.metric),
+					severity: "rollback",
+					alpha: each,
+				});
+			}
+			if (primary) {
+				const margin = config.primary_margin ?? settings.primary_margin;
+				const { difference: _difference, ...relative } = stats;
+				asks.push({
+					name: metricNameOf(primary),
+					kind: "primary",
+					id: primary.uuid,
+					goal: primary.goal,
+					// Its margin is relative, whatever lift the experiment reads.
+					question: { ...question(primary), stats: relative },
+					shape: shapeOf(primary.metric),
+					severity: "rollback",
+					margin,
+					alpha: each,
+				});
+			}
+			if (pageSpeed) {
+				asks.push({
+					name: "Largest contentful paint",
+					kind: "page_speed",
+					id: null,
+					goal: "decrease",
+					question: {
+						...question({
+							uuid: "page_speed",
+							role: "secondary",
+							saved_metric: null,
+							name: "Largest contentful paint",
+							goal: "decrease",
+							metric: PAGE_SPEED_METRIC,
+							breakdowns: null,
+						}),
+						stats: { method: "frequentist", sequential: true, alpha: asked },
+					},
+					shape: "mean",
+					severity: "rollback",
+					alpha: each,
+				});
+			}
 		}
 		if (exceptions) {
-			const question = experimentQuestion(
-				experiment,
-				{
-					uuid: "exceptions",
-					role: "secondary",
-					saved_metric: null,
-					name: "Exceptions",
-					goal: "decrease",
-					metric: EXCEPTIONS_METRIC,
-					breakdowns: null,
-				},
-				arms,
-				window,
-				zone,
-			);
 			asks.push({
 				name: "Exceptions per exposed one",
 				kind: "exceptions",
 				id: null,
 				goal: "decrease",
-				question: { ...question, stats: exceptionsStats },
+				question: {
+					...question({
+						uuid: "exceptions",
+						role: "secondary",
+						saved_metric: null,
+						name: "Exceptions",
+						goal: "decrease",
+						metric: EXCEPTIONS_METRIC,
+						breakdowns: null,
+					}),
+					stats: exceptionsStats(asked),
+				},
 				...exceptionsSaid,
+				severity: "rollback",
+				alpha: each,
 			});
+		}
+		// Its split, checked against what its exposures give, the cut variants left out.
+		if (settings.srm) {
+			srm = Object.fromEntries(
+				arms.keys
+					.map((one, i) => [one, arms.weights[i] ?? 0] as const)
+					.filter(([one]) => !excluded.includes(one)),
+			);
 		}
 	} else {
 		const flag = (await store.list()).flags.find((one) => String(one.id) === watch.item_id);
@@ -1397,7 +2163,7 @@ export async function planGuardrails(
 					timezone: zone,
 					multiple_variants: "exclude",
 					metric: EXCEPTIONS_METRIC,
-					stats: exceptionsStats,
+					stats: exceptionsStats(settings.alpha),
 				},
 				...exceptionsSaid,
 			});
@@ -1414,6 +2180,8 @@ export async function planGuardrails(
 		min_exposures: settings.min_exposures,
 		alpha: settings.alpha,
 		...(blind === undefined ? {} : { blind }),
+		...(cut && cut.length > 0 ? { cut } : {}),
+		...(srm ? { srm } : {}),
 	};
 }
 
@@ -1461,53 +2229,119 @@ async function newestEntry(
 
 /**
  * A breach's change put back, where it is still there to put back: an
- * experiment paused; a flag returned to where it was before the watch's
+ * experiment's breaching variants cut, where each breach is of variants and
+ * at least one test variant would stay (API.md §5.45), its run watched on;
+ * else, its last test variant's, as its `ab_action` says — paused for a
+ * person, or ended with its control shipped; a sample ratio mismatch's or an
+ * alert's, paused. A flag returned to where it was before the watch's
  * first widening, or off where that widening made it or turned it on, or
  * changed its rules — an early access feature's opt-ins, its stage kept for
  * a person to decide; a survey's flag through its survey, which is stopped,
- * as its flags follow it. A write of the guardrails' own found since — a
- * retried check — is taken as the rollback.
+ * as its flags follow it. A write of the guardrails' own found since the
+ * breach was marked — a retried check — is taken as the rollback.
  */
 export async function rollBack(
 	store: Pick<FlagStore, "experiments" | "list" | "update" | "activity" | "surveyLifecycle">,
 	watch: GuardrailWatch,
-	breach: GuardrailVerdict,
+	breaches: readonly GuardrailVerdict[],
 	now: number,
+	how: { ab_action: AbAction } = { ab_action: "pause" },
 ): Promise<Omit<GuardrailRollback, "annotation">> {
-	const done = (action: GuardrailRollback["action"], entry: number | null) => ({
+	// The breach said first: a pause's, which acts on the whole, else the worst variant's.
+	const breach = (breaches.find((one) => one.severity === "pause") ??
+		breaches[0]) as GuardrailVerdict;
+	const done = (
+		action: GuardrailRollback["action"],
+		entry: number | null,
+		variants?: string[],
+	): Omit<GuardrailRollback, "annotation"> => ({
 		entry,
 		action,
 		at: now,
 		breach,
+		breaches: [...breaches],
+		...(variants && variants.length > 0 ? { variants } : {}),
 	});
 	// A retried check whose first try put it back already.
 	const scopeOf = watch.scope;
 	const newest = await newestEntry(store, scopeOf, watch.item_id);
-	if (newest && isGuardrails(newest.principal) && newest.at >= watch.started_at) {
+	if (
+		newest &&
+		isGuardrails(newest.principal) &&
+		newest.at >= (watch.pending_at ?? watch.started_at)
+	) {
 		const action =
 			newest.activity === "paused"
 				? "paused"
 				: newest.activity === "disabled"
 					? "turned_off"
-					: "restored";
-		return done(action, newest.id);
+					: newest.activity === "variant_cut"
+						? "cut"
+						: newest.activity === "shipped"
+							? "ended"
+							: "restored";
+		return done(action, newest.id, action === "cut" ? breachedArms(breaches) : undefined);
 	}
 	if (watch.scope === "Experiment") {
 		const id = Number(watch.item_id);
 		const read = (await store.experiments({ op: "get", id })) as ExperimentRead | null;
 		if (!read) return done("already_narrowed", null);
-		const rule = ruleOf(read.experiment, read.flag ?? undefined);
-		if (experimentStatus(read.experiment, rule) !== "running")
-			return done("already_narrowed", null);
-		const written = await store.experiments({
-			op: "lifecycle",
-			id,
-			change: { action: "pause" },
-			now,
-			note: rollbackNote(watch, breach, undefined),
-		});
-		if (!written || "refused" in written) return done("already_narrowed", null);
-		return done("paused", (await newestEntry(store, "Experiment", watch.item_id))?.id ?? null);
+		const { experiment } = read;
+		const flag = read.flag ?? undefined;
+		const rule = ruleOf(experiment, flag);
+		const lifecycle = async (change: Lifecycle) => {
+			const written = await store.experiments({
+				op: "lifecycle",
+				id,
+				change,
+				now,
+				note: rollbackNote(watch, breach, undefined),
+			});
+			return written && !("refused" in written)
+				? ((await newestEntry(store, "Experiment", watch.item_id))?.id ?? null)
+				: undefined;
+		};
+		// Each variant a breach that cuts is of, where a variant can be cut alone.
+		const whole = breaches.some((one) => (one.severity ?? "rollback") === "pause");
+		const arms = whole ? [] : breachedArms(breaches);
+		const keys = rule?.variants.map((variant) => variant.key) ?? [];
+		const control = baselineKeyOf(experiment.baseline, keys);
+		const cut = cutVariantsOf(experiment);
+		const separable =
+			!experiment.external &&
+			rule !== undefined &&
+			flag?.filters.aggregation_group_type_index === undefined &&
+			experiment.end_date === null;
+		if (separable && arms.length > 0) {
+			const left = keys.filter(
+				(key) =>
+					key !== control &&
+					!cut.includes(key) &&
+					!arms.includes(key) &&
+					!(experiment.excluded_variants ?? []).includes(key),
+			);
+			if (left.length > 0) {
+				const entry = await lifecycle({
+					action: "cut_variants",
+					variant_keys: arms.filter((key) => key !== control && !cut.includes(key)),
+					reason: breach.detail,
+				});
+				if (entry !== undefined) return done("cut", entry, arms);
+			} else if (how.ab_action === "rollback") {
+				// Its last test variant rolled back: ended, its control shipped to whom it enrolls.
+				const entry = await lifecycle({
+					action: "ship_variant",
+					variant_key: control,
+					conclusion: "stopped_early",
+					conclusion_comment: `Rolled back by its guardrails: ${breach.detail}`.slice(0, 1000),
+				});
+				if (entry !== undefined) return done("ended", entry);
+			}
+		}
+		if (experimentStatus(experiment, rule) !== "running") return done("already_narrowed", null);
+		const entry = await lifecycle({ action: "pause" });
+		if (entry === undefined) return done("already_narrowed", null);
+		return done("paused", entry);
 	}
 	const flag = (await store.list()).flags.find((one) => String(one.id) === watch.item_id);
 	if (!flag || !flag.active) return done("already_narrowed", null);
@@ -1539,6 +2373,19 @@ export async function rollBack(
 		off ? "turned_off" : "restored",
 		(await newestEntry(store, "FeatureFlag", watch.item_id))?.id ?? null,
 	);
+}
+
+/** The variants breaches are of, each once, the worst first. */
+function breachedArms(breaches: readonly GuardrailVerdict[]): string[] {
+	return [
+		...new Set(
+			breaches.flatMap((one) =>
+				(one.severity ?? "rollback") === "rollback"
+					? (one.arms ?? (one.variant ? [one.variant] : []))
+					: [],
+			),
+		),
+	];
 }
 
 /**
@@ -1596,8 +2443,29 @@ export async function guardrailCall<C extends GuardrailCall>(
 		}
 		case "configure":
 			return desk.configure(call.scope, call.item_id, call.config) as GuardrailAnswer<C>;
-		case "due":
+		case "due": {
+			// Running experiments launched before whole runs were watched: watched from now.
+			if (settings.enabled && settings.whole_run) {
+				const { experiments } = (await store.experiments({ op: "list" })) as {
+					experiments: StoredExperiment[];
+				};
+				desk.adopt(
+					experiments.filter(
+						(one) =>
+							!one.deleted &&
+							!one.external &&
+							one.start_date !== null &&
+							one.end_date === null &&
+							one.start_date <= call.now,
+					),
+					call.now,
+					settings,
+				);
+			}
 			return desk.due(call.now, settings) as GuardrailAnswer<C>;
+		}
+		case "restored":
+			return desk.restored(call.scope, call.item_id, call.variants, call.now) as GuardrailAnswer<C>;
 		case "annotated":
 			return desk.annotated(call.scope, call.item_id, call.annotation) as GuardrailAnswer<C>;
 		case "plan": {
@@ -1629,13 +2497,22 @@ export async function guardrailCall<C extends GuardrailCall>(
 				settings,
 			);
 			if (decided.kind === "answered") return decided.answer as GuardrailAnswer<C>;
-			const rollback = await rollBack(store, decided.watch, decided.breach, call.now);
+			const config = rows.config(call.scope, call.item_id) ?? NO_CONFIG;
+			const rollback = await rollBack(store, decided.watch, decided.breaches, call.now, {
+				ab_action: config.ab_action ?? settings.ab_action,
+			});
 			// The watch read again: the rollback's own entry may have noted it.
 			const watch = rows.watch(call.scope, call.item_id) ?? decided.watch;
 			return desk.rolledBack(
-				{ ...watch, status: "rolling_back", last_check: decided.watch.last_check },
+				{
+					...watch,
+					status: "rolling_back",
+					last_check: decided.watch.last_check,
+					pending_at: decided.watch.pending_at ?? null,
+				},
 				rollback,
 				call.now,
+				settings,
 			) as GuardrailAnswer<C>;
 		}
 	}

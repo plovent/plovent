@@ -16,7 +16,7 @@ export type FlagValue = boolean | string | number | { [key: string]: JsonType } 
 
 /** Why a flag has its value, in the Rules v2 contract's codes. */
 export interface FlagReason {
-	/** `targeting_match`, `experiment_split`, `rollout_miss`, `holdout`, `experiment_paused`, `cookieless_control`, `bot_control`, `no_rule_match`, `missing_group_key`, `dependency_error` or `error`. */
+	/** `targeting_match`, `experiment_split`, `rollout_miss`, `holdout`, `experiment_paused`, `cookieless_control`, `bot_control`, `arm_cut`, `no_rule_match`, `missing_group_key`, `dependency_error` or `error`. */
 	readonly code: string;
 	/** The deciding rule's index, or null where no rule decided. */
 	readonly condition_index: number | null;

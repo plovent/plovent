@@ -336,6 +336,57 @@ export class Held {
 	}
 }
 
+/**
+ * Variants an experiment's guardrails cut, restored and split as before
+ * (API.md §5.45): a person's to decide, as putting back any rollback of the
+ * guardrails' is, the breaches they were cut for overridden from then on. A
+ * limited credential's restore is the guardrails' hold
+ * (`agent_guardrail_breached`), asked of a person where the project has
+ * approvals on; an approval makes it again as that person.
+ */
+export async function restoreCutVariants(
+	w: WritesAsked,
+	read: ExperimentRead,
+	variants: readonly string[],
+): Promise<void> {
+	const named = `the experiment ${quoted(read.experiment.name)}`;
+	if (isLimited(w.caller)) {
+		await admitted(w);
+		const access = await w.store.activity({
+			op: "access",
+			scope: "Experiment",
+			item_id: String(read.experiment.id),
+		});
+		new Held()
+			.add(mayTouch(access, "any", capitalized(named)))
+			.add({
+				code: "agent_guardrail_breached",
+				status: 403,
+				detail: `Guardrails cut ${variants.join(", ")} of ${named}: whether ${variants.length === 1 ? "it goes" : "they go"} out again is a person's to decide. A change request asks one where this project has approvals on.`,
+				extra: { variants: [...variants] },
+			})
+			.enforce(w.now());
+	}
+	const written = await w.store.experiments({
+		op: "lifecycle",
+		id: read.experiment.id,
+		change: { action: "restore_variants", variant_keys: [...variants], by: w.caller.label },
+		now: w.now(),
+		note: noteOf(w),
+		if_version: read.experiment.version,
+	});
+	if (!written) throw notFound(`there is no experiment with the id ${read.experiment.id}`);
+	if ("refused" in written) throw storeRefused(written.refused);
+	await w.store.guardrails?.({
+		op: "restored",
+		scope: "Experiment",
+		item_id: String(read.experiment.id),
+		variants: [...variants],
+		now: w.now(),
+	});
+	await w.forget();
+}
+
 /** The project's limits, and whether agents are let in at all. */
 export async function admitted(w: WritesAsked): Promise<AgentWritesSettings> {
 	const settings = agentWritesOf((await w.store.projectSettings()).agent_writes);

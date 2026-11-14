@@ -19,6 +19,7 @@
 import {
 	armsOf,
 	canonical,
+	cutVariantsOf,
 	dayEnd,
 	dayIn,
 	daysBetween,
@@ -541,6 +542,12 @@ export function experimentJson(read: ExperimentRead, zone: string, full = true):
 		running_time_calculation: e.running_time_calculation ?? {},
 		max_duration_days: e.max_duration_days ?? null,
 		exposure_cohort: e.exposure_cohort,
+		// Plovent's (§5.45): the variants its guardrails cut, with when and why, and any restored.
+		cut_variants: (e.cut_variants ?? []).map((cut) => ({
+			...cut,
+			at: iso(cut.at),
+			restored_at: cut.restored_at === null ? null : iso(cut.restored_at),
+		})),
 		snapshot: e.snapshot,
 		tags: e.tags,
 		version: e.version,
@@ -1470,6 +1477,16 @@ function verdictFor(
 		weights: Object.fromEntries(arms.keys.map((key, i) => [key, arms.weights[i] ?? 0])),
 		...(guardrails ? { guardrails } : {}),
 		may_stop: mayStop,
+		// What its guardrails cut, reported as cut and never shipped (§5.45).
+		...(cutVariantsOf(e).length > 0
+			? {
+					cut: Object.fromEntries(
+						(e.cut_variants ?? [])
+							.filter((cut) => cut.restored_at === null)
+							.map((cut) => [cut.key, { at: new Date(cut.at).toISOString(), reason: cut.reason }]),
+					),
+				}
+			: {}),
 	});
 }
 

@@ -264,15 +264,22 @@ describe("a check's verdict", () => {
 });
 
 describe("the settings", () => {
-	it("default to watching limited credentials' widenings, every 15 minutes for a day, at 5%", () => {
+	it("default to watching every credential's widenings and every experiment's whole run, every 15 minutes, at 5%", () => {
 		expect(guardrailSettingsOf(undefined)).toEqual(GUARDRAIL_DEFAULTS);
+		// The owner's decision of 2026-11-14: whole runs, every credential.
 		expect(GUARDRAIL_DEFAULTS).toMatchObject({
 			limited: true,
-			full_access: false,
+			full_access: true,
+			whole_run: true,
 			alpha: 0.05,
 			min_exposures: 100,
 			check_minutes: 15,
 			watch_hours: 24,
+			primary: true,
+			primary_margin: 0.1,
+			web_vitals: false,
+			srm: true,
+			ab_action: "pause",
 		});
 	});
 
@@ -285,7 +292,8 @@ describe("the settings", () => {
 	it("watch as an object says over the project", () => {
 		const none = { enabled: null, metrics: null, exceptions: null, alerts: [] };
 		expect(watched(GUARDRAIL_DEFAULTS, none, true)).toBe(true);
-		expect(watched(GUARDRAIL_DEFAULTS, none, false)).toBe(false);
+		expect(watched(GUARDRAIL_DEFAULTS, none, false)).toBe(true);
+		expect(watched({ ...GUARDRAIL_DEFAULTS, full_access: false }, none, false)).toBe(false);
 		expect(watched(GUARDRAIL_DEFAULTS, { ...none, enabled: true }, false)).toBe(true);
 		expect(watched(GUARDRAIL_DEFAULTS, { ...none, enabled: false }, true)).toBe(false);
 		expect(
@@ -395,7 +403,7 @@ describe("a watch", () => {
 		expect(begun?.status).toBe("watching");
 	});
 
-	it("leaves a person's widening alone unless the project or the object asks", () => {
+	it("watches a person's widening unless the project or the object says not to", () => {
 		const rows = new MemoryGuardrailRows();
 		const desk = new GuardrailDesk(rows);
 		const person = {
@@ -403,12 +411,13 @@ describe("a watch", () => {
 			template: "admin",
 			limited: false,
 		};
-		desk.note(entry(person), GUARDRAIL_DEFAULTS);
+		const agentsOnly = { ...GUARDRAIL_DEFAULTS, full_access: false };
+		desk.note(entry(person), agentsOnly);
 		expect(rows.watch("FeatureFlag", "7")).toBeNull();
-		desk.note(entry(person), { ...GUARDRAIL_DEFAULTS, full_access: true });
+		desk.note(entry(person), GUARDRAIL_DEFAULTS);
 		expect(rows.watch("FeatureFlag", "7")?.status).toBe("watching");
 		desk.configure("FeatureFlag", "9", { enabled: true });
-		desk.note(entry({ ...person, item_id: "9" }), GUARDRAIL_DEFAULTS);
+		desk.note(entry({ ...person, item_id: "9" }), agentsOnly);
 		expect(rows.watch("FeatureFlag", "9")?.status).toBe("watching");
 	});
 

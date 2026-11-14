@@ -2827,7 +2827,8 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	setExperimentRollout: (a) => agentWrites.setExperimentRollout(writesAsked(a)),
 	experimentActivity: (a) => agentWrites.experimentActivity(writesAsked(a)),
 	experimentGuardrails: (a) => guardrails.experimentGuardrails(writesAsked(a)),
-	setExperimentGuardrails: (a) => guardrails.setExperimentGuardrails(writesAsked(a)),
+	setExperimentGuardrails: (a) =>
+		guardrails.setExperimentGuardrails(writesAsked(a), agentWrites.restoreCutVariants),
 	resumeExperiment: (a) => experimentsApi.resumeExperiment(experimentsAsked(a)),
 	resetExperiment: (a) => experimentsApi.resetExperiment(experimentsAsked(a)),
 	archiveExperiment: choosing({
@@ -4925,6 +4926,13 @@ function writesOf(
 			check_minutes: guard.check_minutes,
 			watch_hours: guard.watch_hours,
 			exceptions: guard.exceptions,
+			// Every experiment's whole run, whoever launched it (§5.45).
+			whole_run: guard.enabled && guard.whole_run,
+			primary: guard.primary,
+			primary_margin: guard.primary_margin,
+			web_vitals: guard.web_vitals,
+			srm: guard.srm,
+			ab_action: guard.ab_action,
 			// What the exceptions guardrail counts: nothing a page throws, where this is false.
 			exceptions_captured: settings.autocapture_exceptions_opt_in,
 			...(guard.exceptions && !settings.autocapture_exceptions_opt_in

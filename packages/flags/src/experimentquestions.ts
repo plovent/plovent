@@ -37,6 +37,7 @@ import {
 } from "@plovent/query";
 import {
 	baselineKeyOf,
+	cutVariantsOf,
 	isLaunched,
 	type Json,
 	type MetricDoc,
@@ -135,10 +136,15 @@ export function armsOf(experiment: StoredExperiment, flag: StoredFlag | undefine
 	}
 	const snapshot = isLaunched(experiment) ? experiment.snapshot : null;
 	if (snapshot) {
+		const keys = snapshot.variants.map((variant) => variant.key);
 		return {
 			experiment_id: snapshot.experiment_id,
-			keys: snapshot.variants.map((variant) => variant.key),
-			weights: snapshot.variants.map((variant) => variant.weight),
+			keys,
+			weights: withoutCut(
+				keys,
+				snapshot.variants.map((variant) => variant.weight),
+				cutVariantsOf(experiment),
+			),
 			group: snapshot.aggregation_group_type_index,
 		};
 	}
@@ -150,6 +156,24 @@ export function armsOf(experiment: StoredExperiment, flag: StoredFlag | undefine
 		weights: rule.variants.map((variant) => variant.weight),
 		group: flag.filters.aggregation_group_type_index ?? null,
 	};
+}
+
+/**
+ * The split a run's exposures are checked against, its guardrails' cut
+ * variants left out (API.md §5.45): a cut one gains no one from its cut, so
+ * its share is none, and the rest keep theirs to each other, to 100. Those
+ * exposed to it before stay its own; only the check of the split leaves it out.
+ */
+export function withoutCut(
+	keys: readonly string[],
+	weights: readonly number[],
+	cut: readonly string[],
+): number[] {
+	if (cut.length === 0) return [...weights];
+	const kept = weights.map((weight, i) => (cut.includes(keys[i] ?? "") ? 0 : weight));
+	const total = kept.reduce((sum, weight) => sum + weight, 0);
+	if (!(total > 0)) return [...weights];
+	return kept.map((weight) => (weight * 100) / total);
 }
 
 /** An instant as the question reads one. */

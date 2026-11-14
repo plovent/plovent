@@ -105,7 +105,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `POST /v0/approvals/{id}/approve`, `…/deny` | the write scope of what it changes: a survey's, a feature's or a cohort's their own; a person only | A request decided, once (§5.45) **[built]** |
 | | `GET /v0/flags/{key}/blast_radius`; `POST /v0/blast_radius` | `feature_flag:read`; the second `query:read` too | Whom a flag reaches, rule by rule, and whom a condition would: PostHog's user blast radius, estimated (§5.45) **[built]** |
 | | `POST /v0/flags/{key}/preview` | `feature_flag:read` | A preview link: the site's page showing one of the flag's experiment variants, a draft's too, to whoever opens it, until it lapses; recorded as `previewed` (§5.46) **[built]** |
-| Guardrails | `GET`, `POST /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:read`, `experiment:read`; their writes to set | What guards a widening, its watch, and its rollback: checked as it widens, a breach put back as `system` (§5.45) **[built]** |
+| Guardrails | `GET`, `POST /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:read`, `experiment:read`; their writes to set | What guards a widening or an experiment's whole run, its watch, its rollback and the variants it cut: checked as it widens or runs, a breach put back or its variant cut as `system`, a cut variant restored by a person (§5.45) **[built]** |
 | | `GET /posthog/flags/definitions?token=…` | `feature_flag:read` | The flags for server SDKs to evaluate themselves, at PostHog's path, where PostHog takes a personal API key (FLAGS.md §5) **[built]** |
 | | `GET /v0/flags/local?token=…` | `feature_flag:read`, or none through the deployment's `Site` entrypoint | The project's local flags feed: what a site's own server keeps to decide its pages' flags itself, as `/flags` would, with the project's carry key, consent rule and own cookieless salts (§5.46) **[built]** |
 | Cohorts | `GET`, `POST /v0/cohorts`; `GET`, `PATCH`, `DELETE /v0/cohorts/{id}` | `cohort:read`; `cohort:write` to change | Cohorts for flags to name, dynamic or static (FLAGS.md §5); one that asks what people did says, in `realtime`, whether flags can answer it yet. A limited credential's change to the conditions of one a running flag reads is a person's (§5.45) **[built]** |
@@ -4406,7 +4406,7 @@ is served on (its `cloudflare_hosts`); a project that names none fetches
 nothing, and resolves stacks from uploaded source maps alone (§5.22;
 before 2026-11-12, empty meant the site of the page each exception came
 from). An agent may set it;
-`source_map_hosts: ["https://cdn.example.com"]` is refused, a host not a URL. And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, how each guardrail is judged and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked; `consent_strict_countries`, Plovent's own, null until set: where counting without cookies before a yes is itself contested, null for Germany, `[]` for nowhere, or a list of country codes, upper case, which replaces it; and `consent_strict_counting`, Plovent's own, `pages` until set: how a visitor there is counted before a yes, each event on its own with no visitor or session (`pages`), or not at all (`none`). And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
+`source_map_hosts: ["https://cdn.example.com"]` is refused, a host not a URL. And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, whether every experiment is watched for its whole run, how each guardrail is judged — an experiment's primary metric's margin, web vitals, its split — what an A/B test's breach does, and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked; `consent_strict_countries`, Plovent's own, null until set: where counting without cookies before a yes is itself contested, null for Germany, `[]` for nowhere, or a list of country codes, upper case, which replaces it; and `consent_strict_counting`, Plovent's own, `pages` until set: how a visitor there is counted before a yes, each event on its own with no visitor or session (`pages`), or not at all (`none`). And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
 
 ```json
 {
@@ -11798,14 +11798,89 @@ properties match them now, of all of them; its rollout is a share of those.
 project's charts with an annotation naming it and its entry, linked both
 ways (`links.annotation`).
 
-**Guardrails** (`@plovent/flags`' `guardrails.ts`): while a flag or an
-experiment widens, its guardrails are checked every few minutes, and one that
-breaches puts the change back on its own.
+**Guardrails** (`@plovent/flags`' `guardrails.ts`): while a flag widens,
+and an experiment runs, its guardrails are checked every few minutes, and one
+that breaches puts the change back on its own, or, of an experiment, cuts
+the variant that breached.
+
+- **An experiment's whole run** (the owner's decision of 2026-11-14): every
+  experiment is watched from its launch to its end, every test variant
+  against its control, whoever launched it, a person or an agent; a person's
+  change since, an edit or a pause, leaves it watched. One running before
+  this is watched from the flags object's next alarm. A project turns it off
+  (`whole_run: false`, its widenings watched as a flag's are), or an
+  experiment does (`enabled: false`).
+  - **Its guardrails**, three by default: exceptions per exposed one; its
+    first primary metric, in its display order, against a **non-inferiority
+    margin** (`primary_margin`, 10% relative unless set), which cuts a clear
+    loser: a variant whose whole always-valid interval lies past the margin
+    against the metric's goal, so surely worse than its control by more than
+    it, not merely worse; and its pages' largest contentful paint, where the
+    project says its pages send web vitals (`web_vitals`: `$web_vitals`'s
+    `$web_vitals_LCP_value`, a ratio per page; Plovent captures none itself
+    and its remote config leaves posthog-js's off, so it is off and asked of
+    nothing until set). The metrics it names by uuid are guardrails beside
+    them; its secondary metrics are not, unless named.
+  - **Its α**: the project's `alpha`, split evenly across its guardrails and
+    its test variants, one-sided (Bonferroni's): each asked of the two-sided
+    sequential test at twice its share, whose interval is symmetric, so each
+    side carries the share. Simulated over two weeks of checks every 15
+    minutes with no effect, 2.5% of runs tripped anything (fixed-horizon
+    looks as often: 52%); a variant 15% down on its primary metric was cut in
+    every run, within half a day to nine days at 7,200 exposed an arm a day
+    (`guardrails-simulation.test.ts`).
+  - **How often**: its exceptions every `check_minutes`, its metrics hourly.
+    Exceptions are read through the pipeline's five-minute roll, as every
+    guardrail's events are: the urgent lane's counts are of issues, not of
+    variants.
+  - **Its split**: each check tests its exposures against its split by an
+    always-valid multinomial test (Lindon and Malek, NeurIPS 2022; a
+    Dirichlet of 100 a variant centred on the split), at p < 0.001, once its
+    variants have `min_exposures` each on average. A mismatch pauses it,
+    never cuts or rolls back: a broken split says the assignment is wrong,
+    not that a variant is (`srm`, on unless set).
+  - **Two severities**: a guardrail of a variant's is `rollback`: the
+    variant is cut, its share shown the control unsplit (`arm_cut`, below),
+    and the run watched on; where it is the last test variant left, as in an
+    A/B test, the experiment's `ab_action` says what is done: `pause`, the
+    default, for a person to decide, or `rollback`, ending it with its
+    control shipped (`ship_variant`, conclusion `stopped_early`). The split
+    and an alert are `pause`: the experiment is paused. A group experiment's
+    variant, or another service's flag's, is not cut alone: it is paused.
+  - **A cut variant** (`cut_variants` on the experiment, each with `at` and
+    `reason`): evaluation shows whoever its split would give it the control,
+    unsplit and uncounted (`$feature_flag_reason` `arm_cut`, "Rule N shows
+    its control in place of a cut variant"), as a bot is shown it; no one
+    else moves, so the other variants keep everyone they had, and their
+    split to each other. Its flag is not written: `/flags`, the local feed
+    and `@plovent/worker` read the cut beside the experiment's cookieless
+    treatment (a Worker built before this serves the cut variant in what it
+    decides at the edge until it is built again; the browser's next `/flags`
+    shows the control). Those exposed to it before stay its own in the
+    results, their outcomes since those of the control they were shown, so it
+    is reported cut, never shipped: the verdict's `variants` say `cut` with
+    when and why, its decision is of the rest, a cut variant is waited on for
+    nothing, and every test variant cut keeps the control. The exposures'
+    split check leaves a cut variant out, the rest keeping their shares to
+    each other (`sample_ratio_mismatch`), as no one new reaches it.
+  - **Overridden by a person**: a cut variant goes out again only by a
+    person's `restore`, a limited credential's asked of one where the
+    project has approvals (`agent_guardrail_breached`); the experiment's
+    resume after a pause is held the same way. Either way, the breaches a
+    person overrode are said at every check after, `acknowledged`, and never
+    acted on again; every other guardrail and variant is watched on.
+  - **After a ship**, the soak: watched against the project's global holdout
+    where it has one (`internal-plan` C2, not built: `soakBaseline`), else
+    by the alerts named for it for `watch_hours`, a firing told as
+    `$guardrail_rollback` with `action: "alerted"` and nothing put back.
+    Without either, the watch says it is not watched. An ended experiment's
+    watch ends with it.
 
 - **What a guardrail is:**
-  - an experiment's metrics: its secondary ones, where PostHog keeps
-    guardrails ("Add guardrail metrics as secondary, not primary"), unless
-    the object names its metrics by uuid; each judged against its `goal`;
+  - an experiment's metrics: its first primary metric against its margin,
+    and those it names by uuid, each judged against its `goal` (above). Its
+    secondary metrics guard nothing on their own, as a share of α each would
+    blunt the rest; its verdict still names a harm to them (`harmed`);
   - exceptions per exposed one (`$exception` events each has, and
     `$cloudflare_issue_occurrence`, its requests' errors in the project's
     Workers, where a Cloudflare connection records them, §5.22): an
@@ -11880,9 +11955,10 @@ breaches puts the change back on its own.
   `writes.guardrails` gives `exceptions_captured` and a `warning`; an
   object's guardrails, `effective.exceptions_captured` and `warnings`; and
   each check's exceptions verdict, `warning` and its words.
-- **What is watched:** a widening (an entry whose `exposure` is `increase`)
-  the guardrails apply to: an agent's, unless the project says; a person's
-  only where the project or the object asks. The watch begins with the first
+- **What is watched:** an experiment's whole run (above); and a widening
+  (an entry whose `exposure` is `increase`) the guardrails apply to: every
+  credential's, a person's too, unless the project says (`full_access:
+  false` watches agents' alone, as before 2026-11-14). The watch begins with the first
   widening and lasts `watch_hours` after the last; each widening is checked
   `check_minutes` on, then every `check_minutes`. A person's change since
   stops it: the change is theirs, and nothing is put back over it. An agent's
@@ -11895,20 +11971,26 @@ breaches puts the change back on its own.
   `EXPERIMENT_DAILY_BYTES`, the day charged what each read, and asked as the
   points' are, as the project, with their retries (§5.39). No new binding; without the Workflow, no check runs
   (`features.guardrails: false`) and nothing is held up for one.
-- **What a rollback does:** an experiment is paused; a flag returns each
+- **What a rollback does:** an experiment's breaching variant is cut, or it
+  is paused or ended as its severity and `ab_action` say (above); a flag returns each
   rule's rollout to where it was before the watch's first widening, or goes
   off where that widening made it, turned it on or changed its rules — an
   early access feature's opt-ins, its stage kept for a person to decide; a
   survey's flag is put back through its survey, which is stopped, its flags
   off with it. It is recorded as
   `system` (`principal: {"id": "system", "label": "Plovent guardrails"}`),
-  its reason the breach in words; marked on the charts and linked; and
+  its reason the breach in words; a cut as `variant_cut`, a person's
+  restore as `variant_restored`, neither put back by `revert`; marked on the
+  charts and linked; and
   `$guardrail_rollback` sent to the project's internal destinations
   (§5.25), a webhook's to deliver, once, its uuid its own whatever the try:
-  `scope`, `item_id`, `item_key`, `experiment_id`, `action`, `activity_id`,
-  `guardrail`, `guardrail_kind`, `guardrail_id`, `detail`, `variant`,
-  `delta`, `p_value`, `watch_started_at` and `widened_by_limited`. A check
-  tried again does nothing again.
+  `scope`, `item_id`, `item_key`, `experiment_id`, `action` (`paused`,
+  `turned_off`, `restored`, `already_narrowed`, `cut`, `ended`, or a soak's
+  `alerted`), `activity_id`, `guardrail`, `guardrail_kind` (`metric`,
+  `primary`, `page_speed`, `exceptions`, `alert` or `srm`), `guardrail_id`,
+  `detail`, `variant`, `variants`, `severity`, `delta`, `p_value`,
+  `watch_started_at`, `widened_by_limited` and `whole_run`. A check tried
+  again does nothing again.
 - **The gate:** an agent's widening waits while the last one's guardrails are
   unchecked (429 `agent_guardrail_pending`, with `retry-after`): a check
   whose every question failed, a budget's refusal or a query's error, has
@@ -11927,8 +12009,13 @@ breaches puts the change back on its own.
 
 | Setting (`guardrails`, §5.16) | Default | What it is |
 | --- | --- | --- |
-| `enabled` | `true` | Whether widenings are watched at all |
-| `limited`, `full_access` | `true`, `false` | Whose widenings are watched: limited credentials', and those with full access |
+| `enabled` | `true` | Whether widenings and runs are watched at all |
+| `limited`, `full_access` | `true`, `true` | Whose widenings are watched: limited credentials', and those with full access (`false` until 2026-11-14) |
+| `whole_run` | `true` | Whether every experiment is watched for its whole run, whoever launched it |
+| `primary`, `primary_margin` | `true`, `0.1` | Whether an experiment's first primary metric guards it, and its non-inferiority margin, relative |
+| `web_vitals` | `false` | Whether the project's pages send web vitals, so largest contentful paint guards each run |
+| `srm` | `true` | Whether a sample ratio mismatch pauses an experiment |
+| `ab_action` | `pause` | What a breach does to an experiment's last test variant: `pause`, or `rollback` (ended, its control shipped) |
 | `alpha` | `0.05` | The sequential test's significance level |
 | `min_exposures` | `100` | Exposed each side needs before it is judged |
 | `check_minutes` | `15` | How often a widening is checked |
@@ -11938,17 +12025,22 @@ breaches puts the change back on its own.
 `GET /v0/flags/{key}/guardrails` and `GET /v0/experiments/{id}/guardrails`
 (`feature_flag:read`, `experiment:read`) answer an object's own guardrails
 (`config`), what guards it now with the project's (`effective`, with
-`exceptions_captured`), what they cannot see (`warnings`), whether this
+`exceptions_captured`; an experiment's `whole_run`, `primary` with its
+`margin`, `page_speed`, `srm`, `ab_action`, `alpha_each` and the variants it
+`cut`), what they cannot see (`warnings`), whether this
 deployment checks them (`checks_run`), and its latest `watch`: `watching`,
-`rolled_back`, `cleared` or `stopped`, its last check's verdicts and its
-rollback. Where `checks_run` is false, a watch that would be `watching` is
+`rolled_back`, `cleared` or `stopped`, its last check's verdicts, its
+rollback, and a whole run's `phase` and `cuts`. Where `checks_run` is false, a watch that would be `watching` is
 `unwatched`, its `next_check_at` null and its `reason` saying no check
 runs: nothing has checked the widening, and nothing puts it back. `POST` to the same paths (`feature_flag:write`,
 `experiment:write`) sets `enabled` (null, `true` or `false`), `metrics` (an
-experiment's, by uuid; null its secondary ones), `exceptions` and `alerts`,
-each sent replacing its own. An agent sets them only on what it may change,
-and only adds: taking one away or turning them off is a person's
-(`agent_no_limits`). The MCP server's `guardrails` and `set_guardrails`
+experiment's, by uuid; null none), `exceptions` and `alerts`, and an
+experiment's `primary`, `primary_margin` and `ab_action`, each sent
+replacing its own; and `restore`s an experiment's cut variants. An agent
+sets them only on what it may change, and only adds: taking one away,
+turning them off, widening a margin or changing `ab_action` is a person's
+(`agent_no_limits`), and a `restore` is asked of one
+(`agent_guardrail_breached`). The MCP server's `guardrails` and `set_guardrails`
 tools read and set them; the `running-measured-changes` skill (§5.44) walks
 an agent through a measured change.
 

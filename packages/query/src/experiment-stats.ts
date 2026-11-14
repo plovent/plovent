@@ -21,6 +21,7 @@
 
 import {
 	chiSquareSf,
+	logGamma,
 	normalCdf,
 	normalQuantile,
 	studentTCdf,
@@ -705,5 +706,51 @@ export function sampleRatioMismatch(
 	return {
 		expected: Object.fromEntries(keys.map((key, i) => [key, shown[i] as number])),
 		p_value: chiSquareSf(chiSquare, keys.length - 1),
+	};
+}
+
+/**
+ * The prior's weight, in units, of the sequential mismatch test's
+ * alternative, per variant: a Dirichlet centred on the split, as Lindon and
+ * Malek's (2022) is. Smaller sees a gross mismatch sooner; larger, a slight one.
+ */
+export const SEQUENTIAL_SRM_CONCENTRATION = 100;
+
+/**
+ * Plovent's: an always-valid test of the exposures against the split, read
+ * as often as one likes without the false alarms Pearson's test gives when
+ * read again and again (Lindon and Malek, "Anytime-valid inference for
+ * multinomial count data", NeurIPS 2022, the test Optimizely's sequential
+ * SRM is). Its p-value is one over the Bayes factor of a Dirichlet-
+ * multinomial, centred on the split, against the split itself: a
+ * nonnegative martingale under the split, so by Ville's inequality the
+ * chance it ever falls under α, at any count, is at most α. Shares and
+ * leaving out are as `sampleRatioMismatch`'s: a variant with no share is
+ * none of it; null below 100 counted, or with fewer than two variants.
+ */
+export function sequentialSampleRatioMismatch(
+	counts: Readonly<Record<string, number>>,
+	percentages: Readonly<Record<string, number>>,
+	concentration = SEQUENTIAL_SRM_CONCENTRATION,
+): { expected: Record<string, number>; p_value: number } | null {
+	const keys = Object.keys(percentages).filter((key) => (percentages[key] ?? 0) > 0);
+	if (keys.length < 2) return null;
+	const totalPercentage = keys.reduce((sum, key) => sum + (percentages[key] ?? 0), 0);
+	const shares = keys.map((key) => (percentages[key] ?? 0) / totalPercentage);
+	// Counts are whole units; a sampled project's draws, rounded.
+	const n = keys.map((key) => Math.max(0, Math.round(counts[key] ?? 0)));
+	const total = n.reduce((sum, count) => sum + count, 0);
+	if (total < SRM_MINIMUM_SAMPLE_SIZE) return null;
+	const prior = shares.map((share) => share * concentration * keys.length);
+	const priorTotal = prior.reduce((sum, one) => sum + one, 0);
+	// ln BF = ln B(prior + n) − ln B(prior) − Σ nᵢ ln pᵢ, B the multivariate beta.
+	let logFactor = logGamma(priorTotal) - logGamma(priorTotal + total);
+	for (const [i, count] of n.entries()) {
+		const a = prior[i] as number;
+		logFactor += logGamma(a + count) - logGamma(a) - count * Math.log(shares[i] as number);
+	}
+	return {
+		expected: Object.fromEntries(keys.map((key, i) => [key, (shares[i] as number) * total])),
+		p_value: logFactor <= 0 ? 1 : Math.min(1, Math.exp(-logFactor)),
 	};
 }

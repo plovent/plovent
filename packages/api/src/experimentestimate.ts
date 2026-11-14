@@ -303,7 +303,8 @@ function daysLeft(
 	let most = 0;
 	for (const [i, n] of exposures.entries()) {
 		const left = target - n;
-		if (left <= 0) continue;
+		// A variant given no one, as a cut one is, gains no one: nothing waits on it.
+		if (left <= 0 || !((weights[i] ?? 0) > 0)) continue;
 		const rate = (perDay * (weights[i] ?? 0)) / total;
 		if (!(rate > 0)) return null;
 		most = Math.max(most, left / rate);

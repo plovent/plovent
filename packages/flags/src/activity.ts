@@ -91,6 +91,9 @@ export const ACTIVITY_VERBS = [
 	"reset",
 	"archived",
 	"unarchived",
+	// Plovent's: an experiment's variants its guardrails cut, and restored by a person (§5.45).
+	"variant_cut",
+	"variant_restored",
 	// A static cohort's people added or taken out (`recordMembers`).
 	"members_added",
 	"members_removed",
@@ -460,9 +463,14 @@ export function experimentExposure(
 		const split = splitExposure(flagBefore ?? null, flagAfter ?? null);
 		if (split !== "none") return split;
 	}
-	if (activity === "launched" || activity === "resumed" || activity === "shipped")
+	if (
+		activity === "launched" ||
+		activity === "resumed" ||
+		activity === "shipped" ||
+		activity === "variant_restored"
+	)
 		return "increase";
-	if (activity === "paused") return "decrease";
+	if (activity === "paused" || activity === "variant_cut") return "decrease";
 	return "none";
 }
 
@@ -606,6 +614,18 @@ export function reversibility(
 				irreversible:
 					"Putting a ship back restores the flag's split; the experiment stays ended, and who was served the shipped variant stays served.",
 			};
+		case "variant_cut":
+			return {
+				reversible: false,
+				irreversible:
+					"A variant its guardrails cut is restored through them (`restore`), a person's to decide: who was shown the control since stays so.",
+			};
+		case "variant_restored":
+			return {
+				reversible: false,
+				irreversible:
+					"A restored variant is cut again only by its guardrails, or ended with the experiment.",
+			};
 		default:
 			return { reversible: true, irreversible: served };
 	}
@@ -629,6 +649,7 @@ const FIELDS_COMPARED = [
 	"metrics_secondary",
 	"holdout_id",
 	"tags",
+	"cut_variants",
 	// A share link's (§5.47).
 	"enabled",
 	"access_token_suffix",
@@ -680,6 +701,10 @@ export function lifecycleVerb(action: string): ActivityVerb {
 			return "archived";
 		case "unarchive":
 			return "unarchived";
+		case "cut_variants":
+			return "variant_cut";
+		case "restore_variants":
+			return "variant_restored";
 		default:
 			return "updated";
 	}

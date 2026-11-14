@@ -292,18 +292,25 @@ describe("GET /v0", () => {
 
 	it("says what the caller's own flag and experiment changes are held to", async () => {
 		const { call } = setup(new Set());
-		// Full access: no ladder of its own, and its widenings unwatched by default.
+		// Full access: no ladder of its own, and its widenings watched, as every credential's are (2026-11-14).
 		const admin = await call("GET", "/v0");
 		expect(admin.body.writes).toEqual({
 			limited: false,
 			on: true,
 			guardrails: {
-				watched: false,
+				watched: true,
 				alpha: 0.05,
 				min_exposures: 100,
 				check_minutes: 15,
 				watch_hours: 24,
 				exceptions: true,
+				// Every experiment's whole run, every test variant against its control (§5.45).
+				whole_run: true,
+				primary: true,
+				primary_margin: 0.1,
+				web_vitals: false,
+				srm: true,
+				ab_action: "pause",
 				// The browsers capture uncaught errors unless the project says not (§5.16).
 				exceptions_captured: true,
 			},

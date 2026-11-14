@@ -384,6 +384,22 @@ export type Outcome =
 			experiment_id: number;
 			variant_key: string;
 	  }
+	/**
+	 * Plovent's (API.md §5.45): an experiment's control, given without a split
+	 * to one whose split would give a variant its guardrails cut. Not counted:
+	 * no exposure, so the cut variant keeps those exposed to it before, and no
+	 * other variant gains anyone.
+	 */
+	| {
+			reason: "arm_cut";
+			value: FlagValue;
+			rule: DecidingRule;
+			experiment_id: number;
+			/** The control's key, which is what is shown. */
+			variant_key: string;
+			/** The variant cut, whose share it was. */
+			cut: string;
+	  }
 	| { reason: "no_rule_match"; value: FlagValue | null }
 	/** A group flag whose group the request does not name: the SDK caller's default. */
 	| { reason: "missing_group_key" }
@@ -465,6 +481,11 @@ export interface CookielessTreatmentOf {
 	mode: "control" | "visit_days";
 	/** The variant key its control is. */
 	control: string;
+	/**
+	 * The variants its guardrails cut (API.md §5.45): whoever its split would
+	 * give one is shown the control instead, unsplit (`arm_cut`). Absent for none.
+	 */
+	cut?: string[];
 }
 
 /** A group's properties as evaluation reads them; null when they could not be read. */

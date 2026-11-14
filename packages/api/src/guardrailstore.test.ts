@@ -142,8 +142,10 @@ describe.each(stores)("%s", (_name, open) => {
 		});
 	});
 
-	it("returns a person's flag opened to agents to where it was before an agent widened it", async () => {
+	it("returns a person's flag opened to agents to where it was before an agent widened it, where the project watches agents' widenings alone", async () => {
 		const store = open();
+		// Every credential's widening is watched unless the project says (2026-11-14): here agents' alone.
+		await store.changeProjectSettings({ guardrails: { full_access: false } }, START);
 		const made = await store.create("gamma", { filters: oneRule(5) }, "tok_a", START, {
 			note: PERSON,
 		});
@@ -283,5 +285,91 @@ describe.each(stores)("%s, every flag's owner", (_name, open) => {
 		const flag = (await store.list()).flags.find((one) => one.id === made.feature.feature_flag_id);
 		expect(flag?.active).toBe(false);
 		expect((await store.getFeature(made.feature.id))?.stage).toBe("beta");
+	});
+
+	it("cuts a person's experiment's breaching variant alone, kept and read by evaluation, its run watched on", async () => {
+		const store = open();
+		const made = await store.experiments({
+			op: "create",
+			fields: {
+				name: "Pricing",
+				feature_flag_key: "pricing",
+				variants: [
+					{ key: "control", rollout_percentage: 34 },
+					{ key: "b", rollout_percentage: 33 },
+					{ key: "c", rollout_percentage: 33 },
+				],
+			},
+			by: "tok_a",
+			now: START,
+			note: PERSON,
+		});
+		if (!("read" in made)) throw new Error(JSON.stringify(made));
+		const id = made.read.experiment.id;
+		await store.experiments({
+			op: "lifecycle",
+			id,
+			change: { action: "launch" },
+			now: START + MINUTE,
+			note: PERSON,
+		});
+		const due = (await store.guardrails?.({ op: "due", now: START + 16 * MINUTE })) ?? [];
+		expect(due).toHaveLength(1);
+		const run = due[0] as GuardrailRun & { instance: string };
+		const emitted: string[] = [];
+		await runGuardrailCheck(
+			steps,
+			store as never,
+			{
+				...kitOf(),
+				emit: async (event: { event: string }) => {
+					emitted.push(event.event);
+				},
+				ask: async () => ({
+					kind: "experiment",
+					results: {
+						baseline: { key: "control", number_of_samples: 900, validation_failures: [] },
+						variant_results: [
+							{
+								key: "b",
+								number_of_samples: 900,
+								significant: true,
+								delta: 0.8,
+								p_value: 0.0001,
+								validation_failures: [],
+							},
+							{
+								key: "c",
+								number_of_samples: 900,
+								significant: false,
+								delta: 0,
+								p_value: 0.9,
+								validation_failures: [],
+							},
+						],
+					},
+				}),
+			},
+			run,
+			run.instance,
+			() => START + 17 * MINUTE,
+		);
+		const read = await store.experiments({ op: "get", id });
+		expect(read?.experiment.cut_variants?.map((one) => one.key)).toEqual(["b"]);
+		expect(Object.values((await store.list()).cookielessExperiments ?? {})).toEqual([
+			{ mode: "control", control: "control", cut: ["b"] },
+		]);
+		const status = await store.guardrails?.({
+			op: "status",
+			scope: "Experiment",
+			item_id: String(id),
+		});
+		expect(status?.watch).toMatchObject({
+			status: "watching",
+			whole_run: true,
+			cuts: [{ variant: "b" }],
+			rollback: { action: "cut", variants: ["b"] },
+		});
+		expect(emitted).toEqual([GUARDRAIL_ROLLBACK_EVENT]);
 	});
 });

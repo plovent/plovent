@@ -3473,6 +3473,8 @@ export const ActivityEntry = v.object({
 		"reset",
 		"archived",
 		"unarchived",
+		"variant_cut",
+		"variant_restored",
 		"members_added",
 		"members_removed",
 		"reverted",
@@ -3601,6 +3603,9 @@ export const GuardrailsAnswer = v.object({
 			metrics: v.nullable(v.array(v.string())),
 			exceptions: v.nullable(v.boolean()),
 			alerts: v.array(v.string()),
+			primary: v.optional(v.nullable(v.boolean())),
+			primary_margin: v.optional(v.nullable(v.number())),
+			ab_action: v.optional(v.nullable(v.picklist(["pause", "rollback"]))),
 		}),
 		v.description("Its own guardrails, as set: null where the project's say"),
 	),
@@ -3618,6 +3623,43 @@ export const GuardrailsAnswer = v.object({
 				),
 			),
 			alerts: v.array(v.string()),
+			whole_run: v.optional(
+				v.pipe(
+					v.boolean(),
+					v.description(
+						"An experiment's: whether its whole run is watched, every test variant against its control, whoever launched it",
+					),
+				),
+			),
+			primary: v.optional(
+				v.pipe(
+					v.nullable(
+						v.object({
+							uuid: v.string(),
+							name: v.string(),
+							goal: v.string(),
+							margin: v.number(),
+						}),
+					),
+					v.description(
+						"An experiment's first primary metric, which guards it against its non-inferiority margin; null where it has none or it is off",
+					),
+				),
+			),
+			page_speed: v.optional(v.boolean()),
+			srm: v.optional(v.boolean()),
+			ab_action: v.optional(v.picklist(["pause", "rollback"])),
+			alpha_each: v.optional(
+				v.pipe(
+					v.number(),
+					v.description(
+						"The one-sided level each guardrail judges each test variant at: `alpha` split across them",
+					),
+				),
+			),
+			cut: v.optional(
+				v.pipe(v.array(v.string()), v.description("The variants its guardrails cut that stay cut")),
+			),
 		}),
 		v.description(
 			"What guards it now, its own and the project's together: whose widenings are watched, the metrics, exceptions and alerts, and how they are judged and checked",
@@ -3638,7 +3680,7 @@ export const GuardrailsAnswer = v.object({
 	watch: v.pipe(
 		v.nullable(v.looseObject({ status: v.string() })),
 		v.description(
-			"Its latest widening's watch: `watching`, `rolled_back`, `cleared` or `stopped`; `unwatched` where no checks run; its last check's verdicts — each `clear` or `insufficient` one with how far it sees, `detectable` — and its rollback; null where none was watched",
+			"Its latest watch, of a widening or of an experiment's whole run (`whole_run`, `phase` `run` or `soak`): `watching`, `rolled_back`, `cleared` or `stopped`; `unwatched` where no checks run; its last check's verdicts — each `clear` or `insufficient` one with how far it sees, `detectable`, a breach a person overrode `acknowledged` — its rollback, and the variants it cut (`cuts`); null where none was watched",
 		),
 	),
 });
@@ -6237,6 +6279,56 @@ export const GuardrailsChange = v.pipe(
 		check_minutes: v.optional(v.pipe(v.number(), v.integer(), v.minValue(5), v.maxValue(1_440))),
 		watch_hours: v.optional(v.pipe(v.number(), v.minValue(1), v.maxValue(720))),
 		exceptions: v.optional(v.boolean()),
+		whole_run: v.optional(
+			v.pipe(
+				v.boolean(),
+				v.description(
+					"Plovent's: whether every experiment is watched for its whole run, every test variant against its control, whoever launched it; `true` unless set, `false` watches its widenings alone",
+				),
+			),
+		),
+		primary: v.optional(
+			v.pipe(
+				v.boolean(),
+				v.description(
+					"Whether an experiment's first primary metric guards its run against `primary_margin`; `true` unless set",
+				),
+			),
+		),
+		primary_margin: v.optional(
+			v.pipe(
+				v.number(),
+				v.minValue(0),
+				v.maxValue(0.9),
+				v.description(
+					"The primary metric's non-inferiority margin, relative: a variant surely worse than its control by more than this is cut. `0.1` unless set",
+				),
+			),
+		),
+		web_vitals: v.optional(
+			v.pipe(
+				v.boolean(),
+				v.description(
+					"Whether the project's pages send web vitals (`$web_vitals`), so largest contentful paint guards each run; `false` unless set, as Plovent captures none itself",
+				),
+			),
+		),
+		srm: v.optional(
+			v.pipe(
+				v.boolean(),
+				v.description(
+					"Whether a sample ratio mismatch (always-valid p < 0.001) pauses an experiment; `true` unless set",
+				),
+			),
+		),
+		ab_action: v.optional(
+			v.pipe(
+				v.picklist(["pause", "rollback"]),
+				v.description(
+					"What a breach does to an experiment's last test variant, where cutting it would leave none: `pause` it, the default, or `rollback`, ending it with its control shipped",
+				),
+			),
+		),
 	}),
 	v.description("The guardrails' settings to change; those not sent are kept"),
 );
@@ -6256,7 +6348,7 @@ export const GuardrailsRequest = v.pipe(
 			v.pipe(
 				v.nullable(list(name(64), 0, 20)),
 				v.description(
-					"An experiment's metrics that are its guardrails, by uuid: null, its secondary metrics, where PostHog keeps guardrails",
+					"An experiment's metrics that guard it beside its defaults, by uuid, each judged against its goal: null, none",
 				),
 			),
 		),
@@ -6274,9 +6366,41 @@ export const GuardrailsRequest = v.pipe(
 				v.description("Insight alerts, by id, whose firing since the widening began is a breach"),
 			),
 		),
+		primary: v.optional(
+			v.pipe(
+				v.nullable(v.boolean()),
+				v.description(
+					"An experiment's: whether its first primary metric guards it against its margin; null as the project says",
+				),
+			),
+		),
+		primary_margin: v.optional(
+			v.pipe(
+				v.nullable(v.pipe(v.number(), v.minValue(0), v.maxValue(0.9))),
+				v.description(
+					"An experiment's: its primary metric's non-inferiority margin, relative; null the project's",
+				),
+			),
+		),
+		ab_action: v.optional(
+			v.pipe(
+				v.nullable(v.picklist(["pause", "rollback"])),
+				v.description(
+					"An experiment's: what a breach does to its last test variant, `pause` or `rollback` (ended, its control shipped); null as the project says",
+				),
+			),
+		),
+		restore: v.optional(
+			v.pipe(
+				list(name(400), 1, 20),
+				v.description(
+					"An experiment's variants its guardrails cut, to split as before: the breaches they were cut for are overridden, never acted on again. A person's: a limited credential's is asked of one where the project has approvals on",
+				),
+			),
+		),
 	}),
 	v.description(
-		"A flag's or an experiment's own guardrails: each field sent replaces its own, those not sent are kept",
+		"A flag's or an experiment's own guardrails: each field sent replaces its own, those not sent are kept; `restore` restores cut variants",
 	),
 );
 

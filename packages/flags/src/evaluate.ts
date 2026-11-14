@@ -76,6 +76,11 @@ export interface RuleContext {
 	/** The variant key a running experiment names its control, where it is known; null elsewhere. */
 	baselineFor?: (experimentId: number) => string | null;
 	/**
+	 * The variants a running experiment's guardrails cut (API.md §5.45): one
+	 * its split gives is shown the control instead, unsplit (`arm_cut`).
+	 */
+	cutFor?: (experimentId: number) => readonly string[] | undefined;
+	/**
 	 * The request's own properties, `$request.*` (`request.ts`): all there
 	 * are, so one missing is missing. A person predicate naming one reads it
 	 * here, never the person's.
@@ -298,6 +303,20 @@ export async function evaluateRules(
 			return { reason: "targeting_match", value: rule.value, rule: decided };
 		}
 		const variant = selectVariant(await hashOf(prefix, "variant"), rule.variants);
+		// A variant its guardrails cut: its share shown the control, unsplit, no one else moved (API.md §5.45).
+		if (context.cutFor?.(rule.experiment_id)?.includes(variant.key)) {
+			const control = botVariant(rule, context);
+			if (control && control.key !== variant.key) {
+				return {
+					reason: "arm_cut",
+					value: control.value,
+					rule: decided,
+					experiment_id: rule.experiment_id,
+					variant_key: control.key,
+					cut: variant.key,
+				};
+			}
+		}
 		return {
 			reason: "experiment_split",
 			value: variant.value,
@@ -521,6 +540,7 @@ export async function evaluateFlags(
 		request: subject.request ?? {},
 		baselineFor: (experimentId) =>
 			context.cookielessExperiments?.[String(experimentId)]?.control ?? null,
+		cutFor: (experimentId) => context.cookielessExperiments?.[String(experimentId)]?.cut,
 	};
 	const flags = new Map<string, FlagResult>();
 	let errors = false;

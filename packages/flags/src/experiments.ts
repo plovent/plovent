@@ -146,6 +146,14 @@ export interface StoredExperiment {
 	max_duration_days?: number | null;
 	exposure_cohort: number | null;
 	tags: string[];
+	/**
+	 * Plovent's (API.md §5.45): the variants its guardrails cut while it ran,
+	 * each with when and why. Whoever its split gives one is shown the
+	 * control, unsplit and uncounted; those exposed to it before stay its own
+	 * in the results. Absent in one kept before, which is none; one restored
+	 * is kept, with when and by whom.
+	 */
+	cut_variants?: VariantCut[];
 	snapshot: Snapshot | null;
 	version: number;
 	created_at: number;
@@ -153,6 +161,22 @@ export interface StoredExperiment {
 	created_by: string;
 	updated_at: number;
 }
+
+/** A variant cut by an experiment's guardrails (API.md §5.45). */
+export interface VariantCut {
+	key: string;
+	/** When it was cut. */
+	at: number;
+	/** Why, in words: the guardrail's breach. */
+	reason: string;
+	/** When a person restored it, and who; null while it stays cut. */
+	restored_at: number | null;
+	restored_by: string | null;
+}
+
+/** The variants an experiment's guardrails cut that stay cut. */
+export const cutVariantsOf = (experiment: Pick<StoredExperiment, "cut_variants">): string[] =>
+	(experiment.cut_variants ?? []).filter((cut) => cut.restored_at === null).map((cut) => cut.key);
 
 /** A shared metric: PostHog's `ExperimentSavedMetric`. */
 export interface StoredSavedMetric {
@@ -382,12 +406,14 @@ export function cookielessTreatments(
 			experiment.feature_flag_id === null ? undefined : byId.get(experiment.feature_flag_id);
 		const rule = ruleOf(experiment, flag);
 		if (!flag || !rule || flag.filters.aggregation_group_type_index !== undefined) continue;
+		const cut = cutVariantsOf(experiment);
 		treatments[String(rule.experiment_id)] = {
 			mode: experiment.cookieless ?? "control",
 			control: baselineKeyOf(
 				experiment.baseline,
 				rule.variants.map((variant) => variant.key),
 			),
+			...(cut.length > 0 ? { cut } : {}),
 		};
 	}
 	return treatments;
@@ -1275,7 +1301,15 @@ export type Lifecycle =
 			conclusion_comment?: string | null;
 	  }
 	| { action: "archive"; disable_feature_flag?: boolean }
-	| { action: "unarchive" };
+	| { action: "unarchive" }
+	/**
+	 * Plovent's (API.md §5.45): its guardrails cut these variants, each shown
+	 * no one from now, their share given the control unsplit; at least one
+	 * test variant stays. Its flag is not written: evaluation reads the cut.
+	 */
+	| { action: "cut_variants"; variant_keys: string[]; reason: string }
+	/** Plovent's: a person restores variants its guardrails cut, split as before. */
+	| { action: "restore_variants"; variant_keys: string[]; by: string };
 
 /**
  * A lifecycle action, as PostHog's service takes it (`launch_experiment`,
@@ -1357,6 +1391,61 @@ export function planLifecycle(
 			experiment.conclusion = null;
 			experiment.conclusion_comment = null;
 			experiment.snapshot = null;
+			// A draft again splits as its rule says: what its guardrails cut was of the run.
+			delete experiment.cut_variants;
+			return plan();
+		}
+		case "cut_variants": {
+			if (!isRunning(current))
+				return refusal("status", "Only a running experiment's variants are cut.");
+			if (current.external) return externalFlag("cut a variant");
+			if (!flag) return refusal("feature_flag_key", SAID.noLinkedFlag);
+			if (!rule) return ruleGone(current, flag);
+			if (flag.filters.aggregation_group_type_index !== undefined) {
+				return refusal("variant_keys", "A group experiment's variants are not cut: pause it.");
+			}
+			const keys = rule.variants.map((variant) => variant.key);
+			const control = baselineKeyOf(current.baseline, keys);
+			const already = cutVariantsOf(current);
+			const asked = [...new Set(change.variant_keys)].filter((key) => !already.includes(key));
+			for (const key of asked) {
+				if (!keys.includes(key)) {
+					return refusal("variant_keys", `Variant '${key}' not found on feature flag.`);
+				}
+				if (key === control) return refusal("variant_keys", "The control is never cut.");
+			}
+			if (asked.length === 0) return refusal("variant_keys", "Those variants are cut already.");
+			const left = keys.filter((key) => key !== control && !already.includes(key));
+			if (left.every((key) => asked.includes(key))) {
+				return refusal(
+					"variant_keys",
+					"Cutting them would leave no test variant: pause or end the experiment instead.",
+				);
+			}
+			experiment.cut_variants = [
+				...(current.cut_variants ?? []),
+				...asked.map((key) => ({
+					key,
+					at: ctx.now,
+					reason: change.reason.slice(0, 500),
+					restored_at: null,
+					restored_by: null,
+				})),
+			];
+			return plan();
+		}
+		case "restore_variants": {
+			const cut = cutVariantsOf(current);
+			const asked = [...new Set(change.variant_keys)];
+			for (const key of asked) {
+				if (!cut.includes(key)) return refusal("variant_keys", `Variant '${key}' is not cut.`);
+			}
+			if (asked.length === 0) return refusal("variant_keys", "Name the variants to restore.");
+			experiment.cut_variants = (current.cut_variants ?? []).map((one) =>
+				one.restored_at === null && asked.includes(one.key)
+					? { ...one, restored_at: ctx.now, restored_by: change.by }
+					: one,
+			);
 			return plan();
 		}
 		case "ship_variant": {

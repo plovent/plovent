@@ -1963,7 +1963,22 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 		if (!hook) return;
 		const sql = this.sql();
 		const now = Date.now();
-		const due = new GuardrailDesk(this.guardrailRows(sql)).due(now, this.guardrailSettings());
+		const settings = this.guardrailSettings();
+		const desk = new GuardrailDesk(this.guardrailRows(sql));
+		// Running experiments launched before whole runs were watched: watched from now (§5.45).
+		if (settings.enabled && settings.whole_run) {
+			desk.adopt(
+				this.experimentState(sql)
+					.experiments()
+					.filter(
+						(one) =>
+							!one.deleted && !one.external && one.start_date !== null && one.end_date === null,
+					),
+				now,
+				settings,
+			);
+		}
+		const due = desk.due(now, settings);
 		for (const run of due) {
 			try {
 				await hook.workflow.create({

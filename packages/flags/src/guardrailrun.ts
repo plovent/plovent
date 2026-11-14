@@ -15,7 +15,7 @@
 
 import type { WorkflowStepConfig } from "cloudflare:workers";
 import type { GuardrailVerdict } from "./guardrails.ts";
-import { judgeAlert, judgeAnswer, unwatchedWords } from "./guardrails.ts";
+import { judgeAlert, judgeAnswer, judgeSplit, unwatchedWords } from "./guardrails.ts";
 import { admitPoint, askPoint, pointError, settlePoint } from "./asking.ts";
 import type { PointSteps, PointsKit } from "./points.ts";
 import { sha256Hex } from "./sha256.ts";
@@ -66,6 +66,8 @@ export async function runGuardrailCheck(
 	// Ended since it was due, or another check is its own: nothing to ask.
 	if (!plan) return;
 	const results: GuardrailVerdict[] = [];
+	// What each exposed arm counts, from the exceptions' answer, every exposed one in it: the split's check.
+	let exposed: unknown;
 	for (const [index, ask] of plan.asks.entries()) {
 		const named = { name: ask.name, kind: ask.kind, id: ask.id };
 		// Held to the day as a point is, and charged what Basin reports it read (`points.ts`).
@@ -79,15 +81,29 @@ export async function runGuardrailCheck(
 		try {
 			const outcome = await steps.do(`ask ${index}`, ASK, () => askPoint(kit, ask.question));
 			await settlePoint(steps, store, `settle ${index}`, admitted, outcome.read);
+			if (!("refused" in outcome) && (ask.kind === "exceptions" || exposed === undefined)) {
+				exposed = outcome.answer;
+			}
 			results.push(
 				"refused" in outcome
 					? { ...named, verdict: "failed", detail: outcome.refused.detail }
-					: judgeAnswer(ask, outcome.answer, plan.min_exposures, { alpha: plan.alpha ?? 0.05 }),
+					: judgeAnswer(
+							ask,
+							outcome.answer,
+							plan.min_exposures,
+							// The two-sided test it was asked at: twice its one-sided share.
+							{ alpha: ask.alpha === undefined ? (plan.alpha ?? 0.05) : 2 * ask.alpha },
+							plan.cut ?? [],
+						),
 			);
 		} catch (thrown) {
 			// Never answered: unclear, which puts nothing back.
 			results.push({ ...named, verdict: "failed", detail: pointError(thrown).detail });
 		}
+	}
+	// Its split, from what its exposures give: a mismatch pauses it, never cuts.
+	if (plan.srm && exposed !== undefined) {
+		results.push(judgeSplit(exposed, plan.srm, plan.min_exposures));
 	}
 	// Its exceptions have no arms to compare: said at each check, which answers nothing of them.
 	if (plan.blind !== undefined) {

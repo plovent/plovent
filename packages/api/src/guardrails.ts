@@ -9,7 +9,9 @@
 import {
 	type ActivityScope,
 	checkedSince,
+	cutVariantsOf,
 	EXCEPTIONS_UNSEEN,
+	type ExperimentRead,
 	flagArms,
 	type FlagStore,
 	type GuardrailConfig,
@@ -60,8 +62,8 @@ export function watchJson(watch: GuardrailWatch | null, checksRun = true) {
 		watch.status === "watching" && !checkedSince(watch)
 			? watch.last_check?.guardrails.find((one) => one.unwatched === true)
 			: undefined;
-	// When a check last answered is the gate's to read, not the answer's to say.
-	const { answered_at: _answered, ...said } = watch;
+	// When a check last answered, and when a breach was marked, are the gate's and the retry's to read.
+	const { answered_at: _answered, pending_at: _pending, ...said } = watch;
 	return {
 		...said,
 		...(unwatched
@@ -75,7 +77,28 @@ export function watchJson(watch: GuardrailWatch | null, checksRun = true) {
 		updated_at: iso(watch.updated_at),
 		last_check: watch.last_check ? { ...watch.last_check, at: iso(watch.last_check.at) } : null,
 		rollback: watch.rollback ? { ...watch.rollback, at: iso(watch.rollback.at) } : null,
+		...(watch.whole_run ? { whole_run: true, phase: watch.phase ?? "run" } : {}),
+		...(watch.cuts
+			? {
+					cuts: watch.cuts.map((cut) => ({
+						...cut,
+						at: iso(cut.at),
+						restored_at: iso(cut.restored_at),
+					})),
+				}
+			: {}),
+		...(watch.metrics_at === undefined ? {} : { metrics_at: iso(watch.metrics_at) }),
 	};
+}
+
+/** What a run's guardrails are, where it is an experiment: its primary metric's, and how its α is split. */
+interface RunGuards {
+	/** Its first primary metric, by display order, where it guards it. */
+	primary: { uuid: string; name: string; goal: string; margin: number } | null;
+	/** Its test variants: what its α is split across beside its guardrails. */
+	tests: number;
+	/** The variants its guardrails cut that stay cut. */
+	cut: string[];
 }
 
 /** What a flag or an experiment is guarded by, its own and the project's together. */
@@ -85,6 +108,7 @@ async function answerOf(
 	itemId: string,
 	key: string,
 	metrics: { uuid: string; name: string; goal: string; role: string }[] | null,
+	run: RunGuards | null = null,
 ) {
 	const { config, watch, settings, exceptions_captured } = await guardrailsOf(w.store)({
 		op: "status",
@@ -92,12 +116,19 @@ async function answerOf(
 		item_id: itemId,
 	});
 	const exceptions = config.exceptions ?? settings.exceptions;
+	const primaryOn = run !== null && (config.primary ?? settings.primary);
+	const primary =
+		primaryOn && run.primary
+			? { ...run.primary, margin: config.primary_margin ?? settings.primary_margin }
+			: null;
 	const chosen =
-		metrics === null
+		metrics === null || config.metrics === null
 			? []
-			: metrics.filter((metric) =>
-					config.metrics ? config.metrics.includes(metric.uuid) : metric.role === "secondary",
+			: metrics.filter(
+					(metric) => config.metrics?.includes(metric.uuid) && metric.uuid !== primary?.uuid,
 				);
+	const pageSpeed = run !== null && settings.web_vitals;
+	const guardrails = (exceptions ? 1 : 0) + (primary ? 1 : 0) + (pageSpeed ? 1 : 0) + chosen.length;
 	return {
 		scope,
 		item_id: itemId,
@@ -116,6 +147,19 @@ async function answerOf(
 			min_exposures: settings.min_exposures,
 			check_minutes: settings.check_minutes,
 			watch_hours: settings.watch_hours,
+			// An experiment's whole run (§5.45): every test variant against its control, every credential.
+			...(run
+				? {
+						whole_run: settings.enabled && settings.whole_run && config.enabled !== false,
+						primary,
+						page_speed: pageSpeed,
+						srm: settings.srm,
+						ab_action: config.ab_action ?? settings.ab_action,
+						// The one-sided level each guardrail judges each test variant at.
+						alpha_each: settings.alpha / Math.max(1, guardrails * Math.max(1, run.tests)),
+						cut: run.cut,
+					}
+				: {}),
 		},
 		// Never nothing against nothing unsaid: a guardrail blind to what it guards says so.
 		warnings: exceptions && !exceptions_captured ? [EXCEPTIONS_UNSEEN] : [],
@@ -149,6 +193,35 @@ function metricsOf(found: Awaited<ReturnType<typeof experimentOf>>) {
 	}));
 }
 
+/** What an experiment's run is guarded by beside its metrics: its first primary metric, its test variants, its cuts. */
+function runOf(found: ExperimentRead): RunGuards {
+	const e = found.experiment;
+	const order = e.primary_metrics_ordered_uuids ?? [];
+	const rank = (uuid: string) => {
+		const i = order.indexOf(uuid);
+		return i === -1 ? order.length : i;
+	};
+	const first = resolvedMetrics(e, found.saved)
+		.filter((metric) => metric.role === "primary")
+		.sort((a, b) => rank(a.uuid) - rank(b.uuid))[0];
+	const keys = (found.flag?.filters.rules ?? [])
+		.filter((rule) => rule.rule_type === "experiment")
+		.flatMap((rule) => ("variants" in rule ? rule.variants.map((variant) => variant.key) : []));
+	const variants = e.snapshot?.variants.map((variant) => variant.key) ?? keys;
+	const control = e.baseline ?? (variants.includes("control") ? "control" : variants[0]);
+	return {
+		primary: first
+			? { uuid: first.uuid, name: metricNameOf(first), goal: first.goal, margin: 0 }
+			: null,
+		tests: Math.max(
+			1,
+			variants.filter((key) => key !== control && !(e.excluded_variants ?? []).includes(key))
+				.length,
+		),
+		cut: cutVariantsOf(e),
+	};
+}
+
 /** `GET /v0/flags/{key}/guardrails`. */
 export async function flagGuardrails(w: WritesAsked): Promise<Response> {
 	const flag = await flagOf(w);
@@ -165,11 +238,15 @@ export async function experimentGuardrails(w: WritesAsked): Promise<Response> {
 			String(found.experiment.id),
 			found.experiment.name,
 			metricsOf(found),
+			runOf(found),
 		),
 	);
 }
 
-async function readConfig(request: Request): Promise<Partial<GuardrailConfig>> {
+/** What a guardrails write sends: its own guardrails, and an experiment's cut variants to restore. */
+type ConfigSent = Partial<GuardrailConfig> & { restore?: string[] };
+
+async function readConfig(request: Request): Promise<ConfigSent> {
 	const text = await request.text();
 	if (text.length > 64 * 1024) {
 		throw new ApiError(413, {
@@ -189,7 +266,7 @@ async function readConfig(request: Request): Promise<Partial<GuardrailConfig>> {
 	noteBody(request, body);
 	const parsed = v.safeParse(GuardrailsRequest, body);
 	if (!parsed.success) throw problemOf(parsed.issues, "guardrails");
-	return parsed.output as Partial<GuardrailConfig>;
+	return parsed.output as ConfigSent;
 }
 
 /**
@@ -214,12 +291,22 @@ async function judgeAgentConfig(
 			detail: refused.detail,
 		});
 	}
-	const { config } = await guardrailsOf(w.store)({ op: "status", scope, item_id: itemId });
+	const { config, settings } = await guardrailsOf(w.store)({
+		op: "status",
+		scope,
+		item_id: itemId,
+	});
 	const fewer = (kept: readonly string[] | null, sent: readonly string[] | null | undefined) =>
 		sent !== undefined && kept !== null && !kept.every((one) => (sent ?? []).includes(one));
+	// A wider margin lets a worse variant run longer: a person's, as turning one off is.
+	const margin = config.primary_margin ?? settings.primary_margin;
 	if (
 		change.enabled === false ||
 		change.exceptions === false ||
+		change.primary === false ||
+		(change.primary_margin !== undefined &&
+			(change.primary_margin ?? settings.primary_margin) > margin) ||
+		(change.ab_action !== undefined && change.ab_action !== config.ab_action) ||
 		fewer(config.alerts, change.alerts) ||
 		fewer(config.metrics, change.metrics)
 	) {
@@ -243,6 +330,15 @@ export async function setFlagGuardrails(w: WritesAsked): Promise<Response> {
 			"metrics",
 		);
 	}
+	for (const field of ["primary", "primary_margin", "ab_action", "restore"] as const) {
+		if (change[field] !== undefined) {
+			throw invalid(
+				"invalid_value",
+				`\`${field}\` is an experiment's: a flag has no variants of its own`,
+				field,
+			);
+		}
+	}
 	await judgeAgentConfig(w, "FeatureFlag", String(flag.id), `The flag ${flag.key}`, change);
 	await guardrailsOf(w.store)({
 		op: "configure",
@@ -253,11 +349,28 @@ export async function setFlagGuardrails(w: WritesAsked): Promise<Response> {
 	return json(await answerOf(w, "FeatureFlag", String(flag.id), flag.key, null));
 }
 
-/** `PUT /v0/experiments/{id}/guardrails`. */
-export async function setExperimentGuardrails(w: WritesAsked): Promise<Response> {
-	const change = await readConfig(w.request);
+/**
+ * `PUT /v0/experiments/{id}/guardrails`. With `restore`, variants its
+ * guardrails cut are split as before, through `restore` (the agent policy's,
+ * `restoreCutVariants`, which a limited credential's call asks of a person).
+ */
+export async function setExperimentGuardrails(
+	w: WritesAsked,
+	restore?: (w: WritesAsked, read: ExperimentRead, variants: readonly string[]) => Promise<void>,
+): Promise<Response> {
+	const { restore: restoring, ...change } = await readConfig(w.request);
 	const found = await experimentOf(w);
 	const metrics = metricsOf(found);
+	const cut = cutVariantsOf(found.experiment);
+	for (const [i, key] of (restoring ?? []).entries()) {
+		if (!cut.includes(key)) {
+			throw invalid(
+				"invalid_value",
+				`the experiment's guardrails have not cut \`${key}\`${cut.length > 0 ? `: they cut ${cut.join(", ")}` : ""}`,
+				`restore[${i}]`,
+			);
+		}
+	}
 	for (const [i, uuid] of (change.metrics ?? []).entries()) {
 		if (!metrics.some((metric) => metric.uuid === uuid)) {
 			throw invalid(
@@ -275,13 +388,19 @@ export async function setExperimentGuardrails(w: WritesAsked): Promise<Response>
 		`The experiment ${quoted(found.experiment.name)}`,
 		change,
 	);
+	// Restored first: a limited credential's is refused, or asked of a person, before anything is kept.
+	if (restoring && restoring.length > 0) {
+		if (!restore) throw notFound("this deployment restores no variants");
+		await restore(w, found, restoring);
+	}
 	await guardrailsOf(w.store)({
 		op: "configure",
 		scope: "Experiment",
 		item_id: itemId,
 		config: change,
 	});
-	return json(await answerOf(w, "Experiment", itemId, found.experiment.name, metrics));
+	const read = restoring && restoring.length > 0 ? await experimentOf(w) : found;
+	return json(await answerOf(w, "Experiment", itemId, read.experiment.name, metrics, runOf(read)));
 }
 
 /**

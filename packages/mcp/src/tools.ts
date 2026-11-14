@@ -3342,7 +3342,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		name: "guardrails",
 		title: "A flag's or an experiment's guardrails",
 		description:
-			"What guards a flag's or an experiment's widening, and how its watch stands: its metrics (an experiment's secondary ones unless set), exceptions per exposed one, alerts named for it; whose widenings are watched; the last check's verdicts — `breach`, `clear` or `insufficient` — and any rollback. A `clear` or `insufficient` verdict says how far it sees (`detectable`): the smallest move it would have caught, now or once each side has `min_exposures`; report clear as that, never as safe. Name a flag by `key` or an experiment by `id`. Read it before widening: a rung waits for the last one's check, and none follows a rollback until a person decides. `checks_run: false`: no checks run, so its watch is `unwatched` and nothing rolls back; judge them yourself (`saved_experiment_results`' `harmed`).",
+			"What guards a flag's widening or an experiment's whole run, and how its watch stands: exceptions per exposed one; an experiment's first primary metric against its non-inferiority margin, page speed where its pages send web vitals, the metrics it names and its split; alerts named for it; whose changes are watched; the last check's verdicts — `breach`, `clear` or `insufficient`, a breach a person overrode `acknowledged` — the variants its guardrails cut (`cuts`, `effective.cut`), and any rollback. Every test variant of a running experiment is checked against its control for the whole run, whoever launched it: a breaching one is cut alone, its share shown the control; the last one's breach pauses it, or ends it with its control shipped (`ab_action`); a broken split pauses it. A `clear` or `insufficient` verdict says how far it sees (`detectable`): the smallest move it would have caught, now or once each side has `min_exposures`; report clear as that, never as safe. Name a flag by `key` or an experiment by `id`. Read it before widening: a rung waits for the last one's check, and none follows a rollback until a person decides. `checks_run: false`: no checks run, so its watch is `unwatched` and nothing rolls back; judge them yourself (`saved_experiment_results`' `harmed`).",
 		scopes: ["feature_flag:read", "experiment:read"],
 		feature: "flags",
 		aliases: { ...FLAG_ALIAS, ...EXPERIMENT_ALIAS },
@@ -3364,7 +3364,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		name: "set_guardrails",
 		title: "Add guardrails to a flag or an experiment",
 		description:
-			"Set a flag's or an experiment's own guardrails, each field sent replacing its own: an experiment's `metrics` by uuid, `exceptions`, insight `alerts` by id, and `enabled`. While it widens they are checked every few minutes, and one that breaches — significantly against its goal, by a sequential test, with enough exposed — rolls the change back on its own, recorded as `system`. Held to the project's agent policy where your credential is limited: you add guardrails only to flags and experiments you may change, and never take one away or turn them off.",
+			"Set a flag's or an experiment's own guardrails, each field sent replacing its own: an experiment's `metrics` by uuid, `primary`, `primary_margin` and `ab_action`, `exceptions`, insight `alerts` by id, and `enabled`; or `restore` an experiment's variants its guardrails cut. A flag is checked every few minutes while it widens, an experiment for its whole run, and a guardrail that breaches — significantly against its goal, or the primary metric surely past its margin, by a sequential test, with enough exposed — cuts the variant or rolls the change back on its own, recorded as `system`. Held to the project's agent policy where your credential is limited: you add guardrails only to flags and experiments you may change, and never take one away, turn them off, widen a margin or change `ab_action`; a `restore` is a person's, asked of one by a change request where the project has approvals.",
 		scopes: ["feature_flag:write", "experiment:write"],
 		feature: ["flags", "agent_writes"],
 		writes: true,
@@ -3384,7 +3384,34 @@ const FLAG_TOOLS: readonly Tool[] = [
 					type: ["array", "null"],
 					items: { type: "string" },
 					maxItems: 20,
-					description: "An experiment's guardrail metrics, by uuid; null: its secondary metrics",
+					description:
+						"An experiment's metrics that guard it beside its defaults, by uuid, each against its goal; null: none",
+				},
+				primary: {
+					type: ["boolean", "null"],
+					description:
+						"An experiment's: whether its first primary metric guards it against its margin; null as the project says",
+				},
+				primary_margin: {
+					type: ["number", "null"],
+					minimum: 0,
+					maximum: 0.9,
+					description:
+						"An experiment's: its primary metric's non-inferiority margin, relative (0.1 is 10%); null the project's",
+				},
+				ab_action: {
+					type: ["string", "null"],
+					enum: ["pause", "rollback", null],
+					description:
+						"An experiment's: what a breach does to its last test variant: `pause` it, or `rollback`, ending it with its control shipped; null as the project says",
+				},
+				restore: {
+					type: "array",
+					items: { type: "string" },
+					minItems: 1,
+					maxItems: 20,
+					description:
+						"An experiment's variants its guardrails cut, to split as before: a person's to decide",
 				},
 				exceptions: {
 					type: ["boolean", "null"],

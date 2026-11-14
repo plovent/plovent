@@ -467,3 +467,60 @@ describe("an experiment's verdict", () => {
 		expect(judged([metric([converted("control", 10, 1)], { role: "secondary" })], 3)).toBe(null);
 	});
 });
+
+describe("a verdict with a variant its guardrails cut (API.md §5.45)", () => {
+	const cut = { at: "2026-10-14T09:00:00.000Z", reason: "Exceptions went up for b." };
+
+	it("reports it cut, with when and why, and never ships it, however it reads", () => {
+		const metrics = [
+			metric(
+				[converted("control", 2000, 200), converted("b", 2000, 300), converted("c", 2000, 205)],
+				{},
+				SEQUENTIAL,
+			),
+		];
+		const uncut = judged(metrics, 14, { settings: SEQUENTIAL });
+		expect(uncut).toMatchObject({ decision: "ship", variant: "b" });
+		const verdict = judged(metrics, 14, { settings: SEQUENTIAL, cut: { b: cut } });
+		expect(verdict?.decision).not.toBe("ship");
+		expect(verdict?.variants.find((one) => one.key === "b")).toMatchObject({
+			outcome: "wins",
+			cut,
+		});
+		expect(verdict?.recommendation).toContain(
+			"b was cut by its guardrails at 2026-10-14T09:00:00.000Z",
+		);
+		expect(verdict?.recommendation).toContain("never shipped");
+	});
+
+	it("keeps the control, final, once every test variant is cut", () => {
+		const verdict = judged(
+			[metric([converted("control", 2000, 200), converted("b", 2000, 150)], {}, SEQUENTIAL)],
+			5,
+			{ settings: SEQUENTIAL, cut: { b: cut } },
+		);
+		expect(verdict).toMatchObject({ decision: "keep_control", final: true });
+		expect(verdict?.recommendation).toContain("cut every test variant");
+	});
+
+	it("waits on no cut variant for the days it would take: it gains no one", () => {
+		const metrics = [
+			metric(
+				[converted("control", 300, 30), converted("b", 20, 2), converted("c", 300, 31)],
+				{},
+				SEQUENTIAL,
+			),
+		];
+		const waiting = judged(metrics, 3, {
+			settings: SEQUENTIAL,
+			weights: { control: 34, b: 33, c: 33 },
+		});
+		const cutOut = judged(metrics, 3, {
+			settings: SEQUENTIAL,
+			weights: { control: 50, b: 0, c: 50 },
+			cut: { b: cut },
+		});
+		expect(cutOut?.projected_days).not.toBeNull();
+		expect(cutOut?.projected_days ?? 0).toBeLessThanOrEqual(waiting?.projected_days ?? Infinity);
+	});
+});
