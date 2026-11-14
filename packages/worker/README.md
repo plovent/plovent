@@ -405,20 +405,44 @@ first visit's. None of it is ever part of the page's cache key: only its
 variants are.
 
 **Kept by its variants** (`bootstrap.variantCache`, on by default). A page
-showing a variant whose handler lets a shared cache keep it (`storable`: a
-200 of HTML, `public` or `s-maxage`, none of `private`, `no-store` or
-`no-cache`, no `Set-Cookie`, a `Vary` of the encoding at most) is kept in
-the location's cache (`caches.default`) under
+showing a variant that is genuinely anyone's shown those variants is kept
+in the location's cache (`caches.default`) under
 `<origin>/__pv/<vector>[@<release>]/<path>?<query>`, and the next visitor
 shown the same variants is served it without the handler. The vector is the
 experiments shown other than their control, `key:variant`, sorted, as JSON,
 base64url (`variantVector`), as Vercel's precompute and Contentful's
-rewrites key a variant's page by the variants in its path. What is the
-visitor's own, their bootstrap and a first visit's identity cookie, is added
-on the way out, and never kept. Each release keeps its own, so a deploy is
-not served the page of the one before. A request with `Authorization` is
-never served from it. `Server-Timing` says `variant hit` or `variant
-stored`.
+rewrites key a variant's page by the variants in its path. A page is kept
+only where all of this holds:
+
+- **The handler says it may be shared** (`storable`): a 200 of HTML,
+  `public` or `s-maxage`, none of `private`, `no-store` or `no-cache`, no
+  `Set-Cookie`, a `Vary` of the encoding at most. That is the handler's
+  opt-in; nothing else is kept.
+- **It was rendered from the variants alone**: a handler that read the
+  visitor's snapshot (`page.snapshot()`: their id and every flag of
+  theirs), before returning or while the page streamed, made the page
+  theirs, and it is never kept. It is decided once the whole page is had.
+  `@plovent/vite`'s `ploventContext` and `@plovent/astro`'s
+  `Astro.locals.plovent` read it, so their pages are their visitor's own and
+  rendered for each; a handler that renders from `page.variants` is kept.
+- **The request carries nothing of the site's own** (`carriesCredentials`):
+  no `Authorization`, and no cookie but Plovent's (`plovent_<token>`,
+  `__ph_opt_in_out_<token>`, posthog-js's `ph_<token>_posthog`) and
+  Cloudflare's (`__cf_bm`, `_cfuvid`, `cf_clearance`, `__cflb`). A
+  request with a session cookie is neither served a kept page nor has its
+  page kept, as a shared cache passes such a request by (Varnish's
+  built-in rule): a signed-in visitor gets their own page, and the
+  handler's sign-in checks and redirects run for them.
+- **No script runs under a nonce**: not where the Worker is given one
+  (`nonce`), its policy names one (`'nonce-…'` in `Content-Security-Policy`
+  or its `-Report-Only`), or an element of the page carries one, as a
+  policy set outside this writes: a nonce is one request's.
+
+What is the visitor's own, their bootstrap and a first visit's identity
+cookie, is added on the way out, per request, and never kept. Each release
+keeps its own, so a deploy is not served the page of the one before.
+`Server-Timing` says `variant hit`, or `variant miss` for a page rendered
+to be kept once whole.
 
 - **The control's page is the handler's**, as it was: never kept here,
   whatever caches it before.

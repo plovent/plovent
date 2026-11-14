@@ -287,12 +287,17 @@ describe("ploventContext", () => {
 		page.plovent = undefined;
 	});
 
-	it("on the server, is the request's snapshot, which its middleware put in the context", async () => {
-		const snapshot = snapshotOf(record("hero-test", "bold", "bold"));
+	it("on the server, is the request's snapshot's flags, which its middleware put in the context, and not who the visitor is", async () => {
+		const snapshot = {
+			...snapshotOf(record("hero-test", "bold", "bold")),
+			isIdentified: true,
+			partial: true,
+			consent: { required: false, country: "FR" },
+		};
 		const asked = vi.fn(async () => snapshot);
-		expect(await ploventContext({ serverContext: { plovent: { snapshot: asked } } })).toEqual({
-			plovent: snapshot,
-		});
+		const { plovent } = await ploventContext({ serverContext: { plovent: { snapshot: asked } } });
+		expect(plovent).toEqual({ response: snapshot.response, partial: true });
+		expect(JSON.stringify(plovent)).not.toContain("visitor-1");
 		expect(asked).toHaveBeenCalledOnce();
 	});
 

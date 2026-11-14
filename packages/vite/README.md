@@ -328,7 +328,12 @@ export const Route = createFileRoute("/pricing")({
   time something asks, so a page that renders no variant waits for nothing;
   `ploventContext`, the root route's `beforeLoad`, puts it in the router's
   context, which TanStack Start dehydrates with the page and the browser
-  hydrates without running `beforeLoad` again. At a navigation in the
+  hydrates without running `beforeLoad` again: its flags alone, never who
+  the visitor is (their distinct id, whether identified) or what was
+  decided of consent, which the browser's client takes from the head the
+  site's server writes for each request. A page rendered with it is the
+  visitor's own, as their flags are, and `@plovent/worker` keeps none for
+  anyone else (its README, "Kept by its variants"). At a navigation in the
   browser `ploventContext` runs again and gives the browser's flags as they
   are then: a refresh behind the page applies from the next page on, never
   under one already shown.

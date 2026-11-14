@@ -605,7 +605,7 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 		const { seen, handler } = site();
 		const first = await handle(at("/pricing", { cookie: visitor("ada") }), handler, options);
 		expect(await first.text()).toContain("<main>hero=bold #1</main>");
-		expect(first.headers.get("server-timing")).toContain("variant stored");
+		expect(first.headers.get("server-timing")).toContain("variant miss");
 		await settle();
 		const second = await handle(at("/pricing", { cookie: visitor("grace") }), handler, options);
 		const html = await second.text();
@@ -702,6 +702,130 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 			await settle();
 		}
 		expect(released.seen).toHaveLength(2);
+	});
+
+	it("never keeps a page written with the visitor's own snapshot, read before it returns or as it streams", async () => {
+		const options = await deployment("vv-snapshot", [experiment(1, "hero", "bold")]);
+		const encoder = new TextEncoder();
+		// As `ploventContext` dehydrates it: the visitor's id in the page's own body.
+		const before = async (context: PageContext) => {
+			const snapshot = await context.snapshot();
+			return new Response(
+				`<!doctype html><html><head></head><body><script>ctx=${JSON.stringify(snapshot?.distinctId)}</script></body></html>`,
+				{ headers: { "content-type": "text/html", "cache-control": "public, s-maxage=60" } },
+			);
+		};
+		// A streaming render that reads it once its shell is out.
+		const streaming = (context: PageContext) => {
+			let step = 0;
+			return new Response(
+				new ReadableStream<Uint8Array>({
+					async pull(controller) {
+						if (step++ === 0) {
+							controller.enqueue(encoder.encode("<!doctype html><html><head></head><body>"));
+							return;
+						}
+						const snapshot = await context.snapshot();
+						controller.enqueue(
+							encoder.encode(
+								`<script>ctx=${JSON.stringify(snapshot?.distinctId)}</script></body></html>`,
+							),
+						);
+						controller.close();
+					},
+				}),
+				{ headers: { "content-type": "text/html", "cache-control": "public, s-maxage=60" } },
+			);
+		};
+		for (const [what, handler] of [
+			["before", before],
+			["streaming", streaming],
+		] as const) {
+			let calls = 0;
+			const counted = (context: PageContext) => {
+				calls++;
+				return handler(context);
+			};
+			const first = await handle(at(`/own-${what}`, { cookie: visitor("ada") }), counted, options);
+			expect(await first.text(), what).toContain('ctx="ada"');
+			await settle();
+			const second = await handle(
+				at(`/own-${what}`, { cookie: visitor("grace") }),
+				counted,
+				options,
+			);
+			const html = await second.text();
+			expect(html, what).not.toContain('"ada"');
+			expect(html, what).toContain('ctx="grace"');
+			expect(calls, what).toBe(2);
+			await settle();
+		}
+	});
+
+	it("neither serves nor keeps a page for a request carrying the site's own cookies, but Plovent's and Cloudflare's", async () => {
+		const options = await deployment("vv-cookies", [experiment(1, "hero", "bold")]);
+		const { seen, handler } = site();
+		// Kept for a visitor carrying only Plovent's and Cloudflare's own.
+		const own = `${visitor("ada")}; __ph_opt_in_out_${TOKEN}=1; __cf_bm=abc; _cfuvid=def`;
+		await (await handle(at("/cookies", { cookie: own }), handler, options)).text();
+		await settle();
+		expect(seen).toHaveLength(1);
+		// A session of the site's own: rendered for them, never served the kept page, nor kept.
+		for (let n = 0; n < 2; n++) {
+			const response = await handle(
+				at("/cookies", { cookie: `${visitor("grace")}; session=s3cr3t` }),
+				handler,
+				options,
+			);
+			expect(response.headers.get("server-timing")).not.toContain("variant hit");
+			expect(await response.text()).toContain(`<main>hero=bold #${2 + n}</main>`);
+			await settle();
+		}
+		expect(seen).toHaveLength(3);
+		// And the kept page is still the one rendered without it.
+		const later = await handle(at("/cookies", { cookie: visitor("lin") }), handler, options);
+		expect(await later.text()).toContain("<main>hero=bold #1</main>");
+		expect(seen).toHaveLength(3);
+	});
+
+	it("keeps no page whose scripts run under a nonce: given, in its policy, or in its body", async () => {
+		const options = await deployment("vv-nonce", [experiment(1, "hero", "bold")]);
+		const cases: Array<
+			[string, Partial<typeof options> & { nonce?: string }, Record<string, string>, string]
+		> = [
+			["given", { nonce: "n0nce" }, {}, ""],
+			[
+				"policy",
+				{},
+				{ "content-security-policy": "script-src 'nonce-abc123' 'strict-dynamic'" },
+				"",
+			],
+			[
+				"report-only",
+				{},
+				{ "content-security-policy-report-only": "script-src 'nonce-abc123'" },
+				"",
+			],
+			["body", {}, {}, '<script nonce="abc123">1</script>'],
+		];
+		for (const [what, more, headers, body] of cases) {
+			const { seen, handler } = site("public, s-maxage=60", headers);
+			const withBody = async (context: PageContext) => {
+				const response = await handler(context);
+				const html = (await response.text()).replace("</body>", `${body}</body>`);
+				return new Response(html, response);
+			};
+			for (let n = 0; n < 2; n++) {
+				await (
+					await handle(at(`/nonce-${what}`, { cookie: visitor("ada") }), withBody, {
+						...options,
+						...more,
+					})
+				).text();
+				await settle();
+			}
+			expect(seen, what).toHaveLength(2);
+		}
 	});
 
 	it("decides a cookieless first visit by their visit's daily hash, as their browser's /flags does, and keeps nothing", async () => {

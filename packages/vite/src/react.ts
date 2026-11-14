@@ -334,9 +334,16 @@ const CLIENT_WAIT_MS = 100;
  *
  * On the server, the request's (`ploventRequest`, which TanStack Start
  * passes on as `beforeLoad`'s `serverContext.plovent`), had the first time a
- * render asks. At a navigation in the browser,
- * the browser's flags as they are now, so a refresh behind the page applies
- * from the next page on; the snapshot shown, where they have not loaded.
+ * render asks: its flags alone, as the browser's are at a navigation. Who
+ * the visitor is (their distinct id, whether identified) and what was
+ * decided of consent are left out of what the page dehydrates: nothing
+ * here reads them, and the browser's client takes them from the head the
+ * site's server writes for each request (`window.__PLOVENT_BOOTSTRAP__`).
+ * Reading the snapshot makes the page the visitor's own all the same, as
+ * their flags are: `@plovent/worker` keeps no such page for anyone else.
+ * At a navigation in the browser, the browser's flags as they are now, so
+ * a refresh behind the page applies from the next page on; the snapshot
+ * shown, where they have not loaded.
  */
 export async function ploventContext({
 	serverContext,
@@ -346,10 +353,17 @@ export async function ploventContext({
 }): Promise<{ plovent: PloventSnapshot | null }> {
 	const server = (serverContext as { plovent?: PloventRequestContext } | null | undefined)?.plovent;
 	if (server && typeof server.snapshot === "function") {
-		return { plovent: (await server.snapshot().catch(() => undefined)) ?? null };
+		const snapshot = await server.snapshot().catch(() => undefined);
+		return { plovent: snapshot ? flagsOf(snapshot) : null };
 	}
 	if ((globalThis as { document?: unknown }).document === undefined) return { plovent: null };
 	return { plovent: await latestSnapshot() };
+}
+
+/** A snapshot's flags, without who the visitor is or what was decided of consent. */
+function flagsOf(snapshot: PloventSnapshot): PloventSnapshot {
+	const { distinctId: _id, isIdentified: _identified, consent: _consent, ...flags } = snapshot;
+	return flags;
 }
 
 /** The browser's flags as a snapshot, or the one shown where they have not loaded. */

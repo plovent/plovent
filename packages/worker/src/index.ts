@@ -66,12 +66,14 @@
  *   are decided before the page renders, and the handler is given them
  *   (`PageContext`): the experiments split to a variant other than their
  *   control, and their vector (`variantVector`). Where the handler lets a
- *   shared cache keep its page (`storable`), it is kept in the location's
- *   cache under the vector, as Vercel's precompute and Contentful's
- *   rewrites key a variant's page by the variants in its path, and served
- *   to the next visitor shown the same variants without the handler; what
- *   is the visitor's own, their bootstrap and identity cookie, is added on
- *   the way out and never kept. The control's page is never kept here: it
+ *   shared cache keep its page (`storable`) and rendered it from the
+ *   variants alone, never reading the visitor's own snapshot, for a request
+ *   carrying nothing of the site's own (`carriesCredentials`), it is kept in
+ *   the location's cache under the vector, as Vercel's precompute and
+ *   Contentful's rewrites key a variant's page by the variants in its path,
+ *   and served to the next such visitor shown the same variants without the
+ *   handler; what is the visitor's own, their bootstrap and identity cookie,
+ *   is added on the way out and never kept. The control's page is never kept here: it
  *   is the handler's, cached as it was. Past `MAX_VARIANT_PAGES` pages a
  *   route's experiments could make besides the control's, none is kept
  *   (`withinVectorCap`), said once in words.
@@ -291,8 +293,10 @@ export interface BootstrapOptions {
 	/**
 	 * A page showing a variant kept in the location's cache (`caches.default`)
 	 * by its variants (`variantCache`), where the handler lets it be shared
-	 * (`storable`), and served from there to the next visitor shown the same
-	 * variants. Default on; `false` renders every such page.
+	 * (`storable`) and rendered it from the variants alone (it never read
+	 * `snapshot()`), for a request carrying nothing of the site's own
+	 * (`carriesCredentials`), and served from there to the next such visitor
+	 * shown the same variants. Default on; `false` renders every such page.
 	 */
 	variantCache?: boolean | undefined;
 }
@@ -312,7 +316,13 @@ export type PageSnapshot = FlagsBootstrap;
  * while it renders, and give it no variants.
  */
 export interface PageContext {
-	/** The page's snapshot (`PageSnapshot`), as its head is written with it; undefined where nothing is. */
+	/**
+	 * The page's snapshot (`PageSnapshot`), as its head is written with it;
+	 * undefined where nothing is. The visitor's own: their id and every flag
+	 * of theirs. A page whose handler reads it, at any time before the page
+	 * is whole, is never kept for anyone else; one rendered from `variants`
+	 * alone may be.
+	 */
 	snapshot(): Promise<PageSnapshot | undefined>;
 	/**
 	 * The experiments the page shows a variant of other than their control,
@@ -2337,7 +2347,7 @@ export function withPloventTiming(
 		readonly feedAgeMs?: number | undefined;
 		/** `new` for a first visit's visitor made here. */
 		readonly visitor?: string | undefined;
-		/** A page showing a variant: `hit`, `stored`, or `over cap` (`variantCache`). */
+		/** A page showing a variant: `hit`, `miss` (rendered to be kept once whole), or `over cap` (`variantCache`). */
 		readonly variant?: string | undefined;
 	},
 ): Response {
@@ -2415,19 +2425,51 @@ interface VariantCache {
 }
 
 /**
+ * The cookies no page is rendered by: Plovent's own (the identity cookie,
+ * the consent cookie, posthog-js's), which `handle` reads for the page and
+ * gives its handler only as its snapshot, and Cloudflare's own (Bot
+ * Management's, its visitor id, a challenge's clearance, a load balancer's
+ * session), which its edge sets and the site never does.
+ */
+const NOT_THE_SITES_COOKIE =
+	/^(?:plovent_.+|__ph_opt_in_out_.+|ph_.+_posthog|__cf_bm|_cfuvid|cf_clearance|__cflb)$/u;
+
+/**
+ * Whether a request carries what the site's own handler may render one
+ * visitor's page by: `Authorization`, or any cookie but Plovent's and
+ * Cloudflare's own (`NOT_THE_SITES_COOKIE`), as a session's. Such a request
+ * is neither given a kept page nor has its page kept, as a shared cache in
+ * front of a site passes a request with a cookie or credentials by
+ * (Varnish's built-in rule).
+ */
+export function carriesCredentials(request: Request): boolean {
+	if (request.headers.has("authorization")) return true;
+	return (request.headers.get("cookie") ?? "").split(";").some((pair) => {
+		const name = pair.slice(0, pair.includes("=") ? pair.indexOf("=") : pair.length).trim();
+		return name !== "" && !NOT_THE_SITES_COOKIE.test(name);
+	});
+}
+
+/** An element carrying a nonce: a script or style that runs under one visitor's policy. */
+const NONCED_ELEMENT = /<[a-z][^>]*\snonce\s*=/iu;
+
+/**
  * The location's cache for a page showing `vector`'s variants: keyed
  * `<origin>/__pv/<vector>[@<release>]/<path>?<query>`, so each set of
  * variants, and each release, is its own entry, and the control's page none.
- * Undefined where the runtime has no `caches.default`, or the request names
- * credentials (`Authorization`), whose page no one else is given.
+ * Undefined where the runtime has no `caches.default`; where the request
+ * carries credentials or the site's own cookies (`carriesCredentials`),
+ * whose page no one else is given and who is given no one else's; and where
+ * the page's scripts run under a nonce it is given (`nonce`), one request's.
  */
 function variantCache(
 	request: Request,
 	vector: string,
-	release: Release | undefined,
+	options: Pick<WorkerOptions, "release" | "nonce">,
 ): VariantCache | undefined {
 	const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
-	if (!cache || request.headers.has("authorization")) return undefined;
+	if (!cache || options.nonce || carriesCredentials(request)) return undefined;
+	const release = options.release;
 	const url = new URL(request.url);
 	const named = releaseName(release);
 	const key = new Request(
@@ -2453,15 +2495,20 @@ const variesBeyondEncoding = (vary: string | null): boolean =>
 /**
  * Whether the handler's page may be kept and given to the next visitor shown
  * the same variants: a 200 of HTML that sets no cookie, varies by nothing
- * but its encoding, and says a shared cache may keep it (`public` or
- * `s-maxage`, and none of `private`, `no-store` or `no-cache`). What the
- * Worker adds for the visitor (their bootstrap, their identity cookie) is
- * added after, on the way out, and never kept.
+ * but its encoding, runs no script under a nonce its policy names (one
+ * request's, which the next visitor's policy would not), and says a shared
+ * cache may keep it (`public` or `s-maxage`, and none of `private`,
+ * `no-store` or `no-cache`): the handler's own say that its page is
+ * anyone's. What the Worker adds for the visitor (their bootstrap, their
+ * identity cookie) is added after, on the way out, and never kept.
  */
 export function storable(response: Response): boolean {
 	if (response.status !== 200 || response.webSocket || !isHtml(response)) return false;
 	if (response.headers.has("set-cookie") || variesBeyondEncoding(response.headers.get("vary"))) {
 		return false;
+	}
+	for (const name of ["content-security-policy", "content-security-policy-report-only"]) {
+		if (response.headers.get(name)?.includes("'nonce-")) return false;
 	}
 	const directives = cacheDirectives(response.headers.get("cache-control") ?? "").map((directive) =>
 		directive.toLowerCase(),
@@ -2470,6 +2517,28 @@ export function storable(response: Response): boolean {
 		return false;
 	}
 	return directives.some((directive) => /^(?:public$|s-maxage\s*=)/u.test(directive));
+}
+
+/**
+ * A page kept once the whole of it is had, and only then decided: not where
+ * the handler read the visitor's own snapshot by its end (`theirs`), as a
+ * streaming render may once its headers are out, nor where an element runs
+ * under a nonce (`NONCED_ELEMENT`), as one written by a policy set outside
+ * this, which names it in no header here.
+ */
+async function keepWhole(
+	cache: VariantCache,
+	copy: Response,
+	theirs: () => boolean,
+): Promise<void> {
+	try {
+		const body = await copy.arrayBuffer();
+		if (theirs()) return;
+		if (NONCED_ELEMENT.test(new TextDecoder().decode(body))) return;
+		await cache.put(new Response(body, copy));
+	} catch {
+		// not kept, then
+	}
 }
 
 /**
@@ -2604,8 +2673,14 @@ export async function handle(
 	let variants: Readonly<Record<string, string>> = {};
 	if (decision && flagsDone === "local") variants = (await decision).variants;
 	const vector = variantVector(variants);
+	// Whether the handler read the visitor's own snapshot: their id and every flag of theirs, which
+	// makes the page theirs, never kept for anyone else.
+	let theirs = false;
 	const context: PageContext = {
-		snapshot: async () => (decision ? (await decision).snapshot : undefined),
+		snapshot: async () => {
+			theirs = true;
+			return decision ? (await decision).snapshot : undefined;
+		},
 		variants,
 		vector,
 	};
@@ -2616,7 +2691,7 @@ export async function handle(
 		if (vector && settings && settings.variantCache !== false && planned?.feed) {
 			const within = withinVectorCap(planned.feed, settings.flagKeys);
 			cacheDone = within ? undefined : "over cap";
-			if (within) cached = variantCache(request, vector, options.release);
+			if (within) cached = variantCache(request, vector, options);
 		}
 	} catch {
 		// rendered, then
@@ -2629,10 +2704,12 @@ export async function handle(
 			return kept;
 		}
 		const rendered = await next(context);
-		if (cached && storable(rendered)) {
-			const store = cached;
-			inBackground(store.put(rendered.clone()), given);
-			cacheDone = "stored";
+		if (cached && !theirs && storable(rendered)) {
+			inBackground(
+				keepWhole(cached, rendered.clone(), () => theirs),
+				given,
+			);
+			cacheDone = "miss";
 		}
 		return rendered;
 	})();

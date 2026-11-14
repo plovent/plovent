@@ -13,6 +13,7 @@ import {
 	ANONYMOUS_ID_HEADER,
 	annotateSpan,
 	bootstrapFor,
+	carriesCredentials,
 	consentOf,
 	consentRequirement,
 	countryOf,
@@ -396,6 +397,17 @@ describe("a page showing a variant, kept by its variants", () => {
 			["a Vary", html({ "cache-control": "public", vary: "Accept-Encoding, Cookie" })],
 			["a 404", html({ "cache-control": "public" }, 404)],
 			[
+				"a nonce",
+				html({ "cache-control": "public", "content-security-policy": "script-src 'nonce-a1'" }),
+			],
+			[
+				"a nonce reported only",
+				html({
+					"cache-control": "public",
+					"content-security-policy-report-only": "script-src 'nonce-a1'",
+				}),
+			],
+			[
 				"not a page",
 				new Response("{}", {
 					headers: { "content-type": "application/json", "cache-control": "public" },
@@ -403,6 +415,31 @@ describe("a page showing a variant, kept by its variants", () => {
 			],
 		] as const) {
 			expect(storable(response), what).toBe(false);
+		}
+		expect(
+			storable(html({ "cache-control": "public", "content-security-policy": "script-src 'self'" })),
+		).toBe(true);
+	});
+
+	it("is given to no request carrying the site's own cookies or credentials", () => {
+		const asked = (headers: Record<string, string>) =>
+			new Request("https://site.example.com/", { headers });
+		const token = "phc_x";
+		for (const cookie of [
+			"",
+			`plovent_${token}=%7B%22d%22%3A%22a%22%7D`,
+			`__ph_opt_in_out_${token}=1; ph_${token}_posthog=%7B%7D`,
+			"__cf_bm=x; _cfuvid=y; cf_clearance=z; __cflb=w",
+		]) {
+			expect(carriesCredentials(asked(cookie ? { cookie } : {})), cookie).toBe(false);
+		}
+		for (const headers of [
+			{ cookie: `plovent_${token}=x; session=1` } as Record<string, string>,
+			{ cookie: "sid" },
+			{ cookie: "_ga=GA1.1.1" },
+			{ authorization: "Bearer t" },
+		]) {
+			expect(carriesCredentials(asked(headers)), JSON.stringify(headers)).toBe(true);
 		}
 	});
 });

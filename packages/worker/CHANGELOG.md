@@ -33,10 +33,12 @@ The first release.
 - **A page renders with its variants, and is kept by them:** flags decided from the local feed
   are decided before the handler is called, and `handle` gives it them (`PageContext`: the
   experiments shown other than their control, their vector, the page's snapshot). A page
-  showing a variant that the handler lets a shared cache keep is kept in the location's cache
-  under its variants and release, and served to the next visitor shown the same without the
-  handler, their own head and cookie added on the way out; the control's page is the
-  handler's, as it was. Past 16 pages besides the control's a route could make, none is kept,
+  showing a variant that the handler lets a shared cache keep, rendered from its variants alone
+  (never where the handler read the visitor's own snapshot, before returning or as it streamed),
+  under no nonce, for a request carrying no credentials and no cookie but Plovent's and
+  Cloudflare's own, is kept in the location's cache under its variants and release, and served
+  to the next such visitor shown the same without the handler, their own head and cookie added
+  on the way out; the control's page is the handler's, as it was. Past 16 pages besides the control's a route could make, none is kept,
   said once in words (`bootstrap.variantCache`).
 - **`$request.*` read of the page's own request** for the flags decided here, with
   `returning` said (the identity cookie named them, or a first visit's), and sent to `/flags`
