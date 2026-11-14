@@ -94,6 +94,9 @@ export function recordOf(
 	key: string,
 ): FlagRecord | undefined {
 	if (!snapshot) return undefined;
+	// A preview link's variant, as the page shows it (A5): over whatever the visitor's own is.
+	const previewed = snapshot.preview?.[key];
+	if (previewed) return previewed;
 	const flags = snapshot.response?.flags;
 	if (flags && Object.hasOwn(flags, key)) {
 		const record = flags[key];
@@ -216,11 +219,17 @@ export async function pageClient(): Promise<ExposureClient | undefined> {
 	}
 }
 
-/** Whether the page is one whose views are no exposure: a preview, or an automated browser's. */
+/**
+ * Whether the page is one whose views are no exposure: a preview (said so, a
+ * preview link's, or one kept by its cookie, whose head carries `preview`),
+ * or an automated browser's.
+ */
 function noExposure(options: ExposureOptions): boolean {
 	if (options.preview) return true;
 	const globals = page();
 	if (globals.navigator?.webdriver === true) return true;
+	const head = (globalThis as { __PLOVENT_BOOTSTRAP__?: PloventSnapshot }).__PLOVENT_BOOTSTRAP__;
+	if (head?.preview && Object.keys(head.preview).length > 0) return true;
 	try {
 		return new URLSearchParams(globals.location?.search ?? "").has(PREVIEW_PARAMETER);
 	} catch {
@@ -246,7 +255,9 @@ export function exposeVariant(
 	const globals = page();
 	if (!globals.document) return;
 	if (record.value === null || record.value === undefined) return;
-	if (record.reason?.code === "bot_control" || noExposure(options)) return;
+	// A bot shown the control, and a preview link's variant (`preview`), split no one.
+	if (record.reason?.code === "bot_control" || record.reason?.code === "preview") return;
+	if (noExposure(options)) return;
 	const once = `${key}\u0000${valueKey(record.value)}`;
 	if (reported.has(once)) return;
 	reported.add(once);
