@@ -217,12 +217,40 @@ describe("PloventProvider, useVariant and Experiment", () => {
 		expect([...reported, ...captured]).toEqual([]);
 	});
 
-	it("shows the default for a variant with no branch, and reports nothing", async () => {
+	it("shows the default for a variant with no branch, and reports that variant, as it was decided", async () => {
 		const { client, reported, captured } = clientHolding({ "hero-test": "wild" });
 		await serveAndHydrate(app(snapshotOf(record("hero-test", "wild", "wild")), client));
 		expect(container.textContent).toContain("Ship");
 		expect(container.textContent).not.toContain("faster");
-		expect([...reported, ...captured]).toEqual([]);
+		expect(reported).toEqual(["hero-test"]);
+		expect(captured).toEqual([]);
+	});
+
+	it("reports the control's visitors where only the test has a branch and the fallback is the control's", async () => {
+		// As a site writes an experiment whose control is the page as it was.
+		const Landing = (): ReactNode =>
+			createElement(Experiment<"checkout">, {
+				flag: "checkout",
+				variants: { test: createElement("p", null, "one page") },
+				fallback: createElement("p", null, "two pages"),
+			});
+		const landing = (snapshot: FlagsBootstrap | null, client: ExposureClient) =>
+			createElement(PloventProvider, { bootstrap: snapshot, client }, createElement(Landing));
+		const control = clientHolding({ checkout: "control" });
+		await serveAndHydrate(
+			landing(snapshotOf(record("checkout", "control", "control")), control.client),
+		);
+		expect(container.textContent).toBe("two pages");
+		expect(control.reported).toEqual(["checkout"]);
+		await act(async () => root?.unmount());
+		root = undefined;
+		forgetExposures();
+		// With no value, the fallback is the page's default and no one's exposure.
+		const none = clientHolding({});
+		container.innerHTML = "";
+		await serveAndHydrate(landing(null, none.client));
+		expect(container.textContent).toBe("two pages");
+		expect([...none.reported, ...none.captured]).toEqual([]);
 	});
 
 	it("changes a variant only with a new snapshot, as a navigation gives", async () => {

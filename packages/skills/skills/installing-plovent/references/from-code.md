@@ -77,8 +77,10 @@ function Home() {
 ```
 
 `<Experiment>` renders the visitor's branch and reports the exposure once
-it is shown (`visible` for once it is seen); a flag the snapshot has no
-value for shows the `control` branch, or `fallback`, and reports nothing.
+it is shown (`visible` for once it is seen), whichever branch shows the
+visitor's variant (`fallback` too, for a variant with no branch of its
+own); a flag the snapshot has no value for shows the `control` branch, or
+`fallback`, and reports nothing.
 Write each key as a string literal. `pnpm exec plovent types` writes the
 project's flags and variants into `src/plovent-flags.d.ts` (with
 `PLOVENT_HOST` and a `feature_flag:read` token in `PLOVENT_FLAGS_TOKEN`), so

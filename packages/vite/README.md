@@ -351,8 +351,12 @@ export const Route = createFileRoute("/pricing")({
   elements can be watched). Through the browser's flags, which report each
   flag and value once a visitor, with the deployment's reason and
   experiment, where they hold the value shown; else as the snapshot has it,
-  so what is counted is what was shown. Never for a branch the snapshot did
-  not decide, a bot shown the control (`bot_control`), an automated browser
+  so what is counted is what was shown. Wherever the snapshot decided a
+  variant, whichever branch shows it: `variants={{ test: <New /> }}
+  fallback={<Old />}` reports the control's visitors, shown the fallback, as
+  the control's, as Astro's `<Exposure>` does, so every arm is counted.
+  Never where the snapshot has no value for the flag, a bot shown the
+  control (`bot_control`), an automated browser
   (`navigator.webdriver`), a page prerendered by Speculation Rules until it
   is shown, or a preview (`preview` on the provider, or a
   `__plovent_preview` link). A router's preload renders nothing, so it

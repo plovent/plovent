@@ -31,7 +31,9 @@ The first release.
   `useVariant`, `<Experiment>` and loaders' `getVariant` read the variant the server rendered with,
   the same on the server and in the browser, so nothing flickers and nothing mismatches;
   `ploventRequest` hands the render the request's snapshot and `ploventContext` puts it in the
-  router's context. `<Experiment>` reports the visitor's exposure once its branch is shown (or
-  seen, `visible`), never for a bot, an automated browser, a prerendered page until it is shown,
+  router's context, its flags alone, never who the visitor is. `<Experiment>` reports the
+  visitor's exposure once its branch is shown (or seen, `visible`), whichever branch shows the
+  variant the snapshot decided, the fallback for one with no branch of its own; never where the
+  snapshot has no value, for a bot, an automated browser, a prerendered page until it is shown,
   or a preview. `plovent types` writes the project's flags and variants as types, and
   `@plovent/vite/lint`'s `literal-flag-key` refuses a key that is not a literal.

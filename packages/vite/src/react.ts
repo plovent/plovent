@@ -258,7 +258,10 @@ export interface ExperimentProps<K extends FlagKey> {
 	/**
 	 * What shows where the snapshot has no value for the flag, or a variant
 	 * with no branch here. Default: the `control` branch, else `false`'s, else
-	 * nothing. Never reported.
+	 * nothing. Shown for a variant the snapshot decided, it is that variant's
+	 * exposure, reported as any branch's is (`variants={{ test: <New /> }}
+	 * fallback={<Old />}` reports the control's visitors too); shown for no
+	 * value, nothing is.
 	 */
 	fallback?: ReactNode;
 	/**
@@ -273,8 +276,11 @@ export interface ExperimentProps<K extends FlagKey> {
 /**
  * One branch of an experiment, the visitor's variant's from the page's
  * snapshot, and the visitor's exposure reported once it is shown in the
- * browser: on mount, or with `visible` once it is seen. Never for a branch
- * the snapshot did not decide (the fallback), a bot shown the control, an
+ * browser: on mount, or with `visible` once it is seen. Wherever the
+ * snapshot decided a variant, whichever branch shows it, the fallback for a
+ * variant with no branch of its own among them, so every arm is counted as
+ * it is shown, and Astro's `<Exposure>` counts the same. Never where the
+ * snapshot has no value for the flag, for a bot shown the control, an
  * automated browser, a prerendered page until it is shown, or a preview;
  * each flag and variant once a page, and once a visitor by the browser's
  * flags.
@@ -290,13 +296,14 @@ export function Experiment<const K extends FlagKey>({
 	const branches = variants as Readonly<Record<string, ReactNode>>;
 	const { variant } = variantOfRecord(record);
 	const branch = variant === undefined ? undefined : String(variant);
-	const decided = branch !== undefined && Object.hasOwn(branches, branch) ? branch : undefined;
+	const own = branch !== undefined && Object.hasOwn(branches, branch) ? branch : undefined;
 	const content =
-		decided === undefined
+		own === undefined
 			? (fallback ?? branches.control ?? branches.false ?? null)
-			: (branches[decided] ?? null);
+			: (branches[own] ?? null);
 	const wrapper = useRef<HTMLDivElement>(null);
-	const exposed: FlagRecord | undefined = decided === undefined ? undefined : record;
+	// The visitor was shown their variant, by its own branch or the fallback standing for it.
+	const exposed: FlagRecord | undefined = branch === undefined ? undefined : record;
 	useEffect(() => {
 		if (!exposed) return;
 		const expose = () => exposeVariant(flag, exposed, { client, preview });
