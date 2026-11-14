@@ -204,6 +204,8 @@ export const NOT_SPLIT_REASONS: readonly string[] = [
 	"no_rule_match",
 	"Cookieless visitors held in the control",
 	"cookieless_control",
+	"Bots shown the control",
+	"bot_control",
 	"flag_disabled",
 	"missing_group_key",
 	"dependency_error",
@@ -221,6 +223,7 @@ export const NOT_SPLIT_REASONS: readonly string[] = [
 export const NOT_SPLIT_DESCRIPTIONS: readonly string[] = [
 	"Held out by rule %",
 	"Rule % holds cookieless visitors in its control",
+	"Rule % shows bots its control",
 	"Rule % rollout miss",
 	"Rule %'s experiment is paused",
 	"No rule matched",

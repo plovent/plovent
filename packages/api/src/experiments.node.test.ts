@@ -4790,6 +4790,12 @@ describe.skipIf(!hasDuckDb())("experiments on another service's flag", () => {
 				$feature_flag_reason: "Left out",
 				$feature_flag_reason_code: "rollout_miss",
 			}),
+			// A bot shown the control, unmarked where the project's bot filter is off: v3, v2, the code.
+			hooked("user_9", "control", day(2), {
+				$feature_flag_reason: "Rule 1 shows bots its control",
+			}),
+			hooked("user_10", "control", day(2), { $feature_flag_reason: "Bots shown the control" }),
+			hooked("user_11", "control", day(2), { $feature_flag_reason_code: "bot_control" }),
 		];
 		const got = await exposures(events, { window: WEEK, external: true }, WEEK_ASKED);
 		expect(got.total_exposures).toEqual({ control: 1, test: 1 });
