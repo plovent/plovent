@@ -22,6 +22,7 @@ import {
 	parseFlagsResponse,
 	resultOf,
 } from "../../src/flags/feature-flags.ts";
+import { reportFlagCall } from "../../src/flags/index.ts";
 import type { FlagRecord, FlagValue } from "../../src/flags/types.ts";
 import type { TestClient } from "../support/test-client.ts";
 import {
@@ -1603,6 +1604,53 @@ describe("featureflags", () => {
 					$feature_flag_variant: "variant-1",
 				},
 			]);
+		});
+
+		it("reports through `reportFlagCall`, which `@plovent/browser/flags` gives a page reporting what its server rendered", () => {
+			const shown = record(
+				"test-flag",
+				{ layout: "compact" },
+				{
+					reason: { code: "holdout", condition_index: 0, description: "Held out by rule 1" },
+					metadata: {
+						id: 23,
+						version: 42,
+						config_version: 2,
+						payload: null,
+						has_experiment: true,
+						rule_type: "experiment",
+						rule_id: "00000000-0000-4000-8000-000000000023",
+						experiment_id: 7,
+						// As the wire may carry it, where the type says a number.
+						holdout_id: null as unknown as number,
+					},
+				},
+			);
+			featureFlags.receivedFeatureFlags({
+				flags: { "test-flag": shown },
+				errorsWhileComputingFlags: false,
+				requestId: TEST_REQUEST_ID,
+			});
+			featureFlags.getFeatureFlagValue("test-flag");
+			const [, properties] = calls(client).calls[0] as [string, Record<string, unknown>];
+			const {
+				$feature_flag_request_id: _id,
+				$feature_flag_evaluated_at: _at,
+				$feature_flag_bootstrapped_response: _bootstrapped,
+				$used_bootstrap_value: _used,
+				...flagOwn
+			} = properties;
+			expect(reportFlagCall("test-flag", shown)).toEqual(flagOwn);
+			expect(flagOwn).toMatchObject({
+				$feature_flag_payload: { layout: "compact" },
+				$feature_flag_holdout_id: null,
+			});
+			// Nothing read, nothing of a flag.
+			expect(reportFlagCall("test-flag", undefined)).toEqual({
+				$feature_flag: "test-flag",
+				$feature_flag_response: undefined,
+				$feature_flag_payload: null,
+			});
 		});
 
 		it("names a holdout's rule, experiment and holdout, and no variant, as the contract's matrix has it", () => {

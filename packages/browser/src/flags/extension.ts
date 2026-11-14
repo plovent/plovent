@@ -30,7 +30,7 @@ import type {
 } from "./types.ts";
 
 export { BOOTSTRAP_GLOBAL, bootstrapScript, fetchFlags, type FetchFlagsOptions } from "./fetch.ts";
-export { FeatureFlagError } from "./feature-flags.ts";
+export { FeatureFlagError, reportFlagCall } from "./feature-flags.ts";
 export type {
 	FeatureFlagResult,
 	FeatureFlagsReloadResult,

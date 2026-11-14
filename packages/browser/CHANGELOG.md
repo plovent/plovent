@@ -20,7 +20,9 @@ The first release.
 - **Extensions, each its own entry, each loading what does the work only when it is needed:**
   error tracking (`./errors`), feature flags from `/flags` v3 with `fetchFlags` for a server
   rendering the page (`./flags`; a bootstrap its server marks `partial`, and one for a visitor
-  in groups, has `/flags` asked behind it as the page starts, its answer laid over), and `flags`
+  in groups, has `/flags` asked behind it as the page starts, its answer laid over; and
+  `reportFlagCall`, a read's `$feature_flag_called` properties of a flag's record, for a page
+  reporting what its server rendered), and `flags`
   from `./on-demand`, whose requests and refresh
   load only once a page must ask, for a site whose server writes every visitor's flags,
   session replay with rrweb's recorder (`./replay`),

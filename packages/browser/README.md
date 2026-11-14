@@ -118,7 +118,7 @@ and every event after it, for as long as it hung.
 | `@plovent/browser/web`       | `webAnalytics()`, the web context as an extension                                    |
 | `@plovent/browser/replay`    | `sessionReplay()`: session replay, its recorder and each of its parts loaded only when a recording uses them |
 | `@plovent/browser/errors`    | `errors()`: exceptions, uncaught and by hand, for error tracking, their processing loaded when the page is idle |
-| `@plovent/browser/flags`     | `flags()`: feature flags from `/flags` v3; `fetchFlags()` for a server rendering the page |
+| `@plovent/browser/flags`     | `flags()`: feature flags from `/flags` v3; `fetchFlags()` for a server rendering the page; `reportFlagCall()`, a read's `$feature_flag_called` properties of a flag's record |
 | `@plovent/browser/autocapture` | `autocapture()`: clicks, changes and submits as `$autocapture`, and rage clicks, the part that captures loaded once the project allows it |
 | `@plovent/browser/heatmaps`  | `heatmaps()`: click, rage click, dead click and mouse points for heatmaps, their collector loaded only while they are on |
 | `@plovent/browser/dead-clicks` | `deadClicks()`: clicks that change nothing, as `$dead_click`, the detector loaded only while they are on |

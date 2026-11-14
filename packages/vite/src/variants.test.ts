@@ -84,8 +84,8 @@ describe("a flag's variant", () => {
 });
 
 describe("calledProperties", () => {
-	it("is `$feature_flag_called` as the browser sends it, from the record shown", () => {
-		expect(calledProperties("hero-test", experiment)).toEqual({
+	it("is `$feature_flag_called` as the browser sends it, from the record shown", async () => {
+		expect(await calledProperties("hero-test", experiment)).toEqual({
 			$feature_flag: "hero-test",
 			$feature_flag_response: true,
 			$feature_flag_payload: { headline: "Ship faster" },
@@ -101,6 +101,33 @@ describe("calledProperties", () => {
 			$feature_flag_rule_type: "experiment",
 			$feature_flag_experiment_id: 41,
 			$feature_flag_variant: "bold",
+		});
+	});
+
+	it("is the browser's own report of the flag (`reportFlagCall`), what it leaves out included", async () => {
+		const held: FlagRecord = {
+			...experiment,
+			reason: { code: "holdout", condition_index: 0, description: "Held out by rule 1" },
+			metadata: {
+				id: 7,
+				version: 3,
+				config_version: 2,
+				has_experiment: true,
+				rule_type: "experiment",
+				rule_id: "rule-1",
+				experiment_id: 41,
+				// As the wire may carry it, where the type says a number.
+				holdout_id: null as unknown as number,
+			},
+		};
+		const { reportFlagCall } = await import("@plovent/browser/flags");
+		expect(await calledProperties("hero-test", held)).toEqual({
+			...reportFlagCall("hero-test", held),
+			$feature_flag_bootstrapped_response: { headline: "Ship faster" },
+			$used_bootstrap_value: true,
+		});
+		expect(await calledProperties("hero-test", held)).toMatchObject({
+			$feature_flag_holdout_id: null,
 		});
 	});
 });
@@ -191,7 +218,10 @@ describe("exposeVariant", () => {
 		await settle();
 		expect(reads).toEqual([{ key: "hero-test", sendEvent: false }]);
 		expect(captured).toEqual([
-			{ event: "$feature_flag_called", properties: calledProperties("hero-test", experiment) },
+			{
+				event: "$feature_flag_called",
+				properties: await calledProperties("hero-test", experiment),
+			},
 		]);
 	});
 

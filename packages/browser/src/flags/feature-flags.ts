@@ -211,6 +211,49 @@ export const resultOf = (key: string, flag: StoredFlag): FeatureFlagResult => {
 	};
 };
 
+/**
+ * The report of a read of flag `key` that gave `record`: `$feature_flag_called`'s
+ * properties of the flag, its response and payload, and what decided it, as
+ * the contract has them (the reason, its code, the rule, the experiment and
+ * the variant). What a reader adds of its own (the request's id, when it was
+ * evaluated, whether a bootstrap's value was used) is the reader's: a read
+ * through the flags adds them here, and a page that rendered `record` from
+ * its server's snapshot (`@plovent/vite`) its own. Plovent's.
+ */
+export const reportFlagCall = (
+	key: string,
+	record: FlagRecord | undefined,
+): Record<string, unknown> => {
+	const metadata = record?.metadata;
+	const reason = record?.reason;
+	const properties: Record<string, unknown> = {
+		$feature_flag: key,
+		$feature_flag_response: flagResponse(record?.value),
+		$feature_flag_payload: (record && resultOf(key, record).payload) ?? null,
+	};
+	const add = (name: string, value: unknown): void => {
+		if (value !== undefined) {
+			properties[`$feature_flag_${name}`] = value;
+		}
+	};
+	add("has_experiment", metadata?.has_experiment);
+	add("version", metadata?.version);
+	add("reason", (reason?.description ?? reason?.code) || undefined);
+	// The Rules v2 contract's own code, which Plovent's experiments read beside the description.
+	add("reason_code", reason?.code || undefined);
+	add("id", metadata?.id || undefined);
+	// The contract's context, as the server's metadata has it: what decided the value.
+	add("config_version", metadata?.config_version);
+	if (metadata?.config_version === 2) {
+		add("rule_id", metadata.rule_id);
+		add("rule_type", metadata.rule_type);
+		add("holdout_id", metadata.holdout_id);
+	}
+	add("experiment_id", metadata?.experiment_id);
+	add("variant", metadata?.variant_key);
+	return properties;
+};
+
 type FlagsHandler = (results: FeatureFlagResult[], context: { errorsLoading?: boolean }) => void;
 
 /** The remote half, once one client on the page has loaded it. */
@@ -662,7 +705,7 @@ export class FeatureFlagsCore implements FlagsHost {
 			});
 		}
 		if (report) {
-			this._captureFeatureFlagCalled(key, flagValue, result, flagDetails);
+			this._captureFeatureFlagCalled(key, flagValue, flagDetails);
 		}
 		return result;
 	}
@@ -671,7 +714,6 @@ export class FeatureFlagsCore implements FlagsHost {
 	private _captureFeatureFlagCalled(
 		key: string,
 		flagValue: FlagValue | undefined,
-		result: FeatureFlagResult | undefined,
 		flagDetails: StoredFlag | undefined,
 	): void {
 		const errors: string[] = [...(this.read(PERSISTENCE_FEATURE_FLAG_ERRORS) ?? [])];
@@ -679,40 +721,19 @@ export class FeatureFlagsCore implements FlagsHost {
 			errors.push(FeatureFlagError.FLAG_MISSING);
 		}
 		const bootstrap = this.config.bootstrap;
-		const metadata = flagDetails?.metadata;
-		const reason = flagDetails?.reason;
-		const properties: Record<string, unknown> = {
-			$feature_flag: key,
-			$feature_flag_response: flagResponse(flagValue),
-			$feature_flag_payload: result?.payload ?? null,
-			$feature_flag_request_id: this.read(PERSISTENCE_FEATURE_FLAG_REQUEST_ID) || undefined,
-			$feature_flag_evaluated_at: this.read(PERSISTENCE_FEATURE_FLAG_EVALUATED_AT) || undefined,
-			$feature_flag_bootstrapped_response:
-				bootstrap?.featureFlags?.[key] ?? bootstrap?.response?.flags?.[key]?.value ?? null,
-			// If we haven't yet received a response from the /flags endpoint, we must have used the bootstrapped value
-			$used_bootstrap_value: !this._flagsLoadedFromRemote,
-		};
-		const add = (name: string, value: unknown): void => {
-			if (value !== undefined) {
-				properties[`$feature_flag_${name}`] = value;
-			}
-		};
-		add("has_experiment", metadata?.has_experiment);
-		add("version", metadata?.version);
-		add("reason", (reason?.description ?? reason?.code) || undefined);
-		// The Rules v2 contract's own code, which Plovent's experiments read beside the description.
-		add("reason_code", reason?.code || undefined);
-		add("id", metadata?.id || undefined);
-		// The contract's context, as the server's metadata has it: what decided the value.
-		add("config_version", metadata?.config_version);
-		if (metadata?.config_version === 2) {
-			add("rule_id", metadata.rule_id);
-			add("rule_type", metadata.rule_type);
-			add("holdout_id", metadata.holdout_id);
+		// The flag's record holds its value: the values kept are the records', one for one.
+		const properties = reportFlagCall(key, flagDetails);
+		properties.$feature_flag_request_id =
+			this.read(PERSISTENCE_FEATURE_FLAG_REQUEST_ID) || undefined;
+		properties.$feature_flag_evaluated_at =
+			this.read(PERSISTENCE_FEATURE_FLAG_EVALUATED_AT) || undefined;
+		properties.$feature_flag_bootstrapped_response =
+			bootstrap?.featureFlags?.[key] ?? bootstrap?.response?.flags?.[key]?.value ?? null;
+		// If we haven't yet received a response from the /flags endpoint, we must have used the bootstrapped value
+		properties.$used_bootstrap_value = !this._flagsLoadedFromRemote;
+		if (errors.length) {
+			properties.$feature_flag_error = errors.join(",");
 		}
-		add("experiment_id", metadata?.experiment_id);
-		add("variant", metadata?.variant_key);
-		add("error", errors.length ? errors.join(",") : undefined);
 		try {
 			this._client?.capture("$feature_flag_called", properties);
 		} catch (error) {

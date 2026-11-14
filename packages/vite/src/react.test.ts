@@ -196,9 +196,16 @@ describe("PloventProvider, useVariant and Experiment", () => {
 		expect(problems).toEqual([]);
 		expect(container.textContent).toContain("Ship faster");
 		expect(reported).toEqual([]);
-		expect(captured).toMatchObject([
-			{ $feature_flag: "hero-test", $feature_flag_variant: "bold", $feature_flag_response: "bold" },
-		]);
+		// Reported as the snapshot has it once the browser's own report of a flag is had.
+		await vi.waitFor(() =>
+			expect(captured).toMatchObject([
+				{
+					$feature_flag: "hero-test",
+					$feature_flag_variant: "bold",
+					$feature_flag_response: "bold",
+				},
+			]),
+		);
 	});
 
 	it("shows the default, the control's branch, and reports nothing, where the snapshot has no value", async () => {

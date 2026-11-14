@@ -274,7 +274,7 @@ async function reportExposure(key: string, record: FlagRecord, options: Exposure
 			return;
 		}
 	}
-	client.capture("$feature_flag_called", calledProperties(key, record));
+	client.capture("$feature_flag_called", await calledProperties(key, record));
 }
 
 /** Once the browser's flags have loaded, or `ms` have passed. */
@@ -298,44 +298,22 @@ function flagsLoaded(flags: FeatureFlags, ms: number): Promise<void> {
 
 /**
  * `$feature_flag_called` as the snapshot has the flag: what `@plovent/browser`
- * sends for a read (`feature-flags.ts`, `_captureFeatureFlagCalled`), from the
- * record the page was rendered with.
+ * sends for a read (`reportFlagCall`), from the record the page was rendered
+ * with, its value the snapshot's own. The browser's flags are had as the
+ * exposure is reported, never with the page's code: a page reports one only
+ * where its client runs, which holds them already, and a static import here
+ * would split the site's entry into more chunks.
  */
-export function calledProperties(key: string, record: FlagRecord): Record<string, unknown> {
-	const value = record.value;
-	const { payload } = variantOfRecord(record);
-	const properties: Record<string, unknown> = {
-		$feature_flag: key,
-		$feature_flag_response:
-			value === null
-				? false
-				: typeof value === "boolean" || (typeof value === "string" && value !== "")
-					? value
-					: true,
-		$feature_flag_payload: payload ?? null,
-		$feature_flag_bootstrapped_response: value,
+export async function calledProperties(
+	key: string,
+	record: FlagRecord,
+): Promise<Record<string, unknown>> {
+	const { reportFlagCall } = await import("@plovent/browser/flags");
+	return {
+		...reportFlagCall(key, record),
+		$feature_flag_bootstrapped_response: record.value,
 		$used_bootstrap_value: true,
 	};
-	const add = (name: string, given: unknown) => {
-		if (given !== undefined && given !== null && given !== "") {
-			properties[`$feature_flag_${name}`] = given;
-		}
-	};
-	const { metadata, reason } = record;
-	add("has_experiment", metadata?.has_experiment);
-	add("version", metadata?.version);
-	add("reason", reason?.description ?? reason?.code);
-	add("reason_code", reason?.code);
-	add("id", metadata?.id || undefined);
-	add("config_version", metadata?.config_version);
-	if (metadata?.config_version === 2) {
-		add("rule_id", metadata.rule_id);
-		add("rule_type", metadata.rule_type);
-		add("holdout_id", metadata.holdout_id);
-	}
-	add("experiment_id", metadata?.experiment_id);
-	add("variant", metadata?.variant_key);
-	return properties;
 }
 
 /** For tests: forget what this page reported. */
