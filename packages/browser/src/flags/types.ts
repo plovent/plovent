@@ -120,7 +120,10 @@ export interface FlagsBootstrap {
 	 */
 	readonly slots?:
 		| Readonly<
-				Record<string, { readonly flag: string; readonly variant: string; readonly value: FlagValue }>
+				Record<
+					string,
+					{ readonly flag: string; readonly variant: string; readonly value: FlagValue }
+				>
 		  >
 		| undefined;
 	/**
