@@ -64,6 +64,9 @@ export const APP_READS: readonly AppCall[] = [
 	// A preview link of a flag's variant (§5.46): a read, `feature_flag:read`, so an approver
 	// holding no write opens what a request would launch.
 	{ method: "POST", path: new RegExp(`^/flags/${FLAG}/preview$`) },
+	// A slot variant's screenshots, which its change request shows (§5.52): an image the page
+	// loads from its own origin, as its CSP's `img-src 'self'` allows.
+	{ method: "GET", path: /^\/slots\/screenshots\/[0-9a-f]{64}\.png$/ },
 	// The insights' property pickers, the SQL page, saved insights and their answers, and dashboards.
 	{ method: "GET", path: /^\/properties$/ },
 	{ method: "POST", path: /^\/sql$/ },

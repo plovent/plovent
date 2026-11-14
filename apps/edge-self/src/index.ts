@@ -336,6 +336,8 @@ import {
 import { sendIssueNotices } from "./issue-notices.ts";
 import { placed, placedEnv } from "./jurisdiction.ts";
 import { offeredEnv, productsFor, publishedDefinitions } from "./products.ts";
+import { slotGatesOf } from "./slot-browser.ts";
+import type { BrowserWorker } from "@cloudflare/puppeteer";
 import {
 	appChangerOf,
 	appViewerOf,
@@ -2250,6 +2252,13 @@ interface Env {
 	 * are still fetched, but not kept, and nothing can be uploaded.
 	 */
 	SYMBOL_SETS?: R2Bucket;
+	/**
+	 * Browser Run (API.md §5.52): a proposed slot variant's page rendered
+	 * against its control, for its gates. Without it, they warn.
+	 */
+	BROWSER?: BrowserWorker;
+	/** A proposed slot variant's screenshots, under `slots/<project>/` (§5.52). */
+	SCREENSHOTS?: R2Bucket;
 	/** The project's time zone, for flags' dates without an offset; UTC when unset. */
 	PROJECT_TIMEZONE?: string;
 	/** How often, in hours, flags' tallies are made again; 24 unless set, 0 never. */
@@ -3104,6 +3113,7 @@ const worker = {
 			};
 		};
 		const carrying = env.COOKIELESS ? objectCookielessStore(env.COOKIELESS) : undefined;
+		const slotGates = slotGatesOf(env);
 		const recordingPage = recordingPageOf(env.AUTH_ISSUER);
 		const apiOptions: ApiOptions = {
 			// The parked products offered: any other refused (API.md §3.12).
@@ -3144,6 +3154,8 @@ const worker = {
 			...(files ? { tableFiles: files } : {}),
 			...(env.EXPORTS ? { exports: env.EXPORTS } : {}),
 			...(env.SYMBOL_SETS ? { symbolSets: env.SYMBOL_SETS } : {}),
+			// A proposed slot variant's gates: Browser Run, and where its screenshots are kept (§5.52).
+			...(slotGates ? { slotGates } : {}),
 			...(replay ? { recordings: replay.api } : {}),
 			// Views are materialized where their runs can read R2 SQL and write the catalog (§5.37).
 			models: {

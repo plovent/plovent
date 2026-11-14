@@ -12,12 +12,19 @@ export interface Shot {
 	alt: string | null;
 }
 
-const isHttps = (url: string | null): url is string => url?.startsWith("https://") === true;
+/** A slot variant's gates' screenshot, served by the deployment on this page's own origin (§5.52). */
+const GATES_SHOT = /^\/v0\/slots\/screenshots\/[0-9a-f]{64}\.png$/;
+
+/** Whether a shot's URL is one the page shows: the deployment's own, or the requester's `https:` one. */
+const isShown = (url: string | null): url is string =>
+	url !== null && (GATES_SHOT.test(url) || url.startsWith("https://"));
 
 /**
  * Screenshots of a change, two a row (one on a narrow screen), each named by
- * its arm and viewport: an image where it has an `https:` URL, opening whole
- * apart from the app; else the key it's kept by, as text.
+ * its arm and viewport: an image where the deployment keeps it (a slot
+ * variant's gates', on this origin, which the app's `img-src 'self'` allows)
+ * or it has an `https:` URL, opening whole apart from the app; else the key
+ * it's kept by, as text.
  */
 export function Screenshots({ shots }: { shots: readonly Shot[] }) {
 	return (
@@ -29,7 +36,7 @@ export function Screenshots({ shots }: { shots: readonly Shot[] }) {
 						key={`${shot.arm}:${shot.variant ?? ""}:${shot.viewport}:${shot.key ?? shot.url}`}
 						className="flex min-w-0 flex-col gap-1"
 					>
-						{isHttps(shot.url) ? (
+						{isShown(shot.url) ? (
 							<a href={shot.url} target="_blank" rel="noopener noreferrer">
 								<img
 									src={shot.url}

@@ -163,3 +163,35 @@ export async function lintWithBrand(input: {
 	});
 	return { findings, brand: stored?.hash ?? null };
 }
+
+/**
+ * The current pack as a slot's read gives it (`GET /v0/slots/{key}`, §5.52):
+ * its hash, which a variant made now is stamped with, its token enums, and
+ * the voice the slot's copy is written in, its own samples among it. Null
+ * where the project has none. The whole pack is `GET /v0/brand`.
+ */
+export async function slotBrand(store: FlagStore, slot: string) {
+	const stored = store.brandPack ? await store.brandPack() : null;
+	if (!stored) return null;
+	const { tokens } = checkBrand(stored.pack);
+	const voice = stored.pack.voice ?? {};
+	return {
+		hash: stored.hash,
+		name: stored.pack.name,
+		uploaded_at: new Date(stored.uploaded_at).toISOString(),
+		enums: tokenEnums(tokens),
+		voice: {
+			summary: voice.summary ?? null,
+			samples: voice.samples?.[slot] ?? [],
+			do: voice.do ?? [],
+			dont: voice.dont ?? [],
+			banned: voice.banned ?? [],
+			max_grade: voice.reading_level?.max_grade ?? null,
+		},
+	};
+}
+
+/** The current pack's hash, which a slot variant made without one is stamped with; null for none. */
+export async function currentBrandHash(store: FlagStore): Promise<string | null> {
+	return store.brandPack ? ((await store.brandPack())?.hash ?? null) : null;
+}

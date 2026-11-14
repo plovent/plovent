@@ -45,6 +45,12 @@ import {
 	type StoredBrand,
 } from "./brandrows.ts";
 import { exceptionAutocaptureOf } from "./capture.ts";
+import {
+	memorySlotChecks,
+	type SlotChecksAnswer,
+	type SlotChecksOp,
+	sqlSlotChecks,
+} from "./slotchecks.ts";
 import { rowRefusal } from "./rowlimit.ts";
 import {
 	ACTIVITY_BUDGET_BYTES,
@@ -587,6 +593,12 @@ export interface FlagStore {
 		types: Readonly<Record<string, string>>,
 		now: number,
 	): Promise<{ groupTypes: Record<string, string> } | { refused: Refusal }>;
+	/**
+	 * A slot variant's checks (API.md §5.52, `slotchecks.ts`): kept by their
+	 * id, the proposals rendered since an instant, and a control's render
+	 * reused a few hours. Absent where a store keeps none.
+	 */
+	slotChecks?(asked: SlotChecksOp): Promise<SlotChecksAnswer>;
 	/**
 	 * The project's settings: what its questions read when they ask for them,
 	 * as PostHog's team keeps them (API.md §5.16). Kept as written: the API
@@ -2098,6 +2110,14 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 
 	async listGroupTypes(): Promise<Record<string, string>> {
 		return this.groupTypes(this.sql());
+	}
+
+	private slotCheckRows: ((asked: SlotChecksOp) => SlotChecksAnswer) | null = null;
+
+	/** A slot variant's checks, in this object's SQLite (API.md §5.52). */
+	async slotChecks(asked: SlotChecksOp): Promise<SlotChecksAnswer> {
+		this.slotCheckRows ??= sqlSlotChecks(this.sql());
+		return this.slotCheckRows(asked);
 	}
 
 	async projectSettings(): Promise<Record<string, unknown>> {
@@ -3792,6 +3812,8 @@ export function objectFlagStore(
 			(await stub().deleteWebExperiment(id, now, write)) as Deleted,
 		experiments: async (call) =>
 			(await stub().experiments(structuredClone(call) as never)) as never,
+		slotChecks: async (asked) =>
+			(await stub().slotChecks(structuredClone(asked))) as SlotChecksAnswer,
 		listHogFunctions: async () => (await stub().listHogFunctions()) as StoredHogFunctionDoc[],
 		getHogFunction: async (id) => (await stub().getHogFunction(id)) as StoredHogFunctionDoc | null,
 		putHogFunction: async (fn, ifUpdatedAt) =>
@@ -3947,6 +3969,12 @@ export class MemoryFlagStore implements FlagStore {
 
 	async listGroupTypes() {
 		return this.groupTypes();
+	}
+
+	private readonly slotCheckRows = memorySlotChecks();
+
+	async slotChecks(asked: SlotChecksOp) {
+		return this.slotCheckRows(asked);
 	}
 
 	private settings: Record<string, unknown> = {};

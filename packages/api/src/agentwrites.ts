@@ -40,6 +40,7 @@ import {
 	agentWritesOf,
 	approvable,
 	capitalized,
+	generatedLaunch,
 	increaseBlockers,
 	judgeCreate,
 	mayTouch,
@@ -1219,6 +1220,11 @@ export function experimentGuard(w: WritesAsked): ExperimentGuard {
 							thing: `the variant ${variant.key} of ${thing}`,
 						}),
 					);
+				}
+				// A slot experiment's test variants are props an agent wrote: a person sees them first
+				// where the project says, its change request carrying their checks (§5.52).
+				if (change.action === "launch" && found.experiment.type === "slot") {
+					held.add(generatedLaunch(settings, { limited: true, generated: true, thing }));
 				}
 				// A launch turns its flag on, every rule of it: judged as turning the flag on is.
 				if (change.action === "launch" && flag && !flag.active) {

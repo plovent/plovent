@@ -39,6 +39,9 @@ function later(value: number, unit: string, source: string): Price {
 	return { value, unit, source, checked: "2026-10-03" };
 }
 const BROWSER_RUN = "https://developers.cloudflare.com/browser-run/pricing/";
+function browser(value: number, unit: string): Price {
+	return { value, unit, source: BROWSER_RUN, checked: "2026-11-14" };
+}
 
 /**
  * Billable use — past the free allowance — rounded up to the next billing
@@ -163,11 +166,18 @@ export const PRICING = {
 		perVcpuSecond: later(0.00002, "USD/vCPU-second", CONTAINERS),
 	},
 
-	/** For v3 replay rasterization. Unmeasured — see DESIGN.md §6. */
+	/**
+	 * A proposed slot variant's gates (API.md §5.52), and v3 replay
+	 * rasterization (unmeasured, DESIGN.md §6). Browser hours are each day's
+	 * seconds summed over the month, the total rounded to the nearest whole
+	 * hour (1,800 s or more up) before the allowance; concurrency is each
+	 * day's peak, averaged over the month. Re-checked 2026-11-14.
+	 */
 	browserRun: {
-		includedHoursPerMonth: p(10, "browser-hours/month", BROWSER_RUN),
-		perBrowserHour: p(0.09, "USD/browser-hour", BROWSER_RUN),
-		perExtraConcurrentBrowser: p(2.0, "USD/concurrent browser", BROWSER_RUN),
+		includedHoursPerMonth: browser(10, "browser-hours/month"),
+		perBrowserHour: browser(0.09, "USD/browser-hour"),
+		includedConcurrentBrowsers: browser(10, "concurrent browsers, averaged monthly"),
+		perExtraConcurrentBrowser: browser(2.0, "USD/concurrent browser"),
 	},
 } as const;
 

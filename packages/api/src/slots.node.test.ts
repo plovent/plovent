@@ -216,6 +216,8 @@ describe("a slot experiment", () => {
 				value: rule.variants && ((rule.variants as Json[])[1] as Json).value,
 				spec_hash: sha256(((rule.variants as Json[])[1] as Json).value),
 				renders: true,
+				// Not proposed, so no checks (§5.52's gates).
+				checks: null,
 			},
 		]);
 		expect((await p.call("GET", "/v0/slots")).body).toMatchObject({

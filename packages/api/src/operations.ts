@@ -857,6 +857,20 @@ export const OPERATIONS = [
 		path: "/v0/web_experiments/{id}/end",
 		needs: "experiment:write",
 	},
+	// A slot variant proposed (§5.52): an experiment's write, its draft's, gated; and the screenshots
+	// its gates keep, read as the experiment is.
+	{
+		id: "proposeSlotVariant",
+		method: "POST",
+		path: "/v0/slots/{key}/proposals",
+		needs: "experiment:write",
+	},
+	{
+		id: "slotScreenshot",
+		method: "GET",
+		path: "/v0/slots/screenshots/{name}",
+		needs: "experiment:read",
+	},
 	// Generative Slots' catalogue (§5.52): uploaded with a build, which may hold a live experiment's
 	// variants back from rendering, so `experiment:write`; read with the experiments.
 	{ id: "listSlots", method: "GET", path: "/v0/slots", needs: "experiment:read" },

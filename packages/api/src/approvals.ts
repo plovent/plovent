@@ -84,6 +84,7 @@ import {
 import { problemOf } from "./issues.ts";
 import { OPERATIONS } from "./operations.ts";
 import { previewableVariants } from "./previews.ts";
+import { slotEvidence } from "./slotlaunch.ts";
 import { experimentJson } from "./savedexperiments.ts";
 import { DECIDES, grants, type Scope } from "./scopes.ts";
 import { ApprovalCommentRequest, ApprovalDecisionRequest } from "./schema.ts";
@@ -420,12 +421,27 @@ async function evidenceOf(
 	const linked = Object.entries(note.links ?? {})
 		.filter(([kind]) => !SERVER_LINKS.has(kind))
 		.map(([kind, value]) => `${kind}:${value}`);
+	// A slot experiment's: its variants' gates' checks and screenshots, props and proposers' words (§5.52).
+	const slot =
+		asked.bound.scope === "Experiment" && asked.bound.item_id !== null
+			? await slotEvidence(e.store, Number(asked.bound.item_id)).catch(() => null)
+			: null;
+	const diff = await requestDiff(e, asked.bound, asked.shownCall).catch(() => null);
 	return {
-		rationale: note.reason ?? null,
-		diff: await requestDiff(e, asked.bound, asked.shownCall).catch(() => null),
-		checks: [...policyChecks(asked.refusal), ...claimed.checks],
-		screenshots: claimed.screenshots,
-		cites: [...new Set([...linked, ...claimed.cites])].slice(0, MOST.cites),
+		rationale: note.reason ?? slot?.rationale ?? null,
+		diff:
+			slot && slot.changes.length > 0
+				? {
+						against: "control",
+						changes: [...(diff?.changes ?? []), ...slot.changes].slice(0, MOST_CHANGES),
+						truncated:
+							(diff?.truncated ?? false) ||
+							(diff?.changes.length ?? 0) + slot.changes.length > MOST_CHANGES,
+					}
+				: diff,
+		checks: [...policyChecks(asked.refusal), ...(slot?.checks ?? []), ...claimed.checks],
+		screenshots: [...(slot?.screenshots ?? []), ...claimed.screenshots].slice(0, MOST.screenshots),
+		cites: [...new Set([...linked, ...(slot?.cites ?? []), ...claimed.cites])].slice(0, MOST.cites),
 		requested_by: {
 			id: note.principal.id,
 			label: note.principal.label,
@@ -434,7 +450,12 @@ async function evidenceOf(
 			via: note.via,
 			client: note.client ?? null,
 		},
-		previews: await requestPreviews(e, asked.bound, claimed.page, asked.until).catch(() => []),
+		previews: await requestPreviews(
+			e,
+			asked.bound,
+			claimed.page ?? slot?.page ?? null,
+			asked.until,
+		).catch(() => []),
 		generated: e.generated === true,
 	};
 }

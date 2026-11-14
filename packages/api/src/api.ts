@@ -519,6 +519,8 @@ import * as views from "./views.ts";
 import { CHECK_INCREMENTAL_MAX_QUERY_LENGTH } from "./view-incremental.ts";
 import * as webhooks from "./webhooks.ts";
 import * as experimentsApi from "./savedexperiments.ts";
+import * as proposals from "./proposals.ts";
+import * as slotGates from "./slotgates.ts";
 import * as estimates from "./experimentestimate.ts";
 import { askEligible } from "./experiments.ts";
 import { journeySegmentFunnel } from "./journeys.ts";
@@ -925,6 +927,12 @@ export interface ApiOptions {
 	 * (§5.39, `seocheck.ts`): the global `fetch` unless a test says.
 	 */
 	seoFetch?: Fetcher;
+	/**
+	 * What a proposed slot variant's gates are given (§5.52, `slotgates.ts`):
+	 * Browser Run, the screenshots' bucket, axe-core, the brand pack's lints
+	 * and a vision model. Each missing skips what needs it, as a warning.
+	 */
+	slotGates?: slotGates.SlotGateOptions;
 }
 
 /** A deployment's projects, and what each one's requests are answered with. */
@@ -1685,6 +1693,21 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		scope: (scope) => scope,
 		handle: (a) => agentWrites.revertActivity(writesAsked(a)),
 	}),
+	// A slot variant proposed: its draft written, as an experiment's is, and gated (§5.52).
+	proposeSlotVariant: async (a) =>
+		proposals.proposeVariant({
+			experiments: experimentsAsked(a),
+			key: a.id,
+			body: await readBody(a.request),
+			settings: slotGates.slotCheckSettingsOf((await flagsOf(a).projectSettings()).slot_checks),
+			// The brand pack's lints are pure, so every deployment runs them (B4); the rest are its own.
+			gates: { lint: brand.lintWithBrand, ...a.options.slotGates },
+			hosts: () =>
+				seoCheck.hostsOf(async (question) => ask(question, await prepared(a, question)), a.now()),
+			previewKey: a.options.previewKey,
+		}),
+	// A screenshot a slot variant's gates kept, the project's own, on the deployment's origin (§5.52).
+	slotScreenshot: (a) => proposals.screenshotAnswer(projectOf(a.env), a.id, a.options.slotGates),
 	// Generative Slots' catalogue: a build's, kept as deployed unless it strands live variants (§5.52).
 	listSlots: (a) => slots.listSlots(flagsOf(a)),
 	uploadSlotCatalogue: async (a) =>
@@ -3341,8 +3364,26 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 					}),
 				}
 			: {};
+		// A proposed slot variant's gates are the owners' too: what is rendered, and how much (§5.52).
+		if (parsed.output.slot_checks && isLimited(a.caller)) {
+			throw new ApiError(403, {
+				type: "permission_denied",
+				code: "agent_no_limits",
+				detail: `A slot variant's gates are set with full access: this credential, on the \`${a.caller.template ?? "custom"}\` template, is limited, and may not change \`slot_checks\`.`,
+				attr: "slot_checks",
+				extra: { template: a.caller.template ?? "custom", limited: true },
+			});
+		}
+		const checksKept = parsed.output.slot_checks
+			? {
+					slot_checks: slotGates.slotCheckSettingsOf({
+						...slotGates.slotCheckSettingsOf((await flagsOf(a).projectSettings()).slot_checks),
+						...parsed.output.slot_checks,
+					}),
+				}
+			: {};
 		const changed = await flagsOf(a).changeProjectSettings(
-			{ ...change, ...agentsKept, ...guardsKept, ...callsKept },
+			{ ...change, ...agentsKept, ...guardsKept, ...callsKept, ...checksKept },
 			a.now(),
 		);
 		if ("refused" in changed) throw refused(changed.refused);
@@ -3684,6 +3725,8 @@ async function answer(operation: Operation, asked: Asked, seen?: RouteSeen): Pro
 				...(asked.options.internalEvents ? { notify: notifyOf(asked) } : {}),
 				// Preview links of its flag's variants, where the agent names the site's page (§5.46).
 				previewKey: asked.options.previewKey,
+				// A launch of variants an agent generated: a slot's, with its gates' checks (§5.52).
+				generated: error.blockers.some((one) => one.code === "agent_generated_review"),
 				...(asked.options.library
 					? {
 							alertName: alertNameOf(asked.options.library),
@@ -6098,6 +6141,7 @@ function experimentsAsked(a: Asked): experimentsApi.ExperimentsAsked {
 		eligible: async (question) =>
 			askEligible(question as ExperimentQuestion, await prepared(a, question)),
 		queries: grants(a.caller.scopes, "query:read"),
+		limited: isLimited(a.caller),
 	};
 }
 

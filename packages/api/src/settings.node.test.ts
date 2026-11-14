@@ -157,6 +157,7 @@ describe("the project's settings", () => {
 				agent_writes: AGENT_WRITES_DEFAULTS,
 				guardrails: GUARDRAIL_DEFAULTS,
 				agent_calls: AGENT_CALLS_DEFAULTS,
+				slot_checks: { render: true, renders_per_day: 50, vision: false },
 			},
 		});
 	});
@@ -189,6 +190,7 @@ describe("the project's settings", () => {
 			agent_writes: AGENT_WRITES_DEFAULTS,
 			guardrails: GUARDRAIL_DEFAULTS,
 			agent_calls: AGENT_CALLS_DEFAULTS,
+			slot_checks: { render: true, renders_per_day: 50, vision: false },
 		});
 		const cleaning = [{ regex: "\\/user\\/\\d+", alias: "/user/:id" }];
 		await call("PATCH", "/v0/project/settings", { path_cleaning_filters: cleaning });
@@ -217,6 +219,7 @@ describe("the project's settings", () => {
 			agent_writes: AGENT_WRITES_DEFAULTS,
 			guardrails: GUARDRAIL_DEFAULTS,
 			agent_calls: AGENT_CALLS_DEFAULTS,
+			slot_checks: { render: true, renders_per_day: 50, vision: false },
 		});
 		await call("PATCH", "/v0/project/settings", { test_account_filters: [] });
 		expect((await call("GET", "/v0/project/settings")).body).toMatchObject({

@@ -546,8 +546,9 @@ export const SHARE_REVIEW: Refused = {
  * variants an agent generated, refused so it is asked of a person as a
  * change request where approvals are on, with its evidence (`approvals.ts`).
  * Null where nothing holds it: full access, a launch of no generated variant,
- * or a project that lets agents launch what they generate. Nothing calls it
- * yet: slots (B1 to B3) are not built.
+ * or a project that lets agents launch what they generate. A slot
+ * experiment's launch by a limited credential calls it (`agentwrites.ts`),
+ * its variants' props being an agent's (B3).
  */
 export function generatedLaunch(
 	settings: AgentWritesSettings,

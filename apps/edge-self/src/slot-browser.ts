@@ -1,0 +1,134 @@
+/**
+ * What a proposed slot variant's gates are given in this deployment (API.md
+ * §5.52, the internal plan's B3): Cloudflare's Browser Run through the
+ * `BROWSER` binding and `@cloudflare/puppeteer`, the `SCREENSHOTS` bucket
+ * under `slots/<project>/`, and axe-core's own source to inject into each
+ * page. Each is optional: the gates warn where one is missing.
+ *
+ * One browser session a proposal, closed once its pages are measured (a
+ * minute's idle at most, Browser Run's default), held by the session's own
+ * guardrails to the project's hosts and common CDNs, and its pages to the
+ * gates' `allows`: no navigation off the project's hosts, nothing but `GET`
+ * and `HEAD`, so no analytics leave a rendered page.
+ */
+
+import { type BrowserWorker, launch } from "@cloudflare/puppeteer";
+import type {
+	LoadGiven,
+	RenderPage,
+	RenderSession,
+	ScreenshotStore,
+	SlotBrowser,
+	SlotGateOptions,
+} from "@plovent/api";
+
+/** The page's hosts a session may reach: Browser Run takes 50 at most, beside its CDN preset. */
+const MOST_HOSTS = 48;
+
+/** A page in Browser Run, as the gates drive one. */
+type PuppeteerPage = Awaited<ReturnType<Awaited<ReturnType<typeof launch>>["newPage"]>>;
+
+/** One puppeteer page as the gates' `RenderPage`. */
+export function renderPage(page: PuppeteerPage): RenderPage {
+	return {
+		async load(url: string, given: LoadGiven) {
+			await page.setViewport({
+				width: given.viewport.width,
+				height: given.viewport.height,
+				deviceScaleFactor: 1,
+				isMobile: given.viewport.mobile,
+				hasTouch: given.viewport.mobile,
+			});
+			await page.setUserAgent(given.agent);
+			await page.setCookie({
+				name: given.cookie.name,
+				value: given.cookie.value,
+				url: new URL(url).origin,
+				httpOnly: true,
+				secure: true,
+			});
+			await page.setRequestInterception(true);
+			page.on("request", (request) => {
+				if (request.isInterceptResolutionHandled()) return;
+				const navigation = request.isNavigationRequest() && request.frame() === page.mainFrame();
+				if (given.allows({ url: request.url(), method: request.method(), navigation })) {
+					void request.continue();
+				} else {
+					void request.abort("blockedbyclient");
+				}
+			});
+			const response = await page.goto(url, { waitUntil: "load", timeout: given.timeoutMs });
+			return {
+				status: response?.status() ?? null,
+				serverTiming: response?.headers()["server-timing"] ?? null,
+			};
+		},
+		evaluate: (script: string) => page.evaluate(script),
+		async screenshot(clip) {
+			const shot = await page.screenshot({ type: "png", ...(clip ? { clip } : {}) });
+			return shot instanceof Uint8Array ? shot : new Uint8Array(shot as ArrayBuffer);
+		},
+		close: () => page.close(),
+	};
+}
+
+/** Browser Run, through the deployment's `BROWSER` binding. */
+export function browserRun(binding: BrowserWorker): SlotBrowser {
+	return {
+		async open({ hosts }): Promise<RenderSession> {
+			const browser = await launch(binding, {
+				keep_alive: 60_000,
+				guardrails: {
+					allowedDomains: hosts.slice(0, MOST_HOSTS),
+					allowedDomainSets: ["common-cdns"],
+				},
+			});
+			return {
+				page: async () => renderPage(await browser.newPage()),
+				close: () => browser.close(),
+			};
+		},
+	};
+}
+
+/** The `SCREENSHOTS` bucket, as the gates keep screenshots in it: by their SHA-256, never twice. */
+export function bucketScreenshots(bucket: R2Bucket): ScreenshotStore {
+	return {
+		async put(key, bytes, contentType) {
+			if (await bucket.head(key)) return;
+			await bucket.put(key, bytes, { httpMetadata: { contentType } });
+		},
+		async get(key) {
+			const object = await bucket.get(key);
+			return object
+				? {
+						body: object.body,
+						contentType: object.httpMetadata?.contentType ?? "image/png",
+					}
+				: null;
+		},
+	};
+}
+
+/**
+ * axe-core's own minified file, as text (wrangler's `Text` rule for it), read
+ * once an isolate first renders. Never run here: axe needs a page's
+ * `window`, so it is evaluated only in the page.
+ */
+let axeSource: Promise<string> | null = null;
+const axe = () => {
+	axeSource ??= import("axe-core/axe.min.js").then((module) => module.default);
+	return axeSource;
+};
+
+/** What the gates are given from this deployment's bindings; nothing where neither is bound. */
+export function slotGatesOf(env: {
+	BROWSER?: BrowserWorker;
+	SCREENSHOTS?: R2Bucket;
+}): SlotGateOptions | undefined {
+	if (!env.BROWSER && !env.SCREENSHOTS) return undefined;
+	return {
+		...(env.BROWSER ? { browser: browserRun(env.BROWSER), axe } : {}),
+		...(env.SCREENSHOTS ? { screenshots: bucketScreenshots(env.SCREENSHOTS) } : {}),
+	};
+}

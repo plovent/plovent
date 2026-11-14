@@ -119,12 +119,43 @@ export const Slot = v.object({
 			value: describe(Json, "`{slot, v, schema, props, assets, brand, checks}`"),
 			spec_hash: describe(v.string(), "`$slot_spec_hash`: SHA-256 of the value as canonical JSON"),
 			renders: describe(v.boolean(), "Whether it renders with the slot as deployed"),
+			checks: describe(
+				v.nullable(
+					v.object({
+						id: v.string(),
+						status: v.nullable(v.picklist(["pass", "warn", "fail"])),
+						current: v.boolean(),
+					}),
+				),
+				"Its proposal's checks (§5.52): their worst status, and whether its props are still the ones checked; null where it was not proposed",
+			),
 			migrated: v.optional(v.boolean()),
 			reason: v.optional(v.string()),
 		}),
 	),
 	catalogue: v.nullable(CatalogueSummary),
-	brand: describe(v.null(), "The brand pack's, once built (B4)"),
+	brand: describe(
+		v.nullable(
+			v.object({
+				hash: describe(v.string(), "The current pack's: a variant made now is stamped with it"),
+				name: v.string(),
+				uploaded_at: v.string(),
+				enums: describe(
+					v.record(v.string(), v.array(v.string())),
+					"Its tokens by type: a colour prop names one",
+				),
+				voice: v.object({
+					summary: v.nullable(v.string()),
+					samples: describe(v.array(v.string()), "Real copy for this slot"),
+					do: v.array(v.string()),
+					dont: v.array(v.string()),
+					banned: v.array(v.string()),
+					max_grade: v.nullable(v.number()),
+				}),
+			}),
+		),
+		"The project's current brand pack, as this slot's copy reads it (§5.53); null for none. The whole pack is `GET /v0/brand`",
+	),
 	evidence: describe(v.null(), "The evidence pack's, once built (D1)"),
 });
 

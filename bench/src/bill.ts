@@ -3,7 +3,9 @@
  * works one out: each meter's use past its free allowance at its list price,
  * rounded up to a whole billing unit first where the product's pricing page
  * says it bills so — R2's storage and operations, and Durable Objects'
- * requests (`roundsUp` in `PRICING`) — or where Cloudflare's invoice does:
+ * requests (`roundsUp` in `PRICING`) — or to the nearest one where it says
+ * so — Browser Run's month of browser time, to the nearest hour, before its
+ * allowance (`roundsTotalTo`) — or where Cloudflare's invoice does:
  * Workers requests and CPU, and Queues' operations, each a whole million past
  * the allowance on invoice IN-86595395 (October 2026). The others bill what
  * was used.
@@ -25,6 +27,8 @@ export interface Meter {
 	price: number;
 	/** Use past the allowance rounded up to a whole `unit` before the price applies. */
 	roundsUp: boolean;
+	/** The month's whole use rounded to the nearest multiple of this, half up, before the allowance. */
+	roundsTotalTo?: number;
 }
 
 const {
@@ -37,6 +41,7 @@ const {
 	workflows,
 	containers,
 	observability,
+	browserRun,
 } = PRICING;
 
 /** Every meter a month here uses, each in the measure it is metered in. */
@@ -201,6 +206,25 @@ export const METERS = {
 		price: containers.perVcpuSecond.value,
 		roundsUp: false,
 	},
+	// Browser Run (a proposed slot variant's gates, API.md §5.52): its browser
+	// time in seconds, the month's total rounded to the nearest hour (1,800 s
+	// or more up) and then past the allowance; and its concurrent browsers,
+	// each day's peak averaged over the month, billed as used.
+	browserSeconds: {
+		line: "Browser Run",
+		included: browserRun.includedHoursPerMonth.value * 3600,
+		unit: 3600,
+		price: browserRun.perBrowserHour.value,
+		roundsUp: false,
+		roundsTotalTo: 3600,
+	},
+	browserConcurrency: {
+		line: "Browser Run",
+		included: browserRun.includedConcurrentBrowsers.value,
+		unit: 1,
+		price: browserRun.perExtraConcurrentBrowser.value,
+		roundsUp: false,
+	},
 } as const satisfies Record<string, Meter>;
 
 /** What a month used of each meter. */
@@ -232,8 +256,11 @@ export function bill(use: Use): Map<string, number> {
 	const lines = new Map<string, number>();
 	for (const [name, used] of entries(use)) {
 		const meter: Meter = METERS[name];
+		const whole = meter.roundsTotalTo
+			? Math.floor(used / meter.roundsTotalTo + 0.5) * meter.roundsTotalTo
+			: used;
 		const usd =
-			(billable(used, meter.included, meter.unit, meter.roundsUp) / meter.unit) * meter.price;
+			(billable(whole, meter.included, meter.unit, meter.roundsUp) / meter.unit) * meter.price;
 		lines.set(meter.line, (lines.get(meter.line) ?? 0) + usd);
 	}
 	return lines;
@@ -247,4 +274,36 @@ export function atListPrice(use: Use): number {
 		usd += (used / meter.unit) * meter.price;
 	}
 	return usd;
+}
+
+/**
+ * A proposed slot variant's gates (API.md §5.52): one Browser Run session
+ * loading the page four times (control and variant at desktop and mobile),
+ * each load, a second's settling, axe and two screenshots about five
+ * seconds, and the session's start about five more; three loads fewer
+ * seconds where the control's renders, kept six hours, are reused. Modelled
+ * from the gates' own limits and a local Chromium's timings, not measured on
+ * Browser Run.
+ */
+export const PROPOSAL_BROWSER_SECONDS = { cold: 25, controlReused: 15 } as const;
+
+/** Screenshots a proposal keeps, about 200 KB each: the viewport and the slot, each arm at each viewport. */
+const PROPOSAL_SHOTS = 8;
+const SHOT_GB = 0.0002;
+
+/**
+ * What `proposals` gated proposals use in a month, `reused` of them with the
+ * control's renders kept: browser seconds, one browser at a time (each day's
+ * peak 1), and the screenshots written (a head and a put each) and kept.
+ */
+export function proposalUse(proposals: number, reused = 0): Use {
+	const cold = proposals - reused;
+	return {
+		browserSeconds:
+			cold * PROPOSAL_BROWSER_SECONDS.cold + reused * PROPOSAL_BROWSER_SECONDS.controlReused,
+		browserConcurrency: proposals > 0 ? 1 : 0,
+		classA: cold * PROPOSAL_SHOTS + reused * (PROPOSAL_SHOTS / 2),
+		classB: cold * PROPOSAL_SHOTS + reused * (PROPOSAL_SHOTS / 2),
+		storedGbMonths: (cold * PROPOSAL_SHOTS + reused * (PROPOSAL_SHOTS / 2)) * SHOT_GB,
+	};
 }

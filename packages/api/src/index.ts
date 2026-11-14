@@ -42,6 +42,17 @@ export {
 } from "./agents.ts";
 export { INTENT_HEADER, LINKS_HEADER, type Via } from "./agentwrites.ts";
 export { changeLink } from "./changelink.ts";
+export {
+	type LoadGiven,
+	type Loaded,
+	type PageRequest,
+	type RenderPage,
+	type RenderSession,
+	type ScreenshotStore,
+	type SlotBrowser,
+	type SlotGateOptions,
+	type VisionCheck,
+} from "./slotgates.ts";
 export { ApiError, type ErrorBody, type ErrorType } from "./errors.ts";
 export { cacheApiEndpointCache, type EndpointCache, memoryEndpointCache } from "./endpoints.ts";
 export {

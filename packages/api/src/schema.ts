@@ -6446,7 +6446,42 @@ const SettingsFields = {
 			"What is recorded of agents' calls, and when a failing tool is told (API.md §5.48). Full access sets it",
 		),
 	),
+	slot_checks: v.pipe(
+		v.object({
+			render: v.pipe(
+				v.boolean(),
+				v.description(
+					"Whether a proposed slot variant's page is rendered with Browser Run, against the control: on unless set",
+				),
+			),
+			renders_per_day: v.pipe(
+				v.number(),
+				v.description(
+					"Proposals rendered in any 24 hours at most, each up to four page loads: 50 unless set",
+				),
+			),
+			vision: v.pipe(
+				v.boolean(),
+				v.description(
+					"Whether a vision model looks at a proposal's screenshots, where the deployment has one: off unless set",
+				),
+			),
+		}),
+		v.description(
+			"A proposed slot variant's gates (API.md §5.52): its rendering, how many a day, and the vision check. Full access sets them",
+		),
+	),
 };
+
+/** A change to a proposed slot variant's gates: each setting sent replaces the one kept. */
+export const SlotChecksChange = v.pipe(
+	v.strictObject({
+		render: v.optional(v.boolean()),
+		renders_per_day: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(1_000))),
+		vision: v.optional(v.boolean()),
+	}),
+	v.description("A proposed slot variant's gates, to change; those not sent are kept"),
+);
 
 /** A change to what is recorded of agents' calls: each setting sent replaces the one kept. */
 export const AgentCallsChange = v.pipe(
@@ -6766,9 +6801,10 @@ export const ProjectSettingsRequest = v.pipe(
 		agent_writes: v.optional(AgentWritesChange),
 		guardrails: v.optional(GuardrailsChange),
 		agent_calls: v.optional(AgentCallsChange),
+		slot_checks: v.optional(SlotChecksChange),
 	}),
 	v.description(
-		"The settings to change, each whole but `agent_writes`, `guardrails` and `agent_calls`, whose settings each replace their own; those not sent are kept",
+		"The settings to change, each whole but `agent_writes`, `guardrails`, `agent_calls` and `slot_checks`, whose settings each replace their own; those not sent are kept",
 	),
 );
 

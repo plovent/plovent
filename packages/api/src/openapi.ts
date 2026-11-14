@@ -11,6 +11,7 @@
 import { toJsonSchemaDefs } from "@valibot/to-json-schema";
 import { type Needs, OPERATIONS, type OperationId } from "./operations.ts";
 import * as alertSchema from "./alertschema.ts";
+import * as proposalSchema from "./proposalschema.ts";
 import * as endpointSchema from "./endpointschema.ts";
 import { CloudflareConnectionSet } from "./cloudflareissues.ts";
 import { DiagnosisConfigChange } from "./issuediagnosis.ts";
@@ -29,6 +30,8 @@ import * as slotSchema from "./slotschema.ts";
 import * as brandSchema from "./brandschema.ts";
 
 const COMPONENTS = {
+	// A slot variant proposed, and its checks (§5.52).
+	...proposalSchema.COMPONENTS,
 	Instant: schema.Instant,
 	Window: schema.Window,
 	PropertyFilterInput: schema.PropertyFilterInput,
@@ -572,6 +575,8 @@ const failures = (...statuses: number[]) =>
 
 /** What each operation does, takes and answers: what the table does not say. */
 const DOCS: Record<OperationId, Record<string, unknown>> = {
+	// A slot variant proposed and gated, and the screenshots its gates keep (§5.52).
+	...proposalSchema.proposalDocs({ answer, body, failures, key: KEY }),
 	project: {
 		summary: "What this deployment has: project, features, limits, and the token's own scopes",
 		responses: { "200": answer("The deployment", "Root"), ...failures(401, 404) },

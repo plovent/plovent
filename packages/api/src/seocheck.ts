@@ -832,7 +832,7 @@ type Ask = (question: WholeQuestion) => Promise<unknown>;
 const windowFrom = (now: number) => ({ from: new Date(now - DAYS_READ * DAY_MS).toISOString() });
 
 /** The hosts the project's page views were on these 30 days: each with 1% of them at least, 20 at most. */
-async function hostsOf(ask: Ask, now: number): Promise<Set<string>> {
+export async function hostsOf(ask: Ask, now: number): Promise<Set<string>> {
 	const answer = await ask(
 		readQuestion({
 			kind: "trend",

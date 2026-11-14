@@ -92,6 +92,7 @@ import { booleanParam, pageParams, wholeParam } from "./savedinsights.ts";
 import type { ExperimentQuestion } from "./schema.ts";
 import { settingsOf } from "./settings.ts";
 import { checkSlotFree, slotOfExperiment, slotVariants } from "./slots.ts";
+import { checkSlotLaunch } from "./slotlaunch.ts";
 import { iso } from "./time.ts";
 
 type Json = Record<string, unknown>;
@@ -135,6 +136,8 @@ export interface ExperimentsAsked {
 	eligible?(question: WholeQuestion): Promise<EligibleAnswer>;
 	/** Whether the caller may read events (`query:read`), as a create's or a launch's estimate does. */
 	queries?: boolean;
+	/** Whether the caller is a limited credential: a slot experiment's launch reads its checks for one (§5.52). */
+	limited?: boolean;
 }
 
 /** A deployment's `EXPERIMENT_POINTS` Workflow, as the API starts a backfill on it. */
@@ -905,6 +908,8 @@ async function plainAction(a: ExperimentsAsked, change: Lifecycle, what: string)
  */
 export async function launchExperiment(a: ExperimentsAsked): Promise<Response> {
 	const { expected_version, dry_run } = await lifecycleBody(a, ExperimentLaunchRequest, "a launch");
+	// A slot variant whose checks failed never goes live; one unchecked, not by a limited credential (§5.52).
+	await checkSlotLaunch(a.store, idOf(a.id, noExperiment), a.limited === true);
 	const said: Said = async (id) => {
 		const read = await a.store.experiments({ op: "get", id });
 		const estimate = read ? await estimateSaid(a, read) : { error: noExperiment(a.id).body };

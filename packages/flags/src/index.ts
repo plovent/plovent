@@ -411,6 +411,18 @@ export {
 	type Settled,
 } from "./changerequests.ts";
 export {
+	CONTROL_RENDER_MS,
+	type ControlRender,
+	memorySlotChecks,
+	SLOT_CHECKS_KEPT_MS,
+	type SlotCheck,
+	type SlotChecksAnswer,
+	type SlotChecksOp,
+	type SlotChecksRecord,
+	sqlSlotChecks,
+	worstStatus,
+} from "./slotchecks.ts";
+export {
 	answerLocally,
 	type LocalAnswer,
 	type LocalFeed,

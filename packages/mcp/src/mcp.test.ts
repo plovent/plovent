@@ -607,6 +607,7 @@ describe("what the server may answer from", () => {
 			"estimate_experiment",
 			"slots",
 			"get_brand",
+			"propose_variant",
 			"check_experiment_seo",
 			"saved_experiment_timeseries",
 			"experiment_saved_metrics",
@@ -829,8 +830,9 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		// alone, the flag and experiment writes, their record, change requests and reach among them (§5.45),
 		// agents' own record (§5.48), what an agent writes for the next one: definitions and
 		// skills (§4.6, §5.44), a variant's preview link (§5.46), an experiment's check for
-		// search engines (§5.39), the site's slot catalogue (§5.52) and its brand pack (§5.53).
-		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(116);
+		// search engines (§5.39), the site's slot catalogue (§5.52), its brand pack (§5.53), and a
+		// slot variant proposed and gated (§5.52).
+		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(117);
 	});
 
 	it("offers a parked product's tools where the deployment names it, or names none", async () => {
@@ -1898,13 +1900,15 @@ describe("event and property definitions (API.md §4.6)", () => {
 		// experiment writes the agent policy holds (API.md §9, §5.45); the monthly budget, which it
 		// lowers and asks a person to raise (§3.10); an issue's AI diagnosis asked again (§5.22);
 		// a gap an agent reports (§5.48); a preview link, recorded though it changes nothing
-		// (§5.46); and a comment on a change request, which decides nothing (§5.45). No other: no
-		// delete of a definition, nor archive of a skill.
+		// (§5.46); a comment on a change request, which decides nothing (§5.45); and a slot variant
+		// proposed to its draft, gated (§5.52). No other: no delete of a definition, nor archive of
+		// a skill.
 		expect(TOOLS.filter((tool) => tool.writes).map((tool) => tool.name)).toEqual([
 			"create_skill",
 			"publish_skill",
 			"describe_event",
 			"describe_property",
+			"propose_variant",
 			"create_alert",
 			"update_alert",
 			"delete_alert",

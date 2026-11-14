@@ -36,6 +36,8 @@
     "valibot": "catalog:"
   },
   "devDependencies": {
+    "axe-core": "catalog:",
+    "playwright": "catalog:",
     "yaml": "catalog:"
   }
 }

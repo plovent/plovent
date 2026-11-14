@@ -69,6 +69,9 @@ const MISSING = "never_sent";
 const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0": "describes the deployment",
 	"/v0/openapi.json": "the contract itself",
+	"/v0/slots/{key}/proposals":
+		"a slot variant proposed and gated (§5.52): writes its draft, reads no event",
+	"/v0/slots/screenshots/{name}": "a screenshot a slot variant's gates kept (§5.52): R2",
 	"/v0/events": "event names: reads no property",
 	"/v0/events/{name}":
 		"one event as /v0/events lists it, and what people wrote about it (§4.6): reads no property",

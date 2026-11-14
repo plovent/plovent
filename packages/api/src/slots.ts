@@ -28,6 +28,7 @@ import {
 	readCatalogue,
 	ruleOf,
 	slotConfigProblems,
+	type SlotChecksRecord,
 	slotEntry,
 	type SlotEntry,
 	slotValueOf,
@@ -37,6 +38,7 @@ import {
 	type StoredExperiment,
 } from "@plovent/flags";
 import { ingestionWarning } from "@plovent/schema";
+import { currentBrandHash, slotBrand } from "./brand.ts";
 import { ApiError, conflict, invalid, json, notConfigured, notFound } from "./errors.ts";
 import { iso } from "./time.ts";
 
@@ -146,6 +148,8 @@ export async function slotVariants(
 		);
 	}
 	const problems: ConfigProblem[] = [];
+	// A variant made with no brand pack's hash is stamped with the current one's (B4).
+	const current = await currentBrandHash(store);
 	const made = variants.map((variant, i) => {
 		const { props, assets, brand, checks, ...share } = variant;
 		const key =
@@ -170,7 +174,7 @@ export async function slotVariants(
 			});
 			return share;
 		}
-		const value = slotValueOf(entry, { props, assets, brand, checks });
+		const value = slotValueOf(entry, { props, assets, brand: brand ?? current, checks });
 		problems.push(...slotValueProblems(value, slot, entry, `variants[${i}]`, false));
 		return { ...share, value };
 	});
@@ -316,8 +320,9 @@ export async function listSlots(store: FlagStore): Promise<Response> {
 /**
  * `GET /v0/slots/{key}`: one slot as deployed, its schema whole, and its
  * variants not ended, each with its value, spec hash and whether it renders
- * with the slot as deployed. `brand` and `evidence` are filled by the brand
- * pack and the evidence pack once built (B4, D1).
+ * with the slot as deployed, and its proposal's checks (B3); `brand` is the
+ * project's current brand pack as the slot's copy reads it (B4), `evidence`
+ * the evidence pack once built (D1).
  */
 export async function slotAt(store: FlagStore, key: string): Promise<Response> {
 	const catalogue = await deployedCatalogue(store);
@@ -325,6 +330,25 @@ export async function slotAt(store: FlagStore, key: string): Promise<Response> {
 	if (!entry) throw notFound(`the deployed catalogue has no slot \`${key}\``);
 	const { live, experiments, flags } = await liveBySlot(store);
 	const byId = new Map(experiments.map((one) => [one.id, one]));
+	// Each proposed variant's checks (B3), as `POST /v0/slots/{key}/proposals` kept them.
+	const checksOf = async (value: unknown) => {
+		const id = (value as Json | null)?.checks;
+		if (typeof id !== "string" || !store.slotChecks) return null;
+		const record = (await store.slotChecks({ op: "get", id })) as SlotChecksRecord | null;
+		if (!record) return { id, status: null, current: false };
+		const props = (value as Json).props;
+		return { id, status: record.status, current: record.props_hash === specHash(props) };
+	};
+	const checks = new Map(
+		await Promise.all(
+			live
+				.filter((one) => one.slot === key)
+				.map(
+					async (one) =>
+						[`${one.experiment_id}:${one.variant}`, await checksOf(one.value)] as const,
+				),
+		),
+	);
 	const variants = live
 		.filter((one) => one.slot === key)
 		.map((one) => {
@@ -340,6 +364,7 @@ export async function slotAt(store: FlagStore, key: string): Promise<Response> {
 				value: one.value,
 				spec_hash: specHash(one.value),
 				renders: compatible.ok,
+				checks: checks.get(`${one.experiment_id}:${one.variant}`) ?? null,
 				...(compatible.ok
 					? compatible.migrated
 						? { migrated: true }
@@ -354,7 +379,7 @@ export async function slotAt(store: FlagStore, key: string): Promise<Response> {
 		control: { value: controlValue(key), spec_hash: specHash(controlValue(key)), props: null },
 		variants,
 		catalogue: catalogue ? catalogueSummary(catalogue) : null,
-		brand: null,
+		brand: await slotBrand(store, key),
 		evidence: null,
 	});
 }

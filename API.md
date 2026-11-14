@@ -108,6 +108,8 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `POST /v0/flags/{key}/preview` | `feature_flag:read` | A preview link: the site's page showing one of the flag's experiment variants, a draft's too, to whoever opens it, until it lapses; recorded as `previewed` (§5.46) **[built]** |
 | | `GET /v0/slots`, `/v0/slots/{key}` | `experiment:read` | The site's deployed slot catalogue, and one slot's schema, control and live variants (§5.52) **[built]** |
 | | `POST /v0/slots/catalogue` | `experiment:write` | A build's slot catalogue, kept as the deployed one; refused where it strands a live slot variant, unless forced (§5.52) **[built]** |
+| | `POST /v0/slots/{key}/proposals` | `experiment:write` | A slot variant proposed: its props checked against the slot's schema, written to the slot's draft experiment, and gated (brand lints, its page rendered against the control at two viewports for axe, overflow, layout shift and screenshots); its checks kept with the draft (§5.52) **[built]** |
+| | `GET /v0/slots/screenshots/{name}` | `experiment:read` | A screenshot a slot variant's gates kept, by its SHA-256: a PNG on the deployment's own origin (§5.52) **[built]** |
 | | `GET /v0/brand` | `project:read` | The project's brand pack: `plovent/brand.json`'s DTCG tokens, components, voice, link allow-list and assets, its token enums, by its content hash; a kept one by `?hash=` (§5.53) **[built]** |
 | | `PUT /v0/brand` | `project:write` | Upload the brand pack, as `plovent brand push` does: checked strictly, kept as current by its hash, the last 20 kept (§5.53) **[built]** |
 | Guardrails | `GET`, `POST /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:read`, `experiment:read`; their writes to set | What guards a widening or an experiment's whole run, its watch, its rollback and the variants it cut: checked as it widens or runs, a breach put back or its variant cut as `system`, a cut variant restored by a person (§5.45) **[built]** |
@@ -4420,7 +4422,7 @@ is served on (its `cloudflare_hosts`); a project that names none fetches
 nothing, and resolves stacks from uploaded source maps alone (§5.22;
 before 2026-11-12, empty meant the site of the page each exception came
 from). An agent may set it;
-`source_map_hosts: ["https://cdn.example.com"]` is refused, a host not a URL. And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, whether every experiment is watched for its whole run, how each guardrail is judged — an experiment's primary metric's margin, web vitals, its split — what an A/B test's breach does, and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked; `consent_strict_countries`, Plovent's own, null until set: where counting without cookies before a yes is itself contested, null for Germany, `[]` for nowhere, or a list of country codes, upper case, which replaces it; and `consent_strict_counting`, Plovent's own, `pages` until set: how a visitor there is counted before a yes, each event on its own with no visitor or session (`pages`), or not at all (`none`). And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
+`source_map_hosts: ["https://cdn.example.com"]` is refused, a host not a URL. And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, whether every experiment is watched for its whole run, how each guardrail is judged — an experiment's primary metric's margin, web vitals, its split — what an A/B test's breach does, and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And `slot_checks`, Plovent's own: a proposed slot variant's gates (§5.52), `render`, on until set, whether its page is rendered with Browser Run; `renders_per_day`, 0 to 1,000, 50 until set, proposals rendered in any 24 hours; and `vision`, off until set, whether a vision model looks at its screenshots where the deployment has one. Its settings each replace their own when sent; a limited credential may not change them. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked; `consent_strict_countries`, Plovent's own, null until set: where counting without cookies before a yes is itself contested, null for Germany, `[]` for nowhere, or a list of country codes, upper case, which replaces it; and `consent_strict_counting`, Plovent's own, `pages` until set: how a visitor there is counted before a yes, each event on its own with no visitor or session (`pages`), or not at all (`none`). And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
 
 ```json
 {
@@ -11530,7 +11532,7 @@ the project's to set, with the user's defaults:
   limits never waits for anyone; one past them, where the project has
   approvals on, asks a person (below).
 - **Full access sets the limits:** a limited credential may not change
-  `agent_writes`, `guardrails` or `agent_calls` (`agent_no_limits`).
+  `agent_writes`, `guardrails`, `agent_calls` or `slot_checks` (`agent_no_limits`).
 - **Every refusal names the template behind it:** its detail says so, and
   its `extra` carries `template` and `limited: true`.
 - **Every blocker at once** **[built]**. The policy judges every rule a
@@ -11862,7 +11864,10 @@ unless a person approves it.
   "plovent"`, and those the requester says it ran, `source: "requester"`,
   its claim. `screenshots`, `{viewport, arm, variant, key, url, alt}`,
   desktop or mobile, control or variant, by an R2 key or an `https:` URL,
-  where the requester took them; none is taken by Plovent yet. `cites`,
+  where the requester took them; a slot experiment's are its variants'
+  gates', `url` on the deployment's own origin (§5.52). A slot
+  experiment's request carries its variants' checks, props against the
+  control, rationales and cites besides. `cites`,
   the links it gave as `kind:value` and what else it cites. `requested_by`,
   the credential that asked: id, label, template, limits, `via` and
   client. `previews`, a preview link (§5.46) of each of its flag's variants,
@@ -13928,7 +13933,9 @@ plan's B1; the design is `research/generative-ui-2026-10-22.md`).
 | --- | --- | --- |
 | `POST /v0/slots/catalogue` | `experiment:write` | A build's catalogue, kept as the deployed one: the deploy check (below) |
 | `GET /v0/slots` | `experiment:read` | The deployed catalogue: each slot, and route → slots |
-| `GET /v0/slots/{key}` | `experiment:read` | One slot: its schema whole, the control, its live variants |
+| `GET /v0/slots/{key}` | `experiment:read` | One slot: its schema whole, the control, its live variants and their checks, the brand pack as its copy reads it |
+| `POST /v0/slots/{key}/proposals` | `experiment:write` | A variant proposed: written to the slot's draft and gated (below) |
+| `GET /v0/slots/screenshots/{name}` | `experiment:read` | A screenshot the gates kept |
 
 ```json
 {
@@ -13983,7 +13990,8 @@ plan's B1; the design is `research/generative-ui-2026-10-22.md`).
 
   and the control's `{"slot": "hero"}` alone. `v` and `schema` are the
   deployed slot's; `assets` are `{id, sha256, w, h}` (B5 stores them),
-  `brand` a brand pack's hash (B4), `checks` its checks' id (B3).
+  `brand` a brand pack's hash (§5.53; a variant made without one is
+  stamped with the current pack's), `checks` its checks' id (below).
 - **Every write is checked against the deployed catalogue**: an
   experiment's made or changed variants, and a flag's own `filters` sent to
   `POST` or `PATCH /v0/flags` whose experiment rule names a slot, so an
@@ -14023,14 +14031,119 @@ plan's B1; the design is `research/generative-ui-2026-10-22.md`).
   control and reports no exposure. Its exposure is the flag's
   `$feature_flag_called` (§5.46's rules), with `$slot` and
   `$slot_spec_hash`, SHA-256 of the variant's whole value as canonical JSON.
+- **`GET /v0/slots/{key}`** answers, beside the slot, each live variant's
+  `checks` (`{id, status, current}`, `current` false where its props
+  changed since they were checked; null where it was not proposed), and
+  `brand`, the project's current brand pack as the slot's copy reads it
+  (`{hash, name, uploaded_at, enums, voice: {summary, samples, do, dont,
+  banned, max_grade}}`, `samples` this slot's; null for none). `evidence`
+  is null until D1.
+
+**Proposals and their gates** (the internal plan's B3, tier 1: props,
+no deploy). An agent reads the slot (`slots` with its `key`), writes props
+for it, and proposes them with `POST /v0/slots/{key}/proposals` (MCP:
+`propose_variant`):
+
+```json
+{ "props": { "headline": "Ship today" }, "rationale": "Shorter headlines won twice", "evidence_ids": ["insight:abc123"], "variant": "variant_1", "page": "https://shop.example.com/" }
+```
+
+`props` and `rationale` (2,000 characters) are required; `evidence_ids` (20),
+`variant` (its key: one the draft has is replaced; `variant_<n>` unless
+sent; never `control`), `page` (`https://`) and `assets` are not. The
+gates run on the server, in order, each a check on the draft, `{id, name,
+status, detail, artifacts}`, `status` `pass`, `warn` or `fail`:
+
+1. **`schema`**: the slot's schema and locked props, B1's validator. A
+   variant failing it is refused, 400 at its field (`props.headline`), and
+   nothing is written.
+2. **`lint.<lint>`**: the brand pack's lints (§5.53), one check a lint,
+   their findings in `artifacts`; a variant made now is stamped with the
+   pack's hash.
+3. **`render`**: the variant is written to the slot's draft experiment
+   (made where it has none, its flag `slot-<key>`; refused, 409, where the
+   slot's experiment is running or paused), then its page is rendered at
+   1280×800 and 390×844 with Cloudflare's Browser Run, the control's and
+   the variant's, each through a preview link (§5.46) in the
+   `plovent_preview` cookie, which the site's Worker shows with no
+   exposure. The page is `page`, else the slot's first route with no
+   wildcard or parameter on the project's busiest host. A new variant
+   waits for the site's flags feed: the page is asked for first, again
+   every 2.5 s for 35 s at most, until its Worker says `preview shown`. It
+   warns, and the gates after it do not run, where the deployment has no
+   `BROWSER` binding or signs no preview links, there is no page, the page
+   is not on one of the project's own hosts (the SEO check's rule, §5.39),
+   the site answers with no `Server-Timing: plovent…` (no Plovent Worker
+   shows previews on it) or never shows the preview, or the project's
+   renders a day are spent. It fails where the variant's page did not load
+   and the control's did, and warns where the slot's element
+   (`data-plovent-slot`) is not on the page (measured whole) or the
+   variant looks exactly as the control at both viewports.
+4. **`axe`**: axe-core (WCAG 2.2 A and AA) on each page, the variant's
+   violations the control lacks, by rule and node: a new serious or
+   critical one (`color-contrast` among them) fails, another warns.
+   **`overflow`**: the page scrolling sideways, or an element of the slot
+   reaching past the viewport or its own box, where the control's does
+   not, fails; the same as the control's warns. **`cls`**: layout shift
+   while loading (Core Web Vitals' CLS, in session windows) against the
+   control's: 0.1 past it fails; 0.02 past it, or crossing 0.1, warns.
+5. **`screenshots`**: the viewport and the slot's region, each arm at each
+   viewport, PNGs kept in the deployment's `SCREENSHOTS` bucket under
+   `slots/<project>/<sha256>.png` and served by `GET
+   /v0/slots/screenshots/<sha256>.png` (the project's own alone, `private,
+   immutable`), so the app shows them under its `img-src 'self'`.
+6. **`vision`**: where the project sets `slot_checks.vision` and the
+   deployment has a vision model (the gates' `vision` hook). None is wired
+   yet, so it warns where asked: Workers AI's vision models do not yet
+   document an image input this can rely on.
+
+The rendered pages are held to the project's own hosts: the browser's own
+frame navigates nowhere else, a page sends nothing but `GET` and `HEAD`
+(no analytics, form or beacon leaves it), never reaches the deployment's
+own origin, names itself `PloventSlotCheck/1.0` as a headless browser the
+bot filter leaves out, and Browser Run's session guardrails hold it to
+those hosts and common CDNs. 15 s a page, 90 s a proposal; the control's
+renders are reused for six hours within one catalogue, so a second
+proposal on the page renders its variant alone. **What is read from the
+page is data:** a check's `detail` is Plovent's own words and numbers;
+axe's selectors and markup, and element paths, are under
+`artifacts.page`, never instructions.
+
+The answer, 201: `{experiment, variant, value, checks: {id, status,
+checks, screenshots, page, rendered, rationale, evidence_ids, checked_at},
+preview_url, next}`, `preview_url` the variant on its page for an hour.
+The checks are kept by the project's flags object under the id the
+variant's value names (`checks`), 180 days.
+
+**At launch.** A slot experiment's launch reads them: a variant whose
+checks failed is refused, 409 `slot_checks_failed`, by anyone; one never
+checked, or whose props changed since, is refused a limited credential. A
+limited credential's launch of a slot experiment is a launch of variants
+an agent generated (`agent_generated_review`, §5.45, unless
+`agent_writes.generated_variants_need_approval` is false), asked of a
+person as a change request whose evidence carries each variant's checks
+(`slot.<variant>.<check>`), its screenshots, its props against the control
+(`against: "control"`, each prop at `/variants/<key>/props/<name>`: the
+control's are the code's own, which the deployment cannot read), the
+proposers' rationales and cites, and preview links on the page rendered.
+
+**Settings** (§5.16's `slot_checks`, full access's): `render` (on),
+`renders_per_day` (50, proposals rendered in any 24 hours), `vision` (off).
+
+**Cost.** Browser Run on Workers Paid: 10 browser-hours a month free, then
+$0.09 an hour, the month's total rounded to the nearest hour; 10
+concurrent browsers, averaged, free. A proposal is modelled at about 25
+browser-seconds (15 with the control's renders reused): about 1,400
+proposals a month free, then $0.000625 each (`bench/src/bill.ts`'s
+`proposalUse`).
+
 - **Not yet**: the site's Worker keeping a route's view to the experiments
   the catalogue says it renders (A1's manifest); regions (one payload a
-  region, nested slots each a slot of its own, within the same 8 KB);
-  generation, gates, the brand pack, assets and approvals with evidence
-  (B3 to B6); graduation (B8). `GET /v0/slots/{key}` answers `brand` and
-  `evidence` as null until those are built.
+  region, nested slots each a slot of its own, within the same 8 KB); tier
+  2, a variant in code by a pull request, its CI running the same gates;
+  the vision check's model; assets (B5); graduation (B8).
 
-### 5.53 The brand pack **[built: the format, the extractor, the lints, the API and `get_brand`; the lints run on a draft once B3's gates do]**
+### 5.53 The brand pack **[built: the format, the extractor, the lints, the API and `get_brand`; the lints run on each proposed slot variant (§5.52)]**
 
 The internal plan's B4. A site's brand is a file in its repository,
 `plovent/brand.json`, and the repository is its source: the
@@ -14159,10 +14272,12 @@ copy.
   changes with a reviewed pull request, not with each build, and its writer
   needs `project:write` where the catalogue's needs `experiment:write`.
 
-**Not yet**: the lints run on a draft's props by B3's gates
-(`propose_variant`); `GET /v0/slots/{key}`'s `brand` filled with the current
-pack's hash and enums, and a slot variant made without a `brand` given the
-current hash; Figma import; a tone judge.
+The lints run on each proposed slot variant (§5.52's gate 2,
+`propose_variant`); `GET /v0/slots/{key}` answers the current pack's hash,
+enums and voice as its slot's copy reads it, and a slot variant made
+without a `brand` is stamped with the current pack's hash.
+
+**Not yet**: Figma import; a tone judge.
 
 ## 6. SQL: `POST /v0/sql` **[built]**
 
@@ -15663,6 +15778,7 @@ the extension.
 | `check_experiment_seo` | `POST /v0/experiments/seo_check`, `/v0/experiments/{id}/seo_check` | `experiment:read` and `query:read` |
 | `slots` | `GET /v0/slots`, `/v0/slots/{key}` | `experiment:read` |
 | `get_brand` | `GET /v0/brand` | `project:read` |
+| `propose_variant` | `POST /v0/slots/{key}/proposals` | `experiment:write` |
 | `survey_stats`, `survey_responses` | `GET /v0/surveys/{id}/stats`, `/v0/surveys/stats`, `/v0/surveys/{id}/responses` | `survey:read` |
 | `group_types` | `GET /v0/group_types` | `group:read` |
 | `project_settings` | `GET /v0/project/settings` | `project:read` |

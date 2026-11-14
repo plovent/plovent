@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { atListPrice, bill, billable, together, type Use } from "./bill.ts";
+import {
+	atListPrice,
+	bill,
+	billable,
+	PROPOSAL_BROWSER_SECONDS,
+	proposalUse,
+	together,
+	type Use,
+} from "./bill.ts";
 
 const total = (use: Use) => [...bill(use).values()].reduce((a, b) => a + b, 0);
 
@@ -80,6 +88,36 @@ describe("bill", () => {
 		const used = 1e6 + 2e6 * ((0.1 + 0.2) / 0.3);
 		expect(used).toBeGreaterThan(3e6);
 		expect(billable(used, 1e6, 1e6, true)).toBe(2e6);
+	});
+});
+
+// Browser Run's pricing page, 2026-11-14: the month's seconds rounded to the nearest
+// hour (1,800 s or more up, 1,799 or fewer down), then 10 hours free and $0.09 an hour;
+// 10 concurrent browsers, each day's peak averaged, then $2 each.
+describe("Browser Run", () => {
+	it("rounds the month's browser time to the nearest hour before its allowance", () => {
+		// "One minute per day for 30 days is 30 minutes, which bills as one hour": within the 10.
+		expect(total({ browserSeconds: 30 * 60 })).toBe(0);
+		expect(total({ browserSeconds: 10 * 3600 + 1799 })).toBe(0);
+		expect(total({ browserSeconds: 10 * 3600 + 1800 })).toBeCloseTo(0.09, 6);
+		expect(total({ browserSeconds: 25 * 3600 + 1000 })).toBeCloseTo(15 * 0.09, 6);
+	});
+
+	it("bills concurrent browsers past 10, averaged, as used", () => {
+		// "450 browser-days divided by 30 days gives 15 browsers."
+		expect(total({ browserConcurrency: 450 / 30 })).toBeCloseTo(10, 6);
+		expect(total({ browserConcurrency: 3 })).toBe(0);
+	});
+
+	it("prices a proposal's gates: free within the allowance, a sixteenth of a cent past it", () => {
+		expect(
+			[...bill(proposalUse(1_000)).entries()].find(([line]) => line === "Browser Run")?.[1],
+		).toBe(0);
+		// 5,000 proposals: 125,000 s, 34.7 h, billed as 35, 25 past the 10.
+		expect(bill(proposalUse(5_000)).get("Browser Run")).toBeCloseTo(25 * 0.09, 6);
+		expect((PROPOSAL_BROWSER_SECONDS.cold / 3600) * 0.09).toBeCloseTo(0.000625, 9);
+		// The control's renders reused: fewer seconds.
+		expect(proposalUse(10, 10).browserSeconds).toBe(150);
 	});
 });
 

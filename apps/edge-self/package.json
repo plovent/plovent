@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@cloudflare/puppeteer": "catalog:",
     "@plovent/adapters": "workspace:*",
     "@plovent/api": "workspace:*",
     "@plovent/batch-exports": "workspace:*",
@@ -32,6 +33,7 @@
     "@plovent/sql": "workspace:*",
     "@plovent/warehouse": "workspace:*",
     "@plovent/wire-posthog": "workspace:*",
+    "axe-core": "catalog:",
     "jose": "catalog:"
   }
 }

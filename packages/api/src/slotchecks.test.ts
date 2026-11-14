@@ -1,0 +1,78 @@
+// A proposed slot variant's checks (API.md §5.52), held to one set of cases
+// twice: the project's FlagsDO, on Durable Object SQLite in workerd, and the
+// in-memory store the API's own tests stand on.
+
+import { env } from "cloudflare:workers";
+import {
+	CONTROL_RENDER_MS,
+	type FlagStore,
+	MemoryFlagStore,
+	objectFlagStore,
+	SLOT_CHECKS_KEPT_MS,
+	type SlotChecksRecord,
+} from "@plovent/flags";
+import { describe, expect, it } from "vitest";
+
+let projects = 0;
+
+const stores: [string, () => FlagStore][] = [
+	["FlagsDO", () => objectFlagStore(env.FLAGS, `checks${++projects}x${Math.random()}`)],
+	["MemoryFlagStore", () => new MemoryFlagStore()],
+];
+
+const record = (id: string, at: number, rendered: boolean): SlotChecksRecord => ({
+	id,
+	slot: "hero",
+	v: 1,
+	schema: "a".repeat(64),
+	props_hash: "b".repeat(64),
+	flag: "slot-hero",
+	experiment_id: 1,
+	variant: "variant_1",
+	page: "https://shop.example.com/",
+	status: "fail",
+	checks: [{ id: "overflow", name: "Horizontal overflow", status: "fail", detail: "wide" }],
+	screenshots: [],
+	rationale: "shorter",
+	evidence_ids: [],
+	rendered,
+	at,
+	by: "agent",
+});
+
+describe.each(stores)("%s", (_name, open) => {
+	it("keeps a variant's checks by their id, and counts the renders since an instant", async () => {
+		const store = open();
+		const ask = store.slotChecks?.bind(store);
+		if (!ask) throw new Error("no slot checks");
+		expect(await ask({ op: "get", id: "chk_1" })).toBeNull();
+		await ask({ op: "put", record: record("chk_1", 1_000, true) });
+		await ask({ op: "put", record: record("chk_2", 2_000, false) });
+		await ask({ op: "put", record: record("chk_3", 3_000, true) });
+		expect(await ask({ op: "get", id: "chk_1" })).toEqual(record("chk_1", 1_000, true));
+		expect(await ask({ op: "renders", since: 0 })).toBe(2);
+		expect(await ask({ op: "renders", since: 2_000 })).toBe(1);
+		// Kept 180 days: one put past that drops what is older.
+		await ask({ op: "put", record: record("chk_4", 3_000 + SLOT_CHECKS_KEPT_MS, false) });
+		expect(await ask({ op: "get", id: "chk_1" })).toBeNull();
+		expect(await ask({ op: "get", id: "chk_4" })).not.toBeNull();
+	});
+
+	it("reuses a control's render within its hours, never past them", async () => {
+		const store = open();
+		const ask = store.slotChecks?.bind(store);
+		if (!ask) throw new Error("no slot checks");
+		await ask({
+			op: "put_control",
+			render: { key: "1:hero:/:mobile", at: 10_000, doc: { cls: 0 } },
+		});
+		expect(await ask({ op: "control", key: "1:hero:/:mobile", since: 5_000 })).toEqual({
+			key: "1:hero:/:mobile",
+			at: 10_000,
+			doc: { cls: 0 },
+		});
+		expect(await ask({ op: "control", key: "1:hero:/:mobile", since: 10_001 })).toBeNull();
+		expect(await ask({ op: "control", key: "1:hero:/:desktop", since: 0 })).toBeNull();
+		expect(CONTROL_RENDER_MS).toBe(6 * 3_600_000);
+	});
+});

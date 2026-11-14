@@ -232,7 +232,11 @@ server's `check_experiment_seo` (API.md §5.39). A slot experiment's flag
 (API.md §5.52) returns objects, the slot's props: its experiment rule names
 the slot in its `metadata` (`{"slot": "hero"}`), and every write of its
 values, through the flags API too, is checked against the site's deployed
-slot catalogue; it evaluates as any experiment does.
+slot catalogue; it evaluates as any experiment does. A variant an agent
+proposes (`POST /v0/slots/{key}/proposals`) is gated before it can launch:
+its page rendered against the control for accessibility, overflow and
+layout shift, its checks kept with the draft, and a variant whose checks
+failed never launched.
 
 **Person properties** are the request's `person_properties`, and the person's
 stored ones when a flag reads a property the request did not send.

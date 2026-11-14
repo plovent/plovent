@@ -298,6 +298,16 @@
   // to this account.
   "ai": { "binding": "AI" },
 
+  // Browser Run (API.md §5.52): a proposed slot variant's page rendered at
+  // two viewports against its control, through preview links, for axe,
+  // overflow, layout shift and screenshots. Workers Paid: 10 browser-hours a
+  // month, then $0.09 an hour, 10 concurrent browsers averaged; a proposal
+  // takes about 25 browser-seconds (bench/src/bill.ts). Without it, a
+  // proposal's render gates are a warning. Its screenshots go to SCREENSHOTS.
+  "browser": { "binding": "BROWSER" },
+  // axe-core's own file, bundled as text and injected into each rendered page.
+  "rules": [{ "type": "Text", "globs": ["**/axe-core/axe.min.js"], "fallthrough": true }],
+
   // `pnpm dev` runs `wrangler dev --var SQL_LIMITS_STRICT:true`, which holds
   // every object's SQL to Cloudflare's documented limits where a local workerd
   // keeps looser ones (packages/schema/src/sql-strict.ts). Never set it in
@@ -364,6 +374,11 @@
     { "binding": "TABLES", "bucket_name": "plovent-test" },
     { "binding": "EXPORTS", "bucket_name": "plovent-test" },
     { "binding": "SYMBOL_SETS", "bucket_name": "plovent-test" },
+    // A proposed slot variant's screenshots (API.md §5.52), under
+    // `slots/<project>/<sha256>.png`, served through GET /v0/slots/screenshots.
+    // A lifecycle rule expiring the `slots/` prefix after 180 days keeps it
+    // as long as the checks that name them.
+    { "binding": "SCREENSHOTS", "bucket_name": "plovent-test" },
     // { "binding": "BACKUP", "bucket_name": "plovent-test-backup" },
   ],
 

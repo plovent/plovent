@@ -60,6 +60,8 @@ export interface ProjectOptions {
 	waitUntil?: ApiOptions["waitUntil"];
 	/** The deployment's key preview links' keys are derived from (§5.46). */
 	previewKey?: ApiOptions["previewKey"];
+	/** What a proposed slot variant's gates are given: a browser, a screenshot store (§5.52). */
+	slotGates?: ApiOptions["slotGates"];
 }
 
 /** A project over this SQL: its API, its library object's work, and its clock. */
@@ -94,6 +96,7 @@ export function libraryProject(sql: Sql, options: ProjectOptions = {}) {
 		...(options.people ? { people: options.people } : {}),
 		...(options.monthlyBudget !== undefined ? { monthlyBudget: options.monthlyBudget } : {}),
 		...(options.previewKey ? { previewKey: options.previewKey } : {}),
+		...(options.slotGates ? { slotGates: options.slotGates } : {}),
 	};
 	const call = async (
 		method: string,

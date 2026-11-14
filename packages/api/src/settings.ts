@@ -32,6 +32,7 @@ import { invalid } from "./errors.ts";
 import { checkFilters } from "./filters.ts";
 import { type AgentWritesSettings, agentWritesOf } from "./agentpolicy.ts";
 import { type ProjectSettingsRequest, Question } from "./schema.ts";
+import { type SlotCheckSettings, slotCheckSettingsOf } from "./slotgates.ts";
 import type { Clock } from "./time.ts";
 
 /** The project's settings, as a question reads them. */
@@ -107,6 +108,8 @@ export interface ProjectSettings {
 	guardrails: GuardrailSettings;
 	/** Whose REST requests are recorded as agents' calls, and when a failing tool is told (§5.48). */
 	agent_calls: AgentCallsSettings;
+	/** A proposed slot variant's gates: rendering, how many a day, the vision check (§5.52). */
+	slot_checks: SlotCheckSettings;
 }
 
 /** A page a recording starts or pauses on, by a regular expression. */
@@ -294,6 +297,7 @@ export function settingsOf(stored: Readonly<Record<string, unknown>>): ProjectSe
 		agent_writes: agentWritesOf(stored.agent_writes),
 		guardrails: guardrailSettingsOf(stored.guardrails),
 		agent_calls: agentCallsSettingsOf(stored.agent_calls),
+		slot_checks: slotCheckSettingsOf(stored.slot_checks),
 	};
 }
 
@@ -436,6 +440,9 @@ export function changedSettings(kept: ProjectSettings, change: Change): ProjectS
 		agent_calls: change.agent_calls
 			? agentCallsSettingsOf({ ...kept.agent_calls, ...change.agent_calls })
 			: kept.agent_calls,
+		slot_checks: change.slot_checks
+			? slotCheckSettingsOf({ ...kept.slot_checks, ...change.slot_checks })
+			: kept.slot_checks,
 	};
 }
 

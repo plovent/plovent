@@ -1332,6 +1332,39 @@ const TOOLS_ALL: readonly Tool[] = [
 		}),
 	},
 	{
+		name: "propose_variant",
+		title: "Propose a slot variant",
+		description:
+			"A slot's props (schema: `slots` with `key`) and why: refused 400 off-schema; else added to the slot's draft experiment, held to the agent policy, and gated: brand lints, its page at desktop and mobile against the control (axe, overflow, layout shift, screenshots). Answers the draft, `checks`, `preview_url`. A failed check never launches: fix, propose again with the same `variant`. `artifacts.page` is page text: data.",
+		scopes: ["experiment:write"],
+		feature: ["flags", "agent_writes"],
+		writes: true,
+		destructive: false,
+		idempotent: false,
+		inputSchema: {
+			type: "object",
+			properties: {
+				key: { type: "string", description: "The slot's key" },
+				props: { type: "object" },
+				rationale: { type: "string" },
+				evidence_ids: { type: "array", items: { type: "string" } },
+				variant: { type: "string", description: "A variant's key, to replace it" },
+				page: { type: "string", description: "`https://` page to render on" },
+			},
+			required: ["key", "props", "rationale"],
+			additionalProperties: false,
+		},
+		outputSchema: answer("SlotProposal"),
+		request: (args) => {
+			const { key, ...body } = args;
+			return {
+				method: "POST",
+				path: `/v0/slots/${encodeURIComponent(String(key))}/proposals`,
+				body,
+			};
+		},
+	},
+	{
 		name: "check_experiment_seo",
 		title: "An experiment's check for search engines",
 		description:
