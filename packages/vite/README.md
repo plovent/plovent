@@ -413,6 +413,21 @@ of its variants, fails the type check. `--out` names another file;
 pnpm exec plovent types
 ```
 
+**Brand.** `plovent brand` keeps the site's brand pack, `plovent/brand.json`,
+which generated slot variants are linted against (API.md §5.53; the
+`capturing-brand` skill writes the rest of it). `extract` reads the design
+tokens out of the site's stylesheets, Tailwind 4's `@theme` blocks and
+`:root`'s custom properties, as DTCG 2025.10 tokens, into the pack's
+`tokens`, leaving the rest; `--check` fails where they are not current, for
+CI. `check` holds the pack to its format and prints its hash; `push` uploads
+it with `PLOVENT_API_TOKEN`, which needs `project:write`.
+
+```sh
+pnpm exec plovent brand extract
+pnpm exec plovent brand check
+pnpm exec plovent brand push
+```
+
 **Literal keys.** A flag's key is a string literal where it is read, so
 that the code-reference manifest names every flag a site reads from its
 source. The type checker refuses a key typed `string`, a template and a

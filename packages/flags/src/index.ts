@@ -459,3 +459,10 @@ export {
 	specHash,
 	type StoredCatalogue,
 } from "./slots.ts";
+export {
+	BRANDS_KEPT,
+	type BrandPut,
+	type BrandVersion,
+	MemoryBrandRows,
+	type StoredBrand,
+} from "./brandrows.ts";

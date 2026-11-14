@@ -49,8 +49,9 @@ const names = (body: Json) =>
 	(body.skills as Json[]).map((skill) => `${skill.source}:${skill.name}`);
 
 describe("Plovent's own skills", () => {
-	it("are the six it ships, each an Agent Skills directory", () => {
+	it("are the seven it ships, each an Agent Skills directory", () => {
 		expect(SHIPPED_SKILLS.map((skill) => skill.name)).toEqual([
+			"capturing-brand",
 			"installing-plovent",
 			"modeling-plovent-views",
 			"publishing-plovent-endpoints",
@@ -61,7 +62,14 @@ describe("Plovent's own skills", () => {
 		for (const skill of SHIPPED_SKILLS) {
 			expect(skill.frontmatter.name).toBe(skill.name);
 			expect(skill.frontmatter.license).toBe("Apache-2.0");
-			expect(skill.frontmatter.metadata?.["adapted-from"], skill.name).toMatch(/PostHog.*\(MIT\)/);
+			// Each adapted from PostHog's says so; the brand pack's (§5.53) has no PostHog original.
+			if (skill.name === "capturing-brand") {
+				expect(skill.frontmatter.metadata?.["adapted-from"]).toBeUndefined();
+			} else {
+				expect(skill.frontmatter.metadata?.["adapted-from"], skill.name).toMatch(
+					/PostHog.*\(MIT\)/,
+				);
+			}
 		}
 	});
 

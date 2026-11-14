@@ -36,6 +36,14 @@ import { DurableObject } from "cloudflare:workers";
 import { type TallySpec, UTC, Zone } from "@plovent/query";
 import { type IngestionWarning, inParts, objectSql, rowBytes, SQL_LIMITS } from "@plovent/schema";
 import { MemorySlotRows, type SlotRows, sqlSlotRows, type StoredCatalogue } from "./slots.ts";
+import {
+	type BrandPut,
+	type BrandRows,
+	type BrandVersion,
+	MemoryBrandRows,
+	sqlBrandRows,
+	type StoredBrand,
+} from "./brandrows.ts";
 import { exceptionAutocaptureOf } from "./capture.ts";
 import { rowRefusal } from "./rowlimit.ts";
 import {
@@ -725,6 +733,12 @@ export interface FlagStore {
 	slotCatalogue?(): Promise<StoredCatalogue | null>;
 	/** Keeps a catalogue as the deployed one, the oldest past `CATALOGUES_KEPT` dropped. */
 	putSlotCatalogue?(catalogue: Omit<StoredCatalogue, "id">): Promise<StoredCatalogue>;
+	/** The current brand pack (API.md §5.53, `brandrows.ts`), or a kept one by its hash; null for none. Absent where a store keeps none. */
+	brandPack?(hash?: string): Promise<StoredBrand | null>;
+	/** Every kept brand pack's version, the current first. */
+	brandVersions?(): Promise<BrandVersion[]>;
+	/** Makes a checked pack the current one, the oldest past `BRANDS_KEPT` dropped. */
+	putBrandPack?(brand: StoredBrand): Promise<BrandPut>;
 }
 
 /** The longest group type name kept, PostHog's column's. */
@@ -3508,6 +3522,26 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 		return this.slotRows().put(catalogue);
 	}
 
+	private brandTables: BrandRows | null = null;
+
+	/** The brand packs kept, in this object's SQLite (API.md §5.53). */
+	private brandRows(): BrandRows {
+		this.brandTables ??= sqlBrandRows(this.sql());
+		return this.brandTables;
+	}
+
+	async brandPack(hash?: string): Promise<StoredBrand | null> {
+		return hash === undefined ? this.brandRows().current() : this.brandRows().get(hash);
+	}
+
+	async brandVersions(): Promise<BrandVersion[]> {
+		return this.brandRows().versions();
+	}
+
+	async putBrandPack(brand: StoredBrand): Promise<BrandPut> {
+		return this.brandRows().put(brand);
+	}
+
 	// Safe to run again where the runtime cannot tell a call arrived: reads
 	// (`list` brings tallies in step, which a second run finds done, and
 	// `ownerEffect` only plans), and writes that set what they are given and
@@ -3544,6 +3578,8 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 			this.prototype.evaluationDocs,
 			this.prototype.evaluationDoc,
 			this.prototype.slotCatalogue,
+			this.prototype.brandPack,
+			this.prototype.brandVersions,
 		);
 		/* oxlint-enable typescript/unbound-method */
 	}
@@ -3771,6 +3807,9 @@ export function objectFlagStore(
 		slotCatalogue: async () => (await stub().slotCatalogue()) as StoredCatalogue | null,
 		putSlotCatalogue: async (catalogue) =>
 			(await stub().putSlotCatalogue(structuredClone(catalogue))) as StoredCatalogue,
+		brandPack: async (hash) => (await stub().brandPack(hash)) as StoredBrand | null,
+		brandVersions: async () => await stub().brandVersions(),
+		putBrandPack: async (brand) => (await stub().putBrandPack(structuredClone(brand))) as BrandPut,
 	};
 }
 
@@ -5007,5 +5046,19 @@ export class MemoryFlagStore implements FlagStore {
 
 	async putSlotCatalogue(catalogue: Omit<StoredCatalogue, "id">) {
 		return this.slotRows.put(catalogue);
+	}
+
+	private readonly brandRows = new MemoryBrandRows();
+
+	async brandPack(hash?: string) {
+		return hash === undefined ? this.brandRows.current() : this.brandRows.get(hash);
+	}
+
+	async brandVersions() {
+		return this.brandRows.versions();
+	}
+
+	async putBrandPack(brand: StoredBrand) {
+		return this.brandRows.put(brand);
 	}
 }

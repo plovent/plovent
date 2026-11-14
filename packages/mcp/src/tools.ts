@@ -1305,6 +1305,33 @@ const TOOLS_ALL: readonly Tool[] = [
 		}),
 	},
 	{
+		name: "get_brand",
+		title: "The brand pack",
+		description:
+			"The site's brand pack (`plovent/brand.json`), which variants are linted against: DTCG tokens and their `enums`, which a variant's colours must name; voice (copy samples, do/don't, banned and claim phrases, reading level); link hosts; assets. `hash` is its version.",
+		scopes: ["project:read"],
+		feature: "flags",
+		inputSchema: {
+			type: "object",
+			properties: { hash: { type: "string", description: "A kept version; else the current" } },
+			additionalProperties: false,
+		},
+		outputSchema: {
+			type: "object",
+			properties: {
+				hash: { type: "string" },
+				pack: { type: "object" },
+				enums: { type: "object" },
+				warnings: { type: "array", items: { type: "object" } },
+			},
+		},
+		request: (args) => ({
+			method: "GET",
+			path: "/v0/brand",
+			query: typeof args.hash === "string" && args.hash !== "" ? [["hash", args.hash]] : [],
+		}),
+	},
+	{
 		name: "check_experiment_seo",
 		title: "An experiment's check for search engines",
 		description:

@@ -26,6 +26,7 @@ import * as agentSchema from "./agentschema.ts";
 import * as sharingSchema from "./sharingschema.ts";
 import * as seoSchema from "./seoschema.ts";
 import * as slotSchema from "./slotschema.ts";
+import * as brandSchema from "./brandschema.ts";
 
 const COMPONENTS = {
 	Instant: schema.Instant,
@@ -444,6 +445,7 @@ const COMPONENTS = {
 	...agentSchema.COMPONENTS,
 	...seoSchema.COMPONENTS,
 	...slotSchema.COMPONENTS,
+	...brandSchema.COMPONENTS,
 	Error: schema.ErrorBody,
 };
 
@@ -3338,6 +3340,8 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	...seoSchema.seoDocs({ answer, body, failures, id: ID }),
 	// Generative Slots' catalogue (§5.52), described beside its shapes.
 	...slotSchema.slotDocs({ answer, body, failures, key: KEY }),
+	// The brand pack (§5.53), described beside its shapes.
+	...brandSchema.brandDocs({ answer, body, failures, query }),
 	setExperimentRollout: {
 		summary:
 			"Set the share of people an experiment's rule enrolls, its split unchanged (§5.45): an agent's widening judged as a flag's",

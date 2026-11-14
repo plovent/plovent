@@ -108,6 +108,8 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `POST /v0/flags/{key}/preview` | `feature_flag:read` | A preview link: the site's page showing one of the flag's experiment variants, a draft's too, to whoever opens it, until it lapses; recorded as `previewed` (§5.46) **[built]** |
 | | `GET /v0/slots`, `/v0/slots/{key}` | `experiment:read` | The site's deployed slot catalogue, and one slot's schema, control and live variants (§5.52) **[built]** |
 | | `POST /v0/slots/catalogue` | `experiment:write` | A build's slot catalogue, kept as the deployed one; refused where it strands a live slot variant, unless forced (§5.52) **[built]** |
+| | `GET /v0/brand` | `project:read` | The project's brand pack: `plovent/brand.json`'s DTCG tokens, components, voice, link allow-list and assets, its token enums, by its content hash; a kept one by `?hash=` (§5.53) **[built]** |
+| | `PUT /v0/brand` | `project:write` | Upload the brand pack, as `plovent brand push` does: checked strictly, kept as current by its hash, the last 20 kept (§5.53) **[built]** |
 | Guardrails | `GET`, `POST /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:read`, `experiment:read`; their writes to set | What guards a widening or an experiment's whole run, its watch, its rollback and the variants it cut: checked as it widens or runs, a breach put back or its variant cut as `system`, a cut variant restored by a person (§5.45) **[built]** |
 | | `GET /posthog/flags/definitions?token=…` | `feature_flag:read` | The flags for server SDKs to evaluate themselves, at PostHog's path, where PostHog takes a personal API key (FLAGS.md §5) **[built]** |
 | | `GET /v0/flags/local?token=…` | `feature_flag:read`, or none through the deployment's `Site` entrypoint | The project's local flags feed: what a site's own server keeps to decide its pages' flags itself, as `/flags` would, with the project's carry key, consent rule and own cookieless salts (§5.46) **[built]** |
@@ -11176,7 +11178,9 @@ loads when its description fits the task. Two kinds, in one name space:
   anything else with `@plovent/browser`'s script, and the tokens a site's
   build and server hold, issued never to expire (§3.2); and
   `running-measured-changes` (§5.45), which ships a change behind a flag and
-  widens it while its guardrails hold. Compiled into
+  widens it while its guardrails hold; and `capturing-brand` (§5.53), which
+  writes the site's brand pack, `plovent/brand.json`, from its stylesheets
+  and its own copy. Compiled into
   the Worker from `packages/skills/skills/`, so a deployment serves the
   skills of the API it runs. Any token reads them, as any token reads
   `GET /v0`: they hold no project data. Nothing writes them.
@@ -14026,6 +14030,140 @@ plan's B1; the design is `research/generative-ui-2026-10-22.md`).
   (B3 to B6); graduation (B8). `GET /v0/slots/{key}` answers `brand` and
   `evidence` as null until those are built.
 
+### 5.53 The brand pack **[built: the format, the extractor, the lints, the API and `get_brand`; the lints run on a draft once B3's gates do]**
+
+The internal plan's B4. A site's brand is a file in its repository,
+`plovent/brand.json`, and the repository is its source: the
+`capturing-brand` skill writes it, a pull request reviews it, `plovent brand
+push` uploads it, and the project keeps it by its content hash. What keeps a
+generated variant on brand is the slot's schema, token enums and the lints
+below, run on the server, never the wording of a prompt: the pack is data
+the gates read.
+
+| Request | Scope | What |
+| --- | --- | --- |
+| `PUT /v0/brand` | `project:write` | A pack, checked strictly, made the current one |
+| `GET /v0/brand` | `project:read` | The current pack, or a kept one by `?hash=` |
+
+**The format** (`@plovent/schema/brand`, shared by the API, the `plovent`
+command and CI): `{format: 1, name, tokens, components, voice, links,
+assets, $schema, $extensions}`, 256 KiB at most as canonical JSON.
+- `tokens` is a DTCG design tokens document of the Format Module and Color
+  Module 2025.10, the first stable revisions (designtokens.org/TR/2025.10),
+  read as they say: tokens and groups, names without `$`, `{`, `}` or `.`,
+  `$root`, types inherited from the nearest group and never guessed from a
+  value, curly-brace aliases and `$ref` JSON Pointers followed and a cycle
+  refused, `$extends`, `$deprecated`, and each type's value (`color` in its
+  14 spaces with each space's ranges and a six-digit `hex`, `dimension` in
+  `px` or `rem`, `duration`, `fontFamily`, `fontWeight`, `cubicBezier`,
+  `number`, `typography`; `shadow`, `border`, `transition`, `strokeStyle`
+  and `gradient` taken with their references followed). The Resolver
+  Module's modes are not read: a token's dark value rides in
+  `$extensions["com.plovent"].dark`.
+- `components`: the slot keys it covers (§5.52's catalogue, by key).
+- `voice`: `language` (BCP 47, `en` unless set), `summary`, `samples` (real
+  copy by kind, a slot's key or a role, 5 to 10 a kind), `do` and `dont`,
+  `banned` phrases, `claims` (`defaults`, `phrases`, `substantiated` as
+  `{phrase, evidence}`) and `reading_level.max_grade`.
+- `links.allow`: hosts a variant may link to beside the project's own (a
+  host, `*.` and a domain, or an origin).
+- `assets`: by name, `{kind, src, alt, sha256}`, `src` a path in the
+  repository (never above its root) or an `https:` URL.
+
+A field not listed is a problem, so a misspelt one is refused rather than
+read as nothing. A refusal is 400 `invalid_brand`, every problem at its JSON
+Pointer in `extra.problems` (50 at most), the first as `attr`. Warnings never
+refuse a pack: no colour tokens, no voice, fewer than 5 or more than 10
+samples a kind, no logo.
+
+**Versions.** A pack's version is the SHA-256 of its canonical JSON (keys
+sorted at every depth, nothing undefined, no whitespace), so reformatting
+the file changes nothing. The project's flags object keeps the current pack
+and the last 20 by hash (`brand_packs` in its SQLite); the same pack again
+answers `changed: false`, and an older one sent again is made current again.
+`GET` answers `{hash, current, uploaded_at, uploaded_by, bytes, pack, enums,
+warnings, versions}`, `enums` each token type's paths with the deprecated
+left out, which is what a slot's schema and a variant's colours may name. A
+slot variant's value names the pack it was written under in its `brand`
+(§5.52); a pack it names stays readable by `?hash=` while it is among the 20.
+
+**Who writes it.** `project:write`, which the `agent` preset leaves out: an
+agent whose variants the pack judges never loosens it. Reading it is
+`project:read`, the agent's and the approver's. The MCP server's
+`get_brand` reads it.
+
+**`plovent brand`** (`@plovent/vite`'s command): `extract` reads the site's
+stylesheets (each `.css` with an `@theme` or a `:root`, `node_modules` and
+build output aside, or those named by `--css`) into the pack's `tokens`,
+leaving the rest of it: Tailwind 4's namespaces as groups named as their
+utilities (`--color-brand-500` is `color.brand-500`; `--font-*`,
+`--font-weight-*`, `--text-*` and `--text-*--line-height`, `--leading-*`,
+`--tracking-*`, `--spacing`, `--radius-*`, `--ease-*`), `:root` values read
+through `@theme inline` followed to their values, a `var()` of another token
+an alias, `.dark`, `[data-theme=dark]` and `prefers-color-scheme: dark`
+values as the token's dark one, and a `:root` variable no `@theme` one
+reads placed by its value (a colour, shadcn/ui's bare `H S% L%` too) or its
+name (radius, font, spacing); each skip said with why (`em`, `clamp()`,
+`color-mix()`, shadows, breakpoints). `--check` writes nothing and fails
+where the tokens are not the stylesheets', for CI. `check` holds the pack
+to the format and prints its hash; `push` checks it and sends it to
+`PUT /v0/brand` with `PLOVENT_API_TOKEN`.
+
+**The lints** (`lintSlotProps({props, schema, brand, hosts})`, pure, for
+B3's gate 2, the API and CI alike): each finding `{id, severity, path,
+detail}`, `severity` `pass`, `warn` or `fail`, `path` a JSON Pointer into
+the props, one `pass` at the root for a lint with nothing to say:
+- `text_length`: a string past its schema's `maxLength` or under its
+  `minLength`, in code points as JSON Schema counts, fails (through `$ref`,
+  `allOf`, the `anyOf` or `oneOf` branch its type fits, `items` and
+  `prefixItems`); copy with no `maxLength` warns.
+- `colour_token`: a colour (a prop with `format: "color"` or a colour's
+  name, a value that reads as one, a Tailwind colour utility in a class
+  list) fails unless it names a colour token: its path, its path under
+  `color`, an alias, a `var()` or a utility (`bg-brand/80`); a literal equal
+  to a token's value warns, naming it; Tailwind's own palette (`red-500`)
+  and arbitrary values (`bg-[#f00]`) fail.
+- `link_allowed`: a link (`href`, `url`, `link`, `src`, a URI format, and
+  any URL in text) fails unless it is relative or its host is the project's
+  own or allowed; read as a browser reads it (tabs dropped, `\` a `/`),
+  `javascript:`, `data:` and any other scheme fail, `http:` and mail to
+  another domain warn.
+- `banned_phrase`: a banned phrase fails, as whole words, case, Unicode
+  forms, curly quotes, dashes and spacing aside.
+- `claim_phrase`: a claim that needs substantiation warns: ranks, certainty,
+  superlatives, prices and discounts (Plovent's list, `DEFAULT_CLAIMS`,
+  unless `claims.defaults` is false) and the pack's own phrases, unless
+  inside a substantiated phrase.
+- `reading_level`: the Flesch–Kincaid grade of the props' copy, each string
+  a sentence at least, syllables counted by rule, warns past
+  `max_grade`. Its limits: English's formula, so another `language` is not
+  measured; under 20 words a grade swings too far to judge.
+
+Strings the slot's schema enumerates are the code's own and are not read as
+copy.
+
+**Decided.**
+- **Tone** is a rule lint now (banned and claim phrases, reading level), not
+  a model's judgement: rules are deterministic, free and answer the same in
+  CI as on the server. A model judging a variant's tone against the samples
+  and summary can come later as an optional gate behind a project setting,
+  off by default, its verdict a `warn` never a `fail`, drawn from Workers AI's
+  free allowance as the issue diagnosis is (§5.22).
+- **Figma import** is not built. It would plug in as another way to write
+  `tokens`: Figma's variables (its REST API's `GET /v1/files/:key/variables/local`,
+  or the Figma MCP server's `get_variable_defs`) exported as DTCG, through
+  the same `checkBrand`, into the same file, reviewed in the same pull
+  request. The repository stays the source; Figma would be an input to it,
+  never a second source the deployment reads.
+- **Upload by its own request**, not with the build's catalogue: a pack
+  changes with a reviewed pull request, not with each build, and its writer
+  needs `project:write` where the catalogue's needs `experiment:write`.
+
+**Not yet**: the lints run on a draft's props by B3's gates
+(`propose_variant`); `GET /v0/slots/{key}`'s `brand` filled with the current
+pack's hash and enums, and a slot variant made without a `brand` given the
+current hash; Figma import; a tone judge.
+
 ## 6. SQL: `POST /v0/sql` **[built]**
 
 For what the questions cannot say yet. Needs `sql:read`.
@@ -15524,6 +15662,7 @@ the extension.
 | `estimate_experiment` | `POST /v0/experiments/estimate`, `/v0/experiments/{id}/estimate` | `experiment:read`, and `query:read` where it reads events |
 | `check_experiment_seo` | `POST /v0/experiments/seo_check`, `/v0/experiments/{id}/seo_check` | `experiment:read` and `query:read` |
 | `slots` | `GET /v0/slots`, `/v0/slots/{key}` | `experiment:read` |
+| `get_brand` | `GET /v0/brand` | `project:read` |
 | `survey_stats`, `survey_responses` | `GET /v0/surveys/{id}/stats`, `/v0/surveys/stats`, `/v0/surveys/{id}/responses` | `survey:read` |
 | `group_types` | `GET /v0/group_types` | `group:read` |
 | `project_settings` | `GET /v0/project/settings` | `project:read` |

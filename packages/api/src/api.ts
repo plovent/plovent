@@ -195,6 +195,7 @@ import * as ownerPolicy from "./ownerpolicy.ts";
 import * as blastRadius from "./blastradius.ts";
 import * as previews from "./previews.ts";
 import * as slots from "./slots.ts";
+import * as brand from "./brand.ts";
 import * as seoCheck from "./seocheck.ts";
 import * as guardrails from "./guardrails.ts";
 import { openApi } from "./openapi.ts";
@@ -953,6 +954,8 @@ export const DEFAULT_HOURLY_BYTES = 20_000_000_000;
 
 /** A question is small. This is room for a long funnel of long names. */
 export const MAX_BODY_BYTES = 64 * 1024;
+/** A brand pack's body: its cap as canonical JSON (256 KiB), and room for the file's own whitespace. */
+const BRAND_BODY_BYTES = 1024 * 1024;
 
 /**
  * Whether a path is the API's, one `handleApi` answers: `/v0` and under it,
@@ -1692,6 +1695,10 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			a.now(),
 		),
 	slot: (a) => slots.slotAt(flagsOf(a), a.id),
+	// The brand pack: `plovent/brand.json`, kept by its hash (§5.53).
+	brand: (a) => brand.readBrand(flagsOf(a), a.url),
+	putBrand: async (a) =>
+		brand.putBrand(flagsOf(a), await readBody(a.request, BRAND_BODY_BYTES), a.caller.id, a.now()),
 	// A link that shows one of the flag's variants on the site, recorded as its actions are (§5.46).
 	flagPreview: async (a) =>
 		previews.mintFlagPreview({

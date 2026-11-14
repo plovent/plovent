@@ -2,6 +2,7 @@
  * `plovent`, `@plovent/vite`'s command, run in the site's directory:
  *
  *     plovent types [--out src/plovent-flags.d.ts] [--check]
+ *     plovent brand extract|check|push
  *
  * `types` writes the project's flags and their variants as a declaration
  * file (`flag-types.ts`), which the site's tsconfig includes as it includes
@@ -12,11 +13,15 @@
  * `PLOVENT_FLAGS_TOKEN` (the one a site's Worker decides its flags with)
  * else `PLOVENT_API_TOKEN`; `PLOVENT_PROJECT` for a deployment serving
  * several projects.
+ *
+ * `brand` extracts, checks and uploads the site's brand pack,
+ * `plovent/brand.json` (`brand-cli.ts`).
  */
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { BRAND_USAGE, runBrand } from "./brand-cli.ts";
 import { ploventEnv } from "./env.ts";
 import { flagTypes, listFlags } from "./flag-types.ts";
 
@@ -24,7 +29,9 @@ const USAGE = `Usage: plovent types [--out <file>] [--check]
 
 Writes the project's flags and their variants as types (default
 src/plovent-flags.d.ts), from PLOVENT_HOST with PLOVENT_FLAGS_TOKEN or
-PLOVENT_API_TOKEN (feature_flag:read).`;
+PLOVENT_API_TOKEN (feature_flag:read).
+
+${BRAND_USAGE}`;
 
 export interface CliIo {
 	readonly cwd: string;
@@ -37,6 +44,7 @@ export interface CliIo {
 /** Runs the command; its exit code. */
 export async function run(args: readonly string[], io: CliIo): Promise<number> {
 	const [command, ...rest] = args;
+	if (command === "brand") return runBrand(rest, io);
 	if (command !== "types") {
 		io.err(USAGE);
 		return command === undefined || command === "--help" || command === "-h" ? 0 : 2;

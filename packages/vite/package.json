@@ -131,6 +131,7 @@
     "@cloudflare/workers-types": "catalog:",
     "@plovent/api": "workspace:*",
     "@plovent/error-tracking": "workspace:*",
+    "@plovent/schema": "workspace:*",
     "@tanstack/react-router": "catalog:",
     "@tanstack/react-start": "catalog:",
     "@types/node": "catalog:",
@@ -138,6 +139,7 @@
     "@types/react-dom": "catalog:",
     "@valibot/to-json-schema": "catalog:",
     "@vitejs/plugin-react": "catalog:",
+    "esbuild": "catalog:",
     "jsdom": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
@@ -158,5 +160,13 @@
     "react": {
       "optional": true
     }
+  },
+  "ploventBundle": {
+    "src/cli.ts": [
+      "@plovent/schema"
+    ],
+    "src/brand-cli.ts": [
+      "@plovent/schema"
+    ]
   }
 }

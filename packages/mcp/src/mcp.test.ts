@@ -606,6 +606,7 @@ describe("what the server may answer from", () => {
 			"saved_experiment_results",
 			"estimate_experiment",
 			"slots",
+			"get_brand",
 			"check_experiment_seo",
 			"saved_experiment_timeseries",
 			"experiment_saved_metrics",
@@ -828,8 +829,8 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		// alone, the flag and experiment writes, their record, change requests and reach among them (§5.45),
 		// agents' own record (§5.48), what an agent writes for the next one: definitions and
 		// skills (§4.6, §5.44), a variant's preview link (§5.46), an experiment's check for
-		// search engines (§5.39), and the site's slot catalogue (§5.52).
-		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(115);
+		// search engines (§5.39), the site's slot catalogue (§5.52) and its brand pack (§5.53).
+		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(116);
 	});
 
 	it("offers a parked product's tools where the deployment names it, or names none", async () => {

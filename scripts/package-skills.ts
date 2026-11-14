@@ -33,8 +33,8 @@ const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".
  * for an agent connected to it, which the deployment serves them to.
  */
 export const SHIPS: Readonly<Record<string, readonly string[]>> = {
-	"@plovent/vite": ["installing-plovent", "running-measured-changes"],
-	"@plovent/astro": ["installing-plovent", "running-measured-changes"],
+	"@plovent/vite": ["installing-plovent", "running-measured-changes", "capturing-brand"],
+	"@plovent/astro": ["installing-plovent", "running-measured-changes", "capturing-brand"],
 };
 
 const DIRECTORY = "skills";

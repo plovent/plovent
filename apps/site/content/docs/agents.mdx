@@ -50,6 +50,7 @@ Plovent's skills teach an agent its API, and the deployment serves them, so they
 | `querying-plovent-data`        | Asking questions: trends, funnels, retention, errors                       |
 | `writing-plovent-sql`          | SQL over events, persons and groups                                        |
 | `running-measured-changes`     | Shipping a change behind a flag, and widening it while its guardrails hold |
+| `capturing-brand`              | Writing the site's brand pack, which generated variants are linted against |
 | `modeling-plovent-views`       | Views over the data, revenue among them                                    |
 | `publishing-plovent-endpoints` | Questions published as endpoints                                           |
 
@@ -57,6 +58,6 @@ The last two are for products a deployment parks unless its `PRODUCTS` offers th
 
 `installing-plovent` ships two whole example sites, TanStack Start and Astro, which Plovent's tests build on every change, so an agent copies from a site that works.
 
-`@plovent/vite` and `@plovent/astro` ship `installing-plovent` and `running-measured-changes` too, at the package's version, for an agent working in your site that is not connected to the deployment. [TanStack Intent](https://tanstack.com/intent) finds them: `npx @tanstack/intent@latest install` tells your agent to load a package's skills, and `npx @tanstack/intent@latest list` shows them.
+`@plovent/vite` and `@plovent/astro` ship `installing-plovent`, `running-measured-changes` and `capturing-brand` too, at the package's version, for an agent working in your site that is not connected to the deployment. [TanStack Intent](https://tanstack.com/intent) finds them: `npx @tanstack/intent@latest install` tells your agent to load a package's skills, and `npx @tanstack/intent@latest list` shows them.
 
 To install Plovent with an agent that is not connected yet, the landing page's **Copy for your agent** hands it the `installing-plovent` skill, with a task and a working start. An agent reading this site finds the same skills and examples from [`/llms.txt`](/llms.txt), with these docs whole at [`/llms-full.txt`](/llms-full.txt).

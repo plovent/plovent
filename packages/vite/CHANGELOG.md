@@ -27,6 +27,10 @@ The first release.
   site's own in every mode: through the client, or with `capture: "beacon"`, the beacon.
 - **Replay's entry loads only where the project records sessions** (`@plovent/browser/on-demand`):
   about 4 KB gzipped less at page load for a project that records none.
+- **The brand pack** (`plovent brand extract`, `check` and `push`): the site's design tokens read
+  from its stylesheets' `@theme` and `:root` as DTCG 2025.10 into `plovent/brand.json`, the pack
+  checked as the deployment checks it, and uploaded to `PUT /v0/brand`; the `capturing-brand`
+  skill ships beside the others.
 - **Generative Slots' catalogue** (`defineSlot`, `@plovent/vite/react` and `@plovent/vite/slots`):
   a slot renders the code's props or a slot experiment's variant of them, from the page's view,
   only where the variant is the deployed slot's and passes its Standard Schema (Zod 4.2+,

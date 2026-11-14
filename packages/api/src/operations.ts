@@ -867,6 +867,10 @@ export const OPERATIONS = [
 		needs: "experiment:write",
 	},
 	{ id: "slot", method: "GET", path: "/v0/slots/{key}", needs: "experiment:read" },
+	// The brand pack (§5.53): read as the project's settings are; written only as they are, so the
+	// agent whose variants it holds to the brand never loosens it.
+	{ id: "brand", method: "GET", path: "/v0/brand", needs: "project:read" },
+	{ id: "putBrand", method: "PUT", path: "/v0/brand", needs: "project:write" },
 	// Saved experiments (API.md §5.39): PostHog's scopes, `experiment:read` and `experiment:write`.
 	{ id: "listExperiments", method: "GET", path: "/v0/experiments", needs: "experiment:read" },
 	{ id: "createExperiment", method: "POST", path: "/v0/experiments", needs: "experiment:write" },
