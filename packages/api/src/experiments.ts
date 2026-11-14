@@ -32,8 +32,10 @@ import {
 	experimentExposuresQuery,
 	experimentAnswer,
 	experimentQuery,
+	HOLDOUT_ARM,
 	matchedScope,
 	matchedVariants,
+	MEASUREMENT_ARM,
 	type MetricKind,
 	MULTIPLE_VARIANT_KEY,
 	type Outliers,
@@ -176,6 +178,29 @@ function armsOf(question: Scoped, flag: FlagDefinition | null | undefined): Arms
 }
 
 function allArmsOf(question: Scoped, stored: FlagDefinition | null | undefined): Arms {
+	// The global holdout's cohorts are its arms, whatever the flag splits (§5.55).
+	if (question.global_holdout) {
+		const keys = [HOLDOUT_ARM, MEASUREMENT_ARM];
+		if (question.variants && question.variants.join("\u0000") !== keys.join("\u0000")) {
+			throw invalid(
+				"invalid_value",
+				"the global holdout's arms are `holdout` and `measurement`, in that order",
+				"variants",
+			);
+		}
+		if (question.external || question.aggregation_group_type_index !== undefined) {
+			throw invalid(
+				"invalid_value",
+				"the global holdout draws people by their distinct id: not another service's flag, nor groups",
+				"global_holdout",
+			);
+		}
+		// Their keys are their values: no flag's answer is read, so a custom exposure tells them.
+		return {
+			arms: keys.map((key) => ({ key, value: key })),
+			weights: { [HOLDOUT_ARM]: 50, [MEASUREMENT_ARM]: 50 },
+		};
+	}
 	if (question.external && !question.variants) {
 		throw invalid("missing_field", "`variants` names an external flag's variants", "variants");
 	}
@@ -343,6 +368,7 @@ function scopeOf(
 			? { breakdowns: breakdownsOf(question.breakdowns, answering) }
 			: {}),
 		...cutScope(question, arms, answering, setting.clock),
+		...holdoutScope(question, answering, setting.clock, from, to),
 		matured,
 		now: new Date(setting.clock.now),
 	};
@@ -388,6 +414,55 @@ function cutScope(
 		}
 	}
 	return Object.keys(cut).length > 0 ? { cut } : {};
+}
+
+/**
+ * The global holdout's part in a question (§5.55): its cohorts, where it
+ * compares them; else the rounds that held people out over its window, as
+ * the question says, or as the project kept them, so whom a round held out
+ * is no one's exposure in any variant.
+ */
+function holdoutScope(
+	question: Scoped,
+	answering: Answering,
+	clock: Clock,
+	from: Date,
+	to: Date,
+): Pick<ExperimentScope, "holdout_cohorts" | "held_out"> {
+	if (question.global_holdout) {
+		if (question.cut_variants && question.cut_variants.length > 0) {
+			throw invalid(
+				"invalid_value",
+				"the global holdout's cohorts are not cut: no `cut_variants` with it",
+				"cut_variants",
+			);
+		}
+		return { holdout_cohorts: question.global_holdout };
+	}
+	const rounds =
+		question.held_out === undefined
+			? (answering.heldOut ?? [])
+			: question.held_out.map((round, i) => ({
+					salt: round.salt,
+					size: round.size,
+					from: instantOf(round.from, "from", clock, `held_out[${i}].from`),
+					to:
+						round.to === undefined || round.to === null
+							? null
+							: instantOf(round.to, "from", clock, `held_out[${i}].to`),
+				}));
+	// Only those that ran in its window hold anyone out of it.
+	const over = rounds
+		.filter(
+			(round) => round.from <= to.getTime() && (round.to === null || round.to > from.getTime()),
+		)
+		.map((round) => ({
+			salt: round.salt,
+			size: round.size,
+			from: new Date(round.from),
+			to: round.to === null ? null : new Date(round.to),
+		}));
+	return over.length > 0 ? { held_out: over } : {};
 }
 
 /** The answer's word of each span a variant was cut: its window ended at the cut, and resumed at its restore. */

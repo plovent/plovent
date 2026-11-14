@@ -31,7 +31,7 @@ import { dependenciesOf } from "./config.ts";
 import type { Runtime } from "./runtime.ts";
 import { answerFrom, type FlagsAsk } from "./serve.ts";
 import type { StoredFlag } from "./store.ts";
-import type { CookielessTreatmentOf, FlagResult } from "./types.ts";
+import type { CookielessTreatmentOf, FlagResult, GlobalHoldoutOf } from "./types.ts";
 
 export const LOCAL_FEED_VERSION = 1;
 
@@ -49,6 +49,12 @@ export interface LocalFeed {
 	 * its rule carries (`endedCuts`, API.md §5.45); absent where there are none.
 	 */
 	endedCuts?: Record<string, string[]>;
+	/**
+	 * The project's global holdout while it runs (API.md §5.55): its round's
+	 * salt and size, so the site's server holds out whom `/flags` would.
+	 * Absent while it is off.
+	 */
+	globalHoldout?: GlobalHoldoutOf;
 	/** The project's IANA time zone. */
 	timezone: string;
 	weekStart: WeekStart;
@@ -68,7 +74,10 @@ export interface LocalFeed {
 
 /** The feed for a project, from the definitions `/flags` reads. */
 export function localFeed(
-	definitions: Pick<Definitions, "flags" | "groupTypes" | "cookielessExperiments" | "endedCuts">,
+	definitions: Pick<
+		Definitions,
+		"flags" | "groupTypes" | "cookielessExperiments" | "endedCuts" | "globalHoldout"
+	>,
 	project: {
 		id: string;
 		timezone: string;
@@ -88,6 +97,7 @@ export function localFeed(
 		...(definitions.endedCuts && Object.keys(definitions.endedCuts).length > 0
 			? { endedCuts: definitions.endedCuts }
 			: {}),
+		...(definitions.globalHoldout ? { globalHoldout: definitions.globalHoldout } : {}),
 		timezone: project.timezone,
 		weekStart: project.weekStart,
 		...(project.carryKey ? { carryKey: project.carryKey } : {}),
@@ -155,6 +165,7 @@ export async function answerLocally(
 			tallyZone: feed.timezone,
 			cookielessExperiments: feed.cookielessExperiments,
 			...(isRecord(feed.endedCuts) ? { endedCuts: feed.endedCuts } : {}),
+			...globalHoldoutOf(feed.globalHoldout),
 		},
 		{
 			person: () => Promise.reject(new Error("the stored person is /flags' alone")),
@@ -190,6 +201,20 @@ export async function answerLocally(
 	const flags = new Map([...evaluation.flags].filter(([key]) => !unavailable.has(key)));
 	const errors = [...flags.values()].some((result) => result.outcome.reason === "error");
 	return { flags, errors, unavailable };
+}
+
+/**
+ * A feed's global holdout as evaluation reads it, where it is one: a feed
+ * from a later deployment may say more, and one this reader cannot read
+ * holds no one out rather than failing the page.
+ */
+function globalHoldoutOf(value: unknown): { globalHoldout: GlobalHoldoutOf } | null {
+	if (!isRecord(value)) return null;
+	const { round, salt, size } = value;
+	if (typeof round !== "number" || typeof salt !== "string" || typeof size !== "number") {
+		return null;
+	}
+	return { globalHoldout: value as unknown as GlobalHoldoutOf };
 }
 
 const unread = (result: FlagResult): boolean =>

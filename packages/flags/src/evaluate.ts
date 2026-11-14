@@ -13,6 +13,7 @@ import { Zone } from "@plovent/query";
 import { type CohortContext, type CohortFailure, inCohort } from "./cohorts.ts";
 import { dependenciesOf, hasExperiment } from "./config.ts";
 import { hash01, inRollout, selectVariant, truncated } from "./hash.ts";
+import { holdoutCohort } from "./holdoutbucket.ts";
 import { type MatchContext, type MatchError, matchProperty } from "./properties.ts";
 import { pattern } from "./regex.ts";
 import { isRequestKey } from "./request.ts";
@@ -86,6 +87,18 @@ export interface RuleContext {
 	 * here, never the person's.
 	 */
 	request?: Readonly<Record<string, unknown>>;
+	/**
+	 * Where the project's global holdout holds this person out (API.md §5.55):
+	 * an experiment rule that would split them shows them its control instead
+	 * (`global_holdout`), unless its experiment shipped before the round.
+	 */
+	globalHoldout?: {
+		round: number;
+		/** Whether it holds the experiment whose rule carries this id. */
+		holds: (experimentId: number) => boolean;
+		/** That experiment's control, where the deployment keeps it. */
+		controlOf: (experimentId: number) => string | undefined;
+	};
 }
 
 /**
@@ -302,6 +315,25 @@ export async function evaluateRules(
 		if (rule.rule_type === "percentage_rollout") {
 			return { reason: "targeting_match", value: rule.value, rule: decided };
 		}
+		// One the global holdout holds out: where the rule would split them, its control, unsplit,
+		// whatever it shipped in the round; nothing else of the rule changes (API.md §5.55).
+		const held = context.globalHoldout;
+		if (held?.holds(rule.experiment_id)) {
+			const own = held.controlOf(rule.experiment_id);
+			const control =
+				(own === undefined ? undefined : rule.variants.find((one) => one.key === own)) ??
+				botVariant(rule, context);
+			if (control) {
+				return {
+					reason: "global_holdout",
+					value: control.value,
+					rule: decided,
+					experiment_id: rule.experiment_id,
+					variant_key: control.key,
+					round: held.round,
+				};
+			}
+		}
 		const variant = selectVariant(await hashOf(prefix, "variant"), rule.variants);
 		// A variant its guardrails cut: its share shown the control, unsplit, no one else moved (API.md §5.45).
 		if (context.cutFor?.(rule.experiment_id)?.includes(variant.key)) {
@@ -509,6 +541,14 @@ export async function evaluateFlags(
 				};
 	const memberships = new Map<number, boolean | CohortFailure>();
 	const held = new Set(subject.held ?? []);
+	// The global holdout draws by the distinct id asked for, never a cookieless visitor's daily id,
+	// which is held for no round (API.md §5.55). A bot is shown every control before it is asked.
+	const holdout = context.globalHoldout;
+	const heldOut =
+		holdout !== undefined &&
+		subject.cookieless !== true &&
+		holdoutCohort(holdout, subject.distinctId) === "holdout";
+	const released = new Set(holdout?.released ?? []);
 	const ruleContext: RuleContext = {
 		// A person carried from a cookieless visit is hashed as that visit was (API.md §5.46).
 		identifier: subject.hashKey ?? subject.distinctId,
@@ -543,6 +583,17 @@ export async function evaluateFlags(
 		cutFor: (experimentId) =>
 			context.cookielessExperiments?.[String(experimentId)]?.cut ??
 			context.endedCuts?.[String(experimentId)],
+		...(heldOut && holdout
+			? {
+					globalHoldout: {
+						round: holdout.round,
+						holds: (experimentId: number) => !released.has(experimentId),
+						controlOf: (experimentId: number) =>
+							holdout.controls?.[String(experimentId)] ??
+							context.cookielessExperiments?.[String(experimentId)]?.control,
+					},
+				}
+			: {}),
 	};
 	const flags = new Map<string, FlagResult>();
 	let errors = false;

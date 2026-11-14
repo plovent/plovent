@@ -117,6 +117,8 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/flags/{key}/graduation` | `feature_flag:read`; its evidence `query:read` and `experiment:read` too | Whether a decided flag may graduate, and how: its value, checks (one answer, its ship's 7-day soak, no guardrail breach, dependent flag or pending change, holdouts), where the deployed build reads it, whether a deploy without it is seen, the evidence, a brief and the pull request's body (§5.54) **[built]** |
 | | `POST /v0/flags/{key}/graduation` | `feature_flag:write` | `mark` it graduated once a deploy without it is seen, its value served to stale clients; `archive` it, off and kept, after 30 days with no calls; `override` a person's (§5.54) **[built]** |
 | | `GET /v0/stale_flags` | `feature_flag:read` | Flags giving one answer, unchanged for 30 days, with how often the latest build reads each; those held back apart (§5.54) **[built]** |
+| | `GET`, `POST /v0/global_holdout` | `experiment:read`; `experiment:write` and full access to change | The project's global holdout: a share of people held from every experiment and every ship of a 90-day round, as many measured beside them; made, resized, rotated or turned off by a person (§5.55) **[built]** |
+| | `GET /v0/global_holdout/lift`, `/suggest` | `experiment:read` and `query:read` | A round's cumulative lift on the project's conversion and revenue metrics, its stated power and ledger; a size suggested from traffic (§5.55) **[built]** |
 | | `GET /v0/code_references` | `feature_flag:read` | Where each site's latest production build reads each flag, and flags none reads since (`extinct`); one by `?flag=` (§5.54) **[built]** |
 | | `POST /v0/code_references` | `release:write` | A build's code-reference manifest, as `@plovent/vite` sends it with each build; a production build's kept, the last 20 (§5.54) **[built]** |
 | Guardrails | `GET`, `POST /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:read`, `experiment:read`; their writes to set | What guards a widening or an experiment's whole run, its watch, its rollback and the variants it cut: checked as it widens or runs, a breach put back or its variant cut as `system`, a cut variant restored by a person (§5.45) **[built]** |
@@ -4713,6 +4715,8 @@ Both kinds take:
 | `rollout_misses_as` | Plovent's: one of `variants`, which those the flag's rollout missed are counted in, whatever it answered them (a reason or code of `rollout_miss`, `out_of_rollout_bound`, "Out of rollout bound", or "Rule … rollout miss"): a plain flag's rollout against its own misses, split by the same hash, as guardrails ask it (§5.45). With the flag's own exposure only | none: misses are no exposures, as in PostHog |
 | `rollout_misses_unmatched` | Plovent's: with `rollout_misses_as`, a call no rule matched (a reason or code of `no_rule_match`, `no_condition_match`, "No matching condition set" or "No rule matched") is counted in that variant too: where no rollout of the flag gives its misses the default, those it does not serve match no rule, whom a rollout passing its misses on (`on_rollout_miss: "continue"`) missed and whom a release to some never targeted. As guardrails ask it of such a flag (§5.45) | `false`: only a rollout's misses |
 | `cut_variants` | Plovent's: the variants the experiment's guardrails cut (§5.45), each `{key, at, restored_at}`, `restored_at` null or absent while it stays cut, a variant cut again listed again. Of each span from a cut to its restore: no one is exposed to the variant in it, an exposure of it there (an edge still serving it) none; none of its exposed ones' outcomes in it is counted, so its metric window ends at the cut and, restored, starts again at the restore, the span between left out as the control's doing; and one exposed to it outside its spans keeps it, a call of another variant in them (the control shown in its place, from a client that sends no reason) none of their assignment, so no one moves between the others. The answer's `cut_variants` says so. A key that is none of `variants`, 400 | the saved experiment's own, where the flag's experiment rule is one's, as its saved results ask it **[built]**; `[]` for none |
+| `held_out` | Plovent's: rounds of the project's global holdout (§5.55), each `{salt, size, from, to}`, `to` null or absent while it runs. A flag call by one a round held out while it ran, by their distinct id's MD5 bucket in its salt, is no exposure, whatever it says: held people leave every variant alike, a client that sends no reason (the control it was shown, read as the control's) included, so no split is skewed and no sample ratio mismatch made | the project's own rounds that ran in the window, where the question reads this deployment's flag **[built]**; `[]` for none |
+| `global_holdout` | Plovent's: `{salt, size}`, a round of the global holdout's two cohorts as the arms (§5.55): `variants` are `holdout` and `measurement`, each distinct id in the cohort its bucket draws, never what the flag answered; its exposures the custom `exposure` (`{"event": null}`, any event, for its lift) or else the flag's calls whatever they answered (a ship's soak against it); a cookieless visitor's none, a bot's left out as ever. Not with a group, another service's flag or `cut_variants` | none **[built]** |
 | `filter_test_accounts` | The project's test accounts left out of the exposures (§5.16) | **`true`**, PostHog's experiments' default, whatever the project's `test_account_filters_default_checked` says; a saved experiment asks with its own |
 | `aggregation_group_type_index` | Groups of this type are exposed, in place of people | the flag's |
 | `timezone`, `dry_run`, `max_bytes`, `refresh` | §5.1 | |
@@ -12139,11 +12143,15 @@ the variant that breached.
     person overrode are said at every check after, `acknowledged`, and never
     acted on again; every other guardrail and variant is watched on.
   - **After a ship**, the soak: watched against the project's global holdout
-    where it has one (`internal-plan` C2, not built: `soakBaseline`), else
-    by the alerts named for it for `watch_hours`, a firing told as
-    `$guardrail_rollback` with `action: "alerted"` and nothing put back.
-    Without either, the watch says it is not watched. An ended experiment's
-    watch ends with it.
+    where a round of it running at the ship holds it (§5.55, `soakBaseline`):
+    the round's two cohorts among those who called the flag since the ship,
+    its held people shown the old control and its measured ones the winner,
+    compared by its first primary metric against its margin and by
+    exceptions per exposed one, α shared between them; and by the alerts
+    named for it, a firing told as `$guardrail_rollback` with `action:
+    "alerted"`. A breach is told and kept for its graduation, nothing put
+    back. Without either, the watch says it is not watched. An ended
+    experiment's watch ends with it.
 
 - **What a guardrail is:**
   - an experiment's metrics: its first primary metric against its margin,
@@ -14531,9 +14539,11 @@ without it is seen, never deleted.
 it again, a reset dropping it. Its whole run's guardrail watch (§5.45) turns
 to `phase: "soak"` and lasts the 7 days, not `watch_hours`; a breach in it is
 told and nothing is put back, as before, and kept on the watch as
-`soak_breached: {at, guardrails}`, which holds the graduation. Where no alert
-is named and there is no global holdout (C2 is not built), nothing watches
-it: said as a `warn`, not held.
+`soak_breached: {at, guardrails}`, which holds the graduation. Where a round
+of the global holdout holds the ship (§5.55), the soak compares the round's
+held people, shown the old control, with its measured ones, shown the
+winner. Where no alert is named and no round holds it, nothing watches it:
+said as a `warn`, not held.
 
 **Code references.** `@plovent/vite` reads each module of the site's own
 source as a build transforms it, workspace packages outside the Vite root
@@ -14596,12 +14606,20 @@ too, so a pull request's build says what it removes.
 - `dependents`: no other flag reads it in its conditions.
 - `pending_changes`: no change request on it, or on any experiment on it (a
   ship, a restore), waits on a person.
-- `holdout`: `none`, as no global holdout is built; an experiment's own
-  holdout warns, as graduating gives its held people the winner too.
+- `holdout`: fails while a round of the project's global holdout holds it
+  (§5.55): its experiment shipped in the round now running, so the round's
+  held people are shown its control until the round ends, and the code
+  keeps the flag and that held path until then; it graduates once the
+  round rotates, by the clock or a person's `rotate`, or a person marks it
+  with `override`. An experiment's own holdout warns, as graduating gives
+  its held people the winner too.
 
 **The plan** answers `value`, `variant`, a slot experiment's winning
 `props`, `checks`, `eligible`, `soak_ends_at`, `code_references`, `observed`
-or `unseen` (why no deploy without it is seen yet), `holdout`, `evidence`
+or `unseen` (why no deploy without it is seen yet), `holdout` (`{status:
+"none"}` where the project runs no global holdout, `"released"` where it
+holds nothing of this flag, `"held"` with `round`, `until`, `size`,
+`control` and `experiment_id`), `evidence`
 (the winner's lift and interval from its verdict, the guardrails, and the
 flag's `$feature_flag_called` these 7 days by value), `assets` (a slot
 winner's images, `{id, w, h, alt, url}`, `url` where the deployment serves
@@ -14629,7 +14647,9 @@ the flag answers its value to clients still on an old page.
 **Archiving** is allowed once graduated, where, as it is now, no other flag
 reads it in its conditions, it still gives everyone the value it graduated
 with, and no site's latest production build reads it again or is
-incomplete; then 30 days on, where no client asked for the flag in the last
+incomplete, and no round of the global holdout holds it (turned off, its
+held people would get false, not its control); then 30 days on, where no
+client asked for the flag in the last
 30 days. Calls are `$feature_flag_called` events, read with the caller's
 `query:read` (unreadable holds it): the deployment keeps no count of
 evaluations, so an evaluation that sends none (a site Worker's answer to a
@@ -14656,7 +14676,8 @@ build reads it; null before any sent them) and whether it is `graduated`;
 archived ones are left out. Held back, each with why, as PostHog's cleanup
 skill refuses them: another flag reads it, a change request on it or on an
 experiment on it waits, an experiment on it is not ended or its soak runs,
-or it changed in the last 30 days.
+a round of the global holdout holds it (`global_holdout`), or it changed in
+the last 30 days.
 
 The MCP server's `graduation` tool is all of it: a flag's plan with `key`,
 `action` `mark` or `archive`, and the stale list without `key`; marked
@@ -14667,8 +14688,150 @@ person; a change request bound to a graduation, so the policy's refusal of
 an agent's archive is asked of a person; a count of evaluations by flag
 (`/flags` and site Workers), which "no client asked for it" could read in
 place of events; a flag read only from a package in `node_modules`, which
-no manifest names; the global holdout (C2), under which a graduated winner
-keeps its held path until the holdout rotates.
+no manifest names.
+
+### 5.55 The global holdout and cumulative lift **[built]**
+
+The internal plan's C2: a share of the project's people held from
+every experiment and every ship of a round, and as many measured beside
+them, so what the round's experiments and ships did together is read as
+one cumulative lift, against people who were shown none of it.
+
+| Route | Scope | What |
+|---|---|---|
+| `GET /v0/global_holdout` | `experiment:read` | Its size, rounds, metrics, and the experiments its held people are kept out of now (`holds`, each with its `control`, and `released`) |
+| `POST /v0/global_holdout` | `experiment:write`, full access | `{enabled?, size?, rotate_days?, metrics?: {conversion?, revenue?}, rotate?}`: makes it (on, 5%, 90-day rounds, unless said), changes it, rotates it, turns it off |
+| `GET /v0/global_holdout/lift` | `experiment:read`, `query:read` | `?round=&view=28d\|since_start\|both&refresh=&dry_run=&max_bytes=`: a round's lift |
+| `GET /v0/global_holdout/suggest` | `experiment:read`, `query:read` | `?target=0.05&metric=&rotate_days=`: a size from the last 28 days |
+
+**Off until a person turns it on.** It changes what a share of every visitor
+is shown for a quarter, and costs the project that share of every winner's
+effect while it runs, and a small site's round cannot read anything: a
+project chooses it, with `suggest` to size it. Made without a size it is
+5%, GrowthBook's default (Statsig suggests 1 to 2% for its largest
+customers, Coframe's case studies cite 20%), with 5% more measured, at
+most 20, at least 0.5, to 0.01.
+
+**Who changes it.** Full access alone: a person, or a token with full
+access. A limited credential (the `agent` template's) reads it and its
+lift, and is refused a change, 403 `agent_no_limits`, as it is the
+guardrails' and the agent policy's. It is a project-level change no one
+flag's limits cover, and rotating it or turning it off would let an agent
+wipe a lift it did not like. No change request asks it of a person yet.
+
+**Its cohorts.** Each distinct id's bucket in the round's salt: the first
+eight hex digits of the MD5 of `<salt>.<distinct id>`, as an integer,
+modulo 10,000 (0.01% a bucket). The held cohort is the buckets below
+`size × 100`, the measurement cohort the as many after, equal and drawn
+from the rest; the remaining people are in neither. MD5 because Basin SQL
+documents `md5`, which DuckDB and DataFusion answer alike, so the report
+reads each person into the cohort evaluation put them in, in SQL, with no
+record of who was asked. A round's salt is `<seed>:<round>`, its seed
+random and its own, apart from every rule's, so a cohort is independent of
+every split.
+- **Neither cohort:** a cookieless visitor (§5.46), whose daily id cannot be
+  held for a round, and a bot, both evaluated as without it; their events
+  are no one's in the report.
+- **Who is drawn** is the distinct id flags are asked for, as an
+  experiment's split is: Plovent keeps no experience continuity, so one who
+  identifies under another id may change cohort, as their split may. The
+  report puts each person in the cohort of their first distinct id in its
+  window.
+
+**What holding does.** Evaluation, everywhere it runs (`/flags`, the
+local feed a site's server and `@plovent/worker` answer pages from, and so
+a page's bootstrapped flags), shows a held person an experiment rule's
+control where the rule would have split them, after its targeting, its
+pause, a bot's and a cookieless visitor's treatment, its own holdout and
+its rollout, which decide as before: reason `global_holdout` ("Rule N
+shows its control to the global holdout"), no exposure, the `/flags`
+record's `variant_key` the control's and its round in the outcome. Every
+experiment rule is held — a running experiment's, a slot's, a web
+experiment's, a group experiment's by the person's own id, one ended
+unshipped that still splits — and so is an experiment shipped in the round
+now running: its winner is not shown to held people until the round ends,
+the graduated-but-held path. One shipped before the round started is
+everyone's (`released`). Releases and rollouts that are no experiment, and
+changes deployed without a flag, reach both cohorts and are not in the
+lift; the report says so (`left_out`). A held person's page is the
+control's, so a site's page cache keeps no page apart for them. An
+evaluator that reads no holdout (posthog-node's local evaluation of the
+`v=2` definitions feed, a Worker built before it) splits held people, as
+it shows a cut variant: their exposures are left out by their bucket all
+the same (below), but they were shown the variant, which the lift then
+counts among the held.
+
+**Experiments' results stay honest.** Whom a round held while it ran are no
+one's exposures in an experiment's results, by their distinct id's bucket
+(`held_out` in its question, the project's rounds unless said, §5.18),
+whatever their flag call says, so a client that sends no reason, whose
+call of the control reads as the control's, skews no split: held people
+leave every variant alike, a share the size of the holdout of each. A
+saved experiment's points are read the same way, without a new
+fingerprint.
+
+**Rounds.** A round lasts `rotate_days`, 90 unless said (14 to 365). At its
+end its held people are released and the next round is drawn with the
+next salt, by the clock, nothing written. A change of who is held ends the
+running round there and starts the next with a new seed: a new `size`
+(`resized`), `rotate: true` (`rotated`), or `enabled: false` (`off`, no
+round until it is on again). Each round ended is kept, `{number, size,
+started_at, ends_at, ended_at, ended_by}`, so its report stays readable by
+its `round`. A change of its metrics or of `rotate_days` moves no one.
+
+**Its lift**, of the round asked (the one running, else the last), is an
+`experiment` question per metric and view, the two cohorts its arms
+(`global_holdout` in the question): exposed at every event of a person not
+cookieless and not first seen a bot, each in the cohort of their first
+distinct id, their metric from their first event in the view, the held
+cohort the baseline. CUPED's covariate where the metric takes one (a mean
+with no threshold and no session property, an ordered funnel), else
+without (`cuped: false`); read by the always-valid sequential test at 95%,
+so it may be read every day. Two views: the last 28 days, and since the
+round started. The metrics are shared metrics (§5.39) the project names:
+`metrics.conversion`, its primary conversion, and `metrics.revenue`; one
+not named is `not_measurable`, saying so. Each view answers `{from, to,
+cuped, holdout: {people, mean}, measurement: {people, mean}, lift: {delta,
+interval, p_value, significant}, power, meta}`.
+
+**Stated power.** `power.statement`, "Can detect ±X% at this traffic now,
+about ±Y% by the round's end": the relative lift its comparison would tell
+from none four times in five, the always-valid interval's half-width plus
+0.84 standard errors, each at the variance the effect itself brings (the
+measured cohort's mean 1 + δ times the held one's), worked out from the
+interval the answer gives, so CUPED's reduction is in it; by the round's
+end if people keep arriving at their pace so far. **Not measurable** where
+a cohort has under 100 people, the held cohort has no outcome, the
+statistics cannot be worked out, or the lift it could tell is 100% or more:
+`power.status` `not_measurable` and its `reason`. A conversion's spread
+grows with its rate, a little past what the statement allows: simulated at
+a 10% conversion it is told about three times in four.
+
+**Its ledger**, beside the lift: what the round launched, shipped, cut,
+restored, resumed and ended (an experiment's activity), and graduated and
+archived (a flag's), earliest first, from the activity record (§5.45).
+
+**A suggested size** (`suggest`): everyone split in two halves by a salt of
+its own over the last 28 days, read on `metric` (the conversion metric
+unless said), gives the project's people and its metric's spread; the
+least size from 1% to 20% in 0.5% steps whose round would detect `target`
+(a relative lift, 5% unless said) by its end is suggested, with what the
+default 5% would detect, or why none can. It reads the window's events
+once.
+
+**Its soak and its graduation.** A ship's soak is watched against the
+round running at the ship (§5.45, §5.54); a flag shipped in the round does
+not graduate, and is not archived or listed stale, until the round ends
+(§5.54).
+
+The MCP server's `global_holdout` tool is all of it: no `action` its state,
+`lift` its report, `suggest` a size, `set` a change, a person's alone.
+
+**Open**: a change request bound to it, so an agent's ask is a person's to
+approve; bandits and routers (E1, A2), which will read it as experiments
+do; a count of evaluations, which would let the report read who was asked
+rather than everyone seen; experience continuity across identification,
+which Plovent's flags do not keep for any split.
 
 ## 6. SQL: `POST /v0/sql` **[built]**
 
@@ -16206,6 +16369,7 @@ the extension.
 | `set_budget` | `PATCH /v0/project/budget`: lowered at once; a limited credential's raise a change request | `budget:write` |
 | `revert_change` | `POST /v0/activity/{id}/revert` | `feature_flag:write` or `experiment:write`, as what it changes needs; `cohort:write`, `event_definition:write` or `property_definition:write` for a cohort's or a definition's |
 | `graduation` | `GET`, `POST /v0/flags/{key}/graduation`, `GET /v0/stale_flags` | `feature_flag:write` |
+| `global_holdout` | `GET`, `POST /v0/global_holdout`; `GET /v0/global_holdout/lift`, `/suggest` (`action` `status`, `set`, `lift`, `suggest`) | `experiment:read`; `set` full access, refused a limited credential |
 | `notebooks`, `notebook` | `GET /v0/notebooks`, `/{short_id}` | `notebook:read` |
 | `recording_playlists`, `recording_playlist` | `GET /v0/session_recording_playlists`, `/{short_id}` | `session_recording_playlist:read` |
 | `playlist_recordings` | `GET /v0/session_recording_playlists/{short_id}/recordings` | `session_recording:read` |

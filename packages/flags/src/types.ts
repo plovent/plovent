@@ -400,6 +400,22 @@ export type Outcome =
 			/** The variant cut, whose share it was. */
 			cut: string;
 	  }
+	/**
+	 * Plovent's (API.md §5.55): an experiment's control, given without a split
+	 * to one the project's global holdout holds out, where the rule would have
+	 * split them, or shown them the variant it shipped in the round now
+	 * running. Not counted: no exposure.
+	 */
+	| {
+			reason: "global_holdout";
+			value: FlagValue;
+			rule: DecidingRule;
+			experiment_id: number;
+			/** The control's key, which is what is shown. */
+			variant_key: string;
+			/** The holdout's round. */
+			round: number;
+	  }
 	| { reason: "no_rule_match"; value: FlagValue | null }
 	/** A group flag whose group the request does not name: the SDK caller's default. */
 	| { reason: "missing_group_key" }
@@ -527,4 +543,21 @@ export interface EvaluationContext {
 	 * running one's cut variants are (`arm_cut`).
 	 */
 	endedCuts?: Readonly<Record<string, readonly string[]>>;
+	/**
+	 * The project's global holdout, while it runs (`globalHoldoutFor`, API.md
+	 * §5.55): whom its round holds out are shown every experiment's control.
+	 */
+	globalHoldout?: GlobalHoldoutOf;
+}
+
+/** What evaluation reads of the project's global holdout (`globalholdout.ts`). */
+export interface GlobalHoldoutOf {
+	round: number;
+	salt: string;
+	/** Percent held out. */
+	size: number;
+	/** Experiments, by the id their rule carries, shipped before the round started: everyone's. */
+	released?: readonly number[];
+	/** Each held experiment's control, by the id its rule carries, where the deployment keeps it. */
+	controls?: Readonly<Record<string, string>>;
 }

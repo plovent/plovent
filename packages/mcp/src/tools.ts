@@ -308,7 +308,9 @@ function bySavedExperiment(
 	kind: string,
 ): Pick<Tool, "inputSchema" | "request" | "run"> {
 	const schema = question(component);
-	const properties = schema.properties as Json;
+	// The global holdout's own (§5.55): its tool asks its lift, and an experiment's results leave
+	// its held people out by the project's rounds unasked.
+	const { global_holdout: _cohorts, held_out: _held, ...properties } = schema.properties as Json;
 	const asked = (args: Json): Extract<ToolRequest, { method: string }> => ({
 		method: "POST",
 		path: "/v0/query",
@@ -3948,6 +3950,60 @@ const FLAG_TOOLS: readonly Tool[] = [
 				return { method: "GET", path, query: [] };
 			const { key: _key, ...body } = args;
 			return posting(path, body, args, NAME_FLAG);
+		},
+	},
+	{
+		name: "global_holdout",
+		title: "The global holdout and its cumulative lift",
+		description:
+			"The project's global holdout (§5.55): a share of people held from every experiment and every ship of a 90-day round, as many measured beside them. No `action`: its state and whom it holds. `lift`: the round's cumulative lift on its conversion and revenue metrics, measured against held, 28 days and since its start, always-valid intervals, `power` (what it can detect, or not measurable) and a ledger of what shipped; report the lift with its power. `suggest`: a size from traffic. `set` (`size`, `enabled`, `metrics`, `rotate`) is a person's alone.",
+		scopes: ["experiment:read"],
+		feature: "flags",
+		writes: true,
+		// Off or a rotation releases every held person.
+		destructive: true,
+		idempotent: false,
+		inputSchema: {
+			type: "object",
+			properties: {
+				action: { type: "string", enum: ["status", "lift", "suggest", "set"] },
+				round: { type: "integer", minimum: 1 },
+				view: { type: "string", enum: ["28d", "since_start", "both"] },
+				target: { type: "number", exclusiveMinimum: 0, maximum: 0.5 },
+				enabled: { type: "boolean" },
+				size: { type: "number", minimum: 0.5, maximum: 20 },
+				metrics: {
+					type: "object",
+					properties: {
+						conversion: { type: ["integer", "null"] },
+						revenue: { type: ["integer", "null"] },
+					},
+					additionalProperties: false,
+				},
+				rotate: { type: "boolean", const: true },
+			},
+			additionalProperties: false,
+		},
+		outputSchema: { type: "object" },
+		request: (args) => {
+			const { action = "status", round, view, target, ...body } = args;
+			if (action === "lift")
+				return {
+					method: "GET",
+					path: "/v0/global_holdout/lift",
+					query: [
+						...(typeof round === "number" ? [["round", String(round)] as [string, string]] : []),
+						...(typeof view === "string" ? [["view", view] as [string, string]] : []),
+					],
+				};
+			if (action === "suggest")
+				return {
+					method: "GET",
+					path: "/v0/global_holdout/suggest",
+					query: typeof target === "number" ? [["target", String(target)]] : [],
+				};
+			if (action === "set") return posting("/v0/global_holdout", body, args, "");
+			return { method: "GET", path: "/v0/global_holdout", query: [] };
 		},
 	},
 ];

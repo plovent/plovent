@@ -393,6 +393,38 @@ describe("a page's flags, decided from the local flags feed", () => {
 		expect(held).toBeGreaterThan(0);
 	});
 
+	it("holds out the global holdout's people as /flags does: every experiment's control, no variant named", async () => {
+		const definitions: Definitions = {
+			...definitionsOf(flagsFor(6), { "107": { mode: "control", control: "control" } }),
+			globalHoldout: { round: 2, salt: "seed:2", size: 20, controls: { "107": "control" } },
+		};
+		const feed = feedOf(definitions) as NonNullable<ReturnType<typeof feedOf>>;
+		let held = 0;
+		for (let n = 0; n < 80; n++) {
+			const distinctId = `held-${n}`;
+			const expected = await server(definitions, distinctId, { country: "US" });
+			const local = await localFlags(feed, { distinctId }, { cf: { country: "US" }, now: NOW });
+			const answered = local.response.flags as Record<
+				string,
+				{ reason: { code: string }; metadata: { variant_key?: string } }
+			>;
+			for (const [flag, record] of Object.entries(answered)) expect(record).toEqual(expected[flag]);
+			const holding = Object.entries(answered).filter(
+				([, record]) => record.reason.code === "global_holdout",
+			);
+			if (holding.length > 0) {
+				held++;
+				// Held, their page is the control's: no variant names it apart.
+				for (const [flag, record] of holding) {
+					expect(record.metadata.variant_key).toBe("control");
+					expect(local.variants[flag]).toBeUndefined();
+				}
+			}
+		}
+		// A fifth of visitors are held, each from every experiment that would split them.
+		expect(held).toBeGreaterThan(5);
+	});
+
 	it("names the experiments that split a visitor to a variant other than their control, and no other", async () => {
 		const definitions = definitionsOf(flagsFor(3), {
 			"107": { mode: "control", control: "control" },

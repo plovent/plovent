@@ -157,6 +157,7 @@ import {
 } from "./filters.ts";
 import { funnelReachCtes } from "./funnels.ts";
 import { groupAliases, groupJoins, groupKeySql, groupScans, groupTypesOf } from "./groups.ts";
+import { HOLDOUT_ARM, holdoutBucketSql, holdoutSizeBuckets, MEASUREMENT_ARM } from "./holdout.ts";
 import { personRevenueJoin } from "./person-revenue.ts";
 import { SESSION_PROPERTIES } from "./session-properties.ts";
 import { sessionsCtes } from "./sessions.ts";
@@ -228,6 +229,8 @@ export const NOT_SPLIT_REASONS: readonly string[] = [
 	"bot_control",
 	"Control shown in place of a cut variant",
 	"arm_cut",
+	"Control shown to the global holdout",
+	"global_holdout",
 	"flag_disabled",
 	"missing_group_key",
 	"dependency_error",
@@ -247,6 +250,7 @@ export const NOT_SPLIT_DESCRIPTIONS: readonly string[] = [
 	"Rule % holds cookieless visitors in its control",
 	"Rule % shows bots its control",
 	"Rule % shows its control in place of a cut variant",
+	"Rule % shows its control to the global holdout",
 	"Rule % rollout miss",
 	"Rule %'s experiment is paused",
 	"No rule matched",
@@ -363,7 +367,33 @@ export interface ExperimentScope {
 	 *   other variants and their split and results are as they were.
 	 */
 	cut?: Readonly<Record<string, readonly CutSpan[]>>;
+	/**
+	 * Plovent's global holdout (API.md §5.55): its arms are its cohorts,
+	 * `holdout` and `measurement`, each distinct id's by its bucket in the
+	 * round's salt (`holdoutBucketSql`), never the flag's answer. Exposures
+	 * are the custom `exposure` (any event, for its lift), else the flag's
+	 * calls whatever they answered (a shipped flag's soak against it); a
+	 * cookieless visitor's are none, as they are in neither cohort.
+	 */
+	holdout_cohorts?: { salt: string; size: number };
+	/**
+	 * The global holdout's rounds over the run (API.md §5.55): an exposure
+	 * of one a round held out while it ran, by their distinct id's bucket in
+	 * its salt, is none, whatever the call says, so its people leave every
+	 * variant alike, whichever client made the call.
+	 */
+	held_out?: readonly HeldOutRound[];
 	now: Date;
+}
+
+/** A round of the global holdout, as an experiment's results leave its people out. */
+export interface HeldOutRound {
+	salt: string;
+	/** Percent held. */
+	size: number;
+	from: Date;
+	/** Its end, not included; null while it runs. */
+	to: Date | null;
 }
 
 /** A span a variant was cut: from its cut, included, to its restore, not; null while it stays cut. */
@@ -887,6 +917,7 @@ function flagCalls(scope: ExperimentScope): boolean {
  */
 function armSql(scope: ExperimentScope, b: Built): string {
 	if (scope.everyone !== undefined) return literal(scope.everyone);
+	if (scope.holdout_cohorts) return cohortSql(scope.holdout_cohorts);
 	const calls = flagCalls(scope);
 	const property = calls ? "$feature_flag_response" : `$feature/${scope.flag}`;
 	const value = b.dialect.jsonText("e.properties", literal(property));
@@ -902,6 +933,28 @@ function armSql(scope: ExperimentScope, b: Built): string {
 	if (scope.rollout_misses === undefined || !calls) return served;
 	// Those the rollout missed are the arm named for them, whatever the flag answered them.
 	return `CASE WHEN ${missedSql(scope, b)} THEN ${literal(scope.rollout_misses)} ELSE ${served} END`;
+}
+
+/** A row's cohort of the global holdout: by its distinct id's bucket, held below the size, measured the as many after. */
+function cohortSql(cohorts: { salt: string; size: number }): string {
+	const bucket = holdoutBucketSql(cohorts.salt, "e.distinct_id");
+	const size = holdoutSizeBuckets(cohorts.size);
+	return `CASE WHEN ${bucket} < ${size} THEN ${literal(HOLDOUT_ARM)} WHEN ${bucket} < ${2 * size} THEN ${literal(MEASUREMENT_ARM)} END`;
+}
+
+/**
+ * Whether a row's one was held out by a round of the global holdout while it
+ * ran (`held_out`): a cookieless visitor never was.
+ */
+function heldOutSql(rounds: readonly HeldOutRound[], b: Built): string {
+	const each = rounds.map((round) => {
+		const during = [
+			`e.timestamp >= ${timestamp(round.from)}`,
+			...(round.to === null ? [] : [`e.timestamp < ${timestamp(round.to)}`]),
+		];
+		return `(${[...during, `${holdoutBucketSql(round.salt, "e.distinct_id")} < ${holdoutSizeBuckets(round.size)}`].join(" AND ")})`;
+	});
+	return `(NOT (${cookielessSql(b)}) AND (${each.join(" OR ")}))`;
 }
 
 /**
@@ -971,6 +1024,24 @@ function exposureSql(scope: ExperimentScope, b: Built, reading: Reading, arrival
 		parts.push(someone("e"));
 	}
 	const calls = flagCalls(scope);
+	if (scope.holdout_cohorts) {
+		// The holdout's cohorts: each call of the flag whatever it answered, or the custom exposure,
+		// a cookieless visitor's none; the arm is the cohort its distinct id is drawn into.
+		reading.columns.add("distinct_id");
+		if (calls) {
+			parts.push(`e.event = ${literal(scope.exposure?.event ?? "$feature_flag_called")}`);
+			parts.push(
+				`${dialect.jsonText("e.properties", literal("$feature_flag"))} = ${literal(scope.flag)}`,
+			);
+			if (scope.exposure?.filters) parts.push(reading.filter(scope.exposure.filters));
+		} else if (scope.exposure) {
+			parts.push(reading.spec(scope.exposure));
+		}
+		parts.push(`NOT (${cookielessSql(b)})`);
+		if (scope.tests) parts.push(reading.filter(scope.tests));
+		parts.push(`${armSql(scope, b)} IN (${literal(HOLDOUT_ARM)}, ${literal(MEASUREMENT_ARM)})`);
+		return parts.join("\n      AND ");
+	}
 	if (scope.everyone !== undefined && calls) {
 		// Every call of the flag, whatever it answered and whyever: eligible traffic, unsplit.
 		parts.push(`e.event = ${literal(scope.exposure?.event ?? "$feature_flag_called")}`);
@@ -995,6 +1066,11 @@ function exposureSql(scope: ExperimentScope, b: Built, reading: Reading, arrival
 		parts.push(reading.spec(scope.exposure));
 	}
 	if (scope.tests) parts.push(reading.filter(scope.tests));
+	// Whom the global holdout held out while it ran are no one's exposures, in every variant alike.
+	if (scope.held_out && scope.held_out.length > 0) {
+		reading.columns.add("distinct_id");
+		parts.push(`NOT ${heldOutSql(scope.held_out, b)}`);
+	}
 	if (scope.everyone === undefined && !(arrival && calls))
 		parts.push(`${armSql(scope, b)} IN (${scope.arms.map((arm) => literal(arm.key)).join(", ")})`);
 	if (scope.group !== undefined) parts.push(`${entityOf(scope, b, reading)} IS NOT NULL`);
@@ -1024,6 +1100,10 @@ function activationSql(scope: ExperimentScope, b: Built, reading: Reading): stri
  * nothing of theirs. `first_seen` keeps their first, theirs already.
  */
 function variantSql(scope: ExperimentScope, b: Built, arm: string, at: string): string {
+	// A cohort is its MD5 bucket read with `strpos`, which Basin SQL refuses in a sort's key: its
+	// tie between two of a person's distinct ids at one instant is broken by the event's id instead.
+	if (scope.multiple_variants === "first_seen" && scope.holdout_cohorts)
+		return b.dialect.first(arm, `${at}, e.event_id`);
 	if (scope.multiple_variants === "first_seen") return b.dialect.first(arm, `${at}, ${arm}`);
 	const decided = (value: string) =>
 		`CASE WHEN min(${value}) <> max(${value}) THEN ${literal(MULTIPLE_VARIANT_KEY)} ELSE min(${value}) END`;

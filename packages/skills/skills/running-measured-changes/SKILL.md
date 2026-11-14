@@ -479,13 +479,23 @@ Read why from the `guardrails` tool, fix the cause in a new pull request, and
 start again with a new rung once a person has decided. Never resume or
 re-enable it yourself to see if it holds: a person's change lifts the hold.
 
+**What it all added up to:** where the project runs a global holdout (the
+`global_holdout` tool), a share of people is held from every experiment and
+every ship of a 90-day round. Its `lift` is the round's cumulative effect on
+the project's conversion and revenue metrics; report it with its `power`
+statement ("can detect ±X%"), and say "not measurable" when it says so,
+never a lift from a round too small to read. Changing, rotating or turning it
+off is a person's alone: you are refused, and should not ask to wipe a lift
+you dislike.
+
 ## 8. Graduate it: the winner becomes the code
 
 `ship_variant` starts a 7-day **soak**, guardrails on. Once it is over, the
 `graduation` tool with the flag's `key` answers the plan: checks, where the
 deployed build reads the flag, a `brief` and a `pull_request` body carrying
 the evidence. Refuse a flag with any `fail` check (soak not over, a breach in
-it, dependent flags, a change waiting on a person, several answers); read the
+it, dependent flags, a change waiting on a person, several answers, a global
+holdout round holding it until it ends); read the
 flag again before you edit and before you push; make the winner the code's
 own, delete the losers, keep and name helpers; open the PR as given; once
 deployed, `action: "mark"`, and after 30 days with no calls `"archive"`.

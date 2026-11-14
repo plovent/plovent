@@ -376,6 +376,8 @@ describe("the tools' list", () => {
 			"comment_change_request",
 			// An image uploaded shows nowhere until a proposal names it, which the policy holds (§5.52).
 			"put_asset",
+			// The global holdout is a person's to change, refused a limited credential (§5.55).
+			"global_holdout",
 		]);
 		for (const tool of TOOLS.filter((one) => one.writes && !outside.has(one.name))) {
 			expect(tool.feature, tool.name).toEqual(["flags", "agent_writes"]);

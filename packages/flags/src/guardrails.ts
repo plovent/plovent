@@ -34,6 +34,8 @@ import {
 	calculatorMetricType,
 	detectableShift,
 	effectiveSamples,
+	HOLDOUT_ARM,
+	MEASUREMENT_ARM,
 	type SplitStratum,
 	type Shift,
 	stratifiedSequentialSampleRatioMismatch,
@@ -58,6 +60,7 @@ import {
 	SOAK_DAYS,
 	type StoredExperiment,
 } from "./experiments.ts";
+import { currentRound, type GlobalHoldoutSettings, type HoldoutRound } from "./globalholdout.ts";
 import type { FlagStore, StoredFlag } from "./store.ts";
 
 // ---------------------------------------------------------------------------
@@ -108,6 +111,12 @@ export interface GuardrailSettings {
 	 * its control shipped.
 	 */
 	ab_action: AbAction;
+	/**
+	 * The project's global holdout, not a guardrail setting but read beside
+	 * them (API.md §5.55): a ship's soak is compared against it while its
+	 * round runs. Absent or null where it has none.
+	 */
+	holdout?: GlobalHoldoutSettings | null;
 }
 
 /** What a breach does where a variant cannot be cut alone: an A/B test's. */
@@ -1330,7 +1339,8 @@ export class GuardrailDesk {
 		}
 		if (entry.activity === "shipped") {
 			if (!run || !watch) return watch === null;
-			const soaking = config.alerts.length > 0 || soakBaseline() !== null;
+			const soaking =
+				config.alerts.length > 0 || soakBaseline(settings.holdout ?? null, entry.at) !== null;
 			// A ship again starts a soak of its own: what breached in the last is of that one.
 			const { soak_breached: _before, ...kept } = watch;
 			this.rows.putWatch({
@@ -1754,12 +1764,16 @@ function runWatch(
 }
 
 /**
- * What a shipped variant's soak is compared against: the project's global
- * holdout, where it has one (`internal-plan` C2, not built). Null: none, so
- * a soak is watched by the alerts named for it alone, and only told.
+ * What a shipped variant's soak is compared against (API.md §5.55): the
+ * round of the project's global holdout running at `at`, whose held people
+ * are shown the shipped flag's control while the rest are shown its winner.
+ * Null: none, so a soak is watched by the alerts named for it alone.
  */
-export function soakBaseline(): null {
-	return null;
+export function soakBaseline(
+	holdout: GlobalHoldoutSettings | null,
+	at: number,
+): HoldoutRound | null {
+	return currentRound(holdout, at);
 }
 
 /**
@@ -2073,14 +2087,15 @@ export async function planGuardrails(
 		if (!read || !experiment || experiment.start_date === null || experiment.deleted) return null;
 		key = experiment.name;
 		if (watch.phase === "soak") {
-			// A ship's soak: only its alerts, firing since the ship, told and never put back.
+			// A ship's soak: against the global holdout where its round holds the ship, and its
+			// alerts, firing since the ship; told, kept for its graduation, never put back.
 			return {
 				scope: watch.scope,
 				item_id: watch.item_id,
 				item_key: key,
 				check,
 				since: watch.last_increase_at,
-				asks: [],
+				asks: soakAsks(experiment, read, watch, config, settings, now, zone, exceptionsSaid),
 				alerts: config.alerts,
 				min_exposures: settings.min_exposures,
 				alpha: settings.alpha,
@@ -2293,6 +2308,115 @@ export async function planGuardrails(
 		...(srm ? { srm } : {}),
 		...(split ? { split } : {}),
 	};
+}
+
+/**
+ * A ship's soak against the global holdout (API.md §5.55): where a round
+ * running now started before the ship, so its held people are shown the
+ * flag's old control and its measured people the winner, the two cohorts
+ * of those who came to the flag since the ship are compared, by its first
+ * primary metric against the margin and by exceptions per exposed one, each
+ * at its share of α, one-sided. The held cohort is held from every ship of
+ * the round, so this reads the round's ships together, this one among them.
+ * None without such a round.
+ */
+function soakAsks(
+	experiment: StoredExperiment,
+	read: ExperimentRead,
+	watch: GuardrailWatch,
+	config: GuardrailConfig,
+	settings: GuardrailSettings,
+	now: number,
+	zone: string,
+	said: Pick<GuardrailAsk, "difference" | "shape" | "warning">,
+): GuardrailAsk[] {
+	const round = soakBaseline(settings.holdout ?? null, now);
+	const shipped = experiment.soak?.started_at ?? watch.last_increase_at;
+	if (!round || shipped < round.started_at) return [];
+	const arms = armsOf(experiment, read.flag ?? undefined);
+	if (!arms) return [];
+	const order = experiment.primary_metrics_ordered_uuids ?? [];
+	const rank = (one: ResolvedMetric) => {
+		const i = order.indexOf(one.uuid);
+		return i === -1 ? order.length : i;
+	};
+	const primary =
+		(config.primary ?? settings.primary)
+			? resolvedMetrics(experiment, read.saved)
+					.filter((metric) => metric.role === "primary")
+					.sort((a, b) => rank(a) - rank(b))[0]
+			: undefined;
+	const exceptions = config.exceptions ?? settings.exceptions;
+	const count = (primary ? 1 : 0) + (exceptions ? 1 : 0);
+	if (count === 0) return [];
+	const each = settings.alpha / count;
+	const asked = Math.min(2 * each, 0.5);
+	const question = (metric: ResolvedMetric): Json => {
+		const {
+			breakdowns: _breakdowns,
+			cut_variants: _cut,
+			weights: _weights,
+			excluded_variants: _excluded,
+			cookieless: _cookieless,
+			experiment_id: _id,
+			baseline: _baseline,
+			...scope
+		} = experimentQuestion(
+			experiment,
+			{ ...metric, breakdowns: null },
+			arms,
+			{ from: shipped, to: now },
+			zone,
+		);
+		return {
+			...scope,
+			variants: [HOLDOUT_ARM, MEASUREMENT_ARM],
+			baseline: HOLDOUT_ARM,
+			global_holdout: { salt: round.salt, size: round.size },
+			multiple_variants: "first_seen",
+		};
+	};
+	const asks: GuardrailAsk[] = [];
+	if (primary) {
+		asks.push({
+			name: `${metricNameOf(primary)}, against the global holdout`,
+			kind: "primary",
+			id: primary.uuid,
+			goal: primary.goal,
+			question: {
+				...question(primary),
+				stats: { method: "frequentist", sequential: true, alpha: asked },
+			},
+			shape: shapeOf(primary.metric),
+			severity: "rollback",
+			margin: config.primary_margin ?? settings.primary_margin,
+			alpha: each,
+		});
+	}
+	if (exceptions) {
+		asks.push({
+			name: "Exceptions per exposed one, against the global holdout",
+			kind: "exceptions",
+			id: null,
+			goal: "decrease",
+			question: {
+				...question({
+					uuid: "exceptions",
+					role: "secondary",
+					saved_metric: null,
+					name: "Exceptions",
+					goal: "decrease",
+					metric: EXCEPTIONS_METRIC,
+					breakdowns: null,
+				}),
+				stats: { method: "frequentist", sequential: true, alpha: asked, difference: "absolute" },
+			},
+			...said,
+			severity: "rollback",
+			alpha: each,
+		});
+	}
+	return asks;
 }
 
 /** Who a rollback is recorded as, and why. */

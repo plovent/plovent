@@ -154,8 +154,10 @@ describe("a flag's graduation", () => {
 		});
 		expect((plan.pull_request as Json).body).toMatch(/Guardrails:.*Its soak of `test` ran/u);
 		expect((plan.pull_request as Json).body).toMatch(/Calls, last 7 days:\*\* not read/u);
-		expect((plan.pull_request as Json).body).toMatch(/Holdout:\*\* none/u);
-		expect(plan.holdout).toBe("none");
+		expect((plan.pull_request as Json).body).toMatch(
+			/Holdout:\*\* No round of a global holdout holds it/u,
+		);
+		expect(plan.holdout).toEqual({ status: "none" });
 		const early = await p.graduate({ action: "mark" });
 		expect(early.status).toBe(409);
 		expect(early.body.detail).toMatch(/No deploy without it is seen/u);

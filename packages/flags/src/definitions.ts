@@ -20,7 +20,7 @@ import type { FlagStore, StoredCohort, StoredFlag, StoredHogFunctionDoc } from "
 import type { ListedEvaluations } from "./evaluations.ts";
 import { sdkFeatures } from "./features.ts";
 import { sdkSurveys, surveyFlagIds } from "./surveys.ts";
-import type { CookielessTreatmentOf } from "./types.ts";
+import type { CookielessTreatmentOf, GlobalHoldoutOf } from "./types.ts";
 import { sdkWebExperiments } from "./webexperiments.ts";
 
 export const DEFINITIONS_TTL_MS = 30_000;
@@ -156,6 +156,12 @@ export interface Definitions {
 	 * before, which shows them for 30 seconds.
 	 */
 	endedCuts?: Record<string, string[]>;
+	/**
+	 * The project's global holdout while it runs (`globalHoldoutFor`, API.md
+	 * §5.55); absent while it is off, and in a copy from before, which holds
+	 * no one out for 30 seconds.
+	 */
+	globalHoldout?: GlobalHoldoutOf;
 	/** The flags surveys own, by id, which servers' local evaluation leaves out, as PostHog's does. */
 	surveyFlags?: number[];
 	/** What posthog-js lists from `/api/early_access_features`, every stage: the endpoint keeps those asked. */
@@ -276,6 +282,7 @@ async function readDefinitions(
 			? { cookielessExperiments: listed.cookielessExperiments }
 			: {}),
 		...(listed.endedCuts ? { endedCuts: listed.endedCuts } : {}),
+		...(listed.globalHoldout ? { globalHoldout: listed.globalHoldout } : {}),
 		revision: listed.revision,
 		read_at: now,
 	};

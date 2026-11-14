@@ -415,6 +415,11 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/experiment_saved_metrics/{id}": "a shared metric",
 	"/v0/experiment_holdouts": "holdouts, kept in the flags object: read no event",
 	"/v0/experiment_holdouts/{id}": "a holdout",
+	"/v0/global_holdout": "the project's global holdout (§5.55), kept in its settings: read no event",
+	"/v0/global_holdout/lift":
+		"a round's cumulative lift (§5.55), asked as `experiment` questions by /v0/query's own `ask()`",
+	"/v0/global_holdout/suggest":
+		"a holdout's size from the last 28 days (§5.55), asked as an `experiment` question by /v0/query's own `ask()`",
 };
 const COMPARED = ["/v0/sql", "/v0/query", "/v0/properties", "/v0/properties/values"];
 

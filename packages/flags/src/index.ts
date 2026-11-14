@@ -219,6 +219,32 @@ export {
 	type Soak,
 } from "./experiments.ts";
 export {
+	changedHoldout,
+	currentRound,
+	DEFAULT_HOLDOUT_SIZE,
+	DEFAULT_ROTATE_DAYS,
+	GLOBAL_HOLDOUT_SETTING,
+	type GlobalHoldoutSettings,
+	globalHoldoutFor,
+	globalHoldoutSettingsOf,
+	HOLDOUT_BUCKETS,
+	type HoldoutChange,
+	holdoutBucket,
+	holdoutCohort,
+	holdoutHoldOf,
+	type HoldoutRound,
+	MAX_HOLDOUT_SIZE,
+	MAX_ROTATE_DAYS,
+	MIN_HOLDOUT_SIZE,
+	MIN_ROTATE_DAYS,
+	type RoundEnd,
+	roundsOf,
+	roundSalt,
+	shippedAt,
+	sizeBuckets,
+} from "./globalholdout.ts";
+export { md5Hex } from "./md5.ts";
+export {
 	type Arms,
 	armsOf,
 	canonical,

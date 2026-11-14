@@ -29,7 +29,10 @@ import {
 	experimentOfFlag,
 	type FlagReferences,
 	type FlagStore,
+	GLOBAL_HOLDOUT_SETTING,
+	globalHoldoutSettingsOf,
 	graduationChecks,
+	holdoutHoldOf,
 	isProductionManifest,
 	type ManifestSeen,
 	namedImages,
@@ -314,6 +317,10 @@ interface Read {
 	graduation: StoredGraduation | null;
 	pending: number;
 	watch: Parameters<typeof graduationChecks>[0]["watch"];
+	/** What the global holdout holds of it (§5.55); null for nothing. */
+	holdout: ReturnType<typeof holdoutHoldOf>;
+	/** Whether the project has a global holdout running. */
+	holdoutRuns: boolean;
 }
 
 /**
@@ -347,7 +354,7 @@ async function pendingOf(
 
 /** Everything a plan and a graduation read of the project: the flag, its experiment, its references. */
 async function readAll(a: GraduationAsked): Promise<Read> {
-	const { flags } = await a.store.list();
+	const { flags, settings } = await a.store.list();
 	const flag = flags.find((one) => one.key === a.key && !one.deleted);
 	if (!flag) throw notFound(`there is no flag with the key ${a.key}`);
 	const { experiments } = await a.store.experiments({ op: "list" });
@@ -368,6 +375,35 @@ async function readAll(a: GraduationAsked): Promise<Read> {
 		graduation: graduated.find((one) => one.key === flag.key && one.flag_id === flag.id) ?? null,
 		pending: await pendingOf(a.store, flag, experiments, a.now),
 		watch: status?.watch ?? null,
+		...holdoutOf(settings, flag, experiments, a.now),
+	};
+}
+
+/** What the project's global holdout holds of a flag, and whether one runs (§5.55). */
+function holdoutOf(
+	settings: Readonly<Record<string, unknown>>,
+	flag: StoredFlag,
+	experiments: readonly StoredExperiment[],
+	now: number,
+): Pick<Read, "holdout" | "holdoutRuns"> {
+	const holdout = globalHoldoutSettingsOf(settings[GLOBAL_HOLDOUT_SETTING]);
+	return {
+		holdout: holdoutHoldOf(holdout, flag, experiments, now),
+		holdoutRuns: holdout?.enabled === true,
+	};
+}
+
+/** The plan's word of the global holdout: what it holds of the flag, until when. */
+function holdoutJson(read: Pick<Read, "holdout" | "holdoutRuns">) {
+	const hold = read.holdout;
+	if (!hold) return { status: read.holdoutRuns ? "released" : "none" };
+	return {
+		status: "held",
+		round: hold.round,
+		until: iso(hold.until),
+		size: hold.size,
+		control: hold.control,
+		experiment_id: hold.experiment_id,
 	};
 }
 
@@ -380,6 +416,7 @@ function planOf(a: GraduationAsked, read: Read) {
 		experiment,
 		watch: read.watch,
 		pending: read.pending,
+		holdout: read.holdout,
 		now: a.now,
 	});
 	const rule = experiment ? ruleOf(experiment, flag) : undefined;
@@ -475,7 +512,7 @@ export async function graduationPlan(a: GraduationAsked): Promise<Response> {
 		code_references: referencesJson(refs),
 		observed: "observed" in seen ? observedJson(seen.observed) : null,
 		unseen: "unseen" in seen ? seen.unseen : null,
-		holdout: "none",
+		holdout: holdoutJson(read),
 		evidence,
 		assets: images,
 		brief: briefOf(flag, checked, refs, slot, images),
@@ -622,7 +659,8 @@ function pullRequest(
 						: ""
 				}.`,
 	);
-	lines.push("- **Holdout:** none (no global holdout).");
+	const holdout = checked.checks.find((one) => one.id === "holdout");
+	lines.push(`- **Holdout:** ${holdout?.detail ?? "none"}`);
 	const reads = refs.references.filter((one) => one.kind !== "defineSlot");
 	if (reads.length > 0)
 		lines.push(
@@ -738,6 +776,13 @@ export async function graduateFlag(a: GraduationAsked, body: unknown): Promise<R
 				{ value: kept.value },
 			);
 		}
+		// Its held people are shown its control until the round ends: off, they would get false.
+		if (read.holdout) {
+			throw held(
+				`Round ${read.holdout.round} of the global holdout holds it until ${iso(read.holdout.until)}: its held people are shown \`${read.holdout.control}\` through it, which archiving would turn off.`,
+				{ holdout: holdoutJson(read) },
+			);
+		}
 		const refs = referencesOf(read.manifests, flag.key);
 		const reads = refs.references.filter((one) => one.kind !== "defineSlot");
 		if (reads.length > 0 || refs.incomplete.length > 0) {
@@ -799,7 +844,7 @@ export async function graduateFlag(a: GraduationAsked, body: unknown): Promise<R
 
 /** `GET /v0/stale_flags`: flags giving one answer, unchanged for 30 days, and those held back. */
 export async function listStaleFlags(store: FlagStore, now: number): Promise<Response> {
-	const [{ flags }, { experiments }] = await Promise.all([
+	const [{ flags, settings }, { experiments }] = await Promise.all([
 		store.list(),
 		store.experiments({ op: "list" }),
 	]);
@@ -834,6 +879,7 @@ export async function listStaleFlags(store: FlagStore, now: number): Promise<Res
 		pending,
 		manifests,
 		graduations,
+		holdout: globalHoldoutSettingsOf(settings[GLOBAL_HOLDOUT_SETTING]),
 		now,
 	});
 	const latest = manifests[0];

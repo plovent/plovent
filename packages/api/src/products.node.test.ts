@@ -65,6 +65,7 @@ const LOOP_SEGMENTS = new Set<string | undefined>([
 	"experiments",
 	"experiment_saved_metrics",
 	"experiment_holdouts",
+	"global_holdout",
 	// Generative Slots' catalogue (§5.52): the experiments' own.
 	"slots",
 	// The brand pack slot variants are held to (§5.53): the slots' own.

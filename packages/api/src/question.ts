@@ -225,6 +225,12 @@ export interface Answering {
 	 * (§5.45): what the question takes where it says none.
 	 */
 	experimentCut?: ReadonlyArray<{ key: string; at: number; restored_at: number | null }>;
+	/**
+	 * The project's global holdout's rounds (§5.55): what an experiment
+	 * question takes where it says no `held_out`, each from and to epoch ms,
+	 * `to` null while it runs.
+	 */
+	heldOut?: ReadonlyArray<{ salt: string; size: number; from: number; to: number | null }>;
 	/** The issues an issue list joins, fetched before it is read: absent where the deployment keeps none. */
 	issueState?: IssueState;
 	/**

@@ -176,7 +176,7 @@ A Rules v2 flag projects into it as PostHog's service projects one
   | `rollout_miss` | `out_of_rollout_bound` | the rule's |
   | `holdout` | `holdout_condition_value` | the rule's |
   | `experiment_paused` | `experiment_paused` | the rule's |
-  | `cookieless_control`, `bot_control`, `arm_cut` | as they are | the rule's |
+  | `cookieless_control`, `bot_control`, `arm_cut`, `global_holdout` | as they are | the rule's |
   | `no_rule_match` | `no_condition_match` | null |
   | `error` | `flag_evaluation_error`, or `database_unavailable` when the person could not be read; `failed` | null |
   | `dependency_error` | `dependency_error`, `failed` | null |
@@ -392,7 +392,13 @@ separator. The first 60 bits are divided by 2⁶⁰−1, both in binary64
   3. an empty identifier misses the rollout, as above;
   4. a member of the holdout gets the default: `holdout`;
   5. someone outside the rollout misses it, as a percentage rule's miss;
-  6. everyone else gets a variant's value: `experiment_split`, with the
+  6. one the project's global holdout holds out (API.md §5.55: their
+     distinct id's MD5 bucket in the round's salt, never a cookieless
+     visitor's daily id) gets the control, unsplit and uncounted, its key
+     and the round: `global_holdout`; an experiment shipped before the
+     round started holds no one, its winner everyone's (`released`), and
+     one shipped in it shows held people its control until the round ends;
+  7. everyone else gets a variant's value: `experiment_split`, with the
      variant's key; where the experiment's guardrails cut that variant, the
      control instead, unsplit and uncounted, the control's key and the cut
      variant's: `arm_cut` (API.md §5.45), a running experiment's cut read

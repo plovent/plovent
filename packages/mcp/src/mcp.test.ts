@@ -731,6 +731,7 @@ describe("what the server may answer from", () => {
 			"set_experiment_rollout",
 			"revert_change",
 			"graduation",
+			"global_holdout",
 			"report_gap",
 			"agent_gaps",
 			"agent_calls",
@@ -833,8 +834,9 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		// agents' own record (§5.48), what an agent writes for the next one: definitions and
 		// skills (§4.6, §5.44), a variant's preview link (§5.46), an experiment's check for
 		// search engines (§5.39), the site's slot catalogue (§5.52), its brand pack (§5.53), and a
-		// slot variant proposed and gated (§5.52); and a decided flag's graduation (§5.54).
-		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(119);
+		// slot variant proposed and gated (§5.52); a decided flag's graduation (§5.54); and the
+		// global holdout's lift (§5.55).
+		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(120);
 	});
 
 	it("offers a parked product's tools where the deployment names it, or names none", async () => {
@@ -1903,8 +1905,9 @@ describe("event and property definitions (API.md §4.6)", () => {
 		// lowers and asks a person to raise (§3.10); an issue's AI diagnosis asked again (§5.22);
 		// a gap an agent reports (§5.48); a preview link, recorded though it changes nothing
 		// (§5.46); a comment on a change request, which decides nothing (§5.45); a slot variant
-		// proposed to its draft, gated (§5.52); and an image for one, kept by its hash (§5.52). No
-		// other: no delete of a definition, nor archive of a skill.
+		// proposed to its draft, gated (§5.52); an image for one, kept by its hash (§5.52); and the
+		// global holdout, changed by a person alone (§5.55). No other: no delete of a definition, nor
+		// archive of a skill.
 		expect(TOOLS.filter((tool) => tool.writes).map((tool) => tool.name)).toEqual([
 			"create_skill",
 			"publish_skill",
@@ -1934,6 +1937,7 @@ describe("event and property definitions (API.md §4.6)", () => {
 			"set_experiment_rollout",
 			"revert_change",
 			"graduation",
+			"global_holdout",
 			"report_gap",
 		]);
 	});

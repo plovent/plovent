@@ -162,7 +162,17 @@ export const GraduationPlan = describe(
 		}),
 		observed: v.nullable(Observed),
 		unseen: describe(v.nullable(v.string()), "Why no deploy without it is seen yet"),
-		holdout: describe(v.string(), "`none`: no global holdout is built (C2)"),
+		holdout: describe(
+			v.object({
+				status: v.picklist(["none", "released", "held"]),
+				round: v.optional(v.number()),
+				until: v.optional(v.string()),
+				size: v.optional(v.number()),
+				control: v.optional(v.string()),
+				experiment_id: v.optional(v.number()),
+			}),
+			"The global holdout (§5.55): `none` where the project runs none; `released` where it holds nothing of this flag; `held` where its experiment shipped in the round running now, so the round's held people are shown `control` until `until`, when the round ends: the flag keeps that path, and does not graduate, until then",
+		),
 		evidence: describe(
 			Json,
 			"Its verdict's lift and interval, guardrails, and its calls these 7 days, each `{error}` where it could not be read (`query:read`)",
@@ -220,7 +230,13 @@ export const StaleFlags = v.object({
 		v.array(
 			v.object({
 				key: v.string(),
-				why: v.picklist(["dependents", "pending_changes", "changed_recently", "experiment"]),
+				why: v.picklist([
+					"dependents",
+					"pending_changes",
+					"changed_recently",
+					"experiment",
+					"global_holdout",
+				]),
 				detail: v.string(),
 			}),
 		),

@@ -379,7 +379,7 @@ describe("whether a flag may graduate", () => {
 			holdout: "pass",
 		});
 		expect(checked.checks.find((one) => one.id === "holdout")?.detail).toMatch(
-			/no global holdout/u,
+			/^No round of a global holdout holds it/u,
 		);
 	});
 

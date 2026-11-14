@@ -1112,6 +1112,27 @@ export const OPERATIONS = [
 		path: "/v0/experiment_holdouts/{id}",
 		needs: "experiment:write",
 	},
+	// The project's global holdout (§5.55): read as experiments are; its lift and a suggested size
+	// read events too; made, changed and rotated with full access alone, as the guardrails are.
+	{ id: "globalHoldout", method: "GET", path: "/v0/global_holdout", needs: "experiment:read" },
+	{
+		id: "setGlobalHoldout",
+		method: "POST",
+		path: "/v0/global_holdout",
+		needs: "experiment:write",
+	},
+	{
+		id: "globalHoldoutLift",
+		method: "GET",
+		path: "/v0/global_holdout/lift",
+		needs: { scope: "experiment:read", and: ["query:read"] },
+	},
+	{
+		id: "suggestGlobalHoldout",
+		method: "GET",
+		path: "/v0/global_holdout/suggest",
+		needs: { scope: "experiment:read", and: ["query:read"] },
+	},
 	{
 		id: "listIssues",
 		method: "GET",

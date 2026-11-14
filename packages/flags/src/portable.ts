@@ -67,6 +67,8 @@ export {
 } from "./feed.ts";
 export { forgetGroupTypesSent, type GroupTypeRegistry, groupTypeRegistry } from "./grouptypes.ts";
 export { hash01 } from "./hash.ts";
+export { HOLDOUT_BUCKETS, holdoutBucket, holdoutCohort, sizeBuckets } from "./holdoutbucket.ts";
+export { md5Hex } from "./md5.ts";
 export { holdoutSeedsOf, resolveIdentity } from "./identity.ts";
 export { mergePersonProperties } from "./person.ts";
 export { type MatchError, matchProperty } from "./properties.ts";

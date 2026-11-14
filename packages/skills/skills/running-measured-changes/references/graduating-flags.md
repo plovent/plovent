@@ -13,8 +13,11 @@ interval, guardrails, the flag's calls these 7 days). Follow the brief:
    soak not over (a change to the flag after its ship starts it again), a
    guardrail breached in it, another flag that reads this one in its
    conditions, a change request waiting on a person (on the flag or its
-   experiment), several answers still, or a flag that no longer serves what
-   was shipped (turned off, or changed). Never change the flag to make a
+   experiment), several answers still, a flag that no longer serves what
+   was shipped (turned off, or changed), or the global holdout's round
+   holding it (`holdout.status: "held"`: its held people are shown the old
+   control until `until`, so the flag and that path stay in the code until
+   the round ends). Never change the flag, or rotate the holdout, to make a
    check pass; tell a person.
 2. **Read the flag again before you edit** (the `flag` tool): at the plan's
    `version`, it gives everyone `value`. Changed since, stop and ask for the

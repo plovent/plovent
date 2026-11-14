@@ -59,12 +59,15 @@ import {
 	localFeed,
 	type FlagStore,
 	forgetDefinitions,
+	GLOBAL_HOLDOUT_SETTING,
+	globalHoldoutSettingsOf,
 	guardrailSettingsOf,
 	legacyFeed,
 	type Listed,
 	MEMBERS_PER_CALL,
 	previewKeyFor,
 	type Refusal,
+	roundsOf,
 	type StoredCohort,
 	type StoredFeature,
 	type StoredFlag,
@@ -199,6 +202,7 @@ import * as slots from "./slots.ts";
 import * as brand from "./brand.ts";
 import * as graduation from "./graduation.ts";
 import * as seoCheck from "./seocheck.ts";
+import * as globalHoldout from "./globalholdout.ts";
 import * as guardrails from "./guardrails.ts";
 import { openApi } from "./openapi.ts";
 import {
@@ -3011,6 +3015,19 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	holdout: (a) => experimentsApi.holdoutAt(experimentsAsked(a)),
 	updateHoldout: (a) => experimentsApi.updateHoldout(experimentsAsked(a)),
 	deleteHoldout: (a) => experimentsApi.deleteHoldout(experimentsAsked(a)),
+	// The project's global holdout, its lift and a suggested size (§5.55).
+	globalHoldout: (a) => globalHoldout.globalHoldout(experimentsAsked(a)),
+	setGlobalHoldout: (a) => globalHoldout.setGlobalHoldout(experimentsAsked(a)),
+	globalHoldoutLift: choosing({
+		read: () => null,
+		scope: () => "query:read",
+		handle: (a) => globalHoldout.globalHoldoutLift(experimentsAsked(a)),
+	}),
+	suggestGlobalHoldout: choosing({
+		read: () => null,
+		scope: () => "query:read",
+		handle: (a) => globalHoldout.suggestGlobalHoldout(experimentsAsked(a)),
+	}),
 	listIssues: async (a) => {
 		const { limit, after } = membersPage(a.url);
 		const store = issuesOf(a.options.issues);
@@ -4154,6 +4171,25 @@ async function preparing(
 						restored_at: one.restored_at,
 					}));
 				}
+			}
+		}
+		// The global holdout's rounds, where it says none: whom each held out is no one's exposure (§5.55).
+		if (
+			asking.flag &&
+			options.flags &&
+			question.held_out === undefined &&
+			question.global_holdout === undefined
+		) {
+			const holdout = globalHoldoutSettingsOf(
+				(await options.flags.projectSettings())[GLOBAL_HOLDOUT_SETTING],
+			);
+			if (holdout) {
+				asking.heldOut = roundsOf(holdout, asking.now()).map((round) => ({
+					salt: round.salt,
+					size: round.size,
+					from: round.started_at,
+					to: round.ended_at,
+				}));
 			}
 		}
 	}

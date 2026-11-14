@@ -260,6 +260,7 @@ export {
 	type ExperimentMetric,
 	type ExperimentScope,
 	type ExperimentSource,
+	type HeldOutRound,
 	experimentExposuresQuery,
 	experimentQuery,
 	FUNNEL_DEFAULT_WINDOW_S,
@@ -282,6 +283,20 @@ export {
 	UNIT_SECONDS,
 	type VariantSums,
 } from "./experiments.ts";
+export {
+	detectableAt,
+	HOLDOUT_ARM,
+	HOLDOUT_MIN_PEOPLE,
+	HOLDOUT_SQL_BUCKETS,
+	holdoutBucketSql,
+	type HoldoutPower,
+	holdoutPower,
+	holdoutSizeBuckets,
+	type HoldoutSuggestion,
+	MEASUREMENT_ARM,
+	spreadOf,
+	suggestHoldoutSize,
+} from "./holdout.ts";
 export {
 	addMissingVariants,
 	aggregateAcrossBreakdowns,

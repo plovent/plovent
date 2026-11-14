@@ -19,7 +19,7 @@
  *   - PostHog has not projected experiments yet. Here an experiment's
  *     variant gives its value like any rule, and the reasons Rules v1 has no
  *     word for (`experiment_paused`, `cookieless_control`, `bot_control`, `arm_cut`,
- *     `dependency_error`) are sent as they are.
+ *     `global_holdout`, `dependency_error`) are sent as they are.
  */
 
 import type { EvaluationError, FlagResult, Outcome } from "@plovent/flags/portable";
@@ -64,6 +64,8 @@ function v3Description(outcome: Outcome): string {
 			return `Rule ${n} shows bots its control`;
 		case "arm_cut":
 			return `Rule ${n} shows its control in place of a cut variant`;
+		case "global_holdout":
+			return `Rule ${n} shows its control to the global holdout`;
 		case "no_rule_match":
 			return "No rule matched";
 		case "missing_group_key":
@@ -100,7 +102,8 @@ export function v3Records(
 			outcome.reason === "experiment_split" ||
 			outcome.reason === "cookieless_control" ||
 			outcome.reason === "bot_control" ||
-			outcome.reason === "arm_cut"
+			outcome.reason === "arm_cut" ||
+			outcome.reason === "global_holdout"
 		) {
 			metadata.variant_key = outcome.variant_key;
 		}
@@ -167,6 +170,12 @@ function v2Reason(outcome: Outcome): FeatureFlagDetail["reason"] {
 				code: "arm_cut",
 				condition_index: index,
 				description: "Control shown in place of a cut variant",
+			};
+		case "global_holdout":
+			return {
+				code: "global_holdout",
+				condition_index: index,
+				description: "Control shown to the global holdout",
 			};
 		case "no_rule_match":
 			return {

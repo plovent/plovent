@@ -2165,6 +2165,34 @@ const experimentScope = {
 			),
 		),
 	),
+	global_holdout: v.optional(
+		v.pipe(
+			v.strictObject({
+				salt: name(200),
+				size: v.pipe(v.number(), v.minValue(0.01), v.maxValue(50)),
+			}),
+			v.description(
+				"Plovent's (§5.55): compare the global holdout's two cohorts of a round, its `salt` and `size` in percent, in place of the flag's variants: `variants` are `holdout` and `measurement`, each distinct id in the cohort its bucket in the salt draws it into, never what the flag answered. Exposures are the custom `exposure` (`{\"event\": null}`, any event, for its lift), else the flag's calls whatever they answered; a cookieless visitor's none. `GET /v0/global_holdout/lift` asks it",
+			),
+		),
+	),
+	held_out: v.optional(
+		v.pipe(
+			list(
+				v.strictObject({
+					salt: name(200),
+					size: v.pipe(v.number(), v.minValue(0.01), v.maxValue(50)),
+					from: Instant,
+					to: v.optional(v.nullable(Instant)),
+				}),
+				0,
+				50,
+			),
+			v.description(
+				"Plovent's (§5.55): rounds of the global holdout, each its salt, size in percent and when it ran (`to` null or absent while it runs). A flag call by one a round held out while it ran, by their distinct id's bucket in its salt, is no exposure, whatever it says, so held people leave every variant alike, whichever client made the call. Without, the project's own rounds, where the question reads this deployment's flag; `[]` for none",
+			),
+		),
+	),
 	dry_run: v.optional(v.boolean()),
 	max_bytes: v.optional(int(1)),
 	refresh: v.optional(v.boolean()),

@@ -170,6 +170,11 @@ import {
 } from "./experimentdesk.ts";
 import { cookielessTreatments, endedCuts, type StoredExperiment } from "./experiments.ts";
 import {
+	GLOBAL_HOLDOUT_SETTING,
+	globalHoldoutFor,
+	globalHoldoutSettingsOf,
+} from "./globalholdout.ts";
+import {
 	cohortExposure,
 	cohortReaders,
 	featureEffect,
@@ -202,6 +207,7 @@ import type {
 	CohortFilters,
 	Config,
 	FlagDefinition,
+	GlobalHoldoutOf,
 	NamedAction,
 } from "./types.ts";
 
@@ -405,6 +411,30 @@ function ownedVerb(
 }
 
 /** A write refused as its writer read another version of the flag than the one kept. */
+/** The project's guardrails, its global holdout beside them, which a ship's soak reads (API.md §5.55). */
+function guardsOf(settings: Readonly<Record<string, unknown>>): GuardrailSettings {
+	return {
+		...guardrailSettingsOf(settings.guardrails),
+		holdout: globalHoldoutSettingsOf(settings[GLOBAL_HOLDOUT_SETTING]),
+	};
+}
+
+/** The project's global holdout as evaluation reads it, while it runs (API.md §5.55). */
+function heldOut(
+	settings: Readonly<Record<string, unknown>>,
+	experiments: readonly StoredExperiment[],
+	flags: readonly StoredFlag[],
+	now: number,
+): { globalHoldout?: GlobalHoldoutOf } {
+	const holdout = globalHoldoutFor(
+		globalHoldoutSettingsOf(settings[GLOBAL_HOLDOUT_SETTING]),
+		experiments,
+		flags,
+		now,
+	);
+	return holdout ? { globalHoldout: holdout } : {};
+}
+
 export function versionRefusal(key: string, current: number, expected: number): Refusal {
 	return {
 		status: 409,
@@ -452,6 +482,8 @@ export interface Listed {
 	cookielessExperiments?: Record<string, CookielessTreatmentOf>;
 	/** The variants still cut of each experiment ended unshipped (`endedCuts`, API.md §5.45). */
 	endedCuts?: Record<string, string[]>;
+	/** The project's global holdout while it runs (`globalHoldoutFor`, API.md §5.55). */
+	globalHoldout?: GlobalHoldoutOf;
 	revision: number;
 }
 
@@ -1971,7 +2003,7 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 
 	/** The project's guardrails, from its settings. */
 	private guardrailSettings(): GuardrailSettings {
-		return guardrailSettingsOf(this.settingsNow().guardrails);
+		return guardsOf(this.settingsNow());
 	}
 
 	/** When the next guardrail check is due, where checks can run. */
@@ -2121,6 +2153,12 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 				this.live(sql),
 			),
 			endedCuts: endedCuts(this.experimentState(sql).experiments(), this.live(sql)),
+			...heldOut(
+				this.settingsNow(),
+				this.experimentState(sql).experiments(),
+				this.live(sql),
+				Date.now(),
+			),
 			revision,
 		};
 	}
@@ -4015,6 +4053,7 @@ export class MemoryFlagStore implements FlagStore {
 			evaluations: this.evaluationStore.listed(),
 			cookielessExperiments: cookielessTreatments(this.experimentStore.experiments(), this.live()),
 			endedCuts: endedCuts(this.experimentStore.experiments(), this.live()),
+			...heldOut(this.settings, this.experimentStore.experiments(), this.live(), Date.now()),
 			revision: this.revision,
 		};
 	}
@@ -4129,10 +4168,7 @@ export class MemoryFlagStore implements FlagStore {
 			after_version: after?.version ?? null,
 			experiment_id: note.experimentId ?? null,
 		});
-		new GuardrailDesk(this.guardrailRows).note(
-			entry,
-			guardrailSettingsOf(this.settings.guardrails),
-		);
+		new GuardrailDesk(this.guardrailRows).note(entry, guardsOf(this.settings));
 	}
 
 	async activity<C extends ActivityCall>(call: C): Promise<ActivityAnswer<C>> {
@@ -4162,7 +4198,7 @@ export class MemoryFlagStore implements FlagStore {
 		return guardrailCall(
 			this,
 			this.guardrailRows,
-			guardrailSettingsOf(this.settings.guardrails),
+			guardsOf(this.settings),
 			this.zone.name,
 			call,
 			exceptionAutocaptureOf(this.settings),
@@ -4973,10 +5009,7 @@ export class MemoryFlagStore implements FlagStore {
 				);
 				if (draft) {
 					const entry = this.activityLog.record(draft);
-					new GuardrailDesk(this.guardrailRows).note(
-						entry,
-						guardrailSettingsOf(this.settings.guardrails),
-					);
+					new GuardrailDesk(this.guardrailRows).note(entry, guardsOf(this.settings));
 					const read = (answer as { read: ExperimentRead }).read;
 					// The flag made for it is a limited credential's too; one it adopted or shares stays whose it was.
 					if (

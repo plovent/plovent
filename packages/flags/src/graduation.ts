@@ -36,6 +36,7 @@ import type { ConfigProblem } from "./config.ts";
 import { dependenciesOf } from "./config.ts";
 import { canonical } from "./experimentquestions.ts";
 import { isRunning, isStopped, ruleOf, SOAK_DAYS, type StoredExperiment } from "./experiments.ts";
+import { type GlobalHoldoutSettings, holdoutHoldOf } from "./globalholdout.ts";
 import type { StoredFlag } from "./store.ts";
 import type { FlagValue } from "./types.ts";
 
@@ -506,7 +507,21 @@ export interface GraduationInput {
 	watch: SoakWatch | null;
 	/** Change requests on it waiting on a person. */
 	pending: number;
+	/**
+	 * What the project's global holdout holds of it (`holdoutHoldOf`, API.md
+	 * §5.55): its round's held people are shown its experiment's control
+	 * until the round ends. Absent or null where it holds nothing of it.
+	 */
+	holdout?: GlobalHoldoutHold | null;
 	now: number;
+}
+
+/** What the global holdout holds of a flag: whom, until when. */
+export type GlobalHoldoutHold = NonNullable<ReturnType<typeof holdoutHoldOf>>;
+
+/** The global holdout's check of a graduation (API.md §5.55), and the plan's word of it. */
+export function holdoutHoldDetail(hold: GlobalHoldoutHold): string {
+	return `Round ${hold.round} of the global holdout holds it: its ${hold.size}% held people are shown \`${hold.control}\` in place of the winner until ${day(hold.until)}, when the round ends and releases them. Its code keeps the flag and that held path until then; graduating now would show them the winner and spoil the round's read. It graduates once the round rotates, or a person rotates it early, or marks it with \`override\`.`;
 }
 
 const day = (at: number) => new Date(at).toISOString().slice(0, 10);
@@ -620,13 +635,19 @@ export function graduationChecks(input: GraduationInput): {
 	);
 	const held = rule?.holdout?.exclusion_percentage ?? 0;
 	checks.push(
-		held > 0
-			? {
-					id: "holdout",
-					status: "warn",
-					detail: `No global holdout (C2 is not built); its experiment's holdout keeps ${held}% on the default, whom graduating gives the winner too.`,
-				}
-			: { id: "holdout", status: "pass", detail: "No holdout: no global holdout is built (C2)." },
+		input.holdout
+			? { id: "holdout", status: "fail", detail: holdoutHoldDetail(input.holdout) }
+			: held > 0
+				? {
+						id: "holdout",
+						status: "warn",
+						detail: `The global holdout holds none of it; its experiment's holdout keeps ${held}% on the default, whom graduating gives the winner too.`,
+					}
+				: {
+						id: "holdout",
+						status: "pass",
+						detail: "No round of a global holdout holds it.",
+					},
 	);
 	return {
 		value: one ? (answers[0] as FlagValue | null) : null,
@@ -712,7 +733,7 @@ export interface StaleFlag {
 
 export interface HeldFlag {
 	key: string;
-	why: "dependents" | "pending_changes" | "changed_recently" | "experiment";
+	why: "dependents" | "pending_changes" | "changed_recently" | "experiment" | "global_holdout";
 	detail: string;
 }
 
@@ -723,6 +744,8 @@ export interface StaleInput {
 	pending: ReadonlyMap<string, number>;
 	manifests: readonly StoredManifest[];
 	graduations: readonly StoredGraduation[];
+	/** The project's global holdout, which holds a flag shipped in its running round (API.md §5.55). */
+	holdout?: GlobalHoldoutSettings | null;
 	now: number;
 }
 
@@ -751,6 +774,7 @@ export function staleFlags(input: StaleInput): { stale: StaleFlag[]; held: HeldF
 				(!isStopped(e) || (e.soak !== undefined && e.soak.ends_at > input.now)),
 		);
 		const days = Math.floor((input.now - flag.updated_at) / DAY_MS);
+		const holding = holdoutHoldOf(input.holdout ?? null, flag, input.experiments, input.now);
 		if (dependents.length > 0) {
 			held.push({ key: flag.key, why: "dependents", detail: `Read by ${dependents.join(", ")}.` });
 		} else if (pending > 0) {
@@ -767,6 +791,8 @@ export function staleFlags(input: StaleInput): { stale: StaleFlag[]; held: HeldF
 					? `Its ship soaks until ${new Date((experiment.soak as { ends_at: number }).ends_at).toISOString()}.`
 					: `Experiment ${experiment.id} on it is not ended.`,
 			});
+		} else if (holding) {
+			held.push({ key: flag.key, why: "global_holdout", detail: holdoutHoldDetail(holding) });
 		} else if (days < STALE_DAYS) {
 			held.push({
 				key: flag.key,
