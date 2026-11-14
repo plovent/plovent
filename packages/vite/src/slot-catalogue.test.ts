@@ -322,7 +322,7 @@ describe("a build with a slot, sent to the deployment", () => {
 		async () => {
 			deployment.sent.length = 0;
 			deployment.answer(200, {
-				catalogue: { id: 1, slots: [{ key: "hero" }] },
+				catalogue: { id: 1, slots: 1 },
 				migrated: [{ slot: "hero" }],
 				forced: [],
 			});

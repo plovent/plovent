@@ -310,7 +310,13 @@ export async function uploadSlotCatalogue(
 	if (answer.status === 200 || answer.status === 201) {
 		const kept = answer.json.catalogue as { slots?: unknown } | undefined;
 		return {
-			slots: Array.isArray(kept?.slots) ? kept.slots.length : 0,
+			// A count, as the deployment's summary gives it; a list, counted.
+			slots:
+				typeof kept?.slots === "number"
+					? kept.slots
+					: Array.isArray(kept?.slots)
+						? kept.slots.length
+						: 0,
 			migrated: Array.isArray(answer.json.migrated) ? answer.json.migrated : [],
 			forced: Array.isArray(answer.json.forced) ? answer.json.forced : [],
 		};
