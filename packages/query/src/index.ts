@@ -250,6 +250,7 @@ export {
 	BREAKDOWN_OTHER_LABEL,
 	type BrokenDownSums,
 	type Cuped,
+	type CutSpan,
 	DEFAULT_CUPED_LOOKBACK_DAYS,
 	type EventSpec,
 	type ExperimentArm,

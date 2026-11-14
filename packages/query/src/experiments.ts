@@ -101,6 +101,21 @@
  * `experiment-results.ts`): the copies of a person are not independent
  * samples, and read as such they would understate a variant's variance by
  * up to the weight.
+ *
+ * ## Cut variants
+ *
+ * Plovent's (API.md §5.45): a variant its guardrails cut shows whoever its
+ * split gives it the control, unsplit, from its cut to a person's restore
+ * (`ExperimentScope.cut`). Of each such span: no one is exposed to it in it,
+ * an exposure of it there, from an edge still serving it, none; none of its
+ * exposed one's events in it is counted — a mean's, a ratio's two sides', a
+ * session's (by its first metric event), a funnel's step, a retention's
+ * start or completion, an activation — so its metric window ends at the cut
+ * and, restored, starts again at the restore, the span between left out;
+ * and one exposed to it outside its spans keeps it, a call of another
+ * variant in them none of their assignment (`variantSql`). CUPED's
+ * covariate, before the first exposure, is unchanged. The other variants'
+ * exposed, and their events, are as without the cut.
  */
 
 import {
@@ -329,7 +344,65 @@ export interface ExperimentScope {
 	 * or action, its flag's value unread.
 	 */
 	everyone?: string;
+	/**
+	 * Plovent's (API.md §5.45): the variants its guardrails cut, by key, each
+	 * with the spans it was cut, from its cut to a person's restore. Whoever
+	 * its split gives one is shown the control in a span, unsplit, so:
+	 * - in its spans no one is exposed to it, and of those exposed to it no
+	 *   outcome is counted: its metric window ends at the cut and, restored,
+	 *   starts again at the restore, the span between left out, as what they
+	 *   did then was the control's doing;
+	 * - one exposed to it outside its spans keeps it, a call of another
+	 *   variant in them (the control shown in its place, from a client that
+	 *   sends no reason) none of their assignment, so no one moves between the
+	 *   other variants and their split and results are as they were.
+	 */
+	cut?: Readonly<Record<string, readonly CutSpan[]>>;
 	now: Date;
+}
+
+/** A span a variant was cut: from its cut, included, to its restore, not; null while it stays cut. */
+export interface CutSpan {
+	from: Date;
+	to: Date | null;
+}
+
+/** The cuts a scope reads: each of its variants' with a span; none of an estimate's one arm. */
+function cutsOf(scope: ExperimentScope): Array<[string, readonly CutSpan[]]> {
+	if (!scope.cut || scope.everyone !== undefined) return [];
+	const keys = new Set(scope.arms.map((arm) => arm.key));
+	return Object.entries(scope.cut).filter(([key, spans]) => keys.has(key) && spans.length > 0);
+}
+
+/** Whether `time` is in one of the spans. */
+function inSpansSql(spans: readonly CutSpan[], time: string): string {
+	return `(${spans
+		.map((span) =>
+			span.to === null
+				? `${time} >= ${timestamp(span.from)}`
+				: `(${time} >= ${timestamp(span.from)} AND ${time} < ${timestamp(span.to)})`,
+		)
+		.join(" OR ")})`;
+}
+
+/**
+ * Whether a row at `time` of one whose variant is `variant` counts: not in
+ * that variant's cut spans. Empty where the scope has no cut, `AND`-ed on as
+ * `andCut` does.
+ */
+function cutSql(scope: ExperimentScope, variant: string, time: string): string {
+	const cuts = cutsOf(scope);
+	if (cuts.length === 0) return "";
+	const any = cuts
+		.map(([key, spans]) => `(${variant} = ${literal(key)} AND ${inSpansSql(spans, time)})`)
+		.join(" OR ");
+	return `NOT coalesce(${any}, FALSE)`;
+}
+
+/** `cutSql` `AND`-ed onto a condition: the condition alone without a cut. */
+function andCut(scope: ExperimentScope, variant: string, time: string, joiner = " AND "): string {
+	const cut = cutSql(scope, variant, time);
+	return cut ? `${joiner}${cut}` : "";
 }
 
 /** A flag call's reason, in PostHog's words or its code, for one its rollout missed. */
@@ -787,6 +860,9 @@ function exposureSql(scope: ExperimentScope, b: Built, reading: Reading): string
 	if (scope.everyone === undefined)
 		parts.push(`${armSql(scope, b)} IN (${scope.arms.map((arm) => literal(arm.key)).join(", ")})`);
 	if (scope.group !== undefined) parts.push(`${entityOf(scope, b, reading)} IS NOT NULL`);
+	// No one is exposed to a variant while it is cut: whoever it would have reached was shown the control.
+	const cut = cutSql(scope, armSql(scope, b), "e.timestamp");
+	if (cut) parts.push(cut);
 	return parts.join("\n      AND ");
 }
 
@@ -802,11 +878,26 @@ function activationSql(scope: ExperimentScope, b: Built, reading: Reading): stri
 	return parts.join("\n      AND ");
 }
 
-/** The variant of one exposed to some: `$multiple`, or their first. */
+/**
+ * The variant of one exposed to some: `$multiple`, or their first. One
+ * exposed to a cut variant keeps it: a call of another variant in its cut
+ * spans is the control shown in its place, from a client that sends no
+ * reason (one that does says `arm_cut`, and is no exposure), and decides
+ * nothing of theirs. `first_seen` keeps their first, theirs already.
+ */
 function variantSql(scope: ExperimentScope, b: Built, arm: string, at: string): string {
-	return scope.multiple_variants === "first_seen"
-		? b.dialect.first(arm, `${at}, ${arm}`)
-		: `CASE WHEN min(${arm}) <> max(${arm}) THEN ${literal(MULTIPLE_VARIANT_KEY)} ELSE min(${arm}) END`;
+	if (scope.multiple_variants === "first_seen") return b.dialect.first(arm, `${at}, ${arm}`);
+	const decided = (value: string) =>
+		`CASE WHEN min(${value}) <> max(${value}) THEN ${literal(MULTIPLE_VARIANT_KEY)} ELSE min(${value}) END`;
+	const cuts = cutsOf(scope);
+	if (cuts.length === 0) return decided(arm);
+	// Exposures of a cut variant are all outside its spans (`exposureSql`): any is theirs.
+	const kept = cuts.map(([key, spans]) => {
+		const had = `max(CASE WHEN ${arm} = ${literal(key)} THEN 1 ELSE 0 END) = 1`;
+		const own = `CASE WHEN ${inSpansSql(spans, at)} AND ${arm} <> ${literal(key)} THEN NULL ELSE ${arm} END`;
+		return `WHEN ${had} THEN ${decided(own)}`;
+	});
+	return `CASE ${kept.join(" ")} ELSE ${decided(arm)} END`;
 }
 
 /** The event names exposures can be: null for any. */
@@ -947,7 +1038,7 @@ exposures AS (
     JOIN flag_exposures f ON f.entity_id = ${activator}
     WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
       AND ${activated}
-      AND e.timestamp >= f.first_flag_time
+      AND e.timestamp >= f.first_flag_time${andCut(scope, "f.variant", "e.timestamp", "\n      AND ")}
     GROUP BY ${activator}${matured}
 )`,
 				scans: [
@@ -988,11 +1079,16 @@ const metricWindow = (scope: ExperimentScope, window_s: number, lookback_s = 0):
 /** CUPED's lookback, in seconds: none without. */
 const lookbackOf = (cuped: Cuped | undefined) => (cuped ? cuped.lookback_days * 86_400 : 0);
 
-/** Events joined to their exposed one, from the first exposure, in the window where there is one. */
-function attachSql(time: string, window_s: number): string {
-	return window_s > 0
-		? `${time} >= x.first_exposure_time AND ${time} < x.first_exposure_time + ${interval(window_s)}`
-		: `${time} >= x.first_exposure_time`;
+/**
+ * Events joined to their exposed one, `x`, from the first exposure, in the
+ * window where there is one; none in their variant's cut spans.
+ */
+function attachSql(scope: ExperimentScope, time: string, window_s: number): string {
+	const attached =
+		window_s > 0
+			? `${time} >= x.first_exposure_time AND ${time} < x.first_exposure_time + ${interval(window_s)}`
+			: `${time} >= x.first_exposure_time`;
+	return `${attached}${andCut(scope, "x.variant", time)}`;
 }
 
 /** CUPED's pre-exposure window: the lookback before the first exposure, which it does not include. */
@@ -1113,7 +1209,7 @@ function sourceCtes(
 			countsCopies(source),
 		)}
 )`,
-		aggregated(name, attachSql("m.ts", window_s)),
+		aggregated(name, attachSql(scope, "m.ts", window_s)),
 	];
 	// CUPED's covariate: the same aggregate over the pre-exposure window's events, as `<name>_pre`.
 	if (lookback_s > 0) {
@@ -1168,7 +1264,7 @@ function sessionValuesCtes(
 		`entity_metrics AS (
     SELECT x.entity_id, x.variant${carry(bk, "x.")}, x.weight, ${entityValueSql(source, `CAST(coalesce(s.${field.column}, 0) AS DOUBLE)`)} AS value
     FROM exposures x
-    JOIN metric_sessions m ON m.entity_id = x.entity_id AND ${attachSql("m.ts", window_s)}
+    JOIN metric_sessions m ON m.entity_id = x.entity_id AND ${attachSql(scope, "m.ts", window_s)}
     LEFT JOIN sessions s ON s.sid = lower(m.session_id)
     GROUP BY x.entity_id, x.variant${carry(bk, "x.")}, x.weight
 )`,
@@ -1320,7 +1416,7 @@ function meanPlan(
 		)}
 )`);
 		scans.push(...reading.scans(window, namesOf([source]), [source.filters]));
-		const post = attachSql("m.ts", metric.window_s);
+		const post = attachSql(scope, "m.ts", metric.window_s);
 		if (cuped) {
 			// One join for both windows, each value of its own: PostHog's single scan.
 			const pre = preSql("m.ts", "x.first_exposure_time", lookback_s);
@@ -1494,7 +1590,6 @@ function funnelPlan(
 		);
 		source = "fsrc";
 	}
-	ctes.push(...funnelReachCtes(n, metric.order, window_s, source));
 	const matured =
 		scope.matured && metric.window_s > 0
 			? `\n    HAVING min(ts) + ${interval(metric.window_s)} <= ${timestamp(scope.now)}`
@@ -1519,6 +1614,15 @@ function funnelPlan(
     WHERE f.bot = 0${carriedVisits ? " AND c.entity_id IS NULL" : ""}
 )`);
 	}
+	// A cut variant's exposed reach no step in its cut spans: its funnel's window ends at the cut.
+	const cut = cutSql(scope, "a.variant", "s.ts");
+	if (cut) {
+		ctes.push(
+			`fcut AS (SELECT s.* FROM ${source} s JOIN farm a ON a.person = s.person WHERE ${cut})`,
+		);
+		source = "fcut";
+	}
+	ctes.push(...funnelReachCtes(n, metric.order, window_s, source));
 	if (cuped) {
 		// CUPED's covariate: whether they did the last step in the lookback before their first exposure.
 		ctes.push(`fcov AS (
@@ -1620,7 +1724,7 @@ function retentionPlan(
       AND e.timestamp >= ${timestamp(window.from)}
       AND e.timestamp < ${timestamp(window.to)}
       AND ${condition}
-      AND e.timestamp >= x.first_exposure_time${within}
+      AND e.timestamp >= x.first_exposure_time${within}${andCut(scope, "x.variant", "e.timestamp", "\n      AND ")}
     GROUP BY x.entity_id${matured}
 )`);
 		scans.push(...reading.scans(window, namesOf([metric.start]), [metric.start.filters]));
@@ -1656,7 +1760,7 @@ function retentionPlan(
     LEFT JOIN completion_events c ON c.entity_id = x.entity_id
         AND c.completion_ts >= s.start_ts
         AND c.completion_ts <= s.start_ts + ${interval(endSeconds + slack)}
-        AND c.completion_id <> s.start_id
+        AND c.completion_id <> s.start_id${andCut(scope, "x.variant", "c.completion_ts", "\n        AND ")}
     GROUP BY x.entity_id, x.variant${carry(bk, "x.")}, x.weight
 )`);
 	return planOf(

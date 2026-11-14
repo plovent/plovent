@@ -45,6 +45,7 @@ import {
 	type StoredHoldout,
 	type StoredSavedMetric,
 	exposureCohortOf,
+	type VariantCut,
 } from "./experiments.ts";
 import {
 	armsOf,
@@ -810,6 +811,24 @@ export function experimentDailyBytes(setting: string | number | undefined): numb
 }
 
 /** The project's day an instant falls in, `YYYY-MM-DD`. */
+/**
+ * The instants at which two lists of an experiment's cut variants differ:
+ * each cut or restore one has and the other has not. A metric's window
+ * changes only from the earliest of them on.
+ */
+export function cutChanges(before: readonly VariantCut[], after: readonly VariantCut[]): number[] {
+	const instants = (cuts: readonly VariantCut[]) =>
+		cuts.flatMap((cut) => [
+			`${cut.key}@${cut.at}`,
+			...(cut.restored_at === null ? [] : [`${cut.key}~${cut.restored_at}`]),
+		]);
+	const was = new Set(instants(before));
+	const is = new Set(instants(after));
+	return [...was, ...is]
+		.filter((one) => !(was.has(one) && is.has(one)))
+		.map((one) => Number(one.slice(one.search(/[@~]\d+$/u) + 1)));
+}
+
 export function dayIn(at: number, zone: Zone): string {
 	return zone.iso(zone.startOf(at, "day", "sunday")).slice(0, 10);
 }
@@ -1189,6 +1208,16 @@ export class ExperimentDesk {
 				(at): at is number => at !== null,
 			);
 			const from = dayIn(Math.min(...ends), Zone.of(this.zone));
+			for (const run of this.state.runs(experiment.id))
+				if (run.day >= from) this.state.removeRun(run);
+			for (const point of this.state.points(experiment.id))
+				if (point.day >= from) this.state.removePoint(point);
+		}
+		// A variant cut or restored: its window ends or resumes then, so the days from it on are
+		// taken again, as an end moved is, and those before kept (the fingerprint leaves cuts out).
+		const changed = cutChanges(current?.cut_variants ?? [], experiment.cut_variants ?? []);
+		if (current && changed.length > 0) {
+			const from = dayIn(Math.min(...changed), Zone.of(this.zone));
 			for (const run of this.state.runs(experiment.id))
 				if (run.day >= from) this.state.removeRun(run);
 			for (const point of this.state.points(experiment.id))

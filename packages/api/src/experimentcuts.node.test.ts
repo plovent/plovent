@@ -1,0 +1,192 @@
+// A cut variant's results, end to end (API.md §5.45): a variant its
+// guardrails cut shows its people the control, so its results count their
+// outcomes up to the cut, and from a person's restore on, the span between
+// left out; no one is exposed to it while cut, and those exposed before keep
+// it. The saved experiment's results ask so, a `/v0/query` question on its
+// flag takes the saved cuts where it names none, and each answer says where
+// the variant's window ended and resumed.
+
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { LOCAL_CATALOG, MemoryQueryCache } from "@plovent/query";
+import { type Made, madeEngine } from "@plovent/query/made";
+import { useParser } from "@plovent/sql";
+import { afterAll, describe, expect, it } from "vitest";
+import { type Json, project } from "./savedexperiments.fixture.ts";
+
+useParser(
+	readFileSync(
+		createRequire(import.meta.url).resolve(
+			"@guanmingchiu/sqlparser-ts/wasm/sqlparser_rs_wasm_bg.wasm",
+		),
+	),
+);
+
+const cleanups: Array<() => void> = [];
+afterAll(() => {
+	for (const done of cleanups) done();
+});
+
+function hasDuckDb(): boolean {
+	try {
+		execFileSync("duckdb", ["--version"], { stdio: "ignore" });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+const FLAG = "pricing";
+const CUT_AT = "2020-01-12T00:00:00.000Z";
+const RESTORED_AT = "2020-01-13T00:00:00.000Z";
+
+const call = (person: string, variant: string, at: string, more: Json = {}): Made => ({
+	person,
+	event: "$feature_flag_called",
+	at,
+	properties: { $feature_flag: FLAG, $feature_flag_response: variant, ...more },
+});
+const buy = (person: string, at: string): Made => ({ person, event: "purchase", at });
+
+/**
+ * c1 of the control, buying before and while `b` is cut; b1 of `b`, shown the
+ * control while it is cut (`arm_cut`), buying three times then and once on
+ * each side; b2 shown `b` while cut by an edge still serving it, no exposure,
+ * then exposed after the restore; x1 of `c`.
+ */
+const EVENTS: Made[] = [
+	call("c1", "control", "2020-01-10T10:00:00Z"),
+	buy("c1", "2020-01-10T11:00:00Z"),
+	buy("c1", "2020-01-12T10:00:00Z"),
+	call("b1", "b", "2020-01-10T10:00:00Z"),
+	buy("b1", "2020-01-11T10:00:00Z"),
+	call("b1", "control", "2020-01-12T09:00:00Z", {
+		$feature_flag_reason: "Rule 1 shows its control in place of a cut variant",
+		$feature_flag_reason_code: "arm_cut",
+	}),
+	buy("b1", "2020-01-12T10:00:00Z"),
+	buy("b1", "2020-01-12T11:00:00Z"),
+	buy("b1", "2020-01-12T12:00:00Z"),
+	buy("b1", "2020-01-13T10:00:00Z"),
+	call("b2", "b", "2020-01-12T06:00:00Z"),
+	buy("b2", "2020-01-12T08:00:00Z"),
+	call("b2", "b", "2020-01-13T09:00:00Z"),
+	buy("b2", "2020-01-13T10:00:00Z"),
+	call("x1", "c", "2020-01-10T10:00:00Z"),
+	buy("x1", "2020-01-12T10:00:00Z"),
+];
+
+/** Each variant's exposed and purchases, as an `experiment` answer has them. */
+function sumsOf(answer: Json): Record<string, [number, number]> {
+	const results = answer.results as {
+		baseline: Json;
+		variant_results: Json[];
+	};
+	return Object.fromEntries(
+		[results.baseline, ...results.variant_results].map((one) => [
+			String(one.key),
+			[Number(one.number_of_samples), Number(one.sum)],
+		]),
+	);
+}
+
+describe.skipIf(!hasDuckDb())("a cut variant's results, through the API", () => {
+	it("counts a cut variant's outcomes to its cut and from its restore, and says so", async () => {
+		const { engine, done } = madeEngine(EVENTS);
+		cleanups.push(done);
+		const p = project({
+			now: "2020-01-10T00:00:00Z",
+			options: {
+				engine,
+				cache: new MemoryQueryCache(),
+				build: { catalog: LOCAL_CATALOG, dialect: "duckdb" },
+			},
+		});
+		const made = await p.create({
+			name: "Pricing page",
+			feature_flag_key: FLAG,
+			variants: [
+				{ key: "control", rollout_percentage: 34 },
+				{ key: "b", rollout_percentage: 33 },
+				{ key: "c", rollout_percentage: 33 },
+			],
+			metrics: [{ type: "mean", source: { event: "purchase" }, name: "Purchases" }],
+		});
+		const launched = await p.action(made.id, "launch");
+		expect(launched.status, JSON.stringify(launched.body)).toBe(200);
+		const fingerprint = (await p.get(made.id)).metrics[0]?.fingerprint;
+
+		// Its guardrails cut b on the 12th.
+		p.clock.now = Date.parse(CUT_AT);
+		const cut = await p.flags.experiments({
+			op: "lifecycle",
+			id: made.id,
+			change: { action: "cut_variants", variant_keys: ["b"], reason: "Purchases fell." },
+			now: p.clock.now,
+		});
+		expect(cut && "refused" in cut ? cut.refused : null).toBeNull();
+
+		// Read while cut: b's window ended at the cut, b1's purchases since not counted.
+		p.clock.now = Date.parse("2020-01-12T23:00:00Z");
+		const whileCut = await p.call("GET", `/v0/experiments/${made.id}/results`);
+		expect(whileCut.status, JSON.stringify(whileCut.body)).toBe(200);
+		const [during] = whileCut.body.results as Json[];
+		const duringAnswer = (during as Json).answer as Json;
+		expect(sumsOf(duringAnswer)).toEqual({ control: [1, 2], b: [1, 1], c: [1, 1] });
+		expect((duringAnswer.results as Json).cut_variants).toEqual([
+			{ key: "b", window_ended_at: CUT_AT, window_resumed_at: null },
+		]);
+		const verdict = whileCut.body.verdict as Json;
+		expect((verdict.variants as Json[]).find((one) => one.key === "b")).toMatchObject({
+			cut: { at: CUT_AT, reason: "Purchases fell." },
+		});
+		expect(verdict.recommendation).toContain("their outcomes counted up to the cut");
+
+		// A person restores it on the 13th: counted again from then.
+		p.clock.now = Date.parse(RESTORED_AT);
+		const restored = await p.call("POST", `/v0/experiments/${made.id}/guardrails`, {
+			restore: ["b"],
+		});
+		expect(restored.status, JSON.stringify(restored.body)).toBe(200);
+		p.clock.now = Date.parse("2020-01-15T00:00:00Z");
+		const after = await p.call("GET", `/v0/experiments/${made.id}/results`);
+		const [read] = after.body.results as Json[];
+		const answer = (read as Json).answer as Json;
+		// b1's purchases before the cut and after the restore; b2 from its exposure after the restore.
+		expect(sumsOf(answer)).toEqual({ control: [1, 2], b: [2, 3], c: [1, 1] });
+		expect((answer.results as Json).cut_variants).toEqual([
+			{ key: "b", window_ended_at: CUT_AT, window_resumed_at: RESTORED_AT },
+		]);
+		// Its points keep their question's fingerprint: a cut drops only the days from it on.
+		expect((await p.get(made.id)).metrics[0]?.fingerprint).toBe(fingerprint);
+
+		// A question on its flag takes the saved cuts where it names none; `[]` reads none.
+		const question = {
+			kind: "experiment",
+			flag: FLAG,
+			window: { from: "2020-01-10T00:00:00Z", to: "2020-01-15T00:00:00Z" },
+			metric: { type: "mean", source: { event: "purchase" } },
+		};
+		const asked = await p.call("POST", "/v0/query", question);
+		expect(asked.status, JSON.stringify(asked.body)).toBe(200);
+		expect(sumsOf(asked.body)).toEqual({ control: [1, 2], b: [2, 3], c: [1, 1] });
+		const uncut = await p.call("POST", "/v0/query", { ...question, cut_variants: [] });
+		expect(uncut.status, JSON.stringify(uncut.body)).toBe(200);
+		// b2 first exposed while cut, its purchase then counted, and b1's three.
+		expect(sumsOf(uncut.body)).toEqual({ control: [1, 2], b: [2, 7], c: [1, 1] });
+		expect((uncut.body.results as Json).cut_variants).toBeUndefined();
+		const unknown = await p.call("POST", "/v0/query", {
+			...question,
+			cut_variants: [{ key: "d", at: CUT_AT }],
+		});
+		expect(unknown.status).toBe(400);
+		expect(unknown.body.attr).toBe("cut_variants[0].key");
+		const backwards = await p.call("POST", "/v0/query", {
+			...question,
+			cut_variants: [{ key: "b", at: RESTORED_AT, restored_at: CUT_AT }],
+		});
+		expect(backwards.status).toBe(400);
+		expect(backwards.body.attr).toBe("cut_variants[0].restored_at");
+	});
+});

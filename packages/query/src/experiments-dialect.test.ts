@@ -1189,3 +1189,310 @@ describe("bot-marked exposures and events, as Basin SQL takes them", () => {
 		});
 	}
 });
+
+/** The control shown in place of a cut variant, as Plovent's flags report it (`arm_cut`, API.md §5.45). */
+const ARM_CUT = {
+	$feature_flag_reason: "Rule 1 shows its control in place of a cut variant",
+	$feature_flag_reason_code: "arm_cut",
+};
+
+/** A purchase in a session. */
+const buyIn = (person: string, at: string, amount: number, session: string) =>
+	made(person, "purchase", at, { properties: { amount }, session });
+const viewIn = (person: string, at: string, session: string) =>
+	made(person, "$pageview", at, { session });
+
+/** Sessions of the cut variant's people, and of the control's. */
+const CUT_SESSION = [1, 2, 3, 4].map((n) => sessionId(n, "2020-01-10"));
+
+/**
+ * Three variants, `test` cut on the 12th and restored on the 13th, `other`
+ * cut at noon on the 12th and never restored (`CUT_SCOPE`):
+ * - c1 and c2 of the control, c2 first exposed while `test` is cut, both
+ *   buying then, which counts: the control is no cut variant.
+ * - t1 of `test`, shown the control while it is cut (`arm_cut`, no
+ *   exposure), buying 100 then, in a session of its own, which is not
+ *   counted, and 7 after the restore, which is; activated while cut, and
+ *   after.
+ * - t2 of `test`, its client sending no reason, so the control it was shown
+ *   reads as a call of the control: still `test`'s; its signup and purchase
+ *   while cut not counted, its purchase after the restore counted.
+ * - t3 shown `test` while it is cut, by an edge still serving it: no
+ *   exposure; first exposed after the restore, its purchase while cut
+ *   before its exposure, CUPED's covariate alone.
+ * - t4 of `test`, its signup before the cut and its purchase in it: no
+ *   conversion, and no retention.
+ * - t5 of `test`, shown the control after the restore: `$multiple`, as
+ *   without a cut, or `test` where the first is kept.
+ * - o1 of `other`: its purchase before its cut counted; its later purchases,
+ *   signup and activation not.
+ */
+const CUT_EVENTS: Made[] = [
+	expo("c1", "control", "2020-01-10T10:00:00Z"),
+	made("c1", "activated", "2020-01-10T10:15:00Z"),
+	made("c1", "signup", "2020-01-10T10:30:00Z"),
+	viewIn("c1", "2020-01-10T10:50:00Z", CUT_SESSION[0] as string),
+	buyIn("c1", "2020-01-10T11:00:00Z", 10, CUT_SESSION[0] as string),
+	buy("c1", "2020-01-12T10:00:00Z", 5),
+	expo("c2", "control", "2020-01-12T10:00:00Z"),
+	buy("c2", "2020-01-12T11:00:00Z", 3),
+	expo("t1", "test", "2020-01-10T10:00:00Z"),
+	made("t1", "signup", "2020-01-10T10:30:00Z"),
+	viewIn("t1", "2020-01-11T08:50:00Z", CUT_SESSION[1] as string),
+	buyIn("t1", "2020-01-11T09:00:00Z", 20, CUT_SESSION[1] as string),
+	expo("t1", "control", "2020-01-12T09:00:00Z", ARM_CUT),
+	made("t1", "activated", "2020-01-12T09:30:00Z"),
+	viewIn("t1", "2020-01-12T09:40:00Z", CUT_SESSION[2] as string),
+	viewIn("t1", "2020-01-12T09:45:00Z", CUT_SESSION[2] as string),
+	buyIn("t1", "2020-01-12T10:00:00Z", 100, CUT_SESSION[2] as string),
+	made("t1", "activated", "2020-01-13T09:30:00Z"),
+	viewIn("t1", "2020-01-13T09:50:00Z", CUT_SESSION[3] as string),
+	buyIn("t1", "2020-01-13T10:00:00Z", 7, CUT_SESSION[3] as string),
+	expo("t2", "test", "2020-01-11T10:00:00Z"),
+	made("t2", "activated", "2020-01-11T11:00:00Z"),
+	expo("t2", "control", "2020-01-12T08:00:00Z"),
+	made("t2", "signup", "2020-01-12T09:00:00Z"),
+	buy("t2", "2020-01-12T11:00:00Z", 50),
+	buy("t2", "2020-01-13T12:00:00Z", 2),
+	expo("t3", "test", "2020-01-12T06:00:00Z"),
+	expo("t3", "control", "2020-01-12T07:00:00Z", ARM_CUT),
+	buy("t3", "2020-01-12T08:00:00Z", 30),
+	expo("t3", "test", "2020-01-13T09:00:00Z"),
+	buy("t3", "2020-01-13T10:00:00Z", 4),
+	expo("t4", "test", "2020-01-11T20:00:00Z"),
+	made("t4", "signup", "2020-01-11T21:00:00Z"),
+	buy("t4", "2020-01-12T05:00:00Z", 6),
+	expo("t5", "test", "2020-01-10T15:00:00Z"),
+	buy("t5", "2020-01-10T16:00:00Z", 1000),
+	expo("t5", "control", "2020-01-14T10:00:00Z"),
+	expo("o1", "other", "2020-01-10T12:00:00Z"),
+	buy("o1", "2020-01-11T11:00:00Z", 9),
+	buy("o1", "2020-01-12T13:00:00Z", 40),
+	made("o1", "activated", "2020-01-12T13:30:00Z"),
+	made("o1", "signup", "2020-01-12T14:00:00Z"),
+	buy("o1", "2020-01-12T15:00:00Z", 8),
+];
+
+const CUT_SCOPE: ExperimentScope = {
+	...SCOPE,
+	tests: undefined,
+	arms: [
+		{ key: "control", value: "control" },
+		{ key: "test", value: "test" },
+		{ key: "other", value: "other" },
+	],
+	cut: {
+		test: [{ from: new Date("2020-01-12T00:00:00Z"), to: new Date("2020-01-13T00:00:00Z") }],
+		other: [{ from: new Date("2020-01-12T12:00:00Z"), to: null }],
+	},
+};
+
+function cutPlans(given: BuildOptions): Array<[string, QueryPlan]> {
+	const activated = { ...CUT_SCOPE, activation: { event: "activated" } };
+	const sum: ExperimentMetric = { kind: "mean", source: AMOUNT, window_s: 0 };
+	return [
+		["a sum", experimentQuery(CUT_SCOPE, sum, given)],
+		[
+			"a sum, the first variant kept",
+			experimentQuery({ ...CUT_SCOPE, multiple_variants: "first_seen" }, sum, given),
+		],
+		["a sum, CUPED", experimentQuery(CUT_SCOPE, { ...sum, cuped: { lookback_days: 7 } }, given)],
+		["a sum in a day's window", experimentQuery(CUT_SCOPE, { ...sum, window_s: 86_400 }, given)],
+		[
+			"sessions",
+			experimentQuery(
+				CUT_SCOPE,
+				{ kind: "mean", source: { event: "purchase", math: "unique_session" }, window_s: 0 },
+				given,
+			),
+		],
+		[
+			"sessions' page views",
+			experimentQuery(
+				CUT_SCOPE,
+				{
+					kind: "mean",
+					source: { event: "purchase", math: "sum", property: "$pageview_count", session: true },
+					window_s: 0,
+				},
+				given,
+			),
+		],
+		[
+			"a ratio",
+			experimentQuery(
+				CUT_SCOPE,
+				{
+					kind: "ratio",
+					numerator: AMOUNT,
+					denominator: { event: "signup", math: "total" },
+					window_s: 0,
+				},
+				given,
+			),
+		],
+		["a funnel", experimentQuery(CUT_SCOPE, SIGNUP_FUNNEL, given)],
+		[
+			"an unordered funnel",
+			experimentQuery(CUT_SCOPE, { ...SIGNUP_FUNNEL, order: "unordered" }, given),
+		],
+		[
+			"a funnel, CUPED",
+			experimentQuery(CUT_SCOPE, { ...SIGNUP_FUNNEL, cuped: { lookback_days: 7 } }, given),
+		],
+		["retention", experimentQuery(CUT_SCOPE, BOUGHT_AFTER_SIGNUP, given)],
+		["activated, a sum", experimentQuery(activated, sum, given)],
+		["activated, a funnel", experimentQuery(activated, SIGNUP_FUNNEL, given)],
+		["the exposures, by day", experimentExposuresQuery(CUT_SCOPE, "UTC", given)],
+	];
+}
+
+for (const [label, events] of [
+	["", CUT_EVENTS],
+	[", every event past the cap", inflated(CUT_EVENTS, "stored")],
+] as const) {
+	describe.skipIf(!hasDuckDb() || !hasUv())(
+		`a cut variant's window${label}, in both engines`,
+		() => {
+			const { engine, done } = madeEngine(events, []);
+			afterAll(done);
+			const tables = madeFusionTables(events, []);
+			const local = { project: "test", catalog: LOCAL_CATALOG } as const;
+			const duckPlans = cutPlans({ ...local, dialect: "duckdb" });
+			const fusionPlans = cutPlans({ ...local, dialect: "r2sql" });
+			const answer = async (name: string) => {
+				const i = duckPlans.findIndex(([one]) => one === name);
+				const duck = (await engine.run((duckPlans[i] as [string, QueryPlan])[1])).rows as Array<
+					Record<string, unknown>
+				>;
+				const fusion = datafusionWith((fusionPlans[i] as [string, QueryPlan])[1].sql, tables);
+				expect(comparable(fusion)).toEqual(comparable(duck));
+				return duck;
+			};
+			const column = (rows: Array<Record<string, unknown>>, name: string) =>
+				Object.fromEntries(
+					rows
+						.filter((row) => row.variant !== "$multiple")
+						.map((row) => [String(row.variant), Number(row[name])]),
+				);
+			const sums = (rows: Array<Record<string, unknown>>) =>
+				Object.fromEntries(
+					rows
+						.filter((row) => row.variant !== "$multiple")
+						.map((row) => [String(row.variant), [Number(row.num_users), Number(row.total_sum)]]),
+				);
+
+			it("counts a cut variant's outcomes up to its cut and from its restore, and no one exposed to it while cut", async () => {
+				// t1 20 and 7, not 100; t2 2, not 50; t3 4 from the restore; t4 none; o1 9 before its cut.
+				expect(sums(await answer("a sum"))).toEqual({
+					control: [2, 18],
+					test: [4, 33],
+					other: [1, 9],
+				});
+				// A day's window from each first exposure, the cut still ending it: t1's 20 and t3's 4;
+				// t2's purchase after the restore past its day, t4's in the cut.
+				expect(sums(await answer("a sum in a day's window"))).toEqual({
+					control: [2, 13],
+					test: [4, 24],
+					other: [1, 9],
+				});
+			});
+
+			it("keeps the variant of one exposed to it before its cut, and of no one else", async () => {
+				// t5 is `test`'s where the first is kept, its purchase before the cut counted.
+				expect(sums(await answer("a sum, the first variant kept"))).toEqual({
+					control: [2, 18],
+					test: [5, 1033],
+					other: [1, 9],
+				});
+			});
+
+			it("leaves CUPED's covariate, before the first exposure, as it was", async () => {
+				const rows = await answer("a sum, CUPED");
+				expect(sums(rows)).toEqual({ control: [2, 18], test: [4, 33], other: [1, 9] });
+				// t3's purchase while `test` was cut, before its first exposure.
+				expect(column(rows, "covariate_sum")).toEqual({ control: 0, test: 30, other: 0 });
+			});
+
+			it("counts no session started while cut", async () => {
+				expect(sums(await answer("sessions"))).toEqual({
+					control: [2, 1],
+					test: [4, 2],
+					other: [1, 0],
+				});
+				// t1's sessions before the cut and after the restore, a page view each.
+				expect(sums(await answer("sessions' page views"))).toEqual({
+					control: [1, 1],
+					test: [1, 2],
+				});
+			});
+
+			it("counts neither side of a ratio while cut", async () => {
+				const rows = await answer("a ratio");
+				expect(column(rows, "total_sum")).toEqual({ control: 18, test: 33, other: 9 });
+				// t1's and t4's signups; t2's and o1's while cut, none.
+				expect(column(rows, "denominator_sum")).toEqual({ control: 1, test: 2, other: 0 });
+			});
+
+			it("takes no step while cut", async () => {
+				const funnel = { control: [2, 1], test: [4, 1], other: [1, 0] };
+				expect(sums(await answer("a funnel"))).toEqual(funnel);
+				expect(sums(await answer("an unordered funnel"))).toEqual(funnel);
+				const cuped = await answer("a funnel, CUPED");
+				expect(sums(cuped)).toEqual(funnel);
+				expect(column(cuped, "covariate_sum")).toEqual({ control: 0, test: 1, other: 0 });
+				// t4 signed up before the cut and bought in it: two of three steps.
+				expect(column(await answer("a funnel"), "step_2")).toEqual({
+					control: 1,
+					test: 1,
+					other: 0,
+				});
+				expect(column(await answer("a funnel"), "step_1")).toEqual({
+					control: 1,
+					test: 2,
+					other: 0,
+				});
+			});
+
+			it("starts and completes no retention while cut", async () => {
+				// t4's purchase in the cut completes nothing; t2's and o1's signups start nothing.
+				expect(sums(await answer("retention"))).toEqual({ control: [1, 1], test: [2, 1] });
+			});
+
+			it("exposes no one at an activation while cut", async () => {
+				// t1 from its activation after the restore; t2 from its before the cut; o1 never.
+				expect(sums(await answer("activated, a sum"))).toEqual({ control: [1, 15], test: [2, 9] });
+			});
+
+			it("counts no exposure of a cut variant while cut among the exposures", async () => {
+				const counted: Record<string, number> = {};
+				for (const row of await answer("the exposures, by day")) {
+					const key = String(row.variant);
+					counted[key] = (counted[key] ?? 0) + Number(row.exposed_count);
+				}
+				// t3 on the 13th, not the 12th; t5 `$multiple`.
+				expect(counted).toEqual({ control: 2, test: 4, other: 1, $multiple: 1 });
+			});
+
+			for (const [i, [name, plan]] of duckPlans.entries()) {
+				it(`${name}, the same in both`, async () => {
+					const duck = comparable((await engine.run(plan)).rows);
+					const fusion = comparable(
+						datafusionWith((fusionPlans[i] as [string, QueryPlan])[1].sql, tables),
+					);
+					expect(duck.length, "rows").toBeGreaterThan(0);
+					expect(fusion).toEqual(duck);
+				});
+			}
+		},
+	);
+}
+
+describe("a cut variant's window, as Basin SQL takes it", () => {
+	for (const [name, plan] of cutPlans({ project: "test", dialect: "r2sql" })) {
+		it(name, () => {
+			expect(checkDialect(plan.sql)).toEqual([]);
+			expect(unkept(plan)).toEqual([]);
+		});
+	}
+});

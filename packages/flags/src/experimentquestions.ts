@@ -218,6 +218,13 @@ export function experimentQuestion(
 		metric: metric.metric,
 		...(Object.keys(stats).length > 0 ? { stats } : {}),
 		...(experiment.only_matured ? { only_matured: true } : {}),
+		// Plovent's (§5.45): each span its guardrails had a variant cut, its window ended at the cut
+		// and resumed at a restore; said even where none, so no question asks for the saved one's.
+		cut_variants: (experiment.cut_variants ?? []).map((cut) => ({
+			key: cut.key,
+			at: instant(cut.at),
+			restored_at: cut.restored_at === null ? null : instant(cut.restored_at),
+		})),
 	};
 }
 
@@ -236,11 +243,14 @@ export function canonical(value: unknown): string {
 /**
  * A question's fingerprint: SHA-256 of what decides its sums — all of it
  * but its end, the split's shares, the baseline and the statistics'
- * settings, CUPED aside, which do not change what is summed.
+ * settings, CUPED aside, which do not change what is summed. And but the
+ * variants cut, which, like its end, change only the days from a cut or a
+ * restore on: those days' points are dropped as it is kept (`ExperimentDesk`).
  */
 export function fingerprintOf(question: Json): string {
 	const {
 		window,
+		cut_variants: _cut,
 		weights: _weights,
 		stats,
 		baseline: _baseline,

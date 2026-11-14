@@ -18,6 +18,7 @@ import {
 	aggregateAcrossBreakdowns,
 	baselineOf,
 	COOKIELESS_SEGMENT,
+	type CutSpan,
 	DEFAULT_CUPED_LOOKBACK_DAYS,
 	type DifferenceType,
 	DEFAULT_SEQUENTIAL_TUNING_PARAMETER,
@@ -327,9 +328,64 @@ function scopeOf(
 		...("breakdowns" in question && question.breakdowns
 			? { breakdowns: breakdownsOf(question.breakdowns, answering) }
 			: {}),
+		...cutScope(question, arms, answering, setting.clock),
 		matured,
 		now: new Date(setting.clock.now),
 	};
+}
+
+/**
+ * The spans each variant was cut by its guardrails (§5.45): as the question
+ * says, each one of its variants; else as the saved experiment whose rule it
+ * reads keeps them, those of its variants. None for an estimate, whose one
+ * arm is no variant.
+ */
+function cutScope(
+	question: Scoped,
+	arms: Arms,
+	answering: Answering,
+	clock: Clock,
+): { cut?: Record<string, CutSpan[]> } {
+	const keys = new Set(arms.arms.map((arm) => arm.key));
+	const cut: Record<string, CutSpan[]> = {};
+	const add = (key: string, from: number, to: number | null) => {
+		(cut[key] ??= []).push({ from: new Date(from), to: to === null ? null : new Date(to) });
+	};
+	if (question.cut_variants !== undefined) {
+		for (const [i, one] of question.cut_variants.entries()) {
+			const at = `cut_variants[${i}]`;
+			if (!keys.has(one.key)) {
+				throw invalid("invalid_value", `\`${one.key}\` is none of the variants`, `${at}.key`);
+			}
+			const from = instantOf(one.at, "from", clock, `${at}.at`);
+			const given = one.restored_at;
+			const to =
+				given === undefined || given === null
+					? null
+					: instantOf(given, "from", clock, `${at}.restored_at`);
+			if (to !== null && to < from) {
+				throw invalid("invalid_value", "a variant is restored after its cut", `${at}.restored_at`);
+			}
+			add(one.key, from, to);
+		}
+	} else {
+		for (const one of answering.experimentCut ?? []) {
+			if (keys.has(one.key)) add(one.key, one.at, one.restored_at);
+		}
+	}
+	return Object.keys(cut).length > 0 ? { cut } : {};
+}
+
+/** The answer's word of each span a variant was cut: its window ended at the cut, and resumed at its restore. */
+function cutSaid(scope: ExperimentScope) {
+	const said = Object.entries(scope.cut ?? {}).flatMap(([key, spans]) =>
+		spans.map((span) => ({
+			key,
+			window_ended_at: span.from.toISOString(),
+			window_resumed_at: span.to === null ? null : span.to.toISOString(),
+		})),
+	);
+	return said.length > 0 ? { cut_variants: said } : {};
 }
 
 /**
@@ -731,7 +787,11 @@ export async function askExperiment(question: ExperimentQuestion, answering: Ans
 		: undefined;
 	return {
 		kind: "experiment",
-		results: experimentAnswer(kind, rows, keys, baseline, stats, cookieless),
+		results: {
+			...experimentAnswer(kind, rows, keys, baseline, stats, cookieless),
+			// Plovent's (§5.45): where a variant's window ended at its cut, and resumed.
+			...cutSaid(scope),
+		},
 		meta,
 	};
 }

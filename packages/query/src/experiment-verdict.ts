@@ -154,9 +154,9 @@ export interface VerdictInput {
 	/**
 	 * The test variants its guardrails cut while it ran (`@plovent/flags`'
 	 * `guardrails.ts`), by key: when, as ISO 8601, and why. A cut one keeps
-	 * those exposed to it before, whose results since are of the control they
-	 * were shown, so it is reported as cut, never shipped, and waited on for
-	 * nothing.
+	 * those exposed to it before, their outcomes counted to the cut, its
+	 * window ending there (`ExperimentScope.cut`), so it is reported as cut,
+	 * never shipped, and waited on for nothing.
 	 */
 	cut?: Readonly<Record<string, { at: string; reason: string }>>;
 }
@@ -170,7 +170,7 @@ export interface VariantStanding {
 	/** Its interval, credible or confidence: the effects the data still allow; null without a statistic. */
 	interval: [number, number] | null;
 	exposures: number;
-	/** Where its guardrails cut it: when and why. Its results include those shown the control since. */
+	/** Where its guardrails cut it: when and why. Its results are of its exposed ones up to the cut. */
 	cut?: { at: string; reason: string };
 }
 
@@ -404,7 +404,7 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 		.filter((one) => one.cut)
 		.map(
 			(one) =>
-				` ${one.key} was cut by its guardrails at ${one.cut?.at} (${one.cut?.reason.replace(/\.$/, "")}): those exposed to it before stay its own, shown the control since, so it is never shipped.`,
+				` ${one.key} was cut by its guardrails at ${one.cut?.at} (${one.cut?.reason.replace(/\.$/, "")}): those exposed to it before stay its own, their outcomes counted up to the cut, and it is never shipped.`,
 		)
 		.join("");
 	const live = standings.filter((one) => !one.cut);

@@ -2144,6 +2144,27 @@ const experimentScope = {
 			),
 		),
 	),
+	cut_variants: v.optional(
+		v.pipe(
+			list(
+				v.strictObject({
+					key: name(400),
+					at: v.pipe(Instant, v.description("When its guardrails cut it")),
+					restored_at: v.optional(
+						v.pipe(
+							v.nullable(Instant),
+							v.description("When a person restored it: null, or absent, while it stays cut"),
+						),
+					),
+				}),
+				0,
+				100,
+			),
+			v.description(
+				"Plovent's: the variants the experiment's guardrails cut (§5.45), one of `variants` each, a variant cut again listed again. Whoever its split gives one is shown the control while it is cut, so of each span from its cut to its restore: no one is exposed to it in it; none of its exposed ones' outcomes in it is counted, its metric window ending at the cut and, restored, starting again at the restore; and a call of another variant in it by one exposed to it outside it decides none of their assignment. CUPED's covariate, before the first exposure, is unchanged. Said in the answer's `cut_variants`. Without, the saved experiment's own, where the question reads one's rule; `[]` for none",
+			),
+		),
+	),
 	dry_run: v.optional(v.boolean()),
 	max_bytes: v.optional(int(1)),
 	refresh: v.optional(v.boolean()),
@@ -7933,6 +7954,28 @@ export const ExperimentAnswer = v.object({
 						}),
 						v.description(
 							"With `cookieless`: what the verdict counts of cookieless visitors, and how many it held out or left out (§5.46)",
+						),
+					),
+				),
+				cut_variants: v.optional(
+					v.pipe(
+						v.array(
+							v.object({
+								key: v.string(),
+								window_ended_at: v.pipe(
+									v.string(),
+									v.description("Its cut: its outcomes are counted to here, not included"),
+								),
+								window_resumed_at: v.pipe(
+									v.nullable(v.string()),
+									v.description(
+										"Its restore, where a person restored it: counted again from here; null while it stays cut",
+									),
+								),
+							}),
+						),
+						v.description(
+							"Plovent's: each span a variant was cut by its guardrails (§5.45), as ISO 8601: its metric window ended at the cut, no one was exposed to it and none of its exposed ones' outcomes is counted until its restore",
 						),
 					),
 				),

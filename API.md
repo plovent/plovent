@@ -4688,6 +4688,7 @@ Both kinds take:
 | `cookieless` | Plovent's: how the experiment treats cookieless visitors, those whose flag calls carry `$cookieless_mode` (§5.46). `control`: it held them in its control, and counts none of them; the verdict is the stable visitors', and the answer's `cookieless.held_out` how many visit days were held. `visit_days`: it split them by their daily id, each visitor's day one; a metric reached within a day — a conversion window of a day or less, or a retention in hours ending within one — counts them beside the stable visitors, each segment's own results in `cookieless.segments`; one spanning days leaves them out, `cookieless.left_out`. A visit a `$cookieless_carried` event says was carried over at a yes is counted as the identity it became, not as a visit day as well. Not with a group experiment (400) | the saved experiment's own, where the flag's experiment rule is one's, as its saved results ask it **[built]**; else none, flag calls counted as they come |
 | `rollout_misses_as` | Plovent's: one of `variants`, which those the flag's rollout missed are counted in, whatever it answered them (a reason or code of `rollout_miss`, `out_of_rollout_bound`, "Out of rollout bound", or "Rule … rollout miss"): a plain flag's rollout against its own misses, split by the same hash, as guardrails ask it (§5.45). With the flag's own exposure only | none: misses are no exposures, as in PostHog |
 | `rollout_misses_unmatched` | Plovent's: with `rollout_misses_as`, a call no rule matched (a reason or code of `no_rule_match`, `no_condition_match`, "No matching condition set" or "No rule matched") is counted in that variant too: where no rollout of the flag gives its misses the default, those it does not serve match no rule, whom a rollout passing its misses on (`on_rollout_miss: "continue"`) missed and whom a release to some never targeted. As guardrails ask it of such a flag (§5.45) | `false`: only a rollout's misses |
+| `cut_variants` | Plovent's: the variants the experiment's guardrails cut (§5.45), each `{key, at, restored_at}`, `restored_at` null or absent while it stays cut, a variant cut again listed again. Of each span from a cut to its restore: no one is exposed to the variant in it, an exposure of it there (an edge still serving it) none; none of its exposed ones' outcomes in it is counted, so its metric window ends at the cut and, restored, starts again at the restore, the span between left out as the control's doing; and one exposed to it outside its spans keeps it, a call of another variant in them (the control shown in its place, from a client that sends no reason) none of their assignment, so no one moves between the others. The answer's `cut_variants` says so. A key that is none of `variants`, 400 | the saved experiment's own, where the flag's experiment rule is one's, as its saved results ask it **[built]**; `[]` for none |
 | `filter_test_accounts` | The project's test accounts left out of the exposures (§5.16) | **`true`**, PostHog's experiments' default, whatever the project's `test_account_filters_default_checked` says; a saved experiment asks with its own |
 | `aggregation_group_type_index` | Groups of this type are exposed, in place of people | the flag's |
 | `timezone`, `dry_run`, `max_bytes`, `refresh` | §5.1 | |
@@ -4733,6 +4734,19 @@ Both kinds take:
   counted. `experiment_exposures` counts those left out, by variant, and
   checks the split with them and without. No setting counts them: what
   was left out is there to read, which is what a switch would be for.
+- **A cut variant's window**, Plovent's (§5.45): while a variant is cut,
+  whoever its split gives it is shown the control (`arm_cut`, a no-split
+  reason), so no one is exposed to it then, and of those exposed to it
+  before, no event from the cut to a person's restore counts: a mean's, a
+  ratio's two sides', a session's (by its first metric event), a funnel's
+  step, a retention's start or completion, an activation. Their window ends
+  at the cut and starts again at the restore; the span between is left out,
+  not counted as the control's, which they were shown, nor as the
+  variant's, which they were not. Those exposed to it keep it: a call of
+  another variant while it is cut, the control from a client that sends no
+  reason, decides none of their assignment, so the other variants' people
+  and split are as without the cut. CUPED's covariate, before the first
+  exposure, is unchanged.
 
 **Another service's flag.** Where Cloudflare Flagship, or any OpenFeature
 provider, splits the people, `@plovent/openfeature` sends each split as a
@@ -4821,6 +4835,15 @@ many of each segment were `exposed`, and either each segment's own
 `segments` where the metric counts visit days, or `left_out` where it spans
 days. A day's point keeps it, its segments' statistics worked out again
 when read.
+
+Where a variant was cut by its guardrails (`cut_variants`, §5.45), the
+answer says where its window ended: `"cut_variants": [{"key": "b",
+"window_ended_at": "…", "window_resumed_at": null}]`, one a span, its
+outcomes counted up to `window_ended_at` and again from
+`window_resumed_at`, null while it stays cut. A saved experiment's days
+are kept under the same fingerprint through a cut: a cut or a restore
+takes the days from its own on again, as an end moved does, and keeps
+those before.
 
 **`experiment_exposures`** answers PostHog's exposures chart:
 `{"timeseries": [{"variant", "days", "exposure_counts"}],
@@ -11918,14 +11941,18 @@ the variant that breached.
     treatment (a Worker built before this serves the cut variant in what it
     decides at the edge until it is built again; the browser's next `/flags`
     shows the control). Those exposed to it before stay its own in the
-    results, their outcomes since those of the control they were shown, so it
-    is reported cut, never shipped: the verdict's `variants` say `cut` with
+    results, their outcomes counted up to the cut and none after, its
+    window ending there (§5.18, `cut_variants`), so its estimate does not
+    drift toward the control's; it is reported cut, never shipped: the
+    verdict's `variants` say `cut` with
     when and why, its decision is of the rest, a cut variant is waited on for
     nothing, and every test variant cut keeps the control. The exposures'
     split check leaves a cut variant out, the rest keeping their shares to
     each other (`sample_ratio_mismatch`), as no one new reaches it.
   - **Overridden by a person**: a cut variant goes out again only by a
-    person's `restore`, a limited credential's asked of one where the
+    person's `restore`, its window starting again then, the span it was cut
+    left out of its results, and its guardrails judging it again on that, a
+    limited credential's asked of one where the
     project has approvals (`agent_guardrail_breached`); the experiment's
     resume after a pause is held the same way. Either way, the breaches a
     person overrode are said at every check after, `acknowledged`, and never

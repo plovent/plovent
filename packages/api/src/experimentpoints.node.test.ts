@@ -1222,6 +1222,54 @@ describe("points as read", () => {
 		expect([points?.fingerprint, points?.points]).toEqual([null, []]);
 	});
 
+	it("drops the points from a variant's cut or restore on, keeping the days before (§5.45)", async () => {
+		const p = project({ now: "2026-03-01T09:00:00Z" });
+		const experiment = await p.create({
+			name: "Cut",
+			feature_flag_key: "cut",
+			variants: [
+				{ key: "control", rollout_percentage: 34 },
+				{ key: "b", rollout_percentage: 33 },
+				{ key: "c", rollout_percentage: 33 },
+			],
+			metrics: [meanOf("e", { uuid: "m1" })],
+		});
+		expect((await p.action(experiment.id, "launch")).status).toBe(200);
+		const days = ["2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04"];
+		const runDays = async (list: readonly string[]) => {
+			for (const day of list) {
+				const as_of = Date.parse(`${day}T00:00:00Z`) + 86_400_000;
+				await run(p, { project: "test", experimentId: experiment.id, day, as_of }, kitOf());
+			}
+		};
+		const kept = async () =>
+			(await p.flags.experiments({ op: "points", id: experiment.id, metric: "m1" }))?.points.map(
+				(point) => point.day,
+			);
+		p.clock.now = Date.parse("2026-03-05T01:00:00Z");
+		await runDays(days);
+		expect(await kept()).toEqual(days);
+		// Cut on the 3rd: its window ends then, so the 3rd on are taken again, the 1st and 2nd kept.
+		const cut = await p.flags.experiments({
+			op: "lifecycle",
+			id: experiment.id,
+			change: { action: "cut_variants", variant_keys: ["b"], reason: "r" },
+			now: Date.parse("2026-03-03T10:00:00Z"),
+		});
+		expect(cut && "refused" in cut ? cut.refused : null).toBeNull();
+		expect(await kept()).toEqual(["2026-03-01", "2026-03-02"]);
+		await runDays(days.slice(2));
+		// Restored on the 4th: the 4th on alone.
+		const restored = await p.flags.experiments({
+			op: "lifecycle",
+			id: experiment.id,
+			change: { action: "restore_variants", variant_keys: ["b"], by: "admin" },
+			now: Date.parse("2026-03-04T10:00:00Z"),
+		});
+		expect(restored && "refused" in restored ? restored.refused : null).toBeNull();
+		expect(await kept()).toEqual(days.slice(0, 3));
+	});
+
 	it("notifies a variant newly significant once, by an event of its own uuid whatever the try", async () => {
 		const p = project({ now: "2026-03-01T09:00:00Z" });
 		const experiment = await launched(p, "2026-03-01T09:00:00Z", {

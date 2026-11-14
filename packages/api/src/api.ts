@@ -3978,8 +3978,10 @@ async function preparing(
 		// Another service's flag is not this deployment's of the same key.
 		asking.flag =
 			options.flags && !question.external ? await options.flags.get(question.flag) : undefined;
-		// A saved experiment's own `cookieless`, where the question says none: as its saved results ask it (§5.46).
-		if (asking.flag && options.flags && question.cookieless === undefined) {
+		// A saved experiment's own `cookieless` and `cut_variants`, where the question says none: as
+		// its saved results ask them (§5.46, §5.45).
+		const unsaid = question.cookieless === undefined || question.cut_variants === undefined;
+		if (asking.flag && options.flags && unsaid) {
 			const rules = asking.flag.filters.rules.filter((rule) => rule.rule_type === "experiment");
 			const rule =
 				question.experiment_id === undefined
@@ -3992,7 +3994,17 @@ async function preparing(
 					? await options.flags.experiments({ op: "get", id: rule.experiment_id })
 					: null;
 			if (saved && !saved.experiment.external) {
-				asking.experimentCookieless = saved.experiment.cookieless ?? "control";
+				if (question.cookieless === undefined) {
+					asking.experimentCookieless = saved.experiment.cookieless ?? "control";
+				}
+				const cut = saved.experiment.cut_variants ?? [];
+				if (question.cut_variants === undefined && cut.length > 0) {
+					asking.experimentCut = cut.map((one) => ({
+						key: one.key,
+						at: one.at,
+						restored_at: one.restored_at,
+					}));
+				}
 			}
 		}
 	}

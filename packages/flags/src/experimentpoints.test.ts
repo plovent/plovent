@@ -6,7 +6,13 @@
 
 import { type BrokenDownSums, experimentAnswer, type StatsSettings } from "@plovent/query";
 import { describe, expect, it } from "vitest";
-import { experimentQuestion, pointAnswer, pointSumsOf } from "./experimentquestions.ts";
+import { cutChanges } from "./experimentdesk.ts";
+import {
+	experimentQuestion,
+	fingerprintOf,
+	pointAnswer,
+	pointSumsOf,
+} from "./experimentquestions.ts";
 import type { StoredExperiment } from "./experiments.ts";
 
 const experiment = (fields: Partial<StoredExperiment> = {}) =>
@@ -60,6 +66,52 @@ describe("an experiment's question", () => {
 	it("asks none of a group experiment, whose groups are split whatever their visitors said", () => {
 		const question = experimentQuestion(experiment(), metric, arms(0), { from: 0 }, "UTC");
 		expect("cookieless" in question).toBe(false);
+	});
+	it("asks each span its guardrails had a variant cut, which its fingerprint leaves out (§5.45)", () => {
+		const cut = experiment({
+			cut_variants: [
+				{
+					key: "test",
+					at: Date.UTC(2020, 0, 12),
+					reason: "r",
+					restored_at: Date.UTC(2020, 0, 13),
+					restored_by: "admin",
+				},
+				{
+					key: "test",
+					at: Date.UTC(2020, 0, 14),
+					reason: "r",
+					restored_at: null,
+					restored_by: null,
+				},
+			],
+		});
+		const question = experimentQuestion(cut, metric, arms(null), { from: 0 }, "UTC");
+		expect(question.cut_variants).toEqual([
+			{ key: "test", at: "2020-01-12T00:00:00.000Z", restored_at: "2020-01-13T00:00:00.000Z" },
+			{ key: "test", at: "2020-01-14T00:00:00.000Z", restored_at: null },
+		]);
+		// Said even where none, so the API reads no saved experiment's for it.
+		const uncut = experimentQuestion(experiment(), metric, arms(null), { from: 0 }, "UTC");
+		expect(uncut.cut_variants).toEqual([]);
+		// A cut changes the days from it on alone, which are dropped as it is kept: not the whole history.
+		expect(fingerprintOf(question)).toBe(fingerprintOf(uncut));
+	});
+});
+
+describe("the instants a variant's cuts changed at", () => {
+	const cut = { key: "b", at: 100, reason: "r", restored_at: null, restored_by: null };
+	it("are each cut or restore one list has and the other has not", () => {
+		expect(cutChanges([], [])).toEqual([]);
+		expect(cutChanges([], [cut])).toEqual([100]);
+		expect(cutChanges([cut], [cut])).toEqual([]);
+		// A restore: its instant alone, the cut kept.
+		expect(cutChanges([cut], [{ ...cut, restored_at: 250, restored_by: "admin" }])).toEqual([250]);
+		// Cut again after: the new cut's.
+		const restored = { ...cut, restored_at: 250, restored_by: "admin" };
+		expect(cutChanges([restored], [restored, { ...cut, at: 400 }])).toEqual([400]);
+		// A reset clears them: from the first.
+		expect(Math.min(...cutChanges([restored], []))).toBe(100);
 	});
 });
 

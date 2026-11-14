@@ -491,6 +491,7 @@ describe("a verdict with a variant its guardrails cut (API.md §5.45)", () => {
 			"b was cut by its guardrails at 2026-10-14T09:00:00.000Z",
 		);
 		expect(verdict?.recommendation).toContain("never shipped");
+		expect(verdict?.recommendation).toContain("their outcomes counted up to the cut");
 	});
 
 	it("keeps the control, final, once every test variant is cut", () => {

@@ -42,9 +42,11 @@ type Json = Record<string, unknown>;
  * and the read-only tools' annotations stay whole, as a client may read a
  * missing `destructiveHint` as the spec's default, true. Under a tenth to
  * gain, so the budget was raised instead, by 4,600, to 45,000, for the tools
- * coming next.
+ * coming next. A tool's by 100, 2026-11-14, to 1,350, for `experiment`'s
+ * `cut_variants` (about 75), the windows a guardrail's cut ends: it was
+ * 1,232, and is 1,307.
  */
-const BUDGET = { agent: 45_000, projectRead: 2_000, tool: 1_250 } as const;
+const BUDGET = { agent: 45_000, projectRead: 2_000, tool: 1_350 } as const;
 
 /**
  * claude.ai drops a tool whose `inputSchema` reaches this many characters,
