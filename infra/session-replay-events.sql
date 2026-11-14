@@ -26,5 +26,6 @@ SELECT
 	snapshot_library,
 	snapshot_mode,
 	retention_period_days,
-	is_deleted
+	is_deleted,
+	exposures
 FROM plovent_session_replay_events;

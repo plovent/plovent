@@ -855,3 +855,6 @@ export {
 	type VirtualRevenue,
 	virtualColumn,
 } from "./person-revenue.ts";
+
+// An experiment's variants as their visitors saw them: recordings and heatmaps (API.md §5.18).
+export * from "./variants.ts";

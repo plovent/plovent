@@ -160,6 +160,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | Web experiments | `GET`, `POST /v0/web_experiments`; `GET`, `PATCH`, `DELETE /v0/web_experiments/{id}`; `POST /v0/web_experiments/{id}/launch`, `/end` | `experiment:read`; `experiment:write` to change | PostHog's web experiments: variants of changes posthog-js makes to the page, split by a flag of their own (§5.21); a limited credential's held to the agent policy as an experiment's (§5.45) **[built]** |
 | Experiments | `GET`, `POST /v0/experiments`; `GET`, `PATCH /v0/experiments/{id}`; `POST …/{id}/launch`, `/end`, `/ship_variant`, `/pause`, `/resume`, `/rollout`, `/reset`, `/archive`, `/unarchive`, `/duplicate`, `/exposure_cohort` | `experiment:read`; `experiment:write` to change; `feature_flag:write` too to archive with its flag off, `cohort:write` for its cohort | PostHog's experiments as objects: the experiment rule of a flag it reads, its metrics, its settings and its lifecycle (§5.39) **[built]** |
 | | `GET /v0/experiments/{id}/results`, `/timeseries`; `POST …/timeseries/backfill` | `experiment:read` and `query:read`; `experiment:write` to backfill | Its metrics' results now, and day by day **[built]** |
+| | `GET /v0/experiments/{id}/replays`, `/heatmap` | `experiment:read`, and `session_recording:read` or `heatmap:read` | A variant's recordings and heatmap, as its results read who is in it (§5.18) **[built]** |
 | | `POST /v0/experiments/estimate`, `/v0/experiments/{id}/estimate` | `experiment:read`, and `query:read` where it reads events | How long it needs, and whether it can conclude (§5.39) **[built]** |
 | | `POST /v0/experiments/seo_check`, `/v0/experiments/{id}/seo_check` | `experiment:read` and `query:read` | Whether it is safe for search engines: its pages fetched as each variant and as Googlebot, and its age and split (§5.39) **[built]** |
 | | `GET`, `POST /v0/experiment_saved_metrics`, `/v0/experiment_holdouts`; `GET`, `PATCH`, `DELETE …/{id}` | `experiment:read`; `experiment:write` to change | Shared metrics experiments link, and holdouts their rules name **[built]** |
@@ -3530,6 +3531,7 @@ record answers `not_configured`.
 | `events` | Sessions holding these events: each a name, or `{"event", "filters"}`, an event with filters of its own, PostHog's events entity and its `properties`; `"event": null` is any event | none |
 | `actions` | Sessions holding these actions (§5.14): each `{"action", "filters"}`, its filters its own, PostHog's actions entity | none |
 | `filters` | PostHog's `properties` on its list, each matched as its kind is: below. At most 50, none nested | none |
+| `exposure` | Plovent's: `{"flag", "variant", "cookieless"}`, sessions with a block recorded in that experiment arm, as its row's `exposures` names it (§5.17), no events read. `@plovent/browser`'s recorder names its visitor's arms; posthog-js's, and rows written before the column, name none. A cookieless visitor's only with `cookieless` | none |
 | `filter_test_accounts` | Leaves out internal and test users: the project's test account filters (§5.16), each matched as `filters` are, and every one of them, whatever `operand` says | `false` |
 | `console_log_filters` | Sessions with a console line that holds these, PostHog's `log_entry` filters: a line's `level` (`info`, `warn` or `error`) or `message`, by the text operators of §5.2 (`exact`, `is_not`, `icontains`, `regex`, …, `is_set`). Below | none |
 | `operand` | `and`: every event and action, every filter, and one console line holding every console filter, PostHog's default; or `or`: any one of them. `filters`' `recording` filters are joined by it among themselves, and must hold beside the rest; who and which sessions are asked, `filter_test_accounts` and `having_predicates` always hold | `and` |
@@ -4607,6 +4609,24 @@ organisation without limits, and posthog-js records:
 - **Sampled as their events are**: past the project's budget only the
   points of the visitors it keeps, each standing for as many as its event
   (`sample_interval`), every count of them weighted (§3.10).
+- **Filed by experiment arm**, Plovent's: each point, and each
+  recording's block's row (§5.8), carries `exposures`, a JSON object of
+  the arms its visitor was in when it was taken, flag to variant key
+  (`@plovent/schema`'s `exposuresOf`): `@plovent/browser`'s
+  `$feature_variants`, which names each flag an experiment split the
+  visitor in by its variant's key (a slot's object value, a variant whose
+  value is not its key, and no holdout, miss or plain flag), on every
+  event and recording batch; else posthog-js's `$feature/<flag>` where its
+  value is text, a multivariate flag's key; and an exposure's own flag, with
+  a slot variant's `$slot_spec_hash`'s first 16 characters under `$spec`. A
+  cookieless visitor's carries `"$cookieless": true`; a bot-marked event's
+  none. At most 1,000 bytes, so Basin SQL's JSON functions read it whole
+  (their cap is 2,000), flags past it left out in key order with
+  `"$more": true`. Rows written before the column, and posthog-js's
+  recordings, whose `$snapshot`s carry no flags, have none: nothing is
+  backfilled. Every kind takes `exposure` to keep to one arm, and an
+  experiment's variant as its results read it is `experiment_heatmap`'s
+  (§5.18).
 - **Kept 90 days, as PostHog keeps them**: the daily job deletes a point
   once `HEATMAPS_RETENTION_DAYS` whole days, 90 unless set, have passed
   since the day it arrived, a day of arrival at a time
@@ -4624,6 +4644,7 @@ Every kind takes:
 | `aggregation` | `total_count` or `unique_visitors`: points, or the people behind them | `total_count` |
 | `filter_test_accounts` | Only sessions with an event in the window that passes the project's `test_account_filters` (§5.16) | `false` |
 | `events` | Up to 10 `{"event", "filters"}`: only sessions with each, a day either side of the window, its own event and element filters passed. PostHog's event filter | none |
+| `exposure` | Plovent's: `{"flag", "variant", "cookieless"}`, only the points taken in that experiment arm, by their `exposures`, no events read; a cookieless visitor's only with `cookieless` | none |
 | `timezone`, `dry_run`, `max_bytes`, `refresh` | §5.1 | |
 
 **`heatmap`**: `type`, `click` unless said, `rageclick`, `deadclick` or
@@ -4941,6 +4962,41 @@ days it held out of the timeseries and the split's check,
 it as a saved experiment's results do: `cookieless.mode`, `units` (what the
 timeseries counts, `stable` or `stable_and_visit_days`), `exposed` (each
 segment's) and `segments` (each segment's exposed, by variant).
+
+**A variant as its visitors saw it**, Plovent's (the internal plan's
+C3), two more kinds of the same scope as `experiment_exposures`, and a
+`variant` by its key; each reads who is in the variant as the results do
+(bots, cookieless visitors the experiment holds in its control, a global
+holdout's people, a call that split no one and anyone in two variants are
+in none), and their sessions as their events' `$session_id` from their
+first exposure to the end. A group experiment's units have no sessions,
+and are refused.
+- **`experiment_replays`** (`session_recording:read`, where the deployment
+  records): its sessions with a recording that runs past their person's
+  first exposure, newest first, `limit` 1 to 100, 20 unless said. With a
+  `metric`, each says whether its person `converted`, their value over 0
+  from their first exposure; `error` is an `$exception` in the session or a
+  console error in its recording, `rageclick` a `$rageclick`, as the
+  frustration signals read them (REPLAY.md §5). `filter` keeps one of
+  `converted`, `not_converted`, `error`, `rageclick`. Each row:
+  `{"session_id", "distinct_id", "start_time", "end_time", "duration",
+  "first_url", "first_exposure_time", "converted", "error", "rageclick",
+  "exposures"}`, `first_exposure_time` where to play it from.
+- **`experiment_heatmap`** (`heatmap:read`): `type`, `url_exact` or
+  `url_pattern`, the viewport's widths and `limit` as `heatmap`'s; its
+  points those of its sessions taken in its arm (both: a point before the
+  visitor's flags loaded, or in another variant, is none), each place's
+  `count` and `per_1000_sessions`, of `exposed_sessions`, its sessions
+  weighted as sampled people are (§3.10), so variants of any weights
+  compare; and `snapshot`, its newest recording that went to `url_exact`
+  (else its newest), to lay the heatmap over: the page as a visitor in
+  the variant saw it, rebuilt from the recording's full snapshot. A preview
+  link's render (§5.52's) was weighed for this and not taken: it costs a
+  browser's minutes a page and reaches only a site whose Worker previews,
+  where a variant with recordings has its page already, any SDK's.
+- A saved experiment's are `GET /v0/experiments/{id}/replays?variant=` and
+  `…/heatmap?variant=` (§5.39), of its run so far, its first primary
+  metric converting.
 
 Where this deliberately differs from PostHog's:
 - **Asked whole.** PostHog keeps an experiment as an object, with its
@@ -10119,6 +10175,7 @@ that sum once, on its token. Reading points, and every write, reads nothing.
 | `POST /v0/experiments/{id}/launch`, `/end`, `/ship_variant`, `/pause`, `/resume`, `/reset`, `/archive`, `/unarchive`, `/duplicate` | `experiment:write`; `feature_flag:write` too to archive with `disable_feature_flag` | Its lifecycle |
 | `POST /v0/experiments/{id}/exposure_cohort` | `experiment:write` and `cohort:write` | Its exposure cohort, 201 |
 | `GET /v0/experiments/{id}/results`, `/timeseries` | `experiment:read` and `query:read` | Its results now, and its verdict; a metric's day by day |
+| `GET /v0/experiments/{id}/replays?variant=`, `/heatmap?variant=` | `experiment:read`, and `session_recording:read` or `heatmap:read` | A variant's recordings, said converted by its first primary metric (`filter`, `limit`), and its heatmap (`url_exact` or `url_pattern`, `type`, the viewport's width, `limit`), of its run so far: `{"experiment", "answer"}`, the answer `experiment_replays`' or `experiment_heatmap`'s (§5.18) |
 | `POST /v0/experiments/estimate`, `/v0/experiments/{id}/estimate` | `experiment:read`, and `query:read` where it reads events | How long it needs |
 | `POST /v0/experiments/seo_check`, `/v0/experiments/{id}/seo_check` | `experiment:read` and `query:read` | Whether it is safe for search engines (below) |
 | `POST /v0/experiments/{id}/timeseries/backfill` | `experiment:write` and `query:read` | A metric's days asked again |
@@ -16507,7 +16564,7 @@ the extension.
 | `describe_property` | `PATCH /v0/properties/{type}/{key}` | `property_definition:write` |
 | `trend`, `funnel`, `funnel_correlation`, `retention`, `stickiness`, `lifecycle`, `paths`, `paths_v1`, `web_overview`, `web_stats`, `web_ai_bots`, `web_vitals` | `POST /v0/query` | `query:read` |
 | `paths_funnel` | `POST /v0/paths/funnel` | `query:read` |
-| `heatmap`, `scroll_depth`, `heatmap_events` | `POST /v0/query` | `heatmap:read` |
+| `heatmap`, `scroll_depth`, `heatmap_events` | `POST /v0/query`; `heatmap` with `experiment` and `variant`, `GET /v0/experiments/{id}/heatmap` | `heatmap:read`; `experiment:read` too for a variant's |
 | `experiment`, `experiment_exposures` | `POST /v0/query`; named by `experiment_id` alone, `GET /v0/experiments/{id}` first | `query:read`; `experiment:read` by id |
 | `error_issues`, `error_issue_breakdowns`, `error_issue_releases`, `error_issue_correlation` | `POST /v0/query` | `error_tracking:read` |
 | `error_issue`, `error_spike_events` | `GET /v0/error_tracking/issues/{id}` and its `/diagnosis`, `GET /v0/error_tracking/spike_events` | `error_tracking:read` |
@@ -16524,7 +16581,7 @@ the extension.
 | `find_events`, `find_persons` | `POST /v0/query`, `events` and `persons` | `event:read`, `person:read` |
 | `find_actors` | `POST /v0/query`, `actors` | `person:read`, or `group:read` for groups |
 | `person` | `GET /v0/persons…` | `person:read` |
-| `find_recordings`, `recording` | `POST /v0/query`, `recordings`; `GET /v0/recordings/{id}` | `session_recording:read` |
+| `find_recordings`, `recording` | `POST /v0/query`, `recordings`; with `experiment`, `variant` and `outcome`, `GET /v0/experiments/{id}/replays`; `GET /v0/recordings/{id}` | `session_recording:read`; `experiment:read` too for a variant's |
 | `recording_timeline` | `GET /v0/recordings/{id}/timeline` | `session_recording:read` |
 | `recording_cloudflare` | `GET /v0/recordings/{id}/cloudflare` | `session_recording:read` |
 | `sql_schema`, `sql` | `GET /v0/schema`, `POST /v0/sql` | `query:read`, `sql:read` |

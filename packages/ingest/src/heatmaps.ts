@@ -16,7 +16,7 @@
  * half up, as JavaScript's `Math.round` rounds them.
  */
 
-import { HEATMAP_SCALE_FACTOR, type HeatmapRow, utf8Bytes } from "@plovent/schema";
+import { exposuresOf, HEATMAP_SCALE_FACTOR, type HeatmapRow, utf8Bytes } from "@plovent/schema";
 import { isDistinctIdIllegal } from "./identity.ts";
 
 /**
@@ -56,6 +56,7 @@ export const HEATMAP_ROW_FIXED_BYTES = 250;
 export function heatmapRowBytes(row: HeatmapRow): number {
 	return (
 		utf8Bytes(row.current_url) +
+		utf8Bytes(row.exposures ?? "") +
 		utf8Bytes(row.distinct_id) +
 		utf8Bytes(row.session_id) +
 		utf8Bytes(row.type) +
@@ -156,6 +157,8 @@ export function heatmapRows(event: HeatmapSource, room = HEATMAP_ROWS_MAX_BYTES)
 		const session = p.$session_id;
 		const sessionId =
 			typeof session === "string" ? session : session == null ? "" : String(session);
+		// The experiment arms its visitor was served, every point's (API.md §5.17).
+		const exposures = exposuresOf(p);
 		const rows: HeatmapRow[] = [];
 		let bytes = 0;
 		// Points not taken, once the event has all it may: counted, not read.
@@ -183,6 +186,7 @@ export function heatmapRows(event: HeatmapSource, room = HEATMAP_ROWS_MAX_BYTES)
 			// What every row of this page takes, whatever its point.
 			const page =
 				utf8Bytes(url) +
+				utf8Bytes(exposures ?? "") +
 				utf8Bytes(event.distinct_id) +
 				utf8Bytes(sessionId) +
 				HEATMAP_ROW_FIXED_BYTES;
@@ -220,6 +224,7 @@ export function heatmapRows(event: HeatmapSource, room = HEATMAP_ROWS_MAX_BYTES)
 					type: item.type,
 					// Set by ingest where the project samples its visitors, as an event's is.
 					sample_interval: null,
+					exposures,
 				});
 			}
 		}

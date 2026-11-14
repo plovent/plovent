@@ -1061,6 +1061,18 @@ export const OPERATIONS = [
 		needs: { scope: "experiment:read", and: ["query:read"] },
 	},
 	{
+		id: "experimentReplays",
+		method: "GET",
+		path: "/v0/experiments/{id}/replays",
+		needs: { scope: "experiment:read", and: ["session_recording:read"] },
+	},
+	{
+		id: "experimentHeatmap",
+		method: "GET",
+		path: "/v0/experiments/{id}/heatmap",
+		needs: { scope: "experiment:read", and: ["heatmap:read"] },
+	},
+	{
 		id: "backfillExperimentTimeseries",
 		method: "POST",
 		path: "/v0/experiments/{id}/timeseries/backfill",

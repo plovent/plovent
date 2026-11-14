@@ -143,7 +143,10 @@ As PostHog's capture takes it, unless §2 says otherwise.
   `mouse_activity_count`, `active_milliseconds`, `console_log_count`,
   `console_warn_count`, `console_error_count`, `size`, `event_count`,
   `message_count`, `snapshot_source`, `snapshot_library`, `snapshot_mode`,
-  `retention_period_days`, `is_deleted`.
+  `retention_period_days`, `is_deleted`; and `exposures`, Plovent's: the
+  experiment arms its `$snapshot` events say the visitor was in, which
+  `@plovent/browser`'s recorder sends as `$feature_variants` (API.md
+  §5.17), null for posthog-js's.
 - **`console_logs`:** a row per distinct level and message in a block, as
   PostHog's consumer writes a row per distinct line of a request, and only
   where the project captures console logs: `project_id`, `session_id`,

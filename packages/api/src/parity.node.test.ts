@@ -407,6 +407,10 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/experiments/{id}/timeseries":
 		"an experiment's daily points, kept in the flags object, each asked as `experiment` questions are",
 	"/v0/experiments/{id}/timeseries/backfill": "writes",
+	"/v0/experiments/{id}/replays":
+		"a variant's recordings, asked as an `experiment_replays` question by /v0/query's own `ask()`",
+	"/v0/experiments/{id}/heatmap":
+		"a variant's heatmap, asked as an `experiment_heatmap` question by /v0/query's own `ask()`",
 	"/v0/experiments/estimate":
 		"an estimate's traffic and metric, asked as an `experiment` question is, through /v0/query's own preparation",
 	"/v0/experiments/{id}/estimate":

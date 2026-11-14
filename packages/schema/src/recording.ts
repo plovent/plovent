@@ -68,6 +68,12 @@ export const RECORDINGS_SCHEMA: readonly StreamColumn[] = [
 		doc: "30, 90, 365 or 1825: when the session expires",
 	},
 	{ name: "is_deleted", type: "int32", required: true, doc: "1 on a deletion's row" },
+	{
+		name: "exposures",
+		type: "string",
+		required: false,
+		doc: "JSON object: the experiment arms the block's visitor was served, flag to variant; null for none",
+	},
 ] as const;
 
 /** A summary row, timestamps in epoch milliseconds; the sink writes RFC 3339. */
@@ -96,6 +102,12 @@ export interface RecordingRow {
 	snapshot_mode: string | null;
 	retention_period_days: number;
 	is_deleted: 0 | 1;
+	/**
+	 * The experiment arms the block was recorded in (`exposuresOf`, from its
+	 * `$snapshot` events' properties): JSON, flag to variant, or null.
+	 * Absent is null: a row written before the column.
+	 */
+	exposures?: string | null;
 }
 
 export const CONSOLE_LOGS_TABLE = "console_logs" as const;

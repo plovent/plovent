@@ -298,6 +298,54 @@ function question(component: string, maxLimit?: number): Json {
 }
 
 /**
+ * A tool's schema that may also ask of a saved experiment's variant (API.md
+ * §5.18): `experiment` and `variant`, and `outcome` for recordings. With
+ * them, the experiment's own route answers, which reads who is in the
+ * variant as its results do, in place of the question.
+ */
+function withVariant(schema: Json, outcome = false): Json {
+	return {
+		...schema,
+		properties: {
+			...(schema.properties as Json),
+			experiment: {
+				type: "integer",
+				minimum: 1,
+				description:
+					"A saved experiment's id: with `variant`, its variant's own, as its results read who is in it",
+			},
+			variant: { type: "string", description: "The variant's key, with `experiment`" },
+			...(outcome
+				? {
+						outcome: {
+							enum: ["converted", "not_converted", "error", "rageclick"],
+							description:
+								"With `experiment`: by its first primary metric, an error or a rage click",
+						},
+					}
+				: {}),
+		},
+	};
+}
+
+/** The experiment's route for a variant, its query from the arguments named. */
+function variantRequest(
+	args: Json,
+	route: "replays" | "heatmap",
+	names: readonly string[],
+): ToolRequest {
+	if (typeof args.variant !== "string")
+		return { refused: "name the variant: `variant`, with `experiment`" };
+	const query: Array<[string, string]> = [["variant", args.variant]];
+	for (const name of names) {
+		const value = args[name];
+		if (value !== undefined && value !== null)
+			query.push([name === "outcome" ? "filter" : name, String(value)]);
+	}
+	return { method: "GET", path: `/v0/experiments/${Number(args.experiment)}/${route}`, query };
+}
+
+/**
  * An experiment question that also names a saved experiment by its
  * `experiment_id` alone, as agents ask first: its flag, and its start and
  * end as the window unless one is sent, are read from it. With `flag`,
@@ -2366,12 +2414,22 @@ const TOOLS_ALL: readonly Tool[] = [
 		name: "heatmap",
 		title: "Heatmap",
 		description:
-			"Where on a page people clicked, rage clicked, dead clicked or rested the mouse, as PostHog's heatmaps count it: each place as a fraction of the viewport's width across and pixels down, hottest first, with how many unfixed points were below the fold. A page by `url_exact` or `url_pattern`, a range of viewport widths, people in place of points (`unique_visitors`), test accounts left out.",
+			"Where on a page people clicked, rage clicked, dead clicked or rested the mouse, as PostHog's heatmaps count it: each place as a fraction of the viewport's width across and pixels down, hottest first, with how many unfixed points were below the fold. A page by `url_exact` or `url_pattern`, a range of viewport widths, people in place of points (`unique_visitors`), test accounts left out. With `experiment` and `variant`, a variant's own, per 1,000 of its exposed sessions, with a recording to lay it over.",
 		scopes: ["heatmap:read"],
 		feature: "query",
-		inputSchema: question("Heatmap"),
+		inputSchema: withVariant(question("Heatmap")),
 		outputSchema: answer("HeatmapAnswer"),
-		request: (args) => ({ method: "POST", path: "/v0/query", body: { ...args, kind: "heatmap" } }),
+		request: (args) =>
+			args.experiment === undefined
+				? { method: "POST", path: "/v0/query", body: { ...args, kind: "heatmap" } }
+				: variantRequest(args, "heatmap", [
+						"url_exact",
+						"url_pattern",
+						"type",
+						"viewport_width_min",
+						"viewport_width_max",
+						"limit",
+					]),
 	},
 	{
 		name: "scroll_depth",
@@ -2830,16 +2888,22 @@ const TOOLS_ALL: readonly Tool[] = [
 	{
 		name: "find_recordings",
 		title: "Find recordings",
-		description: `Session recordings, newest first, a row each: how long, how active, PostHog's activity score, clicks, keypresses and console errors, the first page, whether it is still going, and \`player_url\`, where a person watches it. Filtered by when they started, who made them, events and actions in them (each with filters of its own), event, person and session properties, the pages they visited, what their console said, and their length or counts; \`filter_test_accounts\` leaves out internal users. What happened in one is \`recording_timeline\`. At most ${MAX_ROWS} a call: \`next_cursor\` asks for the next page.`,
+		description: `Session recordings, newest first, a row each: how long, how active, PostHog's activity score, clicks, keypresses and console errors, the first page, whether it is still going, and \`player_url\`, where a person watches it. Filtered by when they started, who made them, events and actions in them (each with filters of its own), event, person and session properties, the pages they visited, what their console said, and their length or counts; \`filter_test_accounts\` leaves out internal users. What happened in one is \`recording_timeline\`. With \`experiment\` and \`variant\`, a variant's from its people's first exposure, said converted, with errors and rage clicks (\`outcome\`). At most ${MAX_ROWS} a call: \`next_cursor\` asks for the next page.`,
 		scopes: ["session_recording:read"],
 		feature: "recordings",
-		inputSchema: question("Recordings", MAX_ROWS),
+		inputSchema: withVariant(question("Recordings", MAX_ROWS), true),
 		outputSchema: answer("RecordingsAnswer"),
 		request: (args) => {
 			const refused = tooMany(args);
-			return refused
-				? { refused }
-				: { method: "POST", path: "/v0/query", body: { ...args, kind: "recordings" } };
+			if (refused) return { refused };
+			if (args.experiment !== undefined)
+				return variantRequest(args, "replays", ["outcome", "limit"]);
+			if (args.variant !== undefined || args.outcome !== undefined) {
+				return {
+					refused: "`variant` and `outcome` are a saved experiment's: send `experiment` too",
+				};
+			}
+			return { method: "POST", path: "/v0/query", body: { ...args, kind: "recordings" } };
 		},
 	},
 	{

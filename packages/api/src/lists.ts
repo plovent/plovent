@@ -959,6 +959,7 @@ export async function askRecordings(
 						: {}),
 					...(question.operand ? { operand: question.operand } : {}),
 					...(question.having_predicates ? { filters: question.having_predicates } : {}),
+					...(question.exposure ? { exposure: question.exposure } : {}),
 					...(cursor
 						? { after: { value: Number(cursor.a[0]), session_id: String(cursor.a[1]) } }
 						: {}),

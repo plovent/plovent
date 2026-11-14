@@ -64,6 +64,11 @@
       "name": "sample_interval",
       "type": "int32",
       "required": false
+    },
+    {
+      "name": "exposures",
+      "type": "string",
+      "required": false
     }
   ]
 }

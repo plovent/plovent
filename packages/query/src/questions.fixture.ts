@@ -121,6 +121,8 @@ export interface FixtureHeatmap {
 	type: string;
 	/** How many points it stands for, its visitor sampled: 1 unless given (`weights.fixture.ts`). */
 	sample_interval?: number;
+	/** The experiment arms it was taken in, as ingest writes them (`exposuresOf`): none unless given. */
+	exposures?: string | null;
 }
 
 export const NAMES = ["$pageview", "click", "signup", "purchase", "$pageleave"] as const;
@@ -483,6 +485,7 @@ export function writeFixture(
 			timestamp: iso(h.timestamp),
 			__ingest_ts: iso(h.timestamp + 1000),
 			sample_interval: h.sample_interval ?? null,
+			exposures: h.exposures ?? null,
 		})),
 	);
 	const tables = {
@@ -523,12 +526,12 @@ export function writeFixture(
 		 TO '${tables.events}' (FORMAT PARQUET);
 		 COPY (SELECT project_id, session_id, distinct_id, CAST(timestamp AS TIMESTAMP) AS timestamp,
 		              x, y, scale_factor, viewport_width, viewport_height, pointer_target_fixed, current_url, type,
-		              sample_interval, CAST(__ingest_ts AS TIMESTAMP) AS __ingest_ts
+		              sample_interval, exposures, CAST(__ingest_ts AS TIMESTAMP) AS __ingest_ts
 		       FROM read_json('${join(dir, "heatmaps.jsonl")}', format = 'newline_delimited',
 		            columns = {project_id: 'VARCHAR', session_id: 'VARCHAR', distinct_id: 'VARCHAR', timestamp: 'VARCHAR', x: 'INTEGER',
 		                       y: 'INTEGER', scale_factor: 'INTEGER', viewport_width: 'INTEGER',
 		                       viewport_height: 'INTEGER', pointer_target_fixed: 'BOOLEAN', current_url: 'VARCHAR',
-		                       type: 'VARCHAR', sample_interval: 'INTEGER', __ingest_ts: 'VARCHAR'}))
+		                       type: 'VARCHAR', sample_interval: 'INTEGER', exposures: 'VARCHAR', __ingest_ts: 'VARCHAR'}))
 		 TO '${tables.heatmaps}' (FORMAT PARQUET);
 		 COPY (SELECT project_id, group_type, group_key, properties,
 		              CAST(created_at AS TIMESTAMP) AS created_at, version

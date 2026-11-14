@@ -159,6 +159,7 @@ import {
 } from "./issuepanels.ts";
 import { askErrorIssues, type IssueState } from "./errorissues.ts";
 import { askExperiment, askExperimentExposures } from "./experiments.ts";
+import { askExperimentHeatmap, askExperimentReplays } from "./variantviews.ts";
 import { askJourneys } from "./journeys.ts";
 import { askHeatmapEvents, askPageHeatmap, askScrollDepth } from "./heatmaps.ts";
 import type { CrawlerReader } from "./crawlers.ts";
@@ -317,6 +318,8 @@ const KINDS = new Set([
 	"heatmap_events",
 	"experiment",
 	"experiment_exposures",
+	"experiment_replays",
+	"experiment_heatmap",
 	"error_issues",
 	"error_issue_breakdowns",
 	"error_issue_releases",
@@ -365,7 +368,9 @@ export function questionScope(question: QuestionInput): Scope {
 		case "persons":
 			return "person:read";
 		case "recordings":
+		case "experiment_replays":
 			return "session_recording:read";
+		case "experiment_heatmap":
 		case "heatmap":
 		case "scroll_depth":
 		case "heatmap_events":
@@ -452,6 +457,10 @@ export async function ask(question: WholeQuestion, answering: Answering): Promis
 			return askExperiment(question, answering);
 		case "experiment_exposures":
 			return askExperimentExposures(question, answering);
+		case "experiment_replays":
+			return askExperimentReplays(question, answering);
+		case "experiment_heatmap":
+			return askExperimentHeatmap(question, answering);
 		case "error_issues":
 			return askErrorIssues(question, answering);
 		case "error_issue_breakdowns":

@@ -159,6 +159,7 @@ export async function storeRecordings(
 				snapshot_mode: summary.snapshot_mode,
 				retention_period_days: retentionDays,
 				is_deleted: 0,
+				exposures: session.exposures ?? null,
 			});
 			result.blocks += 1;
 			result.events += summary.event_count;

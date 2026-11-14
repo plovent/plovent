@@ -82,11 +82,33 @@ describe("heatmap points, as PostHog extracts them", () => {
 			timestamp: Date.parse("2024-04-17T12:06:46.861Z"),
 			distinct_id: "018eebf3-79b1-7082-a7c6-eeb56a36002f",
 			sample_interval: null,
+			exposures: null,
 		});
 		// The event is not changed.
 		expect(Object.keys(event.properties.$heatmap_data as object)).toEqual([
 			"http://localhost:3000/",
 		]);
+	});
+
+	it("files every point under the experiment arms its event names, and counts their bytes", () => {
+		const plain = heatmapRows(source());
+		const event = source({
+			$feature_variants: { hero: "b" },
+			"$feature/hero": { slot: "hero", props: { headline: "Ship" } },
+		});
+		const rows = rowsOf(event);
+		expect(rows.map((row) => row.exposures)).toEqual(['{"hero":"b"}', '{"hero":"b"}']);
+		const extracted = heatmapRows(event);
+		if (!("rows" in extracted) || !("rows" in plain)) throw new Error("no rows");
+		// Each row's room counts its arms, as the request's room is held to.
+		expect(extracted.bytes - plain.bytes).toBe(2 * '{"hero":"b"}'.length);
+		expect(extracted.rows.reduce((sum, row) => sum + heatmapRowBytes(row), 0)).toBe(
+			extracted.bytes,
+		);
+		// A bot's points are in no arm.
+		expect(
+			rowsOf(source({ "$feature/hero": "test", $browser_type: "bot" })).map((row) => row.exposures),
+		).toEqual([null, null]);
 	});
 
 	it("handles multiple URLs in heatmap data", () => {

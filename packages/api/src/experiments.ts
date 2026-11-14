@@ -1234,3 +1234,21 @@ export async function askExperimentExposures(
 		meta,
 	};
 }
+
+/**
+ * An experiment question's scope, and its metric where it has one, as its
+ * results read them: what a variant's recordings and heatmap (§5.18,
+ * `variantviews.ts`) read who is in each variant by, and converted by.
+ */
+export function readExperimentScope(
+	question: ExperimentExposuresQuestion,
+	answering: Answering,
+	metric?: ExperimentQuestion["metric"],
+): { scope: ExperimentScope; metric?: ExperimentMetric; setting: Setting } {
+	const setting = settingOf(question, answering);
+	const arms = armsOf(question, answering.flag);
+	const scope = scopeOf(question, setting, answering, arms, false);
+	if (metric === undefined) return { scope, setting };
+	const asked = { ...question, kind: "experiment" as const, metric };
+	return { scope, metric: metricOf(asked, setting, answering).metric, setting };
+}

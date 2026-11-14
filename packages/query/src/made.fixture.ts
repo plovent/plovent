@@ -3,7 +3,8 @@
  * theirs: for the web analytics tests, and any other that needs one.
  */
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PROMOTED_PROPERTIES } from "@plovent/schema";
@@ -123,16 +124,100 @@ export function madeFixture(
 	};
 }
 
-/** A DuckDB engine over the events, and its cleanup. */
+/** A recording's block's summary row, by hand: what `/s/` writes to `session_replay_events`. */
+export interface MadeBlock {
+	session: string;
+	block: string;
+	distinct_id?: string;
+	/** `YYYY-MM-DD hh:mm:ss`, in UTC: its first and last events. */
+	first: string;
+	last: string;
+	urls?: string[];
+	console_errors?: number;
+	deleted?: 0 | 1;
+	/** Its experiment arms, as `exposuresOf` writes them: none unless given. */
+	exposures?: string | null;
+}
+
+/** The project's blocks' rows, and another project's copy of them, as a parquet file. */
+function writeBlocks(blocks: readonly MadeBlock[], dir: string): string {
+	const iso = (ms: number) => new Date(ms).toISOString().replace("T", " ").replace("Z", "");
+	const rows = blocks.flatMap((b) =>
+		["test", OTHER_PROJECT].map((project) => ({
+			project_id: project,
+			session_id: b.session,
+			distinct_id: b.distinct_id ?? "user",
+			person_id: "person",
+			first_timestamp: iso(instant(b.first)),
+			last_timestamp: iso(instant(b.last)),
+			block_key: b.block,
+			first_url: b.urls?.[0] ?? null,
+			urls: JSON.stringify(b.urls ?? []),
+			click_count: 1,
+			keypress_count: 0,
+			mouse_activity_count: 1,
+			active_milliseconds: 1000,
+			console_log_count: 0,
+			console_warn_count: 0,
+			console_error_count: b.console_errors ?? 0,
+			size: 10,
+			event_count: 3,
+			message_count: 1,
+			snapshot_source: "web",
+			snapshot_library: "web",
+			snapshot_mode: null,
+			retention_period_days: 30,
+			is_deleted: b.deleted ?? 0,
+			exposures: project === "test" ? (b.exposures ?? null) : null,
+			__ingest_ts: iso(instant(b.last) + 2000),
+		})),
+	);
+	const source = join(dir, "blocks.jsonl");
+	const path = join(dir, "recordings.parquet");
+	writeFileSync(source, rows.map((row) => JSON.stringify(row)).join("\n"));
+	const text = [
+		"project_id",
+		"session_id",
+		"distinct_id",
+		"person_id",
+		"first_timestamp",
+		"last_timestamp",
+		"block_key",
+		"first_url",
+		"urls",
+		"snapshot_source",
+		"snapshot_library",
+		"snapshot_mode",
+		"exposures",
+		"__ingest_ts",
+	];
+	const columns = Object.keys(rows[0] ?? { project_id: "" })
+		.map((name) => `${name}: '${text.includes(name) ? "VARCHAR" : "BIGINT"}'`)
+		.join(", ");
+	execFileSync("duckdb", [
+		"-c",
+		`COPY (SELECT * REPLACE (CAST(first_timestamp AS TIMESTAMP) AS first_timestamp,
+		                         CAST(last_timestamp AS TIMESTAMP) AS last_timestamp,
+		                         CAST(__ingest_ts AS TIMESTAMP) AS __ingest_ts)
+		       FROM read_json('${source}', format = 'newline_delimited', columns = {${columns}}))
+		 TO '${path}' (FORMAT PARQUET);`,
+	]);
+	return path;
+}
+
+/** A DuckDB engine over the events, and its cleanup; with recordings' blocks, those too. */
 export function madeEngine(
 	events: Made[],
 	groups: MadeGroup[] = [],
 	persons: MadePerson[] = [],
 	heatmaps: MadeHeatmap[] = [],
+	blocks: MadeBlock[] = [],
 ): { engine: DuckDbEngine; done: () => void } {
 	const dir = mkdtempSync(join(tmpdir(), "made-"));
+	const tables = writeFixture(madeFixture(events, groups, persons, heatmaps), dir);
 	const engine = new DuckDbEngine({
-		tables: writeFixture(madeFixture(events, groups, persons, heatmaps), dir),
+		tables:
+			blocks.length > 0 ? { ...tables, session_replay_events: writeBlocks(blocks, dir) } : tables,
 	});
 	return { engine, done: () => rmSync(dir, { recursive: true, force: true }) };
 }

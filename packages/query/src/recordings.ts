@@ -73,6 +73,7 @@ import { groupAliases, groupJoins, groupScans, groupTypesOf } from "./groups.ts"
 import { perLine } from "./lines.ts";
 import { sessionsCtes } from "./sessions.ts";
 import type { BuildOptions, QueryPlan, Scan, TimeWindow } from "./types.ts";
+import { type ExposureArm, exposureArmSql } from "./variants.ts";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
@@ -214,6 +215,13 @@ export interface RecordingsList {
 	 */
 	operand?: "and" | "or";
 	filters?: readonly RecordingFilter[];
+	/**
+	 * Plovent's: only sessions with a block recorded in an experiment's arm,
+	 * as its row's `exposures` names it (`variants.ts`). `@plovent/browser`'s
+	 * recorder names its arms; posthog-js's, and rows written before the
+	 * column, name none.
+	 */
+	exposure?: ExposureArm;
 	order: RecordingOrder;
 	direction: "desc" | "asc";
 	limit: number;
@@ -381,7 +389,11 @@ export function recordingsList(list: RecordingsList, given: BuildOptions): Query
 	};
 	const conditions = list.conditions ?? [];
 	const pages = conditions.some((condition) => condition.kind === "visited_page");
-	const rowColumns = pages ? [...ROW_COLUMNS, "urls"] : ROW_COLUMNS;
+	const rowColumns = [
+		...ROW_COLUMNS,
+		...(pages ? ["urls"] : []),
+		...(list.exposure ? ["exposures"] : []),
+	];
 	const scans: Scan[] = [
 		{ table: "recordings", columns: [...rowColumns, "project_id"], ingest: arrivals },
 	];
@@ -647,6 +659,13 @@ export function recordingsList(list: RecordingsList, given: BuildOptions): Query
 		block: `max(CASE WHEN ${visitedSql(page, "r.urls", b)} THEN 1 ELSE 0 END) AS vp${i}`,
 		session: `max(vp${i}) AS vp${i}`,
 	}));
+	// A session with any block in the arm.
+	if (list.exposure) {
+		flags.push({
+			block: `max(CASE WHEN ${exposureArmSql("r.exposures", list.exposure, b)} THEN 1 ELSE 0 END) AS in_arm`,
+			session: "max(in_arm) AS in_arm",
+		});
+	}
 
 	const ctes: string[] = [];
 	if (owners) {
@@ -743,6 +762,7 @@ export function recordingsList(list: RecordingsList, given: BuildOptions): Query
 
 	// The recording filters always hold; a recording's own among `properties` by the operand.
 	const where: string[] = list.filters?.map(recordingFilterSql) ?? [];
+	if (list.exposure) where.push("in_arm = 1");
 	const own = conditions.map((condition, i) => {
 		if (condition.kind === "sum") return recordingFilterSql(condition.filter);
 		return condition.page.operator in INVERSE ? `vp${i} = 0` : `vp${i} = 1`;

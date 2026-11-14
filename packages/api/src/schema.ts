@@ -1358,8 +1358,43 @@ export const RecordingAction = v.pipe(
 	),
 );
 
+/**
+ * An experiment's arm, as a heatmap point's or a recording's `exposures`
+ * names it (§5.17, §5.8): what the visitor was served when it was taken.
+ */
+const ExposureFilter = v.pipe(
+	v.strictObject({
+		flag: v.pipe(
+			v.pipe(
+				v.string(),
+				v.regex(/^[A-Za-z0-9_-]{1,400}$/, "a flag key is letters, digits, `_` and `-`"),
+			),
+			v.description("The flag, by its key"),
+		),
+		variant: v.pipe(
+			v.pipe(
+				v.string(),
+				v.regex(/^[A-Za-z0-9_-]{1,200}$/, "a variant key is letters, digits, `_` and `-`"),
+			),
+			v.description("Its variant, by its key"),
+		),
+		cookieless: v.optional(
+			v.pipe(
+				v.boolean(),
+				v.description(
+					"A cookieless visitor's too: false unless said, as an experiment holds them in its control unless it splits them by visit day",
+				),
+			),
+		),
+	}),
+	v.description(
+		"Only what was taken in this experiment arm, by the row's `exposures`: no events read. Rows taken before the column, and posthog-js's recordings, name none; the arm as the experiment's results read it is `experiment_heatmap`'s or `experiment_replays`'",
+	),
+);
+
 export const Recordings = v.strictObject({
 	kind: v.literal("recordings"),
+	exposure: v.optional(ExposureFilter),
 	window: v.optional(
 		v.pipe(
 			Window,
@@ -1582,6 +1617,7 @@ const HeatmapEventFilter = v.strictObject({
 });
 
 const heatmapScope = {
+	exposure: v.optional(ExposureFilter),
 	window: v.optional(
 		v.pipe(
 			Window,
@@ -2312,6 +2348,64 @@ export const ExperimentExposures = v.strictObject({
 	...experimentScope,
 });
 
+const ExperimentVariant = v.pipe(name(400), v.description("The variant, by its key"));
+
+/**
+ * A variant's recordings, as its results read who is in it (§5.18): each
+ * session of its exposed from their first exposure, with a recording.
+ */
+export const ExperimentReplays = v.strictObject({
+	kind: v.literal("experiment_replays"),
+	...experimentScope,
+	variant: ExperimentVariant,
+	metric: v.optional(
+		v.pipe(
+			ExperimentMetric,
+			v.description(
+				"The metric a session's person converted by: their value over 0 from their first exposure. Without, `converted` is null and the filters on it refused",
+			),
+		),
+	),
+	filter: v.optional(
+		v.pipe(
+			v.picklist(["converted", "not_converted", "error", "rageclick"]),
+			v.description(
+				"Only sessions whose person converted, or did not; with an `$exception` or a console error; or with a `$rageclick`",
+			),
+		),
+	),
+	limit: v.optional(
+		v.pipe(int(1, 100), v.description("Recordings answered, newest first: 20 unless said")),
+	),
+});
+
+/** A variant's heatmap, its points per 1,000 of its exposed sessions (§5.18). */
+export const ExperimentHeatmap = v.strictObject({
+	kind: v.literal("experiment_heatmap"),
+	...experimentScope,
+	variant: ExperimentVariant,
+	type: v.optional(
+		v.pipe(
+			name(100),
+			v.description("`click`, the default, `rageclick`, `deadclick` or `mousemove`"),
+		),
+	),
+	url_exact: v.optional(
+		v.pipe(name(4000), v.description("The page, trailing slashes aside, as PostHog's `url_exact`")),
+	),
+	url_pattern: v.optional(
+		v.pipe(
+			name(4000),
+			v.description("A regular expression the page must match whole, as `heatmap`'s"),
+		),
+	),
+	viewport_width_min: v.optional(int(0, 1_000_000)),
+	viewport_width_max: v.optional(int(0, 1_000_000)),
+	limit: v.optional(
+		v.pipe(int(1, 100_000), v.description("Places answered, hottest first: 500 unless said")),
+	),
+});
+
 /**
  * The people, or groups, behind one of an insight's numbers: PostHog's
  * `InsightActorsQuery` and its kin, the insight its `source`.
@@ -2700,6 +2794,8 @@ export const Question = v.variant("kind", [
 	HeatmapEvents,
 	Experiment,
 	ExperimentExposures,
+	ExperimentReplays,
+	ExperimentHeatmap,
 	ErrorIssues,
 	ErrorIssueBreakdowns,
 	ErrorIssueReleases,
@@ -2798,6 +2894,8 @@ export type ScrollDepthQuestion = v.InferOutput<typeof ScrollDepth>;
 export type HeatmapEventsQuestion = v.InferOutput<typeof HeatmapEvents>;
 export type ExperimentQuestion = v.InferOutput<typeof Experiment>;
 export type ExperimentExposuresQuestion = v.InferOutput<typeof ExperimentExposures>;
+export type ExperimentReplaysQuestion = v.InferOutput<typeof ExperimentReplays>;
+export type ExperimentHeatmapQuestion = v.InferOutput<typeof ExperimentHeatmap>;
 export type ErrorIssuesQuestion = v.InferOutput<typeof ErrorIssues>;
 export type ErrorIssueBreakdownsQuestion = v.InferOutput<typeof ErrorIssueBreakdowns>;
 export type ErrorIssueReleasesQuestion = v.InferOutput<typeof ErrorIssueReleases>;
@@ -8405,6 +8503,100 @@ export const ErrorIssuesAnswer = v.object({
 						source: v.pipe(v.nullable(v.string()), v.description("Its last in-app source")),
 						first_event: v.nullable(IssueEventAnswer),
 						last_event: v.nullable(IssueEventAnswer),
+/** `experiment_replays`' answer (§5.18): a variant's recordings, newest first. */
+export const ExperimentReplaysAnswer = v.object({
+	kind: v.literal("experiment_replays"),
+	results: v.pipe(
+		v.nullable(
+			v.object({
+				variant: v.string(),
+				rows: v.array(
+					v.object({
+						session_id: v.string(),
+						distinct_id: v.string(),
+						start_time: v.string(),
+						end_time: v.string(),
+						duration: v.pipe(v.number(), v.description("Whole seconds")),
+						first_url: v.nullable(v.string()),
+						first_exposure_time: v.pipe(
+							v.string(),
+							v.description("When the session's person was first exposed: play from here"),
+						),
+						converted: v.pipe(
+							v.nullable(v.boolean()),
+							v.description(
+								"Whether its person converted by the metric, from their first exposure; null without one",
+							),
+						),
+						error: v.pipe(
+							v.boolean(),
+							v.description("An `$exception` in the session, or a console error in its recording"),
+						),
+						rageclick: v.pipe(v.boolean(), v.description("A `$rageclick` in the session")),
+						exposures: v.pipe(
+							v.nullable(v.record(v.string(), v.unknown())),
+							v.description(
+								"The arms its recorder said it was in (`exposures`); null where it said none, as posthog-js's",
+							),
+						),
+					}),
+				),
+				has_more: v.boolean(),
+			}),
+		),
+		v.description("Null for a dry run."),
+	),
+	meta: Meta,
+});
+
+/** `experiment_heatmap`'s answer (§5.18): a variant's places, per 1,000 of its exposed sessions. */
+export const ExperimentHeatmapAnswer = v.object({
+	kind: v.literal("experiment_heatmap"),
+	results: v.pipe(
+		v.nullable(
+			v.object({
+				variant: v.string(),
+				exposed_sessions: v.pipe(
+					v.number(),
+					v.description(
+						"Its exposed people's sessions from their first exposure, weighted as sampled people are (§3.10)",
+					),
+				),
+				exposed_people: v.number(),
+				rows: v.array(
+					v.object({
+						count: v.number(),
+						per_1000_sessions: v.pipe(
+							v.nullable(v.number()),
+							v.description(
+								"The count per 1,000 exposed sessions, so variants of any weight compare; null with none",
+							),
+						),
+						pointer_y: v.number(),
+						pointer_relative_x: v.nullable(v.number()),
+						pointer_target_fixed: v.boolean(),
+					}),
+				),
+				has_more: v.boolean(),
+				snapshot: v.pipe(
+					v.nullable(
+						v.object({
+							session_id: v.string(),
+							first_exposure_time: v.string(),
+							first_url: v.nullable(v.string()),
+						}),
+					),
+					v.description(
+						"A recording of the variant, newest first, that went to `url_exact` where one was asked: its page, as the visitor saw it, to lay the heatmap over. Null where it has none",
+					),
+				),
+			}),
+		),
+		v.description("Null for a dry run."),
+	),
+	meta: Meta,
+});
+
 						provisional: v.pipe(
 							v.boolean(),
 							v.description(
@@ -8921,6 +9113,8 @@ export const TimelineEntry = v.object({
 			"From the recording's first moment, as a clock reads it: `m:ss` or `h:mm:ss`, a minus before it began",
 		),
 	),
+	ExperimentReplaysAnswer,
+	ExperimentHeatmapAnswer,
 	time: v.string(),
 	kind: v.pipe(
 		v.picklist([

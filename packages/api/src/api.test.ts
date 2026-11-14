@@ -480,6 +480,8 @@ describe("the OpenAPI document", () => {
 			"events",
 			"experiment",
 			"experiment_exposures",
+			"experiment_heatmap",
+			"experiment_replays",
 			"funnel",
 			"funnel_correlation",
 			"heatmap",

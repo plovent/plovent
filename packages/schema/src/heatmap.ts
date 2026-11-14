@@ -10,7 +10,8 @@
  * queries read the same numbers. `__ingest_ts`, which Pipelines appends, is
  * when a row arrived. And beside PostHog's columns `sample_interval`, how
  * many points a point stands for, its visitor sampled past the project's
- * budget, as an event's (API.md §3.10).
+ * budget, as an event's (API.md §3.10); and `exposures`, the experiment arms
+ * its visitor was served (`exposures.ts`), which a variant's heatmap reads.
  */
 
 import type { StreamColumn } from "./iceberg.ts";
@@ -69,6 +70,12 @@ export const HEATMAPS_SCHEMA: readonly StreamColumn[] = [
 		required: false,
 		doc: "Points this one stands for, its visitor sampled past the budget; null for 1",
 	},
+	{
+		name: "exposures",
+		type: "string",
+		required: false,
+		doc: "JSON object: the experiment arms the visitor was served, flag to variant; null for none",
+	},
 ] as const;
 
 /** A row, its timestamp in epoch milliseconds; the sink writes RFC 3339. */
@@ -91,4 +98,9 @@ export interface HeatmapRow {
 	 * §3.10). Null for 1; every count of points weighs a point by it.
 	 */
 	sample_interval: number | null;
+	/**
+	 * The experiment arms the point was taken in (`exposuresOf`): JSON, flag
+	 * to variant, or null. Absent is null: a row written before the column.
+	 */
+	exposures?: string | null;
 }

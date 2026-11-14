@@ -119,6 +119,11 @@
       "name": "is_deleted",
       "type": "int32",
       "required": true
+    },
+    {
+      "name": "exposures",
+      "type": "string",
+      "required": false
     }
   ]
 }

@@ -216,3 +216,15 @@ describe("recordingSentAt", () => {
 		expect(recordingSentAt([{ sent_at: 1704164645678 }], new URLSearchParams())).toBeNull();
 	});
 });
+
+describe("a block's experiment arms", () => {
+	it("files each session's row under the arms its batches name, the last that names any; none from posthog-js", async () => {
+		const body = request([{ id: "s1" }, { id: "s1" }, { id: "s2" }]);
+		const props = (i: number) => (body[i] as { properties: Record<string, unknown> }).properties;
+		props(0).$feature_variants = { hero: "control" };
+		props(1).$feature_variants = { hero: "b", pricing: "test" };
+		const { rows } = await store(body);
+		const bySession = Object.fromEntries(rows.map((row) => [row.session_id, row.exposures]));
+		expect(bySession).toEqual({ s1: '{"hero":"b","pricing":"test"}', s2: null });
+	});
+});

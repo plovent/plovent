@@ -1919,6 +1919,30 @@ describe("featureflags", () => {
 				$feature_flag_request_id: "00000000-0000-4000-8000-000000000001",
 			});
 		});
+
+		it("names each experiment arm the visitor was split into by its variant's key, and no other flag", () => {
+			featureFlags.receivedFeatureFlags({
+				flags: {
+					hero: record(
+						"hero",
+						{ slot: "hero", props: { headline: "Ship" } },
+						{
+							metadata: { id: 1, version: 1, config_version: 2, variant_key: "b" },
+						},
+					),
+					pricing: record("pricing", "Big blue", {
+						metadata: { id: 2, version: 1, config_version: 2, variant_key: "blue" },
+					}),
+					theme: record("theme", "dark"),
+				},
+				errorsWhileComputingFlags: false,
+			});
+			vi.mocked(client.capture).mockRestore();
+			client.capture("$pageview", {});
+			const pageview = client.capturedEvents.find((one) => one.event === "$pageview");
+			expect(pageview?.properties?.$feature_variants).toEqual({ hero: "b", pricing: "blue" });
+			expect(featureFlags.variantKeys()).toEqual({ hero: "b", pricing: "blue" });
+		});
 	});
 });
 

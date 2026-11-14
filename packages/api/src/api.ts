@@ -371,6 +371,7 @@ import { groupTypesOf, namesGroupTypes } from "./groups.ts";
 import { checkBehaviour, readFilters } from "./filters.ts";
 import { flagJson } from "./flagjson.ts";
 import { askActors, askEvents, askPersons, askRecordings } from "./lists.ts";
+import * as variantViews from "./variantviews.ts";
 import { askAiSessions, askAiTrace, askAiTraces, askAiUsers } from "./aitraces.ts";
 import { askAiEvaluationRuns, askAiEvaluationSummary } from "./aievaluations.ts";
 import {
@@ -1513,6 +1514,8 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 				recordingsOf(a.options);
 				return askRecordings(question, asking);
 			}
+			// A variant's recordings (§5.18), where the deployment records.
+			if (question.kind === "experiment_replays") recordingsOf(a.options);
 			// AI observability's (§5.34): answered whole, by `aitraces.ts`.
 			if (question.kind === "ai_traces") return json(await askAiTraces(question, asking));
 			if (question.kind === "ai_trace") return json(await askAiTrace(question, asking));
@@ -3004,6 +3007,20 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		scope: () => "query:read",
 		handle: (a) => experimentsApi.experimentTimeseries(experimentsAsked(a)),
 	}),
+	experimentReplays: choosing({
+		read: () => null,
+		// Its recordings are data: the question's own scope.
+		scope: () => "session_recording:read",
+		handle: (a) => {
+			recordingsOf(a.options);
+			return variantViews.experimentReplays(experimentsAsked(a));
+		},
+	}),
+	experimentHeatmap: choosing({
+		read: () => null,
+		scope: () => "heatmap:read",
+		handle: (a) => variantViews.experimentHeatmap(experimentsAsked(a)),
+	}),
 	backfillExperimentTimeseries: choosing({
 		read: () => null,
 		scope: () => "query:read",
@@ -4144,7 +4161,12 @@ async function preparing(
 		// Their names and current rules: what a result's outcome is judged by now (§5.43).
 		asking.evaluations = options.flags ? await options.flags.evaluationDocs("evaluation") : [];
 	}
-	if (question.kind === "experiment" || question.kind === "experiment_exposures") {
+	if (
+		question.kind === "experiment" ||
+		question.kind === "experiment_exposures" ||
+		question.kind === "experiment_replays" ||
+		question.kind === "experiment_heatmap"
+	) {
 		// Another service's flag is not this deployment's of the same key.
 		asking.flag =
 			options.flags && !question.external ? await options.flags.get(question.flag) : undefined;

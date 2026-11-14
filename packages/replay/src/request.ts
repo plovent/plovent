@@ -15,6 +15,7 @@
  * event's, as capture would have filed it.
  */
 
+import { exposuresOf } from "@plovent/schema";
 import { invalidToken, parseSentAtQueryParam, parseUuid } from "@plovent/wire-posthog";
 
 /** A request capture refuses: PostHog's status, and its message as the body. */
@@ -170,6 +171,12 @@ export interface SessionSnapshots {
 	/** Each snapshot item in request order, with its window id. */
 	entries: Array<readonly [windowId: string, item: unknown]>;
 	/**
+	 * The experiment arms its events say the visitor was served
+	 * (`exposuresOf`): the last that names any, as a page's flags change while
+	 * it records; null where none does, as posthog-js's never do.
+	 */
+	exposures?: string | null;
+	/**
 	 * Items PostHog's consumer would drop: those of an event whose
 	 * `$window_id` or `$snapshot_source` is not a string, or whose session id
 	 * is empty, which it refuses.
@@ -224,10 +231,12 @@ export function readRecordings(
 				snapshotLibrary: typeof properties.$lib === "string" ? properties.$lib : lib,
 				firstUuid: typeof event.uuid === "string" ? parseUuid(event.uuid) : null,
 				entries: [],
+				exposures: null,
 				dropped: 0,
 			};
 			sessions.set(sessionId, session);
 		}
+		session.exposures = exposuresOf(properties) ?? session.exposures ?? null;
 
 		const items = Array.isArray(data) ? data : [data];
 		const window = properties.$window_id ?? rawSession;

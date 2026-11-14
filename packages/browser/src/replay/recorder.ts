@@ -545,6 +545,29 @@ export class SessionRecorder implements Recorder {
 		return () => subscription.dispose();
 	}
 
+	/**
+	 * Each flag an experiment split the visitor in, at its variant's key, as
+	 * every event names them (`$feature_variants`): the block's summary row is
+	 * filed under them (API.md §5.8), and the arms the deployment still wants
+	 * recordings of are read from them (`_inShortArm`). Undefined without the
+	 * flags; a preview's flags are no one's arm.
+	 */
+	private _variantKeys(): Record<string, string> | undefined {
+		const flags = this._client.getExtension(FEATURE_FLAGS);
+		if (!flags) return undefined;
+		const keys: Record<string, string> = {};
+		try {
+			for (const result of flags.getAllFeatureFlags()) {
+				if (result.variantKey && result.reason?.code !== "preview") {
+					keys[result.key] = result.variantKey;
+				}
+			}
+		} catch {
+			return undefined;
+		}
+		return keys;
+	}
+
 	private get _logger() {
 		return this._client.logger;
 	}
@@ -1504,6 +1527,7 @@ export class SessionRecorder implements Recorder {
 
 		if (validatedBuffer.data.length > 0) {
 			const host = this._currentHost();
+			const variants = this._variantKeys();
 			// what does not fit the browser's budget as the page goes waits for the next page
 			const unsent: SnapshotBuffer[] = [];
 			for (const snapshotBuffer of splitBuffer(validatedBuffer)) {
@@ -1516,6 +1540,8 @@ export class SessionRecorder implements Recorder {
 						size: snapshotBuffer.size,
 						properties: {
 							...(host ? { $snapshot_host: host } : {}),
+							// The visitor's experiment arms, which the block's row is filed under.
+							...(variants ? { $feature_variants: variants } : {}),
 							...(this._throttledMutationsDropped > 0
 								? {
 										$sdk_debug_replay_throttled_mutations_dropped: this._throttledMutationsDropped,

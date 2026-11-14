@@ -103,6 +103,7 @@ function scopeOf(question: Scoped, setting: Setting, type: string): HeatmapScope
 		aggregation: question.aggregation ?? "total_count",
 		...(setting.filters ? { tests: setting.filters } : {}),
 		...(events.length ? { events } : {}),
+		...(question.exposure ? { exposure: question.exposure } : {}),
 	};
 }
 

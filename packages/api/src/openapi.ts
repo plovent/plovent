@@ -23,6 +23,7 @@ import * as viewSchema from "./viewschema.ts";
 import * as evaluationSchema from "./evaluationschema.ts";
 import * as experimentSchema from "./experimentschema.ts";
 import * as subscriptionSchema from "./subscriptionschema.ts";
+import * as variantViewSchema from "./variantviewschema.ts";
 import * as agentSchema from "./agentschema.ts";
 import * as sharingSchema from "./sharingschema.ts";
 import * as seoSchema from "./seoschema.ts";
@@ -78,6 +79,8 @@ const COMPONENTS = {
 	HeatmapEvents: schema.HeatmapEvents,
 	Experiment: schema.Experiment,
 	ExperimentExposures: schema.ExperimentExposures,
+	ExperimentReplays: schema.ExperimentReplays,
+	ExperimentHeatmap: schema.ExperimentHeatmap,
 	ErrorIssues: schema.ErrorIssues,
 	ErrorIssueBreakdowns: schema.ErrorIssueBreakdowns,
 	ErrorIssueReleases: schema.ErrorIssueReleases,
@@ -130,6 +133,8 @@ const COMPONENTS = {
 	HeatmapEventsAnswer: schema.HeatmapEventsAnswer,
 	ExperimentAnswer: schema.ExperimentAnswer,
 	ExperimentExposuresAnswer: schema.ExperimentExposuresAnswer,
+	ExperimentReplaysAnswer: schema.ExperimentReplaysAnswer,
+	ExperimentHeatmapAnswer: schema.ExperimentHeatmapAnswer,
 	ErrorIssuesAnswer: schema.ErrorIssuesAnswer,
 	ErrorIssueBreakdownsAnswer: schema.ErrorIssueBreakdownsAnswer,
 	ErrorIssueReleasesAnswer: schema.ErrorIssueReleasesAnswer,
@@ -448,6 +453,7 @@ const COMPONENTS = {
 	...evaluationSchema.COMPONENTS,
 	...experimentSchema.COMPONENTS,
 	...subscriptionSchema.COMPONENTS,
+	...variantViewSchema.COMPONENTS,
 	...sharingSchema.COMPONENTS,
 	...agentSchema.COMPONENTS,
 	...seoSchema.COMPONENTS,
@@ -3397,6 +3403,8 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	},
 	// Subscriptions (§5.40), described beside their shapes.
 	...subscriptionSchema.subscriptionDocs({ answer, body, failures, query, id: ID }),
+	// A variant's recordings and heatmap (§5.18), described beside their shapes.
+	...variantViewSchema.variantViewDocs({ answer, failures, query, id: ID }),
 	// Share links (§5.47), described beside their shapes.
 	...sharingSchema.sharingDocs({ answer, body, failures, id: ID }),
 	...agentSchema.agentDocs({ answer, body, failures, query }),
@@ -3473,6 +3481,8 @@ export function openApi(): Record<string, unknown> {
 			heatmap_events: "#/components/schemas/HeatmapEvents",
 			experiment: "#/components/schemas/Experiment",
 			experiment_exposures: "#/components/schemas/ExperimentExposures",
+			experiment_replays: "#/components/schemas/ExperimentReplays",
+			experiment_heatmap: "#/components/schemas/ExperimentHeatmap",
 			error_issues: "#/components/schemas/ErrorIssues",
 			error_issue_breakdowns: "#/components/schemas/ErrorIssueBreakdowns",
 			error_issue_releases: "#/components/schemas/ErrorIssueReleases",
@@ -3510,6 +3520,8 @@ export function openApi(): Record<string, unknown> {
 			heatmap_events: "#/components/schemas/HeatmapEventsAnswer",
 			experiment: "#/components/schemas/ExperimentAnswer",
 			experiment_exposures: "#/components/schemas/ExperimentExposuresAnswer",
+			experiment_replays: "#/components/schemas/ExperimentReplaysAnswer",
+			experiment_heatmap: "#/components/schemas/ExperimentHeatmapAnswer",
 			error_issues: "#/components/schemas/ErrorIssuesAnswer",
 			error_issue_breakdowns: "#/components/schemas/ErrorIssueBreakdownsAnswer",
 			error_issue_releases: "#/components/schemas/ErrorIssueReleasesAnswer",

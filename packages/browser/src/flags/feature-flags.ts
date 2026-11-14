@@ -110,6 +110,13 @@ const readEntry = (
 export const FEED_VERSION_PROPERTY = "$feature_flag_feed_version";
 
 /**
+ * The property each event and recording batch names the visitor's experiment
+ * arms by (`variantKeys`): flag to variant key, which ingest files heatmap
+ * points and recordings under (API.md §5.17).
+ */
+export const FEATURE_VARIANTS_PROPERTY = "$feature_variants";
+
+/**
  * A flag call's `$feature_flag_response`: a boolean or a non-empty string,
  * all the Rules v2 contract's first event release lets it be. Any other
  * value is an enabled flag's, `true`; one without (its default left to the
@@ -511,6 +518,10 @@ export class FeatureFlagsCore implements FlagsHost {
 			for (const [key, value] of Object.entries(flags)) {
 				withFlagValues[`$feature/${key}`] = value;
 			}
+			// Each flag an experiment split the visitor in, by its variant's key, where a
+			// value alone cannot say (an object, a value shared): what a heatmap's point and
+			// a recording are filed under by arm (API.md §5.17).
+			withFlagValues[FEATURE_VARIANTS_PROPERTY] = this.variantKeys();
 		}
 		this._eventPropertiesWithFlagValues = withFlagValues;
 	}
@@ -611,6 +622,20 @@ export class FeatureFlagsCore implements FlagsHost {
 		const shown: Record<string, FlagValue> = { ...values };
 		for (const [key, flag] of Object.entries(preview)) shown[key] = flag.value;
 		return shown;
+	}
+
+	/**
+	 * Each flag an experiment split the visitor in, at its variant's key (its
+	 * record's `variant_key`): `$feature_variants`, on every event and every
+	 * recording's batch. A holdout, a rollout's miss or a plain flag has none.
+	 */
+	variantKeys(): Record<string, string> {
+		const keys: Record<string, string> = {};
+		for (const [key, flag] of Object.entries(this.read(PERSISTENCE_FEATURE_FLAG_DETAILS) ?? {})) {
+			const variant = flag?.metadata?.variant_key;
+			if (typeof variant === "string" && variant !== "") keys[key] = variant;
+		}
+		return keys;
 	}
 
 	/** The flags' records, those a preview link shows laid over (`FlagsBootstrap.preview`). */

@@ -163,3 +163,52 @@ describe("an issue's AI diagnosis (API.md §5.22)", () => {
 		}
 	});
 });
+
+describe("a saved experiment's variant, folded into the replay and heatmap tools (API.md §5.18)", () => {
+	const named = (name: string) => {
+		const tool = TOOLS.find((one) => one.name === name);
+		if (!tool) throw new Error(`no tool ${name}`);
+		return tool;
+	};
+	it("asks the experiment's own routes where `experiment` is sent, and the questions where not", () => {
+		const recordings = named("find_recordings");
+		expect(
+			recordings.request({ experiment: 7, variant: "test", outcome: "converted", limit: 5 }),
+		).toEqual({
+			method: "GET",
+			path: "/v0/experiments/7/replays",
+			query: [
+				["variant", "test"],
+				["filter", "converted"],
+				["limit", "5"],
+			],
+		});
+		expect(recordings.request({ experiment: 7 })).toEqual({
+			refused: "name the variant: `variant`, with `experiment`",
+		});
+		expect(recordings.request({ variant: "test" })).toMatchObject({ refused: expect.any(String) });
+		expect(recordings.request({ exposure: { flag: "hero", variant: "test" } })).toMatchObject({
+			method: "POST",
+			path: "/v0/query",
+			body: { kind: "recordings", exposure: { flag: "hero", variant: "test" } },
+		});
+		const heatmap = named("heatmap");
+		expect(
+			heatmap.request({ experiment: 7, variant: "b", url_exact: "https://a.example/" }),
+		).toEqual({
+			method: "GET",
+			path: "/v0/experiments/7/heatmap",
+			query: [
+				["variant", "b"],
+				["url_exact", "https://a.example/"],
+			],
+		});
+		expect(heatmap.request({ type: "click" })).toMatchObject({ path: "/v0/query" });
+		for (const tool of [recordings, heatmap]) {
+			const properties = tool.inputSchema.properties as Record<string, unknown>;
+			expect(Object.keys(properties)).toEqual(
+				expect.arrayContaining(["experiment", "variant", "exposure"]),
+			);
+		}
+	});
+});

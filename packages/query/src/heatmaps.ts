@@ -54,6 +54,7 @@ import { groupAliases, groupJoins, groupScans, groupTypesOf } from "./groups.ts"
 import { clickhouseRoundSql, pythonRound } from "./rounding.ts";
 import { weightedPercentileSql } from "./quantiles.ts";
 import type { BuildOptions, QueryPlan, Scan, TimeWindow } from "./types.ts";
+import { type ExposureArm, exposureArmSql, type VariantCtes } from "./variants.ts";
 
 const DAY_MS = 86_400_000;
 
@@ -90,6 +91,17 @@ export interface HeatmapScope {
 	 * events, from a day before the first to a day after the last.
 	 */
 	events?: Array<{ event: string; filters?: FilterNode }>;
+	/**
+	 * Plovent's: only the points taken in an experiment's arm, as each point's
+	 * `exposures` names it (`variants.ts`), a cookieless visitor's only where
+	 * asked. Rows written before the column name none.
+	 */
+	exposure?: ExposureArm;
+	/**
+	 * Plovent's: only the points of an experiment variant's sessions, as its
+	 * results read who is in it (`variantCtes`, `arm_sessions`).
+	 */
+	within?: VariantCtes;
 }
 
 /** A page of points, hottest first; `limit` 0 for every one. */
@@ -197,6 +209,7 @@ function scoped(scope: HeatmapScope, b: Built) {
 		where.push(dialect.regex("h.current_url", literal(scope.url.pattern)));
 	}
 	if (scope.hide_zero && scope.type !== "scrolldepth") where.push("NOT (h.x = 0 AND h.y = 0)");
+	if (scope.exposure) where.push(exposureArmSql("h.exposures", scope.exposure, b));
 	const ctes: string[] = [];
 	const scans: Scan[] = [
 		{
@@ -215,12 +228,17 @@ function scoped(scope: HeatmapScope, b: Built) {
 				"distinct_id",
 				"session_id",
 				"sample_interval",
+				...(scope.exposure ? ["exposures"] : []),
 				"__ingest_ts",
 			],
 			...windowScanOf(window, lag, b.late),
 		},
 	];
 	const named: Array<{ ctes: string[]; scans: Scan[] }> = [];
+	if (scope.within) {
+		named.push(scope.within);
+		where.push("h.session_id IN (SELECT session_id FROM arm_sessions)");
+	}
 	if (scope.tests) {
 		// The first day to the last, as PostHog's test accounts' sessions are read.
 		const days: TimeWindow = { from: scope.from, to: scope.through };

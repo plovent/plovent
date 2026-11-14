@@ -15,5 +15,6 @@ SELECT
 	pointer_target_fixed,
 	current_url,
 	type,
-	sample_interval
+	sample_interval,
+	exposures
 FROM plovent_heatmaps;

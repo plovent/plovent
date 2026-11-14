@@ -62,6 +62,15 @@ export { USD_PER_MILLION_EVENTS, USD_PER_MILLION_RECORDING_BLOCKS } from "./even
 export { DAILY_SHARES, dailyQuotaFor, DEFAULT_DAILY_EVENT_QUOTA, FLOOR_BUDGET } from "./quota.ts";
 
 export type { HeatmapRow } from "./heatmap.ts";
+export {
+	armsOf,
+	EXPOSURE_COOKIELESS,
+	EXPOSURE_MORE,
+	EXPOSURE_SPEC_CHARS,
+	EXPOSURE_SPECS,
+	EXPOSURES_MAX_BYTES,
+	exposuresOf,
+} from "./exposures.ts";
 export { HEATMAP_SCALE_FACTOR, HEATMAPS_SCHEMA, HEATMAPS_TABLE } from "./heatmap.ts";
 export type {
 	IngestionWarning,

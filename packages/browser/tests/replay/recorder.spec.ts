@@ -95,6 +95,35 @@ describe("a fresh recording", () => {
 		);
 	});
 
+	it("names the visitor's experiment arms on each batch, by variant key, a preview's never", async () => {
+		const flags = {
+			name: "featureFlags",
+			onFeatureFlags: () => ({ dispose: () => {} }),
+			getAllFeatureFlags: () => [
+				{
+					key: "hero",
+					value: { slot: "hero" },
+					enabled: true,
+					variant: undefined,
+					variantKey: "b",
+				},
+				{ key: "theme", value: "dark", enabled: true, variant: "dark", variantKey: undefined },
+				{
+					key: "pricing",
+					value: "bold",
+					enabled: true,
+					variant: "bold",
+					variantKey: "bold",
+					reason: { code: "preview" },
+				},
+			],
+		};
+		const { rrweb, sent } = setup({}, { client: { extensions: { featureFlags: flags } } });
+		rrweb.emit(click(Date.now()));
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(sent[0]?.events[0]?.properties.$feature_variants).toEqual({ hero: "b" });
+	});
+
 	it("ships on a clean unload of a page that was seen, by beacon", () => {
 		const { sent } = setup();
 		window.dispatchEvent(new Event("beforeunload"));
