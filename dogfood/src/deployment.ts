@@ -449,6 +449,15 @@ export async function startDeployment(
 			},
 			token,
 		);
+		// Purchases named its guardrail: an experiment's secondary metrics guard nothing unless
+		// named (API.md §5.45), each taking a share of α.
+		const purchases = (search.metrics_secondary as Array<{ uuid: string }>)[0]?.uuid as string;
+		await call(
+			"POST",
+			`/v0/experiments/${search.id as number}/guardrails`,
+			{ metrics: [purchases] },
+			token,
+		);
 		await call("POST", `/v0/experiments/${search.id as number}/launch`, {}, token);
 		for (const rung of SEARCH_EXPERIMENT.rungs) {
 			clock.now += 40 * 60_000;
