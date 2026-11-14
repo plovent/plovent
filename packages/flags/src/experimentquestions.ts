@@ -28,6 +28,7 @@ import {
 	type DifferenceType,
 	type ExperimentAnswer,
 	experimentAnswer,
+	type MaturityReading,
 	experimentResults,
 	isMatchedKey,
 	matchedKey,
@@ -321,6 +322,11 @@ export interface PointSums {
 	 * §5.45), each side's sums among `rows` under its `matchedKey`.
 	 */
 	matched?: string[];
+	/**
+	 * Of a metric with a window (§5.18): how the answer read its maturity,
+	 * as of when it was asked, so a point says how much of it had matured.
+	 */
+	maturity?: MaturityReading;
 }
 
 /** A point's `cookieless`: the answer's, each segment's results kept as sums. */
@@ -340,6 +346,7 @@ const SUM_FIELDS = [
 	"covariate_sum_squares",
 	"covariate_sum_product",
 	"weight_sum_squares",
+	"pending_samples",
 ] as const;
 
 /** A variant's sums from its result, its statistics left behind. */
@@ -494,12 +501,27 @@ export function pointSumsOf(
 	}
 	const cookieless = cookielessPointOf(results.cookieless);
 	const matched = matchedOf(results);
+	const maturity = maturityPointOf(results.maturity);
 	return {
 		kind: metricKindOf(metric, rows),
 		keys: [...keys],
 		rows,
 		...(cookieless ? { cookieless } : {}),
 		...(matched.length > 0 ? { matched } : {}),
+		...(maturity ? { maturity } : {}),
+	};
+}
+
+/** An answer's `maturity`, down to how it was read: its counts are the rows'. */
+function maturityPointOf(given: unknown): MaturityReading | undefined {
+	if (!isObject(given) || !isObject(given.window) || typeof given.as_of !== "string") {
+		return undefined;
+	}
+	const { anchor, amount, unit } = given.window;
+	return {
+		window: { anchor, amount, unit } as MaturityReading["window"],
+		only_matured: given.only_matured === true,
+		as_of: given.as_of,
 	};
 }
 
@@ -556,6 +578,7 @@ export function pointAnswer(
 		settings,
 		undefined,
 		matched,
+		point.maturity,
 	);
 	if (!point.cookieless) return answer;
 	const { segments, ...rest } = point.cookieless;

@@ -35,6 +35,14 @@
  *   it can conclude, at its exposures a day so far — until each variant has
  *   the sample it was sized for, or, past that, until its interval would
  *   narrow enough to decide, its estimate holding.
+ * - **`keep_running`, `maturing`:** Plovent's (API.md §5.18), before any of
+ *   those, harms aside: the first primary metric has a maturity window and
+ *   some arm it rests on has under `MATURED_SHARE_TO_DECIDE` of its exposed
+ *   past it, its results not `only_matured`; with the days until half have
+ *   had it, arrivals even. Ended, it says so: its results keep maturing. A
+ *   guardrail's metric so immature is judged no harm here either, as the
+ *   guardrail checks read it of the matured alone. Every verdict on such a
+ *   metric says how much of its sample has matured.
  * - **`inconclusive`:** neither, and not enough traffic to conclude within
  *   its `max_duration_days` (28 unless set); final once past a limit it set,
  *   or once ended. It says why, and the effects the data still allow: each
@@ -71,6 +79,8 @@ import {
 	experimentResults,
 	MINIMUM_EXPOSURES,
 	type ExperimentResults,
+	type MaturityReading,
+	type MaturitySummary,
 	type MetricKind,
 	type StatsSettings,
 	type ValidatedSums,
@@ -80,7 +90,7 @@ import {
 	DEFAULT_SEQUENTIAL_TUNING_PARAMETER,
 	varianceOf as statisticVariance,
 } from "./experiment-stats.ts";
-import { matchedKey } from "./experiments.ts";
+import { matchedKey, UNIT_SECONDS } from "./experiments.ts";
 
 /** What to do. */
 export type Decision = "ship" | "keep_control" | "keep_running" | "inconclusive";
@@ -96,13 +106,25 @@ export type VerdictReason =
 	| "ended"
 	| "early_significance"
 	| "harmed"
-	| "unsized";
+	| "unsized"
+	| "maturing";
 
 /** An experiment's limit, where it sets none: four whole weeks. */
 export const DEFAULT_MAX_DURATION_DAYS = 28;
 
 /** Exposed each side needs before an early harm is judged, where none is given: the guardrails' default `min_exposures`. */
 export const HARM_MIN_EXPOSURES = 100;
+
+/**
+ * Plovent's (API.md §5.18): the share of each arm's exposed whose metric's
+ * window has passed before a windowed metric decides anything, unless its
+ * results count only those (`only_matured`). Under it, more of the sample
+ * has counted part of its window than all of it, so a lift is mostly of the
+ * outcomes that come soonest: a variant that only hurries them looks like a
+ * winner, one that slows them like a loser. Half, so the whole windows are
+ * the most of what it reads.
+ */
+export const MATURED_SHARE_TO_DECIDE = 0.5;
 
 /** One of an experiment's metrics, as the verdict reads it. */
 export interface VerdictMetric {
@@ -114,8 +136,8 @@ export interface VerdictMetric {
 	metric_type: CalculatorMetricType;
 	/** What its statistics read it as, to judge a harm again; else as `metric_type` says. */
 	kind?: MetricKind;
-	/** Its answer's results; null where it failed. */
-	results: ExperimentResults | null;
+	/** Its answer's results, and how much of them has matured where it has a window; null where it failed. */
+	results: (ExperimentResults & { maturity?: MaturitySummary }) | null;
 }
 
 export interface VerdictInput {
@@ -206,6 +228,20 @@ export interface Verdict {
 	variants: VariantStanding[];
 	/** The guardrails a test variant significantly harmed: a secondary metric, or one its guardrails name. */
 	harmed: Array<{ uuid: string; name: string; variant: string; delta: number | null }>;
+	/**
+	 * Of a deciding metric with a maturity window (§5.18): the least share
+	 * of an arm it rests on — the baseline and each test variant not cut —
+	 * whose window has passed, and the share it needs before it decides
+	 * (`MATURED_SHARE_TO_DECIDE`), which `only_matured` results need not;
+	 * and, once it ended, when every one of its exposed has had their window
+	 * from the exposure. Null for a metric without one.
+	 */
+	maturity: {
+		least_share: number | null;
+		needed: number;
+		only_matured: boolean;
+		complete_at: string | null;
+	} | null;
 	/** What to do, in words. */
 	recommendation: string;
 }
@@ -316,6 +352,46 @@ const count = (value: number) => Math.round(value).toLocaleString("en-US");
 /** Days as people read them. */
 const days = (value: number) => (value === 1 ? "1 day" : `${count(value)} days`);
 
+/** A share as people read it, rounded down, so one short of a bar never reads as at it: `49%`. */
+function percent(share: number): string {
+	const pct = Math.floor(share * 100);
+	return pct === 0 && share > 0 ? "under 1%" : `${pct}%`;
+}
+
+/** A metric's window in words: `their 7-day window from their first exposure`. */
+function windowWords(reading: MaturityReading): string {
+	const { amount, unit, anchor } = reading.window;
+	return anchor === "exposure"
+		? `their ${amount}-${unit} window from their first exposure`
+		: `their ${amount}-${unit} retention window from their start event`;
+}
+
+/** A window in ms: a month as 30 days, for a projection. */
+const windowMs = (reading: MaturityReading) =>
+	reading.window.amount * UNIT_SECONDS[reading.window.unit] * 1000;
+
+/**
+ * The least matured share among the arms `keys` names, of those with any
+ * exposed; null where none has.
+ */
+function leastShare(maturity: MaturitySummary, keys: ReadonlySet<string>): number | null {
+	const shares = maturity.arms
+		.filter((arm) => keys.has(arm.key) && arm.share !== null)
+		.map((arm) => arm.share as number);
+	return shares.length > 0 ? Math.min(...shares) : null;
+}
+
+/**
+ * Whether a windowed metric's results are too immature to read a decision
+ * or a harm from: some arm they rest on under `MATURED_SHARE_TO_DECIDE`,
+ * and the results not of the matured alone.
+ */
+function immature(maturity: MaturitySummary | undefined, keys: ReadonlySet<string>): boolean {
+	if (!maturity || maturity.only_matured) return false;
+	const least = leastShare(maturity, keys);
+	return least !== null && least < MATURED_SHARE_TO_DECIDE;
+}
+
 /**
  * The verdict on an experiment's results, or null where its first primary
  * metric has no answer to read: none failing, or no primary metric at all.
@@ -409,6 +485,21 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 		)
 		.join("");
 	const live = standings.filter((one) => !one.cut);
+	// How much of its sample has had the deciding metric's window, of the arms it rests on (§5.18).
+	const maturity = decides.results.maturity;
+	const restsOn = new Set([baseline.key, ...live.map((one) => one.key)]);
+	const least = maturity ? leastShare(maturity, restsOn) : null;
+	const maturing = live.length > 0 && immature(maturity, restsOn);
+	const completeAt =
+		maturity && maturity.window.anchor === "exposure" && ended
+			? (input.end as number) + windowMs(maturity)
+			: null;
+	const maturityWords =
+		!maturity || maturity.exposed === 0
+			? ""
+			: maturity.only_matured
+				? ` It counts only the ${count(maturity.matured)} of ${count(maturity.exposed)} exposed who have had ${windowWords(maturity)} (\`only_matured\`); the rest join as theirs passes.`
+				: ` ${percent(maturity.share ?? 0)} of its ${count(maturity.exposed)} exposed have had ${windowWords(maturity)}; the rest count what they did so far.`;
 	const reached = perVariant !== null && keys.every((key) => (exposures[key] ?? 0) >= perVariant);
 	const sequential = sizing.sequential !== null && sizing.sequential !== undefined;
 	// Whether a significance can be acted on now: a sequential test's at any time; else once sized, or over.
@@ -441,8 +532,17 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 		sized_for: sizedFor,
 		variants: standings,
 		harmed,
+		maturity: maturity
+			? {
+					least_share: least,
+					needed: MATURED_SHARE_TO_DECIDE,
+					only_matured: maturity.only_matured,
+					complete_at: completeAt === null ? null : new Date(completeAt).toISOString(),
+				}
+			: null,
 		...fields,
-		recommendation: `${fields.recommendation}${cutWords}`,
+		// How much has matured, said wherever it is not what is decided on.
+		recommendation: `${fields.recommendation}${cutWords}${fields.reason === "maturing" ? "" : maturityWords}`,
 	});
 	const sizedWords = `the ${input.minimum_detectable_effect}% change in ${named} it was sized for`;
 
@@ -454,7 +554,7 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 	const best = winners[0];
 	const moved = (one: VariantStanding) =>
 		`${one.key} moved ${named} ${lift(one.delta ?? 0, difference)}${one.interval ? ` (${range(one.interval, difference)})` : ""} against ${baseline.key}, significantly`;
-	if (best && actable) {
+	if (best && actable && !maturing) {
 		const own = harmed.filter((one) => one.variant === best.key);
 		if (own.length > 0) {
 			return made("keep_control", {
@@ -493,6 +593,29 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 				: ask
 					? `Tell a person now, and ask them to pause it, as this project leaves pausing an experiment to a person (\`stop_experiments\`): ${words}, ${how}. ${wait} whether it goes on, and at what cost, is theirs to decide.`
 					: `Pause it now with \`pause_experiment\`, as a guardrail's breach would, and tell the person you did and why: ${words}, ${how}. ${wait} whether it goes on, and at what cost, is a person's to decide.`,
+		});
+	}
+
+	// Too little of its sample has had its window: nothing is decided on it yet, either way.
+	if (maturing && maturity) {
+		const arm = maturity.arms
+			.filter((one) => restsOn.has(one.key) && one.share !== null)
+			.sort((a, b) => (a.share as number) - (b.share as number))[0] as (typeof maturity.arms)[0];
+		// When half have had it, arrivals even: the run's middle plus the window once it ended,
+		// else twice the window from its start.
+		const half = ended
+			? (input.start + (input.end as number)) / 2 + windowMs(maturity)
+			: input.start + 2 * windowMs(maturity);
+		const projected = Math.max(1, Math.ceil((half - Date.parse(maturity.as_of)) / DAY_MS));
+		const why = `only ${percent(least as number)} of ${arm.key}'s ${count(arm.exposed)} exposed have had ${windowWords(maturity)}, under the ${percent(MATURED_SHARE_TO_DECIDE)} it needs to decide: the rest have counted only part of theirs, so a lift now is mostly of the outcomes that come soonest`;
+		const instead =
+			"Or read only those whose window has passed, with `only_matured`, before deciding.";
+		return made("keep_running", {
+			reason: "maturing",
+			projected_days: projected,
+			recommendation: ended
+				? `Wait to decide on ${named}: it has ended and exposes no one else, but ${why}. Read it again in about ${days(projected)}${completeAt === null ? "" : `; every window has passed by ${new Date(completeAt).toISOString()}`}. ${instead}`
+				: `Keep it running, and wait to decide on ${named}: ${why}. At an even pace, half have had theirs in about ${days(projected)}; read it again then. ${instead}`,
 		});
 	}
 
@@ -613,6 +736,13 @@ function harmsOf(input: VerdictInput, decides: VerdictMetric, early: boolean): V
 		if (metric === decides || !metric.results) continue;
 		if (metric.role !== "secondary" && !guard?.metrics?.includes(metric.uuid)) continue;
 		const { baseline, variant_results: tested } = metric.results;
+		// A windowed metric too immature to read either way (§5.18): its guardrails, which read
+		// only the matured, judge it instead.
+		const rests = new Set([
+			baseline.key,
+			...tested.filter((one) => !input.cut?.[one.key]).map((one) => one.key),
+		]);
+		if (immature(metric.results.maturity, rests)) continue;
 		let read: readonly VariantResult[] = tested;
 		if (early) {
 			const judged = tested.filter(

@@ -190,3 +190,62 @@ describe("a point's cookieless visitors", () => {
 		});
 	}
 });
+
+describe("a point of a windowed metric (API.md §5.18)", () => {
+	const settings: StatsSettings = {
+		method: "bayesian",
+		ci_level: 0.95,
+		alpha: 0.05,
+		difference_type: "relative",
+		sequential: false,
+		tuning_parameter: 1,
+	};
+	const row = (key: string, n: number, sum: number, pending: number, breakdown: string[] | null) =>
+		({
+			breakdown,
+			sums: {
+				key,
+				number_of_samples: n,
+				sum,
+				sum_squares: sum,
+				step_counts: [sum],
+				pending_samples: pending,
+			},
+		}) as BrokenDownSums;
+
+	for (const only_matured of [false, true]) {
+		it(`keeps how much of it had matured when asked${only_matured ? ", of the matured alone" : ""}`, () => {
+			const answer = experimentAnswer(
+				{ kind: "funnel" },
+				[
+					row("control", 60, 6, 40, ["Chrome"]),
+					row("control", 40, 4, 0, ["Safari"]),
+					row("test", 100, 20, 30, ["Chrome"]),
+				],
+				["control", "test"],
+				"control",
+				settings,
+				undefined,
+				[],
+				{
+					window: { anchor: "exposure", amount: 7, unit: "day" },
+					only_matured,
+					as_of: "2026-11-14T12:00:00.000Z",
+				},
+			);
+			expect(answer.maturity?.arms[0]).toMatchObject({
+				key: "control",
+				exposed: only_matured ? 140 : 100,
+			});
+			const point = pointSumsOf({ results: answer }, metric.metric, ["control", "test"]);
+			expect(point?.maturity).toEqual({
+				window: { anchor: "exposure", amount: 7, unit: "day" },
+				only_matured,
+				as_of: "2026-11-14T12:00:00.000Z",
+			});
+			// Read again as kept: the same answer, its maturity too.
+			const again = pointAnswer(point as NonNullable<typeof point>, experiment());
+			expect(again).toEqual(answer);
+		});
+	}
+});

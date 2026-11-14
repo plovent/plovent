@@ -17,13 +17,21 @@ import {
 	experimentAnswer,
 	experimentResults,
 	type FrequentistVariant,
+	type MaturityReading,
+	maturityReadingOf,
 	type StatsSettings,
 	statisticOf,
 	validateVariant,
 	type VariantResult,
 } from "./experiment-results.ts";
 import { DEFAULT_SEQUENTIAL_TUNING_PARAMETER, StatisticError } from "./experiment-stats.ts";
-import { type BrokenDownSums, type VariantSums, withinVisitDay } from "./experiments.ts";
+import {
+	type BrokenDownSums,
+	type ExperimentMetric,
+	maturityWindowOf,
+	type VariantSums,
+	withinVisitDay,
+} from "./experiments.ts";
 
 const BAYESIAN: StatsSettings = {
 	method: "bayesian",
@@ -599,5 +607,147 @@ describe("a metric within a visit's day", () => {
 		expect(withinVisitDay(retention("hour", 12))).toBe(true);
 		expect(withinVisitDay(retention("hour", 25))).toBe(false);
 		expect(withinVisitDay(retention("day", 1))).toBe(false);
+	});
+});
+
+describe("how much of a windowed metric's sample has matured (API.md §5.18)", () => {
+	const READING: MaturityReading = {
+		window: { anchor: "exposure", amount: 7, unit: "day" },
+		only_matured: false,
+		as_of: "2020-01-16T12:00:00.000Z",
+	};
+	const aging = (key: string, n: number, pending: number): VariantSums => ({
+		...sums(key, n, n / 10, n / 10),
+		pending_samples: pending,
+	});
+
+	it("reads each arm's matured from its exposed and those still within their window", () => {
+		const answer = experimentAnswer(
+			MEAN,
+			[row(null, aging("control", 100, 40)), row(null, aging("test", 300, 60))],
+			["control", "test"],
+			"control",
+			BAYESIAN,
+			undefined,
+			[],
+			READING,
+		);
+		expect(answer.maturity).toEqual({
+			...READING,
+			exposed: 400,
+			matured: 300,
+			share: 0.75,
+			arms: [
+				{ key: "control", exposed: 100, matured: 60, share: 0.6 },
+				{ key: "test", exposed: 300, matured: 240, share: 0.8 },
+			],
+		});
+		// Its sums keep them, as the answer shows its variants.
+		expect(answer.baseline.pending_samples).toBe(40);
+	});
+
+	it("reads the matured alone as its samples, and the maturing beside them, with `only_matured`", () => {
+		const answer = experimentAnswer(
+			MEAN,
+			[row(null, aging("control", 60, 40))],
+			["control", "test"],
+			"control",
+			BAYESIAN,
+			undefined,
+			[],
+			{ ...READING, only_matured: true },
+		);
+		expect(answer.maturity?.arms).toEqual([
+			{ key: "control", exposed: 100, matured: 60, share: 0.6 },
+			// A variant no one saw: none exposed, no share.
+			{ key: "test", exposed: 0, matured: 0, share: null },
+		]);
+	});
+
+	it("adds every combination's maturing, and each segment's", () => {
+		const answer = experimentAnswer(
+			MEAN,
+			[
+				row(["Chrome"], aging("control", 50, 10)),
+				row(["Safari"], aging("control", 50, 30)),
+				row(["Chrome"], aging("test", 60, 0)),
+			],
+			["control", "test"],
+			"control",
+			BAYESIAN,
+			undefined,
+			[],
+			READING,
+		);
+		expect(answer.maturity?.arms[0]).toEqual({
+			key: "control",
+			exposed: 100,
+			matured: 60,
+			share: 0.6,
+		});
+		expect(answer.breakdown_results?.[1]?.baseline.pending_samples).toBe(30);
+	});
+
+	it("says nothing where no reading is given: a metric without a window", () => {
+		const answer = experimentAnswer(
+			MEAN,
+			[row(null, sums("control", 100, 10, 10))],
+			["control"],
+			"control",
+			BAYESIAN,
+		);
+		expect(answer.maturity).toBeUndefined();
+	});
+
+	it("takes each kind's window: a conversion window from the exposure, a retention's from its start", () => {
+		const source = { event: "purchase", math: "total" } as const;
+		const retention = (start: "exposure" | { event: string }, end: number): ExperimentMetric => ({
+			kind: "retention",
+			start,
+			completion: { event: "purchase" },
+			retention: { start: 0, end, unit: "week" },
+			start_handling: "first_seen",
+			window_s: 0,
+			zone: "UTC",
+		});
+		expect(maturityWindowOf({ kind: "mean", source, window_s: 7 * 86_400 })).toEqual({
+			anchor: "exposure",
+			amount: 7,
+			unit: "day",
+		});
+		expect(
+			maturityWindowOf({
+				kind: "ratio",
+				numerator: source,
+				denominator: source,
+				window_s: 5400,
+			}),
+		).toEqual({ anchor: "exposure", amount: 90, unit: "minute" });
+		expect(
+			maturityWindowOf({ kind: "funnel", steps: [source], order: "ordered", window_s: 61 }),
+		).toEqual({ anchor: "exposure", amount: 61, unit: "second" });
+		// No window: read to the end, which every one of them has reached.
+		expect(maturityWindowOf({ kind: "mean", source, window_s: 0 })).toBeNull();
+		expect(
+			maturityWindowOf({ kind: "funnel", steps: [source], order: "ordered", window_s: 0 }),
+		).toBeNull();
+		expect(maturityWindowOf(retention("exposure", 2))).toEqual({
+			anchor: "exposure",
+			amount: 2,
+			unit: "week",
+		});
+		expect(maturityWindowOf(retention({ event: "signup" }, 2))).toEqual({
+			anchor: "start",
+			amount: 2,
+			unit: "week",
+		});
+		expect(maturityWindowOf(retention({ event: "signup" }, 0))).toBeNull();
+		const now = new Date("2020-01-16T12:00:00Z");
+		expect(maturityReadingOf(retention("exposure", 2), { matured: true, now })).toEqual({
+			window: { anchor: "exposure", amount: 2, unit: "week" },
+			only_matured: true,
+			as_of: "2020-01-16T12:00:00.000Z",
+		});
+		expect(maturityReadingOf({ kind: "mean", source, window_s: 0 }, { now })).toBeUndefined();
 	});
 });

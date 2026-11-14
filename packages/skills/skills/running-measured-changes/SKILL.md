@@ -419,7 +419,8 @@ each metric now, and its `verdict` says what to do:
   a breach would, and tell a person. Don't wait for the goal to settle.
 - **`keep_running`:** wait `projected_days`, then read it again. With
   `reason: "early_significance"` a variant looks better already, before the
-  people it was sized for: it can turn back as more arrive. Don't ship on it.
+  people it was sized for, and can turn back; `"maturing"`, under half of an
+  arm has had the metric's window, even once ended. Don't ship on either.
 - **`inconclusive`:** not enough traffic for the change it was sized for, or
   past its `max_duration_days` (`final`). Each variant's `interval` is the
   effects the data still allow. Tell the person that, in those words; end it

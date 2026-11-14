@@ -8,8 +8,18 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { type StatsSettings, experimentResults } from "./experiment-results.ts";
-import { DEFAULT_MAX_DURATION_DAYS, type VerdictMetric, verdictOf } from "./experiment-verdict.ts";
+import {
+	type MaturityReading,
+	maturitySummary,
+	type StatsSettings,
+	experimentResults,
+} from "./experiment-results.ts";
+import {
+	DEFAULT_MAX_DURATION_DAYS,
+	MATURED_SHARE_TO_DECIDE,
+	type VerdictMetric,
+	verdictOf,
+} from "./experiment-verdict.ts";
 import { matchedKey, type VariantSums } from "./experiments.ts";
 
 const DAY = 86_400_000;
@@ -543,5 +553,192 @@ describe("a verdict with a variant its guardrails cut (API.md §5.45)", () => {
 		});
 		expect(cutOut?.projected_days).not.toBeNull();
 		expect(cutOut?.projected_days ?? 0).toBeLessThanOrEqual(waiting?.projected_days ?? Infinity);
+	});
+});
+
+describe("a windowed metric's verdict (API.md §5.18)", () => {
+	/** Seven days from the first exposure, read now. */
+	const WEEK: MaturityReading = {
+		window: { anchor: "exposure", amount: 7, unit: "day" },
+		only_matured: false,
+		as_of: new Date(NOW).toISOString(),
+	};
+
+	/** A conversion's sums, `pending` of its `n` still within their window. */
+	const aging = (key: string, n: number, k: number, pending: number): VariantSums => ({
+		...converted(key, n, k),
+		pending_samples: pending,
+	});
+
+	/** A metric's answer with how much of it has matured. */
+	function windowed(
+		sums: VariantSums[],
+		reading: MaturityReading = WEEK,
+		fields: Partial<VerdictMetric> = {},
+		settings: StatsSettings = BAYESIAN,
+	): VerdictMetric {
+		const one = metric(sums, fields, settings);
+		const results = one.results as NonNullable<VerdictMetric["results"]>;
+		return { ...one, results: { ...results, maturity: maturitySummary(results, reading) } };
+	}
+
+	it("ships no winner while under half of an arm has had its window, and says when to read it again", () => {
+		// The winner of the first case, 1,200 of each arm's 2,000 still within their seven days.
+		const verdict = judged(
+			[windowed([aging("control", 2000, 200, 1200), aging("test", 2000, 280, 1200)])],
+			10,
+		);
+		expect(verdict).toMatchObject({
+			decision: "keep_running",
+			final: false,
+			reason: "maturing",
+			variant: null,
+			// Half have had theirs at twice the window from the start, arrivals even: 14 days in.
+			projected_days: 4,
+			maturity: { least_share: 0.4, needed: MATURED_SHARE_TO_DECIDE, only_matured: false },
+		});
+		expect(verdict?.recommendation).toContain(
+			"only 40% of control's 2,000 exposed have had their 7-day window from their first exposure, under the 50% it needs to decide",
+		);
+		expect(verdict?.recommendation).toContain("`only_matured`");
+		expect(verdict?.recommendation).not.toContain("Ship");
+	});
+
+	it("waits on the least matured arm it rests on", () => {
+		const verdict = judged(
+			[windowed([aging("control", 2000, 200, 800), aging("test", 2000, 280, 1100)])],
+			14,
+		);
+		expect(verdict).toMatchObject({ reason: "maturing", maturity: { least_share: 0.45 } });
+		expect(verdict?.recommendation).toContain("only 45% of test's 2,000 exposed");
+	});
+
+	it("decides once half of every arm has, and says how much has", () => {
+		const verdict = judged(
+			[windowed([aging("control", 2000, 200, 1000), aging("test", 2000, 280, 900)])],
+			14,
+		);
+		expect(verdict).toMatchObject({
+			decision: "ship",
+			variant: "test",
+			maturity: { least_share: 0.5, complete_at: null },
+		});
+		expect(verdict?.recommendation).toContain(
+			"52% of its 4,000 exposed have had their 7-day window from their first exposure; the rest count what they did so far.",
+		);
+	});
+
+	it("decides on the matured alone where its results count only them, and says so", () => {
+		// `only_matured`: 2,000 a variant counted, 2,500 more still within their window.
+		const verdict = judged(
+			[
+				windowed([aging("control", 2000, 200, 2500), aging("test", 2000, 280, 2500)], {
+					...WEEK,
+					only_matured: true,
+				}),
+			],
+			10,
+		);
+		expect(verdict).toMatchObject({ decision: "ship", variant: "test" });
+		expect(verdict?.maturity).toMatchObject({ least_share: 2000 / 4500, only_matured: true });
+		expect(verdict?.recommendation).toContain(
+			"It counts only the 4,000 of 9,000 exposed who have had their 7-day window from their first exposure (`only_matured`)",
+		);
+	});
+
+	it("keeps maturing after the end, and says when every window has passed", () => {
+		const end = NOW - 2 * DAY;
+		const verdict = judged(
+			[windowed([aging("control", 2000, 200, 1200), aging("test", 2000, 280, 1200)])],
+			8,
+			{ end },
+		);
+		expect(verdict).toMatchObject({
+			decision: "keep_running",
+			final: false,
+			reason: "maturing",
+			// The run's middle, five days ago, plus seven: two days from now.
+			projected_days: 2,
+			maturity: { complete_at: new Date(end + 7 * DAY).toISOString() },
+		});
+		expect(verdict?.recommendation).toMatch(/^Wait to decide on "Signups": it has ended/);
+		expect(verdict?.recommendation).toContain(
+			`every window has passed by ${new Date(end + 7 * DAY).toISOString()}`,
+		);
+	});
+
+	it("calls no loser, nor no effect, while immature", () => {
+		const losing = [aging("control", 2000, 280, 1500), aging("test", 2000, 200, 1500)];
+		expect(judged([windowed(losing)], 14)).toMatchObject({
+			decision: "keep_running",
+			reason: "maturing",
+		});
+		expect(judged([windowed(losing, { ...WEEK, only_matured: true })], 14)).toMatchObject({
+			decision: "keep_control",
+			final: true,
+		});
+	});
+
+	it("reads no harm from a guardrail's metric too immature to read, as its guardrails read only the matured", () => {
+		const decides = windowed([aging("control", 2000, 200, 0), aging("test", 2000, 210, 0)]);
+		const harm = (pending: number, only = false) =>
+			windowed(
+				[aging("control", 2000, 400, pending), aging("test", 2000, 250, pending)],
+				{ ...WEEK, only_matured: only },
+				{ uuid: "returns", name: "Returns", role: "secondary" },
+			);
+		expect(judged([decides, harm(1500)], 14)?.harmed).toEqual([]);
+		expect(judged([decides, harm(1500, true)], 14)?.harmed).toMatchObject([
+			{ uuid: "returns", variant: "test" },
+		]);
+		expect(judged([decides, harm(500)], 14)?.harmed).toMatchObject([
+			{ uuid: "returns", variant: "test" },
+		]);
+	});
+
+	it("keeps the control where every test variant was cut, matured or not", () => {
+		const verdict = judged(
+			[
+				windowed(
+					[aging("control", 2000, 200, 1500), aging("b", 2000, 150, 1500)],
+					WEEK,
+					{},
+					SEQUENTIAL,
+				),
+			],
+			5,
+			{
+				settings: SEQUENTIAL,
+				cut: { b: { at: new Date(NOW - DAY).toISOString(), reason: "Signups fell." } },
+			},
+		);
+		expect(verdict).toMatchObject({ decision: "keep_control", final: true });
+	});
+
+	it("says nothing of maturity for a metric without a window", () => {
+		const verdict = judged(
+			[metric([converted("control", 2000, 200), converted("test", 2000, 280)])],
+			14,
+		);
+		expect(verdict?.maturity).toBeNull();
+		expect(verdict?.recommendation).not.toContain("window");
+	});
+
+	it("words a retention's window from its start event", () => {
+		const verdict = judged(
+			[
+				windowed([aging("control", 2000, 200, 1500), aging("test", 2000, 280, 1500)], {
+					...WEEK,
+					window: { anchor: "start", amount: 2, unit: "week" },
+				}),
+			],
+			14,
+			{ end: NOW - DAY },
+		);
+		expect(verdict?.recommendation).toContain(
+			"have had their 2-week retention window from their start event",
+		);
+		// Ended, but no exposure anchors it, a start can come after the end: when it completes is not told.
+		expect(verdict?.maturity?.complete_at).toBeNull();
 	});
 });

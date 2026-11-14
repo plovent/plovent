@@ -8173,6 +8173,14 @@ const variantSums = {
 			),
 		),
 	),
+	pending_samples: v.optional(
+		v.pipe(
+			v.number(),
+			v.description(
+				"Plovent's, of a metric with a window: those exposed whose window had not passed when asked, by weight. Among `number_of_samples`, their outcomes so far in its sums; with `only_matured`, in neither",
+			),
+		),
+	),
 	validation_failures: v.pipe(
 		v.array(
 			v.picklist(["not-enough-exposures", "not-enough-metric-data", "baseline-mean-is-zero"]),
@@ -8298,6 +8306,33 @@ export const ExperimentAnswer = v.object({
 						}),
 						v.description(
 							"With `cookieless`: what the verdict counts of cookieless visitors, and how many it held out or left out (§5.46)",
+						),
+					),
+				),
+				maturity: v.optional(
+					v.pipe(
+						v.object({
+							window: v.object({
+								anchor: v.picklist(["exposure", "start"]),
+								amount: v.number(),
+								unit: v.picklist(["second", "minute", "hour", "day", "week", "month"]),
+							}),
+							only_matured: v.boolean(),
+							as_of: v.string(),
+							exposed: v.number(),
+							matured: v.number(),
+							share: v.nullable(v.number()),
+							arms: v.array(
+								v.object({
+									key: v.string(),
+									exposed: v.number(),
+									matured: v.number(),
+									share: v.nullable(v.number()),
+								}),
+							),
+						}),
+						v.description(
+							"Plovent's, of a metric with a window — a conversion window from the first exposure, a retention's from its start: how many of each arm's exposed the results count had had it by `as_of`, and their share. Its results keep maturing after the experiment ends, exposures stopped at its end and outcomes read to each one's window's end; the verdict decides nothing on it under half of an arm matured, unless `only_matured` (§5.18)",
 						),
 					),
 				),

@@ -314,7 +314,8 @@ export interface ExperimentScope {
 	breakdowns?: readonly Property[];
 	/**
 	 * PostHog's `only_count_matured_users`: only those whose conversion
-	 * window has passed by `now`.
+	 * window has passed by `now` (`maturityWindowOf`). Plovent's: the rest
+	 * are counted still, as `pending_users`, with none of their values.
 	 */
 	matured?: boolean;
 	/**
@@ -703,6 +704,95 @@ export function withinVisitDay(metric: ExperimentMetric): boolean {
 
 const MS = (date: Date, seconds: number) => new Date(date.getTime() + seconds * 1000);
 const interval = (seconds: number) => `INTERVAL '${Math.round(seconds)} seconds'`;
+
+/**
+ * How long an exposed one's outcome takes to be whole, and from what
+ * (API.md §5.18): a conversion window from their first exposure; a
+ * retention's window's end from its start — the exposure, or its start
+ * event — as PostHog's `get_maturity_window_seconds`, which ignores a
+ * retention's conversion window. In the largest unit it is a whole number
+ * of: a conversion window's month is 30 days, a retention's a calendar
+ * month, as each is read.
+ */
+export interface MaturityWindow {
+	anchor: "exposure" | "start";
+	amount: number;
+	unit: RetentionUnit;
+}
+
+/**
+ * A metric's maturity window, or null where it has none: a mean, ratio or
+ * funnel without a conversion window, read to the analysis's end, which
+ * every one of them has reached; a retention ending where it starts.
+ */
+export function maturityWindowOf(metric: ExperimentMetric): MaturityWindow | null {
+	if (metric.kind === "retention") {
+		const { end, unit } = metric.retention;
+		if (!(end > 0)) return null;
+		return { anchor: metric.start === "exposure" ? "exposure" : "start", amount: end, unit };
+	}
+	const seconds = Math.round(metric.window_s);
+	if (!(seconds > 0)) return null;
+	const unit = (["day", "hour", "minute"] as const).find(
+		(one) => seconds % UNIT_SECONDS[one] === 0,
+	);
+	return {
+		anchor: "exposure",
+		amount: unit ? seconds / UNIT_SECONDS[unit] : seconds,
+		unit: unit ?? "second",
+	};
+}
+
+/**
+ * The column every plan of a metric with a maturity window answers beside
+ * `num_users`: the weight of the exposed whose window had not passed by the
+ * scope's `now`. Counted in `num_users`, their outcomes so far in the sums;
+ * or, with `matured`, in neither (PostHog's `only_count_matured_users`).
+ */
+export const PENDING_USERS = "pending_users";
+
+/** How a plan reads each unit's maturity: its window, and whether the immature are left out. */
+interface Aging {
+	window: MaturityWindow;
+	only: boolean;
+}
+
+const agingOf = (scope: ExperimentScope, metric: ExperimentMetric): Aging | null => {
+	const window = maturityWindowOf(metric);
+	return window ? { window, only: scope.matured === true } : null;
+};
+
+/**
+ * 1 where a unit anchored at `anchor` is still maturing at the scope's
+ * `now`, else 0, as SQL: PostHog's gate, `anchor + window <= now` matured.
+ * A constant 0 where no anchor, the latest at `latest`, can be: so a run
+ * whose every window has passed reads no `now`, and caches as it did.
+ */
+function pendingFlagSql(
+	scope: ExperimentScope,
+	aging: Aging,
+	anchor: string,
+	latest: Date,
+): string {
+	const { amount, unit } = aging.window;
+	// A calendar month is at most 31 days.
+	const most = amount * (unit === "month" ? 31 * 86_400 : UNIT_SECONDS[unit]);
+	if (latest.getTime() + most * 1000 <= scope.now.getTime()) return "0";
+	return `CASE WHEN ${plusUnits(anchor, amount, unit)} > ${timestamp(scope.now)} THEN 1 ELSE 0 END`;
+}
+
+/**
+ * A unit's weight, `weight`, and its weight while it matures, `pending`, as
+ * select items: with `only`, a maturing one weighs nothing, so it is in no
+ * sum, no percentile and no count but `pending_users`.
+ */
+function agedWeights(aging: Aging, weight: string, flag: string): string {
+	const counted = aging.only ? `${weight} * (1 - ${flag})` : weight;
+	return `${counted} AS weight, ${weight} * ${flag} AS pending`;
+}
+
+/** `pending_users`, added to a plan's sums where it reads maturity. */
+const pendingSum = (aging: Aging | null) => (aging ? `, sum(pending) AS ${PENDING_USERS}` : "");
 
 /** One reading of `events` with its filters: its row, and what it reads. */
 class Reading {
@@ -1202,7 +1292,7 @@ exposures AS (
 function exposuresCte(
 	scope: ExperimentScope,
 	b: Built,
-	window_s: number,
+	aging: Aging | null,
 ): { cte: string; scans: Scan[] } {
 	// With activation, the breakdowns are the activation's.
 	const reading = new Reading(
@@ -1216,11 +1306,12 @@ function exposuresCte(
 	const exposedWeight = entityWeight(scope, rowWeight(reading));
 	const arm = armSql(scope, b);
 	const window = exposureWindow(scope);
-	// PostHog's maturity gate: the conversion window from the first exposure has passed.
-	const matured =
-		scope.matured && window_s > 0
-			? `\n    HAVING min(e.timestamp) + ${interval(window_s)} <= ${timestamp(scope.now)}`
-			: "";
+	// PostHog's maturity gate, the conversion window from the first exposure passed: each one's
+	// weight while it matures beside their weight, which is none of theirs with `matured`.
+	const weights = (w: string) =>
+		aging
+			? agedWeights(aging, w, pendingFlagSql(scope, aging, "min(e.timestamp)", scope.to))
+			: `${w} AS weight`;
 	const scans = reading.scans(window, exposureNames(scope), [scope.exposure?.filters, scope.tests]);
 	if (scope.activation) {
 		// Each one's variant and first flag exposure; then their activations from it on.
@@ -1251,13 +1342,13 @@ exposures AS (
     SELECT ${activator} AS entity_id, min(f.variant) AS variant,
         min(e.timestamp) AS first_exposure_time,
         ${b.dialect.first("e.event_id", "e.timestamp, e.event_id")} AS exposure_id${breakdowns},
-        ${activatedWeight} AS weight, min(f.bot) AS bot
+        ${weights(activatedWeight)}, min(f.bot) AS bot
     FROM ${activating.from()}
     JOIN flag_exposures f ON f.entity_id = ${activator}
     WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
       AND ${activated}
       AND e.timestamp >= f.first_flag_time${andCut(scope, "f.variant", "e.timestamp", "\n      AND ")}
-    GROUP BY ${activator}${matured}
+    GROUP BY ${activator}
 )`,
 				scans: [
 					...scans,
@@ -1275,12 +1366,12 @@ exposures AS (
         ${variantSql(scope, b, arm, "e.timestamp")} AS variant,
         min(e.timestamp) AS first_exposure_time,
         ${b.dialect.first("e.event_id", "e.timestamp, e.event_id")} AS exposure_id${breakdowns},
-        ${exposedWeight} AS weight,
+        ${weights(exposedWeight)},
         ${b.dialect.first(reading.botFlag(), "e.timestamp, e.event_id")} AS bot
     FROM ${reading.from()}
     WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
       AND ${where}
-    GROUP BY ${entity}${matured}
+    GROUP BY ${entity}
 )`;
 	return withoutBots(withoutCarried(scope, b, { cte, scans }));
 }
@@ -1448,6 +1539,7 @@ function sessionValuesCtes(
 	source: ExperimentSource,
 	b: Built,
 	window_s: number,
+	pend: string,
 ): { ctes: string[]; scans: Scan[] } {
 	const key = source.property ?? "";
 	const field = SESSION_PROPERTIES[key];
@@ -1480,11 +1572,11 @@ function sessionValuesCtes(
 		)}
 )`,
 		`entity_metrics AS (
-    SELECT x.entity_id, x.variant${carry(bk, "x.")}, x.weight, ${entityValueSql(source, `CAST(coalesce(s.${field.column}, 0) AS DOUBLE)`)} AS value
+    SELECT x.entity_id, x.variant${carry(bk, "x.")}, x.weight${pend}, ${entityValueSql(source, `CAST(coalesce(s.${field.column}, 0) AS DOUBLE)`)} AS value
     FROM exposures x
     JOIN metric_sessions m ON m.entity_id = x.entity_id AND ${attachSql(scope, "m.ts", window_s)}
     LEFT JOIN sessions s ON s.sid = lower(m.session_id)
-    GROUP BY x.entity_id, x.variant${carry(bk, "x.")}, x.weight
+    GROUP BY x.entity_id, x.variant${carry(bk, "x.")}, x.weight${pend}
 )`,
 	];
 	return {
@@ -1568,8 +1660,13 @@ const covariateSums = (value: string) =>
  * value)`, and `covariate_value` with CUPED: the variant's sums, of the
  * people the exposed stand for.
  */
-function sumsSql(source: string, cuped: boolean, bk: readonly string[]): string {
-	return `SELECT variant${carry(bk)}, sum(weight) AS num_users, ${WEIGHT_SQUARES}, sum(value * weight) AS total_sum, sum(value * value * weight) AS total_sum_of_squares${cuped ? `,\n    ${covariateSums("value")}` : ""}
+function sumsSql(
+	source: string,
+	cuped: boolean,
+	bk: readonly string[],
+	aging: Aging | null,
+): string {
+	return `SELECT variant${carry(bk)}, sum(weight) AS num_users, ${WEIGHT_SQUARES}, sum(value * weight) AS total_sum, sum(value * value * weight) AS total_sum_of_squares${cuped ? `,\n    ${covariateSums("value")}` : ""}${pendingSum(aging)}
 FROM ${source}
 GROUP BY variant${carry(bk)}`;
 }
@@ -1594,7 +1691,10 @@ function meanPlan(
 	if (metric.cuped && (metric.threshold !== undefined || metric.source.session)) {
 		throw new Error("CUPED adjusts a mean without a threshold, of no session property");
 	}
-	const exposures = exposuresCte(scope, b, metric.window_s);
+	const aging = agingOf(scope, metric);
+	// Each one's weight while it matures, carried to the sums.
+	const pend = aging ? ", x.pending" : "";
+	const exposures = exposuresCte(scope, b, aging);
 	const ctes = [exposures.cte];
 	const scans = [...exposures.scans];
 	const { source } = metric;
@@ -1602,7 +1702,7 @@ function meanPlan(
 	const lookback_s = lookbackOf(metric.cuped);
 	const bk = breakdownColumns(scope);
 	if (source.session) {
-		const values = sessionValuesCtes(scope, source, b, metric.window_s);
+		const values = sessionValuesCtes(scope, source, b, metric.window_s, pend);
 		ctes.push(...values.ctes);
 		scans.push(...values.scans);
 	} else if (source.math === "sql") {
@@ -1610,7 +1710,7 @@ function meanPlan(
 		ctes.push(...values.ctes);
 		scans.push(...values.scans);
 		ctes.push(`entity_metrics AS (
-    SELECT x.entity_id, x.variant${carry(bk, "x.")}, x.weight, coalesce(mv.value, 0) AS value${cuped ? ", coalesce(mv_pre.value, 0) AS covariate_value" : ""}
+    SELECT x.entity_id, x.variant${carry(bk, "x.")}, x.weight${pend}, coalesce(mv.value, 0) AS value${cuped ? ", coalesce(mv_pre.value, 0) AS covariate_value" : ""}
     FROM exposures x
     LEFT JOIN mv ON mv.entity_id = x.entity_id${cuped ? "\n    LEFT JOIN mv_pre ON mv_pre.entity_id = x.entity_id" : ""}
 )`);
@@ -1639,19 +1739,19 @@ function meanPlan(
 			// One join for both windows, each value of its own: PostHog's single scan.
 			const pre = preSql("m.ts", "x.first_exposure_time", lookback_s);
 			ctes.push(`entity_metrics AS (
-    SELECT x.entity_id, x.variant${carry(bk, "x.")}, x.weight,
+    SELECT x.entity_id, x.variant${carry(bk, "x.")}, x.weight${pend},
         ${entityValueSql(source, `CASE WHEN ${post} THEN m.value END`)} AS value,
         ${entityValueSql(source, `CASE WHEN ${pre} THEN m.value END`)} AS covariate_value
     FROM exposures x
     LEFT JOIN metric_events m ON m.entity_id = x.entity_id AND ((${post}) OR (${pre}))
-    GROUP BY x.entity_id, x.variant${carry(bk, "x.")}, x.weight
+    GROUP BY x.entity_id, x.variant${carry(bk, "x.")}, x.weight${pend}
 )`);
 		} else {
 			ctes.push(`entity_metrics AS (
-    SELECT x.entity_id, x.variant${carry(bk, "x.")}, x.weight, ${entityValueSql(source, "m.value")} AS value
+    SELECT x.entity_id, x.variant${carry(bk, "x.")}, x.weight${pend}, ${entityValueSql(source, "m.value")} AS value
     FROM exposures x
     LEFT JOIN metric_events m ON m.entity_id = x.entity_id AND ${post}
-    GROUP BY x.entity_id, x.variant${carry(bk, "x.")}, x.weight
+    GROUP BY x.entity_id, x.variant${carry(bk, "x.")}, x.weight${pend}
 )`);
 		}
 	}
@@ -1659,7 +1759,7 @@ function meanPlan(
 		const crossed = `CASE WHEN value >= ${Number(metric.threshold)} THEN 1 ELSE 0 END`;
 		return planOf(
 			ctes,
-			`SELECT variant${carry(bk)}, sum(weight) AS num_users, ${WEIGHT_SQUARES}, sum(${crossed} * weight) AS total_sum, sum(${crossed} * weight) AS total_sum_of_squares
+			`SELECT variant${carry(bk)}, sum(weight) AS num_users, ${WEIGHT_SQUARES}, sum(${crossed} * weight) AS total_sum, sum(${crossed} * weight) AS total_sum_of_squares${pendingSum(aging)}
 FROM entity_metrics
 GROUP BY variant${carry(bk)}`,
 			scans,
@@ -1672,12 +1772,12 @@ GROUP BY variant${carry(bk)}`,
 		ctes.push(...clamp.ctes);
 		// The covariate is not clamped: PostHog's.
 		ctes.push(`winsorized AS (
-    SELECT entity_metrics.entity_id, entity_metrics.variant${carry(bk, "entity_metrics.")}, entity_metrics.weight, ${clamp.clamped} AS value${cuped ? ", entity_metrics.covariate_value" : ""}
+    SELECT entity_metrics.entity_id, entity_metrics.variant${carry(bk, "entity_metrics.")}, entity_metrics.weight${aging ? ", entity_metrics.pending" : ""}, ${clamp.clamped} AS value${cuped ? ", entity_metrics.covariate_value" : ""}
     FROM entity_metrics ${clamp.join}
 )`);
-		return planOf(ctes, sumsSql("winsorized", cuped, bk), scans, b);
+		return planOf(ctes, sumsSql("winsorized", cuped, bk, aging), scans, b);
 	}
-	return planOf(ctes, sumsSql("entity_metrics", cuped, bk), scans, b);
+	return planOf(ctes, sumsSql("entity_metrics", cuped, bk, aging), scans, b);
 }
 
 function ratioPlan(
@@ -1685,14 +1785,15 @@ function ratioPlan(
 	metric: Extract<ExperimentMetric, { kind: "ratio" }>,
 	b: Built,
 ): QueryPlan {
-	const exposures = exposuresCte(scope, b, metric.window_s);
+	const aging = agingOf(scope, metric);
+	const exposures = exposuresCte(scope, b, aging);
 	const numerator = sourceCtes("num", scope, metric.numerator, b, metric.window_s);
 	const denominator = sourceCtes("den", scope, metric.denominator, b, metric.window_s);
 	const ctes = [exposures.cte, ...numerator.ctes, ...denominator.ctes];
 	const scans = [...exposures.scans, ...numerator.scans, ...denominator.scans];
 	const bk = breakdownColumns(scope);
 	ctes.push(`entity_metrics AS (
-    SELECT x.entity_id, x.variant${carry(bk, "x.")}, x.weight, coalesce(num.value, 0) AS nvalue, coalesce(den.value, 0) AS dvalue
+    SELECT x.entity_id, x.variant${carry(bk, "x.")}, x.weight${aging ? ", x.pending" : ""}, coalesce(num.value, 0) AS nvalue, coalesce(den.value, 0) AS dvalue
     FROM exposures x
     LEFT JOIN num ON num.entity_id = x.entity_id
     LEFT JOIN den ON den.entity_id = x.entity_id
@@ -1713,7 +1814,15 @@ function ratioPlan(
 		joins.push(clamp.join);
 	}
 	if (clamps.length > 0) {
-		const kept = ["entity_id", "variant", ...bk, "weight", "nvalue", "dvalue"]
+		const kept = [
+			"entity_id",
+			"variant",
+			...bk,
+			"weight",
+			...(aging ? ["pending"] : []),
+			"nvalue",
+			"dvalue",
+		]
 			.filter((column) => !clamps.some((clamp) => clamp.endsWith(` AS ${column}`)))
 			.map((column) => `entity_metrics.${column}`);
 		ctes.push(`winsorized AS (
@@ -1729,7 +1838,7 @@ function ratioPlan(
 		`SELECT variant${carry(bk)}, sum(weight) AS num_users, ${WEIGHT_SQUARES},
     sum(${n} * weight) AS total_sum, sum(${n} * ${n} * weight) AS total_sum_of_squares,
     sum(${d} * weight) AS denominator_sum, sum(${d} * ${d} * weight) AS denominator_sum_squares,
-    sum(${n} * ${d} * weight) AS numerator_denominator_sum_product
+    sum(${n} * ${d} * weight) AS numerator_denominator_sum_product${pendingSum(aging)}
 FROM ${source}
 GROUP BY variant${carry(bk)}`,
 		scans,
@@ -1778,7 +1887,8 @@ function funnelPlan(
 	const stepsFrom = MS(scope.from, -lookback_s);
 	const stepsTo = MS(scope.to, metric.window_s > 0 ? metric.window_s : 0);
 	const window: TimeWindow = { from: stepsFrom, to: new Date(stepsTo.getTime() + 1) };
-	const exposures = activation ? exposuresCte(scope, b, metric.window_s) : null;
+	const aging = agingOf(scope, metric);
+	const exposures = activation ? exposuresCte(scope, b, aging) : null;
 	const ctes = [
 		...(exposures ? [exposures.cte] : []),
 		`fev AS (
@@ -1808,23 +1918,29 @@ function funnelPlan(
 		);
 		source = "fsrc";
 	}
-	const matured =
-		scope.matured && metric.window_s > 0
-			? `\n    HAVING min(ts) + ${interval(metric.window_s)} <= ${timestamp(scope.now)}`
-			: "";
 	// Counting cookieless visit days, a visit carried over is the identity it became's alone.
 	const dropping = !activation && scope.cookieless === "visit_days";
 	const carriedVisits = dropping ? carriedCte(scope, b) : null;
 	if (activation) {
-		ctes.push(`farm AS (SELECT entity_id AS person, variant${carry(bk)}, weight FROM exposures)`);
+		ctes.push(
+			`farm AS (SELECT entity_id AS person, variant${carry(bk)}, weight${aging ? ", pending" : ""} FROM exposures)`,
+		);
 	} else {
-		// One whose first exposure was bot-marked is no one's, as `withoutBots` reads `exposures`.
+		// One whose first exposure was bot-marked is no one's, as `withoutBots` reads `exposures`;
+		// one whose window from it has not passed, maturing, as `exposuresCte` weighs them.
+		const weights = aging
+			? agedWeights(
+					aging,
+					entityWeight(scope, "w"),
+					pendingFlagSql(scope, aging, "min(ts)", scope.to),
+				)
+			: `${entityWeight(scope, "w")} AS weight`;
 		ctes.push(`farm_all AS (
-    SELECT person, ${variantSql(scope, b, "arm", "ts")} AS variant, ${entityWeight(scope, "w")} AS weight${cuped ? ", min(ts) AS first_ts" : ""}${bk.map((column) => `, ${b.dialect.first(column, "ts, id")} AS ${column}`).join("")},
+    SELECT person, ${variantSql(scope, b, "arm", "ts")} AS variant, ${weights}${cuped ? ", min(ts) AS first_ts" : ""}${bk.map((column) => `, ${b.dialect.first(column, "ts, id")} AS ${column}`).join("")},
         ${b.dialect.first("bot", "ts, id")} AS bot
     FROM fev
     WHERE s1 = 1
-    GROUP BY person${matured}
+    GROUP BY person
 )`);
 		if (carriedVisits) ctes.push(carriedVisits.cte);
 		ctes.push(`farm AS (
@@ -1851,7 +1967,7 @@ function funnelPlan(
 )`);
 	}
 	ctes.push(`entity_metrics AS (
-    SELECT a.person AS entity_id, a.variant${carry(bk, "a.")}, a.weight, coalesce(reach.k, 1) AS k${cuped ? ", coalesce(c.covariate, 0) AS covariate_value" : ""}
+    SELECT a.person AS entity_id, a.variant${carry(bk, "a.")}, a.weight${aging ? ", a.pending" : ""}, coalesce(reach.k, 1) AS k${cuped ? ", coalesce(c.covariate, 0) AS covariate_value" : ""}
     FROM farm a
     LEFT JOIN reach ON reach.person = a.person${cuped ? "\n    LEFT JOIN fcov c ON c.person = a.person" : ""}
 )`);
@@ -1867,7 +1983,7 @@ function funnelPlan(
 		`SELECT variant${carry(bk)}, sum(weight) AS num_users, ${WEIGHT_SQUARES},
     sum(CASE WHEN k = ${n} THEN weight ELSE 0 END) AS total_sum,
     sum(CASE WHEN k = ${n} THEN weight ELSE 0 END) AS total_sum_of_squares,
-    ${[...stepCounts, ...(cuped ? [covariateSums(`CASE WHEN k = ${n} THEN 1 ELSE 0 END`)] : [])].join(",\n    ")}
+    ${[...stepCounts, ...(cuped ? [covariateSums(`CASE WHEN k = ${n} THEN 1 ELSE 0 END`)] : [])].join(",\n    ")}${pendingSum(aging)}
 FROM entity_metrics
 WHERE variant IS NOT NULL AND variant <> ''
 GROUP BY variant${carry(bk)}`,
@@ -1907,18 +2023,20 @@ function retentionPlan(
 			"A retention started by the exposure has no conversion window, and takes the first",
 		);
 	}
-	const exposures = exposuresCte(scope, b, 0);
+	// Maturing from its start, PostHog's, which is no earlier than the exposure.
+	const aging = agingOf(scope, metric);
+	const exposures = exposuresCte(scope, b, null);
 	const ctes = [exposures.cte];
 	const scans = [...exposures.scans];
 	const bk = breakdownColumns(scope);
 	const endSeconds = retention.end * UNIT_SECONDS[retention.unit];
 	const last = metric.start_handling === "last_seen";
 	if (metric.start === "exposure") {
-		const matured = scope.matured
-			? `\n    WHERE ${plusUnits("first_exposure_time", retention.end, retention.unit)} <= ${timestamp(scope.now)}`
+		const immature = aging
+			? `, ${pendingFlagSql(scope, aging, "first_exposure_time", scope.to)} AS immature`
 			: "";
 		ctes.push(
-			`start_events AS (SELECT entity_id, first_exposure_time AS start_ts, exposure_id AS start_id FROM exposures${matured})`,
+			`start_events AS (SELECT entity_id, first_exposure_time AS start_ts, exposure_id AS start_id${immature} FROM exposures)`,
 		);
 	} else {
 		const reading = new Reading(b, [metric.start.filters]);
@@ -1930,12 +2048,13 @@ function retentionPlan(
 			metric.window_s > 0
 				? `\n      AND e.timestamp <= x.first_exposure_time + ${interval(metric.window_s)}`
 				: "";
-		const matured = scope.matured
-			? `\n    HAVING ${plusUnits(last ? "max(e.timestamp)" : "min(e.timestamp)", retention.end, retention.unit)} <= ${timestamp(scope.now)}`
+		// The latest a start can be: within the conversion window of an exposure, or the end.
+		const immature = aging
+			? `,\n        ${pendingFlagSql(scope, aging, last ? "max(e.timestamp)" : "min(e.timestamp)", MS(scope.to, metric.window_s))} AS immature`
 			: "";
 		ctes.push(`start_events AS (
     SELECT x.entity_id, ${last ? "max" : "min"}(e.timestamp) AS start_ts,
-        ${b.dialect.first("e.event_id", last ? "e.timestamp DESC, e.event_id DESC" : "e.timestamp, e.event_id")} AS start_id
+        ${b.dialect.first("e.event_id", last ? "e.timestamp DESC, e.event_id DESC" : "e.timestamp, e.event_id")} AS start_id${immature}
     FROM ${reading.from()}
     JOIN exposures x ON ${entity} = x.entity_id
     WHERE ${projectArrivalWhere(window, b, "e.").join("\n      AND ")}
@@ -1943,7 +2062,7 @@ function retentionPlan(
       AND e.timestamp < ${timestamp(window.to)}
       AND ${condition}
       AND e.timestamp >= x.first_exposure_time${within}${andCut(scope, "x.variant", "e.timestamp", "\n      AND ")}
-    GROUP BY x.entity_id${matured}
+    GROUP BY x.entity_id
 )`);
 		scans.push(...reading.scans(window, namesOf([metric.start]), [metric.start.filters]));
 	}
@@ -1967,8 +2086,12 @@ function retentionPlan(
 	const truncated = (column: string) => truncSql(unit, column, metric.zone, b);
 	// The join's bound, PostHog's: the end in seconds, a day more by the day, an hour by the hour.
 	const slack = unit === "day" ? 86_400 : unit === "hour" ? 3600 : 0;
+	// Each one's weight while their start's window matures: none counted, with `matured`.
+	const weighed = aging
+		? `${aging.only ? "x.weight * (1 - s.immature)" : "x.weight"} AS weight, x.weight * s.immature AS pending`
+		: "x.weight";
 	ctes.push(`entity_metrics AS (
-    SELECT x.entity_id, x.variant${carry(bk, "x.")}, x.weight,
+    SELECT x.entity_id, x.variant${carry(bk, "x.")}, ${weighed},
         max(CASE WHEN c.completion_ts IS NOT NULL
             AND ${truncated("c.completion_ts")} >= ${plusUnits(truncated("s.start_ts"), retention.start, unit)}
             AND ${truncated("c.completion_ts")} <= ${plusUnits(truncated("s.start_ts"), retention.end, unit)}
@@ -1979,12 +2102,12 @@ function retentionPlan(
         AND c.completion_ts >= s.start_ts
         AND c.completion_ts <= s.start_ts + ${interval(endSeconds + slack)}
         AND c.completion_id <> s.start_id${andCut(scope, "x.variant", "c.completion_ts", "\n        AND ")}
-    GROUP BY x.entity_id, x.variant${carry(bk, "x.")}, x.weight
+    GROUP BY x.entity_id, x.variant${carry(bk, "x.")}, x.weight${aging ? ", s.immature" : ""}
 )`);
 	return planOf(
 		ctes,
 		`SELECT variant${carry(bk)}, sum(weight) AS num_users, ${WEIGHT_SQUARES}, sum(value * weight) AS total_sum, sum(value * value * weight) AS total_sum_of_squares,
-    sum(weight) AS denominator_sum, sum(weight) AS denominator_sum_squares, sum(value * weight) AS numerator_denominator_sum_product
+    sum(weight) AS denominator_sum, sum(weight) AS denominator_sum_squares, sum(value * weight) AS numerator_denominator_sum_product${pendingSum(aging)}
 FROM entity_metrics
 WHERE variant IS NOT NULL AND variant <> ''
 GROUP BY variant${carry(bk)}`,
@@ -2034,6 +2157,13 @@ export interface VariantSums {
 	 * as it is then `number_of_samples` itself.
 	 */
 	weight_sum_squares?: number;
+	/**
+	 * Plovent's (API.md §5.18), of a metric with a maturity window
+	 * (`maturityWindowOf`): those exposed whose window had not passed when
+	 * asked. Among `number_of_samples`, their outcomes so far in the sums;
+	 * with `only_matured`, in neither, so its exposed are both together.
+	 */
+	pending_samples?: number;
 }
 
 /** A row's sums, and its breakdown's values: PostHog's `get_variant_result`. */
@@ -2083,6 +2213,7 @@ export function readExperimentRows(
 		}
 		const squares = number(row.weight_sum_squares);
 		if (squares !== 0 && squares !== sums.number_of_samples) sums.weight_sum_squares = squares;
+		if (row[PENDING_USERS] !== undefined) sums.pending_samples = number(row[PENDING_USERS]);
 		read.push({
 			breakdown: columns.length ? columns.map((column) => String(row[column])) : null,
 			sums,
@@ -2137,7 +2268,7 @@ export function experimentExposuresQuery(
 	given: BuildOptions,
 ): QueryPlan {
 	const b = built(given);
-	const exposures = exposuresCte({ ...scope, matured: false }, b, 0);
+	const exposures = exposuresCte(scope, b, null);
 	const day = b.dialect.periodStart("day", "first_exposure_time", zone, "sunday");
 	// Each segment's own, where cookieless visitors are counted apart.
 	const segment = scope.cookieless ? `, ${COOKIELESS_SEGMENT}` : "";

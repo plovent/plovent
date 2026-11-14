@@ -31,6 +31,7 @@ import {
 	type ExperimentSource,
 	experimentExposuresQuery,
 	experimentAnswer,
+	maturityReadingOf,
 	experimentQuery,
 	HOLDOUT_ARM,
 	matchedScope,
@@ -894,7 +895,17 @@ export async function askExperiment(question: ExperimentQuestion, answering: Ans
 	return {
 		kind: "experiment",
 		results: {
-			...experimentAnswer(kind, rows, keys, baseline, stats, cookieless, matched),
+			...experimentAnswer(
+				kind,
+				rows,
+				keys,
+				baseline,
+				stats,
+				cookieless,
+				matched,
+				// How much of its sample has had its metric's window, where it has one (§5.18).
+				maturityReadingOf(metric, scope),
+			),
 			// Plovent's (§5.45): where a variant's window ended at its cut, and resumed.
 			...cutSaid(scope),
 		},

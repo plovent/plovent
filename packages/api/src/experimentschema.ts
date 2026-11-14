@@ -667,7 +667,9 @@ export const ExperimentVerdict = describe(
 				"past_max_duration",
 				"ended",
 				"early_significance",
+				"harmed",
 				"unsized",
+				"maturing",
 			]),
 		),
 		variant: v.nullable(v.string()),
@@ -680,6 +682,17 @@ export const ExperimentVerdict = describe(
 			"Each test variant against the control: `wins`, `loses`, `flat`, `open` or `insufficient`, its lift and its interval, the effects the data still allow",
 		),
 		harmed: v.array(Json),
+		maturity: describe(
+			v.nullable(
+				v.object({
+					least_share: v.nullable(v.number()),
+					needed: v.number(),
+					only_matured: v.boolean(),
+					complete_at: v.nullable(v.string()),
+				}),
+			),
+			"Of a deciding metric with a window: the least share of an arm's exposed whose window has passed, the share it needs to decide (half; `only_matured` results need none), and, once ended, when every window from an exposure has passed. Under it the decision is `keep_running`, `maturing` (§5.18)",
+		),
 		recommendation: v.string(),
 	}),
 	"The verdict on its first primary metric: ship a variant that wins, once that can be acted on; keep the control; keep running, with the days left; or inconclusive, and why (§5.39)",

@@ -4848,7 +4848,21 @@ without them the sample-ratio check expects an even split.
     `last_seen` start.
   - Each takes a `conversion_window`, a month 30 days: how long after the
     first exposure an exposed one's events count. Without, until the end;
-    a funnel's, three years.
+    a funnel's, three years. A window is each exposed one's own, from their
+    first exposure (with an activation, their activation), and outlives the
+    run: exposures stop at its end, and each one's outcome is read to the
+    end of their window, so the results keep maturing after the experiment
+    ends, as PostHog's, GrowthBook's, Eppo's and Statsig's do. CUPED's
+    covariate stays the lookback before the first exposure; its metric is
+    the window's. A cut variant's window still ends at its cut (§5.45).
+  - **Maturity**, Plovent's: an exposed one has *matured* once their
+    window has passed by the time asked (`now`); a retention's window is
+    its `retention_window`'s end from its start, the exposure or its start
+    event, whatever its `conversion_window` (PostHog's
+    `get_maturity_window_seconds`); a mean, ratio or funnel without one has
+    nothing to mature, read to the end, which everyone has reached. Each
+    variant's `pending_samples` are those still within theirs, and the
+    answer's `maturity` says how many of each arm have matured.
 - **`stats`**: `method`, `bayesian` unless said, or `frequentist`;
   `ci_level` (Bayesian) or `alpha` (frequentist); `difference`, `relative`
   unless said; `sequential` and `sequential_tuning_parameter`
@@ -4859,7 +4873,9 @@ without them the sample-ratio check expects an even split.
 - **`breakdowns`**: up to three event, person or group properties, as the
   first exposure had them.
 - **`only_matured`**: only those whose conversion window — retention's
-  window — has passed by now.
+  window — has passed by now (PostHog's `only_count_matured_users`); the
+  rest are no samples of any sum or percentile, and are counted beside
+  them in `pending_samples`.
 
 It answers PostHog's `ExperimentQueryResponse`, in `results`:
 `{"baseline", "variant_results", "breakdown_results"}`. Each variant has
@@ -4880,6 +4896,28 @@ it. With breakdowns, each combination of values has its own results in
 are of every combination's sums. A saved experiment's results add a verdict
 read from these statistics, as they are, and an estimate sizes it by them
 (§5.39).
+
+Of a metric with a window, Plovent's, how much of its sample has matured:
+
+```json
+"maturity": { "window": { "anchor": "exposure", "amount": 7, "unit": "day" },
+  "only_matured": false, "as_of": "2026-11-14T12:00:00.000Z",
+  "exposed": 2400, "matured": 1000, "share": 0.4167,
+  "arms": [{ "key": "control", "exposed": 1200, "matured": 500, "share": 0.4167 },
+           { "key": "test", "exposed": 1200, "matured": 500, "share": 0.4167 }] }
+```
+
+`anchor` is what a window runs from: `exposure`, or a retention's `start`
+event. `exposed` are those the results count in each arm (a cut variant's
+own over matched windows, §5.45), by weight (§3.10); `matured`, those
+whose window had passed by `as_of`. Without `only_matured` the rest are
+counted with what they did so far, so a variant that only hurries its
+outcomes reads as a winner until they have had their window; with it,
+`matured` are the samples and `exposed` adds those left out. The verdict
+decides nothing on a metric under half of an arm matured (§5.39). Once
+every window has passed, the plan reads no `now`, so an ended
+experiment's answer caches as it did. A day's point keeps how it was
+read, and says how much had matured then.
 
 Asked with `cookieless`, the answer says what its verdict counts of
 cookieless visitors (§5.46):
@@ -5017,6 +5055,15 @@ Where this deliberately differs from PostHog's:
 - **Bots are left out**, where PostHog's results count whatever was
   captured: posthog-js sends no bot's events unless asked, so its results
   hold few, where Plovent's capture keeps a bot's events marked (§4.9).
+- **How much has matured is said**, where PostHog's `only_count_matured_users`
+  only filters: each variant's `pending_samples` and the answer's
+  `maturity`, with or without it; and the verdict and the guardrails read a
+  windowed metric's immaturity (§5.39, §5.45). Its `only_matured` is
+  otherwise PostHog's, held to its tests (`experiments.node.test.ts`), the
+  maturing weighted none rather than dropped, which sums the same. A
+  retention's maturity is its window's end from its start, as PostHog's; a
+  month in it is a calendar month, as its window is read, where PostHog's
+  maturity takes 30 days.
 - **A variant is told by its key**, where a flag call carries one, as the
   Rules v2 contract (PostHog's SDK test harness, `e32f08b`) has it, and a
   call naming another experiment is that one's; PostHog's exposure query
@@ -10019,6 +10066,27 @@ results' end. Null where that metric has no answer.
   interval would narrow enough to exclude no change or the effect sized
   for, its estimate holding. `reason: "unsized"` where nothing sizes it yet:
   its control has no conversions, and its launch kept no estimate.
+- **`keep_running`, `reason: "maturing"`**, Plovent's (§5.18): before
+  any decision on it, harms aside, the first primary metric has a window
+  and an arm it rests on (the baseline, each test variant not cut) has
+  under half (`MATURED_SHARE_TO_DECIDE`, 0.5) of its exposed past it, its
+  results not `only_matured`. Under half, more of the sample has counted
+  part of its window than all of it, so the lift is mostly of the outcomes
+  that come soonest: a variant that only hurries them looks like a winner,
+  one that slows them like a loser, and an effect diluted by partial
+  outcomes looks flat; so no winner, loser or flat is called. Half, so the
+  whole windows are the most of what it reads; `only_matured` results are
+  of whole windows alone and need none. `projected_days` is when half
+  will have, arrivals even: twice the window from the start while it
+  runs, the run's middle plus the window once ended; an ended one says so
+  (it exposes no one else; its results keep maturing) and, anchored at
+  the exposure, when every window has passed. A guardrail's metric so
+  immature is judged no harm either, as the guardrail checks read it of
+  the matured alone (§5.45). `maturity`: `{"least_share", "needed",
+  "only_matured", "complete_at"}` for a deciding metric with a window,
+  null without; and every recommendation on one says how much of its
+  sample has had its window, or, `only_matured`, how many it counts of
+  how many exposed.
 - **`inconclusive`**: neither, and not enough traffic to conclude within
   `max_duration_days` (28 unless set), `reason: "not_enough_traffic"`;
   final past a limit it set (`past_max_duration`) or once ended (`ended`).
@@ -12104,6 +12172,14 @@ the variant that breached.
     and its remote config leaves posthog-js's off, so it is off and asked of
     nothing until set). The metrics it names by uuid are guardrails beside
     them; its secondary metrics are not, unless named.
+  - **A metric with a window** (§5.18), its first primary metric's or one
+    it names, is asked of the matured alone (`only_matured`), whatever the
+    experiment's results read: one still within their window has counted
+    part of their outcome, and more of the latest arrivals are, so a
+    variant that only hurries or slows its outcomes would read as better or
+    worse, and a cut acts on it. Its check waits a window longer for its
+    `min_exposures`; its exceptions and page speed have no window. A ship's
+    soak against the global holdout asks its primary metric so too.
   - **Its α**: the project's `alpha`, split evenly across its guardrails and
     its test variants, one-sided (Bonferroni's): each asked of the two-sided
     sequential test at twice its share, whose interval is symmetric, so each

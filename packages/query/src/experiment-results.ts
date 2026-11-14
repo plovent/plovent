@@ -37,7 +37,16 @@ import {
 	type Statistic,
 	StatisticError,
 } from "./experiment-stats.ts";
-import { type BrokenDownSums, isMatchedKey, matchedKey, type VariantSums } from "./experiments.ts";
+import {
+	type BrokenDownSums,
+	type ExperimentMetric,
+	type ExperimentScope,
+	isMatchedKey,
+	matchedKey,
+	maturityWindowOf,
+	type MaturityWindow,
+	type VariantSums,
+} from "./experiments.ts";
 
 /** Why a variant has no statistics: PostHog's `ExperimentStatsValidationFailure`. */
 export type ValidationFailure =
@@ -178,6 +187,55 @@ export interface ExperimentAnswer extends ExperimentResults {
 	breakdown_results?: BreakdownResult[];
 	/** Where the experiment treats cookieless visitors apart: what its verdict counts of them. */
 	cookieless?: CookielessSummary;
+	/** Of a metric with a maturity window: how much of its sample's outcome is whole. */
+	maturity?: MaturitySummary;
+}
+
+/**
+ * How an answer reads its rows' maturity (API.md §5.18): its metric's
+ * window (`maturityWindowOf`), whether only the matured were counted
+ * (`only_matured`), and when it was asked, which they matured by.
+ */
+export interface MaturityReading {
+	window: MaturityWindow;
+	only_matured: boolean;
+	/** ISO 8601: the scope's `now`. */
+	as_of: string;
+}
+
+/** How a scope's answer of a metric reads its maturity; none for a metric without a window. */
+export function maturityReadingOf(
+	metric: ExperimentMetric,
+	scope: Pick<ExperimentScope, "matured" | "now">,
+): MaturityReading | undefined {
+	const window = maturityWindowOf(metric);
+	return window
+		? { window, only_matured: scope.matured === true, as_of: scope.now.toISOString() }
+		: undefined;
+}
+
+/** An arm's exposed, and those of them whose window had passed. */
+export interface ArmMaturity {
+	key: string;
+	exposed: number;
+	matured: number;
+	/** `matured` over `exposed`; null with none exposed. */
+	share: number | null;
+}
+
+/**
+ * Plovent's (API.md §5.18): how much of a windowed metric's sample has
+ * matured, its window passed since its anchor, by `as_of`; each arm's and
+ * all of them, of the units the results count, its people by weight. Not
+ * `only_matured`, the rest are counted with their outcomes so far; with it,
+ * left out, so its `matured` are its `number_of_samples`.
+ */
+export interface MaturitySummary extends MaturityReading {
+	exposed: number;
+	matured: number;
+	share: number | null;
+	/** The baseline first, then each test variant, as the results. */
+	arms: ArmMaturity[];
 }
 
 /** How an answer reads the rows of a scope treating cookieless visitors apart (API.md §5.46). */
@@ -536,6 +594,10 @@ export function aggregateAcrossBreakdowns(rows: readonly BrokenDownSums[]): Vari
 			const squares = total(weightSquaresOf);
 			if (squares !== aggregated.number_of_samples) aggregated.weight_sum_squares = squares;
 		}
+		// Plovent's: those still maturing, wherever any row counts them (§5.18).
+		if (list.some((sums) => sums.pending_samples !== undefined)) {
+			aggregated.pending_samples = total((sums) => sums.pending_samples);
+		}
 		return aggregated;
 	});
 }
@@ -545,7 +607,8 @@ export function aggregateAcrossBreakdowns(rows: readonly BrokenDownSums[]): Vari
  * (`experiment_query_runner.py`'s `_calculate`): the variants no one saw
  * added; with breakdowns, each combination's own results, its missing
  * variants added after the rest, and the overall results from every
- * combination's sums.
+ * combination's sums. With a `maturity` reading, Plovent's: how much of
+ * the sample the results count has matured (`maturitySummary`).
  */
 export function experimentAnswer(
 	metric: MetricKind,
@@ -555,6 +618,50 @@ export function experimentAnswer(
 	settings: StatsSettings,
 	cookieless?: CookielessReading,
 	matched: readonly string[] = [],
+	maturity?: MaturityReading,
+): ExperimentAnswer {
+	const answer = segmentedAnswer(metric, rows, keys, baselineKey, settings, cookieless, matched);
+	return maturity ? { ...answer, maturity: maturitySummary(answer, maturity) } : answer;
+}
+
+/**
+ * How much of the results' sample has matured (API.md §5.18): each arm's
+ * exposed the results count, and those of them whose window had passed by
+ * the reading's `as_of`, from their `pending_samples`.
+ */
+export function maturitySummary(
+	results: ExperimentResults,
+	reading: MaturityReading,
+): MaturitySummary {
+	const arm = (sums: VariantSums): ArmMaturity => {
+		const n = sums.number_of_samples;
+		const pending = sums.pending_samples ?? 0;
+		// With `only_matured` the maturing are no samples; else among them.
+		const exposed = reading.only_matured ? n + pending : n;
+		const matured = reading.only_matured ? n : Math.max(0, n - pending);
+		return { key: sums.key, exposed, matured, share: exposed > 0 ? matured / exposed : null };
+	};
+	const arms = [results.baseline, ...results.variant_results].map(arm);
+	const exposed = arms.reduce((sum, one) => sum + one.exposed, 0);
+	const matured = arms.reduce((sum, one) => sum + one.matured, 0);
+	return {
+		...reading,
+		exposed,
+		matured,
+		share: exposed > 0 ? matured / exposed : null,
+		arms,
+	};
+}
+
+/** `experimentAnswer`'s results, each segment's where cookieless visitors are counted apart. */
+function segmentedAnswer(
+	metric: MetricKind,
+	rows: readonly BrokenDownSums[],
+	keys: readonly string[],
+	baselineKey: string,
+	settings: StatsSettings,
+	cookieless: CookielessReading | undefined,
+	matched: readonly string[],
 ): ExperimentAnswer {
 	if (!cookieless) return answerOf(metric, rows, keys, baselineKey, settings, matched);
 	const stable = rows.filter((row) => row.segment !== "cookieless");

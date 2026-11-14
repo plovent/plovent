@@ -2150,7 +2150,7 @@ export async function planGuardrails(
 				window,
 				zone,
 			);
-			return asked;
+			return maturedOnly(asked, metric.metric);
 		};
 		if (metricsDue) {
 			for (const metric of named) {
@@ -2320,6 +2320,31 @@ export async function planGuardrails(
  * the round, so this reads the round's ships together, this one among them.
  * None without such a round.
  */
+/**
+ * Whether a metric, as kept, has a maturity window (API.md §5.18): a
+ * conversion window from the first exposure, or a retention's window
+ * ending after its start.
+ */
+export function hasMaturityWindow(metric: Json): boolean {
+	if (metric.type === "retention") {
+		const window = metric.retention_window as Json | undefined;
+		return typeof window?.end === "number" && window.end > 0;
+	}
+	return metric.conversion_window !== undefined && metric.conversion_window !== null;
+}
+
+/**
+ * A guardrail's question of a windowed metric reads only the exposed whose
+ * window has passed (`only_matured`, §5.18), whatever the experiment's
+ * results read: one still within it has counted part of its outcome, more
+ * of the latest arrivals than of the earliest, so a variant that only
+ * hurries or slows its outcomes would read as better or worse, and a
+ * rollback acts on it. Its check waits a window longer for its exposed.
+ */
+function maturedOnly(question: Json, metric: Json): Json {
+	return hasMaturityWindow(metric) ? { ...question, only_matured: true } : question;
+}
+
 function soakAsks(
 	experiment: StoredExperiment,
 	read: ExperimentRead,
@@ -2368,13 +2393,16 @@ function soakAsks(
 			{ from: shipped, to: now },
 			zone,
 		);
-		return {
-			...scope,
-			variants: [HOLDOUT_ARM, MEASUREMENT_ARM],
-			baseline: HOLDOUT_ARM,
-			global_holdout: { salt: round.salt, size: round.size },
-			multiple_variants: "first_seen",
-		};
+		return maturedOnly(
+			{
+				...scope,
+				variants: [HOLDOUT_ARM, MEASUREMENT_ARM],
+				baseline: HOLDOUT_ARM,
+				global_holdout: { salt: round.salt, size: round.size },
+				multiple_variants: "first_seen",
+			},
+			metric.metric,
+		);
 	};
 	const asks: GuardrailAsk[] = [];
 	if (primary) {

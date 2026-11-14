@@ -284,6 +284,112 @@ const SHAPES: Array<[string, ExperimentMetric, Partial<ExperimentScope>?]> = [
 			zone: "Asia/Kolkata",
 		},
 	],
+	// Conversion windows (API.md §5.18): each kind's maturity, of the exposed and of the matured alone.
+	[
+		"a ratio in a day's window",
+		{
+			kind: "ratio",
+			numerator: AMOUNT,
+			denominator: { event: "$pageview", math: "total" },
+			window_s: 86_400,
+		},
+	],
+	[
+		"a ratio in a day's window, clamped, matured",
+		{
+			kind: "ratio",
+			numerator: AMOUNT,
+			denominator: { event: "$pageview", math: "total" },
+			window_s: 86_400,
+			numerator_outliers: { upper: 0.5 },
+		},
+		{ matured: true },
+	],
+	[
+		"a sum in a day's window by browser, clamped, matured",
+		{ kind: "mean", source: AMOUNT, window_s: 86_400, outliers: { lower: 0.1, upper: 0.9 } },
+		{ breakdowns: [{ type: "event", key: "$browser" }], matured: true },
+	],
+	[
+		"CUPED in a day's window, matured",
+		{ kind: "mean", source: AMOUNT, window_s: 86_400, cuped: { lookback_days: 7 } },
+		{ matured: true },
+	],
+	[
+		"a threshold in a day's window, matured",
+		{ kind: "mean", source: AMOUNT, window_s: 86_400, threshold: 10 },
+		{ matured: true },
+	],
+	[
+		"a sum in SQL in a day's window, matured",
+		{
+			kind: "mean",
+			source: {
+				event: "purchase",
+				math: "sql",
+				sql: {
+					sql: {
+						duckdb: `sum(try_cast(${DIALECTS.duckdb.jsonText(`${EXPRESSION_ROW}properties`, "'amount'")} AS DOUBLE))`,
+						r2sql: `sum(try_cast(${DIALECTS.r2sql.jsonText(`${EXPRESSION_ROW}properties`, "'amount'")} AS DOUBLE))`,
+					},
+					columns: ["properties"],
+				},
+			},
+			window_s: 86_400,
+		},
+		{ matured: true },
+	],
+	[
+		"sessions' durations in a day's window, matured",
+		{
+			kind: "mean",
+			source: { event: "$pageview", math: "sum", property: "$session_duration", session: true },
+			window_s: 86_400,
+		},
+		{ matured: true },
+	],
+	[
+		"a funnel in a day, CUPED, matured",
+		{
+			kind: "funnel",
+			steps: STEPS,
+			order: "ordered",
+			window_s: 86_400,
+			cuped: { lookback_days: 7 },
+		},
+		{ matured: true },
+	],
+	[
+		"retention from the exposure, by days, matured",
+		{
+			kind: "retention",
+			start: "exposure",
+			completion: { event: "purchase" },
+			retention: { start: 0, end: 2, unit: "day" },
+			start_handling: "first_seen",
+			window_s: 0,
+			zone: "UTC",
+		},
+		{ matured: true },
+	],
+	[
+		"retention from the last start, by hours, matured",
+		{
+			kind: "retention",
+			start: { event: "signup" },
+			completion: { event: "purchase" },
+			retention: { start: 1, end: 30, unit: "hour" },
+			start_handling: "last_seen",
+			window_s: 86_400 * 2,
+			zone: "Asia/Kolkata",
+		},
+		{ matured: true },
+	],
+	[
+		"a count in a day's window, every window passed",
+		{ kind: "mean", source: { event: "purchase", math: "total" }, window_s: 86_400 },
+		{ now: new Date("2020-02-01T00:00:00Z") },
+	],
 ];
 
 /** A plain flag's rollout against its own misses: guardrails' exceptions per exposed one (§5.45). */
@@ -1627,3 +1733,274 @@ describe("a cut variant's window, as Basin SQL takes it", () => {
 		});
 	}
 });
+
+// ---------------------------------------------------------------------------
+// Conversion windows (API.md §5.18): each exposed one's outcome read over
+// their window from its anchor, after the run's end too, exposures stopping
+// at it; those whose window has not passed by `now` counted apart as
+// `pending_users`, and with `matured` weighing nothing else.
+
+/** Two days, every maturing window's here. */
+const TWO_DAYS = 2 * 86_400;
+
+const MATURE_SCOPE: ExperimentScope = {
+	flag: FLAG,
+	arms: [
+		{ key: "control", value: "control" },
+		{ key: "test", value: "test" },
+	],
+	from: new Date("2020-01-10T00:00:00Z"),
+	to: new Date("2020-01-15T00:00:00Z"),
+	multiple_variants: "exclude",
+	now: new Date("2020-01-16T12:00:00Z"),
+};
+
+/**
+ * c1 and t1 exposed early, their two days long passed; c2 and t2 exposed
+ * late, t2 at the end itself, theirs passing after `now`, each buying after
+ * the end within it; c3 exposed early, its exposure's two days passed but
+ * its signup's not; t1 buying past its window; x1 exposed after the end.
+ */
+const MATURE_EVENTS: Made[] = [
+	buy("c1", "2020-01-08T12:00:00Z", 4),
+	expo("c1", "control", "2020-01-10T10:00:00Z", { $browser: "Chrome" }),
+	made("c1", "signup", "2020-01-10T10:20:00Z"),
+	made("c1", "$pageview", "2020-01-10T10:30:00Z", { session: SESSION[0] }),
+	buy("c1", "2020-01-10T11:00:00Z", 10),
+	expo("c2", "control", "2020-01-14T13:00:00Z", { $browser: "Safari" }),
+	made("c2", "signup", "2020-01-14T13:30:00Z"),
+	made("c2", "$pageview", "2020-01-14T14:00:00Z", { session: SESSION[1] }),
+	buy("c2", "2020-01-15T06:00:00Z", 5),
+	expo("c3", "control", "2020-01-13T00:00:00Z", { $browser: "Chrome" }),
+	made("c3", "signup", "2020-01-14T13:00:00Z"),
+	expo("t1", "test", "2020-01-11T09:00:00Z", { $browser: "Chrome" }),
+	made("t1", "signup", "2020-01-11T09:30:00Z"),
+	made("t1", "$pageview", "2020-01-11T10:00:00Z", { session: SESSION[2] }),
+	buy("t1", "2020-01-14T09:00:00Z", 7),
+	expo("t2", "test", "2020-01-15T00:00:00Z", { $browser: "Safari" }),
+	made("t2", "signup", "2020-01-15T00:30:00Z"),
+	made("t2", "$pageview", "2020-01-15T01:00:00Z", { session: SESSION[3] }),
+	buy("t2", "2020-01-16T06:00:00Z", 20),
+	expo("x1", "test", "2020-01-15T01:00:00Z"),
+	buy("x1", "2020-01-15T02:00:00Z", 100),
+];
+
+const MATURE_SUM: Extract<ExperimentMetric, { kind: "mean" }> = {
+	kind: "mean",
+	source: AMOUNT,
+	window_s: TWO_DAYS,
+};
+const MATURE_RATIO: ExperimentMetric = {
+	kind: "ratio",
+	numerator: AMOUNT,
+	denominator: { event: "$pageview", math: "total" },
+	window_s: TWO_DAYS,
+};
+const MATURE_FUNNEL: ExperimentMetric = {
+	kind: "funnel",
+	steps: STEPS,
+	order: "ordered",
+	window_s: TWO_DAYS,
+};
+const RETAINED_FROM_EXPOSURE: ExperimentMetric = {
+	kind: "retention",
+	start: "exposure",
+	completion: { event: "purchase" },
+	retention: { start: 0, end: 2, unit: "day" },
+	start_handling: "first_seen",
+	window_s: 0,
+	zone: "UTC",
+};
+const RETAINED_FROM_SIGNUP: ExperimentMetric = {
+	kind: "retention",
+	start: { event: "signup" },
+	completion: { event: "purchase" },
+	retention: { start: 0, end: 2, unit: "day" },
+	start_handling: "first_seen",
+	window_s: TWO_DAYS,
+	zone: "UTC",
+};
+
+function maturityPlans(given: BuildOptions): Array<[string, QueryPlan]> {
+	const matured = { ...MATURE_SCOPE, matured: true };
+	return [
+		["a sum", experimentQuery(MATURE_SCOPE, MATURE_SUM, given)],
+		["a sum, matured", experimentQuery(matured, MATURE_SUM, given)],
+		["a ratio", experimentQuery(MATURE_SCOPE, MATURE_RATIO, given)],
+		["a ratio, matured", experimentQuery(matured, MATURE_RATIO, given)],
+		["a funnel", experimentQuery(MATURE_SCOPE, MATURE_FUNNEL, given)],
+		["a funnel, matured", experimentQuery(matured, MATURE_FUNNEL, given)],
+		[
+			"a funnel, activated, matured",
+			experimentQuery({ ...matured, activation: { event: "signup" } }, MATURE_FUNNEL, given),
+		],
+		["retention from the exposure", experimentQuery(MATURE_SCOPE, RETAINED_FROM_EXPOSURE, given)],
+		[
+			"retention from the exposure, matured",
+			experimentQuery(matured, RETAINED_FROM_EXPOSURE, given),
+		],
+		["retention from a signup", experimentQuery(MATURE_SCOPE, RETAINED_FROM_SIGNUP, given)],
+		["retention from a signup, matured", experimentQuery(matured, RETAINED_FROM_SIGNUP, given)],
+		[
+			"CUPED, matured",
+			experimentQuery(matured, { ...MATURE_SUM, cuped: { lookback_days: 7 } }, given),
+		],
+		[
+			"clamped by browser, matured",
+			experimentQuery(
+				{ ...matured, breakdowns: [{ type: "event", key: "$browser" }] },
+				{ ...MATURE_SUM, outliers: { upper: 0.5 } },
+				given,
+			),
+		],
+		[
+			"sessions' durations, matured",
+			experimentQuery(
+				matured,
+				{
+					kind: "mean",
+					source: { event: "$pageview", math: "sum", property: "$session_duration", session: true },
+					window_s: TWO_DAYS,
+				},
+				given,
+			),
+		],
+		[
+			"a sum, as c2's window ends",
+			experimentQuery(
+				{ ...MATURE_SCOPE, now: new Date("2020-01-16T13:00:00Z") },
+				MATURE_SUM,
+				given,
+			),
+		],
+		[
+			"a sum, every window passed",
+			experimentQuery({ ...matured, now: new Date("2020-02-01T00:00:00Z") }, MATURE_SUM, given),
+		],
+	];
+}
+
+describe("conversion windows, as Basin SQL takes them", () => {
+	for (const [name, plan] of maturityPlans({ project: "test", dialect: "r2sql" })) {
+		it(name, () => {
+			expect(checkDialect(plan.sql)).toEqual([]);
+			expect(unkept(plan)).toEqual([]);
+		});
+	}
+
+	it("reads no `now` where every window has passed, so the answer caches as before", () => {
+		const given = { project: "test", dialect: "r2sql" } as const;
+		const passed = (scope: Partial<ExperimentScope>, metric: ExperimentMetric) =>
+			experimentQuery({ ...MATURE_SCOPE, matured: true, ...scope }, metric, given).sql;
+		// The latest exposure's two days end on the 17th.
+		expect(passed({ now: new Date("2020-01-17T05:00:00Z") }, MATURE_SUM)).not.toContain(
+			"2020-01-17 05:00:00",
+		);
+		expect(passed({ now: new Date("2020-01-16T23:59:59Z") }, MATURE_SUM)).toContain(
+			"2020-01-16 23:59:59",
+		);
+		// A retention's start can come its conversion window after the end: two days, then two more.
+		expect(passed({ now: new Date("2020-01-18T06:00:00Z") }, RETAINED_FROM_SIGNUP)).toContain(
+			"2020-01-18 06:00:00",
+		);
+		expect(passed({ now: new Date("2020-01-19T06:00:00Z") }, RETAINED_FROM_SIGNUP)).not.toContain(
+			"2020-01-19 06:00:00",
+		);
+		// A metric without a window reads no maturity at all.
+		const plain = experimentQuery(MATURE_SCOPE, { ...MATURE_SUM, window_s: 0 }, given).sql;
+		expect(plain).not.toContain("pending");
+	});
+});
+
+for (const [label, events] of [
+	["", MATURE_EVENTS],
+	[", every event past the cap", inflated(MATURE_EVENTS, "stored")],
+] as const) {
+	describe.skipIf(!hasDuckDb() || !hasUv())(`conversion windows${label}, in both engines`, () => {
+		const { engine, done } = madeEngine(events, []);
+		afterAll(done);
+		const tables = madeFusionTables(events, []);
+		const local = { project: "test", catalog: LOCAL_CATALOG } as const;
+		const duckPlans = maturityPlans({ ...local, dialect: "duckdb" });
+		const fusionPlans = maturityPlans({ ...local, dialect: "r2sql" });
+		/** Each variant's `[num_users, pending_users, total_sum]`, the same in both engines. */
+		const answer = async (name: string) => {
+			const i = duckPlans.findIndex(([one]) => one === name);
+			const duck = (await engine.run((duckPlans[i] as [string, QueryPlan])[1])).rows as Array<
+				Record<string, unknown>
+			>;
+			const fusion = datafusionWith((fusionPlans[i] as [string, QueryPlan])[1].sql, tables);
+			expect(comparable(fusion)).toEqual(comparable(duck));
+			return Object.fromEntries(
+				duck.map((row) => [
+					String(row.variant),
+					[Number(row.num_users), Number(row.pending_users), Number(row.total_sum)],
+				]),
+			);
+		};
+
+		it("reads a mean's outcomes over each one's window, after the end too, and counts the maturing apart", async () => {
+			// c2's 5 and t2's 20 came after the end, within their windows; t1's 7 after its own; x1 none.
+			expect(await answer("a sum")).toEqual({ control: [3, 1, 15], test: [2, 1, 20] });
+			// Only the matured: c1 and c3, t1; c2 and t2 maturing, none of their outcomes.
+			expect(await answer("a sum, matured")).toEqual({ control: [2, 1, 10], test: [1, 1, 0] });
+			expect(await answer("CUPED, matured")).toEqual({ control: [2, 1, 10], test: [1, 1, 0] });
+		});
+
+		it("reads a ratio's two sides over the same windows, and the maturing apart", async () => {
+			expect(await answer("a ratio")).toEqual({ control: [3, 1, 15], test: [2, 1, 20] });
+			expect(await answer("a ratio, matured")).toEqual({ control: [2, 1, 10], test: [1, 1, 0] });
+		});
+
+		it("reads a funnel within each one's window, matured from the exposure", async () => {
+			// c1 and c2 signed up and bought within two days; t2 too, after the end; t1 bought too late.
+			expect(await answer("a funnel")).toEqual({ control: [3, 1, 2], test: [2, 1, 1] });
+			expect(await answer("a funnel, matured")).toEqual({ control: [2, 1, 1], test: [1, 1, 0] });
+		});
+
+		it("matures a retention from its start: the exposure, or its start event", async () => {
+			expect(await answer("retention from the exposure")).toEqual({
+				control: [3, 1, 2],
+				test: [2, 1, 1],
+			});
+			expect(await answer("retention from the exposure, matured")).toEqual({
+				control: [2, 1, 1],
+				test: [1, 1, 0],
+			});
+			// c3's exposure's two days have passed, but not its signup's.
+			expect(await answer("retention from a signup")).toEqual({
+				control: [3, 2, 2],
+				test: [2, 1, 1],
+			});
+			expect(await answer("retention from a signup, matured")).toEqual({
+				control: [1, 2, 1],
+				test: [1, 1, 0],
+			});
+		});
+
+		it("counts one matured at the instant their window ends, as PostHog's gate does", async () => {
+			expect(await answer("a sum, as c2's window ends")).toEqual({
+				control: [3, 0, 15],
+				test: [2, 1, 20],
+			});
+		});
+
+		it("counts no one maturing once every window has passed", async () => {
+			expect(await answer("a sum, every window passed")).toEqual({
+				control: [3, 0, 15],
+				test: [2, 0, 20],
+			});
+		});
+
+		for (const [i, [name, plan]] of duckPlans.entries()) {
+			it(`${name}, the same in both`, async () => {
+				const duck = comparable((await engine.run(plan)).rows);
+				const fusion = comparable(
+					datafusionWith((fusionPlans[i] as [string, QueryPlan])[1].sql, tables),
+				);
+				expect(duck.length, "rows").toBeGreaterThan(0);
+				expect(fusion).toEqual(duck);
+			});
+		}
+	});
+}
