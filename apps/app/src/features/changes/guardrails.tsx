@@ -1,12 +1,15 @@
 /**
- * What guards a flag's or an experiment's widening, and how its last check
- * stood (API.md §5.45): the experiment's secondary metrics, exceptions per
- * exposed person, and insight alerts named for it, each judged as each
- * widening is watched; what they can't see, said plainly; and whether this
- * deployment checks them at all. A person who may change the object sets
- * its own: exceptions on or off, whose widenings are watched, and alerts by
- * id. Taking a guardrail away is a person's with full access, as the
- * project's agent policy holds anyone else to adding.
+ * What guards a flag's widening or an experiment's whole run, and how its
+ * last check stood (API.md §5.45): exceptions per exposed person, an
+ * experiment's primary metric against its margin, page speed where its pages
+ * send web vitals, the metrics it names, its split, and insight alerts named
+ * for it; the variants its guardrails cut, each restorable by a person; what
+ * they can't see, said plainly; and whether this deployment checks them at
+ * all. A person who may change the object sets its own: exceptions on or
+ * off, whose widenings are watched, alerts by id, and an experiment's primary
+ * guardrail, its margin and what its last variant's breach does. Taking a
+ * guardrail away is a person's with full access, as the project's agent
+ * policy holds anyone else to adding.
  */
 
 import { Badge } from "@cloudflare/kumo/components/badge";
@@ -48,7 +51,29 @@ interface Verdict {
 	verdict: string;
 	detail: string;
 	warning?: string;
+	/** A breach a person overrode: said, never acted on again. */
+	acknowledged?: boolean;
 }
+
+/** A variant an experiment's guardrails cut, as its watch keeps it. */
+interface Cut {
+	variant: string;
+	at: string;
+	restored_at: string | null;
+	breaches: Verdict[];
+}
+
+/** What a rollback did, in words. */
+const ACTION: Record<string, string> = {
+	paused: "Paused",
+	turned_off: "Turned off",
+	restored: "Rolled back",
+	already_narrowed: "Found narrowed already",
+	cut: "Cut",
+	ended: "Ended, its control shipped",
+};
+
+const percent = (share: number) => `${Number((share * 100).toPrecision(3))}%`;
 
 /** A setting as the form offers it: the project's, or this object's own. */
 type Choice = "project" | "on" | "off";
@@ -86,6 +111,8 @@ export function GuardrailsPanel<K extends QueryKey>({
 		effective.watches.limited && "agents and anyone without full access",
 		effective.watches.full_access && "people with full access",
 	].filter(Boolean);
+	const experiment = guardrails.data.scope === "Experiment";
+	const run = experiment && effective.whole_run === true;
 	return (
 		<Stack gap="m">
 			{!checks_run && (
@@ -100,14 +127,46 @@ export function GuardrailsPanel<K extends QueryKey>({
 			))}
 			<Facts
 				facts={[
-					{
-						label: "Watches widenings by",
-						value: watched.length ? watched.join(", and ") : "Nobody: off",
-					},
+					run
+						? {
+								label: "Watches",
+								value: "Its whole run: every test variant against its control, whoever launched it",
+							}
+						: {
+								label: "Watches widenings by",
+								value: watched.length ? watched.join(", and ") : "Nobody: off",
+							},
 					{
 						label: "Exceptions per person",
 						value: effective.exceptions ? "Guarded" : "Not guarded",
 					},
+					...(experiment
+						? [
+								{
+									label: "Primary metric",
+									value: effective.primary
+										? `${effective.primary.name}: cut once surely ${percent(effective.primary.margin)} worse`
+										: "Not guarded",
+								},
+								{
+									label: "Page speed",
+									value: effective.page_speed
+										? "Guarded (largest contentful paint)"
+										: "Not guarded: the project's pages send no web vitals",
+								},
+								{
+									label: "Split",
+									value: effective.srm ? "A mismatch pauses it" : "Not checked",
+								},
+								{
+									label: "Last variant's breach",
+									value:
+										effective.ab_action === "rollback"
+											? "Ends it, its control shipped"
+											: "Pauses it",
+								},
+							]
+						: []),
 					{
 						label: "Metrics",
 						value: effective.metrics.length
@@ -121,16 +180,29 @@ export function GuardrailsPanel<K extends QueryKey>({
 				]}
 			/>
 			{watch ? (
-				<Watch watch={watch} />
+				<Watch
+					watch={watch}
+					restore={
+						experiment && mayChange(scope)
+							? async (variant) => {
+									const answer = await set({ restore: [variant] });
+									if (!(answer && typeof answer === "object" && "approval_required" in answer))
+										await onChanged();
+									return answer;
+								}
+							: undefined
+					}
+				/>
 			) : (
 				<Text variant="small" tone="muted">
-					No widening watched yet.
+					{experiment ? "Not watched yet." : "No widening watched yet."}
 				</Text>
 			)}
 			{mayChange(scope) &&
 				(editing ? (
 					<SetGuardrails
 						config={config}
+						experiment={experiment}
 						set={set}
 						onDone={async () => {
 							setEditing(false);
@@ -148,13 +220,25 @@ export function GuardrailsPanel<K extends QueryKey>({
 	);
 }
 
-/** The latest widening's watch: its status, its last check's verdicts, and its rollback. */
-function Watch({ watch }: { watch: Guardrails["watch"] & object }) {
+/** The latest watch: its status, its last check's verdicts, its rollback, and the variants it cut. */
+function Watch({
+	watch,
+	restore,
+}: {
+	watch: Guardrails["watch"] & object;
+	/** Restores a cut variant, where the person may change it: a limited one's is asked of another. */
+	restore?: ((variant: string) => Promise<unknown>) | undefined;
+}) {
 	const shown = WATCH[watch.status] ?? { label: watch.status, variant: "secondary" as const };
 	const last = (watch as { last_check?: { at: string; guardrails: Verdict[] } | null }).last_check;
-	const rollback = (watch as { rollback?: { at: string; breach: Verdict } | null }).rollback;
+	const rollback = (
+		watch as {
+			rollback?: { at: string; action: string; breach: Verdict; variants?: string[] } | null;
+		}
+	).rollback;
 	const next = (watch as { next_check_at?: string | null }).next_check_at;
 	const reason = (watch as { reason?: string | null }).reason;
+	const cuts = ((watch as { cuts?: Cut[] }).cuts ?? []).filter((cut) => cut.restored_at === null);
 	return (
 		<Stack gap="xs">
 			<Row gap="xs" alignItems="center" flexWrap>
@@ -178,9 +262,20 @@ function Watch({ watch }: { watch: Guardrails["watch"] & object }) {
 			{rollback && (
 				<Banner
 					variant="error"
-					title={`Rolled back ${formatAgo(rollback.at)}: ${rollback.breach.name}`}
+					title={`${
+						rollback.action === "cut"
+							? `Cut ${(rollback.variants ?? []).join(", ")}`
+							: (ACTION[rollback.action] ?? "Rolled back")
+					} ${formatAgo(rollback.at)}: ${rollback.breach.name}`}
 					description={rollback.breach.detail}
 				/>
+			)}
+			{cuts.length > 0 && (
+				<Stack as="ul" gap="xs">
+					{cuts.map((cut) => (
+						<CutVariant key={cut.variant} cut={cut} restore={restore} />
+					))}
+				</Stack>
 			)}
 			{last && (
 				<Stack as="ul" gap="xs">
@@ -188,6 +283,7 @@ function Watch({ watch }: { watch: Guardrails["watch"] & object }) {
 						<Stack as="li" key={`${one.name}-${one.verdict}`} gap="2xs">
 							<Text variant="small">
 								<Text weight="medium">{one.name}</Text>: {VERDICT[one.verdict] ?? one.verdict}
+								{one.acknowledged ? ", overridden by a person" : ""}
 							</Text>
 							<Text variant="small" tone="muted" wrap="pretty">
 								{one.detail}
@@ -201,6 +297,44 @@ function Watch({ watch }: { watch: Guardrails["watch"] & object }) {
 					))}
 				</Stack>
 			)}
+		</Stack>
+	);
+}
+
+/** A variant its guardrails cut: when and why, and, for a person who may, its restore. */
+function CutVariant({
+	cut,
+	restore,
+}: {
+	cut: Cut;
+	restore?: ((variant: string) => Promise<unknown>) | undefined;
+}) {
+	const restoring = useMutation({ mutationFn: () => (restore ?? (async () => null))(cut.variant) });
+	return (
+		<Stack as="li" gap="2xs">
+			<Row gap="xs" alignItems="center" flexWrap>
+				<Badge variant="error">Cut</Badge>
+				<Text variant="small">
+					<Text weight="medium">{cut.variant}</Text>,{" "}
+					<time dateTime={cut.at}>{formatAgo(cut.at)}</time>: its share is shown the control
+				</Text>
+				{restore && (
+					<Button
+						size="sm"
+						variant="secondary"
+						loading={restoring.isPending}
+						onClick={() => restoring.mutate()}
+					>
+						Restore {cut.variant}
+					</Button>
+				)}
+			</Row>
+			{cut.breaches.map((breach) => (
+				<Text key={breach.name} variant="small" tone="muted" wrap="pretty">
+					{breach.detail}
+				</Text>
+			))}
+			<Outcome data={restoring.data} error={restoring.error} />
 		</Stack>
 	);
 }
@@ -242,16 +376,28 @@ function ChoiceSelect({
 /** Its own guardrails, each sent replacing its own. */
 function SetGuardrails({
 	config,
+	experiment,
 	set,
 	onDone,
 }: {
 	config: Guardrails["config"];
+	experiment: boolean;
 	set: (change: GuardrailsSet) => Promise<unknown>;
 	onDone: () => Promise<unknown>;
 }) {
 	const [enabled, setEnabled] = useState(choiceOf(config.enabled));
 	const [exceptions, setExceptions] = useState(choiceOf(config.exceptions));
 	const [alerts, setAlerts] = useState(config.alerts.join(", "));
+	const [primary, setPrimary] = useState(choiceOf(config.primary ?? null));
+	const [margin, setMargin] = useState(
+		config.primary_margin === null || config.primary_margin === undefined
+			? ""
+			: String(Number((config.primary_margin * 100).toPrecision(3))),
+	);
+	const [abAction, setAbAction] = useState<"project" | "pause" | "rollback">(
+		config.ab_action ?? "project",
+	);
+	const marginShare = margin.trim() === "" ? null : Number(margin) / 100;
 	const save = useMutation({
 		mutationFn: () =>
 			set({
@@ -261,6 +407,14 @@ function SetGuardrails({
 					.split(",")
 					.map((one) => one.trim())
 					.filter(Boolean),
+				...(experiment
+					? {
+							primary: valueOfChoice(primary),
+							primary_margin:
+								marginShare === null || !Number.isFinite(marginShare) ? null : marginShare,
+							ab_action: abAction === "project" ? null : abAction,
+						}
+					: {}),
 			}),
 		onSuccess: async (answer) => {
 			if (!(answer && typeof answer === "object" && "approval_required" in answer)) await onDone();
@@ -272,6 +426,36 @@ function SetGuardrails({
 				<ChoiceSelect label="Watch every widening" value={enabled} onChange={setEnabled} />
 				<ChoiceSelect label="Exceptions per person" value={exceptions} onChange={setExceptions} />
 			</Row>
+			{experiment && (
+				<Row gap="s" flexWrap alignItems="end">
+					<ChoiceSelect label="Primary metric guards it" value={primary} onChange={setPrimary} />
+					<Input
+						label="Its margin, %"
+						description="Cut a variant once surely this much worse. Empty: the project's."
+						size="sm"
+						inputMode="decimal"
+						value={margin}
+						onChange={(event) => setMargin(event.target.value)}
+					/>
+					<Select
+						label="Last variant's breach"
+						size="sm"
+						value={abAction}
+						onValueChange={(next) => {
+							if (next === "project" || next === "pause" || next === "rollback") setAbAction(next);
+						}}
+						items={[
+							{ value: "project", label: "As the project says" },
+							{ value: "pause", label: "Pause it" },
+							{ value: "rollback", label: "End it, control shipped" },
+						]}
+					>
+						<Select.Option value="project">As the project says</Select.Option>
+						<Select.Option value="pause">Pause it</Select.Option>
+						<Select.Option value="rollback">End it, control shipped</Select.Option>
+					</Select>
+				</Row>
+			)}
 			<Input
 				label="Insight alerts, by id"
 				description="Comma-separated. A firing alert since a widening began rolls it back."
