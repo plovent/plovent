@@ -125,6 +125,34 @@ uncounted.
 
   A page that imports `@plovent/browser` itself needs it as a dependency of
   its own: `pnpm add @plovent/browser`.
+- **Variants on the server:** the middleware gives a page rendered on demand
+  the request's snapshot, the flags its head is written with, as
+  `Astro.locals.plovent` (typed by `@plovent/astro/client`). It is had the
+  first time the page asks, so a page that reads no flag waits for nothing;
+  a prerendered page has none, and every flag gives it no variant.
+
+  ```astro
+  ---
+  import Exposure from "@plovent/astro/components/Exposure.astro";
+  import Hero from "../components/Hero.tsx";
+
+  export const prerender = false;
+  const { variant } = await Astro.locals.plovent.variant("hero-test");
+  ---
+  {variant === "bold" ? <h1>Ship faster</h1> : <h1>Ship</h1>}
+  <Exposure flag="hero-test" />
+  <Hero client:load bootstrap={await Astro.locals.plovent.snapshot()} />
+  ```
+
+  `variant(key)` gives `{ variant, payload }` as `@plovent/vite/react`'s
+  `useVariant` does, and reports nothing: `<Exposure flag>` reports the
+  visitor's exposure in the browser once the page is shown, where the
+  snapshot decided the flag, and never for a bot shown the control, an
+  automated browser or a preview. A React island hands the snapshot to
+  `<PloventProvider bootstrap>` from `@plovent/vite/react`, whose
+  `<Experiment>` reports its own; its props are the page's, so it hydrates
+  with what the server rendered. `plovent types` and the `literal-flag-key`
+  lint are the Vite plugin's (its README).
 
 ## Consent and privacy
 

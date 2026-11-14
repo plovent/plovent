@@ -20,6 +20,13 @@
  * `virtual:plovent/server`, which `@plovent/vite`'s plugin serves, and does
  * nothing where that is null.
  *
+ * The request's snapshot, the visitor's flags as the page's head has them,
+ * goes to the render in its context (`serverContext.plovent`), had the first
+ * time something asks: `ploventContext` from `@plovent/vite/react`, in the
+ * root route's `beforeLoad`, puts it in the router's context, which
+ * dehydrates it with the page, for `<PloventProvider>`, `useVariant`,
+ * `<Experiment>` and loaders' `getVariant`.
+ *
  * The bootstrap is an inline script. Where the page's Content-Security-Policy
  * is set by a middleware outside this one, as a nonce's usually is, that
  * middleware passes the nonce on as `next({ context: { nonce } })`, and the
@@ -34,6 +41,10 @@
 import { handle } from "@plovent/worker";
 import * as start from "@tanstack/react-start/server";
 import config from "virtual:plovent/server";
+import { pageSnapshot } from "./snapshot.ts";
+import type { PloventRequestContext } from "./variants.ts";
+
+export type { PloventRequestContext } from "./variants.ts";
 
 /**
  * TanStack Start's `transferResponseBodyOwnership`, where this one has it.
@@ -51,7 +62,8 @@ const derive = ((): ((source: Response, derived: Response) => Response) | undefi
 
 /**
  * A request middleware's server function, for `createMiddleware().server()`:
- * `@plovent/worker`'s `handle` around the rest of the request.
+ * `@plovent/worker`'s `handle` around the rest of the request, and the
+ * request's snapshot in its context, as `plovent`.
  */
 export async function ploventRequest<Result extends { response: Response }>({
 	request,
@@ -59,18 +71,20 @@ export async function ploventRequest<Result extends { response: Response }>({
 	context,
 }: {
 	request: Request;
-	next: () => Promise<Result> | Result;
+	next: (options?: { context: { plovent: PloventRequestContext } }) => Promise<Result> | Result;
 	/** What middleware outside this one passed on: `nonce`, the page's CSP nonce, where it made one. */
 	context?: unknown;
 }): Promise<Result> {
 	if (!config) {
 		return next();
 	}
+	const options = config;
 	let result: Result | undefined;
 	const response = await handle(
 		request,
-		async () => {
-			result = await next();
+		async (page?: unknown) => {
+			const plovent = pageSnapshot(page, request, options);
+			result = await next({ context: { plovent } });
 			return result.response;
 		},
 		{ ...config, ...(derive ? { derive } : {}), nonce: nonceOf(context) },

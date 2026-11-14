@@ -19,6 +19,9 @@
     "url": "git+https://github.com/plovent/plovent.git",
     "directory": "packages/vite"
   },
+  "bin": {
+    "plovent": "./src/bin.ts"
+  },
   "files": [
     "dist",
     "client.d.ts",
@@ -41,6 +44,21 @@
       "types": "./dist/react.d.ts",
       "default": "./src/react.ts"
     },
+    "./variants": {
+      "@plovent/source": "./src/variants.ts",
+      "types": "./dist/variants.d.ts",
+      "default": "./src/variants.ts"
+    },
+    "./snapshot": {
+      "@plovent/source": "./src/snapshot.ts",
+      "types": "./dist/snapshot.d.ts",
+      "default": "./src/snapshot.ts"
+    },
+    "./lint": {
+      "@plovent/source": "./src/lint.ts",
+      "types": "./dist/lint.d.ts",
+      "default": "./src/lint.ts"
+    },
     "./client": {
       "types": "./client.d.ts"
     },
@@ -51,6 +69,9 @@
     }
   },
   "publishConfig": {
+    "bin": {
+      "plovent": "./dist/bin.js"
+    },
     "main": "./dist/index.js",
     "types": "./dist/index.d.ts",
     "exports": {
@@ -61,6 +82,18 @@
       "./react": {
         "types": "./dist/react.d.ts",
         "default": "./dist/react.js"
+      },
+      "./variants": {
+        "types": "./dist/variants.d.ts",
+        "default": "./dist/variants.js"
+      },
+      "./snapshot": {
+        "types": "./dist/snapshot.d.ts",
+        "default": "./dist/snapshot.js"
+      },
+      "./lint": {
+        "types": "./dist/lint.d.ts",
+        "default": "./dist/lint.js"
       },
       "./client": {
         "types": "./client.d.ts"
@@ -95,6 +128,7 @@
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
     "@vitejs/plugin-react": "catalog:",
+    "jsdom": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
     "vite": "catalog:",

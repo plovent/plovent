@@ -274,6 +274,113 @@ The span API (`tracing.getActiveSpan()` from `cloudflare:workers`) is in
 workerd since 2026-09-04, announced on 2026-09-25; on an older runtime nothing
 is set, and the rest still runs. The middleware never fails a request.
 
+## Flags and experiments in React
+
+`@plovent/vite/react` reads a flag's variant from one snapshot: what the
+site's server evaluated for the request, the value `@plovent/worker` writes
+into the page's head as `window.__PLOVENT_BOOTSTRAP__`. The server renders
+with it, the browser hydrates with the same, and nothing is evaluated again
+on the way, so a variant rendered on the server is the one that hydrates:
+no flicker and no hydration mismatch.
+
+```tsx
+// src/routes/__root.tsx, with `ploventRequest` in src/start.ts (above)
+import { PloventProvider, ploventContext } from "@plovent/vite/react";
+
+export const Route = createRootRoute({ beforeLoad: ploventContext, component: Root });
+
+function Root() {
+	const { plovent } = Route.useRouteContext();
+	return (
+		<html lang="en">
+			<head>
+				<HeadContent />
+			</head>
+			<body>
+				<PloventProvider bootstrap={plovent}>
+					<Outlet />
+				</PloventProvider>
+				<Scripts />
+			</body>
+		</html>
+	);
+}
+```
+
+```tsx
+import { Experiment, getVariant, useVariant } from "@plovent/vite/react";
+
+const { variant, payload } = useVariant("pricing-test"); // at once, on the server and in the browser
+
+<Experiment
+	flag="hero-test"
+	variants={{ control: <Hero />, bold: <BoldHero /> }}
+	visible // optional: report once it is on screen, for an experiment below the fold
+/>;
+
+export const Route = createFileRoute("/pricing")({
+	loader: (ctx) => ({ plan: getVariant(ctx, "pricing-test").variant }),
+});
+```
+
+- **The snapshot** reaches the render through the request's context:
+  `ploventRequest` puts it there (`serverContext.plovent`), had the first
+  time something asks, so a page that renders no variant waits for nothing;
+  `ploventContext`, the root route's `beforeLoad`, puts it in the router's
+  context, which TanStack Start dehydrates with the page and the browser
+  hydrates without running `beforeLoad` again. At a navigation in the
+  browser `ploventContext` runs again and gives the browser's flags as they
+  are then: a refresh behind the page applies from the next page on, never
+  under one already shown.
+- **`variant`** is the experiment's variant key where an experiment split
+  the visitor (its control, for a bot), else the flag's value where it is a
+  string or a boolean, else `true`, the value then being `payload`. It is
+  undefined where the snapshot has no value for the flag (a first visit the
+  server could not decide, a flag left to the browser), and the page shows
+  its default: `<Experiment>`'s `fallback`, else its `control` branch, else
+  `false`'s.
+- **Exposure.** `useVariant` and `getVariant` report nothing. `<Experiment>`
+  reports `$feature_flag_called` once its branch is mounted in the browser,
+  or seen with `visible` (an `IntersectionObserver`, loaded as a chunk of its
+  own; the branch is wrapped in a `display: contents` element so its
+  elements can be watched). Through the browser's flags, which report each
+  flag and value once a visitor, with the deployment's reason and
+  experiment, where they hold the value shown; else as the snapshot has it,
+  so what is counted is what was shown. Never for a branch the snapshot did
+  not decide, a bot shown the control (`bot_control`), an automated browser
+  (`navigator.webdriver`), a page prerendered by Speculation Rules until it
+  is shown, or a preview (`preview` on the provider, or a
+  `__plovent_preview` link). A router's preload renders nothing, so it
+  reports nothing either.
+- **Astro**: `Astro.locals.plovent` (`@plovent/astro`) gives the snapshot to
+  an island: `<Island client:load bootstrap={await
+  Astro.locals.plovent.snapshot()} />`, with the island's content inside
+  `<PloventProvider bootstrap={bootstrap}>`.
+
+**Types.** `plovent types`, this package's command, writes the project's
+flags and the variants each can give (`GET /v0/flags`, with a token holding
+`feature_flag:read`: `PLOVENT_FLAGS_TOKEN`, else `PLOVENT_API_TOKEN`, and
+`PLOVENT_HOST`, from the environment or `.env`) into
+`src/plovent-flags.d.ts`, which the site's tsconfig includes with its
+sources. From then on a key that is not a flag, or a branch that is not one
+of its variants, fails the type check. `--out` names another file;
+`--check` writes nothing and fails where the file is not current, for CI.
+
+```sh
+pnpm exec plovent types
+```
+
+**Literal keys.** A flag's key is a string literal where it is read, so
+that the code-reference manifest names every flag a site reads from its
+source. The type checker refuses a key typed `string`, a template and a
+union of keys; `@plovent/vite/lint`, an oxlint and ESLint plugin, refuses a
+key held in a constant:
+
+```jsonc
+// .oxlintrc.json
+{ "jsPlugins": ["@plovent/vite/lint"], "rules": { "plovent/literal-flag-key": "error" } }
+```
+
 ## Consent and privacy
 
 Plovent handles consent for the site, by default (`capture.consent:
@@ -463,8 +570,16 @@ an unchanged chunk is one set across releases.
 - `virtual:plovent/privacy` — `privacyNotice(format?)`, the deployment's
   notice for the project (`json` by default, `html` or `markdown`), on a
   server or in a browser; `noticeHtml(notice)`; and `privacyUrl`.
-- `@plovent/vite/react` — `ConsentBanner`, `PrivacyChoices` and
-  `PrivacyNotice`, above.
+- `@plovent/vite/react` — `PloventProvider`, `useVariant`, `Experiment`,
+  `getVariant` and `ploventContext`; `ConsentBanner`, `PrivacyChoices` and
+  `PrivacyNotice`; above.
+- `@plovent/vite/variants` — the same reads without React: `getVariant`,
+  `variantOf`, `recordOf`, `exposeVariant`, and the types (`PloventFlags`,
+  which `plovent types` fills in, `FlagKey`, `VariantOf`, `LiteralKey`).
+- `@plovent/vite/snapshot` — `pageSnapshot` and `snapshotOf`, a request's
+  snapshot for the site's own server, which `ploventRequest` and
+  `@plovent/astro`'s middleware use.
+- `@plovent/vite/lint` — the lint plugin, `literal-flag-key`.
 - `@plovent/vite/tanstack-start` — `ploventRequest`, the request middleware
   above, which reads `virtual:plovent/server`.
 
@@ -523,7 +638,12 @@ does autocapture's, heatmaps' and dead clicks' work, each in a chunk of its
 own that nothing imports statically. The TanStack Start site runs
 `ploventRequest`, and its built Worker is started in workerd (wrangler's
 `unstable_startWorker`): a returning visitor's page comes with their flags,
-a first visit's as it is, and each with its Ray ID. The sites build against
+rendered with them by `useVariant`, a loader's `getVariant` and an
+`<Experiment>`, a first visit's as it is with the defaults, and each with
+its Ray ID. `src/react.test.ts` renders an experiment on the server and
+hydrates it in jsdom with no mismatch, whatever the browser's flags say by
+then, and checks its exposure; `src/flag-types.test.ts` type-checks a site
+against `plovent types`' file. The sites build against
 `@plovent/browser`'s `dist/`, rebuilt first whenever its source is newer.
 
 In the repository, this package, `@plovent/astro` and `@plovent/worker` run

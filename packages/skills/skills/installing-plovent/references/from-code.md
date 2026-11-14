@@ -31,32 +31,66 @@ client?.getExtension(ErrorsExtension)?.captureException(error, { step: "import" 
 
 A read reports the visitor's exposure, `$feature_flag_called`, which an
 experiment counts: read a flag where what it decides is shown, not ahead.
-Uncaught errors and rejections are captured with no code. A page rendered
-on the server has no client there, so React reads flags after hydration,
-in an effect:
+Uncaught errors and rejections are captured with no code.
 
-```ts
-import { type FeatureFlagResult, FeatureFlagsExtension } from "@plovent/browser/flags";
-import { useEffect, useState } from "react";
-import { plovent } from "virtual:plovent/client";
+In React, read flags from the page's snapshot with `@plovent/vite/react`,
+not the client: the server renders with the visitor's flags and the browser
+hydrates with the same, so nothing flickers and nothing mismatches. In
+TanStack Start, with `ploventRequest` in `src/start.ts`:
 
-export function useFlag(key: string): FeatureFlagResult | undefined {
-	const [flag, setFlag] = useState<FeatureFlagResult>();
-	useEffect(() => {
-		let live = true;
-		let subscription: { dispose(): void } | undefined;
-		void plovent?.then((client) => {
-			const flags = client.getExtension(FeatureFlagsExtension);
-			if (live) subscription = flags?.onFeatureFlags(() => setFlag(flags.getFeatureFlag(key)));
-		});
-		return () => {
-			live = false;
-			subscription?.dispose();
-		};
-	}, [key]);
-	return flag;
+```tsx
+// src/routes/__root.tsx
+import { PloventProvider, ploventContext } from "@plovent/vite/react";
+
+export const Route = createRootRoute({ beforeLoad: ploventContext, component: Root });
+
+function Root() {
+	const { plovent } = Route.useRouteContext();
+	return (
+		<html lang="en">
+			<head>
+				<HeadContent />
+			</head>
+			<body>
+				<PloventProvider bootstrap={plovent}>
+					<Outlet />
+				</PloventProvider>
+				<Scripts />
+			</body>
+		</html>
+	);
 }
 ```
+
+```tsx
+import { Experiment, getVariant, useVariant } from "@plovent/vite/react";
+
+export const Route = createFileRoute("/")({
+	loader: (ctx) => ({ plan: getVariant(ctx, "pricing-test").variant }),
+	component: Home,
+});
+
+function Home() {
+	const { variant, payload } = useVariant("new-pricing"); // reports nothing
+	return <Experiment flag="signup-cta-test" variants={{ control: <SignUp />, test: <StartFree /> }} />;
+}
+```
+
+`<Experiment>` renders the visitor's branch and reports the exposure once
+it is shown (`visible` for once it is seen); a flag the snapshot has no
+value for shows the `control` branch, or `fallback`, and reports nothing.
+Write each key as a string literal. `pnpm exec plovent types` writes the
+project's flags and variants into `src/plovent-flags.d.ts` (with
+`PLOVENT_HOST` and a `feature_flag:read` token in `PLOVENT_FLAGS_TOKEN`), so
+a wrong key or branch fails the type check; `"jsPlugins":
+["@plovent/vite/lint"]` with `"plovent/literal-flag-key": "error"` in
+`.oxlintrc.json` refuses a key held in a variable.
+
+In an Astro page rendered on demand, `await
+Astro.locals.plovent.variant("hero-test")` gives the same, and
+`<Exposure flag="hero-test" />` (`@plovent/astro/components/Exposure.astro`)
+reports it where it is shown; a React island takes `await
+Astro.locals.plovent.snapshot()` as a prop for its `<PloventProvider>`.
 
 In Astro, a page's `<script>` imports `virtual:plovent/client` the same way.
 

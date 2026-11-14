@@ -34,6 +34,7 @@ import {
 	ensureBrowserBuilt,
 	filesUnder,
 	PLUGIN_ENTRY,
+	REACT_ENTRY,
 	removeProject,
 	TANSTACK_START_ENTRY,
 	runNode,
@@ -45,6 +46,9 @@ const VITE = join(VITE_PACKAGE, "node_modules", "vite", "bin", "vite.js");
 const NODE_MODULES = join(VITE_PACKAGE, "node_modules");
 const PROJECT_TOKEN = "phc_fixture_public_token";
 const BUILD_TIMEOUT = 180_000;
+/** A person's browser, as its user agent says. */
+const BROWSER =
+	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 
 const EXPLODE = `export function explode(reason: string): never {
 	throw new Error(\`plovent-fixture-boom: \${reason}\`);
@@ -82,31 +86,53 @@ import { routeTree } from "./routeTree.gen";
 export const getRouter = () => createRouter({ routeTree });
 `,
 		"src/routes/__root.tsx": `import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
+import { PloventProvider, ploventContext } from ${JSON.stringify(REACT_ENTRY)};
 
 export const Route = createRootRoute({
 	head: () => ({ meta: [{ charSet: "utf-8" }, { title: "Fixture" }] }),
-	component: () => (
+	beforeLoad: ploventContext,
+	component: Root,
+});
+
+function Root() {
+	const { plovent } = Route.useRouteContext();
+	return (
 		<html lang="en">
 			<head>
 				<HeadContent />
 			</head>
 			<body>
-				<Outlet />
+				<PloventProvider bootstrap={plovent}>
+					<Outlet />
+				</PloventProvider>
 				<Scripts />
 			</body>
 		</html>
-	),
-});
+	);
+}
 `,
 		"src/routes/index.tsx": `import { createFileRoute } from "@tanstack/react-router";
 import { release } from "virtual:plovent/release";
+import { Experiment, getVariant, useVariant } from ${JSON.stringify(REACT_ENTRY)};
 import { explode } from "../explode";
 
-export const Route = createFileRoute("/")({ component: Home });
+export const Route = createFileRoute("/")({
+	loader: (ctx) => ({ loaded: String(getVariant(ctx, "new-checkout").variant ?? "default") }),
+	component: Home,
+});
 
 function Home() {
+	const { variant } = useVariant("new-checkout");
+	const { loaded } = Route.useLoaderData();
 	return (
 		<main>
+			<p id="variant">{String(variant ?? "default")}</p>
+			<p id="loaded">{loaded}</p>
+			<Experiment
+				flag="new-checkout"
+				variants={{ "one-page-for-visitor-7": <p id="branch">one page</p> }}
+				fallback={<p id="branch">two pages</p>}
+			/>
 			<p id="release">{release?.version}</p>
 			<p id="env-release">{import.meta.env.PLOVENT_RELEASE}</p>
 			<button type="button" onClick={() => explode("clicked")}>Boom</button>
@@ -384,20 +410,41 @@ describe("a TanStack Start site on Cloudflare", () => {
 					serializeIdentityCookie({ distinctId: "visitor-7", isIdentified: false }),
 				)}; __ph_opt_in_out_${PROJECT_TOKEN}=1`;
 				// As Cloudflare serves it: a Ray ID on every request, so the bootstrap's body is wrapped again.
+				// A person's browser: an HTTP library's user agent is a bot's, shown every experiment's
+				// control and asked no flags for.
 				const page = await worker.fetch("http://localhost/", {
-					headers: { accept: "text/html", cookie, "cf-ray": "8d3f2c1b7a9e1234-LHR" },
+					headers: {
+						accept: "text/html",
+						"user-agent": BROWSER,
+						cookie,
+						"cf-ray": "8d3f2c1b7a9e1234-LHR",
+					},
 				});
 				const html = await page.text();
+				console.log(
+					"DEBUG-HTML",
+					html.slice(html.indexOf("<body>"), html.indexOf("<body>") + 1500),
+				);
 				expect(page.status).toBe(200);
 				expect(html).toContain(
 					'<script>window.__PLOVENT_BOOTSTRAP__={"distinctId":"visitor-7","isIdentified":false,"response":{"flags":{"new-checkout"',
 				);
 				expect(html).toContain("one-page-for-visitor-7");
+				// Rendered on the server with the same flags, from the request's snapshot: by the hook,
+				// a loader and an experiment's branch, and dehydrated with the page for the browser.
+				expect(html).toContain('<p id="variant">one-page-for-visitor-7</p>');
+				expect(html).toContain('<p id="loaded">one-page-for-visitor-7</p>');
+				expect(html).toContain('<p id="branch">one page</p>');
+				expect(html.match(/one-page-for-visitor-7/gu)?.length).toBeGreaterThan(3);
 				expect(page.headers.get("server-timing")).toContain('cf-ray;desc="8d3f2c1b7a9e1234-LHR"');
 				// a first visit is rendered as it is
 				const first = await worker.fetch("http://localhost/", { headers: { accept: "text/html" } });
+				const firstHtml = await first.text();
 				// No one to bootstrap: at most what was decided of consent.
-				expect(await first.text()).not.toContain('"distinctId"');
+				expect(firstHtml).not.toContain('"distinctId"');
+				// and no variant: the page's default.
+				expect(firstHtml).toContain('<p id="variant">default</p>');
+				expect(firstHtml).toContain('<p id="branch">two pages</p>');
 				// and every response names its Ray ID, where Cloudflare gave the request one
 				const rayed = await worker.fetch("http://localhost/", {
 					headers: { accept: "text/html", "cf-ray": "8d3f2c1b7a9e1234-LHR" },

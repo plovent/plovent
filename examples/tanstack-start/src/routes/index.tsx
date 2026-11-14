@@ -1,23 +1,31 @@
+import { Experiment, useVariant } from "@plovent/vite/react";
 import { createFileRoute } from "@tanstack/react-router";
-import { capture, captureException, useFlag } from "../plovent";
+import { capture, captureException } from "../plovent";
 
 export const Route = createFileRoute("/")({ component: Home });
 
 function Home() {
-	// A boolean flag: the new pricing shows only where it is on.
-	const newPricing = useFlag("new-pricing");
-	// An experiment's flag: `variantKey` is the variant the visitor was split into.
-	const cta = useFlag("signup-cta-test");
+	// An experiment's variant as the page was rendered with it: the same on the server and in
+	// the browser, and nothing reported by reading it.
+	const cta = useVariant("signup-cta-test").variant ?? "control";
+	const signUp = (label: string) => (
+		<button type="button" onClick={() => capture("signed_up", { plan: "pro", cta })}>
+			{label}
+		</button>
+	);
 	return (
 		<main>
 			<h1>Plovent example</h1>
-			{newPricing?.enabled ? <p id="new-pricing">New pricing: $9 a month.</p> : null}
-			<button
-				type="button"
-				onClick={() => capture("signed_up", { plan: "pro", cta: cta?.variantKey ?? "control" })}
-			>
-				{cta?.variantKey === "test" ? "Start free" : "Sign up"}
-			</button>
+			{/* A boolean flag: the new pricing shows only where it is on. */}
+			<Experiment
+				flag="new-pricing"
+				variants={{ true: <p id="new-pricing">New pricing: $9 a month.</p> }}
+			/>
+			{/* An experiment: the visitor's branch, its exposure reported once it is shown. */}
+			<Experiment
+				flag="signup-cta-test"
+				variants={{ control: signUp("Sign up"), test: signUp("Start free") }}
+			/>
 			<button
 				type="button"
 				onClick={() => {

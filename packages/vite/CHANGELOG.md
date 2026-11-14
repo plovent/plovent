@@ -27,3 +27,11 @@ The first release.
   site's own in every mode: through the client, or with `capture: "beacon"`, the beacon.
 - **Replay's entry loads only where the project records sessions** (`@plovent/browser/on-demand`):
   about 4 KB gzipped less at page load for a project that records none.
+- **Flags and experiments in React, from one snapshot** (`@plovent/vite/react`): `PloventProvider`,
+  `useVariant`, `<Experiment>` and loaders' `getVariant` read the variant the server rendered with,
+  the same on the server and in the browser, so nothing flickers and nothing mismatches;
+  `ploventRequest` hands the render the request's snapshot and `ploventContext` puts it in the
+  router's context. `<Experiment>` reports the visitor's exposure once its branch is shown (or
+  seen, `visible`), never for a bot, an automated browser, a prerendered page until it is shown,
+  or a preview. `plovent types` writes the project's flags and variants as types, and
+  `@plovent/vite/lint`'s `literal-flag-key` refuses a key that is not a literal.

@@ -1,0 +1,46 @@
+---
+/**
+ * The visitor's exposure to a flag's variant, reported in the browser once
+ * the page is shown: placed where an on-demand page shows the variant it
+ * read with `Astro.locals.plovent.variant(flag)`, which is what an
+ * experiment counts. Nothing where the request's snapshot has no value for
+ * the flag (the page showed its default), on a prerendered page, for a bot
+ * shown the control, an automated browser, or a preview; each flag and
+ * variant once a page. A React island reports its own with `<Experiment>`.
+ */
+import { recordOf, variantOfRecord } from "@plovent/vite/variants";
+
+interface Props {
+	/** The flag, as a string literal. */
+	flag: string;
+}
+const { flag } = Astro.props;
+const locals = Astro.locals as { plovent?: { snapshot(): Promise<unknown> } };
+const record = recordOf(
+	(await locals.plovent?.snapshot()) as Parameters<typeof recordOf>[0],
+	flag,
+);
+const shown = variantOfRecord(record).variant !== undefined;
+---
+
+{shown && <plovent-exposure data-flag={flag} data-record={JSON.stringify(record)} hidden />}
+
+<script>
+	import { exposeVariant } from "@plovent/vite/variants";
+
+	class PloventExposure extends HTMLElement {
+		connectedCallback() {
+			const flag = this.dataset.flag;
+			const record = this.dataset.record;
+			if (!flag || !record) return;
+			try {
+				exposeVariant(flag, JSON.parse(record));
+			} catch {
+				// a record that is not one reports nothing
+			}
+		}
+	}
+	if (!customElements.get("plovent-exposure")) {
+		customElements.define("plovent-exposure", PloventExposure);
+	}
+</script>

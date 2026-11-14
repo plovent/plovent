@@ -38,6 +38,9 @@ const ASTRO = join(PACKAGE, "node_modules", "astro", "bin", "astro.mjs");
 const INTEGRATION = join(PACKAGE, "src", "index.ts");
 const PROJECT_TOKEN = "phc_fixture_astro_token";
 const BUILD_TIMEOUT = 180_000;
+/** A person's browser, as its user agent says. */
+const BROWSER =
+	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 
 function astroSite(integration = "plovent()"): Record<string, string> {
 	return {
@@ -81,8 +84,9 @@ const title = "Fixture";
 		"src/pages/live.astro": `---
 import { release } from "virtual:plovent/release";
 export const prerender = false;
+const { variant } = await Astro.locals.plovent.variant("new-checkout");
 ---
-<html lang="en"><head><title>Live</title></head><body><p id="release">{release?.version}</p></body></html>
+<html lang="en"><head><title>Live</title></head><body><p id="release">{release?.version}</p><p id="variant">{String(variant ?? "default")}</p></body></html>
 `,
 		"src/explode.ts": `export function explode(reason: string): never {
 	throw new Error(\`plovent-fixture-boom: \${reason}\`);
@@ -221,8 +225,15 @@ describe("an Astro site on Cloudflare", () => {
 				const cookie = `${identityCookieName(PROJECT_TOKEN)}=${encodeURIComponent(
 					serializeIdentityCookie({ distinctId: "visitor-9", isIdentified: true }),
 				)}; __ph_opt_in_out_${PROJECT_TOKEN}=1`;
+				// A person's browser: an HTTP library's user agent is a bot's, shown every experiment's
+				// control and asked no flags for.
 				const page = await worker.fetch("http://localhost/live", {
-					headers: { accept: "text/html", cookie, "cf-ray": "8d3f2c1b7a9e1234-LHR" },
+					headers: {
+						accept: "text/html",
+						"user-agent": BROWSER,
+						cookie,
+						"cf-ray": "8d3f2c1b7a9e1234-LHR",
+					},
 				});
 				const html = await page.text();
 				expect(page.status).toBe(200);
@@ -230,13 +241,18 @@ describe("an Astro site on Cloudflare", () => {
 					'<script>window.__PLOVENT_BOOTSTRAP__={"distinctId":"visitor-9","isIdentified":true,"response":{"flags":{"new-checkout"',
 				);
 				expect(html).toContain('<p id="release">');
+				// Rendered with the same flags, from `Astro.locals.plovent`.
+				expect(html).toContain('<p id="variant">one-page-for-visitor-9</p>');
 				expect(page.headers.get("server-timing")).toContain('cf-ray;desc="8d3f2c1b7a9e1234-LHR"');
 				// a first visit is rendered as it is
 				const first = await worker.fetch("http://localhost/live", {
 					headers: { accept: "text/html" },
 				});
+				const firstHtml = await first.text();
 				// No one to bootstrap: at most what was decided of consent.
-				expect(await first.text()).not.toContain('"distinctId"');
+				expect(firstHtml).not.toContain('"distinctId"');
+				// and no variant: the page's default.
+				expect(firstHtml).toContain('<p id="variant">default</p>');
 			} finally {
 				await worker.dispose();
 			}

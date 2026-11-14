@@ -1,0 +1,20 @@
+---
+// Rendered on demand: Plovent's middleware gives the page the visitor's flags
+// as its head is written with them, so the variant needs no script to show.
+export const prerender = false;
+
+import Exposure from "@plovent/astro/components/Exposure.astro";
+import Layout from "../layouts/Layout.astro";
+
+// An experiment's variant; none where the server had no flags for the visitor,
+// who then sees the control.
+const { variant } = await Astro.locals.plovent.variant("signup-cta-test");
+---
+
+<Layout title="Plovent example: an experiment">
+	<main>
+		<h1>{variant === "test" ? "Start free" : "Sign up"}</h1>
+		<!-- Reported in the browser once the page is shown, where the server decided the variant. -->
+		<Exposure flag="signup-cta-test" />
+	</main>
+</Layout>

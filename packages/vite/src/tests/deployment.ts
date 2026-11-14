@@ -71,6 +71,7 @@ function flagsAnswer(body: unknown): Response {
 		flags: {
 			[FLAG_KEY]: {
 				key: FLAG_KEY,
+				value: `one-page-for-${String(visitor)}`,
 				enabled: true,
 				variant: `one-page-for-${String(visitor)}`,
 				reason: { code: "condition_match", condition_index: 0, description: "Matched" },

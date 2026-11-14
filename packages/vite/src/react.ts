@@ -1,8 +1,33 @@
 /**
- * `@plovent/vite/react`: consent and the privacy notice in a React site,
- * TanStack Start's among them. Thin: the banner is `<plovent-consent>`, which
- * the plugin already shows where a visitor must be asked; these place it
- * yourself, open the visitor's choices, and render the deployment's notice.
+ * `@plovent/vite/react`: flags, experiments, consent and the privacy notice
+ * in a React site, TanStack Start's and an Astro site's islands among them.
+ *
+ * Variants, from one snapshot. The site's server evaluates the visitor's
+ * flags once, the page renders with them, and the browser hydrates with the
+ * same: no flicker, no hydration mismatch, and no evaluation on the way.
+ *
+ * ```tsx
+ * // src/routes/__root.tsx (TanStack Start, with `ploventRequest` in src/start.ts)
+ * export const Route = createRootRoute({ beforeLoad: ploventContext, component: Root });
+ * function Root() {
+ *   const { plovent } = Route.useRouteContext();
+ *   return <PloventProvider bootstrap={plovent}>…</PloventProvider>;
+ * }
+ *
+ * // anywhere below
+ * const { variant, payload } = useVariant("pricing-test");
+ * <Experiment flag="hero-test" variants={{ control: <Hero />, bold: <BoldHero /> }} />
+ * ```
+ *
+ * `useVariant` reads; `<Experiment>` renders one branch and reports the
+ * visitor's exposure once it is shown (`visible`: once it is seen). A
+ * background refresh of the browser's flags applies at the next navigation
+ * (`ploventContext`, which a client-side navigation runs again), never under
+ * a page already shown.
+ *
+ * Consent is `<plovent-consent>`, which the plugin already shows where a
+ * visitor must be asked; these place it yourself, open the visitor's
+ * choices, and render the deployment's notice.
  *
  * ```tsx
  * import { ConsentBanner, PrivacyChoices, PrivacyNotice } from "@plovent/vite/react";
@@ -19,14 +44,47 @@
 
 import type { ConsentPosition, ConsentText } from "@plovent/browser";
 import { type NoticeHtmlOptions, noticeHtml, type PrivacyNotice } from "@plovent/browser/privacy";
+import type { FeatureFlags, FlagRecord } from "@plovent/browser/flags";
 import {
 	type ButtonHTMLAttributes,
+	createContext,
 	createElement,
 	type ReactElement,
 	type ReactNode,
+	useContext,
 	useEffect,
+	useMemo,
+	useRef,
 	useState,
 } from "react";
+import {
+	type ExposureClient,
+	exposeVariant,
+	type FlagKey,
+	type LiteralKey,
+	type PloventRequestContext,
+	type PloventSnapshot,
+	pageClient,
+	recordOf,
+	type VariantOf,
+	variantOf,
+	variantOfRecord,
+	type VariantResult,
+} from "./variants.ts";
+
+export {
+	type ExposureClient,
+	type FlagKey,
+	getVariant,
+	type LiteralKey,
+	type NotLiteral,
+	type PloventFlags,
+	type PloventRequestContext,
+	type PloventSnapshot,
+	type VariantOf,
+	type VariantResult,
+	type WithPloventContext,
+} from "./variants.ts";
 
 export interface ConsentBannerProps {
 	/** The site's privacy page. Default: the plugin's (`capture.consent.banner.privacyUrl`), else the deployment's notice. */
@@ -122,4 +180,197 @@ export function PrivacyNotice({
 		className,
 		dangerouslySetInnerHTML: { __html: noticeHtml(shown, { headingLevel, title }) },
 	});
+}
+
+interface PloventValue {
+	readonly snapshot: PloventSnapshot | null;
+	readonly client: ExposureClient | Promise<ExposureClient | undefined> | undefined;
+	readonly preview: boolean;
+}
+
+const PloventContext = createContext<PloventValue>({
+	snapshot: null,
+	client: undefined,
+	preview: false,
+});
+
+/** The snapshot the page shows, in the browser: what a navigation keeps where the browser has no flags yet. */
+let shown: PloventSnapshot | null = null;
+
+export interface PloventProviderProps {
+	/**
+	 * The page's snapshot: what the site's server evaluated for the request
+	 * (`ploventContext`'s `plovent`, or `Astro.locals.plovent.snapshot()`
+	 * handed to an island). Null or undefined where there is none: every flag
+	 * then gives no variant, and the page its defaults.
+	 */
+	bootstrap: PloventSnapshot | null | undefined;
+	/** The client exposures are reported with. Default: the page's, where the plugin starts one. */
+	client?: ExposureClient | Promise<ExposureClient | undefined> | undefined;
+	/** A preview of a variant (a preview link's page): shown, never reported. */
+	preview?: boolean | undefined;
+	children?: ReactNode;
+}
+
+/**
+ * The page's snapshot, for `useVariant` and `<Experiment>` below it. Read as
+ * given, on the server and in the browser alike: what changes it is a new
+ * `bootstrap`, which `ploventContext` gives at a navigation.
+ */
+export function PloventProvider({
+	bootstrap,
+	client,
+	preview = false,
+	children,
+}: PloventProviderProps): ReactElement {
+	const value = useMemo<PloventValue>(
+		() => ({ snapshot: bootstrap ?? null, client, preview }),
+		[bootstrap, client, preview],
+	);
+	useEffect(() => {
+		shown = bootstrap ?? null;
+	}, [bootstrap]);
+	return createElement(PloventContext.Provider, { value }, children);
+}
+
+/**
+ * A flag's variant and payload, from the page's snapshot: at once, the same
+ * on the server and in the browser. No exposure is reported: render the
+ * variant with `<Experiment>`, or report it where it is shown. Undefined
+ * outside a `PloventProvider`, and where the snapshot has no value for the
+ * flag, when the page shows its default.
+ */
+export function useVariant<const K extends FlagKey>(
+	key: K & LiteralKey<K>,
+): VariantResult<VariantOf<K>> {
+	const { snapshot } = useContext(PloventContext);
+	return useMemo(() => variantOf(snapshot, key), [snapshot, key]);
+}
+
+/** A variant as a branch's name: `true` and `false` as text. */
+type BranchOf<V> = V extends boolean ? `${V}` : V extends string ? V : never;
+
+export interface ExperimentProps<K extends FlagKey> {
+	/** The flag, as a string literal. */
+	flag: K & LiteralKey<K>;
+	/** Each variant's branch, by the variant's key (`"true"` and `"false"` for an on/off flag). */
+	variants: { readonly [V in BranchOf<VariantOf<K>>]?: ReactNode };
+	/**
+	 * What shows where the snapshot has no value for the flag, or a variant
+	 * with no branch here. Default: the `control` branch, else `false`'s, else
+	 * nothing. Never reported.
+	 */
+	fallback?: ReactNode;
+	/**
+	 * Report the exposure once the branch is on screen rather than once it is
+	 * shown: for an experiment below the fold. Its branch is wrapped in a
+	 * `<div style="display: contents">`, which takes no box, so each of its
+	 * elements can be watched.
+	 */
+	visible?: boolean | undefined;
+}
+
+/**
+ * One branch of an experiment, the visitor's variant's from the page's
+ * snapshot, and the visitor's exposure reported once it is shown in the
+ * browser: on mount, or with `visible` once it is seen. Never for a branch
+ * the snapshot did not decide (the fallback), a bot shown the control, an
+ * automated browser, a prerendered page until it is shown, or a preview;
+ * each flag and variant once a page, and once a visitor by the browser's
+ * flags.
+ */
+export function Experiment<const K extends FlagKey>({
+	flag,
+	variants,
+	fallback,
+	visible = false,
+}: ExperimentProps<K>): ReactNode {
+	const { snapshot, client, preview } = useContext(PloventContext);
+	const record = useMemo(() => recordOf(snapshot, flag), [snapshot, flag]);
+	const branches = variants as Readonly<Record<string, ReactNode>>;
+	const { variant } = variantOfRecord(record);
+	const branch = variant === undefined ? undefined : String(variant);
+	const decided = branch !== undefined && Object.hasOwn(branches, branch) ? branch : undefined;
+	const content =
+		decided === undefined
+			? (fallback ?? branches.control ?? branches.false ?? null)
+			: (branches[decided] ?? null);
+	const wrapper = useRef<HTMLDivElement>(null);
+	const exposed: FlagRecord | undefined = decided === undefined ? undefined : record;
+	useEffect(() => {
+		if (!exposed) return;
+		const expose = () => exposeVariant(flag, exposed, { client, preview });
+		if (!visible) {
+			expose();
+			return;
+		}
+		let live = true;
+		let stop: (() => void) | undefined;
+		void import("./visible.ts").then(({ whenVisible }) => {
+			const element = wrapper.current as { readonly children: ArrayLike<unknown> } | null;
+			if (live && element) stop = whenVisible(element, expose);
+		});
+		return () => {
+			live = false;
+			stop?.();
+		};
+	}, [flag, exposed, client, preview, visible]);
+	if (!visible) return content;
+	return createElement(
+		"div",
+		{ ref: wrapper, style: { display: "contents" }, "data-plovent-experiment": flag },
+		content,
+	);
+}
+
+/** How long a navigation waits for the page's client before keeping the snapshot it shows. */
+const CLIENT_WAIT_MS = 100;
+
+/**
+ * The page's snapshot in a router's context, as `{ plovent }`: for a root
+ * route's `beforeLoad` (TanStack Start), which the page's render reads it
+ * from and dehydrates with the page, so the browser hydrates with what the
+ * server rendered and runs no `beforeLoad` to do it.
+ *
+ * On the server, the request's (`ploventRequest`, which TanStack Start
+ * passes on as `beforeLoad`'s `serverContext.plovent`), had the first time a
+ * render asks. At a navigation in the browser,
+ * the browser's flags as they are now, so a refresh behind the page applies
+ * from the next page on; the snapshot shown, where they have not loaded.
+ */
+export async function ploventContext({
+	serverContext,
+}: {
+	/** What the request's middleware passed on, as TanStack Start hands it a route's `beforeLoad` on the server. */
+	readonly serverContext?: unknown;
+}): Promise<{ plovent: PloventSnapshot | null }> {
+	const server = (serverContext as { plovent?: PloventRequestContext } | null | undefined)?.plovent;
+	if (server && typeof server.snapshot === "function") {
+		return { plovent: (await server.snapshot().catch(() => undefined)) ?? null };
+	}
+	if ((globalThis as { document?: unknown }).document === undefined) return { plovent: null };
+	return { plovent: await latestSnapshot() };
+}
+
+/** The browser's flags as a snapshot, or the one shown where they have not loaded. */
+async function latestSnapshot(): Promise<PloventSnapshot | null> {
+	let timer: unknown;
+	const client = await Promise.race([
+		pageClient(),
+		new Promise<undefined>((resolve) => {
+			timer = setTimeout(() => resolve(undefined), CLIENT_WAIT_MS);
+		}),
+	]);
+	clearTimeout(timer as Parameters<typeof clearTimeout>[0]);
+	const flags = client?.getExtension<FeatureFlags>("featureFlags");
+	if (!flags?.hasLoadedFlags) return shown;
+	const records = Object.fromEntries(
+		flags
+			.getAllFeatureFlags()
+			.map((flag) => [
+				flag.key,
+				{ key: flag.key, value: flag.value, reason: flag.reason, metadata: flag.metadata },
+			]),
+	);
+	return { response: { flags: records, errorsWhileComputingFlags: false } };
 }

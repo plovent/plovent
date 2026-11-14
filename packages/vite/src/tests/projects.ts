@@ -19,6 +19,8 @@ export const VITE_PACKAGE = join(HERE, "..", "..");
 export const PLUGIN_ENTRY = join(VITE_PACKAGE, "src", "index.ts");
 /** The TanStack Start request middleware, as a site imports `@plovent/vite/tanstack-start`. */
 export const TANSTACK_START_ENTRY = join(VITE_PACKAGE, "src", "tanstack-start.ts");
+/** Variants, consent and the notice in React, as a site imports `@plovent/vite/react`. */
+export const REACT_ENTRY = join(VITE_PACKAGE, "src", "react.ts");
 /** The compatibility date every Worker config in the repository has. */
 export const COMPATIBILITY_DATE = "2026-08-15";
 
