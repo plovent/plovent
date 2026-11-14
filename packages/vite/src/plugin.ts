@@ -344,8 +344,8 @@ export interface PloventOptions {
 	/**
 	 * Generative Slots' catalogue: every `defineSlot` of the site's, written
 	 * to `plovent/slots.json` under the server's build output and sent to the
-	 * deployment (`POST /v0/slots/catalogue`, a token with `experiment:write`
-	 * in `PLOVENT_API_TOKEN`), which refuses one that would leave live slot
+	 * deployment (`POST /v0/slots/catalogue`, a token with `release:write`,
+	 * the `build` template's, in `PLOVENT_API_TOKEN`), which refuses one that would leave live slot
 	 * variants a schema they no longer fit, and the build fails with its
 	 * words. `false` to leave it out.
 	 */

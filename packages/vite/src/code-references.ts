@@ -443,7 +443,7 @@ export interface ReferencesAccepted {
 
 /**
  * The build's manifest to the deployment (`POST /v0/code_references`,
- * `experiment:write`, as the slot catalogue's), kept as the latest.
+ * `release:write`, as the slot catalogue's: a build's, never an agent's), kept as the latest.
  */
 export async function uploadCodeReferences(
 	deployment: Deployment,
@@ -469,7 +469,7 @@ export async function uploadCodeReferences(
 		answer.status === 401
 			? " (is the token right, and still valid?)"
 			: answer.status === 403
-				? " (does the token hold experiment:write, for this project?)"
+				? " (does the token hold release:write, the `build` template's, for this project?)"
 				: "";
 	throw new DeploymentError(
 		`POST ${path} answered ${answer.status}${code ? ` ${code}` : ""}${detail}${hint}`,

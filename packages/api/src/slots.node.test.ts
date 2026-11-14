@@ -161,12 +161,54 @@ describe("the slot catalogue", () => {
 		expect((await p.call("GET", "/v0/slots")).body.catalogue).toBeNull();
 	});
 
-	it("is uploaded with experiment:write and read with experiment:read", async () => {
+	it("is uploaded by a build's release:write, never an agent's, and read with experiment:read", async () => {
 		const p = setup();
 		const reader = await p.issue(["experiment:read"]);
 		const writer = await p.issue(["experiment:write"]);
+		const build = await p.issue(["build"]);
 		expect((await p.call("POST", "/v0/slots/catalogue", catalogue(), reader)).status).toBe(403);
-		expect((await p.call("POST", "/v0/slots/catalogue", catalogue(), writer)).status).toBe(200);
+		// What every variant is checked against is a build's to say, not an experiment writer's.
+		const written = await p.call("POST", "/v0/slots/catalogue", catalogue(), writer);
+		expect(written.status).toBe(403);
+		expect(written.body).toMatchObject({
+			code: "missing_scope",
+			extra: { scope: "release:write" },
+		});
+		expect((await p.call("POST", "/v0/slots/catalogue", catalogue(), build)).status).toBe(200);
+		// The build's code references alike: what a flag's graduation reads, never an agent's to write.
+		const manifest = {
+			format: 1,
+			build_id: "build-1",
+			release: { name: "site", version: "1" },
+			site: "site",
+			environment: "production",
+			complete: true,
+			unresolved: 0,
+			references: [],
+		};
+		expect((await p.call("POST", "/v0/code_references", manifest, writer)).status).toBe(403);
+		expect((await p.call("POST", "/v0/code_references", manifest, build)).status).toBe(200);
+		// A limited credential holds it by name alone: everything, limited, is not a build.
+		const everything = await p.call("POST", "/v0/tokens", {
+			label: "all, limited",
+			scopes: ["*"],
+			full_access: false,
+		});
+		expect(everything.status, JSON.stringify(everything.body)).toBe(201);
+		const limited = await p.call(
+			"POST",
+			"/v0/slots/catalogue",
+			catalogue(),
+			everything.body.token as string,
+		);
+		expect(limited.status).toBe(403);
+		expect(limited.body).toMatchObject({ code: "missing_scope" });
+		// Nor is the agent's template ever issued with it.
+		const agent = await p.call("POST", "/v0/tokens", {
+			label: "agent",
+			scopes: ["agent", "release:write"],
+		});
+		expect(agent.status).toBe(400);
 		expect((await p.call("GET", "/v0/slots", undefined, reader)).status).toBe(200);
 		expect((await p.call("GET", "/v0/slots/hero", undefined, reader)).status).toBe(200);
 		const other = await p.issue(["error_tracking:write"]);
@@ -357,18 +399,23 @@ describe("a slot experiment", () => {
 		expect(edited.body.attr).toBe("filters.rules[0].variants[2].value.props.headline");
 		(calm.value as Json).props = { headline: "Calm", cta: "See pricing" };
 		expect((await p.call("PATCH", "/v0/flags/hero-copy", { filters })).status).toBe(200);
-		// A flag naming a slot directly is held to it too.
+		// A flag naming a slot directly is refused: a slot's rule is its experiment's, launched by it.
 		const direct = await p.call("POST", "/v0/flags", {
 			key: "by-hand",
 			filters: { ...filters, rules: [{ ...rule, id: undefined, seed: undefined }] },
 		});
-		expect(direct.status, JSON.stringify(direct.body)).toBe(201);
+		expect(direct.status, JSON.stringify(direct.body)).toBe(400);
+		expect(direct.body.attr).toBe("filters.rules[0].metadata.slot");
+		// Its own rule changed to another's: refused alike.
+		const moved = structuredClone(filters);
+		((moved.rules as Json[])[0] as Json).experiment_id = 999;
+		expect((await p.call("PATCH", "/v0/flags/hero-copy", { filters: moved })).status).toBe(400);
 		const written = structuredClone(filters);
 		((((written.rules as Json[])[0] as Json).variants as Json[])[0] as Json).value = {
 			slot: "hero",
 			props: {},
 		};
-		const wrongControl = await p.call("POST", "/v0/flags", { key: "by-hand-2", filters: written });
+		const wrongControl = await p.call("PATCH", "/v0/flags/hero-copy", { filters: written });
 		expect(wrongControl.status).toBe(400);
 		expect(wrongControl.body.attr).toBe("filters.rules[0].variants[0].value");
 	});

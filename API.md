@@ -107,7 +107,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/flags/{key}/blast_radius`; `POST /v0/blast_radius` | `feature_flag:read`; the second `query:read` too | Whom a flag reaches, rule by rule, and whom a condition would: PostHog's user blast radius, estimated (§5.45) **[built]** |
 | | `POST /v0/flags/{key}/preview` | `feature_flag:read` | A preview link: the site's page showing one of the flag's experiment variants, a draft's too, to whoever opens it, until it lapses; recorded as `previewed` (§5.46) **[built]** |
 | | `GET /v0/slots`, `/v0/slots/{key}` | `experiment:read` | The site's deployed slot catalogue, and one slot's schema, control and live variants (§5.52) **[built]** |
-| | `POST /v0/slots/catalogue` | `experiment:write` | A build's slot catalogue, kept as the deployed one; refused where it strands a live slot variant, unless forced (§5.52) **[built]** |
+| | `POST /v0/slots/catalogue` | `release:write` | A build's slot catalogue, kept as the deployed one; refused where it strands a live slot variant, unless forced (§5.52) **[built]** |
 | | `POST /v0/slots/{key}/proposals` | `experiment:write` | A slot variant proposed: its props checked against the slot's schema, written to the slot's draft experiment, and gated (brand lints, its page rendered against the control at two viewports for axe, overflow, layout shift and screenshots); its checks kept with the draft (§5.52) **[built]** |
 | | `GET /v0/slots/screenshots/{name}` | `experiment:read` | A screenshot a slot variant's gates kept, by its SHA-256: a PNG on the deployment's own origin (§5.52) **[built]** |
 | | `POST /v0/slots/assets` | `experiment:write` | An image for a slot variant's image prop: PNG, JPEG, WebP or AVIF of at most 2 MiB as base64, its type and size read from its bytes, SVG refused, with its alt text and provenance; kept immutable by its SHA-256 (§5.52) **[built]** |
@@ -118,7 +118,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `POST /v0/flags/{key}/graduation` | `feature_flag:write` | `mark` it graduated once a deploy without it is seen, its value served to stale clients; `archive` it, off and kept, after 30 days with no calls; `override` a person's (§5.54) **[built]** |
 | | `GET /v0/stale_flags` | `feature_flag:read` | Flags giving one answer, unchanged for 30 days, with how often the latest build reads each; those held back apart (§5.54) **[built]** |
 | | `GET /v0/code_references` | `feature_flag:read` | Where each site's latest production build reads each flag, and flags none reads since (`extinct`); one by `?flag=` (§5.54) **[built]** |
-| | `POST /v0/code_references` | `experiment:write` | A build's code-reference manifest, as `@plovent/vite` sends it with each build; a production build's kept, the last 20 (§5.54) **[built]** |
+| | `POST /v0/code_references` | `release:write` | A build's code-reference manifest, as `@plovent/vite` sends it with each build; a production build's kept, the last 20 (§5.54) **[built]** |
 | Guardrails | `GET`, `POST /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:read`, `experiment:read`; their writes to set | What guards a widening or an experiment's whole run, its watch, its rollback and the variants it cut: checked as it widens or runs, a breach put back or its variant cut as `system`, a cut variant restored by a person (§5.45) **[built]** |
 | | `GET /posthog/flags/definitions?token=…` | `feature_flag:read` | The flags for server SDKs to evaluate themselves, at PostHog's path, where PostHog takes a personal API key (FLAGS.md §5) **[built]** |
 | | `GET /v0/flags/local?token=…` | `feature_flag:read`, or none through the deployment's `Site` entrypoint | The project's local flags feed: what a site's own server keeps to decide its pages' flags itself, as `/flags` would, with the project's carry key, consent rule and own cookieless salts (§5.46) **[built]** |
@@ -273,6 +273,7 @@ Scopes are written the way PostHog writes them:
 | `experiment:read` | Listing and reading experiments, web ones among them (§5.21, §5.39), and their shared metrics and holdouts; with `query:read` too, their results, now and day by day. PostHog's scope, which here also stands for its `experiment_saved_metric:read` and `experiment_holdout:read` | Results broken down by a property name its values |
 | `experiment:write` | Making, changing, launching, pausing, ending, shipping, archiving and deleting them, which writes the flag rule each reads, and their shared metrics and holdouts, which write the rules naming them; with `query:read` too, a backfill of a metric's days. PostHog's scope, and its `experiment_saved_metric:write` and `experiment_holdout:write` | — |
 | `activity_log:read` | The activity record of flags, experiments and cohorts: every change, who made it and how, and the object before and after; and change requests, and commenting on them (§5.45). Agents' tool calls and the gaps they reported (§5.48). PostHog's scope, which its flag and experiment activity routes ask | An entry's snapshots hold the flag's targeting, which can name people's emails, as `feature_flag:read`'s flags do |
+| `release:write` | Uploading a build's slot catalogue (§5.52) and code-reference manifest (§5.54): what every slot variant is checked against and every flag's graduation reads, so a build's alone, since 2026-11-14 (`experiment:write` before). Plovent's. The `build` template's and the editor's. Held by name, or by `*` with full access: a limited token issued `*` uploads nothing. Never on the `agent` template (400 at issue), and never offered by OAuth | — |
 | `change_request:write` | Deciding change requests, approving and denying any of them, and commenting on them (§5.45): the `approver` template's, since 2026-11-14. Plovent's. An approval makes the request's own call with the scopes it needs, for that call alone; the holder writes nothing else. Decides only where held by name, or by `*` with full access: a limited token issued `*` decides nothing. Never on the `agent` template (400 at issue), never offered by OAuth to an assistant, and never deciding a request its holder asked (`approver_must_differ`) | Its holder reads a request's call whole, as whoever decides one does |
 | `error_tracking:read` | Error tracking's issues, their live counts and where Cloudflare has their latest, their fingerprints and rules, the spike detection and the spikes found, the threshold, symbol sets, releases and resolved frames, and the `error_issues`, `error_issue_breakdowns`, `error_issue_releases` and `error_issue_correlation` questions (§5.22). PostHog's scope | The issue list searches and filters by people's emails, and its first and last events are events; an issue's latest occurrence names a person's distinct id and session |
 | `error_tracking:write` | Changing, merging, splitting and setting the status of issues, and asking for an issue's AI diagnosis; changing the spike detection, the threshold and, with full access, the diagnosis config (§5.22); making, changing, ordering and deleting rules; uploading and deleting symbol sets, and making and changing releases, as posthog-cli does. PostHog's scope. On the `agent` template, and offered by OAuth, since 2026-11-09 | — |
@@ -396,6 +397,7 @@ account, kept as its scopes like any other.
 | `approver` | The viewer's reads, `activity_log:read`, `project:read`, `cohort:read`, `survey:read`, `hog_function:read` and `error_tracking:read`; and `change_request:write` | Signing off on agents' changes (since 2026-11-14, the internal plan's B6): reading each change request, its evidence, the flag or experiment it changes, its results and the record, making a preview link of its variant (`POST /v0/flags/{key}/preview` is a read), commenting, and approving or denying it. Writes nothing itself: an approval makes the request's call as theirs (§5.45). Limited. A person is given it as an account's role (`/setup`, Access's groups), signing in by the emailed link like anyone; a token is issued on it for a reviewer's own tooling. Never with `agent` |
 | `editor` | Every read scope, and the writes of what people build: flags, cohorts, actions, groups, surveys, early access features, experiments, error tracking, insights, dashboards, alerts, subscriptions, annotations, notebooks, recording playlists, endpoints, views, skills, prompts, AI evaluations and scorers, and event and property definitions | An analyst who builds. Not erasure, deleting recordings, the project's settings, tokens, destinations, batch exports, integrations, imports or LLM provider keys |
 | `admin` | `*` | Everything |
+| `build` | `error_tracking:write`, `release:write` and `experiment:read` | A site's build, `PLOVENT_API_TOKEN` (since 2026-11-14): its source maps, its slot catalogue and code references, and the live slot variants its prerendered pages render. Limited, holding `release:write` by name. Never an agent's: what it uploads is what agents' slot variants are checked and flags graduated against |
 
 PostHog's own presets are taken by their names where Plovent has their
 scopes (`API_KEY_SCOPE_PRESETS` in PostHog's `frontend/src/lib/scopes.tsx`,
@@ -11483,7 +11485,7 @@ the project's to set, with the user's defaults:
 | `alerts_per_day` | 10 | Insight alerts limited credentials make a day, those still standing (429 `agent_alert_creates`, §5.29) |
 | `real_time_alerts` | 2 | Limited credentials' own enabled real-time alerts, below `REAL_TIME_ALERTS_MAX` (403 `agent_real_time_alerts`, §5.29) |
 | `generated_variants_need_approval` | `true` | Whether a limited credential's launch of variants an agent generated (a Generative Slot's) waits for a person: 403 `agent_generated_review`, a change request where `approvals` is on, with its evidence. The hook slot experiments call (`generatedLaunch`); nothing generates variants yet. A variant in code needs none: its pull request is its approval |
-| `approver_must_differ` | `true` | Whether the credential that asked for a change is refused deciding it (403 `approver_is_requester`): the same token, or a person deciding in the app what they asked there. An assistant signed in as a person is another credential than the person's own sign-in, so a person approves what their assistant asked |
+| `approver_must_differ` | `true` | Whether the credential that asked for a change is refused deciding it (403 `approver_is_requester`): the same token, or one it issued itself up the line (since 2026-11-14: a requester holding `token:write` mints no approver of its own requests), or a person deciding in the app what they asked there. An assistant signed in as a person is another credential than the person's own sign-in, so a person approves what their assistant asked |
 | `approver_other_person` | `false` | Whether the person a request was asked for is refused deciding it too (403 `approver_same_person`): an assistant signed in as a person asks for that person, a token for whoever issued it, up the line (`ADMIN_TOKEN` aside, nobody's person), so another person decides. For a team whose every agent's change a second person sees |
 | `stop_experiments` | `true` | Whether an agent may cut a running experiment short on its own: pause it, end, ship or archive it (paused too, for those three), or narrow whom it reaches — its rollout lowered, its flag's rule lowered or the flag turned off, or a change put back that does any of these (403 `agent_no_stop`, below) |
 
@@ -11887,10 +11889,13 @@ unless a person approves it.
   each `{id, name, status, detail, source}`: the policy's every blocker
   (`agent_policy.<code>`, `fail`, or `warn` for one time lifts), `source:
   "plovent"`, and those the requester says it ran, `source: "requester"`,
-  its claim. `screenshots`, `{viewport, arm, variant, key, url, alt}`,
-  desktop or mobile, control or variant, by an R2 key or an `https:` URL,
-  where the requester took them; a slot experiment's are its variants'
-  gates', `url` on the deployment's own origin (§5.52). A slot
+  its claim. `screenshots`, `{viewport, arm, variant, key, url, alt,
+  source}`, desktop or mobile, control or variant: `source: "plovent"`, a
+  slot experiment's variants' gates', `url` on the deployment's own origin
+  (§5.52), which the app shows as images; `source: "requester"`, a link the
+  requester gave, an `https:` URL never on the deployment's own origin and
+  no key it keeps (since 2026-11-14), which the app shows as a link said to
+  be theirs, never an image passing as Plovent's. A slot
   experiment's request carries its variants' checks, props against the
   control, rationales and cites besides. `cites`,
   the links it gave as `kind:value` and what else it cites. `requested_by`,
@@ -11901,7 +11906,9 @@ unless a person approves it.
   what it launches an agent generated. A requester says its part in the
   `x-plovent-evidence` header, percent-encoded JSON: `cites` (20 at most),
   `checks` (30), `screenshots` (16) and `page`, the site's page for the
-  preview links (`https://`, or `http://` on this machine); each read for
+  preview links (`https://`, or `http://` on this machine), used only
+  where it is on one of the project's own hosts (where its page views were,
+  §5.39's rule); each read for
   what it may be and the rest left out. 48 KiB is kept at most, the diff
   cut first.
 - **Comments:** `POST /v0/approvals/{id}/comments` with `text` (4,000
@@ -13988,7 +13995,7 @@ plan's B1; the design is `research/generative-ui-2026-10-22.md`).
 
 | Path | Scope | What |
 | --- | --- | --- |
-| `POST /v0/slots/catalogue` | `experiment:write` | A build's catalogue, kept as the deployed one: the deploy check (below) |
+| `POST /v0/slots/catalogue` | `release:write` | A build's catalogue, kept as the deployed one: the deploy check (below). A build's alone (the `build` template), held by name where the credential is limited, never an agent's: an agent uploading a looser schema would be judged against it |
 | `GET /v0/slots` | `experiment:read` | The deployed catalogue: each slot, and route → slots |
 | `GET /v0/slots/{key}` | `experiment:read` | One slot: its schema whole, the control, its live variants and their checks, the brand pack as its copy reads it |
 | `POST /v0/slots/{key}/proposals` | `experiment:write` | A variant proposed: written to the slot's draft and gated (below) |
@@ -14130,18 +14137,30 @@ it, so no caller waits on a browser (below):
    the variant's, each through a preview link (§5.46) in the
    `plovent_preview` cookie, which the site's Worker shows with no
    exposure. The page is `page`, else the slot's first route with no
-   wildcard or parameter on the project's busiest host. A new variant
+   wildcard or parameter on the project's busiest host; a `page` whose
+   path is none of the slot's routes in the deployed catalogue (any page,
+   for a slot it routes nowhere) is refused, 400 at `page`, nothing
+   written. A new variant
    waits for the site's flags feed: the page is asked for first, again
    every 2.5 s for 35 s at most, until its Worker says `preview shown`. It
    warns, and the gates after it do not run, where the deployment has no
    `BROWSER` binding or signs no preview links, there is no page, the page
    is not on one of the project's own hosts (the SEO check's rule, §5.39),
    the site answers with no `Server-Timing: plovent…` (no Plovent Worker
-   shows previews on it) or never shows the preview, or the project's
-   renders a day are spent. It fails where the variant's page did not load
-   and the control's did, and warns where the slot's element
-   (`data-plovent-slot`) is not on the page (measured whole) or the
-   variant looks exactly as the control at both viewports.
+   shows previews on it) or never shows the preview, the page is
+   prerendered and its build has no fragment of the variant (its Worker
+   says `slot_fragment_missing` and shows the control), or the project's
+   renders a day are spent. It fails where the variant's page did not
+   load, or its slot's element is missing, and the control's did not; it
+   warns, *not rendered*, where neither page was measured, the slot's
+   element (`<plovent-slot data-slot>`, or `data-plovent-slot` as written
+   before B2) is not on the page, or it shows another value than the
+   variant's (its `data-spec` is not the variant's spec hash: a variant
+   the site's slot refuses shows the control). What the browser said of a
+   page that failed is kept under `artifacts.page.errors`, never in the
+   check's words. Each page is loaded in a browser context of its own, so
+   nothing the control's page set (a cookie, storage) reaches the
+   variant's.
 4. **`axe`**: axe-core (WCAG 2.2 A and AA) on each page, the variant's
    violations the control lacks, by rule and node: a new serious or
    critical one (`color-contrast` among them) fails, another warns.
@@ -14198,10 +14217,35 @@ let go where no browser rendered it. A deployment without `SLOT_RENDERS`
 renders nothing, a `render` warning saying so.
 
 **At launch.** A slot experiment's launch reads them: a variant whose
-checks failed is refused, 409 `slot_checks_failed`, by anyone; one never
-checked, whose checks are still pending, or whose props changed since, is
-refused a limited credential. A
-limited credential's launch of a slot experiment is a launch of variants
+checks failed, or one listing an image the project no longer keeps, is
+refused, 409 `slot_checks_failed`, by anyone; one never checked, whose
+checks are still pending, whose page was not rendered (its `render` check
+not `pass`, whatever the reason: no browser, the day's renders spent, the
+deadline missed, a page without the slot), or whose props or images
+changed since (the checks are kept against the props, and the images it
+lists), is refused a limited credential. A person launches a variant whose
+render is pending or did not pass only saying so,
+`{"acknowledge_unrendered": true}` (409 without it); one never proposed
+stays theirs to launch. The same judgement holds every other way a slot
+variant is served more (since 2026-11-14): a resume and a ship (the
+variant shipped) judge as the launch; a change to a running or paused slot
+experiment's variant, by `PATCH /v0/experiments/{id}` or its flag's
+`PATCH`, is refused where the new value's checks failed, by anyone, and,
+for a limited credential, where they are missing, pending, unrendered or
+stale. A slot experiment's rule is its own, on its own flag: a flag's
+routes never make one (`POST /v0/flags` naming `metadata.slot`, 400),
+never move one to another experiment, and never serve a draft's variants:
+turning its flag on, rolling it out while on, writing it whole or
+reverting it to on is refused, 409 `slot_experiment_draft`, its launch the
+one way live. And a value naming a slot (an object with a string `slot`)
+is refused anywhere but a slot experiment's rule (400): a release's, a
+rollout's, another experiment's variant's, or a flag's default, which no
+launch checks. The SDKs render a slot only from a record an experiment's
+rule decided (a page's view, which holds experiments alone, or a snapshot's
+record with its `experiment_id` and `variant_key`), never a release's
+object that happens to name it.
+
+A limited credential's launch of a slot experiment is a launch of variants
 an agent generated (`agent_generated_review`, §5.45, unless
 `agent_writes.generated_variants_need_approval` is false), asked of a
 person as a change request whose evidence carries each variant's checks
@@ -14214,6 +14258,12 @@ the variants' checks and screenshots as they are then, in place of those
 it carried (a pending check carried as a warning saying so); the agent
 policy's checks and the requester's own are kept, and a request decided
 is left as it was.
+
+**Proposals at once.** Two proposals on one slot at once both land: the
+draft's variants are written with the version read (409 on a change
+since, read again and retried), and a slot's draft is made in the flags
+object only where it has no experiment not ended, so two first proposals
+make one draft.
 
 **Settings** (§5.16's `slot_checks`, full access's): `render` (on),
 `renders_per_day` (50, proposals rendered in any 24 hours), `vision` (off).
@@ -14453,7 +14503,7 @@ copy.
   never a second source the deployment reads.
 - **Upload by its own request**, not with the build's catalogue: a pack
   changes with a reviewed pull request, not with each build, and its writer
-  needs `project:write` where the catalogue's needs `experiment:write`.
+  needs `project:write` where the catalogue's needs `release:write`.
 
 The lints run on each proposed slot variant (§5.52's gate 2,
 `propose_variant`); `GET /v0/slots/{key}` answers the current pack's hash,
@@ -14473,7 +14523,7 @@ without it is seen, never deleted.
 | `GET /v0/flags/{key}/graduation` | `feature_flag:read` | The plan; its evidence needs `query:read` (and `experiment:read` for the verdict), said `{error}` without |
 | `POST /v0/flags/{key}/graduation` | `feature_flag:write` | `{action: "mark" \| "archive", override?, reason?}` |
 | `GET /v0/stale_flags` | `feature_flag:read` | Flags giving one answer, unchanged for 30 days |
-| `POST /v0/code_references` | `experiment:write` | A build's manifest: a production build's kept as its site's latest, another's compared and not kept |
+| `POST /v0/code_references` | `release:write` | A build's manifest: a production build's kept as its site's latest, another's compared and not kept. A build's alone, never an agent's, whose flags it graduates |
 | `GET /v0/code_references` | `feature_flag:read` | Each flag's references in each site's latest production build, and those gone; `?flag=` one |
 
 **The soak.** `ship_variant` starts one: the experiment's `soak`,
@@ -14502,7 +14552,7 @@ one, which it does not parse; each is said at the build. A package from
 `{format: 1, build_id, release, site, environment, complete, unresolved, references: [{key, kind, file, line}]}`
 at most 5,000 references, is written to `plovent/code-references.json`
 beside the slot catalogue and sent as the catalogue is, with
-`PLOVENT_API_TOKEN` (`experiment:write`); refused or unreachable, the build
+`PLOVENT_API_TOKEN` (`release:write`, the `build` template's); refused or unreachable, the build
 says so and goes on. `codeReferences: false` leaves it out;
 `codeReferences: {site, environment, productionBranches}` tells it.
 

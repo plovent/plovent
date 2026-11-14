@@ -20,6 +20,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 import {
+	ApiError,
 	endExperiment,
 	type Experiment,
 	isApprovalAsked,
@@ -112,18 +113,25 @@ function Launch({
 	onChanged: () => Promise<unknown>;
 }) {
 	const project = useProject();
+	// A slot variant whose page was not rendered launches only where the person says they know.
+	const [unseen, setUnseen] = useState(false);
+	const asked = {
+		expected_version: experiment.version,
+		...(unseen ? { acknowledge_unrendered: true } : {}),
+	};
 	const preview = useMutation({
-		mutationFn: () =>
-			launchExperiment(project.id, experiment.id, {
-				expected_version: experiment.version,
-				dry_run: true,
-			}),
+		mutationFn: () => launchExperiment(project.id, experiment.id, { ...asked, dry_run: true }),
 	});
 	const launch = useMutation({
-		mutationFn: () =>
-			launchExperiment(project.id, experiment.id, { expected_version: experiment.version }),
+		mutationFn: () => launchExperiment(project.id, experiment.id, asked),
 		onSettled: onChanged,
 	});
+	const unrendered = [preview.error, launch.error].some(
+		(error) =>
+			error instanceof ApiError &&
+			error.body?.code === "slot_checks_failed" &&
+			error.message.includes("acknowledge_unrendered"),
+	);
 	const would =
 		preview.data && !isApprovalAsked(preview.data)
 			? (preview.data as Experiment & { reach?: unknown; blockers?: unknown })
@@ -156,6 +164,13 @@ function Launch({
 				</Stack>
 			)}
 			<DryRun error={preview.error} blockers={would?.blockers} />
+			{(unrendered || unseen) && (
+				<Checkbox
+					label="Launch its variants unseen: their pages were not rendered against the control"
+					checked={unseen}
+					onCheckedChange={(checked) => setUnseen(checked)}
+				/>
+			)}
 			<Row gap="xs">
 				<Button
 					size="sm"

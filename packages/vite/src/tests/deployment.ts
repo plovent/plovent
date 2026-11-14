@@ -258,7 +258,8 @@ export async function startDeployment(options: DeploymentOptions = {}): Promise<
 		headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" },
 		body: JSON.stringify({
 			label: "vite plugin",
-			scopes: ["error_tracking:write", "experiment:write"],
+			// A build's own template: its source maps, slot catalogue and code references.
+			scopes: ["build"],
 		}),
 	});
 	const { token } = (await issued.json()) as { token: string };

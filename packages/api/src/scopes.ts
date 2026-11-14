@@ -74,6 +74,7 @@ export const SCOPES = [
 	"llm_prompt:write",
 	"event_definition:write",
 	"property_definition:write",
+	"release:write",
 ] as const;
 
 export type Scope = (typeof SCOPES)[number];
@@ -210,6 +211,8 @@ export const DESCRIPTIONS: Record<Scope, string> = {
 		"Making, publishing, labeling, duplicating and archiving the project's prompts",
 	"event_definition:write": "Describing, tagging, verifying and hiding events",
 	"property_definition:write": "Describing, typing, tagging, verifying and hiding properties",
+	"release:write":
+		"Uploading a build's slot catalogue and code references, which slot variants are checked and flags graduated against: a site's build's, never an agent's",
 };
 
 /**
@@ -304,6 +307,7 @@ const BUILT: readonly Scope[] = [
 	"event_definition:write",
 	"property_definition:write",
 	"budget:write",
+	"release:write",
 ];
 
 /**
@@ -398,6 +402,13 @@ export const PRESETS = {
 	local_evaluation: ["feature_flag:read"],
 	/** PostHog's "Source map upload": posthog-cli's symbol sets (its `organization:read` aside). */
 	source_map_upload: ["error_tracking:write"],
+	/**
+	 * A site's build (`PLOVENT_API_TOKEN`): its source maps, its slot catalogue
+	 * and code references, and the live slot variants its prerendered pages
+	 * render. Never an agent's: what it uploads is what slot variants are
+	 * checked and flags graduated against (§5.52, §5.54).
+	 */
+	build: ["error_tracking:write", "release:write", "experiment:read"],
 	/** PostHog's "Performing analytics queries". */
 	analytics: ["query:read"],
 	/** PostHog's "Endpoint execution". */
@@ -433,6 +444,15 @@ export const FULL_ACCESS = "full_access";
  */
 export const DECIDES = "change_request:write" satisfies Scope;
 
+/**
+ * The scope a build's uploads need (§5.52, §5.54): its slot catalogue and
+ * code references, which the deployment checks slot variants and graduates
+ * flags against. Held by name, never through `*` alone by a limited
+ * credential; never on the `agent` template, and never offered over OAuth,
+ * so no agent writes the evidence its own changes are judged by.
+ */
+export const RELEASES = "release:write" satisfies Scope;
+
 /** The template a credential was issued from, and whether the project's limits hold it. */
 export interface Access {
 	/** A preset's name; `custom` for scopes listed by hand, or several presets. */
@@ -462,6 +482,10 @@ export function accessOf(
 		return full
 			? "`agent` is the limited template, and the rest named give full access: name one or the other"
 			: "`agent` is the limited template: `full_access` cannot be true with it";
+	}
+	// Nor uploads a build's catalogue or code references, which its own changes are judged by (§5.52).
+	if (named.includes("agent") && given.includes(RELEASES)) {
+		return "`agent` is an agent's template, and a build's uploads (`release:write`) are never an agent's: issue the build a credential of its own (`build`)";
 	}
 	// An agent never decides a change request (§5.45): an approver's credential is its own.
 	if (named.includes("agent") && (named.includes("approver") || given.includes(DECIDES))) {

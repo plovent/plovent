@@ -66,12 +66,18 @@ const experiment = (id: number, key: string, values: Record<string, unknown>): S
 	},
 });
 
-/** A slot experiment on `slot`: its control `{ slot }` and one test variant. */
-const slotExperiment = (id: number, key: string, slot: string) =>
-	experiment(id, key, {
+/** A slot experiment on `slot`: its control `{ slot }` and one test variant, its rule naming the slot. */
+const slotExperiment = (id: number, key: string, slot: string): StoredFlag => {
+	const made = experiment(id, key, {
 		control: { slot },
 		bold: { slot, v: 1, schema: "s", props: { headline: key } },
 	});
+	const [rule] = made.filters.rules;
+	return {
+		...made,
+		filters: { ...made.filters, rules: [{ ...rule, metadata: { slot } } as never] },
+	};
+};
 
 const feedOf = (flags: StoredFlag[]) =>
 	localFeed(
@@ -235,6 +241,11 @@ describe("the route map", () => {
 			experiment(6, "cta-test", { control: "control", test: "test" }),
 			// Variants naming two slots: no one slot's.
 			experiment(7, "mixed-test", { control: { slot: "hero" }, other: { slot: "pricing" } }),
+			// Values naming a slot on a rule that is no slot experiment's: none.
+			experiment(8, "posing-test", {
+				control: { slot: "hero" },
+				bold: { slot: "hero", v: 1, schema: "s", props: { headline: "x" } },
+			}),
 		];
 		const feed = feedOf(flags);
 		expect(Object.fromEntries(slotFlags(feed))).toEqual({
@@ -262,6 +273,7 @@ describe("the route map", () => {
 			"footer-test",
 			"loose-test",
 			"mixed-test",
+			"posing-test",
 			"stray-test",
 		]);
 	});
@@ -359,6 +371,27 @@ describe("a prerendered page's slots", () => {
 			"/landing",
 		);
 		expect(control.swaps.map((one) => one.fragments)).toEqual([["<h1>Own</h1>", "<h1>Own</h1>"]]);
+		// Only a slot experiment's own flag is swapped in: another flag's value naming the slot is none.
+		const posing = await slotSwaps(
+			{ "a-posing": { variant: "bold", value: BOLD } },
+			built,
+			"/landing",
+			new Map([["hero-test", "hero"]]),
+		);
+		expect(posing).toEqual({ swaps: [], missing: [], nested: [] });
+		expect(
+			(
+				await slotSwaps(
+					{
+						"a-posing": { variant: "bold", value: BOLD },
+						"hero-test": { variant: "control", value: CONTROL },
+					},
+					built,
+					"/landing",
+					new Map([["hero-test", "hero"]]),
+				)
+			).swaps.map((one) => one.flag),
+		).toEqual(["hero-test"]);
 		// Changed since the build, or refused by its schema there: no fragment, the control shown.
 		const changed = { ...BOLD, props: { headline: "Ship it" } };
 		expect(

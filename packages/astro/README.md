@@ -36,8 +36,9 @@ virtual modules' types (`virtual:plovent/release`, …). Its peers are Astro
 7.2 or later and `@astrojs/cloudflare` 14.2 or later. The deployment it
 captures to runs on Cloudflare's Workers Paid plan; the site can be on any.
 
-Issue `PLOVENT_API_TOKEN`, the build's, with `"expires_at": null`, holding
-`error_tracking:write` alone: tokens otherwise end after 90 days, and
+Issue `PLOVENT_API_TOKEN`, the build's, with `"expires_at": null`, on the
+`build` template (`error_tracking:write`, `release:write` for the slot
+catalogue and code references, `experiment:read`): tokens otherwise end after 90 days, and
 nothing says so when this one does (the Vite plugin's README has why, and
 how to revoke it). A site that sends a Content-Security-Policy adds the
 deployment's origin to `connect-src`.

@@ -330,6 +330,16 @@ function pathOf(pointer: string): string {
 export const controlValue = (slot: string): Json => ({ slot });
 
 /**
+ * Whether a flag's value names a slot (`{ slot: "…", … }`), as a site's
+ * `resolveSlot` would render it: only a slot experiment's rule may give one.
+ */
+const slotShaped = (value: unknown): boolean => isObject(value) && typeof value.slot === "string";
+
+/** Why a value naming a slot is refused anywhere but a slot experiment's rule. */
+const SLOT_SHAPED =
+	"An object naming a `slot` renders that slot, so only a slot experiment's rule gives one, its variants checked at their launch: make it a slot experiment (`POST /v0/slots/{key}/proposals`), or name the field otherwise.";
+
+/**
  * What is wrong with a variant's value for `entry`, at `attr`: the control's
  * must be `{ slot }` alone; a test variant's a `SlotValue` written for the
  * slot as deployed (its version and schema hash), its props valid against
@@ -482,20 +492,32 @@ export function slotValueOf(
  * flag naming no slot has nothing wrong here.
  */
 export function slotConfigProblems(
-	config: Pick<Config, "rules" | "return_type">,
+	config: Pick<Config, "rules" | "return_type"> & { default_value?: unknown },
 	catalogue: SlotCatalogue | null,
 	attr = "filters",
 ): ConfigProblem[] {
 	const problems: ConfigProblem[] = [];
+	// A value naming a slot renders it, so only a slot experiment's rule gives one: never a
+	// release's, a rollout's, another experiment's or the default, which no launch checks.
+	const notSlots = (value: unknown, at: string) => {
+		if (slotShaped(value)) problems.push(problem(at, SLOT_SHAPED));
+	};
+	notSlots(config.default_value, `${attr}.default_value`);
 	for (const [r, rule] of config.rules.entries()) {
 		const at = `${attr}.rules[${r}]`;
 		if (rule.rule_type !== "experiment") {
 			if (rule.metadata?.slot !== undefined) {
 				problems.push(problem(`${at}.metadata.slot`, "Only an experiment rule renders a slot."));
 			}
+			notSlots(rule.value, `${at}.value`);
 			continue;
 		}
-		if (rule.metadata?.slot === undefined) continue;
+		if (rule.metadata?.slot === undefined) {
+			for (const [i, variant] of rule.variants.entries()) {
+				notSlots(variant.value, `${at}.variants[${i}].value`);
+			}
+			continue;
+		}
 		const slot = slotOfRule(rule);
 		if (slot === null || !SLOT_KEY.test(slot)) {
 			problems.push(problem(`${at}.metadata.slot`, "A slot's key."));

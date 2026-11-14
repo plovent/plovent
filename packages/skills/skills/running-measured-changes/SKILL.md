@@ -252,8 +252,9 @@ launched once a person has seen it.
    and never the product.
 2. **Propose.** `propose_variant` with `key`, `props` and a `rationale`
    (what it tries, and why you think it wins), and `evidence_ids` for what
-   you read: insights, recordings, issues, past experiments. Off-schema
-   props are refused, 400, and nothing is written; otherwise the variant
+   you read: insights, recordings, issues, past experiments; a `page` you
+   send is one of the slot's `routes`. Off-schema props are refused, 400,
+   and nothing is written; otherwise the variant
    joins the slot's draft experiment and the gates run: the brand lints at
    once, then, in the background, its page rendered at desktop and mobile
    against the control, for accessibility (axe), sideways overflow, layout
@@ -267,9 +268,11 @@ launched once a person has seen it.
    never launches: fix the props and propose again with the same
    `variant`, which replaces it. Read each `warn`'s `detail` and say in
    your reason why it is fine, or fix it. A `render` warning means the page
-   was not rendered (no browser, no page, no Worker showing previews, the
-   day's renders spent, or the render ran out of time): the visual gates
-   did not run, so tell the person.
+   was not rendered (no browser, no page of the slot's, no Worker showing
+   previews, a prerendered page built before the variant, the day's
+   renders spent, or the render ran out of time): the visual gates did not
+   run, and you cannot launch it; propose it again once it can render, or
+   tell the person, whose launch says it knows (`acknowledge_unrendered`).
 5. **Show it.** Give the person `preview_url`, the variant on the real
    page, logging no exposure.
 6. **Launch.** `launch_experiment` on the draft. Your launch of variants

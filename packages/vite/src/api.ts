@@ -294,7 +294,7 @@ export class CatalogueRefused extends Error {
 
 /**
  * The build's slot catalogue to the deployment (`POST /v0/slots/catalogue`,
- * `experiment:write`), which compares it with the project's live slot
+ * `release:write`, a build's and never an agent's), which compares it with the project's live slot
  * experiments before keeping it. `force` keeps it however they compare.
  */
 export async function uploadSlotCatalogue(
@@ -334,7 +334,7 @@ export async function uploadSlotCatalogue(
 		answer.status === 401
 			? " (is the token right, and still valid?)"
 			: answer.status === 403
-				? " (does the token hold experiment:write, for this project?)"
+				? " (does the token hold release:write, the `build` template's, for this project?)"
 				: "";
 	throw new DeploymentError(
 		`POST ${path} answered ${answer.status}${code ? ` ${code}` : ""}${hint}`,
@@ -367,8 +367,8 @@ const SLOT_CONTROL = "control";
 
 /**
  * The project's live slot variants, by slot (`GET /v0/slots`, then
- * `GET /v0/slots/{key}` for each slot with any, `experiment:read`, which a
- * token with `experiment:write` holds): every variant of a slot experiment
+ * `GET /v0/slots/{key}` for each slot with any, `experiment:read`, which the
+ * `build` template holds): every variant of a slot experiment
  * not ended (a draft's, a running and a paused one's) that renders with the
  * slot as deployed, and its experiment's control, `{ slot }`, once a flag.
  * What a build renders a prerendered page's slots with, ahead of any

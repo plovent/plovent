@@ -86,6 +86,12 @@ export class MemoryAssets implements AssetStore {
 	}
 }
 
+/** Whether an image is the project's, by its id: what a slot variant's launch asks of each it lists. */
+export const assetExistsIn =
+	(store: AssetStore, project: string) =>
+	async (id: string): Promise<boolean> =>
+		ASSET_ID.test(id) && (await store.head(assetKey(project, id))) !== null;
+
 /** `POST /v0/slots/assets`' body at most: an image's base64, and room for its alt text and provenance. */
 export const ASSET_BODY_BYTES = ASSET_BASE64_CHARS + 16 * 1024;
 

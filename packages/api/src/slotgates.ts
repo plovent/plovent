@@ -55,7 +55,7 @@ import {
 	PENDING_RENDER_MS,
 } from "@plovent/flags";
 import type { Fetcher } from "./crawlers.ts";
-import { fetchPage, refusalOf, workerTiming } from "./seocheck.ts";
+import { fetchPage, fragmentMissing, refusalOf, workerTiming } from "./seocheck.ts";
 import { type AxeViolation, type Layout, SCRIPTS } from "./slotmeasure.ts";
 
 type Json = Record<string, unknown>;
@@ -247,8 +247,10 @@ const PREVIEW_COOKIE = "plovent_preview";
 export interface ArmMeasure {
 	viewport: Viewport["name"];
 	arm: "control" | "variant";
-	/** Why it was not measured; null where it was. */
+	/** Why it was not measured, in Plovent's words; null where it was. */
 	failed: string | null;
+	/** What the browser said where it failed: text that may come from the page, kept as data alone. */
+	error?: string | null;
 	status: number | null;
 	preview: string | null;
 	layout: Layout | null;
@@ -481,6 +483,8 @@ export interface RenderAsked {
 	flag: string;
 	variant: string;
 	control: string;
+	/** The spec hash of the variant's value: what its slot's element says it shows (`data-spec`). */
+	spec?: string | null;
 	page: string;
 	hosts: readonly string[];
 	settings: SlotCheckSettings;
@@ -557,6 +561,62 @@ export async function lintChecks(
 /** A route of the slot's that names one page: no wildcard, no parameter. */
 const plainRoute = (route: string) => route.startsWith("/") && !/[*:$[\]{}()]/u.test(route);
 
+/**
+ * Whether a catalogue route (`/`, `/posts/$id`, `/blog/[slug]`, `/docs/$`,
+ * `/[...rest]`, `*`) may be the page at `path`, read as `@plovent/worker`
+ * reads the route map, leniently: a group (`(marketing)`) or a pathless
+ * layout (`_auth`) is no part of the path; a route not ending in `/` may be
+ * a layout, so its pages below it are its too; and a segment written in a
+ * way not read here matches. A slot is never refused a page it may be on.
+ */
+export function routeMatches(route: string, path: string): boolean {
+	if (route === "*") return true;
+	const want = route
+		.split("/")
+		.filter((part) => part !== "" && !/^\(.+\)$/u.test(part) && !part.startsWith("_"));
+	const have = path
+		.replace(/\/index\.html$/u, "/")
+		.replace(/\.html$/u, "")
+		.split("/")
+		.filter((part) => part !== "");
+	for (const [index, written] of want.entries()) {
+		const part = written.length > 1 && written.endsWith("_") ? written.slice(0, -1) : written;
+		if (part === "$" || part === "{$}" || /^\[\.\.\.[^\]]*\]$/u.test(part)) return true;
+		// Anything else with a parameter, an optional segment, a pattern: taken to match.
+		if (/[$[\]{}()*?\\]/u.test(part)) return true;
+		const at = have[index];
+		if (at === undefined) return false;
+		let decoded = at;
+		try {
+			decoded = decodeURIComponent(at);
+		} catch {
+			// as it is, then
+		}
+		if (part !== decoded && part !== at) return false;
+	}
+	// An index route (`/`, `/posts/`) is its own page alone.
+	return route.endsWith("/") ? have.length === want.length : true;
+}
+
+/**
+ * Why a page sent for a variant's render is not one of its slot's, or null
+ * where it is: an `https:` URL whose path is one of the slot's routes in the
+ * deployed catalogue (any, for a slot the catalogue routes nowhere). The
+ * host is the project's own, which the render's fetch holds it to.
+ */
+export function pageRefusal(page: string, slot: SlotEntry): string | null {
+	let url: URL;
+	try {
+		url = new URL(page);
+	} catch {
+		return "Not a URL: one of the site's `https://` pages showing the slot.";
+	}
+	if (url.protocol !== "https:") return "One of the site's `https://` pages showing the slot.";
+	if (slot.routes.length === 0 || slot.routes.some((route) => routeMatches(route, url.pathname)))
+		return null;
+	return `Not a page of the slot \`${slot.key}\`: its path is none of the routes the deployed catalogue renders it on (${slot.routes.map((route) => `\`${route}\``).join(", ")}).`;
+}
+
 /** The page a variant is rendered on: the one sent, else its slot's first plain route on the project's busiest host. */
 export function pageFor(
 	sent: string | null,
@@ -605,6 +665,10 @@ async function previewShown(
 		if (fetched.failed === null && timing === null) {
 			return "the site answers with no `Server-Timing: plovent…`, so no Plovent Worker (`@plovent/worker`) shows previews on it";
 		}
+		// A prerendered page shows a variant only by the fragment its build rendered: one made since has none.
+		if (timing?.preview === "shown" && fragmentMissing(timing, asked.slot)) {
+			return "the page is prerendered, and the site's build has no fragment for this variant (`slot_fragment_missing`), so its Worker shows the control in its place: build and deploy the site again, which renders each live variant of the slot, then propose it again";
+		}
 		if (timing?.preview === "shown") return null;
 		said = fetched.failed
 			? fetched.failed.detail
@@ -635,6 +699,7 @@ async function measureArm(
 		viewport: given.viewport.name,
 		arm: given.arm,
 		failed: null,
+		error: null,
 		status: null,
 		preview: null,
 		layout: null,
@@ -669,12 +734,17 @@ async function measureArm(
 			},
 		});
 		result.status = loaded.status;
-		result.preview =
-			workerTiming(
-				loaded.serverTiming ? new Headers({ "server-timing": loaded.serverTiming }) : null,
-			)?.preview ?? null;
+		result.preview = workerTiming(timingHeaders(loaded))?.preview ?? null;
 		if (loaded.status === null || loaded.status >= 400) {
 			result.failed = `the page answered ${loaded.status ?? "nothing"}`;
+			return result;
+		}
+		if (
+			given.arm === "variant" &&
+			fragmentMissing(workerTiming(timingHeaders(loaded)), asked.slot)
+		) {
+			result.failed =
+				"the site's Worker had no fragment of the variant for the prerendered page, so showed the control";
 			return result;
 		}
 		await page.evaluate(SCRIPTS.settle(given.limits.settleMs));
@@ -706,13 +776,20 @@ async function measureArm(
 			}
 		}
 	} catch (error) {
-		result.failed = error instanceof Error ? error.message.slice(0, 300) : "the page failed";
+		// What the browser says may carry the page's own text: kept apart, never in a check's words.
+		result.failed = "the page did not load, or could not be measured, in the browser";
+		result.error =
+			error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300);
 	} finally {
 		result.ms = asked.now() - started;
 		await page.close().catch(() => undefined);
 	}
 	return result;
 }
+
+/** A load's `Server-Timing`, as headers. */
+const timingHeaders = (loaded: Loaded): Headers | null =>
+	loaded.serverTiming ? new Headers({ "server-timing": loaded.serverTiming }) : null;
 
 const controlKey = (asked: RenderAsked, page: string, viewport: Viewport) =>
 	`${asked.catalogue}:${asked.slot}:${page}:${viewport.name}`;
@@ -872,7 +949,7 @@ export async function renderGates(asked: RenderAsked): Promise<RenderFound> {
 		await session?.close().catch(() => undefined);
 	}
 	found.measures = pairs.flatMap((pair) => [pair.control, pair.variant]);
-	checks.push(renderCheck(pairs, page));
+	checks.push(renderCheck(pairs, page, asked.spec ?? null));
 	checks.push(axeCheck(pairs), overflowCheck(pairs), clsCheck(pairs));
 	found.screenshots = screenshotsOf(pairs, asked.variant);
 	checks.push(screenshotCheck(pairs, asked.gates.screenshots !== undefined));
@@ -884,6 +961,7 @@ const timedOut = (viewport: Viewport, arm: "control" | "variant"): ArmMeasure =>
 	viewport: viewport.name,
 	arm,
 	failed: "the proposal's time to render ran out",
+	error: null,
 	status: null,
 	preview: null,
 	layout: null,
@@ -927,20 +1005,45 @@ async function renderRefusal(
 	return { page: url.href };
 }
 
-/** Gate 3: whether each page rendered, and its slot was found on it. */
-function renderCheck(pairs: readonly Pair[], page: string): SlotCheck {
+/**
+ * Gate 3: whether each page rendered, and the variant was shown in its slot:
+ * its slot's element found, saying the variant's value (`data-spec`). A
+ * failure of the variant's page alone, where the control's rendered, fails
+ * it; anything else not rendered warns, which holds a limited credential's
+ * launch (`holdOf`). What the browser or the page said is kept as data.
+ */
+export function renderCheck(pairs: readonly Pair[], page: string, spec: string | null): SlotCheck {
 	const base = { id: "render", name: "Rendered at two viewports" };
 	const failed = pairs.flatMap((pair) =>
 		[pair.control, pair.variant]
 			.filter((one) => one.failed !== null)
 			.map((one) => `the ${one.arm} at ${one.viewport}: ${one.failed}`),
 	);
+	const errors = pairs.flatMap((pair) =>
+		[pair.control, pair.variant]
+			.filter((one) => typeof one.error === "string")
+			.map((one) => ({ viewport: one.viewport, arm: one.arm, error: one.error })),
+	);
+	// The variant's own page failing, the control's not: what the variant does to the page.
 	const variantFailed = pairs.some(
-		(pair) => pair.variant.failed !== null && pair.control.failed === null,
+		(pair) =>
+			pair.control.failed === null &&
+			(pair.variant.failed !== null ||
+				(pair.control.layout?.found === true && pair.variant.layout?.found === false)),
 	);
 	const notFound = pairs.filter(
 		(pair) => measured(pair) && pair.variant.layout !== null && !pair.variant.layout.found,
 	);
+	// Its slot's element says what value it shows: another than the variant's is no render of it.
+	const elsewhere =
+		spec === null
+			? []
+			: pairs.filter(
+					(pair) =>
+						measured(pair) &&
+						pair.variant.layout?.found === true &&
+						pair.variant.layout.spec !== spec,
+				);
 	const same = pairs.filter(
 		(pair) =>
 			measured(pair) && pair.control.shot !== null && pair.control.shot === pair.variant.shot,
@@ -952,33 +1055,66 @@ function renderCheck(pairs: readonly Pair[], page: string): SlotCheck {
 			control: { status: pair.control.status, preview: pair.control.preview, ms: pair.control.ms },
 			variant: { status: pair.variant.status, preview: pair.variant.preview, ms: pair.variant.ms },
 		})),
+		...(errors.length > 0 || elsewhere.length > 0
+			? {
+					page: {
+						...(errors.length > 0 ? { errors } : {}),
+						...(elsewhere.length > 0
+							? {
+									shown: elsewhere.map((pair) => ({
+										viewport: pair.viewport,
+										spec: pair.variant.layout?.spec ?? null,
+									})),
+								}
+							: {}),
+					},
+				}
+			: {}),
 	};
-	if (failed.length > 0) {
+	if (failed.length > 0 || variantFailed) {
 		return {
 			...base,
 			status: variantFailed ? "fail" : "warn",
-			detail: `Not every page was measured: ${failed.join("; ")}.`,
+			detail: variantFailed
+				? `The variant's page failed where the control's rendered: ${
+						failed.length > 0
+							? failed.join("; ")
+							: "the slot's element is on the control's page and not on the variant's"
+					}.`
+				: `Not rendered: not every page was measured: ${failed.join("; ")}.`,
 			artifacts,
 		};
 	}
-	const said: string[] = [];
 	if (notFound.length > 0) {
-		said.push(
-			"the slot's element (`data-plovent-slot`) is not on the page, so the page was measured whole and no slot region shot",
-		);
+		return {
+			...base,
+			status: "warn",
+			detail: `Not rendered: the slot's element (\`<plovent-slot data-slot>\`) is not on the page at ${notFound.map((pair) => pair.viewport).join(" and ")}, so the variant was not seen in it: render on a page of the slot's routes.`,
+			artifacts,
+		};
 	}
-	if (same.length === pairs.length && pairs.length > 0) {
-		said.push(
-			"the variant's page looks exactly as the control's at every viewport: check its props render (a variant the site's slot refuses shows the control)",
-		);
+	if (elsewhere.length > 0) {
+		return {
+			...base,
+			status: "warn",
+			detail: `Not rendered: the slot showed another value than the variant's at ${elsewhere.map((pair) => pair.viewport).join(" and ")} (its \`data-spec\` is not the variant's spec hash), so the page measured is not the variant's: a variant the site's slot refuses, or a prerendered page built before it, shows the control.`,
+			artifacts,
+		};
+	}
+	// Shown in its slot, by its `data-spec`, the variant was rendered however alike it looks.
+	if (spec === null && same.length === pairs.length && pairs.length > 0) {
+		return {
+			...base,
+			status: "warn",
+			detail:
+				"Rendered, but the variant's page looks exactly as the control's at every viewport: check its props render (a variant the site's slot refuses shows the control).",
+			artifacts,
+		};
 	}
 	return {
 		...base,
-		status: said.length > 0 ? "warn" : "pass",
-		detail:
-			said.length > 0
-				? `Rendered, but ${said.join("; and ")}.`
-				: `The control and the variant rendered at ${pairs.map((pair) => pair.viewport).join(" and ")}, each shown by the site's Worker as a preview.`,
+		status: "pass",
+		detail: `The control and the variant rendered at ${pairs.map((pair) => pair.viewport).join(" and ")}, each shown by the site's Worker as a preview${spec === null ? "" : ", the variant in its slot"}.`,
 		artifacts,
 	};
 }
@@ -997,6 +1133,7 @@ function screenshotsOf(pairs: readonly Pair[], variant: string): EvidenceScreens
 					key: sha,
 					url: screenshotPath(sha),
 					alt: `${one.arm === "control" ? "The control" : `The variant ${variant}`} at ${one.viewport}, ${one.slot_shot ? "the slot" : "the viewport"}`,
+					source: "plovent",
 				},
 			];
 		}),

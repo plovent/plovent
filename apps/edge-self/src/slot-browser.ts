@@ -5,7 +5,8 @@
  * under `slots/<project>/`, and axe-core's own source to inject into each
  * page. Each is optional: the gates warn where one is missing.
  *
- * One browser session a proposal, closed once its pages are measured (a
+ * One browser session a proposal, each page in a browser context of its
+ * own so nothing one arm's page set reaches the other's, closed once its pages are measured (a
  * minute's idle at most, Browser Run's default), held by the session's own
  * guardrails to the project's hosts and common CDNs, and its pages to the
  * gates' `allows`: no navigation off the project's hosts, nothing but `GET`
@@ -92,7 +93,19 @@ export function browserRun(binding: BrowserWorker): SlotBrowser {
 				},
 			});
 			return {
-				page: async () => renderPage(await browser.newPage()),
+				// Each page in a context of its own: the control's cookies and storage (a visitor id,
+				// a consent choice, the preview's own cookie) never carry into the variant's load.
+				page: async () => {
+					const context = await browser.createBrowserContext();
+					const page = renderPage(await context.newPage());
+					return {
+						...page,
+						close: async () => {
+							await page.close().catch(() => undefined);
+							await context.close();
+						},
+					};
+				},
 				close: () => browser.close(),
 			};
 		},

@@ -223,6 +223,62 @@ describe("a proposal's images", () => {
 		expect(checkOf(made.body, "lint.image_provenance")).toMatchObject({ status: "pass" });
 	});
 
+	it("keeps its checks against its images as well as its props, and holds a launch whose image is gone", async () => {
+		const p = await setup();
+		const photo = (await p.put(UPLOADED)).body;
+		const other = (await p.put({ ...UPLOADED, data: PNG })).body;
+		const image = { id: photo.id, w: 37, h: 21, alt: "The team at a desk" };
+		const made = await p.propose({ props: { headline: "Ship today", image } });
+		expect(made.status, JSON.stringify(made.body)).toBe(201);
+		const id = (made.body.experiment as Json).id as number;
+		const value = made.body.value as Json;
+		const current = async () =>
+			(((await p.call("GET", "/v0/slots/hero")).body.variants as Json[])[0]?.checks as Json | null)
+				?.current;
+		expect(await current()).toBe(true);
+		// The same props, another image listed beside: what was checked is no longer what it is.
+		const listed = [
+			...(value.assets as Json[]),
+			{ id: other.id, sha256: other.sha256, w: 37, h: 21 },
+		];
+		const patched = await p.call("PATCH", `/v0/experiments/${id}`, {
+			variants: [
+				{ key: "control", rollout_percentage: 50 },
+				{
+					key: "variant_1",
+					rollout_percentage: 50,
+					props: value.props,
+					assets: listed,
+					checks: value.checks,
+				},
+			],
+		});
+		expect(patched.status, JSON.stringify(patched.body)).toBe(200);
+		expect(await current()).toBe(false);
+		// Put back as checked, and its image gone since: a launch is refused, whoever asks.
+		await p.call("PATCH", `/v0/experiments/${id}`, {
+			variants: [
+				{ key: "control", rollout_percentage: 50 },
+				{
+					key: "variant_1",
+					rollout_percentage: 50,
+					props: value.props,
+					assets: value.assets,
+					checks: value.checks,
+				},
+			],
+		});
+		expect(await current()).toBe(true);
+		p.assets.kept.delete(`assets/test/${photo.id as string}`);
+		const launch = await p.call("POST", `/v0/experiments/${id}/launch`, {
+			acknowledge_unrendered: true,
+		});
+		expect(launch.status, JSON.stringify(launch.body)).toBe(409);
+		expect(launch.body.detail).toMatch(
+			/its image `[0-9a-f]{64}\.webp` is not one the project keeps/,
+		);
+	});
+
 	it("refuses an image this project has not, one at another size, and the code's own `src`, writing nothing", async () => {
 		const p = await setup();
 		const photo = (await p.put(UPLOADED)).body;

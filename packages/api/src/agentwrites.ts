@@ -56,6 +56,7 @@ import { ApiError, conflict, invalid, json, notConfigured, notFound } from "./er
 import { flagJson } from "./flagjson.ts";
 import { guardrailGate, unwatchedGate } from "./guardrails.ts";
 import { problemOf } from "./issues.ts";
+import { checkSlotServing } from "./slotlaunch.ts";
 import {
 	ExperimentRolloutRequest,
 	FlagRolloutRequest,
@@ -659,6 +660,8 @@ async function changeFlag(w: WritesAsked, change: FlagChange): Promise<Response>
 	if (body.expected_version !== undefined && flag.version !== body.expected_version) {
 		throw stale(`The flag ${flag.key}`, flag.version, body.expected_version);
 	}
+	// A slot experiment's variants go live by its launch alone, and are served more only as it judges (§5.52).
+	await checkSlotServing(w.store, flag, planned, { limited: isLimited(w.caller), now: w.now() });
 	const exposure = flagExposure(flag, planned);
 	const changes = changesOf(snapshot(flag), snapshot(planned));
 	if (isLimited(w.caller)) {
@@ -1362,6 +1365,8 @@ export async function setExperimentRollout(w: WritesAsked): Promise<Response> {
 		),
 	} as StoredFlag["filters"];
 	const planned = { ...flag, filters };
+	// A slot experiment's variants go live by its launch alone, and are served more only as it judges (§5.52).
+	await checkSlotServing(w.store, flag, planned, { limited: isLimited(w.caller), now: w.now() });
 	const exposure = flagExposure(flag, planned);
 	const changes = changesOf(snapshot(flag), snapshot(planned));
 	if (isLimited(w.caller)) {
@@ -1855,6 +1860,7 @@ export async function revertActivity(w: WritesAsked): Promise<Response> {
 		});
 	}
 	if (plan.kind === "flag") {
+		await checkSlotServing(w.store, plan.flag, plan.planned, { limited: agent, now: w.now() });
 		const exposure = flagExposure(plan.flag, plan.planned);
 		const changes = changesOf(snapshot(plan.flag), snapshot(plan.planned));
 		if (agent) {

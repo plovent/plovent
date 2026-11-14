@@ -194,6 +194,7 @@ import * as approvals from "./approvals.ts";
 import * as ownerPolicy from "./ownerpolicy.ts";
 import * as blastRadius from "./blastradius.ts";
 import * as previews from "./previews.ts";
+import * as slotLaunch from "./slotlaunch.ts";
 import * as slots from "./slots.ts";
 import * as brand from "./brand.ts";
 import * as graduation from "./graduation.ts";
@@ -537,6 +538,7 @@ import {
 	grants,
 	PROXY_ISSUER_SCOPE,
 	PROXY_SCOPE,
+	RELEASES,
 	type Scope,
 } from "./scopes.ts";
 import { type Clock, instantOf, iso, readTime } from "./time.ts";
@@ -1660,7 +1662,17 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		const w = writesAsked(a);
 		agentWrites.guardFlagWhole(w, false);
 		const { expected_version, ...fields } = parsed.output;
-		await slots.checkSlotFlag(flagsOf(a), fields.filters);
+		// A slot experiment's rule kept as it is, and its variants served no sooner than its launch (§5.52).
+		const before = await flagsOf(a).get(a.id);
+		await slots.checkSlotFlag(flagsOf(a), fields.filters, before);
+		if (before) {
+			await slotLaunch.checkSlotServing(
+				flagsOf(a),
+				before,
+				{ ...before, ...(fields as Partial<StoredFlag>) },
+				{ limited: isLimited(a.caller), now: a.now() },
+			);
+		}
 		const written = await flagsOf(a).update(a.id, fields, a.now(), {
 			note: agentWrites.noteOf(w),
 			...(expected_version === undefined ? {} : { ifVersion: expected_version }),
@@ -1691,13 +1703,15 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		graduation.graduateFlag(graduationAsked(a), await readBodyOrNothing(a.request)),
 	staleFlags: (a) => graduation.listStaleFlags(flagsOf(a), a.now()),
 	codeReferences: (a) => graduation.codeReferences(flagsOf(a), a.url),
-	uploadCodeReferences: async (a) =>
-		graduation.uploadCodeReferences(
+	uploadCodeReferences: async (a) => {
+		buildsOnly(a.caller);
+		return graduation.uploadCodeReferences(
 			flagsOf(a),
 			await readBody(a.request, CODE_REFERENCES_BYTES),
 			a.caller.id,
 			a.now(),
-		),
+		);
+	},
 	// Agents' tool calls and reported gaps (§5.48), in the library object.
 	listAgentCalls: async (a) => json(await agents.listAgentCalls(libraryOf(a), a.url, clockOf(a))),
 	listAgentGaps: async (a) => json(await agents.listAgentGaps(libraryOf(a), a.url, clockOf(a))),
@@ -1763,13 +1777,15 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	slotAsset: (a) => answerSlotAsset(a),
 	// Generative Slots' catalogue: a build's, kept as deployed unless it strands live variants (§5.52).
 	listSlots: (a) => slots.listSlots(flagsOf(a)),
-	uploadSlotCatalogue: async (a) =>
-		slots.uploadCatalogue(
+	uploadSlotCatalogue: async (a) => {
+		buildsOnly(a.caller);
+		return slots.uploadCatalogue(
 			flagsOf(a),
 			await readBody(a.request, CATALOGUE_BYTES + 65_536),
 			a.caller.id,
 			a.now(),
-		),
+		);
+	},
 	slot: (a) => slots.slotAt(flagsOf(a), a.id, a.now()),
 	// The brand pack: `plovent/brand.json`, kept by its hash (§5.53).
 	brand: (a) => brand.readBrand(flagsOf(a), a.url),
@@ -3776,8 +3792,14 @@ async function answer(operation: Operation, asked: Asked, seen?: RouteSeen): Pro
 				project: projectOf(asked.env),
 				...(asked.options.approvalPage ? { page: asked.options.approvalPage } : {}),
 				...(asked.options.internalEvents ? { notify: notifyOf(asked) } : {}),
-				// Preview links of its flag's variants, where the agent names the site's page (§5.46).
+				// Preview links of its flag's variants, where the agent names the site's page (§5.46),
+				// one of the project's own hosts'.
 				previewKey: asked.options.previewKey,
+				hosts: () =>
+					seoCheck.hostsOf(
+						async (question) => ask(question, await prepared(asked, question)),
+						asked.now(),
+					),
 				// A launch of variants an agent generated: a slot's, with its gates' checks (§5.52).
 				generated: error.blockers.some((one) => one.code === "agent_generated_review"),
 				...(asked.options.library
@@ -6186,6 +6208,15 @@ async function reorderRules(a: Asked, kind: RuleKind): Promise<Response> {
 }
 
 /**
+ * A build's uploads (§5.52, §5.54): `release:write` held by name where the
+ * credential is limited, never through `*` alone, as `change_request:write`
+ * is held; full access holds it with everything.
+ */
+function buildsOnly(caller: Caller): void {
+	if (isLimited(caller) && !caller.scopes.includes(RELEASES)) throw missingScope(RELEASES);
+}
+
+/**
  * What a saved experiment's handler is given (§5.39): the project's flags
  * object, and its questions asked as `/v0/query` asks them, the token's
  * hour metered.
@@ -6215,6 +6246,10 @@ function experimentsAsked(a: Asked): experimentsApi.ExperimentsAsked {
 			askEligible(question as ExperimentQuestion, await prepared(a, question)),
 		queries: grants(a.caller.scopes, "query:read"),
 		limited: isLimited(a.caller),
+		// A slot variant's images, each still the project's at its launch (§5.52, B5).
+		...(a.options.slotAssets
+			? { assetExists: slotAssets.assetExistsIn(a.options.slotAssets, projectOf(a.env)) }
+			: {}),
 	};
 }
 

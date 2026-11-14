@@ -32,6 +32,7 @@
  */
 
 import type { SlotImageOptions } from "@plovent/worker/slot-images";
+import type { FlagRecord } from "@plovent/browser/flags";
 import { sha256Hex } from "./sha256.ts";
 import {
 	headSnapshot,
@@ -258,10 +259,30 @@ function slotFlags(source: PloventSource | null | undefined, key: string): strin
 		: [...Object.keys(source.preview ?? {}), ...Object.keys(source.response?.flags ?? {})];
 	return [...new Set(keys)]
 		.filter((flag) => {
-			const value = recordOf(source, flag)?.value;
-			return isObject(value) && value.slot === key;
+			const record = recordOf(source, flag);
+			const value = record?.value;
+			return isObject(value) && value.slot === key && fromExperiment(source, record);
 		})
 		.sort();
+}
+
+/**
+ * Whether a flag's record is an experiment's variant: a page's view holds
+ * only experiments', each at its variant; a snapshot's record says its
+ * experiment rule split the visitor (its `experiment_id` and `variant_key`,
+ * and `rule_type: "experiment"` where said), as `/flags`, the Worker and a
+ * preview link write it. A
+ * slot renders a variant from such a record alone, never from a release's
+ * or a rollout's object value that happens to name it (§5.52).
+ */
+function fromExperiment(source: PloventSource, record: FlagRecord | undefined): boolean {
+	const metadata = record?.metadata;
+	if (typeof metadata?.variant_key !== "string" || metadata.variant_key === "") return false;
+	if (isView(source)) return true;
+	return (
+		typeof metadata.experiment_id === "number" &&
+		(metadata.rule_type === undefined || metadata.rule_type === "experiment")
+	);
 }
 
 /**

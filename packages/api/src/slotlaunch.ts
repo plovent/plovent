@@ -19,13 +19,16 @@ import {
 	type EvidenceChange,
 	type EvidenceCheck,
 	type EvidenceScreenshot,
+	type Experiment as ExperimentRule,
 	type ExperimentRead,
 	type FlagStore,
 	type RequestEvidence,
 	ruleOf,
 	type SlotChecksRecord,
 	settledByDeadline,
+	slotOfRule,
 	specHash,
+	type StoredFlag,
 } from "@plovent/flags";
 import { ApiError } from "./errors.ts";
 
@@ -56,89 +59,268 @@ export async function checksRecord(
 	return kept;
 }
 
+/**
+ * What a variant's checks are kept against: its props, and the images it
+ * lists where it lists any, so a variant whose props or images changed
+ * since is checked no more. A variant with no images hashes its props
+ * alone, as checks kept before images did.
+ */
+export function checksHashOf(value: { props?: unknown; assets?: unknown }): string {
+	return Array.isArray(value.assets) && value.assets.length > 0
+		? specHash({ props: value.props, assets: value.assets })
+		: specHash(value.props);
+}
+
+/** A test variant of a slot experiment, its value, and its checks where kept. */
+export interface JudgedVariant {
+	variant: string;
+	value: Json;
+	record: SlotChecksRecord | null;
+	/** `checked`, `unchecked` (none kept), or `changed` (its props or images since). */
+	state: "checked" | "unchecked" | "changed";
+}
+
+/** A variant's value judged against the checks it names. */
+export async function judgeVariant(
+	store: FlagStore,
+	variant: string,
+	given: unknown,
+	now: number,
+): Promise<JudgedVariant> {
+	const value = (typeof given === "object" && given !== null ? given : {}) as Json;
+	const id = typeof value.checks === "string" ? value.checks : null;
+	const record = id ? await checksRecord(store, id, now) : null;
+	const state = !record
+		? "unchecked"
+		: record.props_hash !== checksHashOf(value) ||
+			  record.slot !== value.slot ||
+			  record.v !== value.v ||
+			  record.schema !== value.schema
+			? "changed"
+			: "checked";
+	return { variant, value, record, state };
+}
+
 /** Each test variant of a slot experiment, its value, and its checks where kept. */
 export async function slotVariantChecks(
 	store: FlagStore,
 	read: ExperimentRead,
 	now: number,
-): Promise<
-	{
-		variant: string;
-		value: Json;
-		record: SlotChecksRecord | null;
-		/** `checked`, `unchecked` (none kept), or `changed` (its props since). */
-		state: "checked" | "unchecked" | "changed";
-	}[]
-> {
+): Promise<JudgedVariant[]> {
 	const rule = ruleOf(read.experiment, read.flag ?? undefined);
 	if (read.experiment.type !== "slot" || !rule) return [];
 	const control = read.experiment.baseline ?? "control";
 	return Promise.all(
 		rule.variants
 			.filter((one) => one.key !== control)
-			.map(async (one) => {
-				const value = (
-					typeof one.value === "object" && one.value !== null ? one.value : {}
-				) as Json;
-				const id = typeof value.checks === "string" ? value.checks : null;
-				const record = id ? await checksRecord(store, id, now) : null;
-				const state = !record
-					? "unchecked"
-					: record.props_hash !== specHash(value.props) ||
-						  record.slot !== value.slot ||
-						  record.v !== value.v ||
-						  record.schema !== value.schema
-						? "changed"
-						: "checked";
-				return { variant: one.key, value, record, state } as const;
-			}),
+			.map((one) => judgeVariant(store, one.key, one.value, now)),
 	);
+}
+
+/** Whether a variant's page was rendered, and its slot shown and measured: its `render` check passed. */
+export const renderPassed = (record: SlotChecksRecord): boolean =>
+	record.checks.some((check) => check.id === "render" && check.status === "pass");
+
+/** Whether an image the project keeps is there, by its id: none given, none is asked. */
+export type AssetExists = (id: string) => Promise<boolean>;
+
+/** How a variant about to be served is judged. */
+export interface ServeJudged {
+	/** A limited credential's write: only a variant checked, rendered and passing goes live. */
+	limited: boolean;
+	now: number;
+	/** A launch: a person launching a variant not rendered says so (`acknowledge_unrendered`). */
+	launch?: boolean;
+	acknowledgeUnrendered?: boolean;
+	/** Each image the variant lists, still the project's. */
+	assetExists?: AssetExists | undefined;
+}
+
+/**
+ * Why a variant is not served, or null where it may be: its checks failed,
+ * or an image it lists is gone, whoever asks; for a limited credential, it
+ * was never checked, its props or images changed since, its render is
+ * pending, or its page was not rendered (whatever the reason); for a
+ * person's launch, its page not rendered unless they say they know.
+ */
+export async function holdOf(one: JudgedVariant, asked: ServeJudged): Promise<string | null> {
+	if (one.state === "checked" && one.record?.status === "fail") {
+		const failed = one.record.checks.filter((check) => check.status === "fail");
+		return `its checks failed (${failed.map((check) => check.id).join(", ")})`;
+	}
+	if (asked.assetExists && Array.isArray(one.value.assets)) {
+		for (const asset of one.value.assets) {
+			const id = (asset as Json | null)?.id;
+			if (typeof id === "string" && !(await asked.assetExists(id))) {
+				return `its image \`${id}\` is not one the project keeps: upload it again (\`put_asset\`) and propose it again`;
+			}
+		}
+	}
+	const slot = one.record?.slot ?? (typeof one.value.slot === "string" ? one.value.slot : "{key}");
+	const pending = one.record?.status === "pending";
+	const unrendered = one.state === "checked" && one.record !== null && !renderPassed(one.record);
+	if (asked.limited) {
+		if (one.state === "unchecked") {
+			return "it was never checked: propose it (`POST /v0/slots/{key}/proposals`)";
+		}
+		if (one.state === "changed") {
+			return "its props or images changed since it was checked: propose it again";
+		}
+		if (pending) {
+			return `its checks are pending, its page still being rendered: read \`GET /v0/slots/${slot}\` until its \`checks.status\` is final, then launch`;
+		}
+		if (unrendered) {
+			return "its page was not rendered against the control (its `render` check did not pass), so nothing showed how it looks: propose it again on one of the slot's pages once rendering can run, or ask a person to launch it";
+		}
+		return null;
+	}
+	if (asked.launch && !asked.acknowledgeUnrendered && (pending || unrendered)) {
+		return pending
+			? `its checks are pending, its page still being rendered: wait until \`GET /v0/slots/${slot}\` says they are final, or launch with \`acknowledge_unrendered: true\``
+			: "its page was not rendered against the control (its `render` check did not pass): launch with `acknowledge_unrendered: true` to launch it unseen";
+	}
+	return null;
+}
+
+/** The refusal of variants held: 409 `slot_checks_failed`, each named with why. */
+function heldError(held: readonly { variant: string; reason: string }[], what: string): ApiError {
+	return new ApiError(409, {
+		type: "invalid_request",
+		code: "slot_checks_failed",
+		detail: `${what}: ${held.map((one) => `the variant \`${one.variant}\`: ${one.reason}`).join("; ")}. A slot variant whose checks failed never goes live; change its props and propose it again.`,
+		extra: { variants: held },
+	});
 }
 
 /**
  * A slot experiment's launch, before the policy: refused, 409
- * `slot_checks_failed`, where a variant's checks failed; and for a limited
- * credential, where a variant has none, its render is still pending, or its
- * props changed since.
+ * `slot_checks_failed`, where a variant's checks failed or an image it
+ * lists is gone; for a limited credential, where a variant has none, its
+ * render is still pending or did not render, or its props or images
+ * changed since; and for a person's launch, where a variant's page was not
+ * rendered, unless they acknowledge it. A resume or a ship judges its
+ * variants the same, `only` those it serves more of.
  */
 export async function checkSlotLaunch(
 	store: FlagStore,
 	id: number,
-	limited: boolean,
-	now: number,
+	asked: ServeJudged & { only?: readonly string[] },
 ): Promise<void> {
 	const read = await store.experiments({ op: "get", id });
 	if (!read || read.experiment.type !== "slot") return;
 	const held: { variant: string; reason: string }[] = [];
-	for (const one of await slotVariantChecks(store, read, now)) {
-		if (one.state === "checked" && one.record?.status === "fail") {
-			const failed = one.record.checks.filter((check) => check.status === "fail");
-			held.push({
-				variant: one.variant,
-				reason: `its checks failed (${failed.map((check) => check.id).join(", ")})`,
-			});
-		} else if (limited && one.state !== "checked") {
-			held.push({
-				variant: one.variant,
-				reason:
-					one.state === "unchecked"
-						? "it was never checked: propose it (`POST /v0/slots/{key}/proposals`)"
-						: "its props changed since it was checked: propose it again",
-			});
-		} else if (limited && one.record?.status === "pending") {
-			held.push({
-				variant: one.variant,
-				reason: `its checks are pending, its page still being rendered: read \`GET /v0/slots/${one.record.slot}\` until its \`checks.status\` is final, then launch`,
+	for (const one of await slotVariantChecks(store, read, asked.now)) {
+		if (asked.only && !asked.only.includes(one.variant)) continue;
+		const reason = await holdOf(one, asked);
+		if (reason) held.push({ variant: one.variant, reason });
+	}
+	if (held.length > 0) throw heldError(held, asked.launch ? "Not launched" : "Not served");
+}
+
+/**
+ * An experiment write's variants, where it is a launched slot experiment's
+ * (running or paused, not ended): each test variant whose value it changes,
+ * or adds, judged as a launch judges it, so a live variant is never swapped
+ * for props whose checks failed, by anyone, nor for props unchecked or
+ * unrendered by a limited credential. 409 `slot_checks_failed`.
+ */
+export async function checkSlotVariantWrite(
+	store: FlagStore,
+	read: ExperimentRead,
+	variants: readonly Json[],
+	asked: ServeJudged,
+): Promise<void> {
+	const { experiment } = read;
+	if (experiment.type !== "slot" || experiment.start_date === null || experiment.end_date !== null)
+		return;
+	const rule = ruleOf(experiment, read.flag ?? undefined);
+	const control = experiment.baseline ?? "control";
+	const held: { variant: string; reason: string }[] = [];
+	for (const variant of variants) {
+		const key = typeof variant.key === "string" ? variant.key : null;
+		if (key === null || key === control || variant.value === undefined) continue;
+		const old = rule?.variants.find((one) => one.key === key);
+		if (old && specHash(old.value) === specHash(variant.value)) continue;
+		const reason = await holdOf(await judgeVariant(store, key, variant.value, asked.now), {
+			...asked,
+			launch: false,
+		});
+		if (reason) held.push({ variant: key, reason });
+	}
+	if (held.length > 0) throw heldError(held, "Not changed");
+}
+
+/** A flag as served: whether it is on, and its rules. */
+type Served = Pick<StoredFlag, "active" | "filters"> & { id?: number; key?: string };
+
+const serves = (flag: Served | null, rule: ExperimentRule | undefined): boolean =>
+	flag !== null && flag.active && rule !== undefined && !rule.paused && rule.rollout_percentage > 0;
+
+/**
+ * A flag write judged where it serves a slot experiment's variants more
+ * than they were (§5.52): turned on, its rule unpaused or widened, a
+ * variant's share raised, or its value changed. A slot rule is its slot
+ * experiment's, on that experiment's flag: a draft's variants go live only
+ * by its launch, which reads their checks, so a write serving them first is
+ * refused, 409 `slot_experiment_draft`; a launched one's variants served more
+ * are judged as its launch judges them (`holdOf`), 409 `slot_checks_failed`.
+ */
+export async function checkSlotServing(
+	store: FlagStore,
+	before: (Served & { id: number }) | null,
+	after: Served,
+	asked: ServeJudged,
+): Promise<void> {
+	const held: { variant: string; reason: string }[] = [];
+	for (const rule of after.filters.rules) {
+		if (rule.rule_type !== "experiment") continue;
+		const slot = slotOfRule(rule);
+		if (slot === null || !serves(after, rule)) continue;
+		const read = await store.experiments({ op: "get", id: rule.experiment_id });
+		const experiment = read?.experiment;
+		if (
+			!experiment ||
+			experiment.type !== "slot" ||
+			before === null ||
+			experiment.feature_flag_id !== before.id
+		) {
+			throw new ApiError(409, {
+				type: "invalid_request",
+				code: "slot_rule_not_experiments",
+				detail: `A rule naming the slot \`${slot}\` serves a slot experiment's variants, and only that experiment's own flag carries it: write the slot experiment (\`POST /v0/slots/${slot}/proposals\`) and launch it.`,
 			});
 		}
+		if (experiment.start_date === null) {
+			throw new ApiError(409, {
+				type: "invalid_request",
+				code: "slot_experiment_draft",
+				detail: `The flag \`${after.key ?? before.key ?? ""}\` carries the slot experiment ${experiment.id}'s variants, a draft: they go live by its launch (\`POST /v0/experiments/${experiment.id}/launch\`), which reads their checks, never by turning its flag on or rolling it out.`,
+				extra: { experiment_id: experiment.id, slot },
+			});
+		}
+		const was = before.filters.rules.find(
+			(one): one is ExperimentRule => one.id === rule.id && one.rule_type === "experiment",
+		);
+		const wasServed = serves(before, was);
+		const control = experiment.baseline ?? "control";
+		for (const variant of rule.variants) {
+			if (variant.key === control) continue;
+			const old = was?.variants.find((one) => one.key === variant.key);
+			const more =
+				!wasServed ||
+				!old ||
+				rule.rollout_percentage > (was?.rollout_percentage ?? 0) ||
+				variant.weight > old.weight ||
+				specHash(variant.value) !== specHash(old.value);
+			if (!more) continue;
+			const reason = await holdOf(
+				await judgeVariant(store, variant.key, variant.value, asked.now),
+				{ ...asked, launch: false },
+			);
+			if (reason) held.push({ variant: variant.key, reason });
+		}
 	}
-	if (held.length === 0) return;
-	throw new ApiError(409, {
-		type: "invalid_request",
-		code: "slot_checks_failed",
-		detail: `Not launched: ${held.map((one) => `the variant \`${one.variant}\`: ${one.reason}`).join("; ")}. A slot variant whose checks failed never goes live; change its props and propose it again.`,
-		extra: { variants: held },
-	});
+	if (held.length > 0) throw heldError(held, "Not served");
 }
 
 /** A variant's checks as answered. */
@@ -278,7 +460,9 @@ export async function refreshSlotEvidence(
 			],
 			screenshots: [
 				...slot.screenshots,
-				...kept.screenshots.filter((shot) => !shot.url?.startsWith(SLOT_SHOTS)),
+				...kept.screenshots.filter((shot) =>
+					shot.source === undefined ? !shot.url?.startsWith(SLOT_SHOTS) : shot.source !== "plovent",
+				),
 			].slice(0, MOST_SHOTS),
 		};
 		await store.requests({ op: "evidence", id: request.id, evidence, now });

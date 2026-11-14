@@ -43,6 +43,12 @@ export interface SlotRenderParams {
 	flag: string;
 	variant: string;
 	control: string;
+	/**
+	 * The spec hash of the variant's value, as a site's slot element says the
+	 * value it shows (`data-spec`): what its render checks it showed. Absent
+	 * for a job started before it was kept.
+	 */
+	spec?: string | null;
 	page: string;
 	hosts: string[];
 	settings: SlotCheckSettings;
@@ -171,6 +177,7 @@ export async function runSlotRender(
 				flag: params.flag,
 				variant: params.variant,
 				control: params.control,
+				spec: params.spec ?? null,
 				page: params.page,
 				hosts: params.hosts,
 				settings: params.settings,

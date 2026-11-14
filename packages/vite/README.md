@@ -57,7 +57,7 @@ Vite reads its own; only `PLOVENT_*`), or from options, which win:
 | --- | --- | --- |
 | `PLOVENT_HOST` | `host` | The deployment's URL |
 | `PLOVENT_PROJECT_TOKEN` | `projectToken` | The project's public token, which pages send events with |
-| `PLOVENT_API_TOKEN` | `sourcemaps.apiToken` | A token holding `error_tracking:write`, for the uploads. Keep it in the build's secrets only: it is sent to the deployment in a header and printed nowhere |
+| `PLOVENT_API_TOKEN` | `sourcemaps.apiToken` | A token on the `build` template (`error_tracking:write`, `release:write`, `experiment:read`), for the build's uploads. Keep it in the build's secrets only: it is sent to the deployment in a header and printed nowhere |
 | `PLOVENT_PROJECT` | `project` | For a deployment serving several projects, which one uploads go to (`X-Plovent-Project`) |
 | `PLOVENT_RELEASE_NAME`, `_VERSION`, `_BUILD` | `release` | The release, where git cannot say |
 
@@ -65,11 +65,16 @@ Without `PLOVENT_API_TOKEN` a build uploads nothing, turns no maps on and
 injects nothing, and says so; capture still starts. Without a host or a
 project token, nothing is captured, and the build says that too.
 
-Issue `PLOVENT_API_TOKEN` with `"expires_at": null`, holding
-`error_tracking:write` alone (API.md §8):
+Issue `PLOVENT_API_TOKEN` with `"expires_at": null`, on the `build`
+template (API.md §3.2, §8): `error_tracking:write` for source maps,
+`release:write` for the slot catalogue and code references (a build's
+alone, never an agent's: what slot variants are checked and flags
+graduated against), and `experiment:read` for the slot variants
+prerendered pages render. A site with no slots may hold
+`error_tracking:write` alone.
 
 ```json
-{ "label": "shop: CI source map uploads", "scopes": ["error_tracking:write"], "expires_at": null }
+{ "label": "shop: CI build uploads", "scopes": ["build"], "expires_at": null }
 ```
 
 Tokens otherwise end after 90 days, and nothing says so when this one does:
@@ -493,8 +498,9 @@ export const Hero = defineSlot({
   graph cannot name has no route, and a module that loads only under the
   site's own plugins is left out, with a warning.
 - **Sent with the build** to `POST /v0/slots/catalogue` (`PLOVENT_HOST`,
-  and `PLOVENT_API_TOKEN` with `experiment:write`, whether or not source
-  maps are uploaded). The deployment refuses a catalogue that would leave a
+  and `PLOVENT_API_TOKEN` with `release:write`, the `build` template's,
+  whether or not source maps are uploaded; `experiment:write` before
+  2026-11-14, which no longer sends it). The deployment refuses a catalogue that would leave a
   live slot experiment's variants a schema they no longer fit, and the
   build fails in its words: raise the slot's version and give it `migrate`,
   end the experiment, or send it anyway with `slots: { force: true }` (or

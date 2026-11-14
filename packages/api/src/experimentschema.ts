@@ -328,6 +328,12 @@ export const ExperimentLaunchRequest = v.strictObject({
 			"Answer the experiment as the launch would leave it, whether the agent policy allows it, whom its flag would reach, and its estimate (§5.45), and write nothing",
 		),
 	),
+	acknowledge_unrendered: v.optional(
+		describe(
+			v.boolean(),
+			"A slot experiment's: launch a variant whose page was not rendered against the control, or whose render is still pending, knowing nothing showed how it looks (§5.52). A person's alone: a limited credential's launch of one is refused whatever it says",
+		),
+	),
 });
 
 /** PostHog's `RunningTimeBaselineStatsSerializer`: the control's sums, from which its baseline and variance are derived. */

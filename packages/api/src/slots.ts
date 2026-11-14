@@ -30,16 +30,18 @@ import {
 	slotConfigProblems,
 	slotEntry,
 	type SlotEntry,
+	slotOfRule,
 	slotValueOf,
 	slotValueProblems,
 	specHash,
 	type StoredCatalogue,
 	type StoredExperiment,
+	type StoredFlag,
 } from "@plovent/flags";
 import { ingestionWarning } from "@plovent/schema";
 import { currentBrandHash, slotBrand } from "./brand.ts";
 import { ApiError, conflict, invalid, json, notConfigured, notFound } from "./errors.ts";
-import { checksJson, checksRecord } from "./slotlaunch.ts";
+import { checksHashOf, checksJson, checksRecord } from "./slotlaunch.ts";
 import { iso } from "./time.ts";
 
 type Json = Record<string, unknown>;
@@ -86,18 +88,43 @@ export async function deployedCatalogue(store: FlagStore): Promise<StoredCatalog
  * refused, 400, where a variant's value is not one its slot renders. A flag
  * naming no slot is not read further.
  */
-export async function checkSlotFlag(store: FlagStore, filters: unknown): Promise<void> {
+export async function checkSlotFlag(
+	store: FlagStore,
+	filters: unknown,
+	/** The flag as it is, for a change; null for one being made. */
+	before: StoredFlag | null = null,
+): Promise<void> {
 	if (typeof filters !== "object" || filters === null) return;
 	const config = filters as Partial<Config>;
 	if (!Array.isArray(config.rules)) return;
-	const names = (config.rules as unknown[]).some((rule) => {
+	const named = (config.rules as unknown[]).flatMap((rule, i) => {
 		const metadata = (rule as { metadata?: unknown } | null)?.metadata;
-		return (
-			typeof metadata === "object" && metadata !== null && (metadata as Json).slot !== undefined
-		);
+		return typeof metadata === "object" &&
+			metadata !== null &&
+			(metadata as Json).slot !== undefined
+			? [{ rule: rule as Json, i }]
+			: [];
 	});
-	if (!names) return;
-	const problems = slotConfigProblems(config as Config, await deployedCatalogue(store));
+	// A slot rule is its slot experiment's, written by that experiment's own routes: a flag's
+	// route keeps one where it is, as it is, and makes none.
+	for (const { rule, i } of named) {
+		const kept = before?.filters.rules.find((one) => one.id === rule.id);
+		if (
+			kept?.rule_type !== "experiment" ||
+			kept.experiment_id !== rule.experiment_id ||
+			slotOfRule(kept) !== (rule.metadata as Json).slot
+		) {
+			throw invalid(
+				"invalid_value",
+				"A rule naming a slot is its slot experiment's, made by the experiment (`POST /v0/slots/{key}/proposals`, `POST /v0/experiments` with `type: \"slot\"`): a flag's route keeps one as it is.",
+				`filters.rules[${i}].metadata.slot`,
+			);
+		}
+	}
+	const problems = slotConfigProblems(
+		config as Config,
+		named.length > 0 ? await deployedCatalogue(store) : null,
+	);
 	if (problems.length > 0) throw problemsError(problems);
 }
 
@@ -337,8 +364,7 @@ export async function slotAt(store: FlagStore, key: string, now: number): Promis
 		if (typeof id !== "string" || !store.slotChecks) return null;
 		const record = await checksRecord(store, id, now);
 		if (!record) return { id, status: null, current: false };
-		const props = (value as Json).props;
-		return { ...checksJson(record), current: record.props_hash === specHash(props) };
+		return { ...checksJson(record), current: record.props_hash === checksHashOf(value as Json) };
 	};
 	const checks = new Map(
 		await Promise.all(

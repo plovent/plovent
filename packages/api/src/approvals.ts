@@ -132,6 +132,11 @@ export interface Escalation {
 	 */
 	previewKey?: (() => Promise<Uint8Array>) | undefined;
 	/**
+	 * The project's own hosts, where its page views were: a page the
+	 * requester names is used for preview links only where it is on one.
+	 */
+	hosts?: (() => Promise<Set<string>>) | undefined;
+	/**
 	 * A change that waits for a person whoever asks: a person's own draft (a
 	 * slot's props edited by hand, the internal plan's B7) is a request
 	 * though they have full access. Unset, only a limited credential's
@@ -179,8 +184,13 @@ export interface Claimed {
 	page: string | null;
 }
 
-/** The evidence header read; what is not JSON, nothing; each part checked, the rest left out. */
-export function claimedEvidence(header: string | null): Claimed {
+/**
+ * The evidence header read; what is not JSON, nothing; each part checked,
+ * the rest left out. A screenshot is the requester's link, never one the
+ * deployment serves (`own`, its origin): an image there would pass as
+ * Plovent's own, another variant's gates' among them.
+ */
+export function claimedEvidence(header: string | null, own: string | null = null): Claimed {
 	const none: Claimed = { cites: [], checks: [], screenshots: [], page: null };
 	if (!header) return none;
 	let parsed: unknown;
@@ -219,11 +229,18 @@ export function claimedEvidence(header: string | null): Claimed {
 				const viewport =
 					one.viewport === "mobile" ? "mobile" : one.viewport === "desktop" ? "desktop" : null;
 				const arm = one.arm === "control" ? "control" : one.arm === "variant" ? "variant" : null;
-				const key = textOf(one.key, 500);
 				const url = urlOf(one.url);
-				if (!viewport || !arm || (!key && !url)) return [];
+				if (!viewport || !arm || !url || (own !== null && new URL(url).origin === own)) return [];
 				return [
-					{ viewport, arm, variant: textOf(one.variant, 200), key, url, alt: textOf(one.alt) },
+					{
+						viewport,
+						arm,
+						variant: textOf(one.variant, 200),
+						key: null,
+						url,
+						alt: textOf(one.alt),
+						source: "requester",
+					},
 				];
 			})
 			.slice(0, MOST.screenshots),
@@ -394,6 +411,13 @@ async function requestPreviews(
 	);
 }
 
+/** Whether a page the requester named is on one of the project's own hosts (§5.46). */
+async function ownPage(e: Escalation, page: string): Promise<boolean> {
+	if (!e.hosts) return false;
+	const hosts = await e.hosts().catch(() => new Set<string>());
+	return hosts.has(new URL(page).hostname.toLowerCase());
+}
+
 /** The policy's hold as checks: each blocker that held the write, one a wait lifts as a warning. */
 const policyChecks = (refusal: PolicyRefusal): EvidenceCheck[] =>
 	refusal.blockers.map((blocker) => ({
@@ -415,7 +439,9 @@ async function evidenceOf(
 		until: number;
 	},
 ): Promise<RequestEvidence> {
-	const claimed = claimedEvidence(e.request.headers.get(EVIDENCE_HEADER));
+	const claimed = claimedEvidence(e.request.headers.get(EVIDENCE_HEADER), e.url.origin);
+	// The page it names is one of the project's own sites', else no preview link is made on it.
+	const page = claimed.page && (await ownPage(e, claimed.page)) ? claimed.page : null;
 	const { note } = asked;
 	// The links it gave are what it cites too: an issue, a recording, a release, a commit.
 	const linked = Object.entries(note.links ?? {})
@@ -450,12 +476,9 @@ async function evidenceOf(
 			via: note.via,
 			client: note.client ?? null,
 		},
-		previews: await requestPreviews(
-			e,
-			asked.bound,
-			claimed.page ?? slot?.page ?? null,
-			asked.until,
-		).catch(() => []),
+		previews: await requestPreviews(e, asked.bound, page ?? slot?.page ?? null, asked.until).catch(
+			() => [],
+		),
 		generated: e.generated === true,
 	};
 }
@@ -1464,14 +1487,19 @@ async function requesterHold(
 	settings: AgentWritesSettings,
 ): Promise<ApiError | null> {
 	const { caller } = a;
+	// The requester's own credential, or one it issued, up the line: a token a requester mints
+	// itself is the requester deciding its own request.
 	const same =
-		caller.id === request.principal.id &&
-		(!caller.id.startsWith("oauth:") || request.via !== "mcp");
+		(caller.id === request.principal.id &&
+			(!caller.id.startsWith("oauth:") || request.via !== "mcp")) ||
+		(caller.id !== request.principal.id &&
+			request.principal.id.startsWith("tok_") &&
+			(await standsFor(caller.id, a)).has(request.principal.id));
 	if (same && settings.approver_must_differ) {
 		return new ApiError(403, {
 			type: "permission_denied",
 			code: "approver_is_requester",
-			detail: `Change request ${request.id} was asked by this credential (${request.principal.label}), and a request is decided by someone other than whoever asked (\`agent_writes.approver_must_differ\`): another approver decides it.`,
+			detail: `Change request ${request.id} was asked by this credential (${request.principal.label}), or the one that issued it, and a request is decided by someone other than whoever asked (\`agent_writes.approver_must_differ\`): another approver decides it.`,
 		});
 	}
 	if (!settings.approver_other_person) return null;

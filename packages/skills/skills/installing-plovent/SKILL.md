@@ -94,7 +94,7 @@ deployment's URL and the project's token; never guess either.
 | --- | --- | --- |
 | `PLOVENT_HOST` | The deployment's URL, such as `https://plovent.example.com` | Anywhere: `.env`, CI |
 | `PLOVENT_PROJECT_TOKEN` | The project's public token, `phc_…`, which pages send events with | Anywhere: it ends up in every page |
-| `PLOVENT_API_TOKEN` | A token holding `error_tracking:write`, for the uploads | **Only** the build's secrets: CI, or an untracked `.env.local` |
+| `PLOVENT_API_TOKEN` | A token on the `build` template (`error_tracking:write`, `release:write`, `experiment:read`), for the build's uploads; never an agent's | **Only** the build's secrets: CI, or an untracked `.env.local` |
 | `PLOVENT_PROJECT` | For a deployment serving several projects, which one | Anywhere |
 
 The deployment's config names each project's token: `PROJECT_TOKEN`, or the

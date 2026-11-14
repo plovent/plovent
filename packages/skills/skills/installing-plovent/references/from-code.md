@@ -112,7 +112,7 @@ Zod 4.2+ object, or Valibot through `toStandardJsonSchema()`. In Astro,
 `defineSlot` from `@plovent/astro/slots` in a module of its own, `await
 Astro.locals.plovent.slot(hero, props)`, and `<Exposure slot={shown} />`.
 The build writes `plovent/slots.json` and sends it with `PLOVENT_API_TOKEN`
-(`experiment:write`); a refusal fails the build in words: raise `version`
+(`release:write`: issue it on the `build` template); a refusal fails the build in words: raise `version`
 and give `migrate`, end the experiment, or set `PLOVENT_SLOTS_FORCE=1`.
 
 In Astro, a page's `<script>` imports `virtual:plovent/client` the same way.

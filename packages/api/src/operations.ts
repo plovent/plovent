@@ -185,11 +185,12 @@ export const OPERATIONS = [
 	},
 	{ id: "staleFlags", method: "GET", path: "/v0/stale_flags", needs: "feature_flag:read" },
 	{ id: "codeReferences", method: "GET", path: "/v0/code_references", needs: "feature_flag:read" },
+	// A build's (§5.54): never an agent's, whose flags it graduates.
 	{
 		id: "uploadCodeReferences",
 		method: "POST",
 		path: "/v0/code_references",
-		needs: "experiment:write",
+		needs: "release:write",
 	},
 	// A condition of the asker's own choosing is a counting question about people, and needs the
 	// scope one needs: with the flags' alone, a server library's key could ask whether anyone
@@ -903,13 +904,14 @@ export const OPERATIONS = [
 	},
 	{ id: "slotAsset", method: "GET", path: "/v0/slots/assets/{name}", needs: "nothing" },
 	// Generative Slots' catalogue (§5.52): uploaded with a build, which may hold a live experiment's
-	// variants back from rendering, so `experiment:write`; read with the experiments.
+	// variants back from rendering and is what every variant is checked against, so a build's own
+	// `release:write`, never an agent's; read with the experiments.
 	{ id: "listSlots", method: "GET", path: "/v0/slots", needs: "experiment:read" },
 	{
 		id: "uploadSlotCatalogue",
 		method: "POST",
 		path: "/v0/slots/catalogue",
-		needs: "experiment:write",
+		needs: "release:write",
 	},
 	{ id: "slot", method: "GET", path: "/v0/slots/{key}", needs: "experiment:read" },
 	// The brand pack (§5.53): read as the project's settings are; written only as they are, so the

@@ -402,6 +402,39 @@ test("says why a launch has no estimate, in the API's words, and still launches"
 	});
 });
 
+test("launches a slot variant whose page was not rendered only once the person says they know", async () => {
+	const app = await renderApp(
+		"/experiments/7",
+		standIn({}, (sent) => {
+			const body = sent.body as { acknowledge_unrendered?: boolean } | undefined;
+			if (sent.path !== "/experiments/7/launch" || body?.acknowledge_unrendered) return undefined;
+			return Response.json(
+				{
+					type: "invalid_request",
+					code: "slot_checks_failed",
+					detail:
+						"Not launched: the variant `bold`: its page was not rendered against the control (its `render` check did not pass): launch with `acknowledge_unrendered: true` to launch it unseen.",
+				},
+				{ status: 409 },
+			);
+		}),
+	);
+	unmount = app.unmount;
+	await click(button("See what launching would do"));
+	await until(() => document.body.textContent.includes("Launch its variants unseen"));
+	const unseen = [...document.body.querySelectorAll("label")].find((one) =>
+		one.textContent?.includes("Launch its variants unseen"),
+	);
+	await click(unseen as HTMLElement);
+	await click(button("Launch it"));
+	expect(app.sent).toContainEqual({
+		method: "POST",
+		path: "/experiments/7/launch",
+		project: "shop",
+		body: { expected_version: 3, acknowledge_unrendered: true },
+	});
+});
+
 test("never sends an old draft with a newer version: a change since is refused, and the form starts again", async () => {
 	const api = standIn({});
 	const app = await renderApp("/experiments/7", api);

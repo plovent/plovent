@@ -109,8 +109,13 @@ export interface Layout {
 	viewport: { width: number; height: number };
 	/** How far the page scrolls sideways: its width past the viewport's, 0 for none. */
 	page_overflow: number;
-	/** Whether the slot's element (`[data-plovent-slot="key"]`) is on the page. */
+	/** Whether the slot's element (`<plovent-slot data-slot="key">`, or `[data-plovent-slot="key"]`) is on the page. */
 	found: boolean;
+	/**
+	 * Its `data-spec`: the spec hash of the value the page shows in it, empty
+	 * for the code's own props alone; null where it has none, or is not there.
+	 */
+	spec: string | null;
 	/** The slot's box in the page, the union of its children's (a slot's wrapper is `display: contents`). */
 	rect: { x: number; y: number; width: number; height: number } | null;
 	/** Its elements that reach past the viewport or their own box, ten at most. */
@@ -123,9 +128,14 @@ export function measureLayout(given: { slot: string }): string {
 	const height = window.innerHeight;
 	const root = document.documentElement;
 	const pageWidth = Math.max(root.scrollWidth, document.body ? document.body.scrollWidth : 0);
-	const found = Array.from(document.querySelectorAll("[data-plovent-slot]")).find(
-		(one) => one.getAttribute("data-plovent-slot") === given.slot,
-	);
+	// The element a slot renders in (`<plovent-slot data-slot>`, since B2), else the attribute before it.
+	const found =
+		Array.from(document.querySelectorAll("plovent-slot[data-slot]")).find(
+			(one) => one.getAttribute("data-slot") === given.slot,
+		) ??
+		Array.from(document.querySelectorAll("[data-plovent-slot]")).find(
+			(one) => one.getAttribute("data-plovent-slot") === given.slot,
+		);
 	const overflowing: { path: string; kind: "viewport" | "clipped"; by: number }[] = [];
 	let rect: { x: number; y: number; width: number; height: number } | null = null;
 	if (found) {
@@ -185,6 +195,7 @@ export function measureLayout(given: { slot: string }): string {
 		viewport: { width, height },
 		page_overflow: Math.max(0, pageWidth - width),
 		found: found !== undefined,
+		spec: found ? found.getAttribute("data-spec") : null,
 		rect,
 		overflowing: overflowing.sort((a, b) => b.by - a.by).slice(0, 10),
 	});

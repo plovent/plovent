@@ -983,6 +983,26 @@ export function planCreate(
 	if (experiment.type !== "slot" && fields.slot !== undefined) {
 		return refusal("slot", "Only a slot experiment renders a slot.");
 	}
+	// One experiment a slot, not ended: decided here, in the flags object, so two writes at once
+	// never both make one (§5.52).
+	if (experiment.type === "slot") {
+		const taken = ctx.experiments.find(
+			(one) =>
+				one.type === "slot" &&
+				!one.deleted &&
+				one.end_date === null &&
+				ruleOf(
+					one,
+					ctx.flags.find((flag) => flag.id === one.feature_flag_id),
+				)?.metadata?.slot === fields.slot,
+		);
+		if (taken) {
+			return conflicted(
+				`The slot \`${String(fields.slot)}\` already has an experiment not ended (${taken.id}): end it, or change its variants, first.`,
+				{ experiment_id: taken.id },
+			);
+		}
+	}
 	if (fields.external) {
 		if (experiment.type === "slot") {
 			return refusal(

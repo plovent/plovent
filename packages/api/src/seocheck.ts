@@ -495,18 +495,28 @@ export function readPage(html: string, base: string): PageSignals {
 }
 
 /** What the Worker's `Server-Timing` says of the page: its flags' way and its preview's. */
-export function workerTiming(headers: Headers | null): { flags?: string; preview?: string } | null {
+export function workerTiming(
+	headers: Headers | null,
+): { flags?: string; preview?: string; slots?: string } | null {
 	const timing = headers?.get("server-timing");
 	if (!timing) return null;
 	const ours = /(?:^|,)\s*plovent;[^,]*?desc="([^"]*)"/u.exec(timing);
 	if (!ours) return null;
-	const said: { flags?: string; preview?: string } = {};
+	const said: { flags?: string; preview?: string; slots?: string } = {};
 	for (const part of (ours[1] ?? "").split(",")) {
 		const [name, ...rest] = part.trim().split(" ");
 		if (name === "flags") said.flags = rest.join(" ");
 		if (name === "preview") said.preview = rest.join(" ");
+		// A prerendered page's slots: `<slot> swapped` or `<slot> slot_fragment_missing`, each.
+		if (name === "slots") said.slots = rest.join(" ");
 	}
 	return said;
+}
+
+/** Whether a prerendered page's Worker said it had no fragment for `slot`'s variant, so showed its control. */
+export function fragmentMissing(timing: { slots?: string } | null, slot: string): boolean {
+	const words = (timing?.slots ?? "").split(" ");
+	return words.some((word, i) => word === slot && words[i + 1] === "slot_fragment_missing");
 }
 
 /** The variant a page's bootstrap gives `flag`, where it gives one. */

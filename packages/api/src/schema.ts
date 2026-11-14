@@ -2795,7 +2795,7 @@ export const TokenRequest = v.strictObject({
 		v.pipe(
 			list(v.picklist([...GRANTS, ...PRESET_NAMES]), 1, GRANTS.length + PRESET_NAMES.length),
 			v.description(
-				"Scopes, or the templates that stand for them (§3.2): `agent`, `viewer`, `analyst`, `editor` or `admin`, or PostHog's `local_evaluation`, `source_map_upload`, `analytics`, `endpoints`, `read_only_access` or `all_access`. Kept as the scopes they stand for. `agent` unless sent: the template whose flag and experiment changes the project's limits hold. `capture:proxy` alone issues a proxy secret (`prx_…`, §8, §5.46): for one project, never expiring unless `expires_at` says, it lets a site's own proxy pass on its visitors' addresses and places with capture, and authorizes no API call; issuing one needs `project:write`",
+				"Scopes, or the templates that stand for them (§3.2): `agent`, `viewer`, `analyst`, `editor`, `admin` or `build` (a site's build's uploads), or PostHog's `local_evaluation`, `source_map_upload`, `analytics`, `endpoints`, `read_only_access` or `all_access`. Kept as the scopes they stand for. `agent` unless sent: the template whose flag and experiment changes the project's limits hold. `capture:proxy` alone issues a proxy secret (`prx_…`, §8, §5.46): for one project, never expiring unless `expires_at` says, it lets a site's own proxy pass on its visitors' addresses and places with capture, and authorizes no API call; issuing one needs `project:write`",
 			),
 		),
 	),

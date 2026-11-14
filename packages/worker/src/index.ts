@@ -192,6 +192,7 @@ import {
 	type SlotManifest,
 	type SlotSwaps,
 	shownSlots,
+	slotFlags,
 	slotSwaps,
 	swapSlots,
 } from "./slots.ts";
@@ -3434,7 +3435,14 @@ export async function handle(
 			if (fromAssets) {
 				swapped = context
 					.view()
-					.then((shown) => slotSwaps(shown?.experiments ?? {}, manifest, path))
+					.then((shown) =>
+						slotSwaps(
+							shown?.experiments ?? {},
+							manifest,
+							path,
+							planned?.feed ? slotFlags(planned.feed) : undefined,
+						),
+					)
 					.catch(() => ({ swaps: [], missing: [], nested: [] }));
 			}
 		}

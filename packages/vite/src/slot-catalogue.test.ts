@@ -427,7 +427,7 @@ describe("a build with a slot, sent to the deployment", () => {
 			const run = await build(dir);
 			expect(run.code, run.output).toBe(0);
 			expect(run.output).toContain(
-				"Plovent: the slot catalogue was not sent: POST /v0/slots/catalogue answered 403 missing_scope (does the token hold experiment:write, for this project?).",
+				"Plovent: the slot catalogue was not sent: POST /v0/slots/catalogue answered 403 missing_scope (does the token hold release:write, the `build` template's, for this project?).",
 			);
 		},
 		BUILD_TIMEOUT,

@@ -358,6 +358,52 @@ describe("resolveSlot", () => {
 			flag: "hero-slot",
 		});
 	});
+
+	it("renders a variant only from an experiment's record, never a release's object naming the slot", () => {
+		// A flag whose release gives an object naming the slot, sorted before the experiment's flag.
+		const release: FlagRecord = {
+			key: "a-release",
+			value: BOLD as never,
+			reason: { code: "targeting_match", condition_index: 0 },
+			metadata: { id: 2, version: 1, config_version: 2, rule_type: "targeted_release" },
+		};
+		const snapshot = (flags: Record<string, FlagRecord>): FlagsBootstrap => ({
+			distinctId: "visitor-1",
+			response: { flags, errorsWhileComputingFlags: false },
+		});
+		expect(resolveSlot(Hero.slot, snapshot({ "a-release": release }), CODE).state).toBe("none");
+		// Nor one claiming a variant with no experiment behind it, nor a rule other than an experiment's.
+		const claimed = (metadata: FlagRecord["metadata"]) =>
+			resolveSlot(
+				Hero.slot,
+				snapshot({ "a-release": { ...release, metadata: metadata as never } }),
+				CODE,
+			).state;
+		expect(claimed({ id: 2, version: 1, config_version: 2, variant_key: "bold" })).toBe("none");
+		expect(
+			claimed({
+				id: 2,
+				version: 1,
+				config_version: 2,
+				variant_key: "bold",
+				experiment_id: 7,
+				rule_type: "percentage_rollout",
+			}),
+		).toBe("none");
+		// Beside the experiment's own record, the experiment's is shown.
+		expect(
+			resolveSlot(
+				Hero.slot,
+				snapshot({ "a-release": release, "hero-slot": record("bold", BOLD) }),
+				CODE,
+			),
+		).toMatchObject({ state: "variant", flag: "hero-slot" });
+		// A page's view keeps experiments alone: a value there with no variant is none.
+		expect(
+			resolveSlot(Hero.slot, { experiments: { "a-release": { value: BOLD as never } } }, CODE)
+				.state,
+		).toBe("none");
+	});
 });
 
 describe("a slot in React", () => {

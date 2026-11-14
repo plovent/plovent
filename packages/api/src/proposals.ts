@@ -51,11 +51,12 @@ import { SlotProposalRequest } from "./proposalschema.ts";
 import { createExperiment, type ExperimentsAsked, updateExperiment } from "./savedexperiments.ts";
 import {
 	inlineGates,
+	pageRefusal,
 	screenshotKey,
 	type SlotCheckSettings,
 	type SlotGateOptions,
 } from "./slotgates.ts";
-import { checksJson } from "./slotlaunch.ts";
+import { checksHashOf, checksJson } from "./slotlaunch.ts";
 import { type SlotRenders, settleRender } from "./slotrenders.ts";
 import { deployedCatalogue, problemsError, slotOfExperiment } from "./slots.ts";
 
@@ -147,6 +148,86 @@ function valueOf(
 		: null;
 }
 
+/** How many times a proposal reads the slot's draft again where another write changed it meanwhile. */
+const WRITE_ATTEMPTS = 4;
+
+/**
+ * The slot's draft as it is now, and the write adding the proposed variant
+ * to it: a change sent with the draft's version read, so a change made since
+ * is a conflict (409), or the draft made where there is none, which the
+ * flags object refuses (409) where another was made meanwhile.
+ */
+async function writeDraft(
+	a: ExperimentsAsked,
+	slot: string,
+	body: v.InferOutput<typeof SlotProposalRequest>,
+	id: string,
+): Promise<{ variant: string; write: () => Promise<Json> }> {
+	const current = await slotExperimentOf(a.store, slot);
+	if (current && current.status !== "draft") {
+		throw conflict(
+			`The slot \`${slot}\` has an experiment ${current.status} (${current.read.experiment.id}, \`${current.read.experiment.name}\`): a proposal adds to a draft. End it first, or propose once it has ended.`,
+		);
+	}
+	const proposed = (key: string, share: number | undefined): Json => ({
+		key,
+		rollout_percentage: share,
+		props: body.props,
+		...(body.assets ? { assets: body.assets } : {}),
+		checks: id,
+	});
+	if (!current) {
+		const variant = body.variant ?? "variant_1";
+		return {
+			variant,
+			write: async () =>
+				through(a, createExperiment, "POST", "", {
+					name: body.name ?? `Slot ${slot}`,
+					type: "slot",
+					slot,
+					feature_flag_key: await flagKeyFor(a.store, slot),
+					variants: [{ key: "control", rollout_percentage: 50 }, proposed(variant, 50)],
+				}),
+		};
+	}
+	const { experiment, flag } = current.read;
+	const rule = ruleOf(experiment, flag ?? undefined);
+	const kept = (rule?.variants ?? []).filter((one) => one.key !== "control");
+	const variant = body.variant ?? nextKey(kept.map((one) => one.key));
+	const others = kept.filter((one) => one.key !== variant);
+	if (others.length + 2 > 20) {
+		throw invalid(
+			"limit_exceeded",
+			"The slot's draft has 20 variants, the most an experiment has: end it, or propose again under one of its variants' keys to replace it.",
+			"variant",
+		);
+	}
+	const shares = evenShares(others.length + 2);
+	const sendOf = (one: (typeof kept)[number], share: number): Json => {
+		const held = one.value as Json;
+		return {
+			key: one.key,
+			rollout_percentage: share,
+			props: held.props,
+			...(Array.isArray(held.assets) && held.assets.length > 0 ? { assets: held.assets } : {}),
+			...(typeof held.brand === "string" ? { brand: held.brand } : {}),
+			...(typeof held.checks === "string" ? { checks: held.checks } : {}),
+		};
+	};
+	return {
+		variant,
+		write: () =>
+			through(a, updateExperiment, "PATCH", String(experiment.id), {
+				version: experiment.version,
+				variants: [
+					{ key: "control", rollout_percentage: shares[0] },
+					...others.map((one, i) => sendOf(one, shares[i + 1] as number)),
+					proposed(variant, shares.at(-1)),
+				],
+			}),
+	};
+}
+
 /** `POST /v0/slots/{key}/proposals`: a variant proposed, written to the slot's draft, and gated. */
 export async function proposeVariant(asked: ProposeAsked): Promise<Response> {
 	const a = asked.experiments;
@@ -179,70 +260,22 @@ export async function proposeVariant(asked: ProposeAsked): Promise<Response> {
 		attr: one.attr.replace(/^proposal\.?/u, ""),
 	}));
 	if (problems.length > 0) throw problemsError(problems);
-	const current = await slotExperimentOf(a.store, entry.key);
-	if (current && current.status !== "draft") {
-		throw conflict(
-			`The slot \`${entry.key}\` has an experiment ${current.status} (${current.read.experiment.id}, \`${current.read.experiment.name}\`): a proposal adds to a draft. End it first, or propose once it has ended.`,
-		);
-	}
-	let written: Json;
-	let variant: string;
-	if (current) {
-		const { experiment, flag } = current.read;
-		const rule = ruleOf(experiment, flag ?? undefined);
-		const kept = (rule?.variants ?? []).filter((one) => one.key !== "control");
-		variant = body.variant ?? nextKey(kept.map((one) => one.key));
-		const others = kept.filter((one) => one.key !== variant);
-		if (others.length + 2 > 20) {
-			throw invalid(
-				"limit_exceeded",
-				"The slot's draft has 20 variants, the most an experiment has: end it, or propose again under one of its variants' keys to replace it.",
-				"variant",
-			);
+	// The page it is rendered on is one of the slot's, so what is measured is the slot's.
+	const refusedPage = body.page ? pageRefusal(body.page, entry) : null;
+	if (refusedPage) throw invalid("invalid_value", refusedPage, "page");
+	// Written over the draft as it was read, its version sent: a proposal made meanwhile is read
+	// again and kept beside this one, never dropped; a draft made meanwhile is added to.
+	let written: Json | null = null;
+	let variant = "";
+	for (let attempt = 1; written === null; attempt++) {
+		const draft = await writeDraft(a, entry.key, body, id);
+		variant = draft.variant;
+		try {
+			written = await draft.write();
+		} catch (error) {
+			if (!(error instanceof ApiError) || error.status !== 409 || attempt >= WRITE_ATTEMPTS)
+				throw error;
 		}
-		const shares = evenShares(others.length + 2);
-		const sendOf = (one: (typeof kept)[number], share: number): Json => {
-			const held = one.value as Json;
-			return {
-				key: one.key,
-				rollout_percentage: share,
-				props: held.props,
-				...(Array.isArray(held.assets) && held.assets.length > 0 ? { assets: held.assets } : {}),
-				...(typeof held.brand === "string" ? { brand: held.brand } : {}),
-				...(typeof held.checks === "string" ? { checks: held.checks } : {}),
-			};
-		};
-		written = await through(a, updateExperiment, "PATCH", String(experiment.id), {
-			variants: [
-				{ key: "control", rollout_percentage: shares[0] },
-				...others.map((one, i) => sendOf(one, shares[i + 1] as number)),
-				{
-					key: variant,
-					rollout_percentage: shares.at(-1),
-					props: body.props,
-					...(body.assets ? { assets: body.assets } : {}),
-					checks: id,
-				},
-			],
-		});
-	} else {
-		variant = body.variant ?? "variant_1";
-		written = await through(a, createExperiment, "POST", "", {
-			name: body.name ?? `Slot ${entry.key}`,
-			type: "slot",
-			slot: entry.key,
-			feature_flag_key: await flagKeyFor(a.store, entry.key),
-			variants: [
-				{ key: "control", rollout_percentage: 50 },
-				{
-					key: variant,
-					rollout_percentage: 50,
-					props: body.props,
-					...(body.assets ? { assets: body.assets } : {}),
-					checks: id,
-				},
-			],
-		});
 	}
 	const experimentId = Number(written.id);
 	const read = await a.store.experiments({ op: "get", id: experimentId });
@@ -267,7 +300,7 @@ export async function proposeVariant(asked: ProposeAsked): Promise<Response> {
 		slot: entry.key,
 		v: entry.version,
 		schema: entry.schema_hash,
-		props_hash: specHash(body.props),
+		props_hash: checksHashOf(value),
 		flag: flagKey,
 		experiment_id: experimentId,
 		variant,
@@ -296,6 +329,10 @@ export async function proposeVariant(asked: ProposeAsked): Promise<Response> {
 				flag: flagKey,
 				variant,
 				control: "control",
+				spec: (() => {
+					const shown = valueOf(read.flag, read.experiment, variant);
+					return shown ? specHash(shown) : null;
+				})(),
 				page: found.render.page,
 				hosts: found.hosts,
 				settings: asked.settings,

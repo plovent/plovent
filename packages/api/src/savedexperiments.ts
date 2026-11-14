@@ -93,7 +93,7 @@ import { booleanParam, pageParams, wholeParam } from "./savedinsights.ts";
 import type { ExperimentQuestion } from "./schema.ts";
 import { settingsOf } from "./settings.ts";
 import { checkSlotFree, slotOfExperiment, slotVariants } from "./slots.ts";
-import { checkSlotLaunch } from "./slotlaunch.ts";
+import { type AssetExists, checkSlotLaunch, checkSlotVariantWrite } from "./slotlaunch.ts";
 import { iso } from "./time.ts";
 
 type Json = Record<string, unknown>;
@@ -139,6 +139,8 @@ export interface ExperimentsAsked {
 	queries?: boolean;
 	/** Whether the caller is a limited credential: a slot experiment's launch reads its checks for one (§5.52). */
 	limited?: boolean;
+	/** Whether an image a slot variant lists is still the project's, read at its launch (§5.52). */
+	assetExists?: AssetExists | undefined;
 }
 
 /** A deployment's `EXPERIMENT_POINTS` Workflow, as the API starts a backfill on it. */
@@ -791,6 +793,14 @@ export async function updateExperiment(a: ExperimentsAsked): Promise<Response> {
 				? slotOfExperiment(ruleOf(current.experiment, current.flag ?? undefined))
 				: null;
 		fields.variants = await slotVariants(a.store, slot, fields.variants, false);
+		// A launched slot experiment's variant changed is checked as its launch checked it (§5.52).
+		if (fields.variants) {
+			await checkSlotVariantWrite(a.store, current, fields.variants as Json[], {
+				limited: a.limited === true,
+				now: a.now(),
+				assetExists: a.assetExists,
+			});
+		}
 	}
 	const metrics = sentMetrics(parsed.output);
 	const touched =
@@ -916,9 +926,20 @@ async function plainAction(a: ExperimentsAsked, change: Lifecycle, what: string)
  * and estimated alike, and writes nothing.
  */
 export async function launchExperiment(a: ExperimentsAsked): Promise<Response> {
-	const { expected_version, dry_run } = await lifecycleBody(a, ExperimentLaunchRequest, "a launch");
-	// A slot variant whose checks failed never goes live; one unchecked, not by a limited credential (§5.52).
-	await checkSlotLaunch(a.store, idOf(a.id, noExperiment), a.limited === true, a.now());
+	const { expected_version, dry_run, acknowledge_unrendered } = await lifecycleBody(
+		a,
+		ExperimentLaunchRequest,
+		"a launch",
+	);
+	// A slot variant whose checks failed never goes live; one unchecked or not rendered, not by a
+	// limited credential, nor unrendered by a person who does not say they know (§5.52).
+	await checkSlotLaunch(a.store, idOf(a.id, noExperiment), {
+		limited: a.limited === true,
+		now: a.now(),
+		launch: true,
+		acknowledgeUnrendered: acknowledge_unrendered === true,
+		assetExists: a.assetExists,
+	});
 	const said: Said = async (id) => {
 		const read = await a.store.experiments({ op: "get", id });
 		const estimate = read ? await estimateSaid(a, read) : { error: noExperiment(a.id).body };
@@ -933,8 +954,15 @@ export async function launchExperiment(a: ExperimentsAsked): Promise<Response> {
 }
 export const pauseExperiment = (a: ExperimentsAsked) =>
 	plainAction(a, { action: "pause" }, "a pause");
-export const resumeExperiment = (a: ExperimentsAsked) =>
-	plainAction(a, { action: "resume" }, "a resume");
+export const resumeExperiment = async (a: ExperimentsAsked) => {
+	// A slot experiment's variants served again: judged as its launch judges them (§5.52).
+	await checkSlotLaunch(a.store, idOf(a.id, noExperiment), {
+		limited: a.limited === true,
+		now: a.now(),
+		assetExists: a.assetExists,
+	});
+	return plainAction(a, { action: "resume" }, "a resume");
+};
 export const resetExperiment = (a: ExperimentsAsked) => lifecycle(a, { action: "reset" });
 export const unarchiveExperiment = (a: ExperimentsAsked) => lifecycle(a, { action: "unarchive" });
 
@@ -950,6 +978,13 @@ export async function shipVariant(a: ExperimentsAsked): Promise<Response> {
 		"a variant shipped",
 	);
 	const change: Lifecycle = { action: "ship_variant", ...body };
+	// A slot variant shipped is served to everyone: judged as its launch judged it (§5.52).
+	await checkSlotLaunch(a.store, idOf(a.id, noExperiment), {
+		limited: a.limited === true,
+		now: a.now(),
+		assetExists: a.assetExists,
+		only: [body.variant_key],
+	});
 	// A variant its guardrails cut, before the policy: whoever ships it says they know, a limited
 	// credential's request with it then asked of a person (§5.45), whose approval ships it as sent.
 	const read = await a.store.experiments({ op: "get", id: idOf(a.id, noExperiment) });

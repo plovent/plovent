@@ -54,6 +54,8 @@ const slotExperiment = (
 				rule_type: "experiment",
 				targeting: { properties: [] },
 				experiment_id: 100 + id,
+				// Its rule names its slot, as a slot experiment's own does: what renders one.
+				metadata: { slot: (Object.values(arms)[0] as { slot: string }).slot },
 				paused: false,
 				rollout_percentage: 100,
 				on_rollout_miss: "return_default",
@@ -187,6 +189,23 @@ describe("a prerendered page's slots", () => {
 		// The whole file asked for, never a 304, and its validators gone with its bytes.
 		expect(fetched.at(-1)?.headers.get("if-none-match")).toBeNull();
 		expect(response.headers.get("etag")).toBeNull();
+		await settle();
+	});
+
+	it("swaps in no flag's value naming the slot where its rule is no slot experiment's", async () => {
+		const posing = slotExperiment(1, "hero-test", { control: CONTROL, bold: BOLD }, "bold");
+		const [rule] = posing.filters.rules;
+		const { metadata: _slot, ...plain } = rule as typeof rule & { metadata?: unknown };
+		const { options } = await site(
+			"slots-posing",
+			[{ ...posing, filters: { ...posing.filters, rules: [plain as never] } }],
+			await builtSlots(),
+		);
+		const response = await handle(at("/landing", "ada"), notCalled, options);
+		const html = await response.text();
+		expect(html).toContain("<h1>Own</h1>");
+		expect(html).not.toContain("<h1>Ship faster</h1>");
+		expect(html).not.toContain(`"slots":{`);
 		await settle();
 	});
 

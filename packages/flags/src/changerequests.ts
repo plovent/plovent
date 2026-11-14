@@ -85,6 +85,13 @@ export interface EvidenceScreenshot {
 	key: string | null;
 	url: string | null;
 	alt: string | null;
+	/**
+	 * Whose it is: `plovent`, the slot gates' own, kept and served by the
+	 * deployment; `requester`, a link the requester gave, its claim, shown as
+	 * a link and never as the deployment's image. Absent on one kept before
+	 * it was said, read by its URL.
+	 */
+	source?: "plovent" | "requester";
 }
 
 /** One change in a request's diff, at a JSON Pointer into the object (RFC 6901). */

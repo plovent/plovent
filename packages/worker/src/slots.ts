@@ -299,10 +299,12 @@ export function slotFlags(feed: Pick<LocalFeed, "flags">): Map<string, string> {
 	for (const flag of feed.flags) {
 		const named = new Set<string>();
 		for (const rule of flag.filters.rules) {
-			if (rule.rule_type !== "experiment") continue;
+			// A slot experiment's own rule, which names its slot (`metadata.slot`): its values alone render one.
+			const own = rule.metadata?.slot;
+			if (rule.rule_type !== "experiment" || typeof own !== "string") continue;
 			for (const variant of rule.variants) {
 				const value: unknown = variant.value;
-				if (isObject(value) && typeof value.slot === "string") named.add(value.slot);
+				if (isObject(value) && value.slot === own) named.add(own);
 			}
 		}
 		if (named.size === 1) found.set(flag.key, [...named][0] as string);
@@ -409,6 +411,12 @@ export async function slotSwaps(
 	experiments: Readonly<Record<string, { readonly variant: string; readonly value: unknown }>>,
 	manifest: SlotManifest,
 	path: string,
+	/**
+	 * The feed's slot experiments' flags, by flag (`slotFlags`): a slot is
+	 * swapped only for its own experiment's variant, never another flag's
+	 * object that happens to name it. Every flag of the view where none is given.
+	 */
+	slotExperiments?: ReadonlyMap<string, string>,
 ): Promise<SlotSwaps> {
 	const key = prerenderedPath(manifest, path);
 	const page = key === undefined ? undefined : manifest.pages[key];
@@ -419,6 +427,7 @@ export async function slotSwaps(
 	for (const slot of Object.keys(page).sort()) {
 		const flag = flags.find((name) => {
 			const value = experiments[name]?.value;
+			if (slotExperiments && slotExperiments.get(name) !== slot) return false;
 			return isObject(value) && value.slot === slot;
 		});
 		const shown = flag === undefined ? undefined : experiments[flag];

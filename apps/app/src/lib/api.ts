@@ -513,11 +513,14 @@ export const estimateSavedExperiment = (
 export const createExperiment = (project: string, experiment: ExperimentInput) =>
 	call<Changed<Experiment>>("/experiments", { project, body: experiment });
 
-/** Launches a draft; `dry_run` answers it as launched, whom its flag would reach and its estimate. */
+/**
+ * Launches a draft; `dry_run` answers it as launched, whom its flag would reach and its estimate;
+ * `acknowledge_unrendered` launches a slot variant whose page was not rendered, knowing so (§5.52).
+ */
 export const launchExperiment = (
 	project: string,
 	id: number,
-	asked: { expected_version?: number; dry_run?: boolean },
+	asked: { expected_version?: number; dry_run?: boolean; acknowledge_unrendered?: boolean },
 ) => call<Changed<Experiment>>(`/experiments/${id}/launch`, { project, body: asked });
 
 /** Pauses a running experiment: those its rule targets get the flag's default. */

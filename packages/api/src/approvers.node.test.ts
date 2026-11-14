@@ -4,8 +4,11 @@
 // the person it was asked for); the evidence a request carries; comments;
 // and a decision told to the project's destinations.
 
+import { execFileSync } from "node:child_process";
 import { MemoryFlagStore, previewKeyFor, readPreview } from "@plovent/flags";
-import { describe, expect, it } from "vitest";
+import { LOCAL_CATALOG } from "@plovent/query";
+import { madeEngine } from "@plovent/query/made";
+import { afterAll, describe, expect, it } from "vitest";
 import { nodeSql } from "../../destinations/src/sql.fixture.ts";
 import { AGENT_WRITES_DEFAULTS, agentWritesOf, generatedLaunch } from "./agentpolicy.ts";
 import { PolicyRefusal } from "./agentwrites.ts";
@@ -37,12 +40,41 @@ const oneRule = (rollout: number) => ({
 
 const rulesOf = (flag: Json) => (flag.filters as { rules: Json[] }).rules;
 
-function setup(options: { internalEvents?: ProjectOptions["internalEvents"] } = {}) {
+const hasDuckDb = (() => {
+	try {
+		execFileSync("duckdb", ["--version"], { stdio: "ignore" });
+		return true;
+	} catch {
+		return false;
+	}
+})();
+
+const cleanups: (() => void)[] = [];
+afterAll(() => {
+	for (const done of cleanups) done();
+});
+
+/** The project's page views on `host` these 30 days: what its own hosts are read from. */
+function viewsOn(host: string) {
+	const { engine, done } = madeEngine(
+		Array.from({ length: 20 }, (_, i) => ({
+			person: `p${i}`,
+			event: "$pageview",
+			at: `2026-10-0${1 + (i % 2)}T08:00:00`,
+			properties: { $current_url: `https://${host}/`, $host: host },
+		})),
+	);
+	cleanups.push(done);
+	return { engine, build: { catalog: LOCAL_CATALOG, dialect: "duckdb" as const } };
+}
+
+function setup(options: { internalEvents?: ProjectOptions["internalEvents"]; host?: string } = {}) {
 	const p = libraryProject(nodeSql(), {
 		flags: new MemoryFlagStore(),
 		approvalPage: PAGE,
 		previewKey: async () => DEPLOYMENT_KEY,
 		...(options.internalEvents ? { internalEvents: options.internalEvents } : {}),
+		...(options.host ? viewsOn(options.host) : {}),
 	});
 	/** A token on the scopes or presets named, issued by `by` (ADMIN_TOKEN unless named). */
 	const token = async (
@@ -224,6 +256,21 @@ describe("who asked", () => {
 		);
 	});
 
+	it("is the credential that asked, or one it issued itself", async () => {
+		const p = setup();
+		// A limited writer who may issue tokens and decide: its own minted approver is still it.
+		const both = await p.token([...WRITES, "change_request:write", "token:write"], "Ada");
+		const minted = await p.token(["change_request:write"], "Ada's approver", { by: both });
+		const request = await p.asked(both);
+		const decided = await p.call("POST", `/v0/approvals/${request.id}/approve`, {}, minted);
+		expect(decided.status, JSON.stringify(decided.body)).toBe(403);
+		expect(decided.body.code).toBe("approver_is_requester");
+		// Whoever issued the requester decides: the person behind an agent is no requester.
+		expect(
+			(await p.call("POST", `/v0/approvals/${request.id}/approve`, {}, undefined)).status,
+		).toBe(200);
+	});
+
 	it("is another credential where an assistant asked for a person, unless the project wants another person", async () => {
 		const p = setup();
 		const ada: Caller = {
@@ -315,6 +362,12 @@ describe("a request's evidence", () => {
 				{ viewport: "desktop", arm: "control", url: "https://shots.example.com/c.png" },
 				{ viewport: "mobile", arm: "variant", variant: "test", key: "shots/v.png" },
 				{ viewport: "desktop", arm: "variant", url: "javascript:alert(1)" },
+				// Another variant's passing screenshot, on the deployment's own origin: never the requester's.
+				{
+					viewport: "mobile",
+					arm: "variant",
+					url: `https://example.com/v0/slots/screenshots/${"a".repeat(64)}.png`,
+				},
 			],
 		};
 		const request = await p.asked(agent, "beta", {
@@ -350,6 +403,7 @@ describe("a request's evidence", () => {
 					source: "requester",
 				},
 			],
+			// A link it gave alone, said to be its own: no key the deployment keeps, nor its origin.
 			screenshots: [
 				{
 					viewport: "desktop",
@@ -358,14 +412,7 @@ describe("a request's evidence", () => {
 					key: null,
 					url: "https://shots.example.com/c.png",
 					alt: null,
-				},
-				{
-					viewport: "mobile",
-					arm: "variant",
-					variant: "test",
-					key: "shots/v.png",
-					url: null,
-					alt: null,
+					source: "requester",
 				},
 			],
 			cites: ["insight:abc123", "https://grafana.example.com/d/errors"],
@@ -385,59 +432,71 @@ describe("a request's evidence", () => {
 		expect((mine.requests as Json[])[0]?.evidence).toEqual(evidence);
 	});
 
-	it("carries preview links of an experiment's variants on the page named, lasting while it waits", async () => {
-		const p = setup();
-		const agent = await p.token(WRITES, "deploy-agent");
-		const made = await p.call(
-			"POST",
-			"/v0/experiments",
-			{ name: "Checkout copy", feature_flag_key: "checkout-copy" },
-			agent,
-		);
-		expect(made.status, JSON.stringify(made.body)).toBe(201);
-		const id = made.body.id as number;
-		expect((await p.call("POST", `/v0/experiments/${id}/launch`, {}, agent)).status).toBe(200);
-		const ship = await p.call(
-			"POST",
-			`/v0/experiments/${id}/ship_variant`,
-			{ variant_key: "test" },
-			agent,
-			{
+	it.skipIf(!hasDuckDb)(
+		"carries preview links of an experiment's variants on the page named, on the project's own host, lasting while it waits",
+		async () => {
+			const p = setup({ host: "site.example.com" });
+			const agent = await p.token(WRITES, "deploy-agent");
+			const made = await p.call(
+				"POST",
+				"/v0/experiments",
+				{ name: "Checkout copy", feature_flag_key: "checkout-copy" },
+				agent,
+			);
+			expect(made.status, JSON.stringify(made.body)).toBe(201);
+			const id = made.body.id as number;
+			expect((await p.call("POST", `/v0/experiments/${id}/launch`, {}, agent)).status).toBe(200);
+			const ship = await p.call(
+				"POST",
+				`/v0/experiments/${id}/ship_variant`,
+				{ variant_key: "test" },
+				agent,
+				{
+					headers: {
+						"x-plovent-evidence": encodeURIComponent(
+							JSON.stringify({ page: "https://site.example.com/pricing?plan=team" }),
+						),
+					},
+				},
+			);
+			expect(ship.status, JSON.stringify(ship.body)).toBe(202);
+			const request = ship.body.request as Json;
+			const evidence = request.evidence as Json;
+			const previews = evidence.previews as Json[];
+			expect(previews.map((one) => one.variant)).toEqual(["control", "test"]);
+			const key = await previewKeyFor(DEPLOYMENT_KEY, "test");
+			for (const preview of previews) {
+				const url = new URL(preview.url as string);
+				expect(`${url.origin}${url.pathname}`).toBe("https://site.example.com/pricing");
+				expect(url.searchParams.get("plan")).toBe("team");
+				// As long as the request waits: a day unless the project says.
+				expect(preview.expires_at).toBe(request.expires_at);
+				expect(
+					await readPreview(key, "test", url.searchParams.get("__plovent_preview") ?? "", p.now()),
+				).toMatchObject({ flag: "checkout-copy", variant: preview.variant });
+			}
+			// An action's diff is what it does to the experiment's own fields.
+			expect(evidence.diff).toMatchObject({
+				against: "current",
+				changes: [{ path: "/variant_key", op: "add", after: "test" }],
+			});
+			// A page on a host that is not the project's: no preview link minted onto it.
+			const elsewhere = await p.call("POST", `/v0/experiments/${id}/reset`, {}, agent, {
 				headers: {
 					"x-plovent-evidence": encodeURIComponent(
-						JSON.stringify({ page: "https://site.example.com/pricing?plan=team" }),
+						JSON.stringify({ page: "https://attacker.example.net/" }),
 					),
 				},
-			},
-		);
-		expect(ship.status, JSON.stringify(ship.body)).toBe(202);
-		const request = ship.body.request as Json;
-		const evidence = request.evidence as Json;
-		const previews = evidence.previews as Json[];
-		expect(previews.map((one) => one.variant)).toEqual(["control", "test"]);
-		const key = await previewKeyFor(DEPLOYMENT_KEY, "test");
-		for (const preview of previews) {
-			const url = new URL(preview.url as string);
-			expect(`${url.origin}${url.pathname}`).toBe("https://site.example.com/pricing");
-			expect(url.searchParams.get("plan")).toBe("team");
-			// As long as the request waits: a day unless the project says.
-			expect(preview.expires_at).toBe(request.expires_at);
-			expect(
-				await readPreview(key, "test", url.searchParams.get("__plovent_preview") ?? "", p.now()),
-			).toMatchObject({ flag: "checkout-copy", variant: preview.variant });
-		}
-		// An action's diff is what it does to the experiment's own fields.
-		expect(evidence.diff).toMatchObject({
-			against: "current",
-			changes: [{ path: "/variant_key", op: "add", after: "test" }],
-		});
-		// Without a page, none.
-		const reset = await p.call("POST", `/v0/experiments/${id}/reset`, {}, agent);
-		expect(((reset.body.request as Json).evidence as Json).previews).toEqual([]);
-		expect(((reset.body.request as Json).evidence as Json).diff).toMatchObject({
-			changes: [{ path: "/status", op: "change", before: "running", after: "draft" }],
-		});
-	});
+			});
+			expect(((elsewhere.body.request as Json).evidence as Json).previews).toEqual([]);
+			// Without a page, none.
+			const reset = await p.call("POST", `/v0/experiments/${id}/reset`, {}, agent);
+			expect(((reset.body.request as Json).evidence as Json).previews).toEqual([]);
+			expect(((reset.body.request as Json).evidence as Json).diff).toMatchObject({
+				changes: [{ path: "/status", op: "change", before: "running", after: "draft" }],
+			});
+		},
+	);
 
 	it("diffs a flag it would make against nothing, and leaves out what a call sends to say how it is made", async () => {
 		const flags = new MemoryFlagStore();
@@ -519,6 +578,30 @@ describe("a request's evidence", () => {
 		expect(
 			claimedEvidence(encodeURIComponent(JSON.stringify({ page: "http://localhost:5173/x" }))).page,
 		).toBe("http://localhost:5173/x");
+		// A screenshot on the deployment's own origin, or by a key it keeps, is never the requester's.
+		const shots = claimedEvidence(
+			encodeURIComponent(
+				JSON.stringify({
+					screenshots: [
+						{
+							viewport: "mobile",
+							arm: "variant",
+							url: "https://plovent.example.com/v0/slots/screenshots/a.png",
+						},
+						{ viewport: "mobile", arm: "variant", key: "a".repeat(64) },
+						{ viewport: "mobile", arm: "control", url: "https://shots.example.com/c.png" },
+					],
+				}),
+			),
+			"https://plovent.example.com",
+		).screenshots;
+		expect(shots).toEqual([
+			expect.objectContaining({
+				url: "https://shots.example.com/c.png",
+				key: null,
+				source: "requester",
+			}),
+		]);
 	});
 
 	it("is null for a request made before requests carried any, and a diff is generic JSON", async () => {
