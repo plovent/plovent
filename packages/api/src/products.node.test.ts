@@ -65,6 +65,8 @@ const LOOP_SEGMENTS = new Set<string | undefined>([
 	"experiments",
 	"experiment_saved_metrics",
 	"experiment_holdouts",
+	// Generative Slots' catalogue (§5.52): the experiments' own.
+	"slots",
 	"error_tracking",
 	"project",
 	// The project's privacy notice (§5.46).
