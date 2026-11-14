@@ -566,6 +566,9 @@ describe("the app's changes", () => {
 		const scope = String((await verified(((await full.json()) as Echo).received.token)).scope);
 		// And erasure only where it holds everything, as `admin` does.
 		expect(scope.split(" ").sort()).toEqual([
+			// Reading the record and deciding change requests: a comment, an approval (§5.45).
+			"activity_log:read",
+			"change_request:write",
 			"cohort:write",
 			"dashboard:write",
 			"error_tracking:write",
@@ -819,6 +822,8 @@ describe("an account's app writes", () => {
 describe("a cap that holds everything, in the app", () => {
 	const same = { "sec-fetch-site": "same-origin", "x-plovent-project": "shop" };
 	const EVERY_CHANGE = [
+		"activity_log:read",
+		"change_request:write",
 		"cohort:write",
 		"dashboard:write",
 		"error_tracking:write",
@@ -965,9 +970,12 @@ describe("a cap that holds everything, in the app", () => {
 		expect(await changes(go)).toEqual(EVERY_CHANGE);
 		expect((await go("/v0/tokens", { headers: same })).status).toBe(200);
 
-		// An editor's and the two, short of everything by destinations' write.
+		// An editor's and the two, short of everything by destinations' write: no erasure, and no
+		// deciding as an approver, which only everything or the approver's own scope holds.
 		await store(user.id, BEFORE.replace(" hog_function:write", ""));
-		expect(await changes(go)).toEqual(EVERY_CHANGE.filter((scope) => scope !== "person:write"));
+		expect(await changes(go)).toEqual(
+			EVERY_CHANGE.filter((scope) => scope !== "person:write" && scope !== "change_request:write"),
+		);
 		// A viewer's read and the three, as `/setup` stored them then: read as everything until
 		// 2026-11-12, and now as what was given.
 		const viewer = "query:read project:read token:write project:write full_access offline_access";

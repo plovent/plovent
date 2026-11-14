@@ -35,6 +35,7 @@ import type {
 	ActorsAnswer,
 	ActivityList,
 	ApprovalAnswer,
+	ApprovalCommentAnswer,
 	Bots,
 	ChangeRequest,
 	ChangeRequestList,
@@ -123,7 +124,7 @@ const CHANGES = meta("plovent-changes");
 
 /**
  * Whether the app offers a change that needs `scope`: `full_access` is
- * deciding change requests, and changing flags and experiments past the
+ * deciding change requests (as `change_request:write` is, an approver's), and changing flags and experiments past the
  * project's agent policy, which holds anyone without it (API.md §5.45).
  */
 export const mayChange = (
@@ -135,6 +136,7 @@ export const mayChange = (
 		| "person:write"
 		| "insight:write"
 		| "dashboard:write"
+		| "change_request:write"
 		| "full_access",
 ) => CHANGES === undefined || CHANGES.split(" ").includes(scope);
 
@@ -369,6 +371,8 @@ export type Guardrails = v.InferOutput<typeof GuardrailsAnswer>;
 export type GuardrailsSet = v.InferInput<typeof GuardrailsRequest>;
 export type ChangeRequestObject = v.InferOutput<typeof ChangeRequest>;
 export type Decided = v.InferOutput<typeof ApprovalAnswer>;
+export type CommentAdded = v.InferOutput<typeof ApprovalCommentAnswer>;
+export type RequestStatus = ChangeRequestObject["status"];
 /** A metric as an experiment writes it: the question's (its schema's type leaves its naming out). */
 export type MetricInput = v.InferInput<typeof ExperimentMetricDoc> & {
 	name?: string;
@@ -450,18 +454,32 @@ export const setFlagGuardrails = (project: string, key: string, set: GuardrailsS
 export const revertChange = (project: string, id: number, note: WriteNote & { force?: boolean }) =>
 	call<Changed<Reverted>>(`/activity/${id}/revert`, { project, body: note });
 
-/** The project's change requests on one flag or experiment, newest first (API.md §5.45). */
+/**
+ * The project's change requests, newest first (API.md §5.45): on one flag
+ * or experiment where named, of one status where named.
+ */
 export const listChangeRequests = async (
 	project: string,
-	of: { scope: "FeatureFlag" | "Experiment"; item_id: string; status?: "pending" },
+	of: { scope?: "FeatureFlag" | "Experiment"; item_id?: string; status?: RequestStatus },
 	signal?: AbortSignal,
 ) =>
 	(
 		await call<v.InferOutput<typeof ChangeRequestList>>(
-			`/approvals?${new URLSearchParams({ ...of, limit: "50" })}`,
+			`/approvals?${new URLSearchParams({ ...of, limit: of.item_id ? "50" : "200" })}`,
 			{ project, signal },
 		)
 	).requests;
+
+/**
+ * One change request with its evidence and comments, and whether the person
+ * may decide it now, and if not, why (`may_decide`).
+ */
+export const changeRequest = (project: string, id: number, signal?: AbortSignal) =>
+	call<ChangeRequestObject>(`/approvals/${id}`, { project, signal });
+
+/** A comment on a change request, under the person's name. */
+export const commentChange = (project: string, id: number, text: string) =>
+	call<CommentAdded>(`/approvals/${id}/comments`, { project, body: { text } });
 
 /** Approves a change request: its call made again, as the person, through every check. */
 export const approveChange = (project: string, id: number, note?: string) =>

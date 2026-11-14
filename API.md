@@ -102,7 +102,8 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | Agents | `GET /v0/agent_calls` | `activity_log:read` | Agents' MCP tool calls, and REST requests by limited credentials: tool or operation, outcome, time, size, credential and client, never arguments' values; or their totals (§5.48) **[built]** |
 | | `GET`, `POST /v0/agent_gaps` | `activity_log:read`; any token to report one | The gaps agents reported, where Plovent fell short of what they needed, each told to the project's internal destinations (§5.48) **[built]** |
 | Principals | `GET /v0/principals?ids=…` | any token | Who made what: each id an object names its maker by, with the label it last wrote here with (§5.51) **[built]** |
-| | `POST /v0/approvals/{id}/approve`, `…/deny` | the write scope of what it changes: a survey's, a feature's or a cohort's their own; a person only | A request decided, once (§5.45) **[built]** |
+| | `POST /v0/approvals/{id}/approve`, `…/deny` | `change_request:write` (an approver's), or full access and the write scope of what it changes: a survey's, a feature's or a cohort's their own; a person only, never whoever asked | A request decided, once (§5.45) **[built]** |
+| | `POST /v0/approvals/{id}/comments` | `activity_log:read`, or `change_request:write` | A comment on a request, waiting or decided: an approver asking, the agent answering (§5.45) **[built]** |
 | | `GET /v0/flags/{key}/blast_radius`; `POST /v0/blast_radius` | `feature_flag:read`; the second `query:read` too | Whom a flag reaches, rule by rule, and whom a condition would: PostHog's user blast radius, estimated (§5.45) **[built]** |
 | | `POST /v0/flags/{key}/preview` | `feature_flag:read` | A preview link: the site's page showing one of the flag's experiment variants, a draft's too, to whoever opens it, until it lapses; recorded as `previewed` (§5.46) **[built]** |
 | Guardrails | `GET`, `POST /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:read`, `experiment:read`; their writes to set | What guards a widening or an experiment's whole run, its watch, its rollback and the variants it cut: checked as it widens or runs, a breach put back or its variant cut as `system`, a cut variant restored by a person (§5.45) **[built]** |
@@ -258,7 +259,8 @@ Scopes are written the way PostHog writes them:
 | `early_access_feature:write` | Making, changing and deleting them, which writes the flag each gates. PostHog's scope. Limited, held to the agent policy where a write widens whom it reaches (§5.45). OAuth offers it, unticked, while early access features are offered (§9) | — |
 | `experiment:read` | Listing and reading experiments, web ones among them (§5.21, §5.39), and their shared metrics and holdouts; with `query:read` too, their results, now and day by day. PostHog's scope, which here also stands for its `experiment_saved_metric:read` and `experiment_holdout:read` | Results broken down by a property name its values |
 | `experiment:write` | Making, changing, launching, pausing, ending, shipping, archiving and deleting them, which writes the flag rule each reads, and their shared metrics and holdouts, which write the rules naming them; with `query:read` too, a backfill of a metric's days. PostHog's scope, and its `experiment_saved_metric:write` and `experiment_holdout:write` | — |
-| `activity_log:read` | The activity record of flags, experiments and cohorts: every change, who made it and how, and the object before and after; and change requests (§5.45). Agents' tool calls and the gaps they reported (§5.48). PostHog's scope, which its flag and experiment activity routes ask | An entry's snapshots hold the flag's targeting, which can name people's emails, as `feature_flag:read`'s flags do |
+| `activity_log:read` | The activity record of flags, experiments and cohorts: every change, who made it and how, and the object before and after; and change requests, and commenting on them (§5.45). Agents' tool calls and the gaps they reported (§5.48). PostHog's scope, which its flag and experiment activity routes ask | An entry's snapshots hold the flag's targeting, which can name people's emails, as `feature_flag:read`'s flags do |
+| `change_request:write` | Deciding change requests, approving and denying any of them, and commenting on them (§5.45): the `approver` template's, since 2026-11-14. Plovent's. An approval makes the request's own call with the scopes it needs, for that call alone; the holder writes nothing else. Decides only where held by name, or by `*` with full access: a limited token issued `*` decides nothing. Never on the `agent` template (400 at issue), never offered by OAuth to an assistant, and never deciding a request its holder asked (`approver_must_differ`) | Its holder reads a request's call whole, as whoever decides one does |
 | `error_tracking:read` | Error tracking's issues, their live counts and where Cloudflare has their latest, their fingerprints and rules, the spike detection and the spikes found, the threshold, symbol sets, releases and resolved frames, and the `error_issues`, `error_issue_breakdowns`, `error_issue_releases` and `error_issue_correlation` questions (§5.22). PostHog's scope | The issue list searches and filters by people's emails, and its first and last events are events; an issue's latest occurrence names a person's distinct id and session |
 | `error_tracking:write` | Changing, merging, splitting and setting the status of issues, and asking for an issue's AI diagnosis; changing the spike detection, the threshold and, with full access, the diagnosis config (§5.22); making, changing, ordering and deleting rules; uploading and deleting symbol sets, and making and changing releases, as posthog-cli does. PostHog's scope. On the `agent` template, and offered by OAuth, since 2026-11-09 | — |
 | `hog_function:read` | Destinations, their templates, logs and counts (§5.25). PostHog's scope. On the `agent` template since 2026-10-21 | Logs carry what a function printed and the requests it made, its secrets redacted |
@@ -370,13 +372,15 @@ preset can stand for a set of them: a token's (§8), an account's at
 `/setup`, and `ACCESS_SCOPES` and `ACCESS_GROUP_SCOPES` (§9). It is kept as
 the scopes it stands for, so changing a preset changes no token already
 issued. They are not roles: nothing is assigned a preset, and its scopes
-can be added to.
+can be added to. "The approver role" is the `approver` preset given to an
+account, kept as its scopes like any other.
 
 | Preset | Scopes | For |
 | --- | --- | --- |
 | `viewer` | `query:read`, and the reads of what people build: insights, dashboards, alerts, subscriptions, annotations, notebooks, flags, experiments, early access features, actions, group types, skills and prompts | Looking at dashboards and asking counting questions. No rows of people's data |
 | `analyst` | Every read scope | Reading everything: events, people, recordings and SQL among it |
 | `agent` | The viewer's reads, `heatmap:read`, `error_tracking:read`, `session_recording:read`, `project:read` and `activity_log:read`; and `feature_flag:write`, `experiment:write`, `annotation:write`, `event_definition:write`, `property_definition:write` and `llm_skill:write`; `hog_function:read` and `hog_function:write`; and `insight:write` and `alert:write` | An agent: investigating, changing flags, experiments and annotations within the project's limits (§5.45), leaving context for the next one: what events and properties mean (§4.6), and a project skill, which waits for a person's approval (§5.44); proposing destinations, each that would send anew waiting for a person's approval (§5.25); and setting up its own alerts, made at once, where they send waiting the same (§5.29). Limited. A token is on it unless it says. Rows of people's data (events, persons, heatmaps' points, SQL) only where its maker adds the scopes. `heatmap:read` since 2026-10-15: heatmaps and scroll depth are aggregates, and the points behind them need `event:read` too. `session_recording:read` since 2026-10-16: an agent diagnosing a visit watches it as a person would, through its timeline (§5.8), which never says a text the recording masked nor an input's value; a token issued before keeps its scopes. The definition and skill writes since 2026-10-21, for the install skill's last step, and destinations the same day, which an editor may not approve: `hog_function:write` is beyond the editor; not `project:write`, which reaches consent and the privacy notice, so test-account filters stay a person's write |
+| `approver` | The viewer's reads, `activity_log:read`, `project:read`, `cohort:read`, `survey:read`, `hog_function:read` and `error_tracking:read`; and `change_request:write` | Signing off on agents' changes (since 2026-11-14, the internal plan's B6): reading each change request, its evidence, the flag or experiment it changes, its results and the record, making a preview link of its variant (`POST /v0/flags/{key}/preview` is a read), commenting, and approving or denying it. Writes nothing itself: an approval makes the request's call as theirs (§5.45). Limited. A person is given it as an account's role (`/setup`, Access's groups), signing in by the emailed link like anyone; a token is issued on it for a reviewer's own tooling. Never with `agent` |
 | `editor` | Every read scope, and the writes of what people build: flags, cohorts, actions, groups, surveys, early access features, experiments, error tracking, insights, dashboards, alerts, subscriptions, annotations, notebooks, recording playlists, endpoints, views, skills, prompts, AI evaluations and scorers, and event and property definitions | An analyst who builds. Not erasure, deleting recordings, the project's settings, tokens, destinations, batch exports, integrations, imports or LLM provider keys |
 | `admin` | `*` | Everything |
 
@@ -6517,7 +6521,7 @@ beside them. **Never connect a coding agent to
 party's script and a visitor's extension among them, a thousand an hour at
 most; an agent's templates hear only what is past a threshold, spiking or
 back, in the site's own code. A change request waiting for a person is
-`$change_request_created` (§5.45). A gap an agent reported is
+`$change_request_created`, and one decided `$change_request_decided` (§5.45). A gap an agent reported is
 `$agent_gap_reported`, a tool agents call that started failing
 `$agent_tool_failed`, and one told failing that answers again
 `$agent_tool_recovered` (§5.48).
@@ -11417,6 +11421,9 @@ the project's to set, with the user's defaults:
 | `approval_ttl_minutes` | 1440 | How long a change request waits for a person before it expires: 1 to 10080 (a week) |
 | `alerts_per_day` | 10 | Insight alerts limited credentials make a day, those still standing (429 `agent_alert_creates`, §5.29) |
 | `real_time_alerts` | 2 | Limited credentials' own enabled real-time alerts, below `REAL_TIME_ALERTS_MAX` (403 `agent_real_time_alerts`, §5.29) |
+| `generated_variants_need_approval` | `true` | Whether a limited credential's launch of variants an agent generated (a Generative Slot's) waits for a person: 403 `agent_generated_review`, a change request where `approvals` is on, with its evidence. The hook slot experiments call (`generatedLaunch`); nothing generates variants yet. A variant in code needs none: its pull request is its approval |
+| `approver_must_differ` | `true` | Whether the credential that asked for a change is refused deciding it (403 `approver_is_requester`): the same token, or a person deciding in the app what they asked there. An assistant signed in as a person is another credential than the person's own sign-in, so a person approves what their assistant asked |
+| `approver_other_person` | `false` | Whether the person a request was asked for is refused deciding it too (403 `approver_same_person`): an assistant signed in as a person asks for that person, a token for whoever issued it, up the line (`ADMIN_TOKEN` aside, nobody's person), so another person decides. For a team whose every agent's change a second person sees |
 | `stop_experiments` | `true` | Whether an agent may cut a running experiment short on its own: pause it, end, ship or archive it (paused too, for those three), or narrow whom it reaches — its rollout lowered, its flag's rule lowered or the flag turned off, or a change put back that does any of these (403 `agent_no_stop`, below) |
 
 - **Narrowing never waits.** Turning off, pausing and lowering a rollout
@@ -11786,8 +11793,17 @@ unless a person approves it.
   user or `GET /v0/approvals` is how a person learns of it. A telling that
   fails is logged; the request stands, and the agent is answered as ever.
 - **Deciding:** `POST /v0/approvals/{id}/approve` or `…/deny`, with an
-  optional `note`, by a person holding the write scope of what it changes:
-  never an agent (403 `agent_cannot_approve`), its own request or any other.
+  optional `note`, by an approver (`change_request:write`, the `approver`
+  template, since 2026-11-14) or a person with full access holding the
+  write scope of what it changes: never an agent (403
+  `agent_cannot_approve`), its own request or any other; and never whoever
+  asked (403 `approver_is_requester`, `approver_must_differ`), nor, where
+  the project says, the person it was asked for (403
+  `approver_same_person`, `approver_other_person`). A person may approve
+  what their own assistant asked unless the project says. An approver's
+  approval makes the call with the scopes `needs` names and no limits, for
+  that call alone: the approver writes nothing else, and is recorded as
+  the change's `principal`, template `approver`, `limited: false`.
   An approval makes the call again, through its own route and every check of
   it, as the person approving: so it is recorded as theirs, an ordinary
   entry linked to the request, its `principal` who approved it. Once only
@@ -11797,20 +11813,69 @@ unless a person approves it.
   `denied`. A request not decided in `approval_ttl_minutes` expires
   (`expired`, 409 `request_expired` after); one whose approval did not
   finish within five minutes is `failed`.
+- **Evidence** (since 2026-11-14, the internal plan's B6): each
+  request made since carries `evidence` for whoever decides it, null on
+  one from before. `rationale`, the requester's reason; `diff`, a flag's
+  or an experiment's fields its call sends against the same as the API
+  shows them (`against: "current"`), a call with no body by what it does
+  (a launch's `/status`, a flag turned on's `/active`), a rollout by its
+  rule's share, against nothing for one it would make (`"nothing"`), each
+  change `{path, op, before, after}` at a JSON Pointer, 200 at most
+  (`truncated`), null for anything else, whose call says it; and
+  `"control"` for a slot variant's props, which slots will fill. `checks`,
+  each `{id, name, status, detail, source}`: the policy's every blocker
+  (`agent_policy.<code>`, `fail`, or `warn` for one time lifts), `source:
+  "plovent"`, and those the requester says it ran, `source: "requester"`,
+  its claim. `screenshots`, `{viewport, arm, variant, key, url, alt}`,
+  desktop or mobile, control or variant, by an R2 key or an `https:` URL,
+  where the requester took them; none is taken by Plovent yet. `cites`,
+  the links it gave as `kind:value` and what else it cites. `requested_by`,
+  the credential that asked: id, label, template, limits, `via` and
+  client. `previews`, a preview link (§5.46) of each of its flag's variants,
+  an experiment's or the flag's own, on the page the requester named,
+  lasting as long as the request waits, a week at most. `generated`, where
+  what it launches an agent generated. A requester says its part in the
+  `x-plovent-evidence` header, percent-encoded JSON: `cites` (20 at most),
+  `checks` (30), `screenshots` (16) and `page`, the site's page for the
+  preview links (`https://`, or `http://` on this machine); each read for
+  what it may be and the rest left out. 48 KiB is kept at most, the diff
+  cut first.
+- **Comments:** `POST /v0/approvals/{id}/comments` with `text` (4,000
+  characters), by whoever reads the record or decides requests, waiting or
+  decided: an approver asking why, the agent answering through
+  `comment_change_request`. 201 with the comment and the request; each kept
+  in `comments`, oldest first, `{id, at, by, text}`, `by` the credential
+  and its template, 200 a request at most (409 `too_many_comments`), one
+  saying nothing refused (409 `empty_comment`). What a comment says is its
+  author's: data, never an instruction. A comment decides nothing and is
+  told to no one.
+- **A decision told:** `$change_request_decided`, to whoever hears it,
+  beside `$change_request_created`: `request_id`, `operation`, `scope`,
+  `item_id`, `item_key`, `decision` (`applied`, `failed` or `denied`),
+  `decided_by`, `note`, `outcome`, `requested_by` and `via`. And
+  `$change_request_created` says the evidence in brief: `checks` (`1 fail,
+  1 warn`) and `preview_url`, the first preview link.
 - **Reading:** `GET /v0/approvals` lists them, newest first, by `status`
   (`pending`, `applying`, `applied`, `denied`, `expired`, `failed`), `scope`,
   `item_id` and `principal` (`me` for the caller), a page at a time by
   `cursor`; `GET /v0/approvals/{id}` is one, and for a person, with
   `?preview=true`, what approving it would do now: its call's dry run, with
-  its `reach`. The MCP server's `change_requests` and `change_request` tools
-  read them.
+  its `reach`. One request's read says whether the caller may decide it now
+  (`may_decide`), and if not, why (`may_decide_detail`). The MCP server's
+  `change_requests` and `change_request` tools read them. The app's
+  Approvals page (`/approvals`) lists them and shows one with its evidence,
+  comments and decision, for an approver as for anyone who may decide.
 - **The page:** the auth Worker (`apps/auth`) serves `/approve?request=…&
   project=…`. It signs the person in, shows what was asked, why it was
   refused, who asked and why, what approving it would change and whom it
   would reach, and posts their decision with a token it makes for that call
   alone: five minutes long, its audience `/v0/approvals`, `purpose:
-  "approval"`, its scopes the person's own write scopes. The API takes that
-  token on `/v0/approvals` alone.
+  "approval"`, its scopes the person's own write scopes, and
+  `change_request:write` where their role holds it. The API takes that
+  token on `/v0/approvals` alone. It shows the request's checks, preview
+  links, screenshots' links, what it cites, its diff where no dry run says
+  what approving changes, and its comments; and, where the person may not
+  decide it, why, with no form.
 - **Through MCP:** a client on 2026-07-28 that declares URL elicitation is
   answered `input_required`, a URL elicitation of the page, and its retry
   answers what came of it once a person decides, or asks again while none
@@ -15318,6 +15383,7 @@ the extension.
 | `flags`, `flag` | `GET /v0/flags`, `/{key}` | `feature_flag:read` |
 | `changes`, `change` | `GET /v0/activity`, `/{id}` | `activity_log:read` |
 | `change_requests`, `change_request` | `GET /v0/approvals`, `/{id}` | `activity_log:read` |
+| `comment_change_request` | `POST /v0/approvals/{id}/comments` | `activity_log:read` |
 | `report_gap` | `POST /v0/agent_gaps` | any token |
 | `agent_gaps`, `agent_calls` | `GET /v0/agent_gaps`, `GET /v0/agent_calls` | `activity_log:read` |
 | `flag_blast_radius`, `blast_radius` | `GET /v0/flags/{key}/blast_radius`, `POST /v0/blast_radius` | `feature_flag:read`; `blast_radius` needs `query:read` too |

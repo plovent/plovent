@@ -17,6 +17,7 @@ import {
 	PathIcon,
 	SquaresFourIcon,
 	TrendUpIcon,
+	SealCheckIcon,
 } from "@phosphor-icons/react";
 import type { QueryClient } from "@tanstack/react-query";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
@@ -52,6 +53,7 @@ const SCREENS = [
 	{ href: "/people", label: "People", key: "p" },
 	{ href: "/replays", label: "Replays", key: "r" },
 	{ href: "/cohorts", label: "Cohorts", key: "c" },
+	{ href: "/approvals", label: "Approvals", key: "a" },
 ] as const;
 
 /**
@@ -127,6 +129,12 @@ function Root() {
 				{ href: "/people", label: "People", icon: UsersIcon, active: under("/people") },
 				{ href: "/replays", label: "Replays", icon: PlayCircleIcon, active: under("/replays") },
 				{ href: "/cohorts", label: "Cohorts", icon: UsersThreeIcon, active: under("/cohorts") },
+				{
+					href: "/approvals",
+					label: "Approvals",
+					icon: SealCheckIcon,
+					active: under("/approvals"),
+				},
 			]}
 			account={ACCOUNT}
 			notice={

@@ -18,7 +18,8 @@ you, never a guess at who you are. On the `agent` template, which every
 token is on unless it was issued otherwise, and on an assistant sign-in
 without full access, the project's limits hold what you change of flags and
 experiments; `GET /v0` says yours (`token.template`, `token.limited`). The
-rest someone with full access does, or approves.
+rest someone with full access does, or a person with the approver role
+approves; never you, and never whoever asked.
 
 Who reviews the pull request is the human checkpoint. Everything after the
 merge should be hands-off: start small, widen by the ladder, let the
@@ -335,7 +336,14 @@ What may come back, and what to do:
 - **202 with `approval_required`:** the project asked a person instead. Give
   the person the request's `approve_url`, then read `GET /v0/approvals/{id}`
   later. Nothing changes until a person approves, and an approved request is
-  recorded as theirs.
+  recorded as theirs. Whoever decides reads the request's evidence: your
+  `reason`, the diff, the policy's checks, your `links`, and, on REST, what
+  you send in `x-plovent-evidence` (`cites`, `checks` you ran, `screenshots`,
+  and the site's `page`, on which each variant gets a preview link). Give a
+  reason a person can check. An approver may ask in a comment
+  (`change_request`'s `comments`): answer with `comment_change_request`;
+  never approve or decide it yourself, and never ask the same thing again
+  while it waits.
 - **403 `agent_guardrail_breached`:** a guardrail rolled the change back. Do
   not widen it again: see step 7.
 - **403 `agent_guardrail_unwatched`:** the flag's rules give the exceptions

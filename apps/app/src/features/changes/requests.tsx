@@ -1,9 +1,11 @@
 /**
  * Change requests waiting on a flag or an experiment (API.md §5.45): what
  * the project's agent policy held for a person to decide, who asked, why
- * it was held and why they say they want it. Someone with full access
- * approves or denies one here; approving makes the call again as them,
- * through every check. Anyone else sees what waits, and the approval page.
+ * it was held and why they say they want it. Someone with full access, or
+ * an approver (`change_request:write`), approves or denies one here;
+ * approving makes the call again as them, through every check. Anyone else
+ * sees what waits, and the approval page. Each opens on the approvals page,
+ * with its evidence and comments.
  * Shown only where something waits and the person may read the record.
  */
 
@@ -27,37 +29,7 @@ import {
 import { formatAgo, formatMoment } from "../../lib/format.ts";
 import { pendingRequests } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
-
-/** The routes' operations, as a person says them. */
-const OPERATIONS: Record<string, string> = {
-	createFlag: "make the flag",
-	updateFlag: "change the flag",
-	deleteFlag: "delete the flag",
-	setFlagRollout: "change the flag's rollout",
-	enableFlag: "turn the flag on",
-	disableFlag: "turn the flag off",
-	setFlagGuardrails: "change the flag's guardrails",
-	createExperiment: "make the experiment",
-	updateExperiment: "change the experiment",
-	launchExperiment: "launch the experiment",
-	pauseExperiment: "pause the experiment",
-	resumeExperiment: "resume the experiment",
-	endExperiment: "end the experiment",
-	shipExperimentVariant: "ship a variant",
-	setExperimentRollout: "change the experiment's rollout",
-	resetExperiment: "reset the experiment",
-	archiveExperiment: "archive the experiment",
-	revertActivity: "put a change back",
-};
-
-/** What a request's body asks, where it's a share or a variant. */
-function askedOf(request: ChangeRequestObject): string | null {
-	const body = request.body as Record<string, unknown> | null;
-	if (!body || typeof body !== "object") return null;
-	if (typeof body.rollout_percentage === "number") return `to ${body.rollout_percentage}%`;
-	if (typeof body.variant_key === "string") return `: ${body.variant_key}`;
-	return null;
-}
+import { askedOf, operationWords } from "./operations.ts";
 
 export function PendingRequests({
 	scope,
@@ -102,7 +74,7 @@ export function PendingRequests({
 }
 
 /** What a decision came to: made, denied, or approved and not made, in the API's words. */
-function DecisionOutcome({ approved, answer }: { approved: boolean; answer: Decided }) {
+export function DecisionOutcome({ approved, answer }: { approved: boolean; answer: Decided }) {
 	if (!approved) return <Banner title="Denied" description="Nothing changed." />;
 	if (answer.applied)
 		return <Banner title="Approved and made" description="It's in the record below." />;
@@ -139,7 +111,7 @@ function Request({
 		<Stack as="li" gap="xs">
 			<Text variant="small">
 				<Text weight="medium">{request.principal.label}</Text> asked to{" "}
-				{OPERATIONS[request.operation] ?? request.operation}
+				{operationWords(request.operation)}
 				{asked ? ` ${asked}` : ""}
 				{request.via === "mcp" &&
 					(request.client ? `, through ${request.client}` : ", through MCP")}
@@ -156,7 +128,7 @@ function Request({
 				Asked <time dateTime={request.at}>{formatAgo(request.at)}</time> · waits until{" "}
 				<time dateTime={request.expires_at}>{formatMoment(request.expires_at)}</time>
 			</Text>
-			{mayChange("full_access") ? (
+			{mayChange("full_access") || mayChange("change_request:write") ? (
 				<Stack gap="xs">
 					<Input
 						label="Note"
@@ -185,13 +157,13 @@ function Request({
 						>
 							Deny
 						</Button>
-						{request.approve_url && <Link href={request.approve_url}>See it in full</Link>}
+						<Link href={`/approvals/${request.id}`}>See it in full</Link>
 					</Row>
 				</Stack>
 			) : (
 				<Text variant="small" tone="muted">
-					Someone with full access decides it.{" "}
-					{request.approve_url && <Link href={request.approve_url}>Open the request</Link>}
+					Someone with full access, or an approver, decides it.{" "}
+					<Link href={`/approvals/${request.id}`}>Open the request</Link>
 				</Text>
 			)}
 			{decide.error && (

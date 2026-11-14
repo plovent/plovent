@@ -60,7 +60,10 @@ export const APP_READS: readonly AppCall[] = [
 	{ method: "GET", path: new RegExp(`^/flags/${FLAG}/guardrails$`) },
 	{ method: "GET", path: /^\/experiments\/[0-9]+\/(activity|guardrails)$/ },
 	{ method: "POST", path: /^\/experiments(\/[0-9]+)?\/estimate$/ },
-	{ method: "GET", path: /^\/approvals$/ },
+	{ method: "GET", path: /^\/approvals(\/[0-9]+)?$/ },
+	// A preview link of a flag's variant (§5.46): a read, `feature_flag:read`, so an approver
+	// holding no write opens what a request would launch.
+	{ method: "POST", path: new RegExp(`^/flags/${FLAG}/preview$`) },
 	// The insights' property pickers, the SQL page, saved insights and their answers, and dashboards.
 	{ method: "GET", path: /^\/properties$/ },
 	{ method: "POST", path: /^\/sql$/ },
@@ -255,6 +258,8 @@ export const APP_CHANGES: readonly AppChange[] = [
 		fields: ["force", "reason", "dry_run"],
 	},
 	{ method: "POST", path: /^\/approvals\/[0-9]+\/(approve|deny)$/, fields: ["note"] },
+	// A comment on one, by a person who reads the record or decides requests (§5.45).
+	{ method: "POST", path: /^\/approvals\/[0-9]+\/comments$/, fields: ["text"] },
 	// An insight saved, changed or deleted; a dashboard made or duplicated, renamed, described,
 	// its filters replaced, its tiles' boxes set, or deleted; an insight or a text put on it, a
 	// text changed, and a tile taken off.

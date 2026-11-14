@@ -105,6 +105,7 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/approvals/{id}": "a change request",
 	"/v0/approvals/{id}/approve": "writes",
 	"/v0/approvals/{id}/deny": "writes",
+	"/v0/approvals/{id}/comments": "writes",
 	"/v0/experiments/{id}/rollout": "writes",
 	"/v0/experiments/{id}/activity": "the activity record (§5.45): read no event",
 	"/v0/cohorts": "cohort definitions, for flags, which read no event (FLAGS.md §5)",

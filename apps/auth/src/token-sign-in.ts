@@ -50,6 +50,8 @@ import {
 	APP_WRITES,
 	appWritesOf,
 	coveredBy,
+	DECIDE,
+	decideOf,
 	EVERYTHING,
 	FULL,
 	NAMEABLE,
@@ -209,7 +211,12 @@ export function tokenSignIn(
 						});
 					}
 					// Full access to grant only where the token has it: never more than it holds.
-					const granted = [...coveredBy(found.scopes), ...(found.limited === false ? [FULL] : [])];
+					// And deciding change requests, where it holds the approver's scope (API.md §5.45).
+					const granted = [
+						...coveredBy(found.scopes),
+						...decideOf(found.scopes),
+						...(found.limited === false ? [FULL] : []),
+					];
 					if (granted.length === 0) {
 						throw new APIError("FORBIDDEN", { message: "That token may not read anything." });
 					}
@@ -291,6 +298,12 @@ export function tokenSignIn(
 					if (lacking.length > 0) {
 						throw new APIError("FORBIDDEN", {
 							message: `That token does not hold ${lacking.join(" or ")}, so cannot give it.`,
+						});
+					}
+					// Nor deciding change requests by one that does not hold it (API.md §5.45).
+					if (scopes.includes(DECIDE) && decideOf(found.scopes).length === 0) {
+						throw new APIError("FORBIDDEN", {
+							message: `That token does not hold ${DECIDE}, so cannot give it.`,
 						});
 					}
 					// Nor any other scope by one without it, as the API issues no token more than its

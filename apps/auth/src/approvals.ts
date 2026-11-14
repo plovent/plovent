@@ -24,17 +24,19 @@ import type { Env } from "./env.ts";
 import { escape, page } from "./pages.ts";
 import { SET_UP, notSetUp } from "./owner-link.ts";
 import { parseProjects } from "./projects.ts";
-import { capOf, FULL } from "./scopes.ts";
+import { capOf, DECIDE, FULL } from "./scopes.ts";
 import { recheckSignedIn } from "./token-sign-in.ts";
 
 /**
  * What an approval's token may carry: the writes an approval needs — a
  * flag's, an experiment's, and a survey's, an early access feature's, a
  * cohort's, a skill's or a destination's for theirs — reading the record, and full access, which deciding
- * a request needs (API.md §5.45): each only where the person may grant it.
- * The API checks the one the request needs.
+ * a request needs (API.md §5.45); or the approver's own, which decides any
+ * request without them: each only where the person may grant it. The API
+ * checks the one the request needs.
  */
 const APPROVAL_SCOPES = [
+	DECIDE,
 	"feature_flag:write",
 	"experiment:write",
 	"survey:write",
@@ -237,6 +239,95 @@ function reachOf(answer: Record<string, unknown> | undefined): string {
 	return `<p><strong>About ${reach.after.toLocaleString("en")} people${of}</strong> would get it, from about ${(reach.before ?? 0).toLocaleString("en")} now.${reach.method ? ` <small class="muted">${escape(reach.method)}</small>` : ""}</p>`;
 }
 
+/** A request's evidence, as the API shows it (API.md §5.45): what the page reads of it. */
+interface Evidence {
+	diff: {
+		against: string;
+		changes: { path: string; op: string; before?: unknown; after?: unknown }[];
+		truncated: boolean;
+	} | null;
+	checks: { name: string; status: string; detail: string | null; source: string }[];
+	previews: { variant: string; url: string; expires_at: string }[];
+	screenshots: { viewport: string; arm: string; variant: string | null; url: string | null }[];
+	cites: string[];
+}
+
+/**
+ * What a request carries for whoever decides it: its checks, its preview
+ * links, its screenshots' links, what it cites, and its diff where no dry run
+ * says what approving would change. Nothing where it carries none.
+ */
+export function evidenceHtml(evidence: Evidence | null | undefined, dryRun: boolean): string {
+	if (!evidence) return "";
+	const sections: string[] = [];
+	if (evidence.checks.length > 0) {
+		sections.push(
+			`<section><strong>Checks</strong><ul>${evidence.checks
+				.map(
+					(check) =>
+						`<li><code>${escape(check.status)}</code> ${escape(check.name)}${check.source === "requester" ? ' <small class="muted">(the agent says it ran this)</small>' : ""}${check.detail ? `: ${escape(check.detail)}` : ""}</li>`,
+				)
+				.join("")}</ul></section>`,
+		);
+	}
+	const https = (url: string) => /^https?:\/\//i.test(url);
+	if (evidence.previews.length > 0) {
+		sections.push(
+			`<section><strong>See it on the site</strong><ul>${evidence.previews
+				.filter((one) => https(one.url))
+				.map(
+					(one) =>
+						`<li><a href="${escape(one.url)}" target="_blank" rel="noopener noreferrer">${escape(one.variant)}</a> <small class="muted">until ${escape(one.expires_at)}</small></li>`,
+				)
+				.join("")}</ul></section>`,
+		);
+	}
+	const shots = evidence.screenshots.filter((one) => one.url && https(one.url));
+	if (shots.length > 0) {
+		sections.push(
+			`<section><strong>Screenshots</strong><ul>${shots
+				.map(
+					(one) =>
+						`<li><a href="${escape(one.url ?? "")}" target="_blank" rel="noopener noreferrer">${escape(one.arm === "variant" && one.variant ? one.variant : one.arm)}, ${escape(one.viewport)}</a></li>`,
+				)
+				.join("")}</ul></section>`,
+		);
+	}
+	if (evidence.cites.length > 0) {
+		sections.push(
+			`<section><strong>What it cites</strong> <small class="muted">(the agent's)</small><ul>${evidence.cites
+				.map((one) => `<li><code>${escape(one)}</code></li>`)
+				.join("")}</ul></section>`,
+		);
+	}
+	if (!dryRun && evidence.diff && evidence.diff.changes.length > 0) {
+		sections.push(
+			`<section><strong>What it changes</strong><table class="changes"><thead><tr><th>Field</th><th>Now</th><th>Asked</th></tr></thead><tbody>${evidence.diff.changes
+				.map(
+					(change) =>
+						`<tr><td><code>${escape(change.path || "/")}</code></td><td><pre>${change.op === "add" ? "" : pretty(change.before)}</pre></td><td><pre>${change.op === "remove" ? "" : pretty(change.after)}</pre></td></tr>`,
+				)
+				.join(
+					"",
+				)}</tbody></table>${evidence.diff.truncated ? '<p class="muted">More changes than shown.</p>' : ""}</section>`,
+		);
+	}
+	return sections.join("\n");
+}
+
+/** What was said of a request, oldest first: each its author's words. */
+function commentsHtml(
+	comments: { at: string; by: { label: string }; text: string }[] | undefined,
+): string {
+	if (!comments || comments.length === 0) return "";
+	return `<section><strong>Comments</strong>${comments
+		.map(
+			(one) =>
+				`<p><strong>${escape(one.by.label)}</strong> <small class="muted">${escape(one.at)}</small></p><blockquote>${escape(one.text)}</blockquote>`,
+		)
+		.join("")}</section>`;
+}
+
 /** `GET /approve?request=…&project=…`: the request, for the person signed in to decide. */
 export async function approvalPage(request: Request, env: Env, auth: Auth): Promise<Response> {
 	const url = new URL(request.url);
@@ -302,9 +393,18 @@ export async function approvalPage(request: Request, env: Env, auth: Auth): Prom
 		expires_at: string;
 		decided_by: { label: string } | null;
 		preview?: { available: boolean; answer?: Record<string, unknown>; detail?: unknown };
+		evidence?: Evidence | null;
+		comments?: { at: string; by: { label: string }; text: string }[];
+		may_decide?: boolean;
+		may_decide_detail?: string | null;
 	};
 	const { heading, what, making } = asksTo(r);
-	const waiting = r.status === "pending";
+	// Waiting, and theirs to decide: the API says why not, where they may not (who asked, their role).
+	const waiting = r.status === "pending" && r.may_decide !== false;
+	const held =
+		r.status === "pending" && r.may_decide === false && r.may_decide_detail
+			? `<p class="lead">${escape(r.may_decide_detail)}</p>`
+			: "";
 	const preview = r.preview?.available
 		? `<section><strong>If you approve it now</strong>${reachOf(r.preview.answer)}${changesTable(r.preview.answer)}${
 				r.preview.answer?.exposure
@@ -323,11 +423,14 @@ export async function approvalPage(request: Request, env: Env, auth: Auth): Prom
 		`<h1>${escape(r.principal.label)} ${escape(heading)}</h1>
 <p class="lead">This project lets agents make changes like this only with a person's approval. ${escape(r.refused.detail)}</p>
 ${decided}
+${held}
 ${sendsToHtml(r)}
 <section><strong>What it asks</strong><p><code>${escape(r.method)} ${escape(r.path)}</code></p><pre>${pretty(r.body)}</pre>
 ${r.reason ? `<p><strong>Its reason, as it gave it</strong> <small class="muted">(the agent's words, not Plovent's)</small></p><blockquote>${escape(r.reason)}</blockquote>` : ""}
 <p class="muted">Asked${r.client ? ` through ${escape(r.client)}` : ""}; it waits until ${escape(r.expires_at)}.</p></section>
 ${preview}
+${evidenceHtml(r.evidence, Boolean(r.preview?.available))}
+${commentsHtml(r.comments)}
 ${
 	waiting
 		? `<form id="decide"><label for="note">A note, kept with your decision</label><input id="note" name="note" type="text" maxlength="2000" autocomplete="off">

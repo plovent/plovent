@@ -343,6 +343,7 @@ import {
 	forAppChange,
 	forAuthWorker,
 	forProxySecrets,
+	personTemplate,
 	proxySecretKeeperOf,
 } from "./app-page.ts";
 import { forRecordingsPage, recordingsViewerOf } from "./recordings-page.ts";
@@ -1890,13 +1891,15 @@ async function approverOf(request: Request, oauth: OAuthResource): Promise<Calle
 	if (!claims?.sub || claims.purpose !== "approval") return null;
 	const granted = (typeof claims.scope === "string" ? claims.scope : "").split(" ");
 	const full = granted.includes(FULL_ACCESS);
+	const scopes = granted.filter((scope): scope is (typeof SCOPES)[number] =>
+		(SCOPES as readonly string[]).includes(scope),
+	);
 	return {
 		id: `oauth:${claims.sub}`,
 		label: typeof claims.name === "string" && claims.name !== "" ? claims.name : "a person",
-		scopes: granted.filter((scope): scope is (typeof SCOPES)[number] =>
-			(SCOPES as readonly string[]).includes(scope),
-		),
-		template: full ? "full_access" : "agent",
+		scopes,
+		// An approver deciding with `change_request:write`, or full access (§5.45).
+		template: personTemplate(scopes, full),
 		limited: !full,
 		...(Array.isArray(claims.projects)
 			? {

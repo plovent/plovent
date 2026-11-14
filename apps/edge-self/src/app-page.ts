@@ -71,7 +71,23 @@ const CHANGE_SCOPES = [
 	// Insights saved and dashboards kept.
 	"insight:write",
 	"dashboard:write",
+	// A change request decided by an approver, and commented on by whoever reads the record (§5.45).
+	"change_request:write",
+	"activity_log:read",
 ] as const;
+
+/**
+ * A person's template, by what their token carries (API.md §3.2): full
+ * access; the approver's, deciding requests and writing nothing; a limited
+ * person who decides requests too, `custom`; else the limited `agent`'s.
+ */
+export function personTemplate(scopes: readonly string[], full: boolean): string {
+	if (full) return "full_access";
+	if (!scopes.includes("change_request:write")) return "agent";
+	return scopes.some((scope) => scope.endsWith(":write") && scope !== "change_request:write")
+		? "custom"
+		: "approver";
+}
 
 /** The routes the app calls: discovery, the questions, and its reads (`@plovent/api/app-calls`). */
 export const forApp = (method: string, pathname: string): boolean => {
@@ -235,11 +251,12 @@ export async function appChangerOf(request: Request, oauth: OAuthResource): Prom
 	if (!claims?.sub || claims.purpose !== "app_change") return null;
 	const granted = (typeof claims.scope === "string" ? claims.scope : "").split(" ");
 	const full = granted.includes(FULL_ACCESS);
+	const scopes = CHANGE_SCOPES.filter((scope) => granted.includes(scope));
 	return {
 		id: `oauth:${claims.sub}`,
 		label: typeof claims.name === "string" && claims.name !== "" ? claims.name : "a person",
-		scopes: CHANGE_SCOPES.filter((scope) => granted.includes(scope)),
-		template: full ? "full_access" : "agent",
+		scopes,
+		template: personTemplate(scopes, full),
 		limited: !full,
 		...(Array.isArray(claims.projects)
 			? {

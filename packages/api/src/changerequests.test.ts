@@ -196,7 +196,13 @@ describe("the flags object's own tables", () => {
 		expect(await ask(store, { op: "get", id: 1, now: 2_000 })).toMatchObject({
 			status: "pending",
 			body: WHOLE,
+			// Made before requests carried evidence and comments (B6): none, and commented on now.
+			evidence: null,
+			comments: [],
 		});
+		expect(
+			await ask(store, { op: "comment", id: 1, by: ADA, text: "who are they?", now: 2_000 }),
+		).toMatchObject({ comment: { id: 1, text: "who are they?" } });
 		// One made since is kept as shown once decided; the one from before, as it was.
 		await ask(store, {
 			op: "make",
@@ -288,6 +294,71 @@ describe.each(stores)("%s", (_name, open) => {
 		});
 		const entry = await store.activity({ op: "get", id: 2 });
 		expect(entry).toMatchObject({ activity: "denied", principal: ADA, reason: "not now" });
+	});
+
+	it("keeps a request's evidence, cut to fit, and its comments, oldest first, decided or not", async () => {
+		const store = open();
+		const evidence = {
+			rationale: "the fix held",
+			diff: {
+				against: "current" as const,
+				changes: Array.from({ length: 400 }, (_, i) => ({
+					path: `/filters/rules/${i}`,
+					op: "change" as const,
+					before: "x".repeat(200),
+					after: "y".repeat(200),
+				})),
+				truncated: false,
+			},
+			checks: [
+				{ id: "a", name: "A", status: "fail" as const, detail: null, source: "plovent" as const },
+			],
+			screenshots: [],
+			cites: ["insight:1"],
+			requested_by: {
+				id: "oauth:u1",
+				label: "an assistant",
+				template: "agent",
+				limited: true,
+				via: "mcp" as const,
+				client: "claude-code",
+			},
+			previews: [
+				{ flag: "beta", variant: "test", url: "https://site.example/", expires_at: 9_000 },
+			],
+			generated: false,
+		};
+		await ask(store, { op: "make", draft: draft({ evidence }), now: 1_000, max_pending: 100 });
+		const kept = (await ask(store, { op: "get", id: 1, now: 1_000 }))?.evidence;
+		// Over 48 KB, its diff is cut from the end and marked; the rest kept whole.
+		expect(JSON.stringify(kept).length).toBeLessThanOrEqual(48 * 1024);
+		expect(kept?.diff?.truncated).toBe(true);
+		expect(kept?.diff?.changes[0]).toEqual(evidence.diff.changes[0]);
+		expect(kept).toMatchObject({
+			checks: evidence.checks,
+			previews: evidence.previews,
+			cites: ["insight:1"],
+		});
+		await ask(store, { op: "comment", id: 1, by: ADA, text: " why 25? ", now: 2_000 });
+		await ask(store, { op: "deny", id: 1, by: ADA, note: null, now: 2_001 });
+		const after = await ask(store, {
+			op: "comment",
+			id: 1,
+			by: AGENT.principal,
+			text: "noted",
+			now: 2_002,
+		});
+		expect(after).toMatchObject({ comment: { id: 2, at: 2_002, text: "noted" } });
+		expect((await ask(store, { op: "get", id: 1, now: 2_003 }))?.comments).toEqual([
+			{ id: 1, at: 2_000, by: ADA, text: "why 25?" },
+			{ id: 2, at: 2_002, by: AGENT.principal, text: "noted" },
+		]);
+		expect(
+			await ask(store, { op: "comment", id: 1, by: ADA, text: "  ", now: 2_004 }),
+		).toMatchObject({ refused: { status: 409, code: "empty_comment" } });
+		expect(
+			await ask(store, { op: "comment", id: 9, by: ADA, text: "hi", now: 2_004 }),
+		).toMatchObject({ refused: { status: 404 } });
 	});
 
 	it("expires at its time, recorded then, and an approval that never finished fails", async () => {

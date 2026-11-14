@@ -49,7 +49,7 @@ import { type Auth, BASE_PATH, tokenFinder } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { notSetUp } from "./owner-link.ts";
 import { parseProjects } from "./projects.ts";
-import { capOf, FULL } from "./scopes.ts";
+import { capOf, DECIDE, FULL } from "./scopes.ts";
 import { recheckSignedIn } from "./token-sign-in.ts";
 
 const TOKEN_SECONDS = 300;
@@ -70,6 +70,9 @@ export const CHANGE_SCOPES = [
 	// Insights saved and dashboards kept (API.md §5.28).
 	"insight:write",
 	"dashboard:write",
+	// A change request decided by an approver, and commented on by whoever reads the record (§5.45).
+	DECIDE,
+	"activity_log:read",
 ] as const;
 
 /** The change a route under `/v0` is, by its path (`@plovent/api/app-calls`): undefined where it is none. */

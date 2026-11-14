@@ -68,6 +68,14 @@ export const ERROR_TRACKING_ISSUE_THRESHOLD = "$error_tracking_issue_threshold";
 export const CHANGE_REQUEST_CREATED = "$change_request_created";
 
 /**
+ * A change request decided (API.md §5.45): approved and made, approved and
+ * not made, or denied, by whom and what they said. Plovent's own, told
+ * wherever its request was, so whoever was told one waits hears what came
+ * of it.
+ */
+export const CHANGE_REQUEST_DECIDED = "$change_request_decided";
+
+/**
  * A gap an agent reported (API.md §5.48): a tool it needed missing, one that
  * failed in a way it could not act on, or docs that misled it. Plovent's own,
  * where PostHog's MCP captures `$mcp_missing_capability` as an event.
@@ -109,6 +117,7 @@ export const INTERNAL_ALERT_EVENTS = [
 	ERROR_TRACKING_ISSUE_SPIKING,
 	ERROR_TRACKING_ISSUE_THRESHOLD,
 	CHANGE_REQUEST_CREATED,
+	CHANGE_REQUEST_DECIDED,
 	AGENT_GAP_REPORTED,
 	AGENT_TOOL_FAILED,
 	AGENT_TOOL_RECOVERED,

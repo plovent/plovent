@@ -24,6 +24,8 @@ import {
 	listHoldouts,
 	listSharedMetrics,
 	listChangeRequests,
+	changeRequest,
+	type RequestStatus,
 	listProxySecrets,
 	noWayIn,
 	projectNotes,
@@ -246,6 +248,23 @@ export const pendingRequests = (
 		queryFn: ({ signal }) =>
 			listChangeRequests(project, { scope, item_id: item, status: "pending" }, signal),
 		staleTime: 30_000,
+	});
+
+/** The project's change requests, of one status or all, newest first: the approvals page's list. */
+export const changeRequests = (project: string, status: RequestStatus | "all") =>
+	queryOptions({
+		queryKey: ["approvals", project, "list", status],
+		queryFn: ({ signal }) =>
+			listChangeRequests(project, status === "all" ? {} : { status }, signal),
+		staleTime: 30_000,
+	});
+
+/** One change request, its evidence and comments, and whether the person may decide it. */
+export const changeRequestOne = (project: string, id: number) =>
+	queryOptions({
+		queryKey: ["approvals", project, "one", id],
+		queryFn: ({ signal }) => changeRequest(project, id, signal),
+		staleTime: 15_000,
 	});
 
 /** What the project's agent policy holds the person to, where it does: its settings change by hand. */

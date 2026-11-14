@@ -370,7 +370,8 @@ async function approvalsStandIn(request: Request, path: string): Promise<Respons
 		// Deciding needs the write scope of what the request changes, as the API checks it.
 		const held = String(claims.scope ?? "").split(" ");
 		const needs = kept?.needs ?? "feature_flag:write";
-		if (kept && !held.includes(needs)) {
+		// Or the approver's own scope, which decides any request (§5.45).
+		if (kept && !held.includes(needs) && !held.includes("change_request:write")) {
 			return Response.json(
 				{
 					type: "permission_denied",
@@ -423,6 +424,85 @@ async function approvalsStandIn(request: Request, path: string): Promise<Respons
 		},
 		// What the page was asked with: the stand-in's echo, for the tests.
 		received_project: received.project,
+		// Its evidence and comments (B6): request 9's whole, 10's held from its reader as theirs.
+		...(id === 9 || id === 10
+			? {
+					preview: { available: false, detail: "this call answers no dry run" },
+					evidence: {
+						rationale: "the error rate held",
+						diff: {
+							against: "current",
+							changes: [{ path: "/rollout_percentage", op: "change", before: 1, after: 25 }],
+							truncated: false,
+						},
+						checks: [
+							{
+								id: "agent_policy.agent_ladder",
+								name: "Agent policy",
+								status: "fail",
+								detail: "<b>one rung</b> at a time",
+								source: "plovent",
+							},
+							{
+								id: "tests",
+								name: "Unit tests",
+								status: "pass",
+								detail: null,
+								source: "requester",
+							},
+						],
+						screenshots: [
+							{
+								viewport: "mobile",
+								arm: "variant",
+								variant: "test",
+								key: null,
+								url: "https://shots.test/v.png",
+								alt: null,
+							},
+							{
+								viewport: "desktop",
+								arm: "control",
+								variant: null,
+								key: null,
+								url: "javascript:alert(1)",
+								alt: null,
+							},
+						],
+						cites: ["insight:abc"],
+						requested_by: {
+							id: "oauth:u1",
+							label: "OAuth, claude.ai",
+							template: "agent",
+							limited: true,
+							via: "mcp",
+							client: "claude-code 2.4",
+						},
+						previews: [
+							{
+								flag: "new-checkout",
+								variant: "test",
+								url: "https://site.test/?__plovent_preview=pv1.x",
+								expires_at: "2026-10-09T12:00:00.000Z",
+							},
+						],
+						generated: false,
+					},
+					comments: [
+						{
+							id: 1,
+							at: "2026-10-08T12:00:00.000Z",
+							by: { id: "tok_g", label: "Grace" },
+							text: "<i>why</i> 25?",
+						},
+					],
+					may_decide: id === 9,
+					may_decide_detail:
+						id === 9
+							? null
+							: "Change request 10 was asked by this credential (Ada): another approver decides it.",
+				}
+			: {}),
 	});
 }
 

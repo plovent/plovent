@@ -100,15 +100,21 @@ export function libraryProject(sql: Sql, options: ProjectOptions = {}) {
 		path: string,
 		body?: unknown,
 		token = ADMIN,
+		/** Headers besides, and what is in front says of the caller: a person OAuth signed in, through MCP. */
+		more: { headers?: Record<string, string>; options?: Pick<ApiOptions, "caller" | "via"> } = {},
 	): Promise<Answer> => {
 		const response = await handleApi(
 			new Request(`https://example.com${path}`, {
 				method,
-				headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+				headers: {
+					authorization: `Bearer ${token}`,
+					"content-type": "application/json",
+					...more.headers,
+				},
 				...(body === undefined ? {} : { body: JSON.stringify(body) }),
 			}),
 			env,
-			api,
+			{ ...api, ...more.options },
 		);
 		if (!response) throw new Error(`nothing answered ${method} ${path}`);
 		const text = await response.text();

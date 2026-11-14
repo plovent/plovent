@@ -18,6 +18,8 @@ import { Route as RetentionRouteImport } from './routes/retention'
 import { Route as SqlRouteImport } from './routes/sql'
 import { Route as TrendsRouteImport } from './routes/trends'
 import { Route as UsageRouteImport } from './routes/usage'
+import { Route as ApprovalsIndexRouteImport } from './routes/approvals/index'
+import { Route as ApprovalsIdRouteImport } from './routes/approvals/$id'
 import { Route as CohortsIndexRouteImport } from './routes/cohorts/index'
 import { Route as CohortsIdRouteImport } from './routes/cohorts/$id'
 import { Route as CohortsNewRouteImport } from './routes/cohorts/new'
@@ -78,6 +80,16 @@ const TrendsRoute = TrendsRouteImport.update({
 const UsageRoute = UsageRouteImport.update({
   id: '/usage',
   path: '/usage',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApprovalsIndexRoute = ApprovalsIndexRouteImport.update({
+  id: '/approvals/',
+  path: '/approvals/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApprovalsIdRoute = ApprovalsIdRouteImport.update({
+  id: '/approvals/$id',
+  path: '/approvals/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CohortsIndexRoute = CohortsIndexRouteImport.update({
@@ -171,6 +183,7 @@ export interface FileRoutesByFullPath {
   '/sql': typeof SqlRoute
   '/trends': typeof TrendsRoute
   '/usage': typeof UsageRoute
+  '/approvals/$id': typeof ApprovalsIdRoute
   '/cohorts/$id': typeof CohortsIdRoute
   '/cohorts/new': typeof CohortsNewRoute
   '/dashboards/$id': typeof DashboardsIdRoute
@@ -180,6 +193,7 @@ export interface FileRoutesByFullPath {
   '/flags/$key': typeof FlagsKeyRoute
   '/insights/$id': typeof InsightsIdRoute
   '/people/$id': typeof PeopleIdRoute
+  '/approvals/': typeof ApprovalsIndexRoute
   '/cohorts/': typeof CohortsIndexRoute
   '/dashboards/': typeof DashboardsIndexRoute
   '/errors/': typeof ErrorsIndexRoute
@@ -198,6 +212,7 @@ export interface FileRoutesByTo {
   '/sql': typeof SqlRoute
   '/trends': typeof TrendsRoute
   '/usage': typeof UsageRoute
+  '/approvals/$id': typeof ApprovalsIdRoute
   '/cohorts/$id': typeof CohortsIdRoute
   '/cohorts/new': typeof CohortsNewRoute
   '/dashboards/$id': typeof DashboardsIdRoute
@@ -207,6 +222,7 @@ export interface FileRoutesByTo {
   '/flags/$key': typeof FlagsKeyRoute
   '/insights/$id': typeof InsightsIdRoute
   '/people/$id': typeof PeopleIdRoute
+  '/approvals': typeof ApprovalsIndexRoute
   '/cohorts': typeof CohortsIndexRoute
   '/dashboards': typeof DashboardsIndexRoute
   '/errors': typeof ErrorsIndexRoute
@@ -226,6 +242,7 @@ export interface FileRoutesById {
   '/sql': typeof SqlRoute
   '/trends': typeof TrendsRoute
   '/usage': typeof UsageRoute
+  '/approvals/$id': typeof ApprovalsIdRoute
   '/cohorts/$id': typeof CohortsIdRoute
   '/cohorts/new': typeof CohortsNewRoute
   '/dashboards/$id': typeof DashboardsIdRoute
@@ -235,6 +252,7 @@ export interface FileRoutesById {
   '/flags/$key': typeof FlagsKeyRoute
   '/insights/$id': typeof InsightsIdRoute
   '/people/$id': typeof PeopleIdRoute
+  '/approvals/': typeof ApprovalsIndexRoute
   '/cohorts/': typeof CohortsIndexRoute
   '/dashboards/': typeof DashboardsIndexRoute
   '/errors/': typeof ErrorsIndexRoute
@@ -255,6 +273,7 @@ export interface FileRouteTypes {
     | '/sql'
     | '/trends'
     | '/usage'
+    | '/approvals/$id'
     | '/cohorts/$id'
     | '/cohorts/new'
     | '/dashboards/$id'
@@ -264,6 +283,7 @@ export interface FileRouteTypes {
     | '/flags/$key'
     | '/insights/$id'
     | '/people/$id'
+    | '/approvals/'
     | '/cohorts/'
     | '/dashboards/'
     | '/errors/'
@@ -282,6 +302,7 @@ export interface FileRouteTypes {
     | '/sql'
     | '/trends'
     | '/usage'
+    | '/approvals/$id'
     | '/cohorts/$id'
     | '/cohorts/new'
     | '/dashboards/$id'
@@ -291,6 +312,7 @@ export interface FileRouteTypes {
     | '/flags/$key'
     | '/insights/$id'
     | '/people/$id'
+    | '/approvals'
     | '/cohorts'
     | '/dashboards'
     | '/errors'
@@ -309,6 +331,7 @@ export interface FileRouteTypes {
     | '/sql'
     | '/trends'
     | '/usage'
+    | '/approvals/$id'
     | '/cohorts/$id'
     | '/cohorts/new'
     | '/dashboards/$id'
@@ -318,6 +341,7 @@ export interface FileRouteTypes {
     | '/flags/$key'
     | '/insights/$id'
     | '/people/$id'
+    | '/approvals/'
     | '/cohorts/'
     | '/dashboards/'
     | '/errors/'
@@ -337,6 +361,7 @@ export interface RootRouteChildren {
   SqlRoute: typeof SqlRoute
   TrendsRoute: typeof TrendsRoute
   UsageRoute: typeof UsageRoute
+  ApprovalsIdRoute: typeof ApprovalsIdRoute
   CohortsIdRoute: typeof CohortsIdRoute
   CohortsNewRoute: typeof CohortsNewRoute
   DashboardsIdRoute: typeof DashboardsIdRoute
@@ -346,6 +371,7 @@ export interface RootRouteChildren {
   FlagsKeyRoute: typeof FlagsKeyRoute
   InsightsIdRoute: typeof InsightsIdRoute
   PeopleIdRoute: typeof PeopleIdRoute
+  ApprovalsIndexRoute: typeof ApprovalsIndexRoute
   CohortsIndexRoute: typeof CohortsIndexRoute
   DashboardsIndexRoute: typeof DashboardsIndexRoute
   ErrorsIndexRoute: typeof ErrorsIndexRoute
@@ -418,6 +444,20 @@ declare module '@tanstack/react-router' {
       path: '/usage'
       fullPath: '/usage'
       preLoaderRoute: typeof UsageRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/approvals/': {
+      id: '/approvals/'
+      path: '/approvals'
+      fullPath: '/approvals/'
+      preLoaderRoute: typeof ApprovalsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/approvals/$id': {
+      id: '/approvals/$id'
+      path: '/approvals/$id'
+      fullPath: '/approvals/$id'
+      preLoaderRoute: typeof ApprovalsIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/cohorts/': {
@@ -545,6 +585,7 @@ const rootRouteChildren: RootRouteChildren = {
   SqlRoute: SqlRoute,
   TrendsRoute: TrendsRoute,
   UsageRoute: UsageRoute,
+  ApprovalsIdRoute: ApprovalsIdRoute,
   CohortsIdRoute: CohortsIdRoute,
   CohortsNewRoute: CohortsNewRoute,
   DashboardsIdRoute: DashboardsIdRoute,
@@ -554,6 +595,7 @@ const rootRouteChildren: RootRouteChildren = {
   FlagsKeyRoute: FlagsKeyRoute,
   InsightsIdRoute: InsightsIdRoute,
   PeopleIdRoute: PeopleIdRoute,
+  ApprovalsIndexRoute: ApprovalsIndexRoute,
   CohortsIndexRoute: CohortsIndexRoute,
   DashboardsIndexRoute: DashboardsIndexRoute,
   ErrorsIndexRoute: ErrorsIndexRoute,

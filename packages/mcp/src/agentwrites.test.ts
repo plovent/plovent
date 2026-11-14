@@ -372,6 +372,8 @@ describe("the tools' list", () => {
 			"diagnose_error_issue",
 			// A preview link shows a variant to whoever opens it, and changes nothing (§5.46).
 			"preview_url",
+			// A comment on a change request decides nothing (§5.45).
+			"comment_change_request",
 		]);
 		for (const tool of TOOLS.filter((one) => one.writes && !outside.has(one.name))) {
 			expect(tool.feature, tool.name).toEqual(["flags", "agent_writes"]);

@@ -177,6 +177,8 @@ const COMPONENTS = {
 	RevertAnswer: schema.RevertAnswer,
 	ApprovalDecisionRequest: schema.ApprovalDecisionRequest,
 	ChangeRequest: schema.ChangeRequest,
+	ApprovalCommentRequest: schema.ApprovalCommentRequest,
+	ApprovalCommentAnswer: schema.ApprovalCommentAnswer,
 	ChangeRequestList: schema.ChangeRequestList,
 	ApprovalAnswer: schema.ApprovalAnswer,
 	ApprovalRequired: schema.ApprovalRequired,
@@ -996,7 +998,7 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	},
 	approveApproval: {
 		summary:
-			"Approve a change request: its call made again, as you, once, while its object is at the version it was asked against. A person only: an agent never approves one. Needs the write scope of what it changes",
+			"Approve a change request: its call made again, as you, once, while its object is at the version it was asked against. A person only: an agent never approves one. Needs `change_request:write` (an approver's), or full access and the write scope of what it changes; and never by whoever asked (`agent_writes.approver_must_differ`, `approver_other_person`)",
 		parameters: [ID],
 		requestBody: { required: false, ...body("ApprovalDecisionRequest") },
 		responses: {
@@ -1006,12 +1008,22 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	},
 	denyApproval: {
 		summary:
-			"Deny a change request: nothing is changed, and the denial is recorded. A person only. Needs the write scope of what it would change",
+			"Deny a change request: nothing is changed, and the denial is recorded. A person only. Needs `change_request:write`, or full access and the write scope of what it would change; never by whoever asked",
 		parameters: [ID],
 		requestBody: { required: false, ...body("ApprovalDecisionRequest") },
 		responses: {
 			"200": answer("The request", "ApprovalAnswer"),
 			...failures(400, 401, 403, 404, 409, 413),
+		},
+	},
+	commentApproval: {
+		summary:
+			"Comment on a change request, waiting or decided: an approver asking why, the agent that asked answering. Kept with it under your credential's name, at most 200 a request",
+		parameters: [ID],
+		requestBody: { required: true, ...body("ApprovalCommentRequest") },
+		responses: {
+			"201": answer("The comment, and the request", "ApprovalCommentAnswer"),
+			...failures(400, 401, 403, 404, 409, 413, 422),
 		},
 	},
 	listCohorts: {

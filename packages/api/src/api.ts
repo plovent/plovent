@@ -1720,6 +1720,13 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		scope: (scope) => scope,
 		handle: (a) => approvals.denyRequest(approvalsAsked(a)),
 	}),
+	// Whoever reads the record comments, or an approver, who may hold none of it.
+	commentApproval: choosing({
+		read: (a): Scope =>
+			approvals.approves(a.caller) ? "change_request:write" : "activity_log:read",
+		scope: (scope) => scope,
+		handle: (a) => approvals.commentRequest(approvalsAsked(a)),
+	}),
 	listCohorts: async (a) => {
 		const listed = await flagsOf(a).list();
 		const realtime = await realtimeOf(a, listed);
@@ -3653,6 +3660,8 @@ async function answer(operation: Operation, asked: Asked, seen?: RouteSeen): Pro
 				project: projectOf(asked.env),
 				...(asked.options.approvalPage ? { page: asked.options.approvalPage } : {}),
 				...(asked.options.internalEvents ? { notify: notifyOf(asked) } : {}),
+				// Preview links of its flag's variants, where the agent names the site's page (§5.46).
+				previewKey: asked.options.previewKey,
 				...(asked.options.library
 					? {
 							alertName: alertNameOf(asked.options.library),
@@ -6110,6 +6119,8 @@ function approvalsAsked(a: Asked): approvals.ApprovalsAsked {
 		now: a.now,
 		project: projectOf(a.env),
 		...(a.options.approvalPage ? { page: a.options.approvalPage } : {}),
+		tokens: a.store,
+		...(a.options.internalEvents ? { notify: notifyOf(a) } : {}),
 		replay: (request, dryRun) => replayRequest(a, request, dryRun),
 	};
 }
@@ -6140,6 +6151,8 @@ async function replayRequest(a: Asked, request: ChangeRequest, dryRun: boolean):
 		url,
 		id: found.id,
 		ids: found.ids,
+		// An approver's approval makes the call with what it needs, for this call alone (§5.45).
+		caller: approvals.approvingCaller(a.caller, request),
 		...(dryRun ? {} : { approval: { request: request.id } }),
 	};
 	try {

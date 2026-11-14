@@ -3342,7 +3342,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		name: "change_requests",
 		title: "Change requests waiting for a person",
 		description:
-			'What the agent policy refused limited credentials, asked of someone with full access instead, newest first: each request\'s status — `pending` waits for a decision, `applied` was approved and made, `denied`, `expired`, or `failed` where its flag or experiment changed before the approval — and the page where it is decided. `principal: "me"` lists your own. A limited credential never approves one: someone with full access does.',
+			'What the agent policy refused limited credentials, asked of a person instead, newest first: each request\'s status — `pending` waits for a decision, `applied` was approved and made, `denied`, `expired`, or `failed` where its flag or experiment changed before the approval — its evidence and comments, and the page where it is decided. `principal: "me"` lists your own. An agent never approves one: a person with full access or the approver role does, never whoever asked.',
 		scopes: ["activity_log:read"],
 		feature: "flags",
 		inputSchema: parameters("/v0/approvals"),
@@ -3353,7 +3353,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 		name: "change_request",
 		title: "A change request",
 		description:
-			"One change request: the call it asked, why the policy refused it, its status, who decided it and what they said, and what making it answered. Read it to learn what came of a change you were told waits for a person; never make the call again yourself.",
+			"One change request: the call it asked, why the policy refused it, its evidence (diff, checks, preview links), comments, its status, who decided it and what they said, and what making it answered. Read it to learn what came of a change you were told waits for a person, or what its approver asked (`comment_change_request` to answer); never make the call again yourself.",
 		scopes: ["activity_log:read"],
 		feature: "flags",
 		inputSchema: {
@@ -3367,6 +3367,33 @@ const FLAG_TOOLS: readonly Tool[] = [
 			const id = idOf(args);
 			return id
 				? { method: "GET", path: `/v0/approvals/${id}`, query: [] }
+				: { refused: "name the request: `id`" };
+		},
+	},
+	{
+		name: "comment_change_request",
+		title: "Comment on a change request",
+		description:
+			"Add a comment to a change request, waiting or decided: answer what its approver asked, or add evidence. Kept under your credential's name; it decides nothing.",
+		scopes: ["activity_log:read"],
+		feature: "flags",
+		writes: true,
+		destructive: false,
+		idempotent: false,
+		inputSchema: {
+			type: "object",
+			properties: {
+				id: { type: "integer", minimum: 1, description: "The request's id" },
+				text: { type: "string", minLength: 1, maxLength: 4000 },
+			},
+			required: ["id", "text"],
+			additionalProperties: false,
+		},
+		outputSchema: answer("ApprovalCommentAnswer"),
+		request: (args) => {
+			const id = idOf(args);
+			return id
+				? { method: "POST", path: `/v0/approvals/${id}/comments`, body: { text: args.text } }
 				: { refused: "name the request: `id`" };
 		},
 	},

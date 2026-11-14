@@ -44,8 +44,20 @@ export const APP_WRITES: readonly Scope[] = ["token:write", "project:write"];
  */
 export const ERASE: Scope = "person:write";
 
-/** What a cap may hold: OAuth's, the app's own writes, and, holding everything, erasure. */
-export const CAP_SCOPES: readonly string[] = [...SCOPES, ...APP_WRITES, ERASE];
+/**
+ * Deciding change requests (API.md §5.45): the `approver` role's, a person's
+ * own, in the app and on the approval page. Never named for an assistant:
+ * the consent page and every token OAuth issues leave it out, so an agent
+ * never decides a request.
+ */
+export const DECIDE: Scope = "change_request:write";
+
+/** The person's own decisions a Plovent token's grants cover: `*`, or the scope by name. */
+export const decideOf = (grants: readonly string[]): Scope[] =>
+	grants.includes("*") || grants.includes(DECIDE) ? [DECIDE] : [];
+
+/** What a cap may hold: OAuth's, the app's own writes, deciding requests and, holding everything, erasure. */
+export const CAP_SCOPES: readonly string[] = [...SCOPES, ...APP_WRITES, DECIDE, ERASE];
 
 /**
  * What a cap that holds everything is stored with, among its scopes: `*`,
@@ -163,6 +175,7 @@ export function oauthScopes(names: readonly string[]): { scopes: string[]; unkno
 	const unknown = names.filter(
 		(name) =>
 			name !== FULL &&
+			name !== DECIDE &&
 			!(API_SCOPES as readonly string[]).includes(name) &&
 			!(APP_WRITES as readonly string[]).includes(name) &&
 			!Object.hasOwn(PRESETS, name),
@@ -172,6 +185,8 @@ export function oauthScopes(names: readonly string[]): { scopes: string[]; unkno
 	return {
 		scopes: [
 			...coveredBy(expanded),
+			// Deciding change requests, where named or `approver` is (API.md §5.45).
+			...decideOf(expanded),
 			...(givesFullAccess(names) ? [FULL] : []),
 			...appWritesOf(expanded),
 			...(expanded.includes("*") ? [EVERYTHING] : []),
@@ -181,4 +196,4 @@ export function oauthScopes(names: readonly string[]): { scopes: string[]; unkno
 }
 
 /** What a name that is neither scope nor preset is told: what there is. */
-export const NAMEABLE = `${API_SCOPES.join(", ")}, ${APP_WRITES.join(", ")}, ${FULL}, or the presets ${PRESET_NAMES.join(", ")}`;
+export const NAMEABLE = `${API_SCOPES.join(", ")}, ${APP_WRITES.join(", ")}, ${DECIDE}, ${FULL}, or the presets ${PRESET_NAMES.join(", ")}`;

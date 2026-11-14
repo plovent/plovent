@@ -214,6 +214,8 @@ export const OPERATIONS = [
 		method: "POST",
 		path: "/v0/approvals/{id}/approve",
 		needs: [
+			// An approver's, deciding any request; or full access with the write scope of what it changes.
+			"change_request:write",
 			"feature_flag:write",
 			"experiment:write",
 			"cohort:write",
@@ -233,6 +235,7 @@ export const OPERATIONS = [
 		method: "POST",
 		path: "/v0/approvals/{id}/deny",
 		needs: [
+			"change_request:write",
 			"feature_flag:write",
 			"experiment:write",
 			"cohort:write",
@@ -246,6 +249,13 @@ export const OPERATIONS = [
 			"budget:write",
 			"error_tracking:write",
 		],
+	},
+	// A comment, by whoever reads the record or decides requests (§5.45).
+	{
+		id: "commentApproval",
+		method: "POST",
+		path: "/v0/approvals/{id}/comments",
+		needs: ["activity_log:read", "change_request:write"],
 	},
 	{ id: "listCohorts", method: "GET", path: "/v0/cohorts", needs: "cohort:read" },
 	{ id: "createCohort", method: "POST", path: "/v0/cohorts", needs: "cohort:write" },

@@ -51,6 +51,29 @@ export interface AgentWritesSettings {
 	 * a guardrail's rollback, which is Plovent's, not an agent's.
 	 */
 	stop_experiments: boolean;
+	/**
+	 * Whether a limited credential's launch of variants an agent generated (a
+	 * Generative Slot's, the internal plan's B3 and B6) waits for a
+	 * person, as a change request where approvals are on: on unless set. The
+	 * hook slot experiments call is `generatedLaunch`; a variant in code needs
+	 * none, its pull request being its approval.
+	 */
+	generated_variants_need_approval: boolean;
+	/**
+	 * Whether the credential that asked for a change is refused deciding it:
+	 * on unless set (`approvals.ts`). The same token, or a person deciding in
+	 * the app what they asked in the app; an assistant signed in as a person
+	 * is another credential than the person's own sign-in.
+	 */
+	approver_must_differ: boolean;
+	/**
+	 * Whether the person a request was asked for is refused deciding it too:
+	 * off unless set. On, an assistant signed in as a person (`oauth:<person>`)
+	 * asks for that person, and a token for whoever issued it, so another
+	 * person decides: for a team whose every agent's change a second person
+	 * sees. Off, a person approves what their own assistant asked.
+	 */
+	approver_other_person: boolean;
 }
 
 export const AGENT_WRITES_DEFAULTS: AgentWritesSettings = {
@@ -65,6 +88,9 @@ export const AGENT_WRITES_DEFAULTS: AgentWritesSettings = {
 	alerts_per_day: 10,
 	real_time_alerts: 2,
 	stop_experiments: true,
+	generated_variants_need_approval: true,
+	approver_must_differ: true,
+	approver_other_person: false,
 };
 
 const numberIn = (value: unknown, low: number, high: number, fallback: number) =>
@@ -126,6 +152,18 @@ export function agentWritesOf(stored: unknown): AgentWritesSettings {
 			typeof kept.stop_experiments === "boolean"
 				? kept.stop_experiments
 				: AGENT_WRITES_DEFAULTS.stop_experiments,
+		generated_variants_need_approval:
+			typeof kept.generated_variants_need_approval === "boolean"
+				? kept.generated_variants_need_approval
+				: AGENT_WRITES_DEFAULTS.generated_variants_need_approval,
+		approver_must_differ:
+			typeof kept.approver_must_differ === "boolean"
+				? kept.approver_must_differ
+				: AGENT_WRITES_DEFAULTS.approver_must_differ,
+		approver_other_person:
+			typeof kept.approver_other_person === "boolean"
+				? kept.approver_other_person
+				: AGENT_WRITES_DEFAULTS.approver_other_person,
 	};
 }
 
@@ -163,7 +201,8 @@ export interface Refused {
 		| "agent_budget_raise"
 		| "agent_budget_floor"
 		| "agent_suppression_review"
-		| "agent_threshold_off";
+		| "agent_threshold_off"
+		| "agent_generated_review";
 	detail: string;
 	/** 429 where waiting is the answer, else 403. */
 	status: 403 | 429;
@@ -223,6 +262,7 @@ const RANK: Record<Refused["code"], number> = {
 	agent_budget_floor: 9,
 	agent_suppression_review: 9,
 	agent_threshold_off: 9,
+	agent_generated_review: 9,
 	agent_share_review: 9,
 	agent_no_ship: 7,
 	agent_no_stop: 7,
@@ -499,6 +539,29 @@ export const SHARE_REVIEW: Refused = {
 	detail:
 		"A share link shows the insight or dashboard to anyone who has it, so a limited credential's turning one on, or taking its password off, is made only once a person with full access approves it, as a change request where the project has approvals on. Turning it off is made at once.",
 };
+
+/**
+ * The hook a Generative Slot's launch calls (the internal plan's B6;
+ * `generated_variants_need_approval`): a limited credential's launch of
+ * variants an agent generated, refused so it is asked of a person as a
+ * change request where approvals are on, with its evidence (`approvals.ts`).
+ * Null where nothing holds it: full access, a launch of no generated variant,
+ * or a project that lets agents launch what they generate. Nothing calls it
+ * yet: slots (B1 to B3) are not built.
+ */
+export function generatedLaunch(
+	settings: AgentWritesSettings,
+	launch: { limited: boolean; generated: boolean; thing: string },
+): Refused | null {
+	if (!launch.limited || !launch.generated || !settings.generated_variants_need_approval) {
+		return null;
+	}
+	return {
+		code: "agent_generated_review",
+		status: 403,
+		detail: `${capitalized(launch.thing)} launches variants an agent generated, and this project has a person see those first (\`agent_writes.generated_variants_need_approval\`): it is made once a person approves it, as a change request where the project has approvals on, with its diff, checks and preview links.`,
+	};
+}
 
 /**
  * Agents' own limits on insight alerts (API.md §5.29), the project's

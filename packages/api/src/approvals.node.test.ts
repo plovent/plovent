@@ -85,6 +85,10 @@ describe("a refusal asked of a person", () => {
 				event: {
 					event: "$change_request_created",
 					properties: {
+						// Its evidence in brief: the policy's holds as checks (the ladder, and the dwell a
+						// wait lifts), and no preview link.
+						checks: "1 fail, 1 warn",
+						preview_url: "",
 						request_id: 1,
 						operation: "setFlagRollout",
 						scope: "FeatureFlag",

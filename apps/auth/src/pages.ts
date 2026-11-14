@@ -14,6 +14,7 @@ import {
 	API_SCOPES,
 	APP_WRITES,
 	capOf,
+	DECIDE,
 	FULL,
 	oauthScopes,
 	OFFLINE,
@@ -43,6 +44,7 @@ const SETUP_DESCRIBED: Record<string, string> = {
 			`${DESCRIPTIONS[scope]}. In the app only, never granted to an assistant: with both, issuing and revoking the project's proxy secrets`,
 		]),
 	),
+	[DECIDE]: `${DESCRIPTIONS[DECIDE]}. In the app and on the approval page only, never granted to an assistant. The approver role: the viewer's reads, the record, and this`,
 };
 
 /**
@@ -527,10 +529,11 @@ export function setup(): Response {
 		analyst: oauthScopes(["analyst"]).scopes,
 		agent: oauthScopes(["agent"]).scopes,
 		editor: oauthScopes(["editor"]).scopes,
+		approver: oauthScopes(["approver"]).scopes,
 	};
 	// The viewer's ticked to start: an account may grant people's data only where its maker says,
 	// and full access only where it ticks it.
-	const boxes = [...API_SCOPES, FULL, ...APP_WRITES]
+	const boxes = [...API_SCOPES, FULL, ...APP_WRITES, DECIDE]
 		.map(
 			(
 				scope,
@@ -549,7 +552,7 @@ export function setup(): Response {
 <label for="email">Email</label><input id="email" name="email" type="email" required>
 <label for="pw">Password, at least 12 characters</label><input id="pw" name="password" type="password" autocomplete="new-password" minlength="12" required>
 <label for="projects">Projects: blank for the one the token acts on, the default unless it is limited to others; ids separated by spaces, or <code>*</code> for every one</label><input id="projects" name="projects" type="text" autocomplete="off">
-<p><strong>May grant</strong> <button type="button" class="secondary" data-preset="viewer">Viewer</button> <button type="button" class="secondary" data-preset="analyst">Analyst</button> <button type="button" class="secondary" data-preset="agent">Agent</button> <button type="button" class="secondary" data-preset="editor">Editor, full access</button></p>${boxes}${everything}<button>Make the account</button></form>`,
+<p><strong>May grant</strong> <button type="button" class="secondary" data-preset="viewer">Viewer</button> <button type="button" class="secondary" data-preset="analyst">Analyst</button> <button type="button" class="secondary" data-preset="agent">Agent</button> <button type="button" class="secondary" data-preset="editor">Editor, full access</button> <button type="button" class="secondary" data-preset="approver">Approver</button></p>${boxes}${everything}<button>Make the account</button></form>`,
 		`
 const form = document.getElementById("make");
 const PRESETS = ${JSON.stringify(presets)};

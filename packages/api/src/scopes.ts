@@ -33,6 +33,7 @@ export const SCOPES = [
 	"experiment:read",
 	"experiment:write",
 	"activity_log:read",
+	"change_request:write",
 	"error_tracking:read",
 	"error_tracking:write",
 	"llm_analytics:read",
@@ -160,6 +161,8 @@ export const DESCRIPTIONS: Record<Scope, string> = {
 		"Making, launching, ending and deleting experiments, and their shared metrics and holdouts",
 	"activity_log:read":
 		"The activity record of flags, experiments and cohorts: every change, who made it, and the object before and after; and agents' tool calls and the gaps they reported",
+	"change_request:write":
+		"Approving, denying and commenting on change requests, the approver's: never an agent's, and never its own request",
 	"error_tracking:read": "Error tracking's issues, their events, rules and source maps",
 	"error_tracking:write": "Changing issues and their rules, and uploading source maps",
 	"llm_analytics:read": "LLM traces, their sessions and users: prompts and outputs",
@@ -304,6 +307,25 @@ const BUILT: readonly Scope[] = [
 ];
 
 /**
+ * What an approver reads to judge a change request (API.md §3.2, §5.45):
+ * the viewer's reads, the record of changes and the requests in it, the
+ * project's settings (its limits among them), and each object a request may
+ * change, read; and deciding requests, `change_request:write`. No write of
+ * anything a request changes, so an approver approves what was asked and
+ * makes nothing of their own; no rows of people's data.
+ */
+const APPROVER: readonly Scope[] = [
+	...VIEWER,
+	"activity_log:read",
+	"project:read",
+	"cohort:read",
+	"survey:read",
+	"hog_function:read",
+	"error_tracking:read",
+	"change_request:write",
+];
+
+/**
  * Presets: names for sets of scopes, taken wherever scopes are listed (a
  * token's, an account's, Access's) and kept as the scopes they stand for,
  * so changing one here changes no token already issued (API.md §3.2).
@@ -316,6 +338,15 @@ export const PRESETS = {
 	viewer: VIEWER,
 	/** Reads everything: events, people, recordings and SQL among it. */
 	analyst: READS,
+	/**
+	 * Decides change requests and comments on them, and reads what judging
+	 * them needs: the flag or experiment, its results, a preview link of its
+	 * variant (`POST /v0/flags/{key}/preview` is a read), the record. Changes
+	 * nothing itself; an approval makes the request's own call, as theirs
+	 * (§5.45). For a person who signs off on agents' changes, by the emailed
+	 * sign-in link like anyone; limited, as it holds no write a limit holds.
+	 */
+	approver: APPROVER,
 	/**
 	 * An agent's, and what a credential is issued from unless it says (§3.2,
 	 * §5.45): the viewer's reads, heatmaps and scroll depth, error tracking,
@@ -395,6 +426,13 @@ export const FULL_ACCESS_PRESETS: readonly Preset[] = ["editor", "admin", "all_a
  */
 export const FULL_ACCESS = "full_access";
 
+/**
+ * The scope that decides change requests whatever else a credential holds
+ * (§5.45): an approver's. Held by name, never through `*` alone by a limited
+ * credential, so a limited token issued with everything is no approver.
+ */
+export const DECIDES = "change_request:write" satisfies Scope;
+
 /** The template a credential was issued from, and whether the project's limits hold it. */
 export interface Access {
 	/** A preset's name; `custom` for scopes listed by hand, or several presets. */
@@ -424,6 +462,10 @@ export function accessOf(
 		return full
 			? "`agent` is the limited template, and the rest named give full access: name one or the other"
 			: "`agent` is the limited template: `full_access` cannot be true with it";
+	}
+	// An agent never decides a change request (§5.45): an approver's credential is its own.
+	if (named.includes("agent") && (named.includes("approver") || given.includes(DECIDES))) {
+		return "`agent` is an agent's template, and an agent never decides change requests: issue the approver a credential of its own (`approver`)";
 	}
 	const template =
 		named.length === 1

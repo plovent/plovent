@@ -483,7 +483,7 @@ function Toggled({ flagKey }: { flagKey: string }) {
 }
 
 /** The variants a preview link can show: each experiment rule's, a draft's too, each once. */
-function previewable(rules: Rule[]): string[] {
+export function previewable(rules: Rule[]): string[] {
 	const keys = rules.flatMap((rule) =>
 		rule.rule_type === "experiment" ? rule.variants.map((variant) => variant.key) : [],
 	);

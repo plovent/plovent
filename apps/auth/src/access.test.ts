@@ -65,6 +65,8 @@ describe("what someone Access lets in may grant", () => {
 				"offline_access",
 				"token:write",
 				"project:write",
+				// Deciding change requests: a person's, never an assistant's (§5.45).
+				"change_request:write",
 				"*",
 			].join(" "),
 		);

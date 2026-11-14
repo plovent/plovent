@@ -23,6 +23,9 @@ const NOT_EDITORS = new Set<string>([
 	"integration:write",
 	"external_data_source:write",
 	"llm_provider_key:write",
+	// The approver's (§5.45): an editor with full access decides by its write scopes already, and
+	// one issued limited is held by the agent policy, which deciding requests would lift.
+	"change_request:write",
 ]);
 
 /** Reads of people's rows, or of what they wrote: none of them a viewer's. */

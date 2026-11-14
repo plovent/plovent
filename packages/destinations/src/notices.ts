@@ -39,6 +39,7 @@ import {
 	AGENT_TOOL_FAILED,
 	AGENT_TOOL_RECOVERED,
 	CHANGE_REQUEST_CREATED,
+	CHANGE_REQUEST_DECIDED,
 	INSIGHT_ALERT_AUTO_DISABLED,
 	INSIGHT_ALERT_ERRORED,
 	INSIGHT_ALERT_FIRING,
@@ -321,11 +322,37 @@ export const CHANGE_REQUEST_NOTICE: NoticeSpec = {
 		["Change", "{event.properties.operation} on {event.properties.item_key}"],
 		["Refused because", "{event.properties.refused_detail}"],
 		["Reason given", "{notEmpty(event.properties.reason) ? event.properties.reason : 'none'}"],
+		["Checks", "{notEmpty(event.properties.checks) ? event.properties.checks : 'none run'}"],
+		[
+			"Preview",
+			"{notEmpty(event.properties.preview_url) ? event.properties.preview_url : 'none made'}",
+		],
 		["Expires", "{event.properties.expires_at}"],
 		[
 			"Review changes",
 			"{notEmpty(event.properties.approve_url) ? event.properties.approve_url : concat('POST /v0/approvals/', toString(event.properties.request_id), '/approve or /deny')}",
 		],
+	],
+	product_label: "change request",
+};
+
+/**
+ * A change request decided (API.md §5.45): approved and made, approved and
+ * not made, or denied, by whom, and what they said. Plovent's own.
+ */
+export const CHANGE_REQUEST_DECIDED_NOTICE: NoticeSpec = {
+	event_id: CHANGE_REQUEST_DECIDED,
+	display_kind: "decided",
+	header:
+		"{event.properties.decided_by} {event.properties.decision == 'denied' ? 'denied' : 'approved'} a change by {event.properties.requested_by}",
+	intro_lines: [
+		"{event.properties.decision == 'applied' ? concat('Made in ', project.name, '.') : (event.properties.decision == 'denied' ? concat('Nothing changed in ', project.name, '.') : concat('Approved, and not made in ', project.name, ': ', event.properties.outcome))}",
+	],
+	details: [
+		["Change", "{event.properties.operation} on {event.properties.item_key}"],
+		["Decision", "{event.properties.decision}"],
+		["Note", "{notEmpty(event.properties.note) ? event.properties.note : 'none'}"],
+		["Request", "{concat('GET /v0/approvals/', toString(event.properties.request_id))}"],
 	],
 	product_label: "change request",
 };
@@ -413,6 +440,7 @@ const NOTICES: ReadonlyMap<string, NoticeSpec> = new Map(
 		...INSIGHT_ALERT_NOTICES,
 		SUBSCRIPTION_NOTICE,
 		CHANGE_REQUEST_NOTICE,
+		CHANGE_REQUEST_DECIDED_NOTICE,
 		AGENT_GAP_NOTICE,
 		AGENT_TOOL_FAILED_NOTICE,
 		AGENT_TOOL_RECOVERED_NOTICE,

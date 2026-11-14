@@ -234,6 +234,60 @@ describe("the approval page", () => {
 	});
 });
 
+describe("the approval page, for an approver (B6)", () => {
+	it("decides with the approver's own scope, which the role holds and no write besides", async () => {
+		const { go } = await signedIn(["approver"]);
+		const answered = await go(
+			"/approve",
+			post({ request: 9, project: "default", decision: "approve" }),
+		);
+		expect(answered.status, await answered.clone().text()).toBe(200);
+		const { received } = (await answered.json()) as { received: { token: string; path: string } };
+		expect(received.path).toBe("/v0/approvals/9/approve");
+		const scope = String((await verified(received.token)).scope)
+			.split(" ")
+			.sort();
+		expect(scope).toEqual(["activity_log:read", "change_request:write"]);
+	});
+
+	it("shows a request's evidence, escaped: its checks, preview links, screenshots, what it cites, its diff, comments", async () => {
+		const { go } = await signedIn(["approver"]);
+		const html = await (await go("/approve?request=9&project=default")).text();
+		expect(html).toContain("<strong>Checks</strong>");
+		expect(html).toContain("&#60;b&#62;one rung&#60;/b&#62; at a time");
+		expect(html).toContain("(the agent says it ran this)");
+		expect(html).toContain('href="https://site.test/?__plovent_preview=pv1.x"');
+		expect(html).toContain('rel="noopener noreferrer"');
+		expect(html).toContain('href="https://shots.test/v.png"');
+		// A screenshot's link that is no web address is left out.
+		expect(html).not.toContain("javascript:alert");
+		expect(html).toContain("<code>insight:abc</code>");
+		// No dry run to say what approving changes: the request's own diff does.
+		expect(html).toContain("<code>/rollout_percentage</code>");
+		expect(html).toContain("&#60;i&#62;why&#60;/i&#62; 25?");
+		expect(html).toContain('<form id="decide">');
+	});
+
+	it("says why a reader may not decide, and offers no form", async () => {
+		const { go } = await signedIn(["approver"]);
+		const html = await (await go("/approve?request=10&project=default")).text();
+		expect(html).toContain("another approver decides it");
+		expect(html).not.toContain('<form id="decide">');
+	});
+
+	it("is a role an account is made with, and a token on the agent template never gives", async () => {
+		const { user } = await signedIn(["approver"]);
+		const row = await env.AUTH_DB.prepare("SELECT scopes FROM user WHERE id = ?")
+			.bind(user.id)
+			.first<{ scopes: string }>();
+		const scopes = String(row?.scopes).split(" ");
+		expect(scopes).toContain("change_request:write");
+		expect(scopes).toContain("activity_log:read");
+		expect(scopes.filter((one) => one.endsWith(":write"))).toEqual(["change_request:write"]);
+		expect(scopes).not.toContain("full_access");
+	});
+});
+
 describe("the approval page, for what owns flags, what flags read, and skills", () => {
 	/** Each kind of request, by its id in the stand-in, what it needs, and what the page calls it. */
 	const KINDS = [
