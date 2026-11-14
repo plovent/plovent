@@ -134,7 +134,12 @@ describe("the slot catalogue", () => {
 			spec_hash: sha256({ slot: "hero" }),
 			props: null,
 		});
-		expect(one).toMatchObject({ variants: [], brand: null, evidence: null });
+		expect(one).toMatchObject({
+			variants: [],
+			brand: null,
+			// Its evidence is read on asking (§5.56): where, not what.
+			evidence: { pages: ["/"], next: { tool: "opportunities", args: { page: "/" } } },
+		});
 		expect((await p.call("GET", "/v0/slots/footer")).status).toBe(404);
 		// The next build's is the deployed one.
 		await p.upload(

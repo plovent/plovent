@@ -918,6 +918,15 @@ export const OPERATIONS = [
 	// agent whose variants it holds to the brand never loosens it.
 	{ id: "brand", method: "GET", path: "/v0/brand", needs: "project:read" },
 	{ id: "putBrand", method: "PUT", path: "/v0/brand", needs: "project:write" },
+	// Opportunities (§5.56): counts of the project's events, as `/v0/query`'s are; what else a
+	// pack holds (heatmaps, issues, saved funnels, experiments) only where the caller reads it.
+	{ id: "opportunities", method: "GET", path: "/v0/opportunities", needs: "query:read" },
+	{
+		id: "opportunityEvidence",
+		method: "GET",
+		path: "/v0/opportunities/evidence/{id}",
+		needs: "query:read",
+	},
 	// Saved experiments (API.md §5.39): PostHog's scopes, `experiment:read` and `experiment:write`.
 	{ id: "listExperiments", method: "GET", path: "/v0/experiments", needs: "experiment:read" },
 	{ id: "createExperiment", method: "POST", path: "/v0/experiments", needs: "experiment:write" },

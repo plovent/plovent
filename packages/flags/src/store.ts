@@ -53,6 +53,12 @@ import {
 	type SlotChecksOp,
 	sqlSlotChecks,
 } from "./slotchecks.ts";
+import {
+	type EvidenceAnswer,
+	type EvidenceOp,
+	memoryEvidence,
+	sqlEvidence,
+} from "./evidencepacks.ts";
 import { rowRefusal } from "./rowlimit.ts";
 import {
 	ACTIVITY_BUDGET_BYTES,
@@ -635,6 +641,12 @@ export interface FlagStore {
 	 * reused a few hours. Absent where a store keeps none.
 	 */
 	slotChecks?(asked: SlotChecksOp): Promise<SlotChecksAnswer>;
+	/**
+	 * An opportunity's evidence items (API.md §5.56, `evidencepacks.ts`): kept
+	 * by their id as computed, so a cited id is read again. Absent where a
+	 * store keeps none.
+	 */
+	evidence?(op: EvidenceOp): Promise<EvidenceAnswer>;
 	/**
 	 * The project's settings: what its questions read when they ask for them,
 	 * as PostHog's team keeps them (API.md §5.16). Kept as written: the API
@@ -2175,6 +2187,14 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 		return this.slotCheckRows(asked);
 	}
 
+	private evidenceRows: ((op: EvidenceOp) => EvidenceAnswer) | null = null;
+
+	/** An opportunity's evidence items, in this object's SQLite (API.md §5.56). */
+	async evidence(op: EvidenceOp): Promise<EvidenceAnswer> {
+		this.evidenceRows ??= sqlEvidence(this.sql());
+		return this.evidenceRows(op);
+	}
+
 	async projectSettings(): Promise<Record<string, unknown>> {
 		return this.settingsNow();
 	}
@@ -3677,6 +3697,8 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 			this.prototype.evaluationDocs,
 			this.prototype.evaluationDoc,
 			this.prototype.slotCatalogue,
+			// Evidence items: a put keeps what each said first, and notes it seen again.
+			this.prototype.evidence,
 			this.prototype.brandPack,
 			this.prototype.brandVersions,
 			this.prototype.codeManifests,
@@ -3896,6 +3918,7 @@ export function objectFlagStore(
 			(await stub().experiments(structuredClone(call) as never)) as never,
 		slotChecks: async (asked) =>
 			(await stub().slotChecks(structuredClone(asked))) as SlotChecksAnswer,
+		evidence: async (op) => (await stub().evidence(structuredClone(op))) as EvidenceAnswer,
 		listHogFunctions: async () => (await stub().listHogFunctions()) as StoredHogFunctionDoc[],
 		getHogFunction: async (id) => (await stub().getHogFunction(id)) as StoredHogFunctionDoc | null,
 		putHogFunction: async (fn, ifUpdatedAt) =>
@@ -4066,6 +4089,12 @@ export class MemoryFlagStore implements FlagStore {
 
 	async slotChecks(asked: SlotChecksOp) {
 		return this.slotCheckRows(asked);
+	}
+
+	private readonly evidenceRows = memoryEvidence();
+
+	async evidence(op: EvidenceOp) {
+		return this.evidenceRows(op);
 	}
 
 	private settings: Record<string, unknown> = {};

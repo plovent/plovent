@@ -643,6 +643,37 @@ export {
 	pageConversionsQuery,
 	readPageConversions,
 } from "./page-conversions.ts";
+export {
+	type ChannelShare,
+	FRICTION_EVENTS,
+	type FrictionItem,
+	type FrictionSignal,
+	type PageChannels,
+	type PageChannelsQuery,
+	pageChannelsQuery,
+	type PageFriction,
+	type PageFrictionQuery,
+	pageFrictionQuery,
+	pagePath,
+	readPageChannels,
+	readPageFriction,
+} from "./opportunities.ts";
+export {
+	assumedLift,
+	DEFAULT_ALPHA,
+	EFFORT,
+	type EffortClass,
+	factorsOf,
+	POWERED_WITHIN_DAYS,
+	PRIOR_LIFT,
+	PRIOR_LIFT_WEIGHT,
+	PRIOR_WINS,
+	rank,
+	type RankFactors,
+	type Ranked,
+	type WinHistory,
+	winProbability,
+} from "./opportunity-rank.ts";
 export { isSessionProperty, SESSION_PROPERTIES } from "./session-properties.ts";
 export { BOUNCE_SECONDS } from "./sessions.ts";
 export { SESSION_MATHS } from "./trends.ts";

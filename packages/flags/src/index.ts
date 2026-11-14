@@ -456,6 +456,16 @@ export {
 	worstStatus,
 } from "./slotchecks.ts";
 export {
+	EVIDENCE_ID,
+	EVIDENCE_KEPT_MOST,
+	EVIDENCE_KEPT_MS,
+	type EvidenceAnswer,
+	type EvidenceOp,
+	type EvidenceRecord,
+	memoryEvidence,
+	sqlEvidence,
+} from "./evidencepacks.ts";
+export {
 	answerLocally,
 	type LocalAnswer,
 	type LocalFeed,

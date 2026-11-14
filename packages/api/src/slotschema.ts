@@ -156,7 +156,16 @@ export const Slot = v.object({
 		),
 		"The project's current brand pack, as this slot's copy reads it (§5.53); null for none. The whole pack is `GET /v0/brand`",
 	),
-	evidence: describe(v.null(), "The evidence pack's, once built (D1)"),
+	evidence: describe(
+		v.object({
+			pages: describe(v.array(v.string()), "The slot's routes that name one page each"),
+			next: describe(
+				v.nullable(v.object({ tool: v.string(), args: Json })),
+				"Where its evidence is read: `opportunities` on its first page (§5.56), each item's id to cite in `evidence_ids`",
+			),
+		}),
+		"Where the evidence for a hypothesis about it is read (D1)",
+	),
 });
 
 export const COMPONENTS = { SlotCatalogueRequest, SlotCatalogueAnswer, SlotList, Slot };

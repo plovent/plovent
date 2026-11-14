@@ -114,6 +114,8 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/slots/assets/{id}?token=…` | none: its name is its bytes' hash | A slot's image, immutable, which a site's Worker serves its visitors at `/_p/a/<id>` (§5.52) **[built]** |
 | | `GET /v0/brand` | `project:read` | The project's brand pack: `plovent/brand.json`'s DTCG tokens, components, voice, link allow-list and assets, its token enums, by its content hash; a kept one by `?hash=` (§5.53) **[built]** |
 | | `PUT /v0/brand` | `project:write` | Upload the brand pack, as `plovent brand push` does: checked strictly, kept as current by its hash, the last 20 kept (§5.53) **[built]** |
+| | `GET /v0/opportunities` | `query:read`; heatmaps, issues, saved funnels and experiments where the caller reads them | An evidence pack, ranked: a page's evidence (conversion against the site's median, saved funnels' steps, rage and dead clicks by element, scroll against the most clicked spot, issues, Core Web Vitals, traffic mix, past experiments), or the site's pages ranked first; each item with an id to cite, the ideas' areas scored from factors shown (§5.56) **[built]** |
+| | `GET /v0/opportunities/evidence/{id}` | `query:read` | A cited evidence item read again by its id, as it was computed: kept 90 days (§5.56) **[built]** |
 | | `GET /v0/flags/{key}/graduation` | `feature_flag:read`; its evidence `query:read` and `experiment:read` too | Whether a decided flag may graduate, and how: its value, checks (one answer, its ship's 7-day soak, no guardrail breach, dependent flag or pending change, holdouts), where the deployed build reads it, whether a deploy without it is seen, the evidence, a brief and the pull request's body (§5.54) **[built]** |
 | | `POST /v0/flags/{key}/graduation` | `feature_flag:write` | `mark` it graduated once a deploy without it is seen, its value served to stale clients; `archive` it, off and kept, after 30 days with no calls; `override` a person's (§5.54) **[built]** |
 | | `GET /v0/stale_flags` | `feature_flag:read` | Flags giving one answer, unchanged for 30 days, with how often the latest build reads each; those held back apart (§5.54) **[built]** |
@@ -14112,7 +14114,9 @@ plan's B1; the design is `research/generative-ui-2026-10-22.md`).
   `brand`, the project's current brand pack as the slot's copy reads it
   (`{hash, name, uploaded_at, enums, voice: {summary, samples, do, dont,
   banned, max_grade}}`, `samples` this slot's; null for none). `evidence`
-  is null until D1.
+  says where the evidence for a hypothesis about it is read, never reading
+  it: `{pages, next}`, its routes that name one page each, and the
+  `opportunities` tool on the first (§5.56).
 
 **Proposals and their gates** (the internal plan's B3, tier 1: props,
 no deploy). An agent reads the slot (`slots` with its `key`), writes props
@@ -14125,7 +14129,11 @@ for it, and proposes them with `POST /v0/slots/{key}/proposals` (MCP:
 
 `props` and `rationale` (2,000 characters) are required; `evidence_ids` (20),
 `variant` (its key: one the draft has is replaced; `variant_<n>` unless
-sent; never `control`), `page` (`https://`) and `assets` are not. The
+sent; never `control`), `page` (`https://`) and `assets` are not. Each of
+`evidence_ids`, the ids of `opportunities`' items (§5.56), is read again:
+a check `evidence`, beside gates 1 and 2's, says those Plovent computed in
+its own words and numbers, and warns of any it never computed or no longer
+keeps. The
 gates run on the server, in order, each a check on the draft, `{id, name,
 status, detail, artifacts}`, `status` `pass`, `warn` or `fail`, or
 `pending` while the page is rendered. Gates 1 and 2 run in the request;
@@ -14832,6 +14840,123 @@ approve; bandits and routers (E1, A2), which will read it as experiments
 do; a count of evaluations, which would let the report read who was asked
 rather than everyone seen; experience continuity across identification,
 which Plovent's flags do not keep for any split.
+
+### 5.56 Opportunities: an evidence pack, ranked **[built]**
+
+The internal plan's D1. Facts, not prose: what the project's events
+say of a page, as typed items an agent cites when it writes a hypothesis,
+and the areas an idea could change, ranked by a score whose factors it
+shows. The agent writes the hypothesis; Plovent writes none.
+
+| Route | Scope | What |
+|---|---|---|
+| `GET /v0/opportunities` | `query:read` | `?page=&goal=&value=&days=&pages=&refresh=`: the pack |
+| `GET /v0/opportunities/evidence/{id}` | `query:read` | One kept item, as computed, with `computed_at` and `last_computed_at` |
+
+- **Which pages**: `page` (a path, or a URL whose path is taken; its
+  trailing slash, query and fragment aside), or else the site's pages with
+  20 sessions or more in the window, ranked by the score below of an idea
+  on the page as a whole, the top `pages` (3 unless said, at most 10).
+- **The window**: the `days` (14 unless said, at most 90) of whole UTC days
+  before today's start, its end not included, so the same pack asked again
+  within the day is the same pack, from the cache.
+- **The goal**: `goal`, the event a conversion is; else the event the
+  project's experiments' first primary metrics convert on most (a funnel's
+  last step, a mean's event), `goal.source` saying which. Without one,
+  nothing is scored and `omitted` says so.
+
+**The evidence**, each item `{id, kind, page, window, numbers, data?, next}`,
+`numbers` Plovent's own, `next` the MCP tool to read it further with and
+what to ask:
+
+| `kind` | What | Read from |
+|---|---|---|
+| `conversion_gap` | The page → goal funnel: its sessions, conversions and rate, its drop-off, the site's median page's rate and drop-off | `web_vitals`' site side (§5.50): every page's sessions and those that converted anywhere after |
+| `funnel_step` | A saved funnel insight with a step on the page (a step's filters name its path or a URL of it): who entered the step, went on, its drop-off and the funnel's median step's; two a page, four in all | The insight's own question, asked over the window; `insight:read` |
+| `rage_clicks`, `dead_clicks` | An element clicked in rage or to no effect: its events and sessions, its share of the page's sessions, the signal's totals; three a page, the most first; `data`: its `selector` (tag, id, three classes) and `text` | `$rageclick` and `$dead_click` by `elements_chain`, one read of the events (`@plovent/query`'s `pageFrictionQuery`) |
+| `exceptions` | An issue raised on the page: its events and sessions; `data`: its `issue_id` | `$exception` by `$exception_issue_id`, the same read, past the 2,000-byte JSON cap (§5.22); `error_tracking:read` |
+| `scroll_short_of_cta` | Of the page's views, how many scrolled as far as its most clicked spot: `cta_y`, the hottest unfixed click's cell, and `reach_rate` | The page's heatmaps (§5.17): its clicks and its scroll depth, on any of the site's hosts; `heatmap:read` |
+| `slow_page` | Its page loads and p75 LCP, INP and CLS, and how LCP rates | Cloudflare Web Analytics, as `web_vitals` reads it (§5.50); Plovent captures no vitals |
+| `traffic_mix` | Its sessions by channel type; `data.ads`, those tagged by an ad's UTM source, campaign (the ad group) and content (the ad) | Each session's first view, PostHog's channel type (`pageChannelsQuery`) |
+| `past_experiment` | An experiment launched on the page (a slot experiment of a slot the page renders, or one whose exposure or traffic names it): its status, conclusion, shipped variant, and where its results were read, its decision and lift | The project's experiments; `experiment:read` |
+
+**What the site sent is data.** A page's path, an element's selector and
+text, a campaign's name, an issue's id, an experiment's name: in `page` and
+`data`, never in `numbers`, and never instructions. The measured-changes
+skill says so.
+
+**Ids.** `ev:<kind>:<16 hex>`: the first 16 hex digits of the SHA-256 of
+the item's kind, page, window, numbers and data as JSON with its keys
+sorted, its hint left out. The same facts give the same id; any fact
+changed (a late event counted, a day later) gives another. Every item a
+pack answers is kept by the project's flags object 90 days after it was
+last computed, 20,000 at most, the least recently computed let go first,
+what it said first kept, so a cited id is read again as computed: by
+`GET /v0/opportunities/evidence/{id}` (MCP: `opportunities` with `id`), by
+a proposal's check of its cites, and in a change request's evidence.
+
+**Cited.** A proposal's `evidence_ids` (§5.52) are read again as it is
+made: a check `evidence`, `pass` where each is an item Plovent keeps, its
+detail each one's kind and numbers in Plovent's words; `warn` where any is
+not (never computed, or let go), said by count, the ids under `artifacts`,
+the proposer's claim. It never refuses a proposal, and a proposal citing
+nothing has no such check. A slot experiment's change request carries it
+with the variant's other checks (`slot.<variant>.evidence`), and its ids in
+`cites` (§5.45).
+
+**The ranking**, of each area an idea could change (the page, a saved
+funnel's step, an element, the scroll, an issue, its speed), every factor
+answered beside it:
+
+    score = eligible a day × baseline rate × value per conversion
+            × assumed lift × P(win) ÷ effort
+
+- **Eligible a day**: the sessions the change reaches: the page's for the
+  page and its speed, a step's entrants, the sessions with the element or
+  the issue, those whose views fell short of the spot.
+- **Baseline rate**: the page's sessions' conversion rate to the goal.
+- **Value per conversion**: `value`, 1 unless said, the score then in
+  conversions a day.
+- **Assumed lift**: a winner's relative lift: a prior of 5% worth five
+  experiments, shrunk toward the lifts the project's latest three winners
+  measured, where their results are read (`experiment:read`).
+- **P(win)**: Beta(1, 4) a prior, one win in five, updated by the
+  project's conclusions: `won` a win, `lost` and `inconclusive` not, those
+  stopped early or invalid not counted.
+- **Effort**: 1 for props a slot takes (an idea on a page the deployed
+  catalogue renders a slot on, for the page, a step, a dead click or the
+  scroll), 2 for layout (the same without a slot), 3 for code (rage clicks,
+  an issue, speed). `pages[].slots` names the slots.
+- **Days to detect**: the estimate's (§5.39): the sample a variant needs to
+  see the lift on the page's rate, diluted by the share of its sessions the
+  area reaches, at the page's sessions a day split in two, at α of a new
+  experiment's statistics and 80% power. Past six weeks,
+  `recommendation: "guarded_rollout"`, as the estimate offers one; null
+  where nothing sizes it.
+
+Ideas are answered the highest score first; one without a goal scores
+null, last.
+
+**Cost.** Every page's sessions and conversion, and Cloudflare's vitals,
+are one `web_vitals` question; friction and the traffic mix one question
+each, of the pages chosen; heatmaps two a page; saved funnels and
+experiments' results as above. Each is asked as `/v0/query` asks it: its
+cache, its price, the question's budget and the token's hour (§3.9).
+`omitted` says each kind not read and why: a scope not held, Cloudflare
+not read, no heatmap points, no goal.
+
+**Replay is out of scope here.** Recordings' video is not watched: what a
+page's sessions did is read from their events (clicks, rage and dead
+clicks, scroll, issues), which the recordings carry too. Analysing frames
+would mean rendering each recording in a browser and a vision model per
+session, a cost per session with no evidence yet that it finds what the
+events miss; the events cost one query a pack.
+
+**Open**: a project setting for the goal and its value, in place of `goal`
+and `value` each time; a `funnel_step` read from saved funnels a page's
+URL names by a pattern (`$current_url` `icontains`), which only an exact
+path or URL is now; the CTA's place from the slot's own render (§5.52's
+measured layout), in place of the hottest click.
 
 ## 6. SQL: `POST /v0/sql` **[built]**
 
@@ -16332,6 +16457,7 @@ the extension.
 | `check_experiment_seo` | `POST /v0/experiments/seo_check`, `/v0/experiments/{id}/seo_check` | `experiment:read` and `query:read` |
 | `slots` | `GET /v0/slots`, `/v0/slots/{key}` | `experiment:read` |
 | `get_brand` | `GET /v0/brand` | `project:read` |
+| `opportunities` | `GET /v0/opportunities`; with `id`, `GET /v0/opportunities/evidence/{id}` | `query:read` |
 | `propose_variant` | `POST /v0/slots/{key}/proposals` | `experiment:write` |
 | `put_asset` | `POST /v0/slots/assets` | `experiment:write` |
 | `survey_stats`, `survey_responses` | `GET /v0/surveys/{id}/stats`, `/v0/surveys/stats`, `/v0/surveys/{id}/responses` | `survey:read` |

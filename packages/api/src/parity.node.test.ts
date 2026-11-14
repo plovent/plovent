@@ -100,6 +100,10 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/slots/catalogue": "a build's slot catalogue (§5.52): writes",
 	"/v0/slots/{key}": "a slot and its live variants (§5.52): reads no event",
 	"/v0/brand": "the brand pack (§5.53): kept in the flags object, reads no event",
+	"/v0/opportunities":
+		"an evidence pack (§5.56): its pages by `web_vitals`, its friction and channels by plans held to both engines in `opportunities-dialect.test.ts`, the rest asked as questions compared here",
+	"/v0/opportunities/evidence/{id}":
+		"a kept evidence item (§5.56): the flags object, reads no event",
 	"/v0/flags/{key}/graduation":
 		"a flag's graduation (§5.54): its plan reads its calls as a trend does, held to the trend's tests; marking and archiving write",
 	"/v0/stale_flags": "flags giving one answer (§5.54): read from the flags object, no event",

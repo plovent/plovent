@@ -344,12 +344,20 @@ export async function listSlots(store: FlagStore): Promise<Response> {
 	});
 }
 
+/** Where a slot's evidence is read: its pages, and `opportunities` on the first. */
+function evidenceOf(routes: readonly string[]) {
+	const pages = routes.filter((route) => route.startsWith("/") && !/[*:$[\]{}()]/u.test(route));
+	const [page] = pages;
+	return { pages, next: page ? { tool: "opportunities", args: { page } } : null };
+}
+
 /**
  * `GET /v0/slots/{key}`: one slot as deployed, its schema whole, and its
  * variants not ended, each with its value, spec hash and whether it renders
  * with the slot as deployed, and its proposal's checks (B3); `brand` is the
  * project's current brand pack as the slot's copy reads it (B4), `evidence`
- * the evidence pack once built (D1).
+ * where the evidence pack of its pages is read (D1, §5.56): read on asking,
+ * as it reads events, never here.
  */
 export async function slotAt(store: FlagStore, key: string, now: number): Promise<Response> {
 	const catalogue = await deployedCatalogue(store);
@@ -407,6 +415,6 @@ export async function slotAt(store: FlagStore, key: string, now: number): Promis
 		variants,
 		catalogue: catalogue ? catalogueSummary(catalogue) : null,
 		brand: await slotBrand(store, key),
-		evidence: null,
+		evidence: evidenceOf(entry.routes),
 	});
 }

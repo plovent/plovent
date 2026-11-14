@@ -47,6 +47,7 @@ import {
 import * as v from "valibot";
 import { ApiError, conflict, invalid, json, notFound } from "./errors.ts";
 import { problemOf } from "./issues.ts";
+import { citesCheck } from "./opportunities.ts";
 import { SlotProposalRequest } from "./proposalschema.ts";
 import { createExperiment, type ExperimentsAsked, updateExperiment } from "./savedexperiments.ts";
 import {
@@ -294,6 +295,9 @@ export async function proposeVariant(asked: ProposeAsked): Promise<Response> {
 		jobs: asked.renders !== undefined,
 		now: a.now,
 	});
+	// What it cites, each id read again (D1, §5.56): one Plovent never computed is said, never refused.
+	const cites = await citesCheck(a.store, body.evidence_ids ?? []);
+	if (cites) found.checks.push(cites);
 	const pending = found.render !== null;
 	const record: SlotChecksRecord = {
 		id,

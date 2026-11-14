@@ -115,6 +115,7 @@ describe("the official client", () => {
 				"property_values",
 				"survey_stats",
 				"survey_responses",
+				"opportunities",
 				"bots",
 				"trend",
 				"funnel",
@@ -329,6 +330,7 @@ describe("the 2026-07-28 revision, on the wire", () => {
 			"tool_schema",
 			"event_names",
 			"property_names",
+			"opportunities",
 			"trend",
 			"funnel",
 			"funnel_correlation",
@@ -607,6 +609,7 @@ describe("what the server may answer from", () => {
 			"estimate_experiment",
 			"slots",
 			"get_brand",
+			"opportunities",
 			"propose_variant",
 			"put_asset",
 			"check_experiment_seo",
@@ -834,9 +837,9 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		// agents' own record (§5.48), what an agent writes for the next one: definitions and
 		// skills (§4.6, §5.44), a variant's preview link (§5.46), an experiment's check for
 		// search engines (§5.39), the site's slot catalogue (§5.52), its brand pack (§5.53), and a
-		// slot variant proposed and gated (§5.52); a decided flag's graduation (§5.54); and the
-		// global holdout's lift (§5.55).
-		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(120);
+		// slot variant proposed and gated (§5.52); a decided flag's graduation (§5.54); the
+		// global holdout's lift (§5.55); and the evidence pack its hypotheses cite (§5.56).
+		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(121);
 	});
 
 	it("offers a parked product's tools where the deployment names it, or names none", async () => {
@@ -1582,6 +1585,7 @@ describe("OAuth at the endpoint", () => {
 			"tool_schema",
 			"event_names",
 			"property_names",
+			"opportunities",
 			"trend",
 			"funnel",
 			"funnel_correlation",

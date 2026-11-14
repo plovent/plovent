@@ -68,6 +68,8 @@ const LOOP_SEGMENTS = new Set<string | undefined>([
 	"global_holdout",
 	// Generative Slots' catalogue (§5.52): the experiments' own.
 	"slots",
+	// Opportunities (§5.56): evidence for the loop's changes, read from its events.
+	"opportunities",
 	// The brand pack slot variants are held to (§5.53): the slots' own.
 	"brand",
 	// A flag's graduation's code references and stale flags (§5.54): the flags' own.

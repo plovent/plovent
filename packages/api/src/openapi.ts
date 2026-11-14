@@ -29,6 +29,7 @@ import * as seoSchema from "./seoschema.ts";
 import * as slotSchema from "./slotschema.ts";
 import * as brandSchema from "./brandschema.ts";
 import * as graduationSchema from "./graduationschema.ts";
+import * as opportunitiesSchema from "./opportunitiesschema.ts";
 import * as globalHoldoutSchema from "./globalholdoutschema.ts";
 import * as assetSchema from "./assetschema.ts";
 
@@ -454,6 +455,7 @@ const COMPONENTS = {
 	...assetSchema.COMPONENTS,
 	...brandSchema.COMPONENTS,
 	...graduationSchema.COMPONENTS,
+	...opportunitiesSchema.COMPONENTS,
 	...globalHoldoutSchema.COMPONENTS,
 	Error: schema.ErrorBody,
 };
@@ -3357,6 +3359,8 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	...brandSchema.brandDocs({ answer, body, failures, query }),
 	// Graduating a flag, its code references and stale flags (§5.54), described beside their shapes.
 	...graduationSchema.graduationDocs({ answer, body, failures, query, key: KEY }),
+	// Opportunities: an evidence pack, ranked, and a cited item read again (§5.56).
+	...opportunitiesSchema.opportunitiesDocs({ answer, failures, query, id: ID }),
 	// The global holdout, its lift and a suggested size (§5.55), described beside their shapes.
 	...globalHoldoutSchema.globalHoldoutDocs({ answer, body, failures, query }),
 	setExperimentRollout: {

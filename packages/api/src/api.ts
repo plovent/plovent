@@ -201,6 +201,7 @@ import * as slotLaunch from "./slotlaunch.ts";
 import * as slots from "./slots.ts";
 import * as brand from "./brand.ts";
 import * as graduation from "./graduation.ts";
+import * as opportunitiesApi from "./opportunities.ts";
 import * as seoCheck from "./seocheck.ts";
 import * as globalHoldout from "./globalholdout.ts";
 import * as guardrails from "./guardrails.ts";
@@ -1795,6 +1796,9 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	brand: (a) => brand.readBrand(flagsOf(a), a.url),
 	putBrand: async (a) =>
 		brand.putBrand(flagsOf(a), await readBody(a.request, BRAND_BODY_BYTES), a.caller.id, a.now()),
+	// Opportunities: an evidence pack, ranked, each item kept to be cited (§5.56).
+	opportunities: async (a) => json(await opportunitiesApi.opportunities(opportunitiesAsked(a))),
+	opportunityEvidence: async (a) => json(await opportunitiesApi.evidenceItem(flagsOf(a), a.id)),
 	// A link that shows one of the flag's variants on the site, recorded as its actions are (§5.46).
 	flagPreview: async (a) =>
 		previews.mintFlagPreview({
@@ -6308,6 +6312,54 @@ function graduationAsked(a: Asked): graduation.GraduationAsked {
 		forget: () => forgetDefinitions(projectOf(a.env), a.options.flagsCache),
 		token: a.env.PROJECT_TOKEN ?? null,
 		...(queries ? { ask: async (question) => ask(question, await prepared(a, question)) } : {}),
+		...(results
+			? {
+					results: async (id: number) => {
+						const answered = await experimentsApi.experimentResults({
+							...experimentsAsked(a),
+							id: String(id),
+							url: new URL(`/v0/experiments/${id}/results`, a.url),
+						});
+						return (await answered.json()) as Record<string, unknown>;
+					},
+				}
+			: {}),
+	};
+}
+
+/**
+ * What an opportunities pack is given (§5.56): its questions asked as
+ * `/v0/query` asks them, the token's hour metered; saved funnels and
+ * experiments' results only where the caller reads them.
+ */
+function opportunitiesAsked(a: Asked): opportunitiesApi.OpportunitiesAsked {
+	const results = grants(a.caller.scopes, "experiment:read");
+	return {
+		store: flagsOf(a),
+		url: a.url,
+		now: a.now(),
+		prepare: (question) => prepared(a, question),
+		vitals: (question, answering) => askWebVitals(question, answering),
+		ask: async (question) => ask(question, await prepared(a, question)),
+		holds: (scope) => grants(a.caller.scopes, scope as Scope),
+		...(a.options.library
+			? {
+					funnels: async () => {
+						const page = await libraryOf(a).listInsights({
+							kinds: ["funnel"],
+							order: { field: "last_modified_at", descending: true },
+							limit: 50,
+							offset: 0,
+						});
+						return page.insights.map((insight) => ({
+							id: insight.id,
+							short_id: insight.short_id,
+							name: insight.name,
+							question: insight.question,
+						}));
+					},
+				}
+			: {}),
 		...(results
 			? {
 					results: async (id: number) => {
