@@ -20,7 +20,12 @@ import {
 	visitorOf,
 	type WorkerOptions,
 } from "@plovent/worker";
-import type { PloventRequestContext, PloventSnapshot } from "./variants.ts";
+import {
+	type PloventRequestContext,
+	type PloventSnapshot,
+	type PloventView,
+	viewOf,
+} from "./variants.ts";
 
 /** What `@plovent/browser`'s `bootstrapScript` writes: `window.__PLOVENT_BOOTSTRAP__=<JSON>;`. */
 const SCRIPT_START = "window.__PLOVENT_BOOTSTRAP__=";
@@ -72,28 +77,41 @@ export async function snapshotOf(
 }
 
 /**
- * The request's snapshot, had once, the first time it is asked for: what
- * the site's server puts in the request's context for its render.
+ * The request's snapshot, had once, the first time it is asked for, and
+ * the page's view of it (`viewOf`): what the site's server puts in the
+ * request's context for its render where `@plovent/worker`'s `handle` gave
+ * it none, which keeps no page then.
  */
 export function requestSnapshot(request: Request, options: WorkerOptions): PloventRequestContext {
 	let had: Promise<PloventSnapshot | undefined> | undefined;
-	return { snapshot: () => (had ??= snapshotOf(request, options)) };
+	const snapshot = () => (had ??= snapshotOf(request, options));
+	return { snapshot, view: async () => viewOf(await snapshot()) };
 }
 
 /**
- * The page's snapshot as `handle` gives it its handler, where it gives one
- * (`next(page)`, `page.snapshot()`): the very value its head is written
- * with. Else had here, as `snapshotOf` has it.
+ * The page's view and snapshot as `handle` gives them its handler, where
+ * it gives them (`next(page)`: `page.view()`, which leaves the page one
+ * `@plovent/worker` may keep for the next visitor shown its variants, and
+ * `page.snapshot()`, the very value the visitor's head is written with,
+ * which makes it theirs). Else had here, as `snapshotOf` has it.
  */
 export function pageSnapshot(
 	page: unknown,
 	request: Request,
 	options: WorkerOptions,
 ): PloventRequestContext {
-	const given = page as { snapshot?: unknown } | null | undefined;
+	const given = page as { snapshot?: unknown; view?: unknown } | null | undefined;
 	if (given && typeof given.snapshot === "function") {
 		const snapshot = given.snapshot as () => Promise<PloventSnapshot | undefined>;
-		return { snapshot: () => snapshot.call(given) };
+		const view =
+			typeof given.view === "function"
+				? (given.view as () => Promise<PloventView | undefined>)
+				: undefined;
+		return {
+			snapshot: () => snapshot.call(given),
+			// A Worker before the view: the snapshot's, which makes the page the visitor's.
+			view: view ? () => view.call(given) : async () => viewOf(await snapshot.call(given)),
+		};
 	}
 	return requestSnapshot(request, options);
 }

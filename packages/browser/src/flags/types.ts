@@ -125,6 +125,14 @@ export interface FlagsBootstrap {
 	 * with it rather than waiting for remote config, which still corrects it.
 	 */
 	readonly consent?: { readonly required: boolean; readonly country: string | null } | undefined;
+	/**
+	 * The version of the flags feed the server decided `response` from
+	 * (`@plovent/worker`, from the deployment's local feed), which an
+	 * exposure of a variant the page was rendered with names
+	 * (`$feature_flag_feed_version`), so an experiment's results tell which
+	 * feed decided it. Absent where the flags were asked of `/flags`.
+	 */
+	readonly feedVersion?: string | undefined;
 }
 
 /** How a flag is read. */

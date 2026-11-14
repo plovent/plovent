@@ -1,7 +1,8 @@
 /**
- * `Astro.locals.plovent`: the request's snapshot and a flag's variant in it,
- * for a page rendered on demand, had once and only when the page asks; none
- * for a prerendered page, built for no one.
+ * `Astro.locals.plovent`: the page's view and an experiment's variant in it,
+ * and the visitor's own snapshot, for a page rendered on demand, each had
+ * once and only when the page asks, a variant never reading the snapshot;
+ * none for a prerendered page, built for no one.
  */
 
 import type { APIContext, MiddlewareNext } from "astro";
@@ -21,7 +22,13 @@ const snapshot = {
 	},
 };
 
+/** The page's view, as `@plovent/worker` gives it: the experiments shown, nothing of the visitor's. */
+const view = {
+	experiments: { "hero-test": { variant: "bold", value: { headline: "Ship faster" } } },
+};
+
 const asked: Request[] = [];
+const viewed: Request[] = [];
 const handled: Request[] = [];
 
 vi.mock("virtual:plovent/server", () => ({
@@ -30,7 +37,15 @@ vi.mock("virtual:plovent/server", () => ({
 vi.mock("@plovent/vite/snapshot", () => ({
 	pageSnapshot: (_page: unknown, request: Request) => {
 		let had: Promise<unknown> | undefined;
+		let seen: Promise<unknown> | undefined;
 		return {
+			view: () => {
+				if (!seen) {
+					viewed.push(request);
+					seen = Promise.resolve(view);
+				}
+				return seen;
+			},
 			snapshot: () => {
 				if (!had) {
 					asked.push(request);
@@ -67,35 +82,45 @@ async function render(isPrerendered: boolean, page: (plovent: Locals) => Promise
 describe("Astro.locals.plovent", () => {
 	beforeEach(() => {
 		asked.length = 0;
+		viewed.length = 0;
 		handled.length = 0;
 	});
 
-	it("gives a flag's variant and payload from the request's snapshot, had once", async () => {
+	it("gives an experiment's variant and payload from the page's view, had once, never reading the visitor's snapshot", async () => {
 		const { request, read } = await render(false, async (plovent) => [
 			await plovent.variant("hero-test"),
 			await plovent.variant("missing"),
-			await plovent.snapshot(),
+			await plovent.view(),
 		]);
 		expect(read).toEqual([
 			{ variant: "bold", payload: { headline: "Ship faster" } },
 			{ variant: undefined, payload: undefined },
-			snapshot,
+			view,
 		]);
-		expect(asked).toEqual([request]);
+		expect(viewed).toEqual([request]);
+		// The page may be kept for the next visitor shown its variants.
+		expect(asked).toEqual([]);
 		expect(handled).toEqual([request]);
+	});
+
+	it("gives the visitor's own snapshot where the page asks for it", async () => {
+		const { request, read } = await render(false, async (plovent) => plovent.snapshot());
+		expect(read).toEqual(snapshot);
+		expect(asked).toEqual([request]);
 	});
 
 	it("asks nothing for a page that reads no flag", async () => {
 		await render(false, async () => undefined);
-		expect(asked).toEqual([]);
+		expect([...asked, ...viewed]).toEqual([]);
 	});
 
-	it("has no snapshot on a prerendered page, whose flags give no variant", async () => {
+	it("has no view or snapshot on a prerendered page, whose flags give no variant", async () => {
 		const { read } = await render(true, async (plovent) => [
 			await plovent.variant("hero-test"),
+			await plovent.view(),
 			await plovent.snapshot(),
 		]);
-		expect(read).toEqual([{ variant: undefined, payload: undefined }, null]);
-		expect([...asked, ...handled]).toEqual([]);
+		expect(read).toEqual([{ variant: undefined, payload: undefined }, null, null]);
+		expect([...asked, ...viewed, ...handled]).toEqual([]);
 	});
 });

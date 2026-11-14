@@ -17,7 +17,9 @@
   // site's own plugin for arbitrary variants and physical direction. Both run on
   // apps/site, apps/app and packages/ui (the override below); each app's theme
   // is the one its components.json names.
-  "jsPlugins": ["@shadcn/lint", "./apps/site/lint/design.mjs"],
+  // And `@plovent/vite/lint`, the rule a site's own config loads, run on the example sites
+  // (the override below) as a site would run it.
+  "jsPlugins": ["@shadcn/lint", "./apps/site/lint/design.mjs", "./packages/vite/src/lint.ts"],
   "settings": {
     "shadcn": {
       "componentImports": ["^@cloudflare/kumo/components/"],
@@ -594,6 +596,14 @@
         "typescript/no-unnecessary-template-expression": "off",
         "typescript/restrict-template-expressions": "off",
         "typescript/unbound-method": "off"
+      }
+    },
+    {
+      // The example sites read flags as the docs tell a site to: each key a string literal
+      // where it is read, so the code-reference manifest names it (`@plovent/vite/lint`).
+      "files": ["examples/*/src/**"],
+      "rules": {
+        "plovent/literal-flag-key": "error"
       }
     }
   ]

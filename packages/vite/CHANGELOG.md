@@ -27,13 +27,19 @@ The first release.
   site's own in every mode: through the client, or with `capture: "beacon"`, the beacon.
 - **Replay's entry loads only where the project records sessions** (`@plovent/browser/on-demand`):
   about 4 KB gzipped less at page load for a project that records none.
-- **Flags and experiments in React, from one snapshot** (`@plovent/vite/react`): `PloventProvider`,
-  `useVariant`, `<Experiment>` and loaders' `getVariant` read the variant the server rendered with,
-  the same on the server and in the browser, so nothing flickers and nothing mismatches;
-  `ploventRequest` hands the render the request's snapshot and `ploventContext` puts it in the
-  router's context, its flags alone, never who the visitor is. `<Experiment>` reports the
-  visitor's exposure once its branch is shown (or seen, `visible`), whichever branch shows the
-  variant the snapshot decided, the fallback for one with no branch of its own; never where the
-  snapshot has no value, for a bot, an automated browser, a prerendered page until it is shown,
-  or a preview. `plovent types` writes the project's flags and variants as types, and
+- **Flags and experiments in React, from the page's view** (`@plovent/vite/react`):
+  `PloventProvider`, `useVariant`, `<Experiment>` and loaders' `getVariant` read the variant the
+  server rendered with, the same on the server and in the browser, so nothing flickers and
+  nothing mismatches; `ploventRequest` hands the render the page's view, the experiments it shows
+  at the visitor's variant or their control, anyone's shown those variants and nothing of the
+  visitor's, and `ploventContext` puts it in the router's context, so `@plovent/worker` keeps
+  the page and serves it to the next visitor shown the same, who hydrates with the same. A flag
+  that is no experiment's renders on the server only where named (`ploventContext`'s `flags`),
+  read from the visitor's snapshot, which makes the page theirs. `<Experiment>` reports the
+  visitor's own decision, their head's, with the feed that decided it
+  (`$feature_flag_feed_version`), once its branch is shown (or seen, `visible`), whichever branch
+  shows the variant it decided, the fallback for one with no branch of its own, counted with the
+  browser's own reads once a visitor, flag, value and feed version a day; never where the view
+  has no value, for a visitor shown the control's page in no arm, a bot, an automated browser, a
+  prerendered page until it is shown, or a preview. `plovent types` writes the project's flags and variants as types, and
   `@plovent/vite/lint`'s `literal-flag-key` refuses a key that is not a literal.

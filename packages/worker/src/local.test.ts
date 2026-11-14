@@ -37,8 +37,10 @@ import {
 	pagesOf,
 	readLocalFeed,
 	requiredFor,
+	shownExperiments,
 	strictlyHeld,
 } from "./local.ts";
+import { variantVector } from "./index.ts";
 
 const NOW = 1_760_000_000_000;
 const ruleId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -592,6 +594,53 @@ describe("a page's flags, decided from the local flags feed", () => {
 			url: "https://shop.example/",
 			referrer: "",
 		});
+	});
+
+	it("shows the page's experiments as anyone shown its variants is shown them: a variant, else the control, by the vector alone", async () => {
+		const definitions = definitionsOf(flagsFor(5), {
+			"107": { mode: "control", control: "control" },
+			"108": { mode: "control", control: "control" },
+			"109": { mode: "control", control: "control" },
+		});
+		const feed = feedOf(definitions) as NonNullable<ReturnType<typeof feedOf>>;
+		const running = feed.flags.filter((flag) =>
+			flag.filters.rules.some((rule) => rule.rule_type === "experiment" && !rule.paused),
+		);
+		expect(running.length).toBeGreaterThan(0);
+		const byVector = new Map<string, string>();
+		let missed = 0;
+		for (let n = 0; n < 80; n++) {
+			const local = await localFlags(
+				feed,
+				{ distinctId: `v-${n}` },
+				{ cf: { country: "US" }, now: NOW },
+			);
+			const shown = shownExperiments(feed, local.variants);
+			// Every running experiment: the visitor's variant where it is one, else the control.
+			expect(Object.keys(shown).sort(), `v-${n}`).toEqual(running.map((flag) => flag.key).sort());
+			for (const flag of running) {
+				const variant = local.variants[flag.key] ?? "control";
+				const rule = flag.filters.rules[0] as { variants: Array<{ key: string; value: unknown }> };
+				expect(shown[flag.key], `v-${n} ${flag.key}`).toEqual({
+					variant,
+					value: rule.variants.find((arm) => arm.key === variant)?.value,
+				});
+				const record = (local.response.flags as Record<string, { reason: { code: string } }>)[
+					flag.key
+				];
+				if (record?.reason.code !== "experiment_split") missed++;
+			}
+			// Nothing of the visitor's: two visitors shown the same variants are shown the same.
+			const vector = variantVector(local.variants);
+			const seen = byVector.get(vector);
+			if (seen !== undefined) expect(JSON.stringify(shown), `v-${n}`).toBe(seen);
+			byVector.set(vector, JSON.stringify(shown));
+		}
+		// Some were in no arm (a rollout's miss), and were shown the control all the same.
+		expect(missed).toBeGreaterThan(0);
+		expect(shownExperiments(feed, {}, ["rollout-1"])).toEqual({});
+		const named = running[0]?.key as string;
+		expect(Object.keys(shownExperiments(feed, {}, [named]))).toEqual([named]);
 	});
 
 	it("counts the pages a route's experiments can make, paused and inactive ones aside", () => {

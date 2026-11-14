@@ -1,13 +1,20 @@
 import { Experiment, useVariant } from "@plovent/vite/react";
 import { createFileRoute } from "@tanstack/react-router";
-import { capture, captureException } from "../plovent";
+import { capture, captureException, useBrowserFlag } from "../plovent";
 
-export const Route = createFileRoute("/")({ component: Home });
+export const Route = createFileRoute("/")({
+	// Rendered from the page's view alone, anyone's shown its variants: a shared cache may keep
+	// it, and Plovent's Worker serves it to the next visitor shown the same, their own head added.
+	headers: () => ({ "cache-control": "public, s-maxage=300" }),
+	component: Home,
+});
 
 function Home() {
 	// An experiment's variant as the page was rendered with it: the same on the server and in
 	// the browser, and nothing reported by reading it.
 	const cta = useVariant("signup-cta-test").variant ?? "control";
+	// A flag that is no experiment's: the browser's, shown once its flags are had.
+	const newPricing = useBrowserFlag("new-pricing");
 	const signUp = (label: string) => (
 		<button type="button" onClick={() => capture("signed_up", { plan: "pro", cta })}>
 			{label}
@@ -17,10 +24,7 @@ function Home() {
 		<main>
 			<h1>Plovent example</h1>
 			{/* A boolean flag: the new pricing shows only where it is on. */}
-			<Experiment
-				flag="new-pricing"
-				variants={{ true: <p id="new-pricing">New pricing: $9 a month.</p> }}
-			/>
+			{newPricing && <p id="new-pricing">New pricing: $9 a month.</p>}
 			{/* An experiment: the visitor's branch, its exposure reported once it is shown. */}
 			<Experiment
 				flag="signup-cta-test"

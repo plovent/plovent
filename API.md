@@ -12222,14 +12222,25 @@ variant in the first response.
 - **A page showing a variant, kept by its variants.** Flags decided from
   the local feed are decided before the site's handler renders the page,
   and handed to it: the experiments split to a variant other than their
-  control, and their vector, `key:variant` sorted, as JSON, base64url.
+  control, their vector, `key:variant` sorted, as JSON, base64url, and the
+  page's view, each running experiment at the visitor's variant or its
+  control with the variant's value, a function of the vector and the feed
+  alone, nothing of the visitor's, which `ploventContext` and
+  `Astro.locals.plovent` render from and dehydrate. The visitor's own
+  snapshot, their head's, names the feed that decided it (`feedVersion`,
+  the feed's ETag), which their exposures carry
+  (`$feature_flag_feed_version`).
   Where the handler lets a shared cache keep the page (a 200 of HTML,
   `public` or `s-maxage`, not `private`, `no-store` or `no-cache`, no
   `Set-Cookie`, a `Vary` of the encoding at most), rendered it from the
-  variants alone (it never read the visitor's own snapshot, as
-  `ploventContext` and `Astro.locals.plovent` do), runs no script under a
-  nonce, and the request carries no `Authorization` and no cookie but
-  Plovent's and Cloudflare's own, the Worker keeps it in the location's
+  variants or the view alone (it never read the visitor's own snapshot, as
+  `ploventContext` with `flags` named and `Astro.locals.plovent.snapshot()`
+  do), runs no script under a nonce, and the request carries no
+  `Authorization` and no cookie of the site's own (Plovent's, Cloudflare's,
+  and the well-known analytics and ad cookies a page's scripts set, `_ga`,
+  `_gcl_*`, `_fbp`, `_fbc`, `_uet*`, `_hj*`, `hubspotutk` and the rest, are
+  not; the site may pass over more, or name the only ones its handler
+  reads, `bootstrap.variantCacheCookies`), the Worker keeps it in the location's
   cache under `<origin>/__pv/<vector>[@<deploy>]/<path>?<query>` (the
   deploy: the release's name, version and commit and the build's own id;
   the query: without the ad click ids, each one click's, a page writing

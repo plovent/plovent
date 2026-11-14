@@ -6,6 +6,9 @@
  * would issue one. `/posthog/flags/` answers every visitor one flag, as a
  * site's server asks it for a returning visitor's page: Plovent's own `/flags`
  * is held to its tests elsewhere (conformance/plovent-worker-bootstrap.test.ts).
+ * `/v0/flags/local` gives a site's Worker holding a flags token
+ * (`PLOVENT_FLAGS_TOKEN`) the local feed (`LOCAL_FEED`): the same flag, an
+ * experiment that splits every visitor to one variant, decided at the edge.
  */
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -83,6 +86,65 @@ function flagsAnswer(body: unknown): Response {
 	});
 }
 
+/** The variant `LOCAL_FEED`'s experiment shows every visitor. */
+export const FEED_VARIANT = "one-page";
+/** The flags token a fixture's Worker is given (`PLOVENT_FLAGS_TOKEN`), which `/v0/flags/local` takes. */
+export const FLAGS_TOKEN = "phx_fixture_flags_token";
+/** The feed's version, as its ETag names it. */
+export const FEED_VERSION = "local-fixture-feed";
+
+/**
+ * The project's local flags feed (`GET /v0/flags/local`, API.md §5.46): `FLAG_KEY` an experiment
+ * whose every visitor is split to `FEED_VARIANT`, its control `control`.
+ */
+export const LOCAL_FEED = {
+	version: 1,
+	project: "test",
+	flags: [
+		{
+			id: 1,
+			key: FLAG_KEY,
+			name: "",
+			active: true,
+			deleted: false,
+			version: 1,
+			evaluation_runtime: "all",
+			evaluation_contexts: [],
+			created_at: 0,
+			updated_at: 0,
+			created_by: "admin",
+			filters: {
+				version: 2,
+				return_type: "string",
+				default_value: null,
+				rules: [
+					{
+						id: "00000000-0000-4000-8000-000000000001",
+						rule_type: "experiment",
+						targeting: { properties: [] },
+						experiment_id: 101,
+						paused: false,
+						rollout_percentage: 100,
+						on_rollout_miss: "return_default",
+						assignment_algorithm: "sha1_60_v1",
+						seed: "fixture-seed",
+						variants: [
+							{ key: "control", weight: 0, value: "control" },
+							{ key: FEED_VARIANT, weight: 100, value: FEED_VARIANT },
+						],
+					},
+				],
+			},
+		},
+	],
+	groupTypes: {},
+	cookielessExperiments: { "101": { mode: "control", control: "control" } },
+	timezone: "UTC",
+	weekStart: "sunday",
+	consent: { required: false, unknown_country: false },
+	hasFeatureFlags: true,
+};
+
 export async function startDeployment(): Promise<TestDeployment> {
 	const issues = memoryIssueStore();
 	const tokens = new MemoryTokenStore();
@@ -108,12 +170,20 @@ export async function startDeployment(): Promise<TestDeployment> {
 			const response =
 				url.pathname === "/posthog/flags/"
 					? flagsAnswer(await request.json().catch(() => ({})))
-					: await handleApi(
-							request,
-							// The fixtures' public token, whose privacy notice a build asks for.
-							{ ADMIN_TOKEN: ADMIN, PROJECT_ID: "test", PROJECT_TOKEN: "phc_fixture_public_token" },
-							{ tokens, issues, symbolSets: r2, now: () => Date.now() },
-						);
+					: url.pathname === "/v0/flags/local"
+						? request.headers.get("authorization") === `Bearer ${FLAGS_TOKEN}`
+							? Response.json(LOCAL_FEED, { headers: { etag: `W/"${FEED_VERSION}"` } })
+							: Response.json({ error: "forbidden" }, { status: 403 })
+						: await handleApi(
+								request,
+								// The fixtures' public token, whose privacy notice a build asks for.
+								{
+									ADMIN_TOKEN: ADMIN,
+									PROJECT_ID: "test",
+									PROJECT_TOKEN: "phc_fixture_public_token",
+								},
+								{ tokens, issues, symbolSets: r2, now: () => Date.now() },
+							);
 			const answer = response ?? new Response("not found", { status: 404 });
 			res.writeHead(answer.status, Object.fromEntries(answer.headers));
 			res.end(Buffer.from(await answer.arrayBuffer()));

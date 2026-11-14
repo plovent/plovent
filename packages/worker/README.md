@@ -398,8 +398,24 @@ the page renders with the variants its head is written with:
 handle(request, (page) => app.fetch(request, env, { ...ctx, plovent: page }), options);
 // page.variants: { "hero-test": "bold" }, the experiments shown other than their control
 // page.vector:   those, as one key; "" for the control's page
+// page.view():   { experiments: { "hero-test": { variant: "bold", value: "bold" }, … } }
 // page.snapshot(): what the head is written with, `window.__PLOVENT_BOOTSTRAP__`
 ```
+
+`page.view()` (`PageView`) is what a page renders its experiments from:
+each running experiment among `bootstrap.flagKeys` (every one in the feed
+where none are named), at the visitor's variant where it is one of
+`page.variants`, else at its control, with the variant's value. It is a
+function of the page's variants and the feed alone, the page's cache key,
+and holds nothing of the visitor's (no distinct id, consent, reason, flag
+that is no experiment's, or `$request.*` value), so a page rendered from it
+is anyone's shown its variants; `@plovent/vite`'s `ploventContext` and
+`@plovent/astro`'s `Astro.locals.plovent` render from it, and dehydrate it
+for the browser to hydrate with. Where the flags were asked of `/flags` it
+is the experiments that split the visitor, and the page is never kept.
+The snapshot is the visitor's own, written into their head with
+`feedVersion`, the version of the local feed that decided it (its ETag's),
+which their exposures name.
 
 Flags asked of `/flags` (no local feed) are had while the page renders, and
 give it no variants: it renders the control's, and the browser shows the
@@ -432,21 +448,42 @@ only where all of this holds:
   `public` or `s-maxage`, none of `private`, `no-store` or `no-cache`, no
   `Set-Cookie`, a `Vary` of the encoding at most. That is the handler's
   opt-in; nothing else is kept.
-- **It was rendered from the variants alone**: a handler that read the
-  visitor's snapshot (`page.snapshot()`: their id and every flag of
-  theirs), before returning or while the page streamed, made the page
-  theirs, and it is never kept. It is decided once the whole page is had.
-  `@plovent/vite`'s `ploventContext` and `@plovent/astro`'s
-  `Astro.locals.plovent` read it, so their pages are their visitor's own and
-  rendered for each; a handler that renders from `page.variants` is kept.
+- **It was rendered from the variants alone**: from `page.variants` or
+  `page.view()`. A handler that read the visitor's snapshot
+  (`page.snapshot()`: their id and every flag of theirs), before returning
+  or while the page streamed, made the page theirs, and it is never kept.
+  It is decided once the whole page is had. `@plovent/vite`'s
+  `ploventContext` and `@plovent/astro`'s `Astro.locals.plovent` read the
+  view, so their pages are kept; one that names a flag that is no
+  experiment's to render on its server (`ploventContext`'s `flags`, or
+  `Astro.locals.plovent.snapshot()`) reads the snapshot, and is its
+  visitor's own.
 - **The request carries nothing of the site's own** (`carriesCredentials`):
-  no `Authorization`, and no cookie but Plovent's (`plovent_<token>`,
-  `__ph_opt_in_out_<token>`, posthog-js's `ph_<token>_posthog`) and
-  Cloudflare's (`__cf_bm`, `_cfuvid`, `cf_clearance`, `__cflb`). A
-  request with a session cookie is neither served a kept page nor has its
-  page kept, as a shared cache passes such a request by (Varnish's
-  built-in rule): a signed-in visitor gets their own page, and the
-  handler's sign-in checks and redirects run for them.
+  no `Authorization`, and no cookie of the site's. Plovent's own
+  (`plovent_<token>`, `__ph_opt_in_out_<token>`, posthog-js's
+  `ph_<token>_posthog`) and Cloudflare's (`__cf_bm`, `_cfuvid`,
+  `cf_clearance`, `__cflb`) are not, nor are the well-known analytics and
+  ad cookies a page's scripts set and no server renders by
+  (`ANALYTICS_COOKIES`): Google Analytics' (`_ga`, `_ga_*`, `_gid`,
+  `_gat*`, `__utm*`), Google Tag Manager's (`_dc_gtm_*`) and Google Ads'
+  (`_gcl_*`), Meta's (`_fbp`, `_fbc`), Microsoft's UET (`_uet*`) and
+  Clarity (`_clck`, `_clsk`), Hotjar's (`_hj*`), HubSpot's (`hubspotutk`,
+  `__hs*`), TikTok's (`_ttp`, `ttcsid*`), Reddit's (`_rdt_uuid`,
+  `_rdt_cid`), LinkedIn's Insight Tag (`li_fat_id`, `li_giant`),
+  Pinterest's (`_pin_unauth`), Snap's (`_scid*`, `_sctr`), Segment's
+  (`ajs_*`), Mixpanel's (`mp_*_mixpanel`), Amplitude's (`amp_*`, `AMP_*`),
+  Heap's (`_hp2_*`) and Matomo's (`_pk_*`), so a paid landing page's
+  visitors, nearly all of whom carry some, are still served it.
+  `bootstrap.variantCacheCookies` adjusts it: `{ ignore: ["theme",
+  "ab_*"] }` passes over more of the site's own that its pages are not
+  rendered by, and `{ reads: ["session", "auth_*"] }` names the cookies
+  its handler does read, when only those count (a name ending in `*` is a
+  prefix). A handler that reads one of the analytics cookies (to send
+  Meta's Conversions API an event as it renders, say) names it in
+  `reads`. A request with a session cookie is neither served a kept page
+  nor has its page kept, as a shared cache passes such a request by
+  (Varnish's built-in rule): a signed-in visitor gets their own page, and
+  the handler's sign-in checks and redirects run for them.
 - **No script runs under a nonce**: not where the Worker is given one
   (`nonce`), its policy names one (`'nonce-…'` in `Content-Security-Policy`
   or its `-Report-Only`), or an element of the page carries one, as a

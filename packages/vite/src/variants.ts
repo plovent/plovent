@@ -23,14 +23,66 @@
  */
 
 import type { PostHog } from "@plovent/browser";
-import type { FeatureFlags, FlagRecord, FlagsBootstrap, JsonType } from "@plovent/browser/flags";
+import type {
+	FeatureFlags,
+	FlagRecord,
+	FlagsBootstrap,
+	FlagValue,
+	JsonType,
+} from "@plovent/browser/flags";
 
 /**
  * What the site's server evaluated for the request, as `@plovent/worker`
  * writes it into the page: the visitor, their flags, and what was decided of
- * consent. The one snapshot a page renders and hydrates with.
+ * consent. The visitor's own: what their browser's client starts with, and
+ * what an exposure of a variant they were shown reports.
  */
 export type PloventSnapshot = FlagsBootstrap;
+
+/** A variant a page shows: its key, its value, and a Rules v1 flag's payload. */
+export interface PloventViewVariant {
+	readonly variant?: string | undefined;
+	readonly value: FlagValue;
+	readonly payload?: JsonType | undefined;
+}
+
+/**
+ * What a page renders its flags from, and hydrates with (`@plovent/worker`'s
+ * `PageView`): the experiments it shows, by flag key, the same for anyone
+ * shown its variants, every running experiment at the visitor's variant or
+ * its control. Nothing of the visitor's: no distinct id, no consent, no
+ * reason, no flag that is no experiment's, nothing read of the request; so
+ * the site's server renders from it a page `@plovent/worker` may keep and
+ * serve the next visitor shown the same variants, and the browser hydrates
+ * with the same, dehydrated with the page. The visitor's own snapshot is
+ * their head's (`window.__PLOVENT_BOOTSTRAP__`), written for each request,
+ * which their exposures report.
+ *
+ * `flags` holds flags that are no experiment's which a page asked to render
+ * on its server (`ploventContext`'s `flags`): the visitor's own values,
+ * read from their snapshot, which makes the page theirs, never kept.
+ */
+export interface PloventView {
+	readonly experiments: Readonly<Record<string, PloventViewVariant>>;
+	readonly flags?: Readonly<Record<string, PloventViewVariant>> | undefined;
+	/**
+	 * The visitor's snapshot the view was made from, where it was made in the
+	 * browser (a navigation's, from the browser's flags): what its exposures
+	 * report. Never on a server's view, whose exposures report the page's
+	 * head (`headSnapshot`), and never dehydrated.
+	 */
+	readonly own?: PloventSnapshot | undefined;
+}
+
+/** What a page renders with: its view, or a snapshot (an island handed one, or the browser's flags at a navigation). */
+export type PloventSource = PloventView | PloventSnapshot;
+
+/** Whether `source` is a page's view rather than a visitor's snapshot. */
+export const isView = (source: PloventSource | null | undefined): source is PloventView =>
+	typeof source === "object" &&
+	source !== null &&
+	typeof (source as { experiments?: unknown }).experiments === "object" &&
+	(source as { experiments?: unknown }).experiments !== null;
 
 /**
  * The project's flags by key, each with the variants it can give: empty
@@ -85,15 +137,30 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
- * A flag's record in the snapshot: its `/flags` v3 record, or its value
- * alone where the snapshot gives values (`featureFlags`). Undefined where it
- * has none, or it failed.
+ * A flag's record in a snapshot: its `/flags` v3 record, or its value
+ * alone where the snapshot gives values (`featureFlags`); in a page's view,
+ * the variant it shows, as a record of no one's (no reason). Undefined
+ * where it has none, or it failed.
  */
 export function recordOf(
-	snapshot: PloventSnapshot | null | undefined,
+	source: PloventSource | null | undefined,
 	key: string,
 ): FlagRecord | undefined {
-	if (!snapshot) return undefined;
+	if (!source) return undefined;
+	if (isView(source)) {
+		const shown = Object.hasOwn(source.experiments, key)
+			? source.experiments[key]
+			: source.flags && Object.hasOwn(source.flags, key)
+				? source.flags[key]
+				: undefined;
+		if (!shown || shown.value === undefined) return undefined;
+		const metadata = {
+			...(shown.variant ? { variant_key: shown.variant } : {}),
+			...(shown.payload === undefined ? {} : { payload: shown.payload }),
+		};
+		return { key, value: shown.value, metadata } as FlagRecord;
+	}
+	const snapshot = source;
 	// A preview link's variant, as the page shows it (A5): over whatever the visitor's own is.
 	const previewed = snapshot.preview?.[key];
 	if (previewed) return previewed;
@@ -131,17 +198,41 @@ export function variantOfRecord(record: FlagRecord | undefined): VariantResult {
 	return { variant, payload };
 }
 
-/** A flag's variant in the snapshot. */
+/** A flag's variant in a page's view, or a snapshot. */
 export function variantOf<K extends string>(
-	snapshot: PloventSnapshot | null | undefined,
+	source: PloventSource | null | undefined,
 	key: K,
 ): VariantResult<VariantOf<K>> {
-	return variantOfRecord(recordOf(snapshot, key)) as VariantResult<VariantOf<K>>;
+	return variantOfRecord(recordOf(source, key)) as VariantResult<VariantOf<K>>;
 }
 
-/** Where a loader finds the snapshot: its router context's `plovent`, as `ploventContext` leaves it. */
+/**
+ * A page's view from a visitor's snapshot: the experiments that split them,
+ * at their variant (a record with a variant key), and nothing else of
+ * theirs. What a page renders from where `@plovent/worker` gave it none
+ * (its flags asked of `/flags`, when the page is never kept), and what a
+ * navigation renders from in the browser.
+ */
+export function viewOf(snapshot: PloventSnapshot | null | undefined): PloventView | undefined {
+	const flags = snapshot?.response?.flags;
+	if (!flags) return undefined;
+	const experiments: Record<string, PloventViewVariant> = {};
+	for (const [key, record] of Object.entries(flags)) {
+		const variant = record.metadata?.variant_key;
+		if (record.failed === true || typeof variant !== "string" || variant === "") continue;
+		const payload = record.metadata?.payload;
+		experiments[key] = {
+			variant,
+			value: record.value,
+			...(payload === undefined || payload === null ? {} : { payload }),
+		};
+	}
+	return { experiments };
+}
+
+/** Where a loader finds the page's view: its router context's `plovent`, as `ploventContext` leaves it. */
 export interface WithPloventContext {
-	readonly context: { readonly plovent?: PloventSnapshot | null | undefined };
+	readonly context: { readonly plovent?: PloventSource | null | undefined };
 }
 
 /**
@@ -155,22 +246,25 @@ export interface WithPloventContext {
  * ```
  */
 export function getVariant<const K extends FlagKey>(
-	from: WithPloventContext | PloventSnapshot | null | undefined,
+	from: WithPloventContext | PloventSource | null | undefined,
 	key: K & LiteralKey<K>,
 ): VariantResult<VariantOf<K>> {
-	const snapshot =
+	const source =
 		from && "context" in from && isObject(from.context)
 			? (from as WithPloventContext).context.plovent
-			: (from as PloventSnapshot | null | undefined);
-	return variantOf(snapshot, key);
+			: (from as PloventSource | null | undefined);
+	return variantOf(source, key);
 }
 
 /**
  * What the site's own server puts in a request's context
  * (`@plovent/vite/tanstack-start`'s `ploventRequest`, as `serverContext.plovent`):
- * the request's snapshot, evaluated once, the first time a render asks.
+ * the page's view, which a page that may be kept renders from, and the
+ * visitor's snapshot, which makes the page theirs (`@plovent/worker` keeps
+ * none whose render read it); each had once, the first time a render asks.
  */
 export interface PloventRequestContext {
+	view(): Promise<PloventView | undefined>;
 	snapshot(): Promise<PloventSnapshot | undefined>;
 }
 
@@ -182,13 +276,22 @@ export interface ExposureOptions {
 	readonly client?: ExposureClient | Promise<ExposureClient | undefined> | undefined;
 	/** A preview of a variant, not a visitor's assignment: nothing is reported. */
 	readonly preview?: boolean | undefined;
+	/** The version of the flags feed that decided the variant (the snapshot's `feedVersion`), which the exposure names. */
+	readonly feedVersion?: string | undefined;
 }
 
 /** The query parameter a preview link carries (the internal plan's A5): its views are no exposure. */
 export const PREVIEW_PARAMETER = "__plovent_preview";
 
-/** How long an exposure waits for the browser's flags before reporting from the snapshot alone. */
-const FLAGS_WAIT_MS = 3000;
+/**
+ * The property an exposure names the feed that decided it by:
+ * `@plovent/browser/flags`' `FEED_VERSION_PROPERTY`, written here rather
+ * than imported, so the page's code holds none of the flags' entry.
+ */
+export const FEED_VERSION_PROPERTY = "$feature_flag_feed_version";
+
+/** Where the page's head leaves the visitor's snapshot: `window.__PLOVENT_BOOTSTRAP__`. */
+const BOOTSTRAP_GLOBAL = "__PLOVENT_BOOTSTRAP__";
 
 /** What the page has of the browser, where it runs in one: read without the DOM's types. */
 interface PageGlobals {
@@ -202,7 +305,7 @@ interface PageGlobals {
 
 const page = (): PageGlobals => globalThis as unknown as PageGlobals;
 
-/** Exposures reported from this page: each flag and variant once, however many components show it. */
+/** Exposures reported from this page: each flag, variant and feed once, however many components show it. */
 const reported = new Set<string>();
 
 /** A value as text, for telling one reported value from another, as `@plovent/browser` keys them. */
@@ -220,16 +323,63 @@ export async function pageClient(): Promise<ExposureClient | undefined> {
 }
 
 /**
- * Whether the page is one whose views are no exposure: a preview (said so, a
- * preview link's, or one kept by its cookie, whose head carries `preview`),
- * or an automated browser's.
+ * The visitor's own snapshot, as the page's head left it for the browser's
+ * client (`window.__PLOVENT_BOOTSTRAP__`), written for each request, a page
+ * served from `@plovent/worker`'s variant cache too. Undefined on a server,
+ * and where the page has none.
+ */
+export function headSnapshot(): PloventSnapshot | undefined {
+	if (!page().document) return undefined;
+	const value = (globalThis as Record<string, unknown>)[BOOTSTRAP_GLOBAL];
+	return isObject(value) ? (value as PloventSnapshot) : undefined;
+}
+
+/** A flag's decision for the visitor shown it, as an exposure reports it: their record, and the feed that decided it. */
+export interface Exposed {
+	readonly record: FlagRecord;
+	readonly feedVersion?: string | undefined;
+}
+
+/**
+ * What an exposure of `key` reports where the page shows it from `source`:
+ * the visitor's own decision. A snapshot's own record (an island handed
+ * one, the browser's flags at a navigation). For a page's view, which is
+ * anyone's shown its variants, the record of the visitor's own snapshot in
+ * the page's head, where it decided the variant shown: a visitor shown an
+ * experiment's control's page who is not in the experiment (a rollout's
+ * miss, a holdout, a flag left to the browser) has none, and is not
+ * counted. Undefined where nothing is to be reported.
+ */
+export function exposureOf(
+	source: PloventSource | null | undefined,
+	key: string,
+): Exposed | undefined {
+	if (!source) return undefined;
+	if (!isView(source)) {
+		const record = recordOf(source, key);
+		if (!record) return undefined;
+		return { record, ...(source.feedVersion ? { feedVersion: source.feedVersion } : {}) };
+	}
+	const shown = variantOfRecord(recordOf(source, key)).variant;
+	if (shown === undefined) return undefined;
+	const own = source.own ?? headSnapshot();
+	const record = recordOf(own, key);
+	// Compared as text: a branch's name, as `<Exposure>` carries it, is the variant's.
+	if (!record || String(variantOfRecord(record).variant) !== String(shown)) return undefined;
+	return { record, ...(own?.feedVersion ? { feedVersion: own.feedVersion } : {}) };
+}
+
+/**
+ * Whether the page is one whose views are no exposure: a preview (said so,
+ * a preview link's, or a page whose head shows a preview's flags), or an
+ * automated browser's.
  */
 function noExposure(options: ExposureOptions): boolean {
 	if (options.preview) return true;
 	const globals = page();
 	if (globals.navigator?.webdriver === true) return true;
-	const head = (globalThis as { __PLOVENT_BOOTSTRAP__?: PloventSnapshot }).__PLOVENT_BOOTSTRAP__;
-	if (head?.preview && Object.keys(head.preview).length > 0) return true;
+	const previewed = headSnapshot()?.preview;
+	if (isObject(previewed) && Object.keys(previewed).length > 0) return true;
 	try {
 		return new URLSearchParams(globals.location?.search ?? "").has(PREVIEW_PARAMETER);
 	} catch {
@@ -240,12 +390,15 @@ function noExposure(options: ExposureOptions): boolean {
 /**
  * The visitor was shown `record`'s variant of `key`: its exposure,
  * `$feature_flag_called`, reported once the page is shown (a page
- * prerendered by Speculation Rules waits until it is), in the browser only.
- * Not for a bot shown the control (`bot_control`), an automated browser, or a
- * preview. Through the browser's flags, which report each flag and value
- * once a visitor with the reason and experiment the deployment gave, where
- * they hold the same value; else, as where its flags changed since the page
- * was rendered, as the snapshot has it, so what is counted is what was shown.
+ * prerendered by Speculation Rules waits until it is; one only prefetched
+ * runs nothing until it is opened), in the browser only, from `record`, the
+ * decision the visitor's snapshot holds, naming the feed that decided it
+ * (`feedVersion`, as `$feature_flag_feed_version`). Not for a bot shown the
+ * control (`bot_control`), a preview's flag or page, or an automated
+ * browser. Through the browser's flags (`reportShown`), which count it with
+ * their own reads' reports: once a visitor, flag, value and feed version a
+ * day, so a variant rendered on the server and read again in the browser is
+ * one exposure. A client without them reports it once a page.
  */
 export function exposeVariant(
 	key: string,
@@ -255,10 +408,9 @@ export function exposeVariant(
 	const globals = page();
 	if (!globals.document) return;
 	if (record.value === null || record.value === undefined) return;
-	// A bot shown the control, and a preview link's variant (`preview`), split no one.
-	if (record.reason?.code === "bot_control" || record.reason?.code === "preview") return;
-	if (noExposure(options)) return;
-	const once = `${key}\u0000${valueKey(record.value)}`;
+	const code = record.reason?.code;
+	if (code === "bot_control" || code === "preview" || noExposure(options)) return;
+	const once = `${key}\u0000${valueKey(record.value)}\u0000${options.feedVersion ?? ""}`;
 	if (reported.has(once)) return;
 	reported.add(once);
 	const report = () => {
@@ -273,38 +425,31 @@ export function exposeVariant(
 	}
 }
 
+/**
+ * What an exposure of a variant rendered on the site's server adds to the
+ * flag's own report: the snapshot's value as the bootstrap's, and the feed
+ * that decided it. A server-rendered slot's own (`$slot`, `$slot_spec_hash`:
+ * the internal plan's phase 2) are added here, from options of
+ * `exposeVariant`'s.
+ */
+function exposureProperties(record: FlagRecord, options: ExposureOptions): Record<string, unknown> {
+	return {
+		$feature_flag_bootstrapped_response: record.value,
+		$used_bootstrap_value: true,
+		...(options.feedVersion ? { [FEED_VERSION_PROPERTY]: options.feedVersion } : {}),
+	};
+}
+
 async function reportExposure(key: string, record: FlagRecord, options: ExposureOptions) {
 	const client = await (options.client ?? pageClient());
 	if (!client) throw new Error("no client");
+	const own = exposureProperties(record, options);
 	const flags = client.getExtension<FeatureFlags>("featureFlags");
-	if (flags) {
-		await flagsLoaded(flags, FLAGS_WAIT_MS);
-		const held = flags.getFeatureFlag(key, { sendEvent: false });
-		if (held && valueKey(held.value) === valueKey(record.value)) {
-			flags.getFeatureFlag(key);
-			return;
-		}
+	if (flags && typeof flags.reportShown === "function") {
+		flags.reportShown(key, record, own);
+		return;
 	}
-	client.capture("$feature_flag_called", await calledProperties(key, record));
-}
-
-/** Once the browser's flags have loaded, or `ms` have passed. */
-function flagsLoaded(flags: FeatureFlags, ms: number): Promise<void> {
-	if (flags.hasLoadedFlags) return Promise.resolve();
-	return new Promise((resolve) => {
-		let done = false;
-		let subscription: { dispose(): void } | undefined;
-		const finish = () => {
-			if (done) return;
-			done = true;
-			clearTimeout(timer);
-			subscription?.dispose();
-			resolve();
-		};
-		const timer = setTimeout(finish, ms);
-		subscription = flags.onFeatureFlags(finish);
-		if (done) subscription.dispose();
-	});
+	client.capture("$feature_flag_called", { ...(await calledProperties(key, record)), ...own });
 }
 
 /**

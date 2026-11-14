@@ -281,12 +281,16 @@ is set, and the rest still runs. The middleware never fails a request.
 
 ## Flags and experiments in React
 
-`@plovent/vite/react` reads a flag's variant from one snapshot: what the
-site's server evaluated for the request, the value `@plovent/worker` writes
-into the page's head as `window.__PLOVENT_BOOTSTRAP__`. The server renders
-with it, the browser hydrates with the same, and nothing is evaluated again
-on the way, so a variant rendered on the server is the one that hydrates:
-no flicker and no hydration mismatch.
+`@plovent/vite/react` renders a page's experiments from its view: the
+variants it shows as `@plovent/worker` decided them for the request, the
+same for anyone shown those variants, and nothing of the visitor's. The
+server renders with it, the browser hydrates with the same, dehydrated with
+the page, and nothing is evaluated again on the way, so a variant rendered
+on the server is the one that hydrates: no flicker and no hydration
+mismatch. And as it names no one, `@plovent/worker` may keep the page and
+serve it to the next visitor shown the same variants, their own head added
+(its README, "Kept by its variants"): a landing page's variants are cached
+as its control is.
 
 ```tsx
 // src/routes/__root.tsx, with `ploventRequest` in src/start.ts (above)
@@ -328,48 +332,66 @@ export const Route = createFileRoute("/pricing")({
 });
 ```
 
-- **The snapshot** reaches the render through the request's context:
-  `ploventRequest` puts it there (`serverContext.plovent`), had the first
-  time something asks, so a page that renders no variant waits for nothing;
-  `ploventContext`, the root route's `beforeLoad`, puts it in the router's
-  context, which TanStack Start dehydrates with the page and the browser
-  hydrates without running `beforeLoad` again: its flags alone, never who
-  the visitor is (their distinct id, whether identified) or what was
-  decided of consent, which the browser's client takes from the head the
-  site's server writes for each request. A page rendered with it is the
-  visitor's own, as their flags are, and `@plovent/worker` keeps none for
-  anyone else (its README, "Kept by its variants"). At a navigation in the
-  browser `ploventContext` runs again and gives the browser's flags as they
-  are then: a refresh behind the page applies from the next page on, never
-  under one already shown.
-- **`variant`** is the experiment's variant key where an experiment split
-  the visitor (its control, for a bot), else the flag's value where it is a
-  string or a boolean, else `true`, the value then being `payload`. It is
-  undefined where the snapshot has no value for the flag (a first visit the
-  server could not decide, a flag left to the browser), and the page shows
-  its default: `<Experiment>`'s `fallback`, else its `control` branch, else
-  `false`'s.
+- **The view** (`PloventView`) is, by flag key, each running experiment's
+  variant the page shows, and its value: the visitor's variant where an
+  experiment split them to one, else the experiment's control, for a
+  visitor in its control, outside its rollout, held out, a bot, or whose
+  flag is left to the browser; as the page's cache key has them, so the
+  view is a function of the page's variants and the feed alone. No distinct
+  id, no consent, no reason, no flag that is no experiment's, nothing read
+  of the request. `ploventRequest` puts it in the request's context
+  (`serverContext.plovent.view()`), had the first time something asks, so a
+  page that renders no variant waits for nothing; `ploventContext`, the
+  root route's `beforeLoad`, puts it in the router's context, which
+  TanStack Start dehydrates with the page and the browser hydrates without
+  running `beforeLoad` again. Who the visitor is, and their own flags, the
+  browser's client takes from the head the site's server writes for each
+  request (`window.__PLOVENT_BOOTSTRAP__`), a kept page's too. At a
+  navigation in the browser `ploventContext` runs again and gives the
+  browser's flags as they are then, as a view of the experiments that split
+  the visitor: a refresh behind the page applies from the next page on,
+  never under one already shown.
+- **What may be kept.** A page rendered from the view alone may be kept by
+  `@plovent/worker`, where its handler says a shared cache may keep it
+  (`Cache-Control: public` or `s-maxage`) and the request carries nothing of
+  the site's own. A flag that is no experiment's (a rollout, a rule on the
+  visitor) gives no variant from the view. A page that must render one on
+  its server names it, `beforeLoad: (ctx) => ploventContext(ctx, { flags:
+  ["beta-banner"] })`: its value is read from the visitor's own snapshot,
+  which makes the page theirs, never kept for anyone else. Else read it in
+  the browser, through the page's client, where it is shown.
+- **`variant`** is the experiment's variant key, else, for a named flag,
+  its value where it is a string or a boolean, else `true`, the value then
+  being `payload`. It is undefined where the view has no value for the flag
+  (a first visit the server could not decide, a flag that is no
+  experiment's), and the page shows its default: `<Experiment>`'s
+  `fallback`, else its `control` branch, else `false`'s.
 - **Exposure.** `useVariant` and `getVariant` report nothing. `<Experiment>`
   reports `$feature_flag_called` once its branch is mounted in the browser,
   or seen with `visible` (an `IntersectionObserver`, loaded as a chunk of its
   own; the branch is wrapped in a `display: contents` element so its
-  elements can be watched). Through the browser's flags, which report each
-  flag and value once a visitor, with the deployment's reason and
-  experiment, where they hold the value shown; else as the snapshot has it,
-  so what is counted is what was shown. Wherever the snapshot decided a
-  variant, whichever branch shows it: `variants={{ test: <New /> }}
-  fallback={<Old />}` reports the control's visitors, shown the fallback, as
-  the control's, as Astro's `<Exposure>` does, so every arm is counted.
-  Never where the snapshot has no value for the flag, a bot shown the
-  control (`bot_control`), an automated browser
-  (`navigator.webdriver`), a page prerendered by Speculation Rules until it
-  is shown, or a preview (`preview` on the provider, or a
-  `__plovent_preview` link). A router's preload renders nothing, so it
-  reports nothing either.
-- **Astro**: `Astro.locals.plovent` (`@plovent/astro`) gives the snapshot to
-  an island: `<Island client:load bootstrap={await
-  Astro.locals.plovent.snapshot()} />`, with the island's content inside
-  `<PloventProvider bootstrap={bootstrap}>`.
+  elements can be watched). It reports the visitor's own decision, the
+  record of their snapshot in the page's head, with its reason and
+  experiment, where it decided the variant shown, and the feed that decided
+  it (`$feature_flag_feed_version`, the head's `feedVersion`): a visitor
+  shown an experiment's control's page who is in no arm of it is not
+  counted. Wherever their snapshot decided the variant, whichever branch
+  shows it: `variants={{ test: <New /> }} fallback={<Old />}` reports the
+  control's visitors, shown the fallback, as the control's, as Astro's
+  `<Exposure>` does, so every arm is counted. Through the browser's flags
+  (`reportShown`), which count it with their own reads' reports: once a
+  visitor, flag, value and feed version a day, so a variant rendered on the
+  server and read again in the browser is one exposure. Never where the
+  view has no value for the flag, a bot shown the control (`bot_control`),
+  an automated browser (`navigator.webdriver`), a page prerendered by
+  Speculation Rules until it is shown (one only prefetched runs nothing
+  until it is opened), or a preview (`preview` on the provider, a
+  `__plovent_preview` link, or a page whose head shows a preview link's
+  flags). A router's preload renders nothing, so it reports nothing either.
+- **Astro**: `Astro.locals.plovent` (`@plovent/astro`) gives the view to an
+  island: `<Island client:load bootstrap={await Astro.locals.plovent.view()}
+  />`, with the island's content inside `<PloventProvider
+  bootstrap={bootstrap}>`.
 
 **Types.** `plovent types`, this package's command, writes the project's
 flags and the variants each can give (`GET /v0/flags`, with a token holding
@@ -591,7 +613,7 @@ an unchanged chunk is one set across releases.
   `variantOf`, `recordOf`, `exposeVariant`, and the types (`PloventFlags`,
   which `plovent types` fills in, `FlagKey`, `VariantOf`, `LiteralKey`).
 - `@plovent/vite/snapshot` — `pageSnapshot` and `snapshotOf`, a request's
-  snapshot for the site's own server, which `ploventRequest` and
+  view and snapshot for the site's own server, which `ploventRequest` and
   `@plovent/astro`'s middleware use.
 - `@plovent/vite/lint` — the lint plugin, `literal-flag-key`.
 - `@plovent/vite/tanstack-start` — `ploventRequest`, the request middleware
@@ -651,12 +673,16 @@ and dead clicks extensions in the client, with replay's recorder, and what
 does autocapture's, heatmaps' and dead clicks' work, each in a chunk of its
 own that nothing imports statically. The TanStack Start site runs
 `ploventRequest`, and its built Worker is started in workerd (wrangler's
-`unstable_startWorker`): a returning visitor's page comes with their flags,
-rendered with them by `useVariant`, a loader's `getVariant` and an
-`<Experiment>`, a first visit's as it is with the defaults, and each with
-its Ray ID. `src/react.test.ts` renders an experiment on the server and
-hydrates it in jsdom with no mismatch, whatever the browser's flags say by
-then, and checks its exposure; `src/flag-types.test.ts` type-checks a site
+`unstable_startWorker`), deciding its flags from the test deployment's local
+feed: a returning visitor's page comes with their flags in its head,
+rendered from its view by `useVariant`, a loader's `getVariant` and an
+`<Experiment>`, and is kept by its variants and served to the next visitor
+with their own head and nothing of the first's, a visitor carrying only
+analytics cookies too; a first visit's as it is with the defaults, and each
+with its Ray ID. `src/react.test.ts` renders an experiment on the server
+from a view and hydrates it in jsdom with no mismatch, a page kept for one
+visitor and hydrated by the next included, and checks that the exposure is
+the visitor's own decision, their head's; `src/flag-types.test.ts` type-checks a site
 against `plovent types`' file. The sites build against
 `@plovent/browser`'s `dist/`, rebuilt first whenever its source is newer.
 

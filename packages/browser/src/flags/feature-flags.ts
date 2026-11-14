@@ -81,6 +81,34 @@ export const isEnabledValue = (value: FlagValue | undefined): boolean =>
 const reportKey = (value: FlagValue | undefined): string =>
 	typeof value === "object" && value !== null ? JSON.stringify(value) : String(value);
 
+/** The day an exposure is counted in: the UTC date, `YYYY-MM-DD`. */
+const reportDay = (at: number): string => new Date(at).toISOString().slice(0, 10);
+
+/**
+ * One exposure as kept in `$flag_call_reported`: `<day>|<feed version>|<value>`,
+ * the feed version empty where the report names none. A value kept before
+ * these were dated is no day's, and so counted again.
+ */
+const reportEntry = (day: string, feedVersion: string | undefined, value: string): string =>
+	`${day}|${(feedVersion ?? "").replace(/\|/gu, "")}|${value}`;
+
+/** A kept exposure's day, feed version and value; undefined for one kept before they were dated. */
+const readEntry = (
+	entry: string,
+): { day: string; feedVersion: string; value: string } | undefined => {
+	const match = /^(\d{4}-\d{2}-\d{2})\|([^|]*)\|/u.exec(entry);
+	return match
+		? {
+				day: match[1] as string,
+				feedVersion: match[2] as string,
+				value: entry.slice(match[0].length),
+			}
+		: undefined;
+};
+
+/** The property an exposure names the flags feed that decided it by. */
+export const FEED_VERSION_PROPERTY = "$feature_flag_feed_version";
+
 /**
  * A flag call's `$feature_flag_response`: a boolean or a non-empty string,
  * all the Rules v2 contract's first event release lets it be. Any other
@@ -715,8 +743,41 @@ export class FeatureFlagsCore implements FlagsHost {
 		const result = flagExists
 			? resultOf(key, flagDetails ?? { key, value: flagValue ?? null })
 			: undefined;
-		const flagReportValue = reportKey(flagValue);
-		let flagCallReported: Record<string, string[]> = this.read(FLAG_CALL_REPORTED) || {};
+		// posthog-js's `send_event` is taken as `sendEvent`, which holds where both are given.
+		const send = (options.sendEvent ?? options.send_event) !== false;
+		if (this._claimReport(key, flagValue, undefined, send)) {
+			this._captureFeatureFlagCalled(key, flagValue, flagDetails);
+		}
+		return result;
+	}
+
+	/**
+	 * Whether an exposure of `key` at `value` is still to be reported, kept
+	 * as reported where it is (`claim`): once a visitor, flag and value a
+	 * day, and per feed version where the report names one (a page rendered
+	 * by its server from the deployment's local feed, `reportShown`); a read
+	 * through these flags names none, and is counted with whatever was
+	 * reported of the value that day, and the other way round, so the two
+	 * never count one exposure twice. A day's are kept, the days before
+	 * dropped; with `deduplicateCallsPerSession`, a session's.
+	 */
+	private _claimReport(
+		key: string,
+		value: FlagValue | undefined,
+		feedVersion: string | undefined,
+		claim: boolean,
+	): boolean {
+		const day = reportDay(Date.now());
+		const reported = this.read(FLAG_CALL_REPORTED);
+		let flagCallReported: Record<string, string[]> = {};
+		let changed = false;
+		for (const [flag, entries] of Object.entries(reported ?? {})) {
+			const kept = Array.isArray(entries)
+				? entries.filter((entry) => readEntry(entry)?.day === day)
+				: [];
+			if (kept.length !== (Array.isArray(entries) ? entries.length : -1)) changed = true;
+			if (kept.length > 0) flagCallReported[flag] = kept;
+		}
 
 		let sessionIdToPersist: string | undefined;
 		// When session-scoped dedup is enabled, reset the reported flags whenever the session changes.
@@ -724,28 +785,66 @@ export class FeatureFlagsCore implements FlagsHost {
 			const currentSessionId = this._client?.session.sessionId;
 			if (currentSessionId && currentSessionId !== this.read(FLAG_CALL_REPORTED_SESSION_ID)) {
 				flagCallReported = {};
+				changed = true;
 				sessionIdToPersist = currentSessionId;
 			}
 		}
 
-		// posthog-js's `send_event` is taken as `sendEvent`, which holds where both are given.
-		const seen = flagCallReported[key];
-		const report =
-			(options.sendEvent ?? options.send_event) !== false &&
-			!(Array.isArray(seen) && seen.includes(flagReportValue));
+		const valueKey = reportKey(value);
+		const seen = flagCallReported[key] ?? [];
+		const counted = seen.some((entry) => {
+			const read = readEntry(entry);
+			return (
+				read !== undefined &&
+				read.value === valueKey &&
+				(read.feedVersion === "" || !feedVersion || read.feedVersion === feedVersion)
+			);
+		});
+		const report = claim && !counted;
 		if (report) {
-			flagCallReported[key] = Array.isArray(seen) ? [...seen, flagReportValue] : [flagReportValue];
+			flagCallReported[key] = [...seen, reportEntry(day, feedVersion, valueKey)];
+			changed = true;
 		}
-		if (report || sessionIdToPersist) {
+		if (changed || sessionIdToPersist) {
 			this.write({
 				[FLAG_CALL_REPORTED]: flagCallReported,
 				...(sessionIdToPersist ? { [FLAG_CALL_REPORTED_SESSION_ID]: sessionIdToPersist } : {}),
 			});
 		}
-		if (report) {
-			this._captureFeatureFlagCalled(key, flagValue, flagDetails);
+		return report;
+	}
+
+	/**
+	 * A variant the page was rendered with on its server reported as shown:
+	 * `$feature_flag_called` from `record`, the decision the page's snapshot
+	 * holds, with `properties` added (the snapshot's own, and the feed's
+	 * version, `$feature_flag_feed_version`). Counted with the reads' own
+	 * reports (`_claimReport`): once a visitor, flag, value and feed version a
+	 * day. Whether it was reported.
+	 */
+	reportShown(key: string, record: FlagRecord, properties: Properties = {}): boolean {
+		// A flag a preview link shows is no one's exposure: no one was split.
+		if (this._preview()?.[key] || record.reason?.code === "preview") return false;
+		const feedVersion = properties[FEED_VERSION_PROPERTY];
+		if (
+			!this._claimReport(
+				key,
+				record.value,
+				typeof feedVersion === "string" && feedVersion !== "" ? feedVersion : undefined,
+				true,
+			)
+		) {
+			return false;
 		}
-		return result;
+		try {
+			this._client?.capture("$feature_flag_called", {
+				...reportFlagCall(key, record),
+				...properties,
+			});
+		} catch (error) {
+			this._logger?.error("Failed to capture feature flag call", error);
+		}
+		return true;
 	}
 
 	/** `$feature_flag_called`: the flag, its value, and what decided it, as the contract has them. */

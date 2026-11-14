@@ -189,6 +189,47 @@ export function pagesOf(feed: LocalFeed, flagKeys?: readonly string[]): number {
 	return pages;
 }
 
+/** A variant a page shows, as anyone shown it is: its key, and the value its experiment gives it. */
+export interface ShownVariant {
+	readonly variant: string;
+	readonly value: unknown;
+}
+
+/**
+ * The experiments a page shows, as anyone shown its variants is shown them:
+ * each running experiment among `flagKeys` (every one in the feed where none
+ * are named) that `pagesOf` counts, at the variant `variants` names, else at
+ * its control, with the value its rule gives that variant. A function of the
+ * page's variants and the feed alone, never of the visitor: a control, a
+ * rollout's miss, a holdout and a flag left to the browser are each shown
+ * the control's page, as its cache key (`variantVector`) has them.
+ */
+export function shownExperiments(
+	feed: LocalFeed,
+	variants: Readonly<Record<string, string>>,
+	flagKeys?: readonly string[],
+): Record<string, ShownVariant> {
+	const named = flagKeys ? new Set(flagKeys) : undefined;
+	const shown: Record<string, ShownVariant> = {};
+	for (const flag of feed.flags) {
+		if (!flag.active || (named && !named.has(flag.key))) continue;
+		const rules = experimentRules(flag);
+		const running = rules.filter((rule) => !rule.paused);
+		const keys = new Set(running.flatMap((rule) => rule.variants.map((variant) => variant.key)));
+		const first = running[0];
+		if (keys.size <= 1 || !first) continue;
+		const variant = Object.hasOwn(variants, flag.key)
+			? variants[flag.key]
+			: controlOf(feed, flag.key, first.experiment_id);
+		if (variant === undefined) continue;
+		const arm = [...running, ...rules]
+			.flatMap((rule) => rule.variants)
+			.find((candidate) => candidate.key === variant);
+		if (arm) shown[flag.key] = { variant, value: arm.value };
+	}
+	return shown;
+}
+
 /**
  * The visitor's flags from the feed, as their browser's `/flags` would be
  * answered: the same request the site's server would have sent

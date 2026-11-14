@@ -21,8 +21,10 @@ The first release.
   error tracking (`./errors`), feature flags from `/flags` v3 with `fetchFlags` for a server
   rendering the page (`./flags`; a bootstrap its server marks `partial`, and one for a visitor
   in groups, has `/flags` asked behind it as the page starts, its answer laid over; and
-  `reportFlagCall`, a read's `$feature_flag_called` properties of a flag's record, for a page
-  reporting what its server rendered), and `flags`
+  `reportFlagCall`, a read's `$feature_flag_called` properties of a flag's record, and
+  `reportShown`, a page's report of the variant its server rendered, with the feed that decided
+  it, counted with the reads' own reports: each exposure once a visitor, flag, value and feed
+  version a day), and `flags`
   from `./on-demand`, whose requests and refresh
   load only once a page must ask, for a site whose server writes every visitor's flags,
   session replay with rrweb's recorder (`./replay`),

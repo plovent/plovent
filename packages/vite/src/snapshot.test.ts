@@ -132,4 +132,27 @@ describe("pageSnapshot", () => {
 			distinctId: "visitor-7",
 		});
 	});
+
+	it("is the view `handle` gives, read without its snapshot; else the view of the snapshot had here", async () => {
+		const { fetch } = deployment();
+		const read: string[] = [];
+		const page = {
+			snapshot: async () => {
+				read.push("snapshot");
+				return { distinctId: "from-the-head" };
+			},
+			view: async () => {
+				read.push("view");
+				return { experiments: { "hero-test": { variant: "bold", value: "bold" } } };
+			},
+		};
+		expect(await pageSnapshot(page, returning(), options(fetch)).view()).toEqual({
+			experiments: { "hero-test": { variant: "bold", value: "bold" } },
+		});
+		expect(read).toEqual(["view"]);
+		// Had here: the experiments that split the visitor, and no one.
+		const had = await pageSnapshot(undefined, returning(), options(fetch)).view();
+		expect(had).toEqual({ experiments: { "hero-test": { variant: "bold", value: "bold" } } });
+		expect(JSON.stringify(had)).not.toContain("visitor-7");
+	});
 });

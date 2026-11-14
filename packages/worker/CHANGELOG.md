@@ -35,11 +35,15 @@ The first release.
   on the first page; strict countries are held in every control.
 - **A page renders with its variants, and is kept by them:** flags decided from the local feed
   are decided before the handler is called, and `handle` gives it them (`PageContext`: the
-  experiments shown other than their control, their vector, the page's snapshot). A page
-  showing a variant that the handler lets a shared cache keep, rendered from its variants alone
-  (never where the handler read the visitor's own snapshot, before returning or as it streamed),
-  under no nonce, for a request carrying no credentials and no cookie but Plovent's and
-  Cloudflare's own, is kept in the location's cache under its variants and deploy (the release,
+  experiments shown other than their control, their vector, the page's view, anyone's shown its
+  variants, every running experiment at its variant or control, and the visitor's own snapshot,
+  its head's, which names the feed that decided it, `feedVersion`). A page showing a variant
+  that the handler lets a shared cache keep, rendered from its variants or view alone (never
+  where the handler read the visitor's own snapshot, before returning or as it streamed), under
+  no nonce, for a request carrying no credentials and no cookie of the site's own (Plovent's,
+  Cloudflare's and the well-known analytics and ad cookies, `ANALYTICS_COOKIES`, are not;
+  `bootstrap.variantCacheCookies` passes over more, or names the only ones the handler reads),
+  is kept in the location's cache under its variants and deploy (the release,
   its commit and the build's own id, `buildId`), its query without the ad click ids, and served
   to the next such visitor shown the same without the handler, their own head and cookie added
   on the way out; the control's page is the handler's, as it was. Past 16 pages besides the control's a route could make, none is kept,

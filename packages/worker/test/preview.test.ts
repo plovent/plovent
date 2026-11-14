@@ -340,6 +340,50 @@ describe("a preview link", () => {
 		expect(bootstrapOf(await shown.text())?.preview?.hero?.value).toBe("control-value");
 	});
 
+	it("lays its variant over the page's view, a draft's and a control's too, the rest as they are", async () => {
+		const { options, project } = await deployment("pv-view", [
+			experiment(1, "hero", "control", { active: false, arms: ["control", "bold", "calm"] }),
+			experiment(2, "banner", "bold"),
+		]);
+		const viewed: unknown[] = [];
+		const handler = async (context: PageContext) => {
+			viewed.push(await context.view());
+			return new Response("<!doctype html><html><head></head><body></body></html>", {
+				headers: { "content-type": "text/html" },
+			});
+		};
+		for (const variant of ["calm", "control"]) {
+			const token = await mintPreview(KEY, {
+				project,
+				flag: "hero",
+				variant,
+				expiresAt: Date.now() + HOUR,
+			});
+			await (
+				await open(linkTo("/", token), handler, options, { cookie: visitor("ada") })
+			).page.text();
+		}
+		expect(viewed).toEqual([
+			{
+				experiments: {
+					banner: { variant: "bold", value: "bold-value" },
+					hero: { variant: "calm", value: "calm-value" },
+				},
+			},
+			{
+				experiments: {
+					banner: { variant: "bold", value: "bold-value" },
+					hero: { variant: "control", value: "control-value" },
+				},
+			},
+		]);
+		// Without a link, the draft is none of the view's.
+		await (await handle(at("/", visitor("ada")), handler, options)).text();
+		expect(viewed[2]).toEqual({
+			experiments: { banner: { variant: "bold", value: "bold-value" } },
+		});
+	});
+
 	it("waits for the feed on a cold isolate, where a visitor's page would not", async () => {
 		const { options, project, feedAsked } = await deployment(
 			"pv-cold",

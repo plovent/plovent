@@ -1,10 +1,10 @@
 /**
- * Variants in React, from one snapshot: a page rendered on the server with
- * an experiment hydrates in the browser with no mismatch, whatever the
- * browser's own flags say by then, and reports the visitor's exposure once
- * it is mounted (or seen, with `visible`); a flag the snapshot has no value
- * for shows its default and reports nothing; a new snapshot, at a
- * navigation, is what changes a variant.
+ * Variants in React, from a page's view: a page rendered on the server with
+ * an experiment hydrates in the browser with no mismatch, a page kept for
+ * one visitor and served to the next included, and reports the visitor's
+ * own decision, their head's, once it is mounted (or seen, with `visible`);
+ * a flag the view has no value for shows its default and reports nothing;
+ * a new view, at a navigation, is what changes a variant.
  *
  * In jsdom, made the test's globals here rather than by `@vitest-environment
  * jsdom`, which transforms modules as a browser's and so cannot leave the
@@ -18,7 +18,12 @@ import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { populateGlobal } from "vitest/runtime";
 import { Experiment, PloventProvider, ploventContext, useVariant } from "./react.ts";
-import { type ExposureClient, forgetExposures } from "./variants.ts";
+import {
+	type ExposureClient,
+	forgetExposures,
+	type PloventSource,
+	type PloventView,
+} from "./variants.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
 	url: "https://site.example/",
@@ -36,7 +41,8 @@ interface Element {
 	remove(): void;
 }
 const document = dom.window.document as { createElement(tag: string): Element; body: Element };
-const window = dom.window as { __PLOVENT_BOOTSTRAP__?: unknown };
+/** The page's globals, where its head leaves the visitor's snapshot: the test's, as jsdom's were copied onto it. */
+const window = globalThis as { __PLOVENT_BOOTSTRAP__?: unknown };
 /** React's container: an element, as its types name one. */
 const asContainer = (element: Element) => element as unknown as Parameters<typeof hydrateRoot>[0];
 // Loaded once there is a DOM, which React's client reads as it loads.
@@ -54,10 +60,15 @@ vi.mock("virtual:plovent/client", () => ({
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const record = (key: string, value: FlagRecord["value"], variantKey?: string): FlagRecord => ({
+const record = (
+	key: string,
+	value: FlagRecord["value"],
+	variantKey?: string,
+	code = variantKey ? "experiment_split" : "targeting_match",
+): FlagRecord => ({
 	key,
 	value,
-	reason: { code: variantKey ? "experiment_split" : "targeting_match", condition_index: 0 },
+	reason: { code, condition_index: 0 },
 	metadata: {
 		id: 1,
 		version: 1,
@@ -66,38 +77,60 @@ const record = (key: string, value: FlagRecord["value"], variantKey?: string): F
 	},
 });
 
+/** A visitor's snapshot, as the Worker writes it into their head. */
 const snapshotOf = (...records: FlagRecord[]): FlagsBootstrap => ({
 	distinctId: "visitor-1",
+	feedVersion: "local-feed-1",
 	response: {
 		flags: Object.fromEntries(records.map((one) => [one.key, one])),
 		errorsWhileComputingFlags: false,
 	},
 });
 
-/** A client whose flags hold `held`, with what it reported. */
-function clientHolding(held: Record<string, FlagRecord["value"]>, loaded = true) {
-	const reported: string[] = [];
+/** A page's view: the experiments it shows, anyone's shown them. */
+const viewShowing = (shown: Record<string, string>): PloventView => ({
+	experiments: Object.fromEntries(
+		Object.entries(shown).map(([key, variant]) => [key, { variant, value: variant }]),
+	),
+});
+
+/** A client whose flags count what is reported as shown, with what it reported and captured. */
+function clientReporting() {
+	const shown: Array<{ key: string; record: FlagRecord; properties: Record<string, unknown> }> = [];
 	const captured: Array<Record<string, unknown> | undefined> = [];
 	const flags = {
-		hasLoadedFlags: loaded,
-		getFeatureFlag: (key: string, options?: { sendEvent?: boolean }) => {
-			if (options?.sendEvent !== false) reported.push(key);
-			return key in held ? { key, value: held[key] } : undefined;
+		hasLoadedFlags: true,
+		reportShown: (key: string, decided: FlagRecord, properties: Record<string, unknown> = {}) => {
+			shown.push({ key, record: decided, properties });
+			return true;
 		},
-		getAllFeatureFlags: () =>
-			Object.entries(held).map(([key, value]) => ({
-				key,
-				value,
-				reason: undefined,
-				metadata: undefined,
-			})),
-		onFeatureFlags: () => ({ dispose() {} }),
 	};
 	const client = {
 		capture: (_event: string, properties?: Record<string, unknown>) => captured.push(properties),
 		getExtension: (name: string) => (name === "featureFlags" ? flags : undefined),
 	} as unknown as ExposureClient;
-	return { client, reported, captured };
+	return { client, shown, captured, reported: () => shown.map((one) => one.key) };
+}
+
+/** A client whose flags hold `held`, as the browser's are at a navigation. */
+function clientHolding(held: Record<string, FlagRecord>, loaded = true) {
+	const flags = {
+		hasLoadedFlags: loaded,
+		getAllFeatureFlags: () =>
+			Object.values(held).map((one) => ({
+				key: one.key,
+				value: one.value,
+				reason: one.reason,
+				metadata: one.metadata,
+			})),
+		onFeatureFlags: () => ({ dispose() {} }),
+	};
+	return {
+		client: {
+			capture: () => {},
+			getExtension: (name: string) => (name === "featureFlags" ? flags : undefined),
+		} as unknown as ExposureClient,
+	};
 }
 
 function Hero(): ReactNode {
@@ -119,10 +152,10 @@ function Price(): ReactNode {
 	);
 }
 
-const app = (snapshot: FlagsBootstrap | null, client?: ExposureClient) =>
+const app = (source: PloventSource | null, client?: ExposureClient) =>
 	createElement(
 		PloventProvider,
-		{ bootstrap: snapshot, client },
+		{ bootstrap: source, client },
 		createElement("main", null, createElement(Hero), createElement(Price)),
 	);
 
@@ -148,6 +181,10 @@ async function serveAndHydrate(served: ReactNode, hydrated: ReactNode = served) 
 	return { html, parsed, problems };
 }
 
+/** What a page's view goes through between the server and the browser: JSON, dehydrated with it. */
+const dehydrated = (view: PloventView): PloventView =>
+	JSON.parse(JSON.stringify(view)) as PloventView;
+
 describe("PloventProvider, useVariant and Experiment", () => {
 	beforeEach(() => {
 		forgetExposures();
@@ -161,69 +198,123 @@ describe("PloventProvider, useVariant and Experiment", () => {
 		delete window.__PLOVENT_BOOTSTRAP__;
 	});
 
-	const snapshot = snapshotOf(
-		record("hero-test", "bold", "bold"),
-		record("pricing", { monthly: 9 }),
-	);
+	/** The page shown `hero-test`'s `bold` and `pricing`'s variant with a payload. */
+	const view: PloventView = {
+		experiments: {
+			"hero-test": { variant: "bold", value: "bold" },
+			pricing: { variant: "annual", value: { monthly: 9 } },
+		},
+	};
 
-	it("hydrates an experiment rendered on the server with no mismatch, and reports it once mounted", async () => {
-		// The browser's own flags have moved on since the page was rendered, and the page's
-		// head says something else again: neither is read, the snapshot alone is.
-		window.__PLOVENT_BOOTSTRAP__ = snapshotOf(record("hero-test", "control", "control"));
-		const { client, reported, captured } = clientHolding({ "hero-test": "bold" });
-		const { html, parsed, problems } = await serveAndHydrate(app(snapshot, client));
+	it("hydrates an experiment rendered on the server from the view with no mismatch, and reports the visitor's own decision once mounted", async () => {
+		// The visitor's own snapshot, in the page's head: what the exposure reports.
+		const own = record("hero-test", "bold", "bold");
+		window.__PLOVENT_BOOTSTRAP__ = snapshotOf(own, record("pricing", { monthly: 9 }, "annual"));
+		const { client, shown, captured } = clientReporting();
+		const { html, parsed, problems } = await serveAndHydrate(
+			app(view, client),
+			app(dehydrated(view), client),
+		);
 		expect(html).toContain("Ship faster");
-		expect(html).toContain("true {&quot;monthly&quot;:9}");
+		expect(html).toContain("annual {&quot;monthly&quot;:9}");
 		expect(problems).toEqual([]);
 		// Hydrated as it was served: nothing re-rendered.
 		expect(container.innerHTML).toBe(parsed);
-		// Reported through the browser's flags, which hold what was shown.
-		expect(reported).toEqual(["hero-test"]);
+		expect(shown).toEqual([
+			{
+				key: "hero-test",
+				record: own,
+				properties: {
+					$feature_flag_bootstrapped_response: "bold",
+					$used_bootstrap_value: true,
+					$feature_flag_feed_version: "local-feed-1",
+				},
+			},
+		]);
 		expect(captured).toEqual([]);
 	});
 
-	it("is a mismatch React reports where the browser hydrates with another snapshot, which this never does", async () => {
+	it("hydrates a page kept for one visitor and served to the next as it was rendered, and reports the next one's own decisions alone", async () => {
+		// Rendered for Ada, shown `bold` and the pricing experiment's control; the page kept by its
+		// variants (`hero-test:bold`), its view dehydrated with it.
+		const served = renderToString(app(viewShowing({ "hero-test": "bold", pricing: "control" })));
+		expect(served).toContain("Ship faster");
+		expect(served).toContain("control null");
+		// Served to Grace, shown the same variants: her head is her own. She was split to `bold`
+		// too, and missed the pricing experiment's rollout, so she is shown its control's page and
+		// is in no arm of it.
+		window.__PLOVENT_BOOTSTRAP__ = {
+			...snapshotOf(
+				record("hero-test", "bold", "bold"),
+				record("pricing", null, undefined, "rollout_miss"),
+			),
+			distinctId: "grace",
+			feedVersion: "local-feed-2",
+		};
+		container.innerHTML = served;
+		const parsed = container.innerHTML;
+		const { client, shown } = clientReporting();
+		const problems: unknown[] = [];
+		const errors = vi.spyOn(console, "error").mockImplementation((...args) => problems.push(args));
+		await act(async () => {
+			root = hydrateRoot(
+				asContainer(container),
+				app(dehydrated(viewShowing({ "hero-test": "bold", pricing: "control" })), client),
+				{ onRecoverableError: (error) => problems.push(error) },
+			);
+		});
+		await settle();
+		errors.mockRestore();
+		expect(problems).toEqual([]);
+		expect(container.innerHTML).toBe(parsed);
+		// Her exposure, from her own snapshot and its feed; none for the experiment she is in no arm of.
+		expect(shown).toEqual([
+			{
+				key: "hero-test",
+				record: record("hero-test", "bold", "bold"),
+				properties: {
+					$feature_flag_bootstrapped_response: "bold",
+					$used_bootstrap_value: true,
+					$feature_flag_feed_version: "local-feed-2",
+				},
+			},
+		]);
+	});
+
+	it("is a mismatch React reports where the browser hydrates with another view, which this never does", async () => {
 		const { problems } = await serveAndHydrate(
-			app(snapshot),
-			app(snapshotOf(record("hero-test", "control", "control"))),
+			app(view),
+			app(viewShowing({ "hero-test": "control" })),
 		);
 		expect(problems).not.toEqual([]);
 	});
 
-	it("reports what was shown where the browser's flags now say otherwise", async () => {
-		const { client, reported, captured } = clientHolding({ "hero-test": "control" });
-		const { problems } = await serveAndHydrate(app(snapshot, client));
+	it("reports nothing where the visitor's own snapshot decided another variant than the one shown", async () => {
+		window.__PLOVENT_BOOTSTRAP__ = snapshotOf(record("hero-test", "control", "control"));
+		const { client, reported, captured } = clientReporting();
+		const { problems } = await serveAndHydrate(app(view, client));
 		expect(problems).toEqual([]);
 		expect(container.textContent).toContain("Ship faster");
-		expect(reported).toEqual([]);
-		// Reported as the snapshot has it once the browser's own report of a flag is had.
-		await vi.waitFor(() =>
-			expect(captured).toMatchObject([
-				{
-					$feature_flag: "hero-test",
-					$feature_flag_variant: "bold",
-					$feature_flag_response: "bold",
-				},
-			]),
-		);
+		expect([...reported(), ...captured]).toEqual([]);
 	});
 
-	it("shows the default, the control's branch, and reports nothing, where the snapshot has no value", async () => {
-		const { client, reported, captured } = clientHolding({ "hero-test": "bold" });
+	it("shows the default, the control's branch, and reports nothing, where the view has no value", async () => {
+		window.__PLOVENT_BOOTSTRAP__ = snapshotOf(record("hero-test", "bold", "bold"));
+		const { client, reported } = clientReporting();
 		const { html, problems } = await serveAndHydrate(app(null, client));
 		expect(problems).toEqual([]);
 		expect(html).toContain("<h1>Ship</h1>");
 		expect(html).toContain("default null");
-		expect([...reported, ...captured]).toEqual([]);
+		expect(reported()).toEqual([]);
 	});
 
 	it("shows the default for a variant with no branch, and reports that variant, as it was decided", async () => {
-		const { client, reported, captured } = clientHolding({ "hero-test": "wild" });
-		await serveAndHydrate(app(snapshotOf(record("hero-test", "wild", "wild")), client));
+		window.__PLOVENT_BOOTSTRAP__ = snapshotOf(record("hero-test", "wild", "wild"));
+		const { client, reported } = clientReporting();
+		await serveAndHydrate(app(viewShowing({ "hero-test": "wild" }), client));
 		expect(container.textContent).toContain("Ship");
 		expect(container.textContent).not.toContain("faster");
-		expect(reported).toEqual(["hero-test"]);
-		expect(captured).toEqual([]);
+		expect(reported()).toEqual(["hero-test"]);
 	});
 
 	it("reports the control's visitors where only the test has a branch and the fallback is the control's", async () => {
@@ -234,31 +325,38 @@ describe("PloventProvider, useVariant and Experiment", () => {
 				variants: { test: createElement("p", null, "one page") },
 				fallback: createElement("p", null, "two pages"),
 			});
-		const landing = (snapshot: FlagsBootstrap | null, client: ExposureClient) =>
-			createElement(PloventProvider, { bootstrap: snapshot, client }, createElement(Landing));
-		const control = clientHolding({ checkout: "control" });
-		await serveAndHydrate(
-			landing(snapshotOf(record("checkout", "control", "control")), control.client),
-		);
+		const landing = (source: PloventSource | null, client: ExposureClient) =>
+			createElement(PloventProvider, { bootstrap: source, client }, createElement(Landing));
+		window.__PLOVENT_BOOTSTRAP__ = snapshotOf(record("checkout", "control", "control"));
+		const control = clientReporting();
+		await serveAndHydrate(landing(viewShowing({ checkout: "control" }), control.client));
 		expect(container.textContent).toBe("two pages");
-		expect(control.reported).toEqual(["checkout"]);
+		expect(control.reported()).toEqual(["checkout"]);
 		await act(async () => root?.unmount());
 		root = undefined;
 		forgetExposures();
 		// With no value, the fallback is the page's default and no one's exposure.
-		const none = clientHolding({});
+		const none = clientReporting();
 		container.innerHTML = "";
 		await serveAndHydrate(landing(null, none.client));
 		expect(container.textContent).toBe("two pages");
-		expect([...none.reported, ...none.captured]).toEqual([]);
+		expect(none.reported()).toEqual([]);
 	});
 
-	it("changes a variant only with a new snapshot, as a navigation gives", async () => {
-		const { client } = clientHolding({});
-		await serveAndHydrate(app(snapshot, client));
+	it("renders a snapshot handed to it as it is, and reports its own records", async () => {
+		const own = record("hero-test", "bold", "bold");
+		const { client, shown } = clientReporting();
+		await serveAndHydrate(app(snapshotOf(own), client));
+		expect(container.textContent).toContain("Ship faster");
+		expect(shown.map((one) => [one.key, one.record])).toEqual([["hero-test", own]]);
+	});
+
+	it("changes a variant only with a new view, as a navigation gives", async () => {
+		const { client } = clientReporting();
+		await serveAndHydrate(app(view, client));
 		expect(container.textContent).toContain("Ship faster");
 		await act(async () => {
-			root?.render(app(snapshotOf(record("hero-test", "control", "control")), client));
+			root?.render(app(viewShowing({ "hero-test": "control" }), client));
 		});
 		expect(container.querySelector("h1")?.textContent).toBe("Ship");
 	});
@@ -281,10 +379,11 @@ describe("PloventProvider, useVariant and Experiment", () => {
 				disconnect() {}
 			},
 		);
-		const { client, reported } = clientHolding({ "hero-test": "bold" });
+		window.__PLOVENT_BOOTSTRAP__ = snapshotOf(record("hero-test", "bold", "bold"));
+		const { client, reported } = clientReporting();
 		const below = createElement(
 			PloventProvider,
-			{ bootstrap: snapshot, client },
+			{ bootstrap: view, client },
 			createElement(Experiment<"hero-test">, {
 				flag: "hero-test",
 				visible: true,
@@ -299,13 +398,13 @@ describe("PloventProvider, useVariant and Experiment", () => {
 		await vi.waitFor(() => expect(watched).toHaveLength(1));
 		const target = watched[0]?.targets[0] as Element | undefined;
 		expect(target?.tagName).toBe("H1");
-		expect(reported).toEqual([]);
+		expect(reported()).toEqual([]);
 		watched[0]?.seen([{ isIntersecting: false }]);
 		await settle();
-		expect(reported).toEqual([]);
+		expect(reported()).toEqual([]);
 		watched[0]?.seen([{ isIntersecting: true }]);
 		await settle();
-		expect(reported).toEqual(["hero-test"]);
+		expect(reported()).toEqual(["hero-test"]);
 		vi.unstubAllGlobals();
 	});
 });
@@ -315,28 +414,65 @@ describe("ploventContext", () => {
 		page.plovent = undefined;
 	});
 
-	it("on the server, is the request's snapshot's flags, which its middleware put in the context, and not who the visitor is", async () => {
-		const snapshot = {
-			...snapshotOf(record("hero-test", "bold", "bold")),
-			isIdentified: true,
-			partial: true,
-			consent: { required: false, country: "FR" },
-		};
+	const snapshot = {
+		...snapshotOf(record("hero-test", "bold", "bold"), record("beta-banner", true)),
+		isIdentified: true,
+		partial: true,
+		consent: { required: false, country: "FR" },
+	};
+	/** The request's context, as `ploventRequest` gives it: the Worker's view and the visitor's snapshot. */
+	const serverContext = () => {
 		const asked = vi.fn(async () => snapshot);
-		const { plovent } = await ploventContext({ serverContext: { plovent: { snapshot: asked } } });
-		expect(plovent).toEqual({ response: snapshot.response, partial: true });
-		expect(JSON.stringify(plovent)).not.toContain("visitor-1");
+		const viewed = vi.fn(async () => ({
+			experiments: { "hero-test": { variant: "bold", value: "bold" } },
+		}));
+		return { asked, viewed, context: { plovent: { snapshot: asked, view: viewed } } };
+	};
+
+	it("on the server, is the page's view, never the visitor's snapshot, and nothing of who they are", async () => {
+		const { asked, viewed, context } = serverContext();
+		const { plovent } = await ploventContext({ serverContext: context });
+		expect(plovent).toEqual({ experiments: { "hero-test": { variant: "bold", value: "bold" } } });
+		const written = JSON.stringify(plovent);
+		for (const theirs of ["visitor-1", "FR", "local-feed-1", "beta-banner", "experiment_split"]) {
+			expect(written).not.toContain(theirs);
+		}
+		expect(viewed).toHaveBeenCalledOnce();
+		// Not read: the page may be kept for the next visitor shown its variants.
+		expect(asked).not.toHaveBeenCalled();
+	});
+
+	it("on the server, reads the visitor's snapshot for a flag that is no experiment's only where named", async () => {
+		const { asked, context } = serverContext();
+		const { plovent } = await ploventContext(
+			{ serverContext: context },
+			{ flags: ["beta-banner"] },
+		);
 		expect(asked).toHaveBeenCalledOnce();
+		expect(plovent).toEqual({
+			experiments: { "hero-test": { variant: "bold", value: "bold" } },
+			flags: { "beta-banner": { value: true } },
+		});
+		expect(JSON.stringify(plovent)).not.toContain("visitor-1");
 	});
 
-	it("at a navigation, is the browser's flags as they are now", async () => {
-		page.plovent = Promise.resolve(clientHolding({ "hero-test": "control" }).client);
+	it("at a navigation, is the browser's flags as they are now, as a view of the experiments", async () => {
+		const held = {
+			"hero-test": record("hero-test", "control", "control"),
+			"beta-banner": record("beta-banner", true),
+		};
+		page.plovent = Promise.resolve(clientHolding(held).client);
 		const { plovent } = await ploventContext({});
-		expect(plovent?.response?.flags["hero-test"]?.value).toBe("control");
+		expect((plovent as PloventView).experiments).toEqual({
+			"hero-test": { variant: "control", value: "control" },
+		});
+		expect((plovent as PloventView).own?.response?.flags["hero-test"]?.value).toBe("control");
+		const named = await ploventContext({}, { flags: ["beta-banner"] });
+		expect((named.plovent as PloventView).flags).toEqual({ "beta-banner": { value: true } });
 	});
 
-	it("at a navigation before the browser's flags have loaded, is the snapshot shown", async () => {
-		const shown = snapshotOf(record("hero-test", "bold", "bold"));
+	it("at a navigation before the browser's flags have loaded, is what is shown", async () => {
+		const shown = viewShowing({ "hero-test": "bold" });
 		container = document.createElement("div");
 		let mounted: Root | undefined;
 		await act(async () => {

@@ -16,6 +16,8 @@ The first release.
   kilobyte in place of the client, prerendered pages among them, whose views the site's
   middleware records cookieless, or, for a static site, the deployment at the domain's `/_p`;
   `capture: "server"` puts no script in pages at all.
-- **Variants on the server:** `Astro.locals.plovent.variant(key)` and `snapshot()`, from the
-  request's snapshot, had only when a page asks; `<Exposure flag>` reports the visitor's
-  exposure in the browser where the page shows a variant.
+- **Variants on the server:** `Astro.locals.plovent.variant(key)` and `view()`, from the page's
+  view, anyone's shown its variants, so `@plovent/worker` may keep the page for the next such
+  visitor; `snapshot()`, the visitor's own, which makes the page theirs; each had only when a
+  page asks. `<Exposure flag>` renders from the view and reports the visitor's own decision,
+  their head's, in the browser where the page shows a variant.

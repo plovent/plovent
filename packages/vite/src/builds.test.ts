@@ -26,7 +26,13 @@ import {
 	runSnippet,
 	uploaded,
 } from "./tests/checks.ts";
-import { startDeployment, type TestDeployment } from "./tests/deployment.ts";
+import {
+	FEED_VARIANT,
+	FEED_VERSION,
+	FLAGS_TOKEN,
+	startDeployment,
+	type TestDeployment,
+} from "./tests/deployment.ts";
 import {
 	type BuildRun,
 	COMPATIBILITY_DATE,
@@ -69,6 +75,8 @@ function tanstackStartSite(plugin = "plovent()"): Record<string, string> {
 			main: "@tanstack/react-start/server-entry",
 			compatibility_date: COMPATIBILITY_DATE,
 			compatibility_flags: ["nodejs_compat"],
+			// The local flags feed's token: the Worker decides each page's flags itself.
+			vars: { PLOVENT_FLAGS_TOKEN: FLAGS_TOKEN },
 		}),
 		"vite.config.ts": `import { cloudflare } from "@cloudflare/vite-plugin";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
@@ -118,6 +126,8 @@ import { explode } from "../explode";
 
 export const Route = createFileRoute("/")({
 	loader: (ctx) => ({ loaded: String(getVariant(ctx, "new-checkout").variant ?? "default") }),
+	// Anyone's shown its variants: a shared cache may keep it.
+	headers: () => ({ "cache-control": "public, s-maxage=60" }),
 	component: Home,
 });
 
@@ -130,7 +140,7 @@ function Home() {
 			<p id="loaded">{loaded}</p>
 			<Experiment
 				flag="new-checkout"
-				variants={{ "one-page-for-visitor-7": <p id="branch">one page</p> }}
+				variants={{ "${FEED_VARIANT}": <p id="branch">one page</p> }}
 				fallback={<p id="branch">two pages</p>}
 			/>
 			<p id="release">{release?.version}</p>
@@ -395,7 +405,7 @@ describe("a TanStack Start site on Cloudflare", () => {
 	});
 
 	it(
-		"serves a returning visitor's page with their flags, and names the Ray ID, from the built Worker",
+		"serves a returning visitor's page with their flags, keeps it by its variants for the next visitor with their own head, and names the Ray ID, from the built Worker",
 		async () => {
 			const config = join(dir, "dist", "server", "wrangler.json");
 			const { unstable_startWorker } = await import("wrangler");
@@ -406,33 +416,78 @@ describe("a TanStack Start site on Cloudflare", () => {
 			try {
 				await worker.ready;
 				// A returning visitor who said yes, as the browser library keeps the answer: their cookie is read.
-				const cookie = `${identityCookieName(PROJECT_TOKEN)}=${encodeURIComponent(
-					serializeIdentityCookie({ distinctId: "visitor-7", isIdentified: false }),
-				)}; __ph_opt_in_out_${PROJECT_TOKEN}=1`;
+				const cookieOf = (distinctId: string) =>
+					`${identityCookieName(PROJECT_TOKEN)}=${encodeURIComponent(
+						serializeIdentityCookie({ distinctId, isIdentified: false }),
+					)}; __ph_opt_in_out_${PROJECT_TOKEN}=1`;
 				// As Cloudflare serves it: a Ray ID on every request, so the bootstrap's body is wrapped again.
 				// A person's browser: an HTTP library's user agent is a bot's, shown every experiment's
 				// control and asked no flags for.
-				const page = await worker.fetch("http://localhost/", {
-					headers: {
-						accept: "text/html",
-						"user-agent": BROWSER,
-						cookie,
-						"cf-ray": "8d3f2c1b7a9e1234-LHR",
-					},
-				});
+				const visit = (distinctId: string, more: Record<string, string> = {}) =>
+					worker.fetch("http://localhost/", {
+						headers: {
+							accept: "text/html",
+							"user-agent": BROWSER,
+							cookie: cookieOf(distinctId),
+							"cf-ray": "8d3f2c1b7a9e1234-LHR",
+							...more,
+						},
+					});
+				// The local feed is had behind the first page, never waited for: the next decides by it.
+				await (await visit("warming-up")).text();
+				await new Promise((resolve) => setTimeout(resolve, 500));
+				const page = await visit("visitor-7");
 				const html = await page.text();
 				expect(page.status).toBe(200);
 				expect(html).toContain(
 					'<script>window.__PLOVENT_BOOTSTRAP__={"distinctId":"visitor-7","isIdentified":false,"response":{"flags":{"new-checkout"',
 				);
-				expect(html).toContain("one-page-for-visitor-7");
-				// Rendered on the server with the same flags, from the request's snapshot: by the hook,
-				// a loader and an experiment's branch, and dehydrated with the page for the browser.
-				expect(html).toContain('<p id="variant">one-page-for-visitor-7</p>');
-				expect(html).toContain('<p id="loaded">one-page-for-visitor-7</p>');
+				// The head names the feed that decided it, which the page's exposures carry.
+				expect(html).toContain(`"feedVersion":"${FEED_VERSION}"`);
+				// Rendered on the server from the page's view, by the hook, a loader and an experiment's
+				// branch, and dehydrated with the page for the browser.
+				expect(html).toContain(`<p id="variant">${FEED_VARIANT}</p>`);
+				expect(html).toContain(`<p id="loaded">${FEED_VARIANT}</p>`);
 				expect(html).toContain('<p id="branch">one page</p>');
-				expect(html.match(/one-page-for-visitor-7/gu)?.length).toBeGreaterThan(3);
 				expect(page.headers.get("server-timing")).toContain('cf-ray;desc="8d3f2c1b7a9e1234-LHR"');
+				expect(page.headers.get("server-timing")).toContain("variant miss");
+				// The visitor is named in their head alone: the page's own body is anyone's shown its variants.
+				const bodyOf = (text: string) => text.slice(text.indexOf("</head>"));
+				expect(bodyOf(html)).not.toContain("visitor-7");
+				expect(bodyOf(html)).not.toContain("experiment_split");
+				// The view, as TanStack Start dehydrates the root's context.
+				expect(bodyOf(html)).toMatch(
+					new RegExp(
+						`plovent:\\$R\\[\\d+\\]=\\{experiments:\\$R\\[\\d+\\]=\\{"new-checkout":\\$R\\[\\d+\\]=\\{variant:"${FEED_VARIANT}"`,
+						"u",
+					),
+				);
+				// Kept once whole, behind the response.
+				await new Promise((resolve) => setTimeout(resolve, 500));
+				// The next visitor shown the same variants: the kept page, without the handler, with their
+				// own head; nothing of the first visitor's.
+				const next = await visit("visitor-8");
+				const nextHtml = await next.text();
+				expect(next.status).toBe(200);
+				expect(next.headers.get("server-timing")).toContain("variant hit");
+				expect(next.headers.get("cache-control")).toContain("private");
+				expect(nextHtml).toContain(
+					'<script>window.__PLOVENT_BOOTSTRAP__={"distinctId":"visitor-8","isIdentified":false,',
+				);
+				expect(nextHtml).not.toContain("visitor-7");
+				expect(bodyOf(nextHtml)).toBe(bodyOf(html));
+				// A visitor carrying a paid click's analytics cookies is served it too; one carrying a
+				// session of the site's own is rendered for.
+				const paid = await visit("visitor-9", {
+					cookie: `${cookieOf("visitor-9")}; _ga=GA1.1.1; _fbp=fb.1.2.3`,
+				});
+				expect(paid.headers.get("server-timing")).toContain("variant hit");
+				expect(await paid.text()).toContain('"distinctId":"visitor-9"');
+				const session = await visit("visitor-10", {
+					cookie: `${cookieOf("visitor-10")}; session=s3cr3t`,
+				});
+				expect(session.headers.get("server-timing")).not.toContain("variant hit");
+				await session.text();
 				// a first visit is rendered as it is
 				const first = await worker.fetch("http://localhost/", { headers: { accept: "text/html" } });
 				const firstHtml = await first.text();

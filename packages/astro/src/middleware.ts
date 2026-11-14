@@ -10,12 +10,16 @@
  * in `Server-Timing`. Prerendered pages are left alone: they are built once,
  * for no one. It reads the build's configuration from `virtual:plovent/server`.
  *
- * The page gets the request's snapshot, the visitor's flags as the head has
- * them, as `Astro.locals.plovent`: `await Astro.locals.plovent.variant(key)`
- * for a flag's variant, `snapshot()` for the whole of it, to hand a React
- * island's `<PloventProvider>`. Had the first time a page asks, so a page
- * that reads no flag waits for nothing; none on a prerendered page, whose
- * flags give no variant.
+ * The page gets its flags as `Astro.locals.plovent`: `await
+ * Astro.locals.plovent.variant(key)` for an experiment's variant, from the
+ * page's view (`view()`), the experiments it shows, the same for anyone
+ * shown its variants and nothing of the visitor's, which a React island's
+ * `<PloventProvider>` takes as it is; so `@plovent/worker` may keep the
+ * page and serve it to the next visitor shown the same variants, their own
+ * head added. `snapshot()` is the visitor's own, their id and every flag,
+ * and a page that reads it is theirs, never kept. Had the first time a
+ * page asks, so a page that reads no flag waits for nothing; none on a
+ * prerendered page, whose flags give no variant.
  */
 
 import { pageSnapshot } from "@plovent/vite/snapshot";
@@ -24,6 +28,7 @@ import {
 	type LiteralKey,
 	type PloventRequestContext,
 	type PloventSnapshot,
+	type PloventView,
 	type VariantOf,
 	variantOf,
 	type VariantResult,
@@ -32,20 +37,38 @@ import { handle } from "@plovent/worker";
 import type { MiddlewareHandler } from "astro";
 import config from "virtual:plovent/server";
 
-/** `Astro.locals.plovent`: the request's snapshot, and a flag's variant in it. */
+/** `Astro.locals.plovent`: the page's view, an experiment's variant in it, and the visitor's own snapshot. */
 export interface PloventLocals {
-	/** The request's snapshot: what its head is written with. Null where there is none. */
+	/**
+	 * The page's view: the experiments it shows, the same for anyone shown its
+	 * variants, for a React island's `<PloventProvider>`. Null where there is none.
+	 */
+	view(): Promise<PloventView | null>;
+	/**
+	 * The visitor's snapshot: what their head is written with, their id and
+	 * every flag of theirs. A page that reads it is theirs, which
+	 * `@plovent/worker` keeps for no one else. Null where there is none.
+	 */
 	snapshot(): Promise<PloventSnapshot | null>;
-	/** A flag's variant and payload; no variant where the snapshot has no value for it. */
+	/**
+	 * An experiment's variant and payload, from the view: the visitor's
+	 * variant, or its control where they are shown its control's page; no
+	 * variant where the view has none (a flag that is no experiment's: read
+	 * `snapshot()` for one).
+	 */
 	variant<const K extends FlagKey>(key: K & LiteralKey<K>): Promise<VariantResult<VariantOf<K>>>;
 }
 
-/** `Astro.locals.plovent` over a request's snapshot, or over none. */
+/** `Astro.locals.plovent` over a request's context, or over none. */
 export function ploventLocals(source: PloventRequestContext | undefined): PloventLocals {
-	const snapshot = async () => (source ? ((await source.snapshot()) ?? null) : null);
+	const view = async (): Promise<PloventView | null> => {
+		const had = source ? await source.view() : undefined;
+		return had ? { experiments: had.experiments } : null;
+	};
 	return {
-		snapshot,
-		variant: async (key) => variantOf(await snapshot(), key),
+		view,
+		snapshot: async () => (source ? ((await source.snapshot()) ?? null) : null),
+		variant: async (key) => variantOf(await view(), key),
 	};
 }
 

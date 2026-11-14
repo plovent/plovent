@@ -22,6 +22,7 @@ import type {
 	FeatureFlagResult,
 	FeatureFlagsReloadResult,
 	FlagReadOptions,
+	FlagRecord,
 	FlagsBootstrap,
 	FlagsCallback,
 	FlagValue,
@@ -30,7 +31,7 @@ import type {
 } from "./types.ts";
 
 export { BOOTSTRAP_GLOBAL, bootstrapScript, fetchFlags, type FetchFlagsOptions } from "./fetch.ts";
-export { FeatureFlagError, reportFlagCall } from "./feature-flags.ts";
+export { FEED_VERSION_PROPERTY, FeatureFlagError, reportFlagCall } from "./feature-flags.ts";
 export type {
 	FeatureFlagResult,
 	FeatureFlagsReloadResult,
@@ -76,6 +77,13 @@ export interface FeatureFlags extends Extension {
 	isFeatureEnabled(key: string, options?: IsEnabledOptions): boolean | undefined;
 	/** A flag's payload, no exposure reported. */
 	getFeatureFlagPayload(key: string): JsonType | undefined;
+	/**
+	 * A flag's variant reported as shown, as the page's server rendered it
+	 * from `record` (its snapshot's): `$feature_flag_called` from the record,
+	 * with `properties` added, counted with the reads' own reports, once a
+	 * visitor, flag, value and feed version a day. Whether it was reported.
+	 */
+	reportShown(key: string, record: FlagRecord, properties?: Record<string, unknown>): boolean;
 	/** Every flag, no exposure reported. */
 	getAllFeatureFlags(): FeatureFlagResult[];
 	/** Refresh remotely and await its outcome. Calls during an active evaluation wait for a follow-up request. */
@@ -224,6 +232,8 @@ export const flags = (options: FlagsOptions = {}): FeatureFlags => {
 		isFeatureEnabled,
 		getFeatureFlagPayload: (key) =>
 			guarded("read", undefined, () => shared.getFeatureFlagPayload(key)),
+		reportShown: (key, record, properties) =>
+			guarded("report", false, () => shared.reportShown(key, record, properties)),
 		getAllFeatureFlags: () => guarded("read", [], () => shared.getAllFeatureFlags()),
 		reloadFeatureFlags: async () => {
 			if (disposed) return { status: "cancelled" };

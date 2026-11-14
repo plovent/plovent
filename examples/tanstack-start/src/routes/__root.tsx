@@ -9,7 +9,8 @@ export const Route = createRootRoute({
 			{ title: "Plovent example: TanStack Start" },
 		],
 	}),
-	// The visitor's flags as the server evaluated them for this request, dehydrated with the page.
+	// The page's view: the experiments it shows as the server decided them for this request,
+	// anyone's shown the same variants, dehydrated with the page.
 	beforeLoad: ploventContext,
 	component: Root,
 });

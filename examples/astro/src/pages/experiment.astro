@@ -1,6 +1,7 @@
 ---
-// Rendered on demand: Plovent's middleware gives the page the visitor's flags
-// as its head is written with them, so the variant needs no script to show.
+// Rendered on demand: Plovent's middleware gives the page its view, the
+// experiments it shows as decided for the request, so the variant needs no
+// script to show; anyone's shown the same variants, so the page may be kept.
 export const prerender = false;
 
 import Exposure from "@plovent/astro/components/Exposure.astro";
@@ -9,6 +10,9 @@ import Layout from "../layouts/Layout.astro";
 // An experiment's variant; none where the server had no flags for the visitor,
 // who then sees the control.
 const { variant } = await Astro.locals.plovent.variant("signup-cta-test");
+// Anyone's shown its variants: a shared cache may keep it, and Plovent's Worker
+// serves it to the next visitor shown the same, their own head added.
+Astro.response.headers.set("cache-control", "public, s-maxage=300");
 ---
 
 <Layout title="Plovent example: an experiment">

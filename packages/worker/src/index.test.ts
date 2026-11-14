@@ -436,11 +436,92 @@ describe("a page showing a variant, kept by its variants", () => {
 		for (const headers of [
 			{ cookie: `plovent_${token}=x; session=1` } as Record<string, string>,
 			{ cookie: "sid" },
-			{ cookie: "_ga=GA1.1.1" },
+			{ cookie: "_ga=GA1.1.1; session=1" },
 			{ authorization: "Bearer t" },
 		]) {
 			expect(carriesCredentials(asked(headers)), JSON.stringify(headers)).toBe(true);
 		}
+	});
+
+	it("passes over the well-known analytics and ad cookies a page's scripts set, and what the site says", () => {
+		const asked = (cookie: string) =>
+			new Request("https://site.example.com/", { headers: { cookie } });
+		// As a paid visitor's browser carries them: Google's, Meta's, Microsoft's, HubSpot's and the rest.
+		const analytics = [
+			"_ga=GA1.1.123.456",
+			"_ga_ABC123XYZ=GS1.1.1700000000.1.0.1700000000.0.0.0",
+			"_gid=GA1.2.789.012",
+			"_gat=1",
+			"_gat_UA-1-1=1",
+			"__utma=1.2.3.4.5.6",
+			"_dc_gtm_UA-1-1=1",
+			"_gcl_au=1.1.123.456",
+			"_gcl_aw=GCL.1700000000.Cj0KCQ",
+			"_fbp=fb.1.1700000000000.123",
+			"_fbc=fb.1.1700000000000.IwAR",
+			"_uetsid=abc",
+			"_uetvid=def",
+			"_clck=x|2|f|0|1",
+			"_clsk=y|1700000000000|1|1|z",
+			"_hjSessionUser_123=eyJ",
+			"_hjSession_123=eyJ",
+			"hubspotutk=0123456789abcdef",
+			"__hstc=1.2.3",
+			"__hssc=1.2.3",
+			"__hssrc=1",
+			"_ttp=abc",
+			"ttcsid=1700000000000.1.1700000000000",
+			"ttcsid_C123=1700000000000.1.1700000000000",
+			"_rdt_uuid=1700000000000.abc",
+			"_rdt_cid=abc",
+			"li_fat_id=abc",
+			"li_giant=abc",
+			"_pin_unauth=dWlk",
+			"_scid=abc",
+			"_scid_r=abc",
+			"_sctr=1|1700000000000",
+			"ajs_anonymous_id=abc",
+			"ajs_user_id=abc",
+			"mp_0123456789abcdef_mixpanel=%7B%7D",
+			"amp_a1b2c3=abc",
+			"AMP_a1b2c3d4e5=abc",
+			"AMP_MKTG_a1b2c3d4e5=abc",
+			"_hp2_id.123=%7B%7D",
+			"_hp2_ses_props.123=%7B%7D",
+			"_pk_id.1.1fff=abc",
+			"_pk_ses.1.1fff=1",
+		];
+		for (const cookie of analytics) expect(carriesCredentials(asked(cookie)), cookie).toBe(false);
+		expect(carriesCredentials(asked(analytics.join("; ")))).toBe(false);
+		// The site's own, and lookalikes of no analytics tool's, still count.
+		for (const cookie of [
+			"session=1",
+			"_gaming=1",
+			"li_at=1",
+			"mp_session=1",
+			"hub=1",
+			"amplitude=1",
+		]) {
+			expect(carriesCredentials(asked(`_ga=GA1.1.1; ${cookie}`)), cookie).toBe(true);
+		}
+		// What the site passes over besides, or the cookies its handler reads, those alone counting.
+		expect(carriesCredentials(asked("_ga=1; theme=dark"), { ignore: ["theme"] })).toBe(false);
+		expect(carriesCredentials(asked("ab_seen=1; ab_x=2"), { ignore: ["ab_*"] })).toBe(false);
+		expect(carriesCredentials(asked("ab_seen=1; theme=dark"), { ignore: ["ab_*"] })).toBe(true);
+		const reads = { reads: ["sid", "auth_*"] };
+		expect(carriesCredentials(asked("theme=dark; consent=yes; _fbp=1"), reads)).toBe(false);
+		expect(carriesCredentials(asked("theme=dark; sid=abc"), reads)).toBe(true);
+		expect(carriesCredentials(asked("auth_token=abc"), reads)).toBe(true);
+		// Plovent's own never count, nor do credentials ever pass.
+		expect(carriesCredentials(asked(`plovent_phc_x=1`), { reads: ["plovent_*"] })).toBe(false);
+		expect(
+			carriesCredentials(
+				new Request("https://site.example.com/", { headers: { authorization: "Bearer t" } }),
+				{
+					reads: ["sid"],
+				},
+			),
+		).toBe(true);
 	});
 });
 

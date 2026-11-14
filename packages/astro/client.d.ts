@@ -11,7 +11,7 @@
 
 declare namespace App {
 	interface Locals {
-		/** The request's snapshot, and a flag's variant in it: see `@plovent/astro/middleware`. */
+		/** The page's view, an experiment's variant in it, and the visitor's snapshot: see `@plovent/astro/middleware`. */
 		plovent: import("@plovent/astro/middleware").PloventLocals;
 	}
 }

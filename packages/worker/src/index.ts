@@ -160,6 +160,7 @@ import {
 	readLocalFeed,
 	requestPropertiesOf,
 	requiredFor,
+	shownExperiments,
 	strictlyHeld,
 } from "./local.ts";
 import {
@@ -322,6 +323,25 @@ export interface BootstrapOptions {
 	 * shown the same variants. Default on; `false` renders every such page.
 	 */
 	variantCache?: boolean | undefined;
+	/**
+	 * Which of a request's cookies the variant cache takes for the site's own
+	 * (`carriesCredentials`), a request carrying one being rendered for its
+	 * visitor alone. By default any cookie but Plovent's, Cloudflare's and
+	 * the well-known analytics and ad cookies a page's scripts set and no
+	 * server renders by (`ANALYTICS_COOKIES`: Google's, Meta's, Microsoft's,
+	 * HubSpot's and the rest). `ignore` adds names to those passed over;
+	 * `reads` names the cookies the site's handler does read, and then only
+	 * those count. A name ending in `*` is a prefix.
+	 */
+	variantCacheCookies?: VariantCacheCookies | undefined;
+}
+
+/** Which of a request's cookies the variant cache takes for the site's own: see `BootstrapOptions.variantCacheCookies`. */
+export interface VariantCacheCookies {
+	/** Cookies besides the well-known analytics ones that no page is rendered by. */
+	readonly ignore?: readonly string[] | undefined;
+	/** The only cookies the site's handler reads; given, every other is passed over. */
+	readonly reads?: readonly string[] | undefined;
 }
 
 /**
@@ -344,9 +364,17 @@ export interface PageContext {
 	 * undefined where nothing is. The visitor's own: their id and every flag
 	 * of theirs. A page whose handler reads it, at any time before the page
 	 * is whole, is never kept for anyone else; one rendered from `variants`
-	 * alone may be.
+	 * or `view()` alone may be.
 	 */
 	snapshot(): Promise<PageSnapshot | undefined>;
+	/**
+	 * What the page renders its experiments from, the same for anyone shown
+	 * its variants (`PageView`): nothing of the visitor's, so a page rendered
+	 * from it alone may be kept and served to the next such visitor, and the
+	 * framework dehydrates it for the browser to hydrate with. Undefined
+	 * where no flag was decided for the page.
+	 */
+	view(): Promise<PageView | undefined>;
 	/**
 	 * The experiments the page shows a variant of other than their control,
 	 * by flag key: the variant's key. Empty where every one is its control,
@@ -358,6 +386,29 @@ export interface PageContext {
 	 * Empty for the control's page, which is the handler's own, untouched.
 	 */
 	readonly vector: string;
+}
+
+/** A variant a page shows: its key, its value, and a Rules v1 flag's payload. */
+export interface PageVariant {
+	readonly variant: string;
+	readonly value: unknown;
+	readonly payload?: unknown;
+}
+
+/**
+ * A page's experiments, as anyone shown its variants is shown them: by flag
+ * key, the variant shown. Where its flags are decided here, every running
+ * experiment among `bootstrap.flagKeys` (every one in the feed where none
+ * are named), at the visitor's variant where it is one of `variants`, else
+ * at its control: a function of the page's variants and the feed alone,
+ * which is what the page is kept by. Where they were asked of `/flags`
+ * (the page is never kept), the experiments that split the visitor. No
+ * distinct id, no consent, no flag that is no experiment's, no reason, and
+ * nothing read of the request: the visitor's own is their snapshot, which
+ * their head is written with.
+ */
+export interface PageView {
+	readonly experiments: Readonly<Record<string, PageVariant>>;
 }
 
 export interface WorkerOptions {
@@ -1567,6 +1618,8 @@ function localFeedOf(
 	source: { readonly token?: string },
 ): {
 	readonly feed?: LocalFeed;
+	/** The feed's version: its ETag's opaque value, where the deployment gave one. */
+	readonly version?: string;
 	readonly state: "fresh" | "stale" | "cold" | "refused";
 	readonly ageMs?: number;
 } {
@@ -1619,12 +1672,20 @@ function localFeedOf(
 	if (!kept.value || now - kept.at >= LOCAL_FEED_TTL_MS + LOCAL_FEED_STALE_MS) {
 		return { state: "cold" };
 	}
+	const version = feedVersionOf(kept.etag);
 	return {
 		feed: kept.value,
+		...(version ? { version } : {}),
 		state: kept.freshUntil > now ? "fresh" : "stale",
 		ageMs: now - kept.at,
 	};
 }
+
+/** An ETag's opaque value, without its weak mark and quotes: `local-<hash>`, the feed's own. */
+const feedVersionOf = (etag: string | undefined): string | undefined => {
+	const value = etag?.trim().replace(/^W\//u, "").replace(/^"|"$/gu, "");
+	return value && /^[\x21-\x7e]{1,128}$/u.test(value) ? value : undefined;
+};
 
 /**
  * What a request says of the visitor's consent: their answer, from the
@@ -2049,6 +2110,8 @@ export type FlagsWay = "local" | "cold" | "asked" | "none" | "paused" | "bot" | 
 interface FlagsPlanned {
 	readonly way: FlagsWay;
 	readonly feed?: LocalFeed;
+	/** The feed's version (`localFeedOf`), which the page's snapshot names as `feedVersion`. */
+	readonly feedVersion?: string;
 	readonly ageMs?: number;
 }
 
@@ -2092,7 +2155,12 @@ async function localPlanned(
 	if (!kept.feed) return { way: "cold" };
 	const age = kept.ageMs === undefined ? {} : { ageMs: kept.ageMs };
 	return kept.feed.hasFeatureFlags
-		? { way: "local", feed: kept.feed, ...age }
+		? {
+				way: "local",
+				feed: kept.feed,
+				...(kept.version ? { feedVersion: kept.version } : {}),
+				...age,
+			}
 		: { way: "none", ...age };
 }
 
@@ -2176,6 +2244,7 @@ async function snapshotFor(
 				isIdentified: false,
 				response: answered.response as PageSnapshot["response"],
 				...(answered.unavailable > 0 ? { partial: true } : {}),
+				...(planned.feedVersion ? { feedVersion: planned.feedVersion } : {}),
 				...decided,
 			},
 			variants: answered.variants,
@@ -2208,6 +2277,8 @@ async function snapshotFor(
 				// group): the page says so, and its browser asks `/flags` behind these, laying its
 				// answer over.
 				...(answered.unavailable > 0 ? { partial: true } : {}),
+				// The feed that decided them, which the page's exposures name.
+				...(planned.feedVersion ? { feedVersion: planned.feedVersion } : {}),
 				...decided,
 			},
 			variants: answered.variants,
@@ -2496,6 +2567,54 @@ export function withinVectorCap(feed: LocalFeed, flagKeys?: readonly string[]): 
 	return false;
 }
 
+/**
+ * The page's view (`PageView`): decided here, the feed's running
+ * experiments at the page's variants or their control (`shownExperiments`);
+ * asked of `/flags`, the experiments that split the visitor, whose page is
+ * never kept. Undefined where no flag was decided.
+ */
+async function viewOf(
+	decision: Promise<PageDecided> | undefined,
+	planned: FlagsPlanned | undefined,
+	way: string,
+	variants: Readonly<Record<string, string>>,
+	flagKeys: readonly string[] | undefined,
+): Promise<PageView | undefined> {
+	if (!decision) return undefined;
+	if (way === "local" && planned?.feed) {
+		const shown = shownExperiments(planned.feed, variants, flagKeys);
+		return { experiments: shown };
+	}
+	const records = (await decision).snapshot?.response?.flags;
+	if (!records) return undefined;
+	const experiments: Record<string, PageVariant> = {};
+	for (const [key, record] of Object.entries(records)) {
+		const variant = record.metadata?.variant_key;
+		if (record.failed || typeof variant !== "string" || variant === "") continue;
+		const payload = record.metadata?.payload;
+		experiments[key] = {
+			variant,
+			value: record.value,
+			...(payload === undefined || payload === null ? {} : { payload }),
+		};
+	}
+	return { experiments };
+}
+
+/**
+ * A view with a preview link's variant laid over, its control's too: a draft
+ * experiment's flag is no running experiment's, which the view has, and a
+ * preview's page is never kept, so the visitor's link may name it.
+ */
+function withPreview(view: PageView | undefined, preview: Previewed): PageView {
+	return {
+		experiments: {
+			...view?.experiments,
+			[preview.flag]: { variant: preview.variant, value: preview.record.value },
+		},
+	};
+}
+
 /** A page showing a variant, as the location's cache keeps it. */
 interface VariantCache {
 	match(): Promise<Response | undefined>;
@@ -2515,18 +2634,104 @@ const NOT_THE_SITES_COOKIE =
 	/^(?:plovent_.+|__ph_opt_in_out_.+|ph_.+_posthog|__cf_bm|_cfuvid|cf_clearance|__cflb)$/u;
 
 /**
- * Whether a request carries what the site's own handler may render one
- * visitor's page by: `Authorization`, or any cookie but Plovent's and
- * Cloudflare's own (`NOT_THE_SITES_COOKIE`), as a session's. Such a request
- * is neither given a kept page nor has its page kept, as a shared cache in
- * front of a site passes a request with a cookie or credentials by
- * (Varnish's built-in rule).
+ * The well-known analytics and ad cookies a page's own scripts set, each to
+ * count or attribute its visitor in the browser, and no server renders a
+ * page by: passed over by the variant cache by default, so the visitors of
+ * a paid landing page, nearly all of whom carry some, are still served its
+ * kept page. A name ending in `*` is a prefix. Google Analytics' (`_ga`,
+ * `_ga_<stream>`, `_gid`, `_gat*`, Universal Analytics' `__utm*`), Google
+ * Tag Manager's (`_dc_gtm_*`) and Google Ads' conversion linker
+ * (`_gcl_*`); Meta's pixel (`_fbp`, and `_fbc`, the click's id it keeps);
+ * Microsoft's UET (`_uet*`) and Clarity (`_clck`, `_clsk`); Hotjar's
+ * (`_hj*`); HubSpot's tracking code (`hubspotutk`, `__hs*`); TikTok's pixel
+ * (`_ttp`, `ttcsid*`); Reddit's (`_rdt_uuid`, `_rdt_cid`); LinkedIn's
+ * Insight Tag (`li_fat_id`, `li_giant`); Pinterest's (`_pin_unauth`);
+ * Snap's (`_scid*`, `_sctr`); Segment's (`ajs_*`); Mixpanel's
+ * (`mp_<token>_mixpanel`); Amplitude's (`amp_*`, `AMP_*`); Heap's
+ * (`_hp2_*`); and Matomo's (`_pk_*`).
  */
-export function carriesCredentials(request: Request): boolean {
+export const ANALYTICS_COOKIES: readonly string[] = [
+	"_ga",
+	"_ga_*",
+	"_gid",
+	"_gat*",
+	"__utm*",
+	"_dc_gtm_*",
+	"_gcl_*",
+	"_fbp",
+	"_fbc",
+	"_uet*",
+	"_clck",
+	"_clsk",
+	"_hj*",
+	"hubspotutk",
+	"__hs*",
+	"_ttp",
+	"ttcsid*",
+	"_rdt_uuid",
+	"_rdt_cid",
+	"li_fat_id",
+	"li_giant",
+	"_pin_unauth",
+	"_scid*",
+	"_sctr",
+	"ajs_*",
+	"mp_*_mixpanel",
+	"amp_*",
+	"AMP_*",
+	"_hp2_*",
+	"_pk_*",
+];
+
+/** Cookie names as one pattern: each exact, but where a `*` stands for anything. */
+function cookieNames(names: readonly string[]): RegExp {
+	const patterns = names
+		.filter((name) => name !== "")
+		.map((name) =>
+			name
+				.split("*")
+				.map((part) => part.replace(/[.+?^${}()|[\]\\]/gu, "\\$&"))
+				.join(".*"),
+		);
+	return patterns.length === 0 ? /(?!)/u : new RegExp(`^(?:${patterns.join("|")})$`, "u");
+}
+
+const ANALYTICS_COOKIE = cookieNames(ANALYTICS_COOKIES);
+
+/** The patterns a site's own `variantCacheCookies` make, kept per list given. */
+const siteCookiePatterns = new WeakMap<VariantCacheCookies, { ignore: RegExp; reads?: RegExp }>();
+
+function patternsOf(cookies: VariantCacheCookies): { ignore: RegExp; reads?: RegExp } {
+	let made = siteCookiePatterns.get(cookies);
+	if (!made) {
+		made = {
+			ignore: cookieNames(cookies.ignore ?? []),
+			...(cookies.reads ? { reads: cookieNames(cookies.reads) } : {}),
+		};
+		siteCookiePatterns.set(cookies, made);
+	}
+	return made;
+}
+
+/**
+ * Whether a request carries what the site's own handler may render one
+ * visitor's page by: `Authorization`, or a cookie of the site's own, as a
+ * session's. A cookie is the site's unless it is Plovent's or Cloudflare's
+ * (`NOT_THE_SITES_COOKIE`), a well-known analytics or ad cookie
+ * (`ANALYTICS_COOKIES`), or one the site passes over (`cookies.ignore`);
+ * where the site names the cookies its handler reads (`cookies.reads`),
+ * only those are. Such a request is neither given a kept page nor has its
+ * page kept, as a shared cache in front of a site passes a request with a
+ * cookie or credentials by (Varnish's built-in rule).
+ */
+export function carriesCredentials(request: Request, cookies?: VariantCacheCookies): boolean {
 	if (request.headers.has("authorization")) return true;
+	const site = cookies ? patternsOf(cookies) : undefined;
 	return (request.headers.get("cookie") ?? "").split(";").some((pair) => {
 		const name = pair.slice(0, pair.includes("=") ? pair.indexOf("=") : pair.length).trim();
-		return name !== "" && !NOT_THE_SITES_COOKIE.test(name);
+		if (name === "" || NOT_THE_SITES_COOKIE.test(name)) return false;
+		if (site?.reads) return site.reads.test(name);
+		return !ANALYTICS_COOKIE.test(name) && !site?.ignore.test(name);
 	});
 }
 
@@ -2559,9 +2764,10 @@ function variantCache(
 	request: Request,
 	vector: string,
 	options: Pick<WorkerOptions, "release" | "nonce" | "buildId">,
+	cookies?: VariantCacheCookies,
 ): VariantCache | undefined {
 	const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
-	if (!cache || options.nonce || carriesCredentials(request)) return undefined;
+	if (!cache || options.nonce || carriesCredentials(request, cookies)) return undefined;
 	const url = new URL(request.url);
 	const unkeyed: string[] = [];
 	for (const name of UNKEYED_PARAMETERS) {
@@ -2880,11 +3086,17 @@ export async function handle(
 	// Whether the handler read the visitor's own snapshot: their id and every flag of theirs, which
 	// makes the page theirs, never kept for anyone else.
 	let theirs = false;
+	let view: Promise<PageView | undefined> | undefined;
 	const context: PageContext = {
 		snapshot: async () => {
 			theirs = true;
 			return decision ? (await decision).snapshot : undefined;
 		},
+		// Anyone's shown these variants: reading it leaves the page keepable.
+		view: () =>
+			(view ??= viewOf(decision, planned, flagsDone, variants, settings?.flagKeys).then((had) =>
+				preview ? withPreview(had, preview) : had,
+			)),
 		variants,
 		vector,
 	};
@@ -2895,7 +3107,7 @@ export async function handle(
 		if (vector && settings && settings.variantCache !== false && planned?.feed && !previewing) {
 			const within = withinVectorCap(planned.feed, settings.flagKeys);
 			cacheDone = within ? undefined : "over cap";
-			if (within) cached = variantCache(request, vector, options);
+			if (within) cached = variantCache(request, vector, options, settings.variantCacheCookies);
 		}
 	} catch {
 		// rendered, then

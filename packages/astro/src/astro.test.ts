@@ -21,7 +21,13 @@ import {
 	runSnippet,
 	uploaded,
 } from "../../vite/src/tests/checks.ts";
-import { startDeployment, type TestDeployment } from "../../vite/src/tests/deployment.ts";
+import {
+	FEED_VARIANT,
+	FEED_VERSION,
+	FLAGS_TOKEN,
+	startDeployment,
+	type TestDeployment,
+} from "../../vite/src/tests/deployment.ts";
 import {
 	type BuildRun,
 	COMPATIBILITY_DATE,
@@ -55,6 +61,8 @@ function astroSite(integration = "plovent()"): Record<string, string> {
 			name: "fixture-astro",
 			compatibility_date: COMPATIBILITY_DATE,
 			compatibility_flags: ["nodejs_compat"],
+			// The local flags feed's token: the Worker decides each page's flags itself.
+			vars: { PLOVENT_FLAGS_TOKEN: FLAGS_TOKEN },
 		}),
 		"astro.config.mjs": `import cloudflare from "@astrojs/cloudflare";
 import { defineConfig } from "astro/config";
@@ -85,6 +93,8 @@ const title = "Fixture";
 import { release } from "virtual:plovent/release";
 export const prerender = false;
 const { variant } = await Astro.locals.plovent.variant("new-checkout");
+// Anyone's shown its variants: a shared cache may keep it.
+Astro.response.headers.set("cache-control", "public, s-maxage=60");
 ---
 <html lang="en"><head><title>Live</title></head><body><p id="release">{release?.version}</p><p id="variant">{String(variant ?? "default")}</p></body></html>
 `,
@@ -212,7 +222,7 @@ describe("an Astro site on Cloudflare", () => {
 	});
 
 	it(
-		"renders a returning visitor's page with their flags, and names the Ray ID, from the built Worker",
+		"renders a returning visitor's page with their flags, keeps it by its variants for the next visitor with their own head, and names the Ray ID, from the built Worker",
 		async () => {
 			const { unstable_startWorker } = await import("wrangler");
 			const worker = await unstable_startWorker({
@@ -222,28 +232,44 @@ describe("an Astro site on Cloudflare", () => {
 			try {
 				await worker.ready;
 				// A returning visitor who said yes, as the browser library keeps the answer: their cookie is read.
-				const cookie = `${identityCookieName(PROJECT_TOKEN)}=${encodeURIComponent(
-					serializeIdentityCookie({ distinctId: "visitor-9", isIdentified: true }),
-				)}; __ph_opt_in_out_${PROJECT_TOKEN}=1`;
 				// A person's browser: an HTTP library's user agent is a bot's, shown every experiment's
 				// control and asked no flags for.
-				const page = await worker.fetch("http://localhost/live", {
-					headers: {
-						accept: "text/html",
-						"user-agent": BROWSER,
-						cookie,
-						"cf-ray": "8d3f2c1b7a9e1234-LHR",
-					},
-				});
+				const visit = (distinctId: string) =>
+					worker.fetch("http://localhost/live", {
+						headers: {
+							accept: "text/html",
+							"user-agent": BROWSER,
+							cookie: `${identityCookieName(PROJECT_TOKEN)}=${encodeURIComponent(
+								serializeIdentityCookie({ distinctId, isIdentified: true }),
+							)}; __ph_opt_in_out_${PROJECT_TOKEN}=1`,
+							"cf-ray": "8d3f2c1b7a9e1234-LHR",
+						},
+					});
+				// The local feed is had behind the first page, never waited for: the next decides by it.
+				await (await visit("warming-up")).text();
+				await new Promise((resolve) => setTimeout(resolve, 500));
+				const page = await visit("visitor-9");
 				const html = await page.text();
 				expect(page.status).toBe(200);
 				expect(html).toContain(
 					'<script>window.__PLOVENT_BOOTSTRAP__={"distinctId":"visitor-9","isIdentified":true,"response":{"flags":{"new-checkout"',
 				);
+				expect(html).toContain(`"feedVersion":"${FEED_VERSION}"`);
 				expect(html).toContain('<p id="release">');
-				// Rendered with the same flags, from `Astro.locals.plovent`.
-				expect(html).toContain('<p id="variant">one-page-for-visitor-9</p>');
+				// Rendered from the page's view, by `Astro.locals.plovent`.
+				expect(html).toContain(`<p id="variant">${FEED_VARIANT}</p>`);
 				expect(page.headers.get("server-timing")).toContain('cf-ray;desc="8d3f2c1b7a9e1234-LHR"');
+				expect(page.headers.get("server-timing")).toContain("variant miss");
+				// Kept once whole, behind the response.
+				await new Promise((resolve) => setTimeout(resolve, 500));
+				// The next visitor shown the same variants: the kept page, with their own head.
+				const next = await visit("visitor-10");
+				const nextHtml = await next.text();
+				expect(next.headers.get("server-timing")).toContain("variant hit");
+				expect(nextHtml).toContain('window.__PLOVENT_BOOTSTRAP__={"distinctId":"visitor-10"');
+				expect(nextHtml).not.toContain("visitor-9");
+				const bodyOf = (text: string) => text.slice(text.indexOf("</head>"));
+				expect(bodyOf(nextHtml)).toBe(bodyOf(html));
 				// a first visit is rendered as it is
 				const first = await worker.fetch("http://localhost/live", {
 					headers: { accept: "text/html" },

@@ -36,6 +36,10 @@ import {
 	setupFlags,
 } from "./helpers.ts";
 
+/** Exposures as `$flag_call_reported` keeps them: today's (UTC), with no feed version. */
+const dated = (...values: string[]): string[] =>
+	values.map((value) => `${new Date().toISOString().slice(0, 10)}||${value}`);
+
 beforeEach(() => {
 	vi.useFakeTimers();
 });
@@ -273,9 +277,9 @@ describe("featureflags", () => {
 		expect(featureFlags.isFeatureEnabled("beta-feature")).toEqual(true);
 		expect(client.capture).toHaveBeenCalledTimes(3);
 		expect(client.kv.get("$flag_call_reported")).toEqual({
-			"beta-feature": ["true"],
-			"multivariate-flag": ["variant-1"],
-			random: ["undefined"],
+			"beta-feature": dated("true"),
+			"multivariate-flag": dated("variant-1"),
+			random: dated("undefined"),
 		});
 	});
 
@@ -289,7 +293,7 @@ describe("featureflags", () => {
 		expect(featureFlags.getFlags()).toEqual(["beta-feature"]);
 		expect(featureFlags.isFeatureEnabled("beta-feature")).toEqual(true);
 
-		expect(client.kv.get("$flag_call_reported")).toEqual({ "beta-feature": ["true"] });
+		expect(client.kv.get("$flag_call_reported")).toEqual({ "beta-feature": dated("true") });
 
 		expect(client.capture).toHaveBeenCalledTimes(1);
 
@@ -316,7 +320,7 @@ describe("featureflags", () => {
 		expect(client.capture).toHaveBeenCalledTimes(3);
 
 		expect(client.kv.get("$flag_call_reported")).toEqual({
-			"beta-feature": ["true", "undefined", "variant-1"],
+			"beta-feature": dated("true", "undefined", "variant-1"),
 		});
 	});
 
@@ -329,7 +333,92 @@ describe("featureflags", () => {
 		expect(featureFlags.getFeatureFlagValue("layout")).toEqual({ columns: 3 });
 		expect(featureFlags.getFeatureFlagValue("layout")).toEqual({ columns: 3 });
 		expect(client.capture).toHaveBeenCalledTimes(1);
-		expect(client.kv.get("$flag_call_reported")).toEqual({ layout: ['{"columns":3}'] });
+		expect(client.kv.get("$flag_call_reported")).toEqual({ layout: dated('{"columns":3}') });
+	});
+
+	describe("a variant reported as shown, and the reads' own reports", () => {
+		/** A variant a page's server rendered, as its snapshot holds it. */
+		const shown = record("multivariate-flag", "variant-1", {
+			reason: { code: "experiment_split", condition_index: 0, description: "Rule 1 split" },
+			metadata: {
+				id: 3,
+				version: 2,
+				config_version: 2,
+				experiment_id: 41,
+				variant_key: "variant-1",
+			},
+		});
+		const feed = (version: string) => ({ $feature_flag_feed_version: version });
+
+		beforeEach(() => {
+			vi.setSystemTime(new Date("2026-11-14T10:00:00Z"));
+			featureFlags["_hasLoadedFlags"] = true;
+		});
+
+		it("reports the record shown, with what the page adds, once a visitor, flag, value and feed version a day", () => {
+			expect(featureFlags.reportShown("multivariate-flag", shown, feed("local-a"))).toBe(true);
+			expect(calls(client).calls).toEqual([
+				[
+					"$feature_flag_called",
+					{ ...reportFlagCall("multivariate-flag", shown), $feature_flag_feed_version: "local-a" },
+				],
+			]);
+			expect(featureFlags.reportShown("multivariate-flag", shown, feed("local-a"))).toBe(false);
+			// Another feed's decision of it is counted again.
+			expect(featureFlags.reportShown("multivariate-flag", shown, feed("local-b"))).toBe(true);
+			expect(client.kv.get("$flag_call_reported")).toEqual({
+				"multivariate-flag": ["2026-11-14|local-a|variant-1", "2026-11-14|local-b|variant-1"],
+			});
+			expect(calls(client).calls).toHaveLength(2);
+		});
+
+		it("never counts one exposure twice across a page's report and a read of the flag, either first", () => {
+			featureFlags.reportShown("multivariate-flag", shown, feed("local-a"));
+			expect(featureFlags.getFeatureFlagValue("multivariate-flag")).toBe("variant-1");
+			expect(calls(client).calls).toHaveLength(1);
+			// A read first, which names no feed: the page's report of the same value is the same exposure.
+			expect(featureFlags.isFeatureEnabled("beta-feature")).toBe(true);
+			expect(calls(client).calls).toHaveLength(2);
+			const beta = record("beta-feature", true);
+			expect(featureFlags.reportShown("beta-feature", beta, feed("local-a"))).toBe(false);
+			expect(calls(client).calls).toHaveLength(2);
+			// Another value is another exposure, either way.
+			expect(
+				featureFlags.reportShown("beta-feature", record("beta-feature", "on"), feed("local-a")),
+			).toBe(true);
+		});
+
+		it("counts each day's again, keeping that day's alone", () => {
+			featureFlags.reportShown("multivariate-flag", shown, feed("local-a"));
+			featureFlags.getFeatureFlagValue("beta-feature");
+			expect(calls(client).calls).toHaveLength(2);
+			vi.setSystemTime(new Date("2026-11-15T00:00:01Z"));
+			expect(featureFlags.reportShown("multivariate-flag", shown, feed("local-a"))).toBe(true);
+			expect(client.kv.get("$flag_call_reported")).toEqual({
+				"multivariate-flag": ["2026-11-15|local-a|variant-1"],
+			});
+			featureFlags.getFeatureFlagValue("beta-feature");
+			expect(calls(client).calls).toHaveLength(4);
+		});
+
+		it("never reports a preview link's flag as shown", () => {
+			const previewed = record("multivariate-flag", "variant-2", {
+				reason: { code: "preview", condition_index: 0 },
+			});
+			expect(featureFlags.reportShown("multivariate-flag", previewed, feed("local-a"))).toBe(false);
+			expect(calls(client).calls).toEqual([]);
+			expect(client.kv.get("$flag_call_reported")).toBeUndefined();
+		});
+
+		it("counts a value kept before exposures were dated again, once", () => {
+			client.kv.set({ $flag_call_reported: { "beta-feature": ["true"] } });
+			featureFlags.isFeatureEnabled("beta-feature");
+			featureFlags.isFeatureEnabled("beta-feature");
+			expect(calls(client).calls).toHaveLength(1);
+			expect(client.kv.get("$flag_call_reported")).toEqual({
+				"beta-feature": ["2026-11-14||true"],
+			});
+		});
 	});
 
 	describe("advanced_feature_flags_dedup_per_session", () => {
@@ -346,7 +435,7 @@ describe("featureflags", () => {
 
 			expect(featureFlags.isFeatureEnabled("beta-feature")).toEqual(true);
 			expect(client.capture).toHaveBeenCalledTimes(1);
-			expect(client.kv.get("$flag_call_reported")).toEqual({ "beta-feature": ["true"] });
+			expect(client.kv.get("$flag_call_reported")).toEqual({ "beta-feature": dated("true") });
 			expect(client.kv.get("$flag_call_reported_session_id")).toEqual("session-1");
 
 			// Same session: should NOT re-emit
@@ -357,7 +446,7 @@ describe("featureflags", () => {
 			currentSessionId = "session-2";
 			expect(featureFlags.isFeatureEnabled("beta-feature")).toEqual(true);
 			expect(client.capture).toHaveBeenCalledTimes(2);
-			expect(client.kv.get("$flag_call_reported")).toEqual({ "beta-feature": ["true"] });
+			expect(client.kv.get("$flag_call_reported")).toEqual({ "beta-feature": dated("true") });
 			expect(client.kv.get("$flag_call_reported_session_id")).toEqual("session-2");
 		});
 
@@ -385,7 +474,7 @@ describe("featureflags", () => {
 			expect(featureFlags.isFeatureEnabled("beta-feature")).toEqual(true);
 			expect(client.capture).toHaveBeenCalledTimes(2);
 			expect(client.kv.get("$flag_call_reported")).toEqual({
-				"beta-feature": ["true", "variant-1"],
+				"beta-feature": dated("true", "variant-1"),
 			});
 		});
 
@@ -401,7 +490,7 @@ describe("featureflags", () => {
 			expect(featureFlags.isFeatureEnabled("beta-feature")).toEqual(true);
 			expect(client.capture).toHaveBeenCalledTimes(3);
 			// Previous session's multivariate-flag entry is gone
-			expect(client.kv.get("$flag_call_reported")).toEqual({ "beta-feature": ["true"] });
+			expect(client.kv.get("$flag_call_reported")).toEqual({ "beta-feature": dated("true") });
 
 			expect(featureFlags.isFeatureEnabled("multivariate-flag")).toEqual(true);
 			expect(client.capture).toHaveBeenCalledTimes(4);

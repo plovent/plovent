@@ -176,16 +176,16 @@ client?.getExtension(ErrorsExtension)?.captureException(error, { step: "import" 
 
 Reading a flag counts the visitor as exposed to it, which is what an experiment measures, so read it where what it decides is shown. Uncaught errors are captured with no code.
 
-In React, read flags from the page's snapshot instead: `@plovent/vite/react` renders the server's page with the visitor's flags and hydrates the browser's with the same, so nothing flickers and nothing mismatches. In TanStack Start, put `ploventContext` in the root route's `beforeLoad` and its `plovent` in a `PloventProvider`; then:
+In React, render experiments from the page's view instead: `@plovent/vite/react` renders the server's page with the variants decided for the request and hydrates the browser's with the same, so nothing flickers and nothing mismatches. The view names no one, so your site's Worker can keep a page that says `Cache-Control: public, s-maxage=…` and serve it to the next visitor shown the same variants, with their own flags added. In TanStack Start, put `ploventContext` in the root route's `beforeLoad` and its `plovent` in a `PloventProvider`; then:
 
 ```tsx
 import { Experiment, useVariant } from "@plovent/vite/react";
 
-const { variant, payload } = useVariant("new-pricing"); // reads, and reports nothing
+const { variant, payload } = useVariant("pricing-test"); // reads, and reports nothing
 <Experiment flag="signup-cta-test" variants={{ control: <SignUp />, test: <StartFree /> }} />;
 ```
 
-`<Experiment>` shows the visitor's branch and reports their exposure once it's shown; where the server had no flags for them, it shows the `control` branch and reports nothing. In an Astro page rendered on demand, `await Astro.locals.plovent.variant("signup-cta-test")` gives the same. `pnpm exec plovent types` writes your project's flags and their variants as types, so a mistyped key or branch fails the type check.
+`<Experiment>` shows the visitor's branch and reports their exposure once it's shown; where the server had no flags for them, it shows the `control` branch and reports nothing. The view holds experiments only: read a flag that is no experiment's (a rollout) in the browser where it's shown, or name it in `ploventContext(ctx, { flags: ["beta-banner"] })` to render it on the server, which makes the page that visitor's own. In an Astro page rendered on demand, `await Astro.locals.plovent.variant("signup-cta-test")` gives the same. `pnpm exec plovent types` writes your project's flags and their variants as types, so a mistyped key or branch fails the type check.
 
 ## Your site's server
 

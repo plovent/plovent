@@ -336,8 +336,16 @@ browser-next's `flags.ts`, MIT, at `524cc47`), with posthog-js's tests:
   With `{ fresh: true }` a read answers from this page's `/flags` answer
   only, not one kept from an earlier page.
 - **Exposures:** a read reports `$feature_flag_called` once a flag and value
-  (once a session too, with `deduplicateCallsPerSession`), which Plovent's
-  experiments count (`experiment_exposures`), with the Rules v2 contract's
+  a day (UTC; once a session too, with `deduplicateCallsPerSession`), which
+  Plovent's experiments count (`experiment_exposures`). A page whose server
+  rendered a variant reports it through `reportShown(key, record,
+  properties)` (`@plovent/vite`'s `<Experiment>` and `@plovent/astro`'s
+  `<Exposure>` do), from the record its snapshot holds and naming the feed
+  that decided it (`$feature_flag_feed_version`, the bootstrap's
+  `feedVersion`): counted with the reads' own, once a flag, value and feed
+  version a day, a read naming no feed counting as any, so a variant
+  rendered on the server and read again in the browser is one exposure,
+  and a variant a changed feed decides again is another. Each carries the Rules v2 contract's
   context as `/flags` decided it: `$feature_flag_reason_code`,
   `$feature_flag_config_version`, and, where the server's metadata has them,
   `$feature_flag_rule_id`, `$feature_flag_rule_type`,

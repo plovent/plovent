@@ -20,12 +20,16 @@
  * `virtual:plovent/server`, which `@plovent/vite`'s plugin serves, and does
  * nothing where that is null.
  *
- * The request's snapshot, the visitor's flags as the page's head has them,
- * goes to the render in its context (`serverContext.plovent`), had the first
- * time something asks: `ploventContext` from `@plovent/vite/react`, in the
- * root route's `beforeLoad`, puts it in the router's context, which
- * dehydrates it with the page, for `<PloventProvider>`, `useVariant`,
- * `<Experiment>` and loaders' `getVariant`.
+ * The page's view and the visitor's snapshot go to the render in its
+ * context (`serverContext.plovent`), each had the first time something
+ * asks: `ploventContext` from `@plovent/vite/react`, in the root route's
+ * `beforeLoad`, puts the view in the router's context, which dehydrates it
+ * with the page, for `<PloventProvider>`, `useVariant`, `<Experiment>` and
+ * loaders' `getVariant`. The view is the experiments the page shows, the
+ * same for anyone shown its variants, so `@plovent/worker` may keep a page
+ * rendered from it alone and serve it to the next visitor shown them; a
+ * render that reads the snapshot (`ploventContext`'s `flags`) makes the page
+ * the visitor's, kept for no one else.
  *
  * The bootstrap is an inline script. Where the page's Content-Security-Policy
  * is set by a middleware outside this one, as a nonce's usually is, that
@@ -63,7 +67,7 @@ const derive = ((): ((source: Response, derived: Response) => Response) | undefi
 /**
  * A request middleware's server function, for `createMiddleware().server()`:
  * `@plovent/worker`'s `handle` around the rest of the request, and the
- * request's snapshot in its context, as `plovent`.
+ * page's view and the visitor's snapshot in its context, as `plovent`.
  */
 export async function ploventRequest<Result extends { response: Response }>({
 	request,

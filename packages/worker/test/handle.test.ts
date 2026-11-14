@@ -490,6 +490,7 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 		key: string,
 		shown: string,
 		arms = ["control", "bold"],
+		rollout = 100,
 	): StoredFlag => ({
 		id,
 		key,
@@ -513,7 +514,7 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 					targeting: { properties: [] },
 					experiment_id: 100 + id,
 					paused: false,
-					rollout_percentage: 100,
+					rollout_percentage: rollout,
 					on_rollout_miss: "return_default",
 					assignment_algorithm: "sha1_60_v1",
 					seed: `seed-${id}`,
@@ -559,7 +560,10 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 			flagsToken: "phx_local",
 			fetch: async (input: RequestInfo | URL) => {
 				const url = new URL(input instanceof Request ? input.url : input.toString());
-				if (url.pathname === "/v0/flags/local") return Response.json(feed);
+				// With its version, as the deployment's ETag names it.
+				if (url.pathname === "/v0/flags/local") {
+					return Response.json(feed, { headers: { etag: `W/"local-${name}"` } });
+				}
 				return Response.json({ hasFeatureFlags: true });
 			},
 		};
@@ -799,6 +803,53 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 		expect(echoed).toBe(2);
 	});
 
+	it("keeps a page rendered from its view alone, anyone's shown its variants, and gives it to the next visitor with their own head", async () => {
+		const options = await deployment("vv-view", [
+			experiment(1, "hero", "bold"),
+			experiment(2, "pricing", "control"),
+			// An experiment no one is in: its rollout is missed, and its control's page shown.
+			experiment(3, "checkout", "bold", ["control", "bold"], 0),
+		]);
+		const viewed: unknown[] = [];
+		const handler = async (context: PageContext) => {
+			const view = await context.view();
+			viewed.push(view);
+			// As `ploventContext` dehydrates it: in the page's own body.
+			return new Response(
+				`<!doctype html><html><head></head><body><script>view=${JSON.stringify(view)}</script></body></html>`,
+				{ headers: { "content-type": "text/html", "cache-control": "public, s-maxage=60" } },
+			);
+		};
+		const first = await handle(at("/view", { cookie: visitor("ada") }), handler, options);
+		const ada = await first.text();
+		expect(first.headers.get("server-timing")).toContain("variant miss");
+		expect(viewed).toEqual([
+			{
+				experiments: {
+					hero: { variant: "bold", value: "bold" },
+					pricing: { variant: "control", value: "control" },
+					checkout: { variant: "control", value: "control" },
+				},
+			},
+		]);
+		// Nothing of the visitor's in the view: neither who they are nor how their flags were decided.
+		const body = ada.slice(ada.indexOf("<body>"));
+		for (const theirs of ["ada", "experiment_split", "rollout_miss", "local-vv-view"]) {
+			expect(body, theirs).not.toContain(theirs);
+		}
+		// Their head is their own, and names the feed that decided it.
+		expect(bootstrapOf(ada)).toMatchObject({ distinctId: "ada", feedVersion: "local-vv-view" });
+		await settle();
+		const second = await handle(at("/view", { cookie: visitor("grace") }), handler, options);
+		const grace = await second.text();
+		expect(second.headers.get("server-timing")).toContain("variant hit");
+		expect(viewed).toHaveLength(1);
+		expect(grace.slice(grace.indexOf("<body>"))).toBe(body);
+		expect(bootstrapOf(grace)).toMatchObject({ distinctId: "grace", feedVersion: "local-vv-view" });
+		expect(grace).not.toContain('"ada"');
+		await settle();
+	});
+
 	it("never keeps a page written with the visitor's own snapshot, read before it returns or as it streams", async () => {
 		const options = await deployment("vv-snapshot", [experiment(1, "hero", "bold")]);
 		const encoder = new TextEncoder();
@@ -880,6 +931,45 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 		// And the kept page is still the one rendered without it.
 		const later = await handle(at("/cookies", { cookie: visitor("lin") }), handler, options);
 		expect(await later.text()).toContain("<main>hero=bold #1</main>");
+		expect(seen).toHaveLength(3);
+		// A paid visitor's analytics and ad cookies are no session: served the kept page.
+		const paid = await handle(
+			at("/cookies", {
+				cookie: `${visitor("mo")}; _ga=GA1.1.1.2; _ga_ABC=GS1.1; _gcl_aw=GCL.1.x; _fbp=fb.1.2.3; _fbc=fb.1.2.IwAR; hubspotutk=abc; _hjSession_1=e30`,
+			}),
+			handler,
+			options,
+		);
+		expect(paid.headers.get("server-timing")).toContain("variant hit");
+		expect(await paid.text()).toContain("<main>hero=bold #1</main>");
+		expect(seen).toHaveLength(3);
+		await settle();
+	});
+
+	it("takes for the site's own only the cookies it says its handler reads, or none it passes over", async () => {
+		const base = await deployment("vv-site-cookies", [experiment(1, "hero", "bold")]);
+		const { seen, handler } = site();
+		const ignoring = { ...base, bootstrap: { variantCacheCookies: { ignore: ["theme"] } } };
+		const reading = { ...base, bootstrap: { variantCacheCookies: { reads: ["sid"] } } };
+		await (await handle(at("/prefs", { cookie: visitor("ada") }), handler, ignoring)).text();
+		await settle();
+		expect(seen).toHaveLength(1);
+		for (const [what, cookie, options, hit] of [
+			["passed over", "theme=dark", ignoring, true],
+			["not passed over", "consent=yes", ignoring, false],
+			["not read", "theme=dark; consent=yes", reading, true],
+			["read", "sid=s3cr3t", reading, false],
+		] as const) {
+			const response = await handle(
+				at("/prefs", { cookie: `${visitor("grace")}; ${cookie}` }),
+				handler,
+				options,
+			);
+			const timing = response.headers.get("server-timing") ?? "";
+			expect(timing.includes("variant hit"), what).toBe(hit);
+			await response.text();
+			await settle();
+		}
 		expect(seen).toHaveLength(3);
 	});
 
