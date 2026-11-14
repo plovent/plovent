@@ -153,6 +153,8 @@ const slotExperiment = (shown: string): StoredFlag => ({
 				rule_type: "experiment",
 				targeting: { properties: [] },
 				experiment_id: 101,
+				// Its rule names its slot, as a slot experiment's own does: what makes it one, off a route.
+				metadata: { slot: "hero" },
 				paused: false,
 				rollout_percentage: 100,
 				on_rollout_miss: "return_default",

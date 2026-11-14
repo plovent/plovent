@@ -51,11 +51,14 @@ export interface SlotArm {
 /**
  * The local feed with a slot experiment besides `LOCAL_FEED`'s own: the flag
  * `flag`, an experiment on every visitor whose arms are `arms` (the
- * control's value `{ slot }`).
+ * control's value `{ slot }`), its rule naming its slot as a slot
+ * experiment's own does: what the Worker swaps a slot from.
  */
 export function feedWithSlot(flag: string, arms: readonly SlotArm[]): unknown {
 	const own = LOCAL_FEED.flags[0] as (typeof LOCAL_FEED.flags)[number];
 	const rule = own.filters.rules[0] as (typeof own.filters.rules)[number];
+	const slot = (arms.find((arm) => arm.key === "control")?.value as { slot?: string } | undefined)
+		?.slot;
 	return {
 		...LOCAL_FEED,
 		flags: [
@@ -72,6 +75,7 @@ export function feedWithSlot(flag: string, arms: readonly SlotArm[]): unknown {
 							...rule,
 							id: "00000000-0000-4000-8000-000000000002",
 							experiment_id: 102,
+							metadata: { slot },
 							seed: `${flag}-seed`,
 							variants: arms.map((arm) => ({ ...arm })),
 						},
