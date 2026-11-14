@@ -58,7 +58,7 @@ export const APP_READS: readonly AppCall[] = [
 	// A flag's and an experiment's guardrails, an experiment's record, how long one needs
 	// (a question, as `/query` is), and the project's change requests (§5.39, §5.45).
 	{ method: "GET", path: new RegExp(`^/flags/${FLAG}/guardrails$`) },
-	{ method: "GET", path: /^\/experiments\/[0-9]+\/(activity|guardrails)$/ },
+	{ method: "GET", path: /^\/experiments\/[0-9]+\/(activity|guardrails|replays|heatmap)$/ },
 	{ method: "POST", path: /^\/experiments(\/[0-9]+)?\/estimate$/ },
 	{ method: "GET", path: /^\/approvals(\/[0-9]+)?$/ },
 	// A preview link of a flag's variant (§5.46): a read, `feature_flag:read`, so an approver

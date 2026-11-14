@@ -274,3 +274,42 @@ table.recordings .page {
 	text-decoration: none;
 	color: inherit;
 }
+
+/*
+ * The still (`?still=1`): one moment of a recording, the whole page at the
+ * recorded width, scale 1, from the top left, and nothing else, so that the
+ * app framing it can lay a heatmap over it point for point. The shell's
+ * padding, width, mark and error line give way.
+ */
+body:has(.still) {
+	min-height: 0;
+	padding: 0;
+	background: #fff;
+	color-scheme: light;
+}
+
+body:has(.still) main.wide {
+	max-width: none;
+	margin: 0;
+}
+
+body:has(.still) :is(.brand, #error) {
+	display: none;
+}
+
+.still .replayer-wrapper {
+	position: relative;
+}
+
+.still .replayer-wrapper iframe {
+	display: block;
+	border: 0;
+}
+
+.still :is(.replayer-mouse, .replayer-mouse-tail) {
+	display: none;
+}
+
+.still .stage-note {
+	text-align: start;
+}

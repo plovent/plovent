@@ -6,7 +6,8 @@
  * experiments runs it from here as an agent does (`lifecycle.tsx`): a
  * draft's estimate and launch, widening by the ladder, pausing, ending and
  * shipping; its guardrails, its change record with put-backs, and what
- * waits for approval.
+ * waits for approval. Once launched, each variant as its visitors saw it:
+ * their recordings, and its heatmap beside the control's (`variant-views.tsx`).
  */
 
 import { Badge } from "@cloudflare/kumo/components/badge";
@@ -46,6 +47,7 @@ import { EditExperiment, ExperimentActions } from "./edit-experiment.tsx";
 import { EstimateShown } from "./estimate.tsx";
 import { Lifecycle } from "./lifecycle.tsx";
 import { StatusBadge } from "./status.tsx";
+import { VariantViews } from "./variant-views.tsx";
 import { headlineOf, whyOf } from "./verdict.ts";
 
 const route = getRouteApi("/experiments/$id");
@@ -102,6 +104,9 @@ function ExperimentShown() {
 					<Asked fallback={<Placeholder height="chart" />}>
 						<Results experiment={experiment} />
 					</Asked>
+				)}
+				{experiment.status !== "draft" && experiment.start_date && (
+					<VariantViews experiment={experiment} />
 				)}
 				{changes && (
 					<Card title={experiment.status === "draft" ? "Launch it" : "Run it"} wide>

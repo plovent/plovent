@@ -6,6 +6,8 @@
  *   assets/recordings.js    one module importing nothing: the player, with
  *                           rrweb's Replayer, the recorder's release, and
  *                           fflate's gunzip bundled in
+ *   assets/still.js         the still: one moment of a recording, drawn whole,
+ *                           which the app lays a variant's heatmap over
  *   assets/recordings.css   its styles, rrweb's first
  *   _headers                what every asset is served with
  *
@@ -42,6 +44,7 @@ export async function buildPlayer() {
 		absWorkingDir: ROOT,
 		entryPoints: [
 			{ in: "player/main.ts", out: "recordings" },
+			{ in: "player/still.ts", out: "still" },
 			{ in: "player/recordings.css", out: "recordings" },
 		],
 		outdir: path.join(PUBLIC, "assets"),

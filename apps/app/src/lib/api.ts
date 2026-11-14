@@ -1061,3 +1061,63 @@ export const changeTextTile = (project: string, id: number, tile: number, body: 
 		project,
 		body: { tile_id: tile, body },
 	});
+
+// ---------------------------------------------------------------------------
+// A variant as its visitors saw it (API.md §5.18, the internal plan's C3).
+
+/** A variant's recordings, as `GET /v0/experiments/{id}/replays` answers them. */
+export type VariantReplays = v.InferOutput<
+	typeof import("@plovent/api/schema").ExperimentReplaysAnswer
+>;
+/** A variant's heatmap, per 1,000 of its exposed sessions, as `…/heatmap` answers it. */
+export type VariantHeatmap = v.InferOutput<
+	typeof import("@plovent/api/schema").ExperimentHeatmapAnswer
+>;
+/** Which of a variant's recordings: whose person converted, or not, or with an error or a rage click. */
+export type ReplayFilter = "converted" | "not_converted" | "error" | "rageclick";
+/** What a heatmap counts. */
+export type HeatmapType = "click" | "rageclick" | "deadclick" | "mousemove";
+
+/** A query of the fields given, those left out unsaid. */
+const queryOf = (fields: Record<string, string | number | undefined>) =>
+	new URLSearchParams(
+		Object.entries(fields).flatMap(([name, value]) =>
+			value === undefined || value === "" ? [] : [[name, String(value)]],
+		),
+	).toString();
+
+/**
+ * A variant's recordings, newest first, each from its person's first
+ * exposure, said converted by the experiment's first primary metric.
+ */
+export const variantReplays = (
+	project: string,
+	id: number,
+	asked: { variant: string; filter?: ReplayFilter; limit?: number },
+	signal?: AbortSignal,
+) =>
+	call<{ experiment: { id: number }; answer: VariantReplays }>(
+		`/experiments/${id}/replays?${queryOf(asked)}`,
+		{ project, signal },
+	);
+
+/**
+ * A variant's heatmap of a page, its places counted and per 1,000 of its
+ * exposed sessions, and the recording to lay it over.
+ */
+export const variantHeatmap = (
+	project: string,
+	id: number,
+	asked: {
+		variant: string;
+		url_exact?: string;
+		type?: HeatmapType;
+		viewport_width_min?: number;
+		viewport_width_max?: number;
+	},
+	signal?: AbortSignal,
+) =>
+	call<{ experiment: { id: number }; answer: VariantHeatmap }>(
+		`/experiments/${id}/heatmap?${queryOf(asked)}`,
+		{ project, signal },
+	);

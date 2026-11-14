@@ -43,8 +43,8 @@ const DEFAULT_SIZE = { width: 1280, height: 800 };
 const PLACEHOLDER =
 	'url("data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KPHJlY3Qgd2lkdGg9IjE2IiBoZWlnaHQ9IjE2IiBmaWxsPSJibGFjayIvPgo8cGF0aCBkPSJNOCAwSDE2TDAgMTZWOEw4IDBaIiBmaWxsPSIjMkQyRDJEIi8+CjxwYXRoIGQ9Ik0xNiA4VjE2SDhMMTYgOFoiIGZpbGw9IiMyRDJEMkQiLz4KPC9zdmc+Cg==")';
 
-/** PostHog's `COMMON_REPLAYER_CONFIG`, and rrweb's warnings kept out of the console. */
-const REPLAYER_CONFIG = {
+/** PostHog's `COMMON_REPLAYER_CONFIG`, and rrweb's warnings kept out of the console; the still's too (`still.ts`). */
+export const REPLAYER_CONFIG = {
 	triggerFocus: false,
 	UNSAFE_replayCanvas: false,
 	insertStyleRules: [`.ph-no-capture, .plovent-no-capture { background-image: ${PLACEHOLDER}; }`],

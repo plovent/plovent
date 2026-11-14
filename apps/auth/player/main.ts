@@ -26,6 +26,9 @@ const project = root.dataset.project ?? "";
 const blocks = JSON.parse(root.dataset.blocks ?? "[]") as Array<[number, number]>;
 const start = blocks.reduce((first, [from]) => Math.min(first, from), Number.POSITIVE_INFINITY);
 const end = blocks.reduce((last, [, to]) => Math.max(last, to), start);
+/** Where a link asks playback to begin (`?at=`, epoch ms), such as a variant's first exposure: else the start. */
+const startAt = Number(root.dataset.at);
+let started = !(Number.isFinite(startAt) && startAt > start);
 
 const stage = byId<HTMLElement>("stage");
 const note = byId<HTMLElement>("stage-note");
@@ -233,6 +236,15 @@ async function load(): Promise<void> {
 			done++;
 			// Everything before the next block's first event has arrived.
 			player.loaded(blocks[done]?.[0] ?? end, done === blocks.length);
+			// To the moment the link names, once what it needs has arrived.
+			if (
+				!started &&
+				player.ready &&
+				(done === blocks.length || (blocks[done]?.[0] ?? end) >= startAt)
+			) {
+				started = true;
+				player.seek(startAt);
+			}
 			progress.textContent =
 				done === blocks.length ? "" : `Loading, ${Math.floor((done / blocks.length) * 100)}%`;
 			if (player.ready) note.hidden = true;

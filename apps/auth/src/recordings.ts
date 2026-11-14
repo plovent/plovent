@@ -4,7 +4,11 @@
  *
  * - `GET /recordings/{session_id}?project=…` is the player: rrweb's Replayer,
  *   the recorder's own release, bundled into this Worker's assets
- *   (`player/`, `scripts/build-player.mjs`), with what happened beside it.
+ *   (`player/`, `scripts/build-player.mjs`), with what happened beside it;
+ *   from `at` (epoch ms) where the link names a moment. With `still=1`, the
+ *   still in its place: the page at that moment (`page`, where one is named)
+ *   drawn whole with no controls, framed by this origin's own pages alone,
+ *   the app's, under a variant's heatmap (`player/still.ts`).
  * - `GET /recordings/{session_id}/snapshots`, `…/timeline` and
  *   `…/cloudflare` are what the player fetches: the API's, asked server side
  *   as the person, the blocks passed on as stored, to be inflated in the
@@ -77,15 +81,67 @@ const DIRECTIVES = {
 
 const STYLESHEET = `<link rel="stylesheet" href="/assets/recordings.css">`;
 
-/** A recordings page: the shell, wide, with this CSP and the stylesheet, and the player's module where it plays. */
-const view = (title: string, body: string, status = 200, player = false) =>
+/**
+ * A recordings page: the shell, wide, with this CSP and the stylesheet, and
+ * where it plays, its module: the player's (`recordings`), or the still's.
+ */
+const view = (
+	title: string,
+	body: string,
+	status = 200,
+	script: "recordings" | "still" | null = null,
+) =>
 	page(title, body, "", {
 		status,
 		wide: true,
 		directives: DIRECTIVES,
 		head: (nonce) =>
-			`${STYLESHEET}${player ? `<script type="module" src="/assets/recordings.js" nonce="${nonce}"></script>` : ""}`,
+			`${STYLESHEET}${script ? `<script type="module" src="/assets/${script}.js" nonce="${nonce}"></script>` : ""}`,
 	});
+
+/**
+ * A still's answer, whatever it says (a refusal among them): framed by this
+ * origin's own pages, the app's, where every other recordings page is framed
+ * by nothing. A redirect to sign in is left as it is, and the sign-in page
+ * stays unframed.
+ */
+function frameable(response: Response): Response {
+	const csp = response.headers.get("content-security-policy");
+	if (csp === null) return response;
+	const headers = new Headers(response.headers);
+	headers.set(
+		"content-security-policy",
+		csp.replace("frame-ancestors 'none'", "frame-ancestors 'self'"),
+	);
+	headers.set("x-frame-options", "SAMEORIGIN");
+	return new Response(response.body, { status: response.status, headers });
+}
+
+/** A moment of a recording, as a link names it: epoch ms. */
+const MOMENT = /^[0-9]{1,15}$/;
+/** The page a still is of, at most as long as a URL the API keeps. */
+const MOST_PAGE = 2048;
+
+/**
+ * What a recording's link asks beside it: `at`, a moment to begin from (the
+ * player seeks there; the still is taken there); `still=1`, the still in
+ * place of the player; and `page`, the address the still is of.
+ */
+interface Asked {
+	at: number | null;
+	still: boolean;
+	page: string | null;
+}
+
+function askedOf(url: URL): Asked {
+	const at = url.searchParams.get("at") ?? "";
+	const page = url.searchParams.get("page") ?? "";
+	return {
+		at: MOMENT.test(at) ? Number(at) : null,
+		still: url.searchParams.get("still") === "1",
+		page: page !== "" && page.length <= MOST_PAGE ? page : null,
+	};
+}
 
 /** A token for the person, for the recordings' calls alone. */
 async function recordingsToken(env: Env, auth: Auth, user: User): Promise<string> {
@@ -267,7 +323,11 @@ export async function recordings(request: Request, env: Env, auth: Auth): Promis
 		);
 	}
 	if (!id) return list(request, env, auth, project);
-	if (what === undefined) return recordingPage(request, env, auth, id, project);
+	if (what === undefined) {
+		const asked = askedOf(url);
+		const answer = await recordingPage(request, env, auth, id, project, asked);
+		return asked.still ? frameable(answer) : answer;
+	}
 	if (what === "snapshots" || what === "timeline" || what === "cloudflare") {
 		return recordingData(request, env, auth, id, project, what);
 	}
@@ -325,6 +385,7 @@ async function recordingPage(
 	auth: Auth,
 	id: string,
 	project: string | null,
+	asked: Asked,
 ): Promise<Response> {
 	const seen = await viewer(
 		request,
@@ -373,6 +434,7 @@ async function recordingPage(
 		summaryAnswer.status === 200
 			? (((await summaryAnswer.json()) as { recording?: Summary }).recording ?? null)
 			: null;
+	if (asked.still) return stillPage(id, project, blocks, asked, summary);
 	const heading = `${crumbs}<h1>Recording <code>${escape(id)}</code></h1><p class="lead">${summary ? factsOf(summary) : "Its summary is not in yet: a recording is listed within minutes of its first block, and plays from its blocks meanwhile."}</p>`;
 	if (summary?.snapshot_source === "mobile" || blocks.length === 0) {
 		return view(
@@ -389,7 +451,7 @@ async function recordingPage(
 	return view(
 		"Recording",
 		`${heading}
-<div class="recording" id="recording" data-session="${escape(id)}" data-project="${escape(project ?? "")}" data-blocks="${escape(JSON.stringify(blocks))}">
+<div class="recording" id="recording" data-session="${escape(id)}" data-project="${escape(project ?? "")}" data-blocks="${escape(JSON.stringify(blocks))}"${asked.at === null ? "" : ` data-at="${asked.at}"`}>
 <div class="player">
 <div class="stage" id="stage"><p class="stage-note" id="stage-note">Loading the recording…<noscript> The player needs JavaScript.</noscript></p></div>
 <div class="controls">
@@ -408,7 +470,34 @@ async function recordingPage(
 </div>
 <p class="muted">It plays as it was recorded, in this page: none of the recorded page's scripts run, and canvases show as first drawn. Signed in as ${escape(seen.user.name)}.</p>`,
 		200,
-		true,
+		"recordings",
+	);
+}
+
+/**
+ * `GET /recordings/{id}?still=1&at=…&page=…`: the still, the page as the
+ * visitor saw it at a moment, rebuilt and drawn whole with no controls
+ * (`player/still.ts`), which tells the app framing it its size. Where there
+ * is nothing to rebuild, it says so in the frame.
+ */
+function stillPage(
+	id: string,
+	project: string | null,
+	blocks: Array<[number, number]>,
+	asked: Asked,
+	summary: Summary | null,
+): Response {
+	if (summary?.snapshot_source === "mobile" || blocks.length === 0) {
+		return view(
+			"Recording",
+			`<div class="still"><p class="stage-note">${blocks.length === 0 ? "This recording has nothing to show yet." : "This recording is of a mobile app, which cannot be shown as a page."}</p></div>`,
+		);
+	}
+	return view(
+		"Recording",
+		`<div class="still" id="recording" data-session="${escape(id)}" data-project="${escape(project ?? "")}" data-blocks="${escape(JSON.stringify(blocks))}"${asked.at === null ? "" : ` data-at="${asked.at}"`}${asked.page === null ? "" : ` data-page="${escape(asked.page)}"`}><div id="stage"></div><p class="stage-note" id="stage-note">Rebuilding the page as the visitor saw it…<noscript> It needs JavaScript.</noscript></p></div>`,
+		200,
+		"still",
 	);
 }
 

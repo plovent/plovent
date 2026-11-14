@@ -16476,6 +16476,24 @@ approval pages (`apps/auth/src/recordings.ts`; REPLAY.md §5).
   K, ← and → (5 s), J and L (10 s), Home and End, < and >. A session of
   several windows shows the one active last, and skipping jumps more than
   5 s without activity in any, as PostHog's player decides them.
+- **A moment, and a still** (2026-11-14). `at`, epoch ms, starts the player
+  there once the blocks that reach it have arrived: the app links a
+  variant's recordings at their person's first exposure. With `still=1`
+  the page is a still instead (`player/still.ts`, its own module,
+  `/assets/still.js`): the page as the visitor saw it, rebuilt by the same
+  Replayer from its full snapshot and the events after, at the first time
+  from `at` that a window shows `page` (already showing then, else its next
+  load or `$pageview`), two seconds on but never past the next page; where
+  the recording never shows it, what was showing stands in, and it says so.
+  It is drawn whole at the recorded width, scale 1, from the top left, with
+  no controls, the sizes the viewport's height moved (a `100vh` hero) held
+  at the visitor's, and fetches no block past what it needs. It tells the
+  page framing it `{type: "plovent:still", state, width, height, matched}`
+  by `postMessage`, to its own origin alone, so the app sizes its frame and
+  lays a variant's heatmap over it point for point (§5.18). Its answers,
+  refusals among them, are framed by this origin's own pages alone
+  (`frame-ancestors 'self'`, `X-Frame-Options: SAMEORIGIN`), every other
+  page as before by none; a person signed out is sent to sign in, unframed.
 - **What happened** is beside it: `GET /v0/recordings/{id}/timeline`, each
   entry seeking the player to a second before it. Where the API answers it
   404, there is no panel. Since 2026-11-10 a failed request with a

@@ -68,3 +68,9 @@ The first release.
   `./page-view`, for the server that records its views.
 - **Replay on demand** (`./on-demand`, `sessionReplay`): its entry loaded only where the
   project records sessions, about 1 KB at page load in its place.
+- **Experiment arms on every event and recording** (a Plovent deployment from 2026-11-14 on):
+  `$feature_variants`, each flag an experiment split the visitor in at its variant's key (a
+  slot's object value too; no holdout, rollout miss or plain flag), on every event and every
+  recording batch, which the deployment files heatmap points and recordings under; and the
+  recorder keeps a session its sample rate left out where the visitor is in an arm remote
+  config's `experimentArms` says is short of its day's recordings, decided as a page starts.

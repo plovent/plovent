@@ -404,6 +404,66 @@ describe("the player", () => {
 	});
 });
 
+describe("a moment of a recording", () => {
+	it("starts the player where the link says, and ignores a moment that is no number", async () => {
+		const { go } = await signedIn([SCOPE]);
+		const html = await (await go(`/recordings/${KNOWN}?project=shop&at=${AT + 4000}`)).text();
+		expect(html).toContain(`data-blocks=`);
+		expect(html).toContain(`data-at="${AT + 4000}"`);
+		expect(html).toContain(`src="/assets/recordings.js"`);
+		const loose = await (await go(`/recordings/${KNOWN}?project=shop&at=soon`)).text();
+		expect(loose).not.toContain("data-at=");
+	});
+
+	it("is a still, framed by the app's own origin alone, its page and moment for its script, and no controls", async () => {
+		const { go } = await signedIn([SCOPE]);
+		const page = await go(
+			`/recordings/${KNOWN}?project=shop&at=${AT}&still=1&page=${encodeURIComponent("https://shop.example/<b>")}`,
+		);
+		expect(page.status).toBe(200);
+		expect(page.headers.get("x-frame-options")).toBe("SAMEORIGIN");
+		const csp = directivesOf(page.headers.get("content-security-policy"));
+		expect(csp["frame-ancestors"]).toEqual(["'self'"]);
+		// The rest of the player's CSP, as it is: one nonce'd module of the Worker's own.
+		const nonce = /^'nonce-(.+)'$/.exec(csp["script-src"]?.[0] ?? "")?.[1];
+		expect(csp["script-src"]).toEqual([`'nonce-${nonce}'`]);
+		expect(csp["connect-src"]).toEqual(["'self'"]);
+		expect(csp["object-src"]).toEqual(["'none'"]);
+		const html = await page.text();
+		const scripts = [...html.matchAll(/<script\b[^>]*>/g)].map(([tag]) => tag);
+		expect(scripts).toEqual([`<script type="module" src="/assets/still.js" nonce="${nonce}">`]);
+		expect(html).toContain(
+			`class="still" id="recording" data-session="${KNOWN}" data-project="shop"`,
+		);
+		expect(html).toContain(`data-at="${AT}"`);
+		expect(html).toContain(`data-page="https://shop.example/&#60;b&#62;"`);
+		expect(html).not.toContain(`id="seek"`);
+		expect(html).not.toContain(`id="timeline"`);
+		// The player itself stays framed by nothing.
+		const player = await go(`/recordings/${KNOWN}?project=shop&at=${AT}`);
+		expect(player.headers.get("x-frame-options")).toBe("DENY");
+		expect(directivesOf(player.headers.get("content-security-policy"))["frame-ancestors"]).toEqual([
+			"'none'",
+		]);
+	});
+
+	it("says in the frame why a still cannot be shown, and sends a person signed out to sign in unframed", async () => {
+		const refused = await signedIn(["query:read"]);
+		const page = await refused.go(`/recordings/${KNOWN}?project=shop&still=1`);
+		expect(page.status).toBe(403);
+		expect(page.headers.get("x-frame-options")).toBe("SAMEORIGIN");
+		expect(await page.text()).toContain("You cannot watch recordings here");
+		const { go } = await signedIn([SCOPE]);
+		const mobile = await go(`/recordings/${MOBILE}?project=shop&still=1`);
+		const html = await mobile.text();
+		expect(html).toContain("mobile app, which cannot be shown as a page");
+		expect(html).not.toContain("still.js");
+		const signedOut = await browser()(`/recordings/${KNOWN}?project=shop&still=1`);
+		expect(signedOut.status).toBe(302);
+		expect(signedOut.headers.get("x-frame-options")).toBeNull();
+	});
+});
+
 describe("what the player fetches", () => {
 	it("is the blocks as the API stores them, streamed, for the browser to inflate", async () => {
 		const { go } = await signedIn([SCOPE]);
