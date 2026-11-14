@@ -54,6 +54,7 @@ import {
 	definitionsFeed,
 	definitionsOf,
 	encodePreviewKey,
+	CATALOGUE_BYTES,
 	EXCEPTIONS_UNSEEN,
 	localFeed,
 	type FlagStore,
@@ -193,6 +194,7 @@ import * as approvals from "./approvals.ts";
 import * as ownerPolicy from "./ownerpolicy.ts";
 import * as blastRadius from "./blastradius.ts";
 import * as previews from "./previews.ts";
+import * as slots from "./slots.ts";
 import * as seoCheck from "./seocheck.ts";
 import * as guardrails from "./guardrails.ts";
 import { openApi } from "./openapi.ts";
@@ -1607,6 +1609,8 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		const parsed = v.safeParse(FlagRequest, body);
 		if (!parsed.success) throw problemOf(parsed.issues, "a flag");
 		const { key, ...fields } = parsed.output;
+		// A slot experiment's values, checked against the deployed catalogue (§5.52).
+		await slots.checkSlotFlag(flagsOf(a), fields.filters);
 		const w = writesAsked(a);
 		await agentWrites.guardFlagCreate(w, fields);
 		const made = writtenOf(
@@ -1628,6 +1632,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		const w = writesAsked(a);
 		agentWrites.guardFlagWhole(w, false);
 		const { expected_version, ...fields } = parsed.output;
+		await slots.checkSlotFlag(flagsOf(a), fields.filters);
 		const written = await flagsOf(a).update(a.id, fields, a.now(), {
 			note: agentWrites.noteOf(w),
 			...(expected_version === undefined ? {} : { ifVersion: expected_version }),
@@ -1677,6 +1682,16 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		scope: (scope) => scope,
 		handle: (a) => agentWrites.revertActivity(writesAsked(a)),
 	}),
+	// Generative Slots' catalogue: a build's, kept as deployed unless it strands live variants (§5.52).
+	listSlots: (a) => slots.listSlots(flagsOf(a)),
+	uploadSlotCatalogue: async (a) =>
+		slots.uploadCatalogue(
+			flagsOf(a),
+			await readBody(a.request, CATALOGUE_BYTES + 65_536),
+			a.caller.id,
+			a.now(),
+		),
+	slot: (a) => slots.slotAt(flagsOf(a), a.id),
 	// A link that shows one of the flag's variants on the site, recorded as its actions are (§5.46).
 	flagPreview: async (a) =>
 		previews.mintFlagPreview({

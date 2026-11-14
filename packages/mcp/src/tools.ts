@@ -1275,6 +1275,36 @@ const TOOLS_ALL: readonly Tool[] = [
 		},
 	},
 	{
+		name: "slots",
+		title: "The site's slots",
+		description:
+			"The deployed slot catalogue (Generative Slots): each slot's key, version, schema hash, locked props, routes and live variants. With `key`, one slot whole: its props' JSON Schema, the control (the code's own props) and each live variant's props and whether it renders. Write a `slot` experiment's `props` against it.",
+		scopes: ["experiment:read"],
+		feature: "flags",
+		inputSchema: {
+			type: "object",
+			properties: { key: { type: "string", description: "A slot's key; none for all" } },
+			additionalProperties: false,
+		},
+		outputSchema: {
+			type: "object",
+			properties: {
+				catalogue: { type: ["object", "null"] },
+				slots: { type: "array", items: { type: "object" } },
+				schema: { type: "object" },
+				variants: { type: "array", items: { type: "object" } },
+			},
+		},
+		request: (args) => ({
+			method: "GET",
+			path:
+				typeof args.key === "string" && args.key !== ""
+					? `/v0/slots/${encodeURIComponent(args.key)}`
+					: "/v0/slots",
+			query: [],
+		}),
+	},
+	{
 		name: "check_experiment_seo",
 		title: "An experiment's check for search engines",
 		description:

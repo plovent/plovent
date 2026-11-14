@@ -6,7 +6,6 @@ export const prerender = false;
 
 import Exposure from "@plovent/astro/components/Exposure.astro";
 import Layout from "../layouts/Layout.astro";
-import { heading } from "../slots";
 
 // An experiment's variant; none where the server had no flags for the visitor,
 // who then sees the control.
@@ -14,12 +13,6 @@ const { variant } = await Astro.locals.plovent.variant("signup-cta-test");
 // Anyone's shown its variants: a shared cache may keep it, and Plovent's Worker
 // serves it to the next visitor shown the same, their own head added.
 Astro.response.headers.set("cache-control", "public, s-maxage=300");
-// A slot: the code's props, or a slot experiment's variant of them where the
-// view has one that fits the slot's schema.
-const shown = await Astro.locals.plovent.slot(heading, {
-	title: "Plovent on Astro",
-	lead: "Measured changes, rendered on the server.",
-});
 ---
 
 <Layout title="Plovent example: an experiment">
@@ -27,8 +20,5 @@ const shown = await Astro.locals.plovent.slot(heading, {
 		<h1>{variant === "test" ? "Start free" : "Sign up"}</h1>
 		<!-- Reported in the browser once the page is shown, where the server decided the variant. -->
 		<Exposure flag="signup-cta-test" />
-		<h2>{shown.props.title}</h2>
-		{shown.props.lead && <p>{shown.props.lead}</p>}
-		<Exposure slot={shown} />
 	</main>
 </Layout>

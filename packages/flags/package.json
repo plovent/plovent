@@ -12,11 +12,9 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@cfworker/json-schema": "catalog:",
     "@plovent/query": "workspace:*",
     "@plovent/schema": "workspace:*",
     "re2js": "catalog:"
-  },
-  "devDependencies": {
-    "@cfworker/json-schema": "catalog:"
   }
 }

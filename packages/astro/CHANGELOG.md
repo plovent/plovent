@@ -10,10 +10,6 @@ The first release.
 - **Middleware,** added ahead of the site's own, running `@plovent/worker` for every page
   rendered on demand: the visitor on the request's span, a returning visitor's flags in their
   page, and the Ray ID in `Server-Timing`.
-- **Generative Slots:** `defineSlot` (`@plovent/astro/slots`), `Astro.locals.plovent.slot()`,
-  which gives a slot experiment's variant's props where they fit the deployed slot, and
-  `<Exposure slot>`, reporting `$slot` and `$slot_spec_hash`; the build's catalogue is the Vite
-  plugin's.
 - **Components** for what a site shows of consent: `ConsentBanner`, `PrivacyChoices` and
   `PrivacyNotice`.
 - **Page views alone:** `capture: "beacon"` gives each page a page-view beacon of under a

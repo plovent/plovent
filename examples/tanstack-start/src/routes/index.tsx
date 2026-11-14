@@ -1,6 +1,5 @@
 import { Experiment, useVariant } from "@plovent/vite/react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Hero } from "../hero";
 import { capture, captureException, useBrowserFlag } from "../plovent";
 
 export const Route = createFileRoute("/")({
@@ -24,8 +23,6 @@ function Home() {
 	return (
 		<main>
 			<h1>Plovent example</h1>
-			{/* A slot: the code's props, or a slot experiment's variant of them, shown as the server rendered it. */}
-			<Hero headline="Analytics on your own Cloudflare" cta="Start free" price="$9 a month" />
 			{/* A boolean flag: the new pricing shows only where it is on. */}
 			{newPricing && <p id="new-pricing">New pricing: $9 a month.</p>}
 			{/* An experiment: the visitor's branch, its exposure reported once it is shown. */}

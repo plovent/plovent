@@ -125,33 +125,6 @@ describe("examples/tanstack-start", () => {
 		expectClient(client);
 	});
 
-	it("writes the slot catalogue beside the Worker, never with the client: the hero, its Zod schema, and its route", async () => {
-		const catalogue = JSON.parse(
-			await readFile(join(dir, "dist", "server", "plovent", "slots.json"), "utf8"),
-		);
-		expect(catalogue).toMatchObject({
-			format: 1,
-			slots: [
-				{
-					key: "hero",
-					version: 1,
-					locked: ["price"],
-					migrate: false,
-					file: "src/hero.tsx",
-					routes: ["/"],
-					schema: {
-						type: "object",
-						properties: { headline: { type: "string", maxLength: 80 } },
-						required: ["headline", "cta"],
-					},
-				},
-			],
-			routes: { "/": ["hero"] },
-		});
-		expect(catalogue.slots[0].schema_hash).toMatch(/^[0-9a-f]{64}$/u);
-		expect([...client.keys()].filter((file) => file.includes("slots.json"))).toEqual([]);
-	});
-
 	it("runs Plovent's middleware in the Worker, configured from the build", () => {
 		expect(withText(server, property("projectToken", "phc_example_public_token"))).not.toHaveLength(
 			0,
@@ -190,23 +163,6 @@ describe("examples/astro", () => {
 		expectClient(client);
 		// From a module script in the prerendered page.
 		expect(html).toMatch(/<script type="module" src="\/_astro\/page\.[^"]+\.js"/u);
-	});
-
-	it("writes the slot catalogue in the server's output: the heading, its Valibot schema, and the page that renders it", async () => {
-		const catalogue = JSON.parse(
-			await readFile(join(dir, "dist", "server", "plovent", "slots.json"), "utf8"),
-		);
-		expect(catalogue).toMatchObject({
-			slots: [
-				{
-					key: "experiment-heading",
-					file: "src/slots.ts",
-					routes: ["/experiment"],
-					schema: { properties: { title: { type: "string", maxLength: 60 } }, required: ["title"] },
-				},
-			],
-			routes: { "/experiment": ["experiment-heading"] },
-		});
 	});
 
 	it("runs Plovent's middleware for the privacy page, which renders on demand", async () => {

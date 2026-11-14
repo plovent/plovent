@@ -35,7 +35,12 @@ import type {
 
 export type Json = Record<string, unknown>;
 
-export const EXPERIMENT_TYPES = ["product", "web"] as const;
+/**
+ * `product`, `web` (posthog-js changes the page, API.md §5.21), or `slot`
+ * (Plovent's: a Generative Slot's variants, its flag's values the slot's
+ * props, checked against the deployed catalogue, §5.52).
+ */
+export const EXPERIMENT_TYPES = ["product", "web", "slot"] as const;
 export type ExperimentType = (typeof EXPERIMENT_TYPES)[number];
 
 /** PostHog's `Experiment.conclusion` choices. */
@@ -213,6 +218,12 @@ export interface ExperimentFields {
 	experiment_id?: number;
 	/** Made only: the flag is another service's. */
 	external?: boolean;
+	/** Made only, of a `slot` experiment: the slot it renders (§5.52), named on its rule's `metadata`. */
+	slot?: string;
+	/**
+	 * Each a key and its share; a `slot` experiment's each with its `value`
+	 * too, made by the API from its props and checked against the catalogue.
+	 */
 	variants?: Json[];
 	rollout_percentage?: number;
 	aggregation_group_type_index?: number | null;
@@ -298,6 +309,8 @@ export const SAID = {
 		"Feature flag must have at least 2 variants (a baseline and at least one test variant)",
 	tooManyVariants: "Feature flag must have at most 20 variants",
 	webControl: "Web experiments require a variant with key 'control'",
+	slotControl:
+		"Slot experiments require a variant with key 'control', the code's own Default with its own props",
 	noLinkedFlag: "Experiment does not have a linked feature flag.",
 	restoreFlagDeleted:
 		"Cannot restore experiment: the linked feature flag has been deleted. Restore the feature flag first, then restore the experiment.",
@@ -490,9 +503,24 @@ function sharesOf(
 	return { shares };
 }
 
-/** A rule's variants from shares: each worth its key, as a web experiment's are. */
-const ruleVariants = (shares: readonly VariantShare[]) =>
-	shares.map((share) => ({ key: share.key, weight: share.rollout_percentage, value: share.key }));
+/** A rule's variants from shares: each worth its key, as a web experiment's are, or the value sent for it (a slot experiment's). */
+const ruleVariants = (shares: readonly VariantShare[], values?: ReadonlyMap<string, FlagValue>) =>
+	shares.map((share) => ({
+		key: share.key,
+		weight: share.rollout_percentage,
+		value: values?.get(share.key) ?? share.key,
+	}));
+
+/** The values sent with variants, by key, where sent (a slot experiment's, made by the API). */
+function sentValues(sent: readonly Json[] | undefined): Map<string, FlagValue> | undefined {
+	if (!sent) return undefined;
+	const values = new Map<string, FlagValue>();
+	for (const variant of normalizedVariants(sent)) {
+		if (typeof variant.key === "string" && variant.value !== undefined)
+			values.set(variant.key, variant.value as FlagValue);
+	}
+	return values.size > 0 ? values : undefined;
+}
 
 /**
  * The variants' values as an SDK reports them: a string as itself, a
@@ -500,6 +528,9 @@ const ruleVariants = (shares: readonly VariantShare[]) =>
  * as `true`, so no variant could be told by it: the question refuses them.
  */
 function valuesProblem(rule: ExperimentRule, key: string): string | null {
+	// A slot experiment's values are its props: told apart by the variant keys Plovent's
+	// own clients report (`$feature_flag_variant`), the only ones that render a slot.
+	if (typeof rule.metadata?.slot === "string") return null;
 	const reported = rule.variants.map((variant) =>
 		typeof variant.value === "string" || typeof variant.value === "boolean"
 			? String(variant.value)
@@ -629,10 +660,12 @@ export function experimentFlagFilters(
 	rollout: number,
 	holdout: StoredHoldout | null,
 	groupIndex: number | null,
+	slot?: { key: string; values: ReadonlyMap<string, FlagValue> | undefined },
 ): Json {
 	return {
 		version: 2,
-		return_type: "string",
+		// A slot experiment's values are objects: its control's `{slot}`, each test variant's props.
+		return_type: slot ? "object" : "string",
 		default_value: null,
 		rules: [
 			{
@@ -640,10 +673,11 @@ export function experimentFlagFilters(
 				experiment_id: experimentId,
 				paused: false,
 				targeting: { properties: [] },
+				...(slot ? { metadata: { slot: slot.key } } : {}),
 				rollout_percentage: rollout,
 				on_rollout_miss: "continue",
 				assignment_algorithm: "sha1_60_v1",
-				variants: ruleVariants(shares),
+				variants: ruleVariants(shares, slot?.values),
 				...(holdout
 					? { holdout: { id: holdout.id, exclusion_percentage: holdout.exclusion_percentage } }
 					: {}),
@@ -895,7 +929,19 @@ export function planCreate(
 	experiment.metrics_secondary = withUuids(fields.metrics_secondary ?? [], seen, ctx.uuid);
 	const launched = experiment.start_date !== null;
 
+	if (experiment.type === "slot" && (typeof fields.slot !== "string" || fields.slot === "")) {
+		return refusal("slot", "A slot experiment names the slot it renders.");
+	}
+	if (experiment.type !== "slot" && fields.slot !== undefined) {
+		return refusal("slot", "Only a slot experiment renders a slot.");
+	}
 	if (fields.external) {
+		if (experiment.type === "slot") {
+			return refusal(
+				"external",
+				"A slot experiment runs on this server's flag, which the site renders from.",
+			);
+		}
 		if (experiment.type === "web") {
 			return refusal(
 				"external",
@@ -929,6 +975,12 @@ export function planCreate(
 	if (!FLAG_KEY.test(key))
 		return refusal("feature_flag_key", "a flag key is letters, digits, `_` and `-`");
 	const existing = ctx.flags.find((flag) => flag.key === key);
+	if (existing && experiment.type === "slot") {
+		return refusal(
+			"feature_flag_key",
+			`A feature flag with key '${key}' already exists: a slot experiment makes its own flag, its values the slot's props. Pick a new key.`,
+		);
+	}
 	if (existing) {
 		for (const field of [
 			"variants",
@@ -978,6 +1030,13 @@ export function planCreate(
 	const keys = split.shares.map((share) => share.key);
 	if (experiment.type === "web" && !keys.includes("control"))
 		return refusal("variants", SAID.webControl);
+	if (experiment.type === "slot" && !keys.includes("control"))
+		return refusal("variants", SAID.slotControl);
+	if (experiment.type === "slot" && (experiment.baseline ?? "control") !== "control")
+		return refusal(
+			"baseline",
+			"A slot experiment's baseline is its control, the code's own Default.",
+		);
 	const holdout = holdoutNamed(fields.holdout_id ?? null, ctx);
 	if (holdout && "refused" in holdout) return holdout;
 	const checked = checkedAgainstVariants(experiment, keys);
@@ -989,6 +1048,9 @@ export function planCreate(
 		rollout,
 		holdout?.holdout ?? null,
 		fields.aggregation_group_type_index ?? null,
+		experiment.type === "slot"
+			? { key: fields.slot as string, values: sentValues(fields.variants) }
+			: undefined,
 	);
 	experiment.holdout_id = holdout?.holdout.id ?? null;
 	if (experiment.type === "web") {
@@ -1092,6 +1154,13 @@ export function planUpdate(
 	}
 	const experiment = structuredClone(current);
 	applySettings(experiment, fields);
+	if (experiment.type === "slot" && (experiment.baseline ?? "control") !== "control") {
+		return refusal(
+			"baseline",
+			"A slot experiment's baseline is its control, the code's own Default.",
+		);
+	}
+	if (fields.slot !== undefined) return refusal("slot", "Can't update keys: slot on Experiment");
 	const launching = current.start_date === null && experiment.start_date !== null;
 	const dates = datesProblem(experiment.start_date, experiment.end_date);
 	if (dates) return refusal("end_date", dates);
@@ -1188,7 +1257,11 @@ export function planUpdate(
 			if (experiment.type === "web" && !keys.includes("control")) {
 				return refusal("variants", SAID.webControl);
 			}
+			if (experiment.type === "slot" && !keys.includes("control")) {
+				return refusal("variants", SAID.slotControl);
+			}
 		}
+		const values = sentValues(fields.variants);
 		const holdout = holdoutChanged ? holdoutNamed(fields.holdout_id ?? null, ctx) : undefined;
 		if (holdout && "refused" in holdout) return holdout;
 		if ((configured || holdoutChanged) && flag) {
@@ -1200,7 +1273,10 @@ export function planUpdate(
 					next.variants = shares.map((share) => ({
 						key: share.key,
 						weight: share.rollout_percentage,
-						value: one.variants.find((variant) => variant.key === share.key)?.value ?? share.key,
+						value:
+							values?.get(share.key) ??
+							one.variants.find((variant) => variant.key === share.key)?.value ??
+							share.key,
 					}));
 				}
 				if (fields.rollout_percentage !== undefined)
@@ -1604,10 +1680,18 @@ export function planDuplicate(
 	}
 	const existing = ctx.flags.find((one) => one.key === fields.feature_flag_key);
 	if (existing) return planCreate(fields, { ...ctx, uuid: keep });
+	// A slot experiment's copy renders the same slot with the same values, checked again as it launches.
+	const slot = rule && typeof rule.metadata?.slot === "string" ? rule.metadata.slot : undefined;
 	return planCreate(
 		{
 			...fields,
-			variants: variantsOf(source, rule) as unknown as Json[],
+			...(slot === undefined ? {} : { slot }),
+			variants: (slot === undefined
+				? variantsOf(source, rule)
+				: variantsOf(source, rule).map((share) => ({
+						...share,
+						value: rule?.variants.find((variant) => variant.key === share.key)?.value,
+					}))) as unknown as Json[],
 			rollout_percentage: rule?.rollout_percentage ?? source.snapshot?.rollout_percentage ?? 100,
 			aggregation_group_type_index: flag?.filters.aggregation_group_type_index ?? null,
 		},

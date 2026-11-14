@@ -28,7 +28,9 @@
  * past a share of its budget (`budget_reached`), or on pace to pass it
  * (`budget_projected`), or keeping one visitor in so many past it
  * (`budget_sampling`), under PostHog's unused `quota` category: what is kept
- * standing for what is not, so "warning".
+ * standing for what is not, so "warning". And a live slot variant a deployed
+ * catalogue was forced past (`slot_variant_incompatible`, API.md §5.52),
+ * shown as its control until its experiment ends.
  */
 
 export type IngestionWarningCategory =
@@ -62,6 +64,9 @@ export const INGESTION_WARNING_TYPES = {
 	budget_reached: { category: "quota", severity: "warning" },
 	budget_projected: { category: "quota", severity: "warning" },
 	budget_sampling: { category: "quota", severity: "warning" },
+	// Plovent's own (API.md §5.52): a live slot variant a deployed catalogue was forced past,
+	// which shows its control and reports no exposure until its experiment is ended.
+	slot_variant_incompatible: { category: "transformation", severity: "warning" },
 } as const satisfies Record<
 	string,
 	{ category: IngestionWarningCategory; severity: IngestionWarningSeverity }

@@ -91,6 +91,7 @@ import { type Answering, type Meter, readQuestion, type WholeQuestion } from "./
 import { booleanParam, pageParams, wholeParam } from "./savedinsights.ts";
 import type { ExperimentQuestion } from "./schema.ts";
 import { settingsOf } from "./settings.ts";
+import { checkSlotFree, slotOfExperiment, slotVariants } from "./slots.ts";
 import { iso } from "./time.ts";
 
 type Json = Record<string, unknown>;
@@ -487,6 +488,8 @@ export function experimentJson(read: ExperimentRead, zone: string, full = true):
 	return {
 		id: e.id,
 		type: e.type,
+		// Plovent's (§5.52): the slot a slot experiment renders, from its rule.
+		...(e.type === "slot" ? { slot: slotOfExperiment(rule) } : {}),
 		name: e.name,
 		description: e.description,
 		feature_flag_key: e.feature_flag_key,
@@ -663,6 +666,16 @@ export async function createExperiment(a: ExperimentsAsked): Promise<Response> {
 	if (!parsed.success) throw problemOf(parsed.issues, "an experiment");
 	const { dry_run: dry, ...body } = parsed.output;
 	const fields = fieldsOf(body);
+	// A slot experiment's variants' values, made from their props and checked against the catalogue (§5.52).
+	const slot = body.type === "slot" ? (body.slot ?? null) : null;
+	if (slot !== null) await checkSlotFree(a.store, slot);
+	const variants = await slotVariants(
+		a.store,
+		slot,
+		fields.variants as Json[] | undefined,
+		body.type === "slot",
+	);
+	if (variants !== undefined) fields.variants = variants;
 	await checkMetrics(
 		a,
 		{
@@ -760,6 +773,13 @@ export async function updateExperiment(a: ExperimentsAsked): Promise<Response> {
 	});
 	if (!current) throw noExperiment(a.id);
 	const fields = fieldsOf(parsed.output);
+	if (fields.variants) {
+		const slot =
+			current.experiment.type === "slot"
+				? slotOfExperiment(ruleOf(current.experiment, current.flag ?? undefined))
+				: null;
+		fields.variants = await slotVariants(a.store, slot, fields.variants, false);
+	}
 	const metrics = sentMetrics(parsed.output);
 	const touched =
 		metrics.length > 0 ||

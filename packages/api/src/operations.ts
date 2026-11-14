@@ -857,6 +857,16 @@ export const OPERATIONS = [
 		path: "/v0/web_experiments/{id}/end",
 		needs: "experiment:write",
 	},
+	// Generative Slots' catalogue (§5.52): uploaded with a build, which may hold a live experiment's
+	// variants back from rendering, so `experiment:write`; read with the experiments.
+	{ id: "listSlots", method: "GET", path: "/v0/slots", needs: "experiment:read" },
+	{
+		id: "uploadSlotCatalogue",
+		method: "POST",
+		path: "/v0/slots/catalogue",
+		needs: "experiment:write",
+	},
+	{ id: "slot", method: "GET", path: "/v0/slots/{key}", needs: "experiment:read" },
 	// Saved experiments (API.md §5.39): PostHog's scopes, `experiment:read` and `experiment:write`.
 	{ id: "listExperiments", method: "GET", path: "/v0/experiments", needs: "experiment:read" },
 	{ id: "createExperiment", method: "POST", path: "/v0/experiments", needs: "experiment:write" },

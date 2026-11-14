@@ -106,6 +106,8 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `POST /v0/approvals/{id}/comments` | `activity_log:read`, or `change_request:write` | A comment on a request, waiting or decided: an approver asking, the agent answering (§5.45) **[built]** |
 | | `GET /v0/flags/{key}/blast_radius`; `POST /v0/blast_radius` | `feature_flag:read`; the second `query:read` too | Whom a flag reaches, rule by rule, and whom a condition would: PostHog's user blast radius, estimated (§5.45) **[built]** |
 | | `POST /v0/flags/{key}/preview` | `feature_flag:read` | A preview link: the site's page showing one of the flag's experiment variants, a draft's too, to whoever opens it, until it lapses; recorded as `previewed` (§5.46) **[built]** |
+| | `GET /v0/slots`, `/v0/slots/{key}` | `experiment:read` | The site's deployed slot catalogue, and one slot's schema, control and live variants (§5.52) **[built]** |
+| | `POST /v0/slots/catalogue` | `experiment:write` | A build's slot catalogue, kept as the deployed one; refused where it strands a live slot variant, unless forced (§5.52) **[built]** |
 | Guardrails | `GET`, `POST /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:read`, `experiment:read`; their writes to set | What guards a widening or an experiment's whole run, its watch, its rollback and the variants it cut: checked as it widens or runs, a breach put back or its variant cut as `system`, a cut variant restored by a person (§5.45) **[built]** |
 | | `GET /posthog/flags/definitions?token=…` | `feature_flag:read` | The flags for server SDKs to evaluate themselves, at PostHog's path, where PostHog takes a personal API key (FLAGS.md §5) **[built]** |
 | | `GET /v0/flags/local?token=…` | `feature_flag:read`, or none through the deployment's `Site` entrypoint | The project's local flags feed: what a site's own server keeps to decide its pages' flags itself, as `/flags` would, with the project's carry key, consent rule and own cookieless salts (§5.46) **[built]** |
@@ -1839,6 +1841,11 @@ its newer list asks, as this one asks none an API key can hold.
   visitor in `sample` past it, once for each rate; each with the
   `month`, `budget`, `spent`, `costs`, `projected` and `events`, its step `budget`,
   recorded by the hourly check once a month.
+- **And `slot_variant_incompatible`**, Plovent's, category
+  `transformation`, severity `warning`: a live slot experiment's variant a
+  deployed slot catalogue was forced past (§5.52), with its `slot`,
+  `flag`, `experiment_id`, `variant`, `reason` and the `catalogue`'s id,
+  its step `catalogue`; it shows its control until its experiment ends.
 - **`q`** keeps the warnings whose type or details hold it, case and all, as
   PostHog's search does: a distinct id, say. Blank is none.
 - **Sent once an hour**, a project and type, from each isolate, as PostHog's
@@ -9745,7 +9752,9 @@ and the object's alarm starting points.
   undecided verdict is final; and `description`,
   `tags`, `holdout_id`, `conclusion` and its comment, and the metrics' display
   order, `primary_metrics_ordered_uuids` and `secondary_metrics_ordered_uuids`.
-  `type` is `product` unless `web`, fixed once made.
+  `type` is `product` unless `web`, or `slot` (a Generative Slot's
+  variants, its `slot` named and each test variant's `props` sent; §5.52),
+  fixed once made.
 - **Is checked as the question checks it**: on every write, each metric is
   read by the `experiment` question's own reader, with the experiment's
   exposure and statistics, and its actions must be the project's — but one it
@@ -13865,6 +13874,123 @@ GET /v0/principals?ids=oauth:vKbot1Y7,tok_0123456789abcdef0123,admin,tok_gone
   for the person signed in (discovery's `token.id`), the id where nobody
   wrote with it; every id on a page asked in one request.
 
+### 5.52 Generative Slots: the catalogue and a slot's variants **[built: the catalogue, its checks and the API; rendering on the site is `@plovent/vite`'s and `@plovent/astro`'s]**
+
+A site declares **slots** in its code: a component whose props a schema
+types (`defineSlot({ key, version, schema, locked, migrate, Default })` in
+`@plovent/vite/react`, or `@plovent/astro`'s; see their READMEs). Its
+production build collects them into a **catalogue**, `plovent/slots.json`,
+and uploads it; an agent reads it and writes a **slot experiment**, whose
+variants are props for the slot, checked against it, which the site
+renders on its server and hydrates with the same props (the internal plan
+plan's B1; the design is `research/generative-ui-2026-10-22.md`).
+
+| Path | Scope | What |
+| --- | --- | --- |
+| `POST /v0/slots/catalogue` | `experiment:write` | A build's catalogue, kept as the deployed one: the deploy check (below) |
+| `GET /v0/slots` | `experiment:read` | The deployed catalogue: each slot, and route → slots |
+| `GET /v0/slots/{key}` | `experiment:read` | One slot: its schema whole, the control, its live variants |
+
+```json
+{
+  "format": 1,
+  "build_id": "7f0c…",
+  "release": { "name": "site", "version": "4e1d…", "commit": "4e1d…" },
+  "slots": [
+    {
+      "key": "hero",
+      "version": 1,
+      "schema": { "type": "object", "properties": { "headline": { "type": "string", "maxLength": 80 } } },
+      "schema_hash": "9c4b…",
+      "locked": ["price"],
+      "migrate": false,
+      "file": "src/components/hero.tsx",
+      "line": 12,
+      "routes": ["/"]
+    }
+  ],
+  "routes": { "/": ["hero"] }
+}
+```
+
+- **The catalogue** is each slot's key (letters, digits, `_`, `.`, `-`, up
+  to 100), its `version` (the site's own number for its props' shape, from
+  1), its props' JSON Schema (the schema library's input schema, draft
+  2020-12) and `schema_hash`, SHA-256 of the schema as canonical JSON (keys
+  sorted at every depth, a field left undefined left out), lowercase hex,
+  worked out again here and refused where it is not the schema's own; the
+  props no variant may set (`locked`); whether it migrates an older
+  version's props (`migrate`); where it is declared; and the routes that
+  render it, as far as the build could tell. At most 500 slots and 1 MiB.
+  The newest upload is the deployed one; the last 20 are kept, in the
+  project's flags object.
+- **A schema** is any that implements Standard Schema and Standard JSON
+  Schema (standardschema.dev): Zod 4.2 and later directly, Valibot through
+  `@valibot/to-json-schema`'s `toStandardJsonSchema`, ArkType 2.1.28 and
+  later. Not raw JSON Schema: the page would need a JSON Schema validator in
+  its bundle to check a variant's props as it renders, and the props would
+  have no type in the site's code.
+- **A slot experiment** is `POST /v0/experiments` with `type: "slot"`, its
+  `slot`, and its variants: `control`, the code's own `Default` with its
+  own props, always the baseline, and each test variant's `props` (and
+  `assets`, `brand`, `checks` where it has them). It makes its own flag,
+  which returns objects, its experiment rule naming the slot
+  (`metadata: {"slot": "hero"}`); a slot already rendered by an experiment
+  not ended is refused, 409, one experiment a slot. Each variant's value:
+
+  ```json
+  { "slot": "hero", "v": 1, "schema": "9c4b…", "props": { "headline": "Ship on Friday" }, "assets": [], "brand": null, "checks": null }
+  ```
+
+  and the control's `{"slot": "hero"}` alone. `v` and `schema` are the
+  deployed slot's; `assets` are `{id, sha256, w, h}` (B5 stores them),
+  `brand` a brand pack's hash (B4), `checks` its checks' id (B3).
+- **Every write is checked against the deployed catalogue**: an
+  experiment's made or changed variants, and a flag's own `filters` sent to
+  `POST` or `PATCH /v0/flags` whose experiment rule names a slot, so an
+  edit by hand is held to the same. Refused, 400, each problem at its
+  field (`variants[1].props.headline`,
+  `filters.rules[0].variants[1].value.props.headline`), saying what is
+  wrong and never what it holds: a slot the catalogue lacks, another
+  version or schema hash, props the schema refuses, a locked prop, a
+  control with props, a value past **8,192 bytes** as canonical JSON
+  (`limit_exceeded`; under Flagship's 10 KB, so a flag kept there still
+  carries it; larger content goes by reference, as an asset). Its values
+  being objects, its variants are told apart by their keys, which
+  Plovent's own clients report (`$feature_flag_variant`), the only ones that
+  render a slot.
+- **The deploy check.** An upload is compared with the variants of every
+  running or paused slot experiment: one whose slot is gone
+  (`slot_removed`), whose slot's schema changed but not its version
+  (`schema_changed`), or whose slot's version changed with no `migrate`
+  from the variant's own older version (`version_changed`) could no longer
+  render, and the upload is refused, 409 `slot_variants_incompatible`, its
+  `detail` naming each and how to go on: bump the version and give
+  `defineSlot` a `migrate(vOld, props)`, end those experiments, or deploy
+  with `force: true` (the plugin's `slots: { force: true }`, or
+  `PLOVENT_SLOTS_FORCE=1`). `@plovent/vite` fails the build with it. A
+  variant an older version's whose slot migrates from it is said in
+  `migrated`, and rendered through the slot's `migrate`. Forced, the
+  catalogue is kept, each such variant shows its control and reports no
+  exposure, `GET /v0/slots/{key}` says it does not render and why, and an
+  ingestion warning, `slot_variant_incompatible` (§4.7), names each. A
+  draft holds no deploy: its variants are checked again at their next
+  write.
+- **On the site**, a slot finds its variant in the page's view (the
+  experiment whose value names it), renders `Default` with the code's
+  props and the variant's over them, the locked ones always the code's,
+  after checking `v` and the schema hash against its own and the props with
+  its schema; a variant that fails any of these, or is past 8 KB, shows the
+  control and reports no exposure. Its exposure is the flag's
+  `$feature_flag_called` (§5.46's rules), with `$slot` and
+  `$slot_spec_hash`, SHA-256 of the variant's whole value as canonical JSON.
+- **Not yet**: the site's Worker keeping a route's view to the experiments
+  the catalogue says it renders (A1's manifest); regions (one payload a
+  region, nested slots each a slot of its own, within the same 8 KB);
+  generation, gates, the brand pack, assets and approvals with evidence
+  (B3 to B6); graduation (B8). `GET /v0/slots/{key}` answers `brand` and
+  `evidence` as null until those are built.
+
 ## 6. SQL: `POST /v0/sql` **[built]**
 
 For what the questions cannot say yet. Needs `sql:read`.
@@ -15362,6 +15488,7 @@ the extension.
 | `saved_experiment_results`, `saved_experiment_timeseries` | `GET /v0/experiments/{id}/results`, `/timeseries` | `experiment:read` and `query:read` |
 | `estimate_experiment` | `POST /v0/experiments/estimate`, `/v0/experiments/{id}/estimate` | `experiment:read`, and `query:read` where it reads events |
 | `check_experiment_seo` | `POST /v0/experiments/seo_check`, `/v0/experiments/{id}/seo_check` | `experiment:read` and `query:read` |
+| `slots` | `GET /v0/slots`, `/v0/slots/{key}` | `experiment:read` |
 | `survey_stats`, `survey_responses` | `GET /v0/surveys/{id}/stats`, `/v0/surveys/stats`, `/v0/surveys/{id}/responses` | `survey:read` |
 | `group_types` | `GET /v0/group_types` | `group:read` |
 | `project_settings` | `GET /v0/project/settings` | `project:read` |

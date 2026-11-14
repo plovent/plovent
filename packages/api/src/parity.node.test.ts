@@ -91,6 +91,9 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/flags/{key}/activity": "the activity record (§5.45): read no event",
 	"/v0/flags/{key}/guardrails": "a flag's guardrails (§5.45): read no event",
 	"/v0/flags/{key}/preview": "mints a preview link (§5.46): reads no event",
+	"/v0/slots": "the deployed slot catalogue (§5.52): reads no event",
+	"/v0/slots/catalogue": "a build's slot catalogue (§5.52): writes",
+	"/v0/slots/{key}": "a slot and its live variants (§5.52): reads no event",
 	"/v0/flags/{key}/blast_radius":
 		"whom a flag reaches (§5.45): persons counted, held to PostHog's own blast radius tests in `blastradius.node.test.ts`",
 	"/v0/blast_radius": "PostHog's user blast radius: likewise",

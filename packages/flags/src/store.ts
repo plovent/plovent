@@ -35,6 +35,7 @@ import { retryable } from "cloudflare:durable-objects";
 import { DurableObject } from "cloudflare:workers";
 import { type TallySpec, UTC, Zone } from "@plovent/query";
 import { type IngestionWarning, inParts, objectSql, rowBytes, SQL_LIMITS } from "@plovent/schema";
+import { MemorySlotRows, type SlotRows, sqlSlotRows, type StoredCatalogue } from "./slots.ts";
 import { exceptionAutocaptureOf } from "./capture.ts";
 import { rowRefusal } from "./rowlimit.ts";
 import {
@@ -720,6 +721,10 @@ export interface FlagStore {
 	deleteEvaluationDoc(kind: EvaluationDocKind, id: string): Promise<boolean>;
 	/** Admits up to `wanted` judged runs on a UTC `day` under `cap`; the day's counts, those admitted now first. */
 	admitEvaluationRuns(day: string, wanted: number, cap: number): Promise<DailyRuns>;
+	/** The deployed slot catalogue, the newest uploaded (API.md §5.52, `slots.ts`); null before the first. Absent where a store keeps none. */
+	slotCatalogue?(): Promise<StoredCatalogue | null>;
+	/** Keeps a catalogue as the deployed one, the oldest past `CATALOGUES_KEPT` dropped. */
+	putSlotCatalogue?(catalogue: Omit<StoredCatalogue, "id">): Promise<StoredCatalogue>;
 }
 
 /** The longest group type name kept, PostHog's column's. */
@@ -3487,6 +3492,22 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 		return admitEvaluationRuns(evaluationTables(this.sql()), day, wanted, cap);
 	}
 
+	private slotTables: SlotRows | null = null;
+
+	/** The slot catalogues kept, in this object's SQLite (API.md §5.52). */
+	private slotRows(): SlotRows {
+		this.slotTables ??= sqlSlotRows(this.sql());
+		return this.slotTables;
+	}
+
+	async slotCatalogue(): Promise<StoredCatalogue | null> {
+		return this.slotRows().current();
+	}
+
+	async putSlotCatalogue(catalogue: Omit<StoredCatalogue, "id">): Promise<StoredCatalogue> {
+		return this.slotRows().put(catalogue);
+	}
+
 	// Safe to run again where the runtime cannot tell a call arrived: reads
 	// (`list` brings tallies in step, which a second run finds done, and
 	// `ownerEffect` only plans), and writes that set what they are given and
@@ -3522,6 +3543,7 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 			this.prototype.getHogFunction,
 			this.prototype.evaluationDocs,
 			this.prototype.evaluationDoc,
+			this.prototype.slotCatalogue,
 		);
 		/* oxlint-enable typescript/unbound-method */
 	}
@@ -3746,6 +3768,9 @@ export function objectFlagStore(
 		deleteEvaluationDoc: async (kind, id) => await stub().deleteEvaluationDoc(kind, id),
 		admitEvaluationRuns: async (day, wanted, cap) =>
 			await stub().admitEvaluationRuns(day, wanted, cap),
+		slotCatalogue: async () => (await stub().slotCatalogue()) as StoredCatalogue | null,
+		putSlotCatalogue: async (catalogue) =>
+			(await stub().putSlotCatalogue(structuredClone(catalogue))) as StoredCatalogue,
 	};
 }
 
@@ -4972,5 +4997,15 @@ export class MemoryFlagStore implements FlagStore {
 
 	async admitEvaluationRuns(day: string, wanted: number, cap: number) {
 		return this.evaluationStore.admit(day, wanted, cap);
+	}
+
+	private readonly slotRows = new MemorySlotRows();
+
+	async slotCatalogue() {
+		return this.slotRows.current();
+	}
+
+	async putSlotCatalogue(catalogue: Omit<StoredCatalogue, "id">) {
+		return this.slotRows.put(catalogue);
 	}
 }

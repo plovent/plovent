@@ -103,6 +103,29 @@ export const ExperimentVariantRequest = v.strictObject({
 	key: describe(name(400), "Letters, digits, `_` and `-`; `Control` in another case is `control`"),
 	rollout_percentage: v.optional(describe(Percentage, "Its share of the split, 0 to 100")),
 	split_percent: v.optional(describe(Percentage, "PostHog's other name for its share, which wins")),
+	props: v.optional(
+		describe(
+			v.record(v.string(), v.unknown()),
+			"A `slot` experiment's test variant's: the props its slot renders with, checked against the deployed catalogue's schema for it, no locked prop among them (§5.52). Never the control's, which is the code's own",
+		),
+	),
+	assets: v.optional(
+		describe(
+			v.array(v.unknown()),
+			"A `slot` experiment's test variant's: the assets it names, each `{id, sha256, w, h}`",
+		),
+	),
+	brand: v.optional(
+		v.nullable(
+			describe(
+				v.string(),
+				"A `slot` experiment's test variant's: the brand pack's hash it was written under",
+			),
+		),
+	),
+	checks: v.optional(
+		v.nullable(describe(v.string(), "A `slot` experiment's test variant's: its checks' id")),
+	),
 });
 
 /** An experiment's link to a shared metric. */
@@ -230,8 +253,14 @@ export const ExperimentRequest = v.strictObject({
 	name: name(400),
 	type: v.optional(
 		describe(
-			v.picklist(["product", "web"]),
-			"`product` unless sent; `web`, one posthog-js runs on the page (§5.21). Fixed once made",
+			v.picklist(["product", "web", "slot"]),
+			"`product` unless sent; `web`, one posthog-js runs on the page (§5.21); `slot`, a Generative Slot's variants, rendered by the site from its flag's values (§5.52). Fixed once made",
+		),
+	),
+	slot: v.optional(
+		describe(
+			name(100),
+			"A `slot` experiment's slot, one of the deployed catalogue's (`GET /v0/slots`); it makes its own flag, its control `{slot}` and each test variant's value made from its `props`. Fixed once made",
 		),
 	),
 	feature_flag_key: describe(
@@ -262,7 +291,8 @@ export const ExperimentRequest = v.strictObject({
 
 export const ExperimentChange = v.strictObject({
 	name: v.optional(name(400)),
-	type: v.optional(v.picklist(["product", "web"])),
+	type: v.optional(v.picklist(["product", "web", "slot"])),
+	slot: v.optional(name(100)),
 	feature_flag_key: v.optional(name(400)),
 	...WRITTEN,
 	deleted: v.optional(describe(v.boolean(), "Deletes it, or, `false`, restores it")),
@@ -502,7 +532,13 @@ const Json = v.record(v.string(), v.unknown());
 export const SavedExperiment = describe(
 	v.object({
 		id: v.number(),
-		type: v.picklist(["product", "web"]),
+		type: v.picklist(["product", "web", "slot"]),
+		slot: v.optional(
+			v.pipe(
+				v.nullable(v.string()),
+				v.description("A `slot` experiment's slot (§5.52); absent on another type"),
+			),
+		),
 		name: v.string(),
 		description: v.nullable(v.string()),
 		feature_flag_key: v.string(),

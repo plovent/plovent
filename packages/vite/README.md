@@ -424,69 +424,6 @@ key held in a constant:
 { "jsPlugins": ["@plovent/vite/lint"], "rules": { "plovent/literal-flag-key": "error" } }
 ```
 
-## Generative Slots
-
-A slot is a part of a page whose props a slot experiment may change, within
-a schema the site declares (the internal plan's B1). Each test variant
-is the experiment's flag's value, `{ slot, v, schema, props, assets, brand,
-checks }`, at most 8 KB as canonical JSON; its control's is `{ slot }`, the
-code's own props.
-
-```tsx
-import { defineSlot } from "@plovent/vite/react";
-import { z } from "zod";
-
-export const Hero = defineSlot({
-  key: "hero", // a string literal: the catalogue names it
-  version: 1, // raised with a change its live variants cannot follow
-  schema: z.object({ headline: z.string().max(80), cta: z.enum(["Start free", "Book a demo"]) }),
-  locked: ["price"], // never a variant's
-  // migrate: (from, props) => …, // an older version's variant made this version's
-  Default: HeroView,
-});
-
-<Hero headline="Ship faster" cta="Start free" price="$9" />; // the code's props, the control's
-```
-
-- **Schemas** are Standard Schema that also export JSON Schema (Standard
-  JSON Schema): Zod 4.2 and later as they are, Valibot through
-  `toStandardJsonSchema()` of `@valibot/to-json-schema`, ArkType 2.1.28 and
-  later. Raw JSON Schema is not taken: checking a variant against it would
-  put a JSON Schema validator in every page, and the props would have no
-  type.
-- **Rendered from the page's view**, as `<Experiment>` is: the experiment
-  whose value names the slot, its variant's props over the code's (`locked`
-  ones always the code's), the same on the server and in the browser, so it
-  hydrates with what was rendered. A variant shows only where it is the
-  deployed slot's (`v` its version and `schema` its schema's hash, or an
-  older version `migrate` brings forward), its props pass the schema
-  synchronously, change no locked prop, and its value is at most 8 KB; else
-  the code's props show and nothing is reported. A variant's exposure, and
-  the control's, is reported as `<Experiment>`'s, with `$slot` and
-  `$slot_spec_hash` (SHA-256 of the value's canonical JSON); `visible:
-  true` in the definition waits until it is seen.
-- **The catalogue.** A production build finds each `defineSlot({ key: "…" })`
-  in the site's own modules, loads them in Node once the build is done
-  (Vite's module runner, the site's aliases kept) to read each schema, and
-  writes `plovent/slots.json` under the server's output (`dist/server/` for
-  TanStack Start on Cloudflare and Astro; `.plovent/slots.json` for a site
-  with no server), never with the client: each slot's version, JSON Schema
-  (draft 2020-12), schema hash, locked props, whether it migrates, its file
-  and line, and the routes that render it, from the build's module graph up
-  to a TanStack Start route (`createFileRoute`'s path; a root route is `*`)
-  or an Astro page. Best effort: a slot reached only through an import the
-  graph cannot name has no route, and a module that loads only under the
-  site's own plugins is left out, with a warning.
-- **Sent with the build** to `POST /v0/slots/catalogue` (`PLOVENT_HOST`,
-  and `PLOVENT_API_TOKEN` with `experiment:write`, whether or not source
-  maps are uploaded). The deployment refuses a catalogue that would leave a
-  live slot experiment's variants a schema they no longer fit, and the
-  build fails in its words: raise the slot's version and give it `migrate`,
-  end the experiment, or send it anyway with `slots: { force: true }` (or
-  `PLOVENT_SLOTS_FORCE=1`), when those variants show the control. A token
-  that may not send it is a warning (`slots: { failOnError: true }` fails
-  the build); `slots: false` leaves the catalogue out.
-
 ## Consent and privacy
 
 Plovent handles consent for the site, by default (`capture.consent:
