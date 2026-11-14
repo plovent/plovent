@@ -460,6 +460,8 @@ export class BrowserState {
 	private _lastActivityWriteTimestamp = 0;
 	private _pendingSessionReason: "reset" | undefined;
 	private _stateReadPending = false;
+	/** Whether the visitor was read from the device (`returning`); undefined until it could be read. */
+	private _returning: boolean | undefined;
 	private _lastConsentValue: unknown = null;
 	private _ignoredConsentValue: unknown;
 	private _hasIgnoredConsentValue = false;
@@ -523,11 +525,11 @@ export class BrowserState {
 	 */
 	private _loadState(): PersistedState {
 		const [stateRead, storedState] = this._read(this._stateKey);
-		const state =
+		const kept =
 			parseState(typeof storedState === "string" ? storedState : null) ??
-			(stateRead ? postHogJsVisitor(this._projectToken, this._storage) : undefined) ??
-			bootstrapState(this._readBootstrap()) ??
-			createInitialState();
+			(stateRead ? postHogJsVisitor(this._projectToken, this._storage) : undefined);
+		const state = kept ?? bootstrapState(this._readBootstrap()) ?? createInitialState();
+		this._returning = kept ? true : stateRead ? false : undefined;
 		this._state = state;
 		this._lastActivityWriteTimestamp = state.session?.lastActivityTimestamp ?? 0;
 		this._stateReadPending = !stateRead;
@@ -716,10 +718,13 @@ export class BrowserState {
 		this._stateReadPending = false;
 		const persisted = parseState(typeof storedState === "string" ? storedState : null);
 		if (persisted) {
+			this._returning = true;
 			this._state = persisted;
 			this._lastActivityWriteTimestamp = persisted.session?.lastActivityTimestamp ?? 0;
 		} else {
-			this._state = postHogJsVisitor(this._projectToken, this._storage) ?? this._state;
+			const posthogJs = postHogJsVisitor(this._projectToken, this._storage);
+			this._returning = posthogJs !== undefined;
+			this._state = posthogJs ?? this._state;
 			this._save(false);
 		}
 		return true;
@@ -727,6 +732,17 @@ export class BrowserState {
 
 	get deviceId(): string {
 		return this._state.deviceId;
+	}
+
+	/**
+	 * Whether the visitor was kept on the device before this page: true for
+	 * one read back, this client's own or posthog-js's; false for one made
+	 * here or taken from the page's server on a first visit (`bootstrap`);
+	 * undefined while cookieless, where nothing is kept, or where the device
+	 * could not be read.
+	 */
+	get returning(): boolean | undefined {
+		return this._cookieless || this._storage === undefined ? undefined : this._returning;
 	}
 
 	/** Whether state is kept across pages: false with no storage, and while it is kept in memory. */

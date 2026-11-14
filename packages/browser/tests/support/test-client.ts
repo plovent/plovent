@@ -128,6 +128,7 @@ export class TestClient implements BrowserClient {
 	canCapture: boolean;
 	persistent: boolean;
 	cookieless: boolean;
+	returning: boolean | undefined = undefined;
 	isIngestionEndpoint: (url: string) => boolean;
 
 	private _remoteConfigResult: RemoteConfigResult | undefined;

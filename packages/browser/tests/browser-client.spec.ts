@@ -258,6 +258,31 @@ describe("bootstrap", () => {
 		expect(returning.distinctId).toBe(visitor);
 	});
 
+	it("tells extensions whether the visitor was kept before this page: never for a server's choice on a first visit", async () => {
+		const returning = async (options: Partial<CorePostHogOptions>) => {
+			let extensionClient!: BrowserClient;
+			const client = await create((value) => (extensionClient = value), {
+				optOutByDefault: false,
+				...options,
+			});
+			const answer = extensionClient.returning;
+			await client.dispose();
+			return answer;
+		};
+		const storage = new MemoryStorage();
+		// A first visit, made here or taken from the page's server.
+		expect(await returning({ storage })).toBe(false);
+		expect(
+			await returning({ storage: new MemoryStorage(), bootstrap: { distinctId: "made" } }),
+		).toBe(false);
+		// The next page, read back, whatever its server says.
+		expect(await returning({ storage })).toBe(true);
+		expect(await returning({ storage, bootstrap: { distinctId: "made" } })).toBe(true);
+		// Cookieless, or kept nowhere: not known.
+		expect(await returning({ storage, consent: "auto" })).toBeUndefined();
+		expect(await returning({ storage: false })).toBeUndefined();
+	});
+
 	it.each([undefined, null, {}, { distinctId: "" }, { isIdentified: true }])(
 		"ignores a bootstrap without a visitor: %j",
 		async (bootstrap) => {

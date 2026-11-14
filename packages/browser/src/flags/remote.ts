@@ -76,6 +76,8 @@ const getTimezone = (): string | undefined => {
  * query value but a UTM tag's, `gad_source`'s and a `plv_` one's sent as `1`,
  * so a click id goes by its name alone and nothing else of the query leaves;
  * and its referrer's scheme and host, no more of it. Undefined off a page.
+ * Sent with whether the visitor was here before (`Client.returning`), where
+ * known.
  */
 const pageOf = (): { url: string; referrer: string } | undefined => {
 	try {
@@ -427,7 +429,9 @@ export class FlagsRemote {
 		}
 		const page = pageOf();
 		if (page) {
-			data.page = page;
+			// Whether the visitor was here before, where it is known: never of a cookieless one.
+			const returning = client.returning;
+			data.page = returning === undefined ? page : { ...page, returning };
 		}
 		if (carry?.token) {
 			data.cookieless_carry = carry.token;

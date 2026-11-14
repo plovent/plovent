@@ -237,6 +237,15 @@ export interface Client {
 	readonly cookielessStrict?: boolean;
 
 	/**
+	 * Whether the visitor was kept on the device before this page: true for
+	 * one read back from a stored identity, false for a first visit's, made
+	 * here or taken from the page's server; undefined where it is not known,
+	 * a cookieless visitor's among them. What flags send as the page's
+	 * `returning`, `$request.returning`. Plovent's addition.
+	 */
+	readonly returning?: boolean | undefined;
+
+	/**
 	 * Fires when consent to capture changes, opted in or out, in this tab or
 	 * another, with whether the host now permits capture. Does not replay.
 	 * Plovent's addition, so that an extension that records, such as session

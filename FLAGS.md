@@ -307,7 +307,11 @@ same name, `$set` by an event, is not read for it.
   the URL without its fragment, every query value but a UTM tag's,
   `gad_source`'s and a `plv_` one's sent as `1` (so a click id goes by its
   name, and nothing else of the query leaves the page), and the referrer's
-  scheme and host. It does not yet say `returning`.
+  scheme and host; and `returning` where it knows: true for a visitor it
+  read back from the device, its own or posthog-js's, false for a first
+  visit's, made in the browser or taken from the page's server (its
+  bootstrap), and left out for a cookieless visitor or where nothing is
+  kept.
 - **A site's own Worker** (`@plovent/worker`) fills them for the flags it
   answers from the local feed, from its page's own request, with
   `requestPropertiesOf` (`@plovent/flags`' `request.ts`), so a rule on

@@ -12675,7 +12675,8 @@ key. The visitor's request's are read only of a browser library's own
 request, as a bot is (above): a server's or an app's SDK's headers and
 address are its own, so for one only what it sends counts, in
 `person_properties`. `@plovent/browser` sends its page as `page`, the query's
-values left out but its tags', the referrer by its host.
+values left out but its tags', the referrer by its host, and whether the
+visitor was here before (`returning`) where it knows.
 
 **A visit carried over at a yes [built 2026-10-14].** Plovent's, which
 PostHog has not: a visitor who says yes on a cookieless visit keeps what

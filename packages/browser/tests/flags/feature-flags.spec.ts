@@ -633,6 +633,21 @@ describe("featureflags", () => {
 			]);
 		});
 
+		it("sends with the page whether the visitor was here before, where known (`$request.returning`)", async () => {
+			const sent: unknown[] = [];
+			for (const returning of [true, false, undefined]) {
+				client.returning = returning;
+				featureFlags.reloadFeatureFlags();
+				await vi.runOnlyPendingTimersAsync();
+				sent.push(requests(client).calls.at(-1)![1].body.page);
+			}
+			expect(sent).toEqual([
+				{ url: "http://localhost:3000/", referrer: "", returning: true },
+				{ url: "http://localhost:3000/", referrer: "", returning: false },
+				{ url: "http://localhost:3000/", referrer: "" },
+			]);
+		});
+
 		it("sends the page, its query's values but its tags' left out, its referrer by its host (Plovent's `$request.*`)", async () => {
 			window.history.replaceState(
 				null,

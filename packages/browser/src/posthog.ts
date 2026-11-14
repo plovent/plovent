@@ -1677,6 +1677,10 @@ class PostHogBrowserClient implements PostHog {
 			get cookielessStrict() {
 				return host._consentManaged && host._syncMode() !== "full" && host._readsNoDevice();
 			},
+			// Of the visitor the state holds, so never of a cookieless one, as their requests name none.
+			get returning() {
+				return host._state.returning;
+			},
 			get cookielessCarry() {
 				const carry = host._state.carry;
 				return carry
