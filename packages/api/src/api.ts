@@ -548,8 +548,8 @@ import {
 	PROXY_ISSUER_SCOPE,
 	PROXY_SCOPE,
 	RELEASES,
-	type Scope,
 	CONVERSIONS,
+	type Scope,
 } from "./scopes.ts";
 import { type Clock, instantOf, iso, readTime } from "./time.ts";
 import { sqlSchema } from "./virtual.ts";
@@ -960,14 +960,14 @@ export interface ApiOptions {
 	 * is 501 and an image prop names none.
 	 */
 	slotAssets?: slotAssets.AssetStore;
-}
-
 	/**
 	 * Conversions from a server (§5.61, `conversions.ts`): the project's
 	 * conversions objects, its email match, its signing secrets sealed, and
 	 * ingest. Without it, `/v0/conversions` says it is not set up.
 	 */
 	conversions?: conversionsApi.ConversionsDeps;
+}
+
 /** A deployment's projects, and what each one's requests are answered with. */
 export interface ApiProjects extends ProjectList {
 	/** The options a project's requests are answered with: its own objects, over the deployment's. */
@@ -1855,10 +1855,6 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 				a.now(),
 			),
 		),
-	// A link that shows one of the flag's variants on the site, recorded as its actions are (§5.46).
-	flagPreview: async (a) =>
-		previews.mintFlagPreview({
-			store: flagsOf(a),
 	// Conversions from a server (§5.61): `conversion:write` by name, as a build's uploads are held.
 	sendConversions: async (a) => {
 		conversionsOnly(a.caller);
@@ -1872,6 +1868,10 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		),
 	newConversionSigningSecret: async (a) =>
 		conversionsApi.newSigningSecret(conversionsAsked(a), await readBodyOrNothing(a.request)),
+	// A link that shows one of the flag's variants on the site, recorded as its actions are (§5.46).
+	flagPreview: async (a) =>
+		previews.mintFlagPreview({
+			store: flagsOf(a),
 			key: a.id,
 			body: await readBody(a.request),
 			project: projectOf(a.env),
@@ -6357,6 +6357,24 @@ function buildsOnly(caller: Caller): void {
 }
 
 /**
+ * Conversions (§5.61): `conversion:write` held by name where the credential
+ * is limited, never through `*` alone, as `release:write` is held; full
+ * access holds it with everything.
+ */
+function conversionsOnly(caller: Caller): void {
+	if (isLimited(caller) && !caller.scopes.includes(CONVERSIONS)) throw missingScope(CONVERSIONS);
+}
+
+/** What the conversions routes are given (§5.61): the project, its token, and the deployment's objects. */
+function conversionsAsked(a: Asked): conversionsApi.ConversionsAsked {
+	return {
+		deps: a.options.conversions,
+		project: { id: projectOf(a.env), token: a.env.PROJECT_TOKEN ?? "" },
+		now: a.now(),
+	};
+}
+
+/**
  * What a saved experiment's handler is given (§5.39): the project's flags
  * object, and its questions asked as `/v0/query` asks them, the token's
  * hour metered.
@@ -6389,24 +6407,6 @@ function experimentsAsked(a: Asked): experimentsApi.ExperimentsAsked {
 		// A slot variant's images, each still the project's at its launch (§5.52, B5).
 		...(a.options.slotAssets
 			? { assetExists: slotAssets.assetExistsIn(a.options.slotAssets, projectOf(a.env)) }
-/**
- * Conversions (§5.61): `conversion:write` held by name where the credential
- * is limited, never through `*` alone, as `release:write` is held; full
- * access holds it with everything.
- */
-function conversionsOnly(caller: Caller): void {
-	if (isLimited(caller) && !caller.scopes.includes(CONVERSIONS)) throw missingScope(CONVERSIONS);
-}
-
-/** What the conversions routes are given (§5.61): the project, its token, and the deployment's objects. */
-function conversionsAsked(a: Asked): conversionsApi.ConversionsAsked {
-	return {
-		deps: a.options.conversions,
-		project: { id: projectOf(a.env), token: a.env.PROJECT_TOKEN ?? "" },
-		now: a.now(),
-	};
-}
-
 			: {}),
 	};
 }
