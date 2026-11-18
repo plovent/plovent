@@ -14,7 +14,12 @@
  */
 
 import { fileURLToPath } from "node:url";
-import { finishSlotFragments, type PloventOptions, plovent as vitePlugin } from "@plovent/vite";
+import {
+	finishSlotFragments,
+	type PloventOptions,
+	plovent as vitePlugin,
+	writeLlmsTxt,
+} from "@plovent/vite";
 import type { AstroIntegration } from "astro";
 import { middlewareFile } from "./middleware-file.ts";
 
@@ -28,16 +33,33 @@ export type {
 
 export default function plovent(options: PloventOptions = {}): AstroIntegration {
 	let root: string | undefined;
+	let site: string | undefined;
 	return {
 		name: "@plovent/astro",
 		hooks: {
-			// The prerendered pages written: their slots' fragments taken out of them, for the Worker.
-			"astro:build:done": async () => {
+			// The prerendered pages written: their slots' fragments taken out of them, for the Worker;
+			// and `llms.txt` from the sitemap, else the pages built, where the site has none of its own.
+			"astro:build:done": async ({ dir, pages, logger }) => {
 				if (root) await finishSlotFragments(root);
+				if (options.llmsTxt === false) return;
+				const built = site
+					? pages.map((page) => new URL(`/${page.pathname}`.replace(/\/+/gu, "/"), site).href)
+					: [];
+				try {
+					const done = await writeLlmsTxt(
+						fileURLToPath(dir.href),
+						typeof options.llmsTxt === "object" ? options.llmsTxt : {},
+						built,
+					);
+					if (done.written) logger.info(done.message);
+				} catch (error) {
+					logger.warn(`llms.txt not written: ${(error as Error).message}`);
+				}
 			},
 			"astro:config:setup": ({ config, updateConfig, injectScript, addMiddleware, logger }) => {
 				// Vite's root, which the plugin keys the build's slots by: the site's, without a trailing slash.
 				root = fileURLToPath(config.root.href).replace(/[\\/]+$/u, "");
+				site = config.site;
 				const capture = options.capture;
 				// A page script for the client, or for the page-view beacon; none where the server
 				// records each page it serves.
@@ -61,6 +83,8 @@ export default function plovent(options: PloventOptions = {}): AstroIntegration 
 								appSourcemap: { value: config.vite?.build?.sourcemap },
 								// Astro inlines small scripts into its pages.
 								inlinesScripts: true,
+								// Astro's pages are written after Vite's build: llms.txt is written here, then.
+								writesLlmsTxt: true,
 							}),
 						],
 					},

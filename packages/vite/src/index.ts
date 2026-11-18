@@ -19,5 +19,6 @@ export {
 } from "./plugin.ts";
 export type { ReleaseOptions } from "./release.ts";
 export { finishSlotFragments } from "./slot-fragments.ts";
+export { type LlmsTxtOptions, llmsTxtOf, writeLlmsTxt } from "./llms-txt.ts";
 
 export default plovent;

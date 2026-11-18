@@ -94,6 +94,7 @@ import {
 	serverModule,
 } from "./client-module.ts";
 import { type Env, ploventEnv, proxySecretSet } from "./env.ts";
+import { type LlmsTxtOptions, writeLlmsTxt } from "./llms-txt.ts";
 import { PRERENDER_HEADER } from "./prerender.ts";
 import { type ReleaseInfo, type ReleaseOptions, releaseInfo } from "./release.ts";
 import {
@@ -296,6 +297,16 @@ export interface ServerOptions {
 	 * visitor's address and place on trust for.
 	 */
 	firstParty?: boolean | { path?: string };
+	/**
+	 * Markdown versions of the site's pages, for agents, made by the site's
+	 * own server from each page's HTML (`@plovent/worker`'s `markdown`): an
+	 * `Accept` preferring `text/markdown` answered Markdown at the page's URL
+	 * (`negotiate`), and `<path>.md` where the Worker's fetch handler is
+	 * wrapped (`paths`, `serveForAgents`), each with `contentSignal`
+	 * (`search=yes, ai-input=yes, ai-train=no` unless said; `false` for none).
+	 * Default on; `false` turns it off.
+	 */
+	markdown?: boolean | { negotiate?: boolean; paths?: boolean; contentSignal?: string | false };
 }
 
 /** Where the site serves capture, as `@plovent/worker`'s `firstPartyPath` decides it for the server. */
@@ -378,6 +389,16 @@ export interface PloventOptions {
 	 * deploy that stops reading it (API.md §5.54). `false` to leave it out.
 	 */
 	codeReferences?: false | CodeReferencesOptions;
+	/**
+	 * `llms.txt` written into the static output from the build's sitemap
+	 * (`llms-txt.ts`): the site's name, what it is, and each page with its
+	 * title, as llmstxt.org lays one out; never over one the site has, and
+	 * none without a sitemap. Shipped because it is cheap, not as
+	 * answer-engine optimization: Ahrefs found 97% of valid `llms.txt` files
+	 * never requested; its readers are coding agents and SEO tools. Default
+	 * on; `false` to leave it out.
+	 */
+	llmsTxt?: false | LlmsTxtOptions;
 }
 
 export interface SlotsOptions {
@@ -407,6 +428,8 @@ export interface IntegrationHints {
 	 * symbol set of its chunk would resolve, so it gets none.
 	 */
 	inlinesScripts?: boolean;
+	/** The framework writes `llms.txt` itself, once its pages are all written, as Astro's integration does. */
+	writesLlmsTxt?: boolean;
 }
 
 const PLACEHOLDER = "/*plovent-chunk-id-snippet*/";
@@ -535,6 +558,39 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 	let alias: unknown = [];
 	/** Whether the whole app is built by Vite's builder, whose `buildApp` ends it. */
 	let builderMode = false;
+	/** The client's output, where `llms.txt` is written once the build is done. */
+	let staticDir: string | undefined;
+	/**
+	 * `llms.txt` from the sitemap, once a build: where the sitemap is written
+	 * after this plugin's last step (TanStack Start writes its own once every
+	 * build step is done), looked for again as the build's process ends.
+	 */
+	let llmsDone = false;
+	const llms = async (late = false): Promise<void> => {
+		if (llmsDone || command !== "build" || options.llmsTxt === false || hints.writesLlmsTxt) return;
+		const dir = staticDir;
+		if (!dir) return;
+		const settings = typeof options.llmsTxt === "object" ? options.llmsTxt : {};
+		try {
+			const done = await writeLlmsTxt(dir, settings);
+			if (done.written || done.message.includes("its own")) {
+				llmsDone = true;
+				if (done.written) logger.info(done.message);
+				return;
+			}
+			if (late) {
+				llmsDone = true;
+				logger.info(done.message);
+				return;
+			}
+			process.once("beforeExit", () => {
+				void llms(true);
+			});
+		} catch (error) {
+			llmsDone = true;
+			logger.warn(`Plovent: llms.txt not written: ${(error as Error).message}`);
+		}
+	};
 	let catalogued = false;
 	const slotOptions = options.slots === false ? undefined : (options.slots ?? {});
 	const records = new Map<string, Map<string, ChunkRecord>>();
@@ -630,6 +686,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 				: {}),
 			...(serverOptions.binding ? { binding: serverOptions.binding } : {}),
 			...(serverOptions.firstParty !== undefined ? { firstParty: serverOptions.firstParty } : {}),
+			...(serverOptions.markdown !== undefined ? { markdown: serverOptions.markdown } : {}),
 			// The site's server decides as its pages do, and tells each page what it decided.
 			...(captureOptions ? { consent: consent ? { ask: consent.ask } : (false as const) } : {}),
 			// Page views recorded here, cookieless: no client to start with flags or a decision,
@@ -1286,6 +1343,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 				}
 				await catalogue();
 				await references();
+				await llms();
 			},
 		},
 
@@ -1294,6 +1352,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			if (!builderMode && (!this.environment || isClient(this.environment))) {
 				await catalogue();
 				await references();
+				await llms();
 			}
 			if (!noticeCheck || (this.environment && !isClient(this.environment))) return;
 			const message = await noticeCheck.catch(() => undefined);
@@ -1307,10 +1366,11 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 		writeBundle: {
 			sequential: true,
 			async handler(outputOptions, bundle) {
+				const dir = outputOptions.dir ?? (outputOptions.file ? dirname(outputOptions.file) : root);
+				if (isClient(this.environment)) staticDir = dir;
 				if (!isClient(this.environment) || !injecting()) return;
 				const kept = records.get(this.environment.name);
 				const target = deployment();
-				const dir = outputOptions.dir ?? (outputOptions.file ? dirname(outputOptions.file) : root);
 				// A web worker's map, which Vite adds to the bundle after Plovent's look at it: written,
 				// never uploaded (Plovent's client does not run in workers), so it goes from disk.
 				if (kept && maps === "ours" && sourcemapOptions?.deleteAfterUpload !== false) {

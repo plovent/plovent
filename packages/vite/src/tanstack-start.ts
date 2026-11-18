@@ -50,9 +50,21 @@
  * cancels a middleware's response it does not recognise as the page's own:
  * up to 1.168 it is told (`transferResponseBodyOwnership`); from 1.169 it
  * tells by the page's body being read, and exports no such function.
+ *
+ * Markdown at `<path>.md`, and `llms.txt` counted, need the Worker's own
+ * fetch handler, which runs before Start's router: `ploventFetch` wraps it
+ * (`@plovent/worker`'s `serveForAgents`), in the site's server entry.
+ *
+ * ```ts
+ * // src/server.ts
+ * import handler from "@tanstack/react-start/server-entry";
+ * import { ploventFetch } from "@plovent/vite/tanstack-start";
+ *
+ * export default { fetch: ploventFetch((request) => handler.fetch(request)) };
+ * ```
  */
 
-import { handle, readSlotManifest, type SlotManifest } from "@plovent/worker";
+import { handle, readSlotManifest, serveForAgents, type SlotManifest } from "@plovent/worker";
 import * as start from "@tanstack/react-start/server";
 import config, { prerenderSlots, slotData } from "virtual:plovent/server";
 import { PRERENDER_HEADER } from "./prerender.ts";
@@ -159,4 +171,20 @@ function slotManifest(): Promise<SlotManifest | undefined> {
 function nonceOf(context: unknown): string | undefined {
 	const nonce = (context as { nonce?: unknown } | null | undefined)?.nonce;
 	return typeof nonce === "string" && nonce !== "" ? nonce : undefined;
+}
+
+/**
+ * The Worker's fetch handler with what agents ask of the site that a
+ * middleware cannot answer (`@plovent/worker`'s `serveForAgents`): a
+ * page's Markdown at `<path>.md`, Markdown by `Accept` where the request
+ * middleware did not make it, a `Link` to it on each page, and `llms.txt`
+ * counted. `handler` as it is where `virtual:plovent/server` is null.
+ */
+export function ploventFetch<Rest extends unknown[]>(
+	handler: (request: Request, ...rest: Rest) => Response | Promise<Response>,
+): (request: Request, ...rest: Rest) => Promise<Response> {
+	return async (request, ...rest) => {
+		if (!config) return handler(request, ...rest);
+		return serveForAgents(request, (asked) => handler(asked, ...rest), config);
+	};
 }

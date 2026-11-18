@@ -3,7 +3,10 @@
  * read of the site, as Cloudflare counts their requests, and the visits its
  * assistants sent back, as the site's own sessions count them. Crawlers run
  * no JavaScript, so the first is Cloudflare's alone; where Cloudflare's side
- * can't be read, the card is the visits sent back, and says why.
+ * can't be read, the card is the visits sent back, and says why. Beside
+ * them (G2): how the visits sent back converted against every other visit,
+ * on the project's goal, and what agents asked of the site's own Worker
+ * (pages' Markdown, llms.txt), where it counted any.
  */
 
 import { Banner } from "@cloudflare/kumo/components/banner";
@@ -98,7 +101,39 @@ function AiBots() {
 					<AiBotsTable rows={results.rows} total={results.total} read={read} />
 				</>
 			)}
+			<Conversions conversions={results.conversions ?? null} />
+			<Agents agents={results.agents} long={long} />
 		</Stack>
+	);
+}
+
+/** A rate as a percentage to one place, or a dash where there is none. */
+const percentOf = (rate: number | null) =>
+	rate === null ? "–" : `${Math.round(rate * 1000) / 10}%`;
+
+/** How the visits AI assistants sent converted, against every other visit, on the project's goal. */
+function Conversions({ conversions }: { conversions: Results["conversions"] | null }) {
+	if (!conversions || conversions.ai.sessions === 0) return null;
+	return (
+		<Text variant="small" tone="muted">
+			{`Visits from AI assistants converted (${conversions.goal.event}) at ${percentOf(conversions.ai.rate)}, against ${percentOf(conversions.rest.rate)} for every other visit${conversions.ratio === null ? "" : `: ${conversions.ratio}×`}.`}
+		</Text>
+	);
+}
+
+/** What agents asked of the site's own Worker: pages' Markdown and llms.txt. */
+function Agents({ agents, long }: { agents: Results["agents"] | undefined; long: string }) {
+	if (!agents || agents.status !== "ok" || agents.total.total === 0) return null;
+	const markdown = agents.total.markdown + agents.total.md;
+	const named = agents.rows
+		.filter((row) => row.agent !== null)
+		.slice(0, 3)
+		.map((row) => row.agent)
+		.join(", ");
+	return (
+		<Text variant="small" tone="muted">
+			{`Agents asked for ${formatCount(markdown)} pages as Markdown and llms.txt ${formatCount(agents.total.llms_txt)} times in the last ${long}${agents.identities.signed > 0 ? `, ${formatCount(agents.identities.signed)} signed with Web Bot Auth` : ""}${named ? `; most of all ${named}` : ""}.`}
+		</Text>
 	);
 }
 

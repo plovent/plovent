@@ -66,7 +66,8 @@ describe("pages served, read from Analytics Engine", () => {
 		});
 		expect(asked).toHaveLength(3);
 		for (const sql of asked) {
-			expect(sql).toContain("FROM plovent_test_page_tallies WHERE index1 = 'shop'");
+			// A page served's own rows: an agent's request names its kind in `blob4`.
+			expect(sql).toContain("FROM plovent_test_page_tallies WHERE index1 = 'shop' AND blob4 = ''");
 			expect(sql).toContain(
 				"timestamp >= toDateTime('2026-11-05 00:00:00') AND timestamp < toDateTime('2026-11-12 00:00:00')",
 			);

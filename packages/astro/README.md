@@ -79,6 +79,16 @@ uncounted.
   go in after it does, so an inlined script gets none: it runs at the page's
   URL and positions, which no symbol set of its chunk would resolve. Its map
   is dropped.
+- **Agents**: the middleware answers `Accept: text/markdown` with the page's
+  Markdown, made from its own HTML (`server.markdown: false` to turn it
+  off); `@plovent/astro/worker`, the Worker's entry, serves `<path>.md` and
+  counts `llms.txt` (`@plovent/worker`'s `serveForAgents`). A prerendered
+  page reaches neither unless wrangler's `assets.run_worker_first` names it.
+  `llms.txt` is written as the build ends (`astro:build:done`) from
+  `@astrojs/sitemap`'s sitemap, else the pages built where `site` is set,
+  never over the site's own; `llmsTxt: false` leaves it out. It is cheap, and
+  no answer-engine optimization: Ahrefs found 97% of valid ones never
+  requested.
 - **Server environments** (`ssr`, `prerender`) get the release
   (`virtual:plovent/release`) and the site's server's options
   (`virtual:plovent/server`), and none of the client.

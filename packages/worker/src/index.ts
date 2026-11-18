@@ -219,6 +219,40 @@ export {
 	swapSlots,
 } from "./slots.ts";
 import {
+	convertible,
+	isMarkdown,
+	type MarkdownAsked,
+	MARKDOWN_PATH_HEADER,
+	type MarkdownOptions,
+	markdownPathOf,
+	markdownRequest,
+	markdownResponse,
+	markdownSettingsOf,
+	prefersMarkdown,
+	withVaryAccept,
+} from "./markdown.ts";
+
+export {
+	convertible,
+	DEFAULT_CONTENT_SIGNAL,
+	decodeEntities,
+	htmlToMarkdown,
+	isMarkdown,
+	MARKDOWN_MAX_BYTES,
+	MARKDOWN_PATH_HEADER,
+	MARKDOWN_TYPE,
+	type MarkdownAsked,
+	type MarkdownOptions,
+	type MarkdownSettings,
+	markdownPathOf,
+	markdownRequest,
+	markdownResponse,
+	markdownSettingsOf,
+	markdownSourcePath,
+	type PageMarkdown,
+	prefersMarkdown,
+} from "./markdown.ts";
+import {
 	SLOT_ASSET_PATH,
 	SLOT_IMAGE_ID,
 	SLOT_IMAGE_TYPES,
@@ -624,6 +658,19 @@ export interface WorkerOptions {
 	 * experiment on every page, as before.
 	 */
 	slots?: SlotManifest | null | undefined;
+	/**
+	 * Markdown versions of the site's pages, for agents (`markdown.ts`): made
+	 * here from the page's own HTML, never written for agents alone. A
+	 * request whose `Accept` prefers `text/markdown` is answered Markdown at
+	 * the page's URL (`negotiate`); `<path>.md` is, where the Worker's fetch
+	 * handler is wrapped (`serveForAgents`: `paths`). Each Markdown response
+	 * carries `contentSignal` (`search=yes, ai-input=yes, ai-train=no` unless
+	 * said) and is counted at the deployment beside pages served, as an
+	 * agent's request (`web_ai_bots`' `agents`). An agent recognised as a bot
+	 * is shown every experiment's control, as its HTML is; a person's browser
+	 * asking for Markdown, their own variants. Default on; `false` turns it off.
+	 */
+	markdown?: boolean | MarkdownOptions | undefined;
 }
 
 /** Where a site serves its visitors' capture from its own address, unless it says. */
@@ -658,18 +705,24 @@ const PLACE_KEYS = [
  * only what the deployment's bot filter reads: the score, whether
  * Cloudflare verified the bot, and a verified bot's category
  * (`cf.verifiedBotCategory`), which the audit counts it by where its user
- * agent names nothing. Undefined for a zone without it.
+ * agent names nothing; and whether it is a signed agent, one Cloudflare
+ * checked the Web Bot Auth signature of (`botManagement.signedAgent`),
+ * which an agent's request is counted by (`web_ai_bots`' `agents`).
+ * Undefined for a zone without it.
  */
 function botVerdictOf(
 	cf: Record<string, unknown> | undefined,
-): { score?: number; verifiedBot?: boolean; verifiedBotCategory?: string } | undefined {
+):
+	| { score?: number; verifiedBot?: boolean; signedAgent?: boolean; verifiedBotCategory?: string }
+	| undefined {
 	const management = cf?.botManagement;
 	if (typeof management !== "object" || management === null) return undefined;
-	const { score, verifiedBot } = management as Record<string, unknown>;
+	const { score, verifiedBot, signedAgent } = management as Record<string, unknown>;
 	const category = cf?.verifiedBotCategory;
 	const verdict = {
 		...(typeof score === "number" ? { score } : {}),
 		...(typeof verifiedBot === "boolean" ? { verifiedBot } : {}),
+		...(typeof signedAgent === "boolean" ? { signedAgent } : {}),
 		...(verifiedBot === true && typeof category === "string" && category !== ""
 			? { verifiedBotCategory: category }
 			: {}),
@@ -1004,7 +1057,11 @@ export const SERVED_PATH = "/posthog/served";
  * cookies left behind), and are kept nowhere. Where nothing reaches the
  * deployment, nothing is said: page views and capture say it.
  */
-async function countServed(request: Request, options: WorkerOptions): Promise<void> {
+async function countServed(
+	request: Request,
+	options: WorkerOptions,
+	kind?: AgentRequestKind,
+): Promise<void> {
 	const secret = options.proxySecret ?? (await envString("PLOVENT_PROXY_SECRET", options.env));
 	const route = await captureRoute(options, secret);
 	if (!route.send) return;
@@ -1026,8 +1083,45 @@ async function countServed(request: Request, options: WorkerOptions): Promise<vo
 		new Request(new URL(SERVED_PATH, route.host ?? "https://deployment.invalid"), {
 			method: "POST",
 			headers,
-			body: JSON.stringify({ api_key: options.projectToken, host: url.host, path: url.pathname }),
+			body: JSON.stringify({
+				api_key: options.projectToken,
+				host: url.host,
+				path: url.pathname,
+				...(kind ? { kind } : {}),
+			}),
 		}),
+	);
+}
+
+/**
+ * What an agent asked of the site, counted at the deployment beside pages
+ * served (`web_ai_bots`' `agents`): a page's Markdown by negotiation
+ * (`markdown`), at its `.md` path (`md`), and `/llms.txt` or
+ * `/llms-full.txt` (`llms_txt`).
+ */
+export type AgentRequestKind = "markdown" | "md" | "llms_txt";
+
+/** The files llmstxt.org names, counted where the Worker serves them. */
+export const LLMS_TXT_PATHS: readonly string[] = ["/llms.txt", "/llms-full.txt"];
+
+/**
+ * An agent's request counted (`AgentRequestKind`), in the background: as a
+ * page served is, its host, path and the visitor's headers for the
+ * deployment to name the agent by, its user agent's name, Cloudflare's
+ * verified bot category and whether Cloudflare checked its Web Bot Auth
+ * signature; not left out for being a bot's, as an agent's request is one.
+ * Nothing is sent where nothing reaches the deployment, or `servedPages` is
+ * `false`.
+ */
+export function countAgentRequest(
+	request: Request,
+	kind: AgentRequestKind,
+	options: WorkerOptions,
+): void {
+	if (options.servedPages === false) return;
+	inBackground(
+		countServed(request, options, kind).catch(() => undefined),
+		options,
 	);
 }
 
@@ -3241,7 +3335,17 @@ export async function handle(
 	} catch {
 		// the internet, then
 	}
-	const page = isPageRequest(request);
+	// A page's Markdown asked for (`markdown.ts`): at `.md`, as the fetch handler's wrapper asks it
+	// (`serveForAgents`), or by `Accept`. A page request all the same, decided as its HTML is.
+	const markdown = markdownSettingsOf(given.markdown);
+	let asMarkdown: MarkdownAsked | undefined;
+	if (markdown && request.method === "GET") {
+		if (markdown.paths && request.headers.get(MARKDOWN_PATH_HEADER) === "path") asMarkdown = "path";
+		else if (markdown.negotiate && prefersMarkdown(request.headers.get("accept"))) {
+			asMarkdown = "negotiated";
+		}
+	}
+	const page = isPageRequest(request) || asMarkdown !== undefined;
 	// A preview link's, or its cookie's (A5): its way out answered at once, else checked here, the
 	// variant then shown whatever the visitor's own, and the page never the variant cache's.
 	let previewing: PreviewAsked | undefined;
@@ -3535,10 +3639,30 @@ export async function handle(
 			response = new Response(response.body, response);
 			response.headers.append("set-cookie", forgetPreviewCookie(request.url));
 		}
-		// The page's view, where the site's server records them: cookieless, as the browser
-		// library counts anyone it may not yet keep, and never a visitor who said no (the consent
-		// cookie), as the library counts them no more.
+		// The page's Markdown, made last from the page as it would be served (`markdown.ts`): an
+		// agent's request, counted as one, and never a page view. The HTML kept by its variants
+		// stays HTML: the Markdown is made from it on each request, never kept.
+		if (asMarkdown && markdown && convertible(response)) {
+			const made = await markdownResponse(response, pageUrlOf(request), asMarkdown, markdown);
+			response = made.response;
+			if (made.read) {
+				// At `.md`, the fetch handler's wrapper counts it, as it alone serves that path.
+				if (asMarkdown === "negotiated") countAgentRequest(request, "markdown", given);
+			} else {
+				response = new Response(response.body, response);
+				withVaryAccept(response.headers);
+			}
+		} else if (markdown?.negotiate && page && convertible(response)) {
+			// The page's HTML, which its URL also answers as Markdown: said, for caches and agents.
+			response = new Response(response.body, response);
+			withVaryAccept(response.headers);
+			response.headers.append(
+				"link",
+				`<${pageUrlOf(request)}>; rel="alternate"; type="text/markdown"`,
+			);
+		}
 		if (
+			!asMarkdown &&
 			(given.pageviews === true || given.pageviews === "requests") &&
 			page &&
 			wantsPageview(request, served) &&
@@ -3558,7 +3682,7 @@ export async function handle(
 		}
 		// Every page served, counted as a plain number for everyone, a no included: nothing of them
 		// is kept, so the analytics' gap is seen rather than guessed.
-		if (given.servedPages !== false && page && wantsPageview(request, served)) {
+		if (!asMarkdown && given.servedPages !== false && page && wantsPageview(request, served)) {
 			inBackground(countServed(request, given), given);
 		}
 		if (options.serverTiming !== false) {
@@ -3585,4 +3709,86 @@ export async function handle(
 		// the page is served whatever happens here
 	}
 	return response;
+}
+
+/** A page's URL, as its Markdown's `Link` names it: the request's, without a fragment. */
+function pageUrlOf(request: Request): string {
+	const url = new URL(request.url);
+	url.hash = "";
+	return url.href;
+}
+
+/**
+ * A Worker's fetch handler, with what agents ask of a site that a
+ * middleware cannot answer, as it runs after the framework's router:
+ *
+ * - **`<path>.md`** (`markdown.paths`): the page at `<path>` asked for in
+ *   its place, for Markdown (`markdownRequest`), and its Markdown served
+ *   with `X-Robots-Tag: noindex` and `Link: rel="canonical"` to the HTML:
+ *   made by `handle` where the handler runs it, else here. Counted (`md`).
+ * - **A page asked for with `Accept: text/markdown`**, where the handler
+ *   does not run `handle`: its Markdown made here, and counted (`markdown`).
+ * - **A page's HTML**: `Link: <path.md>; rel="alternate"; type="text/markdown"`
+ *   and `Vary: Accept`, so an agent finds its Markdown.
+ * - **`/llms.txt` and `/llms-full.txt`**: served by the handler, as the site
+ *   has them, and counted (`llms_txt`) where answered 200.
+ *
+ * Only what reaches the Worker: a file served from its static assets first
+ * never does, unless `run_worker_first` names it (Cloudflare's
+ * `assets.run_worker_first`), so a prerendered page and a static
+ * `llms.txt` are served and counted only where it does. Nothing here fails
+ * a request: where anything goes wrong, the handler's answer is served.
+ */
+export async function serveForAgents(
+	request: Request,
+	handler: (request: Request) => Response | Promise<Response>,
+	options: WorkerOptions,
+): Promise<Response> {
+	const settings = markdownSettingsOf(options.markdown);
+	const url = new URL(request.url);
+	if (request.method === "GET" && LLMS_TXT_PATHS.includes(url.pathname)) {
+		const response = await handler(request);
+		if (response.status === 200) countAgentRequest(request, "llms_txt", options);
+		return response;
+	}
+	const asked = settings?.paths ? markdownRequest(request) : undefined;
+	if (asked && settings) {
+		const response = await handler(asked);
+		try {
+			if (isMarkdown(response) && response.status === 200) {
+				countAgentRequest(request, "md", options);
+				return response;
+			}
+			if (!convertible(response)) return response;
+			const made = await markdownResponse(response, pageUrlOf(asked), "path", settings);
+			if (made.read) countAgentRequest(request, "md", options);
+			return made.response;
+		} catch {
+			return response;
+		}
+	}
+	const response = await handler(request);
+	if (!settings || request.method !== "GET" || !convertible(response)) return response;
+	try {
+		if (settings.negotiate && prefersMarkdown(request.headers.get("accept"))) {
+			const made = await markdownResponse(response, pageUrlOf(request), "negotiated", settings);
+			if (made.read) {
+				countAgentRequest(request, "markdown", options);
+				return made.response;
+			}
+			const kept = new Response(made.response.body, made.response);
+			withVaryAccept(kept.headers);
+			return kept;
+		}
+		if (!settings.paths) return response;
+		const html = new Response(response.body, response);
+		if (settings.negotiate) withVaryAccept(html.headers);
+		const md = new URL(url.href);
+		md.hash = "";
+		md.pathname = markdownPathOf(url.pathname);
+		html.headers.append("link", `<${md.href}>; rel="alternate"; type="text/markdown"`);
+		return html;
+	} catch {
+		return response;
+	}
 }

@@ -27,6 +27,7 @@ import * as variantViewSchema from "./variantviewschema.ts";
 import * as agentSchema from "./agentschema.ts";
 import * as sharingSchema from "./sharingschema.ts";
 import * as seoSchema from "./seoschema.ts";
+import * as readinessSchema from "./readinessschema.ts";
 import * as slotSchema from "./slotschema.ts";
 import * as brandSchema from "./brandschema.ts";
 import * as graduationSchema from "./graduationschema.ts";
@@ -460,6 +461,7 @@ const COMPONENTS = {
 	...sharingSchema.COMPONENTS,
 	...agentSchema.COMPONENTS,
 	...seoSchema.COMPONENTS,
+	...readinessSchema.COMPONENTS,
 	...slotSchema.COMPONENTS,
 	...assetSchema.COMPONENTS,
 	...brandSchema.COMPONENTS,
@@ -3363,6 +3365,8 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	...experimentSchema.experimentDocs({ answer, body, failures, query, id: ID }),
 	// An experiment's check for search engines (§5.39), described beside its shapes.
 	...seoSchema.seoDocs({ answer, body, failures, id: ID }),
+	// A site's readiness for agents (G3), described beside its shapes.
+	...readinessSchema.readinessDocs({ answer, body, failures }),
 	// Generative Slots' catalogue (§5.52), described beside its shapes.
 	...slotSchema.slotDocs({ answer, body, failures, key: KEY }),
 	// A slot variant's images (§5.52, B5), described beside their shapes.

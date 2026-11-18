@@ -784,7 +784,9 @@ export function turnstileReaderOf(
  *
  * - **The site's own Worker** (`@plovent/worker`'s `servedPages`), into the
  *   deployment's `PAGE_TALLIES` dataset (Workers Analytics Engine): index
- *   the project, blobs its host, path and the visitor's country. Read with
+ *   the project, blobs its host, path and the visitor's country, `blob4`
+ *   empty (an agent's request names its kind there:
+ *   `agentRequestsReaderOf`). Read with
  *   Analytics Engine's SQL API (`POST /accounts/<id>/analytics_engine/sql`,
  *   plain SQL, JSON), counted as `SUM(_sample_interval)`, as sampling asks;
  *   the dataset keeps three months. A host it counted any page of in the
@@ -1123,7 +1125,8 @@ async function readWorkerServed(
 	fetcher: Fetcher,
 ): Promise<{ status: "ok"; counted: Counted } | { status: "unavailable"; detail: string }> {
 	const { account, dataset, project, token } = scope;
-	const where = `WHERE index1 = '${project}' AND timestamp >= toDateTime('${aeTime(window.from)}') AND timestamp < toDateTime('${aeTime(window.to)}')`;
+	// A page served leaves `blob4` empty; an agent's request names its kind there (`agentRequestsReaderOf`).
+	const where = `WHERE index1 = '${project}' AND blob4 = '' AND timestamp >= toDateTime('${aeTime(window.from)}') AND timestamp < toDateTime('${aeTime(window.to)}')`;
 	const sql = async (text: string): Promise<Array<Record<string, unknown>>> => {
 		const response = await fetcher(
 			`https://api.cloudflare.com/client/v4/accounts/${account}/analytics_engine/sql`,
@@ -1306,5 +1309,181 @@ export function servedReaderOf(
 			await deps.cache.put(key, answer, window.to.getTime() > at ? FRESH_SECONDS : SETTLED_SECONDS);
 		}
 		return answer;
+	};
+}
+
+// ---------------------------------------------------------------------------
+// Agents' requests
+
+/** What an agent asked of the site, as `@plovent/worker` counts it (`@plovent/edge`'s `served.ts`). */
+export type AgentKind = "markdown" | "md" | "llms_txt";
+
+const AGENT_KINDS: ReadonlySet<string> = new Set<AgentKind>(["markdown", "md", "llms_txt"]);
+
+/** How an agent's request was known to be its own. */
+export type AgentIdentityKind = "signed" | "verified" | "claimed" | "none";
+
+const IDENTITIES: ReadonlySet<string> = new Set<AgentIdentityKind>([
+	"signed",
+	"verified",
+	"claimed",
+	"none",
+]);
+
+/** One group of agents' requests, as Analytics Engine counts them. */
+export interface AgentRequestGroup {
+	kind: AgentKind;
+	/** The bot its user agent named; null where none. */
+	agent: string | null;
+	/** Cloudflare's verified bot category; null where none. */
+	category: string | null;
+	identity: AgentIdentityKind;
+	requests: number;
+}
+
+/** Agents' requests of a window (G2), counted by the site's own Worker into `PAGE_TALLIES`. */
+export interface AgentRequestsRead {
+	status: ReadStatus;
+	detail: string | null;
+	groups: AgentRequestGroup[];
+	/** The busiest paths asked, by kind. */
+	paths: Array<{ kind: AgentKind; host: string; path: string; requests: number }>;
+	/** The hosts Web Bot Auth's `Signature-Agent` named, busiest first. */
+	signature_agents: Array<{ host: string; requests: number }>;
+	/** Whether a read came back with as many rows as it may. */
+	truncated: boolean;
+}
+
+/** Reads a window's agents' requests. */
+export type AgentRequestsReader = (window: TimeWindow) => Promise<AgentRequestsRead>;
+
+/** The most groups an agents' read names. */
+const AGENT_GROUPS = 200;
+
+const agentsNone = (status: ReadStatus, detail: string): AgentRequestsRead => ({
+	status,
+	detail,
+	groups: [],
+	paths: [],
+	signature_agents: [],
+	truncated: false,
+});
+
+/**
+ * The project's agents' requests (the internal plan's G2): what its
+ * site's own Worker counted into `PAGE_TALLIES` beside its pages served,
+ * each with its kind in `blob4` (`markdown`, `md`, `llms_txt`), then the
+ * bot its user agent named, Cloudflare's verified bot category, how it was
+ * known (`signed`, `verified`, `claimed`, `none`) and its
+ * `Signature-Agent`'s host. Read with Analytics Engine's SQL API, as the
+ * pages served are, kept in the location's cache as they are. Only what a
+ * Worker of Plovent's served: Cloudflare's own Markdown for Agents' count
+ * (`markdownForAgentsAdaptiveGroups`) is the zone's, and not read.
+ */
+export function agentRequestsReaderOf(
+	env: ServedEnv,
+	deps: CrawlerDeps,
+	now: () => number,
+	project: string,
+): AgentRequestsReader {
+	return async (window) => {
+		const token = env.ACCOUNT_ANALYTICS_TOKEN;
+		const account = (env.R2_SQL_ACCOUNT_ID ?? "").trim().toLowerCase();
+		const dataset = env.PAGE_TALLIES_DATASET;
+		if (!token || !ACCOUNT_ID.test(account)) {
+			return agentsNone(
+				"not_configured",
+				"agents' requests are read with ACCOUNT_ANALYTICS_TOKEN (Account Analytics Read) at R2_SQL_ACCOUNT_ID's account, from PAGE_TALLIES_DATASET",
+			);
+		}
+		if (dataset === undefined || !DATASET.test(dataset) || !PROJECT.test(project)) {
+			return agentsNone(
+				"not_configured",
+				"agents' requests are counted by the site's own Worker (`@plovent/worker`) into the PAGE_TALLIES binding's dataset: set PAGE_TALLIES_DATASET to its name",
+			);
+		}
+		const at = now();
+		const key = `agent-requests:${account}:${dataset}:${project}:${window.from.getTime()}:${window.to.getTime()}`;
+		const kept = (await deps.cache?.get(key)) as AgentRequestsRead | null | undefined;
+		if (kept) return kept;
+		const fetcher = deps.fetch ?? ((url: string, init: RequestInit) => fetch(url, init));
+		const where = `WHERE index1 = '${project}' AND blob4 != '' AND timestamp >= toDateTime('${aeTime(window.from)}') AND timestamp < toDateTime('${aeTime(window.to)}')`;
+		const sql = async (text: string): Promise<Array<Record<string, unknown>>> => {
+			const response = await fetcher(
+				`https://api.cloudflare.com/client/v4/accounts/${account}/analytics_engine/sql`,
+				{ method: "POST", headers: { authorization: `Bearer ${token}` }, body: text },
+			);
+			if (!response.ok) throw new Error(`Analytics Engine answered ${response.status}`);
+			const body = (await response.json()) as { data?: unknown };
+			return Array.isArray(body.data) ? (body.data as Array<Record<string, unknown>>) : [];
+		};
+		try {
+			const [groups, paths, signers] = await Promise.all([
+				sql(
+					`SELECT blob4 AS kind, blob5 AS agent, blob6 AS category, blob7 AS identity, SUM(_sample_interval) AS requests FROM ${dataset} ${where} GROUP BY kind, agent, category, identity ORDER BY requests DESC LIMIT ${AGENT_GROUPS}`,
+				),
+				sql(
+					`SELECT blob4 AS kind, blob1 AS host, blob2 AS path, SUM(_sample_interval) AS requests FROM ${dataset} ${where} GROUP BY kind, host, path ORDER BY requests DESC LIMIT ${SERVED_ROWS}`,
+				),
+				sql(
+					`SELECT blob8 AS host, SUM(_sample_interval) AS requests FROM ${dataset} ${where} AND blob8 != '' GROUP BY host ORDER BY requests DESC LIMIT ${SERVED_ROWS}`,
+				),
+			]);
+			const kindOf = (value: unknown): AgentKind | null =>
+				typeof value === "string" && AGENT_KINDS.has(value) ? (value as AgentKind) : null;
+			const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
+			const answer: AgentRequestsRead = {
+				status: "ok",
+				detail: null,
+				groups: groups.flatMap((row) => {
+					const kind = kindOf(row.kind);
+					if (!kind) return [];
+					const identity =
+						typeof row.identity === "string" && IDENTITIES.has(row.identity)
+							? (row.identity as AgentIdentityKind)
+							: "none";
+					return [
+						{
+							kind,
+							agent: text(row.agent),
+							category: text(row.category),
+							identity,
+							requests: countOf(row.requests),
+						},
+					];
+				}),
+				paths: paths.flatMap((row) => {
+					const kind = kindOf(row.kind);
+					return kind
+						? [
+								{
+									kind,
+									host: String(row.host ?? ""),
+									path: String(row.path ?? ""),
+									requests: countOf(row.requests),
+								},
+							]
+						: [];
+				}),
+				signature_agents: signers.map((row) => ({
+					host: String(row.host ?? ""),
+					requests: countOf(row.requests),
+				})),
+				truncated: groups.length >= AGENT_GROUPS,
+			};
+			if (deps.cache) {
+				await deps.cache.put(
+					key,
+					answer,
+					window.to.getTime() > at ? FRESH_SECONDS : SETTLED_SECONDS,
+				);
+			}
+			return answer;
+		} catch (error) {
+			return agentsNone(
+				"unavailable",
+				`Analytics Engine was not read (${error instanceof Error ? error.message : "error"})`,
+			);
+		}
 	};
 }

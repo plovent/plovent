@@ -554,6 +554,11 @@ export interface CloudflareBotVerdict {
 	/** From a corporate proxy, whose score is the proxy's; absent where unknown. */
 	corporateProxy?: boolean;
 	/**
+	 * A signed agent: Cloudflare checked its Web Bot Auth signature
+	 * (`botManagement.signedAgent`); absent where it did not say.
+	 */
+	signedAgent?: boolean;
+	/**
 	 * A verified bot's category (`request.cf.verifiedBotCategory`, "Search
 	 * Engine Crawler"), where Cloudflare gives one: it names no bot, so the
 	 * audit counts a verified bot whose user agent names none by it.
@@ -570,12 +575,12 @@ export function cloudflareVerdictOf(cf: unknown): CloudflareBotVerdict | null {
 	if (typeof cf !== "object" || cf === null) return null;
 	const management = (cf as { botManagement?: unknown }).botManagement;
 	if (typeof management !== "object" || management === null) return null;
-	const { score, verifiedBot, corporateProxy } = management as Record<string, unknown>;
+	const { score, verifiedBot, corporateProxy, signedAgent } = management as Record<string, unknown>;
 	const scored =
 		typeof score === "number" && Number.isInteger(score) && score >= 1 && score <= 99
 			? score
 			: null;
-	if (scored === null && verifiedBot !== true) return null;
+	if (scored === null && verifiedBot !== true && signedAgent !== true) return null;
 	const category = [
 		(management as { verifiedBotCategory?: unknown }).verifiedBotCategory,
 		(cf as { verifiedBotCategory?: unknown }).verifiedBotCategory,
@@ -584,7 +589,10 @@ export function cloudflareVerdictOf(cf: unknown): CloudflareBotVerdict | null {
 		score: scored,
 		verifiedBot: verifiedBot === true,
 		...(typeof corporateProxy === "boolean" ? { corporateProxy } : {}),
-		...(verifiedBot === true && category ? { category: category.trim().slice(0, 60) } : {}),
+		...(signedAgent === true ? { signedAgent: true } : {}),
+		...((verifiedBot === true || signedAgent === true) && category
+			? { category: category.trim().slice(0, 60) }
+			: {}),
 	};
 }
 

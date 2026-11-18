@@ -166,7 +166,7 @@ export interface Fetched {
 	} | null;
 }
 
-interface FetchBudget {
+export interface FetchBudget {
 	used: number;
 	readonly max: number;
 }
@@ -249,6 +249,10 @@ export async function fetchPage(
 		budget: FetchBudget;
 		timeoutMs?: number;
 		maxBytes?: number;
+		/** What it is asked for: a page's HTML unless said, as `Accept: text/markdown` asks its Markdown. */
+		accept?: string;
+		/** Any type read, a `robots.txt` or a page's Markdown, where a page's HTML alone is unless said. */
+		anyType?: boolean;
 	},
 ): Promise<Fetched> {
 	const fetched: Fetched = {
@@ -282,7 +286,7 @@ export async function fetchPage(
 			given.budget.used += 1;
 			const headers: Record<string, string> = {
 				"user-agent": given.agent,
-				accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
+				accept: given.accept ?? "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
 			};
 			if (given.cookie && current.origin === origin) headers.cookie = given.cookie;
 			const response = await bounded(
@@ -319,7 +323,11 @@ export async function fetchPage(
 				continue;
 			}
 			const type = (response.headers.get("content-type") ?? "").toLowerCase();
-			if (!type.includes("text/html") && !type.includes("application/xhtml+xml")) {
+			if (
+				!given.anyType &&
+				!type.includes("text/html") &&
+				!type.includes("application/xhtml+xml")
+			) {
 				response.body?.cancel().catch(() => undefined);
 				fetched.failed = { code: "not_html", detail: `answered ${type || "no content type"}` };
 				return fetched;

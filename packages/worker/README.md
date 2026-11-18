@@ -727,6 +727,44 @@ capture as well would be counted twice.
 - **What needs the browser library:** clicks, errors, recordings, flags in
   the page, and everything else that happens in it.
 
+## Markdown for agents
+
+A page's Markdown, made here from the HTML the site rendered for it, so it
+says what the page says and nothing written for agents alone (`markdown`,
+on unless `false`):
+
+- **By negotiation.** A request whose `Accept` prefers `text/markdown` to
+  `text/html` (a tie is Markdown's) is answered Markdown at the page's own
+  URL, with `Vary: Accept`. Every HTML page gets `Vary: Accept` and a `Link`
+  naming its Markdown.
+- **At `<path>.md`** (`/pricing.md`, `/docs/index.md`), where the Worker's
+  fetch handler is wrapped in `serveForAgents(request, handler, options)`,
+  as a framework's middleware runs after its router: `@plovent/astro/worker`
+  does it, and `@plovent/vite/tanstack-start`'s `ploventFetch` for a server
+  entry. It answers with `X-Robots-Tag: noindex` and `Link: rel="canonical"`
+  to the HTML, so no search engine indexes a copy. It also counts
+  `/llms.txt` where the Worker serves it.
+- **What it holds**, as Cloudflare's Markdown for Agents documents its own:
+  frontmatter of the title, description and image the page's meta tags say;
+  the page's `<main>` (else its body) without navigation, the site's header
+  and footer, forms, scripts and styles; its JSON-LD as one fenced block at
+  the end. At most 6 MiB of HTML (`maxBytes`), past which the HTML is served.
+- **`Content-Signal`** on each Markdown response the page set none on:
+  `search=yes, ai-input=yes, ai-train=no` unless `contentSignal` says
+  (`false` for none). Cloudflare's converter's default is
+  `ai-train=yes, search=yes, ai-input=yes`.
+- **Experiments**: a bot's Markdown shows every experiment's control, as its
+  HTML does; a person's browser asking for Markdown, its own variants. The
+  variant cache keeps HTML alone, and a kept page's Markdown is made from it.
+- **Counted** at the deployment beside pages served, by agent and how each
+  was known (Cloudflare's signed agents and verified bots, a Web Bot Auth
+  signature nothing checked): `web_ai_bots`' `agents`. Never a page view.
+
+Only what reaches the Worker: a prerendered page served from the static
+assets first needs `assets.run_worker_first`. On a Pro or higher zone,
+Cloudflare's own converter (`content_converter`) is the other way; whether it
+converts a Worker's response its docs do not say.
+
 ## The Ray ID and the trace id
 
 `withRayTiming(request, response, traceId?)` appends `cf-ray;desc="<Ray ID>"`
@@ -764,6 +802,7 @@ replay reads them. `serverTiming: false` turns both off.
 | `firstParty` | Capture served at `/_p`, or `{ path }`, and passed on to the deployment: through `binding`, else over the internet with `proxySecret`. Default on where either is set; `false` turns it off. With neither, it answers 503, saying what to set. The visitor's cookies and the site's own `Authorization` stay at the site; a batch's own goes on with it (`/_p/i/v1/…`: the project's public token as a bearer, which PostHog's Capture V1 names nowhere else) |
 | `proxySecret` | A proxy secret (`capture:proxy`), for capture over the internet where no binding reaches, with each visitor's address and place: `env`'s `PLOVENT_PROXY_SECRET` by default. The deployment is `host`, else `env`'s `PLOVENT_HOST` |
 | `pageviews` | Page views recorded here, each a cookieless `$pageview`, for pages that run no capture script (above): `"beacon"` as each page reports its own, `"requests"` (or `true`) as each is served; the beacon's own events recorded either way. Default off |
+| `markdown` | Markdown versions of pages for agents (above): `{ negotiate, paths, contentSignal, maxBytes }`. Default on; `false` turns it off |
 | `servedPages` | Each page served counted at the deployment as a plain number by page, day and country, for everyone, a visitor who said no among them, with nothing of the visitor kept (`POST /posthog/served`, read back as `web_served`, API.md §5.46). `false` to count none. On unless set, where there is a way to the deployment. A site with no such Worker, a static one's, is counted by Cloudflare instead, where its project names the host |
 
 Bundled into a Worker with everything it imports, the deployment's own flag

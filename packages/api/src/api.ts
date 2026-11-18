@@ -206,6 +206,7 @@ import * as opportunitiesApi from "./opportunities.ts";
 import * as findingsApi from "./findings.ts";
 import * as conversionsApi from "./conversions.ts";
 import * as seoCheck from "./seocheck.ts";
+import { checkAgentReadiness } from "./agentreadiness.ts";
 import * as globalHoldout from "./globalholdout.ts";
 import * as guardrails from "./guardrails.ts";
 import { openApi } from "./openapi.ts";
@@ -586,8 +587,9 @@ import {
 import type { EvaluationRoute, EvaluationsDeps } from "./evaluationroutes.ts";
 import { type Health, healthJson } from "./health.ts";
 import { type CrawlerDeps, crawlerReaderOf, type Fetcher } from "./crawlers.ts";
-import { askWebAiBots } from "./aibots.ts";
+import { type AiBotsExtras, askWebAiBots } from "./aibots.ts";
 import {
+	agentRequestsReaderOf,
 	servedReaderOf,
 	type TurnstileRead,
 	turnstileReaderOf,
@@ -1539,7 +1541,9 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 				return json(await askAiEvaluationSummary(question, asking));
 			}
 			// AI bots' reads and the visits they send (§5.49): answered by `aibots.ts`, Cloudflare asked beside.
-			if (question.kind === "web_ai_bots") return json(await askWebAiBots(question, asking));
+			if (question.kind === "web_ai_bots") {
+				return json(await askWebAiBots(question, asking, aiBotsExtras(a)));
+			}
 			// Core Web Vitals by path (§5.50): answered by `webvitals.ts`, Cloudflare Web Analytics asked beside.
 			if (question.kind === "web_vitals") return json(await askWebVitals(question, asking));
 			// Pages served, for everyone (§5.46): answered by `webserved.ts` from Analytics Engine.
@@ -3033,6 +3037,16 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		scope: () => "query:read",
 		handle: (a, body) => seoCheck.checkExperimentSeo(seoAsked(a, body, a.id)),
 	}),
+	// A site's readiness for agents (G3): `agentreadiness.ts`, its hosts read from events.
+	agentReadiness: async (a) =>
+		json(
+			await checkAgentReadiness({
+				body: await readBodyOrNothing(a.request),
+				now: a.now(),
+				ask: async (question) => ask(question, await prepared(a, question)),
+				fetch: a.options.seoFetch ?? ((url, init) => fetch(url, init)),
+			}),
+		),
 	experiment: (a) => experimentsApi.experimentAt(experimentsAsked(a)),
 	updateExperiment: (a) => experimentsApi.updateExperiment(experimentsAsked(a)),
 	launchExperiment: (a) => experimentsApi.launchExperiment(experimentsAsked(a)),
@@ -6112,6 +6126,25 @@ async function answerPrivacyNotice(a: Unauthenticated): Promise<Response> {
 				format === "html" ? "text/html; charset=utf-8" : "text/markdown; charset=utf-8",
 		},
 	});
+}
+
+/**
+ * What `web_ai_bots` reads beside its question (G2): the agents' requests
+ * the site's Worker counted into `PAGE_TALLIES`, and the project's goal, as
+ * a findings digest picks it (§5.58), where the question names none.
+ */
+function aiBotsExtras(a: Asked): AiBotsExtras {
+	return {
+		agents: agentRequestsReaderOf(a.env, a.options.crawlers ?? {}, a.now, projectOf(a.env)),
+		goal: async () => {
+			if (!a.options.flags) return null;
+			const store = a.options.flags;
+			const settings = findingsApi.findingsSettingsOf(
+				(await store.projectSettings())[findingsApi.FINDINGS_SETTING],
+			);
+			return (await findingsApi.measuredOf(store, settings)).goal;
+		},
+	};
 }
 
 function flagsOf(a: Pick<Asked, "options">): FlagStore {

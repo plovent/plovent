@@ -43,6 +43,7 @@ import {
 	personJoins,
 	personsNowCte,
 	sideScans,
+	someone,
 	unique,
 	weight,
 	windowScanOf,
@@ -58,7 +59,7 @@ import {
 	type RowContext,
 } from "./filters.ts";
 import { groupAliases, groupJoins, groupScans, groupTypesOf } from "./groups.ts";
-import { sessionIdSql, sessionsCtes } from "./sessions.ts";
+import { sessionIdSql, sessionsCtes, sessionsWindow } from "./sessions.ts";
 import type { BuildOptions, QueryPlan, Scan, TimeWindow } from "./types.ts";
 import { firstWeight } from "./web.ts";
 
@@ -446,6 +447,225 @@ export function readAiReferrals(rows: ReadonlyArray<Record<string, unknown>>): A
 	}
 	sources.sort((a, b) => b.sessions - a.sessions || a.source.localeCompare(b.source));
 	return { sources, sessions, visitors };
+}
+
+// ---------------------------------------------------------------------------
+// The visits sent back, and what they did: conversion by channel.
+
+export interface AiConversionsQuery {
+	window: TimeWindow;
+	/** The goal: a session converted where it holds this event. */
+	goal: { event: string };
+	/** Event, person, cohort and session filters, as the web overview's. */
+	filters?: FilterNode;
+	person_properties?: "at_event" | "current";
+}
+
+/**
+ * The sessions begun in the window, by their channel type (the project's
+ * own rules first, then PostHog's) and the AI source that sent each (null
+ * for the rest, as `aiReferralsQuery` tells them), each with whether it
+ * converted: held the goal's event, each event once however often it was
+ * stored, weighted by its sampling. Only `$pageview`, `$screen` and the
+ * goal's event are read, by name. One row a channel and source;
+ * `readAiConversions` reads them.
+ */
+export function aiConversionsQuery(input: AiConversionsQuery, given: BuildOptions): QueryPlan {
+	const query: AiConversionsQuery = { ...input, window: quantizeWindow(input.window, given) };
+	const b: Built = built(given);
+	const { catalog, dialect, lag } = b;
+	const read = sessionsWindow(query.window);
+	const current =
+		query.person_properties === "current" &&
+		filterProperties(query.filters).some((property) => property.type === "person");
+	const joins = new CohortJoins(PERSON, b);
+	const grouped = groupTypesOf(filterProperties(query.filters));
+	const row: RowContext = {
+		dialect,
+		events: "e.",
+		...(current ? { current: "p.properties" } : {}),
+		person: PERSON,
+		joins,
+		session: "s.",
+		groups: groupAliases(grouped),
+	};
+	const columns = new Set([
+		"project_id",
+		"person_key",
+		"timestamp",
+		"event",
+		"event_id",
+		"session_id",
+		"__ingest_ts",
+		"sample_interval",
+	]);
+	for (const column of filterColumns(query.filters, row)) columns.add(column);
+	const names = unique(["$pageview", "$screen", query.goal.event]);
+	const eventsScan: Scan = {
+		table: "events",
+		columns: unique([...columns]),
+		...windowScanOf(read, lag, b.late),
+		names,
+	};
+	const sessions = sessionsCtes(query.window, b, { channel: true, weighted: true });
+	const since = overridesSince([eventsScan, sessions.scan]);
+	const iso = (at: Date) => `TIMESTAMP '${at.toISOString().replace("T", " ").replace("Z", "")}'`;
+	const utm = "lower(nullif(nullif(ch_s, ''), 'null'))";
+	const where = [
+		windowSql(read, b, "e."),
+		sessionIdSql("e.session_id", b),
+		`e.event IN (${names.map(literal).join(", ")})`,
+		...(query.filters ? [filterSql(query.filters, row)] : []),
+	];
+	const ctes = [
+		overridesCte(b, since),
+		...(current ? [personsNowCte(b)] : []),
+		...sessions.ctes,
+		`cai AS (
+    SELECT sid, start_ts, channel_type,
+        coalesce(${sourceKeySql(utm, AI_SOURCE_KEYS)}, ${sourceKeySql("ch_r", AI_SOURCE_KEYS)}) AS ai_source
+    FROM sessions
+    WHERE start_ts >= ${iso(query.window.from)} AND start_ts < ${iso(query.window.to)}
+)`,
+		`cev AS (
+    SELECT lower(e.session_id) AS sid, e.event_id AS id,
+        CASE WHEN ${someone("e")} THEN ${PERSON} END AS person,
+        CASE WHEN e.event = ${literal(query.goal.event)} THEN 1 ELSE 0 END AS goal,
+        CASE WHEN e.event IN ('$pageview', '$screen') THEN 1 ELSE 0 END AS viewed,
+        ${weight("e")} AS w
+    FROM ${catalog.events} e${personJoins(catalog, current)}${joins.sql()}${groupJoins(b, grouped, row.groups ?? new Map(), "e.")}
+    JOIN cai s ON s.sid = lower(e.session_id)
+    WHERE ${where.join("\n      AND ")}
+)`,
+		// Each event once, however often it was stored.
+		`con AS (
+    SELECT sid, id, min(person) AS person, max(goal) AS goal, max(viewed) AS viewed, min(w) AS w
+    FROM cev
+    GROUP BY sid, id
+)`,
+		// A session counted where a view of it passes the filters, as the web overview counts one.
+		`csa AS (
+    SELECT sid, min(w) AS w, max(goal) AS converted
+    FROM con
+    GROUP BY sid
+    HAVING max(viewed) = 1
+)`,
+	];
+	const sql = `WITH ${ctes.join(",\n")}
+SELECT coalesce(s.channel_type, '') AS channel, s.ai_source AS ai_source,
+    CAST(sum(a.w) AS DOUBLE) AS sessions, CAST(sum(a.converted * a.w) AS DOUBLE) AS conversions
+FROM cai s
+JOIN csa a ON a.sid = s.sid
+GROUP BY coalesce(s.channel_type, ''), s.ai_source
+ORDER BY channel, ai_source`;
+	const all = [
+		eventsScan,
+		sessions.scan,
+		...sideScans(1, current ? 1 : 0, since),
+		...joins.scans(),
+		...groupScans(grouped),
+	];
+	return {
+		sql,
+		reads: unique([...eventsScan.columns, ...sessions.scan.columns]),
+		tables: unique(all.filter((scan) => !scan.ingest).map((scan) => scan.table)),
+		source: "raw",
+		scans: all,
+	};
+}
+
+/** A rate of sessions converted, with its Wilson 95% interval; null where there were none. */
+export interface ConversionRate {
+	sessions: number;
+	conversions: number;
+	rate: number | null;
+	/** Wilson's 95% interval, on the sessions as counted (a sampled one standing for its weight). */
+	interval: [number, number] | null;
+}
+
+/** How the visits sent back converted, against every other session. */
+export interface AiConversions {
+	goal: { event: string; source: string };
+	/** Sessions an assistant sent (the AI channel type's own test). */
+	ai: ConversionRate;
+	/** Every other session. */
+	rest: ConversionRate;
+	/** `ai.rate` over `rest.rate`, to two places; null where either is none or `rest`'s is 0. */
+	ratio: number | null;
+	/** Each channel type's, most sessions first: the project's own rules may name the AI one otherwise. */
+	channels: Array<ConversionRate & { channel: string }>;
+	/** Each AI source's, most sessions first. */
+	sources: Array<ConversionRate & { source: string; operator: string; product: string }>;
+}
+
+const round = (x: number, places: number) => Math.round(x * 10 ** places) / 10 ** places;
+
+/** A rate and its Wilson 95% interval, to four places. */
+export function conversionRate(sessions: number, conversions: number): ConversionRate {
+	if (!(sessions > 0)) return { sessions, conversions, rate: null, interval: null };
+	const p = Math.min(1, Math.max(0, conversions / sessions));
+	const z = 1.959963984540054;
+	const z2 = z * z;
+	const centre = (p + z2 / (2 * sessions)) / (1 + z2 / sessions);
+	const half =
+		(z * Math.sqrt((p * (1 - p)) / sessions + z2 / (4 * sessions * sessions))) /
+		(1 + z2 / sessions);
+	return {
+		sessions,
+		conversions,
+		rate: round(p, 4),
+		interval: [round(Math.max(0, centre - half), 4), round(Math.min(1, centre + half), 4)],
+	};
+}
+
+/** `aiConversionsQuery`'s rows, read. */
+export function readAiConversions(
+	rows: ReadonlyArray<Record<string, unknown>>,
+	goal: AiConversions["goal"],
+): AiConversions {
+	const channels = new Map<string, { sessions: number; conversions: number }>();
+	const sources = new Map<string, { sessions: number; conversions: number }>();
+	const ai = { sessions: 0, conversions: 0 };
+	const rest = { sessions: 0, conversions: 0 };
+	const add = (into: { sessions: number; conversions: number }, s: number, c: number) => {
+		into.sessions += s;
+		into.conversions += c;
+	};
+	for (const row of rows) {
+		const s = numberOf(row.sessions);
+		const c = numberOf(row.conversions);
+		const channel = typeof row.channel === "string" ? row.channel : "";
+		const channelOf = channels.get(channel) ?? { sessions: 0, conversions: 0 };
+		add(channelOf, s, c);
+		channels.set(channel, channelOf);
+		if (typeof row.ai_source === "string") {
+			add(ai, s, c);
+			const sourceOf = sources.get(row.ai_source) ?? { sessions: 0, conversions: 0 };
+			add(sourceOf, s, c);
+			sources.set(row.ai_source, sourceOf);
+		} else add(rest, s, c);
+	}
+	const aiRate = conversionRate(ai.sessions, ai.conversions);
+	const restRate = conversionRate(rest.sessions, rest.conversions);
+	return {
+		goal,
+		ai: aiRate,
+		rest: restRate,
+		ratio:
+			aiRate.rate !== null && restRate.rate !== null && restRate.rate > 0
+				? round(aiRate.rate / restRate.rate, 2)
+				: null,
+		channels: [...channels]
+			.map(([channel, n]) => ({ channel, ...conversionRate(n.sessions, n.conversions) }))
+			.sort((a, b) => b.sessions - a.sessions || a.channel.localeCompare(b.channel)),
+		sources: [...sources]
+			.map(([source, n]) => ({
+				source,
+				...(AI_SOURCES[source] ?? { operator: "Other", product: source }),
+				...conversionRate(n.sessions, n.conversions),
+			}))
+			.sort((a, b) => b.sessions - a.sessions || a.source.localeCompare(b.source)),
+	};
 }
 
 // ---------------------------------------------------------------------------

@@ -115,6 +115,7 @@ describe("the official client", () => {
 				"survey_responses",
 				"opportunities",
 				"findings",
+				"check_agent_readiness",
 				"bots",
 				"trend",
 				"funnel",
@@ -323,6 +324,7 @@ describe("the 2026-07-28 revision, on the wire", () => {
 			"property_names",
 			"opportunities",
 			"findings",
+			"check_agent_readiness",
 			"trend",
 			"funnel",
 			"funnel_correlation",
@@ -599,6 +601,7 @@ describe("what the server may answer from", () => {
 			"rank_variants",
 			"put_asset",
 			"check_experiment_seo",
+			"check_agent_readiness",
 			"group_types",
 			"project_settings",
 			"ingestion_warnings",
@@ -745,7 +748,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 	];
 
 	/** What an agent on a default deployment chooses from: the tools no parked product holds. */
-	const NONPARKED = 86;
+	const NONPARKED = 87;
 
 	it("offers none of a parked product's tools, and every one of the loop's it can", async () => {
 		const offered = await listed(bound(new Set()));
@@ -1528,6 +1531,7 @@ describe("OAuth at the endpoint", () => {
 			"property_names",
 			"opportunities",
 			"findings",
+			"check_agent_readiness",
 			"trend",
 			"funnel",
 			"funnel_correlation",

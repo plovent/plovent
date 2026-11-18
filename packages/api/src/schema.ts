@@ -1497,6 +1497,16 @@ export const WebOverview = v.strictObject({
 export const WebAiBots = v.strictObject({
 	kind: v.literal("web_ai_bots"),
 	...common,
+	conversion_goal: v.optional(
+		v.pipe(
+			v.strictObject({
+				event: v.pipe(v.string(), v.minLength(1), v.maxLength(400)),
+			}),
+			v.description(
+				"The event a session converts on, which the visits AI assistants sent are tied to against every other session's. Unless given, the project's: its findings settings' goal, else its global holdout's named conversion metric, else the event its experiments' primary metrics convert on most.",
+			),
+		),
+	),
 });
 
 /**
@@ -7889,6 +7899,107 @@ export const WebAiBotsRowAnswer = v.object({
 	),
 });
 
+const AgentCounts = {
+	markdown: v.pipe(v.number(), v.description("A page's Markdown asked for by `Accept`")),
+	md: v.pipe(v.number(), v.description("A page's Markdown at its `.md` path")),
+	llms_txt: v.pipe(v.number(), v.description("`/llms.txt` or `/llms-full.txt`")),
+	total: v.number(),
+};
+
+const AgentIdentities = v.pipe(
+	v.object({
+		signed: v.number(),
+		verified: v.number(),
+		claimed: v.number(),
+		none: v.number(),
+	}),
+	v.description(
+		"Requests by how the agent was known: `signed`, Cloudflare checked its Web Bot Auth signature (`botManagement.signedAgent`); `verified`, a bot Cloudflare verified; `claimed`, a Web Bot Auth signature nothing checked; `none`.",
+	),
+);
+
+const AgentsAnswer = v.pipe(
+	v.object({
+		status: v.pipe(
+			v.picklist(["ok", "partial", "not_configured", "unavailable"]),
+			v.description(
+				"`ok`, read; `not_configured`, the deployment reads no agents' requests (PAGE_TALLIES_DATASET, ACCOUNT_ANALYTICS_TOKEN); `unavailable`, Analytics Engine was not read.",
+			),
+		),
+		detail: v.nullable(v.string()),
+		total: v.object(AgentCounts),
+		identities: AgentIdentities,
+		rows: v.array(
+			v.object({
+				agent: v.pipe(
+					v.nullable(v.string()),
+					v.description(
+						"The bot its user agent named (`ChatGPT-User`, `curl`); null where none did: a person's browser, or a client naming none.",
+					),
+				),
+				operator: v.nullable(v.string()),
+				purpose: v.nullable(v.picklist(["assistant", "search", "training"])),
+				categories: v.array(v.string()),
+				identities: AgentIdentities,
+				...AgentCounts,
+			}),
+		),
+		paths: v.array(
+			v.object({
+				kind: v.picklist(["markdown", "md", "llms_txt"]),
+				host: v.string(),
+				path: v.string(),
+				requests: v.number(),
+			}),
+		),
+		signature_agents: v.pipe(
+			v.array(v.object({ host: v.string(), requests: v.number() })),
+			v.description("The hosts Web Bot Auth's `Signature-Agent` named, busiest first."),
+		),
+		truncated: v.boolean(),
+	}),
+	v.description(
+		"What agents asked of the site's own Worker (`@plovent/worker`): pages' Markdown and `llms.txt`, counted beside the pages served. Only what reaches the Worker: a file its static assets serve first is not.",
+	),
+);
+
+const AiConversionRate = {
+	sessions: v.number(),
+	conversions: v.number(),
+	rate: v.pipe(v.nullable(v.number()), v.description("0 to 1; null without sessions")),
+	interval: v.pipe(
+		v.nullable(v.tuple([v.number(), v.number()])),
+		v.description("Wilson's 95% interval of the rate"),
+	),
+};
+
+const AiConversionsAnswer = v.object({
+	goal: v.object({
+		event: v.string(),
+		source: v.pipe(
+			v.string(),
+			v.description(
+				"Where the goal came from: `question`, `settings` (findings), `global_holdout` or `experiments`.",
+			),
+		),
+	}),
+	ai: v.pipe(v.object(AiConversionRate), v.description("The sessions an AI assistant sent")),
+	rest: v.pipe(v.object(AiConversionRate), v.description("Every other session")),
+	ratio: v.pipe(
+		v.nullable(v.number()),
+		v.description("`ai.rate` over `rest.rate`; null where either has none or the rest's is 0"),
+	),
+	channels: v.array(v.object({ channel: v.string(), ...AiConversionRate })),
+	sources: v.array(
+		v.object({
+			source: v.string(),
+			operator: v.string(),
+			product: v.string(),
+			...AiConversionRate,
+		}),
+	),
+});
+
 export const WebAiBotsAnswer = v.object({
 	kind: v.literal("web_ai_bots"),
 	results: v.pipe(
@@ -7919,6 +8030,13 @@ export const WebAiBotsAnswer = v.object({
 					to: v.nullable(v.string()),
 					truncated: v.boolean(),
 				}),
+				agents: AgentsAnswer,
+				conversions: v.pipe(
+					v.nullable(AiConversionsAnswer),
+					v.description(
+						"The visits AI assistants sent tied to the goal: null where the question names no goal and the project has none.",
+					),
+				),
 			}),
 		),
 		v.description("Null for a dry run."),

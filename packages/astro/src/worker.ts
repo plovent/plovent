@@ -16,12 +16,14 @@
  * which swaps the fragment of the visitor's variant into each slot and
  * writes the same value into the page's bootstrap, the visitor's flags with
  * it. Every other request is Astro's, its middleware Plovent's as before.
- * A site with an entry of its own wraps its handler the same way:
- * `ploventFetch(handler)`.
+ * And what agents ask that a middleware cannot answer (`@plovent/worker`'s
+ * `serveForAgents`): a page's Markdown at `<path>.md`, a `Link` to it on
+ * each page, and `llms.txt` counted where the Worker serves it. A site with
+ * an entry of its own wraps its handler the same way: `ploventFetch(handler)`.
  */
 
 import { handle as astro } from "@astrojs/cloudflare/handler";
-import { handle, prerenderedPage } from "@plovent/worker";
+import { handle, prerenderedPage, serveForAgents } from "@plovent/worker";
 import config from "virtual:plovent/server";
 import { slotManifest } from "./middleware.ts";
 
@@ -51,18 +53,26 @@ export function ploventFetch<Env, Context extends FetchContext>(
 	handler: Handler<Env, Context>,
 ): Handler<Env, Context> {
 	return async (request, env, context) => {
-		if (config && request.method === "GET") {
-			const slots = await slotManifest();
-			if (slots && prerenderedPage(slots, new URL(request.url).pathname)) {
-				return handle(request, () => handler(request, env, context), {
-					...config,
-					slots,
-					env: env as Record<string, unknown>,
-					waitUntil: (promise) => context.waitUntil(promise),
-				});
-			}
-		}
-		return handler(request, env, context);
+		if (!config) return handler(request, env, context);
+		const serving = {
+			...config,
+			env: env as Record<string, unknown>,
+			waitUntil: (promise: Promise<unknown>) => context.waitUntil(promise),
+		};
+		// What agents ask that a middleware cannot answer: `.md` pages, `llms.txt` counted.
+		return serveForAgents(
+			request,
+			async (asked) => {
+				if (asked.method === "GET") {
+					const slots = await slotManifest();
+					if (slots && prerenderedPage(slots, new URL(asked.url).pathname)) {
+						return handle(asked, () => handler(asked, env, context), { ...serving, slots });
+					}
+				}
+				return handler(asked, env, context);
+			},
+			serving,
+		);
 	};
 }
 

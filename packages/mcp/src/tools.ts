@@ -1880,6 +1880,17 @@ const TOOLS_ALL: readonly Tool[] = [
 		},
 	},
 	{
+		name: "check_agent_readiness",
+		title: "A site's readiness for agents",
+		description:
+			"Cloudflare's Agent Readiness checks a site's own page answers, fetched by the deployment on the project's own hosts: robots.txt, its sitemap, Link headers, Markdown by `Accept: text/markdown` (and Plovent's `.md` page), Content Signals, AI bots' robots rules; `llms_txt: true` adds llms.txt (no answer-engine optimization: Ahrefs found 97% never requested). `url`, a page of the site's, else its busiest host's home. Each failure has a `fix`: the repository file, what to do, text to add. Make the change in the repo; Plovent writes nothing to the site.",
+		scopes: ["query:read"],
+		feature: "query",
+		inputSchema: standalone(COMPONENTS.AgentReadinessRequest),
+		outputSchema: answer("AgentReadiness"),
+		request: (args) => ({ method: "POST", path: "/v0/agent_readiness", body: args }),
+	},
+	{
 		name: "group_types",
 		title: "Group types",
 		description:
@@ -2661,7 +2672,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		name: "web_ai_bots",
 		title: "AI bots and the visits they send",
 		description:
-			"By AI company: its verified bots' requests to the project's zones, as Cloudflare counts them (crawlers run no JavaScript), split into assistant, search and training, with HTML pages read; the visits its assistants sent back; and pages read a visit. Without Cloudflare, the visits alone, `cloudflare.detail` saying why.",
+			"By AI company: its verified bots' requests to the project's zones, as Cloudflare counts them (crawlers run no JavaScript), split into assistant, search and training, with HTML pages read; the visits its assistants sent back; and pages read a visit. Without Cloudflare, the visits alone, `cloudflare.detail` saying why. `agents`: what agents asked of the site's own Worker (pages' Markdown by `Accept` or `.md`, llms.txt), by agent and how each was known (Web Bot Auth signed, verified, claimed). `conversions`: the AI-referred sessions' conversion rate against every other session's, by channel and source, on `conversion_goal` or the project's goal.",
 		scopes: ["query:read"],
 		feature: "query",
 		inputSchema: question("WebAiBots"),

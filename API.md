@@ -174,6 +174,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/experiments/{id}/replays`, `/heatmap` | `experiment:read`, and `session_recording:read` or `heatmap:read` | A variant's recordings and heatmap, as its results read who is in it (§5.18) **[built]** |
 | | `POST /v0/experiments/estimate`, `/v0/experiments/{id}/estimate` | `experiment:read`, and `query:read` where it reads events | How long it needs, and whether it can conclude (§5.39) **[built]** |
 | | `POST /v0/experiments/seo_check`, `/v0/experiments/{id}/seo_check` | `experiment:read` and `query:read` | Whether it is safe for search engines: its pages fetched as each variant and as Googlebot, and its age and split (§5.39) **[built]** |
+| Agents as visitors | `POST /v0/agent_readiness` | `query:read` | A site's readiness for agents: Cloudflare's Agent Readiness checks its own pages answer, each failure with the change to make in its repository (§5.49) **[built]** |
 | | `GET`, `POST /v0/experiment_saved_metrics`, `/v0/experiment_holdouts`; `GET`, `PATCH`, `DELETE …/{id}` | `experiment:read`; `experiment:write` to change | Shared metrics experiments link, and holdouts their rules name **[built]** |
 | Error tracking | `GET /v0/error_tracking/issues`; `GET`, `PATCH /v0/error_tracking/issues/{id}`; `POST /v0/error_tracking/issues/{id}/merge`, `/split`; `POST /v0/error_tracking/issues/bulk`; `GET /v0/error_tracking/fingerprints`, `/fingerprints/resolve` | `error_tracking:read`; `error_tracking:write` to change | PostHog's issues, each the exceptions of its fingerprints, grouped as they are ingested (§5.22) **[built]** |
 | | `GET`, `PATCH /v0/error_tracking/spike_detection_config`; `GET /v0/error_tracking/spike_events` | `error_tracking:read`; `error_tracking:write` to change | When an issue is spiking, and the spikes found, as PostHog's spike detection judges them (§5.22) **[built]** |
@@ -13907,7 +13908,7 @@ Where this differs from PostHog's, on purpose:
   own team.
 - **Not built:** a nested field's name; and a page for any of it.
 
-### 5.49 `web_ai_bots`: AI bots and the visits they send **[built]**
+### 5.49 `web_ai_bots`: AI bots, agents, and the visits they send **[built]**
 
 How AI companies treat a site, from two sources that neither Cloudflare's
 dashboard nor a site's own analytics has together: Cloudflare's count of the
@@ -14034,6 +14035,127 @@ from Cloudflare's documentation and its AI Crawl Control examples, and are
 tested against a fake of its API. `verifiedBotCategory_neq: ""`, the values
 the new categories take in GraphQL, and the zone permission an OAuth grant
 can hand a token it makes are each unread on a live account.
+
+**Agents' requests** (`agents`, the internal plan's G2, built
+2026-11-18): what agents asked of the site's own Worker, which a site's
+capture never sees either. `@plovent/worker` counts each, as it counts
+pages served (§5.46), into the deployment's `PAGE_TALLIES` dataset, told
+apart by its kind in `blob4` (a page served leaves it empty, and
+`web_served` reads only those): a page's Markdown by `Accept` (`markdown`)
+or at its `.md` path (`md`), and `/llms.txt` or `/llms-full.txt` answered
+200 (`llms_txt`). Not left out for being a bot's, as agents are bots: each
+is named by the bot its user agent names (bots.ts' catalog: `ChatGPT-User`,
+`curl`), never a person's browser, whose user agent names none; with
+Cloudflare's verified bot category; and with how it was known: `signed`,
+Cloudflare checked its Web Bot Auth signature (`botManagement.signedAgent`,
+which Cloudflare's docs list for Workers' `request.cf`, read 2026-11-18),
+`verified`, a bot Cloudflare verified, `claimed`, a `Signature-Agent` (a
+quoted `https://` URL) beside a `Signature-Input` tagged `web-bot-auth`
+that nothing here checked, else `none`. The `Signature-Agent`'s host is
+kept, an operator's key directory, never a person's. Read with Analytics
+Engine's SQL API as pages served are (`PAGE_TALLIES_DATASET`,
+`ACCOUNT_ANALYTICS_TOKEN`), and kept the same five minutes or an hour.
+`agents` answers `status` and `detail` as `cloudflare` does; `total` and
+each row's `markdown`, `md`, `llms_txt` and `total`; `identities`, requests
+by how each was known; `rows`, by agent (null where none was named), with
+its company and purpose where the AI bots' catalog or the category knows,
+and its categories; the busiest `paths` by kind; and `signature_agents`.
+Only what reaches the Worker: a page or `llms.txt` its static assets serve
+first is neither served nor counted unless `assets.run_worker_first` names
+it, and Cloudflare's own Markdown for Agents keeps its count in the zone's
+`markdownForAgentsAdaptiveGroups`, not read here.
+
+**The visits sent back, tied to conversions** (`conversions`, G2): each
+session begun in the window, by its channel type (the project's own rules
+first, PostHog's after) and the AI source that sent it, as above, with
+whether it held the goal's event (each event once, weighted by its
+sampling; only `$pageview`, `$screen` and the goal's event read, by name).
+`ai` is the sessions an assistant sent, `rest` every other, each
+`{sessions, conversions, rate, interval}` with Wilson's 95% interval;
+`ratio` is `ai.rate` over `rest.rate`; `channels` and `sources` the same
+by channel type and AI source. The goal is the question's
+`conversion_goal: {"event": …}`, else the project's as a findings digest
+picks it (§5.58): its findings settings' goal, else its global holdout's
+named conversion metric, else the event its experiments' primary metrics
+convert on most; `goal.source` says which. With none, `conversions` is
+null and nothing more is read. It is priced and held to the question's
+budget with the visits sent back (§3.9).
+
+**Markdown versions of pages** (G1, `@plovent/worker`'s `markdown`, on
+unless `false`). Made in the site's own Worker from the page it rendered,
+so a page's Markdown says what its HTML says and nothing written for agents
+alone, which Google and Bing reportedly treat as cloaking. A request whose
+`Accept` prefers `text/markdown` to `text/html` (a tie is Markdown's, as
+Cloudflare converts wherever it is "one of the options") is answered at the
+page's own URL; `<path>.md` (llmstxt.org's convention: `index.md` for a
+directory) is, where the Worker's fetch handler is wrapped in
+`serveForAgents` (`@plovent/astro/worker` does; `@plovent/vite/tanstack-start`'s
+`ploventFetch` for a server entry), as a framework's middleware runs after
+its router. The Markdown is what Cloudflare's converter documents giving
+(developers.cloudflare.com/fundamentals/reference/markdown-for-agents,
+read 2026-11-18): YAML frontmatter of the title, description and image its
+meta tags say, the body with navigation, the site's header and footer,
+forms, scripts and styles left out (the page's `<main>` alone where it has
+one), and its JSON-LD as one fenced block at the end; at most 6 MiB of
+HTML, past which the HTML is served. Its headers: `Content-Type:
+text/markdown; charset=utf-8`; `Vary: Accept`; `Link` to the HTML as
+canonical (the page's own `rel=canonical` where it names one) and as its
+alternate; `X-Robots-Tag: noindex` at `.md` alone, never at the page's own
+URL; the page's other headers kept but those of its HTML's bytes
+(`Content-Length`, `ETag`, `Last-Modified`), as Cloudflare's converter
+does; and `Content-Signal` where the page set none:
+`search=yes, ai-input=yes, ai-train=no` unless the site says
+(`markdown.contentSignal`, or `false` for none). Cloudflare's converter's
+default is `ai-train=yes, search=yes, ai-input=yes`, and its managed
+robots.txt says `search=yes, ai-train=no`: Plovent's lets an agent answer a
+person with the page and index it, and gives nothing to training unless
+the site says. Each HTML page gets `Vary: Accept` and a `Link` naming its
+Markdown. A bot's Markdown, by `isBotRequest`, shows every experiment's
+control, as its HTML does; a person's browser asking for Markdown, its own
+variants. The variant cache keeps HTML alone: a Markdown request is
+answered from the kept page, converted each time, and a page rendered for
+one is kept as HTML. A page whose Markdown is served is no page view.
+Cloudflare's converter (Pro and up, the zone setting `content_converter`)
+says it fetches "the original HTML version from the origin": whether it
+converts a Worker's response is not said, so the Worker's own is used, on
+any plan.
+
+**Readiness: `POST /v0/agent_readiness`** (G3, `query:read`; MCP
+`check_agent_readiness`). Cloudflare's Agent Readiness score's checks
+(blog.cloudflare.com/agent-readiness, read 2026-11-18) that a site's own
+pages answer: discoverability (`robots_txt`; `sitemap`, its `Sitemap:`
+line, else `/sitemap.xml`; `link_headers`, RFC 8288, the page's `Link`
+naming its Markdown), content (`markdown_negotiation`, `Accept:
+text/markdown` answered Markdown, `Vary: Accept` or a warning), and bot
+access control (`content_signals` in robots.txt; `ai_bot_rules`, robots
+groups naming the AI bots' catalog's, a warning where an assistant or AI
+search bot is kept out of the whole site). Plovent's `.md` page is checked
+beside them, unscored. Not run, and said so: Web Bot Auth's key directory,
+an agent operator's; and the capabilities (Agent Skills, an API catalog,
+OAuth discovery, an MCP server card, WebMCP), a site's API's, which
+Cloudflare's own scanner runs (isitagentready.com, or the URL Scanner API's
+`agentReadiness`). `llms_txt: true` adds `/llms.txt`, off by default as
+Cloudflare's is: of 137K domains, Ahrefs found 97% of the valid ones never
+requested (ahrefs.com/blog/llmstxt-study), so it is no answer-engine
+optimization. Takes `url`, a page on one of the project's hosts, else its
+busiest host's home page. Fetched by the deployment as an experiment's SEO
+check fetches (§5.39): `https://` on the default port, the project's own
+hosts alone (its page views' these 30 days), each redirect held to the
+same, never an address or a private network's name, a sitemap robots.txt
+names elsewhere not followed, 5 seconds and 1 MiB a response, ten requests
+a check. Answers `{ok, url, checked_at, score: {passed, scored}, source,
+checks, fetches}`, each check `{id, dimension, status, scored, detail,
+fix}`, `status` `pass`, `warn`, `fail` or `skipped`, and `fix` the file in
+the site's repository, what to do and the text to add: Plovent writes
+nothing to the site.
+
+**`llms.txt`** is written at build by `@plovent/vite` and `@plovent/astro`
+(`llmsTxt`, on unless `false`) from the build's sitemap (`sitemap.xml`,
+`sitemap-index.xml` and the sitemaps it names), Astro's pages built where
+there is none: the site's name and description (its home page's unless
+given) and each page with its title, as llmstxt.org lays one out, at most
+500; never over one the site has. Shipped because it is cheap, never sold
+as answer-engine optimization.
 
 ### 5.50 `web_vitals`: Core Web Vitals by page, beside conversion **[built]**
 
@@ -17290,6 +17412,7 @@ the extension.
 | `saved_experiment_results` | `GET /v0/experiments/{id}/results`; `view: "daily"`, `/timeseries` (was `saved_experiment_timeseries`) | `experiment:read` and `query:read` |
 | `estimate_experiment` | `POST /v0/experiments/estimate`, `/v0/experiments/{id}/estimate` | `experiment:read`, and `query:read` where it reads events |
 | `check_experiment_seo` | `POST /v0/experiments/seo_check`, `/v0/experiments/{id}/seo_check` | `experiment:read` and `query:read` |
+| `check_agent_readiness` | `POST /v0/agent_readiness` | `query:read` |
 | `slots` | `GET /v0/slots`, `/v0/slots/{key}`; with `id`, `GET /v0/slots/rankings/{id}`; `view: "calibration"`, `GET /v0/slots/rankings` | `experiment:read` |
 | `rank_variants` | `action: "plan"`, `POST /v0/slots/{key}/rankings`; `action: "vote"`, `POST /v0/slots/rankings/{id}/votes` | `experiment:write` |
 | `get_brand` | `GET /v0/brand` | `project:read` |

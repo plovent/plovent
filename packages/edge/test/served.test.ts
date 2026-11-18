@@ -10,7 +10,8 @@ import type { IngestDeps } from "@plovent/ingest";
 import { describe, expect, it } from "vitest";
 import type { IngestLimits } from "../src/limits.ts";
 import { handleRequest } from "../src/router.ts";
-import type { ServedPage } from "../src/served.ts";
+import { type AgentRequest, type ServedPage, signatureAgentOf } from "../src/served.ts";
+import type { CloudflareBotVerdict } from "../src/bots.ts";
 
 const TOKEN = "phc_served_test";
 const DEPLOYMENT = "https://ingest.example.test/posthog";
@@ -18,9 +19,15 @@ const CHROME =
 	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
 
 function deployment(
-	options: { passedOn?: boolean; proxiedFor?: string; limits?: IngestLimits } = { passedOn: true },
+	options: {
+		passedOn?: boolean;
+		proxiedFor?: string;
+		limits?: IngestLimits;
+		cloudflare?: CloudflareBotVerdict | null;
+	} = { passedOn: true },
 ) {
 	const counted: ServedPage[] = [];
+	const agents: AgentRequest[] = [];
 	const deps: IngestDeps = {
 		tenants: new StaticTenantResolver(TOKEN, "shop"),
 		people: {
@@ -33,17 +40,18 @@ function deployment(
 		clock: { now: () => Date.now() },
 		geo: { country: "DE", region: null, city: null },
 	};
+	const { cloudflare, ...rest } = options;
 	const call = (request: Request) =>
 		handleRequest(request, {
 			deps,
-			...options,
-			served: { count: (page) => counted.push(page) },
-			bots: { visitor: true },
+			...rest,
+			served: { count: (page) => counted.push(page), agent: (asked) => agents.push(asked) },
+			bots: { visitor: true, ...(cloudflare !== undefined ? { cloudflare } : {}) },
 		});
-	return { call, counted };
+	return { call, counted, agents };
 }
 
-const served = (body: unknown, userAgent = CHROME) =>
+const served = (body: unknown, userAgent = CHROME, more: Record<string, string> = {}) =>
 	new Request(`${DEPLOYMENT}/served`, {
 		method: "POST",
 		headers: {
@@ -51,6 +59,7 @@ const served = (body: unknown, userAgent = CHROME) =>
 			"user-agent": userAgent,
 			"accept-language": "de-DE,de;q=0.9",
 			"sec-fetch-mode": "navigate",
+			...more,
 		},
 		body: JSON.stringify(body),
 	});
@@ -126,5 +135,92 @@ describe("a page a site's own server served", () => {
 		expect((await call(served({ ...page, api_key: "phc_unknown" }))).status).toBe(401);
 		expect((await call(new Request(`${DEPLOYMENT}/served`))).status).toBe(405);
 		expect(counted).toHaveLength(0);
+	});
+});
+
+describe("an agent's request a site's own server served (G2)", () => {
+	const CLAUDE_USER =
+		"Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +Claude-User@anthropic.com)";
+	const signature = {
+		"signature-agent": '"https://chatgpt.com"',
+		"signature-input":
+			'sig2=("@authority" "signature-agent");created=1;keyid="k";alg="ed25519";expires=2;tag="web-bot-auth"',
+		signature: "sig2=:abc:",
+	};
+
+	it("is counted bots and all, by kind and the bot its user agent names, never as a page served", async () => {
+		const { call, counted, agents } = deployment();
+		expect(
+			(await call(served({ ...page, path: "/pricing.md", kind: "md" }, CLAUDE_USER))).status,
+		).toBe(204);
+		expect(counted).toHaveLength(0);
+		expect(agents).toEqual([
+			{
+				project: "shop",
+				host: "shop.example.com",
+				path: "/pricing.md",
+				country: "DE",
+				kind: "md",
+				agent: "Claude-User",
+				category: null,
+				identity: "none",
+				signatureAgent: null,
+			},
+		]);
+		// A person's browser asking for Markdown names no one.
+		await call(served({ ...page, kind: "markdown" }));
+		expect(agents[1]?.agent).toBeNull();
+		await call(served({ ...page, path: "/llms.txt", kind: "llms_txt" }, "curl/8.7.1"));
+		expect(agents[2]).toMatchObject({ kind: "llms_txt", agent: "curl" });
+	});
+
+	it("says how it is known: Cloudflare's signed agent, its verified bot, or a signature nothing checked", async () => {
+		const signed = deployment({
+			passedOn: true,
+			cloudflare: { score: null, verifiedBot: false, signedAgent: true, category: "Agent" },
+		});
+		await signed.call(served({ ...page, kind: "markdown" }, CLAUDE_USER, signature));
+		expect(signed.agents[0]).toMatchObject({
+			identity: "signed",
+			category: "Agent",
+			signatureAgent: "chatgpt.com",
+		});
+		const verified = deployment({
+			passedOn: true,
+			cloudflare: { score: 1, verifiedBot: true, category: "AI Crawler" },
+		});
+		await verified.call(served({ ...page, kind: "markdown" }, "GPTBot/1.2"));
+		expect(verified.agents[0]).toMatchObject({ identity: "verified", category: "AI Crawler" });
+		const claimed = deployment();
+		await claimed.call(served({ ...page, kind: "markdown" }, CLAUDE_USER, signature));
+		expect(claimed.agents[0]).toMatchObject({
+			identity: "claimed",
+			category: null,
+			signatureAgent: "chatgpt.com",
+		});
+		const unscored = deployment({
+			passedOn: true,
+			cloudflare: { score: 80, verifiedBot: false, category: "Search" },
+		});
+		await unscored.call(served({ ...page, kind: "markdown" }, CLAUDE_USER));
+		expect(unscored.agents[0]).toMatchObject({ identity: "none", category: null });
+	});
+
+	it("refuses a kind that is none, and is taken only from a site's own server", async () => {
+		const { call, agents } = deployment();
+		expect((await call(served({ ...page, kind: "page" }))).status).toBe(400);
+		const internet = deployment({});
+		expect((await internet.call(served({ ...page, kind: "md" }))).status).toBe(403);
+		expect([...agents, ...internet.agents]).toHaveLength(0);
+	});
+
+	it("reads a Signature-Agent only as Cloudflare takes one: a quoted https URL, beside a web-bot-auth input", () => {
+		const of = (headers: Record<string, string>) => signatureAgentOf(new Headers(headers));
+		expect(of(signature)).toBe("chatgpt.com");
+		expect(of({ ...signature, "signature-agent": "https://chatgpt.com" })).toBeNull();
+		expect(of({ ...signature, "signature-agent": '"http://chatgpt.com"' })).toBeNull();
+		expect(of({ ...signature, "signature-agent": 'sig2="https://chatgpt.com"' })).toBeNull();
+		expect(of({ ...signature, "signature-input": 'sig2=("@authority");tag="other"' })).toBeNull();
+		expect(of({ "signature-agent": '"https://chatgpt.com"' })).toBeNull();
 	});
 });

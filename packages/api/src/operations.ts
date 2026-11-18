@@ -1018,6 +1018,8 @@ export const OPERATIONS = [
 		path: "/v0/experiments/{id}/seo_check",
 		needs: { scope: "experiment:read", and: ["query:read"] },
 	},
+	// A site's readiness for agents (G3): its hosts are read from events, its pages fetched.
+	{ id: "agentReadiness", method: "POST", path: "/v0/agent_readiness", needs: "query:read" },
 	{ id: "experiment", method: "GET", path: "/v0/experiments/{id}", needs: "experiment:read" },
 	{
 		id: "updateExperiment",

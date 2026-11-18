@@ -5,6 +5,7 @@
  */
 
 import { execFileSync } from "node:child_process";
+import { MemoryFlagStore } from "@plovent/flags";
 import { LOCAL_CATALOG } from "@plovent/query";
 import { type Made, madeEngine, sessionId } from "@plovent/query/made";
 import * as v from "valibot";
@@ -278,17 +279,29 @@ describe.skipIf(!hasDuckDb())("web_ai_bots", () => {
 		session: sessionId(n, at.slice(0, 10)),
 		properties: { $current_url: "https://www.example.com/", ...properties },
 	});
+	const signup = (person: string, at: string, n: number, day: string): Made => ({
+		person,
+		event: "signed_up",
+		at,
+		session: sessionId(n, day),
+		properties: {},
+	});
 	const EVENTS = [
 		view("p1", "2026-11-01 10:00:00", 1, { utm_source: "chatgpt.com" }),
+		signup("p1", "2026-11-01 10:05:00", 1, "2026-11-01"),
 		view("p2", "2026-11-02 10:00:00", 2, { $referring_domain: "chatgpt.com" }),
 		view("p3", "2026-11-02 11:00:00", 3, { $referring_domain: "perplexity.ai" }),
 		view("p4", "2026-11-02 12:00:00", 4, { $referring_domain: "www.google.com" }),
+		signup("p4", "2026-11-02 12:05:00", 4, "2026-11-02"),
+		view("p5", "2026-11-02 13:00:00", 5, { $referring_domain: "$direct" }),
+		view("p6", "2026-11-02 14:00:00", 6, { $referring_domain: "$direct" }),
 	];
 
 	async function ask(
 		env: Partial<ApiEnv>,
 		fake: Fake | null,
 		question: Record<string, unknown> = {},
+		flags?: MemoryFlagStore,
 	) {
 		const { engine, done } = madeEngine(EVENTS);
 		cleanups.push(done);
@@ -305,6 +318,7 @@ describe.skipIf(!hasDuckDb())("web_ai_bots", () => {
 				engine,
 				build: { catalog: LOCAL_CATALOG, dialect: "duckdb" },
 				...(fake ? { crawlers: { fetch: fake.fetch } } : {}),
+				...(flags ? { flags } : {}),
 			},
 		);
 		if (!response) throw new Error("not an API path");
@@ -331,7 +345,7 @@ describe.skipIf(!hasDuckDb())("web_ai_bots", () => {
 		const answer = await ask({ ACCOUNT_ANALYTICS_TOKEN: "tok", CLOUDFLARE_ZONES: ZONE }, fake);
 		const results = answer.results;
 		expect(results?.cloudflare).toMatchObject({ status: "ok", detail: null, zones: [ZONE] });
-		expect(results?.sessions).toBe(4);
+		expect(results?.sessions).toBe(6);
 		expect(
 			results?.rows.map((row) => [
 				row.operator,
@@ -354,6 +368,9 @@ describe.skipIf(!hasDuckDb())("web_ai_bots", () => {
 			{ source: "chatgpt.com", product: "ChatGPT", visits: 2, visitors: 2, views: 2 },
 		]);
 		expect(results?.total).toMatchObject({ visits: 3, visitors: 3, reads_per_visit: 83.33 });
+		// No goal asked, and the project has none: no conversions read.
+		expect(results?.conversions).toBeNull();
+		expect(results?.agents.status).toBe("not_configured");
 	});
 
 	it("answers the visits sent back alone where Cloudflare cannot be read, and says why", async () => {
@@ -372,3 +389,175 @@ describe.skipIf(!hasDuckDb())("web_ai_bots", () => {
 		expect(refused.results?.total.reads_per_visit).toBeNull();
 	});
 });
+
+describe.skipIf(!hasDuckDb())(
+	"web_ai_bots: agents' requests and the visits sent back tied to the goal",
+	() => {
+		const cleanups: Array<() => void> = [];
+		afterAll(() => {
+			for (const done of cleanups) done();
+		});
+		const ADMIN = "admin-secret-for-tests";
+		const ACCOUNT = "00000000000000000000000000000000";
+		const view = (
+			person: string,
+			at: string,
+			n: number,
+			properties: Record<string, unknown>,
+		): Made => ({
+			person,
+			event: "$pageview",
+			at,
+			session: sessionId(n, at.slice(0, 10)),
+			properties: { $current_url: "https://www.example.com/", ...properties },
+		});
+		const signup = (person: string, at: string, n: number): Made => ({
+			person,
+			event: "signed_up",
+			at,
+			session: sessionId(n, at.slice(0, 10)),
+			properties: {},
+		});
+		const EVENTS = [
+			view("p1", "2026-11-01 10:00:00", 1, { utm_source: "chatgpt.com" }),
+			signup("p1", "2026-11-01 10:05:00", 1),
+			view("p2", "2026-11-02 10:00:00", 2, { $referring_domain: "claude.ai" }),
+			view("p3", "2026-11-02 11:00:00", 3, { $referring_domain: "www.google.com" }),
+			signup("p3", "2026-11-02 11:05:00", 3),
+			view("p4", "2026-11-02 12:00:00", 4, { $referring_domain: "$direct" }),
+			view("p5", "2026-11-02 13:00:00", 5, { $referring_domain: "$direct" }),
+			view("p6", "2026-11-02 14:00:00", 6, { $referring_domain: "$direct" }),
+		];
+		/** Analytics Engine's SQL API, answering the agents' three reads; what it was asked. */
+		const analyticsEngine = () => {
+			const asked: string[] = [];
+			const fetch: Fetcher = async (url, init) => {
+				expect(url).toBe(
+					`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/analytics_engine/sql`,
+				);
+				const sql = String(init.body);
+				asked.push(sql);
+				const data = sql.includes("AS identity")
+					? [
+							{
+								kind: "md",
+								agent: "ChatGPT-User",
+								category: "Agent",
+								identity: "signed",
+								requests: "12",
+							},
+							{
+								kind: "markdown",
+								agent: "ChatGPT-User",
+								category: "",
+								identity: "claimed",
+								requests: 3,
+							},
+							{ kind: "llms_txt", agent: "curl", category: "", identity: "none", requests: 2 },
+							{ kind: "markdown", agent: "", category: "", identity: "none", requests: 1 },
+							{ kind: "page", agent: "x", category: "", identity: "none", requests: 99 },
+						]
+					: sql.includes("AS path")
+						? [{ kind: "md", host: "www.example.com", path: "/pricing.md", requests: 12 }]
+						: [{ host: "chatgpt.com", requests: 12 }];
+				return Response.json({ meta: [], data, rows: data.length });
+			};
+			return { asked, fetch };
+		};
+
+		async function ask(
+			question: Record<string, unknown>,
+			options: { flags?: MemoryFlagStore; fetch?: Fetcher } = {},
+		) {
+			const { engine, done } = madeEngine(EVENTS);
+			cleanups.push(done);
+			const response = await handleApi(
+				new Request("https://example.com/v0/query", {
+					method: "POST",
+					headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" },
+					body: JSON.stringify({ kind: "web_ai_bots", window: { from: "-7d" }, ...question }),
+				}),
+				{
+					ADMIN_TOKEN: ADMIN,
+					PROJECT_ID: "test",
+					ACCOUNT_ANALYTICS_TOKEN: "tok",
+					R2_SQL_ACCOUNT_ID: ACCOUNT,
+					// The deployment's own setting, read where pages served are (`ServedEnv`).
+					PAGE_TALLIES_DATASET: "plovent_test_page_tallies",
+				} as ApiEnv,
+				{
+					tokens: new MemoryTokenStore(),
+					now: () => NOW,
+					engine,
+					build: { catalog: LOCAL_CATALOG, dialect: "duckdb" },
+					...(options.fetch ? { crawlers: { fetch: options.fetch } } : {}),
+					...(options.flags ? { flags: options.flags } : {}),
+				},
+			);
+			if (!response) throw new Error("not an API path");
+			const body = (await response.json()) as Record<string, unknown>;
+			expect(response.status, JSON.stringify(body)).toBe(200);
+			return v.parse(WebAiBotsAnswer, body);
+		}
+
+		it("ties the visits AI assistants sent to the goal asked, against every other session", async () => {
+			const answer = await ask({ conversion_goal: { event: "signed_up" } });
+			const conversions = answer.results?.conversions;
+			expect(conversions?.goal).toEqual({ event: "signed_up", source: "question" });
+			// ChatGPT converted, Claude did not: 1 of 2; Google 1, direct 0 of 3: 1 of 4.
+			expect(conversions?.ai).toMatchObject({ sessions: 2, conversions: 1, rate: 0.5 });
+			expect(conversions?.rest).toMatchObject({ sessions: 4, conversions: 1, rate: 0.25 });
+			expect(conversions?.ratio).toBe(2);
+			expect(
+				conversions?.sources.map((one) => [one.source, one.operator, one.conversions]),
+			).toEqual([
+				["chatgpt.com", "OpenAI", 1],
+				["claude.ai", "Anthropic", 0],
+			]);
+			expect(conversions?.channels.find((one) => one.channel === "AI")?.sessions).toBe(2);
+		});
+
+		it("takes the project's goal where the question names none, as a findings digest picks it", async () => {
+			const flags = new MemoryFlagStore();
+			await flags.changeProjectSettings({ findings: { goal: "signed_up" } }, NOW);
+			const answer = await ask({}, { flags });
+			expect(answer.results?.conversions?.goal).toEqual({ event: "signed_up", source: "settings" });
+			expect(answer.results?.conversions?.ai.conversions).toBe(1);
+		});
+
+		it("counts agents' requests by agent, kind and how each was known, from the Worker's tallies", async () => {
+			const engine = analyticsEngine();
+			const answer = await ask({}, { fetch: engine.fetch });
+			const agents = answer.results?.agents;
+			expect(agents?.status).toBe("ok");
+			// A kind that is none is no agent's request.
+			expect(agents?.total).toEqual({ markdown: 4, md: 12, llms_txt: 2, total: 18 });
+			expect(agents?.identities).toEqual({ signed: 12, verified: 0, claimed: 3, none: 3 });
+			expect(agents?.rows.map((row) => [row.agent, row.operator, row.purpose, row.total])).toEqual([
+				["ChatGPT-User", "OpenAI", "assistant", 15],
+				["curl", null, null, 2],
+				[null, null, null, 1],
+			]);
+			expect(agents?.rows[0]).toMatchObject({ md: 12, markdown: 3, categories: ["Agent"] });
+			expect(agents?.signature_agents).toEqual([{ host: "chatgpt.com", requests: 12 }]);
+			expect(agents?.paths).toEqual([
+				{ kind: "md", host: "www.example.com", path: "/pricing.md", requests: 12 },
+			]);
+			// The project's own rows, the agents' alone: never a page served.
+			for (const sql of engine.asked) {
+				expect(sql).toContain(
+					"FROM plovent_test_page_tallies WHERE index1 = 'test' AND blob4 != ''",
+				);
+			}
+		});
+
+		it("says why where the agents' requests cannot be read, the rest answered", async () => {
+			const answer = await ask({}, { fetch: async () => new Response("no", { status: 403 }) });
+			expect(answer.results?.agents).toMatchObject({
+				status: "unavailable",
+				detail: "Analytics Engine was not read (Analytics Engine answered 403)",
+			});
+			expect(answer.results?.sessions).toBe(6);
+		});
+	},
+);

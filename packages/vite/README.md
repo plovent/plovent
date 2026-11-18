@@ -302,6 +302,31 @@ The span API (`tracing.getActiveSpan()` from `cloudflare:workers`) is in
 workerd since 2026-09-04, announced on 2026-09-25; on an older runtime nothing
 is set, and the rest still runs. The middleware never fails a request.
 
+### Agents: Markdown and `llms.txt`
+
+The middleware answers a request whose `Accept` prefers `text/markdown`
+with the page's Markdown, made from the page's own HTML (`@plovent/worker`,
+"Markdown for agents"; `server: { markdown: false }` to turn it off,
+`markdown: { contentSignal }` for the `Content-Signal` it carries,
+`search=yes, ai-input=yes, ai-train=no` unless said). For `<path>.md` too,
+and `llms.txt` counted, wrap the server entry's fetch handler, which runs
+before Start's router:
+
+```ts
+// src/server.ts
+import handler from "@tanstack/react-start/server-entry";
+import { ploventFetch } from "@plovent/vite/tanstack-start";
+
+export default { fetch: ploventFetch((request) => handler.fetch(request)) };
+```
+
+The build writes `llms.txt` into the static output from its sitemap
+(TanStack Start's `sitemap`, `sitemap.xml` or a sitemap index), never over
+one of the site's own (`llmsTxt: false` to leave it out, `llmsTxt: { name,
+description }` for its heading). It is cheap, and read by coding agents and
+SEO tools; it is no answer-engine optimization: Ahrefs found 97% of valid
+`llms.txt` files never requested.
+
 ## Flags and experiments in React
 
 `@plovent/vite/react` renders a page's experiments from its view: the

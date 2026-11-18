@@ -68,6 +68,8 @@ const LOOP_SEGMENTS = new Set<string | undefined>([
 	"global_holdout",
 	// Generative Slots' catalogue (§5.52): the experiments' own.
 	"slots",
+	// A site's readiness for agents (§5.49, G3): the loop's site, fetched as the SEO check fetches it.
+	"agent_readiness",
 	// Opportunities (§5.56): evidence for the loop's changes, read from its events.
 	"opportunities",
 	// Findings (§5.58): what changed last week, read from its events, for the loop's next change.

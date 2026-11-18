@@ -43,6 +43,17 @@ The bots' side needs two things:
 
 Until both are there, the card shows the visits sent back alone and says what is missing. It does the same when Cloudflare can't be reached.
 
+## Agents and your pages
+
+Plovent's server code answers an agent that asks for Markdown (`Accept: text/markdown`) with the page's own content as Markdown, made from the page's HTML. It is never a separate page written for agents: search engines may treat that as cloaking. Each Markdown response says how the content may be used, `Content-Signal: search=yes, ai-input=yes, ai-train=no` unless you set your own. Wrap the Worker's entry (`@plovent/astro/worker` does it for you) and each page also has a `.md` version, kept out of search indexes. The build writes `llms.txt` from your sitemap. It's cheap, and coding agents read it, but it won't get you cited by answer engines: Ahrefs found 97% of valid `llms.txt` files were never requested.
+
+The card then also shows:
+
+- **What agents asked for**: pages as Markdown, and `llms.txt`, counted by the agent that asked and whether Cloudflare checked its signature (Web Bot Auth).
+- **How visits from AI assistants convert** against every other visit, on your project's goal.
+
+The `check_agent_readiness` tool runs Cloudflare's Agent Readiness checks against your site (robots.txt, sitemap, Link headers, Markdown, Content Signals, rules for AI bots) and says what to change in your repository for each one that fails.
+
 ## What to know
 
 - Cloudflare keeps a zone's requests for as long as its plan allows. A range longer than that is read as far back as it goes, and the ratio is left out, because the two sides would cover different days.

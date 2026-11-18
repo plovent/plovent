@@ -654,6 +654,9 @@ export {
 	type AiBotsReport,
 	type AiBotsRow,
 	aiBotOf,
+	type AiConversions,
+	type AiConversionsQuery,
+	aiConversionsQuery,
 	type AiPurpose,
 	type AiReferral,
 	type AiReferrals,
@@ -662,8 +665,11 @@ export {
 	type BotRequests,
 	botOf,
 	type ByPurpose,
+	type ConversionRate,
+	conversionRate,
 	joinAiBots,
 	purposeOf,
+	readAiConversions,
 	readAiReferrals,
 } from "./aibots.ts";
 export {

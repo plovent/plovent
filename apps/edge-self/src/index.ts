@@ -116,6 +116,7 @@ import {
 	objectDeduplicator,
 } from "@plovent/dedupe";
 import {
+	type AgentRequest,
 	type CapturedBatch,
 	cloudflareVerdictOf,
 	type CookielessOptions,
@@ -3573,6 +3574,24 @@ const worker = {
 								(env.PAGE_TALLIES as AnalyticsEngineDataset).writeDataPoint({
 									indexes: [page.project],
 									blobs: [page.host, page.path, page.country ?? ""],
+									doubles: [1],
+								}),
+							// An agent's request beside them (G2), told apart by its kind, `blob4`, which a
+							// page served leaves empty: then the agent, its category, how it is known, and
+							// its Signature-Agent's host.
+							agent: (asked: AgentRequest) =>
+								(env.PAGE_TALLIES as AnalyticsEngineDataset).writeDataPoint({
+									indexes: [asked.project],
+									blobs: [
+										asked.host,
+										asked.path,
+										asked.country ?? "",
+										asked.kind,
+										asked.agent ?? "",
+										asked.category ?? "",
+										asked.identity,
+										asked.signatureAgent ?? "",
+									],
 									doubles: [1],
 								}),
 						},
