@@ -16,6 +16,7 @@ import {
 	nextDailyRead,
 	RUN_LOST_MS,
 	RUNS_A_DAY,
+	RUNS_KEPT,
 	windowFor,
 } from "./state.ts";
 import type { AdTableKind } from "./tables.ts";
@@ -172,7 +173,11 @@ export class AdAccounts {
 		return this.state.putAccount(next, sealed);
 	}
 
-	/** Starts deleting the account's rows; the account is gone once they are. */
+	/**
+	 * Starts deleting the account's rows; the account is gone once they are.
+	 * A read still running is let finish first, its rows deleted with the
+	 * rest: a purge begun beside it would run before the read's last writes.
+	 */
 	async remove(id: string, by: string | null): Promise<AdAccount | null> {
 		const account = this.state.account(id);
 		if (!account) return null;
@@ -184,16 +189,34 @@ export class AdAccounts {
 			next_read_at: null,
 			updated_at: now,
 		});
+		if (!this.state.running(id)) await this.purge(removing, by);
+		return removing;
+	}
+
+	/** The purge of a removed account's rows: every day any read of it could have written. */
+	private async purge(account: AdAccount, by: string | null): Promise<void> {
+		const now = this.now();
 		const day = dayOf(now);
-		const run: AdRun = {
-			id: this.runId(account, "remove"),
-			account: id,
-			trigger: "remove",
-			day,
-			// Every day it could have rows for: its backfill's and the look-back's, past any reads since.
-			from: account.created_at
+		// The earliest day a read started for, and its backfill's and its runs' kept, whichever is
+		// first: a backfill lowered or a look-back longer since never leaves a day behind.
+		const from = [
+			account.read_from,
+			account.created_at
 				? dayOf(account.created_at - account.settings.backfill_days * 86_400_000)
 				: day,
+			...this.state
+				.runs(account.id, RUNS_KEPT)
+				.filter((one) => one.trigger !== "remove")
+				.map((one) => one.from),
+		]
+			.filter((one): one is string => typeof one === "string")
+			.reduce((least, one) => (one < least ? one : least), day);
+		const run: AdRun = {
+			id: this.runId(account, "remove"),
+			account: account.id,
+			trigger: "remove",
+			day,
+			from,
 			to: day,
 			status: "running",
 			started_at: now,
@@ -204,7 +227,6 @@ export class AdAccounts {
 			error: null,
 		};
 		await this.begin(run, true);
-		return removing;
 	}
 
 	/** A read of the account now, where none is running and the day's runs allow one. */
@@ -291,6 +313,11 @@ export class AdAccounts {
 
 	private async begin(run: AdRun, purge: boolean): Promise<void> {
 		this.state.putRun(run);
+		const account = this.state.account(run.account);
+		// The earliest day a read started for, kept before it may write: what a removal deletes from.
+		if (!purge && account && !(account.read_from && account.read_from <= run.from)) {
+			this.state.putAccount({ ...account, read_from: run.from });
+		}
 		try {
 			await this.starter.start({
 				project: this.project,
@@ -346,6 +373,13 @@ export class AdAccounts {
 					now,
 				);
 			}
+			if (account.status === "removing") {
+				// Its purge, once nothing runs: after a read it waited for, or one that did not complete.
+				const due = account.next_read_at === null || account.next_read_at <= now;
+				const fresh = this.state.account(account.id);
+				if (due && fresh && !this.state.running(account.id)) await this.purge(fresh, null);
+				continue;
+			}
 			if (account.next_read_at === null || account.next_read_at > now) continue;
 			if (account.status !== "active" && account.status !== "needs_setup") continue;
 			await this.startFor(account, "daily", null);
@@ -362,12 +396,23 @@ export class AdAccounts {
 		return { run, account, sealed };
 	}
 
-	finishRun(runId: string, outcome: AdRunOutcome, read: AccountRead | null): AdRun | null {
+	async finishRun(
+		runId: string,
+		outcome: AdRunOutcome,
+		read: AccountRead | null,
+	): Promise<AdRun | null> {
 		const run = this.state.run(runId);
 		const finished = this.state.finish(runId, outcome, read, this.now());
 		// A removal done: the account goes with its rows.
-		if (run?.trigger === "remove" && outcome.status === "completed")
+		if (run?.trigger === "remove" && outcome.status === "completed") {
 			this.state.deleteAccount(run.account);
+			return finished;
+		}
+		// A read a removal waited for: its purge now, its rows among those it deletes.
+		const account = run ? this.state.account(run.account) : null;
+		if (account?.status === "removing" && !this.state.running(account.id)) {
+			await this.purge(account, null);
+		}
 		return finished;
 	}
 

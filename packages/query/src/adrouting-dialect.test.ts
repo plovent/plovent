@@ -414,8 +414,8 @@ describe("a router's arms beside the spend that bought them", () => {
 			ad_id: "ad_1",
 			arm: "routed",
 			sessions: 1,
-			conversions: 0,
-			revenue: 0,
+			conversions: 1,
+			revenue: 50,
 		},
 	];
 	const SPEND = [
@@ -464,10 +464,18 @@ describe("a router's arms beside the spend that bought them", () => {
 		expect(openai?.spend).toBeNull();
 		expect(arm(openai, "routed")).toMatchObject({ sessions: 1, cost: null });
 		expect(openai?.note).toContain("names no campaign or ad group");
-		// Pooled: the named routes' spend, never another campaign's.
+		// Pooled: the named routes' spend, never another campaign's, over their sessions alone, so
+		// its revenue and its cost are of the same visits: the ad's route left out, and said.
 		expect(pooled?.key).toBe("*");
 		expect(pooled?.spend?.cost).toBe(70);
-		expect(arm(pooled, "routed")?.sessions).toBe(13);
+		expect(arm(pooled, "routed")).toMatchObject({
+			sessions: 12,
+			conversions: 3,
+			revenue: 230,
+			cost: 60,
+			roas: 3.8333,
+		});
+		expect(pooled?.note).toContain("openai");
 	});
 
 	it("says no spend was read, and leaves each arm's cost out", () => {

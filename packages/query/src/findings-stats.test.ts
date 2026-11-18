@@ -246,6 +246,27 @@ describe("mix against rate", () => {
 		expect(d.segments.reduce((x, s) => x + s.mix + s.rate, 0)).toBeCloseTo(d.rate_change.total, 12);
 	});
 
+	it("sums where one side had no sessions at all: none of the change is mix or rate", () => {
+		for (const [before, after] of [
+			[0, 1],
+			[1, 0],
+		] as const) {
+			const side = (sessions: number, amount: number, on: number) =>
+				on === 1 ? { sessions, amount } : { sessions: 0, amount: 0 };
+			const d = decompose([
+				{ value: "a", before: side(100, 10, before), after: side(100, 10, after) },
+				{ value: "b", before: side(300, 6, before), after: side(300, 6, after) },
+			]);
+			expect(d.rate_change.total).toBe(0);
+			expect(d.rate_change.mix + d.rate_change.rate).toBeCloseTo(d.rate_change.total, 12);
+			expect(d.segments.reduce((x, s) => x + s.mix + s.rate, 0)).toBeCloseTo(0, 12);
+			const a = d.amount_change;
+			expect(a.total).toBe(after === 1 ? 16 : -16);
+			expect(a.volume + a.mix + a.rate).toBeCloseTo(a.total, 9);
+			expect(a.volume).toBeCloseTo(a.total, 9);
+		}
+	});
+
 	it("says a shift toward a better segment is mix, every rate the same", () => {
 		const d = decompose([
 			{ value: "low", before: { sessions: 800, amount: 8 }, after: { sessions: 200, amount: 2 } },

@@ -322,7 +322,12 @@ export class AdsState {
 			next.currency = read.currency ?? next.currency;
 			next.time_zone = read.time_zone ?? next.time_zone;
 		}
-		if (outcome.status === "completed") {
+		if (account.status === "removing") {
+			// Being removed, it stays so and is read no more; a purge that did not complete is
+			// started again within the hour (`startDue`).
+			next.next_read_at =
+				run.trigger === "remove" && outcome.status !== "completed" ? now + DEFER_MIN_MS : null;
+		} else if (outcome.status === "completed") {
 			next.status = account.status === "paused" ? "paused" : "active";
 			next.setup = null;
 			next.last_read_day = run.to;

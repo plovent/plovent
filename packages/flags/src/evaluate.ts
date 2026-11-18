@@ -363,6 +363,23 @@ export async function evaluateRules(
 				experiment_id: rule.experiment_id,
 			};
 		}
+		// A router's route holds only those its rollout enrols: one it leaves out, a bot or a
+		// cookieless visitor among them, is never its to show the control, nor its slot's to claim,
+		// so the slot's own experiment decides them as it would with no router (API.md §5.62).
+		if (rule.rule_type === "experiment" && isRouterRule(rule)) {
+			const enrolled =
+				subject !== "" &&
+				(await inRollout(rule.rollout_percentage, () => hashOf(`${rule.seed}.`, "")));
+			if (!enrolled) {
+				if (rule.on_rollout_miss === "continue") continue;
+				return {
+					reason: "rollout_miss",
+					value: fallback,
+					rule: decided,
+					experiment_id: rule.experiment_id,
+				};
+			}
+		}
 		// A bot gets the experiment's control, unsplit, as a visitor it cannot tell apart does:
 		// what a person in that state sees, so no cloaking, and no exposure (API.md §5.46).
 		if (rule.rule_type === "experiment" && context.bot) {

@@ -310,6 +310,10 @@ export function decompose(segments: readonly SegmentSides[]): Decomposition {
 	const shifts: SegmentShift[] = segments.map((s) => {
 		const w0 = n0 > 0 ? s.before.sessions / n0 : 0;
 		const w1 = n1 > 0 ? s.after.sessions / n1 : 0;
+		// A side with no sessions takes the other's shares too, as it takes its rate below: no part
+		// of a change it cannot have is called mix or rate, and the parts sum.
+		const m0 = n0 > 0 ? w0 : w1;
+		const m1 = n1 > 0 ? w1 : w0;
 		const own0 = s.before.sessions > 0 ? s.before.amount / s.before.sessions : null;
 		const own1 = s.after.sessions > 0 ? s.after.amount / s.after.sessions : null;
 		// Absent on a side, it takes the other side's rate: its weight there is 0, so nothing changes.
@@ -321,8 +325,8 @@ export function decompose(segments: readonly SegmentSides[]): Decomposition {
 			share_after: w1,
 			rate_before: own0,
 			rate_after: own1,
-			mix: (w1 - w0) * ((a + b) / 2),
-			rate: (b - a) * ((w0 + w1) / 2),
+			mix: (m1 - m0) * ((a + b) / 2),
+			rate: (b - a) * ((m0 + m1) / 2),
 		};
 	});
 	const mix = shifts.reduce((x, s) => x + s.mix, 0);

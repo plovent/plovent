@@ -16,6 +16,7 @@ import { RestCatalog } from "@plovent/iceberg";
 import { MemoryCatalog, MemoryStore } from "../../../iceberg/src/testing.ts";
 import { nodeSql } from "../../../destinations/src/sql.fixture.ts";
 import { duckRows, hasIceberg, scanSql, tablesOnDisk } from "../iceberg.fixture.ts";
+import type { Sql } from "../store.ts";
 import {
 	type Answer,
 	fakeFetch,
@@ -303,6 +304,54 @@ describe.skipIf(!hasIceberg)("a Google read, into the tables", () => {
 			expect(p.table(kind, "platform", "platform"), kind).toEqual([]);
 		}
 		expect(p.accounts.state.account(p.account.id)).toBeNull();
+	});
+});
+
+describe.skipIf(!hasIceberg)("an account removed", () => {
+	const KINDS = ["campaigns", "groups", "ads", "assets", "keywords", "metrics"] as const;
+
+	it("waits for a read still running, then deletes what it wrote too", async () => {
+		const p = await setup();
+		const read = p.started[0] as AdReadParams;
+		const google = fakeGoogle(googleAccountRows());
+		const empty = p.deps(fakeFetch(() => ({ body: {} })).fetch);
+		// Removed while its first read runs, past its start: a purge started then runs at once, as
+		// it may, before the read's writes.
+		let removed = false;
+		let purgeNow: AdReadParams | undefined;
+		const during: AdReadDeps["fetch"] = async (input, init) => {
+			if (!removed) {
+				removed = true;
+				await p.accounts.remove(p.account.id, "admin");
+				purgeNow = p.started.find((one) => one.purge);
+				if (purgeNow) await runAdRead(steps().steps, empty, purgeNow);
+			}
+			return google.fetch(input, init);
+		};
+		await runAdRead(steps().steps, p.deps(during), read);
+		expect(removed).toBe(true);
+		const purge = p.started.find((one) => one.purge && one !== purgeNow);
+		if (purge) await runAdRead(steps().steps, empty, purge);
+		for (const kind of KINDS) expect(p.table(kind, "platform", "platform"), kind).toEqual([]);
+		expect(p.accounts.state.account(p.account.id)).toBeNull();
+	});
+
+	it("deletes every day it read, its backfill since lowered and its runs let go", async () => {
+		const p = await setup();
+		await runAdRead(
+			steps().steps,
+			p.deps(fakeGoogle(googleAccountRows({ day: "2026-11-16" })).fetch),
+			p.started[0] as AdReadParams,
+		);
+		expect(p.table("metrics", "platform", "platform").length).toBeGreaterThan(0);
+		p.accounts.update(p.account.id, { settings: { backfill_days: 1 } });
+		// Its runs since let go, as the newest 60 alone are kept: the account's own record says.
+		(p.accounts.state as unknown as { sql: Sql }).sql.exec("DELETE FROM ad_runs");
+		await p.accounts.remove(p.account.id, "admin");
+		const purge = p.started.at(-1) as AdReadParams;
+		expect(purge.purge).toBe(true);
+		await runAdRead(steps().steps, p.deps(fakeFetch(() => ({ body: {} })).fetch), purge);
+		for (const kind of KINDS) expect(p.table(kind, "platform", "platform"), kind).toEqual([]);
 	});
 });
 

@@ -407,6 +407,54 @@ describe("a router and a slot experiment on one slot", () => {
 		expect(answered.get("slot-hero")?.reason).toBe("routed");
 	});
 
+	it("never claims the slot for a cookieless visitor or a bot its route's rollout leaves out", async () => {
+		const none = routerFlag();
+		const outside = {
+			...none,
+			filters: {
+				...none.filters,
+				rules: none.filters.rules.map((rule) => ({ ...rule, rollout_percentage: 0 })),
+			} as Config,
+		};
+		const asked = async (flags: FlagDefinition[], id: string, extra: object) =>
+			(
+				await evaluateFlags(
+					flags,
+					{
+						distinctId: id,
+						personProperties: {},
+						complete: true,
+						request: requestPropertiesOf({ page: { url: `${LANDING}?plv_ag=111` } }),
+						...extra,
+					},
+					context({
+						cookielessExperiments: {
+							"40": { mode: "control", control: "control" },
+							"7": { mode: "visit_days", control: "control" },
+						},
+					}),
+				)
+			).flags;
+		const reasons = new Set<string>();
+		for (const id of visitors.slice(0, 60)) {
+			const cookieless = await asked([slotExperiment, outside], id, { cookieless: true });
+			expect(cookieless.get("router-hero")?.outcome.reason).toBe("no_rule_match");
+			// The experiment splits them by visit day, as it would with no router.
+			reasons.add(cookieless.get("slot-hero")?.outcome.reason ?? "");
+			const bot = await asked([slotExperiment, outside], id, { bot: true });
+			expect(bot.get("router-hero")?.outcome.reason).toBe("no_rule_match");
+			expect(bot.get("slot-hero")?.outcome).toMatchObject({
+				reason: "bot_control",
+				variant_key: "control",
+			});
+		}
+		expect([...reasons]).toEqual(["experiment_split"]);
+		// Enrolled by the route, they are its to hold: the experiment shows its control.
+		const enrolled = await asked([slotExperiment, none], "visitor-1", { cookieless: true });
+		expect(enrolled.get("router-hero")?.outcome.reason).toBe("cookieless_control");
+		expect(enrolled.get("slot-hero")?.outcome.reason).toBe("routed");
+	});
+
 	it("leaves the experiment alone where the router is off or paused", async () => {
 		const off = { ...router, active: false };
 		const paused = routerFlag({ paused: true });

@@ -250,7 +250,16 @@ describe("an account once connected", () => {
 
 		const removed = await t.call("DELETE", `/v0/ad_accounts/${account.id}`, ADMIN);
 		expect(removed).toMatchObject({ status: 202, body: { account: { status: "removing" } } });
+		// Its read still runs: the purge waits for it, so none of that read's rows is left.
+		const read = t.started.at(-1);
+		expect(read).not.toHaveProperty("purge");
+		await t.accounts.finishRun(
+			String(read?.run),
+			{ status: "completed", rows: {}, requests: 11 },
+			null,
+		);
 		expect(t.started.at(-1)).toMatchObject({ purge: true });
+		expect(t.accounts.state.account(String(account.id))).toMatchObject({ status: "removing" });
 	});
 
 	it("names its tables in SQL's schema once a read made them", async () => {

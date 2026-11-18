@@ -281,11 +281,13 @@ function armsOf(
 }
 
 /**
- * Each route's arms (and every route's pooled, `key` `*`) beside the spend of
+ * Each route's arms (and the routes' pooled, `key` `*`) beside the spend of
  * the ads it names: sessions, conversions and revenue as Plovent saw them,
  * and the spend each arm's share of the route's sessions bought. A route
  * naming ads alone (OpenAI's `plv_ad`) has no spend joined: `ad_metrics` is
- * read by ad group.
+ * read by ad group. The pooled are the routes with spend, where any has it,
+ * those without left out and named, so its cost and its revenue are of the
+ * same sessions.
  */
 export function joinArmSpend(
 	sessions: ReadonlyArray<Record<string, unknown>>,
@@ -320,19 +322,26 @@ export function joinArmSpend(
 				: { note: "the route names no campaign or ad group, which spend is read by" }),
 		};
 	});
-	const any = (row: Record<string, unknown>, withAds: boolean) =>
-		routes.some((route) => ofRoute(route, row, withAds));
-	const pooledSpend = routes.some(named)
-		? spendOf((row) => routes.some((route) => named(route) && ofRoute(route, row, false)))
-		: null;
+	// Pooled over the routes whose spend is read, where any is: their sessions alone, so its
+	// revenue and its cost are of the same visits; else every route's sessions, with no spend.
+	const spent = routes.filter(named);
+	const pooled = spent.length > 0 ? spent : routes;
+	const pooledSpend =
+		spent.length > 0 ? spendOf((row) => spent.some((route) => ofRoute(route, row, false))) : null;
+	const left = routes.filter((route) => !pooled.includes(route)).map((route) => route.key);
 	return [
 		{
 			key: "*",
 			spend: pooledSpend,
 			arms: armsOf(
-				sessions.filter((row) => any(row, true)),
+				sessions.filter((row) => pooled.some((route) => ofRoute(route, row, true))),
 				pooledSpend,
 			),
+			...(left.length > 0
+				? {
+						note: `the routes naming no campaign or ad group are left out, as their spend is not read: ${left.join(", ")}`,
+					}
+				: {}),
 		},
 		...out,
 	];

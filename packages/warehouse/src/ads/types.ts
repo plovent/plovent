@@ -83,6 +83,12 @@ export interface AdAccount {
 	last_success_at: number | null;
 	/** Whether a first read has completed: until then a read backfills. */
 	backfilled: boolean;
+	/**
+	 * The earliest day any read of it started for, `YYYY-MM-DD`: what its
+	 * removal deletes from, whatever its backfill and look-back say since.
+	 * Absent in one kept before it was.
+	 */
+	read_from?: string;
 }
 
 export type AdRunStatus = "running" | "completed" | "failed" | "deferred";

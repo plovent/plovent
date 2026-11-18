@@ -15476,7 +15476,9 @@ template with the numbers put in.
   moved) plus `Σ (r₁ − r₀)(w₀ + w₁)/2` (rate: the segments' own rates
   moved), exactly, the symmetric shift-share; an amount's (conversions,
   revenue) is volume (`ΔN · (R₀ + R₁)/2`) plus the rate's two parts at the
-  mean sessions, which sum to it. `decomposition.by` has each dimension's
+  mean sessions, which sum to it. A side with no sessions takes the
+  other's shares and rates, so its change is volume alone and the parts
+  still sum. `decomposition.by` has each dimension's
   parts, `decomposition.lead` the segments of the one whose mix moved
   most. Sessions split into each segment's change.
 - **What happened beside it** (`context`), in the window: flag and
@@ -16284,7 +16286,10 @@ routed ones' (`$feature_flag_reason_code`, with `$feature_flag_variant`
 its routed variants against its holdout. The global holdout's people and
 bots are shown the control and counted in neither (`global_holdout`,
 `bot_control`), as for any experiment; a cookieless visitor is held in the
-control unless the router's `cookieless` is `visit_days` (§5.46).
+control unless the router's `cookieless` is `visit_days` (§5.46). Each only
+where the route's rollout enrols them: a bot or a cookieless visitor it
+leaves out is not the router's, and the slot's own experiment decides
+them as it would with no router.
 
 **Reasons.** `router` (`Routed to variant brand_hero by rule 2`, or `Rule 2
 holds this visitor in the router's holdout`, its `holdout_id`): an
@@ -16543,7 +16548,7 @@ OpenAI's Advertiser API v1.
 | `POST /v0/ad_accounts` | `project:write`, never the agent template | Connects one: `platform`, `account_id` (OpenAI's key names its one), `login_customer_id` (Google's manager), `credentials`, `settings`; tested unless `test: false`, sealed, read at once where the test passed; 201 with the test, 409 for one connected already |
 | `GET /v0/ad_accounts/{id}` | `project:read` | The account, its last ten runs, Google's operations used today of its share |
 | `PATCH /v0/ad_accounts/{id}` | `project:write` | `settings`, `paused`, `login_customer_id`, or new `credentials`, sealed and tested |
-| `DELETE /v0/ad_accounts/{id}` | `project:write` | 202: its rows deleted from every table by a run of their own, then it is gone |
+| `DELETE /v0/ad_accounts/{id}` | `project:write` | 202: its rows deleted from every table by a run of their own, then it is gone; from the earliest day any read of it started for, its backfill since lowered or not; after a read still running finishes, so none of that read's rows is left |
 | `POST /v0/ad_accounts/{id}/test` | `project:write` | The cheapest read: Google's customer (one operation), Meta's account and a day's spend, OpenAI's ad account; `needs_setup` set or cleared |
 | `POST /v0/ad_accounts/{id}/sync` | `project:write` | A read now, 202; 409 `sync_running`, `sync_too_many` (four a day), `sync_operations` |
 | `POST /v0/ad_accounts/performance` | `query:read` | Spend against the sessions it sent (below) |
@@ -16898,7 +16903,9 @@ it narrows every lift's interval by a quarter (√(1/0.2 + 1/0.8) against
   its share of the route's sessions bought, as a randomized split shares
   the clicks (`joinArmSpend`): `cost`, `cost_per_conversion`, `roas`;
   pooled as `*`. A route naming ads alone (OpenAI's `plv_ad`) has no spend
-  joined, as `ad_metrics` is read by ad group.
+  joined, as `ad_metrics` is read by ad group; the pooled are the routes
+  with spend, where any has it, the rest left out and named in its `note`,
+  so its cost and its revenue are of the same sessions.
 
 **Performance Max and AI Max** are tailored by asset group or campaign
 alone. Final URL expansion, on by default with AI Max, can replace the
