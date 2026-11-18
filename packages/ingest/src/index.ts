@@ -85,6 +85,7 @@ export type {
 	HeatmapSink,
 	TallyCounter,
 	DestinationDispatcher,
+	EmailMatchIndexer,
 	EvaluationDispatcher,
 	IngestDeps,
 	Meter,

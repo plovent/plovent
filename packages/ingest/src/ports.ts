@@ -428,6 +428,17 @@ export interface DestinationDispatcher {
 }
 
 /**
+ * Where stored events that set a person's email are told, for the email
+ * match of conversions sent by a server (API.md §5.61): each such event's
+ * email kept, keyed per project, against its distinct id, where the project
+ * turned matching on. Told every settled batch's stored events, it reads
+ * only those that carry an email and keeps its work off the response path.
+ */
+export interface EmailMatchIndexer {
+	see(projectId: string, events: readonly Event[]): void;
+}
+
+/**
  * Where stored generations are sampled for the project's AI evaluations
  * (API.md §5.43): each match queued for the consumer that judges it. Told
  * every batch's stored events, it keeps its work off the response path.
@@ -631,6 +642,8 @@ export interface IngestDeps {
 	destinations?: DestinationDispatcher;
 	/** AI evaluations, if the deployment runs them. */
 	evaluations?: EvaluationDispatcher;
+	/** Conversions' email match (API.md §5.61), if the deployment keeps one. */
+	matches?: EmailMatchIndexer;
 	sink: EventSink;
 	/**
 	 * Where pre-aggregated rows go, if the deployment has a rollup table.

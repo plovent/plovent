@@ -81,6 +81,7 @@ import {
 	verifyProxySecret,
 	alertDiagnosis,
 } from "@plovent/api";
+import type { ConversionsDeps } from "@plovent/api";
 import {
 	DEFAULT_EVALUATION_DAILY_RUNS,
 	evaluationBackfillReads,
@@ -104,7 +105,16 @@ import {
 	objectCookielessStore,
 	STRICT_COUNTRIES,
 } from "@plovent/cookieless";
-import { DedupeDO, dedupeObjectsOf, objectDeduplicator } from "@plovent/dedupe";
+import {
+	ConversionsDO,
+	DedupeDO,
+	dedupeObjectsOf,
+	emailIndexer,
+	emailMatchKeyer,
+	type MatchingOn,
+	objectConversions,
+	objectDeduplicator,
+} from "@plovent/dedupe";
 import {
 	type CapturedBatch,
 	cloudflareVerdictOf,
@@ -420,6 +430,7 @@ const NOTICES_WATCHED = "notices_watched";
 const PlacedCookielessDO = placed(CookielessDO);
 const PlacedDailyJob = placed(DailyJob);
 const PlacedDedupeDO = placed(DedupeDO);
+const PlacedConversionsDO = placed(ConversionsDO);
 const PlacedDestinationsDO = placed(DestinationsDO);
 const PlacedErasureDO = placed(ErasureDO);
 const PlacedGroupDO = placed(GroupDO);
@@ -429,6 +440,7 @@ const PlacedTokenDO = placed(TokenDO);
 const PlacedUsageDO = placed(UsageDO);
 
 export {
+	PlacedConversionsDO as ConversionsDO,
 	PlacedCookielessDO as CookielessDO,
 	PlacedDailyJob as DailyJob,
 	PlacedDedupeDO as DedupeDO,
@@ -1254,6 +1266,97 @@ function cloudflareCapture(env: Env, ctx: ExecutionContext, project: ApiProject)
 	};
 }
 
+/** The email match's keyer, made once an `ENCRYPTION_KEY` (§5.61); null without one. */
+let emailKeys: { key: string; of: ReturnType<typeof emailMatchKeyer> } | undefined;
+
+function emailKeyOf(env: Pick<Env, "ENCRYPTION_KEY">): ReturnType<typeof emailMatchKeyer> | null {
+	const key = env.ENCRYPTION_KEY;
+	if (!key) return null;
+	if (emailKeys?.key !== key) emailKeys = { key, of: emailMatchKeyer(key) };
+	return emailKeys.of;
+}
+
+/** How long an isolate takes a project's email matching as it last read it. */
+const MATCHING_READ_MS = 60_000;
+const matchingRead = new Map<string, { at: number; on: Promise<boolean> }>();
+
+/** Whether a project has conversions' email match on, read from its settings object a minute at a time. */
+function matchingOnOf(namespace: NonNullable<Env["CONVERSIONS"]>): MatchingOn {
+	return (project) => {
+		const now = Date.now();
+		const kept = matchingRead.get(project);
+		if (kept && now - kept.at < MATCHING_READ_MS) return kept.on;
+		const on = objectConversions(namespace)
+			.readSettings(project)
+			.then(
+				(body) =>
+					body !== null && (JSON.parse(body) as { email_match?: unknown }).email_match === true,
+			)
+			.catch(() => false);
+		matchingRead.set(project, { at: now, on });
+		return on;
+	};
+}
+
+/**
+ * Ingest's `matches` (§5.61): stored events setting an identified person's
+ * email, kept against their distinct id where the project has matching on.
+ * Nothing without the objects or an `ENCRYPTION_KEY` to key emails with.
+ */
+function matchesOf(env: Env, ctx: ExecutionContext): Pick<IngestDeps, "matches"> {
+	const key = emailKeyOf(env);
+	if (!env.CONVERSIONS || !key) return {};
+	return {
+		matches: emailIndexer({
+			objects: objectConversions(env.CONVERSIONS),
+			key,
+			on: matchingOnOf(env.CONVERSIONS),
+			waitUntil: (promise) => ctx.waitUntil(promise),
+		}),
+	};
+}
+
+/**
+ * What `/v0/conversions` is answered with (§5.61): the project's objects, its
+ * email match's key, the box its signing secrets are sealed in, and ingest,
+ * inline, so each conversion is answered by what became of it; never the
+ * request's place, which is the sending server's, not the person's.
+ */
+function conversionsOf(env: Env, ctx: ExecutionContext, box: SecretBox | null): ConversionsDeps {
+	const namespace = env.CONVERSIONS as NonNullable<Env["CONVERSIONS"]>;
+	const objects = objectConversions(namespace);
+	const { FLAGS } = env;
+	const definitions = FLAGS
+		? (asked: string, now: number) =>
+				definitionsOf(objectFlagStore(FLAGS, asked), asked, now, cacheOf(env))
+		: undefined;
+	return {
+		claim: (project, keys) => objects.claim(project, keys),
+		match: (project, keys) => objects.match(project, keys),
+		emailKey: emailKeyOf(env),
+		readSettings: (project) => objects.readSettings(project),
+		writeSettings: async (project, body, expected) => {
+			const kept = await objects.writeSettings(project, body, expected);
+			// This isolate reads the change at once; others within the minute.
+			if (kept) matchingRead.delete(project);
+			return kept;
+		},
+		box,
+		ingest: async (project, events) => {
+			const ingested = await ingest(
+				{
+					token: project.token,
+					events: events.map((event) => ({ ...event })),
+					sent_at: null,
+					bytes: JSON.stringify(events).length,
+				},
+				ingestDepsOf(env, ctx, definitions, exceptionsOf(env), undefined),
+			);
+			return { over_limit: ingested.over_limit, outcomes: ingested.outcomes };
+		},
+	};
+}
+
 /** What the queue's consumer judges with, and where its results go (§5.43); undefined without FLAGS. */
 async function evaluationConsumerOf(
 	env: Env,
@@ -2074,6 +2177,13 @@ interface Env {
 	DEDUPE?: DurableObjectNamespace<DedupeDO>;
 	/** Which object a visitor's events are claimed in: a pool of `pool:<n>` a project (64 unset), or one each (`visitor`). */
 	DEDUPE_OBJECTS?: string;
+	/**
+	 * Conversions from a server (`POST /v0/conversions`, API.md §5.61): each
+	 * project's conversions taken in the last week, its email match and its
+	 * settings and signing secrets, in objects of its own (`@plovent/dedupe`'s
+	 * `ConversionsDO`). Without it, `/v0/conversions` says it is not set up.
+	 */
+	CONVERSIONS?: DurableObjectNamespace<ConversionsDO>;
 	/** `1`: each capture answer says where its time went, in `Server-Timing`. For measuring. */
 	SERVER_TIMING?: string;
 	/** `1`: a capture request sent with `X-Plovent-Dedupe: off` skips the deduplicator. For measuring only. */
@@ -2803,6 +2913,8 @@ function ingestDepsOf(
 					}),
 				}
 			: {}),
+		// And the emails identified people set, kept for conversions' email match where a project has it on (§5.61).
+		...matchesOf(env, ctx),
 		// And sampled for the project's AI evaluations, each match queued (§5.43).
 		...(definitions && env.EVALUATIONS_QUEUE
 			? {
@@ -3059,6 +3171,16 @@ const worker = {
 							).forgetMembers?.(personIds)) ?? 0,
 					}
 				: {}),
+			// And the emails they set for conversions' email match, keyed by email in the project's objects (§5.61).
+			...(env.CONVERSIONS
+				? {
+						matches: (projectId: string, distinctIds: string[]) =>
+							objectConversions(env.CONVERSIONS as NonNullable<Env["CONVERSIONS"]>).forget(
+								projectId,
+								distinctIds,
+							),
+					}
+				: {}),
 			...recounting(env),
 		};
 		// The daily job's report-back paths, under ERASURE_TOKEN. Erasing is /v0's.
@@ -3177,6 +3299,8 @@ const worker = {
 				},
 				// What its kept answers are keyed by, so none outlives an erasure (§3.8).
 				erasureEpoch: erasureEpochOf(env, project.id),
+				// Conversions from its server, its email match and its signing secrets (§5.61).
+				...(env.CONVERSIONS ? { conversions: conversionsOf(env, ctx, sealed) } : {}),
 			};
 		};
 		const carrying = env.COOKIELESS ? objectCookielessStore(env.COOKIELESS) : undefined;

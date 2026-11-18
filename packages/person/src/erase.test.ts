@@ -223,6 +223,30 @@ describe("requesting an erasure", () => {
 		});
 		expect((await described(user)).person).toBeNull();
 	});
+
+	it("forgets the emails they set for conversions' email match, by every distinct id (API.md §5.61)", async () => {
+		const { user } = await identified();
+		const asked: Array<[string, string[]]> = [];
+		const body = await requestErasure(routeEnv(), user, {
+			matches: async (projectId, distinctIds) => {
+				asked.push([projectId, distinctIds]);
+				return 1;
+			},
+		});
+		expect(asked).toEqual([[project, ["anon-1", "user-1"]]]);
+		expect(body.email_matches).toBe(1);
+		let tries = 0;
+		const failing = await identified();
+		const still = await requestErasure(routeEnv(), failing.user, {
+			matches: async () => {
+				tries++;
+				throw new Error("the conversions objects are down");
+			},
+		});
+		expect(tries).toBe(2);
+		expect(still.email_matches).toEqual({ error: expect.stringContaining("email matches") });
+		expect((await described(failing.user)).person).toBeNull();
+	});
 });
 
 describe("the batch's report-back paths", () => {

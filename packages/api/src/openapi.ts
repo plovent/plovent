@@ -35,6 +35,7 @@ import * as slotRankingSchema from "./slotrankingschema.ts";
 import * as globalHoldoutSchema from "./globalholdoutschema.ts";
 import * as findingsSchema from "./findingsschema.ts";
 import * as assetSchema from "./assetschema.ts";
+import * as conversionSchema from "./conversionschema.ts";
 
 const COMPONENTS = {
 	// A slot variant proposed, and its checks (§5.52).
@@ -469,6 +470,7 @@ const COMPONENTS = {
 	...findingsSchema.COMPONENTS,
 	Error: schema.ErrorBody,
 };
+	...conversionSchema.COMPONENTS,
 
 const query = (
 	name: string,
@@ -3381,6 +3383,8 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 		summary:
 			"Set the share of people an experiment's rule enrolls, its split unchanged (§5.45): an agent's widening judged as a flag's",
 		parameters: [ID],
+	// Conversions from a server, and their settings and signing secrets (§5.61).
+	...conversionSchema.conversionDocs({ answer, body, failures }),
 		requestBody: { required: true, ...body("ExperimentRolloutRequest") },
 		responses: {
 			"200": answer("Its flag, and what changed", "FlagWriteAnswer"),

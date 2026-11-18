@@ -353,6 +353,11 @@
       // only for mobile SDKs, which send their saved queue again after an app
       // restarts. Without it, a copy is stored, sent on and counted.
       { "name": "DEDUPE", "class_name": "DedupeDO" },
+      // Conversions from a server (API.md §5.61): a project's conversions taken in
+      // the last week, by key, spread over 16 objects; its email match, where it
+      // turned matching on; and its settings and signing secrets. Without it,
+      // /v0/conversions says it is not set up.
+      { "name": "CONVERSIONS", "class_name": "ConversionsDO" },
       // One object per project: its days' stored events, which its daily quota
       // is held to, and its hours' source map fetches (API.md §3.10, §5.22).
       // Without it, no quota is held and fetches have no budget.
@@ -438,6 +443,9 @@
     "HealthDO": { "type": "durable-object", "storage": "sqlite" },
     // Added 2026-10-29, a lifecycle change as HealthDO's was.
     "DedupeDO": { "type": "durable-object", "storage": "sqlite" },
+    // Added 2026-11-18, a lifecycle change as DedupeDO's was: the deploy that
+    // brings it is a `wrangler deploy` (`pnpm deploy:direct`).
+    "ConversionsDO": { "type": "durable-object", "storage": "sqlite" },
     // What a site's own Worker binds to, `"entrypoint": "Site"` in its service
     // binding: the deployment as over the internet, and its project's local
     // flags feed with no token (API.md §5.46).

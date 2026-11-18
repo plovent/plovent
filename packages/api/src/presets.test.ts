@@ -26,6 +26,8 @@ const NOT_EDITORS = new Set<string>([
 	// The approver's (§5.45): an editor with full access decides by its write scopes already, and
 	// one issued limited is held by the agent policy, which deciding requests would lift.
 	"change_request:write",
+	// A server's (§5.61): it brings revenue in, which experiments are judged by, as an import brings rows.
+	"conversion:write",
 ]);
 
 /** Reads of people's rows, or of what they wrote: none of them a viewer's. */

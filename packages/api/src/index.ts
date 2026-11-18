@@ -28,6 +28,13 @@ export {
 	runFindingsDigest,
 } from "./findingsworkflow.ts";
 export { FINDINGS_SETTING, findingsSettingsOf } from "./findings.ts";
+export {
+	type ConversionsDeps,
+	type ConversionWire,
+	conversionKey,
+	conversionUuid,
+	signConversions,
+} from "./conversions.ts";
 export type { PrivacyFacts, PrivacyNotice } from "./privacy.ts";
 export type { AlertsDeps } from "./alerts.ts";
 export type { SubscriptionsDeps } from "./subscriptions.ts";

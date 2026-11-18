@@ -124,6 +124,9 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/findings/digests/{id}` | `query:read` | A kept findings digest (§5.58) **[built]** |
 | | `POST /v0/findings/explain` | `query:read` | A metric's change between two windows, split into mix and rate by channel, entry page, device and country (§5.58) **[built]** |
 | | `GET /v0/findings/settings`, `PATCH /v0/findings/settings` | `query:read`; `alert:write` to change | Weekly or not, weeks, prose, goal, revenue, muted types (§5.58) **[built]** |
+| | `POST /v0/conversions` | `conversion:write`, held by name | Conversions from a server, with their revenue: each deduplicated in the project for 7 days by its event and `event_id`, matched by `distinct_id`, `plovent_id` or a hashed email, stored as an event experiments and findings count; optionally signed with Standard Webhooks headers; each answered (§5.61) **[built]** |
+| | `GET /v0/conversions/settings`, `PATCH /v0/conversions/settings` | `project:read`; `project:write` to change | Email matching on or off, signatures optional or required, the live signing secrets by id (§5.61) **[built]** |
+| | `POST /v0/conversions/signing_secrets` | `project:write` | A new `whsec_` signing secret, shown once; those before verify 24 hours more unless said (§5.61) **[built]** |
 | | `GET /v0/flags/{key}/graduation` | `feature_flag:read`; its evidence `query:read` and `experiment:read` too | Whether a decided flag may graduate, and how: its value, checks (one answer, its ship's 7-day soak, no guardrail breach, dependent flag or pending change, holdouts), where the deployed build reads it, whether a deploy without it is seen, the evidence, a brief and the pull request's body (§5.54) **[built]** |
 | | `POST /v0/flags/{key}/graduation` | `feature_flag:write` | `mark` it graduated once a deploy without it is seen, its value served to stale clients; `archive` it, off and kept, after 30 days with no calls; `override` a person's (§5.54) **[built]** |
 | | `GET /v0/stale_flags` | `feature_flag:read` | Flags giving one answer, unchanged for 30 days, with how often the latest build reads each; those held back apart (§5.54) **[built]** |
@@ -287,6 +290,7 @@ Scopes are written the way PostHog writes them:
 | `experiment:write` | Making, changing, launching, pausing, ending, shipping, archiving and deleting them, which writes the flag rule each reads, and their shared metrics and holdouts, which write the rules naming them; with `query:read` too, a backfill of a metric's days. PostHog's scope, and its `experiment_saved_metric:write` and `experiment_holdout:write` | — |
 | `activity_log:read` | The activity record of flags, experiments and cohorts: every change, who made it and how, and the object before and after; and change requests, and commenting on them (§5.45). Agents' tool calls and the gaps they reported (§5.48). PostHog's scope, which its flag and experiment activity routes ask | An entry's snapshots hold the flag's targeting, which can name people's emails, as `feature_flag:read`'s flags do |
 | `release:write` | Uploading a build's slot catalogue (§5.52) and code-reference manifest (§5.54): what every slot variant is checked against and every flag's graduation reads, so a build's alone, since 2026-11-14 (`experiment:write` before). Plovent's. The `build` template's and the editor's. Held by name, or by `*` with full access: a limited token issued `*` uploads nothing. Never on the `agent` template (400 at issue), and never offered by OAuth | — |
+| `conversion:write` | Sending conversions from a server, with their revenue (§5.61): what experiments, the global holdout and findings count, so a server's, since 2026-11-18. Plovent's. The `conversions` template's alone, never the editor's (it brings outcomes in, as an import brings rows). Held by name, or by `*` with full access: a limited token issued `*` sends none. Never on the `agent` template (400 at issue), and never offered by OAuth, so no agent writes the outcomes its own experiments are judged by. A public project token never sends one | A conversion names whose it is: a distinct id, the browser's id, or a hashed email |
 | `change_request:write` | Deciding change requests, approving and denying any of them, and commenting on them (§5.45): the `approver` template's, since 2026-11-14. Plovent's. An approval makes the request's own call with the scopes it needs, for that call alone; the holder writes nothing else. Decides only where held by name, or by `*` with full access: a limited token issued `*` decides nothing. Never on the `agent` template (400 at issue), never offered by OAuth to an assistant, and never deciding a request its holder asked (`approver_must_differ`) | Its holder reads a request's call whole, as whoever decides one does |
 | `error_tracking:read` | Error tracking's issues, their live counts and where Cloudflare has their latest, their fingerprints and rules, the spike detection and the spikes found, the threshold, symbol sets, releases and resolved frames, and the `error_issues`, `error_issue_breakdowns`, `error_issue_releases` and `error_issue_correlation` questions (§5.22). PostHog's scope | The issue list searches and filters by people's emails, and its first and last events are events; an issue's latest occurrence names a person's distinct id and session |
 | `error_tracking:write` | Changing, merging, splitting and setting the status of issues, and asking for an issue's AI diagnosis; changing the spike detection, the threshold and, with full access, the diagnosis config (§5.22); making, changing, ordering and deleting rules; uploading and deleting symbol sets, and making and changing releases, as posthog-cli does. PostHog's scope. On the `agent` template, and offered by OAuth, since 2026-11-09 | — |
@@ -411,6 +415,7 @@ account, kept as its scopes like any other.
 | `editor` | Every read scope, and the writes of what people build: flags, cohorts, actions, groups, surveys, early access features, experiments, error tracking, insights, dashboards, alerts, subscriptions, annotations, notebooks, recording playlists, endpoints, views, skills, prompts, AI evaluations and scorers, and event and property definitions | An analyst who builds. Not erasure, deleting recordings, the project's settings, tokens, destinations, batch exports, integrations, imports or LLM provider keys |
 | `admin` | `*` | Everything |
 | `build` | `error_tracking:write`, `release:write` and `experiment:read` | A site's build, `PLOVENT_API_TOKEN` (since 2026-11-14): its source maps, its slot catalogue and code references, and the live slot variants its prerendered pages render. Limited, holding `release:write` by name. Never an agent's: what it uploads is what agents' slot variants are checked and flags graduated against |
+| `conversions` | `conversion:write` | A server's conversions (since 2026-11-18, §5.61): an order, a signed contract, a CRM's closed deal, with its revenue. Reads nothing. Limited, holding `conversion:write` by name. Never an agent's |
 
 PostHog's own presets are taken by their names where Plovent has their
 scopes (`API_KEY_SCOPE_PRESETS` in PostHog's `frontend/src/lib/scopes.tsx`,
@@ -15531,6 +15536,214 @@ Mixpanel reads a visitor's first exposure.
 `onEvent`. An exposure held before a yes on a page left before it is not
 handed over later, unless the next page reports it again. The deployment's
 templates forward every daily report, not once a visitor.
+
+### 5.61 Conversions from a server **[built]**
+
+The internal plan's F6. An order paid, a contract signed, a deal a CRM
+closed: outcomes that happen on the customer's server, often days after the
+visit, sent with their revenue and stored as events, so experiments, the
+global holdout (§5.55) and findings (§5.58) count them as they count what
+the site sent. PostHog-compatible capture is unchanged: its project token
+is public, in every page, so it can't vouch for revenue.
+
+| Route | Scope | What |
+|---|---|---|
+| `POST /v0/conversions` | `conversion:write`, held by name | One conversion, a list, or `{"conversions": [...]}`: at most 100, 512 KiB |
+| `GET /v0/conversions/settings` | `project:read` | `email_match`, `signatures`, the live signing secrets by id, never a secret |
+| `PATCH /v0/conversions/settings` | `project:write` | `{"email_match": true}`, `{"signatures": "required"}` |
+| `POST /v0/conversions/signing_secrets` | `project:write` | A new `whsec_` secret, shown once; `previous_valid_hours` (24 unless said, at most 168, 0 to stop them now) for those before |
+
+- **The credential** is an API token on the `conversions` template
+  (`conversion:write`, §3.2): a server's, held by name, so a limited token
+  issued `*` sends none; never an agent's (400 at issue), and never offered
+  by OAuth, as what it sends is what agents' experiments are judged by. It
+  reads nothing.
+- **A conversion**:
+
+  ```json
+  {
+    "event_id": "ord_1042",
+    "event": "purchase",
+    "timestamp": "2026-11-02T09:30:00Z",
+    "distinct_id": "user_381",
+    "revenue": 49.5,
+    "currency": "EUR",
+    "source": "stripe",
+    "properties": { "plan": "pro" }
+  }
+  ```
+
+  `event_id` is required, text or a whole number, the same every time it is
+  sent. `event` is `$conversion` unless named, and no other name starting
+  with `$`. `timestamp` is when it happened, ISO 8601 with its offset or
+  epoch milliseconds, any time past and up to a day ahead, as capture
+  clamps; now unless sent. `revenue` is a number, negative for a refund;
+  `currency` ISO 4217. `source` names what sent it, `server` unless said.
+  Anything else is `properties`, never `$set`, `$set_once` or `$unset`, nor
+  what Plovent sets.
+- **Stored** as the project's own SDK would send it: the event, with
+  `revenue` and `currency` as properties (what revenue analytics, §5.35,
+  an experiment's mean metric and findings' revenue read), `$lib:
+  "plovent-conversions"`, `$conversion_event_id`, `$conversion_source`,
+  `$conversion_matched_by` and `$process_person_profile: false`, through
+  ingest inline, so each is answered by what became of it. An experiment
+  counts one by naming its event in a metric, as any event; its revenue,
+  by a mean of `revenue`. A conversion's place is never the sending
+  server's: it is stored with none.
+- **Never a person's properties**, the plan's open question decided: a key
+  that could set them could rename anyone the site knows, which identify
+  already does, from where the person is. So it makes no person and changes
+  none: an unknown distinct id is personless, as an anonymous visitor's
+  events are.
+
+**Each answered.** `{accepted, duplicate, rejected, retry, signed, results}`,
+one result a conversion in the order sent: `{index, event_id, status,
+reason?, detail?, uuid?, matched_by?}`. `accepted` was stored; `duplicate`
+was already (or earlier in the same batch, `in_batch`); `rejected` says why
+(`event_id_missing`, `event_id_invalid`, `event_invalid`,
+`timestamp_invalid`, `timestamp_in_future`, `revenue_invalid`,
+`currency_invalid`, `source_invalid`, `properties_invalid`,
+`person_properties_not_allowed`, `reserved_property`, `unknown_field`,
+`not_an_object`, `identity_missing`, `cookieless_id`,
+`email_sha256_invalid`, `email_match_off`, `email_match_unavailable`,
+`no_match`, `over_quota`, `too_big`, `dropped`), and sending it again as it
+was won't help; `retry` (`in_flight`: another request is storing it now;
+`not_stored`; `unavailable`) is to send again. The answer is 503 with
+`Retry-After: 5` where any is `retry`, else 200, so a sender that reads only
+the status (a CRM's webhook) sends the batch again, and what it took is then
+`duplicate`. `uuid` is the event's, the same every time.
+
+**Deduplicated in the project for 7 days.** A conversion is known by its
+project, event name and `event_id` (Meta's Conversions API pairs the name
+and id the same way), hashed (SHA-256); the same one sent again within the
+week is `duplicate`, whichever request, identity or credential it comes
+with. Capture's own deduplicator is a visitor's and remembers ten minutes in
+memory (§3.10), which a retry from a queue, a backfill run twice or a
+webhook sent again a day later all pass. So a project's conversions are
+kept in objects of their own (`ConversionsDO`, `@plovent/dedupe`):
+- **16 objects a project**, each key always in the same one by its hash;
+  each key a SQLite row with its expiry, found by its primary key, so an
+  object holds a week of any project's conversions (Cloudflare's 10 GB an
+  object) and a request is one call to each object its keys are in, a claim
+  and a settling, 32 calls at most for 100.
+- **Claimed, then taken or let go**: a key is claimed when its request
+  arrives, kept a week once ingest stored it, and let go where it did not,
+  so a conversion is never lost to a failure and never stored twice by a
+  retry. A key another request holds is `retry` (`in_flight`) at once,
+  never waited on: two batches claiming the same keys in opposite orders
+  over objects would each wait on the other (as capture's did, measured
+  2026-10-29), so each takes what it claimed first and the other sends the
+  rest again, as duplicates. A claim never answered, its Worker gone, lapses
+  after 30 seconds.
+- **The event's uuid is made from the same key** (RFC 9562's version 8), so
+  capture's deduplicator agrees with it.
+- What lapses is deleted by the object's alarm, and an object left with
+  nothing deletes itself.
+
+**Signed, where sent or required**, with Standard Webhooks 1.0.0's headers:
+`webhook-id`, `webhook-timestamp` (seconds) and `webhook-signature`, a
+space-separated list of `v1,<base64 HMAC-SHA256 of "id.timestamp.body">`
+under a `whsec_` secret of 32 random bytes. The timestamp is when the
+request was sent and must be within 300 seconds of now either way (Stripe's
+libraries' default; the spec names none), never when the conversion
+happened, so last month's orders are signed today. Each candidate is
+checked with `crypto.subtle.verify`, in constant time. A signature sent is
+checked whatever the project says, and refused 401 `signature_invalid` (a
+header missing, no `v1` matching), `signature_expired` or
+`signature_unverifiable` (no secret to check it with); with `signatures:
+"required"`, one missing is 401 `signature_required`, and requiring them
+needs a secret first (409 `no_signing_secret`). A replay within the five
+minutes is a `duplicate`; one after is refused before anything is read. A
+new secret leaves those before verifying for 24 hours unless said (Stripe
+allows up to 7 days, the most here too), a sender rotating can send a
+signature from each, and the secrets are kept sealed by the deployment's
+`ENCRYPTION_KEY` (none is made without it). The bearer token is still
+required: the signature adds integrity and freshness, not a second way in.
+
+**Whose it is**, in order: `distinct_id`; else `plovent_id`, the browser's
+own id passed through a form's hidden field; else `email_sha256`. None
+given is `identity_missing`; the cookieless placeholder every visitor
+before consent shares is `cookieless_id`: never a visitor of its own.
+
+- **The hidden field.** Where a form goes to a CRM (HubSpot, Salesforce,
+  Pipedrive, a Typeform), add a hidden field and fill it with the visitor's
+  id once they are kept on the device; map it to a contact or lead property
+  (HubSpot: a single-line text property, `plovent_id`; Salesforce: a custom
+  text field on Lead copied to Contact and Opportunity on conversion); and
+  when the deal closes, the CRM's workflow webhook, or the customer's
+  server, sends it back as `plovent_id`:
+
+  ```html
+  <input type="hidden" name="plovent_id" />
+  <script type="module">
+  	// `posthog` is the page's @plovent/browser client.
+  	const fill = () => {
+  		if (posthog.getConsent().mode !== "full") return;
+  		for (const input of document.querySelectorAll('input[name="plovent_id"]')) {
+  			input.value = posthog.distinctId;
+  		}
+  	};
+  	fill();
+  	posthog.onConsent(fill);
+  </script>
+  ```
+
+  Before consent, where the visitor is counted cookieless, there is no id of
+  theirs to pass: the field stays empty, and the conversion is matched by
+  its email or not at all. The same id in a checkout's metadata (Stripe's
+  `client_reference_id`, Shopify's cart attributes) does the same for a
+  payment.
+- **Stripe.** A connected Stripe source already syncs charges and invoices
+  into revenue analytics (§5.27, §5.35). To count a payment in an
+  experiment, pass `plovent_id` in the Checkout Session's
+  `client_reference_id` or metadata, and send `checkout.session.completed`
+  on as a conversion with `event_id` the session's id and its
+  `amount_total` as revenue: Stripe sends an event again, and the event id
+  makes it one.
+- **A hashed email.** `email_sha256` is the lower-case hex SHA-256 of the
+  email trimmed and lower-cased, as Meta and Google hash one for their
+  conversions (Google's removing of a Gmail address's dots is not done;
+  send it without). It is matched against the emails the project's
+  identified people set, where the project turned matching on
+  (`email_match`, off unless turned on; 409 `email_match_unavailable`
+  without the deployment's `ENCRYPTION_KEY`), and reaches the distinct id
+  that set it last. Unmatched is `no_match`.
+
+**The email match, and what it keeps.** Ingest keeps, for each stored event
+of an identified person that sets an email (`$set.email` or
+`$set_once.email`, as an identify with an email sends it, and an
+`$identify` whose person already has one, so a person whose email was set
+before matching was on is matched once they sign in again), a row: a key
+and the distinct id, in the project's own objects (`m:<project>:<shard>`),
+for 400 days from the last time it was set. The trade-off, decided:
+- **A plain SHA-256 of an email is an identifier**: any list of hashed
+  emails, an ad platform's audience or a breach's, joins it. So it is never
+  what is kept. The key is an HMAC-SHA256 of that hash under a key derived
+  (HKDF-SHA256) from the deployment's `ENCRYPTION_KEY` and the project's
+  id: kept, it joins nothing but this project's own conversions, and one
+  project's keys are not another's. What the API is sent is the plain
+  hash, as the ad platforms take it, and it is not kept.
+- **Off unless turned on**: matching by email is a purpose of its own,
+  which a project's privacy notice must say, so it is the project's choice.
+  Turned on, only emails set from then on (and those of people who
+  identify again) are matched.
+- **Personless events never** set one, and a person's own email property is
+  where it always was: the index adds a keyed hash of what is already kept.
+- **Erasure** (§7.4) forgets every row any of the person's distinct ids set,
+  in each of the project's 16 objects, beside their other objects
+  (`email_matches` in its answer).
+
+**Deploying.** The `CONVERSIONS` Durable Object (`ConversionsDO`) is a new
+class: the deploy that brings it is a `wrangler deploy` (`pnpm
+deploy:direct`), as `DedupeDO`'s was, and no rollback goes back past it.
+Without the binding, every route is 404 `not_configured`. Email matching and
+signing secrets need `ENCRYPTION_KEY`.
+
+**Not built.** Sending conversions on to ad platforms (F7); an event's
+`event_id` that a page's pixel shares; a conversion's own consent (a
+server's conversion is the customer's record, matched only to a visitor the
+site kept or identified); a click id (`gclid`, `fbclid`) as an identity; a
+per-project limit on conversions apart from its daily quota.
 
 ## 6. SQL: `POST /v0/sql` **[built]**
 

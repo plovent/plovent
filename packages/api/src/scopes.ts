@@ -75,6 +75,7 @@ export const SCOPES = [
 	"event_definition:write",
 	"property_definition:write",
 	"release:write",
+	"conversion:write",
 ] as const;
 
 export type Scope = (typeof SCOPES)[number];
@@ -213,6 +214,8 @@ export const DESCRIPTIONS: Record<Scope, string> = {
 	"property_definition:write": "Describing, typing, tagging, verifying and hiding properties",
 	"release:write":
 		"Uploading a build's slot catalogue and code references, which slot variants are checked and flags graduated against: a site's build's, never an agent's",
+	"conversion:write":
+		"Sending conversions and their revenue from a server, which experiments and findings count: a server's, never an agent's",
 };
 
 /**
@@ -409,6 +412,13 @@ export const PRESETS = {
 	 * checked and flags graduated against (§5.52, §5.54).
 	 */
 	build: ["error_tracking:write", "release:write", "experiment:read"],
+	/**
+	 * A server's conversions (`POST /v0/conversions`, §5.61): an order, a
+	 * signed contract, a CRM's closed deal, with its revenue. That alone: it
+	 * reads nothing, and never an agent's, as what it sends is what agents'
+	 * experiments are judged by.
+	 */
+	conversions: ["conversion:write"],
 	/** PostHog's "Performing analytics queries". */
 	analytics: ["query:read"],
 	/** PostHog's "Endpoint execution". */
@@ -453,6 +463,15 @@ export const DECIDES = "change_request:write" satisfies Scope;
  */
 export const RELEASES = "release:write" satisfies Scope;
 
+/**
+ * The scope sending conversions needs (§5.61): revenue and outcomes that
+ * experiments, the global holdout and findings count. Held by name, never
+ * through `*` alone by a limited credential; never on the `agent` template,
+ * and never offered over OAuth, so no agent writes the outcomes its own
+ * changes are judged by. A public project token never sends one.
+ */
+export const CONVERSIONS = "conversion:write" satisfies Scope;
+
 /** The template a credential was issued from, and whether the project's limits hold it. */
 export interface Access {
 	/** A preset's name; `custom` for scopes listed by hand, or several presets. */
@@ -486,6 +505,10 @@ export function accessOf(
 	// Nor uploads a build's catalogue or code references, which its own changes are judged by (§5.52).
 	if (named.includes("agent") && given.includes(RELEASES)) {
 		return "`agent` is an agent's template, and a build's uploads (`release:write`) are never an agent's: issue the build a credential of its own (`build`)";
+	}
+	// Nor sends the conversions its experiments are judged by (§5.61).
+	if (named.includes("agent") && (named.includes("conversions") || given.includes(CONVERSIONS))) {
+		return "`agent` is an agent's template, and conversions (`conversion:write`) are never an agent's: issue the server that sends them a credential of its own (`conversions`)";
 	}
 	// An agent never decides a change request (§5.45): an approver's credential is its own.
 	if (named.includes("agent") && (named.includes("approver") || given.includes(DECIDES))) {

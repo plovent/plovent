@@ -74,6 +74,10 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/slots/screenshots/{name}": "a screenshot a slot variant's gates kept (§5.52): R2",
 	"/v0/slots/assets": "a slot variant's image uploaded (§5.52): R2, reads no event",
 	"/v0/slots/assets/{name}": "a slot variant's image, by its hash (§5.52): R2",
+	"/v0/conversions":
+		"conversions from a server (§5.61): stored as events, which the surfaces compared here read",
+	"/v0/conversions/settings": "the project's conversions settings (§5.61): reads no event",
+	"/v0/conversions/signing_secrets": "a signing secret made (§5.61): reads no event",
 	"/v0/events": "event names: reads no property",
 	"/v0/events/{name}":
 		"one event as /v0/events lists it, and what people wrote about it (§4.6): reads no property",

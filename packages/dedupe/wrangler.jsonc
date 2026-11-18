@@ -4,9 +4,13 @@
   "main": "test/worker.ts",
   "compatibility_date": "2026-08-15",
   "durable_objects": {
-    "bindings": [{ "name": "DEDUPE", "class_name": "DedupeDO" }],
+    "bindings": [
+      { "name": "DEDUPE", "class_name": "DedupeDO" },
+      { "name": "CONVERSIONS", "class_name": "ConversionsDO" },
+    ],
   },
   "exports": {
     "DedupeDO": { "type": "durable-object", "storage": "sqlite" },
+    "ConversionsDO": { "type": "durable-object", "storage": "sqlite" },
   },
 }

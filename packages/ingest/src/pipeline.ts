@@ -1000,6 +1000,10 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 		deps.evaluations.dispatch(tenant.project_id, stored);
 	}
 
+	// And the emails stored events set, for conversions' email match (API.md §5.61): what was
+	// stored, once settled, so an event sent again is told once, as destinations are.
+	if (deps.matches && stored.length > 0 && settled) deps.matches.see(tenant.project_id, stored);
+
 	// Each group type an event names gets its index on first sight, as
 	// PostHog's `addGroupProperties` gives one, so group flags can name it.
 	if (deps.groupTypes) {

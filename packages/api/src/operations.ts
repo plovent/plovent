@@ -968,6 +968,27 @@ export const OPERATIONS = [
 		path: "/v0/findings/settings",
 		needs: "alert:write",
 	},
+	// Conversions from a server (§5.61): sent with `conversion:write`, never a public project token;
+	// what the project matches and requires is its settings', read and written as they are.
+	{ id: "sendConversions", method: "POST", path: "/v0/conversions", needs: "conversion:write" },
+	{
+		id: "conversionSettings",
+		method: "GET",
+		path: "/v0/conversions/settings",
+		needs: "project:read",
+	},
+	{
+		id: "updateConversionSettings",
+		method: "PATCH",
+		path: "/v0/conversions/settings",
+		needs: "project:write",
+	},
+	{
+		id: "newConversionSigningSecret",
+		method: "POST",
+		path: "/v0/conversions/signing_secrets",
+		needs: "project:write",
+	},
 	// Saved experiments (API.md §5.39): PostHog's scopes, `experiment:read` and `experiment:write`.
 	{ id: "listExperiments", method: "GET", path: "/v0/experiments", needs: "experiment:read" },
 	{ id: "createExperiment", method: "POST", path: "/v0/experiments", needs: "experiment:write" },

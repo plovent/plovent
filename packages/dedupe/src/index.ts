@@ -32,6 +32,26 @@ import { type Claim, type DedupeDO, type Late, MEMORY_MS } from "./object.ts";
 
 export { DedupeDO, HOLD_MS, MEMORY_MS } from "./object.ts";
 export type { Claim, Late, Verdict } from "./object.ts";
+export {
+	CONVERSION_KEEP_MS,
+	CONVERSION_SHARDS,
+	ConversionsDO,
+	type ConversionVerdict,
+	MATCH_KEEP_MS,
+} from "./conversions.ts";
+export {
+	type ConversionClaim,
+	type ConversionObjects,
+	conversionObjectName,
+	emailIndexer,
+	emailMatchKeyer,
+	emailSetBy,
+	emailSha256,
+	looksLikeEmail,
+	type MatchingOn,
+	normalizedEmail,
+	objectConversions,
+} from "./conversionclient.ts";
 
 /** How long an SDK that saves its queue is remembered: its queue is sent again when its app next opens. */
 export const SAVED_QUEUE_MS = 3 * 24 * 3_600_000;

@@ -2142,6 +2142,43 @@ describe("the deduplicator", () => {
 		expect(people.calls.flatMap((call) => call.steps)).toHaveLength(1);
 	});
 
+	it("tells conversions' email match what was stored, never a copy (API.md §5.61)", async () => {
+		const { deps: d } = deps();
+		d.dedupe = fakeDedupe(new Set(["first"])).dedupe;
+		const seen: string[] = [];
+		d.matches = {
+			see: (project, events) => void seen.push(...events.map((e) => `${project}:${e.event}`)),
+		};
+		await ingest(
+			payload([
+				withUuid("first", plain("a", "x", { $set: { email: "a@b.co" } })),
+				withUuid("second", plain("b", "x", { $set: { email: "b@b.co" } })),
+			]),
+			d,
+		);
+		expect(seen).toEqual(["proj_1:b"]);
+	});
+
+	it("tells the email match nothing of a batch the client will send again (API.md §5.61)", async () => {
+		const failing = deps();
+		failing.deps.sink = {
+			emit: async () => {
+				throw Object.assign(new Error("stream down after one chunk"), { delivered: 1 });
+			},
+		};
+		const seen: string[] = [];
+		failing.deps.matches = { see: (_p, events) => void seen.push(...events.map((e) => e.event)) };
+		await ingest(
+			payload([
+				withUuid("first", plain("a", "x", { $set: { email: "a@b.co" } })),
+				withUuid("second", plain("b", "y", { $set: { email: "b@b.co" } })),
+			]),
+			failing.deps,
+		);
+		// Sent again, its stored half is told then, once.
+		expect(seen).toEqual([]);
+	});
+
 	it("says whether a request past what its events may carry of their persons gets further sent again", async () => {
 		const big = { blob: "x".repeat(1_000_000 - 11) };
 		const uuid = (n: number) => `0199a1b2-0000-7000-8000-${String(n).padStart(12, "0")}`;

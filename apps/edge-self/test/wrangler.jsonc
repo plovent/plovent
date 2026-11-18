@@ -18,11 +18,14 @@
       // Trusted proxies (proxy.test.ts): their secrets, and the salts their visitors are hashed with.
       { "name": "TOKENS", "class_name": "TokenDO" },
       { "name": "COOKIELESS", "class_name": "CookielessDO" },
+      // Conversions from a server (conversions.test.ts): their dedupe, email match and settings.
+      { "name": "CONVERSIONS", "class_name": "ConversionsDO" },
     ],
   },
   "exports": {
     "TokenDO": { "type": "durable-object", "storage": "sqlite" },
     "CookielessDO": { "type": "durable-object", "storage": "sqlite" },
+    "ConversionsDO": { "type": "durable-object", "storage": "sqlite" },
     "DailyJob": { "type": "durable-object", "storage": "sqlite" },
     "HealthDO": { "type": "durable-object", "storage": "sqlite" },
     "UnbackedDailyJob": { "type": "durable-object", "storage": "sqlite" },

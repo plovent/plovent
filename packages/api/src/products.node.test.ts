@@ -72,6 +72,8 @@ const LOOP_SEGMENTS = new Set<string | undefined>([
 	"opportunities",
 	// Findings (§5.58): what changed last week, read from its events, for the loop's next change.
 	"findings",
+	// Conversions from a server (§5.61): the outcomes the loop's experiments and findings count.
+	"conversions",
 	// The brand pack slot variants are held to (§5.53): the slots' own.
 	"brand",
 	// A flag's graduation's code references and stale flags (§5.54): the flags' own.

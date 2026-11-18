@@ -1,5 +1,6 @@
 import type { TokenDO } from "@plovent/api";
 import type { CookielessDO } from "@plovent/cookieless";
+import type { ConversionsDO } from "@plovent/dedupe";
 import type { DailyJob } from "../src/daily-job.ts";
 import type { HealthDO } from "../src/health.ts";
 import type { TestLabBufferDO } from "./worker.ts";
@@ -19,6 +20,7 @@ declare global {
 			LAB_BUFFER: DurableObjectNamespace<TestLabBufferDO>;
 			TOKENS: DurableObjectNamespace<TokenDO>;
 			COOKIELESS: DurableObjectNamespace<CookielessDO>;
+			CONVERSIONS: DurableObjectNamespace<ConversionsDO>;
 		}
 	}
 }
