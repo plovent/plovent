@@ -18,6 +18,10 @@ export default defineConfig({
 	],
 	test: {
 		name: "api",
+		// A flags object's tests that keep the last 20 of something make twenty-odd calls into
+		// one Durable Object, about 1.8 s alone, and passed the default 5 s in a run of every
+		// file at once (2026-11-18): slow, not wrong, as the root's core project says.
+		testTimeout: 30_000,
 		include: ["src/**/*.test.ts"],
 		// Through DuckDB, which workerd cannot start: run by the root's core project.
 		exclude: ["src/**/*.node.test.ts"],
