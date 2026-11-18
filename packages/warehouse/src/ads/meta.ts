@@ -350,4 +350,3 @@ export function metaMetrics(rows: readonly Row[], conversionActions: readonly st
 		currency: text(row.account_currency),
 	}));
 }
-

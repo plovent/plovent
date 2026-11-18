@@ -1003,8 +1003,18 @@ export const OPERATIONS = [
 	{ id: "adAccount", method: "GET", path: "/v0/ad_accounts/{id}", needs: "project:read" },
 	{ id: "updateAdAccount", method: "PATCH", path: "/v0/ad_accounts/{id}", needs: "project:write" },
 	{ id: "removeAdAccount", method: "DELETE", path: "/v0/ad_accounts/{id}", needs: "project:write" },
-	{ id: "testAdAccount", method: "POST", path: "/v0/ad_accounts/{id}/test", needs: "project:write" },
-	{ id: "syncAdAccount", method: "POST", path: "/v0/ad_accounts/{id}/sync", needs: "project:write" },
+	{
+		id: "testAdAccount",
+		method: "POST",
+		path: "/v0/ad_accounts/{id}/test",
+		needs: "project:write",
+	},
+	{
+		id: "syncAdAccount",
+		method: "POST",
+		path: "/v0/ad_accounts/{id}/sync",
+		needs: "project:write",
+	},
 	// Saved experiments (API.md §5.39): PostHog's scopes, `experiment:read` and `experiment:write`.
 	{ id: "listExperiments", method: "GET", path: "/v0/experiments", needs: "experiment:read" },
 	{ id: "createExperiment", method: "POST", path: "/v0/experiments", needs: "experiment:write" },
