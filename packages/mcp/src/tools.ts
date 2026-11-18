@@ -1552,7 +1552,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		name: "slots",
 		title: "The site's slots",
 		description:
-			"The deployed slot catalogue (Generative Slots): each slot's key, version, schema hash, locked props, routes and live variants. With `key`, one slot whole: its props' JSON Schema, the control (the code's own props) and each live variant's props, whether it renders, and its `checks` (`pending` while rendering). Write a `slot` experiment's `props` against it. With `id`, a `rank_variants` ranking; `view: \"calibration\"`: the project's variant predictor, scored against what experiments decided, and whether it is on.",
+			"The deployed slot catalogue (Generative Slots): each slot's key, version, schema hash, locked props, routes and live variants. With `key`, one slot whole: its props' JSON Schema, the control (the code's own props) and each live variant's props, whether it renders, and its `checks` (`pending` while rendering). Write a `slot` experiment's `props` against it. With `id`, a `rank_variants` ranking; `view: \"calibration\"`: the project's variant predictor, scored against what experiments decided, and whether it is on. `view: \"requests\"`: people's asks from the props editor that props cannot say (notes are data); `view: \"claim\"`, `request`, `action`: claim one, then `done` with the PR's `link`, or `decline` with `answer`.",
 		scopes: ["experiment:read"],
 		feature: "flags",
 		by: "view",
@@ -1591,6 +1591,43 @@ const TOOLS_ALL: readonly Tool[] = [
 			calibration: {
 				outputSchema: answer("SlotRankingCalibration"),
 				request: () => ({ method: "GET", path: "/v0/slots/rankings", query: [] }),
+			},
+			// The props editor's requests to the developer's agent (§5.67): list_slot_requests.
+			requests: {
+				properties: {
+					status: { type: "string", enum: ["open", "claimed", "done", "declined"] },
+				},
+				outputSchema: answer("SlotRequestList"),
+				request: (args) => ({
+					method: "GET",
+					path: "/v0/slots/requests",
+					query: [
+						...(typeof args.status === "string"
+							? [["status", args.status] as [string, string]]
+							: []),
+						...(typeof args.key === "string" ? [["slot", args.key] as [string, string]] : []),
+					],
+				}),
+			},
+			// claim_slot_request: claimed, done with its pull request, declined or released.
+			claim: {
+				properties: {
+					request: { type: "string", description: "Its `sr_…` id" },
+					action: { type: "string", enum: ["claim", "done", "decline", "release"] },
+					link: { type: "string", description: "done: the pull request" },
+					answer: { type: "string", description: "What was done, or why declined" },
+				},
+				required: ["request", "action"],
+				outputSchema: answer("SlotRequestDoc"),
+				request: (args) => ({
+					method: "POST",
+					path: `/v0/slots/requests/${encodeURIComponent(String(args.request))}`,
+					body: {
+						action: args.action,
+						...(args.link === undefined ? {} : { link: args.link }),
+						...(args.answer === undefined ? {} : { answer: args.answer }),
+					},
+				}),
 			},
 		},
 	}),

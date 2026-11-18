@@ -511,6 +511,8 @@ describe("the authorization server", () => {
 			[
 				...READ_SCOPES,
 				...OAUTH_WRITES.filter((scope) => scope !== "hog_function:write"),
+				// The props editor, the editor's as the marketer's (§5.67).
+				"slot_draft:write",
 				"full_access",
 				"offline_access",
 			].join(" "),
@@ -1339,8 +1341,14 @@ describe("Cloudflare Access, as a way in", () => {
 				expect(
 					String(await capOf(noor.email))
 						.split(" ")
-						.slice(-4),
-				).toEqual(["full_access", "offline_access", "token:write", "project:write"]);
+						.slice(-5),
+				).toEqual([
+					"full_access",
+					"offline_access",
+					"token:write",
+					"project:write",
+					"slot_draft:write",
+				]);
 				// Destinations' write is beyond an editor, and so beyond them.
 				const beyond = await authorize({
 					scope: "query:read hog_function:write",

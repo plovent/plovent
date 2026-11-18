@@ -1210,3 +1210,195 @@ export async function listFormSubmissions(
 		throw error;
 	}
 }
+
+// --- The props editor (API.md §5.67) ---------------------------------------------
+
+/** One field of a slot's form, as `GET /v0/slots/{key}/form` draws it from the slot's schema. */
+export interface SlotField {
+	name: string;
+	path: string;
+	label: string;
+	kind:
+		| "text"
+		| "textarea"
+		| "number"
+		| "integer"
+		| "boolean"
+		| "enum"
+		| "token"
+		| "image"
+		| "url"
+		| "list"
+		| "group"
+		| "unsupported";
+	required: boolean;
+	locked: boolean;
+	nullable: boolean;
+	description: string | null;
+	default?: unknown;
+	max_length?: number;
+	min_length?: number;
+	minimum?: number;
+	maximum?: number;
+	options?: Array<{ value: string | number | boolean | null; label: string }>;
+	token_type?: string;
+	generated_allowed?: boolean;
+	item?: SlotField;
+	min_items?: number;
+	max_items?: number;
+	fields?: SlotField[];
+	why?: string;
+}
+
+/** A variant of a slot's experiment, as the editor shows it. */
+export interface SlotDraftVariant {
+	key: string;
+	control: boolean;
+	props: Record<string, unknown> | null;
+	checks: {
+		id: string;
+		status: "pass" | "warn" | "pending" | "fail" | null;
+		current: boolean;
+		by: string | null;
+		at: string | null;
+	} | null;
+}
+
+/** A slot's experiment not ended, its variants, and the change requests waiting on it. */
+export interface SlotDraftExperiment {
+	id: number;
+	name: string;
+	status: string;
+	flag: string;
+	variants: SlotDraftVariant[];
+	requests: Array<{
+		id: number;
+		status: string;
+		at: string;
+		asked_by: string;
+		approve_url: string | null;
+	}>;
+}
+
+/** A slot's props as a form, its draft, and what waits on it. */
+export interface SlotFormAnswer {
+	slot: string;
+	version: number;
+	schema_hash: string;
+	fields: SlotField[];
+	locked: string[];
+	routes: string[];
+	brand: { hash: string; enums: Record<string, string[]> } | null;
+	experiment: SlotDraftExperiment | null;
+	requests_open: number;
+	/** Whether the deployment opens editor sessions. */
+	editor: boolean;
+}
+
+/** A request to the developer's agent. */
+export interface SlotRequestRow {
+	id: string;
+	slot: string;
+	page: string | null;
+	variant: string | null;
+	note: string;
+	status: "open" | "claimed" | "done" | "declined";
+	asked_by: { id: string; label: string };
+	asked_at: string;
+	claimed_by: { id: string; label: string } | null;
+	claim_until: string | null;
+	link: string | null;
+	answer: string | null;
+	finished_at: string | null;
+}
+
+/** A draft saved: its variant, its checks, and a preview link. */
+export interface SlotDraftSaved {
+	variant: string;
+	checks: {
+		status: string;
+		checks: Array<{ id: string; name: string; status: string; detail: string }>;
+	};
+	preview_url: string | null;
+	next: string;
+}
+
+/** The deployed catalogue's slots and the routes each renders on. */
+export const listSlotCatalogue = (project: string, signal?: AbortSignal) =>
+	call<{
+		catalogue: { id: number; uploaded_at: string } | null;
+		slots: Array<{ key: string; routes: string[]; version: number; live_variants: number }>;
+		routes: Record<string, string[]>;
+	}>("/slots", { project, signal });
+
+/** Each slot's experiment not ended, with its variants' checks and the requests waiting on it. */
+export const listSlotDrafts = (project: string, signal?: AbortSignal) =>
+	call<{
+		results: Array<{ slot: string; experiment: SlotDraftExperiment }>;
+		routes: Record<string, string[]>;
+		hosts: string[];
+	}>("/slots/drafts", {
+		project,
+		signal,
+	});
+
+/** A slot's props as a form. */
+export const getSlotForm = (project: string, key: string, signal?: AbortSignal) =>
+	call<SlotFormAnswer>(`/slots/${encodeURIComponent(key)}/form`, { project, signal });
+
+/** An editor's session on the site's page, for the frame: the page's URL with its token. */
+export const openEditSession = (
+	project: string,
+	body: { url: string; slot?: string; variant?: string },
+) =>
+	call<{
+		url: string;
+		editor_origin: string;
+		flag: string | null;
+		variant: string | null;
+		expires_at: string;
+	}>("/slots/edit_sessions", { project, body });
+
+/** A person's edit saved as the slot's draft. */
+export const saveSlotDraft = (
+	project: string,
+	key: string,
+	body: { props: Record<string, unknown>; variant?: string; page?: string; note?: string },
+) => call<SlotDraftSaved>(`/slots/${encodeURIComponent(key)}/drafts`, { project, body });
+
+/** The slot's draft asked of a person to launch: a change request. */
+export const submitSlotDraft = (
+	project: string,
+	key: string,
+	body: { note?: string; acknowledge_unrendered?: boolean },
+) =>
+	call<{ request: { id: number; approve_url: string | null } }>(
+		`/slots/${encodeURIComponent(key)}/drafts/submit`,
+		{ project, body },
+	);
+
+/** An image uploaded for a slot's image prop, its alt text required. */
+export const putSlotDraftAsset = (
+	project: string,
+	body: { data: string; alt: string; source: "uploaded" },
+) =>
+	call<{ id: string; w: number; h: number; alt: string }>("/slots/drafts/assets", {
+		project,
+		body,
+	});
+
+/** A request to the developer's agent, kept until one claims it. */
+export const askSlotAgent = (
+	project: string,
+	body: {
+		slot: string;
+		note: string;
+		page?: string;
+		variant?: string;
+		props?: Record<string, unknown>;
+	},
+) => call<SlotRequestRow>("/slots/requests", { project, body });
+
+/** The requests to the developer's agent, newest first. */
+export const listSlotRequests = (project: string, signal?: AbortSignal) =>
+	call<{ results: SlotRequestRow[]; open: number }>("/slots/requests", { project, signal });

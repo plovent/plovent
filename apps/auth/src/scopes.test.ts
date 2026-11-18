@@ -53,6 +53,7 @@ describe("a person's cap as it stands today", () => {
 			"dashboard:write",
 			"change_request:write",
 			"activity_log:read",
+			"slot_draft:write",
 		]);
 	});
 

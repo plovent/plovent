@@ -402,6 +402,21 @@ describe("the app's token for changes", () => {
 		});
 	});
 
+	it("is a marketer editing slots' props as themselves, the props editor's alone (§5.67)", async () => {
+		const marketer = await token({ ...CHANGER, scope: "slot_draft:write query:read" });
+		expect(await appChangerOf(at(marketer, "POST", "/v0/slots/hero/drafts"), oauth)).toMatchObject({
+			id: "oauth:u1",
+			scopes: ["slot_draft:write"],
+			template: "marketer",
+			limited: true,
+		});
+		// With other writes, a person of their own: never the agent's template.
+		const both = await token({ ...CHANGER, scope: "slot_draft:write feature_flag:write" });
+		expect(await appChangerOf(at(both, "POST", "/v0/slots/hero/drafts"), oauth)).toMatchObject({
+			template: "custom",
+		});
+	});
+
 	it("is no other token: the app's reading one, proxy secrets', an access token's", async () => {
 		const refused = [
 			await token(APP),

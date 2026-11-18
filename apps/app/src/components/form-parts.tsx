@@ -28,7 +28,7 @@ export function SearchLink({
 	search,
 	children,
 }: {
-	to: "/flags" | "/experiments";
+	to: "/flags" | "/experiments" | "/slots/edit";
 	search: Record<string, string | boolean>;
 	children: ReactNode;
 }) {

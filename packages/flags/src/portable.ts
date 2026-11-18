@@ -131,7 +131,14 @@ export {
 } from "./local.ts";
 export {
 	decodePreviewKey,
+	EDIT_PREFIX,
+	EDIT_SESSION_DEFAULT_SECONDS,
+	EDIT_SESSION_MAX_SECONDS,
+	type EditGrant,
+	editorOriginOk,
 	encodePreviewKey,
+	isEditToken,
+	mintEditSession,
 	mintPreview,
 	PREVIEW_DEFAULT_SECONDS,
 	PREVIEW_EXIT,
@@ -141,5 +148,6 @@ export {
 	type PreviewGrant,
 	type PreviewRefusal,
 	previewKeyFor,
+	readEditSession,
 	readPreview,
 } from "./preview.ts";

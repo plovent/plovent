@@ -52,6 +52,8 @@ import {
 	coveredBy,
 	DECIDE,
 	decideOf,
+	EDIT_PROPS,
+	editPropsOf,
 	EVERYTHING,
 	FULL,
 	NAMEABLE,
@@ -304,6 +306,12 @@ export function tokenSignIn(
 					if (scopes.includes(DECIDE) && decideOf(found.scopes).length === 0) {
 						throw new APIError("FORBIDDEN", {
 							message: `That token does not hold ${DECIDE}, so cannot give it.`,
+						});
+					}
+					// Nor the props editor by one that does not hold it (API.md §5.67).
+					if (scopes.includes(EDIT_PROPS) && editPropsOf(found.scopes).length === 0) {
+						throw new APIError("FORBIDDEN", {
+							message: `That token does not hold ${EDIT_PROPS}, so cannot give it.`,
 						});
 					}
 					// Nor any other scope by one without it, as the API issues no token more than its

@@ -163,6 +163,8 @@ import {
 	localFlags,
 	pageFactsOf,
 	pagesOf,
+	type EditSession,
+	editSessionOf,
 	type Previewed,
 	previewOf,
 	readConsentRule,
@@ -175,8 +177,17 @@ import {
 } from "./local.ts";
 import { type FormIo, type FormsOptions, formAsked, submitForm, variantKeysOf } from "./forms.ts";
 import {
+	EDITOR_SCRIPT,
+	editCookieOf,
+	editorHeaders,
+	editorScriptResponse,
+	editorScriptTag,
+	isEditSession,
+	withEditorScript,
+} from "./editor.ts";
+import {
 	exitPreview,
-	forgetPreviewCookie,
+	forgetCookieOf,
 	PREVIEW_FEED_WAIT_MS,
 	type PreviewAsked,
 	previewAsked,
@@ -3378,9 +3389,48 @@ async function checkPreview(
 	options: WorkerOptions,
 	bound: boolean,
 	now: number,
-): Promise<Previewed | "unchecked" | "invalid" | "expired"> {
+): Promise<Previewed | { edit: EditSession } | "unchecked" | "invalid" | "expired"> {
 	const feed = await previewFeed(options, bound);
-	return feed ? previewOf(feed, asked.token, now) : "unchecked";
+	if (!feed) return "unchecked";
+	// An editor's session (§5.67), by its token's prefix: checked as a preview link is.
+	if (isEditSession(asked.token)) {
+		const session = await editSessionOf(feed, asked.token, now);
+		return typeof session === "string" ? session : { edit: session };
+	}
+	return previewOf(feed, asked.token, now);
+}
+
+/**
+ * The editor's script (§5.67), asked at `<first-party path>/editor.js`:
+ * served to a request carrying an editor's session that checks, its origin
+ * the session's, and to nothing else (404, as if there were none).
+ * Undefined for any other path.
+ */
+async function editorScriptAsked(
+	request: Request,
+	given: WorkerOptions,
+	now: number,
+): Promise<Response | undefined> {
+	const url = new URL(request.url);
+	if (url.pathname !== `${firstPartyBase(given)}/${EDITOR_SCRIPT}`) return undefined;
+	const none = () =>
+		new Response("Not found", {
+			status: 404,
+			headers: { "content-type": "text/plain", "cache-control": "private, no-store" },
+		});
+	const token = editCookieOf(request);
+	if (request.method !== "GET" || !token || !given.host) return none();
+	let options = given;
+	let bound = false;
+	try {
+		bound = await boundTo(given);
+		options = { ...given, fetch: await deploymentFetch(given) };
+	} catch {
+		// the internet, then
+	}
+	const feed = await previewFeed(options, bound);
+	const session = feed ? await editSessionOf(feed, token, now) : "unchecked";
+	return typeof session === "string" ? none() : editorScriptResponse(session.origin);
 }
 
 /** The page's variants with a preview's laid over: its variant, or none where it is its control's. */
@@ -3505,6 +3555,9 @@ export async function handle(
 	// A slot's uploaded image (B5): the site's own, from the deployment once a location.
 	const image = await slotAsset(request, given).catch(() => undefined);
 	if (image) return image;
+	// The props editor's script (§5.67): to an editor's session alone.
+	const script = await editorScriptAsked(request, given, started).catch(() => undefined);
+	if (script) return script;
 	// A page's view, as its beacon reports it, where the site's server records them.
 	const reported = await pageviewBeacon(request, given, started).catch(() => undefined);
 	if (reported) return reported;
@@ -3538,6 +3591,8 @@ export async function handle(
 	// variant then shown whatever the visitor's own, and the page never the variant cache's.
 	let previewing: PreviewAsked | undefined;
 	let preview: Previewed | undefined;
+	// An editor's session (§5.67): the page in the app's frame, its variant shown as a preview's.
+	let editing: EditSession | undefined;
 	let previewDone: string | undefined;
 	try {
 		previewing = page && options.host ? previewAsked(request) : undefined;
@@ -3545,7 +3600,11 @@ export async function handle(
 		if (previewing) {
 			const checked = await checkPreview(previewing, options, bound, started);
 			if (typeof checked === "string") previewDone = checked;
-			else {
+			else if ("edit" in checked) {
+				editing = checked.edit;
+				preview = checked.edit.preview;
+				previewDone = "editing";
+			} else {
 				preview = checked;
 				previewDone = "shown";
 			}
@@ -3555,7 +3614,7 @@ export async function handle(
 				return openPreview(
 					request,
 					previewing.token,
-					preview ?? (previewDone === "unchecked" ? "unchecked" : undefined),
+					editing ?? preview ?? (previewDone === "unchecked" ? "unchecked" : undefined),
 					Date.now(),
 					options.serverTiming === false ? undefined : `plovent;desc="preview ${previewDone}"`,
 				);
@@ -3811,7 +3870,17 @@ export async function handle(
 		}
 		// A preview's page: its bar, its headers, and the cookie keeping it, set where a link opened
 		// it; a cookie that shows nothing any more is forgotten.
-		if (preview && isHtml(response)) {
+		if (editing && isHtml(response)) {
+			// The editor's frame (§5.67): framed by the app alone, its script in, no bar (the app
+			// says what is shown), the visitor's own page as a preview's is.
+			const nonce = scriptNonce(response) ?? options.nonce;
+			response = previewHeaders(
+				editorHeaders(
+					withEditorScript(response, editorScriptTag(firstPartyBase(options), nonce)),
+					editing.origin,
+				),
+			);
+		} else if (preview && isHtml(response)) {
 			response = previewHeaders(
 				withPreviewBar(
 					response,
@@ -3825,7 +3894,7 @@ export async function handle(
 			(previewDone === "invalid" || previewDone === "expired")
 		) {
 			response = new Response(response.body, response);
-			response.headers.append("set-cookie", forgetPreviewCookie(request.url));
+			response.headers.append("set-cookie", forgetCookieOf(previewing.token, request.url));
 		}
 		// The page's Markdown, made last from the page as it would be served (`markdown.ts`): an
 		// agent's request, counted as one, and never a page view. The HTML kept by its variants

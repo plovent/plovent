@@ -43,6 +43,10 @@ import {
 	type SqlQuestion,
 	listFormSubmissions,
 	listForms,
+	getSlotForm,
+	listSlotCatalogue,
+	listSlotDrafts,
+	listSlotRequests,
 } from "./api.ts";
 
 /** What the deployment has: read once a session, as it changes with a deploy. */
@@ -399,4 +403,36 @@ export const formSubmissions = (project: string, view: "inbox" | "spam") =>
 		queryKey: ["forms", project, "submissions", view],
 		queryFn: ({ signal }) => listFormSubmissions(project, view, signal),
 		staleTime: 60_000,
+	});
+
+/** The slot catalogue's slots and routes (API.md §5.52): what the props editor opens pages by. */
+export const slotCatalogue = (project: string) =>
+	queryOptions({
+		queryKey: ["slots", project, "catalogue"],
+		queryFn: ({ signal }) => listSlotCatalogue(project, signal),
+		staleTime: OBJECTS_STALE_MS,
+	});
+
+/** Each slot's draft, its checks and what waits on it (§5.67). */
+export const slotDrafts = (project: string) =>
+	queryOptions({
+		queryKey: ["slots", project, "drafts"],
+		queryFn: ({ signal }) => listSlotDrafts(project, signal),
+		staleTime: 15_000,
+	});
+
+/** A slot's props as a form, and its draft (§5.67): read again while its checks are pending. */
+export const slotForm = (project: string, key: string) =>
+	queryOptions({
+		queryKey: ["slots", project, "form", key],
+		queryFn: ({ signal }) => getSlotForm(project, key, signal),
+		staleTime: 5_000,
+	});
+
+/** The requests to the developer's agent (§5.67). */
+export const slotRequests = (project: string) =>
+	queryOptions({
+		queryKey: ["slots", project, "requests"],
+		queryFn: ({ signal }) => listSlotRequests(project, signal),
+		staleTime: 15_000,
 	});

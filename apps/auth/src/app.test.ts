@@ -132,6 +132,8 @@ describe("the app's page", () => {
 			expect(csp).toContain("script-src 'self'");
 			expect(csp).toContain("connect-src 'self'");
 			expect(csp).toContain("frame-ancestors 'none'");
+			// The props editor frames the project's site (§5.67): any https page, or this machine's.
+			expect(csp).toContain("frame-src https: http://localhost:* http://127.0.0.1:*");
 		}
 		// The Worker's own pages stay its own, and a file's name is no route.
 		expect(await (await go("/setup")).text()).not.toContain('<div id="app">');
@@ -577,7 +579,54 @@ describe("the app's changes", () => {
 			"full_access",
 			"insight:write",
 			"person:write",
+			// The props editor, which `admin` holds as everything does (§5.67).
+			"slot_draft:write",
 		]);
+	});
+
+	it("make the props editor's changes as a marketer, an image's longer body only where it is one", async () => {
+		const { go, user } = await signedIn(["marketer"], ["shop"]);
+		const opened = await go(
+			"/v0/slots/edit_sessions",
+			post({ url: "https://shop.example/", slot: "hero" }, same),
+		);
+		expect(opened.status).toBe(200);
+		const claims = await verified(((await opened.json()) as Echo).received.token);
+		expect(claims).toMatchObject({
+			sub: user.id,
+			purpose: "app_change",
+			scope: "slot_draft:write",
+		});
+		for (const [path, body] of [
+			["/v0/slots/hero/drafts", { props: { headline: "Hi" }, page: "https://shop.example/" }],
+			["/v0/slots/hero/drafts/submit", { note: "For the sale" }],
+			["/v0/slots/requests", { slot: "hero", note: "A price beside the button" }],
+		] as const) {
+			const sent = await go(path, post(body, same));
+			expect(sent.status, path).toBe(200);
+		}
+		// Nothing but the fields each takes.
+		expect(
+			(await go("/v0/slots/hero/drafts", post({ props: {}, launch: true }, same))).status,
+		).toBe(400);
+		// An image is longer than any other change, and still has its own limit.
+		const image = "A".repeat(200_000);
+		const put = await go(
+			"/v0/slots/drafts/assets",
+			post({ data: image, alt: "The team", source: "uploaded" }, same),
+		);
+		expect(put.status).toBe(200);
+		expect(
+			(await go("/v0/slots/hero/drafts", post({ props: { headline: image } }, same))).status,
+		).toBe(413);
+		expect(
+			(
+				await go(
+					"/v0/slots/drafts/assets",
+					post({ data: "A".repeat(3_000_000), alt: "x", source: "uploaded" }, same),
+				)
+			).status,
+		).toBe(413);
 	});
 
 	it("make, change and delete cohorts and a static one's people, each by its method, and erase a person", async () => {
@@ -832,6 +881,7 @@ describe("a cap that holds everything, in the app", () => {
 		"full_access",
 		"insight:write",
 		"person:write",
+		"slot_draft:write",
 	];
 	/** The three a cap was read as everything by, until 2026-11-12, beside a read and a write. */
 	const THREE = ["query:read", "feature_flag:write", "full_access", "token:write", "project:write"];
@@ -973,8 +1023,14 @@ describe("a cap that holds everything, in the app", () => {
 		// An editor's and the two, short of everything by destinations' write: no erasure, and no
 		// deciding as an approver, which only everything or the approver's own scope holds.
 		await store(user.id, BEFORE.replace(" hog_function:write", ""));
+		// Nor the props editor, which a cap stored with less holds only where it was given (§5.67).
 		expect(await changes(go)).toEqual(
-			EVERY_CHANGE.filter((scope) => scope !== "person:write" && scope !== "change_request:write"),
+			EVERY_CHANGE.filter(
+				(scope) =>
+					scope !== "person:write" &&
+					scope !== "change_request:write" &&
+					scope !== "slot_draft:write",
+			),
 		);
 		// A viewer's read and the three, as `/setup` stored them then: read as everything until
 		// 2026-11-12, and now as what was given.

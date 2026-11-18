@@ -79,6 +79,7 @@ export const SCOPES = [
 	"form:read",
 	"form:write",
 	"form_submission:read",
+	"slot_draft:write",
 ] as const;
 
 export type Scope = (typeof SCOPES)[number];
@@ -224,6 +225,8 @@ export const DESCRIPTIONS: Record<Scope, string> = {
 	"form:write": "Making, changing and turning off the site's forms",
 	"form_submission:read":
 		"What people wrote in the site's forms, exported, deleted and sent to destinations: names, emails and messages, never an agent's unless given by name",
+	"slot_draft:write":
+		"Editing a slot's props by hand in the props editor, a person's signed in to the app: drafts that a person approves before any visitor sees them, images for them, and requests to the developer's agent; never launching, and never an agent's",
 };
 
 /**
@@ -320,6 +323,8 @@ const BUILT: readonly Scope[] = [
 	"budget:write",
 	"release:write",
 	"form:write",
+	// A slot's props edited by hand, as drafts a person approves (§5.67).
+	"slot_draft:write",
 ];
 
 /**
@@ -409,6 +414,15 @@ export const PRESETS = {
 		"form:read",
 		"form:write",
 	],
+	/**
+	 * Changes a slot's props by hand in the props editor (§5.67), and reads
+	 * what the team built: the viewer's reads and `slot_draft:write`. Their
+	 * edits are drafts, launched only once a person who decides change
+	 * requests approves; they change no flag or experiment otherwise. For a
+	 * marketer with no access to the site's repository, by the emailed
+	 * sign-in link like anyone; limited.
+	 */
+	marketer: [...VIEWER, "slot_draft:write"],
 	/** An analyst who builds too: insights, dashboards, flags, experiments, surveys and the rest. */
 	editor: [...READS, ...BUILT],
 	/** Everything: `*`. */
@@ -493,6 +507,14 @@ export const CONVERSIONS = "conversion:write" satisfies Scope;
  */
 export const FORM_SUBMISSIONS = "form_submission:read" satisfies Scope;
 
+/**
+ * The scope the props editor's writes need (§5.67): a slot's props edited
+ * by hand, as drafts a person approves. A person's, signed in to the app:
+ * the routes refuse any other caller whatever it holds, and the `agent`
+ * template never holds it.
+ */
+export const SLOT_DRAFTS = "slot_draft:write" satisfies Scope;
+
 /** The template a credential was issued from, and whether the project's limits hold it. */
 export interface Access {
 	/** A preset's name; `custom` for scopes listed by hand, or several presets. */
@@ -530,6 +552,10 @@ export function accessOf(
 	// Nor sends the conversions its experiments are judged by (§5.61).
 	if (named.includes("agent") && (named.includes("conversions") || given.includes(CONVERSIONS))) {
 		return "`agent` is an agent's template, and conversions (`conversion:write`) are never an agent's: issue the server that sends them a credential of its own (`conversions`)";
+	}
+	// Nor edits a slot's props by hand, a person's (§5.67): an agent proposes a variant instead.
+	if (named.includes("agent") && (named.includes("marketer") || given.includes(SLOT_DRAFTS))) {
+		return "`agent` is an agent's template, and the props editor (`slot_draft:write`) is a person's: an agent proposes a variant with `propose_variant`";
 	}
 	// An agent never decides a change request (§5.45): an approver's credential is its own.
 	if (named.includes("agent") && (named.includes("approver") || given.includes(DECIDES))) {

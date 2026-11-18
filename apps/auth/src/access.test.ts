@@ -67,6 +67,8 @@ describe("what someone Access lets in may grant", () => {
 				"project:write",
 				// Deciding change requests: a person's, never an assistant's (§5.45).
 				"change_request:write",
+				// The props editor: a person's, never an assistant's (§5.67).
+				"slot_draft:write",
 				"*",
 			].join(" "),
 		);
@@ -78,6 +80,7 @@ describe("what someone Access lets in may grant", () => {
 		expect(groupScopes({ ACCESS_GROUP_SCOPES: '{"editors": "editor"}' }).get("editors")).toEqual([
 			...READ_SCOPES,
 			...OAUTH_WRITES.filter((scope) => scope !== "hog_function:write"),
+			"slot_draft:write",
 			"full_access",
 		]);
 	});
@@ -101,6 +104,7 @@ describe("what someone Access lets in may grant", () => {
 				"offline_access",
 				"token:write",
 				"project:write",
+				"slot_draft:write",
 			].join(" "),
 		);
 		expect(capOf(both)).toEqual(both.split(" "));

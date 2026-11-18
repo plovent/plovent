@@ -54,6 +54,12 @@ import {
 	sqlSlotChecks,
 } from "./slotchecks.ts";
 import {
+	memorySlotRequests,
+	type SlotRequestsAnswer,
+	type SlotRequestsOp,
+	sqlSlotRequests,
+} from "./slotrequests.ts";
+import {
 	type EvidenceAnswer,
 	type EvidenceOp,
 	memoryEvidence,
@@ -656,6 +662,11 @@ export interface FlagStore {
 	 * reused a few hours. Absent where a store keeps none.
 	 */
 	slotChecks?(asked: SlotChecksOp): Promise<SlotChecksAnswer>;
+	/**
+	 * The props editor's requests to the developer's agent (API.md §5.67,
+	 * `slotrequests.ts`). Absent where a store keeps none.
+	 */
+	slotRequests?(op: SlotRequestsOp): Promise<SlotRequestsAnswer>;
 	/**
 	 * An opportunity's evidence items (API.md §5.56, `evidencepacks.ts`): kept
 	 * by their id as computed, so a cited id is read again. Absent where a
@@ -2213,6 +2224,14 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 	async slotChecks(asked: SlotChecksOp): Promise<SlotChecksAnswer> {
 		this.slotCheckRows ??= sqlSlotChecks(this.sql());
 		return this.slotCheckRows(asked);
+	}
+
+	private slotRequestRows: ((op: SlotRequestsOp) => SlotRequestsAnswer) | null = null;
+
+	/** The props editor's requests to the developer's agent, in this object's SQLite (API.md §5.67). */
+	async slotRequests(op: SlotRequestsOp): Promise<SlotRequestsAnswer> {
+		this.slotRequestRows ??= sqlSlotRequests(this.sql());
+		return this.slotRequestRows(op);
 	}
 
 	private evidenceRows: ((op: EvidenceOp) => EvidenceAnswer) | null = null;
@@ -3989,6 +4008,8 @@ export function objectFlagStore(
 			(await stub().experiments(structuredClone(call) as never)) as never,
 		slotChecks: async (asked) =>
 			(await stub().slotChecks(structuredClone(asked))) as SlotChecksAnswer,
+		slotRequests: async (op) =>
+			(await stub().slotRequests(structuredClone(op))) as SlotRequestsAnswer,
 		evidence: async (op) => (await stub().evidence(structuredClone(op))) as EvidenceAnswer,
 		digests: async (op) => (await stub().digests(structuredClone(op))) as DigestAnswer,
 		variantTriage: async (op) => (await stub().variantTriage(structuredClone(op))) as TriageAnswer,
@@ -4163,6 +4184,12 @@ export class MemoryFlagStore implements FlagStore {
 
 	async slotChecks(asked: SlotChecksOp) {
 		return this.slotCheckRows(asked);
+	}
+
+	private readonly slotRequestRows = memorySlotRequests();
+
+	async slotRequests(op: SlotRequestsOp) {
+		return this.slotRequestRows(op);
 	}
 
 	private readonly evidenceRows = memoryEvidence();

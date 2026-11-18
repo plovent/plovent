@@ -52,12 +52,24 @@ export const ERASE: Scope = "person:write";
  */
 export const DECIDE: Scope = "change_request:write";
 
+/**
+ * Editing a slot's props by hand in the props editor (API.md §5.67): the
+ * `marketer` role's, and the editor's, a person's own, in the app only.
+ * Never named for an assistant: the consent page and every token OAuth
+ * issues leave it out, so an agent proposes variants instead.
+ */
+export const EDIT_PROPS: Scope = "slot_draft:write";
+
+/** The props editor a Plovent token's grants cover: `*`, or the scope by name. */
+export const editPropsOf = (grants: readonly string[]): Scope[] =>
+	grants.includes("*") || grants.includes(EDIT_PROPS) ? [EDIT_PROPS] : [];
+
 /** The person's own decisions a Plovent token's grants cover: `*`, or the scope by name. */
 export const decideOf = (grants: readonly string[]): Scope[] =>
 	grants.includes("*") || grants.includes(DECIDE) ? [DECIDE] : [];
 
 /** What a cap may hold: OAuth's, the app's own writes, deciding requests and, holding everything, erasure. */
-export const CAP_SCOPES: readonly string[] = [...SCOPES, ...APP_WRITES, DECIDE, ERASE];
+export const CAP_SCOPES: readonly string[] = [...SCOPES, ...APP_WRITES, DECIDE, EDIT_PROPS, ERASE];
 
 /**
  * What a cap that holds everything is stored with, among its scopes: `*`,
@@ -176,6 +188,7 @@ export function oauthScopes(names: readonly string[]): { scopes: string[]; unkno
 		(name) =>
 			name !== FULL &&
 			name !== DECIDE &&
+			name !== EDIT_PROPS &&
 			!(API_SCOPES as readonly string[]).includes(name) &&
 			!(APP_WRITES as readonly string[]).includes(name) &&
 			!Object.hasOwn(PRESETS, name),
@@ -187,6 +200,8 @@ export function oauthScopes(names: readonly string[]): { scopes: string[]; unkno
 			...coveredBy(expanded),
 			// Deciding change requests, where named or `approver` is (API.md §5.45).
 			...decideOf(expanded),
+			// The props editor, where named or `marketer` or `editor` is (API.md §5.67).
+			...editPropsOf(expanded),
 			...(givesFullAccess(names) ? [FULL] : []),
 			...appWritesOf(expanded),
 			...(expanded.includes("*") ? [EVERYTHING] : []),
@@ -196,4 +211,4 @@ export function oauthScopes(names: readonly string[]): { scopes: string[]; unkno
 }
 
 /** What a name that is neither scope nor preset is told: what there is. */
-export const NAMEABLE = `${API_SCOPES.join(", ")}, ${APP_WRITES.join(", ")}, ${DECIDE}, ${FULL}, or the presets ${PRESET_NAMES.join(", ")}`;
+export const NAMEABLE = `${API_SCOPES.join(", ")}, ${APP_WRITES.join(", ")}, ${DECIDE}, ${EDIT_PROPS}, ${FULL}, or the presets ${PRESET_NAMES.join(", ")}`;

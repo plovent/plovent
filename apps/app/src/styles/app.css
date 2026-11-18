@@ -85,6 +85,19 @@
 	grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
 }
 
+/* The props editor (API.md §5.67): the site's page beside the form on a wide screen, the page
+   tall enough to read a slot in its place. */
+@utility grid-cols-editor {
+	grid-template-columns: minmax(0, 1fr);
+	@media (width >= 64rem) {
+		grid-template-columns: minmax(0, 1fr) minmax(320px, 400px);
+	}
+}
+
+@utility site-frame-height {
+	height: 70dvh;
+}
+
 /*
  * A card whose newer answer is on its way: dimmed, not blanked, so the
  * screen never empties while a range or a project changes.

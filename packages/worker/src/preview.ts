@@ -11,6 +11,7 @@
  * variant cache, and reports no exposure.
  */
 
+import { editCookie, editCookieOf, forgetEditCookie, isEditSession } from "./editor.ts";
 import { PREVIEW_EXIT, PREVIEW_PARAMETER } from "./local.ts";
 
 export { PREVIEW_PARAMETER };
@@ -45,12 +46,16 @@ function previewCookieOf(request: Request): string | undefined {
 	return undefined;
 }
 
-/** What a page's request asks of a preview: its link's query first, then its cookie; undefined for neither. */
+/**
+ * What a page's request asks of a preview: its link's query first, then an
+ * editor's session's cookie (§5.67), then a preview's; undefined for none.
+ * Which a token is, a link's or an editor's session's, its prefix says.
+ */
 export function previewAsked(request: Request): PreviewAsked | undefined {
 	const linked = new URL(request.url).searchParams.get(PREVIEW_PARAMETER);
 	if (linked === PREVIEW_EXIT) return { exit: true };
 	if (linked) return { token: linked, from: "link" };
-	const kept = previewCookieOf(request);
+	const kept = editCookieOf(request) ?? previewCookieOf(request);
 	return kept ? { token: kept, from: "cookie" } : undefined;
 }
 
@@ -86,16 +91,20 @@ export function withoutPreview(url: string): URL {
  * follows at once, so the next page is the visitor's own.
  */
 export function exitPreview(request: Request): Response {
-	return new Response(null, {
-		status: 303,
-		headers: {
-			location: withoutPreview(request.url).href,
-			"set-cookie": forgetPreviewCookie(request.url),
-			"cache-control": "private, no-store",
-			"x-robots-tag": "noindex",
-		},
+	const headers = new Headers({
+		location: withoutPreview(request.url).href,
+		"cache-control": "private, no-store",
+		"x-robots-tag": "noindex",
 	});
+	headers.append("set-cookie", forgetPreviewCookie(request.url));
+	// An editor's session too, where the page is in the app's frame (§5.67).
+	if (editCookieOf(request) !== undefined) headers.append("set-cookie", forgetEditCookie());
+	return new Response(null, { status: 303, headers });
 }
+
+/** The cookie a token is kept in forgotten: an editor's session's, or a preview's. */
+export const forgetCookieOf = (token: string, url: string): string =>
+	isEditSession(token) ? forgetEditCookie() : forgetPreviewCookie(url);
 
 /**
  * A link's opening answered: its token kept in the cookie where it shows
@@ -122,14 +131,13 @@ export function openPreview(
 		"referrer-policy": "no-referrer",
 	});
 	if (kept) {
+		const until = kept === "unchecked" ? now + PREVIEW_COOKIE_SECONDS * 1000 : kept.expiresAt;
 		headers.append(
 			"set-cookie",
-			previewCookie(
-				token,
-				request.url,
-				kept === "unchecked" ? now + PREVIEW_COOKIE_SECONDS * 1000 : kept.expiresAt,
-				now,
-			),
+			// An editor's session is kept in the app's frame alone (`editor.ts`).
+			isEditSession(token)
+				? editCookie(token, until, now)
+				: previewCookie(token, request.url, until, now),
 		);
 	}
 	if (timing) headers.append("server-timing", timing);

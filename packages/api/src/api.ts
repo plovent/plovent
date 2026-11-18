@@ -537,6 +537,7 @@ import * as webhooks from "./webhooks.ts";
 import * as experimentsApi from "./savedexperiments.ts";
 import * as proposals from "./proposals.ts";
 import * as slotAssets from "./slotassets.ts";
+import * as slotEdits from "./slotedits.ts";
 import * as slotGates from "./slotgates.ts";
 import type { SlotRenders } from "./slotrenders.ts";
 import * as estimates from "./experimentestimate.ts";
@@ -828,6 +829,12 @@ export interface ApiOptions {
 	 * with its route alone.
 	 */
 	approvalPage?: (id: number, project: string) => string;
+	/**
+	 * The app's origin (§5.67): the one origin an editor's session lets frame
+	 * the site's page, the auth Worker's. Without it, the props editor opens
+	 * no session.
+	 */
+	editorOrigin?: string;
 	/**
 	 * Where a person watches a recording (§5.8): the auth Worker's player,
 	 * where the deployment has one (`recordingPageOf`). Without it,
@@ -1431,6 +1438,36 @@ type HandlerOf<O extends Operations> = O["needs"] extends readonly Scope[]
 			: Handler;
 
 /** Each operation's handler: one for every operation in the table, and no other. */
+/**
+ * A slot variant proposed (§5.52), its body read: an agent's at its own
+ * route, a person's edit through the props editor's (§5.67).
+ */
+async function proposeSlot(a: Asked, body: unknown): Promise<Response> {
+	return proposals.proposeVariant({
+		experiments: experimentsAsked(a),
+		key: a.id,
+		// Its image props each an image of the project's, the variant's `assets` filled from them (B5).
+		body: await slotAssets.withImageAssets(body, {
+			store: a.options.slotAssets,
+			flags: flagsOf(a),
+			project: projectOf(a.env),
+			key: a.id,
+		}),
+		settings: slotGates.slotCheckSettingsOf((await flagsOf(a).projectSettings()).slot_checks),
+		// The brand pack's lints are pure, so every deployment runs them (B4); the rest are its own.
+		// Each image's provenance is linted beside them (B5).
+		gates: {
+			lint: slotAssets.imageLints(brand.lintWithBrand, a.options.slotAssets, projectOf(a.env)),
+			...a.options.slotGates,
+		},
+		hosts: () =>
+			seoCheck.hostsOf(async (question) => ask(question, await prepared(a, question)), a.now()),
+		previewKey: a.options.previewKey,
+		// The gates that render run apart from the request, as a job (§5.52).
+		renders: a.options.slotRenders,
+	});
+}
+
 const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	project: async (a) => json(await project(a)),
 	openapi: () => json(openApi()),
@@ -1779,30 +1816,96 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		handle: (a) => agentWrites.revertActivity(writesAsked(a)),
 	}),
 	// A slot variant proposed: its draft written, as an experiment's is, and gated (§5.52).
-	proposeSlotVariant: async (a) =>
-		proposals.proposeVariant({
-			experiments: experimentsAsked(a),
+	proposeSlotVariant: async (a) => proposeSlot(a, await readBody(a.request)),
+	// The props editor (§5.67): a person's session on the site's page, the slot's props as a form,
+	// their edits saved through a proposal's path and asked of a person to launch, and the queue of
+	// requests to the developer's agent.
+	openSlotEditSession: async (a) =>
+		slotEdits.openEditSession({
+			store: flagsOf(a),
+			project: projectOf(a.env),
+			caller: a.caller,
+			via: a.options.via,
+			body: await readBody(a.request),
+			now: a.now(),
+			editorOrigin: a.options.editorOrigin,
+			previewKey: a.options.previewKey,
+		}),
+	slotForm: (a) =>
+		slotEdits.slotForm({
+			store: flagsOf(a),
 			key: a.id,
-			// Its image props each an image of the project's, the variant's `assets` filled from them (B5).
-			body: await slotAssets.withImageAssets(await readBody(a.request), {
-				store: a.options.slotAssets,
-				flags: flagsOf(a),
-				project: projectOf(a.env),
-				key: a.id,
-			}),
-			settings: slotGates.slotCheckSettingsOf((await flagsOf(a).projectSettings()).slot_checks),
-			// The brand pack's lints are pure, so every deployment runs them (B4); the rest are its own.
-			// Each image's provenance is linted beside them (B5).
-			gates: {
-				lint: slotAssets.imageLints(brand.lintWithBrand, a.options.slotAssets, projectOf(a.env)),
-				...a.options.slotGates,
-			},
+			now: a.now(),
+			project: projectOf(a.env),
+			page: a.options.approvalPage,
+			editor: a.options.editorOrigin !== undefined && a.options.previewKey !== undefined,
+		}),
+	listSlotDrafts: (a) =>
+		slotEdits.listDrafts({
+			store: flagsOf(a),
+			now: a.now(),
+			project: projectOf(a.env),
+			page: a.options.approvalPage,
 			hosts: () =>
 				seoCheck.hostsOf(async (question) => ask(question, await prepared(a, question)), a.now()),
-			previewKey: a.options.previewKey,
-			// The gates that render run apart from the request, as a job (§5.52).
-			renders: a.options.slotRenders,
 		}),
+	saveSlotDraft: async (a) =>
+		slotEdits.saveDraft({
+			store: flagsOf(a),
+			caller: a.caller,
+			via: a.options.via,
+			key: a.id,
+			body: await readBody(a.request),
+			propose: (body) => proposeSlot(a, body),
+		}),
+	submitSlotDraft: async (a) =>
+		slotEdits.submitDraft({
+			store: flagsOf(a),
+			caller: a.caller,
+			via: a.options.via,
+			key: a.id,
+			body: await readBodyOrNothing(a.request),
+			now: a.now,
+			origin: a.url.origin,
+			escalation: {
+				killed: a.env.AGENT_WRITES?.trim().toLowerCase() === "off",
+				project: projectOf(a.env),
+				...(a.options.approvalPage ? { page: a.options.approvalPage } : {}),
+				...(a.options.internalEvents ? { notify: notifyOf(a) } : {}),
+				previewKey: a.options.previewKey,
+				hosts: () =>
+					seoCheck.hostsOf(async (question) => ask(question, await prepared(a, question)), a.now()),
+			},
+		}),
+	putSlotDraftAsset: async (a) => {
+		slotEdits.personOf(a.caller, a.options.via);
+		return slotAssets.putAsset({
+			store: a.options.slotAssets,
+			project: projectOf(a.env),
+			token: a.env.PROJECT_TOKEN ?? null,
+			body: await readBody(a.request, slotAssets.ASSET_BODY_BYTES),
+			by: a.caller.id,
+			now: a.now(),
+		});
+	},
+	askSlotAgent: async (a) =>
+		slotEdits.askAgent({
+			store: flagsOf(a),
+			caller: a.caller,
+			via: a.options.via,
+			body: await readBody(a.request),
+			now: a.now(),
+		}),
+	listSlotRequests: (a) => slotEdits.listRequests({ store: flagsOf(a), url: a.url, now: a.now() }),
+	actOnSlotRequest: async (a) =>
+		slotEdits.actOnRequest({
+			store: flagsOf(a),
+			caller: a.caller,
+			id: a.id,
+			body: await readBody(a.request),
+			now: a.now(),
+		}),
+
 	// A screenshot a slot variant's gates kept, the project's own, on the deployment's origin (§5.52).
 	slotScreenshot: (a) => proposals.screenshotAnswer(projectOf(a.env), a.id, a.options.slotGates),
 	// Variant triage before traffic: a panel planned, its votes taken, a ranking and the predictor read (§5.57).

@@ -880,6 +880,44 @@ export const OPERATIONS = [
 		path: "/v0/web_experiments/{id}/end",
 		needs: "experiment:write",
 	},
+	// The props editor (§5.67): a person's session on the site's page, their edits saved as the slot's
+	// draft through a proposal's path and asked of a person to launch, their images, and their
+	// requests to the developer's agent, which an agent claims as an experiment's write. Before
+	// `/v0/slots/{key}`, which `drafts` and `requests` are not.
+	{
+		id: "openSlotEditSession",
+		method: "POST",
+		path: "/v0/slots/edit_sessions",
+		needs: "slot_draft:write",
+	},
+	{ id: "listSlotDrafts", method: "GET", path: "/v0/slots/drafts", needs: "experiment:read" },
+	{
+		id: "putSlotDraftAsset",
+		method: "POST",
+		path: "/v0/slots/drafts/assets",
+		needs: "slot_draft:write",
+	},
+	{ id: "listSlotRequests", method: "GET", path: "/v0/slots/requests", needs: "experiment:read" },
+	{ id: "askSlotAgent", method: "POST", path: "/v0/slots/requests", needs: "slot_draft:write" },
+	{
+		id: "actOnSlotRequest",
+		method: "POST",
+		path: "/v0/slots/requests/{id}",
+		needs: "experiment:write",
+	},
+	{ id: "slotForm", method: "GET", path: "/v0/slots/{key}/form", needs: "experiment:read" },
+	{
+		id: "saveSlotDraft",
+		method: "POST",
+		path: "/v0/slots/{key}/drafts",
+		needs: "slot_draft:write",
+	},
+	{
+		id: "submitSlotDraft",
+		method: "POST",
+		path: "/v0/slots/{key}/drafts/submit",
+		needs: "slot_draft:write",
+	},
 	// A slot variant proposed (§5.52): an experiment's write, its draft's, gated; and the screenshots
 	// its gates keep, read as the experiment is.
 	{

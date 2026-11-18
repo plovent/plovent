@@ -57,7 +57,7 @@ export function previewableVariants(flag: StoredFlag): Map<string, number> {
 const LOCAL_HOSTS = /^(?:localhost|127\.0\.0\.1|\[::1\])$|\.localhost$/u;
 
 /** The page a link opens: a whole `https:` URL, or `http:` on this machine; no credentials in it. */
-function pageOf(text: string): URL {
+export function pageOf(text: string): URL {
 	let url: URL;
 	try {
 		url = new URL(text);

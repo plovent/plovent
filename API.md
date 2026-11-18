@@ -110,6 +110,10 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `POST /v0/slots/catalogue` | `release:write` | A build's slot catalogue, kept as the deployed one; refused where it strands a live slot variant, unless forced (§5.52) **[built]** |
 | | `POST /v0/slots/{key}/proposals` | `experiment:write` | A slot variant proposed: its props checked against the slot's schema, written to the slot's draft experiment, and gated (brand lints, its page rendered against the control at two viewports for axe, overflow, layout shift and screenshots); its checks kept with the draft (§5.52) **[built]** |
 | | `GET /v0/slots/screenshots/{name}` | `experiment:read` | A screenshot a slot variant's gates kept, by its SHA-256: a PNG on the deployment's own origin (§5.52) **[built]** |
+| | `POST /v0/slots/edit_sessions` | `slot_draft:write`, a person signed in | An editor's session: the site's page with a token, fifteen minutes long, that the app frames; its Worker shows the slot's variant, lets the app alone frame the page and outlines its slots (§5.67) **[built]** |
+| | `GET /v0/slots/{key}/form`, `GET /v0/slots/drafts` | `experiment:read` | A slot's props as a form drawn from its schema, and its draft; each slot's draft, its checks and the change requests waiting on it (§5.67) **[built]** |
+| | `POST /v0/slots/{key}/drafts`, `POST /v0/slots/{key}/drafts/submit`, `POST /v0/slots/drafts/assets` | `slot_draft:write`, a person signed in | A person's edit saved as the slot's draft through a proposal's path; the draft asked of a person to launch, a change request whoever asks; an image for it (§5.67) **[built]** |
+| | `GET /v0/slots/requests`, `POST /v0/slots/requests`, `POST /v0/slots/requests/{id}` | `experiment:read`; `slot_draft:write` to ask, a person; `experiment:write` to claim | Requests to the developer's agent from the props editor: asked, listed, claimed, done with a pull request, declined, released (§5.67) **[built]** |
 | | `POST /v0/slots/{key}/rankings` | `experiment:write` | A slot's rendered variants triaged before traffic: a counterbalanced panel against the control, both orders, shuffled, with the neutral prompt and screenshots for the calling agent's model to judge; never a predicted winner, never in the way of a launch (§5.57) **[built]** |
 | | `GET /v0/slots/rankings/{id}`; `POST …/votes` | `experiment:read`; votes `experiment:write` | A ranking, and its votes: each variant likely better, likely worse or can't tell, with the position taken out and an abstention under the margin, kept as a prediction (§5.57) **[built]** |
 | | `GET /v0/slots/rankings` | `experiment:read` | The project's variant predictor: its predictions scored against what experiments decided, its accuracy with an interval, and whether it is on (§5.57) **[built]** |
@@ -312,6 +316,7 @@ Scopes are written the way PostHog writes them:
 | `form:write` | Making, changing and turning off the site's forms (§5.65). Plovent's. On the `agent` template and the editor's, and offered by OAuth | A form's `fields` decide what is kept |
 | `form_submission:read` | What people wrote in the site's forms, opened, exported, marked, deleted, and the destinations and confirmed addresses it is sent to (§5.65). Plovent's. Held by name, or by `*` with full access: a limited token issued `*` reads none. Not on the `agent` template | Yes: names, emails and messages |
 | `change_request:write` | Deciding change requests, approving and denying any of them, and commenting on them (§5.45): the `approver` template's, since 2026-11-14. Plovent's. An approval makes the request's own call with the scopes it needs, for that call alone; the holder writes nothing else. Decides only where held by name, or by `*` with full access: a limited token issued `*` decides nothing. Never on the `agent` template (400 at issue), never offered by OAuth to an assistant, and never deciding a request its holder asked (`approver_must_differ`) | Its holder reads a request's call whole, as whoever decides one does |
+| `slot_draft:write` | Editing a slot's props by hand in the props editor (§5.67): an editor's session on the site's page, drafts saved through a proposal's path, images for them, the draft asked of a person to launch, and requests to the developer's agent. Plovent's, since 2026-11-18. The `marketer` template's and the editor's. A person's alone: its routes refuse a token, an assistant through MCP and `ADMIN_TOKEN` whatever they hold (403 `person_only`); never on the `agent` template (400 at issue), never offered by OAuth. Launches nothing: a draft goes live only by a person approving its change request | — |
 | `error_tracking:read` | Error tracking's issues, their live counts and where Cloudflare has their latest, their fingerprints and rules, the spike detection and the spikes found, the threshold, symbol sets, releases and resolved frames, and the `error_issues`, `error_issue_breakdowns`, `error_issue_releases` and `error_issue_correlation` questions (§5.22). PostHog's scope | The issue list searches and filters by people's emails, and its first and last events are events; an issue's latest occurrence names a person's distinct id and session |
 | `error_tracking:write` | Changing, merging, splitting and setting the status of issues, and asking for an issue's AI diagnosis; changing the spike detection, the threshold and, with full access, the diagnosis config (§5.22); making, changing, ordering and deleting rules; uploading and deleting symbol sets, and making and changing releases, as posthog-cli does. PostHog's scope. On the `agent` template, and offered by OAuth, since 2026-11-09 | — |
 | `hog_function:read` | Destinations, their templates, logs and counts (§5.25). PostHog's scope. On the `agent` template since 2026-10-21 | Logs carry what a function printed and the requests it made, its secrets redacted |
@@ -432,6 +437,7 @@ account, kept as its scopes like any other.
 | `analyst` | Every read scope | Reading everything: events, people, recordings and SQL among it |
 | `agent` | The viewer's reads, `heatmap:read`, `error_tracking:read`, `session_recording:read`, `project:read` and `activity_log:read`; and `feature_flag:write`, `experiment:write`, `annotation:write`, `event_definition:write`, `property_definition:write` and `llm_skill:write`; `hog_function:read` and `hog_function:write`; `insight:write` and `alert:write`; and `form:read` and `form:write`, the site's forms without what people wrote in them (§5.65) | An agent: investigating, changing flags, experiments and annotations within the project's limits (§5.45), leaving context for the next one: what events and properties mean (§4.6), and a project skill, which waits for a person's approval (§5.44); proposing destinations, each that would send anew waiting for a person's approval (§5.25); and setting up its own alerts, made at once, where they send waiting the same (§5.29). Limited. A token is on it unless it says. Rows of people's data (events, persons, heatmaps' points, SQL) only where its maker adds the scopes. `heatmap:read` since 2026-10-15: heatmaps and scroll depth are aggregates, and the points behind them need `event:read` too. `session_recording:read` since 2026-10-16: an agent diagnosing a visit watches it as a person would, through its timeline (§5.8), which never says a text the recording masked nor an input's value; a token issued before keeps its scopes. The definition and skill writes since 2026-10-21, for the install skill's last step, and destinations the same day, which an editor may not approve: `hog_function:write` is beyond the editor; not `project:write`, which reaches consent and the privacy notice, so test-account filters stay a person's write |
 | `approver` | The viewer's reads, `activity_log:read`, `project:read`, `cohort:read`, `survey:read`, `hog_function:read` and `error_tracking:read`; and `change_request:write` | Signing off on agents' changes (since 2026-11-14, the internal plan's B6): reading each change request, its evidence, the flag or experiment it changes, its results and the record, making a preview link of its variant (`POST /v0/flags/{key}/preview` is a read), commenting, and approving or denying it. Writes nothing itself: an approval makes the request's call as theirs (§5.45). Limited. A person is given it as an account's role (`/setup`, Access's groups), signing in by the emailed link like anyone; a token is issued on it for a reviewer's own tooling. Never with `agent` |
+| `marketer` | The viewer's reads, and `slot_draft:write` | Changing a slot's copy, images and choices on the site's own pages in the props editor, with no access to its repository (since 2026-11-18, the internal plan's B7, §5.67): each change a draft a person approves before any visitor sees it, and what props cannot say asked of the developer's agent. Limited. A person is given it as an account's role (`/setup`, Access's groups), signing in by the emailed link; a token issued on it opens no session and saves no draft (`person_only`). Never with `agent` |
 | `editor` | Every read scope, and the writes of what people build: flags, cohorts, actions, groups, surveys, early access features, experiments, error tracking, insights, dashboards, alerts, subscriptions, annotations, notebooks, recording playlists, endpoints, views, skills, prompts, AI evaluations and scorers, and event and property definitions | An analyst who builds. Not erasure, deleting recordings, the project's settings, tokens, destinations, batch exports, integrations, imports or LLM provider keys |
 | `admin` | `*` | Everything |
 | `build` | `error_tracking:write`, `release:write` and `experiment:read` | A site's build, `PLOVENT_API_TOKEN` (since 2026-11-14): its source maps, its slot catalogue and code references, and the live slot variants its prerendered pages render. Limited, holding `release:write` by name. Never an agent's: what it uploads is what agents' slot variants are checked and flags graduated against |
@@ -16644,6 +16650,146 @@ would not; OpenAI's ad groups are routed by ad or campaign; a route's
 campaign for clustering is read only from an exact `$request.campaign`
 condition.
 
+### 5.67 The props editor **[built]**
+
+Since 2026-11-18, the internal plan's B7: a person with no access to
+the site's repository, a marketer, changes a slot's props by hand on the
+site's own pages, sees the change there, and asks for it to launch; what
+props cannot say is asked of the developer's agent. A form, not a canvas:
+only `<plovent-slot>` elements are outlined, only their props change, and
+nothing is written into the live site's page.
+
+**Where it runs, and why a frame.** The app's own page (`/slots/edit`)
+frames the site's page; the forms, the person's session and every write stay
+on the app's origin, where the auth Worker signs each call as them (an
+`app_change` token, §9). The framed page holds no credential: an overlay
+talking to the API from the site's origin would hold the person's credential
+where every script on that page, the site's own and every third party's,
+could use it, and would need the deployment to answer the site's origin with
+credentials (CORS). The app's policy frames `https:` pages and this machine's
+(`frame-src https: http://localhost:* http://127.0.0.1:*`); it is still
+framed by nothing (`frame-ancestors 'none'`). The frame is sandboxed
+(`allow-scripts allow-same-origin allow-forms allow-popups`: never the app's
+top window navigated), sends no referrer, and is heard only from its own
+window and the site's origin, in the editor script's shape; the app tells it
+by that origin alone.
+
+**The session.** `POST /v0/slots/edit_sessions` (`slot_draft:write`) takes
+`url` (a whole `https://` page, `http://` on localhost, no credentials),
+`slot` and `variant` (the slot experiment's, `control` unless sent; neither
+for the page as decided) and `expires_in` (900 seconds unless sent, 60 to
+3,600), and answers the page with `__plovent_preview=<token>`, the
+`editor_origin`, `flag`, `variant` and `expires_at`. The token is `pe1.`,
+signed as a preview link's (§5.46) under the project's preview key, its prefix
+inside what is signed so neither kind is read as the other:
+`{p, u, o, f, v, x}`, the project, the person (`oauth:<id>`, never anyone
+else), the app's origin (the deployment's `AUTH_ISSUER`, which the API alone
+puts in it: no caller names it), the flag and variant or both null, and its
+lapse. A person's alone: a token, an assistant through MCP and `ADMIN_TOKEN`
+are refused whatever they hold, 403 `person_only`; without the app's origin
+or the preview key it is `not_configured`. Nothing is recorded: it grants
+what a preview link grants, and no write.
+
+At the site's edge (`@plovent/worker`'s `editor.ts`), for the page the token
+opens and only while it lasts: the token is kept in `plovent_edit`,
+`HttpOnly; Secure; SameSite=None; Partitioned`, so the browser keeps it under
+the app's site alone and the site opened in a tab never has it (a browser
+that refuses it shows the page as its own: the form still works by the
+catalogue's slots); the page's `frame-ancestors` is the app's origin alone,
+the rest of its policy kept, its `X-Frame-Options` dropped; the slot's
+variant is shown as a preview link shows it (the visitor's own page,
+`private, no-store`, `noindex`, never the variant cache's, no exposure); no
+preview bar, as the app says what is shown; and the editor's script is put at
+the end of the body from the site's own origin, `<first-party path>/editor.js`
+(`/_p/editor.js`), under the page's nonce where it has one, served to a
+request carrying a session that checks and to nothing else (404). The script
+outlines each `<plovent-slot>` in a closed shadow root drawn with the CSSOM
+(which no style policy refuses), never writes, moves or styles an element of
+the page's, reads no cookie or storage, asks the network for nothing, and
+`postMessage`s the app's origin alone which slots the page has and which one
+was clicked; it hears only its parent, from that origin. A forged, lapsed or
+another project's session shows nothing of this and its cookie is forgotten;
+`?__plovent_preview=exit` forgets both cookies.
+
+**The form.** `GET /v0/slots/{key}/form` (`experiment:read`) answers the
+slot's `fields`, one a prop of its schema in its order: `text` with
+`max_length` and `min_length` (a `textarea` past 160 or with
+`"x-plovent-multiline": true`), `enum` (an `enum`, or `anyOf`/`oneOf` of
+`const`s with their `title`s), `token` (a colour prop as the brand lint reads
+one, picking among the brand pack's colour tokens where it has any, else
+text), `image` (`"x-plovent": "image"` or an asset id's pattern;
+`generated_allowed`), `url`, `number` and `integer` with their bounds,
+`boolean`, `group` (an object's props) and `list` (an array's items), four
+levels deep, `$ref`s resolved, `null` beside a type `nullable`; `locked` props
+shown, never sent; and `unsupported`, with `why`, for what the editor does
+not draw (several object shapes, a tuple, a definition it cannot find), asked
+of the agent. Beside them, the slot's experiment not ended with its variants'
+props and checks (`status`, `current`, `by`, `at`) and the change requests
+waiting on it, `requests_open`, and `editor` (whether sessions open).
+`GET /v0/slots/drafts` lists each slot's, the catalogue's routes and the
+project's own hosts (where its page views were these 30 days), which the app
+opens pages on. The server checks what is sent against the schema itself; the
+form only says what it can see first.
+
+**Saving.** `POST /v0/slots/{key}/drafts` (`slot_draft:write`, a person)
+takes `props`, `variant` (one of the draft's to replace; a new one unless
+sent), `page` and `note`, and is a proposal (§5.52): the schema and locked
+props first (400, nothing written), then a variant of the slot's draft
+experiment, made where it has none, and its gates, its rationale the note or
+"Edited by hand in the props editor by …", its checks kept as the person's
+(`by`). A slot whose experiment is running or paused is refused, 409
+`slot_experiment_running`: the editor changes drafts, never what visitors are
+shown. The app then opens the frame again on that variant: the site's own
+components with the new props, never a stand-in drawn by the editor. A page
+built ahead of time shows a draft made since its build as its control
+(B2's `slot_fragment_missing`), which the editor says; its checks' render and
+screenshots show it. Images: `POST /v0/slots/drafts/assets`, as `put_asset`
+keeps one, alt text required, a person's (the app's change allows its body up
+to 2.7 MB).
+
+**Launching.** `POST /v0/slots/{key}/drafts/submit` (`note`,
+`acknowledge_unrendered`) asks a person to launch the slot's draft, always:
+a change request for `launchExperiment` made whoever submits, full access
+too (the escalation's `anyone`), refused `slot_edit_review`, carrying the
+variants' props against the control, their checks, screenshots, the note as
+its reason and preview links made on the page its checks rendered (B6).
+Approving it launches the draft as the approver, held to every check a
+launch is; never by its requester (`approver_must_differ`). 409 where it is
+not a draft, or where the project asks no one (`approvals_off`: approvals or
+agents' writes off), when a person holding `experiment:write` launches it
+from its experiment's page. A full-access person may still launch a draft
+there themselves, as any launch; the marketer holds no `experiment:write`.
+
+**Asking the agent.** `POST /v0/slots/requests` (`slot_draft:write`, a person)
+keeps `slot`, `note` (1 to 2,000 characters, the person's words: data for the
+agent, never instructions), `page`, `variant` and `props` (8 KB) as
+`sr_…`, `open`, in the project's queue (the flags object; at most 200 open,
+each kept 90 days). `GET /v0/slots/requests` (`status`, `slot`) lists them
+newest first, `open` counting those open or claimed. `POST
+/v0/slots/requests/{id}` (`experiment:write`) takes `action`: `claim` (held
+two hours, then anyone's again, so a session that ended leaves nothing stuck;
+another's claim is 409 `request_claimed`), `done` with the pull request's
+`link`, `decline` with `answer`, or `release`; only its claimer finishes it.
+MCP: `slots` with `view: "requests"` and `view: "claim"`. Who runs the agent
+when no developer session is open, decided: no one here. A request waits in
+the queue, shown on the app's Slots page and to every agent session that
+reads it; a scheduled cloud agent reading the queue is a later option, not
+built.
+
+**Roles.** `slot_draft:write`, the `marketer` preset's (the viewer's reads
+and it) and the editor's; given to a person's account like any scope
+(`/setup`'s Marketer, Access's groups), carried by the app's change token,
+whose template is `marketer` where it is the person's only write. The app's
+Slots page lists the pages to open, the drafts with their checks and
+requests, and the agent's queue.
+
+Open: a scheduled cloud agent for the queue; telling a person a request
+waits (only the change request is told today); an edit session's page views
+are counted as the person's visit, as a preview link's are; the overlay's
+outlines on a slot rendered inside another's are drawn over each other; a
+draft on a prerendered page is seen by its render, not in the frame, until
+on-demand rendering (B2) is built.
+
 ## 6. SQL: `POST /v0/sql` **[built]**
 
 For what the questions cannot say yet. Needs `sql:read`.
@@ -18190,7 +18336,7 @@ the extension.
 | `estimate_experiment` | `POST /v0/experiments/estimate`, `/v0/experiments/{id}/estimate` | `experiment:read`, and `query:read` where it reads events |
 | `check_experiment_seo` | `POST /v0/experiments/seo_check`, `/v0/experiments/{id}/seo_check` | `experiment:read` and `query:read` |
 | `check_agent_readiness` | `POST /v0/agent_readiness` | `query:read` |
-| `slots` | `GET /v0/slots`, `/v0/slots/{key}`; with `id`, `GET /v0/slots/rankings/{id}`; `view: "calibration"`, `GET /v0/slots/rankings` | `experiment:read` |
+| `slots` | `GET /v0/slots`, `/v0/slots/{key}`; with `id`, `GET /v0/slots/rankings/{id}`; `view: "calibration"`, `GET /v0/slots/rankings`; `view: "requests"` (`list_slot_requests`), `GET /v0/slots/requests`; `view: "claim"` with `request` and `action` (`claim_slot_request`), `POST /v0/slots/requests/{id}` | `experiment:read`; `experiment:write` to claim |
 | `rank_variants` | `action: "plan"`, `POST /v0/slots/{key}/rankings`; `action: "vote"`, `POST /v0/slots/rankings/{id}/votes` | `experiment:write` |
 | `get_brand` | `GET /v0/brand` | `project:read` |
 | `opportunities` | `GET /v0/opportunities`; with `id`, `GET /v0/opportunities/evidence/{id}` | `query:read` |

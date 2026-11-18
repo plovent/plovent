@@ -36,6 +36,7 @@ import {
 	PREVIEW_PARAMETER,
 	pagePath,
 	type RequestPlace,
+	readEditSession,
 	readLocalFeed,
 	readPreview,
 	requestPropertiesOf,
@@ -411,6 +412,14 @@ export async function previewOf(
 	const grant = await readPreview(key, feed.project, token, now);
 	if (grant === "expired") return "expired";
 	if (typeof grant === "string") return "invalid";
+	return shownOf(feed, grant);
+}
+
+/** A flag's variant as a preview shows it: its record, reason `preview`; `invalid` where the feed's flag gives none. */
+function shownOf(
+	feed: LocalFeed,
+	grant: { readonly flag: string; readonly variant: string; readonly expiresAt: number },
+): Previewed | "invalid" {
 	const flag = feed.flags.find((candidate) => candidate.key === grant.flag && !candidate.deleted);
 	if (!flag) return "invalid";
 	for (const [index, rule] of flag.filters.rules.entries()) {
@@ -450,4 +459,41 @@ export async function previewOf(
 		};
 	}
 	return "invalid";
+}
+
+/** An editor's session, as the page is shown in the app's frame (§5.67). */
+export interface EditSession {
+	/** The person it was made for: `oauth:<id>`. */
+	readonly person: string;
+	/** The one origin that may frame the page: the app's. */
+	readonly origin: string;
+	readonly expiresAt: number;
+	/** The slot experiment's variant it shows; none for the page as decided. */
+	readonly preview?: Previewed | undefined;
+}
+
+/**
+ * What an editor's session token grants (`@plovent/flags`' `preview.ts`),
+ * checked with the project's preview key as a preview link's is; its
+ * variant shown as a preview's, where it names one the feed's flag has,
+ * else none is shown (`invalid`). Why not, as `previewOf` says it.
+ */
+export async function editSessionOf(
+	feed: LocalFeed,
+	token: string,
+	now: number,
+): Promise<EditSession | "unchecked" | "invalid" | "expired"> {
+	const key = decodePreviewKey(feed.previewKey);
+	if (!key) return "unchecked";
+	const grant = await readEditSession(key, feed.project, token, now);
+	if (grant === "expired") return "expired";
+	if (typeof grant === "string") return "invalid";
+	const session = { person: grant.person, origin: grant.origin, expiresAt: grant.expiresAt };
+	if (grant.flag === null || grant.variant === null) return session;
+	const shown = shownOf(feed, {
+		flag: grant.flag,
+		variant: grant.variant,
+		expiresAt: grant.expiresAt,
+	});
+	return shown === "invalid" ? "invalid" : { ...session, preview: shown };
 }

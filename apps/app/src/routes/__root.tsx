@@ -19,6 +19,7 @@ import {
 	SquaresFourIcon,
 	TrendUpIcon,
 	SealCheckIcon,
+	PencilSimpleIcon,
 } from "@phosphor-icons/react";
 import type { QueryClient } from "@tanstack/react-query";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
@@ -50,6 +51,7 @@ const SCREENS = [
 	{ href: "/flags", label: "Flags", key: "f" },
 	{ href: "/experiments", label: "Experiments", key: "x" },
 	{ href: "/forms", label: "Forms", key: "m" },
+	{ href: "/slots", label: "Slots", key: "v" },
 	{ href: "/usage", label: "Usage", key: "u" },
 	{ href: "/install", label: "Install", key: "i" },
 	{ href: "/people", label: "People", key: "p" },
@@ -132,6 +134,7 @@ function Root() {
 					icon: EnvelopeSimpleIcon,
 					active: pathname === "/forms",
 				},
+				{ href: "/slots", label: "Slots", icon: PencilSimpleIcon, active: under("/slots") },
 				{ href: "/usage", label: "Usage", icon: GaugeIcon, active: pathname === "/usage" },
 				{ href: "/install", label: "Install", icon: PlugIcon, active: pathname === "/install" },
 				{ href: "/people", label: "People", icon: UsersIcon, active: under("/people") },

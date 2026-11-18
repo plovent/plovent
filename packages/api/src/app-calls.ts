@@ -27,6 +27,8 @@ export interface AppCall {
 /** A change, and the fields its JSON body may name: no others. */
 export interface AppChange extends AppCall {
 	fields: readonly string[];
+	/** Its body's length at most, where it is longer than a change's 64 KiB: an image's. */
+	maxBody?: number;
 }
 
 const ISSUE = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
@@ -36,6 +38,10 @@ const FLAG = "(?!local(?:/|$))[A-Za-z0-9_-]+";
 const PERSON = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 /** A cohort's id. */
 const COHORT = "[1-9][0-9]{0,15}";
+/** A slot's key, as a catalogue holds one (`@plovent/flags`' `SLOT_KEY`). */
+const SLOT = "[A-Za-z0-9][A-Za-z0-9_.-]{0,99}";
+/** An image's base64 body at most (`slotassets.ts`' `ASSET_BODY_BYTES`: 2 MiB as base64, and room). */
+export const SLOT_ASSET_BODY = Math.ceil((2 * 1024 * 1024) / 3) * 4 + 16 * 1024;
 /** An insight or a dashboard by its id, or an insight by its 8-character short id. */
 const LIBRARY_ID = "[A-Za-z0-9]{1,20}";
 
@@ -78,6 +84,10 @@ export const APP_READS: readonly AppCall[] = [
 	{ method: "GET", path: /^\/principals$/ },
 	// The site's forms and, for a role that reads it, what people wrote in them (§5.65).
 	{ method: "GET", path: /^\/forms(\/submissions)?$/ },
+	// The props editor (§5.67): the catalogue's slots and routes, the drafts, a slot's props as a
+	// form, and the requests to the developer's agent.
+	{ method: "GET", path: /^\/slots(\/drafts|\/requests)?$/ },
+	{ method: "GET", path: new RegExp(`^/slots/${SLOT}/form$`) },
 ];
 
 /**
@@ -305,6 +315,35 @@ export const APP_CHANGES: readonly AppChange[] = [
 		method: "POST",
 		path: new RegExp(`^/dashboards/${LIBRARY_ID}/delete_tile$`),
 		fields: ["tile_id"],
+	},
+	// The props editor (§5.67), with `slot_draft:write`: a session on the site's page for the
+	// editor's frame, a slot's edit saved as its draft, the draft asked of a person to launch, an
+	// image uploaded for it, and a request to the developer's agent.
+	{
+		method: "POST",
+		path: /^\/slots\/edit_sessions$/,
+		fields: ["url", "slot", "variant", "expires_in"],
+	},
+	{
+		method: "POST",
+		path: new RegExp(`^/slots/${SLOT}/drafts$`),
+		fields: ["props", "variant", "page", "note"],
+	},
+	{
+		method: "POST",
+		path: new RegExp(`^/slots/${SLOT}/drafts/submit$`),
+		fields: ["note", "acknowledge_unrendered"],
+	},
+	{
+		method: "POST",
+		path: /^\/slots\/drafts\/assets$/,
+		fields: ["data", "alt", "source"],
+		maxBody: SLOT_ASSET_BODY,
+	},
+	{
+		method: "POST",
+		path: /^\/slots\/requests$/,
+		fields: ["slot", "note", "page", "variant", "props"],
 	},
 ];
 

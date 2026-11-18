@@ -74,15 +74,22 @@ const CHANGE_SCOPES = [
 	// A change request decided by an approver, and commented on by whoever reads the record (§5.45).
 	"change_request:write",
 	"activity_log:read",
+	// A slot's props edited by hand in the props editor, as drafts a person approves (§5.67).
+	"slot_draft:write",
 ] as const;
 
 /**
  * A person's template, by what their token carries (API.md §3.2): full
- * access; the approver's, deciding requests and writing nothing; a limited
- * person who decides requests too, `custom`; else the limited `agent`'s.
+ * access; the approver's, deciding requests and writing nothing; the
+ * marketer's, editing slots' props and writing nothing else (§5.67); a
+ * limited person who decides requests or edits props besides other writes,
+ * `custom`; else the limited `agent`'s.
  */
 export function personTemplate(scopes: readonly string[], full: boolean): string {
 	if (full) return "full_access";
+	const writes = scopes.filter((scope) => scope.endsWith(":write"));
+	if (writes.length === 1 && writes[0] === "slot_draft:write") return "marketer";
+	if (scopes.includes("slot_draft:write")) return "custom";
 	if (!scopes.includes("change_request:write")) return "agent";
 	return scopes.some((scope) => scope.endsWith(":write") && scope !== "change_request:write")
 		? "custom"

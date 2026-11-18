@@ -48,7 +48,12 @@ const MAX_BODY = 64 * 1024;
 /**
  * The page's CSP: its own scripts, styles and fonts; inline styles, as its
  * charts and lists set custom properties on elements; calls to this origin
- * alone; framed by nothing.
+ * alone; framed by nothing. It frames the project's site in the props
+ * editor (API.md §5.67): any `https:` page (or this machine's), whose
+ * hosts the Worker does not know; a framed page is another origin's, which
+ * reads nothing of this one's and is heard only by its own messages, and
+ * the site's Worker lets this origin alone frame it, for a session the API
+ * made.
  */
 const CSP = [
 	"default-src 'self'",
@@ -57,6 +62,7 @@ const CSP = [
 	"img-src 'self' data:",
 	"font-src 'self'",
 	"connect-src 'self'",
+	"frame-src https: http://localhost:* http://127.0.0.1:*",
 	"object-src 'none'",
 	"base-uri 'none'",
 	"form-action 'self'",

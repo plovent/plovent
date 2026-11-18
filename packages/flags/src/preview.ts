@@ -180,3 +180,146 @@ export async function readPreview(
 	if (expiresAt > now + PREVIEW_MAX_SECONDS * 1000 + 60_000) return "forged";
 	return { project: p, flag: f, variant: v, expiresAt };
 }
+
+/**
+ * A props editor's session (the internal plan's B7, API.md §5.67): a
+ * preview link's kin that a signed-in person's app opens the site's page
+ * with, inside a frame of the app's own page. `pe1.<payload>.<signature>`,
+ * signed as a preview link is, under the project's preview key, the prefix
+ * inside what is signed, so neither kind of token is ever read as the other.
+ * The payload is `{"p":project,"u":person,"o":origin,"f":flag,"v":variant,"x":expiry}`,
+ * `f` and `v` both null where the page shows whatever it decides.
+ *
+ * It grants the site's Worker nothing a preview link does not, and three
+ * things more, each only for the page it is opened in: being framed by the
+ * one origin it names (the deployment's app, which the API alone puts in it,
+ * never the caller), the editor's outlines of the page's slots (a script the
+ * Worker serves to this session alone), and its cookie kept for a framed
+ * page. It names the person it was made for, so whose session it was is
+ * said; it carries no credential of theirs, and no write is made with it.
+ */
+export const EDIT_PREFIX = "pe1.";
+
+/** How long an editor's session lasts unless asked: fifteen minutes. */
+export const EDIT_SESSION_DEFAULT_SECONDS = 15 * 60;
+
+/** The longest one may: an hour, the app making another as it reloads the frame. */
+export const EDIT_SESSION_MAX_SECONDS = 3600;
+
+/** What an editor's session grants, as its token says. */
+export interface EditGrant {
+	readonly project: string;
+	/** The person it was made for: `oauth:<id>`. */
+	readonly person: string;
+	/** The one origin that may frame the page: the deployment's app. */
+	readonly origin: string;
+	/** The flag and variant the page shows, a slot experiment's; both null for the page as decided. */
+	readonly flag: string | null;
+	readonly variant: string | null;
+	/** Until when, epoch milliseconds. */
+	readonly expiresAt: number;
+}
+
+const LOCAL_ORIGIN =
+	/^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|[a-z0-9-]+\.localhost)(?::\d{1,5})?$/u;
+const HTTPS_ORIGIN = /^https:\/\/[a-z0-9.-]+(?::\d{1,5})?$/u;
+
+/** Whether `text` is an origin an editor may be framed by: `https:`, or `http:` on this machine; nothing after the host. */
+export const editorOriginOk = (text: string): boolean =>
+	HTTPS_ORIGIN.test(text) || LOCAL_ORIGIN.test(text);
+
+/** Whether a token is an editor's session's, by its prefix alone (unchecked). */
+export const isEditToken = (token: string): boolean => token.startsWith(EDIT_PREFIX);
+
+/** A session's token for `grant`, signed under the project's preview key (`previewKeyFor`). */
+export async function mintEditSession(key: Uint8Array, grant: EditGrant): Promise<string> {
+	if (!editorOriginOk(grant.origin))
+		throw new Error("an editor's origin is https:, or http: on this machine");
+	if ((grant.flag === null) !== (grant.variant === null)) {
+		throw new Error("an editor's session names a flag and its variant, or neither");
+	}
+	const payload = base64url(
+		new TextEncoder().encode(
+			JSON.stringify({
+				p: grant.project,
+				u: grant.person,
+				o: grant.origin,
+				f: grant.flag,
+				v: grant.variant,
+				x: Math.floor(grant.expiresAt / 1000),
+			}),
+		),
+	);
+	const signed = `${EDIT_PREFIX}${payload}`;
+	const signature = new Uint8Array(
+		await crypto.subtle.sign("HMAC", await hmacKey(key, "sign"), new TextEncoder().encode(signed)),
+	);
+	return `${signed}.${base64url(signature)}`;
+}
+
+/**
+ * What an editor's token grants, where it is one signed under `key` for
+ * `project`, names a person and an origin an editor may be, and has not
+ * lapsed by `now`; else why not. The signature is checked before anything
+ * of the payload is read, and a lapse further off than an hour is forged.
+ */
+export async function readEditSession(
+	key: Uint8Array,
+	project: string,
+	token: string,
+	now: number,
+): Promise<EditGrant | PreviewRefusal> {
+	if (token.length > MAX_TOKEN || !token.startsWith(EDIT_PREFIX)) return "malformed";
+	const parts = token.slice(EDIT_PREFIX.length).split(".");
+	const [payload, signature] = parts;
+	if (parts.length !== 2 || !payload || !signature) return "malformed";
+	if (!/^[A-Za-z0-9_-]+$/u.test(payload) || !/^[A-Za-z0-9_-]{43}$/u.test(signature)) {
+		return "malformed";
+	}
+	let valid = false;
+	try {
+		valid = await crypto.subtle.verify(
+			"HMAC",
+			await hmacKey(key, "verify"),
+			bytes(fromBase64url(signature)),
+			new TextEncoder().encode(`${EDIT_PREFIX}${payload}`),
+		);
+	} catch {
+		return "malformed";
+	}
+	if (!valid) return "forged";
+	let read: { p?: unknown; u?: unknown; o?: unknown; f?: unknown; v?: unknown; x?: unknown };
+	try {
+		read = JSON.parse(new TextDecoder().decode(fromBase64url(payload))) as typeof read;
+	} catch {
+		return "malformed";
+	}
+	const { p, u, o, f, v, x } = read ?? {};
+	const named = (value: unknown) => value === null || (typeof value === "string" && value !== "");
+	if (
+		typeof p !== "string" ||
+		typeof u !== "string" ||
+		!u.startsWith("oauth:") ||
+		typeof o !== "string" ||
+		!editorOriginOk(o) ||
+		!named(f) ||
+		!named(v) ||
+		(f === null) !== (v === null) ||
+		typeof x !== "number" ||
+		!Number.isSafeInteger(x)
+	) {
+		return "malformed";
+	}
+	if (p !== project) return "forged";
+	const expiresAt = x * 1000;
+	if (expiresAt <= now) return "expired";
+	if (expiresAt > now + EDIT_SESSION_MAX_SECONDS * 1000 + 60_000) return "forged";
+	return {
+		project: p,
+		person: u,
+		origin: o,
+		flag: f as string | null,
+		variant: v as string | null,
+		expiresAt,
+	};
+}

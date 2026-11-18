@@ -49,7 +49,7 @@ import { type Auth, BASE_PATH, tokenFinder } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { notSetUp } from "./owner-link.ts";
 import { parseProjects } from "./projects.ts";
-import { capOf, DECIDE, FULL } from "./scopes.ts";
+import { capOf, DECIDE, EDIT_PROPS, FULL } from "./scopes.ts";
 import { recheckSignedIn } from "./token-sign-in.ts";
 
 const TOKEN_SECONDS = 300;
@@ -73,6 +73,8 @@ export const CHANGE_SCOPES = [
 	// A change request decided by an approver, and commented on by whoever reads the record (§5.45).
 	DECIDE,
 	"activity_log:read",
+	// A slot's props edited by hand in the props editor, as drafts a person approves (§5.67).
+	EDIT_PROPS,
 ] as const;
 
 /** The change a route under `/v0` is, by its path (`@plovent/api/app-calls`): undefined where it is none. */
@@ -155,7 +157,10 @@ export async function change(
 		return refusal(415, "unsupported_media_type", "A change is asked for as JSON");
 	}
 	const text = await request.text();
-	if (text.length > MAX_BODY) return refusal(413, "too_large", "That change is too long");
+	// An image's is longer: the props editor's upload (§5.67).
+	if (text.length > (asked.maxBody ?? MAX_BODY)) {
+		return refusal(413, "too_large", "That change is too long");
+	}
 	let parsed: unknown;
 	try {
 		parsed = text === "" ? {} : JSON.parse(text);

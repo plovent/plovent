@@ -88,6 +88,14 @@ The first release.
   page is never the variant cache's, is `private, no-store` and `X-Robots-Tag: noindex`, and
   shows a small bar to hide or exit (`?__plovent_preview=exit`). A forged or lapsed token is
   ignored, and `Server-Timing` says why.
+- **The props editor's frame** (API.md §5.67): an editor's session (a `pe1.` token the API
+  makes for a person signed in to the app) is kept in a partitioned `plovent_edit` cookie of
+  the app's frame alone; its page shows the slot's variant as a preview's, lets the app's
+  origin alone frame it (`frame-ancestors`, the rest of the page's policy kept,
+  `X-Frame-Options` dropped), and loads `/_p/editor.js` under the page's nonce, served to the
+  session alone: outlines of the page's `<plovent-slot>` elements in a closed shadow root, and
+  which one is clicked told to the app's origin alone. It changes nothing of the page and reads
+  no cookie or storage.
 - **A bot is never shown a variant:** a page whose request says for certain it is a bot's (a
   user agent naming a crawler, an AI agent's fetcher, an automated browser or an HTTP library,
   or Cloudflare's verified bot) has every experiment's control decided from the feed

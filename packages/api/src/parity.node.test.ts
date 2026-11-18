@@ -74,6 +74,17 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/slots/screenshots/{name}": "a screenshot a slot variant's gates kept (§5.52): R2",
 	"/v0/slots/assets": "a slot variant's image uploaded (§5.52): R2, reads no event",
 	"/v0/slots/assets/{name}": "a slot variant's image, by its hash (§5.52): R2",
+	"/v0/slots/edit_sessions":
+		"an editor's session on the site's page (§5.67): a signed token, reads no event",
+	"/v0/slots/drafts": "each slot's draft and its checks (§5.67): the flags object, reads no event",
+	"/v0/slots/drafts/assets": "an image a person uploads in the props editor (§5.67): R2",
+	"/v0/slots/requests":
+		"the requests to the developer's agent (§5.67): the flags object, reads no event",
+	"/v0/slots/requests/{id}": "a request to the agent claimed or answered (§5.67): reads no event",
+	"/v0/slots/{key}/form": "a slot's props as a form (§5.67): its schema, reads no event",
+	"/v0/slots/{key}/drafts": "a person's edit saved as a draft (§5.67): a proposal, reads no event",
+	"/v0/slots/{key}/drafts/submit":
+		"a draft asked to launch (§5.67): a change request, reads no event",
 	"/v0/conversions":
 		"conversions from a server (§5.61): stored as events, which the surfaces compared here read",
 	"/v0/conversions/settings": "the project's conversions settings (§5.61): reads no event",

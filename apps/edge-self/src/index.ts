@@ -3486,6 +3486,8 @@ const worker = {
 				? {
 						approvalPage: (id: number, project: string) =>
 							`${new URL(env.AUTH_ISSUER as string).origin}/approve?request=${id}&project=${encodeURIComponent(project)}`,
+						// The app's origin, which alone frames the site's page in the props editor (§5.67).
+						editorOrigin: new URL(env.AUTH_ISSUER as string).origin,
 					}
 				: {}),
 			// The deployment's health, asked now (§4.8).
