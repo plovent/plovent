@@ -501,6 +501,7 @@ import {
 	templateAt,
 	writeHogFunction,
 } from "./hogfunctions.ts";
+import { MAX_CONVERSION_TEST_BYTES, testHogFunctionConversion } from "./adconversions.ts";
 import { FLOOR_BUDGET, offers, parkedOf, type Product, uuidT } from "@plovent/schema";
 import { kindProduct, parked, pathProduct, refuseParked } from "./products.ts";
 import {
@@ -2611,6 +2612,18 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 				siteUrl: siteUrlOf(a),
 				now: a.now(),
 				newId: () => crypto.randomUUID(),
+			}),
+		);
+	},
+	testConversion: async (a) => {
+		const fn = await hogFunctionAt(flagsOf(a), a.id);
+		const body = await readBody(a.request, MAX_CONVERSION_TEST_BYTES);
+		return json(
+			await testHogFunctionConversion(body, fn, destinationsOf(a), {
+				project: projectOf(a.env),
+				now: a.now(),
+				newId: () => crypto.randomUUID(),
+				limited: isLimited(a.caller),
 			}),
 		);
 	},

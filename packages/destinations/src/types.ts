@@ -287,4 +287,10 @@ export interface HogFunctionTemplate {
 	 * one of these is safe as made.
 	 */
 	defaults_on_create?: true;
+	/**
+	 * Plovent's: a function made from it is run by Plovent's own code, not
+	 * its Hog: `conversions`, the ad platforms' senders (`conversions/`),
+	 * which send a queue batch's events together as the platform batches them.
+	 */
+	native?: "conversions";
 }

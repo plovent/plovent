@@ -9,7 +9,9 @@
  * Cursor, whose trigger APIs are documented. And Plovent's own experiment
  * exposure forwarding to Segment, Amplitude and Mixpanel
  * (`exposure-forwarding.ts`), each in the shape the tool's experiment
- * analysis reads.
+ * analysis reads. And Plovent's own conversions to ad platforms (Meta,
+ * Google Ads, OpenAI, Microsoft Advertising), sent natively in batches
+ * (`../conversions/`).
  */
 
 import type { HogFunctionTemplate } from "../types.ts";
@@ -38,6 +40,7 @@ import { template as zapier } from "./zapier.ts";
 import { template as segmentExposure } from "./segment-exposure.ts";
 import { template as amplitudeExposure } from "./amplitude-exposure.ts";
 import { template as mixpanelExposure } from "./mixpanel-exposure.ts";
+import { CONVERSION_TEMPLATES } from "../conversions/templates.ts";
 
 export const TEMPLATES: readonly HogFunctionTemplate[] = [
 	webhook,
@@ -65,6 +68,7 @@ export const TEMPLATES: readonly HogFunctionTemplate[] = [
 	segmentExposure,
 	amplitudeExposure,
 	mixpanelExposure,
+	...CONVERSION_TEMPLATES,
 ];
 
 const BY_ID = new Map(TEMPLATES.map((template) => [template.id, template]));

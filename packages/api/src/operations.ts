@@ -1642,6 +1642,13 @@ export const OPERATIONS = [
 		path: "/v0/hog_functions/{id}/invocations",
 		needs: "hog_function:write",
 	},
+	// A conversions destination checked against its ad platform (§5.63).
+	{
+		id: "testConversion",
+		method: "POST",
+		path: "/v0/hog_functions/{id}/test_conversion",
+		needs: "hog_function:write",
+	},
 	{
 		id: "hogFunctionLogs",
 		method: "GET",

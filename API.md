@@ -189,7 +189,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET`, `POST /v0/error_tracking/releases`; `GET`, `PUT`, `PATCH`, `DELETE …/{id}`; `GET …/hash/{hash_id}`; `POST /v0/error_tracking/stack_frames/batch_get` | `error_tracking:read`; `error_tracking:write` to change | Releases, and frames as ingest resolved them **[built]** |
 | | `GET`, `PUT`, `DELETE /v0/error_tracking/cloudflare`; `GET /v0/error_tracking/cloudflare/occurrences` | `project:read`; `project:write` to change; `error_tracking:read` for the occurrences | The project's connection to its Cloudflare account's Workers Issues, and its Workers' errors read with it (§5.22) **[built]** |
 | | `POST /v0/error_tracking/cloudflare/webhook` | Cloudflare's `cf-webhook-auth`, the connection's secret | Where Workers Issues' automations deliver (§5.22) **[built]** |
-| Destinations | `GET`, `POST /v0/hog_functions`; `GET`, `PATCH /v0/hog_functions/{id}`; `POST …/{id}/invocations`; `GET …/{id}/logs`, `/metrics`, `/metrics/totals`; `GET /v0/hog_function_templates`, `/{id}` | `hog_function:read`; `hog_function:write` to change or test | PostHog's hog functions, `destination`s: Hog code each event its filters match runs, sending it on; and `internal_destination`s on Plovent's internal events, coding agents' among them, each held to its delivery limits where set (§5.25) **[built]** |
+| Destinations | `GET`, `POST /v0/hog_functions`; `GET`, `PATCH /v0/hog_functions/{id}`; `POST …/{id}/invocations`, `…/{id}/test_conversion`; `GET …/{id}/logs`, `/metrics`, `/metrics/totals`; `GET /v0/hog_function_templates`, `/{id}` | `hog_function:read`; `hog_function:write` to change or test | PostHog's hog functions, `destination`s: Hog code each event its filters match runs, sending it on; and `internal_destination`s on Plovent's internal events, coding agents' among them, each held to its delivery limits where set (§5.25); conversions to ad platforms, sent natively, and their test, which says which check it ran (§5.63) **[built]** |
 | Batch exports | `GET`, `POST /v0/batch_exports`; `GET`, `PUT`, `PATCH`, `DELETE /v0/batch_exports/{id}`; `POST …/{id}/pause`, `/unpause`; `GET …/{id}/logs`, `/runs`; `GET`, `POST …/{id}/backfills`; `GET /v0/batch_export_runs/{id}`, `POST …/retry`, `/cancel`; `GET /v0/batch_export_backfills/{id}`, `POST …/cancel` | `batch_export:read`; `batch_export:write` to change | PostHog's batch exports: the project's events, every interval, to S3 or an S3-compatible store such as R2 (§5.26) **[built]** |
 | | `GET`, `POST /v0/integrations`; `GET`, `DELETE /v0/integrations/{id}` | `integration:read`; `integration:write` to change | The key pairs batch exports write with, kept encrypted (§5.26) **[built]** |
 | Data warehouse | `GET`, `POST /v0/external_data_sources`; `GET`, `PATCH`, `DELETE …/{id}`; `POST …/{id}/reload`, `/refresh_schemas`; `PATCH …/{id}/bulk_update_schemas`, `/revenue_analytics_config`; `GET …/{id}/jobs`; `GET …/wizard`; `POST …/database_schema`, `/source_prefix` | `external_data_source:read`; `external_data_source:write` to change | PostHog's data warehouse sources: Stripe, synced into Iceberg tables SQL reads (§5.27) **[built]** |
@@ -15861,11 +15861,146 @@ deploy:direct`), as `DedupeDO`'s was, and no rollback goes back past it.
 Without the binding, every route is 404 `not_configured`. Email matching and
 signing secrets need `ENCRYPTION_KEY`.
 
-**Not built.** Sending conversions on to ad platforms (F7); an event's
-`event_id` that a page's pixel shares; a conversion's own consent (a
+Sent on to ad platforms by conversions destinations (§5.63), deduplicated
+with a page's pixel by the conversion's own `event_id`.
+
+**Not built.** A conversion's own consent beyond `ad_consent: false` (§5.63; a
 server's conversion is the customer's record, matched only to a visitor the
 site kept or identified); a click id (`gclid`, `fbclid`) as an identity; a
 per-project limit on conversions apart from its daily quota.
+
+### 5.63 Conversions to ad platforms **[built: Meta, Google Ads, OpenAI, Microsoft Advertising]**
+
+The internal plan's F7. A conversion the site captured, or a server
+sent (§5.61), sent on to the ad platforms that bought the visit, so their
+bidding learns from what happened after the click. Each platform is a
+destination (§5.25) made from its template, with the customer's own
+credentials, sealed with `ENCRYPTION_KEY` as every secret input is, and
+sent natively: the destinations queue's consumer sends each destination's
+events of a batch together, in the platform's own batches, by Plovent's
+code for that platform (`@plovent/destinations`' `conversions/`), not by
+the destination's Hog, which only says so and cannot be changed. Made
+hearing `$conversion` (what `POST /v0/conversions` stores unless named);
+its filters choose more, a `purchase` captured in the browser.
+
+| Template | Platform and endpoint | Credentials | Dedupe key |
+|---|---|---|---|
+| `template-meta-conversions` | Meta's Conversions API, `POST graph.facebook.com/v27.0/{pixel}/events`, 1,000 a request | A system user's token, or the one Events Manager makes (no App Review) | `event_id`, with `event_name` |
+| `template-google-conversions` | Google's Data Manager API, `POST datamanager.googleapis.com/v1/events:ingest`, to an "Import from clicks" conversion action; 2,000 a request | A service account's JSON key, granted access in Google Ads, its project holding Service Usage Consumer; a token by the JWT bearer grant, scope `…/auth/datamanager`, always at Google's own token endpoint | `transactionId` |
+| `template-openai-conversions` | OpenAI's Conversions API, `POST bzr.openai.com/v1/events?pid=…`, 1,000 a request, `integration_source: "plovent"` | A Conversions API key from Ads Manager | `id`, with the pixel and type |
+| `template-microsoft-conversions` | Microsoft Advertising's UET Conversions API, `POST capi.uet.microsoft.com/v1/{tagId}/events`, 1,000 a request, `dataProvider: "plovent"` | The UET tag's token | `eventId`, with `eventName` |
+
+LinkedIn (a three-legged member token, refreshed, which a destination's
+inputs cannot hold) and TikTok (whose Events API documentation did not
+render, so its facts are partners') are not built.
+
+**What is sent.** The event's name mapped as the destination says (Meta's
+standard event its name is, `purchase` → `Purchase`, else its own;
+OpenAI's type and the `data.type` it requires; Microsoft's event action),
+its time, value (`revenue`, else `value`) and currency, the page's URL and
+user agent, its address (`$ip`) where kept, and what names the person,
+each normalised and hashed by the platform's own rules, read on 2026-11-18
+from each formatting page, never one shared hash:
+
+- **Meta**: emails trimmed and lower-cased; phones digits with the country
+  code, no `+`; names, city and state lower-cased with no punctuation;
+  zip without spaces or dashes, five digits in the US; country two letters;
+  the identified person's distinct id hashed as `external_id`; `fbc` from
+  `fbclid`, `fbp` where the site passed Meta's cookie. A page's event is
+  `website`; one without a page and browser (a server's) the destination's
+  `action_source`, `system_generated` unless said. Meta's `Purchase` needs a
+  value and currency.
+- **Google**: emails trimmed and lower-cased, dots and `+…` removed at
+  `gmail.com` and `googlemail.com` only; phones E.164 with the `+`; an
+  address only whole (names hashed, region and postal code not); `HEX`; one
+  click id, `gclid`, else `gbraid`, else `wbraid`.
+- **OpenAI**: emails trimmed and lower-cased, no Gmail rule; phones 8 to 15
+  digits, no `+`; names lower-cased without whitespace or ASCII punctuation;
+  at most three values a field; the amount in the currency's minor unit.
+- **Microsoft**: dots and `+alias` removed from every email's local part,
+  then lower-cased; phones E.164 with the `+`; `msclkid` without hyphens.
+
+A phone written without its country is sent only where the destination
+names one (`phone_country_code`). A server's `email_sha256` property (the
+trimmed, lower-cased email, as §5.61 takes it) goes to Meta and OpenAI,
+whose rule it is, and to no other. Click ids are the event's, else the
+session's landing page's (`$session_entry_gclid` and the like, which the
+browser library records as it records UTM parameters), else the person's
+first (`$initial_…`); a masked value is none.
+
+**Consent, mapped from Plovent's.** Only a visitor Plovent kept is sent:
+an event counted cookieless (`$cookieless_mode`: before a yes where
+consent is asked, after the browser's own no, or a site's
+`cookielessMode: "always"`) never is, whatever the destination says: its
+id is Plovent's daily hash, which no platform joins, and Global Privacy
+Control is an opt-out of exactly this sharing. A visitor who said no is
+captured not at all. A server's conversion is the customer's server's to
+vouch for, sent unless it says `ad_consent: false` (or `"denied"`), as any
+event may. Where a platform has a consent field it is always sent, never
+left to its default: Google's `adUserData` granted on every event sent and
+`adPersonalization` as the destination says, denied unless it says granted,
+since Plovent's banner asks about measuring the site (a site whose prompt
+asks about advertising says so in its text and here); Microsoft's
+`adStorageConsent` `G` on every event sent, which Microsoft would otherwise
+assume. Meta and OpenAI have no consent field: not sending is the control.
+
+**Dedupe with a pixel.** Each platform's key is the event's uuid, which the
+page chooses with `@plovent/browser`'s `capture(event, properties, {uuid})`
+and hands its own pixel too (Meta's `eventID`, UET's `event_id`); a
+server's conversion's is its own `event_id` (`$conversion_event_id`, an
+order's id), which the pixel can know where Plovent's uuid for it, derived
+from the key, it cannot.
+
+**Before sending, and a batch's failure.** Each event is checked first:
+not the visitor's to share, it is skipped (counted `filtered`); older than
+the platform takes (Meta and OpenAI 7 days, Microsoft 90), further ahead
+than OpenAI's 10 minutes, or missing what the platform needs (an
+identifier, a value's currency), it is dropped, said in the destination's
+logs and counted `failed`, as sending it again could never help. One within
+an hour of its platform's age limit is sent in a request of its own, since
+Meta fails a whole request for one event past 7 days. Then, by platform:
+
+- **Named** (Microsoft's `index`, Google's `fieldViolations` naming
+  `events[N]`): those events are rejected, the rest sent again once.
+  Microsoft is sent `continueOnValidationError: true`, so a batch's valid
+  events are processed; where it took fewer than it named no fault in (it
+  shows ten errors at most), the rest are sent again once.
+- **Unnamed** (Google, OpenAI, Meta's error): the batch is halved until
+  each bad event is alone. Meta keeps a batch's valid events even as it
+  errors, and every platform dedupes by the key, so a valid event sent
+  again is a duplicate the platform drops.
+- **A rejected event** is the platform's verdict on it: counted `failed`,
+  its reason logged, and kept with the deployment's destination dead
+  letters (§4.8), whole, to be queued again by the hourly cron once its
+  destination is fixed and deleted after `DEAD_LETTER_DAYS`.
+- **Nothing to read of the events** (a refused credential or pixel, a rate
+  limit, an outage, the destination's settings wrong): each event waits.
+  The project's queue batch goes again, what it sent marked first so
+  nothing is sent twice, then the dead-letter queue keeps it.
+
+**Testing one**: `POST /v0/hog_functions/{id}/test_conversion`
+(`hog_function:write`; MCP `destinations` with `view: "test_conversion"`)
+checks a conversions destination with one conversion, `event` as given
+(`{event, distinct_id, timestamp, uuid, properties}`) or a synthetic 1 USD
+purchase, and says which kind of check it ran (`check`):
+`validate_only` at Google (`validateOnly`) and OpenAI (`validate_only`), a
+true dry run that stores nothing; `test_event` at Meta with
+`test_event_code`, which is not a dry run: the event shows in Events
+Manager's Test Events (`visible: true`); `local` at Microsoft, which has no
+validate-only mode, and at Meta without a code: Plovent's own validation,
+nothing sent. Answered `{platform, check, visible, ok, detail, event,
+outcome, response}`, `event` as it would be sent, hashed, never the
+credentials. A limited credential's test sends nothing that shows (403
+`agent_real_send` with `test_event_code`).
+
+**Deploying.** Nothing new to bind: the destinations queue, its consumer
+and its dead letters as they are, and `ENCRYPTION_KEY` for the credentials.
+
+**Not built.** LinkedIn and TikTok; Meta's and TikTok's Limited Data Use
+for US-state opt-outs (a browser's Global Privacy Control already sends
+nothing); enhanced conversions' restatements and retractions; a conversion
+action per event at Google (one destination a conversion action); a
+`data_processing_options` or `opt_out` set from a server's conversion.
 
 ## 6. SQL: `POST /v0/sql` **[built]**
 
@@ -17476,7 +17611,7 @@ the extension.
 | `evaluations` | `GET /v0/evaluations`; with `id`, `/{id}` (was `evaluation`) | `evaluation:read` |
 | `evaluation_results`, `evaluation_summary` | `POST /v0/query`, `ai_evaluation_runs` and `ai_evaluation_summary` | `llm_analytics:read` |
 | `prompts` | `GET /v0/prompts`; with `name`, `/{name}` (was `prompt`) | `llm_prompt:read` |
-| `destinations` | `GET /v0/hog_functions`; with `id`, `/{id}`; `view` `logs`, `metrics`, `/{id}/logs`, `/{id}/metrics`; `view: "templates"`, `GET /v0/hog_function_templates` (were `destination`, `destination_logs`, `destination_metrics`, `destination_templates`) | `hog_function:read` |
+| `destinations` | `GET /v0/hog_functions`; with `id`, `/{id}`; `view` `logs`, `metrics`, `/{id}/logs`, `/{id}/metrics`; `view: "templates"`, `GET /v0/hog_function_templates` (were `destination`, `destination_logs`, `destination_metrics`, `destination_templates`); `view: "test_conversion"`, `POST /v0/hog_functions/{id}/test_conversion` (§5.63) | `hog_function:read`; `hog_function:write` to test a conversion |
 | `batch_exports`, `batch_export_runs`, `batch_export_logs` | `GET /v0/batch_exports`, `/{id}/runs`, `/{id}/logs` | `batch_export:read` |
 | `warehouse_sources`, `warehouse_tables`, `warehouse_syncs`, `warehouse_table_logs` | `GET /v0/external_data_sources`, `/v0/external_data_schemas`, `/v0/external_data_sources/{id}/jobs`, `/v0/external_data_schemas/{id}/logs` | `external_data_source:read` |
 | `views`, `view_lineage` | `GET /v0/warehouse_saved_queries`, `GET /v0/data_modeling_nodes/lineage` | `warehouse_view:read` |

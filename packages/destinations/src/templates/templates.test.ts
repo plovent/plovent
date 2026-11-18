@@ -56,6 +56,10 @@ describe("templates", () => {
 			"template-segment-exposure",
 			"template-amplitude-exposure",
 			"template-mixpanel-exposure",
+			"template-meta-conversions",
+			"template-google-conversions",
+			"template-openai-conversions",
+			"template-microsoft-conversions",
 		]);
 	});
 

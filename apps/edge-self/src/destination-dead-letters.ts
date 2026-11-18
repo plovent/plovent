@@ -620,3 +620,36 @@ export async function scrubDestinationDeadLetters(
 	} while (cursor);
 	return done;
 }
+
+/**
+ * Messages the consumer itself gives up on, kept as the dead-letter queue
+ * keeps its own: an ad platform's verdict on a conversion (`deadLetter` in
+ * @plovent/destinations' `ConsumerDeps`), its event read back into it, so
+ * that it is queued again by the hourly cron once its destination is fixed
+ * and deleted after its days. Throws where any cannot be kept yet, so the
+ * consumer's batch goes again and nothing is lost.
+ */
+export async function keepDestinationMessages(
+	burial: DestinationBurial,
+	project: string,
+	bodies: readonly Record<string, unknown>[],
+	now = Date.now(),
+	uuid: () => string = () => crypto.randomUUID(),
+): Promise<void> {
+	let failed = 0;
+	const dying: Dying[] = bodies.map((body) => ({
+		project,
+		body,
+		message: {
+			id: typeof body.id === "string" ? body.id : uuid(),
+			attempts: 1,
+			body,
+			ack: () => undefined,
+			retry: () => {
+				failed++;
+			},
+		},
+	}));
+	await buryAll(burial, project, dying, now, uuid);
+	if (failed > 0) throw new Error(`${failed} destination messages not kept yet`);
+}

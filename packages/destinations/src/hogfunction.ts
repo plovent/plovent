@@ -573,6 +573,12 @@ export function saveHogFunction(body: unknown, ctx: SaveContext): Saved {
 	}
 
 	if (hog === undefined || hog === "") fail("Required.", "hog");
+	// A conversions destination is sent by Plovent's own code: its Hog is the template's, which only says so.
+	if (template?.native && hog !== template.code.trim())
+		fail(
+			"This destination is sent by Plovent's conversions sender: its code cannot be changed.",
+			"hog",
+		);
 	const bytecode =
 		"hog" in data || !current
 			? compileDestinationCode(hog as string, template?.code ?? null)

@@ -3229,7 +3229,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		name: "destinations",
 		title: "Destinations",
 		description:
-			'The project\'s destinations, PostHog\'s hog functions: Hog code run for each event its filters match, sending it on; each with whether it is on and its health (`status.state`: 1 healthy, 2 degraded, 3 disabled); `full: true` adds inputs and filters, secret ones only as set. With `id`, one whole; `view: "logs"`, its runs\' log lines, newest first; `view: "metrics"`, how its runs went over time. `view: "templates"`: what to start one from, PostHog\'s (a webhook, Zapier, Klaviyo…), and with `type: "internal_destination"` Plovent\'s coding-agent ones (a webhook, a Claude Code routine, a Devin session, a Cursor cloud agent), which hear only error tracking\'s spiking, reopened and threshold events in the site\'s own code. Never connect an agent to `$error_tracking_issue_created`.',
+			'The project\'s destinations, PostHog\'s hog functions: Hog code run for each event its filters match, sending it on; each with whether it is on and its health (`status.state`: 1 healthy, 2 degraded, 3 disabled); `full: true` adds inputs and filters, secret ones only as set. With `id`, one whole; `view: "logs"`, its runs\' log lines, newest first; `view: "metrics"`, how its runs went over time. `view: "templates"`: what to start one from, PostHog\'s (a webhook, Zapier, Klaviyo…), and with `type: "internal_destination"` Plovent\'s coding-agent ones (a webhook, a Claude Code routine, a Devin session, a Cursor cloud agent), which hear only error tracking\'s spiking, reopened and threshold events in the site\'s own code. Never connect an agent to `$error_tracking_issue_created`. `view: "test_conversion"` checks a conversions destination (Meta, Google Ads, OpenAI, Microsoft) with one conversion and says which check ran: a dry run at Google and OpenAI, local validation at Microsoft and at Meta unless `test_event_code`, which sends a test event Events Manager shows.',
 		scopes: ["hog_function:read"],
 		feature: "destinations",
 		by: "view",
@@ -3275,6 +3275,32 @@ const TOOLS_ALL: readonly Tool[] = [
 					path: "/v0/hog_function_templates",
 					query: query(args),
 				}),
+			},
+			test_conversion: {
+				properties: {
+					id: { type: "string", description: "One destination's id" },
+					test_event_code: {
+						type: "string",
+						description: "Meta's, from Events Manager's Test Events",
+					},
+					event: {
+						type: "object",
+						description:
+							"`{event, distinct_id, timestamp, properties}` to check; else a 1 USD purchase",
+					},
+				},
+				required: ["id"],
+				outputSchema: answer("ConversionTest"),
+				request: (args) => {
+					const { id, ...body } = args;
+					return typeof id === "string"
+						? {
+								method: "POST",
+								path: `/v0/hog_functions/${encodeURIComponent(id)}/test_conversion`,
+								body,
+							}
+						: { refused: "name the destination: `id`" };
+				},
 			},
 		},
 	}),

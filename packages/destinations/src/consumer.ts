@@ -17,6 +17,7 @@
  * is marked in the object as it is sent and not sent again on a retry.
  */
 
+import { conversionPlatformOf, sendConversions } from "./conversions/index.ts";
 import type { InvocationMessage, OutcomeMessage } from "./dispatch.ts";
 import type { EmailSender } from "./email.ts";
 import { type ExecutorDeps, runInvocation } from "./executor.ts";
@@ -100,6 +101,14 @@ export interface ConsumerDeps {
 	spilled?: { get(key: string): Promise<string | null>; delete(key: string): Promise<void> };
 	/** Events functions captured with `postHogCapture`, to ingest into the project. */
 	capture?: (project: string, events: CapturedEvent[]) => Promise<void>;
+	/**
+	 * Where an ad platform's verdict on an event goes (`conversions/`): the
+	 * invocations it rejected, their events read back into them, kept with
+	 * the deployment's dead letters to be queued again once the destination
+	 * is fixed. Without it, they are logged and counted only. One that fails
+	 * fails the batch, which the queue delivers again.
+	 */
+	deadLetter?: (project: string, messages: InvocationMessage[]) => Promise<void>;
 	/** Runs in flight at once: a Worker opens six connections at a time. */
 	concurrency?: number;
 	now?: () => number;
@@ -286,6 +295,111 @@ async function withDiagnoses(
 					}
 				: item,
 		);
+}
+
+/** Conversions an ad platform could not take yet: the project's batch goes again. */
+class ConversionsRetry extends Error {
+	constructor(count: number) {
+		super(`${count} conversion${count === 1 ? "" : "s"} to send again`);
+		this.name = "ConversionsRetry";
+	}
+}
+
+/**
+ * The batch's conversions destinations (`conversions/`), each destination's
+ * events sent together by its platform's sender, each event's outcome
+ * logged and counted as a run's would be: sent, a success; skipped for
+ * consent, filtered; dropped or rejected, a failure. Which finished (to be
+ * marked as sent), which the platform rejected (for the dead letters), and
+ * which wait to be sent again.
+ */
+async function sendAllConversions(
+	project: string,
+	items: readonly Prepared[],
+	deps: ConsumerDeps,
+	now: () => number,
+	report: Report,
+	count: (functionId: string, kind: MetricRow["kind"], name: string, n?: number) => void,
+): Promise<{ finished: Prepared[]; rejected: Prepared[]; retry: Prepared[] }> {
+	const finished: Prepared[] = [];
+	const rejected: Prepared[] = [];
+	const retry: Prepared[] = [];
+	const byFunction = new Map<string, Prepared[]>();
+	for (const item of items)
+		byFunction.set(item.fn.id, [...(byFunction.get(item.fn.id) ?? []), item]);
+	for (const [functionId, batch] of byFunction) {
+		const fn = (batch[0] as Prepared).fn;
+		const log = (item: Prepared, level: LogRow["level"], message: string) =>
+			report.logs.push({
+				functionId,
+				instanceId: item.message.id,
+				timestamp: now(),
+				level,
+				message: sanitizeLogMessage([message]),
+			});
+		const started = now();
+		let run: Awaited<ReturnType<typeof sendConversions>>;
+		try {
+			const runnable = await runnableOf(fn, project, deps.box);
+			run = await sendConversions(
+				runnable,
+				batch.map((item) => item.globals),
+				{ fetch: deps.fetch, now },
+			);
+		} catch (error) {
+			const why = error instanceof Error ? error.message : String(error);
+			for (const item of batch) log(item, "error", `Conversion not sent, to be sent again: ${why}`);
+			retry.push(...batch);
+			continue;
+		}
+		if (run.sent.length > 0) count(functionId, "fetch", "fetch", run.sent.length);
+		for (const [index, item] of batch.entries()) {
+			const outcome = run.outcomes[index];
+			const event = `[Event:${item.globals.event.uuid}]`;
+			if (!outcome || outcome.kind === "retry") {
+				log(
+					item,
+					"warn",
+					`Conversion ${event} not sent yet: ${outcome?.reason ?? "unknown"}. It goes again.`,
+				);
+				retry.push(item);
+				continue;
+			}
+			if (outcome.kind === "sent") {
+				count(functionId, "success", "succeeded");
+				log(
+					item,
+					"info",
+					`Conversion ${event} sent as ${outcome.name}, dedupe key ${outcome.key}.`,
+				);
+				for (const warning of outcome.warnings ?? [])
+					log(item, "warn", `The platform warned: ${warning}`);
+				finished.push(item);
+			} else if (outcome.kind === "skipped") {
+				count(functionId, "other", "filtered");
+				log(item, "info", `Conversion ${event} not sent: ${outcome.reason}.`);
+				finished.push(item);
+			} else if (outcome.kind === "dropped") {
+				count(functionId, "failure", "failed");
+				log(item, "error", `Conversion ${event} dropped: ${outcome.reason}.`);
+				finished.push(item);
+			} else {
+				count(functionId, "failure", "failed");
+				log(
+					item,
+					"error",
+					`Conversion ${event} rejected, kept with the dead letters: ${outcome.reason}`,
+				);
+				rejected.push(item);
+			}
+		}
+		report.results.push({
+			functionId,
+			finished: true,
+			timings: [{ kind: "async_function", duration_ms: now() - started }],
+		});
+	}
+	return { finished, rejected, retry };
 }
 
 /** One project's messages: admitted, run, reported, then acknowledged. */
@@ -509,8 +623,13 @@ async function consumeProject(
 			});
 		}
 	}
-	const runs = admittedRuns.filter((item) => !refused.has(item) && !resent.has(item));
-	for (const item of runs) count(item.fn.id, "other", "triggered");
+	const admittedNow = admittedRuns.filter((item) => !refused.has(item) && !resent.has(item));
+	for (const item of admittedNow) count(item.fn.id, "other", "triggered");
+	// An ad platform's conversions are sent together, by Plovent's own sender; the rest run their Hog.
+	const conversions = admittedNow.filter(
+		(item) => conversionPlatformOf(item.fn.template_id) !== undefined,
+	);
+	const runs = admittedNow.filter((item) => !conversions.includes(item));
 
 	const captured: CapturedEvent[] = [];
 	/** Runs that sent and were not marked as they did, and those of them that captured events. */
@@ -593,6 +712,39 @@ async function consumeProject(
 		captured.push(...result.capturedEvents);
 	});
 
+	// Conversions to ad platforms: each destination's events of this batch, sent together.
+	const conversionRun = await sendAllConversions(project, conversions, deps, now, report, count);
+	for (const item of conversionRun.finished) {
+		if (runsOnce(item))
+			await object
+				.markSent([keyOf(item)])
+				.catch((error: unknown) =>
+					console.error(
+						"conversion sent, not marked",
+						error instanceof Error ? error.message : error,
+					),
+				);
+		else unmarked.push(item);
+	}
+	const sendAgain = [...conversionRun.retry];
+	if (conversionRun.rejected.length > 0 && deps.deadLetter) {
+		try {
+			await deps.deadLetter(
+				project,
+				conversionRun.rejected.map(({ message, globals }) => {
+					const { spilled: _spilled, ...rest } = message;
+					return { ...rest, globals };
+				}),
+			);
+		} catch (error) {
+			console.error(
+				"rejected conversions not kept: the batch goes again",
+				error instanceof Error ? error.message : error,
+			);
+			sendAgain.push(...conversionRun.rejected);
+		}
+	}
+
 	const mark = (sent: Prepared[]) =>
 		sent.length === 0
 			? undefined
@@ -612,7 +764,14 @@ async function consumeProject(
 		await mark(unmarked.filter(runsOnce));
 		if (report.results.length > 0 || report.logs.length > 0 || report.metrics.length > 0)
 			await object.report(report);
+		// Conversions a platform could not take yet (a refused credential, a limit, an outage):
+		// the batch goes again, what it sent marked first so it is not sent twice.
+		if (sendAgain.length > 0) {
+			await mark(unmarked);
+			throw new ConversionsRetry(sendAgain.length);
+		}
 	} catch (error) {
+		if (error instanceof ConversionsRetry) throw error;
 		// The queue delivers the batch again for this: what it sent is marked first, so that
 		// delivery, which asks, does not send it twice. Not a run whose captured events were
 		// not ingested, which is run again for them; and unmarked where the object cannot be

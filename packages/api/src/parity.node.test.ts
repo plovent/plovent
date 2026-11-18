@@ -295,6 +295,8 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/hog_functions": "destinations, kept in the flags object",
 	"/v0/hog_functions/{id}": "a destination",
 	"/v0/hog_functions/{id}/invocations": "a test run of a destination, on the globals sent",
+	"/v0/hog_functions/{id}/test_conversion":
+		"a conversions destination checked against its ad platform (§5.63): reads no event",
 	"/v0/hog_functions/{id}/logs": "a destination's logs, kept in its destinations object",
 	"/v0/hog_functions/{id}/metrics": "a destination's counts, kept in its destinations object",
 	"/v0/hog_functions/{id}/metrics/totals":

@@ -36,6 +36,7 @@ import * as slotRankingSchema from "./slotrankingschema.ts";
 import * as globalHoldoutSchema from "./globalholdoutschema.ts";
 import * as findingsSchema from "./findingsschema.ts";
 import * as conversionSchema from "./conversionschema.ts";
+import * as adConversionSchema from "./adconversionschema.ts";
 import * as assetSchema from "./assetschema.ts";
 
 const COMPONENTS = {
@@ -471,6 +472,7 @@ const COMPONENTS = {
 	...globalHoldoutSchema.COMPONENTS,
 	...findingsSchema.COMPONENTS,
 	...conversionSchema.COMPONENTS,
+	...adConversionSchema.COMPONENTS,
 	Error: schema.ErrorBody,
 };
 
@@ -3385,6 +3387,8 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	...findingsSchema.findingsDocs({ answer, body, failures, query, id: ID }),
 	// Conversions from a server, and their settings and signing secrets (§5.61).
 	...conversionSchema.conversionDocs({ answer, body, failures }),
+	// Conversions to ad platforms: a conversions destination checked (§5.63).
+	...adConversionSchema.adConversionDocs({ answer, body, failures }),
 	setExperimentRollout: {
 		summary:
 			"Set the share of people an experiment's rule enrolls, its split unchanged (§5.45): an agent's widening judged as a flag's",

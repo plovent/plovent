@@ -1,4 +1,5 @@
 export * from "./consumer.ts";
+export * from "./conversions/index.ts";
 export * from "./dispatch.ts";
 export * from "./email.ts";
 export * from "./executor.ts";

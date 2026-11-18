@@ -32,6 +32,7 @@ import {
 	DESTINATIONS_DEAD_LETTER_SUFFIX,
 	DESTINATIONS_DEAD_PREFIX,
 	DESTINATIONS_RETRIES,
+	keepDestinationMessages,
 	replayDestinationDeadLetters,
 	scrubDestinationDeadLetters,
 } from "./destination-dead-letters.ts";
@@ -791,5 +792,53 @@ describe("dead messages of the destinations queue: erasure, and health", () => {
 		);
 		expect(none.status).toBe("ok");
 		expect(none.problems).toEqual([]);
+	});
+});
+
+describe("what the consumer itself gives up on (§5.63)", () => {
+	const rejected = (id: string, replayed?: { count: number; first_dead_at: number }) => ({
+		kind: "invocation",
+		project: "p",
+		id,
+		function_id: "fn-meta",
+		globals: {
+			event: {
+				uuid: id,
+				distinct_id: "ada",
+				timestamp: new Date(NOW).toISOString(),
+				properties: {},
+			},
+		},
+		...(replayed ? { replayed } : {}),
+	});
+
+	it("keeps an ad platform's rejected conversions as dead letters, replayed ones with their history", async () => {
+		const store = fakeStore();
+		let letter = 0;
+		await keepDestinationMessages(
+			{ store },
+			"p",
+			[rejected("a"), rejected("b", { count: 2, first_dead_at: NOW - DAY })],
+			NOW,
+			() => `letter-${++letter}`,
+		);
+		const letters = [...store.kept.values()].map(
+			({ body }) => JSON.parse(body) as DestinationDeadLetter,
+		);
+		expect(
+			letters.map((one) => [one.replays, one.first_dead_at, one.messages.map((m) => m.id)]),
+		).toEqual(
+			expect.arrayContaining([
+				[0, NOW, ["a"]],
+				[2, NOW - DAY, ["b"]],
+			]),
+		);
+		expect(letters[0]?.messages[0]?.body.globals).toBeDefined();
+	});
+
+	it("throws where the bucket will not keep them, so the consumer's batch goes again", async () => {
+		await expect(
+			keepDestinationMessages({ store: fakeStore({ put: true }) }, "p", [rejected("a")], NOW),
+		).rejects.toThrow("1 destination messages not kept yet");
 	});
 });

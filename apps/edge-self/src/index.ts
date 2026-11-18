@@ -393,6 +393,7 @@ import {
 	type DestinationBurial,
 	DESTINATIONS_DEAD_LETTER_SUFFIX,
 	destinationDeadStoreOf,
+	keepDestinationMessages,
 	replayDestinationDeadLetters,
 	scrubDestinationDeadLetters,
 } from "./destination-dead-letters.ts";
@@ -3779,6 +3780,20 @@ const worker = {
 					ingestDepsOf(env, ctx, definitions, exceptionsOf(env), undefined),
 				);
 			},
+			// An ad platform's rejected conversions, kept with the dead letters to go again once fixed (§5.63).
+			...(() => {
+				const burial = destinationBurialOf(env);
+				return burial
+					? {
+							deadLetter: (project: string, messages: readonly object[]) =>
+								keepDestinationMessages(
+									burial,
+									project,
+									messages as unknown as Record<string, unknown>[],
+								),
+						}
+					: {};
+			})(),
 		});
 	},
 
