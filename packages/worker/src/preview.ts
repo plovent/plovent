@@ -11,8 +11,8 @@
  * variant cache, and reports no exposure.
  */
 
-import { editCookie, editCookieOf, forgetEditCookie, isEditSession } from "./editor.ts";
-import { PREVIEW_EXIT, PREVIEW_PARAMETER } from "./local.ts";
+import { editCookie, editCookieOf, forgetEditCookie } from "./editor.ts";
+import { isEditToken, PREVIEW_EXIT, PREVIEW_PARAMETER } from "./local.ts";
 
 export { PREVIEW_PARAMETER };
 
@@ -104,7 +104,7 @@ export function exitPreview(request: Request): Response {
 
 /** The cookie a token is kept in forgotten: an editor's session's, or a preview's. */
 export const forgetCookieOf = (token: string, url: string): string =>
-	isEditSession(token) ? forgetEditCookie() : forgetPreviewCookie(url);
+	isEditToken(token) ? forgetEditCookie() : forgetPreviewCookie(url);
 
 /**
  * A link's opening answered: its token kept in the cookie where it shows
@@ -135,7 +135,7 @@ export function openPreview(
 		headers.append(
 			"set-cookie",
 			// An editor's session is kept in the app's frame alone (`editor.ts`).
-			isEditSession(token)
+			isEditToken(token)
 				? editCookie(token, until, now)
 				: previewCookie(token, request.url, until, now),
 		);

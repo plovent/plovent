@@ -159,6 +159,7 @@ import {
 	CLICK_ID_KINDS,
 	cookielessIdOf,
 	isBotRequest,
+	isEditToken,
 	type LocalFeed,
 	localFlags,
 	pageFactsOf,
@@ -184,7 +185,6 @@ import {
 	editorHeaders,
 	editorScriptResponse,
 	editorScriptTag,
-	isEditSession,
 	withEditorScript,
 } from "./editor.ts";
 import {
@@ -3440,7 +3440,7 @@ async function checkPreview(
 	const feed = await previewFeed(options, bound);
 	if (!feed) return "unchecked";
 	// An editor's session (§5.67), by its token's prefix: checked as a preview link is.
-	if (isEditSession(asked.token)) {
+	if (isEditToken(asked.token)) {
 		const session = await editSessionOf(feed, asked.token, now);
 		return typeof session === "string" ? session : { edit: session };
 	}

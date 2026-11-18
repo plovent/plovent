@@ -26,18 +26,19 @@
  * alone. It changes nothing of the page: no element of the site's is
  * written, moved or styled. It reads no cookie, no storage, and asks the
  * network for nothing; the person's credentials stay in the app.
+ *
+ * This module imports nothing. Published as tsc writes it, it may name none
+ * of the deployment's unpublished packages (an editor's token is told by its
+ * prefix in `local.ts`, `isEditToken`, the one module built with them), and
+ * its test bundles it alone, as a site's bundler would, to run the overlay
+ * as served.
  */
-
-import { EDIT_PREFIX } from "@plovent/flags/portable";
 
 /** The cookie an editor's session is kept in, in the app's frame. */
 export const EDIT_COOKIE = "plovent_edit";
 
 /** The editor's script's name, below the first-party path: `/_p/editor.js`. */
 export const EDITOR_SCRIPT = "editor.js";
-
-/** Whether a token is an editor's session's. */
-export const isEditSession = (token: string): boolean => token.startsWith(EDIT_PREFIX);
 
 /** The session's cookie's value, where the request carries one. */
 export function editCookieOf(request: Request): string | undefined {

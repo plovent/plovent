@@ -32,6 +32,7 @@ import {
 	type CloudflareLocation,
 	decodePreviewKey,
 	geoipProperties,
+	isEditToken,
 	type LocalFeed,
 	PREVIEW_EXIT,
 	PREVIEW_PARAMETER,
@@ -48,6 +49,7 @@ import {
 export type { ConsentRule, LocalFeed, RequestPlace };
 export {
 	CLICK_ID_KINDS,
+	isEditToken,
 	PREVIEW_EXIT,
 	PREVIEW_PARAMETER,
 	pagePath,
