@@ -97,6 +97,10 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/ad_accounts/{id}/sync": "an ad account's read started (§5.64): reads no event",
 	"/v0/ad_accounts/performance":
 		"ad spend beside the sessions it sent (§5.64): its sessions read as the AI bots' conversions are, held to both engines in `adperformance-dialect.test.ts`",
+	"/v0/ad_accounts/tracking_suffix":
+		"each platform's tracking suffix (§5.66): text, reads no event",
+	"/v0/ad_accounts/match":
+		"an ad group's words against its page (§5.66): its visits landed off a router's pages held to both engines in `adrouting-dialect.test.ts`",
 	"/v0/events": "event names: reads no property",
 	"/v0/events/{name}":
 		"one event as /v0/events lists it, and what people wrote about it (§4.6): reads no property",

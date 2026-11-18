@@ -6,6 +6,7 @@
 
 import * as v from "valibot";
 import { AdPerformanceRequest, ChangeAdAccount, ConnectAdAccount } from "./ads.ts";
+import { AdMatchRequest } from "./adrouting.ts";
 import type { OperationId } from "./operations.ts";
 
 const describe = <T extends v.GenericSchema>(schema: T, text: string) =>
@@ -124,7 +125,58 @@ const AdPerformanceAnswer = describe(
 	"Each campaign's or ad group's spend, clicks and the platform's conversions beside the sessions it sent, their conversions and revenue, cost per conversion and return on spend",
 );
 
+const AdTrackingSuffix = describe(
+	v.object({
+		instruction: v.string(),
+		suffixes: v.array(
+			v.object({
+				platform: v.picklist(["google", "meta", "openai"]),
+				campaigns: v.string(),
+				text: describe(v.string(), "The exact text to set"),
+				where: describe(v.string(), "Where a person sets it"),
+				routes_by: describe(v.array(v.string()), "The request properties a router routes it by"),
+				notes: v.array(v.string()),
+			}),
+		),
+		unverified: v.array(v.string()),
+	}),
+	"Each platform's tracking suffix, exactly, and where a person sets it: an instruction, never a write",
+);
+
+const Json = v.record(v.string(), v.unknown());
+
+const AdMatchAnswer = describe(
+	v.object({
+		kind: v.literal("ad_match"),
+		diagnostic: describe(v.string(), "A diagnostic, never a predicted lift"),
+		window: v.object({ from: v.string(), to: v.string() }),
+		scoring: v.string(),
+		unverified: v.array(v.string()),
+		groups: describe(
+			v.array(Json),
+			"Each group (ad group, asset group, ad set), its spend, landing page and its copy, `match` (score out of 10, by source, matched, partial and unmatched terms, missing words), each slot variant's own, Google's ratings, `url_expanded` and its advice, `evidence_ids`, notes",
+		),
+		routing: describe(
+			Json,
+			"How the groups would be routed: alone, or clustered by campaign where four whole weeks would give the holdout too few visitors, each unit's conditions as a route writes them",
+		),
+		evidence: describe(
+			v.array(Json),
+			"Evidence items (`ev:ad_match:…`, `ev:url_expanded:…`) to cite in `propose_variant`'s `evidence_ids`",
+		),
+		omitted: v.array(Json),
+		meta: v.nullable(Json),
+	}),
+	"An ad group's words against its landing page's headline, subhead and call to action, beside Google's own ratings and the visits its ads sent off the router's pages",
+);
+
 export const COMPONENTS = {
+	AdTrackingSuffix,
+	AdMatchAnswer,
+	AdMatchRequest: describe(
+		AdMatchRequest,
+		"The groups (by spend unless named), the page to score against in place of each one's final URL, the days of search terms (`-28d` unless said), and the holdout routing units are judged by (20 unless said)",
+	),
 	AdAccount,
 	AdAccounts,
 	AdAccountConnected,
@@ -163,6 +215,8 @@ type AdsOperation = Extract<
 	| "testAdAccount"
 	| "syncAdAccount"
 	| "adPerformance"
+	| "adTrackingSuffix"
+	| "adMatch"
 >;
 
 export function adDocs(h: DocHelpers): Record<AdsOperation, Doc> {
@@ -221,6 +275,29 @@ export function adDocs(h: DocHelpers): Record<AdsOperation, Doc> {
 				"Spend against the sessions it sent (§5.64): each campaign's or ad group's spend, clicks and platform conversions from `ad_metrics`, beside the sessions its ads sent (by the tracking suffix's `plv_*` and the click ids), their conversions on the goal and revenue",
 			requestBody: { required: false, ...body("AdPerformanceRequest") },
 			responses: { "200": answer("The rows", "AdPerformanceAnswer"), ...failures(400, 401, 403) },
+		},
+		adTrackingSuffix: {
+			summary:
+				"Each platform's tracking suffix (§5.66): Google Search's `plv_ag={adgroupid}&plv_c={campaignid}`, Performance Max's `plv_asg={assetgroupid}&plv_c={campaignid}`, Meta's `url_tags`, OpenAI's `query_string_template`; setting it is a person's, never a write",
+			parameters: [
+				{
+					name: "platform",
+					in: "query",
+					required: false,
+					description: "One platform's: `google`, `meta` or `openai`",
+					schema: { type: "string", enum: ["google", "meta", "openai"] },
+				},
+			],
+			responses: { "200": answer("The suffixes", "AdTrackingSuffix"), ...failures(400, 401, 403) },
+		},
+		adMatch: {
+			summary:
+				"The match report (§5.66): each ad group's responsive search ads' headlines, keywords and most clicked search terms scored against its landing page's headline, subhead and call to action (the page's HTML, and each live slot variant's props), beside Google's landing page experience and ad relevance ratings, the visits its ads sent off the router's pages, and how its traffic would be routed; a diagnostic, never a predicted lift; its findings kept as evidence to cite",
+			requestBody: { required: false, ...body("AdMatchRequest") },
+			responses: {
+				"200": answer("The report", "AdMatchAnswer"),
+				...failures(400, 401, 403, 409),
+			},
 		},
 	};
 }

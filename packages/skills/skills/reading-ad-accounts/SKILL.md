@@ -48,6 +48,31 @@ A session is attributed by its landing URL's tracking suffix (`plv_c`,
 `wbraid`, `fbclid`, `oppref`). An ad group that spent but sent no session
 shows with `sessions: 0`: say so, as the suffix may be missing.
 
+Over the API, by ad group over the last week, or by campaign:
+
+```json POST /v0/ad_accounts/performance
+{ "date_from": "-7d", "conversion_goal": { "event": "purchase" } }
+```
+
+```json POST /v0/ad_accounts/performance
+{ "date_from": "-30d", "level": "campaign" }
+```
+
+The visits the ads sent, by the click id that says their platform, are
+events like any other:
+
+```sql
+SELECT
+  properties.$pathname AS page,
+  count(*) AS views
+FROM events
+WHERE event = '$pageview'
+  AND (properties.$current_url LIKE '%gclid=%' OR properties.$current_url LIKE '%fbclid=%')
+GROUP BY page
+ORDER BY views DESC
+LIMIT 20
+```
+
 Report Plovent's conversions and the platform's apart. They count different
 things (the platform's attribution window, view-throughs, modelled
 conversions); never add them, and never call one wrong.
@@ -151,8 +176,22 @@ tracking suffix to set), write the change as an instruction: the account, the
 campaign and ad group, the field, the exact text, and why, with the numbers.
 The person makes it.
 
-The tracking suffix is such an instruction. Google Search:
+The tracking suffix is such an instruction, each platform's exact text
+answered by:
+
+```http
+GET /v0/ad_accounts/tracking_suffix
+```
+
+```http
+GET /v0/ad_accounts/tracking_suffix?platform=meta
+```
+
+Google Search:
 `plv_ag={adgroupid}&plv_c={campaignid}`; Performance Max:
 `plv_asg={assetgroupid}&plv_c={campaignid}`; Meta's URL parameters:
 `plv_ad={{ad.id}}&plv_as={{adset.id}}&plv_c={{campaign.id}}`; OpenAI's
 `query_string_template`: `plv_ad={ad_id}&plv_c={campaign_id}`.
+
+To tailor a page to each ad group and measure it against a holdout (the
+match report, a variant per ad group, a router), read `routing-ad-traffic`.

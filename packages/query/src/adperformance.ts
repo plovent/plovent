@@ -37,7 +37,19 @@ import type { BuildOptions, QueryPlan, Scan, TimeWindow } from "./types.ts";
 export interface AdSessionsQuery {
 	window: TimeWindow;
 	goal: { event: string } | null;
+	/**
+	 * A router's flag (F5): each session's arm by the router's
+	 * `$feature_flag_called` in it, an `arm` column grouped by. `holdout`
+	 * where the router held the visitor (its control), `routed` where a route
+	 * showed its variant, `url_expanded` where the ad landed off its pages,
+	 * `none` where no route decided (not enrolled, a bot, cookieless).
+	 */
+	router?: { flag: string };
 }
+
+/** What `$feature_flag_reason` says of a router's routed or held call, and of one landed off its pages. */
+export const ROUTER_REASONS = ["Routed by a router", "Held in the router's holdout"] as const;
+export const URL_EXPANDED_REASON = "Tagged by an ad, landed off the router's pages";
 
 /** Plovent's tracking suffix's parameters, by what they name. */
 export const AD_PARAMS = {
@@ -56,13 +68,13 @@ export const AD_CLICK_IDS = {
 } as const;
 
 /** A URL query parameter's value, as SQL: null where the URL has none. */
-function param(b: Built, url: string, name: string): string {
+export function param(b: Built, url: string, name: string): string {
 	const has = b.dialect.regex(url, literal(`[?&]${name}=[^&#]`));
 	return `CASE WHEN ${has} THEN regexp_replace(${url}, ${literal(`^.*?[?&]${name}=([^&#]*).*$`)}, '\\1') END`;
 }
 
 /** Whether the URL carries any of these parameters, as SQL. */
-function carries(b: Built, url: string, names: readonly string[]): string {
+export function carries(b: Built, url: string, names: readonly string[]): string {
 	return b.dialect.regex(url, literal(`[?&](${names.join("|")})=`));
 }
 
@@ -73,7 +85,13 @@ export function adSessionsQuery(input: AdSessionsQuery, given: BuildOptions): Qu
 	const { catalog, dialect, lag } = b;
 	const read = sessionsWindow(query.window);
 	const goal = query.goal?.event ?? null;
-	const names = unique(["$pageview", "$screen", ...(goal ? [goal] : [])]);
+	const router = query.router?.flag ?? null;
+	const names = unique([
+		"$pageview",
+		"$screen",
+		...(goal ? [goal] : []),
+		...(router ? ["$feature_flag_called"] : []),
+	]);
 	const columns = unique([
 		"project_id",
 		"timestamp",
@@ -118,6 +136,7 @@ export function adSessionsQuery(input: AdSessionsQuery, given: BuildOptions): Qu
         CASE WHEN ${goal ? `e.event = ${literal(goal)}` : "FALSE"} THEN 1 ELSE 0 END AS goal,
         CASE WHEN e.event IN ('$pageview', '$screen') THEN 1 ELSE 0 END AS viewed,
         ${revenue} AS revenue,
+        ${router ? armSql(b, router) : "0"} AS arm,
         ${weight("e")} AS w
     FROM ${catalog.events} e
     JOIN aat s ON s.sid = lower(e.session_id)
@@ -127,26 +146,29 @@ export function adSessionsQuery(input: AdSessionsQuery, given: BuildOptions): Qu
 )`,
 		// Each event once, however often it was stored.
 		`aon AS (
-    SELECT sid, id, max(goal) AS goal, max(viewed) AS viewed, max(revenue) AS revenue, min(w) AS w
+    SELECT sid, id, max(goal) AS goal, max(viewed) AS viewed, max(revenue) AS revenue, max(arm) AS arm, min(w) AS w
     FROM aev
     GROUP BY sid, id
 )`,
 		`asa AS (
-    SELECT sid, min(w) AS w, max(goal) AS converted,
+    SELECT sid, min(w) AS w, max(goal) AS converted, max(arm) AS arm,
         sum(CASE WHEN goal = 1 THEN coalesce(revenue, 0) * w ELSE 0 END) AS revenue
     FROM aon
     GROUP BY sid
     HAVING max(viewed) = 1
 )`,
 	];
+	const arm = router
+		? `CASE a.arm WHEN 1 THEN 'holdout' WHEN 2 THEN 'routed' WHEN 3 THEN 'url_expanded' ELSE 'none' END`
+		: null;
 	const sql = `WITH ${ctes.join(",\n")}
-SELECT s.platform AS platform, s.campaign_id AS campaign_id, s.ad_group_id AS ad_group_id, s.ad_id AS ad_id,
+SELECT s.platform AS platform, s.campaign_id AS campaign_id, s.ad_group_id AS ad_group_id, s.ad_id AS ad_id,${arm ? `\n    ${arm} AS arm,` : ""}
     CAST(sum(a.w) AS DOUBLE) AS sessions, CAST(sum(a.converted * a.w) AS DOUBLE) AS conversions,
     CAST(sum(a.revenue) AS DOUBLE) AS revenue
 FROM aat s
 JOIN asa a ON a.sid = s.sid
-GROUP BY s.platform, s.campaign_id, s.ad_group_id, s.ad_id
-ORDER BY platform, campaign_id, ad_group_id, ad_id`;
+GROUP BY s.platform, s.campaign_id, s.ad_group_id, s.ad_id${arm ? `, ${arm}` : ""}
+ORDER BY platform, campaign_id, ad_group_id, ad_id${arm ? ", arm" : ""}`;
 	const all = [eventsScan, sessions.scan];
 	return {
 		sql,
@@ -155,6 +177,23 @@ ORDER BY platform, campaign_id, ad_group_id, ad_id`;
 		source: "raw",
 		scans: all,
 	};
+}
+
+/**
+ * A router's call's arm, as SQL over `e`: 3 landed off its pages, 1 held
+ * (its control), 2 routed, 0 any other call or event; a session's the
+ * largest of its events', so one landed off the pages is said so.
+ */
+function armSql(b: Built, flag: string): string {
+	const prop = (key: string) => `coalesce(${b.dialect.jsonText("e.properties", literal(key))}, '')`;
+	const code = prop("$feature_flag_reason_code");
+	const reason = prop("$feature_flag_reason");
+	const variant = `coalesce(nullif(${prop("$feature_flag_variant")}, ''), ${prop("$feature_flag_response")})`;
+	const expanded = `(${code} = 'url_expanded' OR ${reason} = ${literal(URL_EXPANDED_REASON)})`;
+	const decided = `(${code} = 'router' OR ${reason} IN (${ROUTER_REASONS.map(literal).join(", ")}))`;
+	return `CASE WHEN e.event = '$feature_flag_called' AND ${prop("$feature_flag")} = ${literal(flag)} THEN
+            CASE WHEN ${expanded} THEN 3 WHEN ${decided} AND ${variant} = 'control' THEN 1 WHEN ${decided} THEN 2 ELSE 0 END
+        ELSE 0 END`;
 }
 
 /** `ad_metrics`' spend over the days, by platform, campaign and ad group: SQL over its location. */

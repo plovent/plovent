@@ -1077,6 +1077,15 @@ export const OPERATIONS = [
 		path: "/v0/ad_accounts/performance",
 		needs: "query:read",
 	},
+	// Ad-to-page routing (§5.66): the tracking suffix a person sets, and the match report, a
+	// question of the ad tables and the site's page.
+	{
+		id: "adTrackingSuffix",
+		method: "GET",
+		path: "/v0/ad_accounts/tracking_suffix",
+		needs: "query:read",
+	},
+	{ id: "adMatch", method: "POST", path: "/v0/ad_accounts/match", needs: "query:read" },
 	{ id: "adAccount", method: "GET", path: "/v0/ad_accounts/{id}", needs: "project:read" },
 	{ id: "updateAdAccount", method: "PATCH", path: "/v0/ad_accounts/{id}", needs: "project:write" },
 	{ id: "removeAdAccount", method: "DELETE", path: "/v0/ad_accounts/{id}", needs: "project:write" },

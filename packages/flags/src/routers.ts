@@ -41,6 +41,30 @@ export const ROUTER_CONTROL = "control";
 
 /** A router's holdout unless set: a tenth of whom each route enrols. */
 export const ROUTER_HOLDOUT_DEFAULT = 10;
+/**
+ * An ad router's unless set (F5): a fifth, where a route names an ad
+ * (`AD_PROPERTIES`), as the plan's ad routing asks. Its per-ad-group results
+ * are small, so the holdout is the larger share: 20% gives the holdout a
+ * quarter of the routed arm's visitors, against a ninth at 10%, and narrows
+ * every lift's interval by a quarter (√(1/0.2 + 1/0.8) against
+ * √(1/0.1 + 1/0.9)), for a tenth more visitors not shown their route.
+ */
+export const ROUTER_AD_HOLDOUT_DEFAULT = 20;
+
+/** Whether any route's conditions name an ad's own id: its holdout is then the ad router's. */
+export function routesNameAds(routes: unknown): boolean {
+	return (
+		Array.isArray(routes) &&
+		routes.some(
+			(route) =>
+				isObject(route) &&
+				Array.isArray(route.conditions) &&
+				route.conditions.some(
+					(one) => isObject(one) && typeof one.key === "string" && AD_PROPERTIES.includes(one.key),
+				),
+		)
+	);
+}
 /** The least and most a router's holdout may be: every router keeps one. */
 export const ROUTER_HOLDOUT_MIN = 1;
 export const ROUTER_HOLDOUT_MAX = 50;

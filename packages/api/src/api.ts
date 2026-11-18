@@ -205,6 +205,7 @@ import * as graduation from "./graduation.ts";
 import * as opportunitiesApi from "./opportunities.ts";
 import * as findingsApi from "./findings.ts";
 import * as routersApi from "./routers.ts";
+import * as adRoutingApi from "./adrouting.ts";
 import * as conversionsApi from "./conversions.ts";
 import * as formsApi from "./forms.ts";
 import * as seoCheck from "./seocheck.ts";
@@ -2024,6 +2025,19 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 					)?.location ?? null,
 			}),
 		),
+	// Ad-to-page routing (§5.66): the suffix a person sets, and the match report, its pages
+	// fetched as the SEO check fetches them, its findings kept as evidence.
+	adTrackingSuffix: async (a) => json(adRoutingApi.trackingSuffix(a.url)),
+	adMatch: async (a) =>
+		json(
+			await adRoutingApi.adMatchReport(await readBodyOrNothing(a.request), metered(a), {
+				tables: () => adsApi.adSqlTables(a.options.ads, projectOf(a.env)),
+				flags: flagsOf(a),
+				hosts: () =>
+					seoCheck.hostsOf(async (question) => ask(question, await prepared(a, question)), a.now()),
+				fetch: a.options.seoFetch ?? ((url, init) => fetch(url, init)),
+			}),
+		),
 	// A link that shows one of the flag's variants on the site, recorded as its actions are (§5.46).
 	flagPreview: async (a) =>
 		previews.mintFlagPreview({
@@ -3256,7 +3270,14 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	routerResults: choosing({
 		read: () => null,
 		scope: () => "query:read",
-		handle: (a) => routersApi.routerResults(experimentsAsked(a)),
+		// Its arms beside the spend of the ads its routes name (§5.66).
+		handle: (a) =>
+			routersApi.routerResults(
+				experimentsAsked(a),
+				adRoutingApi.routerAds(metered(a), () =>
+					adsApi.adSqlTables(a.options.ads, projectOf(a.env)),
+				),
+			),
 	}),
 	experimentTimeseries: choosing({
 		read: () => null,

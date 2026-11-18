@@ -685,7 +685,26 @@ export {
 	adSessionsQuery,
 	adSpendSql,
 	joinAdPerformance,
+	ROUTER_REASONS,
+	URL_EXPANDED_REASON,
 } from "./adperformance.ts";
+export {
+	AD_ARMS,
+	AD_ROWS_READ,
+	type AdArm,
+	adCampaignsSql,
+	adGroupsSql,
+	adKeywordsSql,
+	type AdScope,
+	adSearchTermsSql,
+	adTextSql,
+	type ArmSpend,
+	joinArmSpend,
+	type RouteAds,
+	type RouteSpend,
+	type UrlExpandedQuery,
+	urlExpandedQuery,
+} from "./adrouting.ts";
 export {
 	type PageConversions,
 	type PageConversionsQuery,

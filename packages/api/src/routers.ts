@@ -10,12 +10,17 @@
  * - **Made:** its routes checked, each routed variant one of its slot's live
  *   variants (their values copied, so the build's fragments serve them), its
  *   target routes the deployed catalogue's for its slot unless named, and a
- *   holdout of its own made (`holdout_percentage`, 10 unless said) unless it
+ *   holdout of its own made (`holdout_percentage`, 20 where a route names an
+ *   ad, else 10, unless said) unless it
  *   names one to share.
  * - **Its results:** each metric asked of its routed variants pooled against
  *   its holdout (`merged`), and of each route's own exposures (`rule_ids`),
  *   a route's marked `directional` where its interval is too wide to tell
- *   the experiment's minimum detectable effect at 80% power.
+ *   the experiment's minimum detectable effect at 80% power. Read over whole
+ *   weeks from its launch, each windowed metric's outcomes to its window's
+ *   end (C4), and directional while maturing; routes too small to read alone
+ *   clustered by campaign (F5, `clusterUnits`); and, where its routes name
+ *   ads, each arm's spend and return beside it (`routerAds`).
  */
 
 import {
@@ -28,12 +33,14 @@ import {
 	type ResolvedMetric,
 	readRoutes,
 	resolvedMetrics,
+	ROUTER_AD_HOLDOUT_DEFAULT,
 	ROUTER_CONTROL,
 	ROUTER_HOLDOUT_DEFAULT,
 	ROUTER_HOLDOUT_MAX,
 	ROUTER_HOLDOUT_MIN,
 	routedKeys,
 	routerRules,
+	routesNameAds,
 	routesOf,
 	type SimulatedRequest,
 	type StoredExperiment,
@@ -56,6 +63,8 @@ import {
 } from "./savedexperiments.ts";
 import { settingsOf } from "./settings.ts";
 import { deployedCatalogue } from "./slots.ts";
+import { clusterUnits, MIN_HOLDOUT_VISITORS, type RouterAds, routeAdsOf } from "./adrouting.ts";
+import { MATURED_SHARE_TO_DECIDE } from "@plovent/query";
 
 type Json = Record<string, unknown>;
 
@@ -112,7 +121,7 @@ export const RouterRequest = v.strictObject({
 	holdout_percentage: v.optional(
 		describe(
 			v.pipe(v.number(), v.minValue(ROUTER_HOLDOUT_MIN), v.maxValue(ROUTER_HOLDOUT_MAX)),
-			"Its own holdout's share of whom each route enrols, 10 unless said",
+			"Its own holdout's share of whom each route enrols: 20 where a route names an ad (`$request.ad_group`, `campaign`, …), else 10, unless said",
 		),
 	),
 	holdout_id: v.optional(
@@ -313,7 +322,9 @@ export async function createRouter(a: ExperimentsAsked): Promise<Response> {
 			fields: {
 				name: `Router: ${body.name}`.slice(0, 400),
 				description: "The holdout of a router (§5.62): shown the control, its lift's baseline.",
-				exclusion_percentage: body.holdout_percentage ?? ROUTER_HOLDOUT_DEFAULT,
+				exclusion_percentage:
+					body.holdout_percentage ??
+					(routesNameAds(body.routes) ? ROUTER_AD_HOLDOUT_DEFAULT : ROUTER_HOLDOUT_DEFAULT),
 			},
 			by: a.by,
 			now: a.now(),
@@ -482,15 +493,70 @@ export function powerOf(
 	return { directional: detectable > mde, detectable };
 }
 
+const WEEK_MS = 7 * 86_400_000;
+
+/**
+ * How far an answer can be read: directional, and why, where its interval is
+ * too wide for the minimum detectable effect (`power`), an arm it rests on
+ * has under half its sample's window behind it (`maturing`, C4's
+ * `MATURED_SHARE_TO_DECIDE`), or the router has run less than a whole week
+ * (`first_week`); and its holdout's visitors, which clustering reads.
+ */
+export function readingOf(
+	answer: unknown,
+	mde: number,
+	firstWeek: boolean,
+): { directional: boolean; detectable: number | null; why: string[]; holdout: number } {
+	const power = powerOf(answer, mde);
+	const results = (answer as { results?: Json } | null)?.results;
+	const arms = ((results?.maturity as Json | undefined)?.arms ?? []) as Json[];
+	const maturing = arms.some(
+		(arm) => typeof arm.share === "number" && arm.share < MATURED_SHARE_TO_DECIDE,
+	);
+	const why = [
+		...(power.directional ? ["power"] : []),
+		...(maturing ? ["maturing"] : []),
+		...(firstWeek ? ["first_week"] : []),
+	];
+	const baseline = results?.baseline as Json | undefined;
+	return {
+		directional: why.length > 0,
+		detectable: power.detectable,
+		why,
+		holdout: typeof baseline?.number_of_samples === "number" ? baseline.number_of_samples : 0,
+	};
+}
+
+const withoutHoldout = ({ holdout: _holdout, ...rest }: ReturnType<typeof readingOf>) => rest;
+
+/** The event a metric counts, where it names one: a funnel's last step's, or a mean's source's. */
+function goalOf(metric: Json): string | null {
+	const steps = metric.steps;
+	if (Array.isArray(steps)) {
+		const last = steps.at(-1) as Json | undefined;
+		return typeof last?.event === "string" ? last.event : null;
+	}
+	const source = metric.source as Json | undefined;
+	return typeof source?.event === "string" ? source.event : null;
+}
+
 /**
  * `GET /v0/routers/{id}/results`: one metric (its first primary unless
  * `metric` names one) asked of every route pooled, its routed variants one
  * arm against its holdout, and of each route alone by its rule, each a
  * question as `/v0/query` asks one; a route's marked directional under the
  * power its minimum detectable effect needs.
+ *
+ * Read over whole weeks from its launch (`weeks=all` reads to now), so each
+ * day of the week counts alike; a windowed metric's outcomes read to each
+ * exposure's window's end as an experiment's are (C4), and directional
+ * while maturing. Routes whose holdout has under `MIN_HOLDOUT_VISITORS` are
+ * clustered by campaign and read together (`clusters`). Where its routes
+ * name ads, each route's arms beside the spend of its ads (`ads`), as
+ * `ad_performance` joins them.
  */
-export async function routerResults(a: ExperimentsAsked): Promise<Response> {
-	const params = readParams(a.url, ["metric", "to"]);
+export async function routerResults(a: ExperimentsAsked, ads?: RouterAds): Promise<Response> {
+	const params = readParams(a.url, ["metric", "to", "weeks"]);
 	const read = await readRouter(a);
 	const e: StoredExperiment = read.experiment;
 	if (e.start_date === null)
@@ -511,17 +577,24 @@ export async function routerResults(a: ExperimentsAsked): Promise<Response> {
 			"metric",
 		);
 	}
-	const to = (() => {
+	const weeksAsked = one(params, "weeks", 10) ?? "whole";
+	if (weeksAsked !== "whole" && weeksAsked !== "all")
+		throw invalid("invalid_value", "`weeks` is `whole` (the default) or `all`", "weeks");
+	const end = (() => {
 		const sent = one(params, "to", 64);
 		const at = sent === undefined ? Number.NaN : Date.parse(sent);
-		const end = e.end_date ?? a.now();
-		return Number.isFinite(at) ? Math.min(at, end) : end;
+		const last = e.end_date ?? a.now();
+		return Number.isFinite(at) ? Math.min(at, last) : last;
 	})();
+	const start = e.start_date;
+	const weeks = Math.max(0, Math.floor((end - start) / WEEK_MS));
+	const to = weeksAsked === "whole" && weeks >= 1 ? start + weeks * WEEK_MS : end;
+	const firstWeek = weeks < 1;
 	const routes = routesOf(read.flag.filters);
 	const first = routerRules(read.flag.filters)[0];
 	const held = first?.holdout?.exclusion_percentage ?? ROUTER_HOLDOUT_DEFAULT;
 	const experimentId = first?.experiment_id ?? e.id;
-	const window = { from: e.start_date, to };
+	const window = { from: start, to };
 	const question = (keys: string[], split: number[], more: Json): Json => ({
 		...experimentQuestion(
 			e,
@@ -532,56 +605,123 @@ export async function routerResults(a: ExperimentsAsked): Promise<Response> {
 		),
 		...more,
 	});
-	const routed = routedKeys(routes);
-	const asks: Array<{ name: string | null; question: Json }> = [
-		{
-			name: null,
-			question: question([ROUTER_CONTROL, "routed"], [held, 100 - held], {
-				merged: { routed },
-			}),
-		},
-		...routes.map((route) => ({
-			name: route.key,
-			question: question(
+	const pooledOf = (members: typeof routes): Json =>
+		question([ROUTER_CONTROL, "routed"], [held, 100 - held], {
+			...(members === routes ? {} : { rule_ids: members.map((route) => route.rule_id) }),
+			merged: { routed: routedKeys(members) },
+		});
+	const askAll = async (questions: readonly Json[]): Promise<Json[]> => {
+		const answers: Json[] = Array.from({ length: questions.length });
+		let next = 0;
+		const worker = async () => {
+			for (let i = next++; i < questions.length; i = next++) {
+				try {
+					answers[i] = {
+						answer: await a.ask(readQuestion(questions[i] as Json) as WholeQuestion),
+					};
+				} catch (error) {
+					answers[i] = { error: metricErrorOf(error) };
+				}
+			}
+		};
+		await Promise.all(Array.from({ length: Math.min(METRICS_AT_ONCE, questions.length) }, worker));
+		return answers;
+	};
+	const answers = await askAll([
+		pooledOf(routes),
+		...routes.map((route) =>
+			question(
 				[ROUTER_CONTROL, ...route.variants.map((one) => one.key)],
 				[held, ...route.variants.map((one) => (one.weight * (100 - held)) / 100)],
 				{ rule_ids: [route.rule_id] },
 			),
-		})),
-	];
-	const answers: Json[] = Array.from({ length: asks.length });
-	let next = 0;
-	const worker = async () => {
-		for (let i = next++; i < asks.length; i = next++) {
-			try {
-				answers[i] = {
-					answer: await a.ask(
-						readQuestion((asks[i] as { question: Json }).question) as WholeQuestion,
-					),
-				};
-			} catch (error) {
-				answers[i] = { error: metricErrorOf(error) };
-			}
-		}
-	};
-	await Promise.all(Array.from({ length: Math.min(METRICS_AT_ONCE, asks.length) }, worker));
+		),
+	]);
 	const mde = effectOf(e);
+	const readOf = (answer: Json) =>
+		"answer" in answer
+			? readingOf(answer.answer, mde, firstWeek)
+			: { directional: true, detectable: null, why: ["error"], holdout: 0 };
+	// Routes too small to read alone, clustered by the campaign their conditions name: read together.
+	const routeAds = routes.map((route) => routeAdsOf(route));
+	const clusters = clusterUnits(
+		routes.map((route, i) => {
+			const campaigns = routeAds[i]?.campaign_ids ?? null;
+			return {
+				key: route.key,
+				campaign: campaigns && campaigns.length === 1 ? (campaigns[0] as string) : null,
+				held: readOf(answers[i + 1] as Json).holdout,
+			};
+		}),
+	);
+	const clusterAnswers = await askAll(
+		clusters.map((cluster) =>
+			pooledOf(routes.filter((route) => cluster.members.includes(route.key))),
+		),
+	);
+	const clusterOf = new Map(
+		clusters.flatMap((cluster) => cluster.members.map((key) => [key, cluster.key] as const)),
+	);
+	let adsRead: Json | null = null;
+	if (ads && routeAds.some((one) => one.campaign_ids || one.group_ids || one.ad_ids)) {
+		try {
+			const joined = await ads.arms(
+				e.feature_flag_key,
+				window,
+				routeAds,
+				a.zone,
+				goalOf(metric.metric),
+			);
+			adsRead = joined && {
+				...joined,
+				note: "Each arm's cost is its route's spend times the arm's share of the route's sessions, as a randomized split shares the clicks; its conversions and revenue are Plovent's, on the metric's event, never the platform's",
+			};
+		} catch (error) {
+			adsRead = { error: metricErrorOf(error) };
+		}
+	}
+	const pooled = answers[0] as Json;
 	return json({
 		router: { id: e.id, status: experimentStatus(e, first) },
 		metric: { uuid: metric.uuid, name: metric.name, role: metric.role },
 		minimum_detectable_effect: mde,
 		holdout_percentage: held,
-		pooled: answers[0],
+		analysis: {
+			from: new Date(start).toISOString(),
+			to: new Date(to).toISOString(),
+			weeks: weeksAsked,
+			whole_weeks: weeks,
+			...(firstWeek
+				? {
+						note: "Less than a whole week since launch: every result is directional until the first week ends",
+					}
+				: {}),
+		},
+		pooled: { ...pooled, ...withoutHoldout(readOf(pooled)) },
 		routes: routes.map((route, i) => {
 			const answer = answers[i + 1] as Json;
 			return {
 				key: route.key,
 				rule_id: route.rule_id,
-				...("answer" in answer
-					? powerOf(answer.answer, mde)
-					: { directional: true, detectable: null }),
+				...withoutHoldout(readOf(answer)),
+				...(clusterOf.has(route.key) ? { cluster: clusterOf.get(route.key) } : {}),
 				...answer,
 			};
 		}),
+		clusters: clusters.map((cluster, i) => {
+			const answer = clusterAnswers[i] as Json;
+			return {
+				key: cluster.key,
+				campaign: cluster.campaign,
+				routes: cluster.members,
+				...withoutHoldout(readOf(answer)),
+				...answer,
+			};
+		}),
+		clustering: {
+			min_holdout_visitors: MIN_HOLDOUT_VISITORS,
+			rule: "A route whose holdout has fewer visitors is read with the other small routes of its campaign (its `$request.campaign` condition), a cluster once two or more reach the minimum together; what is left, two or more, together as `rest`",
+		},
+		ads: adsRead,
 	});
 }

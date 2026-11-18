@@ -106,8 +106,13 @@ export const RouterResults = describe(
 					rule_id: v.string(),
 					directional: describe(
 						v.boolean(),
-						"Its interval too wide to tell the minimum detectable effect at 80% power: read it as a direction, not a verdict",
+						"Read it as a direction, not a verdict: its interval too wide to tell the minimum detectable effect at 80% power, an arm under half matured, or the first week",
 					),
+					why: describe(
+						v.array(v.string()),
+						"`power`, `maturing`, `first_week`, or `error`: why it is directional",
+					),
+					cluster: v.optional(describe(v.string(), "The cluster it is read in, too small alone")),
 					detectable: describe(
 						v.nullable(v.number()),
 						"The lift, in percent, it could tell from none at 80% power now",
@@ -117,6 +122,19 @@ export const RouterResults = describe(
 				}),
 				"One route's own exposures, by its rule",
 			),
+		),
+		analysis: describe(
+			Json,
+			"The window read: whole weeks from launch unless `weeks=all`, and how many",
+		),
+		clusters: describe(
+			v.array(Json),
+			"Routes too small to read alone, pooled by campaign (`campaign:<id>`) or as `rest`, each read as one routed arm against the holdout",
+		),
+		clustering: Json,
+		ads: describe(
+			v.nullable(Json),
+			"Where its routes name ads: each route's arms (`holdout`, `routed`, `url_expanded`, `none`) with sessions, conversions, revenue, and the spend each arm's share bought, cost per conversion and ROAS",
 		),
 	}),
 	"A router's lift: pooled, and by route",
@@ -162,7 +180,7 @@ export function routerDocs(h: DocHelpers): Record<RouterOperation, Doc> {
 		},
 		createRouter: {
 			summary:
-				'A router (§5.62): an experiment of `type: "router"` whose flag shows each audience a request names (`$request.*`) its own variant, routers deciding before experiments, against a holdout of its own (10% unless said) that sees the control; a draft unless `launch`, held to the agent policy as an experiment',
+				'A router (§5.62): an experiment of `type: "router"` whose flag shows each audience a request names (`$request.*`) its own variant, routers deciding before experiments, against a holdout of its own (20% where a route names an ad, else 10%, unless said) that sees the control; a draft unless `launch`, held to the agent policy as an experiment',
 			requestBody: { required: true, ...body("RouterRequest") },
 			responses: {
 				"201": answer("The router", "Router"),
@@ -196,11 +214,12 @@ export function routerDocs(h: DocHelpers): Record<RouterOperation, Doc> {
 		},
 		routerResults: {
 			summary:
-				"A router's lift (§5.62): one metric asked of its routed variants pooled against its holdout, and of each route's own exposures by its rule, a route `directional` under the power its minimum detectable effect needs",
+				"A router's lift (§5.62, §5.66): one metric asked of its routed variants pooled against its holdout, and of each route's own exposures by its rule, over whole weeks, a windowed metric's outcomes to its window's end; a route `directional` under the power its minimum detectable effect needs, while maturing, or in the first week; small routes clustered by campaign; and each route's arms beside its ads' spend and ROAS",
 			parameters: [
 				id,
 				query("metric", "A metric's uuid: its first primary unless said"),
 				query("to", "The results' end, an instant: its end, else now, unless said"),
+				query("weeks", "`whole` (the default): whole weeks from launch; `all`: to the end"),
 			],
 			responses: {
 				"200": answer("Its lift", "RouterResults"),

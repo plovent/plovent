@@ -1442,7 +1442,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		name: "saved_experiment_results",
 		title: "A saved experiment's results",
 		description:
-			"A saved experiment's results now: each of its metrics asked as the `experiment` tool asks it, from its flag's split as launched, its start, and its settings — from the cache unless `refresh` — each failing alone with its error in place. `metric` asks one, by uuid; `exposures` adds who saw which variant. Its `verdict` says what to do: `ship` a variant that wins, `keep_control` (where a guardrail is `harmed`, pause it or ask a person, as it says), `keep_running` with the days left, or `inconclusive` and why — final past its `max_duration_days`. Act on the verdict, not on a significance read early. `view: \"daily\"`: one `metric` day by day from its start, as of each day's end, from the sums kept then (a day not yet computed is `null`). `view: \"routes\"`, a router's: its routed variants pooled against its holdout, and each route by its rule, `directional` where too small to tell its minimum detectable effect.",
+			"A saved experiment's results now: each of its metrics asked as the `experiment` tool asks it, from its flag's split as launched, its start, and its settings — from the cache unless `refresh` — each failing alone with its error in place. `metric` asks one, by uuid; `exposures` adds who saw which variant. Its `verdict` says what to do: `ship` a variant that wins, `keep_control` (where a guardrail is `harmed`, pause it or ask a person, as it says), `keep_running` with the days left, or `inconclusive` and why — final past its `max_duration_days`. Act on the verdict, not on a significance read early. `view: \"daily\"`: one `metric` day by day from its start, as of each day's end, from the sums kept then (a day not yet computed is `null`). `view: \"routes\"`, a router's: its routed variants pooled against its holdout, and each route by its rule, over whole weeks, `directional` (`why`) where too small, maturing or in its first week; small routes clustered by campaign; each route's arms beside its ads' spend and ROAS.",
 		scopes: ["experiment:read"],
 		alsoScopes: ["query:read"],
 		feature: ["flags", "query"],
@@ -2795,31 +2795,54 @@ const TOOLS_ALL: readonly Tool[] = [
 			body: { ...args, kind: "web_ai_bots" },
 		}),
 	},
-	{
+	folded({
 		name: "ad_performance",
-		title: "Ad spend against the sessions it sent",
+		title: "Ads against their visits and pages",
 		description:
-			"Each Google, Meta or OpenAI ad group's (or campaign's) spend, clicks and platform conversions, from the daily ad reads, beside the sessions its ads sent (by the tracking suffix's `plv_*` or click ids) with their conversions on `conversion_goal` (the project's unless said), revenue, cost per conversion and ROAS. Raw rows: SQL's `ad_metrics`, `ad_assets`, `ad_keywords`, `ad_search_terms`.",
+			"From the daily ad reads. `performance` (default): each Google, Meta or OpenAI ad group's (or campaign's) spend, clicks and platform conversions beside the sessions its ads sent (`plv_*` suffix or click ids), their conversions on `conversion_goal` (the project's unless said), revenue, cost per conversion and ROAS. `match`: each group's headlines, keywords and top search terms scored against its landing page's headline, subhead and CTA (and each slot variant's), beside Google's ratings, visits landed off a router's pages (`url_expanded`) and routing units: a diagnostic, never a lift; cite its `evidence_ids`. `suffix`: each platform's exact tracking suffix, for a person to set. Raw rows: SQL's `ad_*` tables.",
 		scopes: ["query:read"],
 		feature: ["ad_accounts", "query"],
-		inputSchema: {
-			type: "object",
-			properties: {
-				date_from: { type: "string", description: "`-7d` unless said" },
-				date_to: { type: "string" },
-				level: { type: "string", enum: ["ad_group", "campaign"] },
-				platform: { type: "string", enum: ["google", "meta", "openai"] },
-				conversion_goal: {
-					type: "object",
-					properties: { event: { type: "string" } },
-					required: ["event"],
+		by: "view",
+		pick: () => "performance",
+		operations: {
+			performance: {
+				properties: {
+					date_from: { type: "string", description: "`-7d` unless said (`match`: `-28d`)" },
+					date_to: { type: "string" },
+					level: { type: "string", enum: ["ad_group", "campaign"] },
+					platform: { type: "string", enum: ["google", "meta", "openai"] },
+					conversion_goal: {
+						type: "object",
+						properties: { event: { type: "string" } },
+						required: ["event"],
+					},
 				},
+				outputSchema: answer("AdPerformanceAnswer"),
+				request: (args) => ({ method: "POST", path: "/v0/ad_accounts/performance", body: args }),
 			},
-			additionalProperties: false,
+			match: {
+				properties: {
+					date_from: { type: "string" },
+					date_to: { type: "string" },
+					platform: { type: "string" },
+					campaign_id: { type: "string" },
+					ad_group_ids: { type: "array", items: { type: "string" } },
+					page: { type: "string", description: "Score this page in place of each final URL" },
+				},
+				outputSchema: answer("AdMatchAnswer"),
+				request: (args) => ({ method: "POST", path: "/v0/ad_accounts/match", body: args }),
+			},
+			suffix: {
+				properties: { platform: { type: "string" } },
+				outputSchema: answer("AdTrackingSuffix"),
+				request: (args) => ({
+					method: "GET",
+					path: "/v0/ad_accounts/tracking_suffix",
+					query: typeof args.platform === "string" ? [["platform", args.platform]] : [],
+				}),
+			},
 		},
-		outputSchema: answer("AdPerformanceAnswer"),
-		request: (args) => ({ method: "POST", path: "/v0/ad_accounts/performance", body: args }),
-	},
+	}),
 	folded({
 		name: "ad_accounts",
 		title: "Ad accounts",
@@ -4356,7 +4379,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 	folded({
 		name: "routers",
 		title: "Route each audience to its own variant",
-		description: `A router (§5.62) shows each audience a request names its own variant, before any experiment: routes in order, the first whose \`$request.*\` conditions hold deciding (the ad's \`plv_*\` suffix gives \`ad_group\`, \`campaign\`, \`asset_group\`, \`ad\`, \`ad_set\`; also UTM tags, referrer, country, device), against a holdout (10% unless said) shown the control. \`create\` a draft (a \`slot\`'s routes pick its live variants); \`update\` its routes (every one, in order) or targets; \`simulate\` a landing request. It is an experiment: launch, pause, widen and end it with \`update_experiment\`; its lift is \`saved_experiment_results\` \`view: "routes"\`. ${POLICY_BRIEF}`,
+		description: `A router (§5.62) shows each audience a request names its own variant, before any experiment: routes in order, the first whose \`$request.*\` conditions hold deciding (the ad's \`plv_*\` suffix gives \`ad_group\`, \`campaign\`, \`asset_group\`, \`ad\`, \`ad_set\`; also UTM tags, referrer, country, device), against a holdout (20% where a route names an ad, else 10%) shown the control. \`create\` a draft (a \`slot\`'s routes pick its live variants); \`update\` its routes (every one, in order) or targets; \`simulate\` a landing request. It is an experiment: launch, pause, widen and end it with \`update_experiment\`; its lift is \`saved_experiment_results\` \`view: "routes"\`. ${POLICY_BRIEF}`,
 		scopes: ["experiment:write"],
 		feature: ["flags", "agent_writes"],
 		writes: true,

@@ -111,6 +111,9 @@ export const EVIDENCE_KINDS = [
 	"slow_page",
 	"traffic_mix",
 	"past_experiment",
+	// The match report's (§5.66): an ad group's words against its landing page, and its visits landed off it.
+	"ad_match",
+	"url_expanded",
 ] as const;
 export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
 
@@ -1146,6 +1149,10 @@ export function citedWords(item: EvidenceItem): string {
 			return `${n.sessions} sessions by how they came`;
 		case "past_experiment":
 			return `experiment ${n.experiment_id}, ${n.status}, ${n.conclusion ?? "no conclusion"}`;
+		case "ad_match":
+			return `an ad group's words matched ${n.score ?? "?"} of 10 by the page's headline, subhead and call to action (a diagnostic, not a lift)`;
+		case "url_expanded":
+			return `${n.calls} ad visits landed off the router's pages`;
 	}
 }
 

@@ -138,6 +138,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/ad_accounts/{id}`, `PATCH /v0/ad_accounts/{id}`, `DELETE /v0/ad_accounts/{id}` | `project:read`; `project:write` to change or remove | An account, its runs and Google's operations today; its settings, pause, a new credential; removed with its rows (§5.64) **[built]** |
 | | `POST /v0/ad_accounts/{id}/test`, `POST /v0/ad_accounts/{id}/sync` | `project:write` | The cheapest read, each setup problem said as what to do; a read now (§5.64) **[built]** |
 | | `POST /v0/ad_accounts/performance` | `query:read` | Each ad group's or campaign's spend beside the sessions its ads sent, their conversions and revenue, cost per conversion and ROAS (§5.64) **[built]** |
+| | `GET /v0/ad_accounts/tracking_suffix`, `POST /v0/ad_accounts/match` | `query:read` | Each platform's tracking suffix, for a person to set; the match report of an ad group's words against its landing page, beside Google's ratings and its visits landed off a router's pages, a diagnostic (§5.66) **[built]** |
 | | `GET /v0/flags/{key}/graduation` | `feature_flag:read`; its evidence `query:read` and `experiment:read` too | Whether a decided flag may graduate, and how: its value, checks (one answer, its ship's 7-day soak, no guardrail breach, dependent flag or pending change, holdouts), where the deployed build reads it, whether a deploy without it is seen, the evidence, a brief and the pull request's body (§5.54) **[built]** |
 | | `POST /v0/flags/{key}/graduation` | `feature_flag:write` | `mark` it graduated once a deploy without it is seen, its value served to stale clients; `archive` it, off and kept, after 30 days with no calls; `override` a person's (§5.54) **[built]** |
 | | `GET /v0/stale_flags` | `feature_flag:read` | Flags giving one answer, unchanged for 30 days, with how often the latest build reads each; those held back apart (§5.54) **[built]** |
@@ -11385,9 +11386,10 @@ loads when its description fits the task. Two kinds, in one name space:
   `running-measured-changes` (§5.45), which ships a change behind a flag and
   widens it while its guardrails hold; `capturing-brand` (§5.53), which
   writes the site's brand pack, `plovent/brand.json`, from its stylesheets
-  and its own copy; and `reading-ad-accounts` (§5.64), which reads the ad
+  and its own copy; `reading-ad-accounts` (§5.64), which reads the ad
   tables and runs Google's and Meta's own MCP servers read-only beside
-  Plovent's. Compiled into
+  Plovent's; and `routing-ad-traffic` (§5.66), the loop from the match
+  report to a router's lift. Compiled into
   the Worker from `packages/skills/skills/`, so a deployment serves the
   skills of the API it runs. Any token reads them, as any token reads
   `GET /v0`: they hold no project data. Nothing writes them.
@@ -15182,6 +15184,7 @@ what to ask:
 | `slow_page` | Its page loads and p75 LCP, INP and CLS, and how LCP rates | Cloudflare Web Analytics, as `web_vitals` reads it (§5.50); Plovent captures no vitals |
 | `traffic_mix` | Its sessions by channel type; `data.ads`, those tagged by an ad's UTM source, campaign (the ad group) and content (the ad) | Each session's first view, PostHog's channel type (`pageChannelsQuery`) |
 | `past_experiment` | An experiment launched on the page (a slot experiment of a slot the page renders, or one whose exposure or traffic names it): its status, conclusion, shipped variant, and where its results were read, its decision and lift | The project's experiments; `experiment:read` |
+| `ad_match`, `url_expanded` | Not in a pack: the match report's (§5.66), kept with these and cited alike. An ad group's words against its landing page (its score, each source's coverage, Google's ratings), and its ad visits landed off a router's pages; `data`: the group, its missing words or the paths landed on | `ad_*` tables and the page; `$feature_flag_called` |
 
 **What the site sent is data.** A page's path, an element's selector and
 text, a campaign's name, an issue's id, an experiment's name: in `page` and
@@ -16056,7 +16059,7 @@ reads a router's record first and a `routed` one last.
 
 **Its holdout** is an experiment holdout (§5.39's, PostHog's) every route's
 rule names: `POST /v0/routers` makes one of its own, `holdout_percentage`
-(1 to 50, 10 unless said), or shares one named by `holdout_id` with other
+(1 to 50; 20 unless said where a route names an ad, §5.66, else 10), or shares one named by `holdout_id` with other
 routers. Its seed is the project's for that holdout, so a visitor is held
 out of every route of it whichever they match, on every visit, by their
 distinct id; drawn of whom a route's rollout enrols, before the routed
@@ -16115,7 +16118,7 @@ on later pages decides them by what their own request says.
 | `GET /v0/routers`, `GET /v0/routers/{id}` | `experiment:read` | Its routes (each with its `rule_id`), slot, targets, holdout, rollout, status |
 | `PATCH /v0/routers/{id}` | `experiment:write` | `{routes?, targets?, name?, description?, metrics?, metrics_secondary?, version?}`: every route, in order, a route keeping its rule (its id, seed and results) by its key |
 | `POST /v0/routers/{id}/simulate` | `experiment:read` | `{request: {page?, referrer?, returning?, country?, region?, accept_language?, user_agent?, bot?, properties?}, distinct_id?}`: the request properties it gives, each route's `matches`, the deciding `route`, its `shares` (`not_enrolled`, `holdout`, each variant, in percent), `url_expanded`, and a visitor's own `reason` and `variant` |
-| `GET /v0/routers/{id}/results` | `experiment:read`, `query:read` | `?metric=&to=`: below |
+| `GET /v0/routers/{id}/results` | `experiment:read`, `query:read` | `?metric=&to=&weeks=`: below, and §5.66 |
 
 A router is launched, paused, resumed, widened (`…/rollout`, every route's
 share) and ended at `/v0/experiments/{id}/…`, every route at once; it ships
@@ -16140,8 +16143,7 @@ percent): read it as a direction, not a verdict. The MCP server's
 `update`, `simulate`); `saved_experiment_results`' `view: "routes"` reads
 its lift.
 
-**Open.** Small ad groups are read alone, not clustered (F5's clustering is
-open); target routes are copied when the router is written, so a catalogue
+**Open.** Target routes are copied when the router is written, so a catalogue
 that moves its slot needs the router written again; a site under a base
 path (`/docs`) names its targets with it; the browser's exposure hooks
 (§5.60) forward a router's exposures to no other tool yet; an id-less
@@ -16493,6 +16495,154 @@ with `TURNSTILE_SECRET_KEY` where they use Turnstile.
 **Not yet.** A helper or component in `@plovent/vite` and `@plovent/astro`
 (the plain form works today); files; the object's alarm untested in
 workerd (its purge is tested on SQLite in Node).
+
+### 5.66 Ad-to-page routing and the match report **[built]**
+
+The internal plan's F5, on A2's routers (§5.62) and F4's ad tables
+(§5.64): the tracking suffix each platform's ads carry, a report of how far
+an ad group's words are said by its landing page, and a router's lift read
+the way ad traffic needs it. The facts were checked on 2026-11-18 against
+Google's ValueTrack and final URL expansion pages, Meta's URL tags and
+OpenAI's campaign management reference.
+
+| Method and path | Needs | Does |
+| --- | --- | --- |
+| `GET /v0/ad_accounts/tracking_suffix` | `query:read` | `?platform=`: each platform's suffix, exactly, where a person sets it, and what it routes by |
+| `POST /v0/ad_accounts/match` | `query:read` | The match report (below) |
+
+**The suffix** is text a person sets in the ad platform; neither Plovent nor
+an agent ever writes it. Google Search: `plv_ag={adgroupid}&plv_c={campaignid}`
+as the account's or a campaign's Final URL suffix. Performance Max:
+`plv_asg={assetgroupid}&plv_c={campaignid}` on each Performance Max
+campaign, as it has no `{adgroupid}`. Meta: each ad's URL parameters
+(`url_tags`), `plv_ad={{ad.id}}&plv_as={{adset.id}}&plv_c={{campaign.id}}`,
+ids and never the name macros, which are a snapshot taken at first publish.
+OpenAI: `landing_page_configuration.query_string_template`,
+`plv_ad={ad_id}&plv_c={campaign_id}`; `{ad_group_id}` appears only in its
+help centre and is left out until checked. The landing request reads them as
+`$request.ad_group`, `asset_group`, `ad_set`, `ad` and `campaign` (§5.62).
+
+**The match report**: `POST /v0/ad_accounts/match` (MCP `ad_performance`,
+`view: "match"`) takes `platform`, `campaign_id`, `ad_group_ids` (20 at
+most), `page` (scored in place of each group's final URL), `date_from`
+(`-28d` unless sent), `date_to`, `timezone`, `groups` (5 unless sent, at
+most 20, by spend), `search_terms` (20 a group unless sent, at most 50),
+`holdout_percentage` (20 unless sent) and `refresh`; 409 until a read has
+made `ad_groups` and `ad_assets` or `ad_keywords`. For each group (an ad
+group, a Performance Max asset group, a Meta ad set): its responsive search
+ads' headlines (Meta's headlines and primary text), its keywords not removed
+or paused (OpenAI's context hints), and its search terms, the most clicked
+first (an asset group reads its campaign's, as `campaign_search_term_view`
+has no asset group and `{keyword}` is blank for Performance Max and AI
+Max), read from `ad_assets`, `ad_keywords` and `ad_search_terms` one table
+at a time (`@plovent/query`'s `adTextSql`, `adKeywordsSql`,
+`adSearchTermsSql`), scored against its landing page's copy:
+
+- **The page**: the group's most used final URL, its `plv_*`, `utm_*` and
+  click ids left off, fetched as the SEO check fetches (§5.39): only the
+  project's own hosts, `https://` on the default port, never an address or
+  a private name, each redirect held to the same, 5 seconds and 1 MiB a
+  page, ten pages a report, as Googlebot, which Plovent's Worker shows every
+  experiment's control. Its HTML is read by parse5 as data, its scripts
+  never run: the first `h1` its headline, the first `h2` or `p` after it its
+  subhead, the first button, submit or link styled as a button after it its
+  call to action. Where the deployed catalogue says the page renders a
+  slot, each live variant of it, a draft's too, is scored by its props:
+  `headline`, `title`, `heading`; `subhead`, `subtitle`, `tagline`,
+  `description`; `cta`, `button`, a `cta.label`.
+- **The scoring** (`adtext.ts`), with no model: words lower-cased, accents
+  off, English function words dropped, a light English suffix stripper
+  (plurals, `-ing`, `-ed`, `-ly`, a final `-e`; never under three letters).
+  A term is covered by the share of its distinct stems the copy holds
+  (`matched`, `partial`, `unmatched`), `phrase` where they stand in a row in
+  one field; a source's coverage is its terms' weighted (a headline or a
+  keyword one each, a search term its clicks), and `score` their mean out
+  of 10. `missing_words` are the ads' words the page never says, by the
+  weight of the terms using them.
+- **Google's own ratings** of the group's keywords beside it:
+  `landing_page_experience`, `ad_relevance` and `expected_ctr` counted, the
+  mean quality score.
+- **Landed off the router's pages**: each router's `$feature_flag_called`
+  with reason `url_expanded` (§5.62), by the ad group its page's `plv_*`
+  names and the path it landed on (`urlExpandedQuery`, a question, priced
+  and metered), with what to tell a person: add those pages, or the routed
+  page's siblings, as URL exclusions on the campaign, or turn final URL
+  expansion off for it.
+- **Evidence**: each group's `ad_match` (its score, sources and ratings)
+  and `url_expanded` items, with D1's content-addressed ids
+  (`ev:ad_match:<16 hex>`), kept 90 days as an opportunities pack's are
+  (§5.56), so `propose_variant` cites them in `evidence_ids`.
+
+The answer says it every time: **a diagnostic, never a predicted lift**.
+Whether a variant that says the ads' words converts better is what the
+router's holdout measures; whether Google's landing page rating reacts to
+per-visitor variants is unknown.
+
+**Routing units**: every group alone, or clustered. A group stands alone
+where its holdout can expect 100 visitors (`MIN_HOLDOUT_VISITORS`) over four
+whole weeks, by its clicks over the days read and the holdout's share; the
+smaller are pooled by campaign (one campaign shares a budget, bidding and
+mostly a theme), a campaign's two or more that reach the minimum together a
+cluster `campaign:<id>`, and what is left, two or more, one `rest`; a group
+left alone below the minimum is `directional`. Each unit carries its route's
+`conditions` as `POST /v0/routers` takes them (the group's property, one id
+or a list, and `$request.campaign`). Keyword themes were weighed and not
+taken: they pool groups across bids and budgets, and no rule of them is as
+easy to check.
+
+**An ad router's holdout** is 20% unless said (`ROUTER_AD_HOLDOUT_DEFAULT`),
+where any route's conditions name an ad's id (`$request.ad_group`,
+`asset_group`, `ad_set`, `ad`, `campaign`); a router of other audiences
+keeps 10%. Per-group results are small, so the holdout is the larger share:
+it narrows every lift's interval by a quarter (√(1/0.2 + 1/0.8) against
+√(1/0.1 + 1/0.9)) for a tenth more visitors not shown their route.
+
+**A router's lift, as ads need it** (`GET /v0/routers/{id}/results`, §5.62):
+
+- **Whole weeks**: read from its launch to the last whole week's end, so
+  every weekday counts alike (`weeks=all` reads to now, or `to`); before
+  the first week ends, everything read is directional (`first_week`).
+- **Lag-aware**: a windowed metric's outcomes are read to each exposure's
+  window's end, as an experiment's are (C4), and a result whose arms have
+  under half their window behind them is directional (`maturing`).
+- **Directional, and why**: the pooled result, each route's and each
+  cluster's carry `directional` and `why` (`power`, `maturing`,
+  `first_week`, `error`).
+- **Small routes clustered**: a route whose holdout has fewer than 100
+  visitors is read with the other small routes of its campaign (its exact
+  `$request.campaign` condition) as one routed arm against the holdout
+  (`rule_ids` and `merged`), by the same rule as the routing units:
+  `clusters`, and each such route's `cluster`.
+- **Spend and return per arm**: where its routes name ads, the sessions an
+  ad sent by the router's arm (`holdout`, `routed`, `url_expanded`, `none`
+  for not enrolled; `adSessionsQuery` with `router`), their conversions on
+  the metric's event and its `revenue`, beside the spend of the campaigns
+  and ad groups each route names (`ad_metrics`), each arm given the spend
+  its share of the route's sessions bought, as a randomized split shares
+  the clicks (`joinArmSpend`): `cost`, `cost_per_conversion`, `roas`;
+  pooled as `*`. A route naming ads alone (OpenAI's `plv_ad`) has no spend
+  joined, as `ad_metrics` is read by ad group.
+
+**Performance Max and AI Max** are tailored by asset group or campaign
+alone. Final URL expansion, on by default with AI Max, can replace the
+routed page; such a visit, where its suffix survives, is `url_expanded`.
+**Unverified**: whether Google keeps the Final URL suffix on an expanded
+page (the plan's §8 q25, a live test on one campaign); where it does not,
+the visit carries no `plv_*` and is not seen as the group's at all. Both
+the suffix and the match report say so.
+
+The `routing-ad-traffic` skill is the loop: read the ads, the match report,
+a variant per ad group or cluster citing its evidence (`propose_variant`), a
+router with its holdout, its lift read over whole weeks; every ad change,
+the suffix among them, an instruction to a person.
+
+**Not yet.** Whether the suffix survives final URL expansion, and whether
+Google's landing page rating reacts to per-visitor variants, are live tests;
+embeddings (Workers AI) behind a setting were weighed and not built, as the
+stemmed overlap names the words a variant should say and a model's score
+would not; OpenAI's ad groups are routed by ad or campaign; a route's
+campaign for clustering is read only from an exact `$request.campaign`
+condition.
 
 ## 6. SQL: `POST /v0/sql` **[built]**
 
@@ -18108,7 +18258,7 @@ the extension.
 | `prompts` | `GET /v0/prompts`; with `name`, `/{name}` (was `prompt`) | `llm_prompt:read` |
 | `destinations` | `GET /v0/hog_functions`; with `id`, `/{id}`; `view` `logs`, `metrics`, `/{id}/logs`, `/{id}/metrics`; `view: "templates"`, `GET /v0/hog_function_templates` (were `destination`, `destination_logs`, `destination_metrics`, `destination_templates`); `view: "test_conversion"`, `POST /v0/hog_functions/{id}/test_conversion` (§5.63) | `hog_function:read`; `hog_function:write` to test a conversion |
 | `ad_accounts` | `action` `status`, `GET /v0/ad_accounts` (with `id`, `/{id}`); `connect`, `POST /v0/ad_accounts`; `test`, `POST …/{id}/test`; `sync`, `POST …/{id}/sync` (§5.64) | `project:write`: never an agent's |
-| `ad_performance` | `POST /v0/ad_accounts/performance` (§5.64) | `query:read` |
+| `ad_performance` | `view` `performance` (default), `POST /v0/ad_accounts/performance` (§5.64); `match`, `POST /v0/ad_accounts/match`; `suffix`, `GET /v0/ad_accounts/tracking_suffix` (§5.66) | `query:read` |
 | `batch_exports`, `batch_export_runs`, `batch_export_logs` | `GET /v0/batch_exports`, `/{id}/runs`, `/{id}/logs` | `batch_export:read` |
 | `warehouse_sources`, `warehouse_tables`, `warehouse_syncs`, `warehouse_table_logs` | `GET /v0/external_data_sources`, `/v0/external_data_schemas`, `/v0/external_data_sources/{id}/jobs`, `/v0/external_data_schemas/{id}/logs` | `external_data_source:read` |
 | `views`, `view_lineage` | `GET /v0/warehouse_saved_queries`, `GET /v0/data_modeling_nodes/lineage` | `warehouse_view:read` |

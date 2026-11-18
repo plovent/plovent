@@ -56,6 +56,8 @@ const BODY = {
 	name: "Search ads",
 	routes: ROUTES,
 	targets: ["/landing"],
+	// Said, as an ad router's own is 20 (`adrouting.node.test.ts`): these read a tenth held.
+	holdout_percentage: 10,
 	metrics: [{ type: "funnel", steps: [{ event: "purchase" }], name: "Purchases" }],
 };
 
