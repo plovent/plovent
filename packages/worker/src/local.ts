@@ -25,6 +25,7 @@ import {
 } from "@plovent/cookieless/portable";
 import { askingBot, botRequestOf, cloudflareVerdictOf } from "@plovent/edge/bots";
 import { v3Records } from "@plovent/edge/records";
+import { SITE_SIGNATURE_HEADER, siteSignature } from "@plovent/edge/sitesigned";
 import {
 	answerLocally,
 	CLICK_ID_KINDS,
@@ -54,6 +55,8 @@ export {
 	readLocalFeed,
 	requestPropertiesOf,
 	routeMatches,
+	SITE_SIGNATURE_HEADER,
+	siteSignature,
 };
 
 /** Whether a visitor in `country` is asked before anything is kept on their device, by the project's rule. */

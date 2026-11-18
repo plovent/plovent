@@ -61,6 +61,57 @@ export const FINDINGS_DIGEST = "$findings_digest";
 export const FORM_SUBMISSION = "$form_submission";
 
 /**
+ * Where `$form_submission` carries what people wrote, `fields` and
+ * `fields_text`, while it waits: sealed with the deployment's
+ * `ENCRYPTION_KEY`, bound to the project and the submission, so the
+ * destinations queue, its dead-letter queue and the dead letters kept in the
+ * bucket hold none of it in the clear. The consumer opens it as it runs the
+ * destination (`openFormValues`), in memory alone.
+ */
+export const SEALED_FORM_VALUES = "$sealed_values";
+
+const formValuesBinding = (project: string, submission: string) =>
+	`form-values:${project}:${submission}`;
+
+/** What people wrote, sealed for the queue: the properties with `fields` and `fields_text` in `SEALED_FORM_VALUES`. */
+export async function sealFormValues(
+	box: { seal<T>(value: T, boundTo: string): Promise<string> },
+	project: string,
+	properties: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+	const { fields, fields_text, ...rest } = properties;
+	return {
+		...rest,
+		[SEALED_FORM_VALUES]: await box.seal(
+			{ fields, fields_text },
+			formValuesBinding(project, String(properties.submission_id ?? "")),
+		),
+	};
+}
+
+/**
+ * An event's properties with what people wrote opened, where it was sealed
+ * (`sealFormValues`); as they are otherwise. Throws where it cannot be
+ * opened: without the key, or sealed for another submission or project.
+ */
+export async function openFormValues(
+	box: { open<T>(sealed: string, boundTo: string): Promise<T> } | null,
+	project: string,
+	event: string,
+	properties: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+	const sealed = properties[SEALED_FORM_VALUES];
+	if (event !== FORM_SUBMISSION || typeof sealed !== "string") return properties;
+	if (!box) throw new Error("a form's values are sealed, and the ENCRYPTION_KEY secret is not set");
+	const opened = await box.open<{ fields?: unknown; fields_text?: unknown }>(
+		sealed,
+		formValuesBinding(project, String(properties.submission_id ?? "")),
+	);
+	const { [SEALED_FORM_VALUES]: _sealed, ...rest } = properties;
+	return { ...rest, fields: opened.fields ?? {}, fields_text: opened.fields_text ?? "" };
+}
+
+/**
  * Error tracking's issues as exceptions arrive (API.md §5.22): one made, a
  * resolved one reopened (by an exception or a person), one spiking. PostHog's
  * cymbal emits them from its pipeline; here the issues object does. And

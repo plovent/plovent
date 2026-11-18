@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./bots": "./src/bots.ts",
-    "./records": "./src/records.ts"
+    "./records": "./src/records.ts",
+    "./sitesigned": "./src/sitesigned.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

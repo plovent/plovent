@@ -6,6 +6,7 @@
  * (`HTMLRewriter`): test/handle.test.ts.
  */
 
+import { SITE_SIGNATURE_HEADER, siteSigned } from "@plovent/edge/sitesigned";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	CLIENT_IP_HEADER,
@@ -340,6 +341,21 @@ describe("each page served, counted as a number", () => {
 		// The visitor's headers go for the bot filter and their place, their cookies left behind.
 		expect(pages[1]?.headers.get("cookie")).toBeNull();
 		expect(pages[0]?.headers.get("user-agent")).toBe(CHROME);
+	});
+
+	it("over the internet, signs each count under the proxy secret, as a proxy passing a visitor's on never could", async () => {
+		const { fetch, sent } = deployment();
+		await handle(pageRequest("https://shop.example.com/pricing"), () => html(), {
+			...options(fetch),
+			proxySecret: "phx_secret",
+		});
+		await settle();
+		const [page] = counted(sent());
+		const body = (await page?.text()) ?? "";
+		const signature = page?.headers.get(SITE_SIGNATURE_HEADER) ?? null;
+		expect(await siteSigned("phx_secret", "/posthog/served", body, signature)).toBe(true);
+		expect(await siteSigned("phx_secret", "/posthog/served", `${body} `, signature)).toBe(false);
+		expect(await siteSigned("phx_secret", "/posthog/form", body, signature)).toBe(false);
 	});
 
 	it("counts nothing that is no page view, nor anything where told not to", async () => {

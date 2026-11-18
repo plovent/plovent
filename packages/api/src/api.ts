@@ -2102,6 +2102,24 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	},
 	removeFormAddress: async (a) => {
 		formSubmissionsOnly(a.caller);
+		// Confirmed is what lets a destination email it: removed while one still does, it would go on.
+		const email = a.id.trim().toLowerCase();
+		const functions = (await flagsOf(a).listHogFunctions()) as unknown as formsApi.FormFunction[];
+		const sending = functions.filter(
+			(fn) =>
+				!fn.deleted &&
+				fn.type === "internal_destination" &&
+				formsApi.addressesOf(fn).includes(email) &&
+				formsApi.FORM_DESTINATION_EVENTS.some((event) =>
+					JSON.stringify(fn.filters ?? {}).includes(`"${event}"`),
+				),
+		);
+		if (sending.length > 0)
+			throw new ApiError(409, {
+				type: "invalid_request",
+				code: "address_in_use",
+				detail: `a form's destination still emails \`${email}\` (${sending.map((fn) => fn.id).join(", ")}): delete it first, DELETE /v0/forms/{id}/destinations/{destination}`,
+			});
 		await formsApi.removeAddress(formsAsked(a), a.id);
 		return new Response(null, { status: 204 });
 	},

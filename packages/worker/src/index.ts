@@ -173,6 +173,8 @@ import {
 	requestPropertiesOf,
 	requiredFor,
 	shownExperiments,
+	SITE_SIGNATURE_HEADER,
+	siteSignature,
 	strictlyHeld,
 } from "./local.ts";
 import { type FormIo, type FormsOptions, formAsked, submitForm, variantKeysOf } from "./forms.ts";
@@ -865,9 +867,10 @@ function visitorHeaders(
 	headers.delete("authorization");
 	const token = capturePath === undefined ? undefined : captureToken(request, capturePath);
 	if (token) headers.set("authorization", token);
-	// A proxy's headers are the site's to set, never its visitor's.
+	// A proxy's headers are the site's to set, never its visitor's; nor is the site's own signature.
 	headers.delete(PROXY_HEADER);
 	headers.delete(CLIENT_IP_HEADER);
+	headers.delete(SITE_SIGNATURE_HEADER);
 	const cf = (request as { cf?: Record<string, unknown> }).cf;
 	const place: Record<string, unknown> = Object.fromEntries(
 		PLACE_KEYS.flatMap((key) => (cf?.[key] === undefined ? [] : [[key, cf[key]]])),
@@ -1047,13 +1050,19 @@ async function formSubmission(
 				? withoutRequestHeaders(visitorHeaders(request, route.secret))
 				: new Headers();
 			headers.set("content-type", "application/json");
-			return route.send(
-				new Request(deployment(FORM_INTAKE_PATH), {
-					method: "POST",
-					headers,
-					body: JSON.stringify(body),
-				}),
-			);
+			const text = JSON.stringify(body);
+			const send = route.send;
+			// Over the internet, signed: the secret alone is what any proxy of the site's sends too.
+			return (async () => {
+				if (route.secret)
+					headers.set(
+						SITE_SIGNATURE_HEADER,
+						await siteSignature(route.secret, FORM_INTAKE_PATH, text),
+					);
+				return send(
+					new Request(deployment(FORM_INTAKE_PATH), { method: "POST", headers, body: text }),
+				);
+			})();
 		},
 		capture: async (event) => {
 			if (!route.send) return;
@@ -1275,16 +1284,20 @@ async function countServed(
 		}
 	}
 	headers.set("content-type", "application/json");
+	const body = JSON.stringify({
+		api_key: options.projectToken,
+		host: url.host,
+		path: url.pathname,
+		...(kind ? { kind } : {}),
+	});
+	// Over the internet, signed: the secret alone is what any proxy of the site's sends too.
+	if (route.secret)
+		headers.set(SITE_SIGNATURE_HEADER, await siteSignature(route.secret, SERVED_PATH, body));
 	await route.send(
 		new Request(new URL(SERVED_PATH, route.host ?? "https://deployment.invalid"), {
 			method: "POST",
 			headers,
-			body: JSON.stringify({
-				api_key: options.projectToken,
-				host: url.host,
-				path: url.pathname,
-				...(kind ? { kind } : {}),
-			}),
+			body,
 		}),
 	);
 }

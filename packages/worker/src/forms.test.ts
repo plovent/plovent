@@ -6,6 +6,7 @@
  * submission recorded as `form_submitted` with no value of it.
  */
 
+import { SITE_SIGNATURE_HEADER, siteSigned } from "@plovent/edge/sitesigned";
 import { describe, expect, it } from "vitest";
 import { uuidFrom, variantKeysOf, verifyTurnstile } from "./forms.ts";
 import {
@@ -26,12 +27,19 @@ type Json = Record<string, unknown>;
 
 /** The deployment: what it was handed, and its answer to each submission. */
 function deployment(answer: (body: Json) => Response = (body) => accepted(body)) {
-	const sent: { path: string; headers: Headers; body: Json }[] = [];
+	const sent: { path: string; headers: Headers; body: Json; text: string }[] = [];
 	const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const request = new Request(input, init);
-		const body = (await request.json().catch(() => ({}))) as Json;
+		const text = await request.text();
+		const body = (() => {
+			try {
+				return JSON.parse(text) as Json;
+			} catch {
+				return {};
+			}
+		})();
 		const path = new URL(request.url).pathname;
-		sent.push({ path, headers: request.headers, body });
+		sent.push({ path, headers: request.headers, body, text });
 		return path === "/posthog/form" ? answer(body) : Response.json({ status: 1 });
 	}) as typeof globalThis.fetch;
 	return {
@@ -166,6 +174,19 @@ describe("a form posted without script", () => {
 		});
 		expect(JSON.stringify(sent)).not.toContain("Ada");
 		expect(event?.headers.get(VISITOR_HEADER)).not.toBeNull();
+	});
+
+	it("sends the visitor on to a _next or redirect written in any script, percent-encoded", async () => {
+		const d = deployment((body) => accepted(body, { redirect: "/merci-beaucoup/é" }));
+		const response = await handle(
+			post("/_p/f/contact", `name=Ada&_next=${encodeURIComponent("/お礼?ref=café#top")}`),
+			page,
+			options(d),
+		);
+		expect(response.status).toBe(303);
+		expect(response.headers.get("location")).toBe("/%E3%81%8A%E7%A4%BC?ref=caf%C3%A9#top");
+		const fallback = await handle(post("/_p/f/contact", "name=Ada"), page, options(d));
+		expect(fallback.headers.get("location")).toBe("/merci-beaucoup/%C3%A9");
 	});
 
 	it("goes back to its page where _next is another site's, and makes no event for spam or a visitor who said no", async () => {
@@ -423,6 +444,17 @@ describe("the way to the deployment", () => {
 		const [intake] = d.intakes();
 		expect(intake?.headers.get(PROXY_HEADER)).toBe("phx_secret");
 		expect(intake?.headers.get(CLIENT_IP_HEADER)).toBe("203.0.113.9");
+		// Signed under the secret, which a proxy passing a visitor's request on never is.
+		const signature = intake?.headers.get(SITE_SIGNATURE_HEADER) ?? null;
+		expect(await siteSigned("phx_secret", "/posthog/form", intake?.text ?? "", signature)).toBe(
+			true,
+		);
+		expect(await siteSigned("phx_secret", "/posthog/served", intake?.text ?? "", signature)).toBe(
+			false,
+		);
+		expect(await siteSigned("phx_other", "/posthog/form", intake?.text ?? "", signature)).toBe(
+			false,
+		);
 		const sneaked = await proxyCapture(post("/_p/form", "{}"), {
 			firstParty: true,
 			fetch: d.fetch,
@@ -430,6 +462,19 @@ describe("the way to the deployment", () => {
 		});
 		expect(sneaked?.status).toBe(403);
 		expect(d.intakes()).toHaveLength(1);
+	});
+
+	it("passes no visitor's signature on with their capture", async () => {
+		const d = deployment();
+		await proxyCapture(post("/_p/e/", "batch", { [SITE_SIGNATURE_HEADER]: "forged" }), {
+			firstParty: true,
+			fetch: d.fetch,
+			host: HOST,
+			proxySecret: "phx_secret",
+		});
+		const passed = d.sent.find((one) => one.path === "/posthog/e/");
+		expect(passed?.headers.get(PROXY_HEADER)).toBe("phx_secret");
+		expect(passed?.headers.get(SITE_SIGNATURE_HEADER)).toBeNull();
 	});
 
 	it("names the experiments' variants from flags' records", () => {

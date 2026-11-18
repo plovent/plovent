@@ -8,8 +8,10 @@
  * value at all, and is recorded by the site's Worker as the visitor's.
  *
  * Decisions (the plan's open questions, and this build's):
- * - **Spam, by signal.** A honeypot hit (`honeypot`), a failed or missing
- *   Turnstile token where the form takes Turnstile (`turnstile`), and text
+ * - **Spam, by signal.** A honeypot hit (`honeypot`), a failed Turnstile
+ *   token, or a missing one where the form takes Turnstile (`required`, or
+ *   `auto` once a token from its page has passed: a Worker's one secret is
+ *   every form's, and a page without the widget sends none), and text
  *   carrying many links or link markup (`content`) are stored, apart, for
  *   `spam_retention_days` (30 unless set), so a person can see what was held
  *   back and mark it not spam; never forwarded, never an event. A sender over
@@ -18,19 +20,23 @@
  *   filling the honeypot is a person's message found again.
  * - **Agents' submissions** come by a path of their own (`/_p/f/<form>/agent`),
  *   with no Turnstile and a tighter rate, marked `agent: true`; a form takes
- *   them from anyone (`agents: "any"`, the default), only from agents
- *   Cloudflare checked the Web Bot Auth signature of (`"signed"`), or none
- *   (`"off"`). Whether one is a lead, decided: it is stored and forwarded,
- *   marked, and makes no `form_submitted` event, so no conversion metric
- *   counts it unless a person says so.
+ *   them only from agents Cloudflare checked the Web Bot Auth signature of
+ *   (`"signed"`, the default), from anyone (`"any"`), or none (`"off"`). The
+ *   agents' path is no way around Turnstile: an unsigned agent's is spam
+ *   where the form requires Turnstile, and elsewhere kept and never
+ *   forwarded, for a person to look at, as anyone can post to that path and
+ *   say they are an agent. Whether a signed one is a lead, decided: it is
+ *   stored and forwarded, marked, and makes no `form_submitted` event, so no
+ *   conversion metric counts it unless a person says so.
  * - **Values encrypted at rest** with `ENCRYPTION_KEY`, bound to the
  *   submission; without the key no form takes a submission. Its email
  *   addresses are kept as keyed hashes for erasure by address.
  * - **Never a card number or SSN**: a field named like one (`cc-number`,
  *   `card_number`, `cvv`, `ssn`, `iban`, `account_number`…) or holding a
  *   Luhn-valid card number or an SSN-shaped value is replaced by
- *   `[redacted]` before anything is kept or sent, unless the form names it
- *   in `unredacted_fields`. A form declared `sensitive` (health, financial,
+ *   `[redacted]`, and one written inside other text has that run replaced,
+ *   before anything is kept or sent, unless the form names the field in
+ *   `unredacted_fields`. A form declared `sensitive` (health, financial,
  *   children's data) is refused: Plovent's forms are not built for those
  *   duties, as Coframe's are not.
  * - **Email to verified addresses only**: an address is emailed a
@@ -49,6 +55,7 @@ import {
 	isEmailAddress,
 	noticeFunction,
 	type InternalEvent,
+	sealFormValues,
 	type StoredHogFunction,
 } from "@plovent/destinations";
 import type { SecretBox } from "@plovent/secrets";
@@ -90,13 +97,16 @@ const DAY_MS = 86_400_000;
  * A visitor's rate, by address and form: ten in ten minutes, enough for a
  * person sending again after a mistake; a form's, from everyone, sixty a
  * minute. An agent's: three in ten minutes from one address, thirty an hour
- * a form.
+ * a form. Spam counts toward its sender's own rate and a form's spam of its
+ * own, never toward the form's: a bot filling the honeypot from many
+ * addresses fills the spam's, and people still send.
  */
 export const FORM_LIMITS = {
 	visitor: { window_ms: 10 * 60_000, max: 10 },
 	form: { window_ms: 60_000, max: 60 },
 	agent: { window_ms: 10 * 60_000, max: 3 },
 	agents: { window_ms: 3_600_000, max: 30 },
+	spam: { window_ms: 60_000, max: 60 },
 } as const;
 
 /** What a value redacted reads as. */
@@ -167,6 +177,11 @@ export function formJson(
 		action: `/_p/f/${form.id}`,
 		agent_action: form.agents === "off" ? null : `/_p/f/${form.id}/agent`,
 		turnstile: form.turnstile,
+		// Whether a token from its page has passed: `auto` asks every submission for one from then on.
+		turnstile_seen_at:
+			typeof form.turnstile_seen_at === "number"
+				? new Date(form.turnstile_seen_at).toISOString()
+				: null,
 		agents: form.agents,
 		retention_days: form.retention_days,
 		spam_retention_days: form.spam_retention_days,
@@ -275,7 +290,7 @@ export function formFrom(
 		name: name.trim(),
 		enabled,
 		turnstile: pick("turnstile", ["auto", "required", "off"] as const, "auto"),
-		agents: pick("agents", ["any", "signed", "off"] as const, "any"),
+		agents: pick("agents", ["any", "signed", "off"] as const, "signed"),
 		retention_days:
 			body.retention_days === undefined
 				? (current?.retention_days ?? DEFAULT_RETENTION_DAYS)
@@ -298,6 +313,9 @@ export function formFrom(
 		created_at: current?.created_at ?? writer.now,
 		created_by: current?.created_by ?? writer.by,
 		updated_at: writer.now,
+		...(typeof current?.turnstile_seen_at === "number"
+			? { turnstile_seen_at: current.turnstile_seen_at }
+			: {}),
 	};
 }
 
@@ -513,6 +531,31 @@ export function sensitiveValue(value: string): boolean {
 	return digits.length >= 13 && digits.length <= 19 && luhn(digits);
 }
 
+/** A run of digits, spaced or dashed, that is no part of a longer number or word. */
+const DIGIT_RUN = /(?<![\p{L}\p{N}])\d(?:[ -]?\d){12,18}(?![\p{L}\p{N}])/gu;
+const SSN_IN_TEXT = /(?<![\p{L}\p{N}-])\d{3}-\d{2}-\d{4}(?![\p{L}\p{N}-])/gu;
+
+/**
+ * Text with each card number (a run of 13 to 19 digits, spaced or dashed,
+ * passing Luhn's) and SSN (`123-45-6789`) written inside it replaced by
+ * `[redacted]`: "my card is 4242 4242 4242 4242, thanks". Null where it
+ * holds none.
+ */
+export function redactedText(value: string): string | null {
+	let changed = false;
+	const text = value
+		.replace(DIGIT_RUN, (run) => {
+			if (!luhn(run.replace(/[ -]/gu, ""))) return run;
+			changed = true;
+			return REDACTED;
+		})
+		.replace(SSN_IN_TEXT, () => {
+			changed = true;
+			return REDACTED;
+		});
+	return changed ? text : null;
+}
+
 /** Whether the values read as spam: many links, or link markup a person never types. */
 export function contentSpam(values: readonly string[]): boolean {
 	const text = values.join("\n");
@@ -549,11 +592,20 @@ function keptFields(
 				`a field's value is at most ${MAX_FIELD_VALUE} characters`,
 				`fields.${name}`,
 			);
+		const unredacted = form.unredacted_fields.includes(name);
 		const sensitive =
-			!form.unredacted_fields.includes(name) &&
-			(sensitiveName(name) || list.some((one) => sensitiveValue(one)));
-		if (sensitive) redacted.push(name);
-		const kept = sensitive ? REDACTED : value;
+			!unredacted && (sensitiveName(name) || list.some((one) => sensitiveValue(one)));
+		// A number written inside other text: that run alone, the rest of what they wrote kept.
+		const inText = sensitive || unredacted ? list : list.map((one) => redactedText(one) ?? one);
+		const within = !sensitive && !unredacted && inText.some((one, at) => one !== list[at]);
+		if (sensitive || within) redacted.push(name);
+		const kept = sensitive
+			? REDACTED
+			: within
+				? Array.isArray(value)
+					? inText
+					: (inText[0] ?? "")
+				: value;
 		bytes += encoder.encode(JSON.stringify(kept)).byteLength;
 		if (bytes > MAX_SUBMISSION_BYTES)
 			throw invalid(
@@ -566,19 +618,45 @@ function keptFields(
 	return { values, redacted, dropped };
 }
 
-/** An address as the limits key it: an IPv6 address by its /64, which one machine walks through. */
+/** An IPv6 address's eight groups, its dotted IPv4 tail read as two; null for what is none. */
+function ipv6Groups(address: string): number[] | null {
+	let text = address.toLowerCase();
+	const dotted = /(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/u.exec(text);
+	if (dotted) {
+		const octets = dotted.slice(1).map(Number) as [number, number, number, number];
+		if (octets.some((octet) => octet > 255)) return null;
+		text = `${text.slice(0, dotted.index)}${((octets[0] << 8) | octets[1]).toString(16)}:${((octets[2] << 8) | octets[3]).toString(16)}`;
+	}
+	const halves = text.split("::");
+	if (halves.length > 2) return null;
+	const part = (half: string | undefined) => (half ? half.split(":") : []);
+	const left = part(halves[0]);
+	const right = part(halves[1]);
+	const missing = 8 - left.length - right.length;
+	if (halves.length === 1 ? missing !== 0 : missing < 1) return null;
+	const groups = [...left, ...Array.from({ length: Math.max(0, missing) }, () => "0"), ...right];
+	if (groups.some((group) => !/^[0-9a-f]{1,4}$/u.test(group))) return null;
+	return groups.map((group) => Number.parseInt(group, 16));
+}
+
+/**
+ * An address as the limits key it: an IPv4 address whole, one written as
+ * IPv6 (`::ffff:203.0.113.9`) as the IPv4 address it is, and any other IPv6
+ * address by its /48, which a site or a home is given and one machine walks
+ * through at will.
+ */
 export function addressKey(address: string): string {
-	if (!address.includes(":")) return address;
-	const [head = "", tail = ""] = address.split("::");
-	const left = head === "" ? [] : head.split(":");
-	const right = tail === "" ? [] : tail.split(":");
-	const groups = address.includes("::")
-		? [...left, ...Array.from({ length: 8 - left.length - right.length }, () => "0"), ...right]
-		: left;
+	const trimmed = address.trim();
+	if (!trimmed.includes(":")) return trimmed;
+	const groups = ipv6Groups(trimmed);
+	if (!groups) return trimmed.toLowerCase();
+	const [, , , , , mapped = 0, high = 0, low = 0] = groups;
+	if (groups.slice(0, 5).every((group) => group === 0) && mapped === 0xffff)
+		return [high >> 8, high & 255, low >> 8, low & 255].join(".");
 	return `${groups
-		.slice(0, 4)
-		.map((group) => group.toLowerCase().replace(/^0+(?=.)/u, ""))
-		.join(":")}::/64`;
+		.slice(0, 3)
+		.map((group) => group.toString(16))
+		.join(":")}::/48`;
 }
 
 async function sha256Hex(text: string): Promise<string> {
@@ -586,20 +664,23 @@ async function sha256Hex(text: string): Promise<string> {
 	return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** The limits a submission is held to: its address's for the form, the form's, an agent's tighter. */
-async function limitsOf(project: string, wire: FormWire): Promise<FormLimit[]> {
+/**
+ * The limits a submission is held to: its address's for the form, an
+ * agent's tighter; and the form's, or, for spam, the form's spam's, so that
+ * spam never holds people back.
+ */
+async function limitsOf(project: string, wire: FormWire, spam: boolean): Promise<FormLimit[]> {
 	const address = wire.visitor.address
 		? await sha256Hex(`${project}\0${addressKey(wire.visitor.address)}`)
 		: "unknown";
+	const shared = spam
+		? { key: `spam:${wire.form}`, ...FORM_LIMITS.spam }
+		: wire.agent
+			? { key: `agents:${wire.form}`, ...FORM_LIMITS.agents }
+			: { key: `form:${wire.form}`, ...FORM_LIMITS.form };
 	return wire.agent
-		? [
-				{ key: `agent:${wire.form}:${address}`, ...FORM_LIMITS.agent },
-				{ key: `agents:${wire.form}`, ...FORM_LIMITS.agents },
-			]
-		: [
-				{ key: `visitor:${wire.form}:${address}`, ...FORM_LIMITS.visitor },
-				{ key: `form:${wire.form}`, ...FORM_LIMITS.form },
-			];
+		? [{ key: `agent:${wire.form}:${address}`, ...FORM_LIMITS.agent }, shared]
+		: [{ key: `visitor:${wire.form}:${address}`, ...FORM_LIMITS.visitor }, shared];
 }
 
 /** Why a submission is spam, the first signal that says so; null for none. */
@@ -613,8 +694,18 @@ export function spamOf(
 		const { turnstile } = wire.checks;
 		// A token given and refused is never a person's, whatever the form takes.
 		if (turnstile === "failed") return "turnstile";
-		if (turnstile === "missing" && form.turnstile !== "off") return "turnstile";
+		// None given: spam where the form requires one, or takes one and its page has sent one that
+		// passed; until then `auto` takes none, as the Worker's secret is every form's, widget or not.
+		if (
+			turnstile === "missing" &&
+			(form.turnstile === "required" ||
+				(form.turnstile === "auto" && typeof form.turnstile_seen_at === "number"))
+		)
+			return "turnstile";
 		if (turnstile === "unchecked" && form.turnstile === "required") return "turnstile";
+	} else if (wire.checks.signed_agent !== true && form.turnstile === "required") {
+		// Anyone may post to the agents' path: one no signature names is held to what the form requires.
+		return "turnstile";
 	}
 	return contentSpam(values) ? "content" : null;
 }
@@ -715,8 +806,13 @@ export async function takeSubmission(
 		const taken = await store.take({
 			submission,
 			email_keys: emailKeys,
-			limits: await limitsOf(project, wire),
+			limits: await limitsOf(project, wire, spam !== null),
 			now,
+			...(form.turnstile === "auto" &&
+			wire.checks.turnstile === "passed" &&
+			typeof form.turnstile_seen_at !== "number"
+				? { turnstile_seen: true }
+				: {}),
 		});
 		if (taken.status === "limited") {
 			const seconds = Math.max(1, Math.ceil(taken.retry_after_ms / 1000));
@@ -733,14 +829,21 @@ export async function takeSubmission(
 			form_name: form.name,
 			fields: submission.fields,
 		};
-		// Told once, where it is new and no spam: an agent's too, marked.
-		if (taken.status === "taken" && !spam && deps.internal) {
+		// Told once, where it is new and no spam: a signed agent's too, marked; an unsigned agent's
+		// is anyone's to send, so kept for a person to look at and told nowhere.
+		const unsignedAgent = wire.agent && wire.checks.signed_agent !== true;
+		if (taken.status === "taken" && !spam && !unsignedAgent && deps.internal) {
 			try {
 				await deps.internal(project, {
 					event: FORM_SUBMISSION,
 					uuid: wire.id,
 					timestamp: new Date(now).toISOString(),
-					properties: submissionProperties(form, submission, values),
+					// What people wrote waits sealed in the queue and its dead letters: opened as it is sent.
+					properties: await sealFormValues(
+						box,
+						project,
+						submissionProperties(form, submission, values),
+					),
 				});
 			} catch (error) {
 				// Kept: a person finds it in the forms API. Its destinations were not told.
@@ -1073,6 +1176,16 @@ export function isFormDestination(fn: StoredHogFunction, form: string): boolean 
 			(property) => isObject(property) && property.key === "form_id" && property.value === form,
 		)
 	);
+}
+
+/** The addresses a form's email destination sends to: its `to` and each of its `cc`. */
+export function addressesOf(fn: StoredHogFunction): string[] {
+	const inputs = fn.inputs as Record<string, { value?: unknown } | undefined> | null;
+	const message = inputs?.email?.value;
+	if (!isObject(message)) return [];
+	const to = isObject(message.to) && typeof message.to.email === "string" ? [message.to.email] : [];
+	const cc = typeof message.cc === "string" ? message.cc.split(",") : [];
+	return [...to, ...cc].map((one) => one.trim().toLowerCase()).filter((one) => one !== "");
 }
 
 /** Every address an email destination would send to that is not verified; empty where all are. */

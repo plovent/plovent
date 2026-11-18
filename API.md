@@ -13146,10 +13146,15 @@ Worker, or else Cloudflare, which serves it:
   only so that the deployment can leave a bot's page out and place the
   count in a country.
 - **Taken only from a site's own server**: through the `Site` entrypoint,
-  or with a proxy secret for the token's project; from the internet, 403,
-  and a visitor's `/_p/served` is answered so by the site's Worker
-  (`proxyCapture`), never passed on with their capture: passed on, it was
-  the site's own word, and counted any host and path it named.
+  or with a proxy secret for the token's project and the body signed under
+  a key the secret derives (`x-plovent-site-signature`, HMAC-SHA256 of the
+  path and the body, as `@plovent/worker` sends it; unsigned, 403
+  `unsigned_site_request`); from the internet, 403. A visitor's
+  `/_p/served` is answered so by the site's Worker (`proxyCapture`) and by
+  every documented proxy, never passed on with their capture; and as a
+  generic proxy holds the same secret and passes every `/_p/*` on with it,
+  the secret alone vouches for no count: one passed on anyway is unsigned,
+  and refused.
   401 for a token no project has, 400 for what is no count, 405 for
   anything but a `POST`, 429 past the project's rate limits or the
   visitor's address's, as their capture (§3.10); answered 204, counted or
@@ -16518,28 +16523,42 @@ once. Siteverify unreachable, or refusing the secret, is `unchecked`.
 **Handed to the deployment** as first-party capture goes: through the
 `Site` binding as the site's own request (a visitor's request through it
 carries `x-plovent-visitor`, so is never this), or over the internet with
-the proxy secret, the visitor's address and country the proxy's headers'.
-The deployment's `/posthog/form` refuses anything else (403 `not_the_site`),
-and the Worker never passes a visitor's `/_p/form` on: the checks' verdicts
-are the Worker's word, never a visitor's.
+the proxy secret, the visitor's address and country the proxy's headers',
+and the body signed under a key the secret derives
+(`x-plovent-site-signature`, as a page served is, §5.46): a generic proxy
+(Next.js, Netlify, nginx) holds the same secret and passes every `/_p/*` on
+with it, so the secret alone would make a visitor's own honeypot, Turnstile
+and agent verdicts the site's. Unsigned, 403 `unsigned_site_request`. The
+deployment's `/posthog/form` refuses anything else (403 `not_the_site`),
+and neither the Worker nor any documented proxy passes a visitor's
+`/_p/form` on: the checks' verdicts are the Worker's word, never a
+visitor's.
 
 **At the deployment.** The form must exist and be on (`unknown_form`).
 Its rate, counted in the same object that keeps the submission, so exact:
-ten in ten minutes from one address (an IPv6 address by its /64, hashed
-with the project, never kept) to one form, sixty a minute to a form; an
-agent's three in ten minutes and thirty an hour a form. Over it: 429, and
-nothing kept, as keeping a flood is what the rate stops. Then the values:
+ten in ten minutes from one address (an IPv6 address by its /48, an IPv4
+address written as IPv6, `::ffff:203.0.113.9`, as the IPv4 address it is;
+hashed with the project, never kept) to one form, sixty a minute to a form;
+an agent's three in ten minutes and thirty an hour a form. Spam counts
+toward its sender's own rate and toward a form's spam, sixty a minute,
+never toward the form's own: a bot filling the honeypot from many addresses
+fills the spam's, and people still send. Over it: 429, and nothing kept, as
+keeping a flood is what the rate stops. Then the values:
 the form's `fields` alone where it lists them (the rest dropped and named),
 none starting with `_` nor Turnstile's, 50 fields, 10,000 characters each,
 64 KiB all told; a field named like a card number, its code, an SSN or a
 bank account (`cc-number`, `card_number`, `cvv`, `ssn`, `iban`,
 `account_number` …), or holding a Luhn-valid card number or an SSN-shaped
-value, is `[redacted]` before anything is kept or sent, unless the form
-names it in `unredacted_fields`.
+value, is `[redacted]`, and a card number or SSN written inside other text
+("pay with 4242 4242 4242 4242") has that run replaced by `[redacted]`,
+the rest kept, before anything is kept or sent, unless the form names the
+field in `unredacted_fields`.
 
 **Spam, by signal, decided:** the honeypot (`honeypot`); a Turnstile token
-refused, or missing where the Worker checks Turnstile and the form's
-`turnstile` is `auto` (the default) or `required`, and unchecked where it is
+refused; one missing where the form's `turnstile` is `required`, or `auto`
+(the default) once a token from its page has passed (`turnstile_seen_at`:
+a Worker's one secret is every form's, and a page without the widget sends
+none, so until then `auto` takes none); and unchecked where it is
 `required` (`turnstile`); more than three links, or `[url=` and `<a href=`
 markup (`content`). Spam is kept apart, `spam_retention_days` (30 unless
 set), never told to a destination and never an event; a person sees it in
@@ -16575,13 +16594,18 @@ that is no spam makes one, so a goal of `form_submitted` (filtered by
 
 **Agents** post to `/_p/f/<form>/agent`: no Turnstile, the tighter rate,
 marked `agent: true`, Cloudflare's check of its Web Bot Auth signature
-(`botManagement.signedAgent`) passed on. A form's `agents`: `any` (the
-default), `signed` (only an agent Cloudflare checked; 403
-`signed_agents_only`), or `off` (403 `agents_refused`). Whether an agent's
-submission is a lead, decided: kept and told to destinations, marked
-(`submitted_by: "an agent"`), and never `form_submitted`, so no conversion
-metric counts it. Whether Turnstile treats signed agents differently stays
-the plan's open question; the agents' path does not ask it.
+(`botManagement.signedAgent`) passed on. A form's `agents`: `signed` (the
+default: only an agent Cloudflare checked; 403 `signed_agents_only`), `any`,
+or `off` (403 `agents_refused`). Anyone can post to the agents' path and
+say they are one, so it is no way around Turnstile: where the form's
+`turnstile` is `required`, an unsigned agent's submission is spam
+(`turnstile`); where `agents` is `any` and it is not, an unsigned agent's is
+kept for a person to look at and told to no destination. Whether a signed
+agent's submission is a lead, decided: kept and told to destinations,
+marked (`submitted_by: "an agent (signed)"`), and never `form_submitted`, so
+no conversion metric counts it. Whether Turnstile treats signed agents
+differently stays the plan's open question; the agents' path does not ask
+it.
 
 **Declined**: a form declared `sensitive` (health, financial-account or
 children's data) is refused, 422 `sensitive_form`: retention and
@@ -16596,20 +16620,27 @@ a sender to strangers).
 | `GET /v0/forms` | `form:read` | Each form, its `action`, settings and counts (inbox, spam, agents'); whether `ENCRYPTION_KEY` and email are set |
 | `POST /v0/forms` | `form:write` | A form: `id` (its address), `name`, `turnstile` (`auto`, `required`, `off`), `agents` (`any`, `signed`, `off`), `retention_days`, `spam_retention_days`, `redirect`, `fields`, `unredacted_fields` |
 | `GET /v0/forms/{id}`, `PATCH /v0/forms/{id}` | `form:read`; `form:write` to change | One form; changed, or turned off (`enabled: false`) |
-| `DELETE /v0/forms/{id}` | `form_submission:read` | The form and every submission it kept |
+| `DELETE /v0/forms/{id}` | `form:write` and `form_submission:read` | The form and every submission it kept |
 | `GET /v0/forms/submissions` | `form_submission:read` | Newest first, opened: `form`, `view` (`inbox` unless `spam` or `all`), `before`, `limit` (50, at most 100) |
-| `GET /v0/forms/submissions/{id}`, `PATCH`, `DELETE` | `form_submission:read` | One; marked spam or not; deleted |
+| `GET /v0/forms/submissions/{id}`, `PATCH`, `DELETE` | `form_submission:read`; `form:write` beside it to mark or delete | One; marked spam or not; deleted |
 | `GET /v0/forms/export` | `form_submission:read` | A form's submissions as CSV (a cell a spreadsheet would run as a formula starts with `'`) or `format=json`, 10,000 at most |
 | `POST /v0/forms/erase` | `person:write` | Every submission holding an address, deleted |
-| `GET /v0/forms/{id}/destinations`, `POST`, `DELETE …/{destination}` | `form:read`; `form_submission:read` to make or delete | Where a form's submissions go, never their URLs |
-| `GET /v0/forms/addresses`, `POST`, `DELETE …/{email}` | `form:read`; `form_submission:read` to add or remove | Addresses that may be emailed submissions |
+| `GET /v0/forms/{id}/destinations`, `POST`, `DELETE …/{destination}` | `form:read`; `form:write` and `form_submission:read` to make or delete | Where a form's submissions go, never their URLs |
+| `GET /v0/forms/addresses`, `POST`, `DELETE …/{email}` | `form:read`; `form:write` and `form_submission:read` to add or remove | Addresses that may be emailed submissions; one a destination still emails is not removed (409 `address_in_use`) until that destination is |
 | `GET /v0/forms/addresses/verify`, `POST` | none: the link's token | The confirmation page, and its button |
 
 **Destinations**, through the destinations queue and its dead letters as
 every destination is: an internal destination hearing the internal event
 `$form_submission` (`form_id`, `form_name`, `submission_id`,
 `submitted_at`, `agent`, `submitted_by`, `fields`, `fields_text`,
-`page_url`), filtered by `form_id`, told once by the submission's id. The
+`page_url`), filtered by `form_id`, told once by the submission's id.
+What people wrote (`fields`, `fields_text`) waits sealed with
+`ENCRYPTION_KEY`, bound to the project and the submission
+(`$sealed_values`), in the queue, its dead-letter queue and the dead
+letters kept in the bucket; the consumer opens it as it runs the
+destination, in memory alone. A submission deleted or erased while its
+message waits in the dead letters is still sent if that message is queued
+again within its days (28 unless set), its values sealed until then. The
 event is reserved: `POST /v0/hog_functions` refuses one naming it, so only
 `POST /v0/forms/{id}/destinations`, with `form_submission:read`, makes one
 (`webhook`, the submission as JSON; `slack`, an incoming webhook's
@@ -16624,7 +16655,14 @@ confirms nothing) and confirms once.
 are on the `agent` template, so an agent builds a page's form;
 `form_submission:read`, what people wrote, is held by name (a limited `*`
 reads none), never on the `agent` template, and needed to make a destination
-or confirm an address, which would send the same values elsewhere.
+or confirm an address, which would send the same values elsewhere. Every
+change of what people wrote or where it goes (marking, deleting, a
+destination, an address) asks `form:write` beside it, as a write. Decided
+too: `form_submission:read` stays among the reads the `analyst` and
+`read_only_access` presets hold, as they read people (their emails among
+them) and recordings already, and OAuth offers it unticked, as it offers
+any read the `agent` template lacks, so an agent reads it only where a
+person ticks it.
 
 **MCP.** `forms` (`form:read`): the forms, one by `id`, and `view:
 "submissions"`, which the API answers only with `form_submission:read`.

@@ -1027,9 +1027,10 @@ export const OPERATIONS = [
 		path: "/v0/conversions/signing_secrets",
 		needs: "project:write",
 	},
-	// Forms (§5.65): definitions and counts with `form:*`; what people wrote, its export, deletion
-	// and the destinations it is sent to with `form_submission:read`, held by name; erasing by an
-	// address `person:write`, as erasing a person is; an address's link answered with no token.
+	// Forms (§5.65): definitions and counts with `form:*`; what people wrote, and its export, with
+	// `form_submission:read`, held by name; marking, deleting, and the destinations and addresses it
+	// is sent to `form:write` beside it, a write as each is; erasing by an address `person:write`, as
+	// erasing a person is; an address's link answered with no token.
 	{ id: "listForms", method: "GET", path: "/v0/forms", needs: "form:read" },
 	{ id: "createForm", method: "POST", path: "/v0/forms", needs: "form:write" },
 	{
@@ -1050,7 +1051,7 @@ export const OPERATIONS = [
 		id: "addFormAddress",
 		method: "POST",
 		path: "/v0/forms/addresses",
-		needs: "form_submission:read",
+		needs: "form:write",
 	},
 	{ id: "formAddressPage", method: "GET", path: "/v0/forms/addresses/verify", needs: "nothing" },
 	{
@@ -1063,7 +1064,7 @@ export const OPERATIONS = [
 		id: "removeFormAddress",
 		method: "DELETE",
 		path: "/v0/forms/addresses/{email}",
-		needs: "form_submission:read",
+		needs: "form:write",
 	},
 	{
 		id: "formSubmission",
@@ -1075,17 +1076,17 @@ export const OPERATIONS = [
 		id: "updateFormSubmission",
 		method: "PATCH",
 		path: "/v0/forms/submissions/{id}",
-		needs: "form_submission:read",
+		needs: "form:write",
 	},
 	{
 		id: "deleteFormSubmission",
 		method: "DELETE",
 		path: "/v0/forms/submissions/{id}",
-		needs: "form_submission:read",
+		needs: "form:write",
 	},
 	{ id: "form", method: "GET", path: "/v0/forms/{id}", needs: "form:read" },
 	{ id: "updateForm", method: "PATCH", path: "/v0/forms/{id}", needs: "form:write" },
-	{ id: "deleteForm", method: "DELETE", path: "/v0/forms/{id}", needs: "form_submission:read" },
+	{ id: "deleteForm", method: "DELETE", path: "/v0/forms/{id}", needs: "form:write" },
 	{
 		id: "listFormDestinations",
 		method: "GET",
@@ -1096,13 +1097,13 @@ export const OPERATIONS = [
 		id: "createFormDestination",
 		method: "POST",
 		path: "/v0/forms/{id}/destinations",
-		needs: "form_submission:read",
+		needs: "form:write",
 	},
 	{
 		id: "deleteFormDestination",
 		method: "DELETE",
 		path: "/v0/forms/{id}/destinations/{destination}",
-		needs: "form_submission:read",
+		needs: "form:write",
 	},
 	// Ad accounts (§5.64): a credential is a project secret, `project:write` to give, never an
 	// agent's (its handlers refuse the agent template whatever it holds); their spend against the

@@ -24,13 +24,13 @@ const FormFields = {
 	turnstile: v.optional(
 		describe(
 			v.picklist(["auto", "required", "off"]),
-			"Turnstile's verdict taken: `auto`, where the site's Worker checks Turnstile, a missing or refused token is spam; `required`, a submission it did not check is spam too; `off`, a missing one is not",
+			"Turnstile's verdict taken: `auto`, a refused token is spam, and a missing one once a token from the form's page has passed (`turnstile_seen_at`); `required`, a missing one, or one the site's Worker did not check, is spam from the first, an unsigned agent's too; `off`, a missing one is not",
 		),
 	),
 	agents: v.optional(
 		describe(
 			v.picklist(["any", "signed", "off"]),
-			"Who submits by `/_p/f/<id>/agent`: any agent (the default), only one Cloudflare checked the Web Bot Auth signature of, or none",
+			"Who submits by `/_p/f/<id>/agent`: only an agent Cloudflare checked the Web Bot Auth signature of (`signed`, the default); any (`any`: one unsigned is kept and told to no destination, as anyone can claim to be one); or none",
 		),
 	),
 	retention_days: v.optional(
@@ -86,6 +86,10 @@ const Form = describe(
 		action: describe(v.string(), "What the site's `<form action>` names: `/_p/f/<id>`"),
 		agent_action: v.nullable(v.string()),
 		turnstile: v.picklist(["auto", "required", "off"]),
+		turnstile_seen_at: describe(
+			v.nullable(v.string()),
+			"When a Turnstile token from the form's page first passed: `auto` asks every submission for one since; null for none yet",
+		),
 		agents: v.picklist(["any", "signed", "off"]),
 		retention_days: v.number(),
 		spam_retention_days: v.number(),

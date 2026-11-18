@@ -17,8 +17,11 @@ map "$uri $http_authorization" $plovent_authorization {
 server {
     listen 80;
 
-    # A page served is the site's own server's to count, never a visitor's to send: not passed on.
+    # A page served and a form's submission are the site's own server's to say, never a visitor's to send.
     location = /_p/served {
+        return 403;
+    }
+    location = /_p/form {
         return 403;
     }
 

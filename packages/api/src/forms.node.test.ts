@@ -10,6 +10,7 @@ import {
 	consume,
 	type DestinationMessage,
 	internalEvents,
+	openFormValues,
 	type QueuedMessage,
 	secretBox,
 	SqlDestinations,
@@ -20,11 +21,13 @@ import { describe, expect, it } from "vitest";
 import { nodeSql } from "../../destinations/src/sql.fixture.ts";
 import { type ApiEnv, handleApi } from "./api.ts";
 import {
+	addressKey,
 	contentSpam,
 	FORM_LIMITS,
 	formEmailKeyer,
 	type FormsDeps,
 	REDACTED,
+	redactedText,
 	sensitiveName,
 	sensitiveValue,
 	takeSubmission,
@@ -161,7 +164,8 @@ describe("a form's definition (§5.65)", () => {
 			action: "/_p/f/contact",
 			agent_action: "/_p/f/contact/agent",
 			turnstile: "auto",
-			agents: "any",
+			turnstile_seen_at: null,
+			agents: "signed",
 			retention_days: 90,
 			spam_retention_days: 30,
 			redirect: "/thanks",
@@ -217,6 +221,24 @@ describe("a form's definition (§5.65)", () => {
 		expect((read.body.results as Json[])[0]?.values).toEqual({ name: "Ada" });
 		// Full access holds it with everything.
 		expect((await p.call("GET", "/v0/forms/submissions")).status).toBe(200);
+		// Reading is no writing: marking, deleting, and where it is sent ask `form:write` beside it.
+		const id = (read.body.results as Json[])[0]?.id as string;
+		const writes: [string, string, Json?][] = [
+			["PATCH", `/v0/forms/submissions/${id}`, { spam: true }],
+			["DELETE", `/v0/forms/submissions/${id}`],
+			["POST", "/v0/forms/addresses", { email: "a@shop.example" }],
+			[
+				"POST",
+				"/v0/forms/contact/destinations",
+				{ type: "webhook", webhook_url: "https://h.example/a" },
+			],
+			["DELETE", "/v0/forms/contact"],
+		];
+		for (const [method, path, body] of writes)
+			expect((await p.call(method, path, body, reader)).status, `${method} ${path}`).toBe(403);
+		const writer = await p.issue(["form_submission:read", "form:write"]);
+		const marked = await p.call("PATCH", `/v0/forms/submissions/${id}`, { spam: true }, writer);
+		expect(marked.status, marked.text).toBe(200);
 	});
 });
 
@@ -248,6 +270,36 @@ describe("a submission taken (§5.65)", () => {
 			meta: { page_url: "https://shop.example/contact", country: "DE", turnstile: "passed" },
 		});
 		expect(Date.parse(row.expires_at as string) - NOW).toBe(90 * DAY);
+	});
+
+	it("waits in the destinations queue with what people wrote sealed, opened only as it is sent", async () => {
+		const p = await setup();
+		await p.call("POST", "/v0/forms", CONTACT);
+		await p.call("POST", "/v0/forms/contact/destinations", {
+			type: "webhook",
+			webhook_url: "https://hooks.example/f",
+		});
+		await p.submit({ name: "Ada Lovelace", email: "ada@example.com", message: "Hello there" });
+		const queued = JSON.stringify(p.queued);
+		for (const value of ["Ada Lovelace", "ada@example.com", "Hello there"])
+			expect(queued).not.toContain(value);
+		const message = p.queued.find((one) => one.kind === "invocation");
+		const properties =
+			(message?.kind === "invocation" ? message.globals?.event.properties : {}) ?? {};
+		expect(properties).toMatchObject({ form_id: "contact", submitted_by: "a visitor" });
+		const box = await secretBox(KEY);
+		expect(
+			await openFormValues(box, "shop", "$form_submission", properties as Record<string, unknown>),
+		).toMatchObject({
+			fields: { name: "Ada Lovelace", email: "ada@example.com", message: "Hello there" },
+		});
+		// Bound to its project and submission: moved elsewhere, it opens to nothing.
+		await expect(
+			openFormValues(box, "other", "$form_submission", properties as Record<string, unknown>),
+		).rejects.toThrow();
+		await expect(
+			openFormValues(null, "shop", "$form_submission", properties as Record<string, unknown>),
+		).rejects.toThrow();
 	});
 
 	it("is spam by honeypot, Turnstile or content: kept apart for 30 days, never told nor recorded", async () => {
@@ -329,7 +381,7 @@ describe("a submission taken (§5.65)", () => {
 		expect(over.body.code).toBe("rate_limited");
 		expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);
 		expect(await p.store.getSubmission(over.id)).toBeNull();
-		// Another address is its own; an IPv6 address by its /64, which one machine walks through.
+		// Another address is its own; an IPv6 address by its /48, which one machine walks through.
 		for (let n = 0; n < FORM_LIMITS.visitor.max; n++)
 			expect(
 				(await p.submit({ n: `v6-${n}` }, { visitor: { address: `2001:db8:1:2::${n + 1}` } }))
@@ -339,19 +391,79 @@ describe("a submission taken (§5.65)", () => {
 			(await p.submit({ n: "v6" }, { visitor: { address: "2001:db8:1:2:ffff::9" } })).status,
 		).toBe(429);
 		expect((await p.submit({ n: "v6" }, { visitor: { address: "2001:db8:1:3::1" } })).status).toBe(
+			429,
+		);
+		expect((await p.submit({ n: "v6" }, { visitor: { address: "2001:db8:2::1" } })).status).toBe(
 			200,
 		);
 		// The window over, the address sends again.
 		p.clock.now += FORM_LIMITS.visitor.window_ms;
 		expect((await p.submit({ n: "later" })).status).toBe(200);
+		const agent = {
+			agent: true,
+			checks: { honeypot: false, turnstile: "unchecked", signed_agent: true },
+			visitor: { address: "198.51.100.1" },
+		};
 		for (let n = 0; n < FORM_LIMITS.agent.max; n++)
-			expect(
-				(await p.submit({ n: `a${n}` }, { agent: true, visitor: { address: "198.51.100.1" } }))
-					.status,
-			).toBe(200);
-		expect(
-			(await p.submit({ n: "a" }, { agent: true, visitor: { address: "198.51.100.1" } })).status,
-		).toBe(429);
+			expect((await p.submit({ n: `a${n}` }, agent)).status).toBe(200);
+		expect((await p.submit({ n: "a" }, agent)).status).toBe(429);
+	});
+
+	it("keys an address by its /48, and one written as IPv6 as the IPv4 address it is", () => {
+		expect(addressKey("2001:db8:1:2:3:4:5:6")).toBe("2001:db8:1::/48");
+		expect(addressKey("2001:DB8:0001:ffff::9")).toBe("2001:db8:1::/48");
+		expect(addressKey("2001:db8::1")).toBe("2001:db8:0::/48");
+		expect(addressKey("::ffff:203.0.113.9")).toBe("203.0.113.9");
+		expect(addressKey("::ffff:cb00:7109")).toBe("203.0.113.9");
+		// Two IPv4 addresses written as IPv6 are two senders, never one /48 of zeros.
+		expect(addressKey("::ffff:198.51.100.1")).not.toBe(addressKey("::ffff:198.51.100.2"));
+		expect(addressKey("203.0.113.9")).toBe("203.0.113.9");
+	});
+
+	it("counts spam apart from the form's own rate: a honeypot flood from many addresses holds no person back", async () => {
+		const p = await setup();
+		await p.call("POST", "/v0/forms", CONTACT);
+		const bot = (n: number) =>
+			p.submit(
+				{ name: "bot" },
+				{
+					checks: { honeypot: true, turnstile: "unchecked" },
+					visitor: { address: `2001:db8:${n.toString(16)}::1` },
+				},
+			);
+		for (let n = 0; n < FORM_LIMITS.spam.max; n++) expect((await bot(n + 1)).status).toBe(200);
+		// The spam's own count is full: more is refused, and kept nowhere.
+		const flood = await bot(999);
+		expect(flood.status).toBe(429);
+		expect(await p.store.getSubmission(flood.id)).toBeNull();
+		// A person, from an address of their own, still sends.
+		const person = await p.submit({ name: "Ada" }, { visitor: { address: "198.51.100.20" } });
+		expect(person.status).toBe(200);
+		expect(person.body.status).toBe("accepted");
+	});
+
+	it("with `auto`, takes no token until one from its page has passed, then asks every submission for one", async () => {
+		const p = await setup();
+		await p.call("POST", "/v0/forms", CONTACT);
+		const missing = { checks: { honeypot: false, turnstile: "missing" } };
+		// The Worker has a secret, the form's page no widget: a person's submission is no spam.
+		expect((await p.submit({ name: "Ada" }, missing)).body.status).toBe("accepted");
+		expect((await p.call("GET", "/v0/forms/contact")).body.turnstile_seen_at).toBeNull();
+		// Its page sends a token that passes: from then on, one missing is spam.
+		expect((await p.submit({ name: "Ada" })).body.status).toBe("accepted");
+		const seen = await p.call("GET", "/v0/forms/contact");
+		expect(seen.body.turnstile_seen_at).toBe(new Date(NOW).toISOString());
+		const without = await p.submit({ name: "bot" }, missing);
+		expect(without.body).toMatchObject({ status: "spam", spam: "turnstile" });
+		// A change to the form keeps what it saw; and `required` asks from the first.
+		await p.call("PATCH", "/v0/forms/contact", { retention_days: 30 });
+		expect((await p.call("GET", "/v0/forms/contact")).body.turnstile_seen_at).toBe(
+			new Date(NOW).toISOString(),
+		);
+		await p.call("POST", "/v0/forms", { id: "strict", turnstile: "required" });
+		expect((await p.submit({ name: "x" }, { form: "strict", ...missing })).body.status).toBe(
+			"spam",
+		);
 	});
 
 	it("from an agent: refused where the form takes none or only signed ones, else kept, told and never recorded", async () => {
@@ -388,6 +500,16 @@ describe("a submission taken (§5.65)", () => {
 		).toBe("agents_refused");
 		// No form, or one turned off, takes nothing.
 		expect((await p.submit({ a: "b" }, { form: "nope" })).status).toBe(404);
+		// Signed only, unless the form says otherwise.
+		await p.call("POST", "/v0/forms", { id: "plain" });
+		expect(
+			(
+				await p.submit(
+					{ name: "bot" },
+					{ form: "plain", agent: true, checks: { honeypot: false, turnstile: "unchecked" } },
+				)
+			).body.code,
+		).toBe("signed_agents_only");
 		await p.call("PATCH", "/v0/forms/contact", { enabled: false });
 		expect((await p.submit({ a: "b" })).status).toBe(404);
 	});
@@ -409,20 +531,29 @@ describe("a submission taken (§5.65)", () => {
 			webhook_url: "https://hooks.example/f",
 		});
 		const taken = await p.submit({
-			note: "pay with 4242-4242-4242-4242",
+			note: "pay with 4242-4242-4242-4242, my SSN is 078-05-1120. Order 12345, call +1 415 555 0100",
 			card: "4242424242424242",
 			ssn: "anything",
 			order: "4000056655665556",
+			list: ["plain", "card 4000 0566 5566 5556 please"],
 		});
 		const row = (await p.call("GET", `/v0/forms/submissions/${taken.id}`)).body;
 		expect(row.values).toEqual({
-			note: "pay with 4242-4242-4242-4242",
+			note: `pay with ${REDACTED}, my SSN is ${REDACTED}. Order 12345, call +1 415 555 0100`,
 			card: REDACTED,
 			ssn: REDACTED,
 			order: "4000056655665556",
+			list: ["plain", `card ${REDACTED} please`],
 		});
-		expect((row.meta as Json).redacted).toEqual(["card", "ssn"]);
-		expect(JSON.stringify(p.queued)).not.toContain("4242424242424242");
+		expect((row.meta as Json).redacted).toEqual(["note", "card", "ssn", "list"]);
+		const queued = JSON.stringify(p.queued);
+		for (const kept of ["4242424242424242", "4242-4242-4242-4242", "078-05-1120", "4000 0566"])
+			expect(queued).not.toContain(kept);
+		// Within text: a run passing Luhn's, or SSN-shaped; not one failing it, nor part of a longer number.
+		expect(redactedText("ref 4242 4242 4242 4241 ok")).toBeNull();
+		expect(redactedText("id 14242424242424242x")).toBeNull();
+		expect(redactedText("isbn 978-0-306-40615-7")).toBeNull();
+		expect(redactedText("4242424242424242")).toBe(REDACTED);
 	});
 
 	it("keeps only its form's fields, none of the controls, within its limits", async () => {
@@ -456,6 +587,37 @@ describe("a submission taken (§5.65)", () => {
 		expect((await q.submit({ name: 1 } as Json)).status).toBe(400);
 		expect((await q.submit({ name: "a" }, { id: "not-a-uuid" })).status).toBe(400);
 		expect((await q.submit({ name: "a" }, { checks: { turnstile: "yes" } })).status).toBe(400);
+	});
+});
+
+describe("an unsigned agent's submission (§5.65)", () => {
+	it("is no way around Turnstile: spam where the form requires it, else kept and told nowhere", async () => {
+		const p = await setup();
+		await p.call("POST", "/v0/forms", { id: "open", agents: "any" });
+		await p.call("POST", "/v0/forms", { id: "strict", agents: "any", turnstile: "required" });
+		for (const form of ["open", "strict"])
+			await p.call("POST", `/v0/forms/${form}/destinations`, {
+				type: "webhook",
+				webhook_url: "https://hooks.example/f",
+			});
+		const unsigned = { agent: true, checks: { honeypot: false, turnstile: "unchecked" } };
+		const strict = await p.submit({ name: "bot" }, { form: "strict", ...unsigned });
+		expect(strict.body).toMatchObject({ status: "spam", spam: "turnstile", record: false });
+		const open = await p.submit({ name: "someone" }, { form: "open", ...unsigned });
+		expect(open.body).toMatchObject({ status: "accepted", record: false });
+		expect((await p.store.getSubmission(open.id))?.agent).toBe(true);
+		expect(p.queued.filter((message) => message.kind === "invocation")).toHaveLength(0);
+		// A signed agent's is told, required or not.
+		const signed = await p.submit(
+			{ name: "Agent of Ada" },
+			{
+				form: "strict",
+				agent: true,
+				checks: { honeypot: false, turnstile: "unchecked", signed_agent: true },
+			},
+		);
+		expect(signed.body).toMatchObject({ status: "accepted", record: false });
+		expect(p.queued.filter((message) => message.kind === "invocation")).toHaveLength(1);
 	});
 });
 
@@ -678,5 +840,13 @@ describe("a form's destinations (§5.65)", () => {
 			{ forms: p.deps, now: () => p.clock.now },
 		);
 		expect(expired?.status).toBe(410);
+		// Removed while a destination still emails it, it would go on being emailed: refused until that is gone.
+		const removed = await p.call("DELETE", "/v0/forms/addresses/owner@shop.example");
+		expect(removed.status).toBe(409);
+		expect(removed.body.code).toBe("address_in_use");
+		expect(
+			(await p.call("DELETE", `/v0/forms/contact/destinations/${made.body.id as string}`)).status,
+		).toBe(204);
+		expect((await p.call("DELETE", "/v0/forms/addresses/owner@shop.example")).status).toBe(204);
 	});
 });

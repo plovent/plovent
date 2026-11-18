@@ -282,10 +282,20 @@ export async function verifyTurnstile(
 const sitePath = (value: string): boolean =>
 	/^\/(?![/\\])[^\s]*$/u.test(value) && value.length <= 2_000;
 
+/**
+ * A path on the site as a `Location` carries it: percent-encoded as a URL
+ * writes it, so `/café` or `/お礼` is a header a response can hold, never a
+ * value that throws after the submission was kept.
+ */
+function asLocation(path: string): string {
+	const url = new URL(path, "https://site.invalid");
+	return `${url.pathname}${url.search}${url.hash}`;
+}
+
 /** Where a submission without script goes after: `_next`, the form's own, the page it came from, the home page. */
 function nextOf(request: Request, next: string | undefined, redirect: string | null): string {
-	if (next && sitePath(next)) return next;
-	if (redirect && sitePath(redirect)) return redirect;
+	if (next && sitePath(next)) return asLocation(next);
+	if (redirect && sitePath(redirect)) return asLocation(redirect);
 	const referer = request.headers.get("referer");
 	if (referer && URL.canParse(referer)) {
 		const page = new URL(referer);

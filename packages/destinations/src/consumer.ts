@@ -24,6 +24,7 @@ import { type ExecutorDeps, runInvocation } from "./executor.ts";
 import type { Fetcher } from "./fetch.ts";
 import { filterFunction } from "./filtering.ts";
 import { filterGlobals } from "./globals.ts";
+import { openFormValues } from "./internal.ts";
 import type { StoredHogFunction } from "./hogfunction.ts";
 import { sanitizeLogMessage } from "./logs.ts";
 import { allowedExecutions, maskHash, maskTtl } from "./masking.ts";
@@ -494,6 +495,27 @@ async function consumeProject(
 				timestamp: now(),
 				level: "error",
 				message: "The event this invocation was for could not be read back, so it was not sent.",
+			});
+			continue;
+		}
+		// What people wrote in a form waits sealed (`sealFormValues`): opened here, in memory alone.
+		try {
+			const properties = await openFormValues(
+				deps.box,
+				project,
+				globals.event.event,
+				globals.event.properties,
+			);
+			if (properties !== globals.event.properties)
+				globals = { ...globals, event: { ...globals.event, properties } };
+		} catch (error) {
+			count(fn.id, "failure", "failed");
+			report.logs.push({
+				functionId: fn.id,
+				instanceId: message.id,
+				timestamp: now(),
+				level: "error",
+				message: `What the form's submission holds could not be opened, so it was not sent: ${error instanceof Error ? error.message : "error"}`,
 			});
 			continue;
 		}

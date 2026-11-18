@@ -17,7 +17,7 @@
  *   address and place, as the deployment takes them; without one, the
  *   server's place is never the visitor's (`geoip_disable`);
  * - capture at `/_p`: the site's cookies kept back, a batch's project token
- *   passed on, `/_p/served` refused;
+ *   passed on, `/_p/served` and `/_p/form` refused;
  * - the Flags SDK adapter (`plovent-adapter.ts`), deciding from the
  *   same bootstrap.
  */
@@ -116,7 +116,8 @@ async function deployment() {
 	const taken: Request[] = [];
 	const bodies: unknown[] = [];
 	const fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
-		const sent = new Request(String(input), { ...init, duplex: "half" } as RequestInit);
+		const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+		const sent = new Request(url, { ...init, duplex: "half" } as RequestInit);
 		if (!sent.headers.has("user-agent")) sent.headers.set("user-agent", BROWSER);
 		const request = await fromTheInternet(sent, async (given) =>
 			given === SECRET ? { project: PROJECT } : null,
@@ -352,7 +353,7 @@ describe("with a proxy secret", () => {
 		expect(deployed.bodies[0]).not.toHaveProperty("geoip_disable");
 	});
 
-	it("passes capture on, the site's cookies kept back, a batch's token passed on, /_p/served refused", async () => {
+	it("passes capture on, the site's cookies kept back, a batch's token passed on, /_p/served and /_p/form refused", async () => {
 		const sent: Request[] = [];
 		const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
 			sent.push(new Request(input, { ...init, duplex: "half" } as RequestInit));
@@ -405,12 +406,14 @@ describe("with a proxy secret", () => {
 		);
 		expect(sent[1]?.headers.get("authorization")).toBeNull();
 
-		const served = await proxyCapture(
-			new Request(`${SITE}/_p/served`, { method: "POST", body: "{}" }),
-			config({ fetch, proxySecret: SECRET }),
-			{ ip: "2001:db8::42" },
-		);
-		expect(served.status).toBe(403);
+		for (const path of ["/_p/served", "/_p/form"]) {
+			const said = await proxyCapture(
+				new Request(`${SITE}${path}`, { method: "POST", body: "{}" }),
+				config({ fetch, proxySecret: SECRET }),
+				{ ip: "2001:db8::42" },
+			);
+			expect(said.status, path).toBe(403);
+		}
 		expect(sent).toHaveLength(2);
 	});
 
@@ -473,7 +476,7 @@ describe("the Flags SDK adapter", () => {
 		const plovent = createPloventAdapter(config({ fetch: deployed.fetch, proxySecret: SECRET }));
 		const cookies = undefined as never;
 		const first = page().headers;
-		const none = await plovent.identify({ headers: first });
+		const none = plovent.identify({ headers: first });
 		expect(none).toBeUndefined();
 		expect(
 			await plovent

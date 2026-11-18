@@ -7,6 +7,7 @@
 
 import { secretBox } from "@plovent/destinations";
 import { type FormsDeps, SqlFormStore } from "@plovent/api";
+import { SITE_SIGNATURE_HEADER, siteSignature } from "@plovent/edge/sitesigned";
 import { describe, expect, it } from "vitest";
 import { nodeSql } from "../../../packages/destinations/src/sql.fixture.ts";
 import { formIntake } from "./form-intake.ts";
@@ -97,17 +98,19 @@ describe("a submission handed to the deployment", () => {
 		);
 	});
 
-	it("from a trusted proxy is taken for its own project, its visitor the one its headers name", async () => {
+	it("from a trusted proxy is taken for its own project, signed, its visitor the one its headers name", async () => {
 		const { store, deps } = await forms();
-		const proxied = (secretProject: string) =>
+		const body = wire({ address: "1.1.1.1", country: "US" });
+		const proxied = async (secretProject: string) =>
 			fromTheInternet(
 				intake(
 					{
 						[PROXY_HEADER]: "phx_secret",
 						[CLIENT_IP_HEADER]: "198.51.100.4",
 						[PROXIED_HEADER]: encodeURIComponent(JSON.stringify({ country: "FR" })),
+						[SITE_SIGNATURE_HEADER]: await siteSignature("phx_secret", "/posthog/form", body),
 					},
-					wire({ address: "1.1.1.1", country: "US" }),
+					body,
 				),
 				async () => ({ project: secretProject }),
 			);
@@ -125,5 +128,64 @@ describe("a submission handed to the deployment", () => {
 				country: "FR",
 			},
 		);
+	});
+
+	it("from a proxy that only holds the secret, as one passing a visitor's own post on, is refused", async () => {
+		const secrets = async (given: string) => (given === "phx_secret" ? { project: "shop" } : null);
+		const headers = {
+			[PROXY_HEADER]: "phx_secret",
+			[CLIENT_IP_HEADER]: "198.51.100.4",
+		};
+		const body = wire();
+		const refused = async (extra: Record<string, string>, sent = body) => {
+			const taken = await fromTheInternet(intake({ ...headers, ...extra }, sent), secrets);
+			expect(taken).toBeInstanceOf(Response);
+			const response = taken as Response;
+			expect(response.status).toBe(403);
+			expect(await response.json()).toMatchObject({ code: "unsigned_site_request" });
+		};
+		// A visitor's own verdicts, passed on with the secret: no signature, or one of their making.
+		await refused({});
+		await refused({ [SITE_SIGNATURE_HEADER]: "A".repeat(43) });
+		// A signature of another body, another path's, or under another secret.
+		await refused(
+			{ [SITE_SIGNATURE_HEADER]: await siteSignature("phx_secret", "/posthog/form", body) },
+			body.replace("passed", "failed"),
+		);
+		await refused({
+			[SITE_SIGNATURE_HEADER]: await siteSignature("phx_secret", "/posthog/served", body),
+		});
+		await refused({
+			[SITE_SIGNATURE_HEADER]: await siteSignature("phx_other", "/posthog/form", body),
+		});
+		// A page served likewise: a visitor's count passed on with the secret is no count.
+		const count = JSON.stringify({ api_key: "phc_shop", host: "shop.example", path: "/" });
+		const served = (signature?: string) =>
+			fromTheInternet(
+				new Request("https://deployment.invalid/posthog/served", {
+					method: "POST",
+					headers: {
+						...headers,
+						...(signature ? { [SITE_SIGNATURE_HEADER]: signature } : {}),
+					},
+					body: count,
+				}),
+				secrets,
+			);
+		const unsigned = await served();
+		expect(unsigned instanceof Response && unsigned.status).toBe(403);
+		const signed = await served(await siteSignature("phx_secret", "/posthog/served", count));
+		expect(signed).toBeInstanceOf(Request);
+		expect(await (signed as Request).text()).toBe(count);
+		// Capture is the visitor's, as ever, signed or not.
+		const capture = await fromTheInternet(
+			new Request("https://deployment.invalid/posthog/e/", {
+				method: "POST",
+				headers,
+				body: "batch",
+			}),
+			secrets,
+		);
+		expect(capture).toBeInstanceOf(Request);
 	});
 });

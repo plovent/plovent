@@ -257,9 +257,9 @@ export async function proxyCapture(
 ): Promise<Response> {
 	if (!config.proxySecret) return new Response("Set PLOVENT_PROXY_SECRET", { status: 503 });
 	const url = new URL(request.url);
-	// A page served is the site's own server's to count, never a visitor's to send: not passed on.
-	if (url.pathname === `${prefix}/served`)
-		return new Response("A page served is counted by the site's own server", { status: 403 });
+	// A page served and a form's submission are the site's own server's to say, never a visitor's to send.
+	if (url.pathname === `${prefix}/served` || url.pathname === `${prefix}/form`)
+		return new Response("Said by the site's own server, never passed on", { status: 403 });
 	const target = new URL(
 		`/posthog${url.pathname.slice(prefix.length)}${url.search}`,
 		config.host.replace(/\/+$/u, ""),

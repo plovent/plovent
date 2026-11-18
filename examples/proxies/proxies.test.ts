@@ -6,9 +6,10 @@
  * cookies. A batch `@plovent/browser` sends keeps its project token, which
  * PostHog's Capture V1 carries in `Authorization` alone, as the deployment's
  * own reading of it (`readV1Context`) finds it; any other `Authorization`
- * stays at the site. A page served (`/_p/served`) is passed on by none: the
- * deployment takes a proxy's word that the site's server sent it, so a
- * visitor's is refused at the site, 403. nginx's is read, not run: its
+ * stays at the site. A page served (`/_p/served`) and a form's submission
+ * (`/_p/form`) are passed on by none: they are the site's own Worker's word,
+ * so a visitor's is refused at the site, 403; and the deployment takes
+ * neither from a proxy unsigned, so one passed on anyway is refused there. nginx's is read, not run: its
  * variables filled in as its geoip2 module and the official image's template
  * step fill them. And each recipe is in the docs exactly as here.
  */
@@ -271,15 +272,19 @@ describe("a page served, which the site's own server alone tells the deployment 
 				expect((await run(served(path))).status, path).toBe(403);
 			}
 			expect(sent).toHaveLength(0);
-			// What the deployment would have taken as a site's server's, had it gone on with the secret.
-			const passedOn = await deployment(
-				new Request(`${HOST}/posthog/served`, {
-					method: "POST",
-					body: "{}",
-					headers: { "x-plovent-proxy": SECRET, "x-plovent-client-ip": "198.51.100.7" },
-				}),
-			);
-			expect(passedOn instanceof Request && proxiedProject(passedOn)).toBe("shop");
+			expect((await run(served("/_p/form"))).status).toBe(403);
+			expect(sent).toHaveLength(0);
+			// Had either gone on with the secret, the deployment refuses it unsigned all the same.
+			for (const path of ["/posthog/served", "/posthog/form"]) {
+				const passedOn = await deployment(
+					new Request(`${HOST}${path}`, {
+						method: "POST",
+						body: "{}",
+						headers: { "x-plovent-proxy": SECRET, "x-plovent-client-ip": "198.51.100.7" },
+					}),
+				);
+				expect(passedOn instanceof Response && passedOn.status, path).toBe(403);
+			}
 			// Every other path goes on as before: the deployment counts a page served at that one alone.
 			expect((await run(served("/_p/served/x"))).status).toBe(200);
 			expect(sent.map((one) => new URL(one.url).pathname)).toEqual(["/posthog/served/x"]);
@@ -289,9 +294,11 @@ describe("a page served, which the site's own server alone tells the deployment 
 	it("nginx passes on none either: its own location answers 403, ahead of the one that proxies", async () => {
 		const template = await readFile(join(HERE, "./nginx/plovent.conf.template"), "utf8");
 		// An exact location is matched before a prefix's, on the URI as nginx normalizes it.
-		const refusal = /location = \/_p\/served \{\s*return 403;\s*\}/.exec(template);
-		expect(refusal).not.toBeNull();
-		expect(template.indexOf("location /_p/ {")).toBeGreaterThan(refusal?.index ?? Infinity);
+		for (const path of ["served", "form"]) {
+			const refusal = new RegExp(`location = /_p/${path} \\{\\s*return 403;\\s*\\}`).exec(template);
+			expect(refusal, path).not.toBeNull();
+			expect(template.indexOf("location /_p/ {")).toBeGreaterThan(refusal?.index ?? Infinity);
+		}
 		// And it is the one location that sends anything on.
 		expect(template.match(/proxy_pass /g)).toHaveLength(1);
 	});

@@ -123,3 +123,12 @@ The first release.
 - **Pages served, for everyone** (`servedPages`, on unless `false`): each page served counted
   at the deployment as a plain number by page, day and country, a visitor who said no among
   them, with nothing of them kept, so that the analytics' gap is seen.
+- **Forms** (`/_p/f/<form>`, API.md §5.65): a plain HTML form posted to the site's own
+  address, its honeypot and Turnstile token checked here and handed to the deployment; a
+  `_next` or redirect written in any script sent on percent-encoded. A visitor's `/_p/form` is
+  never passed on, 403.
+- **What this Worker says in its own name is signed** over the internet: a page served and a
+  form's submission go with `x-plovent-site-signature`, an HMAC of the path and body under a
+  key the proxy secret derives, which the deployment asks of both, so a generic proxy holding
+  the same secret can't pass a visitor's own count or verdict on as the site's. A visitor's
+  signature header is never passed on with their capture.

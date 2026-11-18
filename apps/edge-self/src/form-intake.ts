@@ -9,9 +9,12 @@
  *   passes on carries `x-plovent-visitor` (`proxiedVisitor`), so is no such
  *   request. The visitor's address and country are the Worker's word, in
  *   the body.
- * - **From a trusted proxy**, with its proxy secret (`fromTheInternet`), for
- *   its secret's project alone: the visitor's address and country are those
- *   its headers named, whatever the body says.
+ * - **From a site's Worker over the internet**, with its proxy secret and
+ *   the body signed under a key the secret derives (`fromTheInternet`, which
+ *   refuses it unsigned: a generic proxy holds the same secret and passes a
+ *   visitor's own `/_p/form` on with it), for its secret's project alone: the
+ *   visitor's address and country are those its headers named, whatever the
+ *   body says.
  * - **Anything else**, a visitor posting to the deployment itself with a
  *   verdict of its own making, is refused, 403.
  */

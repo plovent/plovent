@@ -15,6 +15,12 @@
  */
 
 import { invalidProxySecret } from "@plovent/edge";
+import {
+	SITE_SIGNATURE_HEADER,
+	SITE_SIGNED_MAX_BYTES,
+	SITE_SIGNED_PATHS,
+	siteSigned,
+} from "@plovent/edge/sitesigned";
 
 /**
  * The header a site's server marks a visitor's request with when it serves
@@ -121,6 +127,13 @@ export type ProxySecrets = (secret: string) => Promise<{ project: string } | nul
  * without a visitor's address 400, so that a misconfigured proxy is noticed
  * rather than its visitors run together. Anything else has the three
  * headers dropped, and is the request it was.
+ *
+ * What a site's server says in its own name, a page it served or a form's
+ * submission it checked (`SITE_SIGNED_PATHS`), is taken only signed under
+ * the secret (`@plovent/edge`'s `siteSigned`), as `@plovent/worker` signs
+ * it: a generic proxy passes every `/_p/*` a visitor sends on with the
+ * secret, so the secret alone would make a visitor's own count or verdict
+ * the site's. Unsigned, 403 `unsigned_site_request`.
  */
 export async function fromTheInternet(
 	request: Request,
@@ -165,18 +178,68 @@ export async function fromTheInternet(
 	// What hops the request took to here are the proxy's: the bot filter reads it as sent directly.
 	headers.delete("x-forwarded-for");
 	headers.delete("x-real-ip");
+	headers.delete(SITE_SIGNATURE_HEADER);
 	const bodied = request.method !== "GET" && request.method !== "HEAD";
+	const path = new URL(request.url).pathname;
+	let signedBody: string | undefined;
+	if (SITE_SIGNED_PATHS.includes(path)) {
+		const text = bodied ? await boundedText(request, SITE_SIGNED_MAX_BYTES) : "";
+		if (
+			text === undefined ||
+			!(await siteSigned(secret, path, text, request.headers.get(SITE_SIGNATURE_HEADER)))
+		)
+			return Response.json(
+				{
+					type: "authentication_error",
+					code: "unsigned_site_request",
+					detail:
+						"a page served and a form's submission are the site's own server's word, signed under the proxy secret as `@plovent/worker` signs them: a proxy passes none of a visitor's on",
+				},
+				{ status: 403 },
+			);
+		signedBody = text;
+	}
 	// A new request, not a copy: a copy would keep Cloudflare's `cf`, the proxy's place.
 	const visitor = new Request(request.url, {
 		method: request.method,
 		headers,
 		// Streamed as it came: `duplex` is what Node asks of a streamed body, and workerd lets be.
-		...(bodied ? { body: request.body, duplex: "half" } : {}),
+		...(signedBody !== undefined
+			? { body: signedBody }
+			: bodied
+				? { body: request.body, duplex: "half" }
+				: {}),
 		redirect: "manual",
 	} as RequestInit);
 	VISITOR_PLACES.set(visitor, place);
 	PROXIED_PROJECTS.set(visitor, live.project);
 	return visitor;
+}
+
+/** A body as text, read no further than `max` bytes; undefined past it. */
+async function boundedText(request: Request, max: number): Promise<string | undefined> {
+	if (Number(request.headers.get("content-length") ?? Number.NaN) > max) return undefined;
+	if (!request.body) return "";
+	const reader = request.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let length = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		length += value.byteLength;
+		if (length > max) {
+			await reader.cancel().catch(() => undefined);
+			return undefined;
+		}
+		chunks.push(value);
+	}
+	const bytes = new Uint8Array(length);
+	let at = 0;
+	for (const chunk of chunks) {
+		bytes.set(chunk, at);
+		at += chunk.byteLength;
+	}
+	return new TextDecoder().decode(bytes);
 }
 
 /** What of a trusted proxy's place is read: where the visitor is, their network, and Bot Management's verdict. */

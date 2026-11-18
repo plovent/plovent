@@ -267,7 +267,7 @@ The proxy sends three headers with each request it passes on to `<deployment>/po
 | `x-plovent-client-ip` | The visitor's address, IPv4 or IPv6                                                                                                                                                                      |
 | `x-plovent-visitor`   | Where they are, as JSON, URI-encoded: `country` at least, and `regionCode`, `city`, `postalCode`, `continent`, `latitude`, `longitude`, `timezone`, `asn` and `asOrganization` where the host gives them |
 
-Everything else goes on as the browser sent it, but for the site's own cookies and `Authorization`, which stay at the site. One `Authorization` is not the site's: the browser library sends its events as PostHog's Capture V1 has them sent, to `/_p/i/v1/…`, and names their project there alone, as `Authorization: Bearer <project token>`. Pass that one on, or every batch is refused, `401`. And one path is never passed on, `/_p/served`: there a site's own server tells the deployment of a page it served, and the deployment takes a proxy's word for it, so a visitor's request for it is answered `403` at the site.
+Everything else goes on as the browser sent it, but for the site's own cookies and `Authorization`, which stay at the site. One `Authorization` is not the site's: the browser library sends its events as PostHog's Capture V1 has them sent, to `/_p/i/v1/…`, and names their project there alone, as `Authorization: Bearer <project token>`. Pass that one on, or every batch is refused, `401`. And two paths are never passed on, `/_p/served` and `/_p/form`: there a site's own Worker tells the deployment of a page it served and hands over a form's submission it checked, which no visitor may say for it, so a visitor's request for either is answered `403` at the site. The deployment takes neither on the secret's word alone, either: `@plovent/worker` signs each under a key derived from the secret, and an unsigned one is refused, `403` with `unsigned_site_request`, so a proxy set up before these lines were added passes a visitor's on to no effect.
 
 With a live secret for the project the request's token names, the request is the visitor's: limited by their address, counted by their own cookieless hash, and placed, for flags and consent, where the proxy said. A wrong, revoked or expired secret is refused, `401` with `invalid_proxy_secret`, as is one for another project, and a secret with no visitor's address `400` with `invalid_client_ip`, so a proxy set up wrong is noticed rather than its visitors run together. Without a secret, the other two headers are dropped.
 
@@ -292,9 +292,9 @@ export async function proxy(request: Request): Promise<Response> {
 	if (!PLOVENT_HOST || !PLOVENT_PROXY_SECRET)
 		return new Response("Set PLOVENT_HOST and PLOVENT_PROXY_SECRET", { status: 503 });
 	const url = new URL(request.url);
-	// A page served is the site's own server's to count, never a visitor's to send: not passed on.
-	if (url.pathname === "/_p/served")
-		return new Response("A page served is counted by the site's own server", { status: 403 });
+	// A page served and a form's submission are the site's own server's to say, never a visitor's to send.
+	if (url.pathname === "/_p/served" || url.pathname === "/_p/form")
+		return new Response("Said by the site's own server, never passed on", { status: 403 });
 	const target = new URL(`/posthog${url.pathname.slice("/_p".length)}${url.search}`, PLOVENT_HOST);
 	const given = (name: string) => request.headers.get(name) || undefined;
 	const number = (name: string) => (given(name) ? Number(given(name)) : undefined);
@@ -359,9 +359,9 @@ export default async (request: Request, context: Context): Promise<Response> => 
 	if (!host || !secret)
 		return new Response("Set PLOVENT_HOST and PLOVENT_PROXY_SECRET", { status: 503 });
 	const url = new URL(request.url);
-	// A page served is the site's own server's to count, never a visitor's to send: not passed on.
-	if (url.pathname === "/_p/served")
-		return new Response("A page served is counted by the site's own server", { status: 403 });
+	// A page served and a form's submission are the site's own server's to say, never a visitor's to send.
+	if (url.pathname === "/_p/served" || url.pathname === "/_p/form")
+		return new Response("Said by the site's own server, never passed on", { status: 403 });
 	const target = new URL(`/posthog${url.pathname.slice("/_p".length)}${url.search}`, host);
 	const { geo } = context;
 	const place = {
@@ -429,8 +429,11 @@ map "$uri $http_authorization" $plovent_authorization {
 server {
     listen 80;
 
-    # A page served is the site's own server's to count, never a visitor's to send: not passed on.
+    # A page served and a form's submission are the site's own server's to say, never a visitor's to send.
     location = /_p/served {
+        return 403;
+    }
+    location = /_p/form {
         return 403;
     }
 

@@ -62,6 +62,8 @@ export interface StoredForm {
 	created_at: number;
 	created_by: string;
 	updated_at: number;
+	/** When a Turnstile token from its page first passed: `auto` then asks every submission for one. */
+	turnstile_seen_at?: number;
 }
 
 /** Why a submission is spam; null for none. */
@@ -98,6 +100,8 @@ export interface TakeInput {
 	email_keys: readonly string[];
 	limits: readonly FormLimit[];
 	now: number;
+	/** A Turnstile token from its form's page passed: kept on the form, where it was not yet. */
+	turnstile_seen?: boolean;
 }
 
 export type TakeResult =
@@ -334,6 +338,13 @@ export class SqlFormStore implements FormStore {
 				submission.id,
 			);
 		}
+		// Its `updated_at` left as it was: a person's change read before this is still theirs to write.
+		if (input.turnstile_seen)
+			this.sql.exec(
+				"UPDATE forms SET doc = json_set(doc, '$.turnstile_seen_at', ?) WHERE id = ? AND json_extract(doc, '$.turnstile_seen_at') IS NULL",
+				now,
+				submission.form,
+			);
 		return { status: "taken" };
 	}
 

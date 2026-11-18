@@ -10,9 +10,9 @@ export async function proxy(request: Request): Promise<Response> {
 	if (!PLOVENT_HOST || !PLOVENT_PROXY_SECRET)
 		return new Response("Set PLOVENT_HOST and PLOVENT_PROXY_SECRET", { status: 503 });
 	const url = new URL(request.url);
-	// A page served is the site's own server's to count, never a visitor's to send: not passed on.
-	if (url.pathname === "/_p/served")
-		return new Response("A page served is counted by the site's own server", { status: 403 });
+	// A page served and a form's submission are the site's own server's to say, never a visitor's to send.
+	if (url.pathname === "/_p/served" || url.pathname === "/_p/form")
+		return new Response("Said by the site's own server, never passed on", { status: 403 });
 	const target = new URL(`/posthog${url.pathname.slice("/_p".length)}${url.search}`, PLOVENT_HOST);
 	const given = (name: string) => request.headers.get(name) || undefined;
 	const number = (name: string) => (given(name) ? Number(given(name)) : undefined);
