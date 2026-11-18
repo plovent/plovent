@@ -78,6 +78,12 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 		"conversions from a server (§5.61): stored as events, which the surfaces compared here read",
 	"/v0/conversions/settings": "the project's conversions settings (§5.61): reads no event",
 	"/v0/conversions/signing_secrets": "a signing secret made (§5.61): reads no event",
+	"/v0/ad_accounts": "ad accounts connected (§5.64): read from the platforms, no event",
+	"/v0/ad_accounts/{id}": "an ad account (§5.64): read from the platforms, no event",
+	"/v0/ad_accounts/{id}/test": "an ad account tested at its platform (§5.64): reads no event",
+	"/v0/ad_accounts/{id}/sync": "an ad account's read started (§5.64): reads no event",
+	"/v0/ad_accounts/performance":
+		"ad spend beside the sessions it sent (§5.64): its sessions read as the AI bots' conversions are, held to both engines in `adperformance-dialect.test.ts`",
 	"/v0/events": "event names: reads no property",
 	"/v0/events/{name}":
 		"one event as /v0/events lists it, and what people wrote about it (§4.6): reads no property",

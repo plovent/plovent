@@ -163,6 +163,12 @@ import {
 	warehouseSyncWorkflow,
 } from "@plovent/warehouse";
 import {
+	type AdReadParams,
+	AdsDO as AdsObject,
+	adReadWorkflow,
+	objectAds,
+} from "@plovent/warehouse/ads";
+import {
 	type CapturedEvent,
 	consume,
 	type DestinationMessage,
@@ -536,6 +542,18 @@ export class WarehouseDO extends placed(WarehouseObject)<Env> {
 /** An object's alarm's heartbeat: `alarm:` and its name, `flags:shop` say. */
 const alarmName = (ctx: DurableObjectState) => `alarm:${ctx.id.name ?? ctx.id.toString()}`;
 
+/**
+ * A project's ad accounts (`@plovent/warehouse/ads`, API.md §5.64): their
+ * sealed credentials, runs and Google's operations a day; its alarm starts
+ * each account's daily read. The loop's, so never parked.
+ */
+export class AdsDO extends placed(AdsObject)<Env> {
+	/** Its daily reads' alarm, watched by the health check (§4.8). */
+	override async alarm(): Promise<void> {
+		await watchedAlarm(this.env.HEALTH, this.ctx.storage, alarmName(this.ctx), () => super.alarm());
+	}
+}
+
 /** A batch export's run (`@plovent/batch-exports`), as this Worker's Workflow. */
 export class BatchExportRunWorkflow extends placed(BatchExportRunWorkflowBase)<Env> {}
 
@@ -558,6 +576,15 @@ export const WarehouseSyncWorkflow = placed(
 		},
 	),
 );
+
+/**
+ * An ad account's read (API.md §5.64, `@plovent/warehouse/ads`), as this
+ * Worker's Workflow: the account's campaigns, ad groups, ads, keywords,
+ * search terms and daily metrics read from its platform into the `ad_*`
+ * Iceberg tables of the `warehouse` namespace, which the Worker writes with
+ * `R2_CATALOG_TOKEN`.
+ */
+export const AdReadWorkflow = placed(adReadWorkflow<Env>((env) => warehouseTables(env)));
 
 /**
  * A run of views (API.md §5.37, `@plovent/warehouse`'s `model-run.ts`), as
@@ -2549,6 +2576,14 @@ interface Env {
 	WAREHOUSE?: DurableObjectNamespace<WarehouseDO>;
 	WAREHOUSE_SYNCS?: Workflow<SyncParams>;
 	/**
+	 * Ad accounts (API.md §5.64): one object a project, its accounts, their
+	 * sealed credentials and runs, its alarm their daily reads, each a
+	 * Workflow instance of AD_READS. Without them, `/v0/ad_accounts` says
+	 * it is not set up. The loop's: never parked.
+	 */
+	ADS?: DurableObjectNamespace<AdsDO>;
+	AD_READS?: Workflow<AdReadParams>;
+	/**
 	 * Views (API.md §5.37) live in the imports object above. Materializing
 	 * one needs this Workflow, which runs each run of views, reading R2 SQL
 	 * and writing Iceberg tables in the `models` namespace of `TABLES`'
@@ -3273,6 +3308,17 @@ const worker = {
 					: {}),
 				...(env.WAREHOUSE
 					? { warehouse: warehouseApi(env, env.WAREHOUSE, project.id, sealed) }
+					: {}),
+				// Ad accounts (§5.64): the project's object, its credentials sealed, the platforms fetched.
+				...(env.ADS
+					? {
+							ads: {
+								store: objectAds(env.ADS, project.id),
+								box: sealed,
+								fetch: (url: string, init?: RequestInit) => fetch(url, init),
+								namespace: WAREHOUSE_NAMESPACE,
+							},
+						}
 					: {}),
 				...(env.LIBRARY ? { library: objectLibrary(env.LIBRARY, project.id) } : {}),
 				...(env.FLAGS && offers(products, "evaluations")

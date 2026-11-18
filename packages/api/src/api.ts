@@ -590,6 +590,7 @@ import type { EvaluationRoute, EvaluationsDeps } from "./evaluationroutes.ts";
 import { type Health, healthJson } from "./health.ts";
 import { type CrawlerDeps, crawlerReaderOf, type Fetcher } from "./crawlers.ts";
 import { type AiBotsExtras, askWebAiBots } from "./aibots.ts";
+import * as adsApi from "./ads.ts";
 import {
 	agentRequestsReaderOf,
 	servedReaderOf,
@@ -970,6 +971,12 @@ export interface ApiOptions {
 	 * ingest. Without it, `/v0/conversions` says it is not set up.
 	 */
 	conversions?: conversionsApi.ConversionsDeps;
+	/**
+	 * Ad accounts (§5.64, `ads.ts`): the project's ad accounts object, the box
+	 * their credentials are sealed with, and what reaches the platforms.
+	 * Without it, `/v0/ad_accounts` says it is not set up.
+	 */
+	ads?: adsApi.AdsDeps;
 }
 
 /** A deployment's projects, and what each one's requests are answered with. */
@@ -1874,6 +1881,26 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		),
 	newConversionSigningSecret: async (a) =>
 		conversionsApi.newSigningSecret(conversionsAsked(a), await readBodyOrNothing(a.request)),
+	// Ad accounts (§5.64): connected, changed, tested and read again by a person, never the agent template.
+	listAdAccounts: async (a) => adsApi.listAdAccounts(adsAsked(a)),
+	connectAdAccount: async (a) => adsApi.connectAdAccount(adsAsked(a), await readBody(a.request)),
+	adAccount: async (a) => adsApi.adAccount(adsAsked(a), a.id),
+	updateAdAccount: async (a) =>
+		adsApi.updateAdAccount(adsAsked(a), a.id, await readBody(a.request)),
+	removeAdAccount: async (a) => adsApi.removeAdAccount(adsAsked(a), a.id),
+	testAdAccount: async (a) => adsApi.testAdAccountRoute(adsAsked(a), a.id),
+	syncAdAccount: async (a) => adsApi.syncAdAccount(adsAsked(a), a.id),
+	// Spend against the sessions it sent (§5.64): a question, priced and metered as one.
+	adPerformance: async (a) =>
+		json(
+			await adsApi.askAdPerformance(await readBodyOrNothing(a.request), metered(a), {
+				goal: aiBotsExtras(a).goal,
+				metrics: async () =>
+					(await adsApi.adSqlTables(a.options.ads, projectOf(a.env))).find(
+						(table) => table.name === "ad_metrics",
+					)?.location ?? null,
+			}),
+		),
 	// A link that shows one of the flag's variants on the site, recorded as its actions are (§5.46).
 	flagPreview: async (a) =>
 		previews.mintFlagPreview({
@@ -5166,6 +5193,8 @@ async function project({ env, options, caller, store, project: chosen }: Asked) 
 			web_served: query,
 			// The bot filter's audit (§4.9), `GET /v0/bots`, by bot and network: the usage objects bound.
 			bots: options.bots !== undefined,
+			// Ad accounts (§5.64): the ADS object and AD_READS Workflow bound. The loop's.
+			ad_accounts: options.ads !== undefined,
 			exports: query && hasParser() && options.exports !== undefined,
 			flags: options.flags !== undefined,
 			// Saved experiments' daily points and backfills (§5.39): the `EXPERIMENT_POINTS` Workflow.
@@ -5948,11 +5977,18 @@ function viewsAsked(a: Asked): ViewsAsked {
 	return askedViews(a.options, a.now(), zoneOf(a.env), clockOf(a));
 }
 
-/** The synced tables SQL may read: none where imports are parked (§3.12). */
-function syncedTablesOf(a: Asked): Promise<WarehouseTableRef[]> {
-	return offers(a.options.products, "warehouse")
-		? warehouse.sqlTables(a.options.warehouse)
-		: Promise.resolve([]);
+/**
+ * The synced tables SQL may read: none of imports' where they are parked
+ * (§3.12); the ad accounts' tables always, as the loop's (§5.64).
+ */
+async function syncedTablesOf(a: Asked): Promise<WarehouseTableRef[]> {
+	const [synced, ads] = await Promise.all([
+		offers(a.options.products, "warehouse")
+			? warehouse.sqlTables(a.options.warehouse)
+			: Promise.resolve([]),
+		adsApi.adSqlTables(a.options.ads, projectOf(a.env)),
+	]);
+	return [...synced, ...ads];
 }
 
 /** `exchange_rate` and the revenue views SQL may read: none where revenue analytics is parked (§3.12). */
@@ -6429,6 +6465,17 @@ function conversionsAsked(a: Asked): conversionsApi.ConversionsAsked {
 		deps: a.options.conversions,
 		project: { id: projectOf(a.env), token: a.env.PROJECT_TOKEN ?? "" },
 		now: a.now(),
+	};
+}
+
+/** What the ad accounts' routes are given (§5.64): the project, who asks, and the deployment's objects. */
+function adsAsked(a: Asked): adsApi.AdsAsked {
+	return {
+		deps: a.options.ads,
+		project: projectOf(a.env),
+		caller: { id: a.caller.id, ...(a.caller.template ? { template: a.caller.template } : {}) },
+		now: a.now(),
+		newId: () => uuidT(a.now()),
 	};
 }
 

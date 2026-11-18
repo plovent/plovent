@@ -673,6 +673,16 @@ export {
 	readAiReferrals,
 } from "./aibots.ts";
 export {
+	AD_CLICK_IDS,
+	AD_PARAMS,
+	type AdLevel,
+	type AdPerformanceRow,
+	type AdSessionsQuery,
+	adSessionsQuery,
+	adSpendSql,
+	joinAdPerformance,
+} from "./adperformance.ts";
+export {
 	type PageConversions,
 	type PageConversionsQuery,
 	pageConversionsQuery,

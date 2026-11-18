@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+	AD_READ_RUN,
+	adReadUse,
 	atListPrice,
 	bill,
 	billable,
@@ -124,5 +126,29 @@ describe("Browser Run", () => {
 describe("atListPrice", () => {
 	it("prices use with no allowance and no rounding", () => {
 		expect(atListPrice({ classA: 500_000, storedGbMonths: 1.1 })).toBeCloseTo(2.25 + 0.0165, 6);
+	});
+});
+
+describe("ad accounts' daily reads", () => {
+	it("bill nothing past the allowances for a hundred accounts of each platform, at under a cent a run listed", () => {
+		const use = adReadUse({ google: 100, meta: 100, openai: 100 });
+		// 300 accounts a day for 30 days: 9,000 runs, 75,000 steps of the 500,000 free.
+		expect(use.workflowSteps).toBe(30 * 100 * (7 + 13 + 5));
+		expect(use.classA).toBe(30 * 100 * (7 + 5 + 6) * 5);
+		const lines = bill(use);
+		for (const line of [
+			"Workflows",
+			"R2 Class A",
+			"R2 Class B",
+			"Catalog operations",
+			"Durable Object requests",
+		]) {
+			expect(lines.get(line) ?? 0, line).toBe(0);
+		}
+		// Past the allowances, 2,000 Google accounts' steps: 420,000 a month, all but free.
+		expect(bill(adReadUse({ google: 2_000 })).get("Workflows")).toBe(0);
+		// One Google read at list price, its allowances aside.
+		expect(atListPrice(adReadUse({ google: 1 }, 1))).toBeLessThan(0.001);
+		expect(AD_READ_RUN.google.steps).toBe(7);
 	});
 });

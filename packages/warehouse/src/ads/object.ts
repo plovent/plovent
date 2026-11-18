@@ -1,0 +1,522 @@
+/**
+ * A project's ad accounts' Durable Object (`ADS`): the accounts, their
+ * sealed credentials, their runs and Google's operations a day
+ * (`state.ts`), its alarm the next account due. Each run is a Workflow
+ * (`AD_READS`, `workflow.ts`) the object starts, with the run's id as the
+ * instance's, which reports back here.
+ */
+
+import { objectSql, uuidT } from "@plovent/schema";
+import { DurableObject } from "cloudflare:workers";
+import type { Sql } from "../store.ts";
+import type { AccountRead, AdTest } from "./read.ts";
+import {
+	AdsState,
+	GOOGLE_RESERVED,
+	nextDailyRead,
+	RUN_LOST_MS,
+	RUNS_A_DAY,
+	windowFor,
+} from "./state.ts";
+import type { AdTableKind } from "./tables.ts";
+import {
+	type AdAccount,
+	type AdAccountSettings,
+	type AdPlatform,
+	type AdReadParams,
+	type AdRun,
+	type AdRunOutcome,
+	type CredentialHint,
+	dayOf,
+	type SetupProblem,
+} from "./types.ts";
+
+/** What starts a run's Workflow. */
+export interface AdRunStarter {
+	start(params: AdReadParams): Promise<void>;
+}
+
+/** An account to connect, its credential already sealed to its id (`newAdAccountId`). */
+export interface NewAdAccount {
+	/** Its id: made first, as its credential is sealed to it. */
+	id?: string;
+	platform: AdPlatform;
+	account_id: string;
+	login_customer_id: string | null;
+	credential: CredentialHint;
+	settings: AdAccountSettings;
+	by: string | null;
+}
+
+/** A change to an account: its settings, paused or not, a new credential. */
+export interface AdAccountChange {
+	login_customer_id?: string | null;
+	settings?: Partial<AdAccountSettings>;
+	paused?: boolean;
+	credential?: CredentialHint;
+}
+
+/** Why a run was not started. */
+export type NotStarted = {
+	refused: "running" | "too_many" | "operations" | "paused" | "removing";
+	detail: string;
+};
+
+/** An account's id, from a new time-ordered uuid. */
+export const newAdAccountId = (uuid: string) => `ada_${uuid.replaceAll("-", "")}`;
+
+export class AdAccounts {
+	readonly state: AdsState;
+	private readonly project: string;
+	private readonly starter: AdRunStarter;
+	private readonly now: () => number;
+	private readonly newId: () => string;
+
+	constructor(
+		sql: Sql,
+		project: string,
+		starter: AdRunStarter,
+		now: () => number = Date.now,
+		newId: () => string = () => uuidT(Date.now()),
+	) {
+		this.state = new AdsState(sql);
+		this.project = project;
+		this.starter = starter;
+		this.now = now;
+		this.newId = newId;
+	}
+
+	/** Connects an account: kept with its sealed credential, read at once where its test passed. */
+	async connect(input: NewAdAccount, sealed: string, test: AdTest | null): Promise<AdAccount> {
+		const now = this.now();
+		const passed = test?.ok === true;
+		const account: AdAccount = {
+			id: input.id ?? newAdAccountId(this.newId()),
+			platform: input.platform,
+			account_id: passed && test.account.account_id ? test.account.account_id : input.account_id,
+			login_customer_id: input.login_customer_id,
+			name: passed ? test.account.name : null,
+			currency: passed ? test.account.currency : null,
+			time_zone: passed ? test.account.time_zone : null,
+			credential: input.credential,
+			settings: input.settings,
+			status: test && !test.ok && test.kind === "setup" ? "needs_setup" : "active",
+			setup: test && !test.ok && test.kind === "setup" ? test.problem : null,
+			created_at: now,
+			created_by: input.by,
+			updated_at: now,
+			next_read_at: passed ? now : nextDailyRead(`${input.platform}:${input.account_id}`, now),
+			last_read_day: null,
+			last_success_at: null,
+			backfilled: false,
+		};
+		this.state.putAccount(account, sealed);
+		if (test) this.countTest(account, test);
+		if (passed) await this.startDue();
+		return this.state.account(account.id) ?? account;
+	}
+
+	/** A test's outcome kept: the account's name and the rest where it passed, its setup problem where not. */
+	recordTest(id: string, test: AdTest): AdAccount | null {
+		const account = this.state.account(id);
+		if (!account) return null;
+		this.countTest(account, test);
+		const next: AdAccount = { ...account, updated_at: this.now() };
+		if (test.ok) {
+			next.name = test.account.name ?? next.name;
+			next.currency = test.account.currency ?? next.currency;
+			next.time_zone = test.account.time_zone ?? next.time_zone;
+			if (next.status === "needs_setup") {
+				next.status = "active";
+				next.setup = null;
+				next.next_read_at = this.now();
+			}
+		} else if (test.kind === "setup" && next.status !== "paused" && next.status !== "removing") {
+			next.status = "needs_setup";
+			next.setup = test.problem;
+		}
+		return this.state.putAccount(next);
+	}
+
+	private countTest(account: AdAccount, test: AdTest): void {
+		if (account.platform !== "google") return;
+		const key = account.credential.cloud_project ?? account.credential.hint;
+		this.state.addOperations(key, dayOf(this.now()), test.requests);
+	}
+
+	update(id: string, change: AdAccountChange, sealed?: string): AdAccount | null {
+		const account = this.state.account(id);
+		if (!account || account.status === "removing") return account;
+		const now = this.now();
+		const next: AdAccount = {
+			...account,
+			...(change.login_customer_id !== undefined
+				? { login_customer_id: change.login_customer_id }
+				: {}),
+			...(change.credential ? { credential: change.credential } : {}),
+			settings: { ...account.settings, ...change.settings },
+			updated_at: now,
+		};
+		if (change.paused === true) {
+			next.status = "paused";
+			next.next_read_at = null;
+		} else if (change.paused === false && account.status === "paused") {
+			next.status = account.setup ? "needs_setup" : "active";
+			next.next_read_at = nextDailyRead(id, now);
+		}
+		if (sealed) {
+			// A new credential: what was wrong may be mended; a test says.
+			next.setup = null;
+			if (next.status === "needs_setup") next.status = "active";
+		}
+		return this.state.putAccount(next, sealed);
+	}
+
+	/** Starts deleting the account's rows; the account is gone once they are. */
+	async remove(id: string, by: string | null): Promise<AdAccount | null> {
+		const account = this.state.account(id);
+		if (!account) return null;
+		if (account.status === "removing") return account;
+		const now = this.now();
+		const removing = this.state.putAccount({
+			...account,
+			status: "removing",
+			next_read_at: null,
+			updated_at: now,
+		});
+		const day = dayOf(now);
+		const run: AdRun = {
+			id: this.runId(account, "remove"),
+			account: id,
+			trigger: "remove",
+			day,
+			// Every day it could have rows for: its backfill's and the look-back's, past any reads since.
+			from: account.created_at
+				? dayOf(account.created_at - account.settings.backfill_days * 86_400_000)
+				: day,
+			to: day,
+			status: "running",
+			started_at: now,
+			finished_at: null,
+			created_by: by,
+			rows: {},
+			requests: 0,
+			error: null,
+		};
+		await this.begin(run, true);
+		return removing;
+	}
+
+	/** A read of the account now, where none is running and the day's runs allow one. */
+	async syncNow(id: string, by: string | null): Promise<AdRun | NotStarted | null> {
+		const account = this.state.account(id);
+		if (!account) return null;
+		return this.startFor(account, "manual", by);
+	}
+
+	private runId(account: AdAccount, trigger: AdRun["trigger"]): string {
+		const day = dayOf(this.now()).replaceAll("-", "");
+		const n = this.state.runsOn(account.id, dayOf(this.now())) + 1;
+		return `adr_${account.id.slice(4, 20)}_${day}_${trigger[0]}${n}`;
+	}
+
+	private async startFor(
+		account: AdAccount,
+		trigger: "daily" | "manual",
+		by: string | null,
+	): Promise<AdRun | NotStarted> {
+		const now = this.now();
+		const day = dayOf(now);
+		if (account.status === "removing")
+			return { refused: "removing", detail: "the account is being removed" };
+		if (account.status === "paused" && trigger === "daily")
+			return { refused: "paused", detail: "the account is paused" };
+		const running = this.state.running(account.id);
+		if (running) return { refused: "running", detail: `a read is running: ${running.id}` };
+		if (this.state.runsOn(account.id, day) >= RUNS_A_DAY) {
+			return {
+				refused: "too_many",
+				detail: `${RUNS_A_DAY} reads of the account have started today, the most a day: Meta's Limited tier and Google's operations are the account's to keep`,
+			};
+		}
+		const window = windowFor(account, day);
+		const run: AdRun = {
+			id: this.runId(account, trigger),
+			account: account.id,
+			trigger,
+			day,
+			...window,
+			status: "running",
+			started_at: now,
+			finished_at: null,
+			created_by: by,
+			rows: {},
+			requests: 0,
+			error: null,
+		};
+		if (account.platform === "google") {
+			const key = account.credential.cloud_project ?? account.credential.hint;
+			if (
+				!this.state.reserveOperations(
+					key,
+					day,
+					GOOGLE_RESERVED,
+					account.settings.google_daily_operations,
+				)
+			) {
+				const problem: SetupProblem = {
+					code: "operations_budget",
+					message: `the read's ${GOOGLE_RESERVED} operations would pass the ${account.settings.google_daily_operations} a day this project's reads may use of the Cloud project's`,
+					fix: "Nothing: it is read tomorrow. To read more today, raise the account's `google_daily_operations` (Explorer access allows 2,880 a day in all).",
+				};
+				if (trigger === "daily") {
+					this.state.putRun({ ...run, status: "deferred", finished_at: now, error: problem });
+					this.state.putAccount({
+						...account,
+						next_read_at: nextDailyRead(account.id, now),
+						updated_at: now,
+					});
+				}
+				return { refused: "operations", detail: problem.message };
+			}
+			run.reserved = true;
+		}
+		await this.begin(run, false);
+		if (trigger === "daily") {
+			const fresh = this.state.account(account.id) ?? account;
+			this.state.putAccount({ ...fresh, next_read_at: nextDailyRead(account.id, now) });
+		}
+		return run;
+	}
+
+	private async begin(run: AdRun, purge: boolean): Promise<void> {
+		this.state.putRun(run);
+		try {
+			await this.starter.start({
+				project: this.project,
+				account: run.account,
+				run: run.id,
+				...(purge ? { purge } : {}),
+			});
+		} catch (error) {
+			if (!/already.exists/i.test(error instanceof Error ? error.message : "")) {
+				this.state.finish(
+					run.id,
+					{
+						status: "deferred",
+						error: {
+							code: "not_started",
+							message:
+								error instanceof Error
+									? error.message.slice(0, 200)
+									: "the Workflow was not started",
+							fix: "Nothing: it is tried again within the hour.",
+						},
+						retry_after_ms: 3_600_000,
+						rows: {},
+						requests: 0,
+					},
+					null,
+					this.now(),
+				);
+			}
+		}
+	}
+
+	/** Every account due started; runs silent too long failed. */
+	async startDue(): Promise<void> {
+		const now = this.now();
+		for (const account of this.state.accounts()) {
+			const running = this.state.running(account.id);
+			if (running && running.started_at + RUN_LOST_MS <= now) {
+				this.state.finish(
+					running.id,
+					{
+						status: "failed",
+						error: {
+							code: "run_lost",
+							message: "the read said nothing for six hours",
+							fix: "Nothing: the next read starts as usual.",
+						},
+						setup: false,
+						rows: running.rows,
+						requests: running.requests,
+					},
+					null,
+					now,
+				);
+			}
+			if (account.next_read_at === null || account.next_read_at > now) continue;
+			if (account.status !== "active" && account.status !== "needs_setup") continue;
+			await this.startFor(account, "daily", null);
+		}
+	}
+
+	/** The run's context, while it is running: the account and its sealed credential. */
+	startRun(runId: string) {
+		const run = this.state.run(runId);
+		if (!run || run.status !== "running") return null;
+		const account = this.state.account(run.account);
+		const sealed = this.state.sealed(run.account);
+		if (!account || !sealed) return null;
+		return { run, account, sealed };
+	}
+
+	finishRun(runId: string, outcome: AdRunOutcome, read: AccountRead | null): AdRun | null {
+		const run = this.state.run(runId);
+		const finished = this.state.finish(runId, outcome, read, this.now());
+		// A removal done: the account goes with its rows.
+		if (run?.trigger === "remove" && outcome.status === "completed")
+			this.state.deleteAccount(run.account);
+		return finished;
+	}
+
+	tablesMade(kinds: readonly AdTableKind[]): void {
+		this.state.markTables(kinds, this.now());
+	}
+}
+
+export interface AdsEnv {
+	AD_READS?: Workflow<AdReadParams>;
+	SQL_LIMITS_STRICT?: string | boolean;
+}
+
+/** The Durable Object: the accounts over its own SQLite, its alarm the next due. */
+export class AdsDO<Env extends AdsEnv = AdsEnv> extends DurableObject<Env> {
+	private work: AdAccounts | null = null;
+
+	private accounts(project?: string): AdAccounts {
+		if (this.work) return this.work;
+		const sql = objectSql(this.ctx.storage.sql, this.env);
+		sql.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+		if (project) {
+			sql.exec(
+				"INSERT INTO meta (key, value) VALUES ('project', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+				project,
+			);
+		}
+		const name =
+			project ??
+			(sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'project'").toArray()[0]
+				?.value as string);
+		const workflows = this.env.AD_READS;
+		this.work = new AdAccounts(sql as unknown as Sql, name, {
+			start: async (params) => {
+				if (!workflows)
+					throw new Error(
+						"ad reads need the AD_READS Workflow, which this deployment has not bound",
+					);
+				await workflows.create({ id: params.run, params });
+			},
+		});
+		return this.work;
+	}
+
+	private async arm(work: AdAccounts): Promise<void> {
+		const next = work.state.nextDue();
+		if (next === null) return;
+		const set = await this.ctx.storage.getAlarm();
+		if (set === null || set > next) await this.ctx.storage.setAlarm(next);
+	}
+
+	override async alarm(): Promise<void> {
+		const work = this.accounts();
+		await work.startDue();
+		const next = work.state.nextDue();
+		if (next !== null) await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 60_000));
+	}
+
+	private async armed<T>(project: string, run: (work: AdAccounts) => T | Promise<T>): Promise<T> {
+		const work = this.accounts(project);
+		const out = await run(work);
+		await this.arm(work);
+		return out;
+	}
+
+	async list(project: string) {
+		return this.accounts(project).state.accounts();
+	}
+	async get(project: string, id: string) {
+		return this.accounts(project).state.account(id);
+	}
+	async byPlatformId(project: string, platform: string, accountId: string) {
+		return this.accounts(project).state.byPlatformId(platform, accountId);
+	}
+	async sealed(project: string, id: string) {
+		return this.accounts(project).state.sealed(id);
+	}
+	async runs(project: string, id: string, limit?: number) {
+		return this.accounts(project).state.runs(id, limit);
+	}
+	async operationsUsed(project: string, cloudProject: string, day: string) {
+		return this.accounts(project).state.operationsUsed(cloudProject, day);
+	}
+	async tables(project: string) {
+		return [...this.accounts(project).state.tablesMade()];
+	}
+	async connectAccount(project: string, input: NewAdAccount, sealed: string, test: AdTest | null) {
+		return this.armed(project, (work) => work.connect(input, sealed, test));
+	}
+	async recordTest(project: string, id: string, test: AdTest) {
+		return this.armed(project, (work) => work.recordTest(id, test));
+	}
+	async update(project: string, id: string, change: AdAccountChange, sealed?: string) {
+		return this.armed(project, (work) => work.update(id, change, sealed));
+	}
+	async remove(project: string, id: string, by: string | null) {
+		return this.armed(project, (work) => work.remove(id, by));
+	}
+	async syncNow(project: string, id: string, by: string | null) {
+		return this.armed(project, (work) => work.syncNow(id, by));
+	}
+	async startRun(project: string, runId: string) {
+		return this.accounts(project).startRun(runId);
+	}
+	async finishRun(project: string, runId: string, outcome: AdRunOutcome, read: AccountRead | null) {
+		return this.armed(project, (work) => work.finishRun(runId, outcome, read));
+	}
+	async tablesMade(project: string, kinds: AdTableKind[]) {
+		this.accounts(project).tablesMade(kinds);
+	}
+}
+
+const answered = <T>(call: unknown) => call as Promise<T>;
+
+/** A project's ad accounts object, as the API and a run ask it. */
+export function objectAds(namespace: DurableObjectNamespace<AdsDO>, project: string) {
+	const stub = () => namespace.getByName(`ads:${project}`);
+	return {
+		list: () => answered<AdAccount[]>(stub().list(project)),
+		get: (id: string) => answered<AdAccount | null>(stub().get(project, id)),
+		byPlatformId: (platform: string, accountId: string) =>
+			answered<AdAccount | null>(stub().byPlatformId(project, platform, accountId)),
+		sealed: (id: string) => answered<string | null>(stub().sealed(project, id)),
+		runs: (id: string, limit?: number) => answered<AdRun[]>(stub().runs(project, id, limit)),
+		operationsUsed: (cloudProject: string, day: string) =>
+			answered<number>(stub().operationsUsed(project, cloudProject, day)),
+		tables: () => answered<AdTableKind[]>(stub().tables(project)),
+		connect: (input: NewAdAccount, sealed: string, test: AdTest | null) =>
+			answered<AdAccount>(
+				stub().connectAccount(project, structuredClone(input), sealed, structuredClone(test)),
+			),
+		recordTest: (id: string, test: AdTest) =>
+			answered<AdAccount | null>(stub().recordTest(project, id, structuredClone(test))),
+		update: (id: string, change: AdAccountChange, sealed?: string) =>
+			answered<AdAccount | null>(stub().update(project, id, structuredClone(change), sealed)),
+		remove: (id: string, by: string | null) =>
+			answered<AdAccount | null>(stub().remove(project, id, by)),
+		syncNow: (id: string, by: string | null) =>
+			answered<AdRun | NotStarted | null>(stub().syncNow(project, id, by)),
+		startRun: (runId: string) =>
+			answered<{ run: AdRun; account: AdAccount; sealed: string } | null>(
+				stub().startRun(project, runId),
+			),
+		finishRun: (runId: string, outcome: AdRunOutcome, read?: AccountRead | null) =>
+			answered<AdRun | null>(
+				stub().finishRun(project, runId, structuredClone(outcome), structuredClone(read ?? null)),
+			),
+		tablesMade: (kinds: AdTableKind[]) => answered<undefined>(stub().tablesMade(project, kinds)),
+	};
+}
+
+export type AdsClient = ReturnType<typeof objectAds>;

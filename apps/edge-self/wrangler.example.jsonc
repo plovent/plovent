@@ -358,6 +358,10 @@
       // turned matching on; and its settings and signing secrets. Without it,
       // /v0/conversions says it is not set up.
       { "name": "CONVERSIONS", "class_name": "ConversionsDO" },
+      // Ad accounts (API.md §5.64): one object per project, its accounts, their
+      // sealed credentials and runs; its alarm starts each account's daily read,
+      // an AD_READS instance. Without it, /v0/ad_accounts says it is not set up.
+      { "name": "ADS", "class_name": "AdsDO" },
       // One object per project: its days' stored events, which its daily quota
       // is held to, and its hours' source map fetches (API.md §3.10, §5.22).
       // Without it, no quota is held and fetches have no budget.
@@ -446,6 +450,8 @@
     // Added 2026-11-18, a lifecycle change as DedupeDO's was: the deploy that
     // brings it is a `wrangler deploy` (`pnpm deploy:direct`).
     "ConversionsDO": { "type": "durable-object", "storage": "sqlite" },
+    // Added 2026-11-18, as ConversionsDO was: a `wrangler deploy` (`pnpm deploy:direct`).
+    "AdsDO": { "type": "durable-object", "storage": "sqlite" },
     // What a site's own Worker binds to, `"entrypoint": "Site"` in its service
     // binding: the deployment as over the internet, and its project's local
     // flags feed with no token (API.md §5.46).
@@ -647,6 +653,14 @@
       "name": "{{name}}-warehouse-syncs",
       "binding": "WAREHOUSE_SYNCS",
       "class_name": "WarehouseSyncWorkflow",
+    },
+    // Ad accounts (API.md §5.64): each account's daily read a Workflow instance,
+    // started by the project's AdsDO; it reads the platform and writes the
+    // ad_* tables in the `warehouse` namespace with TABLES and R2_CATALOG_TOKEN.
+    {
+      "name": "{{name}}-ad-reads",
+      "binding": "AD_READS",
+      "class_name": "AdReadWorkflow",
     },
     // Data modeling (API.md §5.37): each run of views a Workflow instance,
     // started by the project's WarehouseDO for a materialize, a run, or the

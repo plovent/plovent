@@ -393,6 +393,8 @@ describe("the tools' list", () => {
 			"rank_variants",
 			// A muted finding type is still tested; it changes only what the digest tells (§5.58).
 			"mute_finding_type",
+			// Ad accounts are a person's, `project:write`, refused the agent template (§5.64).
+			"ad_accounts",
 		]);
 		for (const tool of TOOLS.filter((one) => one.writes && !outside.has(one.name))) {
 			expect(tool.feature, tool.name).toEqual(["flags", "agent_writes"]);

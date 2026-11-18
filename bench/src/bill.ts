@@ -307,3 +307,44 @@ export function proposalUse(proposals: number, reused = 0): Use {
 		storedGbMonths: (cold * PROPOSAL_SHOTS + reused * (PROPOSAL_SHOTS / 2)) * SHOT_GB,
 	};
 }
+
+/**
+ * One daily read of one ad account (API.md §5.64, `@plovent/warehouse/ads`),
+ * by platform, as its Workflow runs it: its steps (start, each part, finish;
+ * Meta's insights job polled about three times, each poll and the sleep
+ * before it a step, counted as steps to be safe), the tables it commits,
+ * and its parts' CPU. Each table's commit is about five R2 writes (the data
+ * file, the replaced keys' delete file, two manifests and the manifest
+ * list), three reads and five catalog operations (found twice, loaded,
+ * committed, loaded again); the object answers four requests a run (start,
+ * finish, the tables, the alarm) and writes a few rows. The platforms' own
+ * requests are subrequests, which Cloudflare does not bill. Modelled from
+ * the code, not measured.
+ */
+export const AD_READ_RUN = {
+	google: { steps: 7, tables: 7, cpuMs: 250 },
+	meta: { steps: 13, tables: 5, cpuMs: 200 },
+	openai: { steps: 5, tables: 6, cpuMs: 150 },
+} as const;
+
+/** What `accounts` ad accounts by platform use reading daily for `days`. */
+export function adReadUse(
+	accounts: Partial<Record<keyof typeof AD_READ_RUN, number>>,
+	days = 30,
+): Use {
+	const use: Use = {};
+	for (const [platform, count] of Object.entries(accounts) as Array<
+		[keyof typeof AD_READ_RUN, number]
+	>) {
+		const run = AD_READ_RUN[platform];
+		const runs = count * days;
+		use.workflowSteps = (use.workflowSteps ?? 0) + runs * run.steps;
+		use.workerCpuMs = (use.workerCpuMs ?? 0) + runs * run.cpuMs;
+		use.classA = (use.classA ?? 0) + runs * run.tables * 5;
+		use.classB = (use.classB ?? 0) + runs * run.tables * 3;
+		use.catalogOperations = (use.catalogOperations ?? 0) + runs * run.tables * 5;
+		use.objectRequests = (use.objectRequests ?? 0) + runs * 4;
+		use.objectRowsWritten = (use.objectRowsWritten ?? 0) + runs * 8;
+	}
+	return use;
+}

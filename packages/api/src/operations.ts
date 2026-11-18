@@ -989,6 +989,22 @@ export const OPERATIONS = [
 		path: "/v0/conversions/signing_secrets",
 		needs: "project:write",
 	},
+	// Ad accounts (§5.64): a credential is a project secret, `project:write` to give, never an
+	// agent's (its handlers refuse the agent template whatever it holds); their spend against the
+	// sessions they sent is a question, `query:read`.
+	{ id: "listAdAccounts", method: "GET", path: "/v0/ad_accounts", needs: "project:read" },
+	{ id: "connectAdAccount", method: "POST", path: "/v0/ad_accounts", needs: "project:write" },
+	{
+		id: "adPerformance",
+		method: "POST",
+		path: "/v0/ad_accounts/performance",
+		needs: "query:read",
+	},
+	{ id: "adAccount", method: "GET", path: "/v0/ad_accounts/{id}", needs: "project:read" },
+	{ id: "updateAdAccount", method: "PATCH", path: "/v0/ad_accounts/{id}", needs: "project:write" },
+	{ id: "removeAdAccount", method: "DELETE", path: "/v0/ad_accounts/{id}", needs: "project:write" },
+	{ id: "testAdAccount", method: "POST", path: "/v0/ad_accounts/{id}/test", needs: "project:write" },
+	{ id: "syncAdAccount", method: "POST", path: "/v0/ad_accounts/{id}/sync", needs: "project:write" },
 	// Saved experiments (API.md §5.39): PostHog's scopes, `experiment:read` and `experiment:write`.
 	{ id: "listExperiments", method: "GET", path: "/v0/experiments", needs: "experiment:read" },
 	{ id: "createExperiment", method: "POST", path: "/v0/experiments", needs: "experiment:write" },

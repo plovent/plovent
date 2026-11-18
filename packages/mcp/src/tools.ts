@@ -37,7 +37,8 @@ export type Feature =
 	| "evaluations"
 	| "prompts"
 	| "skills"
-	| "agent_writes";
+	| "agent_writes"
+	| "ad_accounts";
 
 /** One call of a tool made of several, asked of the API as the tool's own are: what it answered. */
 export type AskApi = (
@@ -2710,6 +2711,88 @@ const TOOLS_ALL: readonly Tool[] = [
 			body: { ...args, kind: "web_ai_bots" },
 		}),
 	},
+	{
+		name: "ad_performance",
+		title: "Ad spend against the sessions it sent",
+		description:
+			"Each Google, Meta or OpenAI ad group's (or campaign's) spend, clicks and platform conversions, from the daily ad reads, beside the sessions its ads sent (by the tracking suffix's `plv_*` or click ids) with their conversions on `conversion_goal` (the project's unless said), revenue, cost per conversion and ROAS. Raw rows: SQL's `ad_metrics`, `ad_assets`, `ad_keywords`, `ad_search_terms`.",
+		scopes: ["query:read"],
+		feature: ["ad_accounts", "query"],
+		inputSchema: {
+			type: "object",
+			properties: {
+				date_from: { type: "string", description: "`-7d` unless said" },
+				date_to: { type: "string" },
+				level: { type: "string", enum: ["ad_group", "campaign"] },
+				platform: { type: "string", enum: ["google", "meta", "openai"] },
+				conversion_goal: {
+					type: "object",
+					properties: { event: { type: "string" } },
+					required: ["event"],
+				},
+			},
+			additionalProperties: false,
+		},
+		outputSchema: answer("AdPerformanceAnswer"),
+		request: (args) => ({ method: "POST", path: "/v0/ad_accounts/performance", body: args }),
+	},
+	folded({
+		name: "ad_accounts",
+		title: "Ad accounts",
+		description:
+			"A person's ad accounts, read daily into SQL's `ad_*` tables: `status` lists them (with `id`, one and its runs); `connect` takes `platform`, `account_id` and `credentials` (Google's service account JSON key, Meta's system user token, OpenAI's Advertiser API key), tests it and seals it; `test` says each setup problem as what to do; `sync` reads one now. Credentials are never shown. Ad changes stay instructions to a person.",
+		scopes: ["project:write"],
+		feature: "ad_accounts",
+		writes: true,
+		destructive: false,
+		idempotent: false,
+		by: "action",
+		operations: {
+			status: {
+				properties: { id: { type: "string", description: "An account's id, `ada_…`" } },
+				outputSchema: { anyOf: [answer("AdAccounts"), answer("AdAccountDetail")] },
+				request: (args) => ({
+					method: "GET",
+					path:
+						typeof args.id === "string"
+							? `/v0/ad_accounts/${encodeURIComponent(args.id)}`
+							: "/v0/ad_accounts",
+					query: [],
+				}),
+			},
+			connect: {
+				properties: {
+					platform: { type: "string", enum: ["google", "meta", "openai"] },
+					account_id: { type: "string" },
+					login_customer_id: { type: "string", description: "Google: the manager account" },
+					credentials: { type: "object" },
+				},
+				required: ["platform", "credentials"],
+				outputSchema: answer("AdAccountConnected"),
+				request: (args) => ({ method: "POST", path: "/v0/ad_accounts", body: args }),
+			},
+			test: {
+				properties: { id: { type: "string" } },
+				required: ["id"],
+				outputSchema: answer("AdAccountConnected"),
+				request: (args) => ({
+					method: "POST",
+					path: `/v0/ad_accounts/${encodeURIComponent(String(args.id))}/test`,
+					body: {},
+				}),
+			},
+			sync: {
+				properties: { id: { type: "string" } },
+				required: ["id"],
+				outputSchema: answer("AdRunStarted"),
+				request: (args) => ({
+					method: "POST",
+					path: `/v0/ad_accounts/${encodeURIComponent(String(args.id))}/sync`,
+					body: {},
+				}),
+			},
+		},
+	}),
 	{
 		name: "web_vitals",
 		title: "Core Web Vitals by page, beside conversion",

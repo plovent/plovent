@@ -633,6 +633,8 @@ describe("what the server may answer from", () => {
 			"paths_v1",
 			"web_stats",
 			"web_ai_bots",
+			"ad_performance",
+			"ad_accounts",
 			"web_vitals",
 			"heatmap",
 			"experiment",
@@ -700,6 +702,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		flags: new MemoryFlagStore(),
 		library: {} as never,
 		warehouse: {} as never,
+		ads: {} as never,
 		batchExports: {} as never,
 		destinations: {} as never,
 		recordings: {} as never,
@@ -749,7 +752,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 	];
 
 	/** What an agent on a default deployment chooses from: the tools no parked product holds. */
-	const NONPARKED = 88;
+	const NONPARKED = 90;
 
 	it("offers none of a parked product's tools, and every one of the loop's it can", async () => {
 		const offered = await listed(bound(new Set()));
@@ -1870,6 +1873,7 @@ describe("event and property definitions (API.md §4.6)", () => {
 			"create_alert",
 			"update_alert",
 			"create_annotation",
+			"ad_accounts",
 			"diagnose_error_issue",
 			"preview_url",
 			"comment_change_request",

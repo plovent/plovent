@@ -481,6 +481,7 @@ const SESSION_ENTRY = new Set(
 		"li_fat_id",
 		"mc_cid",
 		"msclkid",
+		"oppref",
 		"pathname",
 		"ph_keyword",
 		"qclid",
