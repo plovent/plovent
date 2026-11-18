@@ -10,7 +10,7 @@ export const NOW = Date.UTC(2026, 10, 18, 12);
 
 let made = 0;
 
-/** A stored event's globals: a browser purchase from a kept, identified visitor unless told. */
+/** A stored event's globals: a browser purchase from a kept, identified visitor in the US (asked no consent) unless told. */
 export function globalsOf(
 	options: {
 		uuid?: string;
@@ -33,6 +33,7 @@ export function globalsOf(
 				$current_url: "https://shop.example/thanks",
 				$raw_user_agent: "Mozilla/5.0 (Macintosh)",
 				$ip: "203.0.113.7",
+				$geoip_country_code: "US",
 				$is_identified: true,
 				email: "ada@example.com",
 				revenue: 42,
@@ -49,14 +50,20 @@ export function globalsOf(
 	};
 }
 
-/** A server's conversion, as `POST /v0/conversions` stores it. */
-export function serverConversion(eventId: string, more: Record<string, unknown> = {}) {
+/** A server's conversion, as `POST /v0/conversions` stores it: its person, read, first seen in the US. */
+export function serverConversion(
+	eventId: string,
+	more: Record<string, unknown> = {},
+	person: Record<string, unknown> = { $initial_geoip_country_code: "US" },
+) {
 	return globalsOf({
 		event: "$conversion",
+		person,
 		properties: {
 			$current_url: undefined,
 			$raw_user_agent: undefined,
 			$ip: undefined,
+			$geoip_country_code: undefined,
 			$is_identified: undefined,
 			$lib: "plovent-conversions",
 			$conversion_event_id: eventId,
@@ -83,7 +90,9 @@ export async function serviceAccount(): Promise<{
 		true,
 		["sign", "verify"],
 	)) as CryptoKeyPair;
-	const pkcs8 = new Uint8Array((await crypto.subtle.exportKey("pkcs8", pair.privateKey)) as ArrayBuffer);
+	const pkcs8 = new Uint8Array(
+		(await crypto.subtle.exportKey("pkcs8", pair.privateKey)) as ArrayBuffer,
+	);
 	const base64 = btoa(String.fromCharCode(...pkcs8));
 	const pem = `-----BEGIN PRIVATE KEY-----\n${base64.match(/.{1,64}/g)?.join("\n")}\n-----END PRIVATE KEY-----\n`;
 	return {

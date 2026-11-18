@@ -2621,3 +2621,56 @@ describe("an invocation that counts its subrequests", () => {
 		expect(ctx.emitted.map((event) => event.event)).toEqual(["$groupidentify", "viewed"]);
 	});
 });
+
+describe("the conversions endpoint's marks (API.md §5.61, §5.63)", () => {
+	const marked = (distinctId: string) =>
+		plain("purchase", distinctId, {
+			$lib: "plovent-conversions",
+			$conversion_event_id: "order-1",
+			$conversion_matched_by: "distinct_id",
+			$conversion_email_sha256: "a".repeat(64),
+			$process_person_profile: false,
+			revenue: 99,
+		});
+
+	it("are stripped from any caller's events but the endpoint's, a page's capture among them", async () => {
+		const { deps: d, emitted } = deps();
+		await ingest(
+			payload([marked("visitor-1"), plain("$pageview", "visitor-1", { $lib: "web" })]),
+			d,
+		);
+		const [forged, page] = emitted;
+		const said = JSON.parse(forged?.properties ?? "{}");
+		expect(forged?.lib).toBeNull();
+		expect(Object.keys(said).filter((key) => key.startsWith("$conversion_"))).toEqual([]);
+		expect(said.revenue).toBe(99);
+		// Another library's `$lib` is its own.
+		expect(page?.lib).toBe("web");
+	});
+
+	it("are kept on the endpoint's own, which only read their person: its snapshot, nothing made", async () => {
+		const { deps: d, people, emitted } = deps();
+		people.seed("customer-1", "person_known", { email: "ada@example.com", $initial_gclid: "g1" });
+		await ingest(payload([marked("customer-1"), marked("nobody")]), {
+			...d,
+			serverConversions: true,
+		});
+		const [known, unknown] = emitted;
+		expect(known?.lib).toBe("plovent-conversions");
+		expect(JSON.parse(known?.properties ?? "{}")).toMatchObject({
+			$conversion_event_id: "order-1",
+			$conversion_email_sha256: "a".repeat(64),
+		});
+		expect(known).toMatchObject({
+			person_id: "person_known",
+			person_properties: JSON.stringify({ email: "ada@example.com", $initial_gclid: "g1" }),
+		});
+		// One whose distinct id has no person stays no one's: no person is made or changed.
+		expect(unknown).toMatchObject({
+			person_id: await personIdFor("proj_1", "nobody"),
+			person_properties: "{}",
+		});
+		expect(people.calls).toEqual([]);
+		expect(await people.lookup("proj_1", "nobody")).toBeNull();
+	});
+});

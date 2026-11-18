@@ -8,8 +8,9 @@
  *   90 days.
  * - Dedupe: `eventId` with `eventName`, as UET's `event_id` and action.
  * - **Consent**: `adStorageConsent`, `G` or `D`, which defaults to granted;
- *   so it is always sent: `G` on every event sent, since none is sent
- *   without the visitor's yes (`conversion.ts`).
+ *   so it is always sent, as the visitor's consent to advertising is
+ *   (`conversion.ts`'s `consentOf`): `D` where it is denied, and then the
+ *   event goes with its click id alone.
  * - Sent with `continueOnValidationError: true`, so a batch's valid events
  *   are processed and the invalid named by `index` (only the first ten
  *   errors and warnings are shown): those named are rejected, and where it
@@ -64,6 +65,7 @@ export const microsoftPlatform: Platform<MicrosoftSettings> = {
 	maxBatch: 1000,
 	maxAgeMs: 90 * 86_400_000,
 	check: "local",
+	consentField: true,
 	settings(inputs) {
 		const tagId = setting(inputs, "tag_id");
 		if (!tagId || !/^\d+$/.test(tagId)) return "`tag_id` is the UET tag's id: digits";
@@ -116,7 +118,7 @@ export const microsoftPlatform: Platform<MicrosoftSettings> = {
 				eventName: name,
 				eventTime: Math.floor(conversion.time / 1000),
 				...(!conversion.server && conversion.url ? { eventSourceUrl: conversion.url } : {}),
-				adStorageConsent: "G",
+				adStorageConsent: conversion.adUserData === "granted" ? "G" : "D",
 				userData: user,
 				...(Object.keys(custom).length > 0 ? { customData: custom } : {}),
 			},

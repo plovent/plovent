@@ -360,7 +360,11 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 	// to the deployment, named from its user agent and hints before anything
 	// reads the event: cookieless mode removes the user agent once it has
 	// hashed it.
-	const named = payload.events.map((wire) => withBrowserNamed(withNameAskable(wire)));
+	// The conversions endpoint's marks are its own (`serverConversions`): any other caller's
+	// events, a page's capture among them, are stripped of them before anything reads them.
+	const named = payload.events.map((wire) =>
+		withBrowserNamed(withNameAskable(deps.serverConversions ? wire : withoutConversionMarks(wire))),
+	);
 	const given = optedOut ? named.map(withoutPersonProcessing) : named;
 	const stepOptions = { lastSeen: tenant.person_last_seen_at_enabled === true };
 
@@ -601,7 +605,7 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 	// this introduces no contention that production did not already have.
 	// Writes are left strictly one at a time below.
 	const prepared = [...groupByDistinctId(wireEvents)].map(([distinctId, wires]) =>
-		prepareGroup(distinctId, wires, payload, tenant),
+		prepareGroup(distinctId, wires, payload, tenant, deps.serverConversions === true),
 	);
 	const reads = prepared.filter((group) => group.needsLookup);
 	const prefetched = new Map<string, PersonRef | null>();
@@ -1362,6 +1366,7 @@ function prepareGroup(
 	wires: WireEvent[],
 	payload: WirePayload,
 	tenant: Tenant,
+	serverConversions = false,
 ): PreparedGroup {
 	// A distinct id the protocol turned person processing off for — v1's
 	// known-bad ids such as "null" — goes without a person and without a
@@ -1374,12 +1379,20 @@ function prepareGroup(
 	// Which events go without a person: those that asked, and — for a project
 	// that opted into PostHog's default — a $feature_flag_called whose distinct
 	// id has no person yet.
-	const withoutPerson = forced ? kept.map(() => true) : kept.map(isPersonless);
+	// A server's conversion reads its person and nothing more, whatever it says of person
+	// processing (it says none, for any caller that does not read it so): `serverConversions`.
+	const withoutPerson = forced
+		? kept.map(() => true)
+		: serverConversions
+			? kept.map(() => false)
+			: kept.map(isPersonless);
 	// An AI event only reads its person, as PostHog's AI lane does: it never
 	// creates or updates one, and the `$set` it carries is dropped. Any `$ai_*`
 	// name is one, a custom event sent with `capture()` included, as under
 	// PostHog's prefix rule (wire-posthog's ai.ts).
-	const readsOnly = kept.map((wire, index) => !withoutPerson[index] && isAiEvent(wire));
+	const readsOnly = kept.map(
+		(wire, index) => !withoutPerson[index] && (serverConversions || isAiEvent(wire)),
+	);
 
 	let candidates: number[] = [];
 	if (tenant.flag_called_personless && !forced) {
@@ -1407,6 +1420,29 @@ function prepareGroup(
 		distinctId !== "" && kept.length > 0 && !forced && (!personful || candidates.length > 0);
 
 	return { distinctId, wires, kept, withoutPerson, readsOnly, forced, candidates, needsLookup };
+}
+
+/** The `$lib` the conversions endpoint stores its events with (`@plovent/api`'s `CONVERSIONS_LIB`). */
+export const CONVERSIONS_LIB = "plovent-conversions";
+
+/**
+ * An event without the conversions endpoint's marks (API.md §5.61, §5.63):
+ * its `$conversion_*` properties, and a `$lib` of `plovent-conversions`. A
+ * page's capture is sent with the project's public token, so what it says of
+ * itself would otherwise pass for a server's conversion: an ad platform told
+ * of its revenue, and a real order's dedupe key taken first.
+ */
+export function withoutConversionMarks(wire: WireEvent): WireEvent {
+	const properties = wire.properties;
+	if (properties === null || typeof properties !== "object") return wire;
+	const marked = Object.keys(properties).filter(
+		(key) =>
+			key.startsWith("$conversion_") || (key === "$lib" && properties.$lib === CONVERSIONS_LIB),
+	);
+	if (marked.length === 0) return wire;
+	const kept = { ...properties };
+	for (const key of marked) delete kept[key];
+	return { ...wire, properties: kept };
 }
 
 function groupByDistinctId(events: WireEvent[]): Map<string, WireEvent[]> {

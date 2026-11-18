@@ -11,7 +11,7 @@
 import type { Fetcher } from "../fetch.ts";
 import type { Inputs, InvocationGlobals, RunnableFunction } from "../types.ts";
 import type { Conversion } from "./conversion.ts";
-import { consentOf, conversionOf } from "./conversion.ts";
+import { adConsentModeOf, consentOf, conversionOf } from "./conversion.ts";
 import { deliver, type Outcome, type Sent } from "./deliver.ts";
 import { googlePlatform } from "./google.ts";
 import { metaPlatform } from "./meta.ts";
@@ -19,8 +19,16 @@ import { microsoftPlatform } from "./microsoft.ts";
 import { openaiPlatform } from "./openai.ts";
 import type { CheckKind, Platform } from "./platform.ts";
 
-export { CONVERSIONS_LIB, consentOf, conversionOf, minorUnits } from "./conversion.ts";
-export type { Conversion } from "./conversion.ts";
+export {
+	AD_CONSENT_COUNTRIES,
+	AD_CONSENT_MODES,
+	adConsentModeOf,
+	CONVERSIONS_LIB,
+	consentOf,
+	conversionOf,
+	minorUnits,
+} from "./conversion.ts";
+export type { AdConsentMode, AdUserData, Conversion } from "./conversion.ts";
 export { deliver, NEAR_LIMIT_MS } from "./deliver.ts";
 export type { Outcome, Sent } from "./deliver.ts";
 export { forgetGoogleTokens } from "./google-auth.ts";
@@ -80,7 +88,10 @@ export async function sendConversions(
 			settings,
 		};
 	}
-	return deliver(platform, settings, globals, deps);
+	return deliver(platform, settings, globals, {
+		...deps,
+		adConsent: adConsentModeOf(inputValues(fn)),
+	});
 }
 
 /** What `test_conversion` answers. */
@@ -120,6 +131,8 @@ export function testGlobals(project: string, now: number, uuid: string): Invocat
 				$lib: "plovent-conversions",
 				$conversion_event_id: `plovent-test-${uuid}`,
 				$conversion_matched_by: "distinct_id",
+				// The test person's yes to advertising, so every platform checks the whole event.
+				ad_consent: true,
 				revenue: 1,
 				currency: "USD",
 				email: "test-conversion@example.com",
@@ -162,9 +175,15 @@ export async function testConversion(
 		...more,
 	});
 	if (typeof settings === "string") return local(false, `Its settings are wrong: ${settings}.`);
-	const consent = consentOf(globals);
+	const adConsent = adConsentModeOf(inputValues(fn));
+	const consent = consentOf(globals, adConsent);
 	if (!consent.send) return local(false, `Not sent: ${consent.reason}.`);
-	const conversion: Conversion = conversionOf(globals);
+	if (consent.adUserData === "denied" && !platform.consentField)
+		return local(
+			false,
+			`Not sent: ${consent.reason ?? "ad user data denied"}; ${platform.name} has no consent field to say so.`,
+		);
+	const conversion: Conversion = conversionOf(globals, consent.adUserData);
 	const built = await platform.build(conversion, settings, deps.now());
 	if (!built.ok) return local(false, `It would be dropped: ${built.reason}.`);
 	const check: CheckKind =
@@ -184,6 +203,7 @@ export async function testConversion(
 				? { validateOnly: true }
 				: { testEventCode: deps.testEventCode ?? "" },
 		maxRequests: 1,
+		adConsent,
 	});
 	const outcome = run.outcomes[0] as Outcome;
 	const response = run.sent[0];

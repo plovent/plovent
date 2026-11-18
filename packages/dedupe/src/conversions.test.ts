@@ -70,6 +70,12 @@ describe("ConversionsDO", () => {
 				state.storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table'").toArray(),
 			).toEqual([]);
 		});
+		// The same object asked again, its tables gone with everything else: made again, as new.
+		expect(await object.claim(["b"], NOW)).toEqual(["new"]);
+		await object.settle(["b"], [], NOW);
+		expect(await object.claim(["b"], NOW + 1_000)).toEqual(["copy"]);
+		await object.remember([{ key: "k", distinct_id: "ada", person_id: "p-ada" }], NOW);
+		expect(await object.match(["k"], NOW)).toEqual(["ada"]);
 	});
 
 	it("survives eviction: what was taken is read from SQLite", async () => {
@@ -88,17 +94,51 @@ describe("ConversionsDO", () => {
 		const object = fresh();
 		await object.remember(
 			[
-				{ key: "k1", distinct_id: "ada" },
-				{ key: "k2", distinct_id: "bob" },
+				{ key: "k1", distinct_id: "ada", person_id: "p-ada" },
+				{ key: "k2", distinct_id: "bob", person_id: "p-bob" },
 			],
 			NOW,
 		);
 		expect(await object.match(["k1", "k2", "k3"], NOW)).toEqual(["ada", "bob", null]);
-		await object.remember([{ key: "k1", distinct_id: "ada-2" }], NOW);
+		// The same person again, from another of their distinct ids: theirs, by the latest.
+		await object.remember([{ key: "k1", distinct_id: "ada-2", person_id: "p-ada" }], NOW);
 		expect(await object.match(["k1"], NOW + MATCH_KEEP_MS - 1)).toEqual(["ada-2"]);
 		expect(await object.match(["k1"], NOW + MATCH_KEEP_MS)).toEqual([null]);
 		expect(await object.forget(["bob"])).toBe(1);
 		expect(await object.match(["k2"], NOW)).toEqual([null]);
+	});
+
+	it("matches an email two people set to neither: one's page can set anyone's email on itself", async () => {
+		const object = fresh();
+		await object.remember([{ key: "victim", distinct_id: "ada", person_id: "p-ada" }], NOW);
+		expect(await object.match(["victim"], NOW)).toEqual(["ada"]);
+		// A page's identify, sent with the public token, setting Ada's email on a person of its own.
+		await object.remember([{ key: "victim", distinct_id: "mallory", person_id: "p-mal" }], NOW);
+		expect(await object.match(["victim"], NOW)).toEqual([null]);
+		// Theirs forgotten, as an erasure forgets it, Ada's again.
+		expect(await object.forget(["mallory"])).toBe(1);
+		expect(await object.match(["victim"], NOW)).toEqual(["ada"]);
+	});
+
+	it("moves an index kept one distinct id an email into the person-keyed one, once", async () => {
+		const object = fresh();
+		await runInDurableObject(object, async (_instance, state) => {
+			state.storage.sql.exec(
+				"CREATE TABLE emails (key TEXT PRIMARY KEY, distinct_id TEXT NOT NULL, until INTEGER NOT NULL)",
+			);
+			state.storage.sql.exec(
+				"INSERT INTO emails (key, distinct_id, until) VALUES ('old', 'ada', ?)",
+				NOW + MATCH_KEEP_MS,
+			);
+		});
+		expect(await object.match(["old"], NOW)).toEqual(["ada"]);
+		await runInDurableObject(object, async (_instance, state) => {
+			expect(
+				state.storage.sql
+					.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'emails'")
+					.toArray(),
+			).toEqual([]);
+		});
 	});
 
 	it("keeps settings only against what was read", async () => {
@@ -117,7 +157,7 @@ describe("ConversionsDO", () => {
 		await object.settle(keys, [], NOW);
 		expect(new Set(await object.claim(keys, NOW))).toEqual(new Set(["copy"]));
 		await object.remember(
-			keys.map((key) => ({ key, distinct_id: "d" })),
+			keys.map((key) => ({ key, distinct_id: "d", person_id: "p" })),
 			NOW,
 		);
 		expect(await object.forget(["d"])).toBe(100);
@@ -168,7 +208,11 @@ describe("objectConversions", () => {
 		const keys = Array.from({ length: 20 }, (_, i) => keyIn(i, `e${i}`));
 		await objects.remember(
 			p,
-			keys.map((key, i) => ({ key, distinct_id: i % 2 ? "odd" : "even" })),
+			keys.map((key, i) => ({
+				key,
+				distinct_id: i % 2 ? "odd" : "even",
+				person_id: i % 2 ? "p-odd" : "p-even",
+			})),
 		);
 		expect(await objects.match(p, keys)).toEqual(keys.map((_, i) => (i % 2 ? "odd" : "even")));
 		expect(await objects.forget(p, ["odd"])).toBe(10);
@@ -214,6 +258,7 @@ describe("emailIndexer", () => {
 		({
 			event: "$identify",
 			distinct_id: "ada",
+			person_id: `person-${String(fields.distinct_id ?? "ada")}`,
 			person_mode: "full",
 			properties: "{}",
 			person_properties: "{}",
@@ -221,8 +266,10 @@ describe("emailIndexer", () => {
 		}) as Event;
 
 	it("keeps an identified person's email where the project has matching on, and nothing where off", async () => {
-		const kept: { project: string; entries: readonly { key: string; distinct_id: string }[] }[] =
-			[];
+		const kept: {
+			project: string;
+			entries: readonly { key: string; distinct_id: string; person_id: string }[];
+		}[] = [];
 		const work: Promise<unknown>[] = [];
 		const indexer = (on: boolean) =>
 			emailIndexer({
@@ -233,6 +280,11 @@ describe("emailIndexer", () => {
 			});
 		const events = [
 			event({ properties: JSON.stringify({ $set: { email: "Ada@Example.com" } }) }),
+			// Another person setting the same email in the same batch: kept as theirs too, so it matches neither.
+			event({
+				distinct_id: "mallory",
+				properties: JSON.stringify({ $set: { email: "ada@example.com" } }),
+			}),
 			// Personless: sets no person's email.
 			event({
 				distinct_id: "anon",
@@ -260,8 +312,21 @@ describe("emailIndexer", () => {
 			{
 				project: "shop",
 				entries: [
-					{ key: `shop:${await emailSha256("ada@example.com")}`, distinct_id: "ada" },
-					{ key: `shop:${await emailSha256("bob@example.com")}`, distinct_id: "bob" },
+					{
+						key: `shop:${await emailSha256("ada@example.com")}`,
+						distinct_id: "ada",
+						person_id: "person-ada",
+					},
+					{
+						key: `shop:${await emailSha256("ada@example.com")}`,
+						distinct_id: "mallory",
+						person_id: "person-mallory",
+					},
+					{
+						key: `shop:${await emailSha256("bob@example.com")}`,
+						distinct_id: "bob",
+						person_id: "person-bob",
+					},
 				],
 			},
 		]);

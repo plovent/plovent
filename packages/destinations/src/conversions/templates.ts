@@ -35,6 +35,24 @@ const PHONE_COUNTRY: InputSchema = plain({
 	required: false,
 });
 
+/** What the site's consent prompt covers of advertising (`conversion.ts`'s `consentOf`). */
+const AD_CONSENT: InputSchema = plain({
+	key: "ad_consent",
+	type: "choice",
+	label: "Consent to advertising",
+	description:
+		"Where consent is asked (the EU, the EEA, the UK, Switzerland, or a country unknown), a yes to Plovent's prompt is a yes to measuring the site, not to sharing with advertising platforms: there ad user data is denied, and Meta and OpenAI are sent nothing, unless an event says `ad_consent: true` (your consent tool's yes to advertising). Say your prompt covers it only where it asks about advertising in so many words.",
+	choices: [
+		{ value: "prompt_countries", label: "My prompt asks about measuring the site" },
+		{
+			value: "covered_by_prompt",
+			label: "My prompt asks about sharing with advertising platforms too",
+		},
+	],
+	default: "prompt_countries",
+	required: false,
+});
+
 const native = (
 	template: Omit<
 		HogFunctionTemplate,
@@ -65,7 +83,7 @@ export const META_TEMPLATE = native({
 	id: META_TEMPLATE_ID,
 	name: "Meta Conversions API",
 	description:
-		"Send conversions to Meta's Conversions API with your own token, deduplicated with your pixel by event id. Only visitors who said yes, or need not be asked.",
+		"Send conversions to Meta's Conversions API with your own token, deduplicated with your pixel by event id. Only visitors who said yes to advertising, or need not be asked.",
 	icon_url: "/static/services/meta-ads.png",
 	inputs_schema: [
 		plain({ key: "pixel_id", type: "string", label: "Dataset (pixel) id", required: true }),
@@ -97,6 +115,7 @@ export const META_TEMPLATE = native({
 			default: "system_generated",
 			required: false,
 		}),
+		AD_CONSENT,
 		PHONE_COUNTRY,
 	],
 });
@@ -105,7 +124,7 @@ export const GOOGLE_TEMPLATE = native({
 	id: GOOGLE_TEMPLATE_ID,
 	name: "Google Ads conversions (Data Manager API)",
 	description:
-		"Send conversions to a Google Ads conversion action through Google's Data Manager API with your own service account, consent sent on every event. Only visitors who said yes, or need not be asked.",
+		"Send conversions to a Google Ads conversion action through Google's Data Manager API with your own service account, consent sent on every event as the visitor's is. Only visitors who said yes, or need not be asked.",
 	icon_url: "/static/services/google-ads.png",
 	inputs_schema: [
 		{
@@ -138,7 +157,7 @@ export const GOOGLE_TEMPLATE = native({
 			type: "choice",
 			label: "Ad personalization consent",
 			description:
-				"What a visitor's yes covers of personalised ads. Denied unless your consent prompt asks about advertising; user data consent is granted on every event sent, as none is sent without a yes.",
+				"What a visitor's yes covers of personalised ads. Denied unless your consent prompt asks about advertising, and wherever their ad user data is denied; user data consent is sent on every event as theirs is (Consent to advertising, below).",
 			choices: [
 				{ value: "CONSENT_DENIED", label: "Denied" },
 				{ value: "CONSENT_GRANTED", label: "Granted" },
@@ -146,6 +165,7 @@ export const GOOGLE_TEMPLATE = native({
 			default: "CONSENT_DENIED",
 			required: false,
 		}),
+		AD_CONSENT,
 		PHONE_COUNTRY,
 	],
 });
@@ -154,7 +174,7 @@ export const OPENAI_TEMPLATE = native({
 	id: OPENAI_TEMPLATE_ID,
 	name: "OpenAI Conversions API",
 	description:
-		"Send conversions from ads in ChatGPT to OpenAI's Conversions API with your own key. Only visitors who said yes, or need not be asked.",
+		"Send conversions from ads in ChatGPT to OpenAI's Conversions API with your own key. Only visitors who said yes to advertising, or need not be asked.",
 	icon_url: "/static/services/openai.png",
 	inputs_schema: [
 		plain({ key: "pixel_id", type: "string", label: "Pixel id", required: true }),
@@ -175,6 +195,7 @@ export const OPENAI_TEMPLATE = native({
 			default: { $conversion: "order_created" },
 			required: false,
 		}),
+		AD_CONSENT,
 		PHONE_COUNTRY,
 	],
 });
@@ -183,7 +204,7 @@ export const MICROSOFT_TEMPLATE = native({
 	id: MICROSOFT_TEMPLATE_ID,
 	name: "Microsoft Advertising Conversions API",
 	description:
-		"Send conversions to Microsoft Advertising's UET Conversions API with your tag's token, ad storage consent sent on every event. Only visitors who said yes, or need not be asked.",
+		"Send conversions to Microsoft Advertising's UET Conversions API with your tag's token, ad storage consent sent on every event as the visitor's is. Only visitors who said yes, or need not be asked.",
 	icon_url: "/static/services/microsoft-ads.png",
 	inputs_schema: [
 		plain({ key: "tag_id", type: "string", label: "UET tag id", required: true }),
@@ -205,6 +226,7 @@ export const MICROSOFT_TEMPLATE = native({
 			default: { $conversion: "purchase" },
 			required: false,
 		}),
+		AD_CONSENT,
 		PHONE_COUNTRY,
 	],
 });

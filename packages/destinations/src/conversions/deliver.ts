@@ -4,7 +4,10 @@
  * by the platform's own rules before anything is sent, then sent in the
  * platform's batches, and what came back read per event.
  *
- * - **Checked first.** Not the visitor's to share (`consentOf`): skipped.
+ * - **Checked first.** Not the visitor's to share (`consentOf`), or their
+ *   ad user data denied where the platform has no consent field to say so
+ *   (Meta, OpenAI): skipped. Denied where it has one, sent saying so, with
+ *   nothing that names them.
  *   Older than the platform takes, or too far ahead, or missing what it
  *   needs (an identifier, a value's currency): dropped, said in the
  *   destination's logs; sending it again could never help.
@@ -27,7 +30,7 @@
 
 import { attemptFetch, type Fetcher } from "../fetch.ts";
 import type { InvocationGlobals } from "../types.ts";
-import { consentOf, type Conversion, conversionOf } from "./conversion.ts";
+import { type AdConsentMode, consentOf, type Conversion, conversionOf } from "./conversion.ts";
 import { parsed, type Platform, type TestMode, type Verdict } from "./platform.ts";
 
 /** What became of one event. */
@@ -52,6 +55,8 @@ export interface DeliverDeps {
 	test?: TestMode;
 	/** Requests one delivery makes at most; past them, the rest wait for the queue. */
 	maxRequests?: number;
+	/** What the destination says of the site's consent to advertising: `prompt_countries` unless said. */
+	adConsent?: AdConsentMode;
 	timeoutMs?: number;
 }
 
@@ -87,12 +92,19 @@ export async function deliver<S>(
 	const outcomes: Outcome[] = Array.from({ length: globals.length });
 	const ready: Ready[] = [];
 	for (const [index, one] of globals.entries()) {
-		const consent = consentOf(one);
+		const consent = consentOf(one, deps.adConsent);
 		if (!consent.send) {
 			outcomes[index] = { kind: "skipped", reason: consent.reason };
 			continue;
 		}
-		const conversion: Conversion = conversionOf(one);
+		if (consent.adUserData === "denied" && !platform.consentField) {
+			outcomes[index] = {
+				kind: "skipped",
+				reason: `${consent.reason ?? "ad user data denied"}; ${platform.name} has no consent field to say so`,
+			};
+			continue;
+		}
+		const conversion: Conversion = conversionOf(one, consent.adUserData);
 		if (Number.isNaN(conversion.time)) {
 			outcomes[index] = { kind: "dropped", reason: "its time cannot be read" };
 			continue;

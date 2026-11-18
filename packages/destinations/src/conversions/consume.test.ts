@@ -245,6 +245,49 @@ describe("the queue's consumer", () => {
 		]);
 	});
 
+	it("keeps a rejected conversion dead once, however often its batch is delivered again, and sends it once replayed", async () => {
+		const { fn } = await meta();
+		let outage = true;
+		// Meta refuses a batch holding `bad-…`, and is down for `slow-…` until the outage ends.
+		const endpoint = fakeFetch((call) => {
+			const events = eventsOf(call);
+			if (events.some((one) => String(one.event_id).startsWith("bad")))
+				return { status: 400, body: { error: { message: "Invalid", code: 100 } } };
+			if (outage && events.some((one) => String(one.event_id).startsWith("slow")))
+				return { status: 503, body: "" };
+			return { status: 200, body: { events_received: events.length } };
+		});
+		const kept: InvocationMessage[] = [];
+		const { deps } = await setup(fn, endpoint.fetch, async (_project, messages) => {
+			kept.push(...messages);
+		});
+		const messages = [
+			message(fn, globalsOf({ uuid: "bad-1" })),
+			message(fn, globalsOf({ uuid: "slow-2" })),
+		];
+		const first = queued(messages);
+		await consume(first.batch, deps);
+		expect(first.retried).toEqual([0, 1]);
+		expect(kept.map((one) => one.globals?.event.uuid)).toEqual(["bad-1"]);
+		// Delivered again, the outage over: the slow one sent, the rejected one neither sent nor kept again.
+		outage = false;
+		endpoint.calls.length = 0;
+		const second = queued(messages, 2);
+		await consume(second.batch, deps);
+		expect(second.acked).toEqual([0, 1]);
+		expect(endpoint.calls.flatMap((call) => eventsOf(call).map((one) => one.event_id))).toEqual([
+			"slow-2",
+		]);
+		expect(kept).toHaveLength(1);
+		// Queued again from the dead letters once its destination is fixed: sent, not skipped as sent.
+		endpoint.calls.length = 0;
+		const replayed = queued([
+			{ ...(kept[0] as InvocationMessage), replayed: { first_dead_at: NOW, count: 1 } },
+		] as InvocationMessage[]);
+		await consume(replayed.batch, deps);
+		expect(endpoint.calls).toHaveLength(1);
+	});
+
 	it("sends the batch again where its settings are wrong or the dead letters cannot keep what was rejected", async () => {
 		const broken = await made("template-meta-conversions", {
 			pixel_id: "not-digits",

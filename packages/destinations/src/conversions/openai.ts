@@ -65,6 +65,7 @@ export const openaiPlatform: Platform<OpenAISettings> = {
 	maxAgeMs: 7 * 86_400_000,
 	maxAheadMs: 10 * 60_000,
 	check: "validate_only",
+	consentField: false,
 	settings(inputs) {
 		const pixelId = setting(inputs, "pixel_id");
 		if (!pixelId) return "`pixel_id` is not set";

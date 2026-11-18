@@ -4,21 +4,40 @@
  * hashes it its own way, `normalize.ts`), and whether the visitor's
  * consent lets it be sent at all.
  *
- * **Consent.** An event is sent only where Plovent kept the visitor:
+ * **Consent.** An event is sent only where Plovent kept the visitor, and
+ * what of them is sent follows their consent to advertising, which is not
+ * the consent Plovent's prompt asks for (measuring the site):
  *
- * - A browser's event counted cookieless (`$cookieless_mode`) is never sent:
- *   that is every event before a yes where consent is asked, after a
- *   browser's own no (Global Privacy Control, Do Not Track), and a site's
- *   `cookielessMode: "always"`. Its id is Plovent's daily hash, which no
- *   platform joins to anything, and sending it would share a visitor who
- *   has not said yes; Global Privacy Control is an opt-out of exactly this
- *   sharing. A visitor who said no is captured not at all, so there is
- *   nothing of theirs to send. No destination setting sends them.
- * - A server's conversion (`POST /v0/conversions`) is the customer's
- *   server's to vouch for, sent unless it says `ad_consent: false` (or
- *   `"denied"`), which any event may say.
- * - Where a platform has a consent field it is sent on every event,
- *   explicitly (`google.ts`, `microsoft.ts`): never left to a default.
+ * - A browser's event counted cookieless (`$cookieless_mode`, anything
+ *   truthy, as ingest reads it) is never sent: that is every event before a
+ *   yes where consent is asked, after a browser's own no (Global Privacy
+ *   Control, Do Not Track), and a site's `cookielessMode: "always"`. Its id
+ *   is Plovent's daily hash, which no platform joins to anything, and
+ *   sending it would share a visitor who has not said yes; Global Privacy
+ *   Control is an opt-out of exactly this sharing. A visitor who said no is
+ *   captured not at all, so there is nothing of theirs to send.
+ * - An event that says `ad_consent: false` (or `"denied"`) is never sent;
+ *   one that says `ad_consent: true` (or `"granted"`), a site's own consent
+ *   tool's yes to advertising, or a server's for its customer, is sent with
+ *   ad user data granted.
+ * - Otherwise, by the visitor's country (`$geoip_country_code`, else their
+ *   person's): where consent is asked before counting (the EU, the EEA, the
+ *   UK and Switzerland, `AD_CONSENT_COUNTRIES`, and an unknown country), a
+ *   yes to Plovent's prompt is no yes to advertising, so ad user data is
+ *   denied, unless the destination says the site's prompt covers sharing
+ *   with advertising platforms (`ad_consent: "covered_by_prompt"`); and
+ *   granted elsewhere. Denied, nothing that names the person is sent
+ *   (email, phone, name, address, IP, user agent, an external id): Google
+ *   and Microsoft are sent the event with their consent fields saying so,
+ *   its click id alone; Meta and OpenAI, which have no consent field, are
+ *   sent nothing.
+ * - Where a platform has a consent field it is sent on every event, as
+ *   the visitor's state is (`google.ts`, `microsoft.ts`): never a default.
+ *
+ * **A server's conversion** is one `POST /v0/conversions` stored: its
+ * `$lib` (`plovent-conversions`) and `$conversion_*` properties are that
+ * endpoint's alone, as ingest strips them from any other caller's events, a
+ * page's capture with the public token among them (`withoutConversionMarks`).
  *
  * **Dedupe.** Each platform's dedupe key is the event's uuid, which
  * `@plovent/browser`'s `capture(event, properties, {uuid})` lets a page
@@ -38,6 +57,66 @@ import type { InvocationGlobals } from "../types.ts";
 
 /** The library the conversions endpoint stores its events with (`@plovent/api`'s `CONVERSIONS_LIB`). */
 export const CONVERSIONS_LIB = "plovent-conversions";
+
+/**
+ * Where a visitor is asked before anything is kept on their device, so a yes
+ * to measuring the site is no yes to advertising: `@plovent/cookieless`'s
+ * `CONSENT_COUNTRIES`, the EU, the EEA, the UK and Switzerland, which a test
+ * in `@plovent/api` holds this list to.
+ */
+export const AD_CONSENT_COUNTRIES: readonly string[] = [
+	"AT",
+	"BE",
+	"BG",
+	"HR",
+	"CY",
+	"CZ",
+	"DK",
+	"EE",
+	"FI",
+	"FR",
+	"DE",
+	"GR",
+	"HU",
+	"IE",
+	"IT",
+	"LV",
+	"LT",
+	"LU",
+	"MT",
+	"NL",
+	"PL",
+	"PT",
+	"RO",
+	"SK",
+	"SI",
+	"ES",
+	"SE",
+	"IS",
+	"LI",
+	"NO",
+	"GB",
+	"CH",
+];
+
+/**
+ * What a destination says of the site's consent to advertising: its prompt
+ * asks about measuring the site alone (`prompt_countries`, unless said), so
+ * a visitor where consent is asked gives none; or it asks about sharing with
+ * advertising platforms too (`covered_by_prompt`), so their yes, which
+ * every visitor counted with cookies there gave, gives it.
+ */
+export type AdConsentMode = "prompt_countries" | "covered_by_prompt";
+
+export const AD_CONSENT_MODES: readonly AdConsentMode[] = ["prompt_countries", "covered_by_prompt"];
+
+/** A destination's `ad_consent`: `prompt_countries` unless it says `covered_by_prompt`. */
+export function adConsentModeOf(inputs: Readonly<Record<string, unknown>>): AdConsentMode {
+	return inputs.ad_consent === "covered_by_prompt" ? "covered_by_prompt" : "prompt_countries";
+}
+
+/** Whether ad user data may go with an event: the visitor's consent to advertising. */
+export type AdUserData = "granted" | "denied";
 
 /** What the browser library writes for a value it was told to mask. */
 const MASKED = "<masked>";
@@ -70,6 +149,8 @@ export interface Conversion {
 	time: number;
 	/** Sent by a server through `POST /v0/conversions`, not captured in a browser. */
 	server: boolean;
+	/** The visitor's consent to advertising: denied, nothing that names them is here. */
+	adUserData: AdUserData;
 	distinctId: string;
 	identified: boolean;
 	url?: string;
@@ -90,7 +171,9 @@ export interface Conversion {
 	clicks: ClickIds;
 }
 
-export type ConsentVerdict = { send: true } | { send: false; reason: string };
+export type ConsentVerdict =
+	| { send: true; adUserData: AdUserData; reason?: string }
+	| { send: false; reason: string };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
 	value !== null && typeof value === "object" && !Array.isArray(value);
@@ -127,10 +210,27 @@ function allOf(keys: readonly string[], ...sources: readonly Record<string, unkn
 	return [...found];
 }
 
-/** Whether the visitor's consent lets this event go to an ad platform (see the top of this file). */
-export function consentOf(globals: Pick<InvocationGlobals, "event">): ConsentVerdict {
+/** A country code, upper case; null for none, Cloudflare's `XX` and Tor's `T1`. */
+function countryCode(value: unknown): string | null {
+	if (typeof value !== "string") return null;
+	const code = value.trim().toUpperCase();
+	return /^[A-Z]{2}$/.test(code) && code !== "XX" && code !== "T1" ? code : null;
+}
+
+/**
+ * Whether the visitor's consent lets this event go to an ad platform, and
+ * with what of them (see the top of this file): never where it was counted
+ * cookieless or says `ad_consent: false`; ad user data granted where it says
+ * `ad_consent: true`, where the visitor is in no country that asks consent,
+ * or where the destination says the site's prompt covers advertising; else
+ * denied.
+ */
+export function consentOf(
+	globals: Pick<InvocationGlobals, "event" | "person">,
+	mode: AdConsentMode = "prompt_countries",
+): ConsentVerdict {
 	const properties = globals.event.properties;
-	if (properties.$cookieless_mode === true || properties.$cookieless_mode === "true") {
+	if (properties.$cookieless_mode) {
 		return {
 			send: false,
 			reason:
@@ -141,17 +241,40 @@ export function consentOf(globals: Pick<InvocationGlobals, "event">): ConsentVer
 	if (said === false || said === "denied" || said === "false") {
 		return { send: false, reason: "the event says `ad_consent: false`" };
 	}
-	return { send: true };
+	if (said === true || said === "granted" || said === "true") {
+		return { send: true, adUserData: "granted" };
+	}
+	const person = isObject(globals.person?.properties) ? globals.person.properties : {};
+	const country =
+		countryCode(properties.$geoip_country_code) ??
+		countryCode(person.$geoip_country_code) ??
+		countryCode(person.$initial_geoip_country_code);
+	if (country !== null && !AD_CONSENT_COUNTRIES.includes(country))
+		return { send: true, adUserData: "granted" };
+	if (mode === "covered_by_prompt") return { send: true, adUserData: "granted" };
+	return {
+		send: true,
+		adUserData: "denied",
+		reason: `the visitor is ${country === null ? "in an unknown country" : `in ${country}`}, where consent is asked, and nothing says their yes covers advertising (\`ad_consent: true\`, or the destination's \`ad_consent: "covered_by_prompt"\`)`,
+	};
 }
 
 const CLICK_KEYS = ["gclid", "gbraid", "wbraid", "fbclid", "msclkid", "oppref"] as const;
 
-/** The conversion a stored event is, read from a destination's globals. */
-export function conversionOf(globals: InvocationGlobals): Conversion {
+/**
+ * The conversion a stored event is, read from a destination's globals, with
+ * the visitor's consent to advertising (`consentOf`): denied, it holds
+ * nothing that names them, its click ids alone.
+ */
+export function conversionOf(
+	globals: InvocationGlobals,
+	adUserData: AdUserData = "granted",
+): Conversion {
 	const { event } = globals;
 	const properties = event.properties;
 	const person = isObject(globals.person?.properties) ? globals.person.properties : {};
 	const time = Date.parse(event.timestamp);
+	// Trusted: ingest strips the endpoint's marks from every other caller's events.
 	const server = properties.$lib === CONVERSIONS_LIB;
 	const dedupeKey = (server ? text(properties.$conversion_event_id) : undefined) ?? event.uuid;
 
@@ -185,12 +308,19 @@ export function conversionOf(globals: InvocationGlobals): Conversion {
 		event: event.event,
 		time,
 		server,
+		adUserData,
 		distinctId: event.distinct_id,
+		// A server's matched by its distinct id, or by an email only an identified person set.
 		identified:
 			properties.$is_identified === true ||
-			(server && properties.$conversion_matched_by === "distinct_id"),
+			(server &&
+				(properties.$conversion_matched_by === "distinct_id" ||
+					properties.$conversion_matched_by === "email")),
 		emails: allOf(["email", "$email"], properties, person),
-		emailHashes: allOf(["email_sha256"], properties)
+		emailHashes: allOf(
+			server ? ["email_sha256", "$conversion_email_sha256"] : ["email_sha256"],
+			properties,
+		)
 			.filter((one) => /^[0-9a-f]{64}$/i.test(one))
 			.map((one) => one.toLowerCase()),
 		phones: allOf(["phone", "phone_number", "$phone"], properties, person),
@@ -211,6 +341,15 @@ export function conversionOf(globals: InvocationGlobals): Conversion {
 	};
 	for (const [key, value] of Object.entries(optional))
 		if (value !== undefined) (conversion as unknown as Record<string, unknown>)[key] = value;
+	if (adUserData === "denied") {
+		// Nothing that names the visitor: the event, its value and its click alone.
+		conversion.identified = false;
+		conversion.emails = [];
+		conversion.emailHashes = [];
+		conversion.phones = [];
+		for (const key of ["firstName", "lastName", "city", "state", "zip", "ip", "userAgent"] as const)
+			delete conversion[key];
+	}
 	return conversion;
 }
 

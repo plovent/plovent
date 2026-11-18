@@ -15995,15 +15995,27 @@ is public, in every page, so it can't vouch for revenue.
   `revenue` and `currency` as properties (what revenue analytics, §5.35,
   an experiment's mean metric and findings' revenue read), `$lib:
   "plovent-conversions"`, `$conversion_event_id`, `$conversion_source`,
-  `$conversion_matched_by` and `$process_person_profile: false`, through
+  `$conversion_matched_by`, the email's hash it named
+  (`$conversion_email_sha256`) and `$process_person_profile: false`, through
   ingest inline, so each is answered by what became of it. An experiment
   counts one by naming its event in a metric, as any event; its revenue,
   by a mean of `revenue`. A conversion's place is never the sending
   server's: it is stored with none.
+- **Its marks are its own**: ingest strips `$conversion_*` properties, and a
+  `$lib` of `plovent-conversions`, from every event but this endpoint's (a
+  flag only the endpoint's own call to ingest sets, `serverConversions`, no
+  part of any wire), so an event sent with the public token never passes
+  for a server's conversion: an ad platform told of its revenue, or a real
+  order's `event_id` taken first (COMPATIBILITY.md). `$conversion` itself
+  is an event name like any other: one captured in a browser is a browser's,
+  held to a browser's consent and deduplicated by its own uuid (§5.63).
 - **Never a person's properties**, the plan's open question decided: a key
   that could set them could rename anyone the site knows, which identify
   already does, from where the person is. So it makes no person and changes
-  none: an unknown distinct id is personless, as an anonymous visitor's
+  none: it reads the person its distinct id has, as an AI event does, and
+  is stored with that person and a snapshot of their properties (their
+  email, phone and first click ids, which an ad platform's destination
+  sends); an unknown distinct id is no one's, as an anonymous visitor's
   events are.
 
 **Each answered.** `{accepted, duplicate, rejected, retry, signed, results}`,
@@ -16044,7 +16056,13 @@ kept in objects of their own (`ConversionsDO`, `@plovent/dedupe`):
   over objects would each wait on the other (as capture's did, measured
   2026-10-29), so each takes what it claimed first and the other sends the
   rest again, as duplicates. A claim never answered, its Worker gone, lapses
-  after 30 seconds.
+  after 30 seconds. Claims are kept in the object's memory, as capture's
+  are, never written: an object evicted between a claim and its answer
+  (one request's ingest, well under a second) forgets it, and the same
+  conversion sent by another request in that moment could be stored twice.
+  Decided: a write for every claim costs more than that duplicate, which
+  every ad platform dedupes again by the same key; what was taken is
+  written, so a copy sent any time after is `duplicate`.
 - **The event's uuid is made from the same key** (RFC 9562's version 8), so
   capture's deduplicator agrees with it.
 - What lapses is deleted by the object's alarm, and an object left with
@@ -16069,6 +16087,10 @@ allows up to 7 days, the most here too), a sender rotating can send a
 signature from each, and the secrets are kept sealed by the deployment's
 `ENCRYPTION_KEY` (none is made without it). The bearer token is still
 required: the signature adds integrity and freshness, not a second way in.
+The secrets are opened only for a signed request, each on its own: one the
+deployment's key no longer opens (sealed under a key since rotated) is left
+out and said in the log, the others still verify, and an unsigned request
+is taken as ever.
 
 **Whose it is**, in order: `distinct_id`; else `plovent_id`, the browser's
 own id passed through a form's hidden field; else `email_sha256`. None
@@ -16116,16 +16138,25 @@ before consent shares is `cookieless_id`: never a visitor of its own.
   send it without). It is matched against the emails the project's
   identified people set, where the project turned matching on
   (`email_match`, off unless turned on; 409 `email_match_unavailable`
-  without the deployment's `ENCRYPTION_KEY`), and reaches the distinct id
-  that set it last. Unmatched is `no_match`.
+  without the deployment's `ENCRYPTION_KEY`), and reaches the person who set
+  it, by the distinct id they set it from last. Unmatched is `no_match`, and
+  so is an email more than one person set: a page's identify, sent with the
+  public token, can set anyone's email on a person of its own, and the last
+  to set it winning handed that person a victim's conversions. Decided over
+  indexing only emails from trusted sources: a server SDK's identify comes
+  with the same public token, so no source is told apart. What remains: a
+  page that sets someone's email before they ever do holds it alone until
+  they set it too, when it matches neither.
 
 **The email match, and what it keeps.** Ingest keeps, for each stored event
 of an identified person that sets an email (`$set.email` or
 `$set_once.email`, as an identify with an email sends it, and an
 `$identify` whose person already has one, so a person whose email was set
-before matching was on is matched once they sign in again), a row: a key
-and the distinct id, in the project's own objects (`m:<project>:<shard>`),
-for 400 days from the last time it was set. The trade-off, decided:
+before matching was on is matched once they sign in again), a row: a key,
+the person and the distinct id, in the project's own objects
+(`m:<project>:<shard>`), for 400 days from the last time it was set. An
+index kept before persons were (one distinct id an email) is moved into it
+once, each row its own person. The trade-off, decided:
 - **A plain SHA-256 of an email is an identifier**: any list of hashed
   emails, an ad platform's audience or a breach's, joins it. So it is never
   what is kept. The key is an HMAC-SHA256 of that hash under a key derived
@@ -16152,9 +16183,11 @@ signing secrets need `ENCRYPTION_KEY`.
 Sent on to ad platforms by conversions destinations (§5.63), deduplicated
 with a page's pixel by the conversion's own `event_id`.
 
-**Not built.** A conversion's own consent beyond `ad_consent: false` (§5.63; a
-server's conversion is the customer's record, matched only to a visitor the
-site kept or identified); a click id (`gclid`, `fbclid`) as an identity; a
+A conversion's consent to advertising is its `properties.ad_consent`
+(`true` or `false`, the customer's server's word for its customer), else
+read by its person's country as any event's is (§5.63).
+
+**Not built.** A click id (`gclid`, `fbclid`) as an identity; a
 per-project limit on conversions apart from its daily quota.
 
 ### 5.62 Routers: a variant for each audience, against a holdout **[built]**
@@ -16359,28 +16392,58 @@ from each formatting page, never one shared hash:
   then lower-cased; phones E.164 with the `+`; `msclkid` without hyphens.
 
 A phone written without its country is sent only where the destination
-names one (`phone_country_code`). A server's `email_sha256` property (the
-trimmed, lower-cased email, as §5.61 takes it) goes to Meta and OpenAI,
-whose rule it is, and to no other. Click ids are the event's, else the
-session's landing page's (`$session_entry_gclid` and the like, which the
-browser library records as it records UTM parameters), else the person's
-first (`$initial_…`); a masked value is none.
+names one (`phone_country_code`). A server's email hash (the
+`email_sha256` it was sent, the trimmed, lower-cased email as §5.61 takes
+it, kept as `$conversion_email_sha256`) goes to Meta and OpenAI, whose rule
+it is, and to no other; an event's own `email_sha256` property likewise. A
+server's conversion carries its person's snapshot, read as §5.61 reads it,
+so the person's email, phone and first click ids go with it too, and one
+matched by its `distinct_id` or by an email (only an identified person sets
+one) is an identified person's, its distinct id sent hashed as the external
+id; one matched by `plovent_id`, a browser's anonymous id, is not. A server's
+conversion is known by `$lib: "plovent-conversions"`, which ingest strips
+from every other caller's events (§5.61), so a page's capture never passes
+for one. Click ids are the event's, else the session's landing page's
+(`$session_entry_gclid` and the like, which the browser library records as
+it records UTM parameters), else the person's first (`$initial_…`); a
+masked value is none.
 
-**Consent, mapped from Plovent's.** Only a visitor Plovent kept is sent:
-an event counted cookieless (`$cookieless_mode`: before a yes where
-consent is asked, after the browser's own no, or a site's
+**Consent to advertising, which is not the consent Plovent's prompt asks
+for.** Only a visitor Plovent kept is sent: an event counted cookieless
+(`$cookieless_mode`, anything truthy, as ingest reads it: before a yes
+where consent is asked, after the browser's own no, or a site's
 `cookielessMode: "always"`) never is, whatever the destination says: its
 id is Plovent's daily hash, which no platform joins, and Global Privacy
 Control is an opt-out of exactly this sharing. A visitor who said no is
-captured not at all. A server's conversion is the customer's server's to
-vouch for, sent unless it says `ad_consent: false` (or `"denied"`), as any
-event may. Where a platform has a consent field it is always sent, never
-left to its default: Google's `adUserData` granted on every event sent and
-`adPersonalization` as the destination says, denied unless it says granted,
-since Plovent's banner asks about measuring the site (a site whose prompt
-asks about advertising says so in its text and here); Microsoft's
-`adStorageConsent` `G` on every event sent, which Microsoft would otherwise
-assume. Meta and OpenAI have no consent field: not sending is the control.
+captured not at all. An event that says `ad_consent: false` (or
+`"denied"`) is never sent. Then what of the visitor goes, their ad user
+data, decided:
+- **Granted** where the event says `ad_consent: true` (or `"granted"`): a
+  site's own consent tool's yes to advertising, `register({ad_consent:
+  true})` once it has one, or a server's for its customer; and where the
+  visitor's country (`$geoip_country_code`, else their person's) asks no
+  consent before counting.
+- **Denied** where it does: the EU, the EEA, the UK and Switzerland
+  (`@plovent/cookieless`'s list, `AD_CONSENT_COUNTRIES` held to it by a
+  test), and a country unknown. A yes to Plovent's prompt there is a yes to
+  measuring the site, not to sharing with advertising platforms, unless the
+  destination says the site's prompt asks about that too (its `ad_consent`
+  input, `covered_by_prompt`; `prompt_countries` unless set). The project's
+  own `consent_required` is not read here: the list is the law's map, and a
+  project that asks nowhere is still in it.
+- **Denied, nothing that names the visitor is sent**: no email or its hash,
+  phone, name, address, IP, user agent or external id. Google is sent the
+  event with its click id and `consent: {adUserData: CONSENT_DENIED,
+  adPersonalization: CONSENT_DENIED}`; Microsoft with its click id and
+  `adStorageConsent: "D"`; Meta and OpenAI, which have no consent field, are
+  sent nothing (counted `filtered`, its reason logged).
+- **Granted**, every platform's consent field is sent as such, never left
+  to its default: Google's `adUserData` granted and `adPersonalization` as
+  the destination says, denied unless it says granted; Microsoft's
+  `adStorageConsent` `G`, which Microsoft would otherwise assume.
+
+The synthetic test conversion says `ad_consent: true`, so a test checks the
+whole event; a test of a given event is held to its consent like any.
 
 **Dedupe with a pixel.** Each platform's key is the event's uuid, which the
 page chooses with `@plovent/browser`'s `capture(event, properties, {uuid})`

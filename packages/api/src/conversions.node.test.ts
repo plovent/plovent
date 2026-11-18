@@ -347,6 +347,25 @@ describe("POST /v0/conversions", () => {
 			expect((await t.send(body, await signed(secret, body, NOW))).status).toBe(200);
 		});
 
+		it("takes what it can while a secret cannot be opened: unsigned as ever, signed by another", async () => {
+			const t = await setup();
+			const secret = (await t.call("POST", "/v0/conversions/signing_secrets", ADMIN)).body
+				.secret as string;
+			// A secret sealed under a key this deployment no longer holds, beside the live one.
+			const kept = JSON.parse(t.memory.settings.get("shop") ?? "{}") as {
+				secrets: Record<string, unknown>[];
+			};
+			kept.secrets.unshift({ ...kept.secrets[0], id: "lost", sealed: "not-a-sealed-secret" });
+			t.memory.settings.set("shop", JSON.stringify(kept));
+			const unsigned = await t.send({ event_id: "1", distinct_id: "a" });
+			expect(unsigned.status).toBe(200);
+			expect(unsigned.body).toMatchObject({ accepted: 1, signed: false });
+			const body = JSON.stringify({ event_id: "2", distinct_id: "a" });
+			const signedOne = await t.send(body, await signed(secret, body, NOW));
+			expect(signedOne.status).toBe(200);
+			expect(signedOne.body).toMatchObject({ accepted: 1, signed: true });
+		});
+
 		it("refuses a signature it cannot check, and one missing a header", async () => {
 			const t = await setup();
 			const body = JSON.stringify({ event_id: "1", distinct_id: "a" });
@@ -506,6 +525,12 @@ describe("POST /v0/conversions", () => {
 				"email",
 			]);
 			expect(t.memory.stored.map((one) => one.distinct_id)).toEqual(["d", "p", "ada-id"]);
+			// Each carries the hash it named, the endpoint's own mark, for the ad platforms (§5.63).
+			expect(t.memory.stored.map((one) => one.properties.$conversion_email_sha256)).toEqual([
+				hash,
+				hash,
+				hash,
+			]);
 		});
 
 		it("refuses none, an unmatched email, the cookieless placeholder, and matching while it is off", async () => {

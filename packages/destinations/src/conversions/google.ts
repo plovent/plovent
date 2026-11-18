@@ -15,10 +15,11 @@
  *   ones are adjustments), `eventTimestamp`, `conversionValue` and
  *   `currency`, `eventSource`, one click id of `gclid`, `gbraid`, `wbraid`,
  *   and `userData` hashed as `normalize.ts`' Google rules say, `HEX`.
- * - **Consent per event, always**: `adUserData` granted on every event sent
- *   (none is sent without the visitor's yes, `conversion.ts`), and
- *   `adPersonalization` as the destination says, denied unless it says
- *   granted, since Plovent's consent prompt asks about measuring the site.
+ * - **Consent per event, always**, as the visitor's is (`conversion.ts`'s
+ *   `consentOf`): `adUserData` granted or denied, and `adPersonalization` as
+ *   the destination says (denied unless it says granted, since Plovent's
+ *   consent prompt asks about measuring the site), denied wherever ad user
+ *   data is. Denied, the event goes with its click id and no `userData`.
  * - Fast-fail: "if any event fails validation, the entire request fails";
  *   a refusal that names `events[N]` has those rejected and the rest sent
  *   again, else the batch is halved. `validateOnly` checks without
@@ -60,6 +61,7 @@ export const googlePlatform: Platform<GoogleSettings> = {
 	name: "Google Ads",
 	maxBatch: 2000,
 	check: "validate_only",
+	consentField: true,
 	settings(inputs) {
 		const key = serviceAccountKeyOf(inputs.service_account_key);
 		if (typeof key === "string") return key;
@@ -136,7 +138,10 @@ export const googlePlatform: Platform<GoogleSettings> = {
 				...(conversion.value !== undefined
 					? { conversionValue: conversion.value, currency: conversion.currency }
 					: {}),
-				consent: { adUserData: "CONSENT_GRANTED", adPersonalization: settings.adPersonalization },
+				consent:
+					conversion.adUserData === "granted"
+						? { adUserData: "CONSENT_GRANTED", adPersonalization: settings.adPersonalization }
+						: { adUserData: "CONSENT_DENIED", adPersonalization: "CONSENT_DENIED" },
 			},
 		};
 	},

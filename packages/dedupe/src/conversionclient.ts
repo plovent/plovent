@@ -21,9 +21,10 @@ export interface ConversionClaim {
 export interface ConversionObjects {
 	claim(project: string, keys: readonly string[]): Promise<ConversionClaim>;
 	match(project: string, keys: readonly string[]): Promise<(string | null)[]>;
+	/** Each email key kept against the person who set it, and the distinct id they set it from. */
 	remember(
 		project: string,
-		entries: readonly { key: string; distinct_id: string }[],
+		entries: readonly { key: string; distinct_id: string; person_id: string }[],
 	): Promise<void>;
 	/** Every email key these distinct ids set, forgotten in each of the project's objects. How many. */
 	forget(project: string, distinctIds: readonly string[]): Promise<number>;
@@ -232,7 +233,8 @@ export type MatchingOn = (project: string) => Promise<boolean>;
  * an email (`$set.email` or `$set_once.email`, as an `identify` with an email
  * sends it; and an `$identify` whose person already has one, so a person whose
  * email was set before matching was on is matched once they sign in again),
- * kept against its distinct id where the project has matching on. Off the
+ * kept against its person and distinct id where the project has matching on;
+ * an email two people set matches neither (`ConversionsDO.match`). Off the
  * response path; a failure is logged, never the batch's.
  */
 export function emailIndexer(options: {
@@ -243,7 +245,7 @@ export function emailIndexer(options: {
 }): EmailMatchIndexer {
 	return {
 		see(projectId: string, events: readonly Event[]): void {
-			const found: { email: string; distinct_id: string }[] = [];
+			const found: { email: string; distinct_id: string; person_id: string }[] = [];
 			for (const event of events) {
 				// A personless event sets no person's email.
 				if (event.person_mode !== "full" || event.distinct_id === "") continue;
@@ -271,21 +273,28 @@ export function emailIndexer(options: {
 						email = null;
 					}
 				}
-				if (email !== null) found.push({ email, distinct_id: event.distinct_id });
+				if (email !== null)
+					found.push({
+						email,
+						distinct_id: event.distinct_id,
+						person_id: event.person_id || event.distinct_id,
+					});
 			}
 			if (found.length === 0) return;
 			options.waitUntil(
 				(async () => {
 					if (!(await options.on(projectId))) return;
-					// The last an event of the batch said of an email wins, as it would set the person's.
-					const latest = new Map<string, string>();
+					// A person's last distinct id of the batch to say an email, as it would set theirs.
+					const latest = new Map<string, { key: string; distinct_id: string; person_id: string }>();
 					for (const one of found) {
-						latest.set(await options.key(projectId, await emailSha256(one.email)), one.distinct_id);
+						const key = await options.key(projectId, await emailSha256(one.email));
+						latest.set(`${key}\0${one.person_id}`, {
+							key,
+							distinct_id: one.distinct_id,
+							person_id: one.person_id,
+						});
 					}
-					await options.objects.remember(
-						projectId,
-						[...latest].map(([key, distinct_id]) => ({ key, distinct_id })),
-					);
+					await options.objects.remember(projectId, [...latest.values()]);
 				})().catch((error: unknown) =>
 					console.error("email matches not kept", error instanceof Error ? error.message : "error"),
 				),

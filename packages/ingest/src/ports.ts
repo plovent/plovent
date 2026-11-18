@@ -644,6 +644,16 @@ export interface IngestDeps {
 	evaluations?: EvaluationDispatcher;
 	/** Conversions' email match (API.md §5.61), if the deployment keeps one. */
 	matches?: EmailMatchIndexer;
+	/**
+	 * Set by `POST /v0/conversions` alone (API.md §5.61), never by capture: its
+	 * events may carry the conversions endpoint's marks (`$lib` of
+	 * `plovent-conversions` and the `$conversion_*` properties), which any other
+	 * caller's are stripped of, so an ad platform's destination can trust them
+	 * (§5.63); and each only reads its person, as an AI event does, so the
+	 * person's email, phone and first click ids go with it to the destinations
+	 * and nothing is created or changed.
+	 */
+	serverConversions?: boolean;
 	sink: EventSink;
 	/**
 	 * Where pre-aggregated rows go, if the deployment has a rollup table.

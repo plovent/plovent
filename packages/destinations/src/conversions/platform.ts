@@ -65,6 +65,12 @@ export interface Platform<Settings> {
 	maxAheadMs?: number;
 	/** What `test_conversion` runs here. */
 	check: CheckKind;
+	/**
+	 * Whether the platform takes the visitor's consent to advertising with
+	 * each event (Google's `consent`, Microsoft's `adStorageConsent`): where
+	 * it does not, an event whose ad user data is denied is not sent at all.
+	 */
+	consentField: boolean;
 	/** The destination's inputs read and checked; a string says what is wrong. */
 	settings(inputs: Readonly<Record<string, unknown>>): Settings | string;
 	build(conversion: Conversion, settings: Settings, now: number): Promise<Built>;

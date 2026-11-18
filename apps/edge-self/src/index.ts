@@ -1389,7 +1389,11 @@ function conversionsOf(env: Env, ctx: ExecutionContext, box: SecretBox | null): 
 					sent_at: null,
 					bytes: JSON.stringify(events).length,
 				},
-				ingestDepsOf(env, ctx, definitions, exceptionsOf(env), undefined),
+				// The one caller whose events keep the conversions endpoint's marks, and only read their person.
+				{
+					...ingestDepsOf(env, ctx, definitions, exceptionsOf(env), undefined),
+					serverConversions: true,
+				},
 			);
 			return { over_limit: ingested.over_limit, outcomes: ingested.outcomes };
 		},

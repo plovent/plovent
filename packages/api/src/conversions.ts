@@ -269,7 +269,7 @@ async function checkSignature(
 	request: Request,
 	raw: Uint8Array,
 	settings: Settings,
-	secrets: readonly string[],
+	opened: () => Promise<readonly string[]>,
 	now: number,
 ): Promise<"signed" | "unsigned"> {
 	const id = request.headers.get("webhook-id");
@@ -300,6 +300,8 @@ async function checkSignature(
 			`\`webhook-timestamp\` is more than ${SIGNATURE_TOLERANCE_S} seconds from now: it is when the request was sent, not when the conversion happened, which is each conversion's \`timestamp\``,
 		);
 	}
+	// Opened only for a request that is signed: one the box cannot open fails no other.
+	const secrets = await opened();
 	if (secrets.length === 0) {
 		throw signatureRefused(
 			"signature_unverifiable",
@@ -333,12 +335,19 @@ async function liveSecrets(
 	const live = settings.secrets.filter((one) => one.expires_at === null || one.expires_at > now);
 	if (live.length === 0 || !deps.box) return [];
 	const box = deps.box;
-	return Promise.all(
-		live.map(
-			async (one) =>
-				(await box.open<{ secret: string }>(one.sealed, boundTo(project, one.id))).secret,
-		),
+	// Each on its own: one sealed under a key this deployment no longer holds is left out, said in
+	// the log, and the others still check, rather than every request failing for it.
+	const opened = await Promise.all(
+		live.map(async (one) => {
+			try {
+				return (await box.open<{ secret: string }>(one.sealed, boundTo(project, one.id))).secret;
+			} catch {
+				console.error("a conversions signing secret could not be opened", project, one.id);
+				return null;
+			}
+		}),
 	);
+	return opened.filter((secret): secret is string => secret !== null);
 }
 
 // --- One conversion -------------------------------------------------------------------------
@@ -582,7 +591,7 @@ export async function sendConversions(
 		request,
 		raw,
 		settings,
-		await liveSecrets(deps, project.id, settings, now),
+		() => liveSecrets(deps, project.id, settings, now),
 		now,
 	);
 	let body: unknown;
@@ -792,11 +801,18 @@ function wireOf(
 			...candidate.properties,
 			...(candidate.revenue === null ? {} : { revenue: candidate.revenue }),
 			...(candidate.currency === null ? {} : { currency: candidate.currency }),
+			// Read as its person's alone where ingest is told it is a server's conversion
+			// (`serverConversions`), so the person's email and first click ids go with it to the ad
+			// platforms' destinations; personless for any other caller, never made or changed.
 			$process_person_profile: false,
 			$lib: CONVERSIONS_LIB,
 			$conversion_event_id: candidate.event_id,
 			$conversion_source: candidate.source,
 			$conversion_matched_by: by,
+			// The email's hash it named, as §5.63 sends it to Meta and OpenAI: this endpoint's to set.
+			...(candidate.email_sha256 === null
+				? {}
+				: { $conversion_email_sha256: candidate.email_sha256 }),
 		},
 	};
 }

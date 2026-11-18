@@ -163,6 +163,17 @@ const keyOf = (item: Prepared): InvocationKey => ({
 	invocationId: item.message.id,
 });
 
+/**
+ * Where a conversion an ad platform rejected is marked once it is kept with
+ * the dead letters: apart from its sent mark, so the queue delivering its
+ * batch again neither sends it nor keeps it dead a second time, while the
+ * dead letters' own replay of it, once its destination is fixed, still sends.
+ */
+const deadKeyOf = (item: Prepared): InvocationKey => ({
+	functionId: item.fn.id,
+	invocationId: `${item.message.id}:dead`,
+});
+
 /** Runs `work` over `items`, `limit` at a time. */
 async function pool<T>(
 	items: readonly T[],
@@ -602,18 +613,27 @@ async function consumeProject(
 	const once = admittedRuns.filter(runsOnce);
 	const resent = new Set<Prepared>();
 	if (once.length > 0) {
-		const sent = await object.sent(once.map(keyOf));
+		// A conversion kept dead on an earlier delivery of this batch is asked too: it waits there.
+		const kept = once.filter(
+			(item) =>
+				item.message.replayed === undefined &&
+				conversionPlatformOf(item.fn.template_id) !== undefined,
+		);
+		const sent = await object.sent([...once.map(keyOf), ...kept.map(deadKeyOf)]);
+		const dead = new Set(kept.filter((_, index) => sent[once.length + index]));
 		for (const [index, item] of once.entries()) {
-			if (!sent[index]) continue;
+			if (!sent[index] && !dead.has(item)) continue;
 			resent.add(item);
 			report.logs.push({
 				functionId: item.fn.id,
 				instanceId: item.message.id,
 				timestamp: now(),
 				level: "info",
-				message: item.message.replayed
-					? "Sent before, so not sent again: it was kept after its retries ran out and queued again."
-					: "Sent before, so not sent again: the queue delivered its batch a second time.",
+				message: dead.has(item)
+					? "Kept with the dead letters on an earlier delivery of its batch, so not sent again: it is queued again from there."
+					: item.message.replayed
+						? "Sent before, so not sent again: it was kept after its retries ran out and queued again."
+						: "Sent before, so not sent again: the queue delivered its batch a second time.",
 			});
 		}
 	}
@@ -758,6 +778,15 @@ async function consumeProject(
 					return { ...rest, globals };
 				}),
 			);
+			// Marked kept, so the batch delivered again does not send and keep them a second time.
+			await object
+				.markSent(conversionRun.rejected.map(deadKeyOf))
+				.catch((error: unknown) =>
+					console.error(
+						"rejected conversions kept, not marked",
+						error instanceof Error ? error.message : error,
+					),
+				);
 		} catch (error) {
 			console.error(
 				"rejected conversions not kept: the batch goes again",

@@ -111,6 +111,7 @@ export const metaPlatform: Platform<MetaSettings> = {
 	maxBatch: 1000,
 	maxAgeMs: 7 * 86_400_000,
 	check: "test_event",
+	consentField: false,
 	settings(inputs) {
 		const pixelId = setting(inputs, "pixel_id");
 		if (!pixelId || !/^\d+$/.test(pixelId))

@@ -5,7 +5,8 @@
  * limited credential's test sending nothing anyone sees.
  */
 
-import { secretBox, SqlDestinations } from "@plovent/destinations";
+import { CONSENT_COUNTRIES } from "@plovent/cookieless/portable";
+import { AD_CONSENT_COUNTRIES, secretBox, SqlDestinations } from "@plovent/destinations";
 import { MemoryFlagStore } from "@plovent/flags";
 import { describe, expect, it } from "vitest";
 import { nodeSql } from "../../destinations/src/sql.fixture.ts";
@@ -102,7 +103,12 @@ describe("a conversions destination through the API", () => {
 		const tested = await p.call("POST", `/v0/hog_functions/${body.id as string}/test_conversion`, {
 			event: {
 				event: "purchase",
-				properties: { revenue: 5, currency: "EUR", email: "ada@example.com" },
+				properties: {
+					revenue: 5,
+					currency: "EUR",
+					email: "ada@example.com",
+					$geoip_country_code: "US",
+				},
 			},
 		});
 		expect(tested.body).toMatchObject({
@@ -112,6 +118,41 @@ describe("a conversions destination through the API", () => {
 			event: { event_name: "Purchase", custom_data: { value: 5, currency: "EUR" } },
 		});
 		expect(p.sent).toHaveLength(0);
+		// The same from France, where consent is asked: no yes to advertising, so Meta is sent nothing.
+		const asked = await p.call("POST", `/v0/hog_functions/${body.id as string}/test_conversion`, {
+			event: {
+				event: "purchase",
+				properties: { revenue: 5, currency: "EUR", $geoip_country_code: "FR" },
+			},
+		});
+		expect(asked.body).toMatchObject({ check: "local", ok: false });
+		expect(asked.body.detail).toContain("where consent is asked");
+	});
+
+	it("asks consent to advertising where `@plovent/cookieless` asks consent, unless its destination says its prompt covers it", async () => {
+		expect([...AD_CONSENT_COUNTRIES].sort()).toEqual([...CONSENT_COUNTRIES].sort());
+		const p = await project();
+		const made = await p.call("POST", "/v0/hog_functions", {
+			...metaDestination,
+			inputs: { ...metaDestination.inputs, ad_consent: { value: "covered_by_prompt" } },
+		});
+		expect(made.status).toBe(201);
+		const tested = await p.call(
+			"POST",
+			`/v0/hog_functions/${made.body.id as string}/test_conversion`,
+			{
+				event: {
+					event: "purchase",
+					properties: {
+						revenue: 5,
+						currency: "EUR",
+						email: "a@b.example",
+						$geoip_country_code: "FR",
+					},
+				},
+			},
+		);
+		expect(tested.body).toMatchObject({ check: "local", ok: true });
 	});
 
 	it("refuses a limited credential's visible test, and a destination that is not a conversions one", async () => {

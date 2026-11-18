@@ -249,6 +249,9 @@ describe("every exposure template", () => {
 				person: { id: "p", properties: {} },
 			} as unknown as FilterGlobals).match;
 		expect(matches("$feature_flag_called", { $feature_flag_variant: "test" })).toBe(true);
+		// posthog-node's Rules v2 flag call, which the prelude reads too, is heard.
+		expect(matches("$feature_flag_called", { $feature_flag_variant_key: "test" })).toBe(true);
+		expect(matches("$feature_flag_called", { $feature_flag: "plain" })).toBe(false);
 		expect(matches("$pageview", { $feature_flag_variant: "test" })).toBe(false);
 		// posthog-node's own exposure event, sent beside the same read's flag call: never twice.
 		expect(matches("$experiment_exposure", { $feature_flag_variant_key: "test" })).toBe(false);

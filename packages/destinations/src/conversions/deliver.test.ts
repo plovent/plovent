@@ -9,6 +9,7 @@
  */
 
 import { beforeEach, describe, expect, it } from "vitest";
+import { consentOf } from "./conversion.ts";
 import { deliver, NEAR_LIMIT_MS } from "./deliver.ts";
 import { forgetGoogleTokens, GOOGLE_TOKEN_URL } from "./google-auth.ts";
 import { googlePlatform, type GoogleSettings } from "./google.ts";
@@ -123,6 +124,109 @@ describe("consent, before anything is sent", () => {
 			true,
 		);
 	});
+
+	it("counts a yes to the site's prompt as no yes to advertising where consent is asked, unless told", async () => {
+		const { fetch, calls } = fakeFetch(() => ({ status: 200, body: { eventsReceived: 4 } }));
+		const visitors = [
+			// In Germany, where consent is asked: counted with cookies, so they said yes to measuring.
+			globalsOf({
+				properties: { $geoip_country_code: "DE", msclkid: "11111111111111111111111111111111" },
+			}),
+			// Nowhere known: asked, as the consent prompt asks where it does not know.
+			globalsOf({
+				properties: { $geoip_country_code: undefined, msclkid: "22222222222222222222222222222222" },
+			}),
+			// Their consent tool's yes to advertising, said on the event.
+			globalsOf({
+				properties: {
+					$geoip_country_code: "FR",
+					ad_consent: true,
+					msclkid: "33333333333333333333333333333333",
+				},
+			}),
+			// In the US: no consent asked.
+			globalsOf({ properties: { msclkid: "44444444444444444444444444444444" } }),
+			// A server's conversion, its person first seen in Germany.
+			serverConversion(
+				"order-9",
+				{ email: "ada@example.com", msclkid: "55555555555555555555555555555555" },
+				{
+					$initial_geoip_country_code: "DE",
+				},
+			),
+		];
+		await deliver(microsoftPlatform, MICROSOFT, visitors, { fetch, now });
+		const sent = eventsOf(calls[0] as Call);
+		expect(sent.map((one) => one.adStorageConsent)).toEqual(["D", "D", "G", "G", "D"]);
+		// Denied, nothing that names them goes: the click alone.
+		for (const at of [0, 1, 4]) {
+			expect(sent[at]?.userData).toEqual({ msclkid: expect.any(String) });
+		}
+		expect(sent[2]?.userData).toHaveProperty("em");
+		// Meta, with no consent field, is sent none of those denied, and says why.
+		const meta = metaEndpoint();
+		const run = await deliver(metaPlatform, META, visitors, { fetch: meta.fetch, now });
+		expect(run.outcomes.map((one) => one.kind)).toEqual([
+			"skipped",
+			"skipped",
+			"sent",
+			"sent",
+			"skipped",
+		]);
+		expect(run.outcomes[0]).toMatchObject({
+			reason: expect.stringContaining("in DE, where consent is asked"),
+		});
+		expect(run.outcomes[0]).toMatchObject({ reason: expect.stringContaining("no consent field") });
+		// The site's prompt asks about advertising too, its destination says: a yes there is one.
+		const covered = await deliver(metaPlatform, META, visitors, {
+			fetch: meta.fetch,
+			now,
+			adConsent: "covered_by_prompt",
+		});
+		expect(covered.outcomes.map((one) => one.kind)).toEqual([
+			"sent",
+			"sent",
+			"sent",
+			"sent",
+			"sent",
+		]);
+	});
+
+	it("tells Google ad user data and personalization denied where they are, never granted by default", async () => {
+		const { json } = await serviceAccount();
+		forgetGoogleTokens();
+		const granted = googlePlatform.settings({
+			service_account_key: json,
+			customer_id: "1234567890",
+			conversion_action_id: "987",
+			ad_personalization: "CONSENT_GRANTED",
+		}) as GoogleSettings;
+		const fake = fakeFetch((call) =>
+			call.url === GOOGLE_TOKEN_URL
+				? { status: 200, body: { access_token: "ya29", expires_in: 3600 } }
+				: { status: 200, body: { requestId: "r" } },
+		);
+		await deliver(
+			googlePlatform,
+			granted,
+			[globalsOf({ properties: { $geoip_country_code: "IT", gclid: "G-it" } })],
+			{ fetch: fake.fetch, now },
+		);
+		const [event] = eventsOf(fake.calls.find((call) => call.url !== GOOGLE_TOKEN_URL) as Call);
+		expect(event?.consent).toEqual({
+			adUserData: "CONSENT_DENIED",
+			adPersonalization: "CONSENT_DENIED",
+		});
+		expect(event?.adIdentifiers).toEqual({ gclid: "G-it" });
+		expect(event).not.toHaveProperty("userData");
+	});
+
+	it("reads a visitor counted cookieless as ingest does: anything truthy", () => {
+		for (const said of [true, "true", 1, "yes"])
+			expect(consentOf(globalsOf({ properties: { $cookieless_mode: said } })).send).toBe(false);
+		for (const said of [false, 0, "", null, undefined])
+			expect(consentOf(globalsOf({ properties: { $cookieless_mode: said } })).send).toBe(true);
+	});
 });
 
 describe("dedupe keys", () => {
@@ -223,6 +327,43 @@ describe("what each platform is told", () => {
 		expect(event?.action_source).toBe("system_generated");
 		expect(event?.event_source_url).toBeUndefined();
 		expect((event?.user_data as Record<string, unknown> | undefined)?.em).toEqual([hashed]);
+	});
+
+	it("sends a server's conversion with the email hash it named and its person's own, identified where matched by email", async () => {
+		const { fetch, calls } = metaEndpoint();
+		const named = await sha256Hex("bob@work.example");
+		await deliver(
+			metaPlatform,
+			META,
+			[
+				serverConversion(
+					"o-2",
+					{
+						email: undefined,
+						$conversion_email_sha256: named,
+						$conversion_matched_by: "email",
+						revenue: 5,
+						currency: "USD",
+					},
+					// The person it matched, as ingest reads it for a server's conversion.
+					{ email: "Bob@Home.example", $initial_fbclid: "fb-1", $initial_geoip_country_code: "US" },
+				),
+			],
+			{ fetch, now },
+		);
+		const user = eventsOf(calls[0] as Call)[0]?.user_data as Record<string, unknown> | undefined;
+		expect(user?.em).toEqual([await sha256Hex("bob@home.example"), named]);
+		expect(user?.external_id).toEqual([await sha256Hex("ada")]);
+		expect(String(user?.fbc)).toMatch(/^fb\.1\.\d+\.fb-1$/);
+		// A page's capture saying the same is no server's: the conversions endpoint's marks are its own.
+		const page = globalsOf({
+			properties: { $conversion_email_sha256: named, email: undefined, $is_identified: false },
+		});
+		calls.length = 0;
+		await deliver(metaPlatform, META, [page], { fetch, now });
+		const told = eventsOf(calls[0] as Call)[0]?.user_data as Record<string, unknown> | undefined;
+		expect(told?.em).toBeUndefined();
+		expect(told?.external_id).toBeUndefined();
 	});
 
 	it("drops what a platform could never take, saying why", async () => {

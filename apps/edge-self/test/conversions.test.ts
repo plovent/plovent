@@ -28,19 +28,32 @@ async function deployment() {
 	const objects = objectConversions(env.CONVERSIONS);
 	const key = emailMatchKeyer(ROOT);
 	const work: Promise<unknown>[] = [];
+	/** Each event the person layer was asked to write a person for, by name. */
+	const processed: string[] = [];
 	const deps: IngestDeps = {
 		tenants: new StaticTenantResolver(token, project),
 		people: {
 			touches: 0,
-			process: async (_p, distinctId, steps) => ({
-				results: steps.map((): PersonRef => ({
-					person_id: `person-${distinctId}`,
-					properties: {},
-					created_at: 0,
-				})),
-				cached: true,
-			}),
-			lookup: async () => null,
+			process: async (_p, distinctId, steps) => {
+				processed.push(distinctId);
+				return {
+					results: steps.map((): PersonRef => ({
+						person_id: `person-${distinctId}`,
+						properties: {},
+						created_at: 0,
+					})),
+					cached: true,
+				};
+			},
+			// Ada's person, as their identify left it: what a conversion of theirs reads.
+			lookup: async (_p, distinctId) =>
+				distinctId === "ada-account"
+					? {
+							person_id: "person-ada-account",
+							properties: { email: "ada@example.com" },
+							created_at: 0,
+						}
+					: null,
 		},
 		sink,
 		meter: new NoopMeter(),
@@ -76,7 +89,8 @@ async function deployment() {
 		ingest: async (target, events) => {
 			const ingested = await ingest(
 				{ token: target.token, events: events.map((one) => ({ ...one })), sent_at: null, bytes: 1 },
-				deps,
+				// As `conversionsOf`: the one caller whose events keep the endpoint's marks.
+				{ ...deps, serverConversions: true },
 			);
 			return { over_limit: ingested.over_limit, outcomes: ingested.outcomes };
 		},
@@ -98,7 +112,7 @@ async function deployment() {
 	const server = (
 		await call("POST", "/v0/tokens", ADMIN, { label: "crm", scopes: ["conversions"] })
 	).body.token as string;
-	return { project, token, sink, objects, deps, work, call, server };
+	return { project, token, sink, objects, deps, work, call, server, processed };
 }
 
 const statuses = (body: Record<string, unknown>) =>
@@ -142,8 +156,10 @@ describe("conversions, as the deployment wires them", () => {
 		const won = d.sink.events.find((event) => event.event === "deal_won");
 		expect(won?.distinct_id).toBe("ada-account");
 		expect(JSON.parse(won?.properties ?? "{}")).toMatchObject({ revenue: 1200, currency: "USD" });
-		// Kept as a conversion made no person: never `full`.
-		expect(won?.person_mode).not.toBe("full");
+		// The person's own, read and never written: their email goes with it to an ad platform.
+		expect(won?.person_id).toBe("person-ada-account");
+		expect(JSON.parse(won?.person_properties ?? "{}")).toEqual({ email: "ada@example.com" });
+		expect(d.processed).toEqual(["ada-account"]);
 
 		// Erased: every object of the project forgets the person's email.
 		expect(await d.objects.forget(d.project, ["anon-1", "ada-account"])).toBe(1);

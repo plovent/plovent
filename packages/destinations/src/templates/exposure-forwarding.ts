@@ -27,11 +27,23 @@
 
 import type { HogFunctionFilters, InputSchema } from "../types.ts";
 
-/** A function made from one hears only `$feature_flag_called` naming a variant. */
+/**
+ * A function made from one hears only `$feature_flag_called` naming a
+ * variant, either way the prelude reads one: `$feature_flag_variant`, or
+ * posthog-node's `$feature_flag_variant_key`.
+ */
 export const EXPOSURE_FILTERS: HogFunctionFilters = {
 	source: "events",
 	events: [{ id: "$feature_flag_called", name: "$feature_flag_called", type: "events", order: 0 }],
-	properties: [{ key: "$feature_flag_variant", operator: "is_set", type: "event" }],
+	properties: [
+		{
+			type: "OR",
+			values: [
+				{ key: "$feature_flag_variant", operator: "is_set", type: "event" },
+				{ key: "$feature_flag_variant_key", operator: "is_set", type: "event" },
+			],
+		},
+	],
 };
 
 /**
