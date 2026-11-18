@@ -1156,11 +1156,17 @@ describe.skipIf(!hasDuckDb())("funnels, through DuckDB, against PostHog's funnel
 					{ event: "$pageleave" },
 				],
 			],
-		])("with %s, within a minute and a day", async (_, steps) => {
-			for (const seconds of [60, 86_400]) {
-				await same(funnel({ order: "strict", steps, conversion_window_s: seconds }));
-			}
-		});
+		])(
+			"with %s, within a minute and a day",
+			async (_, steps) => {
+				for (const seconds of [60, 86_400]) {
+					await same(funnel({ order: "strict", steps, conversion_window_s: seconds }));
+				}
+			},
+			// Five steps are half a minute alone (30–36 s), and past the suite's minute in a run of
+			// every file at once (2026-11-18), as the matched events' cells above.
+			240_000,
+		);
 
 		it("filters, and breaks down", async () => {
 			await same(
