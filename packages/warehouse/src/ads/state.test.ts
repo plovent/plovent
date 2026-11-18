@@ -109,7 +109,7 @@ describe("the daily schedule", () => {
 		for (let i = 1; i < RUNS_A_DAY; i++) {
 			const run = await accounts.syncNow(account.id, "admin");
 			expect(run).toMatchObject({ trigger: "manual" });
-			accounts.finishRun(
+			await accounts.finishRun(
 				(run as { id: string }).id,
 				{ status: "completed", rows: {}, requests: 11 },
 				null,
@@ -124,7 +124,7 @@ describe("the daily schedule", () => {
 		const account = await accounts.connect(google(20), "v1.x", passed);
 		// The test's one, and the first read's eleven: twelve of twenty.
 		expect(accounts.state.operationsUsed("acme", "2026-11-18")).toBe(12);
-		accounts.finishRun(
+		await accounts.finishRun(
 			started[0]?.run ?? "",
 			{ status: "completed", rows: {}, requests: 11 },
 			null,
@@ -136,7 +136,7 @@ describe("the daily schedule", () => {
 	it("tries a deferred read again after what the platform said, an hour at least", async () => {
 		const { accounts, started } = setup();
 		const account = await accounts.connect(google(), "v1.x", passed);
-		accounts.finishRun(
+		await accounts.finishRun(
 			started[0]?.run ?? "",
 			{
 				status: "deferred",

@@ -38,7 +38,9 @@ import type { ComponentType } from "react";
 
 // Each adds a class to its layer, beside Framer's own, which the experiment's rules match on.
 export function withHeroTestControl(Component): ComponentType {
-	return (props) => <Component {...props} className={`${props.className ?? ""} hero-test-control`} />;
+	return (props) => (
+		<Component {...props} className={`${props.className ?? ""} hero-test-control`} />
+	);
 }
 
 export function withHeroTestBold(Component): ComponentType {

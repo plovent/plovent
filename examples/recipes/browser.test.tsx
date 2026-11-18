@@ -184,6 +184,7 @@ describe("the script tag's experiment", () => {
 	};
 	const run = (plovent: unknown) => {
 		vi.stubGlobal("plovent", plovent);
+		// oxlint-disable-next-line typescript/no-implied-eval -- the guide's own script text is what is run, as a page's inline tag runs it
 		new Function(script)();
 	};
 	afterEach(() => {
