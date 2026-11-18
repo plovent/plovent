@@ -121,6 +121,46 @@
       "import": "./dist/beacon-script.mjs",
       "require": "./dist/beacon-script.cjs"
     },
+    "./exposures": {
+      "types": "./dist/exposures/index.d.ts",
+      "import": "./dist/exposures.mjs",
+      "require": "./dist/exposures.cjs"
+    },
+    "./exposures/gtm": {
+      "types": "./dist/exposures/gtm.d.ts",
+      "import": "./dist/exposures-gtm.mjs",
+      "require": "./dist/exposures-gtm.cjs"
+    },
+    "./exposures/ga4": {
+      "types": "./dist/exposures/ga4.d.ts",
+      "import": "./dist/exposures-ga4.mjs",
+      "require": "./dist/exposures-ga4.cjs"
+    },
+    "./exposures/segment": {
+      "types": "./dist/exposures/segment.d.ts",
+      "import": "./dist/exposures-segment.mjs",
+      "require": "./dist/exposures-segment.cjs"
+    },
+    "./exposures/statsig": {
+      "types": "./dist/exposures/statsig.d.ts",
+      "import": "./dist/exposures-statsig.mjs",
+      "require": "./dist/exposures-statsig.cjs"
+    },
+    "./exposures/amplitude": {
+      "types": "./dist/exposures/amplitude.d.ts",
+      "import": "./dist/exposures-amplitude.mjs",
+      "require": "./dist/exposures-amplitude.cjs"
+    },
+    "./exposures/heap": {
+      "types": "./dist/exposures/heap.d.ts",
+      "import": "./dist/exposures-heap.mjs",
+      "require": "./dist/exposures-heap.cjs"
+    },
+    "./exposures/adobe": {
+      "types": "./dist/exposures/adobe.d.ts",
+      "import": "./dist/exposures-adobe.mjs",
+      "require": "./dist/exposures-adobe.cjs"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {

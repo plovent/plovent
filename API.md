@@ -6677,6 +6677,14 @@ shape, and the diagnosis is written from it.
 - Not built: a preset for Cursor's automations' webhook triggers, which
   Cursor does not document (`research/follow-ups.md`).
 
+**Experiment exposures' templates**, Plovent's own (§5.60): each
+experiment exposure in the shape the tool's experiment analysis reads,
+`template-segment-exposure` (Segment's `Experiment Viewed`),
+`template-amplitude-exposure` (Amplitude's `$exposure`) and
+`template-mixpanel-exposure` (Mixpanel's `$experiment_started`). A
+function made from one with its `template_id` and inputs alone takes the
+template's filters (`$feature_flag_called`).
+
 **Internal events**: an `internal_destination` hears the events Plovent
 itself emits, never stored as events, in place of the project's own
 (§5.29). A subscription's delivery is one, `$subscription_delivered`
@@ -15440,6 +15448,89 @@ of 360 times, 5%.
 ratio or a retention is no bandit's metric. A saved experiment's daily
 points are its sums pooled, not by version. Adapting for identified
 people needs their version kept on their side, not built.
+
+### 5.60 Exposure forwarding: a site's other tools told each variant **[built]**
+
+The internal plan's F8. A site that reads its analytics in other
+tools too can hand each experiment exposure to them, in the browser or
+from the deployment, so their own reports break down by variant. Plovent's
+own analysis is unchanged: it reads `$feature_flag_called` as before.
+
+**What is an exposure.** What Plovent counts as one (§5.46's reasons): a
+`$feature_flag_called` naming the variant an experiment split the visitor
+into (`$feature_flag_variant`), its reason code `experiment_split` where it
+names one. A bot, a cookieless visitor or the global holdout shown the
+control (`bot_control`, `cookieless_control`, `global_holdout`), a cut
+arm's control (`arm_cut`), a holdout, a rollout's miss, a preview and a
+plain flag are none.
+
+**In the browser** (`@plovent/browser/exposures`): `exposures({onExposure,
+destinations, load, consent})`, an extension that hears the client's own
+events, so a variant read in the browser and one the page's server
+rendered (`@plovent/vite`'s `<Experiment>` and slots, Astro's `<Exposure>`,
+reported through the flags' `reportShown` or, without flags, captured) are
+heard alike. A destination is `{name, consent, onExposure(experiment,
+variant, exposure)}` or a bare hook; `exposure` is `{experiment,
+variant, experimentId?, slot?, cookieless}`, `experiment` the flag's key
+and `variant` the variant's. The flags report an exposure once a visitor,
+flag, value and feed a day (`$flag_call_reported`); each destination hears
+each experiment's variant once a visitor, kept with the client's state
+(`$exposures_forwarded`, by destination name, the last 500), forgotten for
+another person (one identified as someone else, a reset) or when what was
+kept is forgotten (a no); an anonymous visitor identified is the same
+visitor. `load` imports more destinations at the first exposure. Recipes,
+each its own entry of about 0.3 KB gzipped: `gtm` (the data layer's
+`experiment_viewed`), `ga4` (`experience_impression` with
+`exp_variant_string`, `PLOVENT-<flag>-<variant>`, as Google's guide for
+testing partners has it, read 2026-11-18), `segment` (`Experiment Viewed`,
+its A/B testing spec's four properties), `statsig` (a custom event:
+Statsig has none for another tool's exposures), `amplitude` (`$exposure`
+with `flag_key`, `variant` and `experiment_key`, which sets `[Experiment]
+<flag>` on the user, as Amplitude Experiment's event tracking page has it),
+`heap` (`Experiment Viewed`, Segment's names) and `adobe` (the Adobe Client
+Data Layer's `experiment-viewed`). The entry is about 1.1 KB gzipped; the
+client and the flags carry none of it. `@plovent/vite`'s and
+`@plovent/astro`'s `capture.exposures` names a module of the site's whose
+default export is its destinations, which the client imports at the first
+exposure.
+
+**Consent.** A destination hears an exposure only once the client keeps
+the visitor: they said yes, or need not be asked (`consent: "granted"`,
+the default). One counted cookieless, before a yes where consent is asked,
+is held in memory (a hundred at most), never on the device, and handed
+over at the yes; a no drops it, as does the page going away first, by
+design: nothing of a visitor who has not said yes is kept for later.
+`consent: "any"` hears it at once, cookieless or not, for a destination
+that keeps nothing of the visitor or asks for consent itself (Tag Manager
+under Google's consent mode). A visitor who said no is captured not at
+all, so nothing of them is heard.
+
+**From the deployment**: `template-segment-exposure` (Segment's HTTP
+Tracking API, `Experiment Viewed`, the event's uuid its `messageId`, US or
+EU), `template-amplitude-exposure` (HTTP V2, `$exposure`, an identified
+person as `user_id` and the device as `device_id`, the uuid as
+`insert_id`, US or EU) and `template-mixpanel-exposure` (`/track` with the
+project's token, `$experiment_started` with `Experiment name` and `Variant
+name`, the uuid as `$insert_id`, US, EU or India). Each hears only
+`$feature_flag_called` (its filters, taken where the request sends none;
+never posthog-node's `$experiment_exposure`, sent beside the same read's
+flag call), reads the variant as Plovent's SDKs name it
+(`$feature_flag_variant`) or as posthog-node's Rules v2 flag call does
+(`$feature_flag_variant_key`), forwards what the browser's rule forwards, and none
+counted cookieless unless `include_cookieless`: such an exposure's id is
+the daily hash, which another tool can join to nothing, and sending it
+shares a visitor who has not said yes. PostHog's Segment, Amplitude and
+Mixpanel destinations are Segment's action destinations run in its Node
+service, which forward events as they are; these need only `fetch`.
+Deliveries are each exposure the SDK reported, once a visitor, flag,
+value and feed a day; Amplitude and Mixpanel dedupe by the uuid, and
+Mixpanel reads a visitor's first exposure.
+
+**Open.** The one-script build (`plovent-browser.min.js`) has no
+`exposures` yet; a site with a script tag forwards with its own
+`onEvent`. An exposure held before a yes on a page left before it is not
+handed over later, unless the next page reports it again. The deployment's
+templates forward every daily report, not once a visitor.
 
 ## 6. SQL: `POST /v0/sql` **[built]**
 

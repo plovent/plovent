@@ -1,12 +1,12 @@
 /**
  * What the page's client installs by default, as the plugin decides it from the
  * site: tracing headers only where the site has a server of its own to read
- * them.
+ * them; and the site's exposure destinations, only where it names them.
  */
 
 import type { Plugin } from "vite";
 import { describe, expect, it } from "vitest";
-import { CLIENT_ID } from "./client-module.ts";
+import { CLIENT_ID, exposuresModule } from "./client-module.ts";
 import { plovent } from "./plugin.ts";
 
 type Hook = (...args: unknown[]) => unknown;
@@ -40,5 +40,27 @@ describe("the extensions the page's client installs by default", () => {
 		expect(clientModule({ server: false, capture: { tracing: true } })).toContain(
 			"@plovent/browser/tracing",
 		);
+	});
+});
+
+describe("the site's exposure destinations", () => {
+	it("are none unless the site names its module", () => {
+		expect(clientModule()).not.toContain("@plovent/browser/exposures");
+	});
+
+	it("are imported at the visitor's first exposure, from the module the site names", () => {
+		const page = clientModule({ capture: { exposures: "/src/exposures.ts" } });
+		expect(page).toContain(`import { exposures } from "@plovent/browser/exposures";`);
+		expect(page).toContain(`exposures({ load: () => import("/src/exposures.ts") })`);
+		// Never imported up front: the module is the destinations' chunk, loaded once one is heard.
+		expect(page).not.toMatch(/^import .* from "\/src\/exposures\.ts"/mu);
+	});
+
+	it("name a module relative to the root by its path, a package's as given", () => {
+		const root = new URL("..", import.meta.url).pathname.replace(/\/$/u, "");
+		expect(exposuresModule("./src/exposures.ts", root)).toBe(`${root}/src/exposures.ts`);
+		expect(exposuresModule("/src/exposures.ts", root)).toBe("/src/exposures.ts");
+		expect(exposuresModule("src/client-module.ts", root)).toBe(`${root}/src/client-module.ts`);
+		expect(exposuresModule("@acme/exposures", root)).toBe("@acme/exposures");
 	});
 });

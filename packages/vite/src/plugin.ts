@@ -89,6 +89,7 @@ import {
 	releaseModule,
 	SERVER_ID,
 	SLOT_DATA_ID,
+	exposuresModule,
 	serverClientModule,
 	serverModule,
 } from "./client-module.ts";
@@ -214,6 +215,19 @@ export interface CaptureOptions {
 	 * advice.
 	 */
 	consent?: ConsentSetting | false | ConsentOptions;
+	/**
+	 * The visitor's experiment exposures handed to the site's other tools:
+	 * a module of the site's, as Vite resolves an import from the project's
+	 * root (`"/src/exposures.ts"`) or a package, whose default export is the
+	 * destinations, `@plovent/browser/exposures`' recipes (`ga4()`,
+	 * `segment()`, …) or the site's own `onExposure` hook. The client
+	 * installs `@plovent/browser/exposures` with it, which imports the module
+	 * at the visitor's first exposure, a variant rendered on the server
+	 * (`<Experiment>`, slots) or read in the browser, so a page shown none
+	 * loads none of it; each tool hears an experiment's variant once a
+	 * visitor, and, where consent is asked, only after the yes. Default none.
+	 */
+	exposures?: string | false;
 	/** More of `createPostHog`'s options, given as JSON. They win over the plugin's. */
 	options?: Record<string, unknown>;
 }
@@ -566,6 +580,9 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 		// Read by the site's own server, so off where it has none.
 		tracing: captureOptions?.tracing ?? options.server !== false,
 		cookie: captureOptions?.cookie ?? true,
+		...(captureOptions?.exposures
+			? { exposures: exposuresModule(captureOptions.exposures, root) }
+			: {}),
 		consent,
 		...(firstParty() ? { firstParty: firstParty() } : {}),
 	});

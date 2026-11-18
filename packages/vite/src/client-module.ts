@@ -27,6 +27,9 @@
  * where it records them).
  */
 
+import { existsSync } from "node:fs";
+import { resolve as resolvePath } from "node:path";
+
 export const CLIENT_ID = "virtual:plovent/client";
 export const RELEASE_ID = "virtual:plovent/release";
 export const BOOTSTRAP_ID = "virtual:plovent/bootstrap";
@@ -86,6 +89,11 @@ export interface ClientConfig {
 	deadClicks: ExtensionSetting;
 	tracing: ExtensionSetting;
 	cookie: ExtensionSetting;
+	/**
+	 * The site's module of exposure destinations, as an import names it, which
+	 * `@plovent/browser/exposures` imports at the first exposure; none where unset.
+	 */
+	exposures?: string | undefined;
 	/** Consent handling, or `false` for none: `@plovent/browser`'s own behaviour. */
 	consent: false | ClientConsent;
 	/** Where the site's own server serves capture, from the page's own origin; the deployment's address where unset. */
@@ -177,7 +185,25 @@ export function clientExtensions(config: ClientConfig): { imports: string[]; ins
 				: `${make}(${options})`,
 		);
 	}
+	// The site's destinations, imported at the visitor's first exposure: their own chunk.
+	if (config.exposures) {
+		imports.push(`import { exposures } from "@plovent/browser/exposures";`);
+		installs.push(`exposures({ load: () => import(${JSON.stringify(config.exposures)}) })`);
+	}
 	return { imports, installs };
+}
+
+/**
+ * The site's module of exposure destinations, as the client's import names
+ * it: one from the project's root (`/src/…`) as given, which Vite resolves
+ * from the root; one relative to the root (`./src/…`, or `src/…` where the
+ * root has that file) made absolute, since the client module, a virtual
+ * one, has no directory of its own to resolve it from; else a package's.
+ */
+export function exposuresModule(module: string, root: string): string {
+	if (module.startsWith("/")) return module;
+	const file = resolvePath(root, module);
+	return module.startsWith(".") || existsSync(file) ? file : module;
 }
 
 /** The deployment's own privacy notice for the project, as a page a banner can link to. */

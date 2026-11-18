@@ -57,6 +57,11 @@ The first release.
   (`@plovent/vite/react`) write its `<img>` with width and height, and with `widths` a `srcset`
   of Cloudflare Images' sizes; `defineSlot({ lcp })` puts the slot in the catalogue and the
   Worker's slot data, whose variant's image the Worker preloads.
+- **Experiment exposures to the site's other tools** (`capture.exposures`): a module of the
+  site's whose default export is `@plovent/browser/exposures`' destinations (its recipes for
+  Tag Manager, GA4, Segment, Statsig, Amplitude, Heap and Adobe, or the site's own hook),
+  imported at the visitor's first exposure, so a variant `<Experiment>`, a slot or Astro's
+  `<Exposure>` rendered on the server reaches them as one read in the browser does.
 - **Flags and experiments in React, from the page's view** (`@plovent/vite/react`):
   `PloventProvider`, `useVariant`, `<Experiment>` and loaders' `getVariant` read the variant the
   server rendered with, the same on the server and in the browser, so nothing flickers and

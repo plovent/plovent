@@ -53,6 +53,9 @@ describe("templates", () => {
 			"template-claude-code-routine",
 			"template-devin-session",
 			"template-cursor-agent",
+			"template-segment-exposure",
+			"template-amplitude-exposure",
+			"template-mixpanel-exposure",
 		]);
 	});
 

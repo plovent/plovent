@@ -49,6 +49,14 @@
  *                                   nothing else, in under a kilobyte
  *   on-demand .mjs/.cjs             `sessionReplay`, whose entry is a chunk loaded
  *                                   only where the project records sessions
+ *   exposures .mjs/.cjs             experiment exposures handed to the site's
+ *                                   own hook and other tools, once a visitor
+ *                                   and variant, held until consent permits;
+ *                                   and `exposures-<tool>` .mjs/.cjs, each
+ *                                   tool's recipe (Tag Manager, GA4, Segment,
+ *                                   Statsig, Amplitude, Heap, Adobe), a few
+ *                                   hundred bytes, imported only by a site
+ *                                   that forwards to it
  *   plovent-beacon.min.js           the beacon as a page's own <script> tag
  *                                   (src/beacon-tag.ts), reporting beside itself
  *                                   with its tag's `data-token`
@@ -113,6 +121,16 @@ const entryPoints = {
 	beacon: "src/beacon.ts",
 	// Extensions whose entries load only once the project turns them on: replay's.
 	"on-demand": "src/on-demand.ts",
+	// Experiment exposures handed to the site's other tools, and each tool's recipe, imported
+	// only by a site that forwards to it.
+	exposures: "src/exposures/index.ts",
+	"exposures-gtm": "src/exposures/gtm.ts",
+	"exposures-ga4": "src/exposures/ga4.ts",
+	"exposures-segment": "src/exposures/segment.ts",
+	"exposures-statsig": "src/exposures/statsig.ts",
+	"exposures-amplitude": "src/exposures/amplitude.ts",
+	"exposures-heap": "src/exposures/heap.ts",
+	"exposures-adobe": "src/exposures/adobe.ts",
 };
 const shared = {
 	absWorkingDir: ROOT,
@@ -269,6 +287,10 @@ for (const entry of [
 	"cookie.mjs",
 	"consent.mjs",
 	"privacy.mjs",
+	"exposures.mjs",
+	...["gtm", "ga4", "segment", "statsig", "amplitude", "heap", "adobe"].map(
+		(tool) => `exposures-${tool}.mjs`,
+	),
 ]) {
 	console.log(`  ${size(entry)}`);
 }

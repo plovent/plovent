@@ -6,7 +6,10 @@
  * email, sent through Cloudflare's Email Service to the destination's own
  * recipients (`email.ts`). And Plovent's own internal destinations for coding agents
  * (`agent-alerts.ts`): a webhook, and Claude Code routines, Devin and
- * Cursor, whose trigger APIs are documented.
+ * Cursor, whose trigger APIs are documented. And Plovent's own experiment
+ * exposure forwarding to Segment, Amplitude and Mixpanel
+ * (`exposure-forwarding.ts`), each in the shape the tool's experiment
+ * analysis reads.
  */
 
 import type { HogFunctionTemplate } from "../types.ts";
@@ -32,6 +35,9 @@ import { template as pagerduty } from "./pagerduty.ts";
 import { template as posthogReplicator } from "./posthog-replicator.ts";
 import { template as webhook } from "./webhook.ts";
 import { template as zapier } from "./zapier.ts";
+import { template as segmentExposure } from "./segment-exposure.ts";
+import { template as amplitudeExposure } from "./amplitude-exposure.ts";
+import { template as mixpanelExposure } from "./mixpanel-exposure.ts";
 
 export const TEMPLATES: readonly HogFunctionTemplate[] = [
 	webhook,
@@ -56,6 +62,9 @@ export const TEMPLATES: readonly HogFunctionTemplate[] = [
 	claudeCodeRoutine,
 	devinSession,
 	cursorAgent,
+	segmentExposure,
+	amplitudeExposure,
+	mixpanelExposure,
 ];
 
 const BY_ID = new Map(TEMPLATES.map((template) => [template.id, template]));

@@ -68,6 +68,15 @@ The first release.
   `./page-view`, for the server that records its views.
 - **Replay on demand** (`./on-demand`, `sessionReplay`): its entry loaded only where the
   project records sessions, about 1 KB at page load in its place.
+- **Experiment exposures to the site's other tools** (`./exposures`, `exposures()`): each
+  experiment's variant the visitor is shown, read in the browser or rendered by the page's
+  server, handed to the site's own `onExposure(experiment, variant, exposure)` hook and to opt-in
+  recipes, each its own entry (`./exposures/gtm`, `./exposures/ga4`, `./exposures/segment`,
+  `./exposures/statsig`, `./exposures/amplitude`, `./exposures/heap`, `./exposures/adobe`):
+  once a visitor and variant, only exposures Plovent counts, and before a yes where consent
+  is asked held in memory until the yes (`consent: "any"` to hear them at once). `load`
+  imports the destinations at the first exposure. About 1.1 KB gzipped, each recipe about
+  0.3 KB; nothing in the client or the flags.
 - **Experiment arms on every event and recording** (a Plovent deployment from 2026-11-14 on):
   `$feature_variants`, each flag an experiment split the visitor in at its variant's key (a
   slot's object value too; no holdout, rollout miss or plain flag), on every event and every

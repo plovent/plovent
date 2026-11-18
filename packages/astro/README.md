@@ -13,6 +13,10 @@ they are turned off (`capture.errors`, `capture.flags`, `capture.replay`,
 middleware (below). Replay's recorder loads only once a session is recorded,
 and what does autocapture's, heatmaps' and dead clicks' work only once the
 project turns each on; what each weighs is in the Vite plugin's README.
+`capture.exposures` names a module of the site's whose destinations
+(`@plovent/browser/exposures`' recipes for GA4, Tag Manager, Segment and the
+rest, or the site's own hook) hear each experiment's variant the visitor is
+shown, `<Exposure>`'s too, as the Vite plugin's README says.
 
 ```bash
 pnpm astro add @plovent/astro

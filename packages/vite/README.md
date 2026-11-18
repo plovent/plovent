@@ -118,6 +118,24 @@ Other options:
   does the work only then.
 - `capture.consent`: `"auto"` (the default), `"required"`, `"none"`, `false`,
   or `{ ask, banner }`. See [Consent and privacy](#consent-and-privacy).
+- `capture.exposures`: a module of the site's (`"/src/exposures.ts"`, from
+  the project's root) whose default export is the destinations each
+  experiment's variant is handed to: `@plovent/browser/exposures`' recipes
+  (`ga4()`, `gtm()`, `segment()`, `statsig()`, `amplitude()`, `heap()`,
+  `adobe()`) or the site's own `onExposure` hook. The client installs
+  `exposures` and imports the module at the visitor's first exposure, a
+  variant `<Experiment>` or a slot rendered on the server as well as one
+  read in the browser, so a page shown none loads none of it; each tool
+  hears an experiment's variant once a visitor, and where consent is
+  asked, only after the yes. None by default.
+
+  ```ts
+  // src/exposures.ts
+  import { ga4 } from "@plovent/browser/exposures/ga4";
+  import { segment } from "@plovent/browser/exposures/segment";
+
+  export default [ga4(), segment()];
+  ```
 - `server: false`: give the site's server nothing (`virtual:plovent/server`
   is then null, and the middleware does nothing). `server.bootstrap`:
   `false`, or `{ timeoutMs, flagKeys, cache, firstVisit, variantCache }`

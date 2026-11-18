@@ -126,6 +126,7 @@ and every event after it, for as long as it hung.
 | `@plovent/browser/cookie`    | `identityCookie()`: the visitor and session in a first-party cookie, for the site's server; `readIdentityCookie()` |
 | `@plovent/browser/consent`   | `<plovent-consent>`, the consent banner: `mountConsent()`, `openConsent()`. The client's `consentBanner()` loads it only where it is needed |
 | `@plovent/browser/privacy`   | The deployment's privacy notice: `fetchPrivacyNotice()`, and `noticeHtml()` to render it into a page; safe on a server |
+| `@plovent/browser/exposures` | `exposures()`: each experiment's variant the visitor is shown, a server-rendered page's too, handed to the site's own `onExposure` hook and other tools once a visitor and variant, held until consent permits; each tool's recipe its own entry, `./exposures/gtm`, `./exposures/ga4`, `./exposures/segment`, `./exposures/statsig`, `./exposures/amplitude`, `./exposures/heap`, `./exposures/adobe` |
 | `@plovent/browser/on-demand` | `sessionReplay()`, its entry loaded only where the project's remote config records sessions or the page asks it to record: for a page that installs replay whatever its project uses |
 | `@plovent/browser/beacon`    | `pageviewBeacon()`: a page's views, and the site's own events (`capture()`, a click's `data-plovent-event`), and nothing else, reported to the site's own server (`@plovent/worker`'s `pageviews`) or, with the project's `token`, to the deployment (`/posthog/v`, a domain's `/_p/v`), in under a kilobyte |
 | `@plovent/browser/page-view` | `pageViewProperties()`: a page view's properties from the page's request, named as the web context names them, for a server that records page views itself (`@plovent/worker`'s `pageviews`); `readBeacon()`, a beacon's body read, and `oneSite()`; safe on a server |
@@ -423,6 +424,78 @@ out, and `/flags` is asked behind it, its answer laid over both. And a
 visitor in groups, which a server that knows them by their cookie does not
 know: their page starts with the bootstrap, and `/flags` is asked behind it
 with the groups.
+
+## Experiment exposures to other tools
+
+A site that reads its analytics elsewhere as well (Google Analytics, Segment,
+Amplitude) can hand each experiment's variant the visitor is shown to those
+tools, so their own reports break down by it:
+
+```ts
+import { createPostHog } from "@plovent/browser";
+import { flags } from "@plovent/browser/flags";
+import { exposures } from "@plovent/browser/exposures";
+import { ga4 } from "@plovent/browser/exposures/ga4";
+import { segment } from "@plovent/browser/exposures/segment";
+
+const posthog = await createPostHog({
+  apiHost,
+  projectToken,
+  extensions: [
+    flags(),
+    exposures({
+      // The site's own hook: (experiment, variant, exposure).
+      onExposure: (experiment, variant) => console.log(experiment, variant),
+      destinations: [ga4(), segment()],
+    }),
+  ],
+});
+```
+
+- **What is an exposure:** what Plovent counts as one, a `$feature_flag_called`
+  naming the variant an experiment split the visitor into
+  (`$feature_flag_variant`, its reason `experiment_split`). A bot, a cookieless
+  visitor or the global holdout shown the control, a cut arm's control, a
+  holdout, a rollout's miss, a preview and a plain flag are none. It is heard
+  from the client's own events, so a variant read in the browser and one the
+  page's server rendered (`@plovent/vite`'s `<Experiment>` and slots, Astro's
+  `<Exposure>`, which report it through `reportShown`) are heard alike.
+- **Once a visitor and variant:** each destination hears each experiment's
+  variant once, kept with the client's state (`$exposures_forwarded`), and
+  again only for another person (one identified as someone else, or after
+  `reset()`). An anonymous visitor identified is the same visitor.
+- **Consent:** a destination hears an exposure only once the client keeps
+  the visitor (`consent: "granted"`, the default). One counted cookieless,
+  before a yes where consent is asked, is held in memory, never on the
+  device, and handed over at the yes; a no, or the page going away first,
+  drops it. `consent: "any"` hears it at once, for a destination that keeps
+  nothing of the visitor or asks for consent itself (Tag Manager with
+  Google's consent mode). A visitor who said no is captured not at all, so
+  nothing of them is heard.
+- **Lazy:** `exposures({ load: () => import("./exposures.ts") })` imports
+  the destinations at the first exposure, so a page shown none loads none
+  of them. `@plovent/vite` and `@plovent/astro` install it so from a module
+  the site names (`capture.exposures`).
+
+| Recipe | What the tool is handed |
+| ------ | ----------------------- |
+| `gtm()` | `dataLayer.push({ event: "experiment_viewed", experiment_id, variant_id, exp_variant_string })`, for a tag the site configures |
+| `ga4()` | `gtag("event", "experience_impression", { exp_variant_string: "PLOVENT-<flag>-<variant>" })`, as Google's guide for testing partners has it; through the data layer as gtag's own snippet queues it where the page has no `gtag` yet |
+| `segment()` | `analytics.track("Experiment Viewed", { experiment_id, experiment_name, variation_id, variation_name })`, Segment's A/B testing spec |
+| `statsig()` | `Statsig.instance().logEvent({ eventName: "experiment_viewed", value: <flag>, metadata })`: Statsig has no event for another tool's exposures |
+| `amplitude()` | `amplitude.track("$exposure", { flag_key, variant, experiment_key })`, as Amplitude Experiment counts one: it sets `[Experiment] <flag>` on the user |
+| `heap()` | `heap.track("Experiment Viewed", …)`, Segment's names |
+| `adobe()` | `adobeDataLayer.push({ event: "experiment-viewed", experiment: { id, variant, ploventId } })`, for a rule in Adobe's Tags |
+
+`experiment_id` is Plovent's id of the experiment where the flag's record
+names one, else its flag; a variant is named by its key. Each recipe takes
+the tool's instance (`segment({ analytics })`, `amplitude({ client })`, …)
+or reads the page's global, waiting up to ten seconds for the tool's script
+to make it; `name` and `consent` too. The entry adds about 1.1 KB gzipped
+to a page that installs it, each recipe about 0.3 KB; the client and the
+flags carry none of it. Server-side, the deployment's Segment, Amplitude and
+Mixpanel exposure destinations forward the same exposures from the events
+stored (API.md, "Exposure forwarding").
 
 ## Autocapture
 
