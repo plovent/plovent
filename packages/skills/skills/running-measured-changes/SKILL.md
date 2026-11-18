@@ -265,9 +265,8 @@ launched once a person has seen it.
 3. **Poll, then read the checks**, as [reading a variant's
    checks](references/slot-checks.md) says: never launch, or say it passed,
    while `checks.status` is `pending`, nor after a `fail` or a `render` warning.
-4. **Show it.** Give the person `preview_url`, the variant on the real
-   page, logging no exposure. Several variants? You may [triage
-   them](references/variant-triage.md) first: advisory, never a winner.
+4. **Show it.** Give the person `preview_url`, the real page, no exposure.
+   Several? [Triage them](references/variant-triage.md): advisory, no winner.
 5. **Launch.** `update_experiment` with `action: "launch"` on the draft. Your launch of variants
    you generated waits for a person where the project says (it does by
    default): you are answered 202 with a change request carrying the
