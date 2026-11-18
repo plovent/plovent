@@ -10,7 +10,8 @@
  * Two halves, by where each is learned:
  * - **The page**, from its URL and referrer, as the page's browser sees them
  *   or the site's server serves them: the UTM tags, the kind of ad click id,
- *   the referrer's host and class, the path, and whether the visitor is
+ *   the ad's own ids from Plovent's tracking suffix (`plv_*`), the
+ *   referrer's host and class, the path, and whether the visitor is
  *   returning.
  * - **The visitor's own request**: Cloudflare's location of it (country,
  *   region, whether in the EU), and its headers (language, device), and
@@ -107,6 +108,30 @@ export const DEVICES = ["mobile", "tablet", "desktop", "console", "wearable"] as
 /** The UTM tags, each `$request.<tag>`. */
 const UTM_TAGS = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"] as const;
 
+/**
+ * The ad's own ids a landing page's URL carries in Plovent's tracking
+ * suffix (the internal plan's F5, `ad_tracking_suffix`), each
+ * `$request.<name>` from its `plv_` query parameter: Google Search's
+ * `plv_ag={adgroupid}&plv_c={campaignid}`, Performance Max's
+ * `plv_asg={assetgroupid}&plv_c={campaignid}`, Meta's
+ * `plv_ad={{ad.id}}&plv_as={{adset.id}}&plv_c={{campaign.id}}`, OpenAI's
+ * `plv_ad={ad_id}&plv_c={campaign_id}`. What a router reads (`routers.ts`).
+ */
+export const AD_PARAMETERS: Readonly<Record<string, string>> = Object.freeze({
+	ad_group: "plv_ag",
+	campaign: "plv_c",
+	asset_group: "plv_asg",
+	ad: "plv_ad",
+	ad_set: "plv_as",
+});
+
+/**
+ * An ad's id as a suffix gives one: letters, digits, `_`, `-`, `.` and
+ * `:`, up to 128. A template the ad platform left unexpanded (`{adgroupid}`,
+ * `{{ad.id}}`) and anything else is none.
+ */
+const AD_ID = /^[A-Za-z0-9_.:-]{1,128}$/u;
+
 /** One request property: what its value is, and where it is learned. */
 export interface RequestPropertySpec {
 	/** `page`: from the page's URL and referrer; `request`: from the visitor's own request. */
@@ -124,6 +149,11 @@ export const REQUEST_PROPERTIES: Readonly<Record<string, RequestPropertySpec>> =
 	utm_term: { from: "page", type: "text" },
 	utm_content: { from: "page", type: "text" },
 	click_id_kind: { from: "page", type: "text", values: CLICK_ID_KINDS },
+	ad_group: { from: "page", type: "text" },
+	campaign: { from: "page", type: "text" },
+	asset_group: { from: "page", type: "text" },
+	ad: { from: "page", type: "text" },
+	ad_set: { from: "page", type: "text" },
 	referrer_host: { from: "page", type: "text" },
 	referrer_class: { from: "page", type: "text", values: REFERRER_CLASSES },
 	path: { from: "page", type: "text" },
@@ -343,20 +373,27 @@ function pageProperties(page: PageFacts): Record<string, string | boolean> {
 		}
 		const kind = CLICK_ID_KINDS.find((name) => param(name) !== null);
 		if (kind) found.click_id_kind = kind;
+		for (const [name, parameter] of Object.entries(AD_PARAMETERS)) {
+			const value = param(parameter);
+			if (value !== null && AD_ID.test(value)) found[name] = value;
+		}
 	}
 	const referrer = typeof page.referrer === "string" ? hostOf(page.referrer) : null;
 	if (referrer !== null) found.referrer_host = referrer;
 	// The class needs the page, or there is nothing to say where it was reached from.
 	if (url) {
 		const kind = found.click_id_kind as string | undefined;
+		// Plovent's own suffix rides only on an ad's click: paid, whatever else the URL says.
+		const advertised = Object.keys(AD_PARAMETERS).some((name) => found[name] !== undefined);
 		const tagged =
 			found.utm_source !== undefined ||
 			found.utm_medium !== undefined ||
 			found.utm_campaign !== undefined ||
 			kind !== undefined ||
+			advertised ||
 			param("gad_source") !== null;
 		found.referrer_class =
-			kind !== undefined && PAID_CLICK_IDS.has(kind)
+			advertised || (kind !== undefined && PAID_CLICK_IDS.has(kind))
 				? "paid"
 				: referrer !== null && !tagged && oneSite(referrer, url.hostname.toLowerCase())
 					? "internal"

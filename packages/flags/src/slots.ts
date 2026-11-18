@@ -560,6 +560,12 @@ export interface LiveSlotVariant {
 	status: "running" | "paused" | "draft";
 	variant: string;
 	value: FlagValue;
+	/**
+	 * A router's (API.md §5.62): one of the slot experiment's variants it
+	 * routes an audience to, live while it is not ended. Never the slot's own
+	 * experiment.
+	 */
+	router?: true;
 }
 
 /** Why a variant cannot render with a catalogue's slot. */
@@ -595,6 +601,30 @@ export function liveSlotVariants(
 		const flag =
 			experiment.feature_flag_id === null ? undefined : byId.get(experiment.feature_flag_id);
 		if (!flag) continue;
+		if (experiment.type === "router") {
+			// A router's routed variants, each once, across its routes: live while it is not ended.
+			const slot = experiment.router?.slot ?? null;
+			if (slot === null) continue;
+			const seen = new Set<string>();
+			for (const rule of flag.filters.rules) {
+				if (rule.rule_type !== "experiment" || rule.metadata?.router !== true) continue;
+				const status = !isRunning(experiment) ? "draft" : rule.paused ? "paused" : "running";
+				for (const variant of rule.variants) {
+					if (variant.key === "control" || seen.has(variant.key)) continue;
+					seen.add(variant.key);
+					live.push({
+						slot,
+						flag: flag.key,
+						experiment_id: experiment.id,
+						status,
+						variant: variant.key,
+						value: variant.value,
+						router: true,
+					});
+				}
+			}
+			continue;
+		}
 		const rule = flag.filters.rules.find(
 			(one): one is ExperimentRule =>
 				one.rule_type === "experiment" &&

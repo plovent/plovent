@@ -132,6 +132,10 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/stale_flags` | `feature_flag:read` | Flags giving one answer, unchanged for 30 days, with how often the latest build reads each; those held back apart (§5.54) **[built]** |
 | | `GET`, `POST /v0/global_holdout` | `experiment:read`; `experiment:write` and full access to change | The project's global holdout: a share of people held from every experiment and every ship of a 90-day round, as many measured beside them; made, resized, rotated or turned off by a person (§5.55) **[built]** |
 | | `GET /v0/global_holdout/lift`, `/suggest` | `experiment:read` and `query:read` | A round's cumulative lift on the project's conversion and revenue metrics, its stated power and ledger; a size suggested from traffic (§5.55) **[built]** |
+| | `GET /v0/routers`, `POST /v0/routers` | `experiment:read`; `experiment:write` to make one | Routers: experiments of `type: "router"` that show each audience a request names (`$request.*`) its own variant, deciding before any experiment, against a holdout of their own; launched, paused, widened and ended at `/v0/experiments/{id}/…` (§5.62) **[built]** |
+| | `GET /v0/routers/{id}`, `PATCH /v0/routers/{id}` | `experiment:read`; `experiment:write` to change one | A router; its routes (every one, in order, each keeping its rule by its key), targets, name or metrics (§5.62) **[built]** |
+| | `POST /v0/routers/{id}/simulate` | `experiment:read` | What a router makes of a described landing request: the routes that hold, the one that decides, its shares, `url_expanded`, a visitor's own answer (§5.62) **[built]** |
+| | `GET /v0/routers/{id}/results` | `experiment:read` and `query:read` | A router's lift: its routed variants pooled against its holdout, and each route by its rule, `directional` under the power its minimum detectable effect needs (§5.62) **[built]** |
 | | `GET /v0/code_references` | `feature_flag:read` | Where each site's latest production build reads each flag, and flags none reads since (`extinct`); one by `?flag=` (§5.54) **[built]** |
 | | `POST /v0/code_references` | `release:write` | A build's code-reference manifest, as `@plovent/vite` sends it with each build; a production build's kept, the last 20 (§5.54) **[built]** |
 | Guardrails | `GET`, `POST /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:read`, `experiment:read`; their writes to set | What guards a widening or an experiment's whole run, its watch, its rollback and the variants it cut: checked as it widens or runs, a breach put back or its variant cut as `system`, a cut variant restored by a person (§5.45) **[built]** |
@@ -4740,6 +4744,8 @@ Both kinds take:
 | --- | --- | --- |
 | `flag` | The experiment's flag, by its key | required |
 | `experiment_id` | Which of the flag's experiment rules, where it has more than one: a flag call naming another (`$feature_flag_experiment_id`) is that one's exposure, not this one's | its only one |
+| `rule_ids` | Plovent's (§5.62): only flag calls one of these rules decided (`$feature_flag_rule_id`) are exposures: a router's route's own | every rule's |
+| `merged` | Plovent's (§5.62): variants read as one arm, `{"routed": ["a", "b"]}`, the arm one of `variants`: an exposure to `a` or `b` is one to `routed`, a router's routed variants pooled against its holdout's `control`; one exposed to both is `routed` alone, never `$multiple` | none |
 | `variants` | The variant keys, in order: what a flag call's variant key names, or, without one, its `$feature_flag_response` reports | the rule's |
 | `weights` | Each variant's share of the split, in `variants`' order, adding up to 100: what the sample-ratio check expects, for a flag whose split this deployment cannot read | the rule's, where its variants are these; else even |
 | `external` | The flag is another service's, Cloudflare Flagship's say: this deployment's flag of the same key, if it keeps one, is not read. Needs `variants` | `false` |
@@ -15869,6 +15875,157 @@ server's conversion is the customer's record, matched only to a visitor the
 site kept or identified); a click id (`gclid`, `fbclid`) as an identity; a
 per-project limit on conversions apart from its daily quota.
 
+### 5.62 Routers: a variant for each audience, against a holdout **[built]**
+
+The internal plan's A2, its routers: what F5's ad-to-page routing
+runs on. A **router** shows each audience a request names its own variant:
+a Google ad group its own hero, a campaign its own headline, a country its
+own offer. It reads the request alone (`$request.*`, FLAGS.md §3), so it
+decides on the landing request, before anyone is stored.
+
+**The ad's own ids.** Plovent's tracking suffix (F5's `ad_tracking_suffix`)
+puts the ad's ids in the landing URL, and the page's request properties
+read them, each from its `plv_` query parameter, as the page's other
+properties are read (from `page`, any caller's; the browser library keeps
+`plv_*` values as they are): `$request.ad_group` (`plv_ag`, Google
+Search's `{adgroupid}`), `$request.campaign` (`plv_c`),
+`$request.asset_group` (`plv_asg`, Performance Max's `{assetgroupid}`, as
+it has no ad group), `$request.ad` (`plv_ad`, Meta's `{{ad.id}}` and
+OpenAI's `{ad_id}`) and `$request.ad_set` (`plv_as`, Meta's
+`{{adset.id}}`). An id is letters, digits, `_`, `-`, `.` and `:`, up to
+128; a template the platform left unexpanded (`{adgroupid}`) is none. A
+visit carrying any is `referrer_class` `paid`.
+
+**The model.** A router is an experiment of `type: "router"` (one id
+sequence with experiments, so its results, metrics, cookieless treatment,
+activity record and agent policy are an experiment's), over a flag of its
+own whose rules are its **routes**, in order, the first whose conditions
+hold deciding:
+
+- each route is an `experiment` rule carrying the router's experiment id
+  and `metadata` `{router: true, route, slot?, targets?}`, its targeting
+  `$request.*` conditions alone (at least one; a person's property, a
+  cohort or another flag is refused), its variants the route's: one, or a
+  split among a few (an experiment inside the routed audience), each a
+  share of the routed to 100, and the control at a weight of none;
+- **a slot's router** routes to the slot experiment's live variants by key,
+  their values copied (`POST /v0/routers` refuses a key the slot has no
+  live variant of, 400, and a slot with no experiment not ended, 409), so
+  the build's prerendered fragments serve them and their checks were its
+  launch's; the control is `{slot}`, the code's own `Default`. Its routed
+  variants are live while it is not ended (`GET /v0/slots/{key}` lists
+  them, `router: true`), never the slot's experiment: one router a slot not
+  ended, 409, and a slot experiment may be made beside it;
+- a router without a slot routes to keys a site's code branches on, each
+  worth its key, the control `control`.
+
+**Routers decide first.** Evaluation (`/flags` and a site's Worker alike)
+evaluates every router before any other flag, and a flag asked for alone
+brings the routers of its slot. Where a route holds for the visitor and
+decides (its routed variant, its holdout's control, or the control shown
+a bot, a cookieless visitor or the global holdout), the slot is the
+router's: the slot's experiment shows that visitor its control, unsplit and
+uncounted (reason `routed`), and splits only those no route holds for. So
+the router picks the audience; an experiment among a route's own variants
+is that route's split. A paused or draft router decides nothing, and a
+route whose rollout misses goes on to the next. Where the page shows a
+slot, the router's decision is the one shown: `@plovent/worker` swaps the
+router's variant first (`slotSwaps`), and `@plovent/vite`'s `resolveSlot`
+reads a router's record first and a `routed` one last.
+
+**Its holdout** is an experiment holdout (§5.39's, PostHog's) every route's
+rule names: `POST /v0/routers` makes one of its own, `holdout_percentage`
+(1 to 50, 10 unless said), or shares one named by `holdout_id` with other
+routers. Its seed is the project's for that holdout, so a visitor is held
+out of every route of it whichever they match, on every visit, by their
+distinct id; drawn of whom a route's rollout enrols, before the routed
+split. Every router keeps one: none is refused. The held are shown the
+control and **counted**: their flag calls carry reason `router` like the
+routed ones' (`$feature_flag_reason_code`, with `$feature_flag_variant`
+`control` and the route's `$feature_flag_rule_id`), so the router's lift is
+its routed variants against its holdout. The global holdout's people and
+bots are shown the control and counted in neither (`global_holdout`,
+`bot_control`), as for any experiment; a cookieless visitor is held in the
+control unless the router's `cookieless` is `visit_days` (§5.46).
+
+**Reasons.** `router` (`Routed to variant brand_hero by rule 2`, or `Rule 2
+holds this visitor in the router's holdout`, its `holdout_id`): an
+exposure. `routed` (`Rule 1 shows its control: a router decides its
+slot`): none. `url_expanded`: none (below).
+
+**Tagged off its pages: `url_expanded`.** A router's **targets** are where
+a request tagged by an ad is expected to land: the deployed catalogue's
+routes that render its slot, unless `targets` names others (catalogue
+route ids, `/landing`, `/offers/$id`; up to 20; a slot on `*`, or none
+named, gives none). A request carrying any of the ad ids on a path none of
+its targets matches (Google's final URL expansion, which AI Max turns on by
+default and which may replace the final URL, or a mistyped one) decides no
+route: the router's answer is the default, reason `url_expanded`. Plovent's
+browser library reports such a record once a visitor, flag and day as the
+router's flag call, whichever answer brought it (a page's bootstrap or
+`/flags`), so F5's match report counts each ad group's landings off its
+pages from `$feature_flag_called` and the landing URL's `plv_*`; no result
+counts it.
+
+**The cache key.** A page's key at the Worker is its variants' vector and
+its view's digest (A1): a router decided for the visitor is in the vector
+at its variant, its holdout's `control` too, and in the view (`router:
+true`), never what was read of the request. Two campaigns routed to one
+variant are one page; a router no route decided for is out of both, its
+slot the experiment's.
+
+**Landing context and consent.** Nothing of the request is kept by a
+router: its properties are worked out for the landing request and gone.
+UTM tags and the ad's ids reach a person only as the events captured on
+the page carry them (their URL, posthog-js's campaign properties), under
+the visitor's consent (§5.46): kept on a person once they said yes or need
+not be asked, and before a yes a cookieless visit's, linked to no one;
+never through the router. An id-less session cookie to carry the landing context to the
+session's later pages before consent is **not** set: whether one is allowed
+in strict countries needs a legal check (the plan's open question 16), so
+until then a later page of the session reads its own request, its referrer
+the site's own, `referrer_class` `internal`, with no ad id; a route on
+`$request.ad_group` decides the landing page alone. A router whose slot is
+on later pages decides them by what their own request says.
+
+| Route | Needs | What it does |
+| --- | --- | --- |
+| `POST /v0/routers` | `experiment:write` | `{name, routes, slot?, targets?, holdout_percentage? \| holdout_id?, rollout_percentage?, cookieless?, metrics?, metrics_secondary?, feature_flag_key?, launch?}`, each route `{key, name?, conditions, variant \| variants}`: a draft unless `launch`, its flag `router-<name>` unless said, 201; its holdout made beside it, and gone with it where it is refused |
+| `GET /v0/routers`, `GET /v0/routers/{id}` | `experiment:read` | Its routes (each with its `rule_id`), slot, targets, holdout, rollout, status |
+| `PATCH /v0/routers/{id}` | `experiment:write` | `{routes?, targets?, name?, description?, metrics?, metrics_secondary?, version?}`: every route, in order, a route keeping its rule (its id, seed and results) by its key |
+| `POST /v0/routers/{id}/simulate` | `experiment:read` | `{request: {page?, referrer?, returning?, country?, region?, accept_language?, user_agent?, bot?, properties?}, distinct_id?}`: the request properties it gives, each route's `matches`, the deciding `route`, its `shares` (`not_enrolled`, `holdout`, each variant, in percent), `url_expanded`, and a visitor's own `reason` and `variant` |
+| `GET /v0/routers/{id}/results` | `experiment:read`, `query:read` | `?metric=&to=`: below |
+
+A router is launched, paused, resumed, widened (`…/rollout`, every route's
+share) and ended at `/v0/experiments/{id}/…`, every route at once; it ships
+nothing (400: each audience has its own variant) and its variants are not
+cut. **Agents:** a router is a flag write held to the same limits: made at
+the ladder's first rung unless it says, launched and widened a rung at a
+time under the ceiling; a launched router's routes, targets and holdout are
+full access's to change (`agent_narrow_only`), as an experiment's split is.
+
+**Its lift.** `GET /v0/routers/{id}/results` asks one metric (the first
+primary unless `metric` names one) as `experiment` questions (§5.18): once
+of every route **pooled**, its routed variants one arm (`merged`,
+`routed`) against the holdout's `control`, split `[holdout, 100 −
+holdout]`; and once of **each route**, its own exposures alone
+(`rule_ids`, by `$feature_flag_rule_id`), its variants against the
+control. A route's comparison is `directional: true` where any variant's
+interval is missing or too wide to tell the router's minimum detectable
+effect (`running_time_calculation`'s, 30% unless set) at 80% power
+(`detectable`, its half-width as standard errors times 1.96 + 0.84, in
+percent): read it as a direction, not a verdict. The MCP server's
+`routers` tool makes, changes and simulates one (`action` `create`,
+`update`, `simulate`); `saved_experiment_results`' `view: "routes"` reads
+its lift.
+
+**Open.** Small ad groups are read alone, not clustered (F5's clustering is
+open); target routes are copied when the router is written, so a catalogue
+that moves its slot needs the router written again; a site under a base
+path (`/docs`) names its targets with it; the browser's exposure hooks
+(§5.60) forward a router's exposures to no other tool yet; an id-less
+session context cookie waits on a legal check.
+
 ### 5.63 Conversions to ad platforms **[built: Meta, Google Ads, OpenAI, Microsoft Advertising]**
 
 The internal plan's F7. A conversion the site captured, or a server
@@ -17590,6 +17747,7 @@ the extension.
 | `revert_change` | `POST /v0/activity/{id}/revert` | `feature_flag:write` or `experiment:write`, as what it changes needs; `cohort:write`, `event_definition:write` or `property_definition:write` for a cohort's or a definition's |
 | `graduation` | `GET`, `POST /v0/flags/{key}/graduation`, `GET /v0/stale_flags` | `feature_flag:write` |
 | `global_holdout` | `GET`, `POST /v0/global_holdout`; `GET /v0/global_holdout/lift`, `/suggest` (`action` `status`, `set`, `lift`, `suggest`) | `experiment:read`; `set` full access, refused a limited credential |
+| `routers` | `POST /v0/routers`, `PATCH /v0/routers/{id}`, `POST /v0/routers/{id}/simulate` (`action` `create`, `update`, `simulate`); its lift is `saved_experiment_results`' `view: "routes"`, `GET /v0/routers/{id}/results`, and its life `update_experiment`'s | `experiment:write`; held to the agent policy as an experiment |
 | `notebooks` | `GET /v0/notebooks`; with `short_id`, `/{short_id}` (was `notebook`) | `notebook:read` |
 | `recording_playlists` | `GET /v0/session_recording_playlists`; with `short_id`, `/{short_id}` (was `recording_playlist`) | `session_recording_playlist:read` |
 | `playlist_recordings` | `GET /v0/session_recording_playlists/{short_id}/recordings` | `session_recording:read` |

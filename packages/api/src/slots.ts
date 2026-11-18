@@ -216,7 +216,10 @@ export async function slotVariants(
  */
 export async function checkSlotFree(store: FlagStore, slot: string): Promise<void> {
 	const [listed, { flags }] = await Promise.all([store.experiments({ op: "list" }), store.list()]);
-	const taken = liveSlotVariants(listed.experiments, flags).find((one) => one.slot === slot);
+	// A router routing the slot's variants is no experiment of it: it routes what one makes (§5.62).
+	const taken = liveSlotVariants(listed.experiments, flags).find(
+		(one) => one.slot === slot && one.router !== true,
+	);
 	if (taken) {
 		throw conflict(
 			`The slot \`${slot}\` already has an experiment not ended (${taken.experiment_id}, on the flag \`${taken.flag}\`): end it, or change its variants, first.`,

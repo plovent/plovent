@@ -263,7 +263,19 @@ function slotFlags(source: PloventSource | null | undefined, key: string): strin
 			const value = record?.value;
 			return isObject(value) && value.slot === key && fromExperiment(source, record);
 		})
-		.sort();
+		.sort((a, b) => routedRank(source, a) - routedRank(source, b) || (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/**
+ * Which of a slot's flags shows it (API.md §5.62): a router that decided
+ * first, a view's (`router`) or a snapshot's record of its route (`router`);
+ * then any other; a slot experiment's control given where a router decides
+ * (`routed`) last.
+ */
+function routedRank(source: PloventSource, flag: string): number {
+	if (isView(source)) return source.experiments[flag]?.router === true ? 0 : 1;
+	const code = recordOf(source, flag)?.reason?.code;
+	return code === "router" ? 0 : code === "routed" ? 2 : 1;
 }
 
 /**
@@ -301,10 +313,12 @@ export function resolveSlot<P extends object>(
 	const flag = flags[0];
 	const slot = definition.key;
 	if (flag === undefined) return { slot, props, state: "none", exposed: false };
-	if (flags.length > 1 && !warned.has(definition.key)) {
+	// A router and the slot's experiment, the router's decision first, are one decision, not two.
+	const contending = flags.filter((one) => routedRank(source as PloventSource, one) === 1);
+	if (contending.length > 1 && !warned.has(definition.key)) {
 		warned.add(definition.key);
 		console.warn(
-			`Plovent: the flags ${flags.join(", ")} are each an experiment on slot ${definition.key}; ${flag} is shown`,
+			`Plovent: the flags ${contending.join(", ")} are each an experiment on slot ${definition.key}; ${flag} is shown`,
 		);
 	}
 	const record = recordOf(source, flag);

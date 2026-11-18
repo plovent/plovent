@@ -68,6 +68,9 @@ The first release.
   `./page-view`, for the server that records its views.
 - **Replay on demand** (`./on-demand`, `sessionReplay`): its entry loaded only where the
   project records sessions, about 1 KB at page load in its place.
+- **A router's tagged visit landed off its pages** (API.md §5.62): a flag record whose reason is
+  `url_expanded` is reported once a visitor, flag and day as its `$feature_flag_called`, whichever
+  answer brought it, for the router's match report; no result counts it.
 - **Experiment exposures to the site's other tools** (`./exposures`, `exposures()`): each
   experiment's variant the visitor is shown, read in the browser or rendered by the page's
   server, handed to the site's own `onExposure(experiment, variant, exposure)` hook and to opt-in

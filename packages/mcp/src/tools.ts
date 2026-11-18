@@ -957,14 +957,25 @@ const WRITTEN_FILTERS = {
 /** The experiment question and its exposures', each also asked by a saved experiment's id alone. */
 const EXPERIMENT_RESULTS = bySavedExperiment("Experiment", "experiment");
 const EXPERIMENT_EXPOSURES = bySavedExperiment("ExperimentExposures", "experiment_exposures");
-// A bandit's versions are the saved experiment's own, read by its id: no tool argument (§5.59).
+// A bandit's versions are the saved experiment's own, read by its id: no tool argument (§5.59);
+// nor a router's routes and pooled arm, which `saved_experiment_results`' `routes` asks (§5.62).
 const {
-	properties: { bandit_epochs: _resultsEpochs, ...resultsArgs },
+	properties: {
+		bandit_epochs: _resultsEpochs,
+		rule_ids: _resultsRules,
+		merged: _resultsMerged,
+		...resultsArgs
+	},
 	$defs: resultsDefs,
 	required: resultsNeed,
 } = EXPERIMENT_RESULTS.inputSchema as Json & { properties: Json; required?: string[] };
 const {
-	properties: { bandit_epochs: _exposuresEpochs, ...exposuresArgs },
+	properties: {
+		bandit_epochs: _exposuresEpochs,
+		rule_ids: _exposuresRules,
+		merged: _exposuresMerged,
+		...exposuresArgs
+	},
 	$defs: exposuresDefs,
 } = EXPERIMENT_EXPOSURES.inputSchema as Json & {
 	properties: Json;
@@ -1429,7 +1440,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		name: "saved_experiment_results",
 		title: "A saved experiment's results",
 		description:
-			"A saved experiment's results now: each of its metrics asked as the `experiment` tool asks it, from its flag's split as launched, its start, and its settings — from the cache unless `refresh` — each failing alone with its error in place. `metric` asks one, by uuid; `exposures` adds who saw which variant. Its `verdict` says what to do: `ship` a variant that wins, `keep_control` (where a guardrail is `harmed`, pause it or ask a person, as it says), `keep_running` with the days left, or `inconclusive` and why — final past its `max_duration_days`. Act on the verdict, not on a significance read early. `view: \"daily\"`: one `metric` day by day from its start, as of each day's end, from the sums kept then (a day not yet computed is `null`).",
+			"A saved experiment's results now: each of its metrics asked as the `experiment` tool asks it, from its flag's split as launched, its start, and its settings — from the cache unless `refresh` — each failing alone with its error in place. `metric` asks one, by uuid; `exposures` adds who saw which variant. Its `verdict` says what to do: `ship` a variant that wins, `keep_control` (where a guardrail is `harmed`, pause it or ask a person, as it says), `keep_running` with the days left, or `inconclusive` and why — final past its `max_duration_days`. Act on the verdict, not on a significance read early. `view: \"daily\"`: one `metric` day by day from its start, as of each day's end, from the sums kept then (a day not yet computed is `null`). `view: \"routes\"`, a router's: its routed variants pooled against its holdout, and each route by its rule, `directional` where too small to tell its minimum detectable effect.",
 		scopes: ["experiment:read"],
 		alsoScopes: ["query:read"],
 		feature: ["flags", "query"],
@@ -1451,6 +1462,22 @@ const TOOLS_ALL: readonly Tool[] = [
 					const id = idOf(args);
 					return id
 						? { method: "GET", path: `/v0/experiments/${id}/results`, query: query(rest) }
+						: { refused: NAME_EXPERIMENT };
+				},
+			},
+			routes: {
+				properties: {
+					metric: { type: "string", description: "A metric's uuid: its first primary unless said" },
+				},
+				outputSchema: answer("RouterResults"),
+				request: (args) => {
+					const id = idOf(args);
+					return id
+						? {
+								method: "GET",
+								path: `/v0/routers/${id}/results`,
+								query: typeof args.metric === "string" ? [["metric", args.metric]] : [],
+							}
 						: { refused: NAME_EXPERIMENT };
 				},
 			},
@@ -4150,6 +4177,61 @@ const FLAG_TOOLS: readonly Tool[] = [
 				required: ["variant_key"],
 				outputSchema: answer("SavedExperiment"),
 				request: (args) => experimentWrite(args, "/ship_variant"),
+			},
+		},
+	}),
+	folded({
+		name: "routers",
+		title: "Route each audience to its own variant",
+		description: `A router (§5.62) shows each audience a request names its own variant, before any experiment: routes in order, the first whose \`$request.*\` conditions hold deciding (the ad's \`plv_*\` suffix gives \`ad_group\`, \`campaign\`, \`asset_group\`, \`ad\`, \`ad_set\`; also UTM tags, referrer, country, device), against a holdout (10% unless said) shown the control. \`create\` a draft (a \`slot\`'s routes pick its live variants); \`update\` its routes (every one, in order) or targets; \`simulate\` a landing request. It is an experiment: launch, pause, widen and end it with \`update_experiment\`; its lift is \`saved_experiment_results\` \`view: "routes"\`. ${POLICY_BRIEF}`,
+		scopes: ["experiment:write"],
+		feature: ["flags", "agent_writes"],
+		writes: true,
+		destructive: false,
+		idempotent: false,
+		by: "action",
+		shared: { ...NOTE },
+		operations: {
+			create: {
+				properties: (() => {
+					const { launch: _launch, ...rest } = standalone(COMPONENTS.RouterRequest)
+						.properties as Json;
+					return rest;
+				})(),
+				required: ["name", "routes"],
+				outputSchema: answer("Router"),
+				request: ({ action: _action, ...args }) =>
+					posting("/v0/routers", withoutNote(args), args, ""),
+			},
+			update: {
+				properties: { id: { type: "integer", minimum: 1, description: "The router's id" } },
+				required: ["id"],
+				outputSchema: answer("Router"),
+				request: ({ action: _action, ...args }) => {
+					const id = idOf(args);
+					if (!id) return { refused: "name the router: `id`" };
+					const noted = noteHeaders(args);
+					if ("refused" in noted) return noted;
+					const { id: _id, ...body } = withoutNote(args);
+					return { method: "PATCH", path: `/v0/routers/${id}`, body, headers: noted.headers };
+				},
+			},
+			simulate: {
+				properties: {
+					request: standalone(COMPONENTS.SimulateRouterRequest).properties
+						? (standalone(COMPONENTS.SimulateRouterRequest).properties as Json).request
+						: { type: "object" },
+					distinct_id: { type: "string", description: "A visitor whose own answer to show too" },
+				},
+				required: ["id", "request"],
+				outputSchema: answer("RouterSimulation"),
+				request: ({ action: _action, ...args }) => {
+					const id = idOf(args);
+					const { id: _id, ...body } = withoutNote(args);
+					return id
+						? { method: "POST", path: `/v0/routers/${id}/simulate`, body }
+						: { refused: "name the router: `id`" };
+				},
 			},
 		},
 	}),

@@ -422,6 +422,42 @@ export type Outcome =
 			/** The holdout's round. */
 			round: number;
 	  }
+	/**
+	 * Plovent's (API.md §5.62): a router's route decided, its holdout's
+	 * control or its routed variant. Counted, both: an exposure of the router.
+	 */
+	| {
+			reason: "router";
+			value: FlagValue;
+			rule: DecidingRule;
+			experiment_id: number;
+			variant_key: string;
+			/** The route's key. */
+			route: string;
+			/** Held out of the router, shown the control. */
+			held: boolean;
+			/** The holdout that held them, where it did. */
+			holdout_id?: number;
+	  }
+	/**
+	 * Plovent's (API.md §5.62): a slot experiment's control, given without a
+	 * split to one a router decides the slot for. Not counted: no exposure.
+	 */
+	| {
+			reason: "routed";
+			value: FlagValue;
+			rule: DecidingRule;
+			experiment_id: number;
+			/** The control's key, which is what the experiment shows. */
+			variant_key: string;
+			/** The router's flag. */
+			router: string;
+	  }
+	/**
+	 * Plovent's (API.md §5.62): a router's request tagged by an ad that landed
+	 * off every page it routes. No route decides: the default, no exposure.
+	 */
+	| { reason: "url_expanded"; value: FlagValue | null }
 	| { reason: "no_rule_match"; value: FlagValue | null }
 	/** A group flag whose group the request does not name: the SDK caller's default. */
 	| { reason: "missing_group_key" }

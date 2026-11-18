@@ -343,6 +343,9 @@ function scopeOf(
 		flag: question.flag,
 		arms: arms.arms,
 		...(arms.experiment_id === undefined ? {} : { experiment_id: arms.experiment_id }),
+		// A router's (§5.62): one route's rules, and its routed variants pooled as one arm.
+		...(question.rule_ids === undefined ? {} : { rule_ids: question.rule_ids }),
+		...(question.merged === undefined ? {} : { merged: question.merged }),
 		from,
 		to,
 		...(question.exposure ? { exposure: specOf(question.exposure, "exposure", setting) } : {}),

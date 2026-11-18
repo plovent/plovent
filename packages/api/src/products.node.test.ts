@@ -66,6 +66,8 @@ const LOOP_SEGMENTS = new Set<string | undefined>([
 	"experiment_saved_metrics",
 	"experiment_holdouts",
 	"global_holdout",
+	// Routers (§5.62): experiments of their own type, the loop's.
+	"routers",
 	// Generative Slots' catalogue (§5.52): the experiments' own.
 	"slots",
 	// A site's readiness for agents (§5.49, G3): the loop's site, fetched as the SEO check fetches it.

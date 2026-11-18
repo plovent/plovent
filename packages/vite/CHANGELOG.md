@@ -38,6 +38,9 @@ The first release.
   `$slot_spec_hash`; a production build writes `plovent/slots.json` (schemas, hashes, locked
   props, routes) under the server's output and sends it to `POST /v0/slots/catalogue`, failing
   in the deployment's words where it would strand live variants (`slots: { force }` overrides).
+- **A router's slot** (API.md §5.62): `resolveSlot` shows a slot from the router that decided
+  it first (a view's `router`, a record's reason `router`), and from a slot experiment's
+  control a router decided for (`routed`) last, warning of none of them.
 - **Generative Slots on prerendered pages and the route map:** a slot renders in
   `<plovent-slot data-slot data-spec>` (`display: contents`); a build asks the deployment for
   its live slot variants, TanStack Start's prerender (and Astro's) renders each beside the slot

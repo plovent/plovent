@@ -36,6 +36,7 @@ import * as slotRankingSchema from "./slotrankingschema.ts";
 import * as globalHoldoutSchema from "./globalholdoutschema.ts";
 import * as findingsSchema from "./findingsschema.ts";
 import * as conversionSchema from "./conversionschema.ts";
+import * as routerSchema from "./routerschema.ts";
 import * as adConversionSchema from "./adconversionschema.ts";
 import * as assetSchema from "./assetschema.ts";
 
@@ -472,6 +473,7 @@ const COMPONENTS = {
 	...globalHoldoutSchema.COMPONENTS,
 	...findingsSchema.COMPONENTS,
 	...conversionSchema.COMPONENTS,
+	...routerSchema.COMPONENTS,
 	...adConversionSchema.COMPONENTS,
 	Error: schema.ErrorBody,
 };
@@ -3387,6 +3389,8 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	...findingsSchema.findingsDocs({ answer, body, failures, query, id: ID }),
 	// Conversions from a server, and their settings and signing secrets (§5.61).
 	...conversionSchema.conversionDocs({ answer, body, failures }),
+	// Routers: made, changed, simulated, and their lift by route (§5.62).
+	...routerSchema.routerDocs({ answer, body, failures, query, id: ID }),
 	// Conversions to ad platforms: a conversions destination checked (§5.63).
 	...adConversionSchema.adConversionDocs({ answer, body, failures }),
 	setExperimentRollout: {

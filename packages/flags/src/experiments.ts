@@ -25,6 +25,17 @@
 
 import { type BanditDoc, type BanditScheduleOf, type BanditStep, versionOf } from "./bandit.ts";
 import type { ConfigProblem } from "./config.ts";
+import {
+	isRouterRule,
+	readRoutes,
+	readTargets,
+	ROUTER_CONTROL,
+	routedKeys,
+	routerConfig,
+	routerRules,
+	routesOf,
+	targetsOf,
+} from "./routers.ts";
 import type { FlagFields, StoredFlag } from "./store.ts";
 import type { FlagOwner } from "./surveys.ts";
 import type {
@@ -37,11 +48,13 @@ import type {
 export type Json = Record<string, unknown>;
 
 /**
- * `product`, `web` (posthog-js changes the page, API.md §5.21), or `slot`
+ * `product`, `web` (posthog-js changes the page, API.md §5.21), `slot`
  * (Plovent's: a Generative Slot's variants, its flag's values the slot's
- * props, checked against the deployed catalogue, §5.52).
+ * props, checked against the deployed catalogue, §5.52), or `router`
+ * (Plovent's: a variant for each audience the request names, against a
+ * holdout, §5.62, `routers.ts`).
  */
-export const EXPERIMENT_TYPES = ["product", "web", "slot"] as const;
+export const EXPERIMENT_TYPES = ["product", "web", "slot", "router"] as const;
 export type ExperimentType = (typeof EXPERIMENT_TYPES)[number];
 
 /** PostHog's `Experiment.conclusion` choices. */
@@ -173,6 +186,11 @@ export interface StoredExperiment {
 	 * for a fixed split.
 	 */
 	bandit?: BanditDoc;
+	/**
+	 * Plovent's (API.md §5.62): a router's slot, where it routes one, and its
+	 * target routes. Its routes are its flag's rules (`routesOf`).
+	 */
+	router?: { slot: string | null; targets: string[] };
 	snapshot: Snapshot | null;
 	version: number;
 	created_at: number;
@@ -243,8 +261,17 @@ export interface ExperimentFields {
 	experiment_id?: number;
 	/** Made only: the flag is another service's. */
 	external?: boolean;
-	/** Made only, of a `slot` experiment: the slot it renders (§5.52), named on its rule's `metadata`. */
+	/** Made only, of a `slot` experiment or a `router`: the slot it renders (§5.52, §5.62), named on its rules' `metadata`. */
 	slot?: string;
+	/**
+	 * A router's routes (§5.62, `readRoutes`): each `{key, name?, conditions,
+	 * variant | variants}`. With `route_values`, each routed variant's value
+	 * where it routes a slot, made by the API from the slot's live variants.
+	 */
+	routes?: Json[];
+	route_values?: Record<string, FlagValue>;
+	/** A router's target routes: where a request tagged by an ad is expected to land. */
+	targets?: string[] | null;
 	/**
 	 * Each a key and its share; a `slot` experiment's each with its `value`
 	 * too, made by the API from its props and checked against the catalogue.
@@ -993,8 +1020,12 @@ export function planCreate(
 	if (experiment.type === "slot" && (typeof fields.slot !== "string" || fields.slot === "")) {
 		return refusal("slot", "A slot experiment names the slot it renders.");
 	}
-	if (experiment.type !== "slot" && fields.slot !== undefined) {
+	if (experiment.type !== "slot" && experiment.type !== "router" && fields.slot !== undefined) {
 		return refusal("slot", "Only a slot experiment renders a slot.");
+	}
+	if (experiment.type === "router") return planRouterCreate(experiment, fields, ctx, launched);
+	for (const field of ["routes", "route_values", "targets"] as const) {
+		if (fields[field] !== undefined) return refusal(field, "Only a router has routes.");
 	}
 	// One experiment a slot, not ended: decided here, in the flags object, so two writes at once
 	// never both make one (§5.52).
@@ -1277,6 +1308,16 @@ export function planUpdate(
 	if (primary !== undefined) experiment.metrics = withUuids(primary, seen, ctx.uuid);
 	if (secondary !== undefined) experiment.metrics_secondary = withUuids(secondary, seen, ctx.uuid);
 
+	if (current.type === "router") {
+		const routed = planRouterUpdate(current, experiment, fields, flag, ctx, launching);
+		if ("refused" in routed) return routed;
+		experiment.version = current.version + 1;
+		experiment.updated_at = ctx.now;
+		return { plan: { experiment, flags: routed.writes } };
+	}
+	for (const field of ["routes", "route_values", "targets"] as const) {
+		if (fields[field] !== undefined) return refusal(field, "Only a router has routes.");
+	}
 	const writes: ExperimentFlagWrite[] = [];
 	if (experiment.external) {
 		if (fields.holdout_id !== undefined && fields.holdout_id !== null) {
@@ -1524,6 +1565,10 @@ export function planLifecycle(
 			: ctx.flags.find((one) => one.id === current.feature_flag_id);
 	const rule = ruleOf(current, flag);
 	const plan = (flags: ExperimentFlagWrite[] = []) => ({ plan: { experiment, flags } });
+	if (current.type === "router") {
+		const routed = routerLifecycle(current, experiment, change, flag, ctx);
+		if (routed !== null) return routed;
+	}
 	switch (change.action) {
 		case "launch": {
 			if (isLaunched(current)) return refusal("start_date", SAID.alreadyLaunched);
@@ -2122,3 +2167,329 @@ export function holdingExperiments(
 
 /** Whether a value is a JSON object: for the API's metric bodies. */
 export const isJsonObject = isObject;
+
+// ---------------------------------------------------------------------------
+// Routers (§5.62, `routers.ts`): an experiment whose flag is its routes.
+
+/** Why a router refuses a field an experiment takes. */
+const routerFixed = (field: string) =>
+	refusal(field, `A router's split is its routes and its holdout: no \`${field}\`.`);
+
+/** The router's split as its results read it: the holdout's share for the control, the rest evenly. */
+function routerSnapshot(
+	experimentId: number,
+	config: Config,
+	holdout: { id: number; exclusion_percentage: number },
+): Snapshot {
+	const routes = routesOf(config);
+	const keys = routedKeys(routes);
+	const rest = (100 - holdout.exclusion_percentage) / Math.max(keys.length, 1);
+	const values = new Map(
+		config.rules.flatMap((rule) =>
+			rule.rule_type === "experiment"
+				? rule.variants.map((one) => [one.key, one.value] as const)
+				: [],
+		),
+	);
+	return {
+		experiment_id: experimentId,
+		variants: [
+			{
+				key: ROUTER_CONTROL,
+				weight: holdout.exclusion_percentage,
+				value: values.get(ROUTER_CONTROL) ?? ROUTER_CONTROL,
+			},
+			...keys.map((key) => ({ key, weight: rest, value: values.get(key) ?? key })),
+		],
+		rollout_percentage:
+			config.rules[0]?.rule_type === "experiment" ? config.rules[0].rollout_percentage : 100,
+		holdout: { id: holdout.id, exclusion_percentage: holdout.exclusion_percentage },
+		aggregation_group_type_index: null,
+	};
+}
+
+/** The slot experiment, or the router, not ended that already routes or splits `slot`. */
+function slotTaken(
+	slot: string,
+	ctx: Pick<ExperimentContext, "experiments" | "flags">,
+	type: ExperimentType,
+	except?: number,
+): StoredExperiment | undefined {
+	return ctx.experiments.find(
+		(one) =>
+			one.id !== except &&
+			one.type === type &&
+			!one.deleted &&
+			one.end_date === null &&
+			(type === "router"
+				? one.router?.slot === slot
+				: ruleOf(
+						one,
+						ctx.flags.find((flag) => flag.id === one.feature_flag_id),
+					)?.metadata?.slot === slot),
+	);
+}
+
+/**
+ * `POST /v0/experiments` of `type: "router"`, as `POST /v0/routers` sends
+ * it: its routes checked, its holdout named, its flag made of them. One
+ * router a slot, not ended.
+ */
+function planRouterCreate(
+	experiment: StoredExperiment,
+	fields: ExperimentFields,
+	ctx: ExperimentContext,
+	launched: boolean,
+): { plan: ExperimentPlan } | { refused: ExperimentRefusal } {
+	for (const field of [
+		"external",
+		"variants",
+		"experiment_id",
+		"aggregation_group_type_index",
+		"bandit",
+	] as const) {
+		const sent = fields[field];
+		if (sent !== undefined && sent !== null && sent !== false) return routerFixed(field);
+	}
+	const read = readRoutes(fields.routes);
+	if ("problem" in read) return refusal(read.problem.attr, read.problem.detail);
+	const targets = readTargets(fields.targets);
+	if ("problem" in targets) return refusal(targets.problem.attr, targets.problem.detail);
+	const holdout = holdoutNamed(fields.holdout_id ?? null, ctx);
+	if (!holdout) {
+		return refusal(
+			"holdout_id",
+			"A router keeps a holdout: name one, or let `POST /v0/routers` make it of `holdout_percentage`.",
+		);
+	}
+	if ("refused" in holdout) return holdout;
+	if (holdout.holdout.exclusion_percentage <= 0) {
+		return refusal("holdout_id", "A router's holdout holds someone out: more than 0%.");
+	}
+	if ((experiment.baseline ?? ROUTER_CONTROL) !== ROUTER_CONTROL) {
+		return refusal("baseline", "A router's baseline is its holdout, the control.");
+	}
+	const key = experiment.feature_flag_key;
+	if (!FLAG_KEY.test(key))
+		return refusal("feature_flag_key", "a flag key is letters, digits, `_` and `-`");
+	if (ctx.flags.some((flag) => flag.key === key)) {
+		return refusal(
+			"feature_flag_key",
+			`A feature flag with key '${key}' already exists: a router makes its own flag, its rules its routes. Pick a new key.`,
+		);
+	}
+	const slot = typeof fields.slot === "string" && fields.slot !== "" ? fields.slot : null;
+	if (slot !== null) {
+		const taken = slotTaken(slot, ctx, "router");
+		if (taken) {
+			return conflicted(
+				`The slot \`${slot}\` already has a router not ended (${taken.id}): add a route to it, or end it, first.`,
+				{ experiment_id: taken.id },
+			);
+		}
+	}
+	const made = routerConfig(read.routes, {
+		experimentId: experiment.id,
+		slot,
+		targets: targets.targets,
+		values: new Map(Object.entries(fields.route_values ?? {})),
+		holdout: holdout.holdout,
+		rollout: fields.rollout_percentage ?? 100,
+		paused: false,
+	});
+	if ("missing" in made) {
+		return refusal(
+			"routes",
+			`The variant \`${made.missing}\` is none of the slot's live variants: a router routes to a variant its slot experiment has.`,
+		);
+	}
+	experiment.router = { slot, targets: targets.targets };
+	experiment.holdout_id = holdout.holdout.id;
+	const checked = checkedAgainstVariants(experiment, [ROUTER_CONTROL, ...routedKeys(read.routes)]);
+	if (checked) return checked;
+	if (launched) experiment.snapshot = routerSnapshot(experiment.id, made.config, holdout.holdout);
+	return {
+		plan: {
+			experiment,
+			flags: [
+				{
+					op: "create",
+					key,
+					fields: {
+						name: `Router ${experiment.name}`,
+						filters: made.config as unknown as Json,
+						active: launched,
+					} as unknown as FlagFields,
+				},
+			],
+		},
+	};
+}
+
+/**
+ * `PATCH` of a router: its routes, targets, rollout, holdout (a draft's),
+ * or its routed variants' values, each written to its flag's rules, a route
+ * keeping its rule (its id and seed) by its key. A launch by its start date
+ * unpauses every route.
+ */
+function planRouterUpdate(
+	current: StoredExperiment,
+	experiment: StoredExperiment,
+	fields: ExperimentFields,
+	flag: StoredFlag | undefined,
+	ctx: ExperimentContext,
+	launching: boolean,
+): { writes: ExperimentFlagWrite[] } | { refused: ExperimentRefusal } {
+	for (const field of ["variants", "aggregation_group_type_index", "bandit"] as const) {
+		const sent = fields[field];
+		if (sent !== undefined && sent !== null) return routerFixed(field);
+	}
+	if (fields.baseline !== undefined && (fields.baseline ?? ROUTER_CONTROL) !== ROUTER_CONTROL) {
+		return refusal("baseline", "A router's baseline is its holdout, the control.");
+	}
+	const holdoutChanged =
+		fields.holdout_id !== undefined && fields.holdout_id !== current.holdout_id;
+	if (holdoutChanged && isLaunched(current)) return refusal("holdout_id", SAID.runningHoldout);
+	const changes =
+		fields.routes !== undefined ||
+		fields.targets !== undefined ||
+		fields.route_values !== undefined ||
+		fields.rollout_percentage !== undefined ||
+		holdoutChanged ||
+		launching;
+	if (!changes) return { writes: [] };
+	if (!flag) return refusal("feature_flag_key", SAID.noLinkedFlag);
+	const rules = routerRules(flag.filters);
+	const first = rules[0];
+	let routes = routesOf(flag.filters).map(({ rule_id: _id, ...route }) => route);
+	if (fields.routes !== undefined) {
+		const read = readRoutes(fields.routes);
+		if ("problem" in read) return refusal(read.problem.attr, read.problem.detail);
+		routes = read.routes;
+	}
+	let targets = current.router?.targets ?? targetsOf(flag.filters);
+	if (fields.targets !== undefined) {
+		const read = readTargets(fields.targets);
+		if ("problem" in read) return refusal(read.problem.attr, read.problem.detail);
+		targets = read.targets;
+	}
+	let holdout = first?.holdout
+		? { id: first.holdout.id, exclusion_percentage: first.holdout.exclusion_percentage }
+		: ctx.holdouts.find((one) => one.id === current.holdout_id);
+	if (holdoutChanged) {
+		const named = holdoutNamed(fields.holdout_id ?? null, ctx);
+		if (!named) return refusal("holdout_id", "A router keeps a holdout.");
+		if ("refused" in named) return named;
+		holdout = named.holdout;
+	}
+	if (!holdout) return refusal("holdout_id", "A router keeps a holdout.");
+	const values = new Map<string, FlagValue>(
+		rules.flatMap((rule) => rule.variants.map((one) => [one.key, one.value] as const)),
+	);
+	for (const [key, value] of Object.entries(fields.route_values ?? {})) values.set(key, value);
+	const slot = current.router?.slot ?? null;
+	const made = routerConfig(
+		routes,
+		{
+			experimentId: first?.experiment_id ?? current.id,
+			slot,
+			targets,
+			values,
+			holdout,
+			rollout: fields.rollout_percentage ?? first?.rollout_percentage ?? 100,
+			paused: launching ? false : (first?.paused ?? false),
+		},
+		flag.filters,
+	);
+	if ("missing" in made) {
+		return refusal(
+			"routes",
+			`The variant \`${made.missing}\` is none of the slot's live variants: a router routes to a variant its slot experiment has.`,
+		);
+	}
+	experiment.router = { slot, targets };
+	if (holdoutChanged) experiment.holdout_id = holdout.id;
+	const checked = checkedAgainstVariants(experiment, [ROUTER_CONTROL, ...routedKeys(routes)]);
+	if (checked) return checked;
+	if (launching || (isLaunched(current) && experiment.end_date === null)) {
+		experiment.snapshot = routerSnapshot(experiment.id, made.config, holdout);
+	}
+	return {
+		writes: [
+			{
+				op: "update",
+				id: flag.id,
+				fields: {
+					filters: made.config as unknown as Json,
+					...(launching ? { active: true } : {}),
+				} as unknown as FlagFields,
+			},
+		],
+	};
+}
+
+/**
+ * A router's lifecycle where it differs from an experiment's: its launch,
+ * pause and resume write every route; a ship, a cut and a bandit's version
+ * are an experiment's alone. Null for an action it takes as any does.
+ */
+function routerLifecycle(
+	current: StoredExperiment,
+	experiment: StoredExperiment,
+	change: Lifecycle,
+	flag: StoredFlag | undefined,
+	ctx: ExperimentContext,
+): { plan: ExperimentPlan } | { refused: ExperimentRefusal } | null {
+	const plan = (flags: ExperimentFlagWrite[] = []) => ({ plan: { experiment, flags } });
+	const everyRoute = (paused: boolean): Config | null =>
+		flag
+			? {
+					...flag.filters,
+					rules: flag.filters.rules.map((rule) =>
+						isRouterRule(rule) ? { ...rule, paused } : rule,
+					),
+				}
+			: null;
+	switch (change.action) {
+		case "launch": {
+			if (isLaunched(current)) return refusal("start_date", SAID.alreadyLaunched);
+			if (!flag) return refusal("start_date", SAID.flagDeleted);
+			const filters = everyRoute(false) as Config;
+			const first = routerRules(filters)[0];
+			if (!first?.holdout) return refusal("start_date", "A router keeps a holdout.");
+			experiment.start_date = ctx.now;
+			if (change.running_time_calculation) {
+				experiment.running_time_calculation = {
+					...current.running_time_calculation,
+					...change.running_time_calculation,
+				};
+			}
+			experiment.snapshot = routerSnapshot(first.experiment_id, filters, first.holdout);
+			return plan([{ op: "update", id: flag.id, fields: { filters, active: true } }]);
+		}
+		case "pause":
+		case "resume": {
+			if (!isLaunched(current)) return refusal("start_date", SAID.notLaunched);
+			if (isStopped(current)) return refusal("end_date", SAID.alreadyEnded);
+			if (!flag) return refusal("feature_flag_key", SAID.noLinkedFlag);
+			const pausing = change.action === "pause";
+			const rules = routerRules(flag.filters);
+			if (rules.length > 0 && rules.every((rule) => rule.paused === pausing)) {
+				return refusal("status", pausing ? SAID.alreadyPaused : SAID.notPaused);
+			}
+			return plan([
+				{ op: "update", id: flag.id, fields: { filters: everyRoute(pausing) as Config } },
+			]);
+		}
+		case "ship_variant":
+			return refusal(
+				"variant_key",
+				"A router routes each audience to its own variant: nothing ships. End it, or graduate a route's variant in the code.",
+			);
+		case "cut_variants":
+		case "bandit_version":
+			return refusal("status", "A router's variants are its routes': change a route instead.");
+		default:
+			return null;
+	}
+}

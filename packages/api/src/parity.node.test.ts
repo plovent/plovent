@@ -447,6 +447,12 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 		"a round's cumulative lift (§5.55), asked as `experiment` questions by /v0/query's own `ask()`",
 	"/v0/global_holdout/suggest":
 		"a holdout's size from the last 28 days (§5.55), asked as an `experiment` question by /v0/query's own `ask()`",
+	"/v0/routers": "routers, experiments kept in the flags object (§5.62): read no event",
+	"/v0/routers/{id}": "a router",
+	"/v0/routers/{id}/simulate":
+		"a request described, evaluated against a router's flag: read no event",
+	"/v0/routers/{id}/results":
+		"a router's lift (§5.62), asked as `experiment` questions by /v0/query's own `ask()`",
 };
 const COMPARED = ["/v0/sql", "/v0/query", "/v0/properties", "/v0/properties/values"];
 

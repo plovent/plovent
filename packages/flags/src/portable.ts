@@ -95,6 +95,7 @@ export type {
 } from "./store.ts";
 export { type CloudflareLocation, geoipProperties } from "./geo.ts";
 export {
+	AD_PARAMETERS,
 	CLICK_ID_KINDS,
 	DEVICES,
 	isRequestKey,
@@ -109,6 +110,7 @@ export {
 	readPage,
 	requestPropertiesOf,
 } from "./request.ts";
+export { pagePath, routeMatches } from "./routes.ts";
 export { type Runtime, runtimeOf } from "./runtime.ts";
 export {
 	answerFlags,

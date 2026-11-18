@@ -683,6 +683,7 @@ describe("what the server may answer from", () => {
 			"update_flag",
 			"create_experiment",
 			"update_experiment",
+			"routers",
 			"revert_change",
 			"graduation",
 			"global_holdout",
@@ -748,7 +749,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 	];
 
 	/** What an agent on a default deployment chooses from: the tools no parked product holds. */
-	const NONPARKED = 87;
+	const NONPARKED = 88;
 
 	it("offers none of a parked product's tools, and every one of the loop's it can", async () => {
 		const offered = await listed(bound(new Set()));
@@ -786,7 +787,8 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		// search engines (§5.39), the site's slot catalogue (§5.52), its brand pack (§5.53), and a
 		// slot variant proposed and gated (§5.52); a decided flag's graduation (§5.54); the
 		// global holdout's lift (§5.55); the evidence pack its hypotheses cite (§5.56); its
-		// variants' triage (§5.57); and the week's findings, and muting a type of them (§5.58). 121
+		// variants' triage (§5.57); the week's findings, and muting a type of them (§5.58); and
+		// routers, made, changed and simulated (§5.62). 121
 		// until 2026-11-14, when related tools were folded into one each (an `action`, a `view`,
 		// or one by its `id`), their old names still answered (`RETIRED`).
 		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(NONPARKED);
@@ -1877,6 +1879,7 @@ describe("event and property definitions (API.md §4.6)", () => {
 			"update_flag",
 			"create_experiment",
 			"update_experiment",
+			"routers",
 			"revert_change",
 			"graduation",
 			"global_holdout",

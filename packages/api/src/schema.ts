@@ -2086,6 +2086,22 @@ const experimentScope = {
 			v.description("Which of the flag's experiment rules, where it has more than one"),
 		),
 	),
+	rule_ids: v.optional(
+		v.pipe(
+			list(name(100), 1, 50),
+			v.description(
+				"Plovent's (§5.62): only flag calls one of these rules decided (`$feature_flag_rule_id`) are exposures: a router's route's own",
+			),
+		),
+	),
+	merged: v.optional(
+		v.pipe(
+			v.record(name(400), list(name(400), 1, 20)),
+			v.description(
+				'Plovent\'s (§5.62): variants read as one arm, by the arm\'s key, which `variants` names: `{"routed": ["a", "b"]}`, a router\'s routed variants pooled against its holdout',
+			),
+		),
+	),
 	variants: v.optional(
 		v.pipe(
 			list(name(400), 1, 20),

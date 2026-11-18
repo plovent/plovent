@@ -204,6 +204,7 @@ import * as brand from "./brand.ts";
 import * as graduation from "./graduation.ts";
 import * as opportunitiesApi from "./opportunities.ts";
 import * as findingsApi from "./findings.ts";
+import * as routersApi from "./routers.ts";
 import * as conversionsApi from "./conversions.ts";
 import * as seoCheck from "./seocheck.ts";
 import { checkAgentReadiness } from "./agentreadiness.ts";
@@ -3094,6 +3095,17 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		read: () => null,
 		scope: () => "query:read",
 		handle: (a) => experimentsApi.experimentResults(experimentsAsked(a)),
+	}),
+	// Routers (§5.62): `routers.ts`, over the experiments' own store.
+	listRouters: (a) => routersApi.listRouters(experimentsAsked(a)),
+	createRouter: (a) => routersApi.createRouter(experimentsAsked(a)),
+	router: (a) => routersApi.routerAt(experimentsAsked(a)),
+	updateRouter: (a) => routersApi.updateRouter(experimentsAsked(a)),
+	simulateRouter: (a) => routersApi.simulate(experimentsAsked(a)),
+	routerResults: choosing({
+		read: () => null,
+		scope: () => "query:read",
+		handle: (a) => routersApi.routerResults(experimentsAsked(a)),
 	}),
 	experimentTimeseries: choosing({
 		read: () => null,

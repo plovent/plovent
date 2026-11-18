@@ -19,7 +19,8 @@
  *   - PostHog has not projected experiments yet. Here an experiment's
  *     variant gives its value like any rule, and the reasons Rules v1 has no
  *     word for (`experiment_paused`, `cookieless_control`, `bot_control`, `arm_cut`,
- *     `global_holdout`, `dependency_error`) are sent as they are.
+ *     `global_holdout`, `router`, `routed`, `url_expanded`, `dependency_error`)
+ *     are sent as they are.
  */
 
 import type { EvaluationError, FlagResult, Outcome } from "@plovent/flags/portable";
@@ -66,6 +67,14 @@ function v3Description(outcome: Outcome): string {
 			return `Rule ${n} shows its control in place of a cut variant`;
 		case "global_holdout":
 			return `Rule ${n} shows its control to the global holdout`;
+		case "router":
+			return outcome.held
+				? `Rule ${n} holds this visitor in the router's holdout`
+				: `Routed to variant ${outcome.variant_key} by rule ${n}`;
+		case "routed":
+			return `Rule ${n} shows its control: a router decides its slot`;
+		case "url_expanded":
+			return "Tagged by an ad, landed off the router's pages";
 		case "no_rule_match":
 			return "No rule matched";
 		case "missing_group_key":
@@ -103,11 +112,16 @@ export function v3Records(
 			outcome.reason === "cookieless_control" ||
 			outcome.reason === "bot_control" ||
 			outcome.reason === "arm_cut" ||
-			outcome.reason === "global_holdout"
+			outcome.reason === "global_holdout" ||
+			outcome.reason === "router" ||
+			outcome.reason === "routed"
 		) {
 			metadata.variant_key = outcome.variant_key;
 		}
 		if (outcome.reason === "holdout") metadata.holdout_id = outcome.holdout_id;
+		if (outcome.reason === "router" && outcome.holdout_id !== undefined) {
+			metadata.holdout_id = outcome.holdout_id;
+		}
 		out[key] = {
 			key,
 			value: "value" in outcome ? outcome.value : null,
@@ -176,6 +190,24 @@ function v2Reason(outcome: Outcome): FeatureFlagDetail["reason"] {
 				code: "global_holdout",
 				condition_index: index,
 				description: "Control shown to the global holdout",
+			};
+		case "router":
+			return {
+				code: "router",
+				condition_index: index,
+				description: outcome.held ? "Held in the router's holdout" : "Routed by a router",
+			};
+		case "routed":
+			return {
+				code: "routed",
+				condition_index: index,
+				description: "Control shown where a router decides the slot",
+			};
+		case "url_expanded":
+			return {
+				code: "url_expanded",
+				condition_index: null,
+				description: "Tagged by an ad, landed off the router's pages",
 			};
 		case "no_rule_match":
 			return {

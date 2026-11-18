@@ -23,6 +23,7 @@ import {
 	experimentStatus,
 	flagExposure,
 	type FlagStore,
+	isRouterRule,
 	type Lifecycle,
 	LINK_KINDS,
 	reachOf as flagReach,
@@ -1107,7 +1108,11 @@ export function experimentGuard(w: WritesAsked): ExperimentGuard {
 			const config =
 				fields.variants !== undefined ||
 				fields.rollout_percentage !== undefined ||
-				fields.aggregation_group_type_index !== undefined;
+				fields.aggregation_group_type_index !== undefined ||
+				// A router's routes are its split: whom it shows which variant (§5.62).
+				fields.routes !== undefined ||
+				fields.targets !== undefined ||
+				fields.route_values !== undefined;
 			if (config || fields.holdout_id !== undefined) {
 				const found = await w.store.experiments({ op: "get", id });
 				const rule = found ? ruleOf(found.experiment, found.flag ?? undefined) : undefined;
@@ -1358,10 +1363,14 @@ export async function setExperimentRollout(w: WritesAsked): Promise<Response> {
 		};
 		throw error;
 	}
+	// A router's share is every route's (§5.62): each enrols as many of whom it holds for.
+	const router = experiment.type === "router";
 	const filters = {
 		...flag.filters,
 		rules: flag.filters.rules.map((one) =>
-			one.id === rule.id ? { ...one, rollout_percentage: body.rollout_percentage } : one,
+			one.id === rule.id || (router && isRouterRule(one))
+				? { ...one, rollout_percentage: body.rollout_percentage }
+				: one,
 		),
 	} as StoredFlag["filters"];
 	const planned = { ...flag, filters };

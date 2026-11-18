@@ -54,6 +54,12 @@ The first release.
   `returning` said (the identity cookie named them, or a first visit's), and sent to `/flags`
   as `page` and `person_properties` where it is asked; never a cache's key. `disableGeoip`
   reads no place, as `/flags` reads none for a browser asking with `geoip_disable`.
+- **Routers** (API.md §5.62): a router a route decided for is in the page's variants and its
+  view (`router: true`), its holdout's control too, and its slot is its (`slotSwaps` swaps a
+  router's variant first), the slot's experiment showing that visitor its control; a router no
+  route decided for is out of both. The ad's own ids (`plv_*`) are read of the page as
+  `$request.ad_group` and its kin; only the variants, never what was read of the request, key
+  a kept page. `pagePath` and `routeMatches` are `@plovent/flags`', re-exported.
 - **Generative Slots** (`slots`, `@plovent/vite`'s `plovent/slots.js`): a slot experiment whose
   slot the build's route map puts on other routes is left out of a page's view and variant
   vector, and of the pages its route is counted to make; a prerendered page with slots is had

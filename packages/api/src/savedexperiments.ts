@@ -2076,3 +2076,45 @@ export async function deleteHoldout(a: ExperimentsAsked): Promise<Response> {
 	await a.forget();
 	return new Response(null, { status: 204 });
 }
+
+// ---------------------------------------------------------------------------
+// What a router's routes reuse (§5.62, `routers.ts`): a router is an experiment.
+
+/** A router's metrics checked as an experiment's are, with an experiment's default settings. */
+export async function checkRouterMetrics(
+	a: ExperimentsAsked,
+	metrics: readonly Json[] | undefined,
+	secondary: readonly Json[] | undefined,
+): Promise<void> {
+	await checkMetrics(
+		a,
+		{
+			exposure: null,
+			activation: null,
+			multiple_variants: "exclude",
+			stats: {},
+			only_matured: false,
+		},
+		[
+			...(metrics ?? []).map((metric, i) => ({ ...questionMetric(metric), at: `metrics[${i}]` })),
+			...(secondary ?? []).map((metric, i) => ({
+				...questionMetric(metric),
+				at: `metrics_secondary[${i}]`,
+			})),
+		],
+	);
+}
+
+/** A write's experiment as kept, or its refusal said as the API says one; the flags' copies dropped. */
+export async function writtenOf(
+	a: ExperimentsAsked,
+	written: ExperimentWritten | null,
+): Promise<ExperimentRead> {
+	if (!written) throw noExperiment(a.id);
+	if ("refused" in written) throw refusedOf(written.refused);
+	await a.forget();
+	return written.read;
+}
+
+/** A failed metric's error, said in its place. */
+export const metricErrorOf = errorBodyOf;

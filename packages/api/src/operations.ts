@@ -1218,6 +1218,25 @@ export const OPERATIONS = [
 		path: "/v0/global_holdout/suggest",
 		needs: { scope: "experiment:read", and: ["query:read"] },
 	},
+	// Routers (§5.62): experiments of `type: "router"`, launched, paused and ended as experiments
+	// are; made and changed as an experiment is written, simulated as one is read, their lift read
+	// of events.
+	{ id: "listRouters", method: "GET", path: "/v0/routers", needs: "experiment:read" },
+	{ id: "createRouter", method: "POST", path: "/v0/routers", needs: "experiment:write" },
+	{ id: "router", method: "GET", path: "/v0/routers/{id}", needs: "experiment:read" },
+	{ id: "updateRouter", method: "PATCH", path: "/v0/routers/{id}", needs: "experiment:write" },
+	{
+		id: "simulateRouter",
+		method: "POST",
+		path: "/v0/routers/{id}/simulate",
+		needs: "experiment:read",
+	},
+	{
+		id: "routerResults",
+		method: "GET",
+		path: "/v0/routers/{id}/results",
+		needs: { scope: "experiment:read", and: ["query:read"] },
+	},
 	{
 		id: "listIssues",
 		method: "GET",

@@ -972,6 +972,11 @@ export class FeatureFlagsCore implements FlagsHost {
 		if (!errorsLoading) {
 			this._staleCacheRefreshTriggered = false;
 		}
+		// A router's visit tagged by an ad that landed off its pages (§5.62): said once, as its call,
+		// for the router's match report; no page reads a flag whose slot it does not render.
+		for (const [key, record] of Object.entries(this.getFlagsWithDetails())) {
+			if (record.reason?.code === "url_expanded") this.reportShown(key, record as FlagRecord);
+		}
 		this._fireFeatureFlagsCallbacks(errorsLoading);
 	}
 

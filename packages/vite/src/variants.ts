@@ -50,6 +50,8 @@ export interface PloventViewVariant {
 	readonly value: FlagValue;
 	readonly payload?: JsonType | undefined;
 	readonly control?: true | undefined;
+	/** A router's, shown only where a route decided (API.md §5.62): a slot it names is its. */
+	readonly router?: true | undefined;
 }
 
 /**

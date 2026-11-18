@@ -239,6 +239,10 @@ export const NOT_SPLIT_REASONS: readonly string[] = [
 	"arm_cut",
 	"Control shown to the global holdout",
 	"global_holdout",
+	"Control shown where a router decides the slot",
+	"routed",
+	"Tagged by an ad, landed off the router's pages",
+	"url_expanded",
 	"flag_disabled",
 	"missing_group_key",
 	"dependency_error",
@@ -259,6 +263,7 @@ export const NOT_SPLIT_DESCRIPTIONS: readonly string[] = [
 	"Rule % shows bots its control",
 	"Rule % shows its control in place of a cut variant",
 	"Rule % shows its control to the global holdout",
+	"Rule % shows its control: a router decides its slot",
 	"Rule % rollout miss",
 	"Rule %'s experiment is paused",
 	"No rule matched",
@@ -299,6 +304,18 @@ export interface ExperimentScope {
 	 * in `$feature_flag_experiment_id` is none of this one's exposures.
 	 */
 	experiment_id?: number;
+	/**
+	 * Plovent's (API.md §5.62): only flag calls whose deciding rule
+	 * (`$feature_flag_rule_id`) is one of these are exposures, a router's
+	 * route's alone. Every rule's where absent.
+	 */
+	rule_ids?: readonly string[];
+	/**
+	 * Plovent's (API.md §5.62): variants read as one arm, by the arm's key:
+	 * `{routed: ["a", "b"]}` makes an exposure to `a` or to `b` one to
+	 * `routed`, as a router's routed variants pooled against its holdout.
+	 */
+	merged?: Readonly<Record<string, readonly string[]>>;
 	/** The experiment's start, and its end — or now — both included. */
 	from: Date;
 	to: Date;
@@ -1065,7 +1082,13 @@ function armSql(scope: ExperimentScope, b: Built): string {
 				? "CAST(NULL AS VARCHAR)"
 				: `CASE ${value} ${told.map((arm) => `WHEN ${literal(arm.value as string)} THEN ${literal(arm.key)}`).join(" ")} END`;
 	const keyed = b.dialect.jsonText("e.properties", literal(VARIANT_KEY_PROPERTY));
-	const served = calls ? `coalesce(nullif(${keyed}, ''), ${reported})` : reported;
+	const variant = calls ? `coalesce(nullif(${keyed}, ''), ${reported})` : reported;
+	const merged = Object.entries(scope.merged ?? {}).filter(([, keys]) => keys.length > 0);
+	// Variants pooled as one arm, by their keys: a router's routed ones against its holdout.
+	const served =
+		merged.length === 0
+			? variant
+			: `CASE ${merged.map(([arm, keys]) => `WHEN ${variant} IN (${keys.map(literal).join(", ")}) THEN ${literal(arm)}`).join(" ")} ELSE ${variant} END`;
 	if (scope.rollout_misses === undefined || !calls) return served;
 	// Those the rollout missed are the arm named for them, whatever the flag answered them.
 	return `CASE WHEN ${missedSql(scope, b)} THEN ${literal(scope.rollout_misses)} ELSE ${served} END`;
@@ -1197,6 +1220,8 @@ function exposureSql(scope: ExperimentScope, b: Built, reading: Reading, arrival
 				`coalesce(${dialect.jsonText("e.properties", literal("$feature_flag_experiment_id"))}, '') IN ('', ${literal(String(scope.experiment_id))})`,
 			);
 		}
+		// A router's route: only calls its rule decided.
+		if (scope.rule_ids !== undefined) parts.push(ruleIdsSql(scope.rule_ids, b));
 		if (scope.exposure?.filters) parts.push(reading.filter(scope.exposure.filters));
 	} else if (scope.exposure) {
 		parts.push(reading.spec(scope.exposure));
@@ -1214,6 +1239,13 @@ function exposureSql(scope: ExperimentScope, b: Built, reading: Reading, arrival
 	const cut = arrival ? "" : cutSql(scope, armSql(scope, b), "e.timestamp");
 	if (cut) parts.push(cut);
 	return parts.join("\n      AND ");
+}
+
+/** Whether a flag call's deciding rule is one of `ids`: none is, of none. */
+function ruleIdsSql(ids: readonly string[], b: Built): string {
+	if (ids.length === 0) return "FALSE";
+	const rule = b.dialect.jsonText("e.properties", literal("$feature_flag_rule_id"));
+	return `coalesce(${rule}, '') IN (${ids.map(literal).join(", ")})`;
 }
 
 /** An events row that is an activation, in [from, to]: PostHog's `build_activation_predicate`. */

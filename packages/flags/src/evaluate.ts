@@ -18,6 +18,7 @@ import { holdoutCohort } from "./holdoutbucket.ts";
 import { type MatchContext, type MatchError, matchProperty } from "./properties.ts";
 import { pattern } from "./regex.ts";
 import { isRequestKey } from "./request.ts";
+import { isRouterConfig, isRouterRule, routerSlotOf, urlExpanded } from "./routers.ts";
 import type {
 	CohortPredicate,
 	Config,
@@ -106,6 +107,11 @@ export interface RuleContext {
 	 * and its number; undefined for an experiment that is no bandit.
 	 */
 	banditFor?: (experimentId: number) => { version: number; weights: readonly number[] } | undefined;
+	/**
+	 * The router's flag that decided a slot for this person (API.md §5.62):
+	 * that slot's experiment shows them its control, unsplit (`routed`).
+	 */
+	routedSlot?: (slot: string) => string | undefined;
 }
 
 /**
@@ -237,6 +243,78 @@ function targets(rule: Rule, context: RuleContext): boolean | Failure {
 const sha1: Hasher = (prefix, identifier, salt) => hash01(prefix, identifier, salt);
 
 /**
+ * A router's route, once its conditions hold (API.md §5.62): of those its
+ * rollout enrols, one the global holdout holds out is shown the control
+ * uncounted, as for any experiment; then its own holdout, drawn by the
+ * holdout's seed every route shares, is shown the control and counted
+ * (`held`), and the rest its routed variant, split by the route's seed
+ * where it has more than one. `continue` and `miss` for a rollout's miss.
+ */
+async function routeOf(
+	rule: Experiment,
+	decided: DecidingRule,
+	context: RuleContext,
+	assignable: boolean,
+	hashOf: (prefix: string, salt: string) => Promise<number>,
+): Promise<Outcome | "continue" | "miss"> {
+	const prefix = `${rule.seed}.`;
+	const included =
+		assignable && (await inRollout(rule.rollout_percentage, () => hashOf(prefix, "")));
+	if (!included) return rule.on_rollout_miss === "continue" ? "continue" : "miss";
+	const route = typeof rule.metadata?.route === "string" ? rule.metadata.route : "";
+	const control = botVariant(rule, context);
+	if (!control) return "miss";
+	const held = context.globalHoldout;
+	if (held?.holds(rule.experiment_id)) {
+		return {
+			reason: "global_holdout",
+			value: control.value,
+			rule: decided,
+			experiment_id: rule.experiment_id,
+			variant_key: control.key,
+			round: held.round,
+		};
+	}
+	const holdout = rule.holdout;
+	if (holdout && (await inRollout(holdout.exclusion_percentage, () => hashOf(holdout.seed, "")))) {
+		return {
+			reason: "router",
+			value: control.value,
+			rule: decided,
+			experiment_id: rule.experiment_id,
+			variant_key: control.key,
+			route,
+			held: true,
+			holdout_id: holdout.id,
+		};
+	}
+	const routed = rule.variants.filter(
+		(variant) => variant.key !== control.key && variant.weight > 0,
+	);
+	if (routed.length === 0) return "miss";
+	const variant =
+		routed.length === 1
+			? (routed[0] as (typeof routed)[number])
+			: selectVariant(await hashOf(prefix, "variant"), routed);
+	return {
+		reason: "router",
+		value: variant.value,
+		rule: decided,
+		experiment_id: rule.experiment_id,
+		variant_key: variant.key,
+		route,
+		held: false,
+	};
+}
+
+/** Whether a router's outcome decides its slot for the person: a route held, whatever it showed them. */
+const claimsSlot = (outcome: Outcome): boolean =>
+	outcome.reason === "router" ||
+	outcome.reason === "global_holdout" ||
+	outcome.reason === "cookieless_control" ||
+	outcome.reason === "bot_control";
+
+/**
  * One flag's rules for one person. `hash` stands in for `sha1_60_v1` only in
  * the corpus's white-box cases; it is not a way to choose an assignment.
  */
@@ -257,6 +335,10 @@ export async function evaluateRules(
 		return hashed;
 	};
 	const fallback = config.default_value;
+	// A router's request tagged by an ad, landing off every page it routes: no route decides (§5.62).
+	if (isRouterConfig(config) && urlExpanded(config, context.request ?? {})) {
+		return { reason: "url_expanded", value: fallback };
+	}
 
 	for (const [index, rule] of config.rules.entries()) {
 		const targeted = targets(rule, context);
@@ -288,6 +370,23 @@ export async function evaluateRules(
 				};
 			}
 		}
+		// A slot a router decided for them: its experiment shows them its control, unsplit, so the
+		// router picks the audience and the experiment splits the rest (API.md §5.62).
+		if (rule.rule_type === "experiment" && !isRouterRule(rule)) {
+			const slot = rule.metadata?.slot;
+			const router = typeof slot === "string" ? context.routedSlot?.(slot) : undefined;
+			const control = router === undefined ? undefined : botVariant(rule, context);
+			if (router !== undefined && control) {
+				return {
+					reason: "routed",
+					value: control.value,
+					rule: decided,
+					experiment_id: rule.experiment_id,
+					variant_key: control.key,
+					router,
+				};
+			}
+		}
 		// A cookieless visitor the experiment holds out, or one carried from a cookieless visit
 		// while it ran, gets its control, unsplit: no exposure (API.md §5.46).
 		if (rule.rule_type === "experiment") {
@@ -308,6 +407,19 @@ export async function evaluateRules(
 		}
 		// No one to assign: a miss, whatever the percentage.
 		const assignable = subject !== "";
+		if (rule.rule_type === "experiment" && isRouterRule(rule)) {
+			const routed = await routeOf(rule, decided, context, assignable, hashOf);
+			if (routed === "continue") continue;
+			if (routed === "miss") {
+				return {
+					reason: "rollout_miss",
+					value: fallback,
+					rule: decided,
+					experiment_id: rule.experiment_id,
+				};
+			}
+			return routed;
+		}
 		if (assignable && rule.rule_type === "experiment" && rule.holdout) {
 			const { id, seed, exclusion_percentage } = rule.holdout;
 			if (await inRollout(exclusion_percentage, () => hashOf(seed, ""))) {
@@ -450,6 +562,20 @@ function plan(definitions: readonly FlagDefinition[], selection: Selection) {
 			for (const next of dependenciesOf((byKey.get(key) as FlagDefinition).filters)) visit(next);
 		};
 		for (const key of selection.keys) visit(key);
+		// A slot asked for is decided by its routers first: each router of it comes too (§5.62).
+		const slots = new Set(
+			[...wanted].flatMap((key) =>
+				(byKey.get(key)?.filters.rules ?? []).flatMap((rule) =>
+					rule.rule_type === "experiment" && typeof rule.metadata?.slot === "string"
+						? [rule.metadata.slot]
+						: [],
+				),
+			),
+		);
+		for (const flag of candidates) {
+			const slot = routerSlotOf(flag.filters);
+			if (slot !== null && slots.has(slot) && isRouterConfig(flag.filters)) visit(flag.key);
+		}
 	}
 	const toEvaluate = candidates.filter((flag) => wanted.has(flag.key));
 	return { byKey, wanted, toEvaluate };
@@ -534,6 +660,12 @@ export async function evaluateFlags(
 	}
 	const cyclic = new Set(pending.keys());
 	order.push(...toEvaluate.filter((flag) => cyclic.has(flag.key)));
+	// Routers first, which read the request alone: a slot they decide is theirs, its experiment's
+	// split the rest's (API.md §5.62).
+	const first = (flag: FlagDefinition) =>
+		isRouterConfig(flag.filters) && dependenciesOf(flag.filters).length === 0;
+	order.sort((a, b) => Number(first(b)) - Number(first(a)));
+	const claimed = new Map<string, string>();
 
 	const matching: MatchContext = {
 		zone: Zone.of(context.timezone),
@@ -631,6 +763,7 @@ export async function evaluateFlags(
 					},
 				}
 			: {}),
+		routedSlot: (slot) => claimed.get(slot),
 	};
 	const flags = new Map<string, FlagResult>();
 	let errors = false;
@@ -653,6 +786,11 @@ export async function evaluateFlags(
 				: { reason: "missing_group_key" };
 		}
 		if (outcome.reason === "error" || outcome.reason === "dependency_error") errors = true;
+		if ("rule" in outcome && claimsSlot(outcome)) {
+			const rule = flag.filters.rules[outcome.rule.index];
+			const slot = rule && isRouterRule(rule) ? rule.metadata?.slot : undefined;
+			if (typeof slot === "string" && !claimed.has(slot)) claimed.set(slot, flag.key);
+		}
 		values.set(flag.key, dependencyValueOf(outcome));
 		flags.set(flag.key, {
 			key: flag.key,

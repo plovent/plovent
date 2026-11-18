@@ -277,6 +277,7 @@ same name, `$set` by an event, is not read for it.
 | --- | --- | --- |
 | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | the page's UTM tags, as given | the page's URL |
 | `click_id_kind` | which ad click id the URL has, never its value: `gclid`, `gbraid`, `wbraid`, `dclid`, `gclsrc`, `msclkid`, `fbclid`, `ttclid`, `li_fat_id`, `twclid`, `rdt_cid`, `sccid`, `epik`, `qclid`, `oppref`, `irclid`, `igshid` or `_kx`, the first in that order | the page's URL |
+| `ad_group`, `campaign`, `asset_group`, `ad`, `ad_set` | the ad's own ids from Plovent's tracking suffix: `plv_ag`, `plv_c`, `plv_asg`, `plv_ad` and `plv_as` (Google's `{adgroupid}`, `{campaignid}` and `{assetgroupid}`, Meta's `{{ad.id}}` and `{{adset.id}}`); letters, digits, `_`, `-`, `.` and `:`, up to 128, an unexpanded template none; a visit with any is `paid` | the page's URL |
 | `referrer_host` | the referrer's host, lower case | the page's referrer |
 | `referrer_class` | `paid`, `search`, `social`, `video`, `shopping`, `ai`, `email`, `referral`, `internal`, `direct` or `other` | the URL and the referrer |
 | `path` | the page's path | the page's URL |
@@ -300,6 +301,12 @@ same name, `$set` by an event, is not read for it.
   `gclid` and `gad_source`; and a page reached from its own site, `www.` or
   not, with no tag or click id, is `internal`. A project's own channel rules
   do not apply.
+- **Routers** (API.md §5.62) are experiments whose rules are routes on
+  these properties alone, evaluated before every other flag: a route that
+  decides gives its slot's experiment the visitor's control, unsplit
+  (`routed`); its holdout, an experiment holdout every route names, is
+  shown the control and counted (`router`); a request tagged by an ad
+  landing off the router's target routes decides none (`url_expanded`).
 - **Where they come from.** The page's are worked out from `page` in the
   body, `{url, referrer, returning}`, Plovent's, from any caller: it is what
   the caller says of its own page. The visitor's request's (`country`,

@@ -140,6 +140,7 @@ export {
 } from "./warnings.ts";
 export { type CloudflareLocation, geoipProperties } from "./geo.ts";
 export {
+	AD_PARAMETERS,
 	CLICK_ID_KINDS,
 	DEVICES,
 	isRequestKey,
@@ -154,6 +155,34 @@ export {
 	readPage,
 	requestPropertiesOf,
 } from "./request.ts";
+export { pagePath, routeMatches } from "./routes.ts";
+export {
+	AD_PROPERTIES,
+	isRouterConfig,
+	isRouterRule,
+	MAX_ROUTES,
+	readRoutes,
+	readTargets,
+	type Route,
+	ROUTER_CONTROL,
+	ROUTER_HOLDOUT_DEFAULT,
+	ROUTER_HOLDOUT_MAX,
+	ROUTER_HOLDOUT_MIN,
+	routedKeys,
+	routerConfig,
+	routerRules,
+	routerSlotOf,
+	routesOf,
+	targetsOf,
+	urlExpanded,
+} from "./routers.ts";
+export {
+	type SimulatedRequest,
+	type SimulatedRoute,
+	type Simulation,
+	simulatedProperties,
+	simulateRouter,
+} from "./routersim.ts";
 export { type Runtime, runtimeOf } from "./runtime.ts";
 export {
 	answerFlags,

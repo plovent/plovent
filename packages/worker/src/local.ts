@@ -34,10 +34,12 @@ import {
 	type LocalFeed,
 	PREVIEW_EXIT,
 	PREVIEW_PARAMETER,
+	pagePath,
 	type RequestPlace,
 	readLocalFeed,
 	readPreview,
 	requestPropertiesOf,
+	routeMatches,
 	runtimeOf,
 } from "@plovent/flags/portable";
 
@@ -46,9 +48,11 @@ export {
 	CLICK_ID_KINDS,
 	PREVIEW_EXIT,
 	PREVIEW_PARAMETER,
+	pagePath,
 	readConsentRule,
 	readLocalFeed,
 	requestPropertiesOf,
+	routeMatches,
 };
 
 /** Whether a visitor in `country` is asked before anything is kept on their device, by the project's rule. */
@@ -156,13 +160,22 @@ export interface LocalFlags {
 	 * The experiments that split the visitor to a variant other than their
 	 * control, by flag key: the variant's key. A control, a bot's or a held
 	 * out visitor's, a rollout's miss and a holdout are not here: the page
-	 * they are shown is the control's.
+	 * they are shown is the control's. A router is here wherever a route
+	 * decided for them, its holdout's control too (API.md §5.62): the slot
+	 * is then the router's, not its experiment's.
 	 */
 	readonly variants: Readonly<Record<string, string>>;
 }
 
 type Rule = LocalFeed["flags"][number]["filters"]["rules"][number];
 type ExperimentRule = Extract<Rule, { rule_type: "experiment" }>;
+
+/** Whether a flag of the feed is a router's (API.md §5.62): every rule a route. */
+const isRouter = (flag: LocalFeed["flags"][number]): boolean =>
+	flag.filters.rules.length > 0 &&
+	flag.filters.rules.every(
+		(rule) => rule.rule_type === "experiment" && rule.metadata?.router === true,
+	);
 
 const experimentRules = (flag: LocalFeed["flags"][number]): ExperimentRule[] =>
 	flag.filters.rules.filter((rule): rule is ExperimentRule => rule.rule_type === "experiment");
@@ -201,7 +214,8 @@ export function pagesOf(
 				.filter((rule) => !rule.paused)
 				.flatMap((rule) => rule.variants.map((variant) => variant.key)),
 		);
-		if (keys.size > 1) pages *= keys.size;
+		// A router's page where no route decided, besides each of its variants'.
+		if (keys.size > 1) pages *= keys.size + (isRouter(flag) ? 1 : 0);
 	}
 	return pages;
 }
@@ -216,6 +230,8 @@ export interface ShownVariant {
 	readonly variant: string;
 	readonly value: unknown;
 	readonly control?: true;
+	/** A router's (API.md §5.62), shown only where a route decided: a slot it names is its. */
+	readonly router?: true;
 }
 
 /**
@@ -246,6 +262,9 @@ export function shownExperiments(
 		const first = running[0];
 		if (keys.size <= 1 || !first) continue;
 		const control = controlOf(feed, flag.key, first.experiment_id);
+		const router = isRouter(flag);
+		// A router no route decided for decides nothing of the page: its slot is its experiment's.
+		if (router && !Object.hasOwn(variants, flag.key)) continue;
 		const variant = Object.hasOwn(variants, flag.key) ? variants[flag.key] : control;
 		if (variant === undefined) continue;
 		const arm = [...running, ...rules]
@@ -256,6 +275,7 @@ export function shownExperiments(
 				variant,
 				value: arm.value,
 				...(variant === control ? { control: true as const } : {}),
+				...(router ? { router: true as const } : {}),
 			};
 		}
 	}
@@ -339,6 +359,11 @@ export async function localFlags(
 	const variants: Record<string, string> = {};
 	for (const [key, result] of answer.flags) {
 		const { outcome } = result;
+		// A route decided: the router's, its holdout's control too, so its slot is the router's.
+		if (outcome.reason === "router") {
+			variants[key] = outcome.variant_key;
+			continue;
+		}
 		if (outcome.reason !== "experiment_split") continue;
 		if (outcome.variant_key !== controlOf(feed, key, outcome.experiment_id)) {
 			variants[key] = outcome.variant_key;

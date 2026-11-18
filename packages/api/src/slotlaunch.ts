@@ -280,7 +280,8 @@ export async function checkSlotServing(
 		const experiment = read?.experiment;
 		if (
 			!experiment ||
-			experiment.type !== "slot" ||
+			// A router's routes serve the slot's checked variants too (§5.62), judged alike.
+			(experiment.type !== "slot" && experiment.type !== "router") ||
 			before === null ||
 			experiment.feature_flag_id !== before.id
 		) {
