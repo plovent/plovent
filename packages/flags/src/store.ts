@@ -655,6 +655,12 @@ export interface FlagStore {
 	 */
 	evidence?(op: EvidenceOp): Promise<EvidenceAnswer>;
 	/**
+	 * The project's findings digests (API.md §5.58, `findingsdigests.ts`):
+	 * each kept as computed, the latest read first. Absent where a store
+	 * keeps none.
+	 */
+	digests?(op: DigestOp): Promise<DigestAnswer>;
+	/**
 	 * Slot variants' triage (API.md §5.57, `varianttriage.ts`): rankings
 	 * as planned and voted, and each variant's prediction, kept to be
 	 * scored once its experiment decides it. Absent where a store keeps none.
@@ -662,12 +668,6 @@ export interface FlagStore {
 	variantTriage?(op: TriageOp): Promise<TriageAnswer>;
 	/**
 	 * The project's settings: what its questions read when they ask for them,
-	/**
-	 * The project's findings digests (API.md §5.58, `findingsdigests.ts`):
-	 * each kept as computed, the latest read first. Absent where a store
-	 * keeps none.
-	 */
-	digests?(op: DigestOp): Promise<DigestAnswer>;
 	 * as PostHog's team keeps them (API.md §5.16). Kept as written: the API
 	 * checks them.
 	 */
@@ -2214,6 +2214,14 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 		return this.evidenceRows(op);
 	}
 
+	private digestRows: ((op: DigestOp) => DigestAnswer) | null = null;
+
+	/** The project's findings digests, in this object's SQLite (API.md §5.58). */
+	async digests(op: DigestOp): Promise<DigestAnswer> {
+		this.digestRows ??= sqlDigests(this.sql());
+		return this.digestRows(op);
+	}
+
 	private triageRows: ((op: TriageOp) => TriageAnswer) | null = null;
 
 	/** Slot variants' rankings and predictions, in this object's SQLite (API.md §5.57). */
@@ -2223,14 +2231,6 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 	}
 
 	async projectSettings(): Promise<Record<string, unknown>> {
-	private digestRows: ((op: DigestOp) => DigestAnswer) | null = null;
-
-	/** The project's findings digests, in this object's SQLite (API.md §5.58). */
-	async digests(op: DigestOp): Promise<DigestAnswer> {
-		this.digestRows ??= sqlDigests(this.sql());
-		return this.digestRows(op);
-	}
-
 		return this.settingsNow();
 	}
 
@@ -3734,6 +3734,8 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 			this.prototype.slotCatalogue,
 			// Evidence items: a put keeps what each said first, and notes it seen again.
 			this.prototype.evidence,
+			// Digests: a put replaces its id's, so a second is the first again.
+			this.prototype.digests,
 			this.prototype.brandPack,
 			this.prototype.brandVersions,
 			this.prototype.codeManifests,
@@ -3768,8 +3770,6 @@ function flagTooLarge(key: string, fields: Prepared, current: StoredFlag | null)
 			JSON.stringify(f.evaluation_contexts),
 			0,
 			0,
-			// Digests: a put replaces its id's, so a second is the first again.
-			this.prototype.digests,
 			current?.created_by ?? "",
 		],
 		{ filters, name: f.name, evaluation_contexts: f.evaluation_contexts },
@@ -3956,6 +3956,7 @@ export function objectFlagStore(
 		slotChecks: async (asked) =>
 			(await stub().slotChecks(structuredClone(asked))) as SlotChecksAnswer,
 		evidence: async (op) => (await stub().evidence(structuredClone(op))) as EvidenceAnswer,
+		digests: async (op) => (await stub().digests(structuredClone(op))) as DigestAnswer,
 		variantTriage: async (op) => (await stub().variantTriage(structuredClone(op))) as TriageAnswer,
 		listHogFunctions: async () => (await stub().listHogFunctions()) as StoredHogFunctionDoc[],
 		getHogFunction: async (id) => (await stub().getHogFunction(id)) as StoredHogFunctionDoc | null,
@@ -3990,7 +3991,6 @@ export class MemoryFlagStore implements FlagStore {
 	private readonly flags: StoredFlag[] = [];
 	/** The activity record (`activity.ts`), as the flags object keeps it. */
 	private readonly activityLog: MemoryActivity;
-		digests: async (op) => (await stub().digests(structuredClone(op))) as DigestAnswer,
 	/** Change requests (`changerequests.ts`), kept in the record as the flags object keeps them. */
 	private readonly changeRequests: MemoryChangeRequests;
 	private readonly cohorts: StoredCohort[] = [];
@@ -4136,6 +4136,12 @@ export class MemoryFlagStore implements FlagStore {
 		return this.evidenceRows(op);
 	}
 
+	private readonly digestRows = memoryDigests();
+
+	async digests(op: DigestOp) {
+		return this.digestRows(op);
+	}
+
 	private readonly triageRows = memoryVariantTriage();
 
 	async variantTriage(op: TriageOp) {
@@ -4171,12 +4177,6 @@ export class MemoryFlagStore implements FlagStore {
 	async ingestionWarnings(q: string | null, now: number): Promise<IngestionWarningSummary[]> {
 		return structuredClone(this.warnings.list(q, now));
 	}
-	private readonly digestRows = memoryDigests();
-
-	async digests(op: DigestOp) {
-		return this.digestRows(op);
-	}
-
 
 	async seeGroupTypes(names: readonly string[], _now: number) {
 		let added = false;
