@@ -38,7 +38,16 @@
 import { cutVariantsOf, ruleOf, type StoredExperiment } from "./experiments.ts";
 import { specHash } from "./slots.ts";
 import type { FlagStore } from "./store.ts";
+import { TRIAGE_PRIOR_MOST, type TriagePrior } from "./triageprior.ts";
 import type { Experiment as ExperimentRule } from "./types.ts";
+
+export {
+	type BetaPrior,
+	type MeanPrior,
+	priorFromTriage,
+	TRIAGE_PRIOR_MOST,
+	type TriagePrior,
+} from "./triageprior.ts";
 
 // ---------------------------------------------------------------------------
 // The rules, and the figures they rest on
@@ -57,8 +66,6 @@ export const TRIAGE_VOTES_MOST = 32;
 export const TRIAGE_ALPHA = 0.1;
 /** Decisive predictions on decisive outcomes before the project's own figure rules: fewer, the published ones do. */
 export const TRIAGE_CALIBRATION_LEAST = 20;
-/** The most pseudo-observations a triage is worth to a bandit's prior. */
-export const TRIAGE_PRIOR_MOST = 10;
 /** The relative lift a likely better variant's prior is centred on (a likely worse one's, its negative): D1's prior winner's. */
 export const TRIAGE_PRIOR_LIFT = 0.05;
 /**
@@ -150,12 +157,6 @@ export interface TriageRanking {
 	by: string;
 	/** When its last vote came, and its predictions were kept. */
 	completed_at: number | null;
-}
-
-/** A prior a triage gives a variant, before the control's rate is known: its lift on it, and its weight. */
-export interface TriagePrior {
-	lift: number;
-	n: number;
 }
 
 /** A variant's prediction, kept once its ranking is complete. */
@@ -590,51 +591,6 @@ export function triagePrior(
 	const n = round(Math.min(1, Math.max(0, calibration.reliability)) * TRIAGE_PRIOR_MOST, 2);
 	if (n <= 0) return null;
 	return { lift: verdict === "likely_better" ? TRIAGE_PRIOR_LIFT : -TRIAGE_PRIOR_LIFT, n };
-}
-
-/** A Beta prior's pseudo-counts, to add to a binary arm's own. */
-export interface BetaPrior {
-	alpha: number;
-	beta: number;
-}
-
-/** A Normal prior's mean and weight, in pseudo-observations, for a continuous arm. */
-export interface MeanPrior {
-	mean: number;
-	n: number;
-}
-
-/**
- * A triage's prior for a bandit (E1), at the control's rate or mean: for a
- * binary metric pseudo-counts `{alpha, beta}` summing to at most
- * `TRIAGE_PRIOR_MOST`, for a continuous one `{mean, n}`. Null where the
- * triage gives none (can't tell, the predictor off, no triage): the
- * bandit's own prior stands. Takes a prediction, a ranking's result, or
- * the prior itself.
- */
-export function priorFromTriage(
-	triage: { prior: TriagePrior | null } | TriagePrior | null | undefined,
-	baseline: { rate: number },
-): BetaPrior | null;
-export function priorFromTriage(
-	triage: { prior: TriagePrior | null } | TriagePrior | null | undefined,
-	baseline: { mean: number },
-): MeanPrior | null;
-export function priorFromTriage(
-	triage: { prior: TriagePrior | null } | TriagePrior | null | undefined,
-	baseline: { rate: number } | { mean: number },
-): BetaPrior | MeanPrior | null {
-	const prior = triage && "prior" in triage ? triage.prior : (triage ?? null);
-	if (!prior || !Number.isFinite(prior.n) || prior.n <= 0) return null;
-	const n = Math.min(TRIAGE_PRIOR_MOST, prior.n);
-	const lift = Math.max(-0.5, Math.min(0.5, prior.lift));
-	if ("rate" in baseline) {
-		if (!Number.isFinite(baseline.rate)) return null;
-		const p = Math.min(1 - 1e-6, Math.max(1e-6, baseline.rate * (1 + lift)));
-		return { alpha: p * n, beta: (1 - p) * n };
-	}
-	if (!Number.isFinite(baseline.mean)) return null;
-	return { mean: baseline.mean * (1 + lift), n };
 }
 
 // ---------------------------------------------------------------------------

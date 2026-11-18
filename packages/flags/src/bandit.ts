@@ -36,7 +36,7 @@
 
 import { BANDIT_WINNER_DAYS, epochIndexOf, madeAtOf } from "@plovent/query";
 import type { OptimizerDoc } from "./optimizer.ts";
-import { priorFromTriage } from "./varianttriage.ts";
+import { priorFromTriage } from "./triageprior.ts";
 
 /** A bandit's settings and limits, as decided for E1. */
 export const BANDIT = {
