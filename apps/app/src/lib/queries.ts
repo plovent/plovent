@@ -47,6 +47,10 @@ import {
 	listSlotCatalogue,
 	listSlotDrafts,
 	listSlotRequests,
+	getPage,
+	listPages,
+	listPageSections,
+	listPageVersions,
 } from "./api.ts";
 
 /** What the deployment has: read once a session, as it changes with a deploy. */
@@ -435,4 +439,36 @@ export const slotRequests = (project: string) =>
 		queryKey: ["slots", project, "requests"],
 		queryFn: ({ signal }) => listSlotRequests(project, signal),
 		staleTime: 15_000,
+	});
+
+/** The project's landing pages and the landing route (§5.68). */
+export const pages = (project: string) =>
+	queryOptions({
+		queryKey: ["pages", project, "list"],
+		queryFn: ({ signal }) => listPages(project, signal),
+		staleTime: 15_000,
+	});
+
+/** The landing route's section slots, each as a form (§5.68). */
+export const pageSections = (project: string) =>
+	queryOptions({
+		queryKey: ["pages", project, "sections"],
+		queryFn: ({ signal }) => listPageSections(project, signal),
+		staleTime: OBJECTS_STALE_MS,
+	});
+
+/** A landing page, at its newest version (§5.68). */
+export const page = (project: string, id: string) =>
+	queryOptions({
+		queryKey: ["pages", project, "page", id],
+		queryFn: ({ signal }) => getPage(project, id, signal),
+		staleTime: 5_000,
+	});
+
+/** A landing page's versions (§5.68). */
+export const pageVersions = (project: string, id: string) =>
+	queryOptions({
+		queryKey: ["pages", project, "versions", id],
+		queryFn: ({ signal }) => listPageVersions(project, id, signal),
+		staleTime: 5_000,
 	});

@@ -85,6 +85,16 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/slots/{key}/drafts": "a person's edit saved as a draft (§5.67): a proposal, reads no event",
 	"/v0/slots/{key}/drafts/submit":
 		"a draft asked to launch (§5.67): a change request, reads no event",
+	"/v0/pages":
+		"landing pages made without a merge (§5.68): the flags object, and each route's page views, which the trends compared here count",
+	"/v0/pages/sections":
+		"the landing route's sections as forms (§5.68): the catalogue, reads no event",
+	"/v0/pages/{id}": "a landing page and a version (§5.68): the flags object, reads no event",
+	"/v0/pages/{id}/versions": "a landing page's versions (§5.68): the flags object, reads no event",
+	"/v0/pages/{id}/submit": "a version asked to go live (§5.68): a change request, reads no event",
+	"/v0/pages/{id}/publish": "a version made live by an approval (§5.68): reads no event",
+	"/v0/pages/{id}/unpublish": "a landing page taken down (§5.68): reads no event",
+	"/v0/pages/{id}/preview": "a landing page's preview link (§5.68): a signed token, reads no event",
 	"/v0/conversions":
 		"conversions from a server (§5.61): stored as events, which the surfaces compared here read",
 	"/v0/conversions/settings": "the project's conversions settings (§5.61): reads no event",

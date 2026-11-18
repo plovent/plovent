@@ -538,6 +538,7 @@ import * as experimentsApi from "./savedexperiments.ts";
 import * as proposals from "./proposals.ts";
 import * as slotAssets from "./slotassets.ts";
 import * as slotEdits from "./slotedits.ts";
+import * as pagesApi from "./pages.ts";
 import * as slotGates from "./slotgates.ts";
 import type { SlotRenders } from "./slotrenders.ts";
 import * as estimates from "./experimentestimate.ts";
@@ -1077,6 +1078,9 @@ export async function handleApi(
 		if (prompts) response = await promptsForSdk(asked, env, options, prompts);
 		// A site's own server's flags, asked as `/flags/definitions` is (§5.46).
 		else if (path === "/v0/flags/local") response = await localFlags(asked, env, options);
+		// Its landing pages (§5.68): which version is live where, and each version's content.
+		else if (path === "/v0/pages/local" || path.startsWith("/v0/pages/local/"))
+			response = await localPages(asked, env, options, path);
 		else
 			response = definitions
 				? await flagDefinitions(asked, env, options)
@@ -1115,15 +1119,16 @@ export async function handleApi(
 }
 
 /**
- * `GET /v0/flags/local`: what a site's own server keeps to answer its pages'
- * flags itself, as `/flags` would (§5.46, `@plovent/flags`' `local.ts`),
- * asked as `/flags/definitions` is: the project's token as `?token=`, and a
- * token with `feature_flag:read`, PostHog's `local_evaluation` preset, as the
- * bearer; or through the deployment's `Site` entrypoint, a service binding
- * only the account's own Workers can hold, with none. An ETag spares a poll
- * that finds nothing new.
+ * The project a site's own server asks for, and its flag store: the
+ * project's token as `?token=`, and a token with `feature_flag:read` as the
+ * bearer, or the deployment's `Site` binding (§5.46). Its flags feed and
+ * its landing pages (§5.68) are asked alike.
  */
-async function localFlags(request: Request, env: ApiEnv, options: ApiOptions): Promise<Response> {
+async function localProject(
+	request: Request,
+	env: ApiEnv,
+	options: ApiOptions,
+): Promise<{ project: ApiEnv; flagStore: FlagStore }> {
 	if (request.method !== "GET") throw methodNotAllowed(["GET"]);
 	if (!env.ADMIN_TOKEN && !options.caller) {
 		throw notConfigured(
@@ -1161,6 +1166,37 @@ async function localFlags(request: Request, env: ApiEnv, options: ApiOptions): P
 	if (!flagStore) {
 		throw notConfigured("flags need the FLAGS Durable Object, which this deployment has not bound");
 	}
+	return { project, flagStore };
+}
+
+/**
+ * `GET /v0/pages/local` and `GET /v0/pages/local/{hash}` (§5.68): which
+ * version of which landing page is live, and a version's content by its
+ * hash, for the site's own server, asked as its flags feed is.
+ */
+async function localPages(
+	request: Request,
+	env: ApiEnv,
+	options: ApiOptions,
+	path: string,
+): Promise<Response> {
+	const { flagStore } = await localProject(request, env, options);
+	if (path === "/v0/pages/local") return pagesApi.localIndex(flagStore, request);
+	return pagesApi.localContent(flagStore, path.slice("/v0/pages/local/".length));
+}
+
+/**
+ * `GET /v0/flags/local`: what a site's own server keeps to answer its pages'
+ * flags itself, as `/flags` would (§5.46, `@plovent/flags`' `local.ts`),
+ * asked as `/flags/definitions` is: the project's token as `?token=`, and a
+ * token with `feature_flag:read`, PostHog's `local_evaluation` preset, as the
+ * bearer; or through the deployment's `Site` entrypoint, a service binding
+ * only the account's own Workers can hold, with none. An ETag spares a poll
+ * that finds nothing new.
+ */
+async function localFlags(request: Request, env: ApiEnv, options: ApiOptions): Promise<Response> {
+	const { project, flagStore } = await localProject(request, env, options);
+	const now = options.now ?? Date.now;
 	const id = projectOf(project);
 	const definitions = await definitionsOf(flagStore, id, now(), options.flagsCache);
 	const carryKey = options.carryKey
@@ -1442,6 +1478,77 @@ type HandlerOf<O extends Operations> = O["needs"] extends readonly Scope[]
  * A slot variant proposed (§5.52), its body read: an agent's at its own
  * route, a person's edit through the props editor's (§5.67).
  */
+/**
+ * What a landing page's routes are given (§5.68): the page's store, who
+ * asks, the brand lints and image assets a slot's proposal has, and how a
+ * change request is asked. `request` an unread copy, for an escalation.
+ */
+function pagesAsked(a: Asked, request: Request = a.request): pagesApi.PagesAsked {
+	const hosts = () =>
+		seoCheck.hostsOf(async (question) => ask(question, await prepared(a, question)), a.now());
+	return {
+		store: flagsOf(a),
+		project: projectOf(a.env),
+		caller: a.caller,
+		via: a.options.via,
+		now: a.now,
+		request,
+		url: a.url,
+		id: a.id,
+		killed: a.env.AGENT_WRITES?.trim().toLowerCase() === "off",
+		approval: a.approval,
+		gates: {
+			lint: slotAssets.imageLints(brand.lintWithBrand, a.options.slotAssets, projectOf(a.env)),
+			...a.options.slotGates,
+		},
+		hosts,
+		previewKey: a.options.previewKey,
+		page: a.options.approvalPage,
+		// A section's images, listed as a slot variant lists them (B5).
+		assets: async (slot, props) => {
+			const filled = (await slotAssets.withImageAssets(
+				{ props },
+				{
+					store: a.options.slotAssets,
+					flags: flagsOf(a),
+					project: projectOf(a.env),
+					key: slot,
+				},
+			)) as { assets?: unknown[] };
+			return filled.assets ?? [];
+		},
+		traffic: () =>
+			pagesApi.trafficOf(async (question) => ask(question, await prepared(a, question)), a.now()),
+		escalation: {
+			killed: a.env.AGENT_WRITES?.trim().toLowerCase() === "off",
+			project: projectOf(a.env),
+			...(a.options.approvalPage ? { page: a.options.approvalPage } : {}),
+			...(a.options.internalEvents ? { notify: notifyOf(a) } : {}),
+			previewKey: a.options.previewKey,
+			hosts,
+		},
+	};
+}
+
+/** A landing page's write, its body read and an unread copy kept: a person's draft, or an agent's (§5.68). */
+const pageWrite = (
+	write: (asked: pagesApi.PagesAsked, body: unknown) => Promise<Response>,
+	readsBody = true,
+) =>
+	choosing({
+		read: async (a) => {
+			const request = a.request.clone();
+			return {
+				request,
+				body: readsBody ? await readBodyOrNothing(a.request) : undefined,
+				scope: pagesApi.pageWriteScope(a.caller, a.options.via) as Scope,
+			};
+		},
+		scope: (input) => input.scope,
+		handle: (a, input: { request: Request; body: unknown; scope: Scope }) =>
+			write(pagesAsked(a, input.request), input.body),
+	});
+
 async function proposeSlot(a: Asked, body: unknown): Promise<Response> {
 	return proposals.proposeVariant({
 		experiments: experimentsAsked(a),
@@ -1905,6 +2012,22 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			body: await readBody(a.request),
 			now: a.now(),
 		}),
+	// Landing pages made without a merge (§5.68): drafted by a person (`slot_draft:write`) or an
+	// agent (`experiment:write`, where agents write), checked, and made live by a person's approval.
+	listPages: (a) => pagesApi.listPages(pagesAsked(a)),
+	pageSections: (a) => pagesApi.pageSections(pagesAsked(a)),
+	getPage: (a) => pagesApi.getPage(pagesAsked(a)),
+	listPageVersions: (a) => pagesApi.listVersions(pagesAsked(a)),
+	createPage: pageWrite(pagesApi.createPage),
+	savePage: pageWrite(pagesApi.savePage),
+	submitPage: pageWrite(pagesApi.submitPage),
+	deletePage: pageWrite((asked) => pagesApi.deletePage(asked), false),
+	publishPage: async (a) => {
+		const request = a.request.clone();
+		return pagesApi.publishPage(pagesAsked(a, request), await readBody(a.request));
+	},
+	unpublishPage: (a) => pagesApi.unpublishPage(pagesAsked(a, a.request.clone())),
+	previewPage: async (a) => pagesApi.previewPage(pagesAsked(a), await readBodyOrNothing(a.request)),
 
 	// A screenshot a slot variant's gates kept, the project's own, on the deployment's origin (§5.52).
 	slotScreenshot: (a) => proposals.screenshotAnswer(projectOf(a.env), a.id, a.options.slotGates),

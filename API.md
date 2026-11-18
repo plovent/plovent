@@ -114,6 +114,11 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET /v0/slots/{key}/form`, `GET /v0/slots/drafts` | `experiment:read` | A slot's props as a form drawn from its schema, and its draft; each slot's draft, its checks and the change requests waiting on it (§5.67) **[built]** |
 | | `POST /v0/slots/{key}/drafts`, `POST /v0/slots/{key}/drafts/submit`, `POST /v0/slots/drafts/assets` | `slot_draft:write`, a person signed in | A person's edit saved as the slot's draft through a proposal's path; the draft asked of a person to launch, a change request whoever asks; an image for it (§5.67) **[built]** |
 | | `GET /v0/slots/requests`, `POST /v0/slots/requests`, `POST /v0/slots/requests/{id}` | `experiment:read`; `slot_draft:write` to ask, a person; `experiment:write` to claim | Requests to the developer's agent from the props editor: asked, listed, claimed, done with a pull request, declined, released (§5.67) **[built]** |
+| Pages | `GET /v0/pages`, `/v0/pages/sections`, `/v0/pages/{id}`, `/v0/pages/{id}/versions` | `experiment:read` | Landing pages made without a merge, where each stands; the landing route's section slots as forms; each route with its slots, page views and slot experiments; a page and its versions (§5.68) **[built]** |
+| | `POST /v0/pages`, `POST /v0/pages/{id}/versions`, `DELETE /v0/pages/{id}` | `slot_draft:write`, a person; or `experiment:write`, an agent where the project lets agents write | A page made of the landing route's section slots, each checked against its slot's deployed schema before anything is written; a new version over the one read, or from an older one; a page no visitor is shown removed (§5.68) **[built]** |
+| | `POST /v0/pages/{id}/submit`; `POST /v0/pages/{id}/publish` | the same; `experiment:write`, as an approval's replay | A version asked to go live: always a change request, whoever asks; made live only by a person's approval, over the version live when it was asked (§5.68) **[built]** |
+| | `POST /v0/pages/{id}/unpublish`, `POST /v0/pages/{id}/preview` | `experiment:write`; `experiment:read` | A page taken down, a person's at once and a limited credential's asked; a preview link of a version on the site's own landing route (§5.68) **[built]** |
+| | `GET /v0/pages/local?token=…` | `feature_flag:read`, or none through the deployment's `Site` entrypoint | What the site's own server reads: which version of which slug is live; under it, each version's content by its hash (§5.68) **[built]** |
 | | `POST /v0/slots/{key}/rankings` | `experiment:write` | A slot's rendered variants triaged before traffic: a counterbalanced panel against the control, both orders, shuffled, with the neutral prompt and screenshots for the calling agent's model to judge; never a predicted winner, never in the way of a launch (§5.57) **[built]** |
 | | `GET /v0/slots/rankings/{id}`; `POST …/votes` | `experiment:read`; votes `experiment:write` | A ranking, and its votes: each variant likely better, likely worse or can't tell, with the position taken out and an abstention under the margin, kept as a prediction (§5.57) **[built]** |
 | | `GET /v0/slots/rankings` | `experiment:read` | The project's variant predictor: its predictions scored against what experiments decided, its accuracy with an interval, and whether it is on (§5.57) **[built]** |
@@ -316,7 +321,7 @@ Scopes are written the way PostHog writes them:
 | `form:write` | Making, changing and turning off the site's forms (§5.65). Plovent's. On the `agent` template and the editor's, and offered by OAuth | A form's `fields` decide what is kept |
 | `form_submission:read` | What people wrote in the site's forms, opened, exported, marked, deleted, and the destinations and confirmed addresses it is sent to (§5.65). Plovent's. Held by name, or by `*` with full access: a limited token issued `*` reads none. Not on the `agent` template | Yes: names, emails and messages |
 | `change_request:write` | Deciding change requests, approving and denying any of them, and commenting on them (§5.45): the `approver` template's, since 2026-11-14. Plovent's. An approval makes the request's own call with the scopes it needs, for that call alone; the holder writes nothing else. Decides only where held by name, or by `*` with full access: a limited token issued `*` decides nothing. Never on the `agent` template (400 at issue), never offered by OAuth to an assistant, and never deciding a request its holder asked (`approver_must_differ`) | Its holder reads a request's call whole, as whoever decides one does |
-| `slot_draft:write` | Editing a slot's props by hand in the props editor (§5.67): an editor's session on the site's page, drafts saved through a proposal's path, images for them, the draft asked of a person to launch, and requests to the developer's agent. Plovent's, since 2026-11-18. The `marketer` template's and the editor's. A person's alone: its routes refuse a token, an assistant through MCP and `ADMIN_TOKEN` whatever they hold (403 `person_only`); never on the `agent` template (400 at issue), never offered by OAuth. Launches nothing: a draft goes live only by a person approving its change request | — |
+| `slot_draft:write` | Editing a slot's props by hand in the props editor (§5.67): an editor's session on the site's page, drafts saved through a proposal's path, images for them, the draft asked of a person to launch, and requests to the developer's agent. Plovent's, since 2026-11-18. The `marketer` template's and the editor's. A person's alone: its routes refuse a token, an assistant through MCP and `ADMIN_TOKEN` whatever they hold (403 `person_only`); never on the `agent` template (400 at issue), never offered by OAuth. Launches nothing: a draft goes live only by a person approving its change request. It drafts a landing page made without a merge too (§5.68), which likewise goes live only by a person's approval | — |
 | `error_tracking:read` | Error tracking's issues, their live counts and where Cloudflare has their latest, their fingerprints and rules, the spike detection and the spikes found, the threshold, symbol sets, releases and resolved frames, and the `error_issues`, `error_issue_breakdowns`, `error_issue_releases` and `error_issue_correlation` questions (§5.22). PostHog's scope | The issue list searches and filters by people's emails, and its first and last events are events; an issue's latest occurrence names a person's distinct id and session |
 | `error_tracking:write` | Changing, merging, splitting and setting the status of issues, and asking for an issue's AI diagnosis; changing the spike detection, the threshold and, with full access, the diagnosis config (§5.22); making, changing, ordering and deleting rules; uploading and deleting symbol sets, and making and changing releases, as posthog-cli does. PostHog's scope. On the `agent` template, and offered by OAuth, since 2026-11-09 | — |
 | `hog_function:read` | Destinations, their templates, logs and counts (§5.25). PostHog's scope. On the `agent` template since 2026-10-21 | Logs carry what a function printed and the requests it made, its secrets redacted |
@@ -11394,8 +11399,10 @@ loads when its description fits the task. Two kinds, in one name space:
   writes the site's brand pack, `plovent/brand.json`, from its stylesheets
   and its own copy; `reading-ad-accounts` (§5.64), which reads the ad
   tables and runs Google's and Meta's own MCP servers read-only beside
-  Plovent's; and `routing-ad-traffic` (§5.66), the loop from the match
-  report to a router's lift. Compiled into
+  Plovent's; `routing-ad-traffic` (§5.66), the loop from the match
+  report to a router's lift; and `building-landing-pages` (§5.68), landing
+  pages in the repository, pages from a table, and the one landing route a
+  marketer's pages are made on without a merge. Compiled into
   the Worker from `packages/skills/skills/`, so a deployment serves the
   skills of the API it runs. Any token reads them, as any token reads
   `GET /v0`: they hold no project data. Nothing writes them.
@@ -16968,6 +16975,184 @@ outlines on a slot rendered inside another's are drawn over each other; a
 draft on a prerendered page is seen by its render, not in the frame, until
 on-demand rendering (B2) is built.
 
+### 5.68 Landing pages made without a merge **[built]**
+
+Since 2026-11-18, the internal plan's F1: a person with no access to
+the site's repository, a marketer, makes a landing page from the site's own
+section slots, sees it on the site, and asks for it to go live; a person who
+may decide it publishes it by approving. The owner decided that day that
+buyers include marketers with no repository access, so this "publish
+without merge" path is built beside the developer's own (a route in the
+repository, the `building-landing-pages` skill).
+
+**Why it is safe.** The repository holds everything that renders: the
+developer installs one landing route once (`/lp/$slug` in TanStack Start,
+`src/pages/lp/[slug].astro` in Astro) whose page is a list of section slots
+(a `defineSlot` each: hero, features, testimonial, call to action, FAQ),
+each with its schema and locked props. A page entry holds data those
+schemas check, never markup, script or style: it can say only what the
+site's own components can say, in their styles, within the brand pack's
+lints. It is checked twice, against the deployed catalogue when saved and
+against the schemas the site was built with when rendered. And no version
+reaches a visitor but by a person's approval.
+
+**What a page is.** A slug (one path segment, lowercase letters, digits and
+inner hyphens, at most 80, the page's own for good) and versions, each
+`title` (1 to 120 characters), `description` (up to 320; empty for none),
+`canonical` (an absolute `https:` URL or a path on the site; null for its
+own URL), `indexable` (false unless a person says so) and `sections`, 1 to
+40 in order, each `{slot, props}`. The landing route is a route of the
+deployed catalogue (§5.52) whose last segment is `$slug` or `[slug]`; its
+slots are the sections a page may hold, its path before the slug the
+prefix pages are served at (`/lp`). Without one, every write is 409
+`no_landing_route`. Limits: a section's props at most 8 KB as canonical JSON
+(a slot variant's own cap, so a section may be an experiment's control), a
+version at most 128 KiB, 500 pages a project (429 `page_too_many`), 50
+versions a page, the oldest dropped first but never the live one, the newest
+or one a request waits on. Kept in the project's flags object
+(`@plovent/flags`' `pages.ts`, SQLite and memory over one logic).
+
+**Who drafts.** `POST /v0/pages` and `POST /v0/pages/{id}/versions`: a person
+signed in to the app with `slot_draft:write` (the marketer's and the
+editor's: a page's sections are slots' props, the props editor's power), or
+an agent with `experiment:write`, where the project lets agents write
+(`agent_writes.enabled`, and `AGENT_WRITES` not `off`; else 403
+`agent_writes_off`). A draft shows no visitor anything, so the agents'
+switch is what allows one; making it live is a person's, always. Only a
+person marks a page indexable: an agent sending `indexable: true` over a
+page a person had not marked is 403 `person_marks_indexable`, and an
+agent's later draft keeps what the person said. Paid landing pages are out
+of search unless a person says otherwise.
+
+**Saving.** A version is checked before anything is written, all or
+nothing (400 at the first place, every problem in `extra.problems`): its
+own limits, then each section as a slot variant's gate 1 checks one (§5.52):
+its slot one of the landing route's, its props passing the slot's deployed
+JSON Schema, no locked prop set, its images uploaded ones listed at their
+size (B5). Then, kept with the version as its `checks` (`worst` the worst):
+each section's brand lints (gate 2, B4), `sections[i].lint.*`; a warning
+where a section's slot has an experiment running or paused, whose variants
+show on this page over its props; `near_duplicate`, the page's title,
+description and sections' prose against every other page's newest and live
+versions as 3-word shingles' Jaccard similarity (`neardup.ts`: MinHash with
+128 permutations banded 32 by 4 for candidates, each pair then measured
+exactly), a warning from 0.6 and a failure from 0.8, as Google's spam
+policies name pages generated at scale "without adding value"; a warning
+without a meta description; and a warning where an indexable page names
+another URL canonical. Saving over a version other than the newest is 409
+`page_stale`; `from` starts from an older version, what else is sent laid
+over it. The render gates (gates 3 to 6: Browser Rendering at two
+viewports, axe, overflow, layout shift, screenshots) are not run for a page:
+its approver opens its preview link.
+
+**Publishing**, always a person's approval. `POST /v0/pages/{id}/submit`
+(`version`, the newest unless sent, and `note`) makes a change request for
+`publishPage` whoever asks, full access too (the escalation's `anyone`),
+refused `page_publish_review`, carrying the version's checks as Plovent's
+and a preview link valid a day, the note its reason; the page shows the
+request (`status: "submitted"`). A version with a failed check is never
+asked (409 `page_checks_failed`), nor one already live
+(`page_live_already`). `POST /v0/pages/{id}/publish` (`version`, and `live`:
+the version live when it was asked, null for none) makes a version live
+only as that request's approval, replayed as the approver (who holds
+`experiment:write` and is never its requester); called directly, by anyone,
+it is asked of a person the same way (202). Its write moves the live
+version only over the one it was asked against: an approval of a request
+asked before another went live fails, `page_live_changed`. Where the
+project asks no one (`agent_writes.approvals` or agents' writes off), 409
+`approvals_off`: such a page is never made live unasked. An older version
+is put back the same way: saved from (`from`), then asked; its content, and
+its hash, are the old one's.
+
+**Taking one down**: `POST /v0/pages/{id}/unpublish` (`experiment:write`),
+a person's at once; a limited credential's asked of a person. The page is
+gone from the next index the site reads: its own 404. `DELETE
+/v0/pages/{id}` removes a page no visitor is shown, with its versions, 409
+`page_live` while it is live.
+
+**Reading.** `GET /v0/pages` (`experiment:read`, MCP `list_pages`): each
+page with `status` (`draft`, `submitted`, `live`, `changed` for live with a
+newer version, `unpublished`), `path`, `latest`, `live`, who made and
+published it and the request waiting; `landing` (its routes, prefix and
+section slots); `routes`, each route of the catalogue with its slots, page
+views these 7 days (`$pathname` matched to the route) and the slot
+experiments on them; and the project's hosts. `GET /v0/pages/sections`: each
+section slot with its schema, locked props and a form field a prop, as the
+props editor draws them (§5.67). `GET /v0/pages/{id}` (`version` to read
+another), `GET /v0/pages/{id}/versions`.
+
+**Previews.** `POST /v0/pages/{id}/preview` (`version`, `origin`: the
+project's busiest host unless sent, `https://` or this machine; `expires_in`,
+3,600 seconds unless sent, at most seven days) answers the site's landing
+route with `__plovent_page=<token>`: `pg1.`, signed as a slot's preview
+link is (§5.46) under the project's preview key, its prefix inside what is
+signed, `{p, s, h, x}`: the project, the slug, the version's content hash
+and its lapse. It shows that version on that slug's page alone, to whoever
+opens the link, out of search (`X-Robots-Tag: noindex`) and kept by no cache
+(`private, no-store`); a token that does not check shows the live page, as
+if there were none. The app's editor frames it through the props editor's
+session (§5.67), which outlines its sections, each a `<plovent-slot>`.
+
+**Delivery.** The site's own server, as it reads the local flags feed
+(§5.46: the deployment's `Site` binding, or a token with
+`feature_flag:read`, the project's token as `?token=`):
+
+- `GET /v0/pages/local`: the index, `{format: 1, pages: [{slug, version,
+  hash, indexable, published_at}]}` of live pages alone, a few dozen bytes
+  a page, with an ETag. `@plovent/worker` keeps it per isolate and asks again
+  behind the pages every 30 seconds. Unlike the flags feed it is waited for
+  where none is kept, up to 3 seconds: the page cannot be rendered without
+  it. Kept past its 30 seconds, it still answers for 5 minutes where asking
+  fails; past that the route answers 503 with `Retry-After`, never 404, so a
+  live page is never told to search engines it is gone because the
+  deployment did not answer.
+- `GET /v0/pages/local/{hash}`: a version's content, never changed
+  (`immutable`), kept per isolate (the 64 last read), and used only where its
+  canonical JSON's SHA-256 is the hash asked for: a page is only ever what
+  was approved. Any version of the project is had by its hash; only a
+  preview link's grant shows one that is not live.
+
+Decided: an index and content by hash, not pages in the flags feed: pages
+may be far larger than a flag's 8 KB value, and every page would otherwise
+ride on every feed poll.
+
+**Rendering.** On the server, never prerendered (a new slug is no build's):
+`landingPage(request, slug)` (`@plovent/vite/tanstack-start`, in a server
+function) or `Astro.locals.plovent.landing(slug)` answers the page, or
+`missing` (the route throws the site's own 404) or `unavailable` (503).
+`<LandingSections>` (`@plovent/vite/react`) and `<Sections>`
+(`@plovent/astro/components/Sections.astro`) render each section with the
+site's own section slot, its props checked again against the schema the
+site was built with (`landingSections` of `@plovent/vite/pages`): a section
+whose slot the route lacks, whose props do not pass synchronously or that
+sets a locked prop is skipped and said once in the logs, never rendered
+half; locked props are the code's `defaults`. Each renders through its
+slot, so a slot experiment or router on a section shows its variants over
+the page's props as on any page. `landingHead` gives the title, the
+description, the canonical (the page's own URL with no query unless it names
+one) and `noindex` unless a person marked it indexable; the response carries
+the page's `headers` (`X-Robots-Tag` out of search, a preview's
+`Cache-Control`). `landingPages()` and `landingSitemap` give a sitemap of
+the live pages a person marked indexable, each with its `lastmod`.
+
+**Pages from a table**, the developer's own (`@plovent/vite/tables`'
+`tablePages`, `@plovent/astro/pages`' `tableLoader`): each row's required
+fields not empty, its unique fields and slug its own, and no two rows' text
+near (the same measure, 0.6 a warning, 0.8 a failure), else the build stops
+(`TablePagesError`, every problem named); each row's page out of search
+until its `reviewed` says a person read it.
+
+**Graduating.** A page that has settled is moved into the repository by the
+developer's agent (B8): its live version's sections become a route of the
+site's own, and the entry is taken down once that deploy is live. The
+`building-landing-pages` skill says how.
+
+Open: the render gates for a whole page (a preview link rendered by Browser
+Rendering against the live version); a preview link's views count as its
+viewer's visit, as a slot's preview link's do; a slot experiment on a
+section slot shows on every page holding the slot, its variants written
+against one page's props.
+
 ## 6. SQL: `POST /v0/sql` **[built]**
 
 For what the questions cannot say yet. Needs `sql:read`.
@@ -18514,7 +18699,7 @@ the extension.
 | `estimate_experiment` | `POST /v0/experiments/estimate`, `/v0/experiments/{id}/estimate` | `experiment:read`, and `query:read` where it reads events |
 | `check_experiment_seo` | `POST /v0/experiments/seo_check`, `/v0/experiments/{id}/seo_check` | `experiment:read` and `query:read` |
 | `check_agent_readiness` | `POST /v0/agent_readiness` | `query:read` |
-| `slots` | `GET /v0/slots`, `/v0/slots/{key}`; with `id`, `GET /v0/slots/rankings/{id}`; `view: "calibration"`, `GET /v0/slots/rankings`; `view: "requests"` (`list_slot_requests`), `GET /v0/slots/requests`; `view: "claim"` with `request` and `action` (`claim_slot_request`), `POST /v0/slots/requests/{id}` | `experiment:read`; `experiment:write` to claim |
+| `slots` | `GET /v0/slots`, `/v0/slots/{key}`; with `id`, `GET /v0/slots/rankings/{id}`; `view: "calibration"`, `GET /v0/slots/rankings`; `view: "requests"` (`list_slot_requests`), `GET /v0/slots/requests`; `view: "claim"` with `request` and `action` (`claim_slot_request`), `POST /v0/slots/requests/{id}`; `view: "pages"` (`list_pages`), `GET /v0/pages`; `view: "page"` with `page`, `GET /v0/pages/{id}`; `view: "page_draft"`, `POST /v0/pages`, or `POST /v0/pages/{id}/versions` with `page` (§5.68) | `experiment:read`; `experiment:write` to claim or to draft a page |
 | `rank_variants` | `action: "plan"`, `POST /v0/slots/{key}/rankings`; `action: "vote"`, `POST /v0/slots/rankings/{id}/votes` | `experiment:write` |
 | `get_brand` | `GET /v0/brand` | `project:read` |
 | `opportunities` | `GET /v0/opportunities`; with `id`, `GET /v0/opportunities/evidence/{id}` | `query:read` |

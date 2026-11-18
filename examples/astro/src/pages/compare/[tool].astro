@@ -1,0 +1,23 @@
+---
+// A page from a table, built ahead of time, out of search until its row says a person reviewed it.
+import { getCollection } from "astro:content";
+import Layout from "../../layouts/Layout.astro";
+
+export async function getStaticPaths() {
+	return (await getCollection("comparisons")).map((entry) => ({
+		params: { tool: entry.id },
+		props: { entry },
+	}));
+}
+
+const { entry } = Astro.props;
+const row = entry.data as { headline: string; summary: string; verdict: string; indexable: boolean };
+---
+
+<Layout title={row.headline} robots={row.indexable ? null : "noindex"}>
+	<main>
+		<h1>{row.headline}</h1>
+		<p>{row.summary}</p>
+		<p>{row.verdict}</p>
+	</main>
+</Layout>

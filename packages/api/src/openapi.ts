@@ -13,6 +13,7 @@ import { type Needs, OPERATIONS, type OperationId } from "./operations.ts";
 import * as alertSchema from "./alertschema.ts";
 import * as proposalSchema from "./proposalschema.ts";
 import * as slotEditSchema from "./sloteditschema.ts";
+import * as pageSchema from "./pageschema.ts";
 import * as endpointSchema from "./endpointschema.ts";
 import { CloudflareConnectionSet } from "./cloudflareissues.ts";
 import { DiagnosisConfigChange } from "./issuediagnosis.ts";
@@ -47,6 +48,7 @@ const COMPONENTS = {
 	// A slot variant proposed, and its checks (§5.52).
 	...proposalSchema.COMPONENTS,
 	...slotEditSchema.COMPONENTS,
+	...pageSchema.COMPONENTS,
 	Instant: schema.Instant,
 	Window: schema.Window,
 	PropertyFilterInput: schema.PropertyFilterInput,
@@ -611,6 +613,8 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	...proposalSchema.proposalDocs({ answer, body, failures, key: KEY }),
 	// The props editor: sessions, forms, drafts, their images and the agent's queue (§5.67).
 	...slotEditSchema.slotEditDocs({ answer, body, failures, query, key: KEY, id: ID }),
+	// Landing pages made without a merge: drafts, versions, previews and publishing by approval (§5.68).
+	...pageSchema.pageDocs({ answer, body, failures, query, id: ID }),
 	project: {
 		summary: "What this deployment has: project, features, limits, and the token's own scopes",
 		responses: { "200": answer("The deployment", "Root"), ...failures(401, 404) },

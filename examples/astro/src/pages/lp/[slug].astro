@@ -1,0 +1,52 @@
+---
+// The one landing route a marketer's pages are served from, with no merge (the
+// `building-landing-pages` skill): the slug's page as the deployment holds it, rendered on
+// demand with the site's own sections. Never prerendered: a page made tomorrow has a slug no
+// build knew.
+export const prerender = false;
+
+import Sections from "@plovent/astro/components/Sections.astro";
+import { landingHead } from "@plovent/astro/pages";
+import Cta from "../../components/Cta.astro";
+import Faq from "../../components/Faq.astro";
+import Features from "../../components/Features.astro";
+import Hero from "../../components/Hero.astro";
+import Testimonial from "../../components/Testimonial.astro";
+import Layout from "../../layouts/Layout.astro";
+import { cta, faq, features, hero, testimonial } from "../../sections";
+
+const page = await Astro.locals.plovent.landing(Astro.params.slug ?? "");
+// No page at the slug: the site's own 404.
+if (!page.found && page.status === 404) return new Response(null, { status: 404 });
+// Out of search unless a person marked it indexable; a preview kept by no cache; 503 where the
+// deployment did not answer in time, never a 404 a search engine would drop the page for.
+for (const [name, value] of Object.entries(page.headers)) Astro.response.headers.set(name, value);
+if (!page.found) Astro.response.status = 503;
+const head = page.found ? landingHead(page, Astro.url) : null;
+const sections = {
+	"section.hero": { slot: hero, component: Hero },
+	"section.features": { slot: features, component: Features },
+	"section.testimonial": { slot: testimonial, component: Testimonial },
+	"section.cta": { slot: cta, component: Cta },
+	"section.faq": { slot: faq, component: Faq },
+};
+---
+
+{
+	page.found && head ? (
+		<Layout
+			title={head.title}
+			description={head.description}
+			canonical={head.canonical}
+			robots={head.robots}
+		>
+			<main>
+				<Sections content={page.content} sections={sections} />
+			</main>
+		</Layout>
+	) : (
+		<Layout title="Unavailable" robots="noindex">
+			<main>This page is unavailable for a moment. Try again shortly.</main>
+		</Layout>
+	)
+}

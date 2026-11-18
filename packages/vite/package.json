@@ -64,6 +64,16 @@
       "types": "./dist/lint.d.ts",
       "default": "./src/lint.ts"
     },
+    "./pages": {
+      "@plovent/source": "./src/pages.ts",
+      "types": "./dist/pages.d.ts",
+      "default": "./src/pages.ts"
+    },
+    "./tables": {
+      "@plovent/source": "./src/tables.ts",
+      "types": "./dist/tables.d.ts",
+      "default": "./src/tables.ts"
+    },
     "./client": {
       "types": "./client.d.ts"
     },
@@ -103,6 +113,14 @@
       "./lint": {
         "types": "./dist/lint.d.ts",
         "default": "./dist/lint.js"
+      },
+      "./pages": {
+        "types": "./dist/pages.d.ts",
+        "default": "./dist/pages.js"
+      },
+      "./tables": {
+        "types": "./dist/tables.d.ts",
+        "default": "./dist/tables.js"
       },
       "./client": {
         "types": "./client.d.ts"

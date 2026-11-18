@@ -1,0 +1,83 @@
+---
+title: Landing pages
+description: One route your developer installs once, whose sections your marketing team composes into landing pages in the app, each one checked and made live only by a person's approval; and pages from a table, held to what makes each worth a page.
+---
+
+A landing page made in the repository is a route and a pull request: your agent builds it with your own components, and the `building-landing-pages` skill says how. This page is for the other way: pages your marketing team makes in Plovent's app, with no access to the repository and no deploy, on a TanStack Start or Astro site with the [Vite plugin](/docs/install).
+
+## How it stays safe
+
+Your repository holds everything that renders. A developer installs **one landing route**, once (`/lp/$slug`), whose page is a list of **section slots**: a hero, features, a testimonial, a call to action, an FAQ, each a `defineSlot` with its own schema and locked props. A page made in the app is a slug and a list of those sections with their props, nothing else: no markup, no script, no style. It can say only what your components can say.
+
+- **Checked when saved**: each section's props against its slot's schema as your last deploy uploaded it, all or nothing; then your brand pack's lints, and how near the page is to your other pages.
+- **Checked again when shown**: against the schema your site was built with. A section that no longer passes is left out and logged, never half rendered.
+- **Live only by approval**: asking for a page to go live makes a change request, whoever asks. A person who may decide it opens its preview link, sees it on your site, and approves; never the person who asked.
+- **Out of search** until a person marks it indexable.
+
+## Install the landing route
+
+Put the section slots in one module the route imports, so the build maps them to it:
+
+```tsx
+import { defineSlot } from "@plovent/vite/react";
+import { z } from "zod";
+
+export const Hero = defineSlot({
+	key: "section.hero",
+	version: 1,
+	schema: z.object({
+		headline: z.string().max(80),
+		subhead: z.string().max(200).optional(),
+		cta: z.enum(["Start free", "Book a demo"]),
+	}),
+	Default: HeroSection,
+});
+```
+
+The route reads its slug's page on the server, renders its sections, and answers your own 404 for a slug with no live page:
+
+```tsx
+import { LandingSections } from "@plovent/vite/react";
+import { landingHead } from "@plovent/vite/pages";
+import { landingPage } from "@plovent/vite/tanstack-start";
+import { createServerFn } from "@tanstack/react-start";
+import { getRequest, setResponseHeaders } from "@tanstack/react-start/server";
+
+const loadPage = createServerFn({ method: "GET" })
+	.validator((slug: string) => slug)
+	.handler(async ({ data }) => {
+		const request = getRequest();
+		const page = await landingPage(request, data);
+		setResponseHeaders(new Headers(page.headers));
+		return page.found ? { page, head: landingHead(page, request.url) } : { missing: page.status };
+	});
+```
+
+In Astro, `src/pages/lp/[slug].astro`, rendered on demand, reads it with `Astro.locals.plovent.landing(slug)` and renders `<Sections>` from `@plovent/astro/components/Sections.astro`. A slug with no live page renders your 404; if your deployment did not answer in time, the route answers 503, never 404, so no live page is ever reported gone to search engines.
+
+Add the pages a person marked indexable to a sitemap of their own:
+
+```ts
+import { landingPages, landingSitemap } from "@plovent/vite/tanstack-start";
+
+const xml = landingSitemap(await landingPages(), { origin: "https://example.com", prefix: "/lp" });
+```
+
+Your site's Worker reads which version of each page is live as it reads its flags: nothing new to set up.
+
+## Pages from a table
+
+A page per row of a table (a comparison per competitor, a page per city) is what Google's spam policies call scaled content when its pages say the same thing with a name swapped. `tablePages` holds a table to what makes each row worth a page before your build goes on: required fields, unique fields and slugs, and no two rows' text alike (from 0.6 a warning, from 0.8 a failure). Each row's page stays out of search until a person reviewed it.
+
+```ts
+import { tablePages } from "@plovent/vite/tables";
+
+export const comparisons = tablePages(rows, {
+	slug: (row) => row.tool,
+	unique: ["tool", "headline"],
+	text: (row) => `${row.headline} ${row.summary}`,
+	reviewed: (row) => row.reviewed === true,
+});
+```
+
+In Astro, `tableLoader` from `@plovent/astro/pages` loads the same table as a content collection.

@@ -31,8 +31,9 @@ export default {
 			comment:
 				"This import resolves to nothing: a typo, a missing file, or a package that isn't installed.",
 			from: {},
-			// Vite's virtual modules exist only in a build: a plugin makes them.
-			to: { couldNotResolve: true, pathNot: "^virtual:" },
+			// Vite's virtual modules exist only in a build: a plugin makes them. Astro's own
+			// (`astro:content`) likewise: its build makes them.
+			to: { couldNotResolve: true, pathNot: "^(?:virtual|astro):" },
 		},
 		{
 			name: "no-undeclared-dependency",

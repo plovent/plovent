@@ -64,7 +64,16 @@
  * ```
  */
 
-import { handle, readSlotManifest, serveForAgents, type SlotManifest } from "@plovent/worker";
+import {
+	handle,
+	type LandingPage,
+	landingPage as readLandingPage,
+	landingPages as readLandingPages,
+	type PageIndexEntry,
+	readSlotManifest,
+	serveForAgents,
+	type SlotManifest,
+} from "@plovent/worker";
 import * as start from "@tanstack/react-start/server";
 import config, { prerenderSlots, slotData } from "virtual:plovent/server";
 import { PRERENDER_HEADER } from "./prerender.ts";
@@ -73,6 +82,7 @@ import { pageSnapshot } from "./snapshot.ts";
 import type { PloventRequestContext } from "./variants.ts";
 
 export type { PloventRequestContext } from "./variants.ts";
+export { type LandingPage, landingSitemap, type PageIndexEntry } from "@plovent/worker";
 
 /**
  * TanStack Start's `transferResponseBodyOwnership`, where this one has it.
@@ -187,4 +197,30 @@ export function ploventFetch<Rest extends unknown[]>(
 		if (!config) return handler(request, ...rest);
 		return serveForAgents(request, (asked) => handler(asked, ...rest), config);
 	};
+}
+
+/**
+ * A landing page made without a merge (§5.68), for the landing route's
+ * loader, on the server: the live version at `slug`, or a preview link's
+ * where the request carries one for it; else why not (`missing`, the site's
+ * own 404; `unavailable`, a 503). Read from the deployment as the local
+ * flags feed is, through the Worker's binding or its flags token.
+ *
+ * ```ts
+ * const loadPage = createServerFn({ method: "GET" })
+ *   .validator((slug: string) => slug)
+ *   .handler(({ data }) => landingPage(getRequest(), data));
+ * ```
+ */
+export async function landingPage(request: Request, slug: string): Promise<LandingPage> {
+	if (!config) {
+		return { found: false, reason: "missing", status: 404, headers: {} };
+	}
+	return readLandingPage(request, slug, config);
+}
+
+/** The live landing pages, for the site's sitemap (`landingSitemap` of `@plovent/worker`); none where they are not had. */
+export async function landingPages(): Promise<readonly PageIndexEntry[]> {
+	if (!config) return [];
+	return (await readLandingPages(config)) ?? [];
 }

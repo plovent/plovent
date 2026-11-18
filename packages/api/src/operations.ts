@@ -918,6 +918,55 @@ export const OPERATIONS = [
 		path: "/v0/slots/{key}/drafts/submit",
 		needs: "slot_draft:write",
 	},
+	// Landing pages made without a merge (§5.68): drafted by a person (`slot_draft:write`) or an
+	// agent (`experiment:write`), the handler choosing by who asks; made live only by a person's
+	// approval of a change request. `sections` before `{id}`, which it is not.
+	{ id: "listPages", method: "GET", path: "/v0/pages", needs: "experiment:read" },
+	{
+		id: "createPage",
+		method: "POST",
+		path: "/v0/pages",
+		needs: ["slot_draft:write", "experiment:write"],
+	},
+	{ id: "pageSections", method: "GET", path: "/v0/pages/sections", needs: "experiment:read" },
+	{ id: "getPage", method: "GET", path: "/v0/pages/{id}", needs: "experiment:read" },
+	{
+		id: "deletePage",
+		method: "DELETE",
+		path: "/v0/pages/{id}",
+		needs: ["slot_draft:write", "experiment:write"],
+	},
+	{
+		id: "savePage",
+		method: "POST",
+		path: "/v0/pages/{id}/versions",
+		needs: ["slot_draft:write", "experiment:write"],
+	},
+	{
+		id: "listPageVersions",
+		method: "GET",
+		path: "/v0/pages/{id}/versions",
+		needs: "experiment:read",
+	},
+	{
+		id: "submitPage",
+		method: "POST",
+		path: "/v0/pages/{id}/submit",
+		needs: ["slot_draft:write", "experiment:write"],
+	},
+	{
+		id: "publishPage",
+		method: "POST",
+		path: "/v0/pages/{id}/publish",
+		needs: "experiment:write",
+	},
+	{
+		id: "unpublishPage",
+		method: "POST",
+		path: "/v0/pages/{id}/unpublish",
+		needs: "experiment:write",
+	},
+	{ id: "previewPage", method: "POST", path: "/v0/pages/{id}/preview", needs: "experiment:read" },
 	// A slot variant proposed (§5.52): an experiment's write, its draft's, gated; and the screenshots
 	// its gates keep, read as the experiment is.
 	{

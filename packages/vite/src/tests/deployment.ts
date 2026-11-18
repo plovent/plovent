@@ -172,6 +172,41 @@ export interface DeploymentOptions {
 	readonly feed?: unknown;
 	/** The project's slots and their live variants. */
 	readonly slots?: TestSlots;
+	/**
+	 * The project's landing pages made without a merge (API.md §5.68), as
+	 * `/v0/pages/local` gives a site's Worker holding a flags token: the index
+	 * of live pages, and each version's content by its hash.
+	 */
+	readonly pages?: TestPages;
+}
+
+/** Landing pages as the site's Worker reads them: what is live where, and contents by hash. */
+export interface TestPages {
+	readonly index: ReadonlyArray<{
+		slug: string;
+		version: number;
+		hash: string;
+		indexable: boolean;
+		published_at: string;
+	}>;
+	readonly contents: Readonly<Record<string, unknown>>;
+}
+
+/** What the stand-in answers of landing pages: undefined for a path that is not theirs. */
+function pagesAnswer(
+	request: Request,
+	path: string,
+	pages: TestPages | undefined,
+): Response | undefined {
+	if (path !== "/v0/pages/local" && !path.startsWith("/v0/pages/local/")) return undefined;
+	if (request.headers.get("authorization") !== `Bearer ${FLAGS_TOKEN}`) {
+		return Response.json({ error: "forbidden" }, { status: 403 });
+	}
+	if (path === "/v0/pages/local") return Response.json({ format: 1, pages: pages?.index ?? [] });
+	const content = pages?.contents[path.slice("/v0/pages/local/".length)];
+	return content === undefined
+		? Response.json({ error: "not found" }, { status: 404 })
+		: Response.json({ hash: path.slice("/v0/pages/local/".length), content });
 }
 
 /** What the stand-in answers of slots: undefined for a path that is not theirs. */
@@ -219,26 +254,29 @@ export async function startDeployment(options: DeploymentOptions = {}): Promise<
 			const slotted = options.slots
 				? slotsAnswer(url.pathname, req.method ?? "GET", options.slots)
 				: undefined;
-			const response = slotted
-				? slotted
-				: url.pathname === "/posthog/flags/"
-					? flagsAnswer(await request.json().catch(() => ({})))
-					: url.pathname === "/v0/flags/local"
-						? request.headers.get("authorization") === `Bearer ${FLAGS_TOKEN}`
-							? Response.json(options.feed ?? LOCAL_FEED, {
-									headers: { etag: `W/"${FEED_VERSION}"` },
-								})
-							: Response.json({ error: "forbidden" }, { status: 403 })
-						: await handleApi(
-								request,
-								// The fixtures' public token, whose privacy notice a build asks for.
-								{
-									ADMIN_TOKEN: ADMIN,
-									PROJECT_ID: "test",
-									PROJECT_TOKEN: "phc_fixture_public_token",
-								},
-								{ tokens, issues, flags, symbolSets: r2, now: () => Date.now() },
-							);
+			const paged = pagesAnswer(request, url.pathname, options.pages);
+			const response = paged
+				? paged
+				: slotted
+					? slotted
+					: url.pathname === "/posthog/flags/"
+						? flagsAnswer(await request.json().catch(() => ({})))
+						: url.pathname === "/v0/flags/local"
+							? request.headers.get("authorization") === `Bearer ${FLAGS_TOKEN}`
+								? Response.json(options.feed ?? LOCAL_FEED, {
+										headers: { etag: `W/"${FEED_VERSION}"` },
+									})
+								: Response.json({ error: "forbidden" }, { status: 403 })
+							: await handleApi(
+									request,
+									// The fixtures' public token, whose privacy notice a build asks for.
+									{
+										ADMIN_TOKEN: ADMIN,
+										PROJECT_ID: "test",
+										PROJECT_TOKEN: "phc_fixture_public_token",
+									},
+									{ tokens, issues, flags, symbolSets: r2, now: () => Date.now() },
+								);
 			const answer = response ?? new Response("not found", { status: 404 });
 			res.writeHead(answer.status, Object.fromEntries(answer.headers));
 			res.end(Buffer.from(await answer.arrayBuffer()));

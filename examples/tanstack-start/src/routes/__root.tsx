@@ -13,6 +13,12 @@ export const Route = createRootRoute({
 	// anyone's shown the same variants, dehydrated with the page.
 	beforeLoad: ploventContext,
 	component: Root,
+	// The site's own 404: a landing page no one published, among others.
+	notFoundComponent: () => (
+		<main>
+			<h1>Page not found</h1>
+		</main>
+	),
 });
 
 function Root() {

@@ -59,6 +59,7 @@ import {
 	type SlotRequestsOp,
 	sqlSlotRequests,
 } from "./slotrequests.ts";
+import { memoryPages, type PagesAnswer, type PagesOp, sqlPages } from "./pages.ts";
 import {
 	type EvidenceAnswer,
 	type EvidenceOp,
@@ -668,6 +669,11 @@ export interface FlagStore {
 	 * `slotrequests.ts`). Absent where a store keeps none.
 	 */
 	slotRequests?(op: SlotRequestsOp): Promise<SlotRequestsAnswer>;
+	/**
+	 * Landing pages made without a merge (API.md §5.68, `pages.ts`): each
+	 * entry and its versions. Absent where a store keeps none.
+	 */
+	pages?(op: PagesOp): Promise<PagesAnswer>;
 	/**
 	 * An opportunity's evidence items (API.md §5.56, `evidencepacks.ts`): kept
 	 * by their id as computed, so a cited id is read again. Absent where a
@@ -2237,6 +2243,14 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 	async slotRequests(op: SlotRequestsOp): Promise<SlotRequestsAnswer> {
 		this.slotRequestRows ??= sqlSlotRequests(this.sql());
 		return this.slotRequestRows(op);
+	}
+
+	private pageRows: ((op: PagesOp) => PagesAnswer) | null = null;
+
+	/** Landing pages made without a merge, and their versions, in this object's SQLite (API.md §5.68). */
+	async pages(op: PagesOp): Promise<PagesAnswer> {
+		this.pageRows ??= sqlPages(this.sql());
+		return this.pageRows(op);
 	}
 
 	private evidenceRows: ((op: EvidenceOp) => EvidenceAnswer) | null = null;
@@ -4015,6 +4029,7 @@ export function objectFlagStore(
 			(await stub().slotChecks(structuredClone(asked))) as SlotChecksAnswer,
 		slotRequests: async (op) =>
 			(await stub().slotRequests(structuredClone(op))) as SlotRequestsAnswer,
+		pages: async (op) => (await stub().pages(structuredClone(op))) as PagesAnswer,
 		evidence: async (op) => (await stub().evidence(structuredClone(op))) as EvidenceAnswer,
 		digests: async (op) => (await stub().digests(structuredClone(op))) as DigestAnswer,
 		variantTriage: async (op) => (await stub().variantTriage(structuredClone(op))) as TriageAnswer,
@@ -4199,6 +4214,12 @@ export class MemoryFlagStore implements FlagStore {
 
 	async slotRequests(op: SlotRequestsOp) {
 		return this.slotRequestRows(op);
+	}
+
+	private readonly pageRows = memoryPages();
+
+	async pages(op: PagesOp) {
+		return this.pageRows(op);
 	}
 
 	private readonly evidenceRows = memoryEvidence();

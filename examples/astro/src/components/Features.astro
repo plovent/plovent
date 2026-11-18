@@ -1,0 +1,20 @@
+---
+const { heading, items } = Astro.props as {
+	heading: string;
+	items: Array<{ title: string; body: string }>;
+};
+---
+
+<section class="features">
+	<h2>{heading}</h2>
+	<ul>
+		{
+			items.map((item) => (
+				<li>
+					<h3>{item.title}</h3>
+					<p>{item.body}</p>
+				</li>
+			))
+		}
+	</ul>
+</section>

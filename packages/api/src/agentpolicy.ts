@@ -204,7 +204,9 @@ export interface Refused {
 		| "agent_threshold_off"
 		| "agent_generated_review"
 		// A draft edited by hand in the props editor, launched only once a person approves it (§5.67).
-		| "slot_edit_review";
+		| "slot_edit_review"
+		// A landing page made without a merge, made live only once a person approves it (§5.68).
+		| "page_publish_review";
 	detail: string;
 	/** 429 where waiting is the answer, else 403. */
 	status: 403 | 429;
@@ -266,6 +268,7 @@ const RANK: Record<Refused["code"], number> = {
 	agent_threshold_off: 9,
 	agent_generated_review: 9,
 	slot_edit_review: 9,
+	page_publish_review: 9,
 	agent_share_review: 9,
 	agent_no_ship: 7,
 	agent_no_stop: 7,

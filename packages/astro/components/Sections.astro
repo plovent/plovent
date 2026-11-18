@@ -1,0 +1,53 @@
+---
+/**
+ * A landing page made without a merge (§5.68), rendered with the site's own
+ * section slots, in the page's order: each section's props checked against
+ * its slot's schema as built, a section that does not pass skipped and said
+ * once in the logs (`landingSections`), and each rendered through `<Slot>`,
+ * so a slot experiment on a section shows its variants over the page's
+ * props.
+ *
+ * ```astro
+ * <Sections
+ *   content={page.content}
+ *   sections={{ "section.hero": { slot: hero, component: Hero } }}
+ * />
+ * ```
+ */
+import type { SlotDefinition } from "@plovent/vite/slots";
+import { type LandingContent, landingSections } from "@plovent/vite/pages";
+import Slot from "./Slot.astro";
+
+interface Props {
+	/** The page's content, as `Astro.locals.plovent.landing` read it. */
+	content: LandingContent;
+	/** Each section slot of the landing route, by its key: its definition, and the component it renders. */
+	sections: Record<
+		string,
+		{
+			slot: SlotDefinition<Record<string, unknown>>;
+			// An Astro component, or a framework's: it takes the slot's props.
+			component: (props: Record<string, unknown>) => unknown;
+		}
+	>;
+	/** The code's props a slot needs beside the page's: its locked ones among them. */
+	defaults?: Record<string, Record<string, unknown>>;
+}
+
+const { content, sections, defaults = {} } = Astro.props;
+const shown = landingSections(
+	content,
+	Object.values(sections).map((one) => one.slot),
+	defaults,
+).sections.map((one) => ({ ...one, Component: sections[one.slot]?.component }));
+---
+
+{
+	shown.map(({ definition, props, Component }) =>
+		Component ? (
+			<Slot of={definition} props={props}>
+				{(shownProps: Record<string, unknown>) => <Component {...shownProps} />}
+			</Slot>
+		) : null,
+	)
+}

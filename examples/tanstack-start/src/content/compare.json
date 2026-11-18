@@ -1,0 +1,26 @@
+[
+	{
+		"tool": "mixpanel",
+		"name": "Mixpanel",
+		"headline": "Plovent or Mixpanel: who keeps your events?",
+		"summary": "Mixpanel keeps your events in its own cloud and prices plans by monthly tracked users. Plovent keeps them in your Cloudflare account, where R2 and Basin bill you directly, and answers SQL over the same tables.",
+		"verdict": "Choose Mixpanel for its mature funnels and cohort charts; choose Plovent when the data has to stay in your account.",
+		"reviewed": true
+	},
+	{
+		"tool": "heap",
+		"name": "Heap",
+		"headline": "Plovent or Heap: autocapture, and then what?",
+		"summary": "Heap records every click and form change without code, and lets you name events after the fact. Plovent autocaptures too, but sends named events through a typed client, so experiments and flags read the same definitions.",
+		"verdict": "Heap suits teams that cannot ship tracking code; Plovent suits teams whose agent ships it with the change.",
+		"reviewed": false
+	},
+	{
+		"tool": "posthog",
+		"name": "PostHog",
+		"headline": "Plovent or PostHog: the same SDKs, a different home",
+		"summary": "PostHog's SDKs send to PostHog Cloud or a self-hosted cluster you run. Plovent takes the same SDKs' traffic on Workers in your own account, with no cluster to keep, and reads the recordings and flags its browser library sends.",
+		"verdict": "Stay on PostHog for its breadth of products; move to Plovent for Cloudflare-native storage and bills.",
+		"reviewed": true
+	}
+]

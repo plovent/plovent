@@ -1,0 +1,8 @@
+---
+const { quote, name, role } = Astro.props as { quote: string; name: string; role?: string };
+---
+
+<figure class="testimonial">
+	<blockquote>{quote}</blockquote>
+	<figcaption>{name}{role && `, ${role}`}</figcaption>
+</figure>

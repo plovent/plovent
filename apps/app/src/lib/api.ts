@@ -1402,3 +1402,164 @@ export const askSlotAgent = (
 /** The requests to the developer's agent, newest first. */
 export const listSlotRequests = (project: string, signal?: AbortSignal) =>
 	call<{ results: SlotRequestRow[]; open: number }>("/slots/requests", { project, signal });
+
+// --- Landing pages made without a merge (API.md §5.68) -----------------------------
+
+/** A landing page's section: a slot of the landing route, and its props. */
+export interface PageSection {
+	slot: string;
+	props: Record<string, unknown>;
+}
+
+/** What a version of a page says. */
+export interface PageContent {
+	title: string;
+	description: string;
+	canonical: string | null;
+	indexable: boolean;
+	sections: PageSection[];
+}
+
+/** A check a version was saved with. */
+export interface PageCheck {
+	id: string;
+	name: string;
+	status: "pass" | "warn" | "fail";
+	detail: string;
+	section?: number;
+}
+
+/** A version of a page. */
+export interface PageVersionRow {
+	version: number;
+	hash: string;
+	content: PageContent;
+	at: string;
+	by: { id: string; label: string };
+	note: string | null;
+	checks: PageCheck[];
+	worst: "pass" | "warn" | "fail";
+	from: number | null;
+}
+
+/** A landing page, and the version asked for where it was. */
+export interface PageRow {
+	id: string;
+	slug: string;
+	path: string | null;
+	status: "draft" | "submitted" | "live" | "changed" | "unpublished";
+	latest: number;
+	live: number | null;
+	live_indexable: boolean;
+	created_at: string;
+	created_by: { id: string; label: string };
+	updated_at: string;
+	updated_by: { id: string; label: string };
+	published_at: string | null;
+	published_by: { id: string; label: string } | null;
+	request: { id: number; version: number; approve_url: string | null } | null;
+	version?: PageVersionRow;
+	next?: string;
+}
+
+/** The landing route the deployed catalogue has, where it has one. */
+export interface PageLanding {
+	routes: string[];
+	prefix: string | null;
+	sections: string[];
+}
+
+/** The project's landing pages, the landing route, and each route's slots, traffic and experiments. */
+export const listPages = (project: string, signal?: AbortSignal) =>
+	call<{
+		results: PageRow[];
+		landing: PageLanding;
+		routes: Array<{
+			route: string;
+			slots: string[];
+			pageviews: number | null;
+			experiments: Array<{ slot: string; id: number; name: string; status: string }>;
+		}>;
+		hosts: string[];
+	}>("/pages", { project, signal });
+
+/** The landing route's section slots, each as a form. */
+export const listPageSections = (project: string, signal?: AbortSignal) =>
+	call<{
+		landing: { routes: string[]; prefix: string | null };
+		sections: Array<{
+			slot: string;
+			version: number;
+			schema: Record<string, unknown>;
+			locked: string[];
+			fields: SlotField[];
+		}>;
+		brand: { hash: string; enums: Record<string, string[]> } | null;
+	}>("/pages/sections", { project, signal });
+
+/** A landing page, and one of its versions: the newest unless asked. */
+export const getPage = (project: string, page: string, signal?: AbortSignal) =>
+	call<PageRow>(`/pages/${encodeURIComponent(page)}`, { project, signal });
+
+/** A landing page's versions, newest first. */
+export const listPageVersions = (project: string, page: string, signal?: AbortSignal) =>
+	call<{ results: PageVersionRow[] }>(`/pages/${encodeURIComponent(page)}/versions`, {
+		project,
+		signal,
+	});
+
+/** A landing page made, at version 1. */
+export const createPage = (
+	project: string,
+	body: {
+		slug: string;
+		title: string;
+		description?: string;
+		canonical?: string | null;
+		indexable?: boolean;
+		sections: PageSection[];
+		note?: string;
+	},
+) => call<PageRow>("/pages", { project, body });
+
+/** A landing page's new version, over the version read, or from an older one. */
+export const savePage = (
+	project: string,
+	page: string,
+	body: {
+		expected_version: number;
+		from?: number;
+		title?: string;
+		description?: string;
+		canonical?: string | null;
+		indexable?: boolean;
+		sections?: PageSection[];
+		note?: string;
+	},
+) => call<PageRow>(`/pages/${encodeURIComponent(page)}/versions`, { project, body });
+
+/** A version asked of a person to go live: a change request. */
+export const submitPage = (
+	project: string,
+	page: string,
+	body: { version?: number; note?: string },
+) =>
+	call<{ request: { id: number; approve_url: string | null } }>(
+		`/pages/${encodeURIComponent(page)}/submit`,
+		{ project, body },
+	);
+
+/** A preview link of a version, on the site's own landing route. */
+export const previewPage = (
+	project: string,
+	page: string,
+	body: { version?: number; origin?: string; expires_in?: number },
+) =>
+	call<{ url: string; version: number; hash: string; expires_at: string }>(
+		`/pages/${encodeURIComponent(page)}/preview`,
+		{ project, body },
+	);
+
+/** A landing page taken down, by an editor. */
+export const unpublishPage = (project: string, page: string) =>
+	call<PageRow>(`/pages/${encodeURIComponent(page)}/unpublish`, { project, body: {} });

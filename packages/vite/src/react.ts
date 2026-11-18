@@ -94,6 +94,8 @@ import {
 	swappedSlot,
 } from "./slots.ts";
 
+import { type LandingContent, landingSections } from "./pages.ts";
+
 /** Whether a slot renders in a variant's fragment: a slot within it renders none of its own. */
 const FragmentContext = createContext(false);
 
@@ -390,6 +392,43 @@ export interface SlotComponentOptions<K extends string, P extends object> extend
 }
 
 /** A slot's component: rendered with the code's own props, the control's. */
+/** A section slot, as `defineSlot` makes one, whatever its props. */
+export type SectionComponent = ((props: never) => ReactNode) & {
+	readonly slot: { readonly key: string };
+};
+
+/** What `<LandingSections>` renders: a landing page's content, with the landing route's section slots. */
+export interface LandingSectionsProps {
+	/** The page's content, as the route read it (`landingPage`). */
+	content: LandingContent;
+	/** The landing route's section slots: `defineSlot`'s components, one a section kind. */
+	sections: readonly SectionComponent[];
+	/** The code's props a slot needs beside the page's: its locked ones among them. */
+	defaults?: Readonly<Record<string, object>>;
+}
+
+/**
+ * A landing page made without a merge (§5.68), rendered with the site's own
+ * section slots, in the page's order: each section's props checked against
+ * its slot's schema as built, a section that does not pass skipped and said
+ * once in the logs (`landingSections` of `@plovent/vite/pages`), and each
+ * rendered through its slot, so a slot experiment on it shows its variants.
+ */
+export function LandingSections({ content, sections, defaults }: LandingSectionsProps): ReactNode {
+	const byKey = new Map(sections.map((component) => [component.slot.key, component]));
+	const { sections: shown } = landingSections(
+		content,
+		sections.map((component) => component.slot as unknown as SlotDefinition<object>),
+		defaults,
+	);
+	return shown.map((one) =>
+		createElement(byKey.get(one.slot) as unknown as ComponentType<object>, {
+			key: `${one.index}:${one.slot}`,
+			...one.props,
+		}),
+	);
+}
+
 export interface SlotComponent<P extends object> {
 	(props: P): ReactNode;
 	/** The slot's definition, as the catalogue reads it. */

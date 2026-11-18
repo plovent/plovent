@@ -48,7 +48,15 @@ import {
 	variantOf,
 	type VariantResult,
 } from "@plovent/vite/variants";
-import { handle, readSlotManifest, type SlotManifest } from "@plovent/worker";
+import {
+	handle,
+	type LandingPage,
+	landingPage,
+	landingPages,
+	type PageIndexEntry,
+	readSlotManifest,
+	type SlotManifest,
+} from "@plovent/worker";
 import type { MiddlewareHandler } from "astro";
 import config, { prerenderSlots, slotData } from "virtual:plovent/server";
 
@@ -80,10 +88,28 @@ export interface PloventLocals {
 	 * Hand the result to `<Exposure slot={…}>` where the page shows it.
 	 */
 	slot<P extends object>(definition: SlotDefinition<P>, props: P): Promise<SlotResult<P>>;
+	/**
+	 * A landing page made without a merge (§5.68), for the landing route
+	 * (`src/pages/lp/[slug].astro`, rendered on demand): the live version at
+	 * `slug`, or a preview link's where the request carries one for it; else
+	 * why not (`missing`, the site's own 404; `unavailable`, a 503).
+	 */
+	landing(slug: string): Promise<LandingPage>;
+	/** The live landing pages, for the site's sitemap; none where they are not had. */
+	landingPages(): Promise<readonly PageIndexEntry[]>;
 }
 
+/** How a request's landing pages are read: its request, and the deployment's options. */
+type PagesReader = {
+	readonly request: Request;
+	readonly options: Parameters<typeof landingPage>[2];
+};
+
 /** `Astro.locals.plovent` over a request's context, or over none. */
-export function ploventLocals(source: PloventRequestContext | undefined): PloventLocals {
+export function ploventLocals(
+	source: PloventRequestContext | undefined,
+	pages?: PagesReader,
+): PloventLocals {
 	const view = async (): Promise<PloventView | null> => {
 		const had = source ? await source.view() : undefined;
 		return had ? { experiments: had.experiments } : null;
@@ -93,6 +119,11 @@ export function ploventLocals(source: PloventRequestContext | undefined): Ploven
 		snapshot: async () => (source ? ((await source.snapshot()) ?? null) : null),
 		variant: async (key) => variantOf(await view(), key),
 		slot: async (definition, props) => resolveSlot(definition, await view(), props),
+		landing: async (slug) =>
+			pages
+				? landingPage(pages.request, slug, pages.options)
+				: { found: false, reason: "missing", status: 404, headers: {} },
+		landingPages: async () => (pages ? ((await landingPages(pages.options)) ?? []) : []),
 	};
 }
 
@@ -125,7 +156,10 @@ export const onRequest: MiddlewareHandler = async (context, next) => {
 	return handle(
 		context.request,
 		(page?: unknown) => {
-			locals.plovent = ploventLocals(pageSnapshot(page, context.request, serving));
+			locals.plovent = ploventLocals(pageSnapshot(page, context.request, serving), {
+				request: context.request,
+				options: serving,
+			});
 			return next();
 		},
 		slots ? { ...serving, slots } : serving,

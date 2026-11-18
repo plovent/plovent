@@ -42,6 +42,8 @@ const COHORT = "[1-9][0-9]{0,15}";
 const SLOT = "[A-Za-z0-9][A-Za-z0-9_.-]{0,99}";
 /** An image's base64 body at most (`slotassets.ts`' `ASSET_BODY_BYTES`: 2 MiB as base64, and room). */
 export const SLOT_ASSET_BODY = Math.ceil((2 * 1024 * 1024) / 3) * 4 + 16 * 1024;
+/** A landing page made without a merge, by its id (§5.68). */
+const PAGE = "pg_[0-9a-f]{24}";
 /** An insight or a dashboard by its id, or an insight by its 8-character short id. */
 const LIBRARY_ID = "[A-Za-z0-9]{1,20}";
 
@@ -88,6 +90,10 @@ export const APP_READS: readonly AppCall[] = [
 	// form, and the requests to the developer's agent.
 	{ method: "GET", path: /^\/slots(\/drafts|\/requests)?$/ },
 	{ method: "GET", path: new RegExp(`^/slots/${SLOT}/form$`) },
+	// Landing pages made without a merge (§5.68): the pages, the landing route's sections as forms, a
+	// page and its versions.
+	{ method: "GET", path: /^\/pages(\/sections)?$/ },
+	{ method: "GET", path: new RegExp(`^/pages/${PAGE}(/versions)?$`) },
 ];
 
 /**
@@ -345,6 +351,37 @@ export const APP_CHANGES: readonly AppChange[] = [
 		path: /^\/slots\/requests$/,
 		fields: ["slot", "note", "page", "variant", "props"],
 	},
+	// Landing pages made without a merge (§5.68), with `slot_draft:write`: a page made, a version
+	// saved, one asked of a person to go live, a preview link, and a page no one is shown removed.
+	// Making one live is an approval's, through the approvals' own routes; taking one down an
+	// editor's, with `experiment:write`.
+	{
+		method: "POST",
+		path: /^\/pages$/,
+		fields: ["slug", "title", "description", "canonical", "indexable", "sections", "note"],
+	},
+	{
+		method: "POST",
+		path: new RegExp(`^/pages/${PAGE}/versions$`),
+		fields: [
+			"expected_version",
+			"from",
+			"title",
+			"description",
+			"canonical",
+			"indexable",
+			"sections",
+			"note",
+		],
+	},
+	{ method: "POST", path: new RegExp(`^/pages/${PAGE}/submit$`), fields: ["version", "note"] },
+	{
+		method: "POST",
+		path: new RegExp(`^/pages/${PAGE}/preview$`),
+		fields: ["version", "origin", "expires_in"],
+	},
+	{ method: "POST", path: new RegExp(`^/pages/${PAGE}/unpublish$`), fields: [] },
+	{ method: "DELETE", path: new RegExp(`^/pages/${PAGE}$`), fields: [] },
 ];
 
 /**

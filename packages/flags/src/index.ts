@@ -583,6 +583,45 @@ export {
 	standing as slotRequestStanding,
 } from "./slotrequests.ts";
 export {
+	canonicalOk as pageCanonicalOk,
+	memoryPages,
+	PAGE_CONTENT_BYTES,
+	PAGE_DESCRIPTION_MOST,
+	PAGE_SECTION_BYTES,
+	PAGE_SECTIONS_MOST,
+	PAGE_SLUG,
+	PAGE_TITLE_MOST,
+	PAGE_VERSIONS_KEPT,
+	type PageCheck,
+	type PageContent,
+	type PageEntry,
+	type PageIndexEntry,
+	type PagePrincipal,
+	type PageProblem,
+	type PageRefusal,
+	type PageSection,
+	type PagesAnswer,
+	type PagesOp,
+	type PageVersion,
+	PAGES_MOST,
+	pageCanonical,
+	pageContentProblems,
+	pageHash,
+	sqlPages,
+} from "./pages.ts";
+export {
+	type ComparedText,
+	jaccard,
+	NEAR_DUPLICATE_FAIL,
+	NEAR_DUPLICATE_WARN,
+	type NearDuplicate,
+	type NearDuplicateOptions,
+	nearDuplicates,
+	proseOf,
+	shinglesOf,
+	wordsOf,
+} from "./neardup.ts";
+export {
 	EVIDENCE_ID,
 	EVIDENCE_KEPT_MOST,
 	EVIDENCE_KEPT_MS,
@@ -683,6 +722,16 @@ export {
 	readEditSession,
 	readPreview,
 } from "./preview.ts";
+export {
+	isPagePreview,
+	mintPagePreview,
+	PAGE_PREVIEW_DEFAULT_SECONDS,
+	PAGE_PREVIEW_MAX_SECONDS,
+	PAGE_PREVIEW_PARAMETER,
+	type PagePreviewGrant,
+	type PagePreviewRefusal,
+	readPagePreview,
+} from "./pagepreview.ts";
 export {
 	CATALOGUE_BYTES,
 	CATALOGUE_SLOTS,

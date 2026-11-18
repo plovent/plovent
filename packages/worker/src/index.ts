@@ -272,8 +272,42 @@ import {
 	SLOT_IMAGE_TYPES,
 	slotImagePreloads,
 } from "./slot-images.ts";
+import type { PageIndexEntry } from "./local.ts";
+import {
+	type LandingPage,
+	PAGES_WAIT_MS,
+	type PagesSource,
+	pagesIndexOf,
+	readLandingPage,
+} from "./pages.ts";
 
 export * from "./slot-images.ts";
+// Landing pages made without a merge (§5.68): their reads, and the near-duplicate measure.
+export {
+	forgetLandingPages,
+	type LandingPage,
+	landingSitemap,
+	PAGES_STALE_MS,
+	PAGES_TTL_MS,
+	PAGES_WAIT_MS,
+	type PagesSource,
+	pagesIndexOf,
+	readLandingPage,
+} from "./pages.ts";
+export {
+	type ComparedText,
+	NEAR_DUPLICATE_FAIL,
+	NEAR_DUPLICATE_WARN,
+	type NearDuplicate,
+	type NearDuplicateOptions,
+	nearDuplicates,
+	PAGE_PREVIEW_PARAMETER,
+	type PageContent,
+	type PageIndexEntry,
+	type PageSection,
+	pageHash,
+	proseOf,
+} from "./local.ts";
 export {
 	FORM_SUBMITTED,
 	FORMS_LIBRARY,
@@ -3411,6 +3445,75 @@ async function checkPreview(
 		return typeof session === "string" ? session : { edit: session };
 	}
 	return previewOf(feed, asked.token, now);
+}
+
+/**
+ * How a landing page's route asks the deployment (§5.68): as the local flags
+ * feed is asked, through the Worker's binding or with its flags token, the
+ * project's token as `?token=`. Undefined where it has neither.
+ */
+async function pagesSourceOf(given: WorkerOptions): Promise<PagesSource | undefined> {
+	if (!given.host) return undefined;
+	let options = given;
+	let bound = false;
+	try {
+		bound = await boundTo(given);
+		options = { ...given, fetch: await deploymentFetch(given) };
+	} catch {
+		// the internet, then
+	}
+	const source = await feedSourceOf({ ...options, localFlags: true }, bound);
+	if (!source) return undefined;
+	const host = (options.host ?? "").replace(/\/+$/u, "");
+	return {
+		key: projectKey(options),
+		ask: (path, etag) => {
+			const url = new URL(path, `${host}/`);
+			url.searchParams.set("token", options.projectToken);
+			const headers: Record<string, string> = {};
+			if (source.token) headers.authorization = `Bearer ${source.token}`;
+			if (etag) headers["if-none-match"] = etag;
+			return (options.fetch ?? globalThis.fetch)(url, {
+				headers,
+				signal: AbortSignal.timeout(PAGES_WAIT_MS),
+			});
+		},
+		feed: () => previewFeed(options, bound),
+		background: (task) => inBackground(task, options),
+	};
+}
+
+/**
+ * A landing page made without a merge (§5.68), for the site's landing route:
+ * the live version at `slug`, or a preview link's, with the headers its
+ * response carries; or why there is none: `missing` (404, the site's own)
+ * or `unavailable` (503, the deployment not had in time, never told to
+ * search engines as gone).
+ */
+export async function landingPage(
+	request: Request,
+	slug: string,
+	options: WorkerOptions,
+): Promise<LandingPage> {
+	const source = await pagesSourceOf(options);
+	if (!source) {
+		return {
+			found: false,
+			reason: "unavailable",
+			status: 503,
+			headers: { "retry-after": "30", "cache-control": "no-store" },
+		};
+	}
+	return readLandingPage(request, slug, source);
+}
+
+/** The live landing pages, for the site's sitemap (`landingSitemap`); undefined where they are not had. */
+export async function landingPages(
+	options: WorkerOptions,
+): Promise<readonly PageIndexEntry[] | undefined> {
+	const source = await pagesSourceOf(options);
+	const index = source ? await pagesIndexOf(source) : undefined;
+	return index ? [...index.values()] : undefined;
 }
 
 /**

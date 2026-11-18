@@ -78,6 +78,8 @@ const LOOP_SEGMENTS = new Set<string | undefined>([
 	"findings",
 	// Conversions from a server (§5.61): the outcomes the loop's experiments and findings count.
 	"conversions",
+	// Landing pages made without a merge (§5.68): the loop's acquisition pages, of its slots.
+	"pages",
 	// Forms (§5.65): the loop's landing pages' leads, a conversion its experiments count.
 	"forms",
 	// Ad accounts (§5.64): the warehouse's ad tables, unparked for the loop's acquisition pages.

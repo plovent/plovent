@@ -14,8 +14,11 @@ import { Route as MarketingRouteImport } from './routes/_marketing'
 import { Route as DocsRouteImport } from './routes/docs'
 import { Route as LandingRouteImport } from './routes/landing'
 import { Route as PrivacyRouteImport } from './routes/privacy'
+import { Route as SitemapPagesDotxmlRouteImport } from './routes/sitemap-pages[.]xml'
 import { Route as MarketingPricingRouteImport } from './routes/_marketing.pricing'
+import { Route as CompareToolRouteImport } from './routes/compare.$tool'
 import { Route as DocsPageRouteImport } from './routes/docs.$page'
+import { Route as LpSlugRouteImport } from './routes/lp.$slug'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -41,15 +44,30 @@ const PrivacyRoute = PrivacyRouteImport.update({
   path: '/privacy',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SitemapPagesDotxmlRoute = SitemapPagesDotxmlRouteImport.update({
+  id: '/sitemap-pages.xml',
+  path: '/sitemap-pages.xml',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const MarketingPricingRoute = MarketingPricingRouteImport.update({
   id: '/pricing',
   path: '/pricing',
   getParentRoute: () => MarketingRoute,
 } as any)
+const CompareToolRoute = CompareToolRouteImport.update({
+  id: '/compare/$tool',
+  path: '/compare/$tool',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DocsPageRoute = DocsPageRouteImport.update({
   id: '/$page',
   path: '/$page',
   getParentRoute: () => DocsRoute,
+} as any)
+const LpSlugRoute = LpSlugRouteImport.update({
+  id: '/lp/$slug',
+  path: '/lp/$slug',
+  getParentRoute: () => rootRouteImport,
 } as any)
 
 export interface FileRoutesByFullPath {
@@ -57,16 +75,22 @@ export interface FileRoutesByFullPath {
   '/docs': typeof DocsRouteWithChildren
   '/landing': typeof LandingRoute
   '/privacy': typeof PrivacyRoute
+  '/sitemap-pages.xml': typeof SitemapPagesDotxmlRoute
   '/pricing': typeof MarketingPricingRoute
+  '/compare/$tool': typeof CompareToolRoute
   '/docs/$page': typeof DocsPageRoute
+  '/lp/$slug': typeof LpSlugRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/docs': typeof DocsRouteWithChildren
   '/landing': typeof LandingRoute
   '/privacy': typeof PrivacyRoute
+  '/sitemap-pages.xml': typeof SitemapPagesDotxmlRoute
   '/pricing': typeof MarketingPricingRoute
+  '/compare/$tool': typeof CompareToolRoute
   '/docs/$page': typeof DocsPageRoute
+  '/lp/$slug': typeof LpSlugRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -75,15 +99,35 @@ export interface FileRoutesById {
   '/docs': typeof DocsRouteWithChildren
   '/landing': typeof LandingRoute
   '/privacy': typeof PrivacyRoute
+  '/sitemap-pages.xml': typeof SitemapPagesDotxmlRoute
   '/_marketing/pricing': typeof MarketingPricingRoute
+  '/compare/$tool': typeof CompareToolRoute
   '/docs/$page': typeof DocsPageRoute
+  '/lp/$slug': typeof LpSlugRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    '/' | '/docs' | '/landing' | '/privacy' | '/pricing' | '/docs/$page'
+    | '/'
+    | '/docs'
+    | '/landing'
+    | '/privacy'
+    | '/sitemap-pages.xml'
+    | '/pricing'
+    | '/compare/$tool'
+    | '/docs/$page'
+    | '/lp/$slug'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/docs' | '/landing' | '/privacy' | '/pricing' | '/docs/$page'
+  to:
+    | '/'
+    | '/docs'
+    | '/landing'
+    | '/privacy'
+    | '/sitemap-pages.xml'
+    | '/pricing'
+    | '/compare/$tool'
+    | '/docs/$page'
+    | '/lp/$slug'
   id:
     | '__root__'
     | '/'
@@ -91,8 +135,11 @@ export interface FileRouteTypes {
     | '/docs'
     | '/landing'
     | '/privacy'
+    | '/sitemap-pages.xml'
     | '/_marketing/pricing'
+    | '/compare/$tool'
     | '/docs/$page'
+    | '/lp/$slug'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -101,6 +148,9 @@ export interface RootRouteChildren {
   DocsRoute: typeof DocsRouteWithChildren
   LandingRoute: typeof LandingRoute
   PrivacyRoute: typeof PrivacyRoute
+  SitemapPagesDotxmlRoute: typeof SitemapPagesDotxmlRoute
+  CompareToolRoute: typeof CompareToolRoute
+  LpSlugRoute: typeof LpSlugRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -140,6 +190,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PrivacyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/sitemap-pages.xml': {
+      id: '/sitemap-pages.xml'
+      path: '/sitemap-pages.xml'
+      fullPath: '/sitemap-pages.xml'
+      preLoaderRoute: typeof SitemapPagesDotxmlRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_marketing/pricing': {
       id: '/_marketing/pricing'
       path: '/pricing'
@@ -147,12 +204,26 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MarketingPricingRouteImport
       parentRoute: typeof MarketingRoute
     }
+    '/compare/$tool': {
+      id: '/compare/$tool'
+      path: '/compare/$tool'
+      fullPath: '/compare/$tool'
+      preLoaderRoute: typeof CompareToolRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/docs/$page': {
       id: '/docs/$page'
       path: '/$page'
       fullPath: '/docs/$page'
       preLoaderRoute: typeof DocsPageRouteImport
       parentRoute: typeof DocsRoute
+    }
+    '/lp/$slug': {
+      id: '/lp/$slug'
+      path: '/lp/$slug'
+      fullPath: '/lp/$slug'
+      preLoaderRoute: typeof LpSlugRouteImport
+      parentRoute: typeof rootRouteImport
     }
   }
 }
@@ -185,6 +256,9 @@ const rootRouteChildren: RootRouteChildren = {
   DocsRoute: DocsRouteWithChildren,
   LandingRoute: LandingRoute,
   PrivacyRoute: PrivacyRoute,
+  SitemapPagesDotxmlRoute: SitemapPagesDotxmlRoute,
+  CompareToolRoute: CompareToolRoute,
+  LpSlugRoute: LpSlugRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

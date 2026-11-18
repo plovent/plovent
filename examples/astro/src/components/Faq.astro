@@ -1,0 +1,17 @@
+---
+const { items } = Astro.props as { items: Array<{ q: string; a: string }> };
+---
+
+<section class="faq">
+	<h2>Questions</h2>
+	<dl>
+		{
+			items.map((item) => (
+				<div>
+					<dt>{item.q}</dt>
+					<dd>{item.a}</dd>
+				</div>
+			))
+		}
+	</dl>
+</section>

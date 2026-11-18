@@ -151,3 +151,25 @@ export {
 	readEditSession,
 	readPreview,
 } from "./preview.ts";
+export {
+	isPagePreview,
+	PAGE_PREVIEW_PARAMETER,
+	type PagePreviewGrant,
+	readPagePreview,
+} from "./pagepreview.ts";
+export {
+	type ComparedText,
+	NEAR_DUPLICATE_FAIL,
+	NEAR_DUPLICATE_WARN,
+	type NearDuplicate,
+	type NearDuplicateOptions,
+	nearDuplicates,
+	proseOf,
+} from "./neardup.ts";
+export {
+	type PageContent,
+	type PageIndexEntry,
+	type PageSection,
+	pageCanonical,
+	pageHash,
+} from "./pages.ts";

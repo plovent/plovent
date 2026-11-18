@@ -1,0 +1,10 @@
+---
+const { headline, subhead, cta } = Astro.props as { headline: string; subhead?: string; cta: string };
+---
+
+<section class="hero">
+	<h1>{headline}</h1>
+	{subhead && <p>{subhead}</p>}
+	<a href="#signup">{cta}</a>
+	<small>Prices exclude tax. Cancel any time.</small>
+</section>

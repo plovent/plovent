@@ -46,6 +46,11 @@
       "types": "./dist/slots.d.ts",
       "default": "./src/slots.ts"
     },
+    "./pages": {
+      "@plovent/source": "./src/pages.ts",
+      "types": "./dist/pages.d.ts",
+      "default": "./src/pages.ts"
+    },
     "./worker": {
       "@plovent/source": "./src/worker.ts",
       "types": "./dist/worker.d.ts",
@@ -55,6 +60,7 @@
     "./components/Exposure.astro": "./components/Exposure.astro",
     "./components/PrivacyChoices.astro": "./components/PrivacyChoices.astro",
     "./components/PrivacyNotice.astro": "./components/PrivacyNotice.astro",
+    "./components/Sections.astro": "./components/Sections.astro",
     "./components/Slot.astro": "./components/Slot.astro",
     "./client": {
       "types": "./client.d.ts"
@@ -76,6 +82,10 @@
         "types": "./dist/slots.d.ts",
         "default": "./dist/slots.js"
       },
+      "./pages": {
+        "types": "./dist/pages.d.ts",
+        "default": "./dist/pages.js"
+      },
       "./worker": {
         "types": "./dist/worker.d.ts",
         "default": "./dist/worker.js"
@@ -84,6 +94,7 @@
       "./components/Exposure.astro": "./components/Exposure.astro",
       "./components/PrivacyChoices.astro": "./components/PrivacyChoices.astro",
       "./components/PrivacyNotice.astro": "./components/PrivacyNotice.astro",
+      "./components/Sections.astro": "./components/Sections.astro",
       "./components/Slot.astro": "./components/Slot.astro",
       "./client": {
         "types": "./client.d.ts"

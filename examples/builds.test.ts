@@ -31,8 +31,16 @@ import {
 	LOCAL_FEED,
 	startDeployment,
 	type TestDeployment,
+	type TestPages,
 	type TestSlots,
 } from "../packages/vite/src/tests/deployment.ts";
+// Borrowed by path, as the deployment's own: a page's hash and its preview link (§5.68).
+import {
+	mintPagePreview,
+	type PageContent,
+	pageHash,
+	previewKeyFor,
+} from "../packages/flags/src/index.ts";
 import {
 	type BuildRun,
 	ensureBrowserBuilt,
@@ -67,6 +75,72 @@ const canonical = (value: unknown): string =>
 const specHash = (value: unknown): string =>
 	createHash("sha256").update(canonical(value)).digest("hex");
 const BUILD_TIMEOUT = 180_000;
+
+/**
+ * Landing pages made without a merge (§5.68) as the deployment would give
+ * the example's Worker: `spring` live and out of search, with a section past
+ * its schema and one the site has no slot for besides two it renders;
+ * `indexed` live and indexable; and a draft of `spring` no visitor is shown,
+ * which a preview link shows.
+ */
+function landingPages(hero: (headline: string) => Record<string, unknown>) {
+	const faq = {
+		slot: "section.faq",
+		props: { items: [{ q: "Where is my data?", a: "In your own Cloudflare account." }] },
+	};
+	const spring: PageContent = {
+		title: "Spring sale",
+		description: "Twenty percent off every plan until April.",
+		canonical: null,
+		indexable: false,
+		sections: [
+			{ slot: "section.hero", props: hero("Analytics on your own Cloudflare, for less") },
+			{ slot: "section.hero", props: hero("x".repeat(81)) },
+			{ slot: "section.gone", props: { text: "<script>alert(1)</script>" } },
+			faq,
+		],
+	};
+	const indexed: PageContent = {
+		...spring,
+		title: "Indexed",
+		indexable: true,
+		sections: [{ slot: "section.hero", props: hero("A page search engines may read") }],
+	};
+	const draft: PageContent = {
+		...spring,
+		sections: [{ slot: "section.hero", props: hero("A draft no visitor is shown") }],
+	};
+	const live = (slug: string, content: PageContent) => ({
+		slug,
+		version: 1,
+		hash: pageHash(content),
+		indexable: content.indexable,
+		published_at: "2026-11-18T11:00:00.000Z",
+	});
+	const pages: TestPages = {
+		index: [live("spring", spring), live("indexed", indexed)],
+		contents: Object.fromEntries([spring, indexed, draft].map((one) => [pageHash(one), one])),
+	};
+	return { pages, draft: pageHash(draft) };
+}
+
+/** The feed with the project's preview key (§5.46), which a preview link is checked with. */
+async function feedWithPreviewKey(feed: unknown, key: Uint8Array): Promise<unknown> {
+	const project = await previewKeyFor(key, "test");
+	return { ...(feed as object), previewKey: Buffer.from(project).toString("base64url") };
+}
+
+/** A preview link's token for `hash` on the slug's page. */
+async function pagePreview(key: Uint8Array, slug: string, hash: string): Promise<string> {
+	return mintPagePreview(await previewKeyFor(key, "test"), {
+		project: "test",
+		slug,
+		hash,
+		expiresAt: Date.now() + 3_600_000,
+	});
+}
+
+const PREVIEW_DEPLOYMENT_KEY = new Uint8Array(32).fill(5);
 
 /** Every built file's text under a directory, of the given extensions. */
 async function texts(dir: string, extensions: RegExp): Promise<Map<string, string>> {
@@ -172,7 +246,23 @@ describe("examples/tanstack-start", () => {
 		const catalogue = JSON.parse(
 			await readFile(join(dir, "dist", "server", "plovent", "slots.json"), "utf8"),
 		);
-		expect(catalogue).toMatchObject({
+		// The hero, and the landing route's section slots (`src/sections.tsx`).
+		expect(catalogue.slots.map((slot: { key: string }) => slot.key)).toEqual([
+			"hero",
+			"section.cta",
+			"section.faq",
+			"section.features",
+			"section.hero",
+			"section.testimonial",
+		]);
+		expect(catalogue.routes["/lp/$slug"]).toEqual([
+			"section.cta",
+			"section.faq",
+			"section.features",
+			"section.hero",
+			"section.testimonial",
+		]);
+		expect({ ...catalogue, slots: catalogue.slots.slice(0, 1) }).toMatchObject({
 			format: 1,
 			slots: [
 				{
@@ -190,7 +280,12 @@ describe("examples/tanstack-start", () => {
 					},
 				},
 			],
-			routes: { "/": ["hero"], "/_marketing": ["hero"], "/docs": ["hero"], "/landing": ["hero"] },
+			routes: {
+				"/": ["hero"],
+				"/_marketing": ["hero"],
+				"/docs": ["hero"],
+				"/landing": ["hero"],
+			},
 		});
 		expect(catalogue.slots[0].schema_hash).toMatch(/^[0-9a-f]{64}$/u);
 		expect([...client.keys()].filter((file) => file.includes("slots.json"))).toEqual([]);
@@ -242,7 +337,14 @@ describe("examples/astro", () => {
 		const catalogue = JSON.parse(
 			await readFile(join(dir, "dist", "server", "plovent", "slots.json"), "utf8"),
 		);
-		expect(catalogue).toMatchObject({
+		expect(catalogue.routes["/lp/[slug]"]).toEqual([
+			"section.cta",
+			"section.faq",
+			"section.features",
+			"section.hero",
+			"section.testimonial",
+		]);
+		expect({ ...catalogue, slots: catalogue.slots.slice(0, 1) }).toMatchObject({
 			slots: [
 				{
 					key: "experiment-heading",
@@ -254,6 +356,43 @@ describe("examples/astro", () => {
 			routes: { "/experiment": ["experiment-heading"], "/landing": ["experiment-heading"] },
 		});
 	});
+
+	it(
+		"builds pages from a table, each out of search until reviewed, and stops on one that says what another says",
+		async () => {
+			const page = (tool: string) =>
+				readFile(join(dir, "dist", "client", "compare", tool, "index.html"), "utf8");
+			expect(await page("mixpanel")).not.toContain('name="robots"');
+			expect(await page("heap")).toContain('<meta name="robots" content="noindex">');
+			const table = join(dir, "src", "content", "compare.json");
+			const rows = await readFile(table, "utf8");
+			try {
+				const copied = JSON.parse(rows) as Array<Record<string, unknown>>;
+				const first = copied[0] as Record<string, unknown>;
+				// A name swapped into another row's words: the same page twice.
+				copied.push({
+					...first,
+					tool: "amplitude",
+					name: "Amplitude",
+					headline: String(first.headline).replace("Mixpanel", "Amplitude"),
+					summary: String(first.summary).replaceAll("Mixpanel", "Amplitude"),
+				});
+				await writeFile(table, JSON.stringify(copied, null, "\t"));
+				const failed = await runNode(
+					join(dir, "node_modules", "astro", "bin", "astro.mjs"),
+					["build", "--outDir", join(dir, "dist-table-check")],
+					dir,
+					{ ASTRO_TELEMETRY_DISABLED: "1" },
+				);
+				expect(failed.code).not.toBe(0);
+				expect(failed.output).toContain('row 1 ("mixpanel") and row 4 ("amplitude") say the same');
+			} finally {
+				await writeFile(table, rows);
+				await rm(join(dir, "dist-table-check"), { recursive: true, force: true });
+			}
+		},
+		BUILD_TIMEOUT,
+	);
 
 	it("runs Plovent's middleware for the privacy page, which renders on demand", async () => {
 		expect(middleware).toContain("cf-ray");
@@ -272,7 +411,7 @@ describe("examples/astro", () => {
  */
 describe("examples/tanstack-start: a prerendered page's slot, swapped by the Worker", () => {
 	const dir = join(HERE, "tanstack-start");
-	const state: { slots: TestSlots; feed: unknown } = {
+	const state: { slots: TestSlots; feed: unknown; pages?: TestPages } = {
 		slots: { slots: [], variants: {} },
 		feed: LOCAL_FEED,
 	};
@@ -343,6 +482,13 @@ describe("examples/tanstack-start: a prerendered page's slot, swapped by the Wor
 			"/docs/": ["hero"],
 			"/docs/$page/": ["hero"],
 			"/landing/": ["hero"],
+			"/lp/$slug/": [
+				"section.cta",
+				"section.faq",
+				"section.features",
+				"section.hero",
+				"section.testimonial",
+			],
 		});
 		const page = data.pages["/landing"].hero;
 		// The variant's and the control's, never the one its schema refuses.
@@ -460,11 +606,67 @@ describe("examples/tanstack-start: a prerendered page's slot, swapped by the Wor
 		},
 		BUILD_TIMEOUT,
 	);
+	it(
+		"serves a landing page made without a merge on its one landing route: the deployment's sections rendered with the site's own, those its schemas refuse skipped, out of search unless indexable, a preview link's version, the site's own 404, and a sitemap of the indexable",
+		async () => {
+			const made = landingPages((headline) => ({ headline, cta: "Start free" }));
+			state.pages = made.pages;
+			state.feed = await feedWithPreviewKey(state.feed, PREVIEW_DEPLOYMENT_KEY);
+			const worker = await serveBuilt(join(dir, "dist", "server", "wrangler.json"));
+			const visit = (path: string) =>
+				worker.fetch(path, { headers: { accept: "text/html", "user-agent": BROWSER } });
+			try {
+				const page = await visit("/lp/spring");
+				const html = await page.text();
+				expect(page.status, html).toBe(200);
+				expect(page.headers.get("x-robots-tag")).toBe("noindex");
+				expect(html).toContain('<meta name="robots" content="noindex"/>');
+				expect(html).toContain('<link rel="canonical" href="http://localhost/lp/spring"/>');
+				expect(html).toContain("<title>Spring sale</title>");
+				// Each section through its slot, the locked fine print the code's.
+				expect(html).toMatch(
+					/<plovent-slot data-slot="section\.hero"[^>]*><section class="hero"><h1>Analytics on your own Cloudflare, for less<\/h1>/u,
+				);
+				expect(html).toContain("Prices exclude tax. Cancel any time.");
+				expect(html).toContain("<dt>Where is my data?</dt>");
+				// The section past its schema and the one the site has no slot for: never rendered. (The
+				// page's content goes to the browser as the loader's data, JSON in a script, to hydrate.)
+				const markup = html.replace(/<script\b[\s\S]*?<\/script>/gu, "");
+				expect(markup).not.toContain("x".repeat(81));
+				expect(markup).not.toContain("alert(1)");
+				// Indexable, and a person said so: no `noindex`.
+				const indexed = await visit("/lp/indexed");
+				expect(indexed.headers.get("x-robots-tag")).toBeNull();
+				expect(await indexed.text()).not.toContain('name="robots"');
+				// No page at the slug: the site's own 404.
+				const none = await visit("/lp/nobody");
+				expect(none.status).toBe(404);
+				expect(await none.text()).toContain("Page not found");
+				// A preview link: the draft, out of search, kept by no cache; on its own slug alone.
+				const token = await pagePreview(PREVIEW_DEPLOYMENT_KEY, "spring", made.draft);
+				const preview = await visit(`/lp/spring?__plovent_page=${token}`);
+				const previewHtml = await preview.text();
+				expect(previewHtml).toContain("A draft no visitor is shown");
+				expect(preview.headers.get("cache-control")).toContain("no-store");
+				expect(preview.headers.get("x-robots-tag")).toBe("noindex");
+				expect(await (await visit(`/lp/indexed?__plovent_page=${token}`)).text()).not.toContain(
+					"A draft no visitor is shown",
+				);
+				// The sitemap: the indexable live page alone.
+				const sitemap = await (await visit("/sitemap-pages.xml")).text();
+				expect(sitemap).toContain("<loc>http://localhost/lp/indexed</loc>");
+				expect(sitemap).not.toContain("/lp/spring");
+			} finally {
+				await worker.dispose();
+			}
+		},
+		BUILD_TIMEOUT,
+	);
 });
 
 describe("examples/astro: a static page's slot, swapped by the Worker", () => {
 	const dir = join(HERE, "astro");
-	const state: { slots: TestSlots; feed: unknown } = {
+	const state: { slots: TestSlots; feed: unknown; pages?: TestPages } = {
 		slots: { slots: [], variants: {} },
 		feed: LOCAL_FEED,
 	};
@@ -575,6 +777,44 @@ describe("examples/astro: a static page's slot, swapped by the Worker", () => {
 				expect(html).toMatch(
 					/<script type="module" src="\/_astro\/Exposure[^"]*"><\/script><plovent-slot/u,
 				);
+			} finally {
+				await worker.dispose();
+			}
+		},
+		BUILD_TIMEOUT,
+	);
+	it(
+		"serves a landing page made without a merge on its one landing route, rendered on demand with the site's own sections, and the site's own 404 for a slug no one published",
+		async () => {
+			const made = landingPages((headline) => ({ headline, cta: "Start free" }));
+			state.pages = made.pages;
+			state.feed = await feedWithPreviewKey(state.feed, PREVIEW_DEPLOYMENT_KEY);
+			const worker = await serveBuilt(join(dir, "dist", "server", "wrangler.json"));
+			const visit = (path: string) =>
+				worker.fetch(path, { headers: { accept: "text/html", "user-agent": BROWSER } });
+			try {
+				const page = await visit("/lp/spring");
+				const html = await page.text();
+				expect(page.status, html).toBe(200);
+				expect(page.headers.get("x-robots-tag")).toBe("noindex");
+				expect(html).toContain('<meta name="robots" content="noindex">');
+				expect(html).toContain('<link rel="canonical" href="http://localhost/lp/spring">');
+				expect(html).toMatch(
+					/<plovent-slot data-slot="section\.hero"[^>]*>[\s\S]*?<h1>Analytics on your own Cloudflare, for less<\/h1>/u,
+				);
+				expect(html).toContain("<dt>Where is my data?</dt>");
+				expect(html).not.toContain("x".repeat(81));
+				expect(html).not.toContain("alert(1)");
+				const none = await visit("/lp/nobody");
+				expect(none.status).toBe(404);
+				expect(await none.text()).toContain("Page not found");
+				const token = await pagePreview(PREVIEW_DEPLOYMENT_KEY, "spring", made.draft);
+				const preview = await visit(`/lp/spring?__plovent_page=${token}`);
+				expect(await preview.text()).toContain("A draft no visitor is shown");
+				expect(preview.headers.get("cache-control")).toContain("no-store");
+				const sitemap = await (await visit("/sitemap-pages.xml")).text();
+				expect(sitemap).toContain("<loc>http://localhost/lp/indexed</loc>");
+				expect(sitemap).not.toContain("/lp/spring");
 			} finally {
 				await worker.dispose();
 			}

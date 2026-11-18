@@ -500,3 +500,27 @@ export async function editSessionOf(
 	});
 	return shown === "invalid" ? "invalid" : { ...session, preview: shown };
 }
+
+// Landing pages made without a merge (API.md §5.68), and the near-duplicate measure a table's
+// pages and a project's are held to: the deployment's own, had from here as the rest are.
+export {
+	type ComparedText,
+	NEAR_DUPLICATE_FAIL,
+	NEAR_DUPLICATE_WARN,
+	type NearDuplicate,
+	type NearDuplicateOptions,
+	nearDuplicates,
+	PAGE_PREVIEW_PARAMETER,
+	type PageContent,
+	type PageIndexEntry,
+	type PagePreviewGrant,
+	type PageSection,
+	pageCanonical,
+	pageHash,
+	proseOf,
+	readPagePreview,
+} from "@plovent/flags/portable";
+
+/** The project's preview key, as its local feed carries it; null where it carries none. */
+export const previewKeyOf = (feed: LocalFeed): Uint8Array | null =>
+	decodePreviewKey(feed.previewKey);
