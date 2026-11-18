@@ -20,6 +20,8 @@ import {
 
 export interface Made {
 	person: string;
+	/** Its distinct id: `d-` and its person unless given. */
+	distinct_id?: string;
 	event: string;
 	/** `YYYY-MM-DD`, or with a time, in UTC. */
 	at: string;
@@ -97,6 +99,7 @@ export function madeFixture(
 			event: made.event,
 			timestamp: instant(made.at),
 			person_key: made.person,
+			...(made.distinct_id === undefined ? {} : { distinct_id: made.distinct_id }),
 			session_id: made.session ?? null,
 			url: null,
 			browser: null,
@@ -293,7 +296,7 @@ export function madeFusionTables(
 					person_key: event.person,
 					// As `madeEngine` writes them.
 					person_id: `p-${event.person}`,
-					distinct_id: `d-${event.person}`,
+					distinct_id: event.distinct_id ?? `d-${event.person}`,
 					session_id: event.session ?? null,
 					properties: JSON.stringify(event.properties ?? {}),
 					person_properties: JSON.stringify(event.person_properties ?? {}),

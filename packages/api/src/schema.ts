@@ -2229,6 +2229,21 @@ const experimentScope = {
 			),
 		),
 	),
+	bandit_epochs: v.optional(
+		v.pipe(
+			list(
+				v.strictObject({
+					from: v.nullable(Instant),
+					weights: list(v.pipe(v.number(), v.minValue(0), v.maxValue(100)), 2, 20),
+				}),
+				1,
+				1000,
+			),
+			v.description(
+				"Plovent's (§5.59): a bandit's weights versions (`from` null first; `weights` in `variants`' order), each a stratum by the id's UUIDv7 time. Without, the saved experiment's",
+			),
+		),
+	),
 	dry_run: v.optional(v.boolean()),
 	max_bytes: v.optional(int(1)),
 	refresh: v.optional(v.boolean()),
@@ -3622,6 +3637,7 @@ export const ActivityEntry = v.object({
 		"unarchived",
 		"variant_cut",
 		"variant_restored",
+		"reweighted",
 		"members_added",
 		"members_removed",
 		"reverted",
@@ -8336,6 +8352,19 @@ export const ExperimentAnswer = v.object({
 						),
 					),
 				),
+				bandit: v.optional(
+					v.pipe(
+						v.object({
+							estimate: v.literal("epoch_stratified"),
+							note: v.string(),
+							epochs: v.number(),
+							arms: v.array(v.record(v.string(), v.unknown())),
+						}),
+						v.description(
+							"A bandit's (§5.59): `variant_results`' statistics are by version (each arm's `stratified` mean beside its `pooled`)",
+						),
+					),
+				),
 				cut_variants: v.optional(
 					v.pipe(
 						v.array(
@@ -8426,10 +8455,12 @@ export const ExperimentExposuresAnswer = v.object({
 										"Those who first came in it while their variant was cut, shown it only after a restore: none of the check",
 									),
 								),
+								version: v.optional(v.number()),
+								shares: v.optional(v.record(v.string(), v.number())),
 							}),
 						),
 						v.description(
-							"Plovent's, where variants were cut (§5.45): the run's stretches between each cut and restore, each exposed one in the stretch they first came to the flag in, whatever they were shown, as the split's checks read them",
+							"Plovent's, where variants were cut (§5.45): the run's stretches between each cut and restore, each exposed one in the stretch they first came to the flag in, whatever they were shown, as the split's checks read them; a bandit's by `version` too, held to its `shares`",
 						),
 					),
 				),

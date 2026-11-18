@@ -34,6 +34,8 @@ export interface FixtureEvent {
 	/** When it arrived: a second after `timestamp` unless given, as a test of an event dated ahead gives it. */
 	ingested_at?: number;
 	person_key: string;
+	/** Its distinct id: `d-` and its person's key unless given. */
+	distinct_id?: string;
 	session_id: string | null;
 	url: string | null;
 	/** `$browser`, which ingest keeps in a column of its own: an empty string not kept. */
@@ -437,6 +439,7 @@ export function writeFixture(
 			ingested_at: iso(e.ingested_at ?? e.timestamp + 1000),
 			__ingest_ts: iso(arrivalOf(e)),
 			person_key: e.person_key,
+			distinct_id: e.distinct_id ?? null,
 			session_id: e.session_id,
 			url: e.url,
 			browser: e.browser,
@@ -503,7 +506,7 @@ export function writeFixture(
 		"-c",
 		`COPY (SELECT event_id, project_id, event, CAST(timestamp AS TIMESTAMP) AS timestamp,
 		              CAST(ingested_at AS TIMESTAMP) AS ingested_at, CAST(__ingest_ts AS TIMESTAMP) AS __ingest_ts,
-		              person_key, 'd-' || person_key AS distinct_id, 'p-' || person_key AS person_id,
+		              person_key, coalesce(distinct_id, 'd-' || person_key) AS distinct_id, 'p-' || person_key AS person_id,
 		              person_mode, elements_chain, CAST(person_created_at AS TIMESTAMP) AS person_created_at, session_id,
 		              coalesce(url, json_extract_string(properties, '$."$current_url"')) AS url,
 		              json_extract_string(properties, '$."$referrer"') AS referrer, json_extract_string(properties, '$."$window_id"') AS window_id,
@@ -519,7 +522,7 @@ export function writeFixture(
 		              groups, sample_interval
 		       FROM read_json('${join(dir, "events.jsonl")}', format = 'newline_delimited',
 		            columns = {event_id: 'VARCHAR', project_id: 'VARCHAR', event: 'VARCHAR', timestamp: 'VARCHAR',
-		                       ingested_at: 'VARCHAR', __ingest_ts: 'VARCHAR', person_key: 'VARCHAR',
+		                       ingested_at: 'VARCHAR', __ingest_ts: 'VARCHAR', person_key: 'VARCHAR', distinct_id: 'VARCHAR',
 		                       session_id: 'VARCHAR', url: 'VARCHAR', browser: 'VARCHAR', properties: 'VARCHAR',
 		                       person_properties: 'VARCHAR', person_mode: 'VARCHAR', groups: 'VARCHAR',
 		                       elements_chain: 'VARCHAR', person_created_at: 'VARCHAR', sample_interval: 'INTEGER'}))

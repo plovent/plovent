@@ -24,6 +24,9 @@
  *   own whatever the try. A backfill's points notify nobody, as PostHog's do
  *   not.
  *
+ * The same Workflow runs a guardrail check (`guardrailrun.ts`) and a
+ * bandit's update (`banditrun.ts`), each started by the same alarm.
+ *
  * The questions and the destinations are the deployment's: a Worker hands
  * them in, as alert checks are handed theirs.
  */
@@ -37,6 +40,7 @@ import {
 } from "cloudflare:workers";
 import { dayEnd, dayIn, daysBetween, type PointAsk, type PointParams } from "./experimentdesk.ts";
 import { admitPoint, askPoint, pointError, settlePoint } from "./asking.ts";
+import { runBanditUpdate } from "./banditrun.ts";
 import { pointSumsOf, type PointSums } from "./experimentquestions.ts";
 import { type GuardrailRunStore, runGuardrailCheck } from "./guardrailrun.ts";
 import type { AlertState } from "./guardrails.ts";
@@ -164,6 +168,10 @@ export async function runPoints(
 ): Promise<void> {
 	if (params.backfill !== undefined) {
 		await runBackfill(steps, store, kit, params, params.backfill, instance, now);
+		return;
+	}
+	if (params.bandit !== undefined) {
+		await runBanditUpdate(steps, store, kit, params.experimentId, now);
 		return;
 	}
 	if (params.guardrail !== undefined) {

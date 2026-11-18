@@ -31,7 +31,10 @@ import {
 	type ExperimentSource,
 	experimentExposuresQuery,
 	experimentAnswer,
+	banditAnswer,
+	BANDIT_EPOCH,
 	maturityReadingOf,
+	withoutEpochs,
 	experimentQuery,
 	HOLDOUT_ARM,
 	matchedScope,
@@ -370,6 +373,7 @@ function scopeOf(
 			: {}),
 		...cutScope(question, arms, answering, setting.clock),
 		...holdoutScope(question, answering, setting.clock, from, to),
+		...banditScope(question, answering, setting.clock),
 		matured,
 		now: new Date(setting.clock.now),
 	};
@@ -415,6 +419,72 @@ function cutScope(
 		}
 	}
 	return Object.keys(cut).length > 0 ? { cut } : {};
+}
+
+/**
+ * A bandit's versions (§5.59): as the question says them, each its weights
+ * in `variants`' order (the flag's rule's, without); else as the saved
+ * experiment whose rule it reads keeps them. None for a fixed split.
+ */
+function banditScope(
+	question: Scoped,
+	answering: Answering,
+	clock: Clock,
+): Pick<ExperimentScope, "bandit_epochs"> {
+	if (question.bandit_epochs !== undefined) {
+		if (question.global_holdout) {
+			throw invalid(
+				"invalid_value",
+				"the global holdout's cohorts are no bandit's: no `bandit_epochs` with it",
+				"bandit_epochs",
+			);
+		}
+		const keys = allArmsOf(question, answering.flag).arms.map((arm) => arm.key);
+		let last = Number.NEGATIVE_INFINITY;
+		const epochs = question.bandit_epochs.map((epoch, i) => {
+			const at = `bandit_epochs[${i}]`;
+			if (epoch.weights.length !== keys.length) {
+				throw invalid(
+					"invalid_value",
+					`\`weights\` gives ${epoch.weights.length} shares for ${keys.length} variants: one each`,
+					`${at}.weights`,
+				);
+			}
+			const total = epoch.weights.reduce((sum, one) => sum + one, 0);
+			if (Math.abs(total - 100) > 0.01) {
+				throw invalid("invalid_value", `\`weights\` add up to ${total}, not 100`, `${at}.weights`);
+			}
+			if ((i === 0) !== (epoch.from === null)) {
+				throw invalid(
+					"invalid_value",
+					"the first version's `from` is null, and only the first's",
+					`${at}.from`,
+				);
+			}
+			const from = epoch.from === null ? null : instantOf(epoch.from, "from", clock, `${at}.from`);
+			if (from !== null && from <= last) {
+				throw invalid(
+					"invalid_value",
+					"versions start in order, each after the last",
+					`${at}.from`,
+				);
+			}
+			if (from !== null) last = from;
+			return {
+				from: from === null ? null : new Date(from),
+				weights: Object.fromEntries(keys.map((key, k) => [key, epoch.weights[k] ?? 0])),
+			};
+		});
+		return { bandit_epochs: epochs };
+	}
+	const saved = answering.experimentBandit;
+	if (!saved || saved.length === 0 || question.global_holdout) return {};
+	return {
+		bandit_epochs: saved.map((one) => ({
+			from: one.from === null ? null : new Date(one.from),
+			weights: { ...one.weights },
+		})),
+	};
 }
 
 /**
@@ -881,7 +951,7 @@ export async function askExperiment(question: ExperimentQuestion, answering: Ans
 	if (!outcome) throw new Error("an experiment's plan answered nothing");
 	const meta = withPairsMeta(outcomeMeta(outcome, setting.zone), pairs, matched, setting);
 	if (outcome.dry) return { kind: "experiment", results: null, meta };
-	const rows = [
+	const byEpoch = [
 		...readExperimentRows(scope, metric, outcome.answered.result.rows),
 		...pairs.flatMap((pair, i) =>
 			pair.dry
@@ -889,23 +959,29 @@ export async function askExperiment(question: ExperimentQuestion, answering: Ans
 				: readMatchedRows(scope, metric, pair.answered.result.rows, baseline, matched[i] as string),
 		),
 	];
+	// A bandit's rows by version, each version added for the answer a fixed split's reads (§5.59).
+	const rows = scope.bandit_epochs ? withoutEpochs(byEpoch) : byEpoch;
 	const cookieless = scope.cookieless
 		? { mode: scope.cookieless, counted: withinVisitDay(metric) }
 		: undefined;
+	const answered = experimentAnswer(
+		kind,
+		rows,
+		keys,
+		baseline,
+		stats,
+		cookieless,
+		matched,
+		// How much of its sample has had its metric's window, where it has one (§5.18).
+		maturityReadingOf(metric, scope),
+	);
 	return {
 		kind: "experiment",
 		results: {
-			...experimentAnswer(
-				kind,
-				rows,
-				keys,
-				baseline,
-				stats,
-				cookieless,
-				matched,
-				// How much of its sample has had its metric's window, where it has one (§5.18).
-				maturityReadingOf(metric, scope),
-			),
+			// A bandit's statistics of its means by version against the baseline's (§5.59).
+			...(scope.bandit_epochs
+				? banditAnswer(answered, kind, byEpoch, keys, stats, cookieless, matched)
+				: answered),
 			// Plovent's (§5.45): where a variant's window ended at its cut, and resumed.
 			...cutSaid(scope),
 		},
@@ -1062,7 +1138,14 @@ export async function askExperimentExposures(
 	const squaresWithBots = new Map<string, number>();
 	// Where variants were cut, the same of each stretch between cuts and restores, by when each
 	// first came to the flag: the split's check is of each against its live variants' shares.
-	const periods = cutPeriods(scope);
+	// A bandit's, each stretch again by the version its people were split by (§5.59).
+	const epochs = scope.bandit_epochs ?? [null];
+	const periods = cutPeriods(scope).flatMap((period) =>
+		epochs.map((epoch, version) => ({
+			...period,
+			...(epoch ? { version, shares: epoch.weights } : {}),
+		})),
+	);
 	const stretches = periods.map(() => ({
 		exposed: new Map<string, number>(),
 		squares: new Map<string, number>(),
@@ -1084,7 +1167,9 @@ export async function askExperimentExposures(
 		if (visit && scope.cookieless === "control") continue;
 		const squared = Number(row.weight_sum_squares ?? exposed);
 		squaresWithBots.set(variant, (squaresWithBots.get(variant) ?? 0) + squared);
-		const stretch = stretches[Number(row.period ?? 0)] ?? stretches[0];
+		const stretch =
+			stretches[Number(row.period ?? 0) * epochs.length + Number(row[BANDIT_EPOCH] ?? 0)] ??
+			stretches[0];
 		if (stretch) {
 			add(stretch.squaresWithBots, variant, squared);
 			add(bot ? stretch.bots : stretch.exposed, variant, exposed);
@@ -1163,11 +1248,13 @@ export async function askExperimentExposures(
 			);
 			return {
 				observed: counted,
-				percentages: Object.fromEntries(period.live.map((key) => [key, shares[key] ?? 0])),
+				percentages: Object.fromEntries(
+					period.live.map((key) => [key, (period.shares ?? shares)[key] ?? 0]),
+				),
 				drawn: drawnOf(counted, withBots ? stretch.squaresWithBots : stretch.squares),
 			};
 		});
-	const cut = periods.length > 1;
+	const cut = periods.length > 1 || scope.bandit_epochs !== undefined;
 	const strata = cut ? strataOf(false) : [];
 	// PostHog's bias risk: while it runs, an uneven split losing more than 0.1% to `$multiple`.
 	const split = scope.arms.map((arm) => shares[arm.key] ?? 0);
@@ -1204,6 +1291,14 @@ export async function askExperimentExposures(
 								exposures: stratum.observed,
 								draws: stratum.drawn ?? stratum.observed,
 								left_out: left,
+								...(period.shares
+									? {
+											version: period.version,
+											shares: Object.fromEntries(
+												period.live.map((key) => [key, period.shares?.[key] ?? 0]),
+											),
+										}
+									: {}),
 							};
 						}),
 					}

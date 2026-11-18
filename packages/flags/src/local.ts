@@ -31,6 +31,7 @@ import { dependenciesOf } from "./config.ts";
 import type { Runtime } from "./runtime.ts";
 import { answerFrom, type FlagsAsk } from "./serve.ts";
 import type { StoredFlag } from "./store.ts";
+import type { BanditScheduleOf } from "./bandit.ts";
 import type { CookielessTreatmentOf, FlagResult, GlobalHoldoutOf } from "./types.ts";
 
 export const LOCAL_FEED_VERSION = 1;
@@ -55,6 +56,12 @@ export interface LocalFeed {
 	 * Absent while it is off.
 	 */
 	globalHoldout?: GlobalHoldoutOf;
+	/**
+	 * The bandits' weights versions, by the id their rule carries (API.md
+	 * §5.59): each visitor split by the version current when their id was
+	 * made, as `/flags` splits them. Absent where there are none.
+	 */
+	bandits?: Record<string, BanditScheduleOf>;
 	/** The project's IANA time zone. */
 	timezone: string;
 	weekStart: WeekStart;
@@ -76,7 +83,7 @@ export interface LocalFeed {
 export function localFeed(
 	definitions: Pick<
 		Definitions,
-		"flags" | "groupTypes" | "cookielessExperiments" | "endedCuts" | "globalHoldout"
+		"flags" | "groupTypes" | "cookielessExperiments" | "endedCuts" | "globalHoldout" | "bandits"
 	>,
 	project: {
 		id: string;
@@ -98,6 +105,9 @@ export function localFeed(
 			? { endedCuts: definitions.endedCuts }
 			: {}),
 		...(definitions.globalHoldout ? { globalHoldout: definitions.globalHoldout } : {}),
+		...(definitions.bandits && Object.keys(definitions.bandits).length > 0
+			? { bandits: definitions.bandits }
+			: {}),
 		timezone: project.timezone,
 		weekStart: project.weekStart,
 		...(project.carryKey ? { carryKey: project.carryKey } : {}),
@@ -166,6 +176,7 @@ export async function answerLocally(
 			cookielessExperiments: feed.cookielessExperiments,
 			...(isRecord(feed.endedCuts) ? { endedCuts: feed.endedCuts } : {}),
 			...globalHoldoutOf(feed.globalHoldout),
+			...(isRecord(feed.bandits) ? { bandits: feed.bandits } : {}),
 		},
 		{
 			person: () => Promise.reject(new Error("the stored person is /flags' alone")),

@@ -218,6 +218,7 @@ export type Evaluable = Pick<
 	| "cookielessExperiments"
 	| "endedCuts"
 	| "globalHoldout"
+	| "bandits"
 >;
 
 /**
@@ -242,6 +243,7 @@ export async function answerFrom(
 		cookielessExperiments,
 		endedCuts,
 		globalHoldout,
+		bandits,
 	} = definitions;
 	// The request's own properties are read apart from the person's, and never as theirs.
 	const overrides: Record<string, unknown> = Object.fromEntries(
@@ -309,6 +311,7 @@ export async function answerFrom(
 			...(cookielessExperiments ? { cookielessExperiments } : {}),
 			...(endedCuts ? { endedCuts } : {}),
 			...(globalHoldout ? { globalHoldout } : {}),
+			...(bandits ? { bandits } : {}),
 		},
 		selection,
 	);

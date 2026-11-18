@@ -274,7 +274,10 @@ export {
 	MULTIPLE_VARIANT_KEY,
 	PENDING_USERS,
 	COOKIELESS_CARRIED_EVENT,
+	BANDIT_EPOCH,
+	type BanditEpoch,
 	COOKIELESS_SEGMENT,
+	epochStarts,
 	withinVisitDay,
 	NOT_SPLIT_DESCRIPTIONS,
 	NOT_SPLIT_REASONS,
@@ -365,6 +368,8 @@ export {
 export {
 	baselineOfSums,
 	type Decision,
+	BANDIT_VERDICT_NOTE,
+	BANDIT_WINNER_DAYS,
 	DEFAULT_MAX_DURATION_DAYS,
 	MATURED_SHARE_TO_DECIDE,
 	type Outcome,
@@ -377,6 +382,21 @@ export {
 	type VerdictReason,
 	verdictOf,
 } from "./experiment-verdict.ts";
+export { epochIndexOf, epochSql, idPrefixOf, madeAtOf, UUID_V7_PATTERN } from "./bandit-epochs.ts";
+export {
+	type ArmEstimate,
+	armEstimates,
+	asSampleMean,
+	BANDIT_NOTE,
+	banditAnswer,
+	type BanditReading,
+	withoutEpochs,
+	type EpochRow,
+	type Stratified,
+	type StratifiedComparison,
+	stratifiedComparison,
+	stratifiedPair,
+} from "./experiment-bandit.ts";
 export {
 	BAYESIAN_DEFAULTS,
 	DEFAULT_SEQUENTIAL_TUNING_PARAMETER,

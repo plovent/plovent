@@ -4217,7 +4217,10 @@ async function preparing(
 			options.flags && !question.external ? await options.flags.get(question.flag) : undefined;
 		// A saved experiment's own `cookieless` and `cut_variants`, where the question says none: as
 		// its saved results ask them (§5.46, §5.45).
-		const unsaid = question.cookieless === undefined || question.cut_variants === undefined;
+		const unsaid =
+			question.cookieless === undefined ||
+			question.cut_variants === undefined ||
+			question.bandit_epochs === undefined;
 		if (asking.flag && options.flags && unsaid) {
 			const rules = asking.flag.filters.rules.filter((rule) => rule.rule_type === "experiment");
 			const rule =
@@ -4240,6 +4243,15 @@ async function preparing(
 						key: one.key,
 						at: one.at,
 						restored_at: one.restored_at,
+					}));
+				}
+				// A bandit's versions, each its people's stratum (§5.59).
+				const versions = saved.experiment.bandit?.versions ?? [];
+				if (question.bandit_epochs === undefined && versions.length > 0 && rule) {
+					const keys = rule.rule_type === "experiment" ? rule.variants.map((one) => one.key) : [];
+					asking.experimentBandit = versions.map((one) => ({
+						from: one.from,
+						weights: Object.fromEntries(keys.map((key, i) => [key, one.weights[i] ?? 0])),
 					}));
 				}
 			}

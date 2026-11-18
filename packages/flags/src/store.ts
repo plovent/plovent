@@ -181,7 +181,13 @@ import {
 	MemoryExperimentState,
 	SqlExperimentState,
 } from "./experimentdesk.ts";
-import { cookielessTreatments, endedCuts, type StoredExperiment } from "./experiments.ts";
+import {
+	banditSchedules,
+	cookielessTreatments,
+	endedCuts,
+	type StoredExperiment,
+} from "./experiments.ts";
+import type { BanditScheduleOf } from "./bandit.ts";
 import {
 	GLOBAL_HOLDOUT_SETTING,
 	globalHoldoutFor,
@@ -497,6 +503,8 @@ export interface Listed {
 	endedCuts?: Record<string, string[]>;
 	/** The project's global holdout while it runs (`globalHoldoutFor`, API.md §5.55). */
 	globalHoldout?: GlobalHoldoutOf;
+	/** The bandits' weights versions (`banditSchedules`, API.md §5.59). */
+	bandits?: Record<string, BanditScheduleOf>;
 	revision: number;
 }
 
@@ -2184,6 +2192,7 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 				this.live(sql),
 			),
 			endedCuts: endedCuts(this.experimentState(sql).experiments(), this.live(sql)),
+			bandits: banditSchedules(this.experimentState(sql).experiments(), this.live(sql)),
 			...heldOut(
 				this.settingsNow(),
 				this.experimentState(sql).experiments(),
@@ -3500,6 +3509,31 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 				retry = true;
 			}
 		}
+		// Each bandit's update due, one instance an hour at most (§5.59): one that would not start
+		// is started again by the alarm after, which the bandit's next update arms.
+		const bandits = await this.experimentCall(sql, {
+			op: "bandits_due",
+			now,
+			project: hook.project,
+		});
+		for (const run of bandits.due) {
+			try {
+				await hook.workflow.create({
+					id: run.instance,
+					params: {
+						project: hook.project,
+						experimentId: run.experiment_id,
+						day: "",
+						as_of: now,
+						bandit: { at: now },
+					},
+				});
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				if (/already exists/i.test(message)) continue;
+				console.error("bandit update not started", run.experiment_id, message);
+			}
+		}
 		await this.armPoints(sql, retry ? now + 60_000 : undefined);
 	}
 
@@ -4115,6 +4149,7 @@ export class MemoryFlagStore implements FlagStore {
 			evaluations: this.evaluationStore.listed(),
 			cookielessExperiments: cookielessTreatments(this.experimentStore.experiments(), this.live()),
 			endedCuts: endedCuts(this.experimentStore.experiments(), this.live()),
+			bandits: banditSchedules(this.experimentStore.experiments(), this.live()),
 			...heldOut(this.settings, this.experimentStore.experiments(), this.live(), Date.now()),
 			revision: this.revision,
 		};

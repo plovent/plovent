@@ -425,6 +425,86 @@ describe("a page's flags, decided from the local flags feed", () => {
 		expect(held).toBeGreaterThan(5);
 	});
 
+	it("splits a bandit's visitors as /flags does: each by the version current when their id was made, kept as versions come", async () => {
+		const DAY = 86_400_000;
+		const bandit = stored(20, "bandit", {
+			version: 2,
+			return_type: "string",
+			default_value: null,
+			rules: [
+				{
+					id: ruleId(20),
+					rule_type: "experiment",
+					targeting: { properties: [] },
+					experiment_id: 120,
+					paused: false,
+					rollout_percentage: 100,
+					on_rollout_miss: "return_default",
+					assignment_algorithm: "sha1_60_v1",
+					seed: "bandit-seed",
+					// The newest version's weights, as the rule keeps them.
+					variants: [
+						{ key: "control", weight: 20, value: "control" },
+						{ key: "a", weight: 2, value: "a" },
+						{ key: "b", weight: 78, value: "b" },
+					],
+				} as Rule,
+			],
+		});
+		const keys = ["control", "a", "b"];
+		const opening = { version: 1, from: null, weights: [20, 40, 40] };
+		const later = { version: 2, from: NOW - DAY, weights: [20, 2, 78] };
+		const at = (versions: (typeof opening | typeof later)[]): Definitions => ({
+			...definitionsOf([bandit], { "120": { mode: "control", control: "control" } }),
+			bandits: { "120": { keys, versions } },
+		});
+		const before = at([opening]);
+		const after = at([opening, later]);
+		const afterFeed = feedOf(after) as NonNullable<ReturnType<typeof feedOf>>;
+		const beforeFeed = feedOf(before) as NonNullable<ReturnType<typeof feedOf>>;
+		/** A UUIDv7 made at `ms`. */
+		const idAt = (ms: number, n: number) => {
+			const hex = ms.toString(16).padStart(12, "0");
+			return `${hex.slice(0, 8)}-${hex.slice(8)}-7000-8000-${n.toString(16).padStart(12, "0")}`;
+		};
+		const variantOf = (records: Record<string, unknown>) =>
+			(records.bandit as { metadata: { variant_key?: string } }).metadata.variant_key;
+		let newB = 0;
+		for (let n = 0; n < 150; n++) {
+			const early = idAt(NOW - 3 * DAY, n);
+			const fresh = idAt(NOW - DAY / 2, n);
+			for (const distinctId of [early, fresh]) {
+				const expected = await server(after, distinctId, { country: "US" });
+				const local = await localFlags(
+					afterFeed,
+					{ distinctId },
+					{ cf: { country: "US" }, now: NOW },
+				);
+				expect(local.response.flags.bandit).toEqual(expected.bandit);
+			}
+			// One made before the second version keeps the variant the first gave them.
+			const was = await localFlags(
+				beforeFeed,
+				{ distinctId: early },
+				{ cf: { country: "US" }, now: NOW },
+			);
+			const is = await localFlags(
+				afterFeed,
+				{ distinctId: early },
+				{ cf: { country: "US" }, now: NOW },
+			);
+			expect(variantOf(is.response.flags)).toBe(variantOf(was.response.flags));
+			const now = await localFlags(
+				afterFeed,
+				{ distinctId: fresh },
+				{ cf: { country: "US" }, now: NOW },
+			);
+			if (variantOf(now.response.flags) === "b") newB++;
+		}
+		// Those made under the second version, by its weights: b for most.
+		expect(newB).toBeGreaterThan(100);
+	});
+
 	it("names the experiments that split a visitor to a variant other than their control, and no other", async () => {
 		const definitions = definitionsOf(flagsFor(3), {
 			"107": { mode: "control", control: "control" },

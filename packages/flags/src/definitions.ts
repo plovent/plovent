@@ -20,6 +20,7 @@ import type { FlagStore, StoredCohort, StoredFlag, StoredHogFunctionDoc } from "
 import type { ListedEvaluations } from "./evaluations.ts";
 import { sdkFeatures } from "./features.ts";
 import { sdkSurveys, surveyFlagIds } from "./surveys.ts";
+import type { BanditScheduleOf } from "./bandit.ts";
 import type { CookielessTreatmentOf, GlobalHoldoutOf } from "./types.ts";
 import { sdkWebExperiments } from "./webexperiments.ts";
 
@@ -162,6 +163,13 @@ export interface Definitions {
 	 * no one out for 30 seconds.
 	 */
 	globalHoldout?: GlobalHoldoutOf;
+	/**
+	 * The bandits' weights versions, by the id their rule carries
+	 * (`banditSchedules`, API.md §5.59); absent where there are none, and in a
+	 * copy from before, which splits by the rule's newest weights for 30
+	 * seconds.
+	 */
+	bandits?: Record<string, BanditScheduleOf>;
 	/** The flags surveys own, by id, which servers' local evaluation leaves out, as PostHog's does. */
 	surveyFlags?: number[];
 	/** What posthog-js lists from `/api/early_access_features`, every stage: the endpoint keeps those asked. */
@@ -283,6 +291,9 @@ async function readDefinitions(
 			: {}),
 		...(listed.endedCuts ? { endedCuts: listed.endedCuts } : {}),
 		...(listed.globalHoldout ? { globalHoldout: listed.globalHoldout } : {}),
+		...(listed.bandits && Object.keys(listed.bandits).length > 0
+			? { bandits: listed.bandits }
+			: {}),
 		revision: listed.revision,
 		read_at: now,
 	};

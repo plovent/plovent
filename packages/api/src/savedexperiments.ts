@@ -18,7 +18,10 @@
 
 import {
 	armsOf,
+	type BanditDoc,
 	canonical,
+	specHash,
+	triagePriors,
 	cutVariantsOf,
 	dayEnd,
 	dayIn,
@@ -478,6 +481,36 @@ export function holdoutJson(holdout: StoredHoldout) {
 	};
 }
 
+/** The versions a bandit's state shows: the last day's of an hourly one. */
+const BANDIT_VERSIONS_SHOWN = 24;
+
+/** A bandit's state, as an experiment shows it (§5.59): weights by variant key, times as ISO 8601. */
+export function banditJson(bandit: BanditDoc, keys: readonly string[]): Json {
+	const byKey = (values: readonly number[] | undefined) =>
+		values ? Object.fromEntries(keys.map((key, i) => [key, values[i] ?? 0])) : null;
+	const current = bandit.versions.at(-1);
+	return {
+		control_share: bandit.control_share,
+		attribution_hours: bandit.attribution_hours,
+		cadence: bandit.cadence,
+		paused: bandit.paused,
+		priors: bandit.priors,
+		version: current?.version ?? null,
+		weights: byKey(current?.weights),
+		version_count: bandit.versions.length,
+		versions: bandit.versions.slice(-BANDIT_VERSIONS_SHOWN).map((one) => ({
+			version: one.version,
+			from: one.from === null ? null : iso(one.from),
+			at: iso(one.at),
+			reason: one.reason,
+			weights: byKey(one.weights),
+			...(one.p_best ? { p_best: byKey(one.p_best) } : {}),
+		})),
+		last: bandit.last ? { ...bandit.last, at: iso(bandit.last.at) } : null,
+		next_at: bandit.next_at === null ? null : iso(bandit.next_at),
+	};
+}
+
 /**
  * An experiment as PostHog's `ExperimentSerializer` gives one, in this API's
  * names: its flag as it is, its variants its rule's, its status with its
@@ -557,6 +590,8 @@ export function experimentJson(read: ExperimentRead, zone: string, full = true):
 			at: iso(cut.at),
 			restored_at: cut.restored_at === null ? null : iso(cut.restored_at),
 		})),
+		// Plovent's (§5.59): a bandit's state, its split now and its last versions.
+		bandit: e.bandit ? banditJson(e.bandit, rule?.variants.map((one) => one.key) ?? []) : null,
 		// Plovent's (§5.54): the soak its last ship started, before its flag may graduate.
 		soak: e.soak
 			? {
@@ -944,8 +979,24 @@ export async function launchExperiment(a: ExperimentsAsked): Promise<Response> {
 		const read = await a.store.experiments({ op: "get", id });
 		const estimate = read ? await estimateSaid(a, read) : { error: noExperiment(a.id).body };
 		const kept = "sample_size_per_variant" in estimate ? runningTimeOf(estimate as never) : null;
+		// A bandit's triage priors, where D2 ranked its variants as they are now (§5.59).
+		const rule = read?.experiment.bandit
+			? ruleOf(read.experiment, read.flag ?? undefined)
+			: undefined;
+		const triage = rule
+			? await triagePriors(
+					a.store,
+					id,
+					Object.fromEntries(rule.variants.map((one) => [one.key, specHash(one.value)])),
+					a.now(),
+				)
+			: {};
 		return {
-			change: { action: "launch", ...(kept ? { running_time_calculation: kept } : {}) },
+			change: {
+				action: "launch",
+				...(kept ? { running_time_calculation: kept } : {}),
+				...(Object.keys(triage).length > 0 ? { triage_priors: triage } : {}),
+			},
 			more: { estimate },
 		};
 	};
@@ -1563,6 +1614,8 @@ function verdictFor(
 		weights: Object.fromEntries(arms.keys.map((key, i) => [key, arms.weights[i] ?? 0])),
 		...(guardrails ? { guardrails } : {}),
 		may_stop: mayStop,
+		// A bandit's statistics are by version, approximate; nothing ships before a week (§5.59).
+		...(e.bandit && e.bandit.versions.length > 0 ? { bandit: true } : {}),
 		// What its guardrails cut, reported as cut and never shipped (§5.45).
 		...(cutVariantsOf(e).length > 0
 			? {

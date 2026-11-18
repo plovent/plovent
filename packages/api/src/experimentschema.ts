@@ -222,6 +222,45 @@ const WRITTEN = {
 		),
 	),
 	secondary_metrics_ordered_uuids: v.optional(v.nullable(v.array(name(200)))),
+	bandit: v.optional(
+		v.nullable(
+			describe(
+				v.strictObject({
+					control_share: v.optional(
+						describe(
+							v.number(),
+							"The control's fixed share, percent, 5 to 50: the concurrent baseline the verdict rests on; even unless sent",
+						),
+					),
+					attribution_hours: v.optional(
+						describe(
+							v.number(),
+							"How long after their exposure an outcome counts, whole hours, 1 to 168: 1 unless sent. Only closed windows are read",
+						),
+					),
+					cadence: v.optional(
+						describe(
+							v.picklist(["auto", "hourly", "daily"]),
+							"How often it updates: `auto`, the default, hourly from 2,400 exposed a day, else daily",
+						),
+					),
+					priors: v.optional(
+						describe(
+							list(v.strictObject({ key: name(400), lift: v.number(), n: v.number() }), 0, 20),
+							"A test variant's prior, as variant triage gives it (`{lift, n}`): its rate a share above or below the control's, worth at most 10 observations",
+						),
+					),
+					paused: v.optional(
+						describe(
+							v.boolean(),
+							"Stops it adapting, its split held at its last version; `false` lets it go on. Once launched, the only setting that changes",
+						),
+					),
+				}),
+				"Plovent's (§5.59): its split adapts as a bandit — batched Thompson sampling over its first primary metric (a mean, or a conversion), the control's share fixed, each test variant floored at 2% and never more than doubled an update — after a burn-in of 100 matured units an arm and a day. Each visitor keeps the version current when their id was made. `{}` for the defaults, a draft's only; null makes it a fixed split again",
+			),
+		),
+	),
 	excluded_variants: v.optional(v.nullable(v.array(name(400)))),
 	exposure: v.optional(v.nullable(Step)),
 	activation: v.optional(v.nullable(Step)),
@@ -573,6 +612,12 @@ export const SavedExperiment = describe(
 		saved_metrics: v.optional(v.array(Json)),
 		running_time_calculation: v.optional(Json),
 		max_duration_days: v.optional(v.nullable(v.number())),
+		bandit: v.optional(
+			describe(
+				v.nullable(Json),
+				"Plovent's (§5.59), a bandit's state: its settings, its split now by variant (`weights`, version `version`), its last versions (`versions`, of `version_count`), what its last update came to (`last`: written, burn_in, unchanged, paused, failed or full, each arm's matured units, mean by version and chance of being the best) and when the next is due; null for a fixed split",
+			),
+		),
 		soak: v.optional(
 			describe(
 				v.nullable(v.object({ variant: v.string(), started_at: v.string(), ends_at: v.string() })),
@@ -670,6 +715,7 @@ export const ExperimentVerdict = describe(
 				"harmed",
 				"unsized",
 				"maturing",
+				"bandit_early",
 			]),
 		),
 		variant: v.nullable(v.string()),
@@ -692,6 +738,12 @@ export const ExperimentVerdict = describe(
 				}),
 			),
 			"Of a deciding metric with a window: the least share of an arm's exposed whose window has passed, the share it needs to decide (half; `only_matured` results need none), and, once ended, when every window from an exposure has passed. Under it the decision is `keep_running`, `maturing` (§5.18)",
+		),
+		bandit: v.optional(
+			describe(
+				v.string(),
+				"A bandit's (§5.59): its effect sizes are approximate, each variant read by version against its fixed control, which ship or keep rests on; no winner before 7 days (`bandit_early`)",
+			),
 		),
 		recommendation: v.string(),
 	}),

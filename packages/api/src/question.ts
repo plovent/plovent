@@ -227,6 +227,12 @@ export interface Answering {
 	 */
 	experimentCut?: ReadonlyArray<{ key: string; at: number; restored_at: number | null }>;
 	/**
+	 * That saved experiment's bandit's versions (§5.59), each from when it
+	 * applies, epoch ms, null for the first, and its weights by variant key:
+	 * what the question takes where it says no `bandit_epochs`.
+	 */
+	experimentBandit?: ReadonlyArray<{ from: number | null; weights: Record<string, number> }>;
+	/**
 	 * The project's global holdout's rounds (§5.55): what an experiment
 	 * question takes where it says no `held_out`, each from and to epoch ms,
 	 * `to` null while it runs.

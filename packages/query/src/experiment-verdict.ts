@@ -107,7 +107,15 @@ export type VerdictReason =
 	| "early_significance"
 	| "harmed"
 	| "unsized"
-	| "maturing";
+	| "maturing"
+	| "bandit_early";
+
+/**
+ * Plovent's (API.md §5.59): no bandit's variant is called the winner before
+ * this many days, however its chances read: a week holds every weekday, so
+ * an arm the bandit starved over a weekend dip is read over one too.
+ */
+export const BANDIT_WINNER_DAYS = 7;
 
 /** An experiment's limit, where it sets none: four whole weeks. */
 export const DEFAULT_MAX_DURATION_DAYS = 28;
@@ -182,6 +190,12 @@ export interface VerdictInput {
 	 * never shipped, and waited on for nothing.
 	 */
 	cut?: Readonly<Record<string, { at: string; reason: string }>>;
+	/**
+	 * A bandit (API.md §5.59): its results' statistics are its means by
+	 * version against the fixed control's (`banditAnswer`), approximate,
+	 * said so; and nothing ships before `BANDIT_WINNER_DAYS`.
+	 */
+	bandit?: boolean;
 }
 
 /** A test variant against the control: how it stands, and what the data still allow. */
@@ -242,11 +256,17 @@ export interface Verdict {
 		only_matured: boolean;
 		complete_at: string | null;
 	} | null;
+	/** A bandit's (§5.59): that its effect sizes are approximate, and what decides. */
+	bandit?: string;
 	/** What to do, in words. */
 	recommendation: string;
 }
 
 const DAY_MS = 86_400_000;
+
+/** What a bandit's verdict says of itself (§5.59). */
+export const BANDIT_VERDICT_NOTE =
+	"bandit: effect sizes approximate — each variant is read by the version its people were split by, and ship or keep rests on its fixed control.";
 
 /** The level a sample is sized at: the frequentist method's alpha; the Bayesian's, the share outside its credible interval. */
 export function sizingAlphaOf(settings: StatsSettings): number {
@@ -540,9 +560,10 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 					complete_at: completeAt === null ? null : new Date(completeAt).toISOString(),
 				}
 			: null,
+		...(input.bandit ? { bandit: BANDIT_VERDICT_NOTE } : {}),
 		...fields,
 		// How much has matured, said wherever it is not what is decided on.
-		recommendation: `${fields.recommendation}${cutWords}${fields.reason === "maturing" ? "" : maturityWords}`,
+		recommendation: `${fields.recommendation}${cutWords}${fields.reason === "maturing" ? "" : maturityWords}${input.bandit ? ` ${BANDIT_VERDICT_NOTE}` : ""}`,
 	});
 	const sizedWords = `the ${input.minimum_detectable_effect}% change in ${named} it was sized for`;
 
@@ -554,7 +575,17 @@ export function verdictOf(input: VerdictInput): Verdict | null {
 	const best = winners[0];
 	const moved = (one: VariantStanding) =>
 		`${one.key} moved ${named} ${lift(one.delta ?? 0, difference)}${one.interval ? ` (${range(one.interval, difference)})` : ""} against ${baseline.key}, significantly`;
-	if (best && actable && !maturing) {
+	// A bandit's winner waits a week: an arm starved over a weekend has not been read over one.
+	const young = input.bandit === true && !ended && elapsed < BANDIT_WINNER_DAYS;
+	if (best && !maturing && young && harmed.length === 0) {
+		const left = Math.max(1, Math.ceil(BANDIT_WINNER_DAYS - elapsed));
+		return made("keep_running", {
+			reason: "bandit_early",
+			projected_days: left,
+			recommendation: `Keep it running: ${moved(best)}, but a bandit names no winner before ${days(BANDIT_WINNER_DAYS)}, so every weekday has been read, an arm it gave little to over a dip among them. Read it again in about ${days(left)}.`,
+		});
+	}
+	if (best && actable && !maturing && !young) {
 		const own = harmed.filter((one) => one.variant === best.key);
 		if (own.length > 0) {
 			return made("keep_control", {

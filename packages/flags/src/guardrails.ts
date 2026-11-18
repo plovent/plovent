@@ -945,20 +945,27 @@ export function judgeSplit(
 		| {
 				baseline?: VariantNumbers;
 				variant_results?: VariantNumbers[];
-				split_periods?: Array<{ variants?: string[]; draws?: Record<string, number> }>;
+				split_periods?: Array<{
+					variants?: string[];
+					draws?: Record<string, number>;
+					/** A bandit's stretch's own shares, its version's (§5.59): the split's otherwise. */
+					shares?: Record<string, number>;
+				}>;
 		  }
 		| null
 		| undefined;
 	let strata: SplitStratum[];
 	if (Array.isArray(results?.split_periods)) {
-		// The exposures', by stretch: each against the shares of the variants live through it.
+		// The exposures', by stretch: each against the shares of the variants live through it, a
+		// bandit's version's own where it says them.
 		strata = results.split_periods.map((period) => {
-			const live = (period.variants ?? []).filter((key) => (shares[key] ?? 0) > 0);
+			const own = period.shares ?? shares;
+			const live = (period.variants ?? []).filter((key) => (own[key] ?? 0) > 0);
 			return {
 				observed: Object.fromEntries(
 					live.map((key) => [key, Math.round(period.draws?.[key] ?? 0)]),
 				),
-				percentages: Object.fromEntries(live.map((key) => [key, shares[key] as number])),
+				percentages: Object.fromEntries(live.map((key) => [key, own[key] as number])),
 			};
 		});
 	} else {
@@ -2237,7 +2244,8 @@ export async function planGuardrails(
 					.filter(([one]) => !excluded.includes(one)),
 			);
 			// A variant ever cut: its exposures asked by stretch, each checked against its live variants.
-			if ((experiment.cut_variants ?? []).length > 0) {
+			// A bandit's always: each version its people were split by is a stratum of its own (§5.59).
+			if ((experiment.cut_variants ?? []).length > 0 || experiment.bandit) {
 				const {
 					metric: _metric,
 					breakdowns: _breakdowns,

@@ -214,3 +214,50 @@ describe("a guardrail on a windowed metric", () => {
 		]);
 	});
 });
+
+describe("a bandit's guardrails", () => {
+	it("check its split by the exposures' versions at every check, each against its own weights (§5.59)", async () => {
+		const bandit = {
+			control_share: 50,
+			attribution_hours: 1,
+			cadence: "auto" as const,
+			paused: false,
+			priors: [],
+			versions: [
+				{
+					version: 1,
+					from: null,
+					at: NOW - 3 * DAY,
+					weights: [50, 50],
+					reason: "opening" as const,
+				},
+			],
+			next_at: null,
+			last: null,
+		};
+		const plan = await planGuardrails(
+			storeOf(experiment({ bandit })),
+			watch(),
+			{ alerts: [], metrics: [] } as never,
+			{ ...GUARDRAIL_DEFAULTS, primary: true },
+			1,
+			NOW,
+			"UTC",
+		);
+		expect(plan?.split).toMatchObject({
+			kind: "experiment_exposures",
+			bandit_epochs: [{ from: null, weights: [50, 50] }],
+		});
+		// A fixed split never cut asks none: its exposures are read from its answers.
+		const fixed = await planGuardrails(
+			storeOf(experiment()),
+			watch(),
+			{ alerts: [], metrics: [] } as never,
+			{ ...GUARDRAIL_DEFAULTS, primary: true },
+			1,
+			NOW,
+			"UTC",
+		);
+		expect(fixed?.split).toBeUndefined();
+	});
+});

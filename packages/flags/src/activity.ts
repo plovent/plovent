@@ -94,6 +94,8 @@ export const ACTIVITY_VERBS = [
 	// Plovent's: an experiment's variants its guardrails cut, and restored by a person (§5.45).
 	"variant_cut",
 	"variant_restored",
+	// Plovent's: a bandit's update wrote a new version of its split (§5.59).
+	"reweighted",
 	// A static cohort's people added or taken out (`recordMembers`).
 	"members_added",
 	"members_removed",
@@ -635,6 +637,12 @@ export function reversibility(
 				irreversible:
 					"A restored variant is cut again only by its guardrails, or ended with the experiment.",
 			};
+		case "reweighted":
+			return {
+				reversible: false,
+				irreversible:
+					"A bandit's version stays its own people's split: its next update moves it, or pausing the bandit holds it.",
+			};
 		default:
 			return { reversible: true, irreversible: served };
 	}
@@ -714,14 +722,31 @@ export function lifecycleVerb(action: string): ActivityVerb {
 			return "variant_cut";
 		case "restore_variants":
 			return "variant_restored";
+		case "bandit_version":
+			return "reweighted";
 		default:
 			return "updated";
 	}
 }
 
-/** What an experiment's entry keeps of it: the document as stored. */
-export const experimentSnapshot = (experiment: StoredExperiment | null) =>
-	experiment ? (structuredClone(experiment) as unknown as Record<string, unknown>) : null;
+/**
+ * What an experiment's entry keeps of it: the document as stored, a
+ * bandit's versions but its last two, with how many there are, so an
+ * hourly update's entry stays the size of one.
+ */
+export const experimentSnapshot = (experiment: StoredExperiment | null) => {
+	if (!experiment) return null;
+	const kept = structuredClone(experiment) as unknown as Record<string, unknown>;
+	const bandit = experiment.bandit;
+	if (bandit && bandit.versions.length > 2) {
+		kept.bandit = {
+			...structuredClone(bandit),
+			versions: structuredClone(bandit.versions.slice(-2)),
+			version_count: bandit.versions.length,
+		};
+	}
+	return kept;
+};
 
 /** A note's text cut to what is kept, and its links checked for shape. */
 export function cleanNote(note: ActivityNote): ActivityNote {

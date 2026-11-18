@@ -1,0 +1,218 @@
+/**
+ * A bandit's part in an experiment's writes (API.md §5.59), after the write
+ * is planned (`experiments.ts`): its settings checked against the variants
+ * its rule ends up with, a draft's only; its opening version written as it
+ * launches, to its rule and its snapshot; its versions dropped by a reset;
+ * its updates stopped by an end.
+ */
+
+import {
+	BANDIT,
+	type BanditDoc,
+	banditDocOf,
+	banditMetricProblem,
+	openingWeights,
+} from "./bandit.ts";
+import { resolvedMetrics } from "./experimentquestions.ts";
+import {
+	baselineKeyOf,
+	type ExperimentContext,
+	type ExperimentFields,
+	type ExperimentPlan,
+	type ExperimentRefusal,
+	isLaunched,
+	ruleOf,
+	type StoredExperiment,
+} from "./experiments.ts";
+import type { StoredFlag } from "./store.ts";
+import type { Config, Experiment as ExperimentRule } from "./types.ts";
+
+type Planned = { plan: ExperimentPlan } | { refused: ExperimentRefusal };
+
+const refused = (attr: string, detail: string): Planned => ({
+	refused: { status: 400, problems: [{ code: "invalid", attr, detail }] },
+});
+
+/** The flag an experiment reads as its plan leaves it: its write's filters over the flag's. */
+function flagAfter(plan: ExperimentPlan, ctx: ExperimentContext): StoredFlag | undefined {
+	const { experiment } = plan;
+	const existing =
+		experiment.feature_flag_id === null
+			? undefined
+			: ctx.flags.find((flag) => flag.id === experiment.feature_flag_id);
+	for (const write of plan.flags) {
+		if (write.op === "create" && write.fields.filters) {
+			return {
+				id: -1,
+				key: write.key,
+				filters: write.fields.filters as Config,
+				active: write.fields.active ?? false,
+				version: 0,
+			} as unknown as StoredFlag;
+		}
+		if (write.op === "update" && existing && write.id === existing.id && write.fields.filters) {
+			return { ...existing, filters: write.fields.filters as Config };
+		}
+	}
+	return existing;
+}
+
+/** The plan with its flag write's rule split as `weights`: an update added where it wrote none. */
+function splitWritten(
+	plan: ExperimentPlan,
+	flag: StoredFlag,
+	rule: ExperimentRule,
+	weights: readonly number[],
+): ExperimentPlan {
+	const filters: Config = {
+		...flag.filters,
+		rules: flag.filters.rules.map((one) =>
+			one === rule
+				? {
+						...rule,
+						variants: rule.variants.map((variant, i) => ({
+							...variant,
+							weight: weights[i] as number,
+						})),
+					}
+				: one,
+		),
+	};
+	const written = plan.flags.some(
+		(write) =>
+			(write.op === "create" && write.fields.filters) ||
+			(write.op === "update" && write.id === flag.id && write.fields.filters),
+	);
+	const flags = written
+		? plan.flags.map((write) =>
+				(write.op === "create" && write.fields.filters) ||
+				(write.op === "update" && write.id === flag.id && write.fields.filters)
+					? { ...write, fields: { ...write.fields, filters } }
+					: write,
+			)
+		: [...plan.flags, { op: "update" as const, id: flag.id, fields: { filters } }];
+	return { ...plan, flags };
+}
+
+/**
+ * A planned write with the bandit's part: `fields.bandit` set, checked or
+ * taken off (a draft's only); its opening version written where the write
+ * launches it; its versions dropped by a reset; its updates stopped by an
+ * end or a ship.
+ */
+export function withBandit(
+	planned: Planned,
+	current: StoredExperiment | null,
+	fields: ExperimentFields | null,
+	ctx: ExperimentContext,
+	triage?: Readonly<Record<string, { lift: number; n: number }>>,
+): Planned {
+	if ("refused" in planned) return planned;
+	let plan = planned.plan;
+	const experiment = plan.experiment;
+	const flag = flagAfter(plan, ctx);
+	const rule = ruleOf(experiment, flag);
+	const keys = rule?.variants.map((variant) => variant.key) ?? [];
+	const control = baselineKeyOf(experiment.baseline, keys);
+	if (fields?.bandit !== undefined) {
+		const sent = fields.bandit;
+		const pausing =
+			sent !== null &&
+			Object.keys(sent).length === 1 &&
+			typeof (sent as { paused?: unknown }).paused === "boolean";
+		if (current && isLaunched(current)) {
+			// Once launched, a person may only stop it adapting, or let it go on.
+			if (!pausing || !experiment.bandit) {
+				return refused(
+					"bandit",
+					experiment.bandit
+						? 'Once launched, only `{"paused": true}` or `false` changes a bandit: its settings are a draft\'s.'
+						: "A bandit is set while a draft: reset it to a draft first.",
+				);
+			}
+			if (experiment.end_date !== null) return refused("bandit", "It has ended: nothing adapts.");
+			experiment.bandit = { ...experiment.bandit, paused: (sent as { paused: boolean }).paused };
+			return { plan };
+		}
+		if (sent === null) delete experiment.bandit;
+		else {
+			if (experiment.external) {
+				return refused("bandit", "A bandit moves its flag's split: not another service's flag.");
+			}
+			if (experiment.type === "web") {
+				return refused("bandit", "A web experiment's split is posthog-js's: it is no bandit.");
+			}
+			if (flag?.filters.aggregation_group_type_index !== undefined) {
+				return refused("bandit", "A bandit splits visitors: not a group experiment.");
+			}
+			const doc = banditDocOf(sent, keys, control, experiment.bandit);
+			if ("attr" in doc) return refused(doc.attr, doc.detail);
+			experiment.bandit = doc.doc;
+		}
+	}
+	const bandit = experiment.bandit;
+	if (!bandit) return { plan };
+	const launching = !(current && isLaunched(current)) && isLaunched(experiment);
+	if (current && isLaunched(current) && !isLaunched(experiment)) {
+		// A reset: a draft again, its versions of the run gone.
+		experiment.bandit = { ...bandit, versions: [], next_at: null, last: null };
+		return { plan };
+	}
+	if (experiment.end_date !== null) {
+		experiment.bandit = { ...bandit, next_at: null };
+		return { plan };
+	}
+	if (!launching) return { plan };
+	if (!flag || !rule) return { plan };
+	if (flag.filters.aggregation_group_type_index !== undefined) {
+		return refused("bandit", "A bandit splits visitors: not a group experiment.");
+	}
+	const primary = resolvedMetrics(experiment, ctx.savedMetrics).find(
+		(metric) => metric.role === "primary",
+	);
+	const problem = banditMetricProblem(primary?.metric);
+	if (problem) return refused("metrics", problem);
+	// Triage's priors where it gave one and the bandit was given none for that variant (D2).
+	const triaged = Object.entries(triage ?? {})
+		.filter(([key]) => key !== control && keys.includes(key))
+		.filter(([key]) => !bandit.priors.some((prior) => prior.key === key))
+		.map(([key, prior]) => ({ key, lift: prior.lift, n: prior.n }));
+	const checked = banditDocOf({ priors: [...bandit.priors, ...triaged] }, keys, control, bandit);
+	if ("attr" in checked) return refused(checked.attr, checked.detail);
+	const weights = openingWeights(keys, control, bandit.control_share, [
+		...(experiment.excluded_variants ?? []),
+	]);
+	const opened: BanditDoc = {
+		...checked.doc,
+		versions: [{ version: 1, from: null, at: ctx.now, weights, reason: "opening" }],
+		next_at: ctx.now + 3_600_000,
+		last: null,
+	};
+	experiment.bandit = opened;
+	if (experiment.snapshot) {
+		experiment.snapshot = {
+			...experiment.snapshot,
+			variants: experiment.snapshot.variants.map((variant, i) => ({
+				...variant,
+				weight: weights[i] ?? variant.weight,
+			})),
+		};
+	}
+	plan = splitWritten(plan, flag, rule, weights);
+	return { plan: { ...plan, experiment } };
+}
+
+/** Whether a bandit's update is due: running, adapting, its rule not paused. */
+export function banditDue(
+	experiment: StoredExperiment,
+	flag: StoredFlag | undefined,
+	now: number,
+): boolean {
+	const bandit = experiment.bandit;
+	if (!bandit || bandit.paused || bandit.next_at === null || bandit.next_at > now) return false;
+	if (experiment.deleted || experiment.start_date === null || experiment.end_date !== null) {
+		return false;
+	}
+	const rule = ruleOf(experiment, flag);
+	return rule !== undefined && !rule.paused && bandit.versions.length < BANDIT.max_versions;
+}

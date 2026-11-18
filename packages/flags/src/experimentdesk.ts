@@ -16,8 +16,18 @@
 
 import type { ActivityNote } from "./activity.ts";
 import { Zone } from "@plovent/query";
+import {
+	BANDIT,
+	type BanditDoc,
+	type BanditStep,
+	banditMetricProblem,
+	isBinaryMetric,
+} from "./bandit.ts";
+import { banditDue, withBandit } from "./banditplan.ts";
 import type { ConfigProblem } from "./config.ts";
 import {
+	baselineKeyOf,
+	cutVariantsOf,
 	type ExperimentContext,
 	type ExperimentFields,
 	type ExperimentFlagWrite,
@@ -767,6 +777,45 @@ export interface ExperimentOps {
 	/** When the next point is due, nothing started: what the alarm is set for. */
 	points_next: { call: { now: number }; answer: number | null };
 	run_failed: { call: { id: number; day: string }; answer: boolean };
+	/** What a bandit's update reads and asks (API.md §5.59); null where none is to run. */
+	bandit_plan: { call: { id: number; now: number }; answer: BanditPlan | null };
+	/** An update that wrote no version: what it came to, and when the next is due. */
+	bandit_step: {
+		call: { id: number; step: BanditStep; next_at: number | null };
+		answer: boolean;
+	};
+	/** The bandits whose update is due, each a Workflow instance; and when the next is. */
+	bandits_due: {
+		call: { now: number; project: string };
+		answer: { due: BanditRun[]; next: number | null };
+	};
+}
+
+/** What a bandit's update reads and asks (`banditrun.ts`). */
+export interface BanditPlan {
+	/** Its first primary metric's question, in its attribution window, the matured alone, by version. */
+	question: Json;
+	/** Its rule's variants, in order. */
+	keys: string[];
+	control: string;
+	/** Whether its metric is a conversion, Beta's, else a mean, Normal's. */
+	binary: boolean;
+	/** Whether less of it is better. */
+	lower: boolean;
+	/** The variants none of its split: those its guardrails cut, and those excluded. */
+	retired: string[];
+	doc: BanditDoc;
+	launched_at: number;
+	/** Its rule is paused: nothing is exposed, and no version is written. */
+	paused: boolean;
+	/** What its draws are seeded with: the same update, the same draws. */
+	seed: string;
+}
+
+/** A bandit's update due: its Workflow instance, one an hour at most. */
+export interface BanditRun {
+	instance: string;
+	experiment_id: number;
 }
 
 /** What a day's point Workflow instance is started with. */
@@ -783,6 +832,8 @@ export interface PointParams {
 	 * `experimentId` is the experiment's, or 0 for a flag; `day` is empty.
 	 */
 	guardrail?: { scope: "FeatureFlag" | "Experiment"; item_id: string; check: number };
+	/** A bandit's update, where it is one (`banditrun.ts`): its `day` is empty. */
+	bandit?: { at: number };
 }
 
 /** Where the flags object starts points: a deployment's `EXPERIMENT_POINTS` Workflow, for its project. */
@@ -946,13 +997,15 @@ export class ExperimentDesk {
 			case "get":
 				return this.read(call.id, call.deleted === true);
 			case "create":
-				return this.write(null, call.by, call.now, (ctx) => planCreate(call.fields, ctx));
+				return this.write(null, call.by, call.now, (ctx) =>
+					withBandit(planCreate(call.fields, ctx), null, call.fields, ctx),
+				);
 			case "update": {
 				const current = this.state.experiment(call.id);
 				// A deleted one is found only to be restored.
 				if (!current || (current.deleted && call.fields.deleted !== false)) return null;
 				return this.write(current, current.created_by, call.now, (ctx) =>
-					planUpdate(current, call.fields, ctx),
+					withBandit(planUpdate(current, call.fields, ctx), current, call.fields, ctx),
 				);
 			}
 			case "lifecycle": {
@@ -968,7 +1021,13 @@ export class ExperimentDesk {
 					};
 				}
 				return this.write(current, current.created_by, call.now, (ctx) =>
-					planLifecycle(current, call.change, ctx),
+					withBandit(
+						planLifecycle(current, call.change, ctx),
+						current,
+						null,
+						ctx,
+						call.change.action === "launch" ? call.change.triage_priors : undefined,
+					),
 				);
 			}
 			case "duplicate": {
@@ -1033,7 +1092,96 @@ export class ExperimentDesk {
 				this.state.removeRun({ experiment_id: call.id, day: call.day });
 				return true;
 			}
+			case "bandit_plan":
+				return this.banditPlan(call.id, call.now);
+			case "bandit_step":
+				return this.banditStep(call.id, call.step, call.next_at);
+			case "bandits_due":
+				return this.banditsDue(call.now, call.project);
 		}
+	}
+
+	// -------------------------------------------------------------------------
+	// Bandits (§5.59).
+
+	private banditPlan(id: number, now: number): BanditPlan | null {
+		const experiment = this.live(id);
+		const bandit = experiment?.bandit;
+		if (!experiment || !bandit || experiment.start_date === null || experiment.end_date !== null) {
+			return null;
+		}
+		const read = this.readOf(experiment, this.flags.live());
+		const flag = read.flag ?? undefined;
+		const rule = ruleOf(experiment, flag);
+		const arms = armsOf(experiment, flag);
+		const primary = resolvedMetrics(experiment, read.saved).find(
+			(metric) => metric.role === "primary",
+		);
+		if (!rule || !arms || !primary || banditMetricProblem(primary.metric)) return null;
+		const keys = rule.variants.map((variant) => variant.key);
+		// Its attribution window over the metric's own: an outcome counts within it, and only once it closed.
+		const windowed = {
+			...primary,
+			breakdowns: null,
+			metric: {
+				...primary.metric,
+				conversion_window: { value: bandit.attribution_hours, unit: "hour" },
+			},
+		};
+		const { stats: _stats, ...question } = experimentQuestion(
+			experiment,
+			windowed,
+			arms,
+			{ from: experiment.start_date },
+			this.zone,
+		);
+		return {
+			question: { ...question, only_matured: true },
+			keys,
+			control: baselineKeyOf(experiment.baseline, keys),
+			binary: isBinaryMetric(primary.metric),
+			lower: primary.goal === "decrease",
+			retired: [
+				...new Set([...cutVariantsOf(experiment), ...(experiment.excluded_variants ?? [])]),
+			],
+			doc: structuredClone(bandit),
+			launched_at: experiment.start_date,
+			paused: rule.paused,
+			seed: `${experiment.id}:${bandit.versions.length}:${now}`,
+		};
+	}
+
+	private banditStep(id: number, step: BanditStep, next: number | null): boolean {
+		const current = this.live(id);
+		if (!current?.bandit || current.start_date === null || current.end_date !== null) return false;
+		const experiment = structuredClone(current);
+		experiment.bandit = { ...(current.bandit as BanditDoc), last: step, next_at: next };
+		this.keep(experiment, current);
+		return true;
+	}
+
+	private banditsDue(now: number, project: string): { due: BanditRun[]; next: number | null } {
+		const flags = this.flags.live();
+		const due: BanditRun[] = [];
+		let next: number | null = null;
+		for (const experiment of this.state.experiments()) {
+			const bandit = experiment.bandit;
+			if (!bandit || bandit.next_at === null) continue;
+			const flag = flags.find((one) => one.id === experiment.feature_flag_id);
+			if (banditDue(experiment, flag, now)) {
+				// One an hour: a run that never recorded is started again the next hour.
+				due.push({
+					instance: `xbandit-${sha256Hex(project).slice(0, 16)}-${experiment.id}-${Math.floor(now / 3_600_000)}`,
+					experiment_id: experiment.id,
+				});
+			} else if (
+				banditDue(experiment, flag, bandit.next_at) &&
+				(next === null || bandit.next_at < next)
+			) {
+				next = bandit.next_at;
+			}
+		}
+		return { due, next };
 	}
 
 	// -------------------------------------------------------------------------
@@ -1190,6 +1338,13 @@ export class ExperimentDesk {
 		// A variant cut or restored changes whom evaluation shows it (`cookielessTreatments`).
 		if (
 			JSON.stringify(current?.cut_variants ?? []) !== JSON.stringify(experiment.cut_variants ?? [])
+		) {
+			this.feedChanged = true;
+		}
+		// A bandit's versions are whom evaluation splits by which weights (`banditSchedules`).
+		if (
+			JSON.stringify(current?.bandit?.versions ?? []) !==
+			JSON.stringify(experiment.bandit?.versions ?? [])
 		) {
 			this.feedChanged = true;
 		}
@@ -1682,6 +1837,20 @@ export class ExperimentDesk {
 		const saved = this.state.savedMetrics();
 		for (const experiment of this.state.experiments()) {
 			const start = experiment.start_date;
+			// A bandit's next update is the alarm's too (§5.59), however old its run.
+			const bandit = experiment.bandit;
+			if (
+				!experiment.deleted &&
+				start !== null &&
+				experiment.end_date === null &&
+				bandit?.next_at !== null &&
+				bandit?.next_at !== undefined &&
+				!bandit.paused &&
+				bandit.versions.length < BANDIT.max_versions
+			) {
+				// One started and not yet recorded is looked at again in five minutes, not at once.
+				later(bandit.next_at > now ? bandit.next_at : now + 5 * 60_000);
+			}
 			if (experiment.deleted || start === null || start < now - POINT_HORIZON_MS) continue;
 			if (resolvedMetrics(experiment, saved).length === 0) continue;
 			const runs = new Set(this.state.runs(experiment.id).map((run) => run.day));

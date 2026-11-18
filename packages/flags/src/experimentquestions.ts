@@ -48,6 +48,7 @@ import {
 	type StoredExperiment,
 	type StoredSavedMetric,
 } from "./experiments.ts";
+import { epochsOf } from "./bandit.ts";
 import { sha256Hex } from "./sha256.ts";
 import type { StoredFlag } from "./store.ts";
 
@@ -237,6 +238,10 @@ export function experimentQuestion(
 			at: instant(cut.at),
 			restored_at: cut.restored_at === null ? null : instant(cut.restored_at),
 		})),
+		// Plovent's (§5.59): a bandit's weights versions, each its people's stratum.
+		...(experiment.bandit && experiment.bandit.versions.length > 0 && arms.experiment_id !== null
+			? { bandit_epochs: epochsOf(experiment.bandit, arms.keys) }
+			: {}),
 	};
 }
 
@@ -258,11 +263,14 @@ export function canonical(value: unknown): string {
  * settings, CUPED aside, which do not change what is summed. And but the
  * variants cut, which, like its end, change only the days from a cut or a
  * restore on: those days' points are dropped as it is kept (`ExperimentDesk`).
+ * And but a bandit's versions, which split each day's people as they came
+ * and change no earlier day's sums.
  */
 export function fingerprintOf(question: Json): string {
 	const {
 		window,
 		cut_variants: _cut,
+		bandit_epochs: _epochs,
 		weights: _weights,
 		stats,
 		baseline: _baseline,

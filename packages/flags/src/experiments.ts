@@ -23,6 +23,7 @@
  * PostHog's words. `experimentdesk.ts` keeps them and writes the flags.
  */
 
+import { type BanditDoc, type BanditScheduleOf, type BanditStep, versionOf } from "./bandit.ts";
 import type { ConfigProblem } from "./config.ts";
 import type { FlagFields, StoredFlag } from "./store.ts";
 import type { FlagOwner } from "./surveys.ts";
@@ -166,6 +167,12 @@ export interface StoredExperiment {
 	 * before soaks were kept.
 	 */
 	soak?: Soak;
+	/**
+	 * Plovent's (API.md §5.59): a bandit's settings and its split's versions,
+	 * where its split moves toward its better variants (`bandit.ts`). Absent
+	 * for a fixed split.
+	 */
+	bandit?: BanditDoc;
 	snapshot: Snapshot | null;
 	version: number;
 	created_at: number;
@@ -269,6 +276,12 @@ export interface ExperimentFields {
 	archived?: boolean;
 	deleted?: boolean;
 	tags?: string[];
+	/**
+	 * Plovent's (§5.59): its split adapts, as a bandit, with these settings
+	 * (`{}` for the defaults), a draft's; null makes it a fixed split again.
+	 * Once launched, only `{paused}`: a person stops it adapting, or lets it go on.
+	 */
+	bandit?: Json | null;
 	/** Changed only: the version the writer read; another is a conflict. */
 	version?: number | null;
 	/** Changed only: a running experiment's flag config is written only when this says so. */
@@ -1432,6 +1445,11 @@ export type Lifecycle =
 			action: "launch";
 			/** Plovent's estimate as it launches, kept over its calculator state (API.md §5.39). */
 			running_time_calculation?: Json;
+			/**
+			 * A bandit's triage priors as it launches (§5.59; D2's `triagePriors`), by
+			 * variant: each test variant's without a prior of its own takes its own.
+			 */
+			triage_priors?: Record<string, { lift: number; n: number }>;
 	  }
 	| { action: "end"; conclusion?: Conclusion | null; conclusion_comment?: string | null }
 	| { action: "pause" }
@@ -1455,7 +1473,19 @@ export type Lifecycle =
 	 */
 	| { action: "cut_variants"; variant_keys: string[]; reason: string }
 	/** Plovent's: a person restores variants its guardrails cut, split as before. */
-	| { action: "restore_variants"; variant_keys: string[]; by: string };
+	| { action: "restore_variants"; variant_keys: string[]; by: string }
+	/**
+	 * Plovent's (§5.59): a bandit's update writes a new version of its split,
+	 * to its rule's weights; recorded as the system's.
+	 */
+	| {
+			action: "bandit_version";
+			weights: number[];
+			reason: "update" | "retired";
+			p_best?: number[];
+			step: BanditStep;
+			next_at: number | null;
+	  };
 
 /**
  * Why a ship of a variant its guardrails cut, and no person restored, is not
@@ -1673,7 +1703,77 @@ export function planLifecycle(
 			experiment.archived = false;
 			return plan();
 		}
+		case "bandit_version": {
+			const bandit = experiment.bandit;
+			if (!bandit) return refusal("bandit", "This experiment is no bandit.");
+			if (!isRunning(current)) return refusal("status", "Only a running bandit's split moves.");
+			if (!flag) return refusal("feature_flag_key", SAID.noLinkedFlag);
+			if (!rule) return ruleGone(current, flag);
+			const total = change.weights.reduce((sum, one) => sum + Math.round(one * 100), 0);
+			if (change.weights.length !== rule.variants.length || total !== 10_000) {
+				return refusal("weights", "A version gives each of its rule's variants a share, to 100.");
+			}
+			const version = versionOf(
+				bandit,
+				{
+					weights: change.weights,
+					reason: change.reason,
+					...(change.p_best ? { p_best: change.p_best } : {}),
+				},
+				ctx.now,
+			);
+			experiment.bandit = {
+				...bandit,
+				versions: [...bandit.versions, version],
+				last: change.step,
+				next_at: change.next_at,
+			};
+			const filters = withRule(flag, rule, (one) => ({
+				...one,
+				variants: one.variants.map((variant, i) => ({
+					...variant,
+					weight: change.weights[i] as number,
+				})),
+			}));
+			return plan([{ op: "update", id: flag.id, fields: { filters } }]);
+		}
 	}
+}
+
+/**
+ * The bandits' weights versions, by the id their rule carries (API.md
+ * §5.59), which evaluation splits each person by: a running bandit's, and
+ * an ended one's not shipped, whose rule still splits as its last version
+ * did and whose people keep their variants. A draft's, another service's
+ * flag's and a group experiment's are none.
+ */
+export function banditSchedules(
+	experiments: readonly StoredExperiment[],
+	flags: readonly StoredFlag[],
+): Record<string, BanditScheduleOf> {
+	const byId = new Map(flags.map((flag) => [flag.id, flag]));
+	const schedules: Record<string, BanditScheduleOf> = {};
+	for (const experiment of experiments) {
+		const bandit = experiment.bandit;
+		if (!bandit || bandit.versions.length === 0) continue;
+		if (experiment.deleted || experiment.external || !isLaunched(experiment) || experiment.soak) {
+			continue;
+		}
+		const flag =
+			experiment.feature_flag_id === null ? undefined : byId.get(experiment.feature_flag_id);
+		const rule = ruleOf(experiment, flag);
+		if (!flag || !rule || flag.filters.aggregation_group_type_index !== undefined) continue;
+		const keys = rule.variants.map((variant) => variant.key);
+		schedules[String(rule.experiment_id)] = {
+			keys,
+			versions: bandit.versions.map((one) => ({
+				version: one.version,
+				from: one.from,
+				weights: keys.map((_, i) => one.weights[i] ?? 0),
+			})),
+		};
+	}
+	return schedules;
 }
 
 // ---------------------------------------------------------------------------

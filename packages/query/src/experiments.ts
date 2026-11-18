@@ -138,6 +138,7 @@ import {
 	windowScanOf,
 	copiesOf,
 } from "./common.ts";
+import { epochSql } from "./bandit-epochs.ts";
 import { literal, timestamp } from "./dialect.ts";
 import {
 	CohortJoins,
@@ -166,6 +167,13 @@ import type { BuildOptions, QueryPlan, Scan, TimeWindow } from "./types.ts";
 
 /** One exposed to more than one variant: PostHog's `MULTIPLE_VARIANT_KEY`. */
 export const MULTIPLE_VARIANT_KEY = "$multiple";
+
+/**
+ * Plovent's: the column each exposed one's bandit version is in (API.md
+ * §5.59), the index among `ExperimentScope.bandit_epochs` of the one their
+ * first exposure's distinct id was split by (`bandit-epochs.ts`).
+ */
+export const BANDIT_EPOCH = "bandit_epoch";
 
 /**
  * Plovent's: the column each exposed one's segment is in, where an
@@ -384,8 +392,28 @@ export interface ExperimentScope {
 	 * variant alike, whichever client made the call.
 	 */
 	held_out?: readonly HeldOutRound[];
+	/**
+	 * Plovent's bandits (API.md §5.59): the versions of its split, in order,
+	 * each from when it applies to ids made, the first's null. Each exposed
+	 * one is of the version their first exposure's distinct id was split by
+	 * (`BANDIT_EPOCH`), a stratum the results read apart; each version's
+	 * weights are what the split's check holds its stratum to.
+	 */
+	bandit_epochs?: readonly BanditEpoch[];
 	now: Date;
 }
+
+/** A version of a bandit's split, as a scope reads it. */
+export interface BanditEpoch {
+	/** Ids made from when it applies; null for the first, every id before the second's. */
+	from: Date | null;
+	/** Each variant's share, by key. */
+	weights: Readonly<Record<string, number>>;
+}
+
+/** Each version's start, as `epochSql` compares an id's time with. */
+export const epochStarts = (epochs: readonly BanditEpoch[]) =>
+	epochs.map((epoch) => (epoch.from === null ? null : epoch.from.getTime()));
 
 /** A round of the global holdout, as an experiment's results leave its people out. */
 export interface HeldOutRound {
@@ -518,7 +546,7 @@ export const isMatchedKey = (key: string): boolean => key.startsWith("\u0000matc
  * each under its `matchedKey`, which `experimentAnswer` compares.
  */
 export function readMatchedRows(
-	scope: Pick<ExperimentScope, "arms" | "breakdowns" | "cookieless">,
+	scope: Pick<ExperimentScope, "arms" | "breakdowns" | "cookieless" | "bandit_epochs">,
 	metric: ExperimentMetric,
 	rows: ReadonlyArray<Record<string, unknown>>,
 	baseline: string,
@@ -900,13 +928,19 @@ function namesOf(specs: readonly EventSpec[]): string[] | null {
 	return unique(names);
 }
 
-/** The breakdowns' columns, PostHog's: `breakdown_value_1` on. */
-function breakdownColumns(scope: Pick<ExperimentScope, "breakdowns" | "cookieless">): string[] {
+/** The breakdowns' columns, PostHog's: `breakdown_value_1` on; a segment's, and a bandit's version's. */
+function breakdownColumns(
+	scope: Pick<ExperimentScope, "breakdowns" | "cookieless" | "bandit_epochs">,
+): string[] {
 	return [
 		...(scope.breakdowns ?? []).map((_, i) => `breakdown_value_${i + 1}`),
 		...(scope.cookieless ? [COOKIELESS_SEGMENT] : []),
+		...(scope.bandit_epochs ? [BANDIT_EPOCH] : []),
 	];
 }
+
+/** The columns a clamp's percentiles are each combination's of: a bandit's versions pooled, as one split's people. */
+const clampColumns = (columns: readonly string[]) => columns.filter((one) => one !== BANDIT_EPOCH);
 
 /** Whether an events row came from a cookieless visitor: its `$cookieless_mode`. */
 function cookielessSql(b: Built): string {
@@ -917,6 +951,12 @@ function cookielessSql(b: Built): string {
 function segmentSql(b: Built, reading: Reading): string {
 	reading.columns.add("properties");
 	return `CASE WHEN ${cookielessSql(b)} THEN 'cookieless' ELSE 'stable' END`;
+}
+
+/** An events row's bandit version, by its distinct id (`epochSql`), its column read. */
+function epochOf(epochs: readonly BanditEpoch[], b: Built, reading: Reading): string {
+	reading.columns.add("distinct_id");
+	return epochSql(b.dialect, "e.distinct_id", epochStarts(epochs));
 }
 
 /** Columns carried into a select list or a grouping after its first: `, x.c` each. */
@@ -933,13 +973,19 @@ function firstBreakdowns(
 	const segment = scope.cookieless
 		? `,\n        ${b.dialect.first(segmentSql(b, reading), order)} AS ${COOKIELESS_SEGMENT}`
 		: "";
+	// The version their first exposure's distinct id was split by: the evaluator's, to the id.
+	const epoch = scope.bandit_epochs
+		? `,\n        ${b.dialect.first(epochOf(scope.bandit_epochs, b, reading), order)} AS ${BANDIT_EPOCH}`
+		: "";
 	return (
 		(scope.breakdowns ?? [])
 			.map(
 				(property, i) =>
 					`,\n        ${b.dialect.first(reading.breakdown(property), order)} AS breakdown_value_${i + 1}`,
 			)
-			.join("") + segment
+			.join("") +
+		segment +
+		epoch
 	);
 }
 
@@ -1768,7 +1814,7 @@ GROUP BY variant${carry(bk)}`,
 	}
 	const outliers = metric.outliers;
 	if (outliers && (outliers.lower !== undefined || outliers.upper !== undefined)) {
-		const clamp = clampCtes("entity_metrics", "value", outliers, "w", bk);
+		const clamp = clampCtes("entity_metrics", "value", outliers, "w", clampColumns(bk));
 		ctes.push(...clamp.ctes);
 		// The covariate is not clamped: PostHog's.
 		ctes.push(`winsorized AS (
@@ -1808,7 +1854,7 @@ function ratioPlan(
 		[metric.denominator_outliers, "dvalue", "dw"],
 	] as const) {
 		if (!outliers || (outliers.lower === undefined && outliers.upper === undefined)) continue;
-		const clamp = clampCtes("entity_metrics", column, outliers, name, bk);
+		const clamp = clampCtes("entity_metrics", column, outliers, name, clampColumns(bk));
 		ctes.push(...clamp.ctes);
 		clamps.push(`${clamp.clamped} AS ${column}`);
 		joins.push(clamp.join);
@@ -1880,7 +1926,10 @@ function funnelPlan(
 		: (scope.breakdowns ?? [])
 				.map((property, i) => `, ${reading.breakdown(property)} AS breakdown_value_${i + 1}`)
 				.join("") +
-			(scope.cookieless ? `, ${segmentSql(b, reading)} AS ${COOKIELESS_SEGMENT}` : "");
+			(scope.cookieless ? `, ${segmentSql(b, reading)} AS ${COOKIELESS_SEGMENT}` : "") +
+			(scope.bandit_epochs
+				? `, ${epochOf(scope.bandit_epochs, b, reading)} AS ${BANDIT_EPOCH}`
+				: "");
 	const n = steps.length + 1;
 	const conditions = [exposure, ...steps];
 	// Steps from the start — CUPED's lookback before it — to the end plus the window, both included.
@@ -2173,6 +2222,8 @@ export interface BrokenDownSums {
 	sums: VariantSums;
 	/** Its segment, where the scope treats cookieless visitors apart (`COOKIELESS_SEGMENT`). */
 	segment?: "stable" | "cookieless";
+	/** A bandit's version its people were split by, where the scope reads them apart (`BANDIT_EPOCH`). */
+	epoch?: number;
 }
 
 /**
@@ -2181,7 +2232,7 @@ export interface BrokenDownSums {
  * row: `addMissingVariants` (`experiment-results.ts`) gives it one.
  */
 export function readExperimentRows(
-	scope: Pick<ExperimentScope, "arms" | "breakdowns" | "cookieless">,
+	scope: Pick<ExperimentScope, "arms" | "breakdowns" | "cookieless" | "bandit_epochs">,
 	metric: ExperimentMetric,
 	rows: ReadonlyArray<Record<string, unknown>>,
 ): BrokenDownSums[] {
@@ -2220,6 +2271,7 @@ export function readExperimentRows(
 			...(scope.cookieless
 				? { segment: row[COOKIELESS_SEGMENT] === "cookieless" ? "cookieless" : "stable" }
 				: {}),
+			...(scope.bandit_epochs ? { epoch: number(row[BANDIT_EPOCH]) } : {}),
 		});
 	}
 	// Stably, as PostHog sorts by the variant's place in the flag.
@@ -2270,8 +2322,8 @@ export function experimentExposuresQuery(
 	const b = built(given);
 	const exposures = exposuresCte(scope, b, null);
 	const day = b.dialect.periodStart("day", "first_exposure_time", zone, "sunday");
-	// Each segment's own, where cookieless visitors are counted apart.
-	const segment = scope.cookieless ? `, ${COOKIELESS_SEGMENT}` : "";
+	// Each segment's own, where cookieless visitors are counted apart; each bandit version's.
+	const segment = `${scope.cookieless ? `, ${COOKIELESS_SEGMENT}` : ""}${scope.bandit_epochs ? `, ${BANDIT_EPOCH}` : ""}`;
 	const periods = cutPeriods(scope);
 	if (periods.length === 1) {
 		return planOf(
@@ -2299,7 +2351,7 @@ ORDER BY day, variant${segment}, bot`,
 			exposures.cte,
 			arrivals.cte,
 			`first_exposures AS (
-    SELECT x.entity_id, x.variant${carry(scope.cookieless ? [COOKIELESS_SEGMENT] : [], "x.")}, x.weight, x.bot,
+    SELECT x.entity_id, x.variant${carry([...(scope.cookieless ? [COOKIELESS_SEGMENT] : []), ...(scope.bandit_epochs ? [BANDIT_EPOCH] : [])], "x.")}, x.weight, x.bot,
         ${b.dialect.periodStart("day", "x.first_exposure_time", zone, "sunday")} AS day, ${period} AS period
     FROM exposures_seen x
     LEFT JOIN split_arrivals a ON a.entity_id = x.entity_id

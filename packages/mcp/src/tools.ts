@@ -957,15 +957,18 @@ const WRITTEN_FILTERS = {
 /** The experiment question and its exposures', each also asked by a saved experiment's id alone. */
 const EXPERIMENT_RESULTS = bySavedExperiment("Experiment", "experiment");
 const EXPERIMENT_EXPOSURES = bySavedExperiment("ExperimentExposures", "experiment_exposures");
+// A bandit's versions are the saved experiment's own, read by its id: no tool argument (§5.59).
 const {
-	properties: resultsArgs,
+	properties: { bandit_epochs: _resultsEpochs, ...resultsArgs },
 	$defs: resultsDefs,
 	required: resultsNeed,
 } = EXPERIMENT_RESULTS.inputSchema as Json & { properties: Json; required?: string[] };
-const { properties: exposuresArgs, $defs: exposuresDefs } =
-	EXPERIMENT_EXPOSURES.inputSchema as Json & {
-		properties: Json;
-	};
+const {
+	properties: { bandit_epochs: _exposuresEpochs, ...exposuresArgs },
+	$defs: exposuresDefs,
+} = EXPERIMENT_EXPOSURES.inputSchema as Json & {
+	properties: Json;
+};
 
 const TOOLS_ALL: readonly Tool[] = [
 	{

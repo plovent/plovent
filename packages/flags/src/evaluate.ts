@@ -10,6 +10,7 @@
  */
 
 import { Zone } from "@plovent/query";
+import { versionIndexFor } from "./bandit.ts";
 import { type CohortContext, type CohortFailure, inCohort } from "./cohorts.ts";
 import { dependenciesOf, hasExperiment } from "./config.ts";
 import { hash01, inRollout, selectVariant, truncated } from "./hash.ts";
@@ -98,6 +99,27 @@ export interface RuleContext {
 		holds: (experimentId: number) => boolean;
 		/** That experiment's control, where the deployment keeps it. */
 		controlOf: (experimentId: number) => string | undefined;
+	};
+	/**
+	 * A bandit's split for this person (API.md §5.59): the weights of the
+	 * version current when their distinct id was made, in the rule's order,
+	 * and its number; undefined for an experiment that is no bandit.
+	 */
+	banditFor?: (experimentId: number) => { version: number; weights: readonly number[] } | undefined;
+}
+
+/**
+ * The variants a rule splits a person between: a bandit's at the version
+ * they are split by, where its keys are the rule's; else the rule's own.
+ */
+function splitOf(rule: Experiment, context: RuleContext) {
+	const bandit = context.banditFor?.(rule.experiment_id);
+	if (!bandit || bandit.weights.length !== rule.variants.length) {
+		return { variants: rule.variants, version: undefined };
+	}
+	return {
+		variants: rule.variants.map((one, i) => ({ ...one, weight: bandit.weights[i] as number })),
+		version: bandit.version,
 	};
 }
 
@@ -334,7 +356,8 @@ export async function evaluateRules(
 				};
 			}
 		}
-		const variant = selectVariant(await hashOf(prefix, "variant"), rule.variants);
+		const split = splitOf(rule, context);
+		const variant = selectVariant(await hashOf(prefix, "variant"), split.variants);
 		// A variant its guardrails cut: its share shown the control, unsplit, no one else moved (API.md §5.45).
 		if (context.cutFor?.(rule.experiment_id)?.includes(variant.key)) {
 			const control = botVariant(rule, context);
@@ -355,6 +378,7 @@ export async function evaluateRules(
 			rule: decided,
 			experiment_id: rule.experiment_id,
 			variant_key: variant.key,
+			...(split.version === undefined ? {} : { weights_version: split.version }),
 		};
 	}
 	return { reason: "no_rule_match", value: fallback };
@@ -591,6 +615,19 @@ export async function evaluateFlags(
 						controlOf: (experimentId: number) =>
 							holdout.controls?.[String(experimentId)] ??
 							context.cookielessExperiments?.[String(experimentId)]?.control,
+					},
+				}
+			: {}),
+		...(context.bandits
+			? {
+					// By the distinct id asked for, as the results read it: a carried visitor's hash is
+					// its cookieless day's, which says no time, but their id does.
+					banditFor: (experimentId: number) => {
+						const schedule = context.bandits?.[String(experimentId)];
+						if (!schedule || schedule.versions.length === 0) return undefined;
+						const at = versionIndexFor(subject.distinctId, schedule);
+						const version = schedule.versions[at] ?? schedule.versions[0];
+						return version ? { version: version.version, weights: version.weights } : undefined;
 					},
 				}
 			: {}),

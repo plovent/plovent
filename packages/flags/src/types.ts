@@ -6,6 +6,7 @@
  */
 
 import type { ActionStepFields } from "./actions.ts";
+import type { BanditScheduleOf } from "./bandit.ts";
 
 import type { WeekStart } from "@plovent/query";
 import type { TallyState } from "@plovent/schema";
@@ -338,6 +339,11 @@ export type Outcome =
 			rule: DecidingRule;
 			experiment_id: number;
 			variant_key: string;
+			/**
+			 * Plovent's (API.md §5.59): a bandit's weights version the person was
+			 * split by, the one current when their distinct id was made.
+			 */
+			weights_version?: number;
 	  }
 	| {
 			reason: "rollout_miss";
@@ -548,6 +554,12 @@ export interface EvaluationContext {
 	 * §5.55): whom its round holds out are shown every experiment's control.
 	 */
 	globalHoldout?: GlobalHoldoutOf;
+	/**
+	 * The bandits' weights versions, by the id their rule carries (API.md
+	 * §5.59): a person is split by the version current when their distinct id
+	 * was made (`bandit.ts`), not by the rule's weights, which are the newest.
+	 */
+	bandits?: Readonly<Record<string, BanditScheduleOf>>;
 }
 
 /** What evaluation reads of the project's global holdout (`globalholdout.ts`). */

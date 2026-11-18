@@ -15332,6 +15332,115 @@ template with the numbers put in.
   sums scaled to `after`'s days, and answers the metric's figures and its
   split by every dimension, each summing to the change; no test, a split.
 
+### 5.59 Bandits: a split that moves toward the better variants **[built]**
+
+The internal plan's E1. An experiment whose test variants share
+their traffic by each one's chance of being the best, batched Thompson
+sampling over its first primary metric, read honestly against a control
+whose share never moves. Not a type: a setting of a `product` or `slot`
+experiment, `bandit`, on create or a draft's `PATCH /v0/experiments/{id}`.
+
+| Field | What |
+|---|---|
+| `bandit.control_share` | The control's fixed share, 5 to 50 percent in hundredths: the concurrent baseline the verdict rests on. The even split's unless sent |
+| `bandit.attribution_hours` | How long after a visitor's exposure an outcome counts for the bandit, 1 to 168 whole hours: 1 unless sent. Only closed windows are read |
+| `bandit.cadence` | `auto` (the default): hourly while it exposes 2,400 a day (a hundred an hour), else daily; or `hourly`, `daily` |
+| `bandit.priors` | A test variant's prior from variant triage (§5.57), `{key, lift, n}`: its rate `lift` above or below the control's, worth `n` observations, at most 10. Triage's own are taken at launch for each variant given none (`triagePriors`) |
+| `bandit.paused` | Stops it adapting, its split held at its last version. Once launched, the only setting that changes; `null` makes a draft a fixed split again |
+
+**What it needs.** At least two test variants beside its control; its
+first primary metric a mean or a conversion (a funnel, a mean past a
+threshold), refused at launch otherwise; not a group experiment, another
+service's flag or a web experiment. Variants excluded from its results get
+no share.
+
+**Its split is versioned.** Launch writes version 1 to its rule: the
+control its share, the test variants the rest evenly. Each update that
+moves a weight writes another, to the experiment (`bandit.versions`) and
+to its rule's weights, recorded as `reweighted` by `{id: "system", label:
+"Plovent bandit"}` (§5.45's activity record; never a guardrail's change, so it
+leaves their watches be). The experiment's `bandit` answers its state: its
+settings, its split now by variant, its last 24 versions of
+`version_count`, what its last update came to (`last`) and when the next
+is due (`next_at`).
+
+**A visitor is sticky without anything kept on their side.** They are
+hashed as any experiment hashes them, but through the weights of the
+version current when their distinct id was made, which a UUIDv7 says in
+its first 48 bits: `/flags`, the site's Worker (the local feed carries
+`bandits`) and the results all tell the same version of the same id. A
+version applies to ids made 15 minutes after it is written, by when every
+copy of the definitions and the feed has it. An id that says no time — a
+person's own, a cookieless visitor's daily hash, a version 4 UUID — and
+one made before the second version is split by the opening version all
+run, so the bandit adapts for new visitors only; a cookieless visitor is
+sticky for their day, as their id is. A browser whose clock runs ahead can
+move once, onto a version written while its id's time was still to come.
+`/flags` says the version on each split (`weights_version`). Whom the
+global holdout holds (§5.55), bots and cookieless visitors an experiment
+holds out get the control, unsplit and uncounted, whatever their version;
+a variant its guardrails cut shows its share of every version the
+control (`arm_cut`).
+
+**Each update** is a step of the `EXPERIMENT_POINTS` Workflow the flags
+object's alarm starts, one an hour at most, priced and held to
+`EXPERIMENT_DAILY_BYTES` as points are. It asks the first primary metric
+in the attribution window, `only_matured` (§5.18), by version, and reads
+each arm's mean by version (below) and its variance; then:
+
+- **Burn-in**: the opening split until every live variant and the control
+  have 100 matured units and the run is a day old.
+- **Thompson**: a conversion's Beta(1, 1) taking the arm's rate over as
+  many observations as its variance is worth, triage's pseudo-counts
+  added (`priorFromTriage`); a mean's Normal, shrunk toward its prior.
+  10,000 seeded draws give each live test variant its chance of being the
+  best, `goal: "decrease"` reading less as better; the test variants share
+  `100 − control_share` by those chances.
+- **Floors and caps**: each live test variant at least 2%; none more than
+  doubles an update. Where the leaders' caps hold back more than the rest's
+  chances take, the rest share it by their room.
+- **Retirement**: a variant its guardrails cut has no share from the next
+  version, written even in burn-in; the control is never cut.
+- **A version** only where a weight moves a point or more; at most 720 (a
+  month of hourly ones), after which the split stays.
+
+**Its results** (`experiment` with `bandit_epochs`, which a saved bandit's
+questions carry): each exposed one is in the version their first
+exposure's distinct id was split by (`bandit_epoch`, as SQL compares the
+id's first 13 characters with each version's start, in every engine), and
+each version is a stratum. A variant is compared with the baseline by its
+means by version, each weighted by the version's share of everyone
+exposed, over the versions both had someone in; its variance pooled within
+versions times Σ ωₑ² / nₑ, CUPED's θ pooled within versions; the
+experiment's own tests, Bayesian or frequentist, sequential or not, read
+it. Its sums stay its own, pooled, and the answer's `bandit` block gives
+each arm's `stratified` mean beside its `pooled` one, which is biased
+wherever the split and the base rate both moved. Breakdowns' results are
+pooled. Its split's check (`experiment_exposures`, and its whole-run
+guardrails at every check) holds each version's exposed, by stretch
+between cuts and restores, to that version's own weights
+(`split_periods[].version` and `shares`).
+
+**Its verdict** says `bandit: effect sizes approximate` (`bandit`), ship or
+keep resting on the fixed control, and names no winner before 7 days
+(`bandit_early`), so a variant the bandit starved over a weekend has been
+read over one.
+
+**Simulated** (`bandit-simulation.test.ts`, seeded): with no effect and a
+base rate climbing from 4% to 16%, 95% intervals by version covered the
+truth 94% of 360 times where pooled ones covered 51%; a variant starved
+over a weekend dip won pooled in 54 of 60 runs and by version in none,
+and no verdict shipped it inside the week; a variant whose outcomes only
+come sooner took the most of the split in all 30 runs (the hour window
+rewards sooner, as the pitfall says) and the verdict on the whole outcome
+shipped it in 1; with no effect, the fixed-control comparison rejected 18
+of 360 times, 5%.
+
+**Open.** Revenue as the objective is a mean's Normal, CUPED-adjusted; a
+ratio or a retention is no bandit's metric. A saved experiment's daily
+points are its sums pooled, not by version. Adapting for identified
+people needs their version kept on their side, not built.
+
 ## 6. SQL: `POST /v0/sql` **[built]**
 
 For what the questions cannot say yet. Needs `sql:read`.

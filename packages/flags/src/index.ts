@@ -166,6 +166,21 @@ export {
 } from "./serve.ts";
 export type { ActionFields, ActionMatching, ActionStepFields, StoredAction } from "./actions.ts";
 export {
+	type ArmPrior,
+	type ArmReading,
+	BANDIT,
+	type BanditDecision,
+	type BanditDoc,
+	type BanditInput,
+	type BanditScheduleOf,
+	type BanditStep,
+	type BanditVersion,
+	decideUpdate,
+	openingWeights,
+	versionIndexFor,
+} from "./bandit.ts";
+export { BANDIT_PRINCIPAL, decideFrom, readingsOf, runBanditUpdate } from "./banditrun.ts";
+export {
 	ACTIVE_STAGES,
 	enrollmentRules,
 	enrolls,
@@ -210,6 +225,7 @@ export {
 	variantsOf,
 	COOKIELESS_TREATMENTS,
 	type CookielessTreatment,
+	banditSchedules,
 	cookielessTreatments,
 	cutVariantsOf,
 	endedCuts,
