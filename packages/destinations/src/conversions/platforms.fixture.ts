@@ -83,7 +83,7 @@ export async function serviceAccount(): Promise<{
 		true,
 		["sign", "verify"],
 	)) as CryptoKeyPair;
-	const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
+	const pkcs8 = new Uint8Array((await crypto.subtle.exportKey("pkcs8", pair.privateKey)) as ArrayBuffer);
 	const base64 = btoa(String.fromCharCode(...pkcs8));
 	const pem = `-----BEGIN PRIVATE KEY-----\n${base64.match(/.{1,64}/g)?.join("\n")}\n-----END PRIVATE KEY-----\n`;
 	return {
