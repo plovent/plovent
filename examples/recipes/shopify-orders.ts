@@ -72,7 +72,10 @@ export default {
 			currency: order.currency,
 			source: "shopify",
 			// Whose it is: the visitor's own id where their cart carried it, else their hashed email,
-			// which Plovent matches where the project turned email matching on.
+			// which Plovent matches where the project turned email matching on. The cart's attributes are
+			// the shopper's to write, through the storefront's own cart API: the most one can do is credit a
+			// real, paid order to another visitor's id they know, and an id is random and kept in that
+			// visitor's browser alone, so in practice it is their own.
 			...(ploventId
 				? { plovent_id: ploventId }
 				: order.email

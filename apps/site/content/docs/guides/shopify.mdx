@@ -144,7 +144,7 @@ analytics.subscribe("checkout_completed", (event) =>
 
 ## Orders, from Shopify's webhook
 
-Every paid order, with its revenue, from Shopify itself: Shopify's webhook to a Worker of yours, which checks Shopify's signature and sends it on as a conversion, `POST /v0/conversions` (API.md §5.61). A conversion is matched to the visitor by the cart's `__plovent_id`, else by their hashed email where the project matches emails; it is counted once however often Shopify sends it, and experiments count it as any event.
+Every paid order, with its revenue, from Shopify itself: Shopify's webhook to a Worker of yours, which checks Shopify's signature and sends it on as a conversion, `POST /v0/conversions` (API.md §5.61). A conversion is matched to the visitor by the cart's `__plovent_id`, else by their hashed email where the project matches emails; it is counted once however often Shopify sends it, and experiments count it as any event. The cart's attributes are not signed: the storefront's [cart API](https://shopify.dev/docs/api/ajax/reference/cart) lets the shopper write them, so an order's `__plovent_id` is the shopper's word. The order itself is Shopify's, signed and paid, so the most a shopper can do is credit their own order to another visitor's id, which they would have to know: ids are random and kept in each visitor's browser alone. Where that matters more than matching visitors who never signed in, leave `__plovent_id` out and match by the order's hashed email alone, which is as good as the email the shopper gave.
 
 **A token for it.** One on the `conversions` template, which sends conversions and reads nothing, issued never to expire:
 
@@ -231,7 +231,10 @@ export default {
 			currency: order.currency,
 			source: "shopify",
 			// Whose it is: the visitor's own id where their cart carried it, else their hashed email,
-			// which Plovent matches where the project turned email matching on.
+			// which Plovent matches where the project turned email matching on. The cart's attributes are
+			// the shopper's to write, through the storefront's own cart API: the most one can do is credit a
+			// real, paid order to another visitor's id they know, and an id is random and kept in that
+			// visitor's browser alone, so in practice it is their own.
 			...(ploventId
 				? { plovent_id: ploventId }
 				: order.email
