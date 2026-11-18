@@ -405,7 +405,7 @@ describe("a ranking", () => {
 		}
 		const planned = (await p.call("POST", "/v0/slots/hero/rankings", {})).body;
 		expect(planned.predictor).toMatchObject({ enabled: false, resolved: 20, hits: 10 });
-		expect(planned.predictor.reason).toMatch(/^Off: 10 of 20/u);
+		expect((planned.predictor as Json).reason).toMatch(/^Off: 10 of 20/u);
 		const votes = (planned.trials as Trial[]).map((one) => ({
 			trial: one.trial,
 			choice: one.pair === "calm" ? forVariant(one) : forControl(one),
