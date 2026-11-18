@@ -683,26 +683,6 @@ export {
 	type WinHistory,
 	winProbability,
 } from "./opportunity-rank.ts";
-export { isSessionProperty, SESSION_PROPERTIES } from "./session-properties.ts";
-export { BOUNCE_SECONDS } from "./sessions.ts";
-export { SESSION_MATHS } from "./trends.ts";
-export {
-	readWebOverview,
-	readWebStats,
-	type WebBreakdown,
-	type WebGoal,
-	type WebOrderField,
-	type WebOverviewItem,
-	type WebOverviewQuery,
-	webOverviewQuery,
-	type WebStatsQuery,
-	webStatsQuery,
-	type WebStatsRow,
-} from "./web.ts";
-export {
-	answerSql,
-	PER_QUESTION_ANSWERS,
-	type PerQuestionQuery,
 export {
 	type FindingsCellsQuery,
 	findingsCellsQuery,
@@ -746,6 +726,26 @@ export {
 	type TestResult,
 	TOPLINE_TYPES,
 } from "./findings-stats.ts";
+export { isSessionProperty, SESSION_PROPERTIES } from "./session-properties.ts";
+export { BOUNCE_SECONDS } from "./sessions.ts";
+export { SESSION_MATHS } from "./trends.ts";
+export {
+	readWebOverview,
+	readWebStats,
+	type WebBreakdown,
+	type WebGoal,
+	type WebOrderField,
+	type WebOverviewItem,
+	type WebOverviewQuery,
+	webOverviewQuery,
+	type WebStatsQuery,
+	webStatsQuery,
+	type WebStatsRow,
+} from "./web.ts";
+export {
+	answerSql,
+	PER_QUESTION_ANSWERS,
+	type PerQuestionQuery,
 	perQuestionQuery,
 	RESPONSE_EXTRA,
 	type ResponsesCountQuery,

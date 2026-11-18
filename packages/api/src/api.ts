@@ -6395,18 +6395,6 @@ function graduationAsked(a: Asked): graduation.GraduationAsked {
 }
 
 /**
- * What an opportunities pack is given (§5.56): its questions asked as
- * `/v0/query` asks them, the token's hour metered; saved funnels and
- * experiments' results only where the caller reads them.
- */
-function opportunitiesAsked(a: Asked): opportunitiesApi.OpportunitiesAsked {
-	const results = grants(a.caller.scopes, "experiment:read");
-	return {
-		store: flagsOf(a),
-		url: a.url,
-		now: a.now(),
-		prepare: (question) => prepared(a, question),
-/**
  * What a findings digest is given (§5.58): its question asked as
  * `/v0/query` asks one, the token's hour metered where a token asks; the
  * context sources the deployment keeps, each item said with the scope it
@@ -6449,6 +6437,18 @@ export function findingsAskedFor(
 	return findingsAsked(projectAsked(env, options, now), () => true);
 }
 
+/**
+ * What an opportunities pack is given (§5.56): its questions asked as
+ * `/v0/query` asks them, the token's hour metered; saved funnels and
+ * experiments' results only where the caller reads them.
+ */
+function opportunitiesAsked(a: Asked): opportunitiesApi.OpportunitiesAsked {
+	const results = grants(a.caller.scopes, "experiment:read");
+	return {
+		store: flagsOf(a),
+		url: a.url,
+		now: a.now(),
+		prepare: (question) => prepared(a, question),
 		vitals: (question, answering) => askWebVitals(question, answering),
 		ask: async (question) => ask(question, await prepared(a, question)),
 		holds: (scope) => grants(a.caller.scopes, scope as Scope),
