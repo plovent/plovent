@@ -210,6 +210,24 @@ export {
 } from "./bandit.ts";
 export { BANDIT_PRINCIPAL, decideFrom, readingsOf, runBanditUpdate } from "./banditrun.ts";
 export {
+	type ArmStat,
+	candidatesOf,
+	chanceOfBeatingControl,
+	decideOptimizer,
+	dropCountdown,
+	isProtected,
+	liveArms,
+	OPTIMIZER,
+	type OptimizerArm,
+	type OptimizerDecision,
+	type OptimizerDoc,
+	type OptimizerInput,
+	type OptimizerReading,
+	type OptimizerRoom,
+	roomOf,
+	type VsControl,
+} from "./optimizer.ts";
+export {
 	ACTIVE_STAGES,
 	enrollmentRules,
 	enrolls,

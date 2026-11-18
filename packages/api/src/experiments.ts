@@ -473,9 +473,11 @@ function banditScope(
 				);
 			}
 			if (from !== null) last = from;
+			const graduated = (epoch.graduated ?? []).filter((key) => keys.includes(key));
 			return {
 				from: from === null ? null : new Date(from),
 				weights: Object.fromEntries(keys.map((key, k) => [key, epoch.weights[k] ?? 0])),
+				...(graduated.length > 0 ? { graduated } : {}),
 			};
 		});
 		return { bandit_epochs: epochs };
@@ -486,6 +488,7 @@ function banditScope(
 		bandit_epochs: saved.map((one) => ({
 			from: one.from === null ? null : new Date(one.from),
 			weights: { ...one.weights },
+			...(one.graduated ? { graduated: [...one.graduated] } : {}),
 		})),
 	};
 }
@@ -983,13 +986,25 @@ export async function askExperiment(question: ExperimentQuestion, answering: Ans
 		results: {
 			// A bandit's statistics of its means by version against the baseline's (§5.59).
 			...(scope.bandit_epochs
-				? banditAnswer(answered, kind, byEpoch, keys, stats, cookieless, matched)
+				? banditAnswer(answered, kind, byEpoch, keys, stats, cookieless, matched, {
+						graduated: graduatedOf(scope.bandit_epochs),
+						holdout: (scope.held_out?.length ?? 0) > 0,
+					})
 				: answered),
 			// Plovent's (§5.45): where a variant's window ended at its cut, and resumed.
 			...cutSaid(scope),
 		},
 		meta,
 	};
+}
+
+/** Each graduated arm's first version (E2): where its confirmatory read starts, by key. */
+function graduatedOf(epochs: ExperimentScope["bandit_epochs"]): Record<string, number> {
+	const from: Record<string, number> = {};
+	for (const [i, epoch] of (epochs ?? []).entries()) {
+		for (const key of epoch.graduated ?? []) from[key] ??= i;
+	}
+	return from;
 }
 
 /**

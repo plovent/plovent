@@ -19,7 +19,12 @@
 import {
 	armsOf,
 	type BanditDoc,
+	candidatesOf,
 	canonical,
+	liveArms,
+	OPTIMIZER,
+	type OptimizerDoc,
+	roomOf,
 	specHash,
 	triagePriors,
 	cutVariantsOf,
@@ -86,6 +91,7 @@ import {
 	SavedMetricChange,
 	SavedMetricRequest,
 	ExperimentShipRequest,
+	ExperimentAddArmRequest,
 } from "./experimentschema.ts";
 import { groupTypesOf } from "./groups.ts";
 import type { ExperimentGuard } from "./agentwrites.ts";
@@ -484,8 +490,58 @@ export function holdoutJson(holdout: StoredHoldout) {
 /** The versions a bandit's state shows: the last day's of an hourly one. */
 const BANDIT_VERSIONS_SHOWN = 24;
 
+/**
+ * An optimizer's state (§5.59's optimizer, E2): each arm where it stands, its
+ * last update's chances against the control and of being the best, how
+ * long it is protected and how many more losing updates drop it; its room
+ * for a new arm, and what to do next.
+ */
+export function optimizerJson(
+	optimizer: OptimizerDoc,
+	keys: readonly string[],
+	retired: readonly string[],
+	slot: string | null,
+): Json {
+	// Its room by count alone: when the next may enter is said beside it, the reader's clock deciding.
+	const room = roomOf(optimizer, keys, retired, Number.POSITIVE_INFINITY);
+	const next_add_at =
+		optimizer.last_added_at === null ? null : iso(optimizer.last_added_at + OPTIMIZER.replace_ms);
+	const named = slot ? `the slot \`${slot}\`` : "its slot";
+	return {
+		max_arms: optimizer.max_arms,
+		arms: optimizer.arms.map((arm) => ({
+			key: arm.key,
+			state: retired.includes(arm.key) && arm.state === "live" ? "cut" : arm.state,
+			entered_at: arm.entered_at === null ? null : iso(arm.entered_at),
+			entered_version: arm.entered_version,
+			units: arm.units,
+			p_control: arm.p_control,
+			p_best: arm.p_best,
+			protected_until: arm.entered_at === null ? null : iso(arm.entered_at + OPTIMIZER.protect_ms),
+			strikes: arm.strikes,
+			// Losing updates left before it drops, where it reads a loser now.
+			drop_in: arm.state === "live" && arm.strikes > 0 ? OPTIMIZER.strikes - arm.strikes : null,
+			...(arm.dropped_at === null ? {} : { dropped_at: iso(arm.dropped_at), reason: arm.reason }),
+			...(arm.graduated_at === null
+				? {}
+				: { graduated_at: iso(arm.graduated_at), graduated_version: arm.graduated_version }),
+		})),
+		room: { arms: room.arms, next_add_at, full: room.full },
+		next:
+			candidatesOf(optimizer).length > 0
+				? `Candidates wait (${candidatesOf(optimizer).join(", ")}): once a candidate's checks pass (\`GET /v0/slots/{key}\`), add it (\`POST /v0/experiments/{id}/add_arm\`; MCP \`update_experiment\` \`add_arm\`)${next_add_at ? `, from ${next_add_at}` : ""}.`
+				: room.arms > 0
+					? `Room for ${room.arms} new arm${room.arms === 1 ? "" : "s"}: propose a variant of ${named} (\`propose_variant\`), wait for its checks, then add it (\`add_arm\`)${next_add_at ? `, from ${next_add_at}` : ""}. The optimizer never writes one.`
+					: (room.full ?? "No room for a new arm."),
+	};
+}
+
 /** A bandit's state, as an experiment shows it (§5.59): weights by variant key, times as ISO 8601. */
-export function banditJson(bandit: BanditDoc, keys: readonly string[]): Json {
+export function banditJson(
+	bandit: BanditDoc,
+	keys: readonly string[],
+	optimizer?: { retired: readonly string[]; slot: string | null },
+): Json {
 	const byKey = (values: readonly number[] | undefined) =>
 		values ? Object.fromEntries(keys.map((key, i) => [key, values[i] ?? 0])) : null;
 	const current = bandit.versions.at(-1);
@@ -508,6 +564,16 @@ export function banditJson(bandit: BanditDoc, keys: readonly string[]): Json {
 		})),
 		last: bandit.last ? { ...bandit.last, at: iso(bandit.last.at) } : null,
 		next_at: bandit.next_at === null ? null : iso(bandit.next_at),
+		...(bandit.optimizer
+			? {
+					optimizer: optimizerJson(
+						bandit.optimizer,
+						keys,
+						optimizer?.retired ?? [],
+						optimizer?.slot ?? null,
+					),
+				}
+			: {}),
 	};
 }
 
@@ -591,7 +657,12 @@ export function experimentJson(read: ExperimentRead, zone: string, full = true):
 			restored_at: cut.restored_at === null ? null : iso(cut.restored_at),
 		})),
 		// Plovent's (§5.59): a bandit's state, its split now and its last versions.
-		bandit: e.bandit ? banditJson(e.bandit, rule?.variants.map((one) => one.key) ?? []) : null,
+		bandit: e.bandit
+			? banditJson(e.bandit, rule?.variants.map((one) => one.key) ?? [], {
+					retired: [...cutVariantsOf(e), ...(e.excluded_variants ?? [])],
+					slot: e.type === "slot" ? slotOfExperiment(rule) : null,
+				})
+			: null,
 		// Plovent's (§5.54): the soak its last ship started, before its flag may graduate.
 		soak: e.soak
 			? {
@@ -1006,14 +1077,90 @@ export async function launchExperiment(a: ExperimentsAsked): Promise<Response> {
 export const pauseExperiment = (a: ExperimentsAsked) =>
 	plainAction(a, { action: "pause" }, "a pause");
 export const resumeExperiment = async (a: ExperimentsAsked) => {
-	// A slot experiment's variants served again: judged as its launch judges them (§5.52).
-	await checkSlotLaunch(a.store, idOf(a.id, noExperiment), {
+	// A slot experiment's variants served again: judged as its launch judges them (§5.52); an
+	// optimizer's live arms alone, its candidates serving no one.
+	const id = idOf(a.id, noExperiment);
+	const optimizer = (await a.store.experiments({ op: "get", id }))?.experiment;
+	await checkSlotLaunch(a.store, id, {
 		limited: a.limited === true,
 		now: a.now(),
 		assetExists: a.assetExists,
+		...(optimizer?.bandit?.optimizer
+			? {
+					only: liveArms(optimizer.bandit.optimizer, [
+						...cutVariantsOf(optimizer),
+						...(optimizer.excluded_variants ?? []),
+					]),
+				}
+			: {}),
 	});
 	return plainAction(a, { action: "resume" }, "a resume");
 };
+
+/**
+ * A slot variant proposed into a running or paused optimizer (§5.59's
+ * optimizer, E2), kept as a candidate: in its rule at no one's share in
+ * every version, so its gates can render it, until `add_arm`. Written
+ * through the lifecycle's own path, the agent policy and its record as any
+ * action's, with the version its proposer read.
+ */
+export async function proposeCandidate(
+	a: ExperimentsAsked,
+	variant: string,
+	value: Json,
+	expectedVersion: number,
+): Promise<Json> {
+	const answer = await lifecycle(
+		a,
+		{ action: "optimizer_candidate", variant_key: variant, value },
+		expectedVersion,
+	);
+	return (await answer.json()) as Json;
+}
+
+/**
+ * `POST …/add_arm` (§5.59's optimizer, E2): a candidate enters a running
+ * optimizer's split. Its checks judged as a ship judges a variant served
+ * more (failed, by no one; unchecked, pending, stale or unrendered, not by
+ * a limited credential), then the agent policy, which asks a person where
+ * `generated_variants_need_approval` holds; its triage prior (D2) taken as
+ * it enters, summed with its neutral 20.
+ */
+export async function addExperimentArm(a: ExperimentsAsked): Promise<Response> {
+	const { expected_version, dry_run, variant_key } = await lifecycleBody(
+		a,
+		ExperimentAddArmRequest,
+		"an arm added",
+	);
+	const id = idOf(a.id, noExperiment);
+	await checkSlotLaunch(a.store, id, {
+		limited: a.limited === true,
+		now: a.now(),
+		assetExists: a.assetExists,
+		only: [variant_key],
+	});
+	const said: Said = async () => {
+		const read = await a.store.experiments({ op: "get", id });
+		const rule = read ? ruleOf(read.experiment, read.flag ?? undefined) : undefined;
+		const value = rule?.variants.find((one) => one.key === variant_key)?.value;
+		const triage =
+			value === undefined
+				? {}
+				: await triagePriors(a.store, id, { [variant_key]: specHash(value) }, a.now());
+		const prior = triage[variant_key];
+		return {
+			change: {
+				action: "add_arm",
+				variant_key,
+				...(prior ? { prior: { key: variant_key, lift: prior.lift, n: prior.n } } : {}),
+			},
+			more: {},
+		};
+	};
+	const change: Lifecycle = { action: "add_arm", variant_key };
+	if (dry_run) return lifecycleShown(a, change, expected_version, said);
+	return lifecycle(a, change, expected_version, said);
+}
 export const resetExperiment = (a: ExperimentsAsked) => lifecycle(a, { action: "reset" });
 export const unarchiveExperiment = (a: ExperimentsAsked) => lifecycle(a, { action: "unarchive" });
 

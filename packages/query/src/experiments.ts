@@ -426,6 +426,8 @@ export interface BanditEpoch {
 	from: Date | null;
 	/** Each variant's share, by key. */
 	weights: Readonly<Record<string, number>>;
+	/** An optimizer's arms graduated with it, whose confirmatory reads start here (E2). */
+	graduated?: readonly string[];
 }
 
 /** Each version's start, as `epochSql` compares an id's time with. */

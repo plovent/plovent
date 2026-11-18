@@ -36,6 +36,7 @@ import {
 } from "./experiment-results.ts";
 import {
 	bayesianTest,
+	DEFAULT_SEQUENTIAL_TUNING_PARAMETER,
 	frequentistTest,
 	type SampleMean,
 	StatisticError,
@@ -305,7 +306,10 @@ export function armEstimates(
 	metric: MetricKind,
 	rows: readonly EpochRow[],
 	keys: readonly string[],
+	/** The control, where each arm is read against it over its own lifetime too (an optimizer's, E2). */
+	control?: string,
 ): ArmEstimate[] {
+	const controlRows = control === undefined ? [] : rows.filter((row) => row.key === control);
 	return keys.map((key) => {
 		const own = rows.filter((row) => row.key === key);
 		const cells = cellsOf(metric, own);
@@ -313,6 +317,11 @@ export function armEstimates(
 		const units = own.reduce((sum, row) => sum + row.sums.number_of_samples, 0);
 		const pair = stratifiedPair(metric, own, own, rows);
 		const ratio = isRatio(metric);
+		// Its lifetime against the control: the versions both had someone in, never an arm gone.
+		const versus =
+			control !== undefined && key !== control
+				? stratifiedPair(metric, controlRows, own, rows)
+				: null;
 		return {
 			key,
 			units,
@@ -320,8 +329,131 @@ export function armEstimates(
 			stratified: pair ? pair.treatment.mean : null,
 			variance: pair ? pair.treatment.variance : null,
 			pooled: pooled.n > 0 ? (ratio ? pooled.y / pooled.z : pooled.y / pooled.n) : null,
+			...(control === undefined
+				? {}
+				: {
+						vs_control: versus
+							? {
+									control: versus.control.mean,
+									arm: versus.treatment.mean,
+									variance: versus.control.variance + versus.treatment.variance,
+									strata: versus.strata,
+								}
+							: null,
+					}),
 		};
 	});
+}
+
+/**
+ * A graduated arm's confirmatory read (E2): the versions from the one it
+ * graduated with, people split after it was chosen, against the control,
+ * by the always-valid sequential test at 5% whatever the experiment's
+ * settings, so it may be read at every update. `above` or `below` the
+ * control where its interval excludes none, else `pending`.
+ */
+export interface Confirmation {
+	/** The index of the version it starts with. */
+	from_epoch: number;
+	strata: number;
+	n: number;
+	p_value: number | null;
+	interval: [number, number] | null;
+	status: "above" | "below" | "pending";
+}
+
+/** The confirmatory read of an arm from the version `from` on; null with no one in it yet. */
+export function confirmationOf(
+	metric: MetricKind,
+	rows: readonly EpochRow[],
+	control: string,
+	key: string,
+	from: number,
+	differenceType: StatsSettings["difference_type"],
+): Confirmation | null {
+	const after = rows.filter((row) => row.epoch >= from);
+	const compared = stratifiedComparison(
+		metric,
+		{
+			method: "frequentist",
+			ci_level: 0.95,
+			alpha: 0.05,
+			difference_type: differenceType,
+			sequential: true,
+			tuning_parameter: DEFAULT_SEQUENTIAL_TUNING_PARAMETER,
+		},
+		after.filter((row) => row.key === control),
+		after.filter((row) => row.key === key),
+		after,
+	);
+	if (!compared) return null;
+	const interval = intervalOf(compared.interval);
+	const n = after
+		.filter((row) => row.key === key || row.key === control)
+		.reduce((sum, row) => sum + drawnSums(row.sums).number_of_samples, 0);
+	return {
+		from_epoch: from,
+		strata: compared.strata,
+		n,
+		p_value: finite(compared.value),
+		interval,
+		status:
+			interval && compared.significant
+				? interval[0] > 0
+					? "above"
+					: interval[1] < 0
+						? "below"
+						: "pending"
+				: "pending",
+	};
+}
+
+/**
+ * What a bandit's test arms together did against its fixed control: in each
+ * version every test arm's people as one, as that version's split served
+ * them, stratified as an arm is. Where the project runs a global holdout,
+ * total value is its lift's (§5.55), never this: said so, nothing read.
+ */
+export type TotalValue =
+	| {
+			source: "fixed_control";
+			control_mean: number;
+			mean: number;
+			/** Bayesian: P(beats the control). Frequentist: the p-value. */
+			value: number | null;
+			interval: [number, number] | null;
+			significant: boolean;
+	  }
+	| { source: "global_holdout"; detail: string };
+
+const TOGETHER = "(arms together)";
+
+/** A bandit's arms together against its fixed control; null where they share no version. */
+export function totalAgainstControl(
+	metric: MetricKind,
+	settings: StatsSettings,
+	rows: readonly EpochRow[],
+	control: string,
+): TotalValue | null {
+	const together = rows
+		.filter((row) => row.key !== control)
+		.map((row) => ({ ...row, key: TOGETHER }));
+	const compared = stratifiedComparison(
+		metric,
+		settings,
+		rows.filter((row) => row.key === control),
+		together,
+		rows,
+	);
+	if (!compared) return null;
+	return {
+		source: "fixed_control",
+		control_mean: compared.control_mean,
+		mean: compared.variant_mean,
+		value: finite(compared.value),
+		interval: intervalOf(compared.interval),
+		significant: compared.significant,
+	};
 }
 
 /** An arm's estimates: its mean stratified by version and its variance, beside its pooled mean. */
@@ -335,6 +467,27 @@ export interface ArmEstimate {
 	/** The variance of `stratified`. */
 	variance: number | null;
 	pooled: number | null;
+	/**
+	 * Against the control over the versions both had someone in, where asked
+	 * (an optimizer's update reads it, E2): both means and the variance of
+	 * their difference; null for an arm sharing none.
+	 */
+	vs_control?: {
+		control: number;
+		arm: number;
+		variance: number;
+		strata: number;
+		/**
+		 * In an answer (`banditAnswer`): the difference read by the always-valid
+		 * sequential test at 5%, valid whenever it is read, an arm dropped on its
+		 * data among them, where the experiment's own fixed test is not.
+		 */
+		p_value?: number | null;
+		interval?: [number, number] | null;
+		status?: Confirmation["status"];
+	} | null;
+	/** A graduated arm's confirmatory read (E2). */
+	confirmation?: Confirmation | null;
 }
 
 /** Rows each version of whose variant, breakdown and segment are added into one: what a fixed split's answer reads. */
@@ -357,6 +510,8 @@ export interface BanditReading {
 	/** The versions anyone was exposed in. */
 	epochs: number;
 	arms: ArmEstimate[];
+	/** Its test arms together against its fixed control, or where total value is read instead (E2). */
+	total?: TotalValue | null;
 }
 
 /** The note a bandit's answer and verdict carry. */
@@ -381,6 +536,12 @@ export function banditAnswer(
 	settings: StatsSettings,
 	cookieless?: CookielessReading,
 	matched: readonly string[] = [],
+	/**
+	 * An optimizer's (E2): the version each graduated arm's confirmatory read
+	 * starts with, by key; and whether the project runs a global holdout, whose
+	 * lift is total value then.
+	 */
+	more: { graduated?: Readonly<Record<string, number>>; holdout?: boolean } = {},
 ): ExperimentAnswer & { bandit: BanditReading } {
 	const counted =
 		cookieless === undefined || (cookieless.mode === "visit_days" && cookieless.counted)
@@ -429,7 +590,44 @@ export function banditAnswer(
 			estimate: "epoch_stratified",
 			note: BANDIT_NOTE,
 			epochs: epochs.size,
-			arms: armEstimates(metric, main, keys),
+			arms: armEstimates(metric, main, keys, baselineKey).map((arm) => {
+				// Its lifetime against the control, always valid: an optimizer drops arms on their data.
+				const lifetime = arm.vs_control
+					? confirmationOf(metric, main, baselineKey, arm.key, 0, settings.difference_type)
+					: null;
+				const read = arm.vs_control
+					? {
+							...arm,
+							vs_control: {
+								...arm.vs_control,
+								p_value: lifetime?.p_value ?? null,
+								interval: lifetime?.interval ?? null,
+								status: lifetime?.status ?? "pending",
+							},
+						}
+					: arm;
+				const from = more.graduated?.[arm.key];
+				return from === undefined
+					? read
+					: {
+							...read,
+							confirmation: confirmationOf(
+								metric,
+								main,
+								baselineKey,
+								arm.key,
+								from,
+								settings.difference_type,
+							),
+						};
+			}),
+			total: more.holdout
+				? {
+						source: "global_holdout",
+						detail:
+							"The project runs a global holdout: total value is its lift (`GET /v0/global_holdout/lift`), the held cohort against everyone else, never this run's arms against its own control.",
+					}
+				: totalAgainstControl(metric, settings, main, baselineKey),
 		},
 	};
 }

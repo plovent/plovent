@@ -231,7 +231,12 @@ export interface Answering {
 	 * applies, epoch ms, null for the first, and its weights by variant key:
 	 * what the question takes where it says no `bandit_epochs`.
 	 */
-	experimentBandit?: ReadonlyArray<{ from: number | null; weights: Record<string, number> }>;
+	experimentBandit?: ReadonlyArray<{
+		from: number | null;
+		weights: Record<string, number>;
+		/** An optimizer's arm graduated with the version (E2). */
+		graduated?: readonly string[];
+	}>;
 	/**
 	 * The project's global holdout's rounds (§5.55): what an experiment
 	 * question takes where it says no `held_out`, each from and to epoch ms,

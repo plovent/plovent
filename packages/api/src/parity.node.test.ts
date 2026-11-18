@@ -432,6 +432,7 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/experiments/{id}/end": "writes",
 	"/v0/experiments/{id}/ship_variant": "writes",
 	"/v0/experiments/{id}/pause": "writes",
+	"/v0/experiments/{id}/add_arm": "writes: an optimizer's arm (§5.59)",
 	"/v0/experiments/{id}/resume": "writes",
 	"/v0/experiments/{id}/reset": "writes",
 	"/v0/experiments/{id}/archive": "writes",

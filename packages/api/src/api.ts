@@ -3217,6 +3217,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	endExperiment: (a) => experimentsApi.endExperiment(experimentsAsked(a)),
 	shipExperimentVariant: (a) => experimentsApi.shipVariant(experimentsAsked(a)),
 	pauseExperiment: (a) => experimentsApi.pauseExperiment(experimentsAsked(a)),
+	addExperimentArm: (a) => experimentsApi.addExperimentArm(experimentsAsked(a)),
 	setExperimentRollout: (a) => agentWrites.setExperimentRollout(writesAsked(a)),
 	experimentActivity: (a) => agentWrites.experimentActivity(writesAsked(a)),
 	experimentGuardrails: (a) => guardrails.experimentGuardrails(writesAsked(a)),
@@ -4462,6 +4463,8 @@ async function preparing(
 					asking.experimentBandit = versions.map((one) => ({
 						from: one.from,
 						weights: Object.fromEntries(keys.map((key, i) => [key, one.weights[i] ?? 0])),
+						// An optimizer's graduation: its arm's confirmatory read starts here (E2).
+						...(one.graduated ? { graduated: [one.graduated] } : {}),
 					}));
 				}
 			}

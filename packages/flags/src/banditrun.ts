@@ -18,14 +18,9 @@
 import type { WorkflowStepConfig } from "cloudflare:workers";
 import type { ActivityNote } from "./activity.ts";
 import { admitPoint, askPoint, pointError, settlePoint } from "./asking.ts";
-import {
-	type ArmReading,
-	type BanditDecision,
-	type BanditStep,
-	decideUpdate,
-	nextUpdateAt,
-} from "./bandit.ts";
+import { type BanditDecision, type BanditStep, decideUpdate, nextUpdateAt } from "./bandit.ts";
 import type { BanditPlan } from "./experimentdesk.ts";
+import { decideOptimizer, type OptimizerDecision, type OptimizerReading } from "./optimizer.ts";
 import type { PointSteps, PointsKit, PointsStore } from "./points.ts";
 
 const QUICK: WorkflowStepConfig = {
@@ -58,30 +53,50 @@ export function banditNote(detail: string, experimentId: number): ActivityNote {
  * matured exposed as draws, and its mean by version with that mean's
  * variance (`armEstimates`). An arm the answer has none of read as none.
  */
-export function readingsOf(answer: unknown, keys: readonly string[]): ArmReading[] {
+export function readingsOf(answer: unknown, keys: readonly string[]): OptimizerReading[] {
 	const arms = ((answer as { results?: { bandit?: { arms?: unknown } } } | null)?.results?.bandit
 		?.arms ?? []) as Array<{
 		key?: unknown;
 		draws?: unknown;
 		stratified?: unknown;
 		variance?: unknown;
+		vs_control?: unknown;
 	}>;
 	return keys.map((key) => {
 		const arm = Array.isArray(arms) ? arms.find((one) => one.key === key) : undefined;
 		const number = (value: unknown) =>
 			typeof value === "number" && Number.isFinite(value) ? value : null;
+		// Its lifetime against the control, an optimizer's (E2): over the versions both had someone in.
+		const vs = arm?.vs_control as Record<string, unknown> | null | undefined;
+		const control = number(vs?.control);
+		const own = number(vs?.arm);
+		const variance = number(vs?.variance);
 		return {
 			key,
 			units: number(arm?.draws) ?? 0,
 			mean: number(arm?.stratified),
 			variance: number(arm?.variance),
+			...(control !== null && own !== null && variance !== null
+				? {
+						vs_control: {
+							control,
+							arm: own,
+							variance,
+							strata: number(vs?.strata) ?? 0,
+						},
+					}
+				: {}),
 		};
 	});
 }
 
-/** The decision of an update over its plan and its answer. */
-export function decideFrom(plan: BanditPlan, answer: unknown, now: number): BanditDecision {
-	return decideUpdate({
+/** The decision of an update over its plan and its answer: an optimizer's its own (E2). */
+export function decideFrom(
+	plan: BanditPlan,
+	answer: unknown,
+	now: number,
+): BanditDecision & OptimizerDecision {
+	return (plan.doc.optimizer ? decideOptimizer : decideUpdate)({
 		keys: plan.keys,
 		control: plan.control,
 		doc: plan.doc,
@@ -158,6 +173,7 @@ export async function runBanditUpdate(
 				id: experimentId,
 				step: decision.step,
 				next_at: next,
+				...(decision.stats ? { stats: decision.stats } : {}),
 			}),
 		);
 		return;
@@ -175,6 +191,9 @@ export async function runBanditUpdate(
 				...(decision.p_best ? { p_best: decision.p_best } : {}),
 				step: decision.step,
 				next_at: next,
+				...(decision.drops ? { drops: decision.drops } : {}),
+				...(decision.graduate ? { graduate: decision.graduate } : {}),
+				...(decision.stats ? { stats: decision.stats } : {}),
 			},
 			now: at,
 			note: banditNote(decision.step.detail, experimentId),

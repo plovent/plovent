@@ -739,6 +739,8 @@ const BINDINGS: Record<string, (e: Escalation, body: Body) => Promise<Bound | nu
 	resumeExperiment: experimentOf,
 	endExperiment: experimentOf,
 	shipExperimentVariant: experimentOf,
+	// An optimizer's new arm (§5.59): a generated variant entering its split.
+	addExperimentArm: experimentOf,
 	resetExperiment: experimentOf,
 	archiveExperiment: experimentOf,
 	unarchiveExperiment: experimentOf,
@@ -847,6 +849,7 @@ const TAKES_VERSION = new Set([
 	"resumeExperiment",
 	"endExperiment",
 	"shipExperimentVariant",
+	"addExperimentArm",
 ]);
 
 /** The operations that answer a dry run: what a request's preview shows. */
@@ -857,6 +860,7 @@ const DRY_RUNS = new Set([
 	"setExperimentRollout",
 	"revertActivity",
 	"shipExperimentVariant",
+	"addExperimentArm",
 ]);
 
 const iso = (at: number | null) => (at === null ? null : new Date(at).toISOString());

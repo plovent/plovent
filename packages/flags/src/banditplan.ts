@@ -14,6 +14,7 @@ import {
 	openingWeights,
 } from "./bandit.ts";
 import { resolvedMetrics } from "./experimentquestions.ts";
+import { openedOptimizer, optimizerOf } from "./optimizer.ts";
 import {
 	baselineKeyOf,
 	type ExperimentContext,
@@ -147,15 +148,42 @@ export function withBandit(
 			}
 			const doc = banditDocOf(sent, keys, control, experiment.bandit);
 			if ("attr" in doc) return refused(doc.attr, doc.detail);
+			// An optimizer replaces its arms with proposed slot variants (E2): a slot experiment's alone.
+			const asked = (sent as { optimizer?: unknown }).optimizer;
+			if (asked === null) delete doc.doc.optimizer;
+			else if (asked !== undefined) {
+				if (experiment.type !== "slot") {
+					return refused(
+						"bandit.optimizer",
+						"An optimizer's new arms are proposed slot variants: a slot experiment's alone.",
+					);
+				}
+				const optimizer = optimizerOf(asked, keys, control, doc.doc.optimizer);
+				if ("attr" in optimizer) return refused(optimizer.attr, optimizer.detail);
+				doc.doc.optimizer = optimizer.doc;
+			}
 			experiment.bandit = doc.doc;
 		}
 	}
 	const bandit = experiment.bandit;
 	if (!bandit) return { plan };
+	if (bandit.optimizer && !(current && isLaunched(current))) {
+		// A draft's variants, however they changed, held to its arms' most, and as it launches.
+		const again = optimizerOf({}, keys, control, bandit.optimizer);
+		if ("attr" in again) return refused(again.attr, again.detail);
+	}
 	const launching = !(current && isLaunched(current)) && isLaunched(experiment);
 	if (current && isLaunched(current) && !isLaunched(experiment)) {
-		// A reset: a draft again, its versions of the run gone.
-		experiment.bandit = { ...bandit, versions: [], next_at: null, last: null };
+		// A reset: a draft again, its versions of the run gone, an optimizer's arms with them.
+		experiment.bandit = {
+			...bandit,
+			versions: [],
+			next_at: null,
+			last: null,
+			...(bandit.optimizer
+				? { optimizer: { ...bandit.optimizer, arms: [], last_added_at: null } }
+				: {}),
+		};
 		return { plan };
 	}
 	if (experiment.end_date !== null) {
@@ -187,6 +215,18 @@ export function withBandit(
 		versions: [{ version: 1, from: null, at: ctx.now, weights, reason: "opening" }],
 		next_at: ctx.now + 3_600_000,
 		last: null,
+		...(checked.doc.optimizer
+			? {
+					optimizer: openedOptimizer(
+						checked.doc.optimizer,
+						keys,
+						control,
+						weights,
+						experiment.excluded_variants ?? [],
+						ctx.now,
+					),
+				}
+			: {}),
 	};
 	experiment.bandit = opened;
 	if (experiment.snapshot) {

@@ -184,7 +184,7 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `GET`, `POST /v0/surveys/{id}/archived_responses`; `POST /v0/surveys/{id}/archived_responses/remove` | `survey:read`; `survey:write` to change | Responses archived, which stats and lists leave out where asked **[built]** |
 | Early access | `GET`, `POST /v0/early_access_features`; `GET`, `PATCH`, `DELETE /v0/early_access_features/{id}` | `early_access_feature:read`; `early_access_feature:write` to change | PostHog's early access features, each gating a flag that whoever opted in gets first (§5.20); a limited credential's widening of whom it reaches held to the agent policy (§5.45) **[built]** |
 | Web experiments | `GET`, `POST /v0/web_experiments`; `GET`, `PATCH`, `DELETE /v0/web_experiments/{id}`; `POST /v0/web_experiments/{id}/launch`, `/end` | `experiment:read`; `experiment:write` to change | PostHog's web experiments: variants of changes posthog-js makes to the page, split by a flag of their own (§5.21); a limited credential's held to the agent policy as an experiment's (§5.45) **[built]** |
-| Experiments | `GET`, `POST /v0/experiments`; `GET`, `PATCH /v0/experiments/{id}`; `POST …/{id}/launch`, `/end`, `/ship_variant`, `/pause`, `/resume`, `/rollout`, `/reset`, `/archive`, `/unarchive`, `/duplicate`, `/exposure_cohort` | `experiment:read`; `experiment:write` to change; `feature_flag:write` too to archive with its flag off, `cohort:write` for its cohort | PostHog's experiments as objects: the experiment rule of a flag it reads, its metrics, its settings and its lifecycle (§5.39) **[built]** |
+| Experiments | `GET`, `POST /v0/experiments`; `GET`, `PATCH /v0/experiments/{id}`; `POST …/{id}/launch`, `/end`, `/ship_variant`, `/pause`, `/resume`, `/rollout`, `/reset`, `/archive`, `/unarchive`, `/duplicate`, `/exposure_cohort`, `/add_arm` (§5.59's optimizer) | `experiment:read`; `experiment:write` to change; `feature_flag:write` too to archive with its flag off, `cohort:write` for its cohort | PostHog's experiments as objects: the experiment rule of a flag it reads, its metrics, its settings and its lifecycle (§5.39) **[built]** |
 | | `GET /v0/experiments/{id}/results`, `/timeseries`; `POST …/timeseries/backfill` | `experiment:read` and `query:read`; `experiment:write` to backfill | Its metrics' results now, and day by day **[built]** |
 | | `GET /v0/experiments/{id}/replays`, `/heatmap` | `experiment:read`, and `session_recording:read` or `heatmap:read` | A variant's recordings and heatmap, as its results read who is in it (§5.18) **[built]** |
 | | `POST /v0/experiments/estimate`, `/v0/experiments/{id}/estimate` | `experiment:read`, and `query:read` where it reads events | How long it needs, and whether it can conclude (§5.39) **[built]** |
@@ -15598,6 +15598,111 @@ ratio or a retention is no bandit's metric. A saved experiment's daily
 points are its sums pooled, not by version. Adapting for identified
 people needs their version kept on their side, not built.
 
+#### The optimizer: arms replaced as it runs **[built]**
+
+The internal plan's E2. A slot experiment's bandit that keeps
+testing: `bandit.optimizer` (`{}`, or `{max_arms}`, 3 to 6 arms live at
+once, the control among them, 6 unless sent; a draft's only, null for a
+plain bandit), refused on any other type, as its new arms are proposed slot
+variants (§5.52). Pure in `@plovent/flags`' `optimizer.ts`; its updates are
+the bandit's, in the same Workflow step.
+
+- **Epochs.** Its run is the bandit's sequence of weights versions, and an
+  arm added, dropped or graduated opens one as a reweighting does
+  (`reason` `added`, `dropped`, `graduated`, naming the arm). Each arm is
+  read only against the fixed control over its own lifetime, the versions
+  both had someone in, never against an arm that is gone: each answer's
+  `bandit.arms[].vs_control` is that read (both means, the variance of
+  their difference, its strata) with the always-valid sequential test's
+  `p_value`, `interval` and `status` (`above`, `below`, `pending`), valid
+  whenever it is read, an arm dropped on its data among them. Thompson
+  draws each arm at the control's whole-run mean plus its lifetime
+  difference, so a late arm is drawn against the same baseline as one that
+  ran from the start.
+- **Drop rule.** Past its protection — 5 days in the split *and* 200
+  matured units — an arm whose chance of beating the control (its lifetime
+  difference read as Normal) is under 5%, or whose chance of being the best
+  live arm is under 1%, three updates in a row is dropped: cut as the
+  guardrails cut (§5.45, `cut_variants` with the optimizer's reason, its
+  people shown the control from then, its windows ended there for the
+  analysis), its weight none from that version, recorded as the bandit's
+  change. An update that reads it otherwise clears its strikes; strikes do
+  not count while it is paused; the last live arm is never dropped. Burn-in
+  is the run's opening alone: its opening arms and the control; an arm
+  added later is protected, never a reason to hold the split.
+- **A new arm.** The optimizer never makes one; it says it has room
+  (`bandit.optimizer.room`: how many, from when, or why it is full, and a
+  `next` saying what to do). An agent proposes a slot variant
+  (`POST /v0/slots/{key}/proposals`, `propose_variant`): into a running or
+  paused optimizer it is kept as a **candidate**, in its rule at no one's
+  share in every version (so its gates can render it), never under a live
+  or dropped arm's key, at most 3 waiting. `POST /v0/experiments/{id}/add_arm
+  {variant_key}` (`update_experiment` `add_arm`, `dry_run` too) adds it: its
+  checks judged as a ship judges a variant served more (failed, by no one;
+  unchecked, pending, stale or unrendered, not by a limited credential),
+  then a version with it at max(2%, 1/K of the test share), K the live
+  test arms with it, the others shrunk alike, none under 2%. Its entry
+  share is its floor while protected. Its prior is 20 observations at the
+  control's own rate (neutral; a conversion's Beta(1, 1) replaced by them,
+  whose half a success would centre it above a rate under a half), and
+  triage's (§5.57, at most 10, taken as it enters) summed in: the centre
+  moves by at most a third of triage's predicted lift.
+- **Caps.** At most `max_arms` live; one arm added a week; 20 variants in
+  its rule over the run (live, waiting and dropped), an experiment's most,
+  after which it says to ship its best arm or end it and start another.
+- **Who may add.** Decided: adding a checked arm is within an agent's
+  limits only where the project turns `generated_variants_need_approval`
+  off; otherwise each new arm is asked of a person (`agent_generated_review`,
+  B6's `generatedLaunch`), a change request carrying the slot's checks,
+  screenshots and rationale. No rung of the ladder: the optimizer sets its
+  share, not the agent. The guardrails' holds and the owner policy apply as
+  to any change of the experiment.
+- **Graduation and its confirmation.** Decided: an always-valid read on
+  post-graduation data, not a fresh A/B. The leader graduates once, past its
+  protection and the run's first week, its chance of being the best and of
+  beating the control each 95% or more: a version opens with it
+  (`graduated`), and its `confirmation` in the answer is its comparison
+  with the control over the versions from that one on — people split after
+  it was chosen, so no winner's curse — by the always-valid sequential test
+  at 5% whatever the experiment's settings, read at every update
+  (`above`, `below` or `pending`). Ship it (B8's graduation) once it says
+  `above`; once a graduated arm drops, another may graduate.
+- **Total value.** Where the project runs a global holdout (§5.55), total
+  value is its lift alone (`GET /v0/global_holdout/lift`): the answer's
+  `bandit.total` says so (`source: "global_holdout"`) and reads nothing of
+  its own. Otherwise `bandit.total` is the arms together against the fixed
+  control by version (`source: "fixed_control"`), said as such: what the
+  adaptive part of the split was worth against never changing, not what the
+  slot's changes were worth against no experiment.
+- **Its state** (`bandit.optimizer` on the experiment): each arm's `state`
+  (`candidate`, `live`, `cut` by its guardrails, `dropped`), when and with
+  which version it entered, its last update's `units`, `p_control` and
+  `p_best`, `protected_until` (and 200 units), `strikes` and `drop_in`
+  (losing updates left), when and why it dropped, when it graduated; `room`
+  and `next`. Its `last` step names each live arm's `p_control` too.
+
+**Simulated** (`optimizer-simulation.test.ts`, seeded, daily updates, an
+agent adding the next queued arm whenever there is room, a base rate with a
+weekend lift drifting a fifth over the run): (a) over 24 runs in which 82
+arms were added and 82 dropped, none of 87 arms as good as the control was
+rejected by the always-valid lifetime read; the fixed test rejected 12, 2
+of them `better` (within α/2) and 10 `worse` — arms the drop rule stopped
+at their worst read, which is why `vs_control` is read always-valid; (b)
+over 6 runs, 18 of 18 arms 25% worse were dropped, a median 7 days after
+entering (the least possible: 5 days' protection and three updates), 17 at
+most, and 16 of 17 arms 25% better kept, the one dropped losing its chance
+of being the best to two arms as good; (c) over 80 runs with a 5% global
+holdout, the holdout's read of total value (everyone let in against
+everyone held) erred by −0.17 of its standard error on average (2/√80 is
+0.22) and its 95% interval covered the split's true worth 76 times.
+
+**Open.** Its run stops adapting at the bandit's 720 versions, a month of
+hourly updates (daily, about two years). A restored dropped arm is served
+to its earlier people again, the optimizer not taking it back: propose it
+again. An `add_arm` change request carries every test variant's checks,
+not the new arm's alone. A reset keeps its candidates and dropped arms as
+the draft's variants.
+
 ### 5.60 Exposure forwarding: a site's other tools told each variant **[built]**
 
 The internal plan's F8. A site that reads its analytics in other
@@ -17972,7 +18077,7 @@ the extension.
 | `create_flag` | `POST /v0/flags`: a boolean flag, one rule for everyone at `rollout_percentage`, 0 unless said | `feature_flag:write` |
 | `update_flag` | `POST /v0/flags/{key}/rollout`, `/enable`, `/disable` by `action` `rollout`, `enable`, `disable` (were `set_flag_rollout`, `enable_flag`, `disable_flag`) | `feature_flag:write` |
 | `create_experiment` | `POST /v0/experiments` | `experiment:write` |
-| `update_experiment` | `POST /v0/experiments/{id}/launch`, `/pause`, `/resume`, `/rollout`, `/end`, `/ship_variant` by `action` `launch`, `pause`, `resume`, `rollout`, `end`, `ship` (were `launch_experiment`, `pause_experiment`, `resume_experiment`, `set_experiment_rollout`, `end_experiment`, `ship_variant`) | `experiment:write` |
+| `update_experiment` | `POST /v0/experiments/{id}/launch`, `/pause`, `/resume`, `/rollout`, `/end`, `/ship_variant`, `/add_arm` by `action` `launch`, `pause`, `resume`, `rollout`, `end`, `ship`, `add_arm` (were `launch_experiment`, `pause_experiment`, `resume_experiment`, `set_experiment_rollout`, `end_experiment`, `ship_variant`) | `experiment:write` |
 | `guardrails` | `GET /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:read` or `experiment:read` |
 | `set_guardrails` | `POST /v0/flags/{key}/guardrails`, `/v0/experiments/{id}/guardrails` | `feature_flag:write` or `experiment:write` |
 | `set_budget` | `PATCH /v0/project/budget`: lowered at once; a limited credential's raise a change request | `budget:write` |

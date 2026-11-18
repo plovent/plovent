@@ -1237,6 +1237,19 @@ export function experimentGuard(w: WritesAsked): ExperimentGuard {
 					});
 				}
 			}
+			// An optimizer's new arm (§5.59's optimizer, E2): a generated variant served at a share the
+			// optimizer sets, not the agent, so no rung of the ladder; within its limits only where the
+			// project lets generated variants go live unasked, else each one a person's to approve.
+			if (change.action === "add_arm") {
+				held.add(await guardrailGate(w, "Experiment", String(id), thing));
+				held.add(
+					generatedLaunch(settings, {
+						limited: true,
+						generated: true,
+						thing: `the arm ${change.variant_key} of ${thing}`,
+					}),
+				);
+			}
 			if (change.action === "launch" || change.action === "resume") {
 				const flag = found.flag;
 				const rule = ruleOf(found.experiment, flag ?? undefined);

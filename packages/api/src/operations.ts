@@ -1155,6 +1155,12 @@ export const OPERATIONS = [
 		needs: "experiment:write",
 	},
 	{
+		id: "addExperimentArm",
+		method: "POST",
+		path: "/v0/experiments/{id}/add_arm",
+		needs: "experiment:write",
+	},
+	{
 		id: "setExperimentRollout",
 		method: "POST",
 		path: "/v0/experiments/{id}/rollout",

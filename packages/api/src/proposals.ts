@@ -49,7 +49,12 @@ import { ApiError, conflict, invalid, json, notFound } from "./errors.ts";
 import { problemOf } from "./issues.ts";
 import { citesCheck } from "./opportunities.ts";
 import { SlotProposalRequest } from "./proposalschema.ts";
-import { createExperiment, type ExperimentsAsked, updateExperiment } from "./savedexperiments.ts";
+import {
+	createExperiment,
+	type ExperimentsAsked,
+	proposeCandidate,
+	updateExperiment,
+} from "./savedexperiments.ts";
 import {
 	inlineGates,
 	pageRefusal,
@@ -59,7 +64,7 @@ import {
 } from "./slotgates.ts";
 import { checksHashOf, checksJson } from "./slotlaunch.ts";
 import { type SlotRenders, settleRender } from "./slotrenders.ts";
-import { deployedCatalogue, problemsError, slotOfExperiment } from "./slots.ts";
+import { deployedCatalogue, problemsError, slotOfExperiment, slotVariants } from "./slots.ts";
 
 type Json = Record<string, unknown>;
 
@@ -165,6 +170,40 @@ async function writeDraft(
 	id: string,
 ): Promise<{ variant: string; write: () => Promise<Json> }> {
 	const current = await slotExperimentOf(a.store, slot);
+	const optimizer = current?.read.experiment.bandit?.optimizer;
+	if (current && optimizer && (current.status === "running" || current.status === "paused")) {
+		// A running optimizer takes it as a candidate (§5.59's optimizer): no one's share until it is
+		// added (`add_arm`), never a key a live or dropped arm had.
+		const { experiment, flag } = current.read;
+		const rule = ruleOf(experiment, flag ?? undefined);
+		const taken = (rule?.variants ?? []).map((one) => one.key);
+		const variant = body.variant ?? nextKey(taken);
+		return {
+			variant,
+			write: async () => {
+				const [made] =
+					(await slotVariants(
+						a.store,
+						slot,
+						[
+							{
+								key: variant,
+								props: body.props,
+								...(body.assets ? { assets: body.assets } : {}),
+								checks: id,
+							},
+						],
+						true,
+					)) ?? [];
+				return proposeCandidate(
+					{ ...a, id: String(experiment.id) },
+					variant,
+					(made?.value ?? {}) as Json,
+					experiment.version,
+				);
+			},
+		};
+	}
 	if (current && current.status !== "draft") {
 		throw conflict(
 			`The slot \`${slot}\` has an experiment ${current.status} (${current.read.experiment.id}, \`${current.read.experiment.name}\`): a proposal adds to a draft. End it first, or propose once it has ended.`,
@@ -367,19 +406,26 @@ export async function proposeVariant(asked: ProposeAsked): Promise<Response> {
 			value: valueOf(read.flag, read.experiment, variant),
 			checks: checksJson(answered),
 			preview_url: preview,
-			next: nextOf(answered, entry.key),
+			next: nextOf(
+				answered,
+				entry.key,
+				read.experiment.bandit?.optimizer !== undefined && read.experiment.start_date !== null,
+			),
 		},
 		answered.status === "pending" ? 202 : 201,
 	);
 }
 
 /** What the proposer does next, by where its checks stand. */
-function nextOf(record: SlotChecksRecord, slot: string): string {
+function nextOf(record: SlotChecksRecord, slot: string, candidate: boolean): string {
 	if (record.status === "fail") {
 		return "A check failed: change the props and propose again under the same `variant` to replace it. A variant whose checks failed is never launched.";
 	}
 	if (record.status === "pending") {
 		return `Its page is being rendered against the control, a minute or so: read \`GET /v0/slots/${slot}\` (MCP: \`slots\` with \`key\`) every 15 s or so until this variant's \`checks.status\` is no longer \`pending\`, then read its checks. A limited credential's launch waits until they are final.`;
+	}
+	if (candidate) {
+		return "A candidate of the running optimizer, shown to no one: add it (`POST /v0/experiments/{id}/add_arm`, MCP `update_experiment` `add_arm`) once its checks pass and the optimizer has room. A limited credential's add waits for a person where the project says, as a change request carrying these checks.";
 	}
 	return "Launch the draft (`POST /v0/experiments/{id}/launch`) once its variants are ready: a limited credential's launch of generated variants waits for a person where the project says, as a change request carrying these checks.";
 }

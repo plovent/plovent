@@ -23,7 +23,20 @@
  * PostHog's words. `experimentdesk.ts` keeps them and writes the flags.
  */
 
-import { type BanditDoc, type BanditScheduleOf, type BanditStep, versionOf } from "./bandit.ts";
+import {
+	type ArmPrior,
+	type BanditDoc,
+	type BanditScheduleOf,
+	type BanditStep,
+	versionOf,
+} from "./bandit.ts";
+import {
+	type ArmStat,
+	candidateProblem,
+	plannedAdd,
+	withCandidate,
+	withStats,
+} from "./optimizer.ts";
 import type { ConfigProblem } from "./config.ts";
 import {
 	isRouterRule,
@@ -1522,11 +1535,29 @@ export type Lifecycle =
 	| {
 			action: "bandit_version";
 			weights: number[];
-			reason: "update" | "retired";
+			reason: "update" | "retired" | "dropped" | "graduated";
 			p_best?: number[];
 			step: BanditStep;
 			next_at: number | null;
-	  };
+			/** An optimizer's (E2): the arms its drop rule retires, each cut as the guardrails cut. */
+			drops?: Array<{ key: string; reason: string }>;
+			/** An optimizer's: the arm whose confirmatory read starts with this version. */
+			graduate?: string;
+			/** An optimizer's: what the update read of each live arm, by key. */
+			stats?: Record<string, ArmStat>;
+	  }
+	/**
+	 * Plovent's (§5.59's optimizer): a slot variant proposed into a running
+	 * optimizer, kept as a candidate, in its rule at no one's share in every
+	 * version, so its gates can render it; its value written again where its
+	 * key waits already.
+	 */
+	| { action: "optimizer_candidate"; variant_key: string; value: FlagValue }
+	/**
+	 * Plovent's: a candidate enters an optimizer's split, a version written
+	 * with its entry share; its triage prior, where D2 gave one.
+	 */
+	| { action: "add_arm"; variant_key: string; prior?: ArmPrior };
 
 /**
  * Why a ship of a variant its guardrails cut, and no person restored, is not
@@ -1758,6 +1789,11 @@ export function planLifecycle(
 			if (change.weights.length !== rule.variants.length || total !== 10_000) {
 				return refusal("weights", "A version gives each of its rule's variants a share, to 100.");
 			}
+			const keys = rule.variants.map((variant) => variant.key);
+			const control = baselineKeyOf(current.baseline, keys);
+			const drops = (change.drops ?? []).filter(
+				(one) => keys.includes(one.key) && one.key !== control,
+			);
 			const version = versionOf(
 				bandit,
 				{
@@ -1767,12 +1803,41 @@ export function planLifecycle(
 				},
 				ctx.now,
 			);
+			if (drops.length > 0) version.dropped = drops.map((one) => one.key);
+			if (change.graduate) version.graduated = change.graduate;
 			experiment.bandit = {
 				...bandit,
 				versions: [...bandit.versions, version],
 				last: change.step,
 				next_at: change.next_at,
+				...(bandit.optimizer
+					? {
+							optimizer: withStats(
+								bandit.optimizer,
+								change.stats ?? {},
+								drops,
+								change.graduate ? { key: change.graduate, version: version.version } : null,
+								ctx.now,
+							),
+						}
+					: {}),
 			};
+			// A dropped arm is cut as the guardrails cut one: its people see the control from now,
+			// its windows ended here for the analysis (§5.45).
+			const already = cutVariantsOf(current);
+			const cutting = drops.filter((one) => !already.includes(one.key));
+			if (cutting.length > 0) {
+				experiment.cut_variants = [
+					...(current.cut_variants ?? []),
+					...cutting.map((one) => ({
+						key: one.key,
+						at: ctx.now,
+						reason: one.reason.slice(0, 500),
+						restored_at: null,
+						restored_by: null,
+					})),
+				];
+			}
 			const filters = withRule(flag, rule, (one) => ({
 				...one,
 				variants: one.variants.map((variant, i) => ({
@@ -1780,6 +1845,83 @@ export function planLifecycle(
 					weight: change.weights[i] as number,
 				})),
 			}));
+			return plan([{ op: "update", id: flag.id, fields: { filters } }]);
+		}
+		case "optimizer_candidate": {
+			const optimizer = experiment.bandit?.optimizer;
+			if (!optimizer || !experiment.bandit) {
+				return refusal("bandit", "This experiment is no optimizer: a proposal adds to a draft.");
+			}
+			if (!isLaunched(current) || isStopped(current)) {
+				return refusal("status", "Only a running or paused optimizer takes a candidate.");
+			}
+			if (!flag) return refusal("feature_flag_key", SAID.noLinkedFlag);
+			if (!rule) return ruleGone(current, flag);
+			const keys = rule.variants.map((variant) => variant.key);
+			const control = baselineKeyOf(current.baseline, keys);
+			const retired = [...cutVariantsOf(current), ...(current.excluded_variants ?? [])];
+			const problem = candidateProblem(
+				optimizer,
+				keys,
+				control,
+				change.variant_key,
+				retired,
+				ctx.now,
+			);
+			if (problem) return refusal("variant", problem);
+			experiment.bandit = {
+				...experiment.bandit,
+				optimizer: withCandidate(optimizer, change.variant_key, ctx.now),
+			};
+			// In its rule at no one's share: every version gives it none until it is added.
+			const filters = withRule(flag, rule, (one) => ({
+				...one,
+				variants: keys.includes(change.variant_key)
+					? one.variants.map((variant) =>
+							variant.key === change.variant_key ? { ...variant, value: change.value } : variant,
+						)
+					: [...one.variants, { key: change.variant_key, weight: 0, value: change.value }],
+			}));
+			// Its snapshot's variants are those its results and checks read: the candidate among them.
+			const after = findRule(filters, rule);
+			if (after) experiment.snapshot = snapshotOf(after, { ...flag, filters });
+			return plan([{ op: "update", id: flag.id, fields: { filters } }]);
+		}
+		case "add_arm": {
+			const bandit = experiment.bandit;
+			if (!bandit?.optimizer) return refusal("bandit", "This experiment is no optimizer.");
+			if (!isRunning(current)) return refusal("status", "Only a running optimizer adds an arm.");
+			if (!flag) return refusal("feature_flag_key", SAID.noLinkedFlag);
+			if (!rule) return ruleGone(current, flag);
+			if (rule.paused) return refusal("status", "Its rule is paused: resume it first.");
+			const keys = rule.variants.map((variant) => variant.key);
+			const control = baselineKeyOf(current.baseline, keys);
+			const retired = [...cutVariantsOf(current), ...(current.excluded_variants ?? [])];
+			const added = plannedAdd(bandit, keys, control, change.variant_key, retired, ctx.now);
+			if ("problem" in added) return refusal("variant_key", added.problem);
+			const version = versionOf(bandit, { weights: added.weights, reason: "added" }, ctx.now);
+			version.added = change.variant_key;
+			experiment.bandit = {
+				...bandit,
+				versions: [...bandit.versions, version],
+				optimizer: added.optimizer,
+				// Triage's prior (D2), where it gave one: summed with the new arm's neutral 20.
+				priors: change.prior
+					? [
+							...bandit.priors.filter((one) => one.key !== change.variant_key),
+							{ ...change.prior, key: change.variant_key },
+						]
+					: bandit.priors,
+			};
+			const filters = withRule(flag, rule, (one) => ({
+				...one,
+				variants: one.variants.map((variant, i) => ({
+					...variant,
+					weight: added.weights[i] as number,
+				})),
+			}));
+			const after = findRule(filters, rule);
+			if (after) experiment.snapshot = snapshotOf(after, { ...flag, filters });
 			return plan([{ op: "update", id: flag.id, fields: { filters } }]);
 		}
 	}
@@ -2488,6 +2630,8 @@ function routerLifecycle(
 			);
 		case "cut_variants":
 		case "bandit_version":
+		case "optimizer_candidate":
+		case "add_arm":
 			return refusal("status", "A router's variants are its routes': change a route instead.");
 		default:
 			return null;

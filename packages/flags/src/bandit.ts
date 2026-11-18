@@ -35,6 +35,7 @@
  */
 
 import { BANDIT_WINNER_DAYS, epochIndexOf, madeAtOf } from "@plovent/query";
+import type { OptimizerDoc } from "./optimizer.ts";
 import { priorFromTriage } from "./varianttriage.ts";
 
 /** A bandit's settings and limits, as decided for E1. */
@@ -99,9 +100,20 @@ export interface BanditVersion {
 	at: number;
 	/** Each variant's share, in the rule's order, to 100. */
 	weights: number[];
-	reason: "opening" | "update" | "retired";
+	/**
+	 * Why it was written: an optimizer's (`optimizer.ts`) also `added` (an
+	 * arm entered), `dropped` (an arm retired by its drop rule) and
+	 * `graduated` (an arm's confirmatory read starts with it).
+	 */
+	reason: "opening" | "update" | "retired" | "added" | "dropped" | "graduated";
 	/** Each variant's chance of being the best test variant, where an update drew it. */
 	p_best?: number[];
+	/** An optimizer's: the arm that entered with it. */
+	added?: string;
+	/** An optimizer's: the arms its drop rule retired with it. */
+	dropped?: string[];
+	/** An optimizer's: the arm whose confirmatory read starts with it, its people the first of it. */
+	graduated?: string;
 }
 
 /** What an update came to. */
@@ -111,7 +123,14 @@ export interface BanditStep {
 	detail: string;
 	/** Matured units the update read, every arm. */
 	units?: number;
-	arms?: Array<{ key: string; units: number; mean: number | null; p_best: number | null }>;
+	arms?: Array<{
+		key: string;
+		units: number;
+		mean: number | null;
+		p_best: number | null;
+		/** An optimizer's: its chance of beating the control over its own lifetime. */
+		p_control?: number | null;
+	}>;
 }
 
 /** A bandit as an experiment keeps it. */
@@ -128,6 +147,11 @@ export interface BanditDoc {
 	/** When the next update is due; null while it does not run. */
 	next_at: number | null;
 	last: BanditStep | null;
+	/**
+	 * Its arms replaced as it runs (`optimizer.ts`, internal-plan E2): a
+	 * slot experiment's alone. Absent for a plain bandit.
+	 */
+	optimizer?: OptimizerDoc;
 }
 
 /** What evaluation reads of a bandit: its rule's keys, and each version's start and weights. */
@@ -143,6 +167,8 @@ export interface BanditFields {
 	cadence?: BanditCadence;
 	priors?: ArmPrior[];
 	paused?: boolean;
+	/** An optimizer's settings (`optimizer.ts`): `{}` for the defaults, null for none. */
+	optimizer?: { max_arms?: number } | null;
 }
 
 /** The control's share unless set: the even split's, within the bounds. */
@@ -163,7 +189,12 @@ export function banditDocOf(
 	}
 	const given = sent as Record<string, unknown>;
 	for (const key of Object.keys(given)) {
-		if (!["control_share", "attribution_hours", "cadence", "priors", "paused"].includes(key)) {
+		// An optimizer's settings are read by `withBandit` (`optimizer.ts`), which knows the experiment's type.
+		if (
+			!["control_share", "attribution_hours", "cadence", "priors", "paused", "optimizer"].includes(
+				key,
+			)
+		) {
 			return { attr: `bandit.${key}`, detail: "Not a bandit's setting." };
 		}
 	}
@@ -244,6 +275,7 @@ export function banditDocOf(
 			versions: current?.versions ?? [],
 			next_at: current?.next_at ?? null,
 			last: current?.last ?? null,
+			...(current?.optimizer ? { optimizer: current.optimizer } : {}),
 		},
 	};
 }
@@ -303,6 +335,8 @@ export function epochsOf(doc: Pick<BanditDoc, "versions">, keys: readonly string
 	return doc.versions.map((one) => ({
 		from: one.from === null ? null : new Date(one.from).toISOString(),
 		weights: keys.map((_, i) => one.weights[i] ?? 0),
+		// An optimizer's arm graduated with it: its confirmatory read starts here (E2).
+		...(one.graduated ? { graduated: [one.graduated] } : {}),
 	}));
 }
 
@@ -388,6 +422,14 @@ export function posteriorOf(
 	binary: boolean,
 	baseline: number,
 	prior?: ArmPrior,
+	/**
+	 * Pseudo-observations at the control's own rate or mean, beside triage's:
+	 * an optimizer's new arm's 20 (`OPTIMIZER.prior_n`), neutral, so a
+	 * newcomer with little data is not drawn as a likely winner for its width.
+	 * A conversion's Beta(1, 1) is replaced by them, whose half a success would
+	 * centre it above a rate under a half.
+	 */
+	neutral = 0,
 ): Posterior {
 	const given = prior ? { lift: prior.lift, n: prior.n } : null;
 	const mean = reading.mean ?? baseline;
@@ -397,13 +439,23 @@ export function posteriorOf(
 		const worth = variance > 0 ? Math.min(reading.units, (p * (1 - p)) / variance) : reading.units;
 		// Triage's pseudo-counts at the control's rate, as D2 makes them (`priorFromTriage`).
 		const counts = priorFromTriage(given, { rate: baseline }) ?? { alpha: 0, beta: 0 };
+		const c = Math.min(1 - 1e-6, Math.max(1e-6, baseline));
+		const base = neutral > 0 ? 0 : 1;
 		return {
 			kind: "beta",
-			a: 1 + counts.alpha + p * worth,
-			b: 1 + counts.beta + (1 - p) * worth,
+			a: base + neutral * c + counts.alpha + p * worth,
+			b: base + neutral * (1 - c) + counts.beta + (1 - p) * worth,
 		};
 	}
-	const shrunk = priorFromTriage(given, { mean: baseline }) ?? { mean: baseline, n: 0 };
+	const triaged = priorFromTriage(given, { mean: baseline }) ?? { mean: baseline, n: 0 };
+	// The neutral observations and triage's summed: their mean, each worth its count.
+	const shrunk =
+		neutral > 0
+			? {
+					mean: (neutral * baseline + triaged.n * triaged.mean) / (neutral + triaged.n),
+					n: neutral + triaged.n,
+				}
+			: triaged;
 	if (!(reading.units > 1) || !(variance > 0)) {
 		// Nothing read yet: as wide as the prior allows, centred on it.
 		return { kind: "normal", mean: shrunk.mean, sd: Math.max(Math.abs(shrunk.mean), 1) };
@@ -459,14 +511,25 @@ export function capped(
 	targets: readonly number[],
 	previous: readonly number[],
 	total: number,
-	floor: number,
+	/** One floor for every arm, or each its own (an optimizer's protected arm's its entry share). */
+	floor: number | readonly number[],
 ): number[] {
 	const n = targets.length;
 	if (n === 0) return [];
-	const least = Math.min(floor, total / n);
-	const caps = previous.map((one) => Math.max(least, one * BANDIT.growth));
+	const floors = typeof floor === "number" ? targets.map(() => floor) : [...floor];
+	const floorSum = floors.reduce((a, b) => a + b, 0);
+	// Floors that would take more than there is are shrunk alike; one floor, to an even share.
+	const least =
+		typeof floor === "number"
+			? floors.map(() => Math.min(floor, total / n))
+			: floorSum > total
+				? floors.map((one) => (one * total) / floorSum)
+				: floors;
+	const caps = previous.map((one, i) => Math.max(least[i] as number, one * BANDIT.growth));
 	const at = (lambda: number) =>
-		targets.map((target, i) => Math.min(caps[i] as number, Math.max(least, lambda * target)));
+		targets.map((target, i) =>
+			Math.min(caps[i] as number, Math.max(least[i] as number, lambda * target)),
+		);
 	const sum = (values: readonly number[]) => values.reduce((a, b) => a + b, 0);
 	const room = sum(caps);
 	if (room <= total) {
@@ -518,7 +581,8 @@ export interface BanditDecision {
 	step: BanditStep;
 	/** The new version's weights, in the rule's order, where one is written. */
 	weights?: number[];
-	reason?: "update" | "retired";
+	/** An optimizer's (`optimizer.ts`) also `dropped` and `graduated`. */
+	reason?: "update" | "retired" | "dropped" | "graduated";
 	p_best?: number[];
 }
 

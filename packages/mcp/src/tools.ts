@@ -4275,7 +4275,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 	folded({
 		name: "update_experiment",
 		title: "Launch, pause, resume, widen, end or ship an experiment",
-		description: `An experiment's life: \`launch\` a draft (its flag on, enrolling its share; its answer's \`estimate\` sizes its verdict); \`pause\` a running one (its people get the flag's default; never held up for one you may change); \`resume\` at the share it had; \`rollout\` sets the share it enrolls, its split unchanged; \`end\` it with a \`conclusion\`, its flag left as it is, for good; \`ship\` a \`variant_key\` to everyone its rule targets (\`release_to_everyone\`: all) and end it, an agent's only where the project's ceiling is 100%. ${POLICY_BRIEF}`,
+		description: `An experiment's life: \`launch\` a draft (its flag on, enrolling its share; its answer's \`estimate\` sizes its verdict); \`pause\` a running one (its people get the flag's default; never held up for one you may change); \`resume\` at the share it had; \`rollout\` sets the share it enrolls, its split unchanged; \`end\` it with a \`conclusion\`, its flag left as it is, for good; \`ship\` a \`variant_key\` to everyone its rule targets (\`release_to_everyone\`: all) and end it, an agent's only where the project's ceiling is 100%; \`add_arm\` a running optimizer's candidate (a slot variant proposed into it, checks passed). ${POLICY_BRIEF}`,
 		scopes: ["experiment:write"],
 		feature: ["flags", "agent_writes"],
 		writes: true,
@@ -4328,7 +4328,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 			ship: {
 				was: "ship_variant",
 				properties: {
-					variant_key: { type: "string", description: "`ship`'s variant" },
+					variant_key: { type: "string", description: "`ship`'s or `add_arm`'s variant" },
 					release_to_everyone: {
 						type: "boolean",
 						description: "`ship` to everyone, not only those the rule targets",
@@ -4344,6 +4344,12 @@ const FLAG_TOOLS: readonly Tool[] = [
 				required: ["variant_key"],
 				outputSchema: answer("SavedExperiment"),
 				request: (args) => experimentWrite(args, "/ship_variant"),
+			},
+			add_arm: {
+				properties: { ...DRY_RUN },
+				required: ["variant_key"],
+				outputSchema: answer("SavedExperiment"),
+				request: (args) => experimentWrite(args, "/add_arm"),
 			},
 		},
 	}),

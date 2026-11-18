@@ -256,6 +256,21 @@ const WRITTEN = {
 							"Stops it adapting, its split held at its last version; `false` lets it go on. Once launched, the only setting that changes",
 						),
 					),
+					optimizer: v.optional(
+						v.nullable(
+							describe(
+								v.strictObject({
+									max_arms: v.optional(
+										describe(
+											v.number(),
+											"Arms live at once, the control among them: 3 to 6, 6 unless sent",
+										),
+									),
+								}),
+								"A slot experiment's (§5.59's optimizer): it keeps testing — an arm past its protection (5 days and 200 matured units) whose chance of beating the control is under 5%, or of being the best under 1%, three updates running is dropped (cut, its people shown the control); a proposed slot variant whose checks passed is added (`add_arm`) where it has room, one a week. `{}` for the defaults, a draft's only; null for a plain bandit",
+							),
+						),
+					),
 				}),
 				"Plovent's (§5.59): its split adapts as a bandit — batched Thompson sampling over its first primary metric (a mean, or a conversion), the control's share fixed, each test variant floored at 2% and never more than doubled an update — after a burn-in of 100 matured units an arm and a day. Each visitor keeps the version current when their id was made. `{}` for the defaults, a draft's only; null makes it a fixed split again",
 			),
@@ -491,6 +506,20 @@ export const ExperimentEndRequest = v.strictObject({
 	conclusion: v.optional(v.nullable(CONCLUSION)),
 	conclusion_comment: v.optional(v.nullable(text(4000))),
 	expected_version: ExpectedVersion,
+});
+
+export const ExperimentAddArmRequest = v.strictObject({
+	variant_key: describe(
+		name(400),
+		"A candidate: a slot variant proposed into the running optimizer (`POST /v0/slots/{key}/proposals`), its checks passed",
+	),
+	expected_version: ExpectedVersion,
+	dry_run: v.optional(
+		describe(
+			v.boolean(),
+			"Answer the experiment as the arm's entry would leave it, and whether the agent policy allows it, and write nothing",
+		),
+	),
 });
 
 export const ExperimentShipRequest = v.strictObject({
@@ -832,6 +861,7 @@ export const COMPONENTS = {
 	ExperimentVerdict,
 	ExperimentEndRequest,
 	ExperimentShipRequest,
+	ExperimentAddArmRequest,
 	ExperimentArchiveRequest,
 	ExperimentDuplicateRequest,
 	ExperimentBackfillRequest,
@@ -874,6 +904,7 @@ type ExperimentOperation = Extract<
 	| "endExperiment"
 	| "shipExperimentVariant"
 	| "pauseExperiment"
+	| "addExperimentArm"
 	| "resumeExperiment"
 	| "resetExperiment"
 	| "archiveExperiment"
@@ -999,6 +1030,10 @@ export function experimentDocs(h: DocHelpers): Record<ExperimentOperation, Doc> 
 		pauseExperiment: action(
 			"Pause a running experiment: its rule's `paused`, its people given the flag's default",
 			"ExperimentActionRequest",
+		),
+		addExperimentArm: action(
+			"An optimizer's candidate enters its split (§5.59's optimizer): a version written with it at max(2%, 1/K of the test share), the others shrunk alike; its checks judged as a launch judges them, a limited credential's asked of a person where `generated_variants_need_approval` holds",
+			"ExperimentAddArmRequest",
 		),
 		resumeExperiment: action("Resume a paused experiment", "ExperimentActionRequest"),
 		resetExperiment: action(

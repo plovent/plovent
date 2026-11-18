@@ -24,6 +24,7 @@ import {
 	isBinaryMetric,
 } from "./bandit.ts";
 import { banditDue, withBandit } from "./banditplan.ts";
+import { type ArmStat, withStats } from "./optimizer.ts";
 import type { ConfigProblem } from "./config.ts";
 import {
 	baselineKeyOf,
@@ -781,7 +782,13 @@ export interface ExperimentOps {
 	bandit_plan: { call: { id: number; now: number }; answer: BanditPlan | null };
 	/** An update that wrote no version: what it came to, and when the next is due. */
 	bandit_step: {
-		call: { id: number; step: BanditStep; next_at: number | null };
+		call: {
+			id: number;
+			step: BanditStep;
+			next_at: number | null;
+			/** An optimizer's: what the update read of each live arm, its strikes among them. */
+			stats?: Record<string, ArmStat>;
+		};
 		answer: boolean;
 	};
 	/** The bandits whose update is due, each a Workflow instance; and when the next is. */
@@ -1095,7 +1102,7 @@ export class ExperimentDesk {
 			case "bandit_plan":
 				return this.banditPlan(call.id, call.now);
 			case "bandit_step":
-				return this.banditStep(call.id, call.step, call.next_at);
+				return this.banditStep(call.id, call.step, call.next_at, call.stats);
 			case "bandits_due":
 				return this.banditsDue(call.now, call.project);
 		}
@@ -1151,11 +1158,25 @@ export class ExperimentDesk {
 		};
 	}
 
-	private banditStep(id: number, step: BanditStep, next: number | null): boolean {
+	private banditStep(
+		id: number,
+		step: BanditStep,
+		next: number | null,
+		stats?: Record<string, ArmStat>,
+	): boolean {
 		const current = this.live(id);
 		if (!current?.bandit || current.start_date === null || current.end_date !== null) return false;
 		const experiment = structuredClone(current);
-		experiment.bandit = { ...(current.bandit as BanditDoc), last: step, next_at: next };
+		const bandit = current.bandit as BanditDoc;
+		experiment.bandit = {
+			...bandit,
+			last: step,
+			next_at: next,
+			// An optimizer's strikes count whether or not a version is written (E2).
+			...(bandit.optimizer && stats
+				? { optimizer: withStats(bandit.optimizer, stats, [], null, step.at) }
+				: {}),
+		};
 		this.keep(experiment, current);
 		return true;
 	}

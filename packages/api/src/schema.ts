@@ -2261,6 +2261,14 @@ const experimentScope = {
 				v.strictObject({
 					from: v.nullable(Instant),
 					weights: list(v.pipe(v.number(), v.minValue(0), v.maxValue(100)), 2, 20),
+					graduated: v.optional(
+						v.pipe(
+							list(name(400), 1, 20),
+							v.description(
+								"An optimizer's arms graduated with this version: each one's confirmatory read starts here",
+							),
+						),
+					),
 				}),
 				1,
 				1000,
