@@ -324,6 +324,100 @@ for (const [name, open] of stores) {
 			expect(first && "weights_version" in first ? first.weights_version : null).toBe(1);
 		});
 
+		it("writes nothing from a plan the experiment changed under while its question was asked", async () => {
+			const store = open();
+			const id = await madeBandit(store);
+			await store.experiments({ op: "lifecycle", id, change: { action: "launch" }, now: START });
+			const strong = answerWith({
+				control: [5_000, 0.1],
+				a: [5_000, 0.1],
+				b: [5_000, 0.14],
+				c: [5_000, 0.09],
+			});
+			// Burning in, an update writes no version, only what it came to: not where a cut came
+			// while it asked.
+			const early = START + HOUR;
+			await runPoints(
+				steps,
+				store,
+				{
+					...kitOf(strong),
+					ask: async () => {
+						await store.experiments({
+							op: "lifecycle",
+							id,
+							change: { action: "cut_variants", variant_keys: ["c"], reason: "Errors rose." },
+							now: early,
+						});
+						return strong;
+					},
+				},
+				{ project: "p", experimentId: id, day: "", as_of: early, bandit: { at: early } },
+				"i0",
+				() => early,
+			);
+			expect((await store.experiments({ op: "get", id }))?.experiment.bandit?.last).toBeNull();
+			// Reset and launched again while the update's question ran: its plan was the old run's.
+			const relaunch = {
+				...kitOf(strong),
+				ask: async () => {
+					for (const action of ["end", "reset", "launch"] as const) {
+						await store.experiments({ op: "lifecycle", id, change: { action }, now: START + DAY });
+					}
+					return strong;
+				},
+			};
+			const now = START + DAY + HOUR;
+			await runPoints(
+				steps,
+				store,
+				relaunch,
+				{ project: "p", experimentId: id, day: "", as_of: now, bandit: { at: now } },
+				"i1",
+				() => now,
+			);
+			let read = await store.experiments({ op: "get", id });
+			expect(read?.experiment.bandit?.versions.map((one) => one.reason)).toEqual(["opening"]);
+			expect(read?.experiment.bandit?.last).toBeNull();
+			// A guardrail's cut while it ran: refused too, and the next update reads it.
+			const cutting = {
+				...kitOf(strong),
+				ask: async () => {
+					await store.experiments({
+						op: "lifecycle",
+						id,
+						change: { action: "cut_variants", variant_keys: ["b"], reason: "Errors rose." },
+						now: START + 3 * DAY,
+					});
+					return strong;
+				},
+			};
+			const later = START + 3 * DAY + HOUR;
+			await runPoints(
+				steps,
+				store,
+				cutting,
+				{ project: "p", experimentId: id, day: "", as_of: later, bandit: { at: later } },
+				"i2",
+				() => later,
+			);
+			read = await store.experiments({ op: "get", id });
+			expect(read?.experiment.bandit?.versions).toHaveLength(1);
+			const next = later + HOUR;
+			await runPoints(
+				steps,
+				store,
+				kitOf(strong),
+				{ project: "p", experimentId: id, day: "", as_of: next, bandit: { at: next } },
+				"i3",
+				() => next,
+			);
+			read = await store.experiments({ op: "get", id });
+			const last = read?.experiment.bandit?.versions.at(-1);
+			expect(last).toMatchObject({ version: 2 });
+			expect(last?.weights[2]).toBe(0);
+		});
+
 		it("retires a variant its guardrails cut from the next version, the control's share kept", async () => {
 			const store = open();
 			const id = await madeBandit(store);

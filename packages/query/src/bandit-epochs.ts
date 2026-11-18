@@ -8,11 +8,22 @@
  * cookieless visitor's daily hash) is the opening version's for the whole
  * run, as is one made before the run's second version.
  *
+ * Plovent's own client reports the version an exposure was split by
+ * (`$feature_flag_weights_version`), which the results read before the id:
+ * a visitor carried from a cookieless visit is split after their yes by the
+ * version their visit was, whatever their new id says, and an id made ahead
+ * of the clock by the opening one while it is (`@plovent/flags`'
+ * `splitTimeOf`). An exposure that reports none (another SDK's) is read by
+ * its id.
+ *
  * Kept apart from `experiments.ts`, which reads its SQL, so that the
  * evaluator imports it without the queries.
  */
 
 import { type Dialect, literal } from "./dialect.ts";
+
+/** The property an exposure reports its bandit's weights version in: 1 for the opening. */
+export const WEIGHTS_VERSION_PROPERTY = "$feature_flag_weights_version";
 
 /** A UUIDv7 as a regular expression, lower case: RE2's syntax, so SQL reads it as JavaScript does. */
 export const UUID_V7_PATTERN =
@@ -71,4 +82,24 @@ export function epochSql(
 		.map(({ start, i }) => `WHEN ${prefix} >= ${literal(idPrefixOf(start))} THEN ${i}`)
 		.join(" ");
 	return `CASE WHEN ${dialect.regex(`lower(${column})`, literal(UUID_V7_PATTERN))} THEN CASE ${cases} ELSE 0 END ELSE 0 END`;
+}
+
+/**
+ * An exposure's version as its index among `starts`: the one it reported
+ * in `properties` (`WEIGHTS_VERSION_PROPERTY`, numbered from 1 in order, as
+ * a bandit writes them), where that is one of them; else its distinct id's
+ * (`epochSql`). A constant 0 with one version.
+ */
+export function reportedEpochSql(
+	dialect: Dialect,
+	distinctId: string,
+	properties: string,
+	starts: readonly (number | null)[],
+): string {
+	const byId = epochSql(dialect, distinctId, starts);
+	if (byId === "0") return byId;
+	const said = dialect.jsonText(properties, literal(WEIGHTS_VERSION_PROPERTY));
+	// Digits alone are cast, inside their own branch, so no other text is.
+	const index = `CASE WHEN ${dialect.regex(said, literal("^[1-9][0-9]{0,5}$"))} THEN CASE WHEN CAST(${said} AS BIGINT) <= ${starts.length} THEN CAST(${said} AS BIGINT) - 1 END END`;
+	return `coalesce(${index}, ${byId})`;
 }

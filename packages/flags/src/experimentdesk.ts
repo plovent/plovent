@@ -23,7 +23,7 @@ import {
 	banditMetricProblem,
 	isBinaryMetric,
 } from "./bandit.ts";
-import { banditDue, withBandit } from "./banditplan.ts";
+import { banditDue, directedLifecycle, withBandit } from "./banditplan.ts";
 import { CONTEXTUAL, type ContextualStep, type PolicyVersion } from "./contextual.ts";
 import { type ArmStat, withStats } from "./optimizer.ts";
 import type { ConfigProblem } from "./config.ts";
@@ -789,6 +789,8 @@ export interface ExperimentOps {
 			next_at: number | null;
 			/** An optimizer's: what the update read of each live arm, its strikes among them. */
 			stats?: Record<string, ArmStat>;
+			/** The experiment's version its plan read: another, and nothing is written. */
+			revision?: number;
 		};
 		answer: boolean;
 	};
@@ -822,6 +824,12 @@ export interface BanditPlan {
 	retired: string[];
 	doc: BanditDoc;
 	launched_at: number;
+	/**
+	 * The experiment's version as the plan read it: the update writes only
+	 * while it is still that, so an arm added, a pause, a cut or a reset and
+	 * launch while its question ran is never written over from a stale plan.
+	 */
+	revision: number;
 	/** Its rule is paused: nothing is exposed, and no version is written. */
 	paused: boolean;
 	/** What its draws are seeded with: the same update, the same draws. */
@@ -1038,7 +1046,7 @@ export class ExperimentDesk {
 				}
 				return this.write(current, current.created_by, call.now, (ctx) =>
 					withBandit(
-						planLifecycle(current, call.change, ctx),
+						planLifecycle(current, directedLifecycle(call.change, current, ctx), ctx),
 						current,
 						null,
 						ctx,
@@ -1111,7 +1119,7 @@ export class ExperimentDesk {
 			case "bandit_plan":
 				return this.banditPlan(call.id, call.now);
 			case "bandit_step":
-				return this.banditStep(call.id, call.step, call.next_at, call.stats);
+				return this.banditStep(call.id, call.step, call.next_at, call.stats, call.revision);
 			case "bandits_due":
 				return this.banditsDue(call.now, call.project);
 			case "contextual_step":
@@ -1171,6 +1179,7 @@ export class ExperimentDesk {
 			],
 			doc: structuredClone(bandit),
 			launched_at: experiment.start_date,
+			revision: experiment.version,
 			paused: rule.paused,
 			seed: `${experiment.id}:${bandit.versions.length}:${now}`,
 		};
@@ -1181,9 +1190,12 @@ export class ExperimentDesk {
 		step: BanditStep,
 		next: number | null,
 		stats?: Record<string, ArmStat>,
+		revision?: number,
 	): boolean {
 		const current = this.live(id);
 		if (!current?.bandit || current.start_date === null || current.end_date !== null) return false;
+		// Changed since its plan was read: its strikes and its schedule are another run's.
+		if (revision !== undefined && current.version !== revision) return false;
 		const experiment = structuredClone(current);
 		const bandit = current.bandit as BanditDoc;
 		experiment.bandit = {

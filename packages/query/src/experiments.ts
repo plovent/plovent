@@ -138,7 +138,7 @@ import {
 	windowScanOf,
 	copiesOf,
 } from "./common.ts";
-import { epochSql } from "./bandit-epochs.ts";
+import { reportedEpochSql } from "./bandit-epochs.ts";
 import { literal, timestamp } from "./dialect.ts";
 import {
 	CohortJoins,
@@ -972,10 +972,14 @@ function segmentSql(b: Built, reading: Reading): string {
 	return `CASE WHEN ${cookielessSql(b)} THEN 'cookieless' ELSE 'stable' END`;
 }
 
-/** An events row's bandit version, by its distinct id (`epochSql`), its column read. */
+/**
+ * An events row's bandit version: the one its exposure reported, else by its
+ * distinct id (`reportedEpochSql`), its columns read.
+ */
 function epochOf(epochs: readonly BanditEpoch[], b: Built, reading: Reading): string {
 	reading.columns.add("distinct_id");
-	return epochSql(b.dialect, "e.distinct_id", epochStarts(epochs));
+	if (epochs.length > 1) reading.columns.add("properties");
+	return reportedEpochSql(b.dialect, "e.distinct_id", "e.properties", epochStarts(epochs));
 }
 
 /** Columns carried into a select list or a grouping after its first: `, x.c` each. */

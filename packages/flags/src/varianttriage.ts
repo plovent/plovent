@@ -36,6 +36,7 @@
  */
 
 import { cutVariantsOf, ruleOf, type StoredExperiment } from "./experiments.ts";
+import { OPTIMIZER } from "./optimizer.ts";
 import { specHash } from "./slots.ts";
 import type { FlagStore } from "./store.ts";
 import { TRIAGE_PRIOR_MOST, type TriagePrior } from "./triageprior.ts";
@@ -102,7 +103,11 @@ export const TRIAGE_PROMPT =
 /** How long a ranking is kept, and how many. */
 export const TRIAGE_RANKINGS_KEPT_MS = 180 * 86_400_000;
 export const TRIAGE_RANKINGS_KEPT_MOST = 500;
-/** How many predictions are kept: the newest. */
+/**
+ * How many predictions are kept: the newest scored, and apart from them the
+ * newest waiting, so a burst of rankings whose experiments never decide
+ * never pushes out the scored ones the calibration rests on.
+ */
 export const TRIAGE_PREDICTIONS_KEPT_MOST = 5_000;
 
 // ---------------------------------------------------------------------------
@@ -599,7 +604,10 @@ export function triagePrior(
 
 /**
  * What an experiment decided of a variant, by what it recorded: cut by its
- * guardrails, worse, as soon as it is; shipped, better; once ended,
+ * guardrails, worse, as soon as it is; dropped by its optimizer (E2), worse
+ * only where its last read put its chance of beating the control under 5%,
+ * else `void` (one dropped for its chance of being the best alone may still
+ * beat the control, and one never read said nothing); shipped, better; once ended,
  * concluded `lost` worse and `inconclusive` flat, `won` better where it is
  * the one test variant; `stopped_early`, `invalid`, a deleted experiment, a
  * variant changed or gone since it was ranked, or won by another, `void`.
@@ -614,7 +622,11 @@ export function variantOutcome(
 	if (!experiment || experiment.deleted) return "void";
 	const value = rule?.variants.find((one) => one.key === variant)?.value;
 	if (rule && (value === undefined || specHash(value) !== spec)) return "void";
-	if (cutVariantsOf(experiment).includes(variant)) return "worse";
+	if (cutVariantsOf(experiment).includes(variant)) {
+		const arm = experiment.bandit?.optimizer?.arms.find((one) => one.key === variant);
+		if (arm?.state !== "dropped") return "worse";
+		return arm.p_control !== null && arm.p_control < OPTIMIZER.drop_vs_control ? "worse" : "void";
+	}
 	const control = experiment.baseline ?? "control";
 	if (experiment.soak?.variant === variant) return "better";
 	if (experiment.end_date === null && experiment.soak === undefined) return null;
@@ -788,10 +800,13 @@ export function sqlVariantTriage(sql: SqlStorage): (op: TriageOp) => TriageAnswe
 						JSON.stringify(one),
 					);
 				}
-				sql.exec(
-					"DELETE FROM slot_predictions WHERE rowid IN (SELECT rowid FROM slot_predictions ORDER BY at DESC, ranking DESC, variant LIMIT -1 OFFSET ?)",
-					TRIAGE_PREDICTIONS_KEPT_MOST,
-				);
+				for (const scored of [0, 1]) {
+					sql.exec(
+						"DELETE FROM slot_predictions WHERE rowid IN (SELECT rowid FROM slot_predictions WHERE scored = ? ORDER BY at DESC, ranking DESC, variant LIMIT -1 OFFSET ?)",
+						scored,
+						TRIAGE_PREDICTIONS_KEPT_MOST,
+					);
+				}
 				return kept;
 			}
 			case "predictions": {
@@ -806,7 +821,7 @@ export function sqlVariantTriage(sql: SqlStorage): (op: TriageOp) => TriageAnswe
 					.exec<{ doc: string }>(
 						`SELECT doc FROM slot_predictions ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY at DESC, ranking DESC, variant LIMIT ?`,
 						...args,
-						op.limit ?? TRIAGE_PREDICTIONS_KEPT_MOST,
+						op.limit ?? 2 * TRIAGE_PREDICTIONS_KEPT_MOST,
 					)
 					.toArray();
 				return rows.map((row) => JSON.parse(row.doc) as TriagePrediction);
@@ -869,8 +884,13 @@ export function memoryVariantTriage(): (op: TriageOp) => TriageAnswer {
 				if (kept.completed_at !== null) return structuredClone(kept);
 				kept.completed_at = op.at;
 				for (const one of op.predictions) predictions.set(keyOf(one), structuredClone(one));
-				const order = [...predictions.values()].sort(newest);
-				for (const one of order.slice(TRIAGE_PREDICTIONS_KEPT_MOST)) predictions.delete(keyOf(one));
+				for (const scored of [false, true]) {
+					const order = [...predictions.values()]
+						.filter((one) => (one.outcome !== null) === scored)
+						.sort(newest);
+					for (const one of order.slice(TRIAGE_PREDICTIONS_KEPT_MOST))
+						predictions.delete(keyOf(one));
+				}
 				return structuredClone(kept);
 			}
 			case "predictions":
@@ -881,7 +901,7 @@ export function memoryVariantTriage(): (op: TriageOp) => TriageAnswer {
 							(!op.unscored || one.outcome === null),
 					)
 					.sort(newest)
-					.slice(0, op.limit ?? TRIAGE_PREDICTIONS_KEPT_MOST)
+					.slice(0, op.limit ?? 2 * TRIAGE_PREDICTIONS_KEPT_MOST)
 					.map((one) => structuredClone(one));
 			case "score": {
 				for (const one of op.scores) {

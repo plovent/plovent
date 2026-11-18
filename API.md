@@ -15358,7 +15358,9 @@ the order arms enter in and a bandit's prior, is the experiment's.
   likely better first by preference, then can't tell, then likely worse;
   and each result's `prior`, `{lift, n}`: centred 5% above (below) the
   control's rate or mean, worth `n` = 10 × the predictor's reliability
-  pseudo-observations, never more than 10, for a bandit's arm (E1).
+  pseudo-observations, never more than 10, for a bandit's arm (E1); below
+  (above) it where the first primary metric's goal is `decrease`, as a
+  bandit takes it at launch and as an arm enters.
   `priorFromTriage(prediction, {rate})` in `@plovent/flags` gives a Beta's
   `{alpha, beta}` to add to the arm's own, `{mean}` a Normal's `{mean, n}`,
   and `triagePriors(store, experiment, specs, now)` an experiment's
@@ -15367,9 +15369,14 @@ the order arms enter in and a bandit's prior, is the experiment's.
   never blocks a launch: a launch reads nothing of it.
 - **Calibration**: once a ranking's last vote is in, each variant's
   verdict is kept as a prediction (`slot_predictions` in the project's
-  flags object, the newest 5,000; the rankings themselves 180 days, the
-  newest 500), and scored when its experiment decides it, by what the
-  experiment recorded: cut by its guardrails, `worse` at once; shipped,
+  flags object, the newest 5,000 scored and, apart from them, the newest
+  5,000 waiting, so rankings whose experiments never decide never push
+  out the scored ones; the rankings themselves 180 days, the newest 500),
+  and scored when its experiment decides it, by what the experiment
+  recorded: cut by its guardrails, `worse` at once; dropped by its
+  optimizer, `worse` only where its last read put its chance of beating
+  the control under 5%, else `void` (one dropped for its chance of being
+  the best alone may still beat the control); shipped,
   `better`; ended and concluded `lost`, `worse`, `inconclusive`, `flat`,
   `won` `better` where it is the one test variant; `stopped_early`,
   `invalid`, another variant's win, a deleted experiment or a variant
@@ -15552,9 +15559,16 @@ copy of the definitions and the feed has it. An id that says no time — a
 person's own, a cookieless visitor's daily hash, a version 4 UUID — and
 one made before the second version is split by the opening version all
 run, so the bandit adapts for new visitors only; a cookieless visitor is
-sticky for their day, as their id is. A browser whose clock runs ahead can
-move once, onto a version written while its id's time was still to come.
-`/flags` says the version on each split (`weights_version`). Whom the
+sticky for their day, as their id is. One carried from a cookieless visit
+when they say yes (§5.46) is split by the version their visit was, the
+opening one, whatever their new id says, so saying yes moves nothing. An
+id more than the 15 minutes ahead of the clock (a browser's that runs
+fast) says no time while it is: the opening version, moving at most once,
+when its time comes, never onto each version written as the clock
+catches up. `/flags` says the version on each split (`weights_version`),
+and Plovent's client reports it on the exposure
+(`$feature_flag_weights_version`), which the results read before the
+id's time. Whom the
 global holdout holds (§5.55), bots and cookieless visitors an experiment
 holds out get the control, unsplit and uncounted, whatever their version;
 a variant its guardrails cut shows its share of every version the
@@ -15564,7 +15578,12 @@ control (`arm_cut`).
 object's alarm starts, one an hour at most, priced and held to
 `EXPERIMENT_DAILY_BYTES` as points are. It asks the first primary metric
 in the attribution window, `only_matured` (§5.18), by version, and reads
-each arm's mean by version (below) and its variance; then:
+each arm's mean by version (below) and its variance; it writes only while
+the experiment is still at the version its plan read, so an arm added, a
+pause, a cut, or a reset and launch while its question ran is never
+written over from a stale plan (nothing is written then, and the update,
+still due, reads it afresh within the hour); a read that failed keeps the
+cadence it was due by; then:
 
 - **Burn-in**: the opening split until every live variant and the control
   have 100 matured units and the run is a day old.
@@ -15583,9 +15602,10 @@ each arm's mean by version (below) and its variance; then:
   month of hourly ones), after which the split stays.
 
 **Its results** (`experiment` with `bandit_epochs`, which a saved bandit's
-questions carry): each exposed one is in the version their first
-exposure's distinct id was split by (`bandit_epoch`, as SQL compares the
-id's first 13 characters with each version's start, in every engine), and
+questions carry): each exposed one is in the version their first exposure
+reported (`$feature_flag_weights_version`, numbered from 1), else the one
+its distinct id was split by (`bandit_epoch`, as SQL compares the id's
+first 13 characters with each version's start, in every engine), and
 each version is a stratum. A variant is compared with the baseline by its
 means by version, each weighted by the version's share of everyone
 exposed, over the versions both had someone in; its variance pooled within
@@ -15663,7 +15683,10 @@ the bandit's, in the same Workflow step.
   unchecked, pending, stale or unrendered, not by a limited credential),
   then a version with it at max(2%, 1/K of the test share), K the live
   test arms with it, the others shrunk alike, none under 2%. Its entry
-  share is its floor while protected. Its prior is 20 observations at the
+  share is its floor while protected; the arms it launched with burn in
+  together and adapt from there, their entry shares no floor (as floors
+  they would be the whole test share, and hold the split for five days).
+  Its prior is 20 observations at the
   control's own rate (neutral; a conversion's Beta(1, 1) replaced by them,
   whose half a success would centre it above a rate under a half), and
   triage's (§5.57, at most 10, taken as it enters) summed in: the centre

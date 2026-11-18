@@ -1742,6 +1742,40 @@ describe("featureflags", () => {
 			});
 		});
 
+		it("reports a bandit's weights version, which its results read before the id's own time", () => {
+			featureFlags.receivedFeatureFlags({
+				flags: {
+					"test-flag": record("test-flag", "b", {
+						reason: {
+							code: "experiment_split",
+							condition_index: 0,
+							description: "Split by rule 1",
+						},
+						metadata: {
+							id: 23,
+							version: 42,
+							config_version: 2,
+							payload: null,
+							has_experiment: true,
+							rule_type: "experiment",
+							rule_id: "00000000-0000-4000-8000-000000000023",
+							experiment_id: 7,
+							variant_key: "b",
+							weights_version: 3,
+						},
+					}),
+				},
+				errorsWhileComputingFlags: false,
+				requestId: TEST_REQUEST_ID,
+			});
+			featureFlags.getFeatureFlagValue("test-flag");
+			const [, properties] = calls(client).calls[0] as [string, Record<string, unknown>];
+			expect(properties).toMatchObject({
+				$feature_flag_variant: "b",
+				$feature_flag_weights_version: 3,
+			});
+		});
+
 		it("names a holdout's rule, experiment and holdout, and no variant, as the contract's matrix has it", () => {
 			featureFlags.receivedFeatureFlags({
 				flags: {

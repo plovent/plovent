@@ -378,6 +378,47 @@ describe("what an experiment's decision scores", () => {
 		);
 	});
 
+	it("scores an optimizer's drop worse only where it read the arm below the control", () => {
+		const spec = specHash(A);
+		const dropped = (p_control: number | null) =>
+			experiment({
+				cut_variants: [
+					{
+						key: "a",
+						at: 2,
+						reason: "Dropped by its optimizer",
+						restored_at: null,
+						restored_by: null,
+					},
+				],
+				bandit: {
+					optimizer: {
+						max_arms: 6,
+						last_added_at: null,
+						arms: [{ key: "a", state: "dropped", p_control, p_best: 0.004, dropped_at: 2 }],
+					},
+				} as never,
+			});
+		// Its chance of beating the control under 5%: shown worse than it.
+		expect(variantOutcome(dropped(0.01), one, "a", spec)).toBe("worse");
+		// Dropped for its chance of being the best alone, still above the control, or unread: not shown worse.
+		expect(variantOutcome(dropped(0.62), one, "a", spec)).toBe("void");
+		expect(variantOutcome(dropped(0.2), one, "a", spec)).toBe("void");
+		expect(variantOutcome(dropped(null), one, "a", spec)).toBe("void");
+		// A guardrail's cut of an optimizer's live arm stays worse.
+		const guarded = experiment({
+			cut_variants: [{ key: "a", at: 2, reason: "harm", restored_at: null, restored_by: null }],
+			bandit: {
+				optimizer: {
+					max_arms: 6,
+					last_added_at: null,
+					arms: [{ key: "a", state: "live", p_control: 0.7, p_best: 0.5, dropped_at: null }],
+				},
+			} as never,
+		});
+		expect(variantOutcome(guarded, one, "a", spec)).toBe("worse");
+	});
+
 	it("scores nothing it cannot tell: undecided, stopped, invalid, another's win, changed or gone", () => {
 		const spec = specHash(A);
 		expect(variantOutcome(experiment({ end_date: 5 }), one, "a", spec)).toBeNull();

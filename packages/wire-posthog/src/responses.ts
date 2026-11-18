@@ -199,6 +199,12 @@ export interface FeatureFlagRecord {
 		variant_key?: string;
 		holdout_id?: number;
 		/**
+		 * Plovent's (API.md §5.59): a bandit's weights version the person was
+		 * split by, which the exposure reports and the results read as their
+		 * version before their id's time.
+		 */
+		weights_version?: number;
+		/**
 		 * Plovent's (API.md §5.59's contextual): how a bandit's contextual policy
 		 * decided it — its version (0 for the plain split), allocation, logged
 		 * propensity and context's code — which the exposure reports.

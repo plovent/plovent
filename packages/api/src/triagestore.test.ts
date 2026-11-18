@@ -8,6 +8,7 @@ import {
 	MemoryFlagStore,
 	objectFlagStore,
 	plannedTrials,
+	TRIAGE_PREDICTIONS_KEPT_MOST,
 	TRIAGE_RANKINGS_KEPT_MS,
 	type TriagePrediction,
 	type TriageRanking,
@@ -130,6 +131,36 @@ describe.each(stores)("%s", (_name, open) => {
 			experiment_id: 2,
 		})) as TriagePrediction[];
 		expect(scored[0]).toMatchObject({ outcome: "worse", scored_at: 5000 });
+	});
+
+	it("keeps its scored predictions past the cap, letting the oldest waiting ones go first", async () => {
+		const store = open();
+		await store.variantTriage?.({ op: "put", ranking: ranking("rk_old", 1000) });
+		await store.variantTriage?.({
+			op: "complete",
+			id: "rk_old",
+			at: 1000,
+			predictions: [prediction("rk_old", 1000), { ...prediction("rk_old", 1000), variant: "b" }],
+		});
+		await store.variantTriage?.({
+			op: "score",
+			scores: [{ ranking: "rk_old", variant: "a", outcome: "worse", scored_at: 2000 }],
+		});
+		// A cap's worth of newer predictions waiting on experiments that may never decide.
+		await store.variantTriage?.({ op: "put", ranking: ranking("rk_many", 3000) });
+		await store.variantTriage?.({
+			op: "complete",
+			id: "rk_many",
+			at: 3000,
+			predictions: Array.from({ length: TRIAGE_PREDICTIONS_KEPT_MOST }, (_, i) => ({
+				...prediction("rk_many", 3000),
+				variant: `v${i}`,
+			})),
+		});
+		const all = (await store.variantTriage?.({ op: "predictions" })) as TriagePrediction[];
+		// The scored one stays, the calibration's evidence; the old waiting one goes.
+		expect(all.filter((one) => one.ranking === "rk_old").map((one) => one.variant)).toEqual(["a"]);
+		expect(all.filter((one) => one.outcome === null)).toHaveLength(TRIAGE_PREDICTIONS_KEPT_MOST);
 	});
 
 	it("lets a ranking go 180 days after it was made", async () => {

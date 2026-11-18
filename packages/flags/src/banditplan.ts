@@ -23,6 +23,7 @@ import {
 	type ExperimentPlan,
 	type ExperimentRefusal,
 	isLaunched,
+	type Lifecycle,
 	ruleOf,
 	type StoredExperiment,
 } from "./experiments.ts";
@@ -34,6 +35,32 @@ type Planned = { plan: ExperimentPlan } | { refused: ExperimentRefusal };
 const refused = (attr: string, detail: string): Planned => ({
 	refused: { status: 400, problems: [{ code: "invalid", attr, detail }] },
 });
+
+/**
+ * Triage's prior (D2) in its metric's direction: triage's lift is toward
+ * better, a bandit's prior's toward more of its metric (`ArmPrior`), so it
+ * is turned where the first primary metric's goal is to decrease.
+ */
+export function directedPrior<T extends { lift: number }>(
+	prior: T,
+	experiment: Pick<StoredExperiment, "metrics" | "metrics_secondary" | "saved_metrics">,
+	ctx: Pick<ExperimentContext, "savedMetrics">,
+): T {
+	const primary = resolvedMetrics(experiment, ctx.savedMetrics).find(
+		(metric) => metric.role === "primary",
+	);
+	return primary?.goal === "decrease" && prior.lift !== 0 ? { ...prior, lift: -prior.lift } : prior;
+}
+
+/** A lifecycle change with an entering arm's triage prior in its metric's direction (`directedPrior`). */
+export function directedLifecycle(
+	change: Lifecycle,
+	experiment: StoredExperiment,
+	ctx: Pick<ExperimentContext, "savedMetrics">,
+): Lifecycle {
+	if (change.action !== "add_arm" || !change.prior) return change;
+	return { ...change, prior: directedPrior(change.prior, experiment, ctx) };
+}
 
 /** The flag an experiment reads as its plan leaves it: its write's filters over the flag's. */
 function flagAfter(plan: ExperimentPlan, ctx: ExperimentContext): StoredFlag | undefined {
@@ -232,11 +259,12 @@ export function withBandit(
 			"A contextual policy reads its flag's own calls, which log each one's context: not a custom exposure or an activation.",
 		);
 	}
-	// Triage's priors where it gave one and the bandit was given none for that variant (D2).
+	// Triage's priors where it gave one and the bandit was given none for that variant (D2), in
+	// its metric's direction.
 	const triaged = Object.entries(triage ?? {})
 		.filter(([key]) => key !== control && keys.includes(key))
 		.filter(([key]) => !bandit.priors.some((prior) => prior.key === key))
-		.map(([key, prior]) => ({ key, lift: prior.lift, n: prior.n }));
+		.map(([key, prior]) => directedPrior({ key, lift: prior.lift, n: prior.n }, experiment, ctx));
 	const checked = banditDocOf({ priors: [...bandit.priors, ...triaged] }, keys, control, bandit);
 	if ("attr" in checked) return refused(checked.attr, checked.detail);
 	const weights = openingWeights(keys, control, bandit.control_share, [

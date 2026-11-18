@@ -305,6 +305,32 @@ describe("a bandit's split", () => {
 			START + 2 * DAY + HOUR,
 		);
 	});
+
+	it("keeps its cadence through a read that failed, which counted no one", () => {
+		const failed = { at: START + DAY + HOUR, outcome: "failed" as const, detail: "Timed out." };
+		// Hourly before it: due an hour after the last, and again an hour on.
+		const hourly = doc({
+			last: { at: START + DAY, outcome: "unchanged", detail: "", units: 5_000 },
+			next_at: START + DAY + HOUR,
+		});
+		expect(nextUpdateAt(hourly, failed, START, START + DAY + HOUR)).toBe(START + DAY + 2 * HOUR);
+		// Daily before it, daily after.
+		const daily = doc({
+			last: { at: START + DAY, outcome: "unchanged", detail: "", units: 500 },
+			next_at: START + 2 * DAY,
+		});
+		expect(nextUpdateAt(daily, { ...failed, at: START + 2 * DAY }, START, START + 2 * DAY)).toBe(
+			START + 3 * DAY,
+		);
+		// Its first update failing: launch's hour.
+		expect(nextUpdateAt(doc(), { ...failed, at: START + HOUR }, START, START + HOUR)).toBe(
+			START + 2 * HOUR,
+		);
+		// A cadence set is kept as it is.
+		expect(nextUpdateAt({ ...hourly, cadence: "daily" }, failed, START, START + DAY + HOUR)).toBe(
+			START + 2 * DAY + HOUR,
+		);
+	});
 });
 
 describe("Thompson's posteriors", () => {
@@ -518,6 +544,57 @@ describe("a visitor under a bandit", () => {
 			}
 		}
 		expect(heldSeen).toBeGreaterThan(60);
+	});
+
+	it("keeps a cookieless visitor's variant when they say yes: carried, split by their visit's version", async () => {
+		// Split by visit days, so a cookieless visitor is split as anyone; the newest version far
+		// from the opening one, so a visit read against it would move.
+		const evaluate = async (subject: object) =>
+			(
+				await evaluateFlags([FLAG], { personProperties: {}, complete: true, ...subject } as never, {
+					timezone: "UTC",
+					now: START + 3 * DAY,
+					explicitExactMatching: true,
+					bandits: { "9": SCHEDULE },
+					cookielessExperiments: { "9": { mode: "visit_days", control: "control" } },
+				})
+			).flags.get("hero")?.outcome;
+		let moved = 0;
+		for (let i = 0; i < 600; i++) {
+			const daily = `cookieless-day-${i}`;
+			const during = await evaluate({ distinctId: daily, cookieless: true });
+			// After the yes, a new id made now, its hash the visit's.
+			const after = await evaluate({ distinctId: idAt(START + 3 * DAY, i), hashKey: daily });
+			if (during?.reason !== "experiment_split" || after?.reason !== "experiment_split") {
+				throw new Error("a split expected");
+			}
+			if (during.variant_key !== after.variant_key) moved++;
+			// The version their visit was split by, which the exposure reports for the results.
+			expect(after.weights_version).toBe(1);
+		}
+		expect(moved).toBe(0);
+	});
+
+	it("splits an id stamped ahead of the clock by the opening version, until its time comes", async () => {
+		// A visitor whose clock runs two days fast: their id names a time no version has reached.
+		const ahead = idAt(START + 5 * DAY, 7);
+		const now = START + 3 * DAY;
+		expect(versionIndexFor(ahead, SCHEDULE, now)).toBe(0);
+		// Within the lead, the clock's own skew: its time's version, as any.
+		expect(versionIndexFor(idAt(now + BANDIT.lead_ms, 7), SCHEDULE, now)).toBe(2);
+		// Every update after leaves them where they were while their id is ahead.
+		const later: BanditScheduleOf = {
+			...SCHEDULE,
+			versions: [
+				...SCHEDULE.versions,
+				{ version: 4, from: now + HOUR, weights: [25, 71, 2, 2] },
+				{ version: 5, from: now + DAY, weights: [25, 2, 2, 71] },
+			],
+		};
+		expect(versionIndexFor(ahead, later, now + HOUR)).toBe(0);
+		expect(versionIndexFor(ahead, later, now + DAY)).toBe(0);
+		const outcome = await outcomeOf(ahead, later);
+		expect(outcome).toMatchObject({ reason: "experiment_split", weights_version: 1 });
 	});
 
 	it("shows a cut variant's share of an earlier version the control, as any cut", async () => {

@@ -192,6 +192,7 @@ export async function runBanditUpdate(
 				id: experimentId,
 				step: said,
 				next_at: nextUpdateAt(plan.doc, said, plan.launched_at, at),
+				revision: plan.revision,
 			}),
 		);
 	if (plan.paused) {
@@ -235,25 +236,30 @@ export async function runBanditUpdate(
 			}),
 		);
 	};
+	// Each write is refused where the experiment changed since its plan was read (`revision`): an
+	// arm added, a pause, a cut, or a reset and launch while its question ran. Nothing is written
+	// then, nor trained, and the update, still due, reads it afresh within the hour.
 	if (!decision.weights || !decision.reason) {
-		await steps.do("record", QUICK, () =>
+		const kept = await steps.do("record", QUICK, () =>
 			store.experiments({
 				op: "bandit_step",
 				id: experimentId,
 				step: decision.step,
 				next_at: next,
 				...(decision.stats ? { stats: decision.stats } : {}),
+				revision: plan.revision,
 			}),
 		);
-		await train();
+		if (kept) await train();
 		return;
 	}
 	const weights = decision.weights;
 	const reason = decision.reason;
-	await steps.do("record", QUICK, () =>
+	const written = await steps.do("record", QUICK, () =>
 		store.experiments({
 			op: "lifecycle",
 			id: experimentId,
+			if_version: plan.revision,
 			change: {
 				action: "bandit_version",
 				weights,
@@ -269,5 +275,5 @@ export async function runBanditUpdate(
 			note: banditNote(decision.step.detail, experimentId),
 		}),
 	);
-	await train();
+	if (written && "read" in written) await train();
 }

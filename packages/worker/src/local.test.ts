@@ -952,3 +952,76 @@ describe("a bandit's contextual policy, from the local flags feed", () => {
 		expect(Object.keys(allocations).sort()).toEqual(["holdout", "policy", "uniform"]);
 	});
 });
+
+describe("a bandit's carried visitor, from the local flags feed", () => {
+	it("splits them after their yes as their visit was, by its version, as /flags does", async () => {
+		const DAY = 86_400_000;
+		const deployment = crypto.getRandomValues(new Uint8Array(32));
+		const key = await carryKeyFor(deployment, "site");
+		const flag = stored(22, "bandit", {
+			version: 2,
+			return_type: "string",
+			default_value: null,
+			rules: [
+				{
+					id: ruleId(22),
+					rule_type: "experiment",
+					targeting: { properties: [] },
+					experiment_id: 122,
+					paused: false,
+					rollout_percentage: 100,
+					on_rollout_miss: "return_default",
+					assignment_algorithm: "sha1_60_v1",
+					seed: "bandit-seed",
+					variants: [
+						{ key: "control", weight: 20, value: "control" },
+						{ key: "a", weight: 70, value: "a" },
+						{ key: "b", weight: 10, value: "b" },
+					],
+				} as Rule,
+			],
+		});
+		const definitions: Definitions = {
+			...definitionsOf([flag], { "122": { mode: "visit_days", control: "control" } }),
+			bandits: {
+				"122": {
+					keys: ["control", "a", "b"],
+					versions: [
+						{ version: 1, from: null, weights: [20, 40, 40] },
+						{ version: 2, from: NOW - 3 * DAY, weights: [20, 70, 10] },
+					],
+				},
+			},
+		};
+		const feed = feedOf(definitions, encodeCarryKey(key)) as NonNullable<ReturnType<typeof feedOf>>;
+		const idAt = (ms: number, n: number) => {
+			const hex = ms.toString(16).padStart(12, "0");
+			return `${hex.slice(0, 8)}-${hex.slice(8)}-7000-8000-${n.toString(16).padStart(12, "0")}`;
+		};
+		for (let n = 0; n < 60; n++) {
+			const visit = { hash: `cookieless_day${n}`, held: [] };
+			// Their visit's own split, cookieless, by its daily hash.
+			const during = await server(definitions, visit.hash, { country: "US" }, undefined);
+			const distinctId = idAt(NOW, n);
+			const expected = await server(
+				definitions,
+				distinctId,
+				{ country: "US" },
+				{
+					hashKey: visit.hash,
+					held: visit.held,
+				},
+			);
+			const local = await localFlags(
+				feed,
+				{ distinctId, cookielessCarry: await sealCarry(key, "site", visit) },
+				{ cf: { country: "US" }, now: NOW },
+			);
+			expect(local.response.flags.bandit).toEqual(expected.bandit);
+			expect(expected.bandit?.metadata).toMatchObject({
+				variant_key: during.bandit?.metadata.variant_key,
+				weights_version: 1,
+			});
+		}
+	});
+});

@@ -277,6 +277,46 @@ for (const [name, open] of stores) {
 			expect(counts.late).toBeGreaterThan(60);
 		});
 
+		it("turns triage's priors to its metric's direction where less is better, at launch and as an arm enters", async () => {
+			const store = open();
+			const id = await madeOptimizer(store);
+			const lowered = await store.experiments({
+				op: "update",
+				id,
+				fields: {
+					metrics: [{ type: "funnel", steps: [{ event: "refund_requested" }], goal: "decrease" }],
+				} as never,
+				now: START,
+			});
+			if (!lowered || !("read" in lowered)) throw new Error(JSON.stringify(lowered));
+			// Triage says `a` is likely better: fewer refunds, so its rate's prior sits below the control's.
+			const launched = await store.experiments({
+				op: "lifecycle",
+				id,
+				change: { action: "launch", triage_priors: { a: { lift: 0.05, n: 4 } } },
+				now: START,
+			});
+			if (!launched || !("read" in launched)) throw new Error(JSON.stringify(launched));
+			expect(launched.read.experiment.bandit?.priors).toEqual([{ key: "a", lift: -0.05, n: 4 }]);
+			await store.experiments({
+				op: "lifecycle",
+				id,
+				change: { action: "optimizer_candidate", variant_key: "c", value: props("Ship it") },
+				now: START + HOUR,
+			});
+			const added = await store.experiments({
+				op: "lifecycle",
+				id,
+				change: { action: "add_arm", variant_key: "c", prior: { key: "c", lift: -0.05, n: 3 } },
+				now: START + 2 * HOUR,
+			});
+			if (!added || !("read" in added)) throw new Error(JSON.stringify(added));
+			expect(added.read.experiment.bandit?.priors).toEqual([
+				{ key: "a", lift: -0.05, n: 4 },
+				{ key: "c", lift: 0.05, n: 3 },
+			]);
+		});
+
 		it("strikes a loser past its protection at each update and drops it at three, cut as the system's change", async () => {
 			const store = open();
 			const id = await madeOptimizer(store);

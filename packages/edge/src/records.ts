@@ -118,6 +118,10 @@ export function v3Records(
 		) {
 			metadata.variant_key = outcome.variant_key;
 		}
+		// A bandit's version, which the exposure reports for the results to read (§5.59).
+		if (outcome.reason === "experiment_split" && outcome.weights_version !== undefined) {
+			metadata.weights_version = outcome.weights_version;
+		}
 		// A contextual policy's decision, which the exposure reports for its training (§5.59).
 		if (outcome.reason === "experiment_split" && outcome.policy) {
 			metadata.policy = { ...outcome.policy };

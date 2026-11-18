@@ -606,6 +606,10 @@ describe("`/flags` under a policy", () => {
 		expect(carried).not.toHaveProperty("policy");
 		const bot = await outcomeOf(id, us, { bot: true });
 		expect(bot?.reason).toBe("bot_control");
+		// An id made ahead of the clock says no time until its time comes: the plain split's.
+		const ahead = await outcomeOf(idAt(START + 7 * DAY, 5), us);
+		expect(ahead).toMatchObject({ reason: "experiment_split", weights_version: 1 });
+		expect(ahead).not.toHaveProperty("policy");
 	});
 
 	it("shows the control, unlogged, where the policy's arm was cut since", async () => {

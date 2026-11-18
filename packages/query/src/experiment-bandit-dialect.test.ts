@@ -1,8 +1,9 @@
 /**
  * A bandit's results as Basin SQL takes them (API.md §5.59): each exposed
- * one in the version their first exposure's distinct id was split by
- * (`bandit-epochs.ts`), as the evaluator tells it — a UUIDv7's time, in any
- * case; any other id, and one made before the second version, the first —
+ * one in the version their first exposure reported
+ * (`$feature_flag_weights_version`), else the one its distinct id was split
+ * by (`bandit-epochs.ts`), as the evaluator tells it — a UUIDv7's time, in
+ * any case; any other id, and one made before the second version, the first —
  * every metric's rows by version, and the exposures' by version for the
  * split's check; run in DuckDB and DataFusion, every event under and past
  * Basin SQL's 2 KB JSON cap, with the same answers.
@@ -65,6 +66,11 @@ const expo = (person: string, id: string, variant: string, at: number): Made => 
 	at: iso(at),
 	properties: { $feature_flag: FLAG, $feature_flag_response: variant },
 });
+/** An exposure that reported the version it was split by, as Plovent's client does. */
+const reported = (person: string, id: string, variant: string, at: number, version: number) => {
+	const made = expo(person, id, variant, at);
+	return { ...made, properties: { ...made.properties, $feature_flag_weights_version: version } };
+};
 const buy = (person: string, id: string, at: number, amount: number): Made => ({
 	person,
 	distinct_id: id,
@@ -78,6 +84,10 @@ const buy = (person: string, id: string, at: number, amount: number): Made => ({
  * version; p3 made in the first, exposed in the third: still the first.
  * p4, p5 made in the second; p6, p7 in the third, p7's id upper case. p8's
  * id is a version 4 UUID, the first's. p3 buys within its hour, p4 after it.
+ * p9 was carried from a cookieless visit: its id made in the third, its
+ * exposure reporting the first, which split its visit; p10's id says no
+ * time and reported the second; p11 reported a version the run never wrote,
+ * read by its id.
  */
 const EVENTS: Made[] = [
 	expo("p1", idAt(START - 5 * 24 * HOUR, 1), "control", START + HOUR),
@@ -92,10 +102,26 @@ const EVENTS: Made[] = [
 	buy("p6", idAt(V3 + 2 * HOUR, 6), V3 + 3 * HOUR + 60_000, 3),
 	expo("p7", idAt(V3 + 3 * HOUR, 7).toUpperCase(), "b", V3 + 4 * HOUR),
 	expo("p8", "0198a1b2-c3d4-4e5f-8a6b-7c8d9e0f1a2b", "a", V3 + 5 * HOUR),
+	reported("p9", idAt(V3 + 6 * HOUR, 9), "a", V3 + 6 * HOUR, 1),
+	buy("p9", idAt(V3 + 6 * HOUR, 9), V3 + 6 * HOUR + 60_000, 2),
+	reported("p10", "user-10@example.com", "b", V2 + 3 * HOUR, 2),
+	reported("p11", idAt(V3 + 7 * HOUR, 11), "control", V3 + 7 * HOUR, 9),
 ];
 
-/** Each person's version, as the evaluator tells it. */
-const EXPECTED: Record<string, number> = { p1: 0, p2: 0, p3: 0, p4: 1, p5: 1, p6: 2, p7: 2, p8: 0 };
+/** Each person's version by their id alone, as the evaluator tells it. */
+const EXPECTED: Record<string, number> = {
+	p1: 0,
+	p2: 0,
+	p3: 0,
+	p4: 1,
+	p5: 1,
+	p6: 2,
+	p7: 2,
+	p8: 0,
+	p9: 2,
+	p10: 0,
+	p11: 2,
+};
 
 describe("a bandit's version of an id", () => {
 	it("is the evaluator's, to the id: a UUIDv7's time against each version's start", () => {
@@ -196,22 +222,27 @@ for (const [label, events] of [
 			expect(byEpoch(await run("a sum in its hour"), SUM)).toEqual({
 				"control@0": [1, 10],
 				"control@1": [1, 0],
-				// p2's id says no time, p8's is a version 4 UUID: the first; p6 the third's.
-				"a@0": [2, 0],
+				// p11 reported a version never written: by its id, the third's.
+				"control@2": [1, 0],
+				// p2's id says no time, p8's is a version 4 UUID: the first; p6 the third's. p9 the
+				// first, as it reported, though its id was made in the third.
+				"a@0": [3, 2],
 				"a@2": [1, 3],
 				// p3 made in the first and exposed in the third: the first's. p4 bought past its hour.
 				"b@0": [1, 5],
-				"b@1": [1, 0],
+				// p10's id says no time, and it reported the second.
+				"b@1": [2, 0],
 				// p7's id upper case: the third's all the same.
 				"b@2": [1, 0],
 			});
 			expect(byEpoch(await run("a conversion in its hour"), CONVERTED)).toEqual({
 				"control@0": [1, 1],
 				"control@1": [1, 0],
-				"a@0": [2, 0],
+				"control@2": [1, 0],
+				"a@0": [3, 1],
 				"a@2": [1, 1],
 				"b@0": [1, 1],
-				"b@1": [1, 0],
+				"b@1": [2, 0],
 				"b@2": [1, 0],
 			});
 		});
@@ -231,10 +262,11 @@ for (const [label, events] of [
 			expect(counted).toEqual({
 				"control@0": 1,
 				"control@1": 1,
-				"a@0": 2,
+				"control@2": 1,
+				"a@0": 3,
 				"a@2": 1,
 				"b@0": 1,
-				"b@1": 1,
+				"b@1": 2,
 				"b@2": 1,
 			});
 			const cut = await run("the exposures, a variant cut");

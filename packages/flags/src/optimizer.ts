@@ -23,7 +23,8 @@
  *   agent proposes a slot variant (B3's gates), which waits as a
  *   **candidate** (in the rule, no one's share), and once its checks pass it
  *   is added (`add_arm`), entering at max(2%, 1/K of the test share), its
- *   entry share its floor while protected, its prior 20 observations at the
+ *   entry share its floor while protected (those it launched with burn in
+ *   together and adapt from there), its prior 20 observations at the
  *   control's own rate (neutral), with triage's (D2, at most 10) summed in.
  * - **Caps.** At most 6 arms live, the control among them; at most one
  *   arm added a week; 3 candidates waiting; 20 variants in its rule over
@@ -484,8 +485,8 @@ export function lifetimeReading(reading: OptimizerReading, baseline: number): Ar
  * too few, then Thompson's over its live arms' lifetime readings, each
  * new arm's prior neutral; each arm past its protection given a strike
  * where it reads a loser, and dropped at three; the leader graduated where
- * it is sure of it; floors and caps as a bandit's, a protected arm's floor
- * its entry share. A version where an arm drops, graduates or retires, or
+ * it is sure of it; floors and caps as a bandit's, a protected arm added
+ * since launch floored at its entry share. A version where an arm drops, graduates or retires, or
  * a weight moves a point.
  */
 export function decideOptimizer(input: OptimizerInput): OptimizerDecision {
@@ -628,9 +629,14 @@ export function decideOptimizer(input: OptimizerInput): OptimizerDecision {
 	const targets = survivors.map((key) =>
 		sum > 0 ? ((pBest[key] ?? 0) / sum) * total : total / survivors.length,
 	);
+	// An arm added since launch keeps its entry share while protected; those it launched with
+	// burned in together and adapt from there, as a bandit's do: their entry shares, as floors,
+	// would be the whole test share, and hold the split for their five days.
 	const floors = survivors.map((key) => {
 		const arm = armOf(key) as OptimizerArm;
-		return isProtected(arm, readingOf(key).units, now) && arm.entry_weight !== null
+		return (arm.entered_version ?? 1) > 1 &&
+			isProtected(arm, readingOf(key).units, now) &&
+			arm.entry_weight !== null
 			? Math.max(BANDIT.floor, arm.entry_weight)
 			: BANDIT.floor;
 	});

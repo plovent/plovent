@@ -9,8 +9,8 @@
  *   evaluates each after the flags it depends on.
  */
 
-import { madeAtOf, Zone } from "@plovent/query";
-import { versionIndexFor } from "./bandit.ts";
+import { Zone } from "@plovent/query";
+import { splitTimeOf, versionIndexFor } from "./bandit.ts";
 import { type CohortContext, type CohortFailure, inCohort } from "./cohorts.ts";
 import { dependenciesOf, hasExperiment } from "./config.ts";
 import { choosePolicy, clipped, drawSeed, type PolicyScoring, policyFor } from "./contextual.ts";
@@ -811,12 +811,18 @@ export async function evaluateFlags(
 			: {}),
 		...(context.bandits
 			? {
-					// By the distinct id asked for, as the results read it: a carried visitor's hash is
-					// its cookieless day's, which says no time, but their id does.
+					// By the id they are hashed by: a carried visitor's is their cookieless visit's, which
+					// says no time, so the version that split the visit splits them after their yes too,
+					// whatever their new id says, and saying yes moves nothing (API.md §5.46). Their
+					// exposure reports it (`weights_version`), which the results read before any id.
 					banditFor: (experimentId: number) => {
 						const schedule = context.bandits?.[String(experimentId)];
 						if (!schedule || schedule.versions.length === 0) return undefined;
-						const at = versionIndexFor(subject.distinctId, schedule);
+						const at = versionIndexFor(
+							subject.hashKey ?? subject.distinctId,
+							schedule,
+							context.now,
+						);
 						const version = schedule.versions[at] ?? schedule.versions[0];
 						return version ? { version: version.version, weights: version.weights } : undefined;
 					},
@@ -826,7 +832,8 @@ export async function evaluateFlags(
 		...(context.bandits
 			? {
 					// By the id asked for, as the plain bandit's version: a carried or cookieless visit's
-					// hash says no time, and is never scored.
+					// hash says no time, and is never scored, nor is an id ahead of the clock
+					// (`splitTimeOf`), which would take each version written as the clock catches up.
 					policyFor: (experimentId: number, keys: readonly string[]) => {
 						const policy = context.bandits?.[String(experimentId)]?.contextual;
 						if (!policy) return undefined;
@@ -836,7 +843,7 @@ export async function evaluateFlags(
 								distinctId: subject.distinctId,
 								request: subject.request ?? {},
 								cookieless: subject.cookieless === true || subject.hashKey !== undefined,
-								madeAt: madeAtOf(subject.distinctId),
+								madeAt: splitTimeOf(subject.distinctId, context.now),
 							},
 							keys,
 						);

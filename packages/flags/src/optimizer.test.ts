@@ -467,6 +467,34 @@ describe("the drop rule", () => {
 		expect(dropCountdown(live("c", { strikes: 2, units: 100 }), START + 10 * DAY)).toBeNull();
 	});
 
+	it("adapts its opening arms once burned in, their entry shares no floor while they are protected", () => {
+		// Each opening arm entered at a third of the test share: as floors, the whole of it.
+		const keys = ["control", "a", "b", "c"];
+		const opening = [25, 25, 25, 25];
+		const opt = optimizer(keys.slice(1).map((key) => live(key, { entry_weight: 25 })));
+		for (const day of [2, 3, 4]) {
+			const n = 3_000 * day;
+			const decided = decideOptimizer(
+				input({
+					keys,
+					arms: [
+						{ key: "control", units: n, mean: 0.05, variance: (0.05 * 0.95) / n },
+						reading("a", n, 0.08, 0.05, n),
+						reading("b", n, 0.05, 0.05, n),
+						reading("c", n, 0.04, 0.05, n),
+					],
+					doc: doc(opt, opening, { control_share: 25 }),
+					now: START + day * DAY,
+				}),
+			);
+			// Still protected (under five days): none dropped, but the split follows the leader.
+			expect(decided.drops).toBeUndefined();
+			expect(decided.step.outcome, `day ${day}`).toBe("written");
+			expect(decided.weights?.[1]).toBeGreaterThan(25);
+			for (const i of [2, 3]) expect(decided.weights?.[i]).toBeGreaterThanOrEqual(BANDIT.floor);
+		}
+	});
+
 	it("burns in on its opening arms alone: an arm added since never holds the run back", () => {
 		const opt = optimizer([
 			live("a"),

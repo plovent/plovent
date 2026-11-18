@@ -14,7 +14,8 @@
  *   (`$feature_flag_reason_code`), the config version, and the deciding
  *   rule's id and type, the experiment, the variant's key
  *   (`$feature_flag_variant`) and the holdout where the server's metadata has
- *   them, and a bandit's contextual policy's version, allocation,
+ *   them, a bandit's weights version (`$feature_flag_weights_version`),
+ *   and a bandit's contextual policy's version, allocation,
  *   propensity and context (`$feature_flag_policy_version`,
  *   `$feature_flag_allocation`, `$feature_flag_propensity`,
  *   `$feature_flag_context`). Its response is only a boolean or a non-empty
@@ -290,6 +291,8 @@ export const reportFlagCall = (
 	}
 	add("experiment_id", metadata?.experiment_id);
 	add("variant", metadata?.variant_key);
+	// A bandit's weights version, which its results read before the id's own time (Plovent's).
+	add("weights_version", metadata?.weights_version);
 	// A bandit's contextual policy's decision, which its training reads (Plovent's).
 	const policy = metadata?.policy;
 	if (policy) {

@@ -38,6 +38,8 @@ export interface FlagMetadata {
 	/** The experiment variant the person was split into: its key, which may differ from its value. */
 	readonly variant_key?: string | undefined;
 	readonly holdout_id?: number | undefined;
+	/** Plovent's: the bandit's weights version the person was split by, reported with the exposure. */
+	readonly weights_version?: number | undefined;
 	/**
 	 * Plovent's: how a bandit's contextual policy decided it — its version,
 	 * allocation, logged propensity and context — reported with the exposure.

@@ -337,13 +337,32 @@ export function openingWeights(
 	);
 }
 
-/** The version a distinct id is split by, as its index among the versions. */
+/**
+ * When an id was made, as a bandit's split reads it at `now`: a UUIDv7's
+ * time, but none (the opening version's) for one more than
+ * `BANDIT.lead_ms` ahead of the clock, made by a visitor's clock that runs
+ * fast. Read by its own time, such an id would take each version written
+ * while the clock catches up, and move at every update; read as saying no
+ * time, it moves at most once, when its time comes within the lead. Null
+ * for any other id.
+ */
+export function splitTimeOf(distinctId: string, now: number): number | null {
+	const made = madeAtOf(distinctId);
+	return made !== null && made > now + BANDIT.lead_ms ? null : made;
+}
+
+/**
+ * The version a distinct id is split by at `now`, as its index among the
+ * versions (`splitTimeOf`): without `now`, by its time alone, as the
+ * results read an id whose exposure reported no version.
+ */
 export function versionIndexFor(
 	distinctId: string,
 	schedule: Pick<BanditScheduleOf, "versions">,
+	now?: number,
 ): number {
 	return epochIndexOf(
-		madeAtOf(distinctId),
+		now === undefined ? madeAtOf(distinctId) : splitTimeOf(distinctId, now),
 		schedule.versions.map((one) => one.from),
 	);
 }
@@ -733,13 +752,23 @@ export function cadenceOf(cadence: BanditCadence, unitsPerDay: number): "hourly"
 	return unitsPerDay >= BANDIT.hourly_units ? "hourly" : "daily";
 }
 
-/** When the update after one at `now` is due. */
+/**
+ * When the update after one at `now` is due. An update that counted no one
+ * (its read failed, or it was paused) keeps the cadence it was due by: its
+ * interval since the last, `auto`'s hourly where it was due within half a
+ * day of it, never a day's wait for a read that said nothing of traffic.
+ */
 export function nextUpdateAt(
-	doc: Pick<BanditDoc, "cadence" | "last">,
+	doc: Pick<BanditDoc, "cadence" | "last" | "next_at">,
 	step: BanditStep,
 	launchedAt: number,
 	now: number,
 ): number {
+	if (step.units === undefined && doc.cadence === "auto") {
+		const since = doc.last?.at ?? launchedAt;
+		const kept = doc.next_at === null ? 0 : doc.next_at - since;
+		return now + (kept < 12 * 3_600_000 ? 3_600_000 : 86_400_000);
+	}
 	const units = step.units ?? 0;
 	const since = doc.last?.units !== undefined ? doc.last.at : launchedAt;
 	const before = doc.last?.units ?? 0;

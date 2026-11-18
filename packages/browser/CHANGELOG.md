@@ -75,6 +75,10 @@ The first release.
   `metadata.policy` is reported with its `$feature_flag_called` as `$feature_flag_policy_version`,
   `$feature_flag_allocation`, `$feature_flag_propensity` and `$feature_flag_context` (nine
   digits), what the policy's training and its doubly robust reads take.
+- **A bandit's weights version** (API.md §5.59): a flag record's `metadata.weights_version` is
+  reported with its `$feature_flag_called` as `$feature_flag_weights_version`, which the
+  bandit's results read before the id's own time: a visitor carried from a cookieless visit is
+  split by their visit's version after their yes, whatever their new id says.
 - **Experiment exposures to the site's other tools** (`./exposures`, `exposures()`): each
   experiment's variant the visitor is shown, read in the browser or rendered by the page's
   server, handed to the site's own `onExposure(experiment, variant, exposure)` hook and to opt-in
