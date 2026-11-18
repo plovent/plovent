@@ -4,6 +4,7 @@ import {
 	agentsConnected,
 	ask,
 	botAudit,
+	latestFindings,
 	discover,
 	eventsToday,
 	estimateSavedExperiment,
@@ -127,6 +128,14 @@ export const usage = (project: string) =>
 		queryKey: ["usage", project],
 		queryFn: ({ signal }) => usageOf(project, signal),
 		staleTime: 60_000,
+	});
+
+/** The week's findings digest: computed weekly or when asked, so read afresh after five minutes. */
+export const findings = (project: string) =>
+	queryOptions({
+		queryKey: ["findings", project],
+		queryFn: ({ signal }) => latestFindings(project, signal),
+		staleTime: 300_000,
 	});
 
 /** The bot filter's audit from a UTC day: counted as events come in, so read afresh after a minute. */

@@ -481,6 +481,15 @@ export {
 	rankingResults,
 	scoreTriage,
 	signTest,
+export {
+	DIGEST_ID,
+	type DigestAnswer,
+	type DigestOp,
+	type DigestRecord,
+	DIGESTS_KEPT,
+	memoryDigests,
+	sqlDigests,
+} from "./findingsdigests.ts";
 	sqlVariantTriage,
 	tallied,
 	TRIAGE_ALPHA,

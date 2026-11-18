@@ -391,6 +391,8 @@ describe("the tools' list", () => {
 			"global_holdout",
 			// A ranking changes no flag or experiment and holds no launch: it is advisory (§5.57).
 			"rank_variants",
+			// A muted finding type is still tested; it changes only what the digest tells (§5.58).
+			"mute_finding_type",
 		]);
 		for (const tool of TOOLS.filter((one) => one.writes && !outside.has(one.name))) {
 			expect(tool.feature, tool.name).toEqual(["flags", "agent_writes"]);

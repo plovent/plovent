@@ -44,6 +44,7 @@ import {
 	INSIGHT_ALERT_ERRORED,
 	INSIGHT_ALERT_FIRING,
 	internalEventIds,
+	FINDINGS_DIGEST,
 	SUBSCRIPTION_DELIVERED,
 } from "./internal.ts";
 import { EMAIL_TEMPLATE_ID } from "./templates/email.ts";
@@ -307,6 +308,29 @@ export const SUBSCRIPTION_NOTICE: NoticeSpec = {
 };
 
 /**
+ * The week's findings digest (API.md §5.58): its prose, the model's or
+ * Plovent's templates (never a number a model wrote), and where to read
+ * the findings whole. Sent where an email destination hears it.
+ */
+export const FINDINGS_NOTICE: NoticeSpec = {
+	event_id: FINDINGS_DIGEST,
+	display_kind: "digest",
+	header: "This week's findings in {project.name}",
+	intro_lines: [
+		"{event.properties.prose}",
+		"{event.properties.findings_count} finding(s) of {event.properties.tested} tested, the last week against the same weekdays of the {event.properties.baseline_weeks} weeks before.",
+	],
+	details: [
+		["Window", "{event.properties.window_from} to {event.properties.window_to}"],
+		[
+			"Read it whole",
+			"{concat('GET /v0/findings/', event.properties.digest_id)}, or the findings tool",
+		],
+	],
+	product_label: "findings digest",
+};
+
+/**
  * A change request waiting for a person (API.md §5.45): who asks, what, why
  * it was refused, and where to decide it. PostHog's approval email, its
  * words, with the request's details.
@@ -439,6 +463,7 @@ const NOTICES: ReadonlyMap<string, NoticeSpec> = new Map(
 	[
 		...INSIGHT_ALERT_NOTICES,
 		SUBSCRIPTION_NOTICE,
+		FINDINGS_NOTICE,
 		CHANGE_REQUEST_NOTICE,
 		CHANGE_REQUEST_DECIDED_NOTICE,
 		AGENT_GAP_NOTICE,

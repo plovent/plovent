@@ -59,6 +59,7 @@ import {
 	memoryEvidence,
 	sqlEvidence,
 } from "./evidencepacks.ts";
+import { type DigestAnswer, type DigestOp, memoryDigests, sqlDigests } from "./findingsdigests.ts";
 import {
 	memoryVariantTriage,
 	sqlVariantTriage,
@@ -661,6 +662,12 @@ export interface FlagStore {
 	variantTriage?(op: TriageOp): Promise<TriageAnswer>;
 	/**
 	 * The project's settings: what its questions read when they ask for them,
+	/**
+	 * The project's findings digests (API.md §5.58, `findingsdigests.ts`):
+	 * each kept as computed, the latest read first. Absent where a store
+	 * keeps none.
+	 */
+	digests?(op: DigestOp): Promise<DigestAnswer>;
 	 * as PostHog's team keeps them (API.md §5.16). Kept as written: the API
 	 * checks them.
 	 */
@@ -2216,6 +2223,14 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 	}
 
 	async projectSettings(): Promise<Record<string, unknown>> {
+	private digestRows: ((op: DigestOp) => DigestAnswer) | null = null;
+
+	/** The project's findings digests, in this object's SQLite (API.md §5.58). */
+	async digests(op: DigestOp): Promise<DigestAnswer> {
+		this.digestRows ??= sqlDigests(this.sql());
+		return this.digestRows(op);
+	}
+
 		return this.settingsNow();
 	}
 
@@ -3753,6 +3768,8 @@ function flagTooLarge(key: string, fields: Prepared, current: StoredFlag | null)
 			JSON.stringify(f.evaluation_contexts),
 			0,
 			0,
+			// Digests: a put replaces its id's, so a second is the first again.
+			this.prototype.digests,
 			current?.created_by ?? "",
 		],
 		{ filters, name: f.name, evaluation_contexts: f.evaluation_contexts },
@@ -3973,6 +3990,7 @@ export class MemoryFlagStore implements FlagStore {
 	private readonly flags: StoredFlag[] = [];
 	/** The activity record (`activity.ts`), as the flags object keeps it. */
 	private readonly activityLog: MemoryActivity;
+		digests: async (op) => (await stub().digests(structuredClone(op))) as DigestAnswer,
 	/** Change requests (`changerequests.ts`), kept in the record as the flags object keeps them. */
 	private readonly changeRequests: MemoryChangeRequests;
 	private readonly cohorts: StoredCohort[] = [];
@@ -4153,6 +4171,12 @@ export class MemoryFlagStore implements FlagStore {
 	async ingestionWarnings(q: string | null, now: number): Promise<IngestionWarningSummary[]> {
 		return structuredClone(this.warnings.list(q, now));
 	}
+	private readonly digestRows = memoryDigests();
+
+	async digests(op: DigestOp) {
+		return this.digestRows(op);
+	}
+
 
 	async seeGroupTypes(names: readonly string[], _now: number) {
 		let added = false;

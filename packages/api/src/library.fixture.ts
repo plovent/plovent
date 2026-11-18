@@ -55,6 +55,7 @@ export interface ProjectOptions {
 	monthlyBudget?: number | null;
 	/** The project's error tracking (§5.22). */
 	issues?: ApiOptions["issues"];
+	bots?: ApiOptions["bots"];
 	/** The project's people, as their objects answer: a static cohort's members are changed on them. */
 	people?: ApiOptions["people"];
 	waitUntil?: ApiOptions["waitUntil"];
@@ -97,6 +98,7 @@ export function libraryProject(sql: Sql, options: ProjectOptions = {}) {
 		...(options.agentCalls ? { agentCalls: options.agentCalls } : {}),
 		...(options.waitUntil ? { waitUntil: options.waitUntil } : {}),
 		...(options.issues ? { issues: options.issues } : {}),
+		...(options.bots ? { bots: options.bots } : {}),
 		...(options.people ? { people: options.people } : {}),
 		...(options.monthlyBudget !== undefined ? { monthlyBudget: options.monthlyBudget } : {}),
 		...(options.previewKey ? { previewKey: options.previewKey } : {}),
@@ -148,6 +150,9 @@ export function libraryProject(sql: Sql, options: ProjectOptions = {}) {
 		call,
 		issue,
 		flags,
+		/** The deployment's vars and objects, as a Workflow outside any request is given them. */
+		env,
+		options: api,
 		library,
 		/** The object's work, straight to its tables, as PostHog's tests write a model. */
 		work: new Library(sql, { transact: savepoints(sql) }),

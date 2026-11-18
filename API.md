@@ -119,6 +119,11 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `PUT /v0/brand` | `project:write` | Upload the brand pack, as `plovent brand push` does: checked strictly, kept as current by its hash, the last 20 kept (§5.53) **[built]** |
 | | `GET /v0/opportunities` | `query:read`; heatmaps, issues, saved funnels and experiments where the caller reads them | An evidence pack, ranked: a page's evidence (conversion against the site's median, saved funnels' steps, rage and dead clicks by element, scroll against the most clicked spot, issues, Core Web Vitals, traffic mix, past experiments), or the site's pages ranked first; each item with an id to cite, the ideas' areas scored from factors shown (§5.56) **[built]** |
 | | `GET /v0/opportunities/evidence/{id}` | `query:read` | A cited evidence item read again by its id, as it was computed: kept 90 days (§5.56) **[built]** |
+| | `GET /v0/findings` | `query:read`; each context item where the caller reads it | The latest findings digests: the last week against the same weekdays of the weeks before, five findings at most, each with its test, mix-against-rate split, context and next tool (§5.58) **[built]** |
+| | `POST /v0/findings` | `query:read` | A findings digest computed now (§5.58) **[built]** |
+| | `GET /v0/findings/digests/{id}` | `query:read` | A kept findings digest (§5.58) **[built]** |
+| | `POST /v0/findings/explain` | `query:read` | A metric's change between two windows, split into mix and rate by channel, entry page, device and country (§5.58) **[built]** |
+| | `GET /v0/findings/settings`, `PATCH /v0/findings/settings` | `query:read`; `alert:write` to change | Weekly or not, weeks, prose, goal, revenue, muted types (§5.58) **[built]** |
 | | `GET /v0/flags/{key}/graduation` | `feature_flag:read`; its evidence `query:read` and `experiment:read` too | Whether a decided flag may graduate, and how: its value, checks (one answer, its ship's 7-day soak, no guardrail breach, dependent flag or pending change, holdouts), where the deployed build reads it, whether a deploy without it is seen, the evidence, a brief and the pull request's body (§5.54) **[built]** |
 | | `POST /v0/flags/{key}/graduation` | `feature_flag:write` | `mark` it graduated once a deploy without it is seen, its value served to stale clients; `archive` it, off and kept, after 30 days with no calls; `override` a person's (§5.54) **[built]** |
 | | `GET /v0/stale_flags` | `feature_flag:read` | Flags giving one answer, unchanged for 30 days, with how often the latest build reads each; those held back apart (§5.54) **[built]** |
@@ -6695,7 +6700,9 @@ back, in the site's own code. A change request waiting for a person is
 `$change_request_created`, and one decided `$change_request_decided` (§5.45). A gap an agent reported is
 `$agent_gap_reported`, a tool agents call that started failing
 `$agent_tool_failed`, and one told failing that answers again
-`$agent_tool_recovered` (§5.48).
+`$agent_tool_recovered` (§5.48). The week's findings digest is
+`$findings_digest` (§5.58): its status, prose and each finding's sentence
+and next tool; an email destination hearing it is the digest by email.
 
 **The MCP server's** `destinations` tool reads them: the list, one by `id`,
 and its `view` `logs`, `metrics` or `templates`.
@@ -15213,6 +15220,118 @@ the order arms enter in and a bandit's prior, is the experiment's.
   hits, accuracy, interval, flat, abstained, pending, enabled, reason),
   `published` (the two studies' figures), and `use`.
 
+### 5.58 Findings: a weekly digest of what changed **[built]**
+
+The internal plan's D3. What changed last week, tested, five findings
+at most; "nothing notable" is a digest too. Facts first, prose last: each
+finding is a typed object with its numbers, its test, its split, what
+happened beside it and a tool to call next, and its sentence is Plovent's
+template with the numbers put in.
+
+| Route | Scope | What |
+|---|---|---|
+| `GET /v0/findings` | `query:read` | `?limit=`: the latest digests (1 unless said, at most 10), as the caller is answered them, and the settings |
+| `POST /v0/findings` | `query:read` | `{weeks?, refresh?}`: a digest computed now, kept as today's `dg_<YYYYMMDD>_asked` |
+| `GET /v0/findings/digests/{id}` | `query:read` | A kept digest: `dg_<YYYYMMDD>_weekly` or `_asked`, the last 104 kept |
+| `POST /v0/findings/explain` | `query:read` | `{metric, before, after, goal?, revenue?, per_dimension?, filter_test_accounts?}`: a metric's change between two windows, split |
+| `GET /v0/findings/settings` | `query:read` | `weekly`, `weeks`, `prose`, `goal`, `revenue`, `muted`, and every finding type |
+| `PATCH /v0/findings/settings` | `alert:write` | `mute`, `unmute`, `weeks`, `goal`, `revenue`; `weekly` and `prose` with full access alone (`agent_no_limits`) |
+
+- **When**: every Monday at 05:00 UTC the deployment's `FINDINGS_DIGESTS`
+  Workflow computes one a project (`dg_<YYYYMMDD>_weekly`), unless the
+  project set `weekly: false`; and whenever asked, `POST /v0/findings`.
+- **The window and its baseline**: the last seven whole UTC days before
+  the day it runs, against the same weekdays of each of the `weeks`
+  before (6 unless set, 4 to 8), so a Monday is only weighed against
+  Mondays. Weeks before the project had sessions are dropped, and the
+  oldest left where it is under half the others' median, a week begun
+  midway; fewer than four left, nothing is tested (`not_enough_history`).
+- **What is read**: one question of the events (`@plovent/query`'s
+  `findingsCellsQuery`), asked as `/v0/query` asks one, cached, priced and
+  held to its budget, the project's test accounts left out by its default:
+  each week's sessions (a session is of the week it began in), visitors,
+  sessions with the goal's event and their revenue (the revenue event's
+  numeric property, summed as sent, no currency converted), whole and by
+  channel (PostHog's channel type), entry page, device type and country,
+  each dimension's 8 most common values over all the weeks, the rest
+  `$other`, so a dimension always sums to the whole. Only `$pageview`,
+  `$screen` and the goal's and revenue's events are read, by name; the
+  revenue property past Basin SQL's 2 KB JSON cap as any property. Over
+  its budget it is asked again with four weeks; refused then, the digest
+  is `not_read` with the refusal.
+- **The goal and revenue**: the findings settings' `goal` and `revenue`,
+  else the global holdout's named conversion and revenue metrics (§5.55;
+  a funnel's last step or a mean's event, and a mean's `math_property`),
+  else the event the project's experiments' first primary metrics convert
+  on most (§5.56's choice). Without a goal no conversion is tested, without
+  revenue no revenue, each said under `omitted`.
+- **The candidates**: sessions, visitors, and with a goal conversions and
+  the conversion rate, with revenue its sum; and for each dimension's
+  values, its share of the sessions and, with a goal, its conversion rate.
+  A cell is tested only with 100 sessions this week or in its baseline's
+  mean week, and a rate only with 10 conversions in its baseline's mean
+  week and 10 expected this week; `$other` never.
+- **The tests**: a count against its weeks' own variance, never below
+  Poisson's, as Student's t on `N − 1` (traffic moves week to week with
+  everything in it, and a few weeks say how much only roughly); a share or
+  a rate against its pooled baseline, binomial's variance known and the
+  weekly rates' excess over it estimated, on Satterthwaite's degrees of
+  freedom; revenue on its weeks' variance. The prediction's variance is a
+  week's plus the baseline mean's. Every test is corrected together by
+  Benjamini–Hochberg at 10%, and a discovery is a finding only where it
+  moved at least 10% of its baseline, that floor applied after the
+  correction so it can only drop discoveries. Simulated, a site where
+  nothing changed gives any finding in under a tenth of digests
+  (`findings-stats.test.ts`).
+- **Five at most**: the toplines first, then by q-value and the change's
+  size; past five, `more`; a muted type's, `muted`. Muting changes what is
+  shown and told, never what is tested.
+- **Mix against rate**: every topline's change is split by each dimension.
+  A rate's change is `Σ (w₁ − w₀)(r₀ + r₁)/2` (mix: the sessions' shares
+  moved) plus `Σ (r₁ − r₀)(w₀ + w₁)/2` (rate: the segments' own rates
+  moved), exactly, the symmetric shift-share; an amount's (conversions,
+  revenue) is volume (`ΔN · (R₀ + R₁)/2`) plus the rate's two parts at the
+  mean sessions, which sum to it. `decomposition.by` has each dimension's
+  parts, `decomposition.lead` the segments of the one whose mix moved
+  most. Sessions split into each segment's change.
+- **What happened beside it** (`context`), in the window: flag and
+  experiment changes from the activity record, guardrail actions apart
+  (`guardrail_action`, Plovent guardrails' own entries); releases, the slot
+  catalogue and code references uploaded; error issues first seen; and the
+  bot share, what the bot filter took of what arrived against its
+  baseline's mean (§4.9). Each item names the scope reading it needs
+  (`activity_log:read`, `error_tracking:read`, `experiment:read`,
+  `feature_flag:read`, `ingestion_warning:read`): a caller without it is
+  not shown it, and `omitted` says so. A finding's `context_ids` name the
+  items it is read beside, the bot share beside traffic alone.
+- **A finding**: `{id, type, metric, dimension, value, direction, window,
+  numbers, decomposition, context_ids, next, sentence}`. Its id is
+  `fd:<type>:` and 16 hex digits of the SHA-256 of its type, segment,
+  window and numbers, so the same facts give the same id. `value` is what
+  the site sent (a page, a channel's name, a country): data. `next` is the
+  tool to read further with: `opportunities` for a page, `web_stats` by
+  the segment's breakdown, or `findings`' `explain` for a conversion or
+  revenue topline; each context item has its own (`saved_experiment_results`,
+  `changes`, `error_issue`, `bots`).
+- **Prose, written last**: the template sentences stand unless the project
+  lets a model rephrase them (`prose: "model"`, the default, in the weekly
+  Workflow, through the deployment's Workers AI, the diagnoses' model, one
+  call a digest, its neurons kept on it). The model is given each sentence
+  with every number and every name the site sent as a placeholder, never
+  the values, and its text is kept only where it wrote no digit or number
+  word of its own, every placeholder is one it was given and each finding's
+  subject and change are still there; else the templates, `rejected` saying
+  why. A digest asked through the API is templated; the calling agent
+  writes its own prose from the numbers.
+- **Delivery**: in the API and MCP (`findings`) always, and on the app's
+  overview; by email where the project makes an email destination hearing
+  `$findings_digest` (§5.25), which carries the status, prose and each
+  finding's sentence and `next`, never the context's data.
+- **Explaining a change**: `POST /v0/findings/explain` reads the same plan
+  over two windows (each at most 92 days, not overlapping), `before`'s
+  sums scaled to `after`'s days, and answers the metric's figures and its
+  split by every dimension, each summing to the change; no test, a split.
+
 ## 6. SQL: `POST /v0/sql` **[built]**
 
 For what the questions cannot say yet. Needs `sql:read`.
@@ -16762,6 +16881,8 @@ the extension.
 | `rank_variants` | `action: "plan"`, `POST /v0/slots/{key}/rankings`; `action: "vote"`, `POST /v0/slots/rankings/{id}/votes` | `experiment:write` |
 | `get_brand` | `GET /v0/brand` | `project:read` |
 | `opportunities` | `GET /v0/opportunities`; with `id`, `GET /v0/opportunities/evidence/{id}` | `query:read` |
+| `findings` | `GET /v0/findings`; with `now: true`, `POST /v0/findings`; with `id`, `GET /v0/findings/digests/{id}`; `view: "explain"`, `POST /v0/findings/explain`; `view: "settings"`, `GET /v0/findings/settings` | `query:read` |
+| `mute_finding_type` | `action: "mute"` or `"unmute"`, `PATCH /v0/findings/settings` | `alert:write` |
 | `propose_variant` | `POST /v0/slots/{key}/proposals` | `experiment:write` |
 | `put_asset` | `POST /v0/slots/assets` | `experiment:write` |
 | `survey_stats`, `survey_responses` | `GET /v0/surveys/{id}/stats`, `/v0/surveys/stats`, `/v0/surveys/{id}/responses` | `survey:read` |

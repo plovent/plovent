@@ -790,6 +790,39 @@ export async function botAudit(project: string, from: string, signal?: AbortSign
 	}
 }
 
+/** A finding of the week's digest, as the overview shows it (API.md §5.58). */
+export interface Finding {
+	id: string;
+	type: string;
+	direction: "up" | "down";
+	sentence: string;
+	next: { tool: string; args: Record<string, unknown> };
+}
+
+/** The week's findings digest: its state, prose and five findings at most. */
+export interface FindingsDigest {
+	id: string;
+	status: "notable" | "nothing_notable" | "not_enough_history" | "not_read";
+	window: { from: string; to: string };
+	findings: Finding[];
+	more: number;
+	prose: { by: "model" | "template"; text: string };
+}
+
+/**
+ * The latest findings digest (API.md §5.58): null where none is kept yet,
+ * or the deployment keeps none (404, 501).
+ */
+export async function latestFindings(project: string, signal?: AbortSignal) {
+	try {
+		const answer = await call<{ digests: FindingsDigest[] }>("/findings", { project, signal });
+		return answer.digests[0] ?? null;
+	} catch (error) {
+		if (error instanceof ApiError && (error.status === 404 || error.status === 501)) return null;
+		throw error;
+	}
+}
+
 export type PersonObject = v.InferOutput<typeof Person>["person"];
 
 /** One person, by their id (API.md §7.2): one merged away is who they were merged into. */

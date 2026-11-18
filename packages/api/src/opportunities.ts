@@ -329,7 +329,7 @@ function historyOf(experiments: readonly StoredExperiment[], lifts: readonly num
 }
 
 /** The event a metric converts on: a funnel's last step's, a mean's source's. */
-function conversionEvent(metric: Json): string | null {
+export function conversionEvent(metric: Json): string | null {
 	const type = metric.type ?? metric.kind;
 	if (type === "funnel" && Array.isArray(metric.steps)) {
 		const last = metric.steps.at(-1) as Json | undefined;
@@ -343,7 +343,7 @@ function conversionEvent(metric: Json): string | null {
 }
 
 /** The goal the project's experiments convert on most, where none was asked; the latest made breaks a tie. */
-function goalOfExperiments(experiments: readonly StoredExperiment[]): string | null {
+export function goalOfExperiments(experiments: readonly StoredExperiment[]): string | null {
 	const counted = new Map<string, { n: number; at: number }>();
 	for (const experiment of experiments) {
 		if (experiment.deleted) continue;

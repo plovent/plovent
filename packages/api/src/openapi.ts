@@ -33,6 +33,7 @@ import * as graduationSchema from "./graduationschema.ts";
 import * as opportunitiesSchema from "./opportunitiesschema.ts";
 import * as slotRankingSchema from "./slotrankingschema.ts";
 import * as globalHoldoutSchema from "./globalholdoutschema.ts";
+import * as findingsSchema from "./findingsschema.ts";
 import * as assetSchema from "./assetschema.ts";
 
 const COMPONENTS = {
@@ -465,6 +466,7 @@ const COMPONENTS = {
 	...opportunitiesSchema.COMPONENTS,
 	...slotRankingSchema.COMPONENTS,
 	...globalHoldoutSchema.COMPONENTS,
+	...findingsSchema.COMPONENTS,
 	Error: schema.ErrorBody,
 };
 
@@ -3373,6 +3375,8 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	...slotRankingSchema.rankingDocs({ answer, body, failures, key: KEY, id: ID }),
 	// The global holdout, its lift and a suggested size (§5.55), described beside their shapes.
 	...globalHoldoutSchema.globalHoldoutDocs({ answer, body, failures, query }),
+	// Findings: a weekly digest, a change explained, and what is muted (§5.58).
+	...findingsSchema.findingsDocs({ answer, body, failures, query, id: ID }),
 	setExperimentRollout: {
 		summary:
 			"Set the share of people an experiment's rule enrolls, its split unchanged (§5.45): an agent's widening judged as a flag's",

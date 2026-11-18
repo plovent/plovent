@@ -70,6 +70,8 @@ const LOOP_SEGMENTS = new Set<string | undefined>([
 	"slots",
 	// Opportunities (§5.56): evidence for the loop's changes, read from its events.
 	"opportunities",
+	// Findings (§5.58): what changed last week, read from its events, for the loop's next change.
+	"findings",
 	// The brand pack slot variants are held to (§5.53): the slots' own.
 	"brand",
 	// A flag's graduation's code references and stale flags (§5.54): the flags' own.

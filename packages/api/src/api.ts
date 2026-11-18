@@ -203,6 +203,7 @@ import * as slotRankings from "./slotrankings.ts";
 import * as brand from "./brand.ts";
 import * as graduation from "./graduation.ts";
 import * as opportunitiesApi from "./opportunities.ts";
+import * as findingsApi from "./findings.ts";
 import * as seoCheck from "./seocheck.ts";
 import * as globalHoldout from "./globalholdout.ts";
 import * as guardrails from "./guardrails.ts";
@@ -1823,6 +1824,29 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	// Opportunities: an evidence pack, ranked, each item kept to be cited (§5.56).
 	opportunities: async (a) => json(await opportunitiesApi.opportunities(opportunitiesAsked(a))),
 	opportunityEvidence: async (a) => json(await opportunitiesApi.evidenceItem(flagsOf(a), a.id)),
+	listFindings: async (a) => json(await findingsApi.listDigests(findingsAsked(a), a.url)),
+	askFindings: async (a) =>
+		json(await findingsApi.askDigest(findingsAsked(a), await readBody(a.request))),
+	findingsDigest: async (a) => json(await findingsApi.oneDigest(findingsAsked(a), a.id)),
+	explainChange: async (a) =>
+		json(await findingsApi.explainChange(findingsAsked(a), await readBody(a.request))),
+	findingsSettings: async (a) =>
+		json(
+			findingsApi.settingsJson(
+				findingsApi.findingsSettingsOf(
+					(await flagsOf(a).projectSettings())[findingsApi.FINDINGS_SETTING],
+				),
+			),
+		),
+	updateFindingsSettings: async (a) =>
+		json(
+			await findingsApi.changeFindingsSettings(
+				flagsOf(a),
+				await readBody(a.request),
+				{ limited: isLimited(a.caller), template: a.caller.template ?? "custom" },
+				a.now(),
+			),
+		),
 	// A link that shows one of the flag's variants on the site, recorded as its actions are (§5.46).
 	flagPreview: async (a) =>
 		previews.mintFlagPreview({
@@ -6382,6 +6406,49 @@ function opportunitiesAsked(a: Asked): opportunitiesApi.OpportunitiesAsked {
 		url: a.url,
 		now: a.now(),
 		prepare: (question) => prepared(a, question),
+/**
+ * What a findings digest is given (§5.58): its question asked as
+ * `/v0/query` asks one, the token's hour metered where a token asks; the
+ * context sources the deployment keeps, each item said with the scope it
+ * needs, so a narrower caller is not shown it.
+ */
+function findingsAsked(a: Asked, holds?: (scope: string) => boolean): findingsApi.FindingsAsked {
+	const issues = a.options.issues;
+	const bots = a.options.bots;
+	return {
+		store: flagsOf(a),
+		now: a.now(),
+		prepare: (question) => prepared(a, question),
+		holds: holds ?? ((scope) => grants(a.caller.scopes, scope as Scope)),
+		...(issues
+			? {
+					releases: () => issues.releases(),
+					issues: async () =>
+						(await issues.listIssues()).map((issue) => ({
+							id: issue.id,
+							name: issue.name,
+							status: issue.status,
+							first_seen: issue.first_seen,
+						})),
+				}
+			: {}),
+		...(bots ? { bots: (range) => bots(range) } : {}),
+	};
+}
+
+/**
+ * A findings digest's reads as the project, outside any request (§5.58):
+ * what the weekly Workflow computes with, every scope held, no token's
+ * hour metered, as of `now`.
+ */
+export function findingsAskedFor(
+	env: ApiEnv,
+	options: ApiOptions,
+	now: () => number,
+): findingsApi.FindingsAsked {
+	return findingsAsked(projectAsked(env, options, now), () => true);
+}
+
 		vitals: (question, answering) => askWebVitals(question, answering),
 		ask: async (question) => ask(question, await prepared(a, question)),
 		holds: (scope) => grants(a.caller.scopes, scope as Scope),

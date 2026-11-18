@@ -641,6 +641,15 @@
       "binding": "ISSUE_DIAGNOSES",
       "class_name": "IssueDiagnosisWorkflow",
     },
+    // Findings digests (API.md §5.58): one instance a project and week,
+    // started by the hourly cron on Mondays at 05:00 UTC; one question of the
+    // events each, and its prose rephrased through the AI binding where the
+    // project lets a model, one call a digest.
+    {
+      "name": "plovent-test-findings-digests",
+      "binding": "FINDINGS_DIGESTS",
+      "class_name": "FindingsDigestWorkflow",
+    },
     // Insight alerts (API.md §5.29): each check a Workflow instance, started
     // by the project's LibraryDO, whose alarm is the alerts' schedule. The
     // caps are deployment settings: ALERTS_MAX (200) and

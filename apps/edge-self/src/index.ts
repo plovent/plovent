@@ -50,6 +50,8 @@ import {
 	readWorkerTraces,
 	diagnosisReads,
 	type DiagnosisParams,
+	findingsAskedFor,
+	type FindingsParams,
 	type SlotRenderParams,
 	reconcileIssueHour,
 	settledHour,
@@ -334,6 +336,7 @@ import {
 	startAlertDiagnoses,
 	startAskedDiagnosis,
 } from "./issue-diagnoses.ts";
+import { findingsDigestWorkflow, isDigestHour, startWeeklyDigests } from "./findings-digests.ts";
 import { sendIssueNotices } from "./issue-notices.ts";
 import { placed, placedEnv } from "./jurisdiction.ts";
 import { offeredEnv, productsFor, publishedDefinitions } from "./products.ts";
@@ -642,6 +645,32 @@ export const IssueDiagnosisWorkflow = placed(
 					around,
 				),
 			now: () => Date.now(),
+		};
+	}),
+);
+
+/**
+ * A project's weekly findings digest (API.md §5.58), as this Worker's
+ * Workflow: its question asked through R2 SQL as the project, every scope
+ * held and no token's hour metered, as of the instance's instant; its
+ * context from the flags object, the issues object and the bot audit; its
+ * prose rephrased through the `AI` binding where the project lets a model;
+ * and the digest told to its internal destinations.
+ */
+export const FindingsDigestWorkflow = placed(
+	findingsDigestWorkflow<Env>(async (env, params) => {
+		const project = params.project;
+		const found = projectsOf(env).byId(project);
+		const options: ApiOptions = {
+			...questionOptions(env, project),
+			...(env.ISSUES ? { issues: objectIssueStore(env.ISSUES, project) } : {}),
+			...(env.USAGE && found ? { bots: (range) => botFactsOf(env, found, range) } : {}),
+		};
+		const transport = modelTransportOf(env);
+		return {
+			asked: findingsAskedFor(varsOf(env, project), options, () => params.at),
+			...(env.AI ? { complete: (request) => completeChat(request, null, transport) } : {}),
+			emit: async (event) => (await internalEventsOf(env)?.emit(project, event)) ?? [],
 		};
 	}),
 );
@@ -2272,6 +2301,12 @@ interface Env {
 	 */
 	ISSUE_DIAGNOSES?: Workflow<DiagnosisParams>;
 	/**
+	 * The weekly findings digest (API.md §5.58): one instance a project and
+	 * week, started Monday at `FINDINGS_HOUR` UTC. Without it, digests are
+	 * only computed when asked (`POST /v0/findings`).
+	 */
+	FINDINGS_DIGESTS?: Workflow<FindingsParams>;
+	/**
 	 * Symbol sets' files (API.md §5.22): source maps posthog-cli uploads, and
 	 * those fetched from scripts' URLs, under `symbolsets/`. Without it, maps
 	 * are still fetched, but not kept, and nothing can be uploaded.
@@ -3691,6 +3726,28 @@ const worker = {
 		}
 
 		const projects = projectsOf(env).list();
+
+		// Monday's findings digests, a Workflow instance each project (§5.58).
+		const { FINDINGS_DIGESTS } = env;
+		if (FINDINGS_DIGESTS && env.FLAGS && isDigestHour(controller.scheduledTime)) {
+			ctx.waitUntil(
+				run
+					.part(
+						"findings_digests",
+						startWeeklyDigests(
+							FINDINGS_DIGESTS,
+							projects.map((project) => project.id),
+							controller.scheduledTime,
+						),
+					)
+					.catch((error: unknown) => {
+						console.error(
+							"findings digests not started",
+							error instanceof Error ? error.name : "error",
+						);
+					}),
+			);
+		}
 
 		// PostHog's survey tasks, each project's: limits reached, iterations moved on, sampling kept.
 		const { FLAGS } = env;

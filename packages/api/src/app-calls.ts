@@ -51,6 +51,8 @@ export const APP_READS: readonly AppCall[] = [
 	{ method: "GET", path: new RegExp(`^/error_tracking/issues/${ISSUE}/diagnosis$`) },
 	// The pickers' event names, the charts' annotations and the bot audit.
 	{ method: "GET", path: /^\/(events|annotations|bots)$/ },
+	// The week's findings digest, the overview's card (§5.58).
+	{ method: "GET", path: /^\/findings$/ },
 	// People: one by a distinct id (`?distinct_id=`), or by their id (§7.1, §7.2).
 	{ method: "GET", path: new RegExp(`^/persons(/${PERSON})?$`) },
 	// Cohorts, each, and a static one's people (FLAGS.md §5).

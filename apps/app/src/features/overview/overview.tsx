@@ -28,6 +28,7 @@ import {
 import { answer, discovery, notes } from "../../lib/queries.ts";
 import { useProject, useRange } from "../../lib/search.ts";
 import { AiBotsCard } from "./ai-bots.tsx";
+import { FindingsCard } from "./findings.tsx";
 import { FirstSteps, useFirstEvent } from "./first-steps.tsx";
 import { PageSpeedCard } from "./page-speed.tsx";
 import { label, type WebBreakdown } from "./values.ts";
@@ -110,6 +111,7 @@ function Overviewed() {
 				]}
 			/>
 			<AiBotsCard />
+			<FindingsCard />
 		</>
 	);
 }

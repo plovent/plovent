@@ -10,6 +10,7 @@ export {
 	askSubscribed,
 	evaluationBackfillReads,
 	evaluationUnitReadsOf,
+	findingsAskedFor,
 	forProject,
 	handleApi,
 	isApiPath,
@@ -18,6 +19,15 @@ export {
 	surveyTasks,
 } from "./api.ts";
 export { type ApiProject, PROJECT_HEADER, projectEnv } from "./projects.ts";
+export {
+	digestInstance,
+	FINDINGS_DIGEST_EVENT,
+	type FindingsKit,
+	type FindingsParams,
+	type FindingsSteps,
+	runFindingsDigest,
+} from "./findingsworkflow.ts";
+export { FINDINGS_SETTING, findingsSettingsOf } from "./findings.ts";
 export type { PrivacyFacts, PrivacyNotice } from "./privacy.ts";
 export type { AlertsDeps } from "./alerts.ts";
 export type { SubscriptionsDeps } from "./subscriptions.ts";

@@ -48,6 +48,9 @@ export const EXPERIMENT_METRIC_SIGNIFICANT = "$experiment_metric_significant";
 /** A subscription's delivery: its insights' questions and answers (API.md §5.40). PostHog has none: its subscriptions email images. */
 export const SUBSCRIPTION_DELIVERED = "$subscription_delivered";
 
+/** The week's findings digest computed (API.md §5.58): its status, prose and findings' sentences, numbers templated. */
+export const FINDINGS_DIGEST = "$findings_digest";
+
 /**
  * Error tracking's issues as exceptions arrive (API.md §5.22): one made, a
  * resolved one reopened (by an exception or a person), one spiking. PostHog's
@@ -112,6 +115,7 @@ export const INTERNAL_ALERT_EVENTS = [
 	AI_EVALUATION_AUTO_DISABLED,
 	EXPERIMENT_METRIC_SIGNIFICANT,
 	SUBSCRIPTION_DELIVERED,
+	FINDINGS_DIGEST,
 	ERROR_TRACKING_ISSUE_CREATED,
 	ERROR_TRACKING_ISSUE_REOPENED,
 	ERROR_TRACKING_ISSUE_SPIKING,

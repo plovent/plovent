@@ -954,6 +954,20 @@ export const OPERATIONS = [
 		path: "/v0/opportunities/evidence/{id}",
 		needs: "query:read",
 	},
+	// Findings (§5.58): a digest is counts of the project's events, as `/v0/query`'s are, and the
+	// context it was read beside only where the caller reads that; what is muted or turned off is
+	// what the project is told of, an alert's.
+	{ id: "listFindings", method: "GET", path: "/v0/findings", needs: "query:read" },
+	{ id: "askFindings", method: "POST", path: "/v0/findings", needs: "query:read" },
+	{ id: "findingsDigest", method: "GET", path: "/v0/findings/digests/{id}", needs: "query:read" },
+	{ id: "explainChange", method: "POST", path: "/v0/findings/explain", needs: "query:read" },
+	{ id: "findingsSettings", method: "GET", path: "/v0/findings/settings", needs: "query:read" },
+	{
+		id: "updateFindingsSettings",
+		method: "PATCH",
+		path: "/v0/findings/settings",
+		needs: "alert:write",
+	},
 	// Saved experiments (API.md §5.39): PostHog's scopes, `experiment:read` and `experiment:write`.
 	{ id: "listExperiments", method: "GET", path: "/v0/experiments", needs: "experiment:read" },
 	{ id: "createExperiment", method: "POST", path: "/v0/experiments", needs: "experiment:write" },

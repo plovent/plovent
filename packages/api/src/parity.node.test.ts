@@ -109,6 +109,12 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 		"an evidence pack (§5.56): its pages by `web_vitals`, its friction and channels by plans held to both engines in `opportunities-dialect.test.ts`, the rest asked as questions compared here",
 	"/v0/opportunities/evidence/{id}":
 		"a kept evidence item (§5.56): the flags object, reads no event",
+	"/v0/findings":
+		"a findings digest (§5.58): its cells by one plan held to both engines in `findings-dialect.test.ts`, its tests and split by `findings-stats.test.ts`",
+	"/v0/findings/digests/{id}": "a kept findings digest (§5.58): the flags object, reads no event",
+	"/v0/findings/explain":
+		"a change explained (§5.58): the findings plan of two windows, held to both engines in `findings-dialect.test.ts`",
+	"/v0/findings/settings": "the findings settings (§5.58): the flags object, reads no event",
 	"/v0/flags/{key}/graduation":
 		"a flag's graduation (§5.54): its plan reads its calls as a trend does, held to the trend's tests; marking and archiving write",
 	"/v0/stale_flags": "flags giving one answer (§5.54): read from the flags object, no event",
