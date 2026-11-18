@@ -351,6 +351,11 @@
       // turned matching on; and its settings and signing secrets. Without it,
       // /v0/conversions says it is not set up.
       { "name": "CONVERSIONS", "class_name": "ConversionsDO" },
+      // Forms (API.md §5.65): one object per project, its form definitions,
+      // their submissions sealed by ENCRYPTION_KEY, each sender's and form's
+      // counts, and the addresses confirmed for email; its alarm deletes each
+      // submission past its form's retention. Without it, no form takes any.
+      { "name": "FORMS", "class_name": "FormsDO" },
       // Ad accounts (API.md §5.64): one object per project, its accounts, their
       // sealed credentials and runs; its alarm starts each account's daily read,
       // an AD_READS instance. Without it, /v0/ad_accounts says it is not set up.
@@ -443,6 +448,8 @@
     // Added 2026-11-18, a lifecycle change as DedupeDO's was: the deploy that
     // brings it is a `wrangler deploy` (`pnpm deploy:direct`).
     "ConversionsDO": { "type": "durable-object", "storage": "sqlite" },
+    // Added 2026-11-18, as ConversionsDO was: a `wrangler deploy` (`pnpm deploy:direct`).
+    "FormsDO": { "type": "durable-object", "storage": "sqlite" },
     // Added 2026-11-18, as ConversionsDO was: a `wrangler deploy` (`pnpm deploy:direct`).
     "AdsDO": { "type": "durable-object", "storage": "sqlite" },
     // What a site's own Worker binds to, `"entrypoint": "Site"` in its service

@@ -41,6 +41,8 @@ import {
 	listProperties,
 	runSql,
 	type SqlQuestion,
+	listFormSubmissions,
+	listForms,
 } from "./api.ts";
 
 /** What the deployment has: read once a session, as it changes with a deploy. */
@@ -381,4 +383,20 @@ export const dashboard = (project: string, id: number) =>
 		queryKey: ["dashboards", project, id],
 		queryFn: ({ signal }) => getDashboard(project, id, signal),
 		staleTime: OBJECTS_STALE_MS,
+	});
+
+/** The project's forms and their counts (API.md §5.65): read afresh after a minute. */
+export const forms = (project: string) =>
+	queryOptions({
+		queryKey: ["forms", project],
+		queryFn: ({ signal }) => listForms(project, signal),
+		staleTime: 60_000,
+	});
+
+/** What people wrote in them, the inbox or the spam: read afresh after a minute. */
+export const formSubmissions = (project: string, view: "inbox" | "spam") =>
+	queryOptions({
+		queryKey: ["forms", project, "submissions", view],
+		queryFn: ({ signal }) => listFormSubmissions(project, view, signal),
+		staleTime: 60_000,
 	});

@@ -45,6 +45,7 @@ import {
 	INSIGHT_ALERT_FIRING,
 	internalEventIds,
 	FINDINGS_DIGEST,
+	FORM_SUBMISSION,
 	SUBSCRIPTION_DELIVERED,
 } from "./internal.ts";
 import { EMAIL_TEMPLATE_ID } from "./templates/email.ts";
@@ -459,6 +460,26 @@ export const AGENT_TOOL_RECOVERED_NOTICE: NoticeSpec = {
 	product_label: "failing tool",
 };
 
+/**
+ * A form submitted on the project's site (API.md §5.65): its fields as text,
+ * one `name: value` a line, which only a destination the forms API made
+ * hears (`FORM_SUBMISSION` is reserved), and where it was sent from. Spam is
+ * never told.
+ */
+export const FORM_SUBMISSION_NOTICE: NoticeSpec = {
+	event_id: FORM_SUBMISSION,
+	display_kind: "submission",
+	header: "New submission to {event.properties.form_name}",
+	intro_lines: ["{event.properties.fields_text}"],
+	details: [
+		["Form", "{event.properties.form_id}"],
+		["Sent by", "{event.properties.submitted_by}"],
+		["Page", "{event.properties.page_url}"],
+		["Submission", "{event.properties.submission_id}"],
+	],
+	product_label: "form",
+};
+
 const NOTICES: ReadonlyMap<string, NoticeSpec> = new Map(
 	[
 		...INSIGHT_ALERT_NOTICES,
@@ -469,6 +490,7 @@ const NOTICES: ReadonlyMap<string, NoticeSpec> = new Map(
 		AGENT_GAP_NOTICE,
 		AGENT_TOOL_FAILED_NOTICE,
 		AGENT_TOOL_RECOVERED_NOTICE,
+		FORM_SUBMISSION_NOTICE,
 	].map((spec) => [spec.event_id, spec]),
 );
 

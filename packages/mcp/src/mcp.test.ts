@@ -596,6 +596,8 @@ describe("what the server may answer from", () => {
 			"get_brand",
 			"opportunities",
 			"findings",
+			"forms",
+			"save_form",
 			"mute_finding_type",
 			"propose_variant",
 			"rank_variants",
@@ -703,6 +705,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		library: {} as never,
 		warehouse: {} as never,
 		ads: {} as never,
+		forms: {} as never,
 		batchExports: {} as never,
 		destinations: {} as never,
 		recordings: {} as never,
@@ -752,7 +755,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 	];
 
 	/** What an agent on a default deployment chooses from: the tools no parked product holds. */
-	const NONPARKED = 90;
+	const NONPARKED = 92;
 
 	it("offers none of a parked product's tools, and every one of the loop's it can", async () => {
 		const offered = await listed(bound(new Set()));
@@ -1866,6 +1869,7 @@ describe("event and property definitions (API.md §4.6)", () => {
 			"publish_skill",
 			"describe_event",
 			"describe_property",
+			"save_form",
 			"mute_finding_type",
 			"propose_variant",
 			"rank_variants",

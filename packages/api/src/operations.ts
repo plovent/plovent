@@ -989,6 +989,83 @@ export const OPERATIONS = [
 		path: "/v0/conversions/signing_secrets",
 		needs: "project:write",
 	},
+	// Forms (§5.65): definitions and counts with `form:*`; what people wrote, its export, deletion
+	// and the destinations it is sent to with `form_submission:read`, held by name; erasing by an
+	// address `person:write`, as erasing a person is; an address's link answered with no token.
+	{ id: "listForms", method: "GET", path: "/v0/forms", needs: "form:read" },
+	{ id: "createForm", method: "POST", path: "/v0/forms", needs: "form:write" },
+	{
+		id: "listFormSubmissions",
+		method: "GET",
+		path: "/v0/forms/submissions",
+		needs: "form_submission:read",
+	},
+	{
+		id: "exportFormSubmissions",
+		method: "GET",
+		path: "/v0/forms/export",
+		needs: "form_submission:read",
+	},
+	{ id: "eraseFormSubmissions", method: "POST", path: "/v0/forms/erase", needs: "person:write" },
+	{ id: "listFormAddresses", method: "GET", path: "/v0/forms/addresses", needs: "form:read" },
+	{
+		id: "addFormAddress",
+		method: "POST",
+		path: "/v0/forms/addresses",
+		needs: "form_submission:read",
+	},
+	{ id: "formAddressPage", method: "GET", path: "/v0/forms/addresses/verify", needs: "nothing" },
+	{
+		id: "verifyFormAddress",
+		method: "POST",
+		path: "/v0/forms/addresses/verify",
+		needs: "nothing",
+	},
+	{
+		id: "removeFormAddress",
+		method: "DELETE",
+		path: "/v0/forms/addresses/{email}",
+		needs: "form_submission:read",
+	},
+	{
+		id: "formSubmission",
+		method: "GET",
+		path: "/v0/forms/submissions/{id}",
+		needs: "form_submission:read",
+	},
+	{
+		id: "updateFormSubmission",
+		method: "PATCH",
+		path: "/v0/forms/submissions/{id}",
+		needs: "form_submission:read",
+	},
+	{
+		id: "deleteFormSubmission",
+		method: "DELETE",
+		path: "/v0/forms/submissions/{id}",
+		needs: "form_submission:read",
+	},
+	{ id: "form", method: "GET", path: "/v0/forms/{id}", needs: "form:read" },
+	{ id: "updateForm", method: "PATCH", path: "/v0/forms/{id}", needs: "form:write" },
+	{ id: "deleteForm", method: "DELETE", path: "/v0/forms/{id}", needs: "form_submission:read" },
+	{
+		id: "listFormDestinations",
+		method: "GET",
+		path: "/v0/forms/{id}/destinations",
+		needs: "form:read",
+	},
+	{
+		id: "createFormDestination",
+		method: "POST",
+		path: "/v0/forms/{id}/destinations",
+		needs: "form_submission:read",
+	},
+	{
+		id: "deleteFormDestination",
+		method: "DELETE",
+		path: "/v0/forms/{id}/destinations/{destination}",
+		needs: "form_submission:read",
+	},
 	// Ad accounts (§5.64): a credential is a project secret, `project:write` to give, never an
 	// agent's (its handlers refuse the agent template whatever it holds); their spend against the
 	// sessions they sent is a question, `query:read`.

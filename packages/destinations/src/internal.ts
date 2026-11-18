@@ -52,6 +52,15 @@ export const SUBSCRIPTION_DELIVERED = "$subscription_delivered";
 export const FINDINGS_DIGEST = "$findings_digest";
 
 /**
+ * A form submitted on the project's site (API.md §5.65, the internal plan
+ * plan's F3): its fields' values, which no stored event carries. Reserved
+ * (`RESERVED_INTERNAL_EVENTS`): only a destination the forms API made hears
+ * it, so its values reach no destination a credential without
+ * `form_submission:read` made. Spam is never told.
+ */
+export const FORM_SUBMISSION = "$form_submission";
+
+/**
  * Error tracking's issues as exceptions arrive (API.md §5.22): one made, a
  * resolved one reopened (by an exception or a person), one spiking. PostHog's
  * cymbal emits them from its pipeline; here the issues object does. And
@@ -125,6 +134,7 @@ export const INTERNAL_ALERT_EVENTS = [
 	AGENT_GAP_REPORTED,
 	AGENT_TOOL_FAILED,
 	AGENT_TOOL_RECOVERED,
+	FORM_SUBMISSION,
 ] as const;
 
 /**
@@ -132,7 +142,10 @@ export const INTERNAL_ALERT_EVENTS = [
  * `RESERVED_INTERNAL_EVENTS` (`posthog/cdp/internal_events.py`): their
  * properties carry that product's data.
  */
-export const RESERVED_INTERNAL_EVENTS: ReadonlySet<string> = new Set(["$workflow_step_resume"]);
+export const RESERVED_INTERNAL_EVENTS: ReadonlySet<string> = new Set([
+	"$workflow_step_resume",
+	FORM_SUBMISSION,
+]);
 
 /** An internal event, PostHog's `InternalEventEvent`. */
 export interface InternalEvent {

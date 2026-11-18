@@ -76,6 +76,9 @@ export const SCOPES = [
 	"property_definition:write",
 	"release:write",
 	"conversion:write",
+	"form:read",
+	"form:write",
+	"form_submission:read",
 ] as const;
 
 export type Scope = (typeof SCOPES)[number];
@@ -119,6 +122,7 @@ export const OAUTH_WRITES = [
 	"dashboard:write",
 	"budget:write",
 	"error_tracking:write",
+	"form:write",
 ] as const satisfies readonly Scope[];
 
 /** What OAuth may grant: every read, and the writes it offers. */
@@ -216,6 +220,10 @@ export const DESCRIPTIONS: Record<Scope, string> = {
 		"Uploading a build's slot catalogue and code references, which slot variants are checked and flags graduated against: a site's build's, never an agent's",
 	"conversion:write":
 		"Sending conversions and their revenue from a server, which experiments and findings count: a server's, never an agent's",
+	"form:read": "The site's forms and their counts, never what anyone wrote in them",
+	"form:write": "Making, changing and turning off the site's forms",
+	"form_submission:read":
+		"What people wrote in the site's forms, exported, deleted and sent to destinations: names, emails and messages, never an agent's unless given by name",
 };
 
 /**
@@ -311,6 +319,7 @@ const BUILT: readonly Scope[] = [
 	"property_definition:write",
 	"budget:write",
 	"release:write",
+	"form:write",
 ];
 
 /**
@@ -396,6 +405,9 @@ export const PRESETS = {
 		"budget:write",
 		// Issues, their rules and diagnoses: the diagnosis config, which can send them to another provider, a person's (§5.22).
 		"error_tracking:write",
+		// The site's forms, to build them with its pages: never what people wrote in them (§5.65).
+		"form:read",
+		"form:write",
 	],
 	/** An analyst who builds too: insights, dashboards, flags, experiments, surveys and the rest. */
 	editor: [...READS, ...BUILT],
@@ -471,6 +483,15 @@ export const RELEASES = "release:write" satisfies Scope;
  * changes are judged by. A public project token never sends one.
  */
 export const CONVERSIONS = "conversion:write" satisfies Scope;
+
+/**
+ * The scope what people wrote in the site's forms needs (§5.65): their
+ * values, an export of them, deleting them, and the destinations they are
+ * sent to. Held by name, never through `*` alone by a limited credential, and
+ * not on the `agent` template, so an agent builds a form and reads its counts
+ * but reads no one's message unless a person gives it this by name.
+ */
+export const FORM_SUBMISSIONS = "form_submission:read" satisfies Scope;
 
 /** The template a credential was issued from, and whether the project's limits hold it. */
 export interface Access {

@@ -247,6 +247,30 @@ describe("requesting an erasure", () => {
 		expect(still.email_matches).toEqual({ error: expect.stringContaining("email matches") });
 		expect((await described(failing.user)).person).toBeNull();
 	});
+
+	it("deletes what they wrote in the site's forms, by every distinct id (API.md §5.65)", async () => {
+		const { user } = await identified();
+		const asked: Array<[string, string[]]> = [];
+		const body = await requestErasure(routeEnv(), user, {
+			forms: async (projectId, distinctIds) => {
+				asked.push([projectId, distinctIds]);
+				return 2;
+			},
+		});
+		expect(asked).toEqual([[project, ["anon-1", "user-1"]]]);
+		expect(body.form_submissions).toBe(2);
+		let tries = 0;
+		const failing = await identified();
+		const still = await requestErasure(routeEnv(), failing.user, {
+			forms: async () => {
+				tries++;
+				throw new Error("the forms object is down");
+			},
+		});
+		expect(tries).toBe(2);
+		expect(still.form_submissions).toEqual({ error: expect.stringContaining("form submissions") });
+		expect((await described(failing.user)).person).toBeNull();
+	});
 });
 
 describe("the batch's report-back paths", () => {

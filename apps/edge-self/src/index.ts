@@ -83,6 +83,13 @@ import {
 } from "@plovent/api";
 import type { ConversionsDeps } from "@plovent/api";
 import {
+	FORM_INTAKE_PATH,
+	formEmailKeyer,
+	FormsDO as FormsObject,
+	type FormsDeps,
+	objectForms,
+} from "@plovent/api";
+import {
 	DEFAULT_EVALUATION_DAILY_RUNS,
 	evaluationBackfillReads,
 	type EvaluationsDeps,
@@ -403,6 +410,7 @@ import {
 	replayDestinationDeadLetters,
 	scrubDestinationDeadLetters,
 } from "./destination-dead-letters.ts";
+import { formIntake } from "./form-intake.ts";
 import { LabBufferObject, labSocket, type Owner } from "./lab-buffer.ts";
 import { handleLabK2, type K2Producer, LabK2Consumer } from "./lab-k2.ts";
 import { stateSecretOf } from "./secrets.ts";
@@ -439,6 +447,7 @@ const PlacedCookielessDO = placed(CookielessDO);
 const PlacedDailyJob = placed(DailyJob);
 const PlacedDedupeDO = placed(DedupeDO);
 const PlacedConversionsDO = placed(ConversionsDO);
+const PlacedFormsDO = placed(FormsObject);
 const PlacedDestinationsDO = placed(DestinationsDO);
 const PlacedErasureDO = placed(ErasureDO);
 const PlacedGroupDO = placed(GroupDO);
@@ -449,6 +458,7 @@ const PlacedUsageDO = placed(UsageDO);
 
 export {
 	PlacedConversionsDO as ConversionsDO,
+	PlacedFormsDO as FormsDO,
 	PlacedCookielessDO as CookielessDO,
 	PlacedDailyJob as DailyJob,
 	PlacedDedupeDO as DedupeDO,
@@ -1386,6 +1396,41 @@ function conversionsOf(env: Env, ctx: ExecutionContext, box: SecretBox | null): 
 	};
 }
 
+/**
+ * What the forms routes and the intake are given (API.md §5.65): each
+ * project's object, the box their values are sealed in, the key their
+ * addresses are erased by, the destinations they are told to, and the Email
+ * Service an address is confirmed through. Undefined without FORMS.
+ */
+function formsOf(env: Env, box: SecretBox | null): FormsDeps | undefined {
+	const { FORMS } = env;
+	if (!FORMS) return undefined;
+	const events = internalEventsOf(env);
+	const email = emailSenderOf(env);
+	return {
+		store: (project) => objectForms(FORMS, project),
+		box,
+		emailKey: formEmailKeyOf(env),
+		...(events
+			? { internal: (project, event) => events.emit(project, event, { once: true }) }
+			: {}),
+		...(email ? { email } : {}),
+	};
+}
+
+let formEmailKeys: { key: string; of: ReturnType<typeof formEmailKeyer> } | undefined;
+
+/** A form address's keyed hash in its project, from ENCRYPTION_KEY; null without it. */
+function formEmailKeyOf(
+	env: Pick<Env, "ENCRYPTION_KEY">,
+): ReturnType<typeof formEmailKeyer> | null {
+	const key = env.ENCRYPTION_KEY;
+	if (!key) return null;
+	if (formEmailKeys?.key !== key) formEmailKeys = { key, of: formEmailKeyer(key) };
+	return formEmailKeys.of;
+}
+
+/** What the queue's consumer judges with, and where its results go (§5.43); undefined without FLAGS. */
 /** What the queue's consumer judges with, and where its results go (§5.43); undefined without FLAGS. */
 async function evaluationConsumerOf(
 	env: Env,
@@ -2213,6 +2258,13 @@ interface Env {
 	 * `ConversionsDO`). Without it, `/v0/conversions` says it is not set up.
 	 */
 	CONVERSIONS?: DurableObjectNamespace<ConversionsDO>;
+	/**
+	 * Forms (API.md §5.65): one object a project, `FormsDO`, its form
+	 * definitions, their submissions sealed by ENCRYPTION_KEY, the counts that
+	 * hold each sender to its rate, and the addresses confirmed for email.
+	 * Without it, `/v0/forms` says it is not set up and no form takes any.
+	 */
+	FORMS?: DurableObjectNamespace<InstanceType<typeof PlacedFormsDO>>;
 	/** `1`: each capture answer says where its time went, in `Server-Timing`. For measuring. */
 	SERVER_TIMING?: string;
 	/** `1`: a capture request sent with `X-Plovent-Dedupe: off` skips the deduplicator. For measuring only. */
@@ -3208,6 +3260,15 @@ const worker = {
 							).forgetMembers?.(personIds)) ?? 0,
 					}
 				: {}),
+			// And what they wrote in the site's forms, by their distinct ids (§5.65).
+			...(env.FORMS
+				? {
+						forms: (projectId: string, distinctIds: string[]) =>
+							objectForms(env.FORMS as NonNullable<Env["FORMS"]>, projectId).eraseDistinctIds(
+								distinctIds,
+							),
+					}
+				: {}),
 			// And the emails they set for conversions' email match, keyed by email in the project's objects (§5.61).
 			...(env.CONVERSIONS
 				? {
@@ -3349,6 +3410,8 @@ const worker = {
 				erasureEpoch: erasureEpochOf(env, project.id),
 				// Conversions from its server, its email match and its signing secrets (§5.61).
 				...(env.CONVERSIONS ? { conversions: conversionsOf(env, ctx, sealed) } : {}),
+				// Forms: their definitions, submissions sealed, destinations and addresses (§5.65).
+				...(env.FORMS ? { forms: formsOf(env, sealed) } : {}),
 			};
 		};
 		const carrying = env.COOKIELESS ? objectCookielessStore(env.COOKIELESS) : undefined;
@@ -3553,6 +3616,13 @@ const worker = {
 		);
 		const api = await handleApi(request, apiEnv, { ...apiOptions, ...restCalls });
 		if (api) return api;
+		// A submission a site's Worker took (`@plovent/worker`'s forms, §5.65): believed through the
+		// `Site` entrypoint or from a trusted proxy, never from a visitor on the internet.
+		if (pathname === FORM_INTAKE_PATH)
+			return formIntake(request, formsOf(env, sealed), {
+				bound: SITE_REQUESTS.has(request),
+				project: async (token) => (await projectsOf(env).byToken(token))?.project_id ?? null,
+			});
 
 		const cf = placeOf(request);
 		const { FLAGS } = env;

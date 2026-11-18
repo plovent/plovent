@@ -89,6 +89,12 @@ export interface SaveContext {
 	newId: () => string;
 	by: string;
 	now: number;
+	/**
+	 * Reserved internal events this save may name: those of the product that
+	 * makes the function itself, as the forms API makes a form's destinations
+	 * hearing `$form_submission` (API.md §5.65). Every other save is refused them.
+	 */
+	allowReserved?: readonly string[];
 }
 
 /** A save: the function to keep, and the secret inputs to seal into it. */
@@ -166,15 +172,20 @@ const spoken = (items: readonly string[], conjunction = "and"): string =>
  * API; here there is none, and an insight alert's errors and auto-disables
  * are internal events any internal destination may hear.
  */
-function checkNamedEvents(filters: HogFunctionFilters): void {
+function checkNamedEvents(filters: HogFunctionFilters, allowed: readonly string[] = []): void {
 	const ids = (filters.events ?? []).flatMap((event) =>
 		event !== null && typeof event === "object" && typeof event.id === "string" ? [event.id] : [],
 	);
-	const reserved = [...new Set(ids.filter((id) => RESERVED_INTERNAL_EVENTS.has(id)))].sort();
+	const reserved = [
+		...new Set(ids.filter((id) => RESERVED_INTERNAL_EVENTS.has(id) && !allowed.includes(id))),
+	].sort();
 	if (reserved.length > 0)
 		fail(`${reserved.join(", ")} is reserved for the product that emits it.`, "filters");
 	if (filters.source !== "internal-events") return;
-	const emitted: readonly string[] = INTERNAL_ALERT_EVENTS;
+	// A reserved event is named only where its product makes the function: never offered here.
+	const emitted: readonly string[] = INTERNAL_ALERT_EVENTS.filter(
+		(id) => !RESERVED_INTERNAL_EVENTS.has(id) || allowed.includes(id),
+	);
 	const unknown = [...new Set(ids.filter((id) => !emitted.includes(id)))];
 	if (unknown.length > 0) {
 		const quoted = (items: readonly string[]) => items.map((id) => `"${id}"`);
@@ -549,7 +560,7 @@ export function saveHogFunction(body: unknown, ctx: SaveContext): Saved {
 			? executionOrder(data.execution_order)
 			: (current?.execution_order ?? null);
 
-	checkNamedEvents(filters);
+	checkNamedEvents(filters, ctx.allowReserved);
 
 	// One made from an internal template may be turned off or deleted, never kept on
 	// (`_validate_hidden_template_not_enabled`); making one is refused above.

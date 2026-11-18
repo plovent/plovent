@@ -395,6 +395,8 @@ describe("the tools' list", () => {
 			"mute_finding_type",
 			// Ad accounts are a person's, `project:write`, refused the agent template (§5.64).
 			"ad_accounts",
+			// A form is the site's own; what people write in it is read only by name (§5.65).
+			"save_form",
 		]);
 		for (const tool of TOOLS.filter((one) => one.writes && !outside.has(one.name))) {
 			expect(tool.feature, tool.name).toEqual(["flags", "agent_writes"]);

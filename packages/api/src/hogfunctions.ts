@@ -359,6 +359,8 @@ export interface Writer {
 	 * there, and is asked of a person instead (§5.25, §5.45).
 	 */
 	review?: () => void;
+	/** Reserved internal events the write may name: its product's own, as a form's destinations (§5.65). */
+	allowReserved?: readonly string[];
 }
 
 /** What a function sends, and to where: every field but its name, description, icon, order and on or off. */
@@ -427,6 +429,7 @@ export async function writeHogFunction(
 			newId: writer.newId,
 			by: writer.by,
 			now: writer.now,
+			...(writer.allowReserved ? { allowReserved: writer.allowReserved } : {}),
 		});
 	} catch (error) {
 		if (error instanceof DestinationValidationError) throw refusalOf(error);

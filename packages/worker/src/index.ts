@@ -173,6 +173,7 @@ import {
 	shownExperiments,
 	strictlyHeld,
 } from "./local.ts";
+import { type FormIo, type FormsOptions, formAsked, submitForm, variantKeysOf } from "./forms.ts";
 import {
 	exitPreview,
 	forgetPreviewCookie,
@@ -260,6 +261,16 @@ import {
 } from "./slot-images.ts";
 
 export * from "./slot-images.ts";
+export {
+	FORM_SUBMITTED,
+	FORMS_LIBRARY,
+	FORMS_PATH,
+	type FormsOptions,
+	HONEYPOT_FIELD,
+	NEXT_FIELD,
+	SITEVERIFY_URL,
+	TURNSTILE_FIELD,
+} from "./forms.ts";
 
 /** The headers `@plovent/browser`'s tracing headers add to the page's own requests. */
 export const DISTINCT_ID_HEADER = "x-plovent-distinct-id";
@@ -671,6 +682,17 @@ export interface WorkerOptions {
 	 * asking for Markdown, their own variants. Default on; `false` turns it off.
 	 */
 	markdown?: boolean | MarkdownOptions | undefined;
+	/**
+	 * Forms posted to the site's own address (`forms.ts`, API.md §5.65):
+	 * `<form method="post" action="/_p/f/<form>">`, its `_gotcha` honeypot
+	 * and Turnstile token (`turnstileSecret`, else `env.TURNSTILE_SECRET_KEY`)
+	 * checked here, handed to the deployment as first-party capture goes,
+	 * through `binding` or with `proxySecret`, and answered with a redirect
+	 * (without script) or JSON (a `fetch`); agents post to
+	 * `/_p/f/<form>/agent`. A person's submission is recorded as
+	 * `form_submitted`, with no value of it. Default on; `false` turns it off.
+	 */
+	forms?: boolean | FormsOptions | undefined;
 }
 
 /** Where a site serves its visitors' capture from its own address, unless it says. */
@@ -883,7 +905,11 @@ export async function proxyCapture(
 	// send: passed on, it would reach the deployment as the site's own word, and
 	// count whatever host and path it named. Answered as the deployment answers one
 	// sent to it from the internet.
-	if (`/posthog${url.pathname.slice(path.length)}` === SERVED_PATH) {
+	// A form's submission is this Worker's to hand over (`forms.ts`), as a page served is to count.
+	if (
+		`/posthog${url.pathname.slice(path.length)}` === SERVED_PATH ||
+		`/posthog${url.pathname.slice(path.length)}` === FORM_INTAKE_PATH
+	) {
 		return new Response("A page served is counted by the site's own server", {
 			status: 403,
 			headers: { "content-type": "text/plain" },
@@ -920,6 +946,165 @@ export async function proxyCapture(
 	const response = new Response(answered.body, answered);
 	response.headers.delete("set-cookie");
 	return response;
+}
+
+/** Where a site's Worker hands a form's submission to the deployment (`forms.ts`). */
+export const FORM_INTAKE_PATH = "/posthog/form";
+
+/** Of the visitor's request's headers, those that described it alone: never passed on with another. */
+function withoutRequestHeaders(headers: Headers): Headers {
+	for (const name of Array.from(headers.keys())) {
+		if (
+			name.startsWith("if-") ||
+			name.startsWith("content-") ||
+			name === "range" ||
+			name === "accept" ||
+			name === "origin" ||
+			name === "referer"
+		) {
+			headers.delete(name);
+		}
+	}
+	return headers;
+}
+
+/**
+ * A form posted to the site's own address (`<first-party path>/f/<form>`,
+ * `forms.ts`), whatever `firstParty` says of capture; undefined for any other
+ * request, or where `forms` is `false`. Handed to the deployment through the
+ * binding as the site's own request, which no visitor's request through it
+ * is (theirs carries `x-plovent-visitor`), or over the internet with the
+ * proxy secret and the visitor's address; `form_submitted` sent as the
+ * visitor's capture, with their headers. The visitor is named as their page
+ * would name them: not one who said no, and only where their cookie may be
+ * read; their variants decided from the local flags feed, as their page's
+ * were, where it is had.
+ */
+async function formSubmission(
+	request: Request,
+	options: WorkerOptions,
+	at: number,
+): Promise<Response | undefined> {
+	if (options.forms === false) return undefined;
+	const asked = formAsked(request, firstPartyBase(options));
+	if (!asked) return undefined;
+	const secret = options.proxySecret ?? (await envString("PLOVENT_PROXY_SECRET", options.env));
+	const route = await captureRoute(options, secret);
+	const deployment = (path: string) => new URL(path, route.host ?? "https://deployment.invalid");
+	let resolved: WorkerOptions = options;
+	try {
+		resolved = { ...options, fetch: await deploymentFetch(options) };
+	} catch {
+		// the internet, then
+	}
+	type Seen = { distinctId?: string; sessionId?: string; saysNo: boolean };
+	let seen: Promise<Seen> | undefined;
+	const visitor = (): Promise<Seen> =>
+		(seen ??= (async (): Promise<Seen> => {
+			if (await saysNo(request, resolved)) return { saysNo: true };
+			const decided =
+				resolved.consent === false
+					? undefined
+					: await consentOf(request, resolved, { ask: true }).catch(() => undefined);
+			const named =
+				decided?.choice === "denied"
+					? undefined
+					: visitorOf(request, resolved.projectToken, Date.now(), {
+							cookies: decided ? decided.mayRead : true,
+						});
+			return named
+				? {
+						saysNo: false,
+						distinctId: named.distinctId,
+						...(named.sessionId ? { sessionId: named.sessionId } : {}),
+					}
+				: { saysNo: false };
+		})());
+	const io: FormIo = {
+		turnstileSecret: await envString("TURNSTILE_SECRET_KEY", options.env),
+		waitUntil: (task) => inBackground(task, options),
+		intake: (body) => {
+			if (!route.send) {
+				warnOnce(
+					`forms:${options.binding ?? ""}:${route.host ?? ""}`,
+					noRoute("forms", options, route.host),
+				);
+				return undefined;
+			}
+			// Through the binding, the site's own word: no visitor's header, which would make it theirs.
+			const headers = route.secret
+				? withoutRequestHeaders(visitorHeaders(request, route.secret))
+				: new Headers();
+			headers.set("content-type", "application/json");
+			return route.send(
+				new Request(deployment(FORM_INTAKE_PATH), {
+					method: "POST",
+					headers,
+					body: JSON.stringify(body),
+				}),
+			);
+		},
+		capture: async (event) => {
+			if (!route.send) return;
+			const headers = withoutRequestHeaders(visitorHeaders(request, route.secret));
+			headers.set("content-type", "application/json");
+			const named = typeof event.distinct_id === "string";
+			await route.send(
+				new Request(deployment("/posthog/batch/"), {
+					method: "POST",
+					headers,
+					body: JSON.stringify({
+						api_key: options.projectToken,
+						batch: [
+							{
+								...event,
+								distinct_id: named ? event.distinct_id : COOKIELESS_SENTINEL,
+								properties: {
+									...(event.properties as Record<string, unknown>),
+									...(named ? {} : { $cookieless_mode: true }),
+									token: options.projectToken,
+								},
+							},
+						],
+					}),
+				}),
+			);
+		},
+		visitor,
+		variants: async () => {
+			const { distinctId } = await visitor();
+			if (!distinctId) return {};
+			const local = await localPlanned(resolved, await boundTo(options));
+			if (local?.way !== "local" || !local.feed) return {};
+			// The page they sent it from, as its own request was decided.
+			const referer = request.headers.get("referer");
+			const page =
+				referer && URL.canParse(referer) && new URL(referer).host === new URL(request.url).host
+					? new Request(referer, { headers: request.headers })
+					: request;
+			const answered = await localFlags(
+				local.feed,
+				{ distinctId, returning: true },
+				{
+					request: page,
+					cf: (request as { cf?: unknown }).cf,
+					now: Date.now(),
+					geoipDisable: options.disableGeoip,
+				},
+			);
+			return variantKeysOf(answered.response.flags);
+		},
+	};
+	return submitForm(
+		request,
+		asked,
+		{
+			projectToken: options.projectToken,
+			forms: typeof options.forms === "object" ? options.forms : undefined,
+		},
+		io,
+		at,
+	);
 }
 
 /** Where a page's beacon reports its view, below the first-party path: `/_p/v`. */
@@ -3323,6 +3508,9 @@ export async function handle(
 	// A page's view, as its beacon reports it, where the site's server records them.
 	const reported = await pageviewBeacon(request, given, started).catch(() => undefined);
 	if (reported) return reported;
+	// A form posted to the site's own address (§5.65): checked, handed over, answered.
+	const formed = await formSubmission(request, given, started).catch(() => undefined);
+	if (formed) return formed;
 	// The visitors' capture, where the site serves it: passed on, and nothing else done.
 	const captured = await proxyCapture(request, given).catch(() => undefined);
 	if (captured) return captured;

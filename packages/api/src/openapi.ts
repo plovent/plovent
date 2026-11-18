@@ -36,6 +36,7 @@ import * as slotRankingSchema from "./slotrankingschema.ts";
 import * as globalHoldoutSchema from "./globalholdoutschema.ts";
 import * as findingsSchema from "./findingsschema.ts";
 import * as conversionSchema from "./conversionschema.ts";
+import * as formSchema from "./formschema.ts";
 import * as adSchema from "./adschema.ts";
 import * as routerSchema from "./routerschema.ts";
 import * as adConversionSchema from "./adconversionschema.ts";
@@ -474,6 +475,7 @@ const COMPONENTS = {
 	...globalHoldoutSchema.COMPONENTS,
 	...findingsSchema.COMPONENTS,
 	...conversionSchema.COMPONENTS,
+	...formSchema.COMPONENTS,
 	...adSchema.COMPONENTS,
 	...routerSchema.COMPONENTS,
 	...adConversionSchema.COMPONENTS,
@@ -3391,6 +3393,8 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	...findingsSchema.findingsDocs({ answer, body, failures, query, id: ID }),
 	// Conversions from a server, and their settings and signing secrets (§5.61).
 	...conversionSchema.conversionDocs({ answer, body, failures }),
+	// Forms: their definitions, submissions, destinations and addresses (§5.65).
+	...formSchema.formDocs({ answer, body, failures, query, id: ID }),
 	...adSchema.adDocs({ answer, body, failures }),
 	// Routers: made, changed, simulated, and their lift by route (§5.62).
 	...routerSchema.routerDocs({ answer, body, failures, query, id: ID }),

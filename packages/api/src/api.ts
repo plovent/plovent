@@ -206,6 +206,7 @@ import * as opportunitiesApi from "./opportunities.ts";
 import * as findingsApi from "./findings.ts";
 import * as routersApi from "./routers.ts";
 import * as conversionsApi from "./conversions.ts";
+import * as formsApi from "./forms.ts";
 import * as seoCheck from "./seocheck.ts";
 import { checkAgentReadiness } from "./agentreadiness.ts";
 import * as globalHoldout from "./globalholdout.ts";
@@ -553,6 +554,7 @@ import {
 	RELEASES,
 	CONVERSIONS,
 	type Scope,
+	FORM_SUBMISSIONS,
 } from "./scopes.ts";
 import { type Clock, instantOf, iso, readTime } from "./time.ts";
 import { sqlSchema } from "./virtual.ts";
@@ -971,6 +973,13 @@ export interface ApiOptions {
 	 * ingest. Without it, `/v0/conversions` says it is not set up.
 	 */
 	conversions?: conversionsApi.ConversionsDeps;
+	/**
+	 * Forms (§5.65, `forms.ts`): the project's forms object, the box their
+	 * values are sealed in, the email key their addresses are erased by,
+	 * where their submissions are told, and the Email Service an address is
+	 * confirmed through. Without it, `/v0/forms` says it is not set up.
+	 */
+	forms?: formsApi.FormsDeps;
 	/**
 	 * Ad accounts (§5.64, `ads.ts`): the project's ad accounts object, the box
 	 * their credentials are sealed with, and what reaches the platforms.
@@ -1881,6 +1890,120 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		),
 	newConversionSigningSecret: async (a) =>
 		conversionsApi.newSigningSecret(conversionsAsked(a), await readBodyOrNothing(a.request)),
+	// Forms (§5.65): their definitions and counts `form:read`/`form:write`; what people wrote in them
+	// `form_submission:read`, held by name, as are the destinations it is sent to.
+	listForms: async (a) => json(await formsApi.listForms(formsAsked(a))),
+	createForm: async (a) =>
+		json(await formsApi.createForm(formsAsked(a), await readBody(a.request)), 201),
+	form: async (a) => json(await formsApi.getForm(formsAsked(a), a.id)),
+	updateForm: async (a) =>
+		json(await formsApi.updateForm(formsAsked(a), a.id, await readBody(a.request))),
+	deleteForm: async (a) => {
+		formSubmissionsOnly(a.caller);
+		return json(await formsApi.deleteForm(formsAsked(a), a.id));
+	},
+	listFormSubmissions: async (a) => {
+		formSubmissionsOnly(a.caller);
+		return json(await formsApi.listSubmissions(formsAsked(a), a.url));
+	},
+	formSubmission: async (a) => {
+		formSubmissionsOnly(a.caller);
+		return json(await formsApi.getSubmission(formsAsked(a), a.id));
+	},
+	updateFormSubmission: async (a) => {
+		formSubmissionsOnly(a.caller);
+		return json(await formsApi.markSubmission(formsAsked(a), a.id, await readBody(a.request)));
+	},
+	deleteFormSubmission: async (a) => {
+		formSubmissionsOnly(a.caller);
+		await formsApi.deleteSubmission(formsAsked(a), a.id);
+		return new Response(null, { status: 204 });
+	},
+	exportFormSubmissions: async (a) => {
+		formSubmissionsOnly(a.caller);
+		return formsApi.exportSubmissions(formsAsked(a), a.url);
+	},
+	eraseFormSubmissions: async (a) =>
+		json(await formsApi.eraseByEmail(formsAsked(a), await readBody(a.request))),
+	listFormDestinations: async (a) => {
+		const form = await formsApi.getForm(formsAsked(a), a.id);
+		const functions = (await flagsOf(a).listHogFunctions()) as unknown as formsApi.FormFunction[];
+		return json({
+			results: functions
+				.filter((fn) => formsApi.isFormDestination(fn, form.id))
+				.map((fn) => ({
+					id: fn.id,
+					name: fn.name,
+					enabled: fn.enabled,
+					template_id: fn.template_id,
+				})),
+		});
+	},
+	createFormDestination: async (a) => {
+		formSubmissionsOnly(a.caller);
+		const asked = formsAsked(a);
+		const store = (a.options.forms as formsApi.FormsDeps).store(asked.project);
+		const form = await store.getForm(a.id);
+		if (!form) throw notFound(`there is no form \`${a.id}\``);
+		const request = formsApi.destinationRequestOf(await readBody(a.request));
+		if (request.type === "email") {
+			const missing = await formsApi.unverified(store, request.email_addresses);
+			if (missing.length > 0)
+				throw invalid(
+					"unverified_address",
+					`a form's submissions are emailed only to confirmed addresses: POST /v0/forms/addresses with ${missing.map((one) => `\`${one}\``).join(", ")} first, and follow the link it emails`,
+					"email_addresses",
+				);
+		}
+		const deps = destinationsOf(a);
+		const fn = await writeHogFunction(
+			formsApi.destinationBody(form, request),
+			null,
+			flagsOf(a),
+			deps,
+			{
+				...writerOf(a),
+				review: destinationReview(a),
+				allowReserved: formsApi.FORM_DESTINATION_EVENTS,
+			},
+		);
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return json(await hogFunctionOut(fn, deps), 201);
+	},
+	deleteFormDestination: async (a) => {
+		formSubmissionsOnly(a.caller);
+		const store = flagsOf(a);
+		const fn = await hogFunctionAt(store, a.ids[1] ?? "");
+		if (!formsApi.isFormDestination(fn as unknown as formsApi.FormFunction, a.id))
+			throw notFound(`the form \`${a.id}\` has no destination with that id`);
+		await writeHogFunction({ deleted: true }, fn, store, destinationsOf(a), {
+			...writerOf(a),
+			allowReserved: formsApi.FORM_DESTINATION_EVENTS,
+		});
+		await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
+		return new Response(null, { status: 204 });
+	},
+	listFormAddresses: async (a) => json(await formsApi.listAddresses(formsAsked(a))),
+	addFormAddress: async (a) => {
+		formSubmissionsOnly(a.caller);
+		return json(
+			await formsApi.addAddress(
+				formsAsked(a),
+				await readBody(a.request),
+				a.url.origin,
+				Boolean(a.options.projects),
+			),
+			201,
+		);
+	},
+	removeFormAddress: async (a) => {
+		formSubmissionsOnly(a.caller);
+		await formsApi.removeAddress(formsAsked(a), a.id);
+		return new Response(null, { status: 204 });
+	},
+	formAddressPage: (a) => formsApi.verifyPage(a.url),
+	verifyFormAddress: (a) =>
+		formsApi.verifyAddress(a.options.forms, projectOf(a.env), a.request, a.now()),
 	// Ad accounts (§5.64): connected, changed, tested and read again by a person, never the agent template.
 	listAdAccounts: async (a) => adsApi.listAdAccounts(adsAsked(a)),
 	connectAdAccount: async (a) => adsApi.connectAdAccount(adsAsked(a), await readBody(a.request)),
@@ -5195,6 +5318,8 @@ async function project({ env, options, caller, store, project: chosen }: Asked) 
 			bots: options.bots !== undefined,
 			// Ad accounts (§5.64): the ADS object and AD_READS Workflow bound. The loop's.
 			ad_accounts: options.ads !== undefined,
+			// Forms (§5.65): the FORMS object bound.
+			forms: options.forms !== undefined,
 			exports: query && hasParser() && options.exports !== undefined,
 			flags: options.flags !== undefined,
 			// Saved experiments' daily points and backfills (§5.39): the `EXPERIMENT_POINTS` Workflow.
@@ -6464,6 +6589,26 @@ function conversionsAsked(a: Asked): conversionsApi.ConversionsAsked {
 	return {
 		deps: a.options.conversions,
 		project: { id: projectOf(a.env), token: a.env.PROJECT_TOKEN ?? "" },
+		now: a.now(),
+	};
+}
+
+/**
+ * What people wrote in the site's forms (§5.65): `form_submission:read` held
+ * by name where the credential is limited, never through `*` alone, as
+ * `conversion:write` is held; full access holds it with everything.
+ */
+function formSubmissionsOnly(caller: Caller): void {
+	if (isLimited(caller) && !caller.scopes.includes(FORM_SUBMISSIONS))
+		throw missingScope(FORM_SUBMISSIONS);
+}
+
+/** What the forms routes are given (§5.65): the project, who asks, and the deployment's objects. */
+function formsAsked(a: Asked): formsApi.FormsAsked {
+	return {
+		deps: a.options.forms,
+		project: projectOf(a.env),
+		caller: { id: a.caller.id },
 		now: a.now(),
 	};
 }

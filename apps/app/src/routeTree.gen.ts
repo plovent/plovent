@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as FormsRouteImport } from './routes/forms'
 import { Route as FunnelsRouteImport } from './routes/funnels'
 import { Route as InstallRouteImport } from './routes/install'
 import { Route as PathsRouteImport } from './routes/paths'
@@ -40,6 +41,11 @@ import { Route as PeopleIdRouteImport } from './routes/people/$id'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FormsRoute = FormsRouteImport.update({
+  id: '/forms',
+  path: '/forms',
   getParentRoute: () => rootRouteImport,
 } as any)
 const FunnelsRoute = FunnelsRouteImport.update({
@@ -175,6 +181,7 @@ const PeopleIdRoute = PeopleIdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/forms': typeof FormsRoute
   '/funnels': typeof FunnelsRoute
   '/install': typeof InstallRoute
   '/paths': typeof PathsRoute
@@ -204,6 +211,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/forms': typeof FormsRoute
   '/funnels': typeof FunnelsRoute
   '/install': typeof InstallRoute
   '/paths': typeof PathsRoute
@@ -234,6 +242,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/forms': typeof FormsRoute
   '/funnels': typeof FunnelsRoute
   '/install': typeof InstallRoute
   '/paths': typeof PathsRoute
@@ -265,6 +274,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/forms'
     | '/funnels'
     | '/install'
     | '/paths'
@@ -294,6 +304,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/forms'
     | '/funnels'
     | '/install'
     | '/paths'
@@ -323,6 +334,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/forms'
     | '/funnels'
     | '/install'
     | '/paths'
@@ -353,6 +365,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  FormsRoute: typeof FormsRoute
   FunnelsRoute: typeof FunnelsRoute
   InstallRoute: typeof InstallRoute
   PathsRoute: typeof PathsRoute
@@ -388,6 +401,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/forms': {
+      id: '/forms'
+      path: '/forms'
+      fullPath: '/forms'
+      preLoaderRoute: typeof FormsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/funnels': {
@@ -577,6 +597,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  FormsRoute: FormsRoute,
   FunnelsRoute: FunnelsRoute,
   InstallRoute: InstallRoute,
   PathsRoute: PathsRoute,

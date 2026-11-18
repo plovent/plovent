@@ -216,6 +216,12 @@ export interface ErasureOptions {
 	 */
 	matches?: (projectId: string, distinctIds: string[]) => Promise<number>;
 	/**
+	 * Deletes what the person wrote in the site's forms (API.md §5.65), by
+	 * every distinct id of theirs: the submissions are the forms object's,
+	 * which no wipe of the person's own reaches. How many it deleted.
+	 */
+	forms?: (projectId: string, distinctIds: string[]) => Promise<number>;
+	/**
 	 * How long a batch captured before now could still reach ingest, where
 	 * capture is behind a queue: each of the person's distinct ids is marked
 	 * erased that long, for ingest to drop those batches' events of theirs
@@ -411,6 +417,7 @@ export async function requestErasure(
 	const deadLetters = await deadLettersSafely(options, PROJECT_ID, erasure.distinct_ids);
 	const cohorts = await cohortsSafely(options, PROJECT_ID, erasure.person_ids);
 	const matches = await matchesSafely(options, PROJECT_ID, erasure.distinct_ids);
+	const forms = await formsSafely(options, PROJECT_ID, erasure.distinct_ids);
 	// Recordings and the tables share what this request spends on hiding them.
 	const allowance = new Allowance(HIDING_SUBREQUESTS);
 	const recordings = await recordingsSafely(options, erasure.person_ids, allowance);
@@ -429,7 +436,7 @@ export async function requestErasure(
 	// Irreversible, so worth a line in the log whatever else happens — without
 	// the ids themselves, which are what was just erased.
 	console.log(
-		`person erased ${JSON.stringify({ objects: erasure.objects_erased, left, ids: erasure.distinct_ids.length, queued, recordings, issues, dead_letters: deadLetters, cohort_members: cohorts, email_matches: matches, hidden })}`,
+		`person erased ${JSON.stringify({ objects: erasure.objects_erased, left, ids: erasure.distinct_ids.length, queued, recordings, issues, dead_letters: deadLetters, cohort_members: cohorts, email_matches: matches, form_submissions: forms, hidden })}`,
 	);
 	const command =
 		"uv run scripts/erase.py --account <id> --bucket <bucket> --token-file <catalog token> " +
@@ -441,6 +448,7 @@ export async function requestErasure(
 		...(deadLetters === null ? {} : { dead_letters: deadLetters }),
 		...(cohorts === null ? {} : { cohort_members: cohorts }),
 		...(matches === null ? {} : { email_matches: matches }),
+		...(forms === null ? {} : { form_submissions: forms }),
 		...(hidden ? { hidden } : {}),
 		...(queued
 			? {
@@ -831,6 +839,29 @@ async function matchesSafely(
 				error instanceof Error ? error.name : "error",
 			);
 			if (attempt >= 2) return { error: "their email matches for conversions not forgotten" };
+		}
+	}
+}
+
+/**
+ * Deleting their form submissions never fails an erasure, and is tried
+ * twice, as nothing tries again later. Null where the deployment keeps none.
+ */
+async function formsSafely(
+	options: Pick<ErasureOptions, "forms">,
+	projectId: string,
+	distinctIds: string[],
+): Promise<number | { error: string } | null> {
+	if (!options.forms || distinctIds.length === 0) return null;
+	for (let attempt = 1; ; attempt++) {
+		try {
+			return await options.forms(projectId, distinctIds);
+		} catch (error) {
+			console.error(
+				"erased person's form submissions not deleted",
+				error instanceof Error ? error.name : "error",
+			);
+			if (attempt >= 2) return { error: "their form submissions not deleted" };
 		}
 	}
 }

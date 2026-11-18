@@ -1154,3 +1154,59 @@ export const variantHeatmap = (
 		`/experiments/${id}/heatmap?${queryOf(asked)}`,
 		{ project, signal },
 	);
+
+/** A form, as `GET /v0/forms` lists it (API.md §5.65). */
+export interface FormSummary {
+	id: string;
+	name: string;
+	enabled: boolean;
+	action: string;
+	turnstile: "auto" | "required" | "off";
+	agents: "any" | "signed" | "off";
+	retention_days: number;
+	submissions?: { inbox: number; spam: number; agent: number };
+}
+
+/** A submission, its values opened (API.md §5.65). */
+export interface FormSubmissionRow {
+	id: string;
+	form: string;
+	submitted_at: string;
+	spam: "honeypot" | "turnstile" | "content" | null;
+	agent: boolean;
+	fields: string[];
+	values: Record<string, string | string[]> | null;
+}
+
+/** The project's forms; null where the deployment keeps none (no FORMS object). */
+export async function listForms(project: string, signal?: AbortSignal) {
+	try {
+		return await call<{ results: FormSummary[]; encryption: boolean }>("/forms", {
+			project,
+			signal,
+		});
+	} catch (error) {
+		if (error instanceof ApiError && error.status === 404) return null;
+		throw error;
+	}
+}
+
+/**
+ * What people wrote, newest first: the inbox or the spam. Null where the
+ * person's role does not read it (`form_submission:read`), which the page says.
+ */
+export async function listFormSubmissions(
+	project: string,
+	view: "inbox" | "spam",
+	signal?: AbortSignal,
+) {
+	try {
+		return await call<{ results: FormSubmissionRow[]; next: string | null }>(
+			`/forms/submissions?view=${view}&limit=100`,
+			{ project, signal },
+		);
+	} catch (error) {
+		if (error instanceof ApiError && error.status === 403) return null;
+		throw error;
+	}
+}

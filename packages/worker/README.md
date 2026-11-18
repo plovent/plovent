@@ -765,6 +765,40 @@ assets first needs `assets.run_worker_first`. On a Pro or higher zone,
 Cloudflare's own converter (`content_converter`) is the other way; whether it
 converts a Worker's response its docs do not say.
 
+## Forms
+
+A page's own HTML form, posted to the site's address, checked here and
+kept in your account (API.md §5.65). Make the form at the deployment
+(`POST /v0/forms`, or your agent's `save_form`), then:
+
+```html
+<form method="post" action="/_p/f/contact">
+  <input name="email" type="email" required>
+  <textarea name="message"></textarea>
+  <input type="hidden" name="_next" value="/thanks">
+  <input name="_gotcha" tabindex="-1" autocomplete="off" style="display:none">
+  <div class="cf-turnstile" data-sitekey="0x…"></div>
+  <button>Send</button>
+</form>
+```
+
+- `_gotcha` is the honeypot: filled in, the submission is spam, kept apart
+  and answered as any other.
+- Turnstile is checked where the Worker has the widget's secret
+  (`TURNSTILE_SECRET_KEY`, or `forms: { turnstileSecret }`): siteverify
+  with the visitor's address and an idempotency key, its hostname held to
+  the site's. The same token sent again is the same submission.
+- Without script, the visitor is sent on (303) to `_next`, a path on the
+  site. A `fetch` with `Accept: application/json` gets `{ok, id}`, or
+  `{ok: false, error}`: `turnstile_failed`, `rate_limited`, `unknown_form`.
+- Agents post to `/_p/f/<form>/agent`, with no Turnstile and a tighter rate.
+- It goes to the deployment as first-party capture does, through `binding`
+  or with `proxySecret`, which holds it to its rate and keeps it sealed.
+- A person's submission is recorded as `form_submitted`, the form's id and
+  its field names, never what was written: a conversion goal as it stands.
+
+`forms: false` turns it off.
+
 ## The Ray ID and the trace id
 
 `withRayTiming(request, response, traceId?)` appends `cf-ray;desc="<Ray ID>"`
@@ -803,6 +837,7 @@ replay reads them. `serverTiming: false` turns both off.
 | `proxySecret` | A proxy secret (`capture:proxy`), for capture over the internet where no binding reaches, with each visitor's address and place: `env`'s `PLOVENT_PROXY_SECRET` by default. The deployment is `host`, else `env`'s `PLOVENT_HOST` |
 | `pageviews` | Page views recorded here, each a cookieless `$pageview`, for pages that run no capture script (above): `"beacon"` as each page reports its own, `"requests"` (or `true`) as each is served; the beacon's own events recorded either way. Default off |
 | `markdown` | Markdown versions of pages for agents (above): `{ negotiate, paths, contentSignal, maxBytes }`. Default on; `false` turns it off |
+| `forms` | Forms posted to `/_p/f/<form>` (above): `{ turnstileSecret }`, else `env`'s `TURNSTILE_SECRET_KEY`. Default on; `false` turns it off |
 | `servedPages` | Each page served counted at the deployment as a plain number by page, day and country, for everyone, a visitor who said no among them, with nothing of the visitor kept (`POST /posthog/served`, read back as `web_served`, API.md §5.46). `false` to count none. On unless set, where there is a way to the deployment. A site with no such Worker, a static one's, is counted by Cloudflare instead, where its project names the host |
 
 Bundled into a Worker with everything it imports, the deployment's own flag

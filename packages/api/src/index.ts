@@ -35,6 +35,8 @@ export {
 	conversionUuid,
 	signConversions,
 } from "./conversions.ts";
+export { FORM_INTAKE_PATH, formEmailKeyer, type FormsDeps, takeSubmission } from "./forms.ts";
+export { FormsDO, objectForms, type FormStore, SqlFormStore } from "./formstore.ts";
 export type { PrivacyFacts, PrivacyNotice } from "./privacy.ts";
 export type { AlertsDeps } from "./alerts.ts";
 export type { SubscriptionsDeps } from "./subscriptions.ts";

@@ -127,6 +127,13 @@ Every path is on the deployment's Worker, the same host the SDKs send to:
 | | `POST /v0/conversions` | `conversion:write`, held by name | Conversions from a server, with their revenue: each deduplicated in the project for 7 days by its event and `event_id`, matched by `distinct_id`, `plovent_id` or a hashed email, stored as an event experiments and findings count; optionally signed with Standard Webhooks headers; each answered (§5.61) **[built]** |
 | | `GET /v0/conversions/settings`, `PATCH /v0/conversions/settings` | `project:read`; `project:write` to change | Email matching on or off, signatures optional or required, the live signing secrets by id (§5.61) **[built]** |
 | | `POST /v0/conversions/signing_secrets` | `project:write` | A new `whsec_` signing secret, shown once; those before verify 24 hours more unless said (§5.61) **[built]** |
+| | `GET /v0/forms`, `POST /v0/forms` | `form:read`; `form:write` to make | The site's forms, each posted to `/_p/f/<id>` and checked by its Worker: their settings and counts (§5.65) **[built]** |
+| | `GET /v0/forms/{id}`, `PATCH /v0/forms/{id}`, `DELETE /v0/forms/{id}` | `form:read`; `form:write` to change; `form_submission:read` to delete | A form; changed or turned off; deleted with its submissions (§5.65) **[built]** |
+| | `GET /v0/forms/submissions`, `GET /v0/forms/submissions/{id}`, `PATCH /v0/forms/submissions/{id}`, `DELETE /v0/forms/submissions/{id}`, `GET /v0/forms/export` | `form_submission:read`, held by name | What people wrote, opened: the inbox or the spam, one, marked spam or not, deleted, exported as CSV or JSON (§5.65) **[built]** |
+| | `POST /v0/forms/erase` | `person:write` | Every submission holding an email address, deleted (§5.65) **[built]** |
+| | `GET /v0/forms/{id}/destinations`, `POST /v0/forms/{id}/destinations`, `DELETE /v0/forms/{id}/destinations/{destination}` | `form:read`; `form_submission:read` to make or delete | A form's destinations: webhook, Slack, Discord, Teams, or confirmed addresses (§5.65) **[built]** |
+| | `GET /v0/forms/addresses`, `POST /v0/forms/addresses`, `DELETE /v0/forms/addresses/{email}` | `form:read`; `form_submission:read` to add or remove | Addresses that may be emailed submissions, each confirmed by a link (§5.65) **[built]** |
+| | `GET /v0/forms/addresses/verify`, `POST /v0/forms/addresses/verify` | none: the link's token | An address's confirmation page and its button (§5.65) **[built]** |
 | | `GET /v0/ad_accounts`, `POST /v0/ad_accounts` | `project:read`; `project:write` to connect, never the agent template | A project's Google Ads, Meta and OpenAI ad accounts, connected with the customer's own credential, tested, sealed and never said back, read daily into SQL's `ad_*` tables (§5.64) **[built]** |
 | | `GET /v0/ad_accounts/{id}`, `PATCH /v0/ad_accounts/{id}`, `DELETE /v0/ad_accounts/{id}` | `project:read`; `project:write` to change or remove | An account, its runs and Google's operations today; its settings, pause, a new credential; removed with its rows (§5.64) **[built]** |
 | | `POST /v0/ad_accounts/{id}/test`, `POST /v0/ad_accounts/{id}/sync` | `project:write` | The cheapest read, each setup problem said as what to do; a read now (§5.64) **[built]** |
@@ -300,6 +307,9 @@ Scopes are written the way PostHog writes them:
 | `activity_log:read` | The activity record of flags, experiments and cohorts: every change, who made it and how, and the object before and after; and change requests, and commenting on them (§5.45). Agents' tool calls and the gaps they reported (§5.48). PostHog's scope, which its flag and experiment activity routes ask | An entry's snapshots hold the flag's targeting, which can name people's emails, as `feature_flag:read`'s flags do |
 | `release:write` | Uploading a build's slot catalogue (§5.52) and code-reference manifest (§5.54): what every slot variant is checked against and every flag's graduation reads, so a build's alone, since 2026-11-14 (`experiment:write` before). Plovent's. The `build` template's and the editor's. Held by name, or by `*` with full access: a limited token issued `*` uploads nothing. Never on the `agent` template (400 at issue), and never offered by OAuth | — |
 | `conversion:write` | Sending conversions from a server, with their revenue (§5.61): what experiments, the global holdout and findings count, so a server's, since 2026-11-18. Plovent's. The `conversions` template's alone, never the editor's (it brings outcomes in, as an import brings rows). Held by name, or by `*` with full access: a limited token issued `*` sends none. Never on the `agent` template (400 at issue), and never offered by OAuth, so no agent writes the outcomes its own experiments are judged by. A public project token never sends one | A conversion names whose it is: a distinct id, the browser's id, or a hashed email |
+| `form:read` | The site's forms, their settings and counts, and where their submissions go, never what was written (§5.65). Plovent's. On the `agent` template | — |
+| `form:write` | Making, changing and turning off the site's forms (§5.65). Plovent's. On the `agent` template and the editor's, and offered by OAuth | A form's `fields` decide what is kept |
+| `form_submission:read` | What people wrote in the site's forms, opened, exported, marked, deleted, and the destinations and confirmed addresses it is sent to (§5.65). Plovent's. Held by name, or by `*` with full access: a limited token issued `*` reads none. Not on the `agent` template | Yes: names, emails and messages |
 | `change_request:write` | Deciding change requests, approving and denying any of them, and commenting on them (§5.45): the `approver` template's, since 2026-11-14. Plovent's. An approval makes the request's own call with the scopes it needs, for that call alone; the holder writes nothing else. Decides only where held by name, or by `*` with full access: a limited token issued `*` decides nothing. Never on the `agent` template (400 at issue), never offered by OAuth to an assistant, and never deciding a request its holder asked (`approver_must_differ`) | Its holder reads a request's call whole, as whoever decides one does |
 | `error_tracking:read` | Error tracking's issues, their live counts and where Cloudflare has their latest, their fingerprints and rules, the spike detection and the spikes found, the threshold, symbol sets, releases and resolved frames, and the `error_issues`, `error_issue_breakdowns`, `error_issue_releases` and `error_issue_correlation` questions (§5.22). PostHog's scope | The issue list searches and filters by people's emails, and its first and last events are events; an issue's latest occurrence names a person's distinct id and session |
 | `error_tracking:write` | Changing, merging, splitting and setting the status of issues, and asking for an issue's AI diagnosis; changing the spike detection, the threshold and, with full access, the diagnosis config (§5.22); making, changing, ordering and deleting rules; uploading and deleting symbol sets, and making and changing releases, as posthog-cli does. PostHog's scope. On the `agent` template, and offered by OAuth, since 2026-11-09 | — |
@@ -419,7 +429,7 @@ account, kept as its scopes like any other.
 | --- | --- | --- |
 | `viewer` | `query:read`, and the reads of what people build: insights, dashboards, alerts, subscriptions, annotations, notebooks, flags, experiments, early access features, actions, group types, skills and prompts | Looking at dashboards and asking counting questions. No rows of people's data |
 | `analyst` | Every read scope | Reading everything: events, people, recordings and SQL among it |
-| `agent` | The viewer's reads, `heatmap:read`, `error_tracking:read`, `session_recording:read`, `project:read` and `activity_log:read`; and `feature_flag:write`, `experiment:write`, `annotation:write`, `event_definition:write`, `property_definition:write` and `llm_skill:write`; `hog_function:read` and `hog_function:write`; and `insight:write` and `alert:write` | An agent: investigating, changing flags, experiments and annotations within the project's limits (§5.45), leaving context for the next one: what events and properties mean (§4.6), and a project skill, which waits for a person's approval (§5.44); proposing destinations, each that would send anew waiting for a person's approval (§5.25); and setting up its own alerts, made at once, where they send waiting the same (§5.29). Limited. A token is on it unless it says. Rows of people's data (events, persons, heatmaps' points, SQL) only where its maker adds the scopes. `heatmap:read` since 2026-10-15: heatmaps and scroll depth are aggregates, and the points behind them need `event:read` too. `session_recording:read` since 2026-10-16: an agent diagnosing a visit watches it as a person would, through its timeline (§5.8), which never says a text the recording masked nor an input's value; a token issued before keeps its scopes. The definition and skill writes since 2026-10-21, for the install skill's last step, and destinations the same day, which an editor may not approve: `hog_function:write` is beyond the editor; not `project:write`, which reaches consent and the privacy notice, so test-account filters stay a person's write |
+| `agent` | The viewer's reads, `heatmap:read`, `error_tracking:read`, `session_recording:read`, `project:read` and `activity_log:read`; and `feature_flag:write`, `experiment:write`, `annotation:write`, `event_definition:write`, `property_definition:write` and `llm_skill:write`; `hog_function:read` and `hog_function:write`; `insight:write` and `alert:write`; and `form:read` and `form:write`, the site's forms without what people wrote in them (§5.65) | An agent: investigating, changing flags, experiments and annotations within the project's limits (§5.45), leaving context for the next one: what events and properties mean (§4.6), and a project skill, which waits for a person's approval (§5.44); proposing destinations, each that would send anew waiting for a person's approval (§5.25); and setting up its own alerts, made at once, where they send waiting the same (§5.29). Limited. A token is on it unless it says. Rows of people's data (events, persons, heatmaps' points, SQL) only where its maker adds the scopes. `heatmap:read` since 2026-10-15: heatmaps and scroll depth are aggregates, and the points behind them need `event:read` too. `session_recording:read` since 2026-10-16: an agent diagnosing a visit watches it as a person would, through its timeline (§5.8), which never says a text the recording masked nor an input's value; a token issued before keeps its scopes. The definition and skill writes since 2026-10-21, for the install skill's last step, and destinations the same day, which an editor may not approve: `hog_function:write` is beyond the editor; not `project:write`, which reaches consent and the privacy notice, so test-account filters stay a person's write |
 | `approver` | The viewer's reads, `activity_log:read`, `project:read`, `cohort:read`, `survey:read`, `hog_function:read` and `error_tracking:read`; and `change_request:write` | Signing off on agents' changes (since 2026-11-14, the internal plan's B6): reading each change request, its evidence, the flag or experiment it changes, its results and the record, making a preview link of its variant (`POST /v0/flags/{key}/preview` is a read), commenting, and approving or denying it. Writes nothing itself: an approval makes the request's call as theirs (§5.45). Limited. A person is given it as an account's role (`/setup`, Access's groups), signing in by the emailed link like anyone; a token is issued on it for a reviewer's own tooling. Never with `agent` |
 | `editor` | Every read scope, and the writes of what people build: flags, cohorts, actions, groups, surveys, early access features, experiments, error tracking, insights, dashboards, alerts, subscriptions, annotations, notebooks, recording playlists, endpoints, views, skills, prompts, AI evaluations and scorers, and event and property definitions | An analyst who builds. Not erasure, deleting recordings, the project's settings, tokens, destinations, batch exports, integrations, imports or LLM provider keys |
 | `admin` | `*` | Everything |
@@ -16205,6 +16215,180 @@ OpenAI's Advertiser API v1.
 
 **Not yet.** Whether a Read only service account reads at Explorer on a new Cloud project, and whether Meta's Limited tier holds a customer's daily read, are live tests; the tables' equality deletes wait on compaction as imports' merged tables do; views over the ad tables (§5.37) are not offered while data modeling is parked; Microsoft and LinkedIn are not read.
 
+### 5.65 Forms **[built]**
+
+The internal plan's F3: a site's own HTML form, checked by its
+Worker, kept in the customer's account, told to the form's destinations,
+and counted as a conversion with none of what was written in it. Read
+against Cloudflare's Turnstile server-side validation page on 2026-11-18.
+
+**The page.** A plain form posts to the site's own address, which
+`@plovent/worker` serves whatever `firstParty` says of capture (its
+`forms` option, on unless `false`):
+
+```html
+<form method="post" action="/_p/f/contact">
+  <input name="name" required>
+  <input name="email" type="email" required>
+  <textarea name="message"></textarea>
+  <input type="hidden" name="_next" value="/thanks">
+  <!-- the honeypot: hidden from people, filled in by bots -->
+  <input name="_gotcha" tabindex="-1" autocomplete="off" style="display:none">
+  <!-- Turnstile, where the site has a widget -->
+  <div class="cf-turnstile" data-sitekey="0x…"></div>
+  <button>Send</button>
+</form>
+```
+
+Without script the Worker answers 303 to `_next` (a path on the site,
+never another site), else the form's `redirect`, else the page it came
+from. A page's `fetch` with `Accept: application/json` (or a JSON body) is
+answered `{"ok": true, "id"}`, or `{"ok": false, "error"}` with the status:
+`turnstile_failed` (403, for the page to reset its widget), `rate_limited`
+(429, with `Retry-After`), `unknown_form` (404), `too_large` (413). URL-encoded,
+multipart (files are not taken) and JSON bodies are read, 256 KiB at most;
+`Idempotency-Key` makes a retry the same submission. A form posted from
+another site's page (its `Origin`) is refused.
+
+**Checks, at the site's Worker.** The honeypot, `_gotcha`, filled in. And
+Turnstile, where the Worker has the widget's secret (`forms.turnstileSecret`,
+else `TURNSTILE_SECRET_KEY`): `cf-turnstile-response` sent to
+`https://challenges.cloudflare.com/turnstile/v0/siteverify` with the
+visitor's address (`remoteip`) and the submission's id as
+`idempotency_key`, tried twice, passed only where `success` is true and
+`hostname` is the site's (its `www.` too). A token lasts 300 seconds and is
+good once, but siteverify's redemption is eventually consistent; so the
+submission's id is a UUID made from the project, the form and the token,
+and the same token sent again is the same submission, `duplicate`, taken
+once. Siteverify unreachable, or refusing the secret, is `unchecked`.
+
+**Handed to the deployment** as first-party capture goes: through the
+`Site` binding as the site's own request (a visitor's request through it
+carries `x-plovent-visitor`, so is never this), or over the internet with
+the proxy secret, the visitor's address and country the proxy's headers'.
+The deployment's `/posthog/form` refuses anything else (403 `not_the_site`),
+and the Worker never passes a visitor's `/_p/form` on: the checks' verdicts
+are the Worker's word, never a visitor's.
+
+**At the deployment.** The form must exist and be on (`unknown_form`).
+Its rate, counted in the same object that keeps the submission, so exact:
+ten in ten minutes from one address (an IPv6 address by its /64, hashed
+with the project, never kept) to one form, sixty a minute to a form; an
+agent's three in ten minutes and thirty an hour a form. Over it: 429, and
+nothing kept, as keeping a flood is what the rate stops. Then the values:
+the form's `fields` alone where it lists them (the rest dropped and named),
+none starting with `_` nor Turnstile's, 50 fields, 10,000 characters each,
+64 KiB all told; a field named like a card number, its code, an SSN or a
+bank account (`cc-number`, `card_number`, `cvv`, `ssn`, `iban`,
+`account_number` …), or holding a Luhn-valid card number or an SSN-shaped
+value, is `[redacted]` before anything is kept or sent, unless the form
+names it in `unredacted_fields`.
+
+**Spam, by signal, decided:** the honeypot (`honeypot`); a Turnstile token
+refused, or missing where the Worker checks Turnstile and the form's
+`turnstile` is `auto` (the default) or `required`, and unchecked where it is
+`required` (`turnstile`); more than three links, or `[url=` and `<a href=`
+markup (`content`). Spam is kept apart, `spam_retention_days` (30 unless
+set), never told to a destination and never an event; a person sees it in
+the spam view and moves it back (`PATCH …/submissions/{id}` `{"spam":
+false}`, which tells no destination after the fact). Netlify drops honeypot
+hits unseen; here a password manager filling the honeypot is a person's
+message found again. A form that takes Turnstile cannot be sent without
+script, as the widget is script: such a submission is spam, to look at.
+
+**Kept** in the project's `FORMS` object, its values sealed with
+`ENCRYPTION_KEY` bound to the submission (no key, no form takes any:
+`not_configured`), its field names, time, verdict and the visitor's
+distinct id in the clear for listing and erasure, `retention_days` (90
+unless set, at most 730), the object's alarm deleting each past its time
+once a day. Each email address it holds is kept as an HMAC under a key HKDF
+derives from `ENCRYPTION_KEY` and the project, never the address nor its
+plain hash.
+
+**Erased**: with the person (§7.4), by every distinct id of theirs
+(`form_submissions` in the erasure's answer); and by an address a person
+asks with, `POST /v0/forms/erase {"email"}` (`person:write`), for someone who
+wrote without ever being identified.
+
+**`form_submitted`**, recorded by the site's Worker as the visitor's own
+capture (their distinct id where their cookie may be read, else
+cookieless; none for a visitor who said no), its uuid the submission's:
+`form_id`, `form_name`, `$form_fields` (names), `$form_submission_id`,
+`$current_url`, `$session_id`, and `$feature_variants`, the experiments'
+variants decided from the local flags feed for the page it was sent from,
+where the Worker has the feed. No value, ever. Only a person's submission
+that is no spam makes one, so a goal of `form_submitted` (filtered by
+`form_id`) is a conversion metric as it stands.
+
+**Agents** post to `/_p/f/<form>/agent`: no Turnstile, the tighter rate,
+marked `agent: true`, Cloudflare's check of its Web Bot Auth signature
+(`botManagement.signedAgent`) passed on. A form's `agents`: `any` (the
+default), `signed` (only an agent Cloudflare checked; 403
+`signed_agents_only`), or `off` (403 `agents_refused`). Whether an agent's
+submission is a lead, decided: kept and told to destinations, marked
+(`submitted_by: "an agent"`), and never `form_submitted`, so no conversion
+metric counts it. Whether Turnstile treats signed agents differently stays
+the plan's open question; the agents' path does not ask it.
+
+**Declined**: a form declared `sensitive` (health, financial-account or
+children's data) is refused, 422 `sensitive_form`: retention and
+encryption here are not what HIPAA, GLBA or COPPA ask, as Coframe declines
+them too. Google Sheets is not built (its credential would be a person's
+Google account, through an OAuth app Plovent does not have); nor
+autoresponders (an email to whoever typed an address, which makes the site
+a sender to strangers).
+
+| Method and path | Needs | Does |
+| --- | --- | --- |
+| `GET /v0/forms` | `form:read` | Each form, its `action`, settings and counts (inbox, spam, agents'); whether `ENCRYPTION_KEY` and email are set |
+| `POST /v0/forms` | `form:write` | A form: `id` (its address), `name`, `turnstile` (`auto`, `required`, `off`), `agents` (`any`, `signed`, `off`), `retention_days`, `spam_retention_days`, `redirect`, `fields`, `unredacted_fields` |
+| `GET /v0/forms/{id}`, `PATCH /v0/forms/{id}` | `form:read`; `form:write` to change | One form; changed, or turned off (`enabled: false`) |
+| `DELETE /v0/forms/{id}` | `form_submission:read` | The form and every submission it kept |
+| `GET /v0/forms/submissions` | `form_submission:read` | Newest first, opened: `form`, `view` (`inbox` unless `spam` or `all`), `before`, `limit` (50, at most 100) |
+| `GET /v0/forms/submissions/{id}`, `PATCH`, `DELETE` | `form_submission:read` | One; marked spam or not; deleted |
+| `GET /v0/forms/export` | `form_submission:read` | A form's submissions as CSV (a cell a spreadsheet would run as a formula starts with `'`) or `format=json`, 10,000 at most |
+| `POST /v0/forms/erase` | `person:write` | Every submission holding an address, deleted |
+| `GET /v0/forms/{id}/destinations`, `POST`, `DELETE …/{destination}` | `form:read`; `form_submission:read` to make or delete | Where a form's submissions go, never their URLs |
+| `GET /v0/forms/addresses`, `POST`, `DELETE …/{email}` | `form:read`; `form_submission:read` to add or remove | Addresses that may be emailed submissions |
+| `GET /v0/forms/addresses/verify`, `POST` | none: the link's token | The confirmation page, and its button |
+
+**Destinations**, through the destinations queue and its dead letters as
+every destination is: an internal destination hearing the internal event
+`$form_submission` (`form_id`, `form_name`, `submission_id`,
+`submitted_at`, `agent`, `submitted_by`, `fields`, `fields_text`,
+`page_url`), filtered by `form_id`, told once by the submission's id. The
+event is reserved: `POST /v0/hog_functions` refuses one naming it, so only
+`POST /v0/forms/{id}/destinations`, with `form_submission:read`, makes one
+(`webhook`, the submission as JSON; `slack`, an incoming webhook's
+`hooks.slack.com` URL, its text escaped so no visitor's `<!channel>` or
+link is Slack's; `discord`, `teams`; `email`). A limited credential's waits
+for a person, as any destination that would send anew (§5.25). Email goes
+only to addresses confirmed: `POST /v0/forms/addresses {"email"}` emails a
+link, a day long, whose page asks for a click (a mail scanner opening it
+confirms nothing) and confirms once.
+
+**Scopes, decided.** `form:read` and `form:write` (definitions and counts)
+are on the `agent` template, so an agent builds a page's form;
+`form_submission:read`, what people wrote, is held by name (a limited `*`
+reads none), never on the `agent` template, and needed to make a destination
+or confirm an address, which would send the same values elsewhere.
+
+**MCP.** `forms` (`form:read`): the forms, one by `id`, and `view:
+"submissions"`, which the API answers only with `form_submission:read`.
+`save_form` (`form:write`): `action: "create"` or `"update"`. **The app**:
+a Forms page, each form's counts, and the inbox and spam apart for a role
+that reads them.
+
+**Deploying.** `FORMS` is a new Durable Object class (`FormsDO`), in both
+wrangler configs, so the deploy that brings it is a `wrangler deploy`
+(`pnpm deploy:direct`); `ENCRYPTION_KEY` for the values; `EMAIL` and
+`EMAIL_FROM` for confirming addresses; sites on the new `@plovent/worker`,
+with `TURNSTILE_SECRET_KEY` where they use Turnstile.
+
+**Not yet.** A helper or component in `@plovent/vite` and `@plovent/astro`
+(the plain form works today); files; the object's alarm untested in
+workerd (its purge is tested on SQLite in Node).
+
 ## 6. SQL: `POST /v0/sql` **[built]**
 
 For what the questions cannot say yet. Needs `sql:read`.
@@ -17757,6 +17941,8 @@ the extension.
 | `opportunities` | `GET /v0/opportunities`; with `id`, `GET /v0/opportunities/evidence/{id}` | `query:read` |
 | `findings` | `GET /v0/findings`; with `now: true`, `POST /v0/findings`; with `id`, `GET /v0/findings/digests/{id}`; `view: "explain"`, `POST /v0/findings/explain`; `view: "settings"`, `GET /v0/findings/settings` | `query:read` |
 | `mute_finding_type` | `action: "mute"` or `"unmute"`, `PATCH /v0/findings/settings` | `alert:write` |
+| `forms` | `GET /v0/forms`; with `id`, `/{id}`; `view: "submissions"`, `GET /v0/forms/submissions` (which needs `form_submission:read` by name) | `form:read` |
+| `save_form` | `action: "create"`, `POST /v0/forms`; `"update"`, `PATCH /v0/forms/{id}` | `form:write` |
 | `propose_variant` | `POST /v0/slots/{key}/proposals` | `experiment:write` |
 | `put_asset` | `POST /v0/slots/assets` | `experiment:write` |
 | `survey_stats`, `survey_responses` | `GET /v0/surveys/{id}/stats`, `/v0/surveys/stats`, `/v0/surveys/{id}/responses` | `survey:read` |

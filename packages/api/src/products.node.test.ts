@@ -78,6 +78,8 @@ const LOOP_SEGMENTS = new Set<string | undefined>([
 	"findings",
 	// Conversions from a server (§5.61): the outcomes the loop's experiments and findings count.
 	"conversions",
+	// Forms (§5.65): the loop's landing pages' leads, a conversion its experiments count.
+	"forms",
 	// Ad accounts (§5.64): the warehouse's ad tables, unparked for the loop's acquisition pages.
 	"ad_accounts",
 	// The brand pack slot variants are held to (§5.53): the slots' own.

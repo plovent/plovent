@@ -76,6 +76,8 @@ export const APP_READS: readonly AppCall[] = [
 	{ method: "GET", path: new RegExp(`^/dashboards(/${LIBRARY_ID})?$`) },
 	// Who made what: a maker's id as their name (§5.51).
 	{ method: "GET", path: /^\/principals$/ },
+	// The site's forms and, for a role that reads it, what people wrote in them (§5.65).
+	{ method: "GET", path: /^\/forms(\/submissions)?$/ },
 ];
 
 /**
