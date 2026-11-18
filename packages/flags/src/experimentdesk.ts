@@ -24,6 +24,7 @@ import {
 	isBinaryMetric,
 } from "./bandit.ts";
 import { banditDue, withBandit } from "./banditplan.ts";
+import { CONTEXTUAL, type ContextualStep, type PolicyVersion } from "./contextual.ts";
 import { type ArmStat, withStats } from "./optimizer.ts";
 import type { ConfigProblem } from "./config.ts";
 import {
@@ -791,6 +792,14 @@ export interface ExperimentOps {
 		};
 		answer: boolean;
 	};
+	/**
+	 * What a contextual policy's training came to (§5.59's contextual): its
+	 * step, and the version it writes, kept with the last `kept_versions`.
+	 */
+	contextual_step: {
+		call: { id: number; step: ContextualStep; version?: PolicyVersion };
+		answer: boolean;
+	};
 	/** The bandits whose update is due, each a Workflow instance; and when the next is. */
 	bandits_due: {
 		call: { now: number; project: string };
@@ -1105,6 +1114,8 @@ export class ExperimentDesk {
 				return this.banditStep(call.id, call.step, call.next_at, call.stats);
 			case "bandits_due":
 				return this.banditsDue(call.now, call.project);
+			case "contextual_step":
+				return this.contextualStep(call.id, call.step, call.version);
 		}
 	}
 
@@ -1143,7 +1154,14 @@ export class ExperimentDesk {
 			this.zone,
 		);
 		return {
-			question: { ...question, only_matured: true },
+			question: {
+				...question,
+				only_matured: true,
+				// A contextual policy's cells, which its training reads (§5.59's contextual).
+				...(bandit.contextual
+					? { contextual: { lookback_days: bandit.contextual.lookback_days } }
+					: {}),
+			},
 			keys,
 			control: baselineKeyOf(experiment.baseline, keys),
 			binary: isBinaryMetric(primary.metric),
@@ -1176,6 +1194,30 @@ export class ExperimentDesk {
 			...(bandit.optimizer && stats
 				? { optimizer: withStats(bandit.optimizer, stats, [], null, step.at) }
 				: {}),
+		};
+		this.keep(experiment, current);
+		return true;
+	}
+
+	private contextualStep(id: number, step: ContextualStep, version?: PolicyVersion): boolean {
+		const current = this.live(id);
+		const policy = current?.bandit?.contextual;
+		if (!current?.bandit || !policy || current.start_date === null || current.end_date !== null) {
+			return false;
+		}
+		const experiment = structuredClone(current);
+		experiment.bandit = {
+			...current.bandit,
+			contextual: {
+				...policy,
+				last: step,
+				...(version
+					? {
+							versions: [...policy.versions, version].slice(-CONTEXTUAL.kept_versions),
+							version_count: Math.max(policy.version_count, version.version),
+						}
+					: {}),
+			},
 		};
 		this.keep(experiment, current);
 		return true;
@@ -1362,10 +1404,14 @@ export class ExperimentDesk {
 		) {
 			this.feedChanged = true;
 		}
-		// A bandit's versions are whom evaluation splits by which weights (`banditSchedules`).
+		// A bandit's versions are whom evaluation splits by which weights (`banditSchedules`), and a
+		// contextual policy's whom it scores by which arms.
 		if (
 			JSON.stringify(current?.bandit?.versions ?? []) !==
-			JSON.stringify(experiment.bandit?.versions ?? [])
+				JSON.stringify(experiment.bandit?.versions ?? []) ||
+			JSON.stringify(current?.bandit?.contextual?.versions ?? []) !==
+				JSON.stringify(experiment.bandit?.contextual?.versions ?? []) ||
+			Boolean(current?.bandit?.contextual) !== Boolean(experiment.bandit?.contextual)
 		) {
 			this.feedChanged = true;
 		}

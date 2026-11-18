@@ -9,10 +9,11 @@
  *   evaluates each after the flags it depends on.
  */
 
-import { Zone } from "@plovent/query";
+import { madeAtOf, Zone } from "@plovent/query";
 import { versionIndexFor } from "./bandit.ts";
 import { type CohortContext, type CohortFailure, inCohort } from "./cohorts.ts";
 import { dependenciesOf, hasExperiment } from "./config.ts";
+import { choosePolicy, clipped, drawSeed, type PolicyScoring, policyFor } from "./contextual.ts";
 import { hash01, inRollout, selectVariant, truncated } from "./hash.ts";
 import { holdoutCohort } from "./holdoutbucket.ts";
 import { type MatchContext, type MatchError, matchProperty } from "./properties.ts";
@@ -107,6 +108,12 @@ export interface RuleContext {
 	 * and its number; undefined for an experiment that is no bandit.
 	 */
 	banditFor?: (experimentId: number) => { version: number; weights: readonly number[] } | undefined;
+	/**
+	 * How a bandit's contextual policy finds this person (API.md §5.59's
+	 * contextual, `contextual.ts`): scored by its version's arms, logged on
+	 * the plain bandit's split, or undefined where it neither scores nor logs.
+	 */
+	policyFor?: (experimentId: number, keys: readonly string[]) => PolicyScoring | undefined;
 	/**
 	 * The router's flag that decided a slot for this person (API.md §5.62):
 	 * that slot's experiment shows them its control, unsplit (`routed`).
@@ -468,6 +475,46 @@ export async function evaluateRules(
 				};
 			}
 		}
+		// A bandit's contextual policy (§5.59's contextual): one it scores is shown the holdout's
+		// control, the uniform slice's arm, or the arm their own seeded draw scores highest.
+		const scoring = context.policyFor?.(
+			rule.experiment_id,
+			rule.variants.map((one) => one.key),
+		);
+		const control = scoring ? botVariant(rule, context) : undefined;
+		if (scoring?.mode === "policy" && control) {
+			const chosen = choosePolicy(
+				scoring,
+				control.key,
+				await hashOf(prefix, "variant"),
+				drawSeed(rule.experiment_id, scoring.version, subject),
+			);
+			const shown = rule.variants.find((one) => one.key === chosen.key) ?? control;
+			// An arm its guardrails cut since the version was written: the control, unlogged (§5.45).
+			if (context.cutFor?.(rule.experiment_id)?.includes(shown.key) && shown.key !== control.key) {
+				return {
+					reason: "arm_cut",
+					value: control.value,
+					rule: decided,
+					experiment_id: rule.experiment_id,
+					variant_key: control.key,
+					cut: shown.key,
+				};
+			}
+			return {
+				reason: "experiment_split",
+				value: shown.value,
+				rule: decided,
+				experiment_id: rule.experiment_id,
+				variant_key: shown.key,
+				policy: {
+					version: scoring.version,
+					allocation: chosen.allocation,
+					propensity: chosen.propensity,
+					context: scoring.context,
+				},
+			};
+		}
 		const split = splitOf(rule, context);
 		const variant = selectVariant(await hashOf(prefix, "variant"), split.variants);
 		// A variant its guardrails cut: its share shown the control, unsplit, no one else moved (API.md §5.45).
@@ -491,6 +538,18 @@ export async function evaluateRules(
 			experiment_id: rule.experiment_id,
 			variant_key: variant.key,
 			...(split.version === undefined ? {} : { weights_version: split.version }),
+			// Split by the plain bandit, the policy not yet scoring: logged with its context and its
+			// chance, its version's share, so every arm's training and reading takes it (§5.59).
+			...(scoring?.mode === "plain"
+				? {
+						policy: {
+							version: 0,
+							allocation: "plain" as const,
+							propensity: clipped(variant.weight / 100),
+							context: scoring.context,
+						},
+					}
+				: {}),
 		};
 	}
 	return { reason: "no_rule_match", value: fallback };
@@ -764,6 +823,26 @@ export async function evaluateFlags(
 				}
 			: {}),
 		routedSlot: (slot) => claimed.get(slot),
+		...(context.bandits
+			? {
+					// By the id asked for, as the plain bandit's version: a carried or cookieless visit's
+					// hash says no time, and is never scored.
+					policyFor: (experimentId: number, keys: readonly string[]) => {
+						const policy = context.bandits?.[String(experimentId)]?.contextual;
+						if (!policy) return undefined;
+						return policyFor(
+							policy,
+							{
+								distinctId: subject.distinctId,
+								request: subject.request ?? {},
+								cookieless: subject.cookieless === true || subject.hashKey !== undefined,
+								madeAt: madeAtOf(subject.distinctId),
+							},
+							keys,
+						);
+					},
+				}
+			: {}),
 	};
 	const flags = new Map<string, FlagResult>();
 	let errors = false;

@@ -35,6 +35,7 @@
  */
 
 import { BANDIT_WINNER_DAYS, epochIndexOf, madeAtOf } from "@plovent/query";
+import type { ContextualDoc, PolicyScheduleOf } from "./contextual.ts";
 import type { OptimizerDoc } from "./optimizer.ts";
 import { priorFromTriage } from "./triageprior.ts";
 
@@ -152,12 +153,20 @@ export interface BanditDoc {
 	 * slot experiment's alone. Absent for a plain bandit.
 	 */
 	optimizer?: OptimizerDoc;
+	/**
+	 * Its contextual policy (`contextual.ts`, internal-plan E3): visitors it
+	 * can score shown the arm a model of their request draws, once every arm
+	 * has converted enough. Absent for a plain bandit.
+	 */
+	contextual?: ContextualDoc;
 }
 
 /** What evaluation reads of a bandit: its rule's keys, and each version's start and weights. */
 export interface BanditScheduleOf {
 	keys: string[];
 	versions: Array<{ version: number; from: number | null; weights: number[] }>;
+	/** Its contextual policy (`contextual.ts`, E3), where it has one: its shares and kept versions. */
+	contextual?: PolicyScheduleOf;
 }
 
 /** The fields a write sends for a bandit. */
@@ -169,6 +178,8 @@ export interface BanditFields {
 	paused?: boolean;
 	/** An optimizer's settings (`optimizer.ts`): `{}` for the defaults, null for none. */
 	optimizer?: { max_arms?: number } | null;
+	/** A contextual policy's settings (`contextual.ts`): `{}` for the defaults, null for none. */
+	contextual?: Record<string, unknown> | null;
 }
 
 /** The control's share unless set: the even split's, within the bounds. */
@@ -189,11 +200,17 @@ export function banditDocOf(
 	}
 	const given = sent as Record<string, unknown>;
 	for (const key of Object.keys(given)) {
-		// An optimizer's settings are read by `withBandit` (`optimizer.ts`), which knows the experiment's type.
+		// An optimizer's and a policy's settings are read by `withBandit`, which knows the experiment.
 		if (
-			!["control_share", "attribution_hours", "cadence", "priors", "paused", "optimizer"].includes(
-				key,
-			)
+			![
+				"control_share",
+				"attribution_hours",
+				"cadence",
+				"priors",
+				"paused",
+				"optimizer",
+				"contextual",
+			].includes(key)
 		) {
 			return { attr: `bandit.${key}`, detail: "Not a bandit's setting." };
 		}
@@ -276,6 +293,7 @@ export function banditDocOf(
 			next_at: current?.next_at ?? null,
 			last: current?.last ?? null,
 			...(current?.optimizer ? { optimizer: current.optimizer } : {}),
+			...(current?.contextual ? { contextual: current.contextual } : {}),
 		},
 	};
 }

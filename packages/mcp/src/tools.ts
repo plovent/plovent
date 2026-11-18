@@ -960,12 +960,14 @@ const WRITTEN_FILTERS = {
 const EXPERIMENT_RESULTS = bySavedExperiment("Experiment", "experiment");
 const EXPERIMENT_EXPOSURES = bySavedExperiment("ExperimentExposures", "experiment_exposures");
 // A bandit's versions are the saved experiment's own, read by its id: no tool argument (§5.59);
-// nor a router's routes and pooled arm, which `saved_experiment_results`' `routes` asks (§5.62).
+// nor a router's routes and pooled arm, which `saved_experiment_results`' `routes` asks (§5.62);
+// nor a contextual policy's training cells, its update's alone (§5.59's contextual).
 const {
 	properties: {
 		bandit_epochs: _resultsEpochs,
 		rule_ids: _resultsRules,
 		merged: _resultsMerged,
+		contextual: _resultsContextual,
 		...resultsArgs
 	},
 	$defs: resultsDefs,
@@ -976,6 +978,7 @@ const {
 		bandit_epochs: _exposuresEpochs,
 		rule_ids: _exposuresRules,
 		merged: _exposuresMerged,
+		contextual: _exposuresContextual,
 		...exposuresArgs
 	},
 	$defs: exposuresDefs,

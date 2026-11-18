@@ -38,6 +38,7 @@ import {
 	withStats,
 } from "./optimizer.ts";
 import type { ConfigProblem } from "./config.ts";
+import { DEFAULT_STRICT_COUNTRIES } from "./contextual.ts";
 import {
 	isRouterRule,
 	readRoutes,
@@ -1937,6 +1938,8 @@ export function planLifecycle(
 export function banditSchedules(
 	experiments: readonly StoredExperiment[],
 	flags: readonly StoredFlag[],
+	/** The project's strict-consent countries, where no one is scored by a policy (`strictCountriesOf`). */
+	strict: readonly string[] = DEFAULT_STRICT_COUNTRIES,
 ): Record<string, BanditScheduleOf> {
 	const byId = new Map(flags.map((flag) => [flag.id, flag]));
 	const schedules: Record<string, BanditScheduleOf> = {};
@@ -1958,6 +1961,17 @@ export function banditSchedules(
 				from: one.from,
 				weights: keys.map((_, i) => one.weights[i] ?? 0),
 			})),
+			// Its contextual policy's kept versions, which score whom it may (E3).
+			...(bandit.contextual
+				? {
+						contextual: {
+							holdout: bandit.contextual.holdout_share,
+							uniform: bandit.contextual.uniform_share,
+							strict: [...strict],
+							versions: bandit.contextual.versions,
+						},
+					}
+				: {}),
 		};
 	}
 	return schedules;

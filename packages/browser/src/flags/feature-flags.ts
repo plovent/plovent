@@ -14,9 +14,13 @@
  *   (`$feature_flag_reason_code`), the config version, and the deciding
  *   rule's id and type, the experiment, the variant's key
  *   (`$feature_flag_variant`) and the holdout where the server's metadata has
- *   them. Its response is only a boolean or a non-empty string, as the
- *   contract's first event release has it: a number or an object is `true`,
- *   as PostHog's SDKs report one, and a flag without a value `false`.
+ *   them, and a bandit's contextual policy's version, allocation,
+ *   propensity and context (`$feature_flag_policy_version`,
+ *   `$feature_flag_allocation`, `$feature_flag_propensity`,
+ *   `$feature_flag_context`). Its response is only a boolean or a non-empty
+ *   string, as the contract's first event release has it: a number or an
+ *   object is `true`, as PostHog's SDKs report one, and a flag without a
+ *   value `false`.
  * - A server-rendered page's bootstrap applies only while the client is the
  *   visitor it was evaluated for (`FlagsBootstrap.distinctId`).
  * - What asks `/flags` and keeps the answer current, its retry, circuit
@@ -286,6 +290,14 @@ export const reportFlagCall = (
 	}
 	add("experiment_id", metadata?.experiment_id);
 	add("variant", metadata?.variant_key);
+	// A bandit's contextual policy's decision, which its training reads (Plovent's).
+	const policy = metadata?.policy;
+	if (policy) {
+		add("policy_version", policy.version);
+		add("allocation", policy.allocation);
+		add("propensity", policy.propensity ?? undefined);
+		add("context", policy.context);
+	}
 	return properties;
 };
 

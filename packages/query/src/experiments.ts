@@ -842,7 +842,7 @@ function agedWeights(aging: Aging, weight: string, flag: string): string {
 const pendingSum = (aging: Aging | null) => (aging ? `, sum(pending) AS ${PENDING_USERS}` : "");
 
 /** One reading of `events` with its filters: its row, and what it reads. */
-class Reading {
+export class Reading {
 	readonly row: RowContext;
 	readonly columns = new Set(["project_id", "event", "timestamp", "person_key", "__ingest_ts"]);
 	private readonly b: Built;

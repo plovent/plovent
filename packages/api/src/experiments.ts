@@ -33,7 +33,9 @@ import {
 	experimentAnswer,
 	banditAnswer,
 	BANDIT_EPOCH,
+	contextualCellsQuery,
 	maturityReadingOf,
+	readContextualCells,
 	withoutEpochs,
 	experimentQuery,
 	HOLDOUT_ARM,
@@ -941,7 +943,8 @@ export async function askExperiment(question: ExperimentQuestion, answering: Ans
 	// Plovent's (§5.45): each variant cut, or compared with a baseline cut, is compared with it
 	// over the windows both were live in, each pair read by a plan of its own.
 	const matched = matchedVariants(scope, baseline);
-	const [outcome, ...pairs] = await answerAll(
+	const policy = contextualOf(question, scope, metric, keys);
+	const [outcome, ...rest] = await answerAll(
 		[
 			{ build: (given) => experimentQuery(scope, metric, given), window },
 			...matched.map((variant) => ({
@@ -949,12 +952,23 @@ export async function askExperiment(question: ExperimentQuestion, answering: Ans
 					experimentQuery(matchedScope(scope, baseline, variant), metric, given),
 				window,
 			})),
+			// A contextual policy's training cells, where asked (§5.59's contextual).
+			...(policy
+				? [
+						{
+							build: (given: BuildOptions) => contextualCellsQuery(policy, given),
+							window: { from: scope.from, to: scope.to },
+						},
+					]
+				: []),
 		],
 		question,
 		setting,
 		answering,
 	);
 	if (!outcome) throw new Error("an experiment's plan answered nothing");
+	const pairs = policy ? rest.slice(0, -1) : rest;
+	const cells = policy ? rest.at(-1) : undefined;
 	const meta = withPairsMeta(outcomeMeta(outcome, setting.zone), pairs, matched, setting);
 	if (outcome.dry) return { kind: "experiment", results: null, meta };
 	const byEpoch = [
@@ -993,8 +1007,73 @@ export async function askExperiment(question: ExperimentQuestion, answering: Ans
 				: answered),
 			// Plovent's (§5.45): where a variant's window ended at its cut, and resumed.
 			...cutSaid(scope),
+			// Plovent's (§5.59's contextual): what a contextual policy's training reads.
+			...(policy && cells && !cells.dry
+				? {
+						contextual: {
+							cells: readContextualCells(cells.answered.result.rows),
+							most: policy.most,
+							truncated: cells.answered.result.rows.length >= policy.most,
+						},
+					}
+				: {}),
 		},
 		meta,
+	};
+}
+
+/** The most cells a training reads: its query's rows, the busiest. */
+const POLICY_CELLS_MOST = 20_000;
+
+/**
+ * What a question's `contextual` asks of a policy's cells (§5.59's
+ * contextual): a funnel of one step's conversions in the metric's window,
+ * over the lookback's first calls of the experiment's own rule. Null where
+ * it asks none; refused where its metric or its flag cannot give them.
+ */
+function contextualOf(
+	question: ExperimentQuestion,
+	scope: ExperimentScope,
+	metric: ExperimentMetric,
+	keys: readonly string[],
+): Parameters<typeof contextualCellsQuery>[0] | null {
+	if (question.contextual === undefined) return null;
+	if (metric.kind !== "funnel" || metric.steps.length !== 1 || !(metric.window_s > 0)) {
+		throw invalid(
+			"invalid_value",
+			"a contextual policy learns one conversion in its window: `contextual` reads a funnel of one step with a `conversion_window`",
+			"contextual",
+		);
+	}
+	if (scope.experiment_id === undefined || scope.group !== undefined || scope.exposure?.event) {
+		if (scope.exposure?.event && scope.exposure.event !== "$feature_flag_called") {
+			throw invalid(
+				"invalid_value",
+				"a contextual policy's calls are its flag's own: no custom `exposure` with `contextual`",
+				"contextual",
+			);
+		}
+		if (scope.experiment_id === undefined || scope.group !== undefined) {
+			throw invalid(
+				"invalid_value",
+				"`contextual` reads one experiment's own rule of a person flag: name its `experiment_id`",
+				"contextual",
+			);
+		}
+	}
+	const now = scope.now.getTime();
+	const from = Math.max(scope.from.getTime(), now - question.contextual.lookback_days * 86_400_000);
+	return {
+		flag: scope.flag,
+		experiment_id: scope.experiment_id,
+		arms: keys,
+		goal: metric.steps[0] as (typeof metric.steps)[number],
+		window_s: metric.window_s,
+		started: scope.from,
+		from: new Date(from),
+		now: new Date(Math.min(scope.to.getTime(), now)),
+		...(scope.tests ? { tests: scope.tests } : {}),
+		most: POLICY_CELLS_MOST,
 	};
 }
 

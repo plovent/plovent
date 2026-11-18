@@ -23,6 +23,8 @@ import {
 	canonical,
 	liveArms,
 	OPTIMIZER,
+	type ContextualDoc,
+	FEATURE_COUNT,
 	type OptimizerDoc,
 	roomOf,
 	specHash,
@@ -536,6 +538,74 @@ export function optimizerJson(
 	};
 }
 
+/** Three significant digits: an estimate as the state shows it. */
+const shown = (value: number) => Number(value.toPrecision(3));
+
+/**
+ * A contextual policy's state (§5.59's contextual), said plainly: whether
+ * it scores anyone yet and why not, each arm's conversions against the
+ * gate, its versions, and what its last training read, the best single
+ * arm against the policy always beside it.
+ */
+export function contextualJson(policy: ContextualDoc): Json {
+	const last = policy.last;
+	const current = policy.versions.at(-1);
+	const estimates = last?.estimates ?? null;
+	const read = (one: { value: number; interval: [number, number]; n: number } | null) =>
+		one
+			? { rate: shown(one.value), interval: one.interval.map(shown), n: Math.round(one.n) }
+			: null;
+	return {
+		holdout_share: policy.holdout_share,
+		uniform_share: policy.uniform_share,
+		lookback_days: policy.lookback_days,
+		min_conversions: policy.min_conversions,
+		features: FEATURE_COUNT - 1,
+		status: last?.status ?? "learning",
+		said:
+			last?.detail ??
+			`Plain bandit until every arm has ${policy.min_conversions.toLocaleString("en-US")} conversions in the last ${policy.lookback_days} days.`,
+		conversions: last?.conversions ?? null,
+		scoring: current?.arms != null,
+		version: current?.version ?? null,
+		version_count: policy.version_count,
+		versions: policy.versions.slice(-5).map((one) => ({
+			version: one.version,
+			from: iso(one.from),
+			scoring: one.arms !== null,
+		})),
+		trained_at: last ? iso(last.at) : null,
+		...(estimates
+			? {
+					policy_vs_holdout: {
+						...estimates.policy_vs_holdout,
+						difference:
+							estimates.policy_vs_holdout.difference === null
+								? null
+								: shown(estimates.policy_vs_holdout.difference),
+						interval: estimates.policy_vs_holdout.interval?.map(shown) ?? null,
+						p_value:
+							estimates.policy_vs_holdout.p_value === null
+								? null
+								: shown(estimates.policy_vs_holdout.p_value),
+					},
+					arms: estimates.arms.map((arm) => ({ key: arm.key, ...read(arm) })),
+					policy: read(estimates.policy),
+					best_arm: estimates.best_arm
+						? { key: estimates.best_arm.key, ...read(estimates.best_arm) }
+						: null,
+					context_value: estimates.context_value
+						? {
+								difference: shown(estimates.context_value.value),
+								interval: estimates.context_value.interval.map(shown),
+								said: estimates.context_value.said,
+							}
+						: null,
+				}
+			: {}),
+	};
+}
+
 /** A bandit's state, as an experiment shows it (§5.59): weights by variant key, times as ISO 8601. */
 export function banditJson(
 	bandit: BanditDoc,
@@ -574,6 +644,7 @@ export function banditJson(
 					),
 				}
 			: {}),
+		...(bandit.contextual ? { contextual: contextualJson(bandit.contextual) } : {}),
 	};
 }
 

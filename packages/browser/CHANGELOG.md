@@ -71,6 +71,10 @@ The first release.
 - **A router's tagged visit landed off its pages** (API.md §5.62): a flag record whose reason is
   `url_expanded` is reported once a visitor, flag and day as its `$feature_flag_called`, whichever
   answer brought it, for the router's match report; no result counts it.
+- **A bandit's contextual policy** (API.md §5.59's contextual): a flag record's
+  `metadata.policy` is reported with its `$feature_flag_called` as `$feature_flag_policy_version`,
+  `$feature_flag_allocation`, `$feature_flag_propensity` and `$feature_flag_context` (nine
+  digits), what the policy's training and its doubly robust reads take.
 - **Experiment exposures to the site's other tools** (`./exposures`, `exposures()`): each
   experiment's variant the visitor is shown, read in the browser or rendered by the page's
   server, handed to the site's own `onExposure(experiment, variant, exposure)` hook and to opt-in

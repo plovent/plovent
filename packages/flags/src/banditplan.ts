@@ -13,6 +13,7 @@ import {
 	banditMetricProblem,
 	openingWeights,
 } from "./bandit.ts";
+import { contextualMetricProblem, contextualOf } from "./contextual.ts";
 import { resolvedMetrics } from "./experimentquestions.ts";
 import { openedOptimizer, optimizerOf } from "./optimizer.ts";
 import {
@@ -162,6 +163,26 @@ export function withBandit(
 				if ("attr" in optimizer) return refused(optimizer.attr, optimizer.detail);
 				doc.doc.optimizer = optimizer.doc;
 			}
+			// A contextual policy scores whom it may by their request (E3): over fixed arms alone.
+			const contextual = (sent as { contextual?: unknown }).contextual;
+			if (contextual === null) delete doc.doc.contextual;
+			else if (contextual !== undefined) {
+				const policy = contextualOf(contextual, doc.doc.contextual);
+				if ("attr" in policy) return refused(policy.attr, policy.detail);
+				doc.doc.contextual = policy.doc;
+			}
+			if (doc.doc.contextual && doc.doc.optimizer) {
+				return refused(
+					"bandit.contextual",
+					"A contextual policy learns each arm over its whole lookback: not with an optimizer, whose arms come and go.",
+				);
+			}
+			if (doc.doc.contextual && (experiment.exposure || experiment.activation)) {
+				return refused(
+					"bandit.contextual",
+					"A contextual policy reads its flag's own calls, which log each one's context: not a custom exposure or an activation.",
+				);
+			}
 			experiment.bandit = doc.doc;
 		}
 	}
@@ -183,6 +204,9 @@ export function withBandit(
 			...(bandit.optimizer
 				? { optimizer: { ...bandit.optimizer, arms: [], last_added_at: null } }
 				: {}),
+			...(bandit.contextual
+				? { contextual: { ...bandit.contextual, versions: [], version_count: 0, last: null } }
+				: {}),
 		};
 		return { plan };
 	}
@@ -200,6 +224,14 @@ export function withBandit(
 	);
 	const problem = banditMetricProblem(primary?.metric);
 	if (problem) return refused("metrics", problem);
+	const learned = bandit.contextual ? contextualMetricProblem(primary?.metric) : null;
+	if (learned) return refused("metrics", learned);
+	if (bandit.contextual && (experiment.exposure || experiment.activation)) {
+		return refused(
+			"bandit.contextual",
+			"A contextual policy reads its flag's own calls, which log each one's context: not a custom exposure or an activation.",
+		);
+	}
 	// Triage's priors where it gave one and the bandit was given none for that variant (D2).
 	const triaged = Object.entries(triage ?? {})
 		.filter(([key]) => key !== control && keys.includes(key))

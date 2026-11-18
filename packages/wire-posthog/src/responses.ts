@@ -198,6 +198,12 @@ export interface FeatureFlagRecord {
 		experiment_id?: number;
 		variant_key?: string;
 		holdout_id?: number;
+		/**
+		 * Plovent's (API.md §5.59's contextual): how a bandit's contextual policy
+		 * decided it — its version (0 for the plain split), allocation, logged
+		 * propensity and context's code — which the exposure reports.
+		 */
+		policy?: { version: number; allocation: string; propensity: number | null; context: string };
 	};
 }
 

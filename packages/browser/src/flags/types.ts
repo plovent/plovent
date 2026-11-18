@@ -38,6 +38,18 @@ export interface FlagMetadata {
 	/** The experiment variant the person was split into: its key, which may differ from its value. */
 	readonly variant_key?: string | undefined;
 	readonly holdout_id?: number | undefined;
+	/**
+	 * Plovent's: how a bandit's contextual policy decided it — its version,
+	 * allocation, logged propensity and context — reported with the exposure.
+	 */
+	readonly policy?:
+		| {
+				readonly version: number;
+				readonly allocation: string;
+				readonly propensity: number | null;
+				readonly context: string;
+		  }
+		| undefined;
 }
 
 /** One flag of a `/flags` v3 answer. */

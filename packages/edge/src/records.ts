@@ -118,6 +118,10 @@ export function v3Records(
 		) {
 			metadata.variant_key = outcome.variant_key;
 		}
+		// A contextual policy's decision, which the exposure reports for its training (§5.59).
+		if (outcome.reason === "experiment_split" && outcome.policy) {
+			metadata.policy = { ...outcome.policy };
+		}
 		if (outcome.reason === "holdout") metadata.holdout_id = outcome.holdout_id;
 		if (outcome.reason === "router" && outcome.holdout_id !== undefined) {
 			metadata.holdout_id = outcome.holdout_id;

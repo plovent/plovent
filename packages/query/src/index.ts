@@ -384,6 +384,14 @@ export {
 } from "./experiment-verdict.ts";
 export { epochIndexOf, epochSql, idPrefixOf, madeAtOf, UUID_V7_PATTERN } from "./bandit-epochs.ts";
 export {
+	type ContextualCellRow,
+	type ContextualCellsQuery,
+	contextualCellsQuery,
+	POLICY_ALLOCATION_VALUES,
+	POLICY_PROPERTIES,
+	readContextualCells,
+} from "./experiment-contextual.ts";
+export {
 	type ArmEstimate,
 	armEstimates,
 	asSampleMean,

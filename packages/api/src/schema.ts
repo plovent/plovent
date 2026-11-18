@@ -2278,6 +2278,14 @@ const experimentScope = {
 			),
 		),
 	),
+	contextual: v.optional(
+		v.pipe(
+			v.strictObject({ lookback_days: int(1, 90) }),
+			v.description(
+				"Plovent's (§5.59's contextual): also each allocation, context, arm and half's sums over the last `lookback_days` of first calls that logged a contextual policy's allocation, their attribution window closed (`results.contextual.cells`): what its training reads. Its metric a funnel of one step",
+			),
+		),
+	),
 	dry_run: v.optional(v.boolean()),
 	max_bytes: v.optional(int(1)),
 	refresh: v.optional(v.boolean()),

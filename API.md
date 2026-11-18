@@ -15712,6 +15712,146 @@ again. An `add_arm` change request carries every test variant's checks,
 not the new arm's alone. A reset keeps its candidates and dropped arms as
 the draft's variants.
 
+#### The contextual policy: an arm for each visitor's context **[built]**
+
+The internal plan's E3, after the plain bandit and gated on traffic
+(§4 item 7). A bandit's `bandit.contextual` (`{}` for the defaults; a
+draft's only, null for none) shows the visitors it can score the arm a
+model of their request draws for them, once every arm has converted
+enough; until then, and whenever it falls under that, the plain bandit
+splits everyone, and the state says so. Pure in `@plovent/flags`'
+`contextual.ts`; trained in the bandit's own update, the same
+`EXPERIMENT_POINTS` step, from the same answer.
+
+| Setting | |
+|---|---|
+| `bandit.contextual.holdout_share` | Percent of those it scores held in the control, unsplit, 5 to 20: 5 unless sent. The policy's A/B baseline |
+| `bandit.contextual.uniform_share` | Percent shown an arm uniformly at random, 5 to 20: 10 unless sent. Never steered; what its estimates lean on |
+| `bandit.contextual.lookback_days` | Days of exposures each training reads, 7 to 28: 14 unless sent |
+| `bandit.contextual.min_conversions` | Conversions every live arm has in the lookback before it scores anyone, 100 to 100,000: 1,000 unless sent (Statsig's "1,000+ samples"); under it, the plain bandit |
+
+Refused with an optimizer (its arms come and go over a lookback), a custom
+exposure or an activation (only the flag's own calls log a context), and,
+at launch, unless its first primary metric is a funnel of one step: a
+policy learns one conversion in the bandit's attribution window.
+
+- **The model.** Per arm, Bayesian logistic regression of that conversion
+  on 33 one-hot features and an intercept, N(0, 1) on each feature's
+  coefficient and nearly flat on the intercept; the posterior Laplace's,
+  its mode by Newton's method on the full Hessian and each coefficient's
+  spread 1/√Hᵢᵢ, as Chapelle and Li's Thompson sampling for display ads
+  keeps it, so a version is a mean and a spread a feature, about half a
+  kilobyte an arm.
+- **Its features**, `$request.*` alone (FLAGS.md §3's request properties), never a
+  person's: `device` (mobile, tablet, desktop), `referrer_class` (paid,
+  search, social, email, referral, direct, internal), the region of
+  `country` and `is_eu` (EU, US, GB/CA/AU/NZ, other), `language` (en, es,
+  de, fr), `returning` (yes, no), `utm_source` (Google, Meta, other),
+  `utm_medium` (paid, email, social), `click_id_kind` (Google's, Meta's,
+  other) and the part of the week the visitor's id was made in (weekday or
+  weekend, 06:00 to 18:00 UTC or not). A request without a group's level
+  has none of its features. Its context is logged as nine digits, one a
+  group (`$feature_flag_context`).
+- **Strict-consent countries, decided.** No context there: a visitor in
+  one of the project's `consent_strict_countries` (Germany unless set) is
+  never scored and nothing of their request is logged; they get the plain
+  bandit's split, as consent requires. Nor is a cookieless visitor, one
+  carried from a cookieless visit, or one whose id says no time.
+- **Stickiness, decided: by visitor**, as the plain bandit is. A visitor is
+  scored by the version current when their id was made (a UUIDv7's time),
+  their draw seeded by the experiment, the version and their id, so the
+  same visitor in the same context sees the same arm across visits, and
+  `/flags`, the site's Worker and a replay agree. Evaluation carries the
+  last 28 versions, at least six hours apart, so a week at least; an id
+  made before the oldest kept is scored by it. A later page of a visit
+  reads its own referrer (`internal`) and may be scored apart: session
+  stickiness waits on the same id-less session context cookie as a
+  router's (open question 16).
+- **The split** of those it scores, by the experiment's own hash: the
+  holdout (5%) the control; the uniform slice (10%) an arm by where the
+  hash falls in it; the policy (85%) the arm whose seeded draw from each
+  arm's Normal score (its features' means summed, and their variances) is
+  highest. Its chance of being drawn, the propensity, is the integral of
+  each arm's density over the others' distribution functions (Simpson's
+  rule, 161 points), the same in every runtime. An arm cut by its
+  guardrails since the version was written shows the control (`arm_cut`).
+- **Each exposure logs** (`/flags`' `metadata.policy`, reported by
+  `@plovent/browser` on `$feature_flag_called`) its version
+  (`$feature_flag_policy_version`, 0 for the plain split), allocation
+  (`$feature_flag_allocation`: `plain`, `holdout`, `uniform`, `policy`),
+  context and propensity (`$feature_flag_propensity`): the uniform slice's
+  and the policy's mixed, as either could have shown it, clipped to [0.02,
+  0.98]; the plain split's its version's share; none for the holdout. A
+  dozen bytes of properties, read within Basin SQL's 2 KB cap at any size.
+  Before the policy scores anyone, those it will are logged on the plain
+  split, so its first training has data whose propensities are known.
+- **The gate.** Each update counts every live arm's conversions in the
+  lookback, every allocation's; under `min_conversions` it says, in so many
+  words, `Plain bandit: the contextual policy scores visitors once every
+  arm has 1,000 conversions in the last 14 days; the fewest now is b's,
+  312.` Past it, each arm is fitted on every cell (assignment follows the
+  context alone, so the regression within an arm is fair) and a version is
+  written six hours at least after the last, applying to ids made 15
+  minutes on. Falling under again writes a version without arms: new
+  visitors are the plain bandit's again.
+- **Its reading.** The policy against its holdout by a plain two-sample
+  test of conversion rates (`policy_vs_holdout`: each side's rate, the
+  difference, its 95% interval, `p_value`, `better`, `worse`,
+  `inconclusive` or `too_few` under 100 a side). Each arm for everyone,
+  the policy as learned, and the best single arm by doubly robust
+  estimates (ψ = Σₐ τ(a|x) q̂(x,a) + τ(b|x)(y − q̂(x,b))/p, b the arm shown,
+  p its logged propensity), cross-fitted on two halves of the visitors (by
+  their first call's event id): each half's models fitted on it and read
+  on the other, so neither the policy nor the best arm is read on the data
+  that chose it. Always beside the policy, the best single arm and their
+  difference (`context_value`), said: context adds conversions, costs
+  them, or there is no evidence it adds anything.
+- **The plain bandit's own reading.** A contextual bandit's questions
+  (`experimentQuestion`) read its variants on those the plain split
+  served, `$feature_flag_allocation` none of `holdout`, `uniform` or
+  `policy`, whose assignment followed their context; the plain bandit
+  updates for them, its versions' strata and split check as §5.59 says.
+- **Its cells.** `experiment`'s `contextual: {lookback_days}` (a funnel of
+  one step with a conversion window, one experiment's own rule; never an
+  MCP tool's argument) adds `results.contextual`: each allocation,
+  context, arm and half's exposed, conversions, and both weighted by
+  1/propensity and its square, over the lookback's first calls of the
+  experiment that logged an allocation, their window closed, the busiest
+  20,000 cells (`truncated` past them). `@plovent/query`'s
+  `experiment-contextual.ts`, checked in Basin's dialect, DuckDB and
+  DataFusion, every event under and past the cap.
+- **Its state** (`bandit.contextual` on the experiment): its settings,
+  `features` (33), `status` (`learning`, `active`, `paused`) and `said`,
+  each arm's `conversions`, whether it is `scoring`, its `version`,
+  `version_count` and last five versions, `trained_at`, and, active,
+  `policy_vs_holdout`, `arms`, `policy`, `best_arm` and `context_value`.
+
+**Simulated** (`contextual-simulation.test.ts`, seeded, daily batches of
+6,000 through the plain split, the gate at 300 conversions, then the
+three-way split; twelve contexts): (a) where each arm is best for some
+visitors, over 30 runs, context's value said in 30, the policy above the
+best single arm in 30 and above its holdout in 30, each arm's 95%
+interval covering its truth 85 of 90 times, its mean error −0.13 of a
+standard error (2/√90 is 0.21); (b) where one arm is best for everyone,
+over 40 runs, context's value said in none and the policy within half a
+point of the best arm in 40; (c) with every arm alike, the policy against
+its holdout rejected 18 of 200 here and 54 of 1,000 over a longer run
+(5.4%); (d) with seven arms the uniform slice shows each 1.5% of visitors,
+logged at 2%: the doubly robust read of such an arm is unbiased with the
+true propensities (+0.0013, its noise 0.0017) and, clipped, pulled toward
+a wrong outcome model by the quarter of its correction clipping drops
+(−0.0147 against −0.0156 expected, 1.1 runs' errors), its spread 0.0098
+for 0.0130; (e) with contexts drawn from all 33 features, three arms alike
+and 3,000 visitors, an in-sample read said context adds conversions in 40
+of 40 runs, the cross-fitted one in 4 (1 of 40 at 1,500 and at 6,000).
+
+**Open.** Session stickiness waits on open question 16. An id older than
+the 28 kept versions moves to the oldest kept. Revenue is not learned (a
+conversion only), nor a multi-step funnel. The outcome model is additive in
+its one-hot features: interactions are the policy's only through each
+arm's own model. The doubly robust reads take the latest models' fold
+fits, not the version each visitor was served under.
+
 ### 5.60 Exposure forwarding: a site's other tools told each variant **[built]**
 
 The internal plan's F8. A site that reads its analytics in other

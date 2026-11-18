@@ -36,6 +36,7 @@ import {
 	pageFactsOf,
 	pagesOf,
 	readLocalFeed,
+	requestPropertiesOf,
 	requiredFor,
 	shownExperiments,
 	strictlyHeld,
@@ -818,5 +819,136 @@ describe("a page's flags, decided from the local flags feed", () => {
 		expect(requiredFor(rule, null)).toBe(true);
 		expect(requiredFor(consentRuleOf(["US"], false), null)).toBe(false);
 		expect(requiredFor(consentRuleOf(true, false), "JP")).toBe(true);
+	});
+});
+
+describe("a bandit's contextual policy, from the local flags feed", () => {
+	it("scores each visitor as /flags does: the same arm, allocation, propensity and context, none in a strict country", async () => {
+		const DAY = 86_400_000;
+		const flag = stored(21, "policy", {
+			version: 2,
+			return_type: "string",
+			default_value: null,
+			rules: [
+				{
+					id: ruleId(21),
+					rule_type: "experiment",
+					targeting: { properties: [] },
+					experiment_id: 121,
+					paused: false,
+					rollout_percentage: 100,
+					on_rollout_miss: "return_default",
+					assignment_algorithm: "sha1_60_v1",
+					seed: "policy-seed",
+					variants: [
+						{ key: "control", weight: 20, value: "control" },
+						{ key: "a", weight: 40, value: "a" },
+						{ key: "b", weight: 40, value: "b" },
+					],
+				} as Rule,
+			],
+		});
+		const keys = ["control", "a", "b"];
+		const arm = (key: string, base: number, mobile: number, paid: number) => ({
+			key,
+			m: Array.from({ length: 34 }, (_, i) =>
+				i === 0 ? base : i === 1 ? mobile : i === 4 ? paid : 0,
+			),
+			s: Array.from({ length: 34 }, () => 0.2),
+		});
+		const definitions: Definitions = {
+			...definitionsOf([flag], { "121": { mode: "control", control: "control" } }),
+			bandits: {
+				"121": {
+					keys,
+					versions: [{ version: 1, from: null, weights: [20, 40, 40] }],
+					contextual: {
+						holdout: 5,
+						uniform: 10,
+						strict: ["DE"],
+						versions: [
+							{
+								version: 4,
+								from: NOW - 2 * DAY,
+								at: NOW - 2 * DAY,
+								arms: [arm("control", -2, 0, 0), arm("a", -2.2, 0.6, 0), arm("b", -2.3, 0, 0.7)],
+							},
+						],
+					},
+				},
+			},
+		};
+		const feed = feedOf(definitions) as NonNullable<ReturnType<typeof feedOf>>;
+		const idAt = (ms: number, n: number) => {
+			const hex = ms.toString(16).padStart(12, "0");
+			return `${hex.slice(0, 8)}-${hex.slice(8)}-7000-8000-${n.toString(16).padStart(12, "0")}`;
+		};
+		const agents = [
+			"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148",
+			"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/130.0",
+		];
+		const pages = [
+			["https://site.example/?utm_source=google&utm_medium=cpc&gclid=x", "https://www.google.com/"],
+			["https://site.example/pricing", ""],
+		];
+		const pick = random(121);
+		const allocations: Record<string, number> = {};
+		let strictSeen = 0;
+		for (let n = 0; n < 160; n++) {
+			const country = pick.pick(["US", "FR", "DE"]);
+			const [url, referrer] = pick.pick(pages) as [string, string];
+			const request = new Request(url, {
+				headers: {
+					"user-agent": pick.pick(agents),
+					"accept-language": "en-US,en;q=0.9",
+					...(referrer ? { referer: referrer } : {}),
+				},
+			});
+			const distinctId = idAt(NOW - DAY + n * 1_000, n);
+			const ask: FlagsAsk = {
+				token: null,
+				distinctId,
+				personProperties: {},
+				groups: {},
+				groupProperties: {},
+				runtime: "client",
+				disableFlags: false,
+				geoipDisable: false,
+				request: requestPropertiesOf({
+					headers: request.headers,
+					place: { country },
+					page: pageFactsOf(request, undefined),
+					bot: false,
+				}),
+			};
+			const evaluation = await answerFlags(
+				ask,
+				runtimeOf("client", new Headers()),
+				{
+					definitions: async () => definitions,
+					person: async () => null,
+					group: async () => null,
+					timezone: "UTC",
+					geoip: geoipProperties({ country }),
+				},
+				NOW,
+			);
+			const expected = v3Records(evaluation.flags);
+			const local = await localFlags(feed, { distinctId }, { request, cf: { country }, now: NOW });
+			expect(local.response.flags.policy).toEqual(expected.policy);
+			const policy = (
+				expected.policy as { metadata: { policy?: { allocation: string; context: string } } }
+			).metadata.policy;
+			if (country === "DE") {
+				expect(policy).toBeUndefined();
+				strictSeen++;
+			} else {
+				if (!policy) throw new Error("a policy's decision expected");
+				allocations[policy.allocation] = (allocations[policy.allocation] ?? 0) + 1;
+				expect(policy.context).toMatch(/^\d{9}$/u);
+			}
+		}
+		expect(strictSeen).toBeGreaterThan(30);
+		expect(Object.keys(allocations).sort()).toEqual(["holdout", "policy", "uniform"]);
 	});
 });

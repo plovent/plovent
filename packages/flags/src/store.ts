@@ -194,6 +194,7 @@ import {
 	type StoredExperiment,
 } from "./experiments.ts";
 import type { BanditScheduleOf } from "./bandit.ts";
+import { strictCountriesOf } from "./contextual.ts";
 import {
 	GLOBAL_HOLDOUT_SETTING,
 	globalHoldoutFor,
@@ -2203,7 +2204,11 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 				this.live(sql),
 			),
 			endedCuts: endedCuts(this.experimentState(sql).experiments(), this.live(sql)),
-			bandits: banditSchedules(this.experimentState(sql).experiments(), this.live(sql)),
+			bandits: banditSchedules(
+				this.experimentState(sql).experiments(),
+				this.live(sql),
+				strictCountriesOf(this.settingsNow()),
+			),
 			...heldOut(
 				this.settingsNow(),
 				this.experimentState(sql).experiments(),
@@ -4170,7 +4175,11 @@ export class MemoryFlagStore implements FlagStore {
 			evaluations: this.evaluationStore.listed(),
 			cookielessExperiments: cookielessTreatments(this.experimentStore.experiments(), this.live()),
 			endedCuts: endedCuts(this.experimentStore.experiments(), this.live()),
-			bandits: banditSchedules(this.experimentStore.experiments(), this.live()),
+			bandits: banditSchedules(
+				this.experimentStore.experiments(),
+				this.live(),
+				strictCountriesOf(this.settings),
+			),
 			...heldOut(this.settings, this.experimentStore.experiments(), this.live(), Date.now()),
 			revision: this.revision,
 		};

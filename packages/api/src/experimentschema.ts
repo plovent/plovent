@@ -271,6 +271,19 @@ const WRITTEN = {
 							),
 						),
 					),
+					contextual: v.optional(
+						v.nullable(
+							describe(
+								v.strictObject({
+									holdout_share: v.optional(v.number()),
+									uniform_share: v.optional(v.number()),
+									lookback_days: v.optional(v.number()),
+									min_conversions: v.optional(v.number()),
+								}),
+								"§5.59's contextual: once every arm has `min_conversions` (1,000) conversions in `lookback_days` (14), visitors are shown the arm a per-arm logistic model of their `$request.*` context draws (Thompson); `holdout_share` (5%) held in the control, `uniform_share` (10%) random. Not in strict-consent countries. Its metric a one-step funnel; not with an optimizer. A draft's only; null for none",
+							),
+						),
+					),
 				}),
 				"Plovent's (§5.59): its split adapts as a bandit — batched Thompson sampling over its first primary metric (a mean, or a conversion), the control's share fixed, each test variant floored at 2% and never more than doubled an update — after a burn-in of 100 matured units an arm and a day. Each visitor keeps the version current when their id was made. `{}` for the defaults, a draft's only; null makes it a fixed split again",
 			),

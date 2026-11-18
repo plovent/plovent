@@ -13,12 +13,22 @@
  * - **record**: a new version written to its rule as the system's change
  *   (`bandit_version`), or, where none moves, what it came to and when the
  *   next is due (`bandit_step`), nothing in the record.
+ * - **contextual**: a contextual policy's training (`contextual.ts`, E3),
+ *   from the cells the same answer carries: the gate, its fit and its
+ *   estimates kept, and a version where one is due (`contextual_step`).
  */
 
 import type { WorkflowStepConfig } from "cloudflare:workers";
 import type { ActivityNote } from "./activity.ts";
 import { admitPoint, askPoint, pointError, settlePoint } from "./asking.ts";
 import { type BanditDecision, type BanditStep, decideUpdate, nextUpdateAt } from "./bandit.ts";
+import {
+	ALLOCATIONS,
+	type Allocation,
+	type ContextualDecision,
+	decideContextual,
+	type PolicyCell,
+} from "./contextual.ts";
 import type { BanditPlan } from "./experimentdesk.ts";
 import { decideOptimizer, type OptimizerDecision, type OptimizerReading } from "./optimizer.ts";
 import type { PointSteps, PointsKit, PointsStore } from "./points.ts";
@@ -87,6 +97,52 @@ export function readingsOf(answer: unknown, keys: readonly string[]): OptimizerR
 					}
 				: {}),
 		};
+	});
+}
+
+/** A contextual policy's cells from an `experiment` answer's `contextual` block: none where it has none. */
+export function cellsOf(answer: unknown): PolicyCell[] {
+	const cells = (answer as { results?: { contextual?: { cells?: unknown } } } | null)?.results
+		?.contextual?.cells;
+	if (!Array.isArray(cells)) return [];
+	const number = (value: unknown) =>
+		typeof value === "number" && Number.isFinite(value) ? value : 0;
+	return cells.flatMap((cell: Record<string, unknown>) =>
+		ALLOCATIONS.includes(cell.allocation as Allocation) &&
+		typeof cell.context === "string" &&
+		typeof cell.variant === "string"
+			? [
+					{
+						allocation: cell.allocation as Allocation,
+						context: cell.context,
+						variant: cell.variant,
+						fold: cell.fold === 1 ? 1 : 0,
+						n: number(cell.n),
+						y: number(cell.y),
+						sw: number(cell.sw),
+						swy: number(cell.swy),
+						sww: number(cell.sww),
+						swwy: number(cell.swwy),
+					} satisfies PolicyCell,
+				]
+			: [],
+	);
+}
+
+/** A contextual policy's training over its plan and its answer (E3): none for a plain bandit. */
+export function trainFrom(
+	plan: BanditPlan,
+	answer: unknown,
+	now: number,
+): ContextualDecision | null {
+	const doc = plan.doc.contextual;
+	if (!doc) return null;
+	return decideContextual({
+		doc,
+		live: plan.keys.filter((key) => !plan.retired.includes(key)),
+		cells: cellsOf(answer),
+		paused: plan.doc.paused,
+		now,
 	});
 }
 
@@ -166,6 +222,19 @@ export async function runBanditUpdate(
 	}
 	const decision = decideFrom(plan, answer, at);
 	const next = nextUpdateAt(plan.doc, decision.step, plan.launched_at, at);
+	// A contextual policy trained on the same answer, kept after the plain bandit's own record.
+	const trained = trainFrom(plan, answer, at);
+	const train = async () => {
+		if (!trained) return;
+		await steps.do("contextual", QUICK, () =>
+			store.experiments({
+				op: "contextual_step",
+				id: experimentId,
+				step: trained.step,
+				...(trained.version ? { version: trained.version } : {}),
+			}),
+		);
+	};
 	if (!decision.weights || !decision.reason) {
 		await steps.do("record", QUICK, () =>
 			store.experiments({
@@ -176,6 +245,7 @@ export async function runBanditUpdate(
 				...(decision.stats ? { stats: decision.stats } : {}),
 			}),
 		);
+		await train();
 		return;
 	}
 	const weights = decision.weights;
@@ -199,4 +269,5 @@ export async function runBanditUpdate(
 			note: banditNote(decision.step.detail, experimentId),
 		}),
 	);
+	await train();
 }

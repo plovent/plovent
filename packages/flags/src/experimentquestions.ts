@@ -49,6 +49,7 @@ import {
 	type StoredSavedMetric,
 } from "./experiments.ts";
 import { epochsOf } from "./bandit.ts";
+import { POLICY_ALLOCATIONS } from "./contextual.ts";
 import { sha256Hex } from "./sha256.ts";
 import type { StoredFlag } from "./store.ts";
 
@@ -220,7 +221,25 @@ export function experimentQuestion(
 			...(window.to === undefined || window.to === null ? {} : { to: instant(window.to) }),
 		},
 		timezone: zone,
-		...(experiment.exposure ? { exposure: experiment.exposure } : {}),
+		...(experiment.exposure
+			? { exposure: experiment.exposure }
+			: experiment.bandit?.contextual
+				? // A contextual policy's own split is read by its training (§5.59's contextual): the
+					// variants are compared on those the plain bandit split, whose shares are its versions'.
+					{
+						exposure: {
+							event: "$feature_flag_called",
+							filters: [
+								{
+									type: "event",
+									key: "$feature_flag_allocation",
+									operator: "is_not",
+									value: [...POLICY_ALLOCATIONS],
+								},
+							],
+						},
+					}
+				: {}),
 		...(experiment.activation ? { activation: experiment.activation } : {}),
 		multiple_variants: experiment.multiple_variants,
 		// A group experiment splits groups, whatever their visitors said.

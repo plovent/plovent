@@ -7,6 +7,7 @@
 
 import type { ActionStepFields } from "./actions.ts";
 import type { BanditScheduleOf } from "./bandit.ts";
+import type { PolicyOutcome } from "./contextual.ts";
 
 import type { WeekStart } from "@plovent/query";
 import type { TallyState } from "@plovent/schema";
@@ -344,6 +345,12 @@ export type Outcome =
 			 * split by, the one current when their distinct id was made.
 			 */
 			weights_version?: number;
+			/**
+			 * Plovent's (API.md §5.59's contextual): how a bandit's contextual
+			 * policy decided it, its version, allocation, propensity and context,
+			 * which the exposure logs; absent for anyone it neither scores nor logs.
+			 */
+			policy?: PolicyOutcome;
 	  }
 	| {
 			reason: "rollout_miss";
