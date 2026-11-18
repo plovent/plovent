@@ -199,6 +199,7 @@ import * as blastRadius from "./blastradius.ts";
 import * as previews from "./previews.ts";
 import * as slotLaunch from "./slotlaunch.ts";
 import * as slots from "./slots.ts";
+import * as slotRankings from "./slotrankings.ts";
 import * as brand from "./brand.ts";
 import * as graduation from "./graduation.ts";
 import * as opportunitiesApi from "./opportunities.ts";
@@ -1772,6 +1773,26 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		}),
 	// A screenshot a slot variant's gates kept, the project's own, on the deployment's origin (§5.52).
 	slotScreenshot: (a) => proposals.screenshotAnswer(projectOf(a.env), a.id, a.options.slotGates),
+	// Variant triage before traffic: a panel planned, its votes taken, a ranking and the predictor read (§5.57).
+	rankSlotVariants: async (a) =>
+		slotRankings.rankVariants({
+			store: flagsOf(a),
+			key: a.id,
+			body: await readBody(a.request),
+			by: a.caller.id,
+			now: a.now(),
+			origin: a.url.origin,
+		}),
+	slotRanking: (a) => slotRankings.rankingAt(flagsOf(a), a.id, a.now(), a.url.origin),
+	voteSlotRanking: async (a) =>
+		slotRankings.voteRanking({
+			store: flagsOf(a),
+			id: a.id,
+			body: await readBody(a.request),
+			now: a.now(),
+			origin: a.url.origin,
+		}),
+	slotRankingCalibration: (a) => slotRankings.rankingCalibration(flagsOf(a), a.now()),
 	// A slot variant's image, kept by its hash, and read by anyone naming it (§5.52, B5).
 	putSlotAsset: async (a) =>
 		slotAssets.putAsset({

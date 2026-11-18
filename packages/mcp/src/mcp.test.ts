@@ -592,6 +592,7 @@ describe("what the server may answer from", () => {
 			"get_brand",
 			"opportunities",
 			"propose_variant",
+			"rank_variants",
 			"put_asset",
 			"check_experiment_seo",
 			"group_types",
@@ -740,7 +741,7 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 	];
 
 	/** What an agent on a default deployment chooses from: the tools no parked product holds. */
-	const NONPARKED = 83;
+	const NONPARKED = 84;
 
 	it("offers none of a parked product's tools, and every one of the loop's it can", async () => {
 		const offered = await listed(bound(new Set()));
@@ -777,7 +778,8 @@ describe("a deployment's parked products (API.md §3.12)", () => {
 		// skills (§4.6, §5.44), a variant's preview link (§5.46), an experiment's check for
 		// search engines (§5.39), the site's slot catalogue (§5.52), its brand pack (§5.53), and a
 		// slot variant proposed and gated (§5.52); a decided flag's graduation (§5.54); the
-		// global holdout's lift (§5.55); and the evidence pack its hypotheses cite (§5.56). 121
+		// global holdout's lift (§5.55); the evidence pack its hypotheses cite (§5.56); and its
+		// variants' triage (§5.57). 121
 		// until 2026-11-14, when related tools were folded into one each (an `action`, a `view`,
 		// or one by its `id`), their old names still answered (`RETIRED`).
 		expect(TOOLS.filter((t) => !PARKED_TOOLS.includes(t.name))).toHaveLength(NONPARKED);
@@ -1841,14 +1843,16 @@ describe("event and property definitions (API.md §4.6)", () => {
 		// lowers and asks a person to raise (§3.10); an issue's AI diagnosis asked again (§5.22);
 		// a gap an agent reports (§5.48); a preview link, recorded though it changes nothing
 		// (§5.46); a comment on a change request, which decides nothing (§5.45); a slot variant
-		// proposed to its draft, gated (§5.52); an image for one, kept by its hash (§5.52); and the
-		// global holdout, changed by a person alone (§5.55). No other: no delete of a definition, nor
+		// proposed to its draft, gated (§5.52); its variants triaged, a panel and its votes (§5.57);
+		// an image for one, kept by its hash (§5.52); and the global holdout, changed by a person
+		// alone (§5.55). No other: no delete of a definition, nor
 		// archive of a skill.
 		expect(TOOLS.filter((tool) => tool.writes).map((tool) => tool.name)).toEqual([
 			"publish_skill",
 			"describe_event",
 			"describe_property",
 			"propose_variant",
+			"rank_variants",
 			"put_asset",
 			"create_alert",
 			"update_alert",

@@ -894,6 +894,33 @@ export const OPERATIONS = [
 		path: "/v0/slots/screenshots/{name}",
 		needs: "experiment:read",
 	},
+	// Variant triage (§5.57): a ranking writes no flag and no experiment, only its panel and its
+	// predictions, but it sets the order arms enter in and a bandit's prior, so an experiment's write;
+	// read as the experiment is. Before `/v0/slots/{key}`, which a ranking's path is not.
+	{
+		id: "rankSlotVariants",
+		method: "POST",
+		path: "/v0/slots/{key}/rankings",
+		needs: "experiment:write",
+	},
+	{
+		id: "slotRankingCalibration",
+		method: "GET",
+		path: "/v0/slots/rankings",
+		needs: "experiment:read",
+	},
+	{
+		id: "slotRanking",
+		method: "GET",
+		path: "/v0/slots/rankings/{id}",
+		needs: "experiment:read",
+	},
+	{
+		id: "voteSlotRanking",
+		method: "POST",
+		path: "/v0/slots/rankings/{id}/votes",
+		needs: "experiment:write",
+	},
 	// A slot variant's image (§5.52, B5): uploaded as a proposal is written; read by anyone naming
 	// its hash with the project's public token, as a site's Worker serves it to every visitor.
 	{

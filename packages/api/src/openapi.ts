@@ -31,6 +31,7 @@ import * as slotSchema from "./slotschema.ts";
 import * as brandSchema from "./brandschema.ts";
 import * as graduationSchema from "./graduationschema.ts";
 import * as opportunitiesSchema from "./opportunitiesschema.ts";
+import * as slotRankingSchema from "./slotrankingschema.ts";
 import * as globalHoldoutSchema from "./globalholdoutschema.ts";
 import * as assetSchema from "./assetschema.ts";
 
@@ -462,6 +463,7 @@ const COMPONENTS = {
 	...brandSchema.COMPONENTS,
 	...graduationSchema.COMPONENTS,
 	...opportunitiesSchema.COMPONENTS,
+	...slotRankingSchema.COMPONENTS,
 	...globalHoldoutSchema.COMPONENTS,
 	Error: schema.ErrorBody,
 };
@@ -3367,6 +3369,8 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	...graduationSchema.graduationDocs({ answer, body, failures, query, key: KEY }),
 	// Opportunities: an evidence pack, ranked, and a cited item read again (§5.56).
 	...opportunitiesSchema.opportunitiesDocs({ answer, failures, query, id: ID }),
+	// Variant triage before traffic: a ranking planned, voted and read, and the predictor (§5.57).
+	...slotRankingSchema.rankingDocs({ answer, body, failures, key: KEY, id: ID }),
 	// The global holdout, its lift and a suggested size (§5.55), described beside their shapes.
 	...globalHoldoutSchema.globalHoldoutDocs({ answer, body, failures, query }),
 	setExperimentRollout: {

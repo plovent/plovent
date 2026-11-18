@@ -59,6 +59,12 @@ import {
 	memoryEvidence,
 	sqlEvidence,
 } from "./evidencepacks.ts";
+import {
+	memoryVariantTriage,
+	sqlVariantTriage,
+	type TriageAnswer,
+	type TriageOp,
+} from "./varianttriage.ts";
 import { rowRefusal } from "./rowlimit.ts";
 import {
 	ACTIVITY_BUDGET_BYTES,
@@ -647,6 +653,12 @@ export interface FlagStore {
 	 * store keeps none.
 	 */
 	evidence?(op: EvidenceOp): Promise<EvidenceAnswer>;
+	/**
+	 * Slot variants' triage (API.md §5.57, `varianttriage.ts`): rankings
+	 * as planned and voted, and each variant's prediction, kept to be
+	 * scored once its experiment decides it. Absent where a store keeps none.
+	 */
+	variantTriage?(op: TriageOp): Promise<TriageAnswer>;
 	/**
 	 * The project's settings: what its questions read when they ask for them,
 	 * as PostHog's team keeps them (API.md §5.16). Kept as written: the API
@@ -2193,6 +2205,14 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 	async evidence(op: EvidenceOp): Promise<EvidenceAnswer> {
 		this.evidenceRows ??= sqlEvidence(this.sql());
 		return this.evidenceRows(op);
+	}
+
+	private triageRows: ((op: TriageOp) => TriageAnswer) | null = null;
+
+	/** Slot variants' rankings and predictions, in this object's SQLite (API.md §5.57). */
+	async variantTriage(op: TriageOp): Promise<TriageAnswer> {
+		this.triageRows ??= sqlVariantTriage(this.sql());
+		return this.triageRows(op);
 	}
 
 	async projectSettings(): Promise<Record<string, unknown>> {
@@ -3919,6 +3939,7 @@ export function objectFlagStore(
 		slotChecks: async (asked) =>
 			(await stub().slotChecks(structuredClone(asked))) as SlotChecksAnswer,
 		evidence: async (op) => (await stub().evidence(structuredClone(op))) as EvidenceAnswer,
+		variantTriage: async (op) => (await stub().variantTriage(structuredClone(op))) as TriageAnswer,
 		listHogFunctions: async () => (await stub().listHogFunctions()) as StoredHogFunctionDoc[],
 		getHogFunction: async (id) => (await stub().getHogFunction(id)) as StoredHogFunctionDoc | null,
 		putHogFunction: async (fn, ifUpdatedAt) =>
@@ -4095,6 +4116,12 @@ export class MemoryFlagStore implements FlagStore {
 
 	async evidence(op: EvidenceOp) {
 		return this.evidenceRows(op);
+	}
+
+	private readonly triageRows = memoryVariantTriage();
+
+	async variantTriage(op: TriageOp) {
+		return this.triageRows(op);
 	}
 
 	private settings: Record<string, unknown> = {};

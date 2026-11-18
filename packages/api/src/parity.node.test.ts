@@ -99,6 +99,11 @@ const NOT_COMPARED: Readonly<Record<string, string>> = {
 	"/v0/slots": "the deployed slot catalogue (§5.52): reads no event",
 	"/v0/slots/catalogue": "a build's slot catalogue (§5.52): writes",
 	"/v0/slots/{key}": "a slot and its live variants (§5.52): reads no event",
+	"/v0/slots/{key}/rankings": "a slot's variants triaged (§5.57): the flags object, reads no event",
+	"/v0/slots/rankings":
+		"the variant predictor's calibration (§5.57): the flags object, reads no event",
+	"/v0/slots/rankings/{id}": "a ranking (§5.57): the flags object, reads no event",
+	"/v0/slots/rankings/{id}/votes": "a ranking's votes (§5.57): writes, reads no event",
 	"/v0/brand": "the brand pack (§5.53): kept in the flags object, reads no event",
 	"/v0/opportunities":
 		"an evidence pack (§5.56): its pages by `web_vitals`, its friction and channels by plans held to both engines in `opportunities-dialect.test.ts`, the rest asked as questions compared here",

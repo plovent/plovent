@@ -1516,36 +1516,52 @@ const TOOLS_ALL: readonly Tool[] = [
 			};
 		},
 	},
-	{
+	folded({
 		name: "slots",
 		title: "The site's slots",
 		description:
-			"The deployed slot catalogue (Generative Slots): each slot's key, version, schema hash, locked props, routes and live variants. With `key`, one slot whole: its props' JSON Schema, the control (the code's own props) and each live variant's props, whether it renders, and its `checks` (`pending` while rendering). Write a `slot` experiment's `props` against it.",
+			"The deployed slot catalogue (Generative Slots): each slot's key, version, schema hash, locked props, routes and live variants. With `key`, one slot whole: its props' JSON Schema, the control (the code's own props) and each live variant's props, whether it renders, and its `checks` (`pending` while rendering). Write a `slot` experiment's `props` against it. With `id`, a `rank_variants` ranking; `view: \"calibration\"`: the project's variant predictor, scored against what experiments decided, and whether it is on.",
 		scopes: ["experiment:read"],
 		feature: "flags",
-		inputSchema: {
-			type: "object",
-			properties: { key: { type: "string", description: "A slot's key; none for all" } },
-			additionalProperties: false,
-		},
-		outputSchema: {
-			type: "object",
-			properties: {
-				catalogue: { type: ["object", "null"] },
-				slots: { type: "array", items: { type: "object" } },
-				schema: { type: "object" },
-				variants: { type: "array", items: { type: "object" } },
+		by: "view",
+		pick: (args) => (args.id === undefined ? "slots" : "ranking"),
+		operations: {
+			slots: {
+				properties: { key: { type: "string", description: "A slot's key; none for all" } },
+				outputSchema: {
+					type: "object",
+					properties: {
+						catalogue: { type: ["object", "null"] },
+						slots: { type: "array", items: { type: "object" } },
+						schema: { type: "object" },
+						variants: { type: "array", items: { type: "object" } },
+					},
+				},
+				request: (args) => ({
+					method: "GET",
+					path:
+						typeof args.key === "string" && args.key !== ""
+							? `/v0/slots/${encodeURIComponent(args.key)}`
+							: "/v0/slots",
+					query: [],
+				}),
+			},
+			ranking: {
+				properties: { id: { type: "string", description: "A ranking's `rk_…` id" } },
+				required: ["id"],
+				outputSchema: answer("SlotRanking"),
+				request: (args) => ({
+					method: "GET",
+					path: `/v0/slots/rankings/${encodeURIComponent(String(args.id))}`,
+					query: [],
+				}),
+			},
+			calibration: {
+				outputSchema: answer("SlotRankingCalibration"),
+				request: () => ({ method: "GET", path: "/v0/slots/rankings", query: [] }),
 			},
 		},
-		request: (args) => ({
-			method: "GET",
-			path:
-				typeof args.key === "string" && args.key !== ""
-					? `/v0/slots/${encodeURIComponent(args.key)}`
-					: "/v0/slots",
-			query: [],
-		}),
-	},
+	}),
 	{
 		name: "get_brand",
 		title: "The brand pack",
@@ -1641,6 +1657,63 @@ const TOOLS_ALL: readonly Tool[] = [
 			};
 		},
 	},
+	folded({
+		name: "rank_variants",
+		title: "Triage slot variants",
+		description:
+			"Triage before traffic, never a predicted winner (published judges are near chance). `plan`: a slot's rendered variants each vs the control, both orders, `votes_per_pair` (≥ 8) shuffled trials with the exact neutral `prompt` and screenshot URLs. Judge each with your own model in a fresh context, sending only `prompt` and the two image sets, never saying which is control. `vote`: `{trial, choice: first|second|cant_tell}`s. Complete, each variant is likely better, likely worse or can't tell (abstaining under the margin), with the published accuracy and the project's own. Advisory: orders arms' entry and sets a bandit prior ≤ 10 pseudo-observations; never skips traffic or blocks a launch.",
+		scopes: ["experiment:write"],
+		feature: "flags",
+		writes: true,
+		destructive: false,
+		idempotent: false,
+		by: "action",
+		pick: (args) => (args.id === undefined && args.votes === undefined ? "plan" : "vote"),
+		operations: {
+			plan: {
+				properties: {
+					key: { type: "string", description: "The slot's key" },
+					variants: { type: "array", items: { type: "string" }, description: "Else every one" },
+					votes_per_pair: { type: "integer", minimum: 8, maximum: 32 },
+				},
+				required: ["key"],
+				outputSchema: answer("SlotRanking"),
+				request: (args) => {
+					const { key, ...body } = args;
+					return {
+						method: "POST",
+						path: `/v0/slots/${encodeURIComponent(String(key))}/rankings`,
+						body,
+					};
+				},
+			},
+			vote: {
+				properties: {
+					id: { type: "string", description: "The ranking's id" },
+					votes: {
+						type: "array",
+						items: {
+							type: "object",
+							properties: {
+								trial: { type: "string" },
+								pair: { type: "string" },
+								order: { type: "string", enum: ["variant_first", "control_first"] },
+								choice: { type: "string", enum: ["first", "second", "cant_tell"] },
+							},
+							required: ["choice"],
+						},
+					},
+				},
+				required: ["id", "votes"],
+				outputSchema: answer("SlotRanking"),
+				request: (args) => ({
+					method: "POST",
+					path: `/v0/slots/rankings/${encodeURIComponent(String(args.id))}/votes`,
+					body: { votes: args.votes },
+				}),
+			},
+		},
+	}),
 	{
 		name: "put_asset",
 		title: "Upload a slot image",
