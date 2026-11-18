@@ -1,0 +1,44 @@
+---
+title: Wix
+description: Plovent's script tag on a Wix site through Custom Code, loaded once for a single-page app, gated by Wix's cookie banner, and an experiment on Wix Studio's custom classes.
+---
+
+Read against Wix's help centre and developer docs on 18 November 2026. A Wix site takes Plovent's [script tag](/docs/install#anything-else-one-script-tag): analytics, recordings, errors and flags, with experiments decided in the browser. What that means, and what it doesn't give: [Flags and experiments with the script tag](/docs/guides/script-tag-experiments#what-these-sites-get-and-what-they-dont).
+
+## Paste the tag
+
+The site must be published, with a [connected domain](https://support.wix.com/en/article/wix-editor-embedding-custom-code-on-your-site); changing the domain later deletes custom code, so paste it again after.
+
+1. In the site's dashboard, **Settings**, then **Custom Code** under **Development & integrations**.
+2. **+ Add Custom Code**, paste the tag, and name it.
+3. **Add Code to Pages**: **All pages**, and load it **once**, not on each new page.
+4. **Place Code in**: **Head**.
+5. **Apply**.
+
+It runs on the published site, [never in the editor](https://dev.wix.com/docs/develop-websites-sdk/code-your-site/build-a-custom-frontend/custom-code/about-custom-code).
+
+**Load it once.** Wix sites are [single-page apps](https://support.wix.com/en/article/custom-code-loading-options): moving to another page changes the URL through the browser's history, without a load. The client hears each change and captures a `$pageview` for it. Loading the code on each new page would start a new client with every page.
+
+**What Wix locks.** Since December 2025 Wix [replaces `fetch` and `XMLHttpRequest`](https://dev.wix.com/docs/develop-websites-sdk/code-your-site/best-practices/about-frontend-security) with versions no script can wrap, which is how a recording keeps a page's network requests: expect recordings without them. Events, flags and errors are sent as usual.
+
+## Consent
+
+Wix loads custom code marked **Essential**, its default, [before consent](https://support.wix.com/en/article/categorizing-your-custom-code), and says analytics must never be marked so. Open the snippet's **Code Type** tab and mark it **Analytic**: Wix's cookie banner then loads it only after a visitor accepts analytics. As they have been asked already, set `consent: "none"` in the tag and leave out `plovent.consentBanner`.
+
+The cost: a visitor who doesn't accept loads no Plovent at all, so isn't counted, even without cookies, as Plovent's own banner would count them. That is Wix's rule for code in its categories.
+
+## An experiment
+
+Wix makes its elements' classes and IDs itself, and they change when the site is republished, so a script can't find an element by them. **Wix Studio** sites can give an element a class of their own: select it, the **CSS Classes** panel, and add a [custom class](https://dev.wix.com/docs/develop-websites-sdk/code-your-site/build-a-custom-frontend/css/apply-custom-css-styles.md). The Wix Editor has no such field, so experiments on its sites need a developer's own markup, in an embed.
+
+On Wix Studio:
+
+1. Build each variant on the page, and give each its custom class: `hero-test-control`, `hero-test-bold`.
+2. Put the snippet's style rules, from [Running an experiment](/docs/guides/script-tag-experiments#running-an-experiment), in the site's `global.css`, not in the Analytic snippet: they must hold before consent, when the script hasn't loaded, so the other variant stays hidden and the control shows.
+3. Paste the rest of it, the two scripts, as the custom code, marked **Analytic**, with `consent: "none"` and no banner, as above.
+
+Before a visitor accepts, they see the control, and nothing is counted. When they accept, the script loads on the page they are on, decides, and may swap the control for their variant there, the one moment a visitor may see it change; every page after is drawn as decided.
+
+## Content-Security-Policy
+
+Only Wix Studio's enterprise sites can [send security headers](https://support.wix.com/en/article/wix-enterprise-adding-and-setting-up-security-headers). Where one is sent, add [the sources the tag needs](/docs/platforms#before-you-paste).

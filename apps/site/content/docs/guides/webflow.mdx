@@ -1,0 +1,53 @@
+---
+title: Webflow
+description: Plovent's script tag on a Webflow site, its preview kept out, its consent, and an experiment on elements given a class in the Designer.
+---
+
+Read against Webflow's help centre and developer docs on 18 November 2026. A Webflow site takes Plovent's [script tag](/docs/install#anything-else-one-script-tag): analytics, recordings, errors and the banner, with flags and experiments decided in the browser. What that means, and what it doesn't give: [Flags and experiments with the script tag](/docs/guides/script-tag-experiments#what-these-sites-get-and-what-they-dont).
+
+## Paste the tag
+
+Custom code needs a Core, Growth, Agency or Freelancer Workspace plan, or a site with a Site plan, and a Site manager or Designer to add it.
+
+1. **Site settings**, the **Custom code** tab.
+2. Paste the tag into **Head code**, which Webflow puts just before `</head>` on every page.
+3. **Save changes**, then publish: custom code goes live when the site is [published](https://help.webflow.com/hc/en-us/articles/33961357265299-Custom-code-in-head-and-body-tags).
+
+Each field holds 50,000 characters, HTML, CSS and JavaScript, with no `<html>`, `<head>` or `<body>` tags. A page's own code, under the page's **Page settings**, **Custom code**, comes after the site's: for code on one page only.
+
+**Your own previews.** Webflow runs custom code in its preview and comment modes where **Run custom code in Preview** is on, from `<site>.canvas.webflow.com`, so your own clicking around would be captured. Wrap the tag to keep it out of [previews](https://help.webflow.com/hc/en-us/articles/40748357886227-Supporting-external-resources-in-previews-of-custom-code) whatever that says:
+
+```html
+<!-- EXCLUDE FROM PREVIEW: START -->
+<script src="…"></script>
+<script>
+	…
+</script>
+<!-- EXCLUDE FROM PREVIEW: END -->
+```
+
+**Page loads.** Webflow pages load whole, one after another: the tag starts on each. A site that adds page transitions of its own, with a library such as Barba.js, swaps the page's content without a load: the tag still counts each page, as it hears the history change, but code inside the swapped content isn't run again by such libraries, so keep Plovent's tag in the site's **Head code**, never in a page's body.
+
+## Consent
+
+Webflow has no cookie banner of its own: a site uses a consent app, or Plovent's. Its [consent API](https://developers.webflow.com/browser/reference/consent-management), `wf.getUserTrackingChoice()`, covers only Webflow's own Analyze and Optimize, and tells nothing when a visitor answers. Use Plovent's banner, `plovent.consentBanner` in the tag. Where a consent app already asks, hear its answer instead, as [before you paste](/docs/platforms#before-you-paste) shows, through the app's own event.
+
+## An experiment
+
+Build each variant on the page, then give each its class:
+
+1. Select the element in the Designer: the control's heading, say.
+2. In the **Style panel**'s selector field, add the class `hero-test-control`: as a combo class beside the element's own, so its styling stays.
+3. Do the same for each variant's element, `hero-test-bold`.
+
+Then paste the tag with the experiment in it, from [Running an experiment](/docs/guides/script-tag-experiments#running-an-experiment), into **Head code**. Webflow publishes the classes into the page's HTML as written, which is all the snippet's rules match on.
+
+An element can be given a custom attribute instead (**Element settings**, **Custom attributes**) or an ID (**Element settings**, **ID**), with the snippet's selectors changed to match; a class is the one every builder lets you set, so the guides use it.
+
+## Content-Security-Policy
+
+Only Webflow Enterprise sites can [send headers](https://help.webflow.com/hc/en-us/articles/46651836279059-Custom-security-headers): **Site settings**, **Publishing**, **Custom Headers**. Where one is sent, add [the sources the tag needs](/docs/platforms#before-you-paste).
+
+## Capture from your domain
+
+Webflow's records on Cloudflare are [DNS only](https://help.webflow.com/hc/en-us/articles/33961315914515-Connect-your-Cloudflare-domain-to-Webflow), which no Worker route reaches, unless the site uses [Orange-to-Orange](https://help.webflow.com/hc/en-us/articles/45039458051347-Using-Cloudflare-Orange-to-Orange-O2O-with-Webflow), on a paid Site plan, whose records are proxied: then [/start's capture Worker](/docs/start#serving-capture-from-your-domain) serves `/_p` on your domain. Otherwise send capture to the deployment's own address.

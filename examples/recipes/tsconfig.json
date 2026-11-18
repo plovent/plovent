@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // Node for the tests; Workers types for the deployment's own code they run against.
+    "types": ["node", "@cloudflare/workers-types"]
+  },
+  "include": ["**/*.ts"],
+  // A page's module, checked with the DOM's types: tsconfig.client.json.
+  "exclude": ["plovent.client.ts", "plovent-react.tsx", "browser.test.tsx", "node_modules"]
+}

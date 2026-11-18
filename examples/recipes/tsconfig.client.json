@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // A page's modules, with the DOM's types and React's, and their test in jsdom.
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": ["node"]
+  },
+  "include": ["plovent.ts", "plovent.client.ts", "plovent-react.tsx", "browser.test.tsx"]
+}

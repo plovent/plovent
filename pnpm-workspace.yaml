@@ -70,6 +70,7 @@ catalog:
   "dependency-cruiser": 18.4.0
   "esbuild": 0.28.2
   "fflate": 0.8.3
+  "flags": 4.4.0
   "fumadocs-core": 16.15.14
   "fumadocs-mdx": 15.4.4
   "fzstd": 0.1.1

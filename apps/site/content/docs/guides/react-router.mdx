@@ -1,0 +1,116 @@
+---
+title: React Router
+description: Each page's flags decided in React Router's root loader, handed to the page as its loader data so nothing mismatches as it hydrates, and capture served at /_p by a resource route.
+---
+
+Read against React Router 8.5's docs on 18 November 2026; it works the same on 7.x, where it says. React Router's framework mode builds with Vite, but its server isn't one Plovent's [plugin](/docs/install) runs on, so this is a recipe: the [shared files](/docs/guides/server-flags) and three of React Router's own. For analytics alone, the [script tag](/docs/platforms#vite-frameworks) is enough.
+
+## The files
+
+Copy `plovent.ts`, `plovent.server.ts`, `plovent.client.ts` and `plovent-react.tsx` from [Flags on your framework's server](/docs/guides/server-flags#set-up) into `app/`. React Router keeps a `.server.ts` module out of the browser's code, as it should be for that one.
+
+```ts title="app/plovent.config.server.ts"
+import type { PloventConfig } from "./plovent.server";
+
+export const plovent: PloventConfig = {
+	host: process.env.PLOVENT_HOST ?? "",
+	projectToken: process.env.PLOVENT_PROJECT_TOKEN ?? "",
+	proxySecret: process.env.PLOVENT_PROXY_SECRET,
+	// firstVisit: true, only where no visitor need be asked before an id is kept on their device.
+};
+```
+
+On Cloudflare, read the three from the Worker's `env` (`cloudflare:workers`) instead of `process.env`.
+
+## The root loader
+
+The root route's loader runs for every page, so it decides the page's flags, and sets a first visit's cookie where `firstVisit` says; React Router sends a loader's `Set-Cookie` on the response of its own accord:
+
+```tsx title="app/root.tsx"
+import type { ReactNode } from "react";
+import { data, Links, Meta, Outlet, Scripts, ScrollRestoration } from "react-router";
+import type { Route } from "./+types/root";
+import { plovent } from "./plovent.config.server";
+import { PloventProvider } from "./plovent-react";
+import { pageFlags, vercelVisitor } from "./plovent.server";
+
+export async function loader({ request, url }: Route.LoaderArgs) {
+	const { bootstrap, setCookie } = await pageFlags(
+		{ url: url.href, headers: request.headers, ...vercelVisitor(request.headers) },
+		plovent,
+	);
+	return data(
+		{ plovent: bootstrap ?? null },
+		setCookie ? { headers: { "Set-Cookie": setCookie } } : undefined,
+	);
+}
+
+export function Layout({ children }: { children: ReactNode }) {
+	return (
+		<html lang="en">
+			<head>
+				<meta charSet="utf-8" />
+				<Meta />
+				<Links />
+			</head>
+			<body>
+				{children}
+				<ScrollRestoration />
+				<Scripts />
+			</body>
+		</html>
+	);
+}
+
+export default function App({ loaderData }: Route.ComponentProps) {
+	return (
+		<PloventProvider bootstrap={loaderData.plovent}>
+			<Outlet />
+		</PloventProvider>
+	);
+}
+```
+
+The bootstrap reaches the browser as the root's loader data, which React Router hydrates with, so the server's render and the browser's read the same variant. In 7.x, a loader is given no `url`: read the page's from `request.url`. `vercelVisitor` reads Vercel's own headers; on Cloudflare the address is `CF-Connecting-IP` and the place `request.cf`, and behind your own proxy whatever it sets.
+
+React Router runs the root loader again after an action, and `/flags` gives the same visitor the same variants, so a page keeps them; a [`shouldRevalidate`](https://reactrouter.com/start/framework/route-module#shouldrevalidate) on the root that answers `false` saves the ask.
+
+## Capture at `/_p`
+
+With `flatRoutes()`, a file named `_p.$.ts` would be a pathless layout, not `/_p`; declare the route in `app/routes.ts` instead:
+
+```ts title="app/routes.ts"
+import { index, route, type RouteConfig } from "@react-router/dev/routes";
+
+export default [
+	index("routes/home.tsx"),
+	// Capture at /_p, passed on to the deployment with the visitor's address and place.
+	route("_p/*", "plovent-capture.ts"),
+] satisfies RouteConfig;
+```
+
+```ts title="app/plovent-capture.ts"
+import type { Route } from "./+types/plovent-capture";
+import { plovent } from "./plovent.config.server";
+import { proxyCapture, vercelVisitor } from "./plovent.server";
+
+export const loader = ({ request }: Route.LoaderArgs) =>
+	proxyCapture(request, plovent, vercelVisitor(request.headers));
+export const action = ({ request }: Route.ActionArgs) =>
+	proxyCapture(request, plovent, vercelVisitor(request.headers));
+```
+
+## Showing a variant
+
+```tsx
+import { Experiment, useVariant } from "~/plovent-react";
+
+<Experiment flag="hero-test" variants={{ control: <Hero />, bold: <BoldHero /> }} />;
+const variant = useVariant("pricing-test"); // reads, and reports nothing
+```
+
+`<Experiment>` shows the visitor's branch, the same on the server and as it hydrates, and reports the exposure once it is on screen; where the page has no decision, it shows `control` and reports nothing.
+
+## Caching
+
+A page rendered with a visitor's flags is theirs: don't prerender the pages that show an experiment, and send no `Cache-Control` that lets a shared cache keep them.

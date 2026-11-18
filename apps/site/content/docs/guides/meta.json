@@ -1,0 +1,20 @@
+{
+  "title": "Guides",
+  "pages": [
+    "---Site builders---",
+    "script-tag-experiments",
+    "webflow",
+    "framer",
+    "unbounce",
+    "wix",
+    "squarespace",
+    "shopify",
+    "---Frameworks---",
+    "server-flags",
+    "nextjs",
+    "nuxt",
+    "sveltekit",
+    "react-router",
+    "vercel-flags"
+  ]
+}

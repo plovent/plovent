@@ -1,0 +1,131 @@
+---
+title: SvelteKit
+description: Each page's flags decided in SvelteKit 3's handle hook, handed to the page through the root layout's data so nothing mismatches as it hydrates, and capture served at /_p.
+---
+
+Read against SvelteKit 3.3's docs on 18 November 2026; where SvelteKit 2 differs, it says. SvelteKit builds with Vite, but its server isn't one Plovent's [plugin](/docs/install) runs on, so this is a recipe: the [shared files](/docs/guides/server-flags) and five of SvelteKit's own. For analytics alone, the [script tag](/docs/platforms#vite-frameworks) is enough.
+
+## The files
+
+Copy `plovent.ts`, `plovent.server.ts` and `plovent.client.ts` from [Flags on your framework's server](/docs/guides/server-flags#set-up) into `src/lib/`. SvelteKit refuses to let browser code import a `.server.ts` module, which is as it should be for that one. SvelteKit 3 imports them as `#lib/…`, which `package.json`'s `imports` declares; SvelteKit 2, as `$lib/…`.
+
+Its settings, declared in SvelteKit 3's `src/env.ts`:
+
+```ts title="src/env.ts"
+import { defineEnvVars } from "@sveltejs/kit/env";
+
+export const variables = defineEnvVars({
+	PLOVENT_HOST: {},
+	PLOVENT_PROJECT_TOKEN: {},
+	// Optional: without it, /_p answers 503, and /flags is asked with no place.
+	PLOVENT_PROXY_SECRET: { schema: (value: string | undefined) => value || undefined },
+});
+```
+
+In SvelteKit 2, read the same three from `$env/dynamic/private`.
+
+```ts title="src/app.d.ts"
+import type { FlagsBootstrap } from "#lib/plovent.js";
+
+declare global {
+	namespace App {
+		interface Locals {
+			plovent: FlagsBootstrap | undefined;
+		}
+	}
+}
+
+export {};
+```
+
+## The hook
+
+`handle` runs for every request: it serves capture at `/_p`, and decides a page's flags, and those of the data request a page's navigation makes, before the page renders:
+
+```ts title="src/hooks.server.ts"
+import { PLOVENT_HOST, PLOVENT_PROJECT_TOKEN, PLOVENT_PROXY_SECRET } from "$app/env/private";
+import type { Handle } from "@sveltejs/kit/hooks";
+import { type PloventConfig, pageFlags, proxyCapture } from "#lib/plovent.server.js";
+
+const plovent: PloventConfig = {
+	host: PLOVENT_HOST,
+	projectToken: PLOVENT_PROJECT_TOKEN,
+	proxySecret: PLOVENT_PROXY_SECRET,
+};
+
+export const handle: Handle = async ({ event, resolve }) => {
+	// The visitor's address, as the adapter reads it; their country, from your host's own header.
+	const visitor = {
+		ip: event.getClientAddress(),
+		place: { country: event.request.headers.get("x-vercel-ip-country") ?? undefined },
+	};
+	if (event.url.pathname.startsWith("/_p/")) return proxyCapture(event.request, plovent, visitor);
+	if (!event.isDataRequest && !event.request.headers.get("accept")?.includes("text/html"))
+		return resolve(event);
+	const { bootstrap, setCookie } = await pageFlags(
+		{ url: event.url.href, headers: event.request.headers, ...visitor },
+		plovent,
+	);
+	event.locals.plovent = bootstrap;
+	const response = await resolve(event);
+	if (setCookie) response.headers.append("set-cookie", setCookie);
+	return response;
+};
+```
+
+`event.getClientAddress()` is the adapter's reading of the visitor's address: behind a proxy with `adapter-node`, set its `ADDRESS_HEADER` and `XFF_DEPTH`. On Cloudflare, the country is `request.cf.country`. In SvelteKit 2, `Handle` is imported from `@sveltejs/kit`.
+
+## The page
+
+The root layout's data carries the bootstrap, serialized by SvelteKit, to every page and to the browser's hydration alike:
+
+```ts title="src/routes/+layout.server.ts"
+import type { LayoutServerLoad } from "./$types";
+
+export const load: LayoutServerLoad = ({ locals }) => ({ plovent: locals.plovent ?? null });
+```
+
+```svelte title="src/routes/+layout.svelte"
+<script lang="ts">
+	import { onMount } from "svelte";
+	import { startPlovent } from "#lib/plovent.client.js";
+
+	let { data, children } = $props();
+	onMount(() => void startPlovent(data.plovent));
+</script>
+
+{@render children()}
+```
+
+A component that shows an experiment's branch, the same on the server and as it hydrates, and reports it once it is on screen:
+
+```svelte title="src/lib/Experiment.svelte"
+<script lang="ts">
+	import { onMount, type Snippet } from "svelte";
+	import { page } from "$app/state";
+	import { variantOf } from "./plovent";
+	import { reportShown } from "./plovent.client";
+
+	let { flag, variants }: { flag: string; variants: Record<string, Snippet> } = $props();
+	const variant = $derived(variantOf(page.data.plovent, flag));
+	// A variant with no snippet here shows the control, and is no exposure of the variant.
+	const shown = $derived(variant !== undefined && String(variant) in variants);
+	onMount(() => {
+		if (shown) void reportShown(page.data.plovent, flag);
+	});
+</script>
+
+{@render (shown ? variants[String(variant)] : variants.control)?.()}
+```
+
+```svelte
+{#snippet control()}<Hero />{/snippet}
+{#snippet bold()}<BoldHero />{/snippet}
+<Experiment flag="hero-test" variants={{ control, bold }} />
+```
+
+The root layout's load reads nothing but `locals`, so SvelteKit doesn't run it again as a visitor moves between pages, and their variants stay as their first page decided until they reload.
+
+## Caching
+
+A page rendered with a visitor's flags is theirs: don't prerender the pages that show an experiment, and keep them out of any shared cache (`adapter-vercel`'s `isr` among them).

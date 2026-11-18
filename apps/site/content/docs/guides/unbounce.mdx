@@ -1,0 +1,54 @@
+---
+title: Unbounce
+description: Plovent's script tag on Unbounce landing pages through Script Manager or a page's own scripts, its consent, Unbounce's own A/B tests beside Plovent's, and form submissions as events.
+---
+
+Read against Unbounce's documentation on 18 November 2026. An Unbounce landing page takes Plovent's [script tag](/docs/install#anything-else-one-script-tag): analytics, recordings, errors and the banner, with flags and experiments decided in the browser. What that means, and what it doesn't give: [Flags and experiments with the script tag](/docs/guides/script-tag-experiments#what-these-sites-get-and-what-they-dont).
+
+## Paste the tag
+
+**For every page on a domain: Script Manager.** It needs a custom domain; pages on `unbouncepages.com` take no global scripts.
+
+1. **Settings**, then **Script Manager**, **Add a Script**, and name it.
+2. **Add Script Details**: paste the tag, place it in **Head**, and include it on **All** (the main landing page, its form confirmation page and its lightboxes), or on the **Main Landing Page** alone.
+3. Under script usage, tick the domains it runs on: every page on them, those made later too. A script can't be limited to some pages of a domain.
+
+[Script Manager](https://documentation.unbounce.com/hc/en-us/articles/360035250491-Adding-Your-Custom-Scripts-Using-Script-Manager) loads global scripts after a page's own.
+
+**For one page.** In the Classic Builder, the **Javascripts** button at the bottom left, placed in **Head**. A page's scripts are each variant's own, so paste the tag into every variant, or use Script Manager. Custom JavaScript runs [neither in preview nor in the builder](https://documentation.unbounce.com/hc/en-us/articles/203879070-Adding-Custom-JavaScript-and-CSS-in-the-Classic-Builder), only on the published page. In the AI Hybrid Builder, which replaces the Classic Builder, a page's **Page settings** have [**Custom HTML Head**](https://documentation.unbounce.com/hc/en-us/articles/54145191528724-Page-settings-and-publishing-in-the-AI-Hybrid-Builder), not on the Starter plan.
+
+Each landing page, and each of its variants, is a page of its own, loaded whole: the tag starts on each.
+
+## Unbounce's A/B tests, and Plovent's
+
+Unbounce splits a page's traffic between its variants itself, and keeps a returning visitor on theirs ([A/B Test](https://documentation.unbounce.com/hc/en-us/articles/203510234-How-to-Run-an-A-B-Test), or Smart Traffic on the plans that have it). By the time Plovent's tag runs, Unbounce has chosen. Two ways to work with it:
+
+- **Compare Unbounce's variants in Plovent.** Both variants are served at the page's one address, so say which was shown: in each variant's own **Javascripts**, after the tag, `posthog.capture("unbounce_variant_viewed", { variant: "a" })` inside its `.then` (`"b"` in the other), and a funnel from it to your form's event, broken down by `variant`, compares them.
+- **Run Plovent's experiment inside one page.** With Unbounce's test off for that page (or on one variant alone), as below. Don't split one page both ways at once: each visitor would be in two experiments whose effects are mixed.
+
+## Consent
+
+Unbounce has a [cookie banner](https://documentation.unbounce.com/hc/en-us/articles/13204374131476-Adding-a-Cookie-Banner-to-Unbounce) of its own, **Settings**, **Cookie Banner**, for a domain or all of them, which sets no cookies until a visitor accepts. It holds back a script whose tag names the categories it needs, in a `data-consent-required` attribute, until they are accepted; it documents no answer a script can hear. So:
+
+- **Plovent's banner**, with Unbounce's off for the domain: visitors are counted without cookies until they answer, as anywhere.
+- **Or Unbounce's banner**: mark both of the tag's scripts `data-consent-required="analytics"`, set `consent: "none"` in it, and leave out `plovent.consentBanner`. Nothing loads until a visitor accepts, so a visitor who doesn't is not counted at all, and an experiment never starts on the page they were shown first.
+
+## An experiment
+
+Unbounce gives elements IDs of its own (`lp-pom-text-…`), which you can't change, and lets you set a class: select the element, the **Properties** tab, **Element Metadata**, **Class**. Build each variant on the page, give each its class, `hero-test-control` and `hero-test-bold`, and paste the tag with the experiment in it, from [Running an experiment](/docs/guides/script-tag-experiments#running-an-experiment), into the page's **Head**.
+
+Measure it by its form. Unbounce runs a page's own code after a form's lead is recorded, through `window.ub.hooks.afterFormSubmit`, a [community recipe](https://documentation.unbounce.com/hc/en-us/articles/35092868000276-How-to-Run-Custom-Scripts-on-Form-Submission) Unbounce publishes for Classic Builder forms, not an official feature:
+
+```html
+<script>
+	window.ub.hooks.afterFormSubmit.push(({ isConversionGoal }) => {
+		window.posthog?.capture("lead_submitted", { conversion_goal: isConversionGoal });
+	});
+</script>
+```
+
+Placed **Before Body End Tag**, then `lead_submitted` is the experiment's metric.
+
+## Content-Security-Policy
+
+Unbounce documents no way to send one.

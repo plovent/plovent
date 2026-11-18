@@ -1,0 +1,272 @@
+---
+title: Shopify
+description: "Plovent on a Shopify store without an app: the theme's tag with the visitor on the cart, a custom pixel for checkout, Shopify's Customer Privacy API, paid orders from Shopify's webhook as conversions, and when Shopify Rollouts is the better test."
+---
+
+Read against shopify.dev and Shopify's help centre on 18 November 2026. A Shopify store takes Plovent's [script tag](/docs/install#anything-else-one-script-tag) in its theme: analytics, recordings, errors, flags and experiments decided in the browser, as on any [builder](/docs/guides/script-tag-experiments#what-these-sites-get-and-what-they-dont). Checkout is Shopify's, where only a pixel runs, so an order reaches Plovent from Shopify's own webhook, through a Worker of yours, as a conversion. There is no Plovent app, and no price or checkout tests.
+
+## Why no app
+
+Shopify's way for an app to add a script to every theme is an [app embed block](https://shopify.dev/docs/apps/build/online-store/theme-app-extensions), a theme app extension: switched on by the merchant under the theme editor's **App embeds**, put by Shopify before `</head>` or `</body>`, and kept when the theme is updated. It is the cleaner home for a tag, but only an app ships one, built with Shopify's CLI and deployed with the app:
+
+- **A public app**, in the App Store, needs a server its maker runs: OAuth when a store installs it, Shopify's billing, the [privacy webhooks](https://shopify.dev/docs/apps/build/compliance/privacy-law-compliance) every listed app must answer, and Shopify's [review](https://shopify.dev/docs/apps/launch/shopify-app-store/app-store-requirements). A Plovent deployment is yours, on your Cloudflare account: a vendor's server between your store and it is what self-hosting leaves out.
+- **A custom app** of your own can no longer be made in the store's admin since [1 January 2026](https://shopify.dev/changelog/legacy-custom-apps-can-t-be-created-after-january-1-2026), only in Shopify's Dev Dashboard, and an app with a theme app extension needs an app URL of its own (Shopify's [developer forum](https://community.shopify.dev/t/is-theme-app-extension-supported-in-a-fully-extension-only-custom-distribution-app/36431) says so; its docs don't list theme extensions among the apps Shopify hosts).
+
+So the tag goes in the theme, and the orders come from the store's own webhook.
+
+## The tag, in the theme
+
+In the admin, **Online Store**, **Themes**, the theme's **⋯**, **Edit code**, and open `layout/theme.liquid`, the [layout every page uses](https://shopify.dev/docs/storefronts/themes/architecture/layouts). Paste this just before `</head>`, after `{{ content_for_header }}`:
+
+```liquid title="layout/theme.liquid"
+{% unless request.design_mode %}
+<script src="https://cdn.jsdelivr.net/npm/@plovent/browser@0.1.0/dist/plovent-browser.min.js"></script>
+<script>
+	plovent
+		.createPostHog({
+			projectToken: "phc_…",
+			apiHost: "https://plovent.example.com/posthog",
+			consent: "auto",
+			extensions: [
+				plovent.errors(),
+				plovent.flags(),
+				plovent.sessionReplay(),
+				plovent.autocapture(),
+				plovent.heatmaps(),
+				plovent.deadClicks(),
+				// The visitor in a first-party cookie: what the checkout pixel reads.
+				plovent.identityCookie(),
+			],
+		})
+		.then((posthog) => {
+			window.posthog = posthog;
+			plovent.consentBanner(posthog, { privacyUrl: "/policies/privacy-policy" });
+			// The visitor and their experiments' variants on a cart with something in it, which its order
+			// carries to Shopify's webhook. Hidden at checkout by the leading `__`.
+			const flags = posthog.getExtension(plovent.FeatureFlagsExtension);
+			flags.onFeatureFlags(() => {
+				if ({{ cart.item_count }} === 0 || posthog.getConsent().mode !== "full") return;
+				const variants = {};
+				for (const flag of flags.getAllFeatureFlags())
+					if (flag.variantKey) variants[flag.key] = flag.variantKey;
+				fetch(window.Shopify.routes.root + "cart/update.js", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						attributes: {
+							__plovent_id: posthog.distinctId,
+							__plovent_variants: JSON.stringify(variants),
+						},
+					}),
+				});
+			});
+		});
+</script>
+{% endunless %}
+```
+
+- **`request.design_mode`** is true in the theme editor, so your own editing is never captured.
+- **The cart attributes** are written only once the visitor may be kept (`mode` `full`: they said yes, or need not be asked), and only to a cart with something in it, on each page after it has. They come back on the order as `note_attributes`, which the Worker below reads. Shopify's [Ajax cart docs](https://shopify.dev/docs/api/ajax/reference/cart) hide an attribute whose name starts with `__` at checkout and from Liquid; the order's page in the admin still shows it.
+- **A theme update** can drop it. Shopify carries your edits into the [updated copy](https://help.shopify.com/en/manual/online-store/themes/managing-themes/updating-themes) where they don't conflict, and leaves them out where they do: duplicate the theme before you edit, and check the layout after an update.
+
+Shopify's storefronts send a `Content-Security-Policy` with no `script-src` or `connect-src` (as of November 2026), so the tag needs nothing added.
+
+**An experiment** on the storefront is as on any builder: [Running an experiment](/docs/guides/script-tag-experiments#running-an-experiment), with each variant in the theme's sections or templates given its class, `hero-test-control` and `hero-test-bold`, in the section's markup or a **Custom Liquid** block. The style block and the experiment's script go in the same place as the tag above, in place of its own `<script>`.
+
+## Consent: Shopify's banner, or Plovent's
+
+Shopify's cookie banner governs Shopify's own cookies and pixels, [not a script in your theme](https://help.shopify.com/en/manual/privacy-and-security/privacy/customer-privacy-settings/privacy-settings). Either use Plovent's banner, as the tag above does, with Shopify's off, or hear Shopify's through its [Customer Privacy API](https://shopify.dev/docs/api/customer-privacy) and leave out `plovent.consentBanner`. Add this inside `.then`, with `answered` from [before you paste](/docs/platforms#before-you-paste):
+
+```js
+window.Shopify.loadFeatures([{ name: "consent-tracking-api", version: "1.0" }], (error) => {
+	if (error) return;
+	const privacy = window.Shopify.customerPrivacy;
+	if (privacy.analyticsProcessingAllowed()) answered(true);
+	else if (privacy.currentVisitorConsent().analytics === "no") answered(false);
+});
+document.addEventListener("visitorConsentCollected", (event) =>
+	answered(event.detail.analyticsAllowed),
+);
+```
+
+Shopify's analytics purpose is Plovent's yes or no. Shopify allows it by default where no consent is required, and only after a yes where it is; `visitorConsentCollected` is sent when a visitor's answer changes, not for an answer already given, which `analyticsProcessingAllowed()` reads.
+
+## Checkout: a custom pixel
+
+Shopify runs no theme script on checkout, its Thank you or Order status pages. A [custom pixel](https://help.shopify.com/en/manual/promoting-marketing/pixels/custom-pixels) does run there, and on the storefront, in a [sandboxed frame](https://shopify.dev/docs/apps/build/marketing/pixels): it hears Shopify's [standard events](https://shopify.dev/docs/api/web-pixels-api/standard-events), reads the page's cookies through `browser.cookie`, and may `fetch` another site. It can't see or change the page, so Plovent's client doesn't run in it, and a recording ends at the cart. A pixel can't `fetch` the store's own address, so it sends to your deployment's.
+
+**Settings**, **Customer events**, **Add custom pixel**, and name it. Under **Customer privacy**, set **Permission** to **Required** and **Analytics**: where Shopify asks for consent, the pixel then runs only after a yes. Paste:
+
+```js
+// Plovent: checkout's steps, as the visitor's own events, for a funnel from the storefront.
+const TOKEN = "phc_…";
+const HOST = "https://plovent.example.com";
+
+const send = async (name, event, properties = {}) => {
+	// The visitor the storefront's tag keeps in its identity cookie: no one without it.
+	const cookie = await browser.cookie.get(`plovent_${TOKEN}`);
+	let visitor;
+	try {
+		visitor = JSON.parse(decodeURIComponent(cookie)).d;
+	} catch {
+		return;
+	}
+	fetch(`${HOST}/posthog/i/v0/e/`, {
+		method: "POST",
+		keepalive: true,
+		headers: { "Content-Type": "text/plain" },
+		body: JSON.stringify({
+			api_key: TOKEN,
+			event: name,
+			distinct_id: visitor,
+			timestamp: event.timestamp,
+			properties: {
+				$current_url: event.context.document.location.href,
+				$process_person_profile: false,
+				...properties,
+			},
+		}),
+	});
+};
+
+analytics.subscribe("checkout_started", (event) => send("checkout_started", event));
+analytics.subscribe("payment_info_submitted", (event) => send("payment_info_submitted", event));
+analytics.subscribe("checkout_completed", (event) =>
+	send("checkout_completed", event, {
+		order_id: String(event.data.checkout.order?.id ?? ""),
+		value: Number(event.data.checkout.totalPrice?.amount ?? 0),
+		currency: event.data.checkout.currencyCode,
+	}),
+);
+```
+
+**Save**, then **Connect**. Shopify [doesn't support](https://help.shopify.com/en/manual/promoting-marketing/pixels/custom-pixels) custom pixels' code, and `checkout_completed` is sent once a checkout, usually from the Thank you page, and not where that page fails to load: so it is a step in a funnel, not the count of your orders. Shopify's checkout is on your store's own domain, where the storefront's identity cookie is read; a visitor Plovent may not keep has none, and the pixel sends nothing for them.
+
+## Orders, from Shopify's webhook
+
+Every paid order, with its revenue, from Shopify itself: Shopify's webhook to a Worker of yours, which checks Shopify's signature and sends it on as a conversion, `POST /v0/conversions` (API.md §5.61). A conversion is matched to the visitor by the cart's `__plovent_id`, else by their hashed email where the project matches emails; it is counted once however often Shopify sends it, and experiments count it as any event.
+
+**A token for it.** One on the `conversions` template, which sends conversions and reads nothing, issued never to expire:
+
+```sh
+curl https://plovent.example.com/v0/tokens \
+  -H "authorization: Bearer $ADMIN_TOKEN" \
+  --json '{ "label": "shop: Shopify orders", "scopes": ["conversions"], "expires_at": null }'
+```
+
+**The Worker.** `pnpm create cloudflare`, then this as its `src/index.ts`:
+
+```ts title="src/index.ts"
+// src/index.ts: a Worker of your own that takes Shopify's order webhook, checks Shopify's signature, and
+// sends the order on to Plovent as a conversion, with its revenue. `wrangler secret put` each of
+// SHOPIFY_WEBHOOK_SECRET (the key Shopify signs your store's webhooks with) and PLOVENT_CONVERSIONS_TOKEN
+// (a token on the `conversions` template); PLOVENT_HOST (your deployment's URL) in `vars`.
+
+interface Env {
+	SHOPIFY_WEBHOOK_SECRET: string;
+	PLOVENT_CONVERSIONS_TOKEN: string;
+	PLOVENT_HOST: string;
+}
+
+/** Of Shopify's order, as its webhook sends it, what a conversion needs. */
+interface ShopifyOrder {
+	id: number;
+	created_at: string;
+	total_price: string;
+	currency: string;
+	email?: string | null;
+	note_attributes?: { name: string; value: string }[];
+}
+
+/** The cart attribute the storefront's tag writes: the visitor's Plovent id, hidden at checkout. */
+const PLOVENT_ID = "__plovent_id";
+
+/** Whether the body is Shopify's: its HMAC-SHA256 under the store's key, base64, checked in constant time. */
+async function fromShopify(body: ArrayBuffer, signature: string | null, secret: string) {
+	if (!signature || !secret) return false;
+	let given: Uint8Array;
+	try {
+		given = Uint8Array.from(atob(signature), (char) => char.charCodeAt(0));
+	} catch {
+		return false;
+	}
+	const key = await crypto.subtle.importKey(
+		"raw",
+		new TextEncoder().encode(secret),
+		{ name: "HMAC", hash: "SHA-256" },
+		false,
+		["verify"],
+	);
+	return crypto.subtle.verify("HMAC", key, given, body);
+}
+
+/** An email as Plovent matches it: trimmed, lower-cased, SHA-256, hex. */
+async function emailSha256(email: string): Promise<string> {
+	const bytes = new TextEncoder().encode(email.trim().toLowerCase());
+	const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+	return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export default {
+	async fetch(request: Request, env: Env): Promise<Response> {
+		if (request.method !== "POST") return new Response("Not found", { status: 404 });
+		// The raw bytes Shopify signed: never the body parsed and written again.
+		const body = await request.arrayBuffer();
+		if (
+			!(await fromShopify(
+				body,
+				request.headers.get("x-shopify-hmac-sha256"),
+				env.SHOPIFY_WEBHOOK_SECRET,
+			))
+		)
+			return new Response("Not Shopify's", { status: 401 });
+		const order = JSON.parse(new TextDecoder().decode(body)) as ShopifyOrder;
+		const ploventId = order.note_attributes?.find((one) => one.name === PLOVENT_ID)?.value;
+		const conversion = {
+			// The same every time Shopify sends the order again, so Plovent counts it once.
+			event_id: `shopify_order_${order.id}`,
+			event: "purchase",
+			timestamp: order.created_at,
+			revenue: Number(order.total_price),
+			currency: order.currency,
+			source: "shopify",
+			// Whose it is: the visitor's own id where their cart carried it, else their hashed email,
+			// which Plovent matches where the project turned email matching on.
+			...(ploventId
+				? { plovent_id: ploventId }
+				: order.email
+					? { email_sha256: await emailSha256(order.email) }
+					: {}),
+			properties: { shopify_order_id: String(order.id) },
+		};
+		const answered = await fetch(`${env.PLOVENT_HOST.replace(/\/+$/u, "")}/v0/conversions`, {
+			method: "POST",
+			headers: {
+				authorization: `Bearer ${env.PLOVENT_CONVERSIONS_TOKEN}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(conversion),
+		});
+		// Plovent asks for it again with a 503, and so does this answer: Shopify sends it again, and an order
+		// already taken is then a duplicate. A conversion refused for good is answered 200, as sending it
+		// again won't help; a token refused is not, so Shopify keeps it until the token is right.
+		if (answered.status === 503 || answered.status === 401 || answered.status === 403)
+			return new Response("Plovent did not take it yet", { status: 503 });
+		return new Response(null, { status: 200 });
+	},
+};
+```
+
+`wrangler secret put SHOPIFY_WEBHOOK_SECRET` and `wrangler secret put PLOVENT_CONVERSIONS_TOKEN`, `PLOVENT_HOST` in its `vars`, and `wrangler deploy`. It needs nothing else: no binding, and any Cloudflare account.
+
+**The webhook.** In the admin, **Settings**, **Notifications**, **Webhooks**, [**Create webhook**](https://help.shopify.com/en/manual/orders/notifications/webhooks): the event **Order payment** (`orders/paid`; **Order creation** counts orders not yet paid), format **JSON**, and the Worker's URL. Shopify won't send to a domain attached to the store, so use the Worker's `workers.dev` address or another domain of yours. The same page shows the key your store's webhooks are signed with: that is `SHOPIFY_WEBHOOK_SECRET`.
+
+- **Signed.** Shopify signs each delivery's [raw body](https://shopify.dev/docs/apps/build/webhooks/subscribe/https) with HMAC-SHA256 under that key, base64, in `X-Shopify-Hmac-Sha256`. The Worker checks it on the bytes as they came, with `crypto.subtle.verify`, which compares in constant time; anything else is refused, 401, and nothing is sent.
+- **Sent again.** Shopify waits five seconds for an answer, and sends a delivery that failed again, [eight times over four hours](https://shopify.dev/docs/apps/build/webhooks/ignore-duplicates) for an app's webhooks, and may send one twice anyway. The conversion's `event_id` is the order's, so Plovent counts it once. Where Plovent asks for it again, 503, so does the Worker, and Shopify does. A store's own webhook that keeps failing is deleted by Shopify, with no email: check its deliveries after you set it up.
+- **Its revenue** is the order's `total_price`, in the store's currency, taxes and shipping included, discounts taken off. A refund is a conversion with negative revenue: the same Worker can take `refunds/create`, with its own `event_id`.
+
+## Shopify Rollouts, instead
+
+[Shopify Rollouts](https://help.shopify.com/en/manual/markets/rollouts) (**Markets**, **Rollouts**) tests a theme natively: an **Experiment** shows a share of visitors a changed copy of the live theme, or another theme from the library, and the rest the live one. Each visitor is put in a group before the page loads, so nothing flickers, kept there by an essential cookie, and counted only where they consented; it reports conversion, add-to-cart, reached-checkout and bounce rates. Experiments need the Grow plan or above, and can't change Liquid templates (the [requirements](https://help.shopify.com/en/manual/markets/rollouts/requirements-and-considerations)).
+
+Use Rollouts to test a theme, a redesign or a section's settings against the live one, where you want Shopify's own assignment before the first paint and Shopify's commerce metrics. Use Plovent's experiments for a change on part of a page, for metrics past Shopify's (a step in your own funnel, a later signup, revenue matched to a visitor from your server), for one experiment across your store and your other sites, or where an agent proposes and runs the variants. Don't run both on the same page at once.

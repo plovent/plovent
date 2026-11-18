@@ -1,0 +1,61 @@
+---
+title: Squarespace
+description: Plovent's script tag in Squarespace's Code Injection, kept out of the editor, its consent, an experiment in code blocks, and an order as a conversion.
+---
+
+Read against Squarespace's help centre on 18 November 2026. A Squarespace site takes Plovent's [script tag](/docs/install#anything-else-one-script-tag): analytics, recordings, errors and the banner, with flags and experiments decided in the browser. What that means, and what it doesn't give: [Flags and experiments with the script tag](/docs/guides/script-tag-experiments#what-these-sites-get-and-what-they-dont).
+
+## Paste the tag
+
+Code Injection needs the Core, Plus or Advanced plan.
+
+1. In version 7.1, the **Pages** panel, **Custom Code** at its foot, then **Code Injection**. In version 7.0, **Website Tools**, **Code Injection**.
+2. Paste the tag into **Header**, which goes in the `<head>` of [every page](https://support.squarespace.com/hc/en-us/articles/205815908-Customize-parts-of-your-site-with-code-injection) but checkout, which takes no code.
+3. Save.
+
+A page of its own takes code under its gear icon, **Advanced**, **Page Header Code Injection**.
+
+**Your own editing.** Injected code runs in the editor's preview too, so your editing would be captured: **Disable Scripts in Preview** stops it there, and only there.
+
+**Page loads.** Version 7.1 sites [load each page whole](https://support.squarespace.com/hc/en-us/articles/115000253288-Ajax-loading-in-version-7-0), and the tag starts on each. Some version 7.0 templates (Brine, Farro, Skye, Tremont, York) load pages by Ajax, which **Design**, **Style Editor**, **Enable Ajax loading** turns off: on, the tag counts each page from the history change, as on any single-page site.
+
+## Consent
+
+Squarespace's [cookie banner](https://support.squarespace.com/hc/en-us/articles/206545727-Providing-cookie-consent-options-with-a-banner) restricts Squarespace's own cookies, and asks a site's custom code to listen to it; Squarespace's own help documents no way to. Use Plovent's banner, `plovent.consentBanner` in the tag, and keep Squarespace's off, so a visitor isn't asked twice.
+
+## An experiment
+
+Squarespace gives no field for an element's class, and its blocks' IDs are its own, undocumented, and change. What a site writes itself is its own: a **Code** block, in HTML mode, takes markup with a class. So an experiment on Squarespace is on content in code blocks:
+
+```html
+<h2 class="hero-test-control">Plan your week in five minutes</h2>
+<h2 class="hero-test-bold">Your week, planned before your coffee</h2>
+```
+
+Then paste the tag with the experiment in it, from [Running an experiment](/docs/guides/script-tag-experiments#running-an-experiment), into **Header**.
+
+## An order as a conversion
+
+The **Order Status Page** field of Code Injection runs on the [page after checkout](https://support.squarespace.com/hc/en-us/articles/205815908-Customize-parts-of-your-site-with-code-injection) for physical, download and service products (**Order Confirmation Page**, for gift cards, memberships and subscriptions), and fills in the order's values:
+
+```html
+{.if firstPageView}
+<script>
+	// Sent once the page's client has started: the tag in Header starts it.
+	(function send(tries) {
+		if (window.posthog)
+			return window.posthog.capture("order_completed", {
+				order_id: "{orderId}",
+				revenue: Number("{orderGrandTotalCents}") / 100,
+			});
+		if (tries > 0) setTimeout(() => send(tries - 1), 250);
+	})(40);
+</script>
+{.end}
+```
+
+`{.if firstPageView}` sends it once, not each time the page is opened again. Squarespace doesn't say whether Header's code runs on the order pages: open one with your browser's tools, and where `window.posthog` isn't there, paste the tag itself above this snippet, in the same field. An experiment measures the order by naming `order_completed` in a metric, its revenue by a mean of `revenue`. It is the visitor's own event, so it counts only where they let Plovent keep them, and an order a blocked script never saw isn't there: for every order, [send it from the server](/docs/guides/shopify#orders-from-shopifys-webhooks) as Shopify's guide does, through `POST /v0/conversions`.
+
+## Content-Security-Policy
+
+Squarespace documents no way to send one.

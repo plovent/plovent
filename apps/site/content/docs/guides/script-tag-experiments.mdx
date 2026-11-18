@@ -1,0 +1,145 @@
+---
+title: Flags and experiments with the script tag
+description: What a site builder's site gets from Plovent's script tag, and how to read a flag and run an experiment in the browser without hiding the page.
+---
+
+Webflow, Framer, Unbounce, Wix, Squarespace and Shopify sites run Plovent from one [script tag](/docs/install#anything-else-one-script-tag) pasted into their head. Each platform's guide says where it goes and what the platform does to it: [Webflow](/docs/guides/webflow), [Framer](/docs/guides/framer), [Unbounce](/docs/guides/unbounce), [Wix](/docs/guides/wix), [Squarespace](/docs/guides/squarespace), [Shopify](/docs/guides/shopify). This page is what they share: what such a site gets, and the code for flags and experiments.
+
+## What these sites get, and what they don't
+
+They get analytics, error tracking, session recordings, heatmaps, autocapture, dead clicks and the consent banner, as any site does. Flags are read, and experiments rendered, **in the visitor's browser**, after the page has arrived.
+
+They don't get what a site's own Worker does on Cloudflare, with the [Vite plugin or the Astro integration](/docs/install):
+
+- **No decision at the edge.** There, a visitor's variant is decided before the first byte of their page and written into it. Here the browser asks your deployment's `/flags` once the script has loaded: a first visit waits for that round trip, a returning visitor starts from the answer kept from their last page.
+- **No cached variants.** A Worker can keep each variant's page and serve it to the next visitor shown the same variant. A builder's pages are the builder's, and the same for everyone; the browser changes them.
+- **Possible flicker.** What an experiment changes is shown after the decision. Plovent ships no anti-flicker script, and never hides the whole page, which costs every visitor's largest paint the full wait: the code below hides only the tested element, for at most a second, and shows the control if the answer is later.
+
+For a page whose first view must be right, a landing page paid for by ads, a site with a build of its own is the better home. On a builder, test what is below the fold or not the first thing seen, where a second's wait is never seen.
+
+Before a visitor who must be asked for consent says yes, they are counted without cookies, and an experiment holds them in its control unless it splits cookieless visitors by their visit's day. Bots, Googlebot among them, are always shown the control.
+
+## Reading a flag
+
+The tag's `plovent.flags()` asks `/flags` for the visitor. Read a flag once its answer is in; `onFeatureFlags` is called at once where it already is, and again when it changes:
+
+```html
+<script>
+	plovent
+		.createPostHog({
+			projectToken: "phc_…",
+			apiHost: "https://plovent.example.com/posthog",
+			consent: "auto",
+			extensions: [plovent.flags()],
+		})
+		.then((posthog) => {
+			window.posthog = posthog;
+			const flags = posthog.getExtension(plovent.FeatureFlagsExtension);
+			flags.onFeatureFlags(() => {
+				if (flags.isFeatureEnabled("holiday-banner"))
+					document.documentElement.setAttribute("data-holiday-banner", "");
+			});
+		});
+</script>
+<style>
+	html:not([data-holiday-banner]) .holiday-banner {
+		display: none;
+	}
+</style>
+```
+
+Change the page by an attribute on `<html>` and a rule in your own CSS, as here, rather than by editing the element: the builder renders the element, and on Framer and Wix, whose pages are single-page apps, renders it again on the next page, or hydrates it and puts its own text back. A rule on `<html>` holds for every element it matches, whenever it is drawn.
+
+## Running an experiment
+
+Make the experiment in Plovent first, with its variants, `control` and `bold` here: in the dashboard's **Experiments**, or by asking your coding agent. Then, in the builder:
+
+1. **Build every variant on the page.** The control as it is, and each other variant beside it: a second heading, a second button.
+2. **Give each one a class**: the flag's key, a hyphen and the variant's key, `hero-test-control` and `hero-test-bold`. Each platform's guide says how. Keep flag keys to lower-case letters, digits and hyphens.
+3. **Paste the tag with the experiment in it** into the head, instead of the plain tag, and list the experiment's flag:
+
+```html
+<style>
+	/* hero-test: each variant's element has the class hero-test-<variant>, the control's too. */
+	html:not([data-hero-test="bold"]) .hero-test-bold {
+		display: none;
+	}
+	html[data-hero-test="bold"] .hero-test-control {
+		display: none;
+	}
+	html.plovent-pending:not([data-hero-test]) .hero-test-control {
+		visibility: hidden;
+	}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/@plovent/browser@0.1.0/dist/plovent-browser.min.js"></script>
+<script>
+	(() => {
+		// The experiments on your pages, by flag key.
+		const experiments = ["hero-test"];
+		const root = document.documentElement;
+		const decide = (flag, variant) => {
+			if (!root.hasAttribute(`data-${flag}`)) root.setAttribute(`data-${flag}`, variant);
+		};
+		// Undecided after a second, or without the script: the control, and nothing reported.
+		const settle = () => {
+			for (const flag of experiments) decide(flag, "control");
+			root.classList.remove("plovent-pending");
+		};
+		if (!window.plovent) return settle();
+		root.classList.add("plovent-pending");
+		setTimeout(settle, 1000);
+		plovent
+			.createPostHog({
+				projectToken: "phc_…",
+				apiHost: "https://plovent.example.com/posthog",
+				consent: "auto",
+				extensions: [
+					plovent.errors(),
+					plovent.flags(),
+					plovent.sessionReplay(),
+					plovent.autocapture(),
+					plovent.heatmaps(),
+					plovent.deadClicks(),
+				],
+			})
+			.then((posthog) => {
+				window.posthog = posthog;
+				plovent.consentBanner(posthog, { privacyUrl: "/privacy" });
+				const flags = posthog.getExtension(plovent.FeatureFlagsExtension);
+				flags.onFeatureFlags(() => {
+					for (const flag of experiments) {
+						if (root.hasAttribute(`data-${flag}`)) continue;
+						const shown = flags.getFeatureFlag(flag, { sendEvent: false });
+						decide(flag, shown?.variantKey ?? "control");
+						// The visitor's exposure, once the experiment is on the page they are on.
+						whenShown(`.${flag}-control`, () => flags.getFeatureFlag(flag));
+					}
+				});
+			});
+		function whenShown(selector, report) {
+			if (document.querySelector(selector)) return report();
+			const observer = new MutationObserver(() => {
+				if (!document.querySelector(selector)) return;
+				observer.disconnect();
+				report();
+			});
+			observer.observe(root, { childList: true, subtree: true });
+		}
+	})();
+</script>
+```
+
+What it does:
+
+- **Only the tested element waits.** Until the variant is known, the control is hidden but keeps its space, so nothing below it moves; every other variant is not drawn at all. The rest of the page is shown as it loads.
+- **A second at most.** Past it, or where the script did not load (an ad blocker, a network that failed), the control is shown, and the visitor is not counted in the experiment, whichever variant they would have had. A returning visitor's answer is usually in at once, from their last page.
+- **Decided once a page load.** The choice is an attribute on `<html>`, which a single-page site keeps from one page to the next: a variant on a page reached later is drawn as the decision says, with no wait.
+- **Counted where it is seen.** The exposure is reported, once a visitor, variant and day, when an element of the experiment is on the page the visitor is on, so a visitor who never reaches it is not counted. A variant read with `{ sendEvent: false }` reports nothing.
+
+For a second experiment, add its flag to `experiments` and its three rules to the style, with its own keys. An experiment with more variants has a `display: none` rule for each, as `bold`'s.
+
+Measure it as any experiment: its metrics are events, a page view, a click autocapture records, or one you send with `posthog.capture("signed_up")`.
+
+## Content-Security-Policy
+
+Where the platform lets you send a policy, the tag needs `https://cdn.jsdelivr.net` in `script-src`, the inline script's hash or `'unsafe-inline'`, and your deployment's origin in `connect-src`: [before you paste](/docs/platforms#before-you-paste). The style block is inline too: its hash, or `'unsafe-inline'` in `style-src`.

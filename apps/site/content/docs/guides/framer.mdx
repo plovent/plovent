@@ -1,0 +1,59 @@
+---
+title: Framer
+description: Plovent's script tag on a Framer site, run once for a single-page app, its consent, and an experiment on layers given a class by a code override.
+---
+
+Read against Framer's help centre, academy and developer docs on 18 November 2026. A Framer site takes Plovent's [script tag](/docs/install#anything-else-one-script-tag): analytics, recordings, errors and the banner, with flags and experiments decided in the browser. What that means, and what it doesn't give: [Flags and experiments with the script tag](/docs/guides/script-tag-experiments#what-these-sites-get-and-what-they-dont).
+
+## Paste the tag
+
+1. **Project Settings**, the **Custom Code** tab ([since December 2025](https://www.framer.com/updates/custom-code); older guides say Site Settings, General).
+2. **Add Script**, and paste the tag.
+3. Place it at the **end of the head**, on **every page**.
+4. Run it **Once**, Framer's default, not **Run on every page visit**: see below.
+5. Publish. Framer runs custom code only on the [published site](https://www.framer.com/help/articles/how-to-add-custom-code/), never on the canvas or in its preview, so your own editing is never captured.
+
+**Run it once.** Framer sites are [single-page apps](https://www.framer.com/help/articles/hreflang-tags-dont-change-after-switching-language/): moving to another page changes the URL through the browser's history and redraws the page, without loading it. The client hears each such change and captures a `$pageview` for it, so it must start once. **Run on every page visit** would start a new client with each page, which Framer means for a tracking call, not a library.
+
+**Pages are redrawn.** What is on one page is replaced on the next, and a [page effect](https://www.framer.com/academy/lessons/page-effects) animates between them with the View Transitions API. Code that found an element and changed it has lost it a page later, and an element Framer hydrates gets its own content back. So change nothing by hand: the experiment below sets an attribute on `<html>`, which no page replaces, and lets a rule in the style match each variant's element whenever it is drawn.
+
+Framer also tells a script what it tracked, as events on `document`: `framer:pageview`, `framer:click` and `framer:formsubmit`, each with the link or form's tracking ID. To have a form's submission as your own event in Plovent:
+
+```js
+document.addEventListener("framer:formsubmit", (event) => {
+	window.posthog?.capture("form_submitted", { form: event.detail.trackingId });
+});
+```
+
+## Consent
+
+Framer's [cookie banner component](https://www.framer.com/academy/lessons/cookie-banner-component) works with Google Tag Manager and Google's consent mode, and documents no answer another script can hear. Use Plovent's banner, `plovent.consentBanner` in the tag.
+
+## An experiment
+
+Framer has no field for an element's class or ID; a [code override](https://www.framer.com/developers/overrides-examples) adds one, as part of how Framer renders the layer, so it is in the published HTML and survives every redraw. In the **Assets** panel, **Code**, make a file with an override for each variant:
+
+```tsx
+import type { ComponentType } from "react";
+
+// Each adds a class to its layer, beside Framer's own, which the experiment's rules match on.
+export function withHeroTestControl(Component): ComponentType {
+	return (props) => <Component {...props} className={`${props.className ?? ""} hero-test-control`} />;
+}
+
+export function withHeroTestBold(Component): ComponentType {
+	return (props) => <Component {...props} className={`${props.className ?? ""} hero-test-bold`} />;
+}
+```
+
+Build each variant on the canvas, select its layer, and under **Code Overrides** in the right panel choose the file and its override. Keep Framer's own class: [replacing it](https://www.framer.com/help/articles/how-to-add-a-custom-class-to-an-element/) loses the layer's styles.
+
+Then paste the tag with the experiment in it, from [Running an experiment](/docs/guides/script-tag-experiments#running-an-experiment), as the custom code. The decision is made once, as the site first loads; a variant on a page reached later is drawn as decided, with no wait, and its exposure is reported when it is first drawn.
+
+## Content-Security-Policy
+
+With Advanced Hosting, [set headers](https://www.framer.com/help/articles/how-to-use-custom-headers/) in **Site Settings**, **Hosting**, **Headers**, `Content-Security-Policy` among them, and republish. A `<meta http-equiv="Content-Security-Policy">` at the start of the head in custom code works too, though Framer warns it can [slow the site in Chrome](https://www.framer.com/help/articles/how-to-add-a-content-security-policy/). Include [the sources the tag needs](/docs/platforms#before-you-paste).
+
+## Capture from your domain
+
+Framer serves its sites itself. Where your domain is on Cloudflare and its record proxied, [/start's capture Worker](/docs/start#serving-capture-from-your-domain) serves `/_p` on it; otherwise send capture to the deployment's own address.

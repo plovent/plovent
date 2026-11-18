@@ -1,0 +1,137 @@
+---
+title: Nuxt
+description: Each page's flags decided in Nuxt 4's server middleware, carried to the browser in Nuxt's payload so nothing mismatches as it hydrates, and capture served at /_p by a server route.
+---
+
+Read against Nuxt 4.6's docs, and h3 1.15's, which Nuxt 4.6 runs on, on 18 November 2026. Nuxt builds with Vite, but its server isn't one Plovent's [plugin](/docs/install) runs on, so this is a recipe: the [shared files](/docs/guides/server-flags) and five of Nuxt's own. For analytics alone, the [script tag](/docs/platforms#vite-frameworks) is enough.
+
+## The files
+
+Copy `plovent.ts`, `plovent.server.ts` and `plovent.client.ts` from [Flags on your framework's server](/docs/guides/server-flags#set-up) into `shared/`, which Nuxt 4 lets both the app and the server import as `#shared/…`. The settings are runtime config, so they can change without a build:
+
+```ts title="nuxt.config.ts"
+export default defineNuxtConfig({
+	// Set by NUXT_PLOVENT_HOST, NUXT_PLOVENT_PROJECT_TOKEN and NUXT_PLOVENT_PROXY_SECRET.
+	runtimeConfig: { ploventHost: "", ploventProjectToken: "", ploventProxySecret: "" },
+});
+```
+
+Nothing under `runtimeConfig` but `public` reaches the browser.
+
+```ts title="server/utils/plovent.ts"
+import type { H3Event } from "h3";
+import type { FlagsBootstrap } from "#shared/plovent";
+import { type PloventConfig, vercelVisitor } from "#shared/plovent.server";
+
+declare module "h3" {
+	interface H3EventContext {
+		plovent?: FlagsBootstrap;
+	}
+}
+
+/** Plovent's settings, from runtime config. */
+export function ploventConfig(event: H3Event): PloventConfig {
+	const config = useRuntimeConfig(event);
+	return {
+		host: config.ploventHost,
+		projectToken: config.ploventProjectToken,
+		proxySecret: config.ploventProxySecret || undefined,
+	};
+}
+
+/** The visitor's address and place: Vercel's headers here; on another host, read its own. */
+export const visitorWhere = (event: H3Event) => vercelVisitor(event.headers);
+```
+
+`server/utils` is imported by every server file of Nuxt's without an `import`.
+
+## The middleware and the route
+
+Server middleware runs before every request, and must answer none:
+
+```ts title="server/middleware/plovent.ts"
+import { pageFlags } from "#shared/plovent.server";
+
+export default defineEventHandler(async (event) => {
+	// A page's request only: not capture, an API route or a file.
+	if (event.path.startsWith("/_p/") || !getHeader(event, "accept")?.includes("text/html")) return;
+	const { bootstrap, setCookie } = await pageFlags(
+		{ url: getRequestURL(event).href, headers: event.headers, ...visitorWhere(event) },
+		ploventConfig(event),
+	);
+	if (setCookie) appendResponseHeader(event, "set-cookie", setCookie);
+	event.context.plovent = bootstrap;
+});
+```
+
+```ts title="server/routes/_p/[...path].ts"
+import { proxyCapture } from "#shared/plovent.server";
+
+// Capture at /_p, passed on to the deployment with the visitor's address and place.
+export default defineEventHandler((event) =>
+	proxyCapture(toWebRequest(event), ploventConfig(event), visitorWhere(event)),
+);
+```
+
+## The page
+
+A plugin carries the server's bootstrap to the browser in Nuxt's payload, with `useState`, so the server's render and the browser's hydration read the same one, and starts the client in the browser:
+
+```ts title="app/plugins/plovent.ts"
+import type { FlagsBootstrap } from "#shared/plovent";
+
+export default defineNuxtPlugin(() => {
+	const bootstrap = useState<FlagsBootstrap | null>("plovent", () =>
+		import.meta.server ? (useRequestEvent()?.context.plovent ?? null) : null,
+	);
+	if (import.meta.client)
+		void import("#shared/plovent.client").then(({ startPlovent }) => startPlovent(bootstrap.value));
+});
+```
+
+```ts title="app/composables/useVariant.ts"
+import { type FlagsBootstrap, variantOf } from "#shared/plovent";
+
+/** A flag's variant as the server rendered it; undefined, the control, where it decided none. Reports nothing. */
+export function useVariant(key: string) {
+	const bootstrap = useState<FlagsBootstrap | null>("plovent");
+	return computed(() => variantOf(bootstrap.value, key));
+}
+```
+
+A component that shows an experiment's branch and reports it once it is on screen:
+
+```vue title="app/components/PloventExperiment.vue"
+<script setup lang="ts">
+import type { FlagsBootstrap } from "#shared/plovent";
+
+const props = defineProps<{ flag: string }>();
+const slots = defineSlots<Record<string, () => unknown>>();
+const bootstrap = useState<FlagsBootstrap | null>("plovent");
+const variant = useVariant(props.flag);
+// A variant with no slot here shows the control, and is no exposure of the variant.
+const shown = computed(() => variant.value !== undefined && String(variant.value) in slots);
+onMounted(() => {
+	if (shown.value)
+		void import("#shared/plovent.client").then(({ reportShown }) =>
+			reportShown(bootstrap.value, props.flag),
+		);
+});
+</script>
+
+<template>
+	<slot v-if="shown" :name="String(variant)" />
+	<slot v-else name="control" />
+</template>
+```
+
+```vue
+<PloventExperiment flag="hero-test">
+	<template #control><Hero /></template>
+	<template #bold><BoldHero /></template>
+</PloventExperiment>
+```
+
+## Caching
+
+A page rendered with a visitor's flags is theirs. Keep it out of any shared cache: no `swr`, `isr` or `cache` in `routeRules` for pages that show an experiment, and nothing in front that stores them.

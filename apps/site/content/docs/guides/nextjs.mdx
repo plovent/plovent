@@ -1,0 +1,130 @@
+---
+title: Next.js
+description: Each page's flags decided on Next.js 16's server as it renders, the browser started from the same answer with no hydration mismatch, and capture served at /_p, with the App Router.
+---
+
+Read against Next.js 16.4's docs on 18 November 2026. Next.js builds with Turbopack or webpack, not Vite, so it takes no plugin of Plovent's: this is a recipe, the [shared files](/docs/guides/server-flags) and four of Next.js's own. For analytics alone, with flags read in the browser, the [script tag](/docs/platforms#nextjs) is enough.
+
+## The files
+
+Copy `plovent.ts`, `plovent.server.ts`, `plovent.client.ts` and `plovent-react.tsx` from [Flags on your framework's server](/docs/guides/server-flags#set-up) into `lib/`, and set `PLOVENT_HOST`, `PLOVENT_PROJECT_TOKEN` and `PLOVENT_PROXY_SECRET` in the project's environment variables (`.env.local`, or Vercel's settings).
+
+```ts title="lib/plovent.config.ts"
+import type { PloventConfig } from "./plovent.server";
+
+export const plovent: PloventConfig = {
+	host: process.env.PLOVENT_HOST ?? "",
+	projectToken: process.env.PLOVENT_PROJECT_TOKEN ?? "",
+	proxySecret: process.env.PLOVENT_PROXY_SECRET,
+	// firstVisit: true, only where no visitor need be asked before an id is kept on their device.
+};
+```
+
+## The proxy
+
+Next.js 16 calls it `proxy.ts`, beside `app/`; it runs on Node.js. It serves capture at `/_p`, tells the layout the page's URL, which a layout is not given, and makes a first visit's id where `firstVisit` says, setting its cookie on the response and on the request the layout reads:
+
+```ts title="proxy.ts"
+import { type NextRequest, NextResponse } from "next/server";
+import { plovent } from "./lib/plovent.config";
+import { firstVisitor, proxyCapture, vercelVisitor } from "./lib/plovent.server";
+
+export async function proxy(request: NextRequest) {
+	// Capture at /_p, passed on to the deployment with the visitor's address and place.
+	if (request.nextUrl.pathname.startsWith("/_p/"))
+		return proxyCapture(request, plovent, vercelVisitor(request.headers));
+	const headers = new Headers(request.headers);
+	headers.delete("x-plovent-new");
+	headers.set("x-plovent-url", request.url);
+	const made = firstVisitor({ url: request.url, headers: request.headers }, plovent);
+	if (made) {
+		// The new visitor on this request too, so the layout decides for them.
+		const [pair] = made.setCookie.split(";");
+		headers.set("cookie", [request.headers.get("cookie"), pair].filter(Boolean).join("; "));
+		headers.set("x-plovent-new", made.visitor.distinctId);
+	}
+	// Passed on to the app, never to the visitor.
+	const response = NextResponse.next({ request: { headers } });
+	if (made) response.headers.append("set-cookie", made.setCookie);
+	return response;
+}
+
+export const config = {
+	// Pages and /_p, not Next.js's own files.
+	matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+};
+```
+
+The browser client sends to paths that end in `/`, which Next.js would otherwise redirect away from:
+
+```ts title="next.config.ts"
+export default { skipTrailingSlashRedirect: true };
+```
+
+A route handler can't serve `/_p`: a folder whose name starts with `_` is [private](https://nextjs.org/docs/app/getting-started/project-structure#private-folders) and never routed (`%5Fp` is the escape), and the proxy runs first anyway.
+
+**The visitor's address.** `vercelVisitor` reads Vercel's own headers, which Vercel sets on every request and overwrites when a client sends them. Self-hosted, have whatever is in front of `next start` set `x-real-ip` to the visitor's address, and leave the place out, or read your own.
+
+## The layout
+
+The page's flags, asked once a request however many server components read them ([React's `cache`](https://nextjs.org/docs/app/getting-started/fetching-data#reusing-data-with-reactcache) is the request's):
+
+```ts title="lib/page-flags.ts"
+import { headers } from "next/headers";
+import { cache } from "react";
+import { plovent } from "./plovent.config";
+import { pageFlags, vercelVisitor, visitorOf } from "./plovent.server";
+
+/** The page's bootstrap: its visitor's flags, or undefined, where every experiment shows its control. */
+export const getPageFlags = cache(async () => {
+	const asked = await headers();
+	const known = visitorOf(asked, plovent);
+	// Made by proxy.ts on this very request: a first visit.
+	const visitor = known && { ...known, isNew: asked.get("x-plovent-new") === known.distinctId };
+	const { bootstrap } = await pageFlags(
+		{ url: asked.get("x-plovent-url") ?? "", headers: asked, ...vercelVisitor(asked) },
+		{ ...plovent, firstVisit: false },
+		visitor,
+	);
+	return bootstrap;
+});
+```
+
+```tsx title="app/layout.tsx"
+import type { ReactNode } from "react";
+import { getPageFlags } from "@/lib/page-flags";
+import { PloventProvider } from "@/lib/plovent-react";
+
+export default async function RootLayout({ children }: { children: ReactNode }) {
+	const bootstrap = await getPageFlags();
+	return (
+		<html lang="en">
+			<body>
+				<PloventProvider bootstrap={bootstrap}>{children}</PloventProvider>
+			</body>
+		</html>
+	);
+}
+```
+
+The bootstrap reaches the browser as a prop of a client component, in the page's own payload, so there is no script of Plovent's to add to a Content-Security-Policy, and the client starts from it after hydration.
+
+## Showing a variant
+
+In any component, a server component's children included:
+
+```tsx
+import { Experiment } from "@/lib/plovent-react";
+
+<Experiment flag="hero-test" variants={{ control: <Hero />, bold: <BoldHero /> }} />;
+```
+
+`<Experiment>` is a client component: it shows the visitor's branch, the same on the server and as it hydrates, and reports the exposure once it is on screen; where the page has no decision, it shows `control` and reports nothing. A server component reads a variant itself with `variantOf(await getPageFlags(), "pricing-test")`, and a client component with `useVariant("pricing-test")`; neither reports, so render what they decide inside an `<Experiment>`, or call `reportShown` once it is shown.
+
+## Rendering and caching
+
+Reading `headers()` renders each page on request, as a page for one visitor must be, and Next.js marks it `private, no-cache, no-store`. With `cacheComponents`, a request's headers may be read only inside a `<Suspense>` boundary: wrap the provider in one, or the build fails with [a blocking prerender](https://nextjs.org/docs/messages/blocking-prerender-runtime). A page that must be static, shared by everyone, can't carry a visitor's variant: leave it out of the layout that reads them, and its experiments to the browser.
+
+## With Vercel's Flags SDK
+
+Where the app already declares its flags with `flags/next`, the [Plovent adapter](/docs/guides/vercel-flags) decides them from the same `/flags` answer.

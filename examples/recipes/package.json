@@ -1,0 +1,23 @@
+{
+  "name": "@plovent/example-recipes",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The framework recipes the docs' guides show (Next.js, Nuxt, SvelteKit, React Router 7, Vercel's Flags SDK), their framework-neutral files as you copy them in: plovent.server.ts, plovent.client.ts and the Flags SDK adapter. recipes.test.ts runs their pure parts against the deployment's own checks.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.client.json"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
+    "@plovent/browser": "workspace:*",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "flags": "catalog:",
+    "jsdom": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

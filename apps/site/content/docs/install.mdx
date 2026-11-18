@@ -111,7 +111,7 @@ The client starts from a module script the plugin adds to each HTML page. Where 
 </script>
 ```
 
-Where it goes on WordPress, Webflow, Shopify, Ghost, Squarespace, Wix, Framer, Next.js and others: [Install on any platform](/docs/platforms).
+Where it goes on WordPress, Webflow, Shopify, Ghost, Squarespace, Wix, Framer, Next.js and others: [Install on any platform](/docs/platforms). Flags and experiments with it, on Webflow, Framer, Unbounce, Wix, Squarespace and Shopify: [the guides](/docs/guides/script-tag-experiments). Each page's flags decided on a Next.js, Nuxt, SvelteKit or React Router server: [the framework recipes](/docs/guides/server-flags).
 
 `apiHost` is your deployment's URL with `/posthog`, or `https://<your domain>/_p` where your domain serves capture: through [/start's capture Worker](/docs/start#serving-capture-from-your-domain), or a [proxy of your own](/docs/platforms#a-proxy-of-your-own) on Vercel, Netlify, nginx or another Cloudflare account, which passes each visitor's address and place on with a proxy secret. A plain rewrite, which can't, would make every visitor look like one. Each extension loads its own module from beside the script, so keep the version pinned. jsDelivr is a third party: it sees each visitor's address, and your deployment's privacy notice does not name it. To keep it out, serve the same files, `dist/plovent-*.min.*` from the `@plovent/browser` package, from your own site, and point the tag at them. This path uploads no source maps.
 

@@ -21,6 +21,8 @@ A site with no Vite build of its own takes Plovent's [script tag](/docs/install#
 
 TanStack Start, Astro and other Vite sites take the [Vite plugin or the Astro integration](/docs/install) instead.
 
+The site builders each have a guide of their own, with flags and experiments in the browser: [Webflow](/docs/guides/webflow), [Framer](/docs/guides/framer), [Unbounce](/docs/guides/unbounce), [Wix](/docs/guides/wix), [Squarespace](/docs/guides/squarespace) and [Shopify](/docs/guides/shopify), whose orders come from its webhook. Next.js, Nuxt, SvelteKit and React Router can decide each page's flags on their server instead: [Flags on your framework's server](/docs/guides/server-flags).
+
 ## Before you paste
 
 **`apiHost`** is your deployment's URL with `/posthog`, or `https://<your domain>/_p` where capture is [served from your own domain](#capture-from-your-own-domain).
@@ -89,7 +91,7 @@ WordPress.com [strongly recommends](https://wordpress.com/support/cloudflare-dns
 
 On a Core, Growth, Agency or Freelancer Workspace, or a site with a Site plan: **Site settings > Custom code**, paste the tag into **Head code**, and **Save changes**. It goes live when the site is [published](https://help.webflow.com/hc/en-us/articles/33961357265299-Custom-code-in-head-and-body-tags).
 
-Webflow runs custom code in its preview and comment modes too, so your own previews would be captured. Wrap the tag to keep it out of them:
+Webflow runs custom code in its preview and comment modes too, where **Run custom code in Preview** is on, so your own previews would be captured. Wrap the tag to keep it out of them:
 
 ```html
 <!-- EXCLUDE FROM PREVIEW: START -->
@@ -101,6 +103,8 @@ Webflow runs custom code in its preview and comment modes too, so your own previ
 ```
 
 **Its consent.** Webflow's [consent API](https://developers.webflow.com/browser/reference/consent-management) covers only its own Analyze and Optimize, so use Plovent's banner.
+
+The [Webflow guide](/docs/guides/webflow) adds an experiment on elements given a class in the Designer.
 
 **Content-Security-Policy:** only Webflow Enterprise sites can [set headers](https://help.webflow.com/hc/en-us/articles/46651836279059-Custom-security-headers). On one that sends a policy, add the sources above.
 
@@ -115,7 +119,7 @@ The tag runs on the storefront: products, collections, the cart. Shopify runs no
 **Its consent.** Shopify's cookie banner governs Shopify's own cookies and pixels, [not a script in your theme](https://help.shopify.com/en/manual/privacy-and-security/privacy/customer-privacy-settings/privacy-settings). Use Plovent's banner, or hear Shopify's through its [Customer Privacy API](https://shopify.dev/docs/api/customer-privacy), added to the tag after `answered`:
 
 ```js
-window.Shopify.loadFeatures([{ name: "consent-tracking-api", version: "0.2" }], (error) => {
+window.Shopify.loadFeatures([{ name: "consent-tracking-api", version: "1.0" }], (error) => {
 	if (!error && window.Shopify.customerPrivacy.analyticsProcessingAllowed()) answered(true);
 });
 document.addEventListener("visitorConsentCollected", (event) =>
@@ -124,6 +128,8 @@ document.addEventListener("visitorConsentCollected", (event) =>
 ```
 
 Shopify allows analytics by default where no consent is required, and only after a yes where it is.
+
+The [Shopify guide](/docs/guides/shopify) adds the visitor on the cart, a custom pixel for checkout, and paid orders from Shopify's webhook as conversions.
 
 **Content-Security-Policy:** Shopify's storefronts send one with no `script-src` or `connect-src` (as of November 2026), so the tag needs nothing added.
 
@@ -137,11 +143,13 @@ In Ghost's admin, **Settings**, then **Code injection** under **Advanced**. Past
 
 ## Squarespace
 
-On the Core, Plus and Advanced plans, open the **Code Injection** panel, paste the tag into **Header**, and save. It goes in the `<head>` of [every page](https://support.squarespace.com/hc/en-us/articles/205815908-Customize-parts-of-your-site-with-code-injection), except checkout, which takes no code.
+On the Core, Plus and Advanced plans, open **Code Injection** (in version 7.1, the **Pages** panel, **Custom Code**), paste the tag into **Header**, and save. It goes in the `<head>` of [every page](https://support.squarespace.com/hc/en-us/articles/205815908-Customize-parts-of-your-site-with-code-injection), except checkout, which takes no code.
 
 The injected code runs in the editor's preview too, so your own editing is captured; **Disable Scripts in Preview** stops it there.
 
 **Its consent.** Squarespace's [cookie banner](https://support.squarespace.com/hc/en-us/articles/206545727-Providing-cookie-consent-options-with-a-banner) documents no way for a script to hear its answer. Use Plovent's banner.
+
+The [Squarespace guide](/docs/guides/squarespace) adds an experiment in code blocks and an order as a conversion.
 
 ## Wix
 
@@ -155,6 +163,8 @@ Wix [locks `fetch` and `XMLHttpRequest`](https://dev.wix.com/docs/develop-websit
 
 **Content-Security-Policy:** only Wix Studio's enterprise sites can [set headers](https://support.wix.com/en/article/request-adding-and-customizing-security-headers).
 
+The [Wix guide](/docs/guides/wix) adds an experiment on Wix Studio's custom classes.
+
 ## Framer
 
 **Project Settings**, the **Custom Code** tab, **Add Script**. Paste the tag, place it at the end of the head, on every page, and choose **Once**: [**Run on every page visit**](https://www.framer.com/help/articles/how-to-add-custom-code/) would start a new client at each page. Framer runs custom code only on the published site, not the canvas.
@@ -162,6 +172,8 @@ Wix [locks `fetch` and `XMLHttpRequest`](https://dev.wix.com/docs/develop-websit
 **Its consent.** Framer's cookie banner component works with Google Tag Manager's consent mode, and documents no answer a script can hear. Use Plovent's banner.
 
 **Content-Security-Policy:** [set it](https://www.framer.com/help/articles/how-to-add-a-content-security-policy/) as a header with Advanced Hosting (**Site Settings → Hosting → Headers**), or as a `<meta http-equiv="Content-Security-Policy">` at the start of the head in custom code. Include the sources above in either.
+
+The [Framer guide](/docs/guides/framer) adds an experiment on layers given a class by a code override.
 
 ## A static site
 
@@ -196,7 +208,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
 **Content-Security-Policy:** with Next.js's [nonce](https://nextjs.org/docs/app/guides/content-security-policy), set in `proxy.ts`, give both `<Script>`s `nonce={nonce}`, read from `(await headers()).get("x-nonce")`. Nonces need pages rendered on demand.
 
-To serve capture from your own domain, a `rewrites` entry won't do, as it can't say who each visitor is: use [`proxy.ts` with a proxy secret](#nextjs-on-vercel-or-anywhere).
+To serve capture from your own domain, a `rewrites` entry won't do, as it can't say who each visitor is: use [`proxy.ts` with a proxy secret](#nextjs-on-vercel-or-anywhere). To decide each page's flags on the server, so experiments render without a flicker, use the [Next.js recipe](/docs/guides/nextjs) instead of the tag.
 
 ## Vite frameworks
 
@@ -216,6 +228,8 @@ useHead({
 **SvelteKit:** in `src/app.html`, just after `%sveltekit.head%`, as [its docs place](https://svelte.dev/docs/kit/environment-variables) an analytics tag. With SvelteKit's `csp` in `vite.config.js`, give both tags `nonce="%sveltekit.nonce%"` for pages rendered on demand. A prerendered page can't take a nonce: load the starting code from a file in `static/` instead.
 
 **React Router:** in `app/root.tsx`, in the `Layout`'s `<head>`. Where a nonce-based policy is set, React Router hands its nonce to its own scripts only, through `<ServerRouter nonce>`; give it to these two as well.
+
+To decide each page's flags on the server instead, with the browser client bundled: the [Nuxt](/docs/guides/nuxt), [SvelteKit](/docs/guides/sveltekit) and [React Router](/docs/guides/react-router) recipes.
 
 ## Capture from your own domain
 

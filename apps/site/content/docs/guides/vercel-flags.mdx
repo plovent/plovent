@@ -1,0 +1,241 @@
+---
+title: Vercel's Flags SDK
+description: "A Plovent adapter for Vercel's Flags SDK, flags 4, as a file you copy in: each flag decided from Plovent's /flags for the visitor, one answer a request, and the same answer handed to the page so its exposures are counted."
+---
+
+Read against the Flags SDK's docs and `flags` 4.4.0's published types, and the `@flags-sdk/posthog`, `@flags-sdk/statsig` and `@flags-sdk/growthbook` adapters, on 18 November 2026. Where an app declares its flags with [Vercel's Flags SDK](https://flags-sdk.dev) (`flags/next` in Next.js' App Router), this adapter decides them with Plovent. It sits on the [Next.js recipe](/docs/guides/nextjs)'s files.
+
+## Why a file, not a package
+
+The adapter is a recipe, copied into your app, not an `@flags-sdk/plovent` package nor a part of `@plovent/vite`:
+
+- **`@plovent/vite` is a Vite plugin**, for TanStack Start, Astro and Vite's own sites. The Flags SDK is for Next.js and SvelteKit, neither of which takes the plugin: inside it, the adapter would be a `flags` dependency its users never load.
+- **Next.js is a recipe here, not a package**, by choice since October 2026: the files are small, yours to read and change, and tested against Plovent's own `/flags` in Plovent's repository.
+- **It asks `/flags` for each request.** A published adapter should decide from the [local flags feed](/docs/install#your-sites-server) without asking, as `@flags-sdk/posthog` does with a secret key; the code that does is a Worker's, not yet published for Node.js. It will be a package when it can.
+
+## The adapter
+
+Copy it into `lib/`, beside `plovent.ts` and `plovent.server.ts` from [Flags on your framework's server](/docs/guides/server-flags#set-up), and add the SDK: `pnpm add flags`.
+
+```ts title="lib/plovent-adapter.ts"
+// plovent-adapter.ts: a Plovent adapter for Vercel's Flags SDK (`flags` 4), copied into your app beside
+// plovent.server.ts. A flag's `decide` reads the visitor from the identity cookie the browser client keeps
+// and asks Plovent's `/flags` for them once a request, however many flags the page declares.
+// Guide: /docs/guides/vercel-flags.
+
+import type { Adapter } from "flags";
+import {
+	type FlagRecord,
+	type FlagsBootstrap,
+	type FlagsResponse,
+	variantOfRecord,
+} from "./plovent";
+import {
+	flagsFor,
+	type HeadersLike,
+	type PloventConfig,
+	type VisitorPlace,
+	vercelVisitor,
+	visitorOf,
+} from "./plovent.server";
+
+/** Who a flag is decided for: the visitor the identity cookie names. */
+export interface PloventEntities {
+	distinctId: string;
+	isIdentified: boolean;
+	cookielessCarry?: string | undefined;
+}
+
+/**
+ * Plovent's adapters: `variant()` gives an experiment's variant key (else the flag's string or
+ * boolean value), `value()` the flag's value whole, an object's too. A visitor the request names
+ * none of (a first visit, Global Privacy Control, a bot), and a flag `/flags` did not decide in time,
+ * get the flag's `defaultValue`: make it the experiment's control.
+ */
+export function createPloventAdapter(
+	config: PloventConfig,
+	// The visitor's address and place, which the deployment takes on a proxy secret's word: Vercel's
+	// headers unless said.
+	visitorWhere: (headers: HeadersLike) => { ip?: string; place?: VisitorPlace } = vercelVisitor,
+) {
+	/** The entities for a request's headers, where the visitor is, and `/flags`' answer for them: one ask a request. */
+	const identified = new WeakMap<object, PloventEntities | undefined>();
+	const where = new WeakMap<PloventEntities, { ip?: string; place?: VisitorPlace }>();
+	const answers = new WeakMap<PloventEntities, Promise<FlagsResponse | undefined>>();
+
+	const identify = ({ headers }: { headers: HeadersLike }): PloventEntities | undefined => {
+		if (identified.has(headers)) return identified.get(headers);
+		const read = new Headers();
+		for (const name of ["cookie", "user-agent", "sec-gpc"]) {
+			const value = headers.get(name);
+			if (value !== null) read.set(name, value);
+		}
+		const visitor = visitorOf(read, config);
+		const entities = visitor
+			? {
+					distinctId: visitor.distinctId,
+					isIdentified: visitor.isIdentified,
+					cookielessCarry: visitor.cookielessCarry,
+				}
+			: undefined;
+		identified.set(headers, entities);
+		if (entities) where.set(entities, visitorWhere(headers));
+		return entities;
+	};
+
+	const answerFor = (entities: PloventEntities) => {
+		let answer = answers.get(entities);
+		if (!answer) {
+			answer = flagsFor({ ...entities, isNew: false }, where.get(entities) ?? {}, config);
+			answers.set(entities, answer);
+		}
+		return answer;
+	};
+
+	// The app's page for the flag, which the Flags Explorer links to.
+	const origin = (key: string) => `${config.host.replace(/\/+$/u, "")}/flags/${key}`;
+
+	const adapter = <T>(
+		id: symbol,
+		read: (record: FlagRecord) => unknown,
+	): Adapter<T, PloventEntities> => ({
+		adapterId: id,
+		origin,
+		identify,
+		decide: async ({ key, entities, defaultValue }) => {
+			const record = entities ? (await answerFor(entities))?.flags[key] : undefined;
+			return ((record ? read(record) : undefined) ?? defaultValue) as T;
+		},
+		// `evaluate()` asks for a page's flags together: still one `/flags` answer.
+		bulkDecide: async ({ flags, entities }) => {
+			const answer = entities ? await answerFor(entities) : undefined;
+			const out: Record<string, T> = {};
+			for (const { key, defaultValue } of flags) {
+				const record = answer?.flags[key];
+				out[key] = ((record ? read(record) : undefined) ?? defaultValue) as T;
+			}
+			return out;
+		},
+	});
+
+	const VARIANT = Symbol("plovent-variant");
+	const VALUE = Symbol("plovent-value");
+	return {
+		variant: (): Adapter<string | boolean, PloventEntities> => adapter(VARIANT, variantOfRecord),
+		value: <T>(): Adapter<T, PloventEntities> =>
+			adapter(VALUE, (record) => record.value ?? undefined),
+		identify,
+		/**
+		 * The same answer as the page's bootstrap, for the browser client to start from and to report
+		 * what the page shows: the SDK decides on the server and reports nothing, and Plovent counts an
+		 * exposure only from the visitor's own browser.
+		 */
+		bootstrap: async ({
+			headers,
+		}: {
+			headers: HeadersLike;
+		}): Promise<FlagsBootstrap | undefined> => {
+			const entities = identify({ headers });
+			const response = entities ? await answerFor(entities) : undefined;
+			return entities && response
+				? { distinctId: entities.distinctId, isIdentified: entities.isIdentified, response }
+				: undefined;
+		},
+	};
+}
+
+let fromEnv: ReturnType<typeof createPloventAdapter> | undefined;
+
+/**
+ * The adapters from the environment, made on first use: `PLOVENT_HOST`, `PLOVENT_PROJECT_TOKEN`, and
+ * `PLOVENT_PROXY_SECRET` where the deployment should see the visitor's address and place.
+ */
+export const ploventAdapter = {
+	variant: () => env().variant(),
+	value: <T>() => env().value<T>(),
+};
+
+function env() {
+	if (fromEnv) return fromEnv;
+	const { PLOVENT_HOST, PLOVENT_PROJECT_TOKEN, PLOVENT_PROXY_SECRET } = process.env;
+	if (!PLOVENT_HOST || !PLOVENT_PROJECT_TOKEN)
+		throw new Error("Plovent's Flags SDK adapter: set PLOVENT_HOST and PLOVENT_PROJECT_TOKEN");
+	fromEnv = createPloventAdapter({
+		host: PLOVENT_HOST,
+		projectToken: PLOVENT_PROJECT_TOKEN,
+		proxySecret: PLOVENT_PROXY_SECRET,
+	});
+	return fromEnv;
+}
+```
+
+It is the SDK's `Adapter` as `flags` 4 types it:
+
+- **`identify`** reads the visitor from the identity cookie the browser client keeps. A first visit, a browser sending Global Privacy Control and a bot are no one: their flags are each one's `defaultValue`, so make it the experiment's control.
+- **`decide`** reads the flag's record from `/flags`' answer for them, asked once for each request's headers and shared by every flag of the page; **`bulkDecide`**, for the SDK's `evaluate()`, reads them all from it. A flag `/flags` didn't answer in 300 ms is its `defaultValue`.
+- **`variant()`** gives an experiment's variant key, else the flag's string or boolean value; **`value()`**, the flag's value whole, an object's too. Each has its own `adapterId`, so `evaluate()` groups them.
+- **`origin`** links the Flags Explorer to the flag's page in your deployment's dashboard.
+
+Its settings are the recipe's: `PLOVENT_HOST`, `PLOVENT_PROJECT_TOKEN`, and `PLOVENT_PROXY_SECRET`, with which `/flags` reads the visitor's address and place, from Vercel's headers unless you pass your host's.
+
+## Declaring flags
+
+```ts title="lib/plovent-flags.ts"
+import { createPloventAdapter } from "./plovent-adapter";
+import { plovent } from "./plovent.config";
+
+/** One adapter for the app, so its flags share one `/flags` answer a request. */
+export const ploventFlags = createPloventAdapter(plovent);
+```
+
+```ts title="flags.ts"
+import { flag } from "flags/next";
+import { ploventFlags } from "./lib/plovent-flags";
+
+export const heroTest = flag<string | boolean>({
+	key: "hero-test",
+	adapter: ploventFlags.variant(),
+	defaultValue: "control",
+});
+```
+
+The key is the Plovent flag's. In a server component, `const hero = await heroTest();`, and render its branch. `ploventAdapter.variant()` makes the same from the environment, as other providers' default adapters do.
+
+## Counting exposures
+
+The SDK decides on the server and reports nothing, and Plovent counts an exposure only from the visitor's browser: a variant read on the server and never reported is in no experiment's results. So hand the page the same answer, as the Next.js recipe does, and show the variant where it reports itself:
+
+```tsx title="app/layout.tsx"
+import { headers } from "next/headers";
+import type { ReactNode } from "react";
+import { ploventFlags } from "@/lib/plovent-flags";
+import { PloventProvider } from "@/lib/plovent-react";
+
+export default async function RootLayout({ children }: { children: ReactNode }) {
+	const bootstrap = await ploventFlags.bootstrap({ headers: await headers() });
+	return (
+		<html lang="en">
+			<body>
+				<PloventProvider bootstrap={bootstrap}>{children}</PloventProvider>
+			</body>
+		</html>
+	);
+}
+```
+
+Then `<Experiment flag="hero-test" variants={{ … }} />` from `plovent-react.tsx` shows the same branch `heroTest()` decided, and reports it once it is on screen. Where the layout and the SDK are handed different headers objects for one request, that is a second ask of `/flags`, with the same answer.
+
+## The Flags Explorer
+
+The SDK's toolbar overrides come before the adapter: an overridden flag never reaches `decide`. To list your flags in the Explorer, the SDK's own discovery endpoint reads their declarations:
+
+```ts title="app/.well-known/vercel/flags/route.ts"
+import { createFlagsDiscoveryEndpoint, getProviderData } from "flags/next";
+import * as flags from "../../../../flags";
+
+export const GET = createFlagsDiscoveryEndpoint(async () => getProviderData(flags));
+```
+
+## SvelteKit
+
+`flags/sveltekit` takes the same adapter. Its 4.4 types import `Handle` from `@sveltejs/kit`, which SvelteKit 3 moved to `@sveltejs/kit/hooks`, so expect its types to need a newer `flags` there; the [SvelteKit recipe](/docs/guides/sveltekit) needs no SDK.

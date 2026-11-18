@@ -31,6 +31,11 @@ export const SNIPPET_DOCS = [
 	"packages/skills/skills/running-measured-changes/SKILL.md",
 	"apps/site/content/docs/install.mdx",
 	"apps/site/content/docs/platforms.mdx",
+	// The site builders' guides and the framework recipes.
+	...readdirSync(join(ROOT, "apps/site/content/docs/guides"))
+		.filter((name) => name.endsWith(".mdx"))
+		.sort()
+		.map((name) => `apps/site/content/docs/guides/${name}`),
 	"packages/vite/README.md",
 	"packages/astro/README.md",
 	"packages/browser/README.md",

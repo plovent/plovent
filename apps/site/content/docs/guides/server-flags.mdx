@@ -1,0 +1,507 @@
+---
+title: Flags on your framework's server
+description: Three files you copy into a Next.js, Nuxt, SvelteKit or React Router app, so each page's flags are decided on its server, the browser starts from the same answer, nothing mismatches as it hydrates, and capture is served from your own domain.
+---
+
+Next.js, Nuxt, SvelteKit and React Router don't take the [Vite plugin](/docs/install), so nothing of Plovent runs on their servers by itself. These recipes put it there: a few files you copy into your app and own, wired in a few lines for [Next.js](/docs/guides/nextjs), [Nuxt](/docs/guides/nuxt), [SvelteKit](/docs/guides/sveltekit) and [React Router](/docs/guides/react-router), and, for Vercel's Flags SDK, an [adapter](/docs/guides/vercel-flags). They are recipes, not packages: yours to read and change. In Plovent's repository (`examples/recipes`), the server's parts are tested against Plovent's own `/flags` and its check of a proxy, and the browser's in jsdom, the files exactly as shown here.
+
+## What they do
+
+1. **Who the page is for.** The server reads the visitor from the identity cookie the browser client keeps (`identityCookie()`), which it writes only once the visitor may be kept on their device and deletes when they say no. Nobody is named for a browser sending Global Privacy Control, or a bot.
+2. **Their flags, while the page renders.** It asks your deployment's `/flags` for them, as their browser would, and waits at most 300 ms: past it, or on any failure, the page goes without.
+3. **One answer, both sides.** The answer is the page's **bootstrap**, handed to the page through the framework's own data (a prop, Nuxt's payload, a load function's data, a loader's), so the browser client starts from it and asks `/flags` nothing, and every component reads a variant from it with `variantOf`, the same on the server and in the browser. What the server rendered is what hydrates: no flicker, no mismatch.
+4. **An exposure once shown.** Reading a variant reports nothing. A component that shows one reports it after hydration, with `reportShown`, from the record the server decided it with: once a visitor, variant and day.
+5. **Capture at `/_p`.** The browser sends its events to your own domain, and the server passes them on to the deployment with the visitor's address and place, vouched for by a proxy secret, as [a proxy of your own](/docs/platforms#a-proxy-of-your-own) does.
+
+What they don't do, beside a Worker with the Vite plugin:
+
+- **They ask `/flags` for each page**, a round trip from your server to the deployment. A site's own Worker decides from the [local flags feed](/docs/install#your-sites-server) without asking; the code that does is not published for other servers yet.
+- **A first visit is decided in the browser.** A visitor with no identity cookie yet gets every experiment's control on their first page, and nothing is reported, unless the site needs no one's consent to keep an id on their device: then `firstVisit: true` makes their id on the server, sets its cookie, and decides their first page too.
+- **No shared cache.** A page rendered with a visitor's flags is theirs: keep it out of any CDN or shared cache (each framework's page says how).
+- Before a visitor who must be asked says yes, there is no cookie: they see the control, as an experiment holds cookieless visitors in it unless it splits them by their visit's day.
+
+## Set up
+
+```sh
+pnpm add @plovent/browser
+```
+
+Three settings, server-side: `PLOVENT_HOST`, your deployment's URL; `PLOVENT_PROJECT_TOKEN`, the project's `phc_…`; and `PLOVENT_PROXY_SECRET`, a proxy secret for capture at `/_p`, issued as [a proxy of your own](/docs/platforms#a-proxy-of-your-own) says. With the secret, the deployment also takes the server's `/flags` requests as the visitor's, so a flag that targets a country reads theirs; without it, `/flags` is asked with no place at all, never the server's, and `/_p` answers 503.
+
+Then copy the files below into your app, beside each other: `lib/` in Next.js, `shared/` in Nuxt, `src/lib/` in SvelteKit, `app/` in React Router.
+
+### `plovent.ts`
+
+A variant, read from the bootstrap. It imports only types, so the server and the browser both may.
+
+```ts title="plovent.ts"
+// plovent.ts: a variant read from the page's bootstrap, the same on the server and in the browser, so a page
+// hydrates as it was rendered. Copied into your app beside plovent.server.ts and plovent.client.ts; it
+// imports nothing but types, so either side may use it.
+
+import type { FlagRecord, FlagsBootstrap, FlagsResponse } from "@plovent/browser/flags";
+
+export type { FlagRecord, FlagsBootstrap, FlagsResponse };
+
+/** A flag's record in the bootstrap, as `/flags` decided it. */
+export function recordOf(
+	bootstrap: FlagsBootstrap | undefined | null,
+	key: string,
+): FlagRecord | undefined {
+	return bootstrap?.response?.flags[key];
+}
+
+/** A record's variant: an experiment's variant key, else its string or boolean value, `true` for any other. */
+export function variantOfRecord(record: FlagRecord | undefined): string | boolean | undefined {
+	if (!record || record.value === null || record.value === undefined) return undefined;
+	const variantKey = record.metadata?.variant_key;
+	if (typeof variantKey === "string" && variantKey !== "") return variantKey;
+	return typeof record.value === "string" || typeof record.value === "boolean"
+		? record.value
+		: true;
+}
+
+/**
+ * A flag's variant in the page's bootstrap; undefined where the page has none, which shows the
+ * experiment's control. Reading it reports nothing: report what is shown with `reportShown`.
+ */
+export function variantOf(
+	bootstrap: FlagsBootstrap | undefined | null,
+	key: string,
+): string | boolean | undefined {
+	return variantOfRecord(recordOf(bootstrap, key));
+}
+```
+
+### `plovent.server.ts`
+
+The server's part: the visitor, their flags, a first visit's cookie, and capture at `/_p`.
+
+```ts title="plovent.server.ts"
+// plovent.server.ts: Plovent on a framework's server, copied into your app as it is. It decides each page's
+// flags for its visitor while the page renders, hands the page a bootstrap the browser client starts
+// from, so the server and the browser show the same variant, and serves capture at /_p on your domain.
+// Next.js, Nuxt, SvelteKit and React Router wire it in a few lines each: /docs/guides/server-flags.
+// Needs `@plovent/browser` (`pnpm add @plovent/browser`), whose flags and cookie modules are safe on a server,
+// and plovent.ts beside it, which reads a variant the same way here and in the browser.
+
+import {
+	identityCookieName,
+	readIdentityCookie,
+	serializeIdentityCookie,
+} from "@plovent/browser/cookie";
+import { type FlagsBootstrap, type FlagsResponse, fetchFlags } from "@plovent/browser/flags";
+
+export interface PloventConfig {
+	/** Your deployment's URL: `PLOVENT_HOST`. */
+	host: string;
+	/** The project's public token, `phc_…`: `PLOVENT_PROJECT_TOKEN`. */
+	projectToken: string;
+	/**
+	 * A proxy secret, `prx_…` (`PLOVENT_PROXY_SECRET`): with it, the deployment takes this server's
+	 * `/flags` and capture requests as the visitor's own, from their address and place, so a flag
+	 * targeting a country, the consent rule and the visitor's rate limit read them, not the server.
+	 */
+	proxySecret?: string | undefined;
+	/**
+	 * Give a first visit an id here, kept in the identity cookie, so their first page shows their
+	 * variant. Only for a site that need not ask anyone before keeping an id on their device, or
+	 * whose own banner has said yes: without it, a first visit is decided in the browser.
+	 */
+	firstVisit?: boolean | undefined;
+	/** The flags to ask for, and what they depend on: all of them unless named. */
+	flagKeys?: readonly string[] | undefined;
+	/** How long a page waits for `/flags` before it goes without: 300 ms unless said. */
+	timeoutMs?: number | undefined;
+	/** The `fetch` to ask with; the global one unless given. */
+	fetch?: typeof globalThis.fetch | undefined;
+}
+
+/** Where the visitor is, as your host tells you: Vercel's `x-vercel-ip-*`, Cloudflare's `request.cf`, … */
+export interface VisitorPlace {
+	country?: string | undefined;
+	regionCode?: string | undefined;
+	city?: string | undefined;
+	postalCode?: string | undefined;
+	continent?: string | undefined;
+	latitude?: number | undefined;
+	longitude?: number | undefined;
+	timezone?: string | undefined;
+}
+
+/** A request's headers, as any framework gives them: only read. */
+export interface HeadersLike {
+	get(name: string): string | null;
+}
+
+/** A page's request, as the framework gives it, with what the host knows of the visitor. */
+export interface PageRequest {
+	url: string;
+	headers: HeadersLike;
+	/** The visitor's address, from your host: never `X-Forwarded-For`, which anyone can write. */
+	ip?: string | undefined;
+	place?: VisitorPlace | undefined;
+}
+
+/**
+ * The visitor's address and place on Vercel, from its own headers, which it sets on every request
+ * and overwrites when a client sends them. Elsewhere, read your host's: Cloudflare's `request.cf`
+ * and `CF-Connecting-IP`, Netlify's `context.ip` and `context.geo`, or what your proxy sets.
+ */
+export function vercelVisitor(headers: HeadersLike): {
+	ip: string | undefined;
+	place: VisitorPlace;
+} {
+	const given = (name: string) => headers.get(name) || undefined;
+	const city = given("x-vercel-ip-city");
+	return {
+		ip: given("x-real-ip"),
+		place: {
+			country: given("x-vercel-ip-country"),
+			regionCode: given("x-vercel-ip-country-region"),
+			city: city && decodeURIComponent(city),
+			timezone: given("x-vercel-ip-timezone"),
+		},
+	};
+}
+
+/** Who a page is rendered for. */
+export interface Visitor {
+	distinctId: string;
+	isIdentified: boolean;
+	/** The cookieless visit they were carried from when they said yes, which `/flags` reads. */
+	cookielessCarry?: string | undefined;
+	/** Made here, on their first visit: their identity cookie is `PageFlags.setCookie`. */
+	isNew: boolean;
+}
+
+/** What a page renders with. */
+export interface PageFlags {
+	/** The page's bootstrap: write `bootstrapScript(bootstrap)` into its head, and read variants of it. */
+	bootstrap: FlagsBootstrap | undefined;
+	/** A first visit's identity cookie, for the response's `Set-Cookie`. */
+	setCookie?: string | undefined;
+}
+
+/** A request that says for certain it is a bot's: never shown a variant, nor given an id. */
+const BOT =
+	/bot\b|crawl|spider|slurp|facebookexternalhit|headless|lighthouse|python-requests|curl\/|wget\//iu;
+
+/**
+ * The visitor a page is for, where one may be named: the identity cookie `@plovent/browser`'s
+ * `identityCookie()` keeps, which it writes only once the visitor may be kept on their device and
+ * deletes when they say no. None for a browser sending Global Privacy Control, nor for a bot.
+ */
+export function visitorOf(headers: HeadersLike, config: PloventConfig): Visitor | undefined {
+	if (headers.get("sec-gpc") === "1") return undefined;
+	if (BOT.test(headers.get("user-agent") ?? "")) return undefined;
+	const cookie = readIdentityCookie(headers.get("cookie"), config.projectToken);
+	if (!cookie) return undefined;
+	return {
+		distinctId: cookie.distinctId,
+		isIdentified: cookie.isIdentified,
+		cookielessCarry: cookie.cookielessCarry,
+		isNew: false,
+	};
+}
+
+/** A random id, as the browser client makes a new visitor's: a UUID, version 7. */
+export function uuidv7(at: number = Date.now()): string {
+	const bytes = crypto.getRandomValues(new Uint8Array(16));
+	let time = at;
+	for (let index = 5; index >= 0; index--) {
+		bytes[index] = time % 256;
+		time = Math.floor(time / 256);
+	}
+	bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x70;
+	bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+	const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/**
+ * The identity cookie for a visitor made here, as the browser client writes its own: on the page's
+ * host, a year, `SameSite=Lax`, `Secure` on https. The client takes the visitor up from it.
+ */
+export function identityCookieFor(visitor: Visitor, config: PloventConfig, url: string): string {
+	const value = serializeIdentityCookie({ distinctId: visitor.distinctId, isIdentified: false });
+	const secure = new URL(url).protocol === "https:";
+	return `${identityCookieName(config.projectToken)}=${encodeURIComponent(value)}; Path=/; Max-Age=31536000; SameSite=Lax${secure ? "; Secure" : ""}`;
+}
+
+/** The three headers a trusted proxy sends: the secret, the visitor's address, and their place. */
+export function visitorHeaders(
+	config: PloventConfig,
+	ip: string | undefined,
+	place: VisitorPlace | undefined,
+): Record<string, string> {
+	if (!config.proxySecret || !ip) return {};
+	return {
+		"x-plovent-proxy": config.proxySecret,
+		"x-plovent-client-ip": ip,
+		"x-plovent-visitor": encodeURIComponent(JSON.stringify(place ?? {})),
+	};
+}
+
+/**
+ * A first visit's own visitor, made here where the site says (`firstVisit`), with the identity cookie
+ * to set: never for Global Privacy Control nor a bot. Undefined for anyone the request names already.
+ */
+export function firstVisitor(
+	page: PageRequest,
+	config: PloventConfig,
+): { visitor: Visitor; setCookie: string } | undefined {
+	if (!config.firstVisit || page.headers.get("sec-gpc") === "1") return undefined;
+	if (BOT.test(page.headers.get("user-agent") ?? "")) return undefined;
+	if (readIdentityCookie(page.headers.get("cookie"), config.projectToken)) return undefined;
+	const visitor: Visitor = { distinctId: uuidv7(), isIdentified: false, isNew: true };
+	return { visitor, setCookie: identityCookieFor(visitor, config, page.url) };
+}
+
+/**
+ * A page's flags for its visitor, asked of `/flags` while it renders, at most `timeoutMs`: the
+ * visitor given, else the identity cookie's, else one made here (`firstVisit`). Where there is no
+ * one to decide for, or `/flags` did not answer in time, the page has no bootstrap: it renders every
+ * experiment's control, and its browser asks.
+ */
+export async function pageFlags(
+	page: PageRequest,
+	config: PloventConfig,
+	given?: Visitor,
+): Promise<PageFlags> {
+	let visitor = given ?? visitorOf(page.headers, config);
+	let setCookie: string | undefined;
+	if (!visitor) {
+		const made = firstVisitor(page, config);
+		visitor = made?.visitor;
+		setCookie = made?.setCookie;
+	}
+	if (!visitor) return { bootstrap: undefined };
+	const response = await flagsFor(visitor, page, config);
+	// A visitor made here keeps their id whether or not `/flags` answered: the browser takes it up.
+	const bootstrap: FlagsBootstrap | undefined =
+		response || visitor.isNew
+			? {
+					distinctId: visitor.distinctId,
+					isIdentified: visitor.isIdentified,
+					...(response ? { response } : {}),
+				}
+			: undefined;
+	return { bootstrap, setCookie };
+}
+
+/**
+ * `/flags`' answer for a visitor, asked as their browser would ask it for the page, at most
+ * `timeoutMs`; undefined where it did not answer in time.
+ */
+export function flagsFor(
+	visitor: Visitor,
+	page: Partial<PageRequest>,
+	config: PloventConfig,
+): Promise<FlagsResponse | undefined> {
+	const extra = visitorHeaders(config, page.ip, page.place);
+	const base = config.fetch ?? globalThis.fetch;
+	const referrer = page.headers?.get("referer");
+	return fetchFlags({
+		apiHost: `${config.host.replace(/\/+$/u, "")}/posthog`,
+		projectToken: config.projectToken,
+		distinctId: visitor.distinctId,
+		...(visitor.cookielessCarry ? { cookielessCarry: visitor.cookielessCarry } : {}),
+		...(config.flagKeys ? { flagKeys: config.flagKeys } : {}),
+		page: {
+			...(page.url ? { url: page.url } : {}),
+			...(referrer ? { referrer } : {}),
+			returning: !visitor.isNew,
+		},
+		// Without a proxy secret, the deployment would place the visitor where this server is.
+		...(extra["x-plovent-proxy"] ? {} : { disableGeoip: true }),
+		timeoutMs: config.timeoutMs ?? 300,
+		fetch: (input, init) =>
+			base(input, { ...init, headers: { ...(init?.headers as Record<string, string>), ...extra } }),
+	});
+}
+
+/** What answers a hop, not the visitor's request: never passed on. */
+const HOP = ["connection", "keep-alive", "transfer-encoding", "upgrade", "te", "host", "expect"];
+
+/**
+ * The browser's capture, served at `/_p` on your domain and passed on to the deployment's
+ * `/posthog` with the visitor's address and place, which the proxy secret vouches for. The site's
+ * cookies and its own `Authorization` stay here; a batch's bearer, its project token, goes on.
+ */
+export async function proxyCapture(
+	request: Request,
+	config: PloventConfig,
+	visitor: { ip: string | undefined; place?: VisitorPlace | undefined },
+	prefix = "/_p",
+): Promise<Response> {
+	if (!config.proxySecret) return new Response("Set PLOVENT_PROXY_SECRET", { status: 503 });
+	const url = new URL(request.url);
+	// A page served is the site's own server's to count, never a visitor's to send: not passed on.
+	if (url.pathname === `${prefix}/served`)
+		return new Response("A page served is counted by the site's own server", { status: 403 });
+	const target = new URL(
+		`/posthog${url.pathname.slice(prefix.length)}${url.search}`,
+		config.host.replace(/\/+$/u, ""),
+	);
+	const headers = new Headers(request.headers);
+	for (const name of [...HOP, "cookie", "authorization", "x-forwarded-for", "x-real-ip"])
+		headers.delete(name);
+	// A batch (/_p/i/v1/…) names its project in `Authorization` alone, a bearer: any other is the site's own.
+	const bearer = request.headers.get("authorization") ?? "";
+	if (url.pathname.startsWith(`${prefix}/i/v1/`) && /^bearer [\x21-\x7e]{1,64}$/iu.test(bearer))
+		headers.set("authorization", bearer);
+	for (const [name, value] of Object.entries(visitorHeaders(config, visitor.ip, visitor.place)))
+		headers.set(name, value);
+	if (!headers.has("x-plovent-client-ip"))
+		return new Response("No visitor's address to vouch for", { status: 400 });
+	const bodied = request.method !== "GET" && request.method !== "HEAD";
+	const answered = await (config.fetch ?? globalThis.fetch)(target, {
+		method: request.method,
+		headers,
+		...(bodied ? { body: request.body, duplex: "half" } : {}),
+		redirect: "manual",
+	} as RequestInit);
+	// Node's fetch has already decoded the body: its encoding and length are no longer the body's.
+	const response = new Response(answered.body, answered);
+	for (const name of ["content-encoding", "content-length", "set-cookie"])
+		response.headers.delete(name);
+	return response;
+}
+```
+
+### `plovent.client.ts`
+
+The browser's: the client, started once from the bootstrap, and `reportShown`. Set `PROJECT_TOKEN` in it, and the extensions you want, as in the [script tag](/docs/install#anything-else-one-script-tag).
+
+```ts title="plovent.client.ts"
+// plovent.client.ts: Plovent's browser client, started once a page from the bootstrap its server wrote,
+// so it begins with the flags the page was rendered with. Copied into your app beside plovent.server.ts.
+// Call `startPlovent()` from the browser only: a client component's effect, a client plugin, onMount.
+
+import { consentBanner, createPostHog, type PostHog } from "@plovent/browser";
+import { identityCookie, readIdentityCookie } from "@plovent/browser/cookie";
+import { errors } from "@plovent/browser/errors";
+import { FeatureFlagsExtension, type FlagsBootstrap, flags } from "@plovent/browser/flags";
+import { sessionReplay } from "@plovent/browser/on-demand";
+import { recordOf } from "./plovent";
+
+/** The project's public token: the same `phc_…` as the server's. */
+const PROJECT_TOKEN = "phc_…";
+/** Capture at `/_p` on your own domain, which plovent.server.ts serves; or your deployment's `…/posthog`. */
+const API_PATH = "/_p";
+
+let started: Promise<PostHog> | undefined;
+
+/** The page's one client, started from its bootstrap; capture goes to `/_p` on your own domain. */
+export function startPlovent(bootstrap: FlagsBootstrap | undefined | null): Promise<PostHog> {
+	started ??= createPostHog({
+		projectToken: PROJECT_TOKEN,
+		apiHost: new URL(API_PATH, window.location.origin).href.replace(/\/$/u, ""),
+		consent: "auto",
+		// The visitor the server rendered for, else the one the identity cookie names.
+		bootstrap: bootstrap?.distinctId
+			? bootstrap
+			: readIdentityCookie(document.cookie, PROJECT_TOKEN),
+		extensions: [
+			flags({ bootstrap: bootstrap ?? undefined }),
+			// Keeps the visitor in a first-party cookie once they may be kept, so the next page's server knows them.
+			identityCookie(),
+			errors(),
+			sessionReplay(),
+		],
+	}).then((posthog) => {
+		consentBanner(posthog, { privacyUrl: "/privacy" });
+		return posthog;
+	});
+	return started;
+}
+
+/**
+ * Report that the visitor was shown `key`'s variant, from the record the server decided it with:
+ * once it is on screen, after hydration. Counted once a visitor, variant and day, as a read is.
+ * Nothing for a page the server decided nothing for: it shows the control, and no one is counted.
+ */
+export async function reportShown(
+	bootstrap: FlagsBootstrap | undefined | null,
+	key: string,
+): Promise<void> {
+	const record = recordOf(bootstrap, key);
+	if (!record) return;
+	const posthog = await startPlovent(bootstrap);
+	posthog.getExtension(FeatureFlagsExtension)?.reportShown(key, record);
+}
+```
+
+### `plovent-react.tsx`
+
+For Next.js and React Router: the bootstrap in React's context, `useVariant`, and `<Experiment>`, which shows the visitor's branch and reports it once shown.
+
+```tsx title="plovent-react.tsx"
+"use client";
+
+// plovent-react.tsx: the page's bootstrap to React components, for Next.js and React Router, beside
+// plovent.ts and plovent.client.ts. The server renders with the bootstrap it decided, and the browser
+// hydrates with the same one, so a variant reads the same on both and nothing mismatches.
+
+import { createContext, type ReactNode, use, useEffect } from "react";
+import { type FlagsBootstrap, variantOf } from "./plovent";
+import { reportShown, startPlovent } from "./plovent.client";
+
+const Bootstrap = createContext<FlagsBootstrap | undefined>(undefined);
+
+/** Around the app: the bootstrap for its components, and the browser client started from it. */
+export function PloventProvider({
+	bootstrap,
+	children,
+}: {
+	bootstrap: FlagsBootstrap | undefined | null;
+	children: ReactNode;
+}) {
+	useEffect(() => {
+		void startPlovent(bootstrap);
+	}, [bootstrap]);
+	return <Bootstrap value={bootstrap ?? undefined}>{children}</Bootstrap>;
+}
+
+/** A flag's variant as the server rendered it; undefined, the control, where it decided none. Reports nothing. */
+export function useVariant(key: string): string | boolean | undefined {
+	return variantOf(use(Bootstrap), key);
+}
+
+/**
+ * An experiment's branch for the visitor, by variant key (`"true"` and `"false"` for an on/off
+ * flag): the control's where the server decided nothing for them, and its exposure reported once it
+ * is on screen, after hydration, where it did.
+ */
+export function Experiment({
+	flag,
+	variants,
+}: {
+	flag: string;
+	variants: { control?: ReactNode; [variant: string]: ReactNode };
+}) {
+	const bootstrap = use(Bootstrap);
+	const variant = variantOf(bootstrap, flag);
+	// A variant with no branch here shows the control, and is no exposure of the variant.
+	const shown = variant !== undefined && String(variant) in variants;
+	useEffect(() => {
+		if (shown) void reportShown(bootstrap, flag);
+	}, [bootstrap, flag, shown]);
+	return (shown ? variants[String(variant)] : variants.control) ?? null;
+}
+```
+
+## Reading a variant
+
+On the server or in the browser, from the page's bootstrap:
+
+```ts
+variantOf(bootstrap, "hero-test"); // "bold", or undefined: the control, where nothing was decided
+```
+
+An experiment's variant is its key (`control`, `bold`); a flag that is no experiment's gives its value where that is a string or a boolean, `true` for an object. Undefined means the page has no decision for the flag: show the control. Read a flag that is no experiment's, a rollout, where it is shown; a page's flags are the ones `/flags` evaluated for its request, so a flag that needs the stored person is decided as `/flags` decides it, with them.
+
+## Content-Security-Policy
+
+Nothing is written into the page as a script of its own: the bootstrap goes through the framework's own data, under its own nonce where it has one. `connect-src 'self'` covers capture at `/_p`.

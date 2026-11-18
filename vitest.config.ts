@@ -40,6 +40,8 @@ export default defineConfig({
 						"examples/*.test.ts",
 						// The trusted-proxy recipes, run against the deployment's own check.
 						"examples/proxies/*.test.ts",
+						// The framework recipes' own files, run against Plovent's own /flags and proxy check.
+						"examples/recipes/*.test.{ts,tsx}",
 					],
 				},
 			},
