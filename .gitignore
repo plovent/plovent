@@ -61,3 +61,5 @@ apps/edge-self/wrangler.lab.jsonc
 
 # Written by Hyper Hivemind for agents working here: local, not part of the repo.
 /CLAUDE.md
+# Build tokens (PLOVENT_API_TOKEN, `build` template), one per site project
+infra/.build-token-*
