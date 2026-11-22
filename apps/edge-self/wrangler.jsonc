@@ -68,6 +68,12 @@
         "cloudflare_zones": ["00000000000000000000000000000000"],
         "cloudflare_hosts": ["principlestash.com", "www.principlestash.com"],
       },
+      // A scratch project for live tests of the slot flow (examples/tanstack-start on workers.dev).
+      {
+        "id": "slot-test",
+        "token": "phc_REDACTED",
+        "name": "Slot test",
+      },
     ],
 
     // The parked products this deployment offers (API.md §3.12; ROADMAP.md,
