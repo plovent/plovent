@@ -313,7 +313,9 @@
   // proposal's render gates are a warning. Its screenshots go to SCREENSHOTS.
   "browser": { "binding": "BROWSER" },
   // axe-core's own file, bundled as text and injected into each rendered page.
-  "rules": [{ "type": "Text", "globs": ["**/axe-core/axe.min.js"], "fallthrough": true }],
+  // Wrangler matches a rule against the import as written (`axe-core/axe.min.js`),
+  // which `**/axe-core/…` never matched: the file went in as JavaScript.
+  "rules": [{ "type": "Text", "globs": ["**/axe.min.js"], "fallthrough": true }],
 
   // `pnpm dev` runs `wrangler dev --var SQL_LIMITS_STRICT:true`, which holds
   // every object's SQL to Cloudflare's documented limits where a local workerd

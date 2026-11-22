@@ -135,7 +135,16 @@ export function bucketScreenshots(bucket: R2Bucket): ScreenshotStore {
  */
 let axeSource: Promise<string> | null = null;
 const axe = () => {
-	axeSource ??= import("axe-core/axe.min.js").then((module) => module.default);
+	axeSource ??= import("axe-core/axe.min.js").then((module) => {
+		// Bundled as JavaScript where the rule does not match: axe's object, which no page can run.
+		const source: unknown = module.default;
+		if (typeof source !== "string") {
+			throw new Error(
+				"axe-core/axe.min.js was bundled as JavaScript, not text: check wrangler's Text rule",
+			);
+		}
+		return source;
+	});
 	return axeSource;
 };
 
