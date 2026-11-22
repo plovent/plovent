@@ -35,11 +35,11 @@ import { Route as FlagsIndexRouteImport } from './routes/flags/index'
 import { Route as FlagsKeyRouteImport } from './routes/flags/$key'
 import { Route as InsightsIndexRouteImport } from './routes/insights/index'
 import { Route as InsightsIdRouteImport } from './routes/insights/$id'
+import { Route as PagesIndexRouteImport } from './routes/pages/index'
+import { Route as PagesEditRouteImport } from './routes/pages/edit'
 import { Route as PeopleIndexRouteImport } from './routes/people/index'
 import { Route as PeopleIdRouteImport } from './routes/people/$id'
 import { Route as SlotsIndexRouteImport } from './routes/slots/index'
-import { Route as PagesIndexRouteImport } from './routes/pages/index'
-import { Route as PagesEditRouteImport } from './routes/pages/edit'
 import { Route as SlotsEditRouteImport } from './routes/slots/edit'
 
 const IndexRoute = IndexRouteImport.update({
@@ -172,16 +172,6 @@ const InsightsIdRoute = InsightsIdRouteImport.update({
   path: '/insights/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
-const PeopleIndexRoute = PeopleIndexRouteImport.update({
-  id: '/people/',
-  path: '/people/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const PeopleIdRoute = PeopleIdRouteImport.update({
-  id: '/people/$id',
-  path: '/people/$id',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const PagesIndexRoute = PagesIndexRouteImport.update({
   id: '/pages/',
   path: '/pages/',
@@ -190,6 +180,16 @@ const PagesIndexRoute = PagesIndexRouteImport.update({
 const PagesEditRoute = PagesEditRouteImport.update({
   id: '/pages/edit',
   path: '/pages/edit',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PeopleIndexRoute = PeopleIndexRouteImport.update({
+  id: '/people/',
+  path: '/people/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PeopleIdRoute = PeopleIdRouteImport.update({
+  id: '/people/$id',
+  path: '/people/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SlotsIndexRoute = SlotsIndexRouteImport.update({
@@ -223,8 +223,8 @@ export interface FileRoutesByFullPath {
   '/experiments/shared': typeof ExperimentsSharedRoute
   '/flags/$key': typeof FlagsKeyRoute
   '/insights/$id': typeof InsightsIdRoute
-  '/people/$id': typeof PeopleIdRoute
   '/pages/edit': typeof PagesEditRoute
+  '/people/$id': typeof PeopleIdRoute
   '/slots/edit': typeof SlotsEditRoute
   '/approvals/': typeof ApprovalsIndexRoute
   '/cohorts/': typeof CohortsIndexRoute
@@ -233,8 +233,8 @@ export interface FileRoutesByFullPath {
   '/experiments/': typeof ExperimentsIndexRoute
   '/flags/': typeof FlagsIndexRoute
   '/insights/': typeof InsightsIndexRoute
-  '/people/': typeof PeopleIndexRoute
   '/pages/': typeof PagesIndexRoute
+  '/people/': typeof PeopleIndexRoute
   '/slots/': typeof SlotsIndexRoute
 }
 export interface FileRoutesByTo {
@@ -257,8 +257,8 @@ export interface FileRoutesByTo {
   '/experiments/shared': typeof ExperimentsSharedRoute
   '/flags/$key': typeof FlagsKeyRoute
   '/insights/$id': typeof InsightsIdRoute
-  '/people/$id': typeof PeopleIdRoute
   '/pages/edit': typeof PagesEditRoute
+  '/people/$id': typeof PeopleIdRoute
   '/slots/edit': typeof SlotsEditRoute
   '/approvals': typeof ApprovalsIndexRoute
   '/cohorts': typeof CohortsIndexRoute
@@ -267,8 +267,8 @@ export interface FileRoutesByTo {
   '/experiments': typeof ExperimentsIndexRoute
   '/flags': typeof FlagsIndexRoute
   '/insights': typeof InsightsIndexRoute
-  '/people': typeof PeopleIndexRoute
   '/pages': typeof PagesIndexRoute
+  '/people': typeof PeopleIndexRoute
   '/slots': typeof SlotsIndexRoute
 }
 export interface FileRoutesById {
@@ -292,8 +292,8 @@ export interface FileRoutesById {
   '/experiments/shared': typeof ExperimentsSharedRoute
   '/flags/$key': typeof FlagsKeyRoute
   '/insights/$id': typeof InsightsIdRoute
-  '/people/$id': typeof PeopleIdRoute
   '/pages/edit': typeof PagesEditRoute
+  '/people/$id': typeof PeopleIdRoute
   '/slots/edit': typeof SlotsEditRoute
   '/approvals/': typeof ApprovalsIndexRoute
   '/cohorts/': typeof CohortsIndexRoute
@@ -302,8 +302,8 @@ export interface FileRoutesById {
   '/experiments/': typeof ExperimentsIndexRoute
   '/flags/': typeof FlagsIndexRoute
   '/insights/': typeof InsightsIndexRoute
-  '/people/': typeof PeopleIndexRoute
   '/pages/': typeof PagesIndexRoute
+  '/people/': typeof PeopleIndexRoute
   '/slots/': typeof SlotsIndexRoute
 }
 export interface FileRouteTypes {
@@ -328,8 +328,8 @@ export interface FileRouteTypes {
     | '/experiments/shared'
     | '/flags/$key'
     | '/insights/$id'
-    | '/people/$id'
     | '/pages/edit'
+    | '/people/$id'
     | '/slots/edit'
     | '/approvals/'
     | '/cohorts/'
@@ -338,8 +338,8 @@ export interface FileRouteTypes {
     | '/experiments/'
     | '/flags/'
     | '/insights/'
-    | '/people/'
     | '/pages/'
+    | '/people/'
     | '/slots/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -362,8 +362,8 @@ export interface FileRouteTypes {
     | '/experiments/shared'
     | '/flags/$key'
     | '/insights/$id'
-    | '/people/$id'
     | '/pages/edit'
+    | '/people/$id'
     | '/slots/edit'
     | '/approvals'
     | '/cohorts'
@@ -372,8 +372,8 @@ export interface FileRouteTypes {
     | '/experiments'
     | '/flags'
     | '/insights'
-    | '/people'
     | '/pages'
+    | '/people'
     | '/slots'
   id:
     | '__root__'
@@ -396,8 +396,8 @@ export interface FileRouteTypes {
     | '/experiments/shared'
     | '/flags/$key'
     | '/insights/$id'
-    | '/people/$id'
     | '/pages/edit'
+    | '/people/$id'
     | '/slots/edit'
     | '/approvals/'
     | '/cohorts/'
@@ -406,8 +406,8 @@ export interface FileRouteTypes {
     | '/experiments/'
     | '/flags/'
     | '/insights/'
-    | '/people/'
     | '/pages/'
+    | '/people/'
     | '/slots/'
   fileRoutesById: FileRoutesById
 }
@@ -431,8 +431,8 @@ export interface RootRouteChildren {
   ExperimentsSharedRoute: typeof ExperimentsSharedRoute
   FlagsKeyRoute: typeof FlagsKeyRoute
   InsightsIdRoute: typeof InsightsIdRoute
-  PeopleIdRoute: typeof PeopleIdRoute
   PagesEditRoute: typeof PagesEditRoute
+  PeopleIdRoute: typeof PeopleIdRoute
   SlotsEditRoute: typeof SlotsEditRoute
   ApprovalsIndexRoute: typeof ApprovalsIndexRoute
   CohortsIndexRoute: typeof CohortsIndexRoute
@@ -441,8 +441,8 @@ export interface RootRouteChildren {
   ExperimentsIndexRoute: typeof ExperimentsIndexRoute
   FlagsIndexRoute: typeof FlagsIndexRoute
   InsightsIndexRoute: typeof InsightsIndexRoute
-  PeopleIndexRoute: typeof PeopleIndexRoute
   PagesIndexRoute: typeof PagesIndexRoute
+  PeopleIndexRoute: typeof PeopleIndexRoute
   SlotsIndexRoute: typeof SlotsIndexRoute
 }
 
@@ -630,20 +630,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof InsightsIdRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/people/': {
-      id: '/people/'
-      path: '/people'
-      fullPath: '/people/'
-      preLoaderRoute: typeof PeopleIndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/people/$id': {
-      id: '/people/$id'
-      path: '/people/$id'
-      fullPath: '/people/$id'
-      preLoaderRoute: typeof PeopleIdRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/pages/': {
       id: '/pages/'
       path: '/pages'
@@ -656,6 +642,20 @@ declare module '@tanstack/react-router' {
       path: '/pages/edit'
       fullPath: '/pages/edit'
       preLoaderRoute: typeof PagesEditRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/people/': {
+      id: '/people/'
+      path: '/people'
+      fullPath: '/people/'
+      preLoaderRoute: typeof PeopleIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/people/$id': {
+      id: '/people/$id'
+      path: '/people/$id'
+      fullPath: '/people/$id'
+      preLoaderRoute: typeof PeopleIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/slots/': {
@@ -695,8 +695,8 @@ const rootRouteChildren: RootRouteChildren = {
   ExperimentsSharedRoute: ExperimentsSharedRoute,
   FlagsKeyRoute: FlagsKeyRoute,
   InsightsIdRoute: InsightsIdRoute,
-  PeopleIdRoute: PeopleIdRoute,
   PagesEditRoute: PagesEditRoute,
+  PeopleIdRoute: PeopleIdRoute,
   SlotsEditRoute: SlotsEditRoute,
   ApprovalsIndexRoute: ApprovalsIndexRoute,
   CohortsIndexRoute: CohortsIndexRoute,
@@ -705,8 +705,8 @@ const rootRouteChildren: RootRouteChildren = {
   ExperimentsIndexRoute: ExperimentsIndexRoute,
   FlagsIndexRoute: FlagsIndexRoute,
   InsightsIndexRoute: InsightsIndexRoute,
-  PeopleIndexRoute: PeopleIndexRoute,
   PagesIndexRoute: PagesIndexRoute,
+  PeopleIndexRoute: PeopleIndexRoute,
   SlotsIndexRoute: SlotsIndexRoute,
 }
 export const routeTree = rootRouteImport
