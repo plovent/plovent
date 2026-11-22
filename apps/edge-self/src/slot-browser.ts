@@ -16,7 +16,7 @@
  * a proposal (`SLOT_RENDERS`, `SlotRenderWorkflow`), named by its checks' id.
  */
 
-import { type BrowserWorker, launch } from "@cloudflare/puppeteer";
+import { type BrowserWorker, launch, type Page } from "@cloudflare/puppeteer";
 import {
 	type LoadGiven,
 	type RenderPage,
@@ -34,11 +34,8 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloud
 /** The page's hosts a session may reach: Browser Run takes 50 at most, beside its CDN preset. */
 const MOST_HOSTS = 48;
 
-/** A page in Browser Run, as the gates drive one. */
-type PuppeteerPage = Awaited<ReturnType<Awaited<ReturnType<typeof launch>>["newPage"]>>;
-
 /** One puppeteer page as the gates' `RenderPage`. */
-export function renderPage(page: PuppeteerPage): RenderPage {
+export function renderPage(page: Page): RenderPage {
 	return {
 		async load(url: string, given: LoadGiven) {
 			await page.setViewport({
@@ -48,11 +45,14 @@ export function renderPage(page: PuppeteerPage): RenderPage {
 				isMobile: given.viewport.mobile,
 				hasTouch: given.viewport.mobile,
 			});
-			await page.setUserAgent(given.agent);
-			await page.setCookie({
+			await page.setUserAgent({ userAgent: given.agent });
+			// On the page's own context, as puppeteer 25 has cookies set: a `domain` without a
+			// leading dot is a host-only cookie in Chrome, the origin's alone, as the gates ask.
+			await page.browserContext().setCookie({
 				name: given.cookie.name,
 				value: given.cookie.value,
-				url: new URL(url).origin,
+				domain: new URL(url).hostname,
+				path: "/",
 				httpOnly: true,
 				secure: true,
 			});
@@ -73,10 +73,7 @@ export function renderPage(page: PuppeteerPage): RenderPage {
 			};
 		},
 		evaluate: (script: string) => page.evaluate(script),
-		async screenshot(clip) {
-			const shot = await page.screenshot({ type: "png", ...(clip ? { clip } : {}) });
-			return shot instanceof Uint8Array ? shot : new Uint8Array(shot as ArrayBuffer);
-		},
+		screenshot: (clip) => page.screenshot({ type: "png", ...(clip ? { clip } : {}) }),
 		close: () => page.close(),
 	};
 }
