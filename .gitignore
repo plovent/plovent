@@ -63,3 +63,4 @@ apps/edge-self/wrangler.lab.jsonc
 /CLAUDE.md
 # Build tokens (PLOVENT_API_TOKEN, `build` template), one per site project
 infra/.build-token-*
+infra/.agent-token-*
