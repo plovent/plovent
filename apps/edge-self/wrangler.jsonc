@@ -728,7 +728,7 @@
       "class_name": "EvaluationBackfillsWorkflow",
     },
     // Generative Slots (API.md §5.52): each proposed variant's render, apart
-    // from its request, a Workflow instance named by its checks' id, through
+    // from its request, a Workflow instance named by its checks' id and deadline, through
     // BROWSER and SCREENSHOTS; its checks are pending meanwhile, and settled
     // as not rendered 10 minutes after the proposal where it never finished.
     {

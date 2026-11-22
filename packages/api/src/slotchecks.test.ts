@@ -93,6 +93,34 @@ describe.each(stores)("%s", (_name, open) => {
 		expect(await ask({ op: "get", id: "chk_p" })).toEqual(rendered);
 	});
 
+	it("settles only the proposal it read: one proposed again since, under the same id, is not", async () => {
+		const store = open();
+		const ask = store.slotChecks?.bind(store);
+		if (!ask) throw new Error("no slot checks");
+		const pendingAt = (at: number): SlotChecksRecord => ({
+			...record("chk_again", at, true),
+			status: "pending",
+			checks: [{ id: "render", name: "Rendered", status: "pending", detail: "Pending" }],
+			pending_until: at + PENDING_RENDER_MS,
+			settled_at: null,
+		});
+		const first = pendingAt(1_000);
+		await ask({ op: "put", record: first });
+		// Proposed again unchanged: the same id, a new proposal.
+		const again = pendingAt(2_000);
+		await ask({ op: "put", record: again });
+		const stale: SlotChecksRecord = {
+			...first,
+			status: "pass",
+			checks: [{ id: "render", name: "Rendered", status: "pass", detail: "Rendered" }],
+			pending_until: null,
+			settled_at: 3_000,
+		};
+		expect(await ask({ op: "settle", record: stale })).toEqual(again);
+		const own: SlotChecksRecord = { ...stale, at: 2_000, settled_at: 4_000 };
+		expect(await ask({ op: "settle", record: own })).toEqual(own);
+	});
+
 	it("reuses a control's render within its hours, never past them", async () => {
 		const store = open();
 		const ask = store.slotChecks?.bind(store);

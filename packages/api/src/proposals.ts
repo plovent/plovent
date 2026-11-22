@@ -36,6 +36,7 @@ import {
 	previewKeyFor,
 	ruleOf,
 	type SlotChecksRecord,
+	type SlotEntry,
 	slotEntry,
 	slotValueOf,
 	slotValueProblems,
@@ -152,6 +153,32 @@ function valueOf(
 	return typeof value === "object" && value !== null && !Array.isArray(value)
 		? (value as Json)
 		: null;
+}
+
+/**
+ * The checks' id the slot's draft's `variant` holds, where the proposal
+ * leaves its value as it is: the same props and assets, under the slot as
+ * deployed. Its value then names the same id, so it is the same value, and
+ * a site's build, which renders each live variant of a prerendered page's
+ * slots, has its fragment: proposed again after the build, as a render that
+ * found none says to, it is rendered again, never made a new variant the
+ * build has never seen. Null where the props or assets changed, or the
+ * variant is not the draft's.
+ */
+async function checksKept(
+	store: FlagStore,
+	entry: Pick<SlotEntry, "key" | "version" | "schema_hash">,
+	variant: string,
+	body: { props: unknown; assets?: unknown },
+): Promise<string | null> {
+	const current = await slotExperimentOf(store, entry.key);
+	if (!current) return null;
+	const held = valueOf(current.read.flag, current.read.experiment, variant);
+	if (!held || typeof held.checks !== "string") return null;
+	const again = slotValueOf(entry, { props: body.props, assets: body.assets, checks: held.checks });
+	const same = (value: Json) =>
+		specHash({ ...value, brand: null }) === specHash({ ...again, brand: null });
+	return same(held) ? held.checks : null;
 }
 
 /** How many times a proposal reads the slot's draft again where another write changed it meanwhile. */
@@ -288,8 +315,12 @@ export async function proposeVariant(asked: ProposeAsked): Promise<Response> {
 			detail: "this deployment keeps no slot checks",
 		});
 	}
-	// Gate 1, before anything is written: the slot's schema and locked props.
-	const id = `chk_${crypto.randomUUID().replaceAll("-", "")}`;
+	// Gate 1, before anything is written: the slot's schema and locked props. A variant proposed
+	// again unchanged keeps its checks' id, so its value, and its spec hash, stay what they were:
+	// a prerendered page's fragment of it, built since, is still the one it shows (§5.52).
+	const id =
+		(body.variant ? await checksKept(a.store, entry, body.variant, body) : null) ??
+		`chk_${crypto.randomUUID().replaceAll("-", "")}`;
 	const value = slotValueOf(entry, {
 		props: body.props,
 		assets: body.assets,

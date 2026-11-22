@@ -1365,6 +1365,32 @@ describe.skipIf(!hasDuckDb() || !hasChromium)("a proposal rendered in a browser"
 		expect(checkOf(settled, "overflow")).toBeUndefined();
 	}, 60_000);
 
+	it("keeps an unchanged variant's value when it is proposed again, and renders it again, the render before it left alone", async () => {
+		const p = await rendered();
+		const first = await p.propose({ props: { headline: "Ship today" } });
+		expect(first.status, JSON.stringify(first.body)).toBe(202);
+		const value = first.body.value as Json;
+		// After the site's build, which renders this value's fragment: proposed again as it was.
+		p.later(60_000);
+		const again = await p.propose({ variant: "variant_1", props: { headline: "Ship today" } });
+		expect(again.status, JSON.stringify(again.body)).toBe(202);
+		expect(again.body.value).toEqual(value);
+		expect((again.body.checks as Json).id).toBe(value.checks);
+		// Two jobs started under one id, each its own Workflow instance by its deadline.
+		expect(p.started.map((one) => one.id)).toEqual([value.checks, value.checks]);
+		expect(new Set(p.started.map((one) => one.deadline)).size).toBe(2);
+		// The first proposal's job finds its own proposal gone and renders nothing; the second's renders.
+		const current = p.started.splice(1, 1)[0] as SlotRenderParams;
+		expect(await p.render()).toEqual(["render"]);
+		expect(checkOf(await p.checksNow(), "render")?.status).toBe("pending");
+		p.started.push(current);
+		await p.render();
+		expect(checkOf(await p.checksNow(), "render")?.status).toBe("pass");
+		// Changed props are another value: a new id, so a fragment built of the old one is not taken for it.
+		const changed = await p.propose({ variant: "variant_1", props: { headline: "Ship it today" } });
+		expect((changed.body.value as Json).checks).not.toBe(value.checks);
+	}, 60_000);
+
 	it("fails a variant that overflows on a phone: a failed check on the draft, never launched", async () => {
 		const p = await rendered();
 		const made = await p.propose({

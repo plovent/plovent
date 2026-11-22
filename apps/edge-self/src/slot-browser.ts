@@ -13,7 +13,7 @@
  * and `HEAD`, so no analytics leave a rendered page.
  *
  * The render runs apart from the proposal's request, as a Workflow instance
- * a proposal (`SLOT_RENDERS`, `SlotRenderWorkflow`), named by its checks' id.
+ * a proposal (`SLOT_RENDERS`, `SlotRenderWorkflow`), named by its checks' id and deadline.
  */
 
 import { type BrowserWorker, launch, type Page } from "@cloudflare/puppeteer";
@@ -172,12 +172,15 @@ export function slotRenderWorkflow<Env>(kit: (env: Env, project: string) => Slot
  */
 const RENDER_RETENTION = { successRetention: "1 day", errorRetention: "7 days" } as const;
 
-/** How the API starts a render: one instance a proposal, named by its checks' id. */
+/**
+ * How the API starts a render: one instance a proposal, named by its checks'
+ * id and its deadline, as a variant proposed again unchanged keeps its id.
+ */
 export function workflowRenders(workflow: Workflow<SlotRenderParams>): SlotRenders {
 	return {
 		async start(params) {
 			await workflow.create({
-				id: `slot-${params.id}`,
+				id: `slot-${params.id}-${params.deadline}`,
 				params,
 				retention: RENDER_RETENTION,
 			});

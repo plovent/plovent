@@ -4,7 +4,7 @@
  * minute and a half, longer than many MCP clients and HTTP callers wait, so
  * the proposal answers at once with those checks `pending`, and the render
  * runs as a job: a Workflow instance in a deployment (`SLOT_RENDERS`, one a
- * proposal, named by its checks' id), whose steps are retried where they
+ * proposal, named by its checks' id and deadline), whose steps are retried where they
  * fail and whose state outlives the request.
  *
  * Two steps. `render` renders the page, tried three times where the browser
@@ -111,11 +111,18 @@ const notRendered = (detail: string): RenderOutcome => ({
 });
 
 /** The record as it is kept: null where it is gone, or no longer pending. */
-async function pendingRecord(store: FlagStore, id: string): Promise<SlotChecksRecord | null> {
+async function pendingRecord(
+	store: FlagStore,
+	id: string,
+	deadline?: number,
+): Promise<SlotChecksRecord | null> {
 	const record = store.slotChecks
 		? ((await store.slotChecks({ op: "get", id })) as SlotChecksRecord | null)
 		: null;
-	return record?.status === "pending" ? record : null;
+	if (record?.status !== "pending") return null;
+	// A job's own proposal only: a variant proposed again unchanged keeps its id (`checksKept`), and
+	// the render of the proposal before is not the one now pending, whose deadline is its own.
+	return deadline === undefined || record.pending_until === deadline ? record : null;
 }
 
 /**
@@ -127,9 +134,10 @@ export async function settleRender(
 	kit: Pick<SlotRenderKit, "store" | "now">,
 	id: string,
 	outcome: RenderOutcome,
+	deadline?: number,
 ): Promise<SlotChecksRecord | null> {
 	const { store } = kit;
-	const record = await pendingRecord(store, id);
+	const record = await pendingRecord(store, id, deadline);
 	if (!record || !store.slotChecks) return null;
 	const now = kit.now();
 	const checks = [
@@ -165,7 +173,7 @@ export async function runSlotRender(
 	let outcome: RenderOutcome | null;
 	try {
 		outcome = await steps.do("render", RENDER_STEP, async ({ attempt }) => {
-			if (!(await pendingRecord(kit.store, params.id))) return null;
+			if (!(await pendingRecord(kit.store, params.id, params.deadline))) return null;
 			if (kit.now() + budget > params.deadline) {
 				return notRendered("its time ran out before a browser was free to render it");
 			}
@@ -201,7 +209,7 @@ export async function runSlotRender(
 		"keep",
 		{ retries: { limit: 5, delay: "5 seconds", backoff: "exponential" }, timeout: "1 minute" },
 		async () => {
-			const kept = await settleRender(kit, params.id, settled);
+			const kept = await settleRender(kit, params.id, settled, params.deadline);
 			return kept ? (kept.status as CheckStatus | "pending") : null;
 		},
 	);

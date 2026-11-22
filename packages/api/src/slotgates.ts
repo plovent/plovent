@@ -667,7 +667,7 @@ async function previewShown(
 		}
 		// A prerendered page shows a variant only by the fragment its build rendered: one made since has none.
 		if (timing?.preview === "shown" && fragmentMissing(timing, asked.slot)) {
-			return "the page is prerendered, and the site's build has no fragment for this variant (`slot_fragment_missing`), so its Worker shows the control in its place: build and deploy the site again, which renders each live variant of the slot, then propose it again";
+			return "the page is prerendered, and the site's build has no fragment for this variant (`slot_fragment_missing`), so its Worker shows the control in its place: build and deploy the site again, which renders each live variant of the slot, then propose it again under its `variant` key with the same props, which keeps its value and renders it again";
 		}
 		if (timing?.preview === "shown") return null;
 		said = fetched.failed

@@ -179,7 +179,8 @@ export function sqlSlotChecks(sql: SqlStorage): (asked: SlotChecksOp) => SlotChe
 					.toArray()[0];
 				if (!row) return null;
 				const kept = JSON.parse(row.doc) as SlotChecksRecord;
-				if (kept.status !== "pending") return kept;
+				// Only the proposal it was read of: one proposed again since, under the same id, is not.
+				if (kept.status !== "pending" || kept.at !== record.at) return kept;
 				sql.exec(
 					"UPDATE slot_checks SET rendered = ?, doc = ? WHERE id = ?",
 					record.rendered ? 1 : 0,
@@ -240,7 +241,7 @@ export function memorySlotChecks(): (asked: SlotChecksOp) => SlotChecksAnswer {
 			case "settle": {
 				const kept = records.get(asked.record.id);
 				if (!kept) return null;
-				if (kept.status !== "pending") return structuredClone(kept);
+				if (kept.status !== "pending" || kept.at !== asked.record.at) return structuredClone(kept);
 				records.set(asked.record.id, structuredClone(asked.record));
 				return structuredClone(asked.record);
 			}
