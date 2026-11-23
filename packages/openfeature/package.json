@@ -11,7 +11,7 @@
     "openfeature",
     "plovent"
   ],
-  "homepage": "https://plovent-site.example.workers.dev/docs",
+  "homepage": "https://plovent.com/docs",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
