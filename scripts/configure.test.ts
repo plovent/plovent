@@ -2,9 +2,14 @@
  * The examples against the configs they stand for: filled with the test
  * deployment's own values, they are its live configs, so the examples cannot
  * drift from what a deployment runs; and they hold no value of its own.
+ *
+ * A deployment's own configs are untracked (`pnpm configure` writes them):
+ * where this tree has the test deployment's, they are read and compared;
+ * elsewhere (a clone, a worktree) the tests run against a made-up
+ * deployment's, the examples filled.
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
 	CONFIGS,
@@ -20,12 +25,20 @@ import {
 	valueSpan,
 	withVar,
 } from "./configure.ts";
+import { MADE_UP } from "./made-up-deployment.ts";
 import { parseJsonc } from "./setup-access.ts";
 
-const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+const at = (path: string) => new URL(`../${path}`, import.meta.url);
+const read = (path: string) => readFileSync(at(path), "utf8");
 
-const live = { edge: read(CONFIGS.edge.config), auth: read(CONFIGS.auth.config) };
 const examples = { edge: read(CONFIGS.edge.example), auth: read(CONFIGS.auth.example) };
+
+/** Whether this tree has the test deployment's own configs. */
+const own = existsSync(at(CONFIGS.edge.config)) && existsSync(at(CONFIGS.auth.config));
+
+const live = own
+	? { edge: read(CONFIGS.edge.config), auth: read(CONFIGS.auth.config) }
+	: configsFor(MADE_UP, examples, null);
 
 /** What these tests read of a config. */
 interface Config {
@@ -58,7 +71,7 @@ const TEST: Deployment = {
 };
 
 describe("the examples", () => {
-	it("are the test deployment's configs, filled with its own values", () => {
+	it.skipIf(!own)("are the test deployment's configs, filled with its own values", () => {
 		const configs = configsFor(TEST, examples, live.edge);
 		const expected = structuredClone(edge);
 		// How far back the rollup first reached is the test deployment's alone.
@@ -96,7 +109,8 @@ describe("the examples", () => {
 	it("hold no value of the test deployment's own", () => {
 		const own = [
 			TEST.name,
-			"example",
+			// The account's workers.dev subdomain.
+			new URL(TEST.url).hostname.split(".").at(-3) as string,
 			TEST.accountId,
 			TEST.d1Id,
 			...TEST.streams.values(),

@@ -18,12 +18,12 @@ export default defineConfig({
 	environments: { ssr: { optimizeDeps: { include: ["fumadocs-mdx/runtime/macro"] } } },
 	plugins: [
 		// Plovent's own capture, dogfooded against the test deployment: the
-		// client's source maps uploaded and deleted (PLOVENT_API_TOKEN, from
-		// .env.local or the build's env), the release, and the browser client
-		// started in every page; src/start.ts adds its server middleware.
+		// client's source maps uploaded and deleted, the release, and the
+		// browser client started in every page; src/start.ts adds its server
+		// middleware. The deployment and the project, PLOVENT_HOST and
+		// PLOVENT_PROJECT_TOKEN, and PLOVENT_API_TOKEN, from .env.local or the
+		// build's env: none of a deployment's own values in the repository.
 		plovent({
-			host: "https://plovent-test.example.workers.dev",
-			projectToken: "phc_REDACTED",
 			// The consent banner's privacy link: the site's page of the notice
 			// (src/routes/privacy.tsx), not the deployment's.
 			capture: { consent: { banner: { privacyUrl: "/privacy" } } },

@@ -12,11 +12,11 @@ import { RATE_PERIOD_SECONDS, RATE_UNIT } from "@plovent/edge";
 import { describe, expect, it } from "vitest";
 
 const config = readFileSync(
-	fileURLToPath(new URL("../wrangler.jsonc", import.meta.url).href),
+	fileURLToPath(new URL("../wrangler.example.jsonc", import.meta.url).href),
 	"utf8",
 );
 
-describe("wrangler.jsonc, for ingest's limits", () => {
+describe("the deployment's config (wrangler.example.jsonc, which `pnpm configure` writes each deployment's from), for ingest's limits", () => {
 	it("binds INGEST_RATE with the unit the limits are counted in", () => {
 		const binding =
 			/\{\s*"name":\s*"INGEST_RATE",\s*"namespace_id":\s*"(\d+)",\s*"simple":\s*\{\s*"limit":\s*(\d+),\s*"period":\s*(\d+)\s*\}\s*\}/.exec(

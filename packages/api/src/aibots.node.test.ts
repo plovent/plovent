@@ -398,7 +398,7 @@ describe.skipIf(!hasDuckDb())(
 			for (const done of cleanups) done();
 		});
 		const ADMIN = "admin-secret-for-tests";
-		const ACCOUNT = "00000000000000000000000000000000";
+		const ACCOUNT = "0123456789abcdef0123456789abcdef";
 		const view = (
 			person: string,
 			at: string,

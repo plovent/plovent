@@ -15,6 +15,24 @@ import {
 	teardownScript,
 	verifyScript,
 } from "./provision.ts";
+import { configsFor } from "./configure.ts";
+import { MADE_UP } from "./made-up-deployment.ts";
+
+/**
+ * The deployment's config as a deployment named `plovent-test` has it: the
+ * examples filled, as a deployment's own configs are untracked.
+ */
+const EDGE_CONFIG = configsFor(
+	{ ...MADE_UP, name: "plovent-test", bucket: "plovent-test" },
+	{
+		edge: readFileSync(
+			new URL("../apps/edge-self/wrangler.example.jsonc", import.meta.url),
+			"utf8",
+		),
+		auth: readFileSync(new URL("../apps/auth/wrangler.example.jsonc", import.meta.url), "utf8"),
+	},
+	null,
+).edge;
 
 const bindings = (products: string) => tablesFor(productsOf(products)).map((t) => t.binding);
 
@@ -71,10 +89,7 @@ function scripted(
 	mkdirSync(join(root, "bin"));
 	for (const [name, text] of Object.entries(scripts))
 		writeFileSync(join(root, "infra", name), text, { mode: 0o755 });
-	writeFileSync(
-		join(root, "apps", "edge-self", "wrangler.jsonc"),
-		config(readFileSync(new URL("../apps/edge-self/wrangler.jsonc", import.meta.url), "utf8")),
-	);
+	writeFileSync(join(root, "apps", "edge-self", "wrangler.jsonc"), config(EDGE_CONFIG));
 	writeFileSync(
 		join(root, "bin", "npx"),
 		[
@@ -334,9 +349,7 @@ describe("the daily backup's bucket", () => {
 describe("the teardown script", () => {
 	/** A stream's id the test deployment's config binds, read from it, so a stream made again doesn't stale it. */
 	const BOUND_STREAM =
-		/"binding": "STREAM", "stream": "([0-9a-f]{32})"/.exec(
-			readFileSync(new URL("../apps/edge-self/wrangler.jsonc", import.meta.url), "utf8"),
-		)?.[1] ?? "";
+		/"binding": "STREAM", "stream": "([0-9a-f]{32})"/.exec(EDGE_CONFIG)?.[1] ?? "";
 
 	it("tells the scripts it runs that the bucket's name was typed, as neither deletes unasked", () => {
 		const script = teardownScript();

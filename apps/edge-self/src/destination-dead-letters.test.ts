@@ -158,8 +158,9 @@ function fakeQueue(refuses = false) {
 }
 
 describe("the destinations queue's dead-letter queue, as a deployment is configured", () => {
-	it("is named by both Worker configs: where the consumer's tries end, and a consumer of its own", () => {
-		for (const file of ["wrangler.jsonc", "wrangler.example.jsonc"]) {
+	it("is named by the deployment's config: where the consumer's tries end, and a consumer of its own", () => {
+		// The example, which `pnpm configure` writes each deployment's own (untracked) config from.
+		for (const file of ["wrangler.example.jsonc"]) {
 			const config = readFileSync(
 				fileURLToPath(new URL(`../${file}`, import.meta.url).href),
 				"utf8",

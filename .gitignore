@@ -65,3 +65,9 @@ apps/edge-self/wrangler.lab.jsonc
 infra/.build-token-*
 infra/.agent-token-*
 infra/.flags-token-*
+
+# A deployment's own Worker configs: `pnpm configure` writes them from the
+# tracked examples (wrangler.example.jsonc), so no account's ids are in the
+# repository.
+apps/edge-self/wrangler.jsonc
+apps/auth/wrangler.jsonc

@@ -436,13 +436,11 @@ describe("setting up Cloudflare Access", () => {
 describe("the script's reading", () => {
 	it("reads the auth Worker's wrangler config, comments and trailing commas and all", () => {
 		const config = readFileSync(
-			fileURLToPath(new URL("../apps/auth/wrangler.jsonc", import.meta.url)),
+			// The example: a deployment's own config is untracked (`pnpm configure` writes it).
+			fileURLToPath(new URL("../apps/auth/wrangler.example.jsonc", import.meta.url)),
 			"utf8",
 		);
-		expect(workerOf(config)).toEqual({
-			worker: "plovent-test-auth",
-			authUrl: "https://plovent-test.example.workers.dev",
-		});
+		expect(workerOf(config)).toEqual({ worker: "{{name}}-auth", authUrl: "{{auth_url}}" });
 		expect(
 			parseJsonc(`{
 				// a comment, "with quotes"

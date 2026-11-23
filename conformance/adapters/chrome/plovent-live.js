@@ -3,7 +3,7 @@
  * keeps on the visitor's device, and who set it. Visits only: nothing is
  * clicked, no banner answered, no form sent.
  *
- *   node chrome/plovent-live.js https://plovent-site.example.workers.dev [more sites…]
+ *   node chrome/plovent-live.js https://<a site> [more sites…]
  *
  * Each URL is tagged `?qa=browsers`, so its visit is told from a visitor's.
  * For each page: the cookies its server set on the document's response

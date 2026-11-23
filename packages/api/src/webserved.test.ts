@@ -9,7 +9,7 @@ import { servedReaderOf } from "./account-analytics.ts";
 import type { Answering } from "./question.ts";
 import { askWebServed } from "./webserved.ts";
 
-const ACCOUNT = "00000000000000000000000000000000";
+const ACCOUNT = "0123456789abcdef0123456789abcdef";
 const ENV = {
 	ACCOUNT_ANALYTICS_TOKEN: "t0ken",
 	R2_SQL_ACCOUNT_ID: ACCOUNT,
@@ -273,7 +273,7 @@ describe("pages served of a host no Worker counted, read of Cloudflare", () => {
 		expect(put).toHaveLength(1);
 		const [, agents, pages] = asked;
 		expect(agents).toContain(
-			'accounts(filter: { accountTag: "00000000000000000000000000000000" })',
+			'accounts(filter: { accountTag: "0123456789abcdef0123456789abcdef" })',
 		);
 		expect(agents).toContain("dimensions { userAgent }");
 		for (const query of [agents, pages]) {

@@ -20,6 +20,8 @@ import {
 	targetOf,
 	uploadedVersion,
 } from "./deploy.ts";
+import { configsFor } from "./configure.ts";
+import { MADE_UP } from "./made-up-deployment.ts";
 import {
 	type Check,
 	overrideHeader,
@@ -150,24 +152,30 @@ describe("what wrangler says", () => {
 	});
 
 	it("reads each Worker from its own config", () => {
-		const edge = targetOf(
-			"edge-self",
-			readFileSync(new URL("../apps/edge-self/wrangler.jsonc", import.meta.url), "utf8"),
+		// The examples, filled for a made-up deployment: a deployment's own configs are untracked.
+		const configs = configsFor(
+			MADE_UP,
+			{
+				edge: readFileSync(
+					new URL("../apps/edge-self/wrangler.example.jsonc", import.meta.url),
+					"utf8",
+				),
+				auth: readFileSync(new URL("../apps/auth/wrangler.example.jsonc", import.meta.url), "utf8"),
+			},
+			null,
 		);
+		const edge = targetOf("edge-self", configs.edge);
 		expect(edge).toMatchObject({
-			worker: "plovent-test",
+			worker: "plovent-check",
 			kind: "api",
-			url: "https://plovent-test.example.workers.dev",
+			url: "https://plovent-check.madeup.workers.dev",
 		});
-		expect(edge.container?.application).toBe("plovent-test-dailyjob");
-		const auth = targetOf(
-			"auth",
-			readFileSync(new URL("../apps/auth/wrangler.jsonc", import.meta.url), "utf8"),
-		);
+		expect(edge.container?.application).toBe("plovent-check-dailyjob");
+		const auth = targetOf("auth", configs.auth);
 		expect(auth).toMatchObject({
-			worker: "plovent-test-auth",
+			worker: "plovent-check-auth",
 			kind: "auth",
-			database: "plovent-test-auth",
+			database: "plovent-check-auth",
 		});
 		expect(() => targetOf("site", "{}")).toThrow("edge-self or auth");
 	});
@@ -582,8 +590,9 @@ describe("the quick checks", () => {
 		expect(auth).toContain(`metadata.headers.set("${VERSION_HEADER}", version)`);
 		// The metadata the auth Worker answers at, which is where it names its version.
 		expect(VERSION_PATHS.auth).toBe("/.well-known/oauth-authorization-server/api/auth");
-		// And it can: its config binds the version, as the deployment's Worker's does.
-		for (const config of ["wrangler.example.jsonc", "wrangler.jsonc"]) {
+		// And it can: its config binds the version, as the deployment's Worker's does (the example,
+		// which `pnpm configure` writes each deployment's own, untracked, config from).
+		for (const config of ["wrangler.example.jsonc"]) {
 			expect(source(`../apps/auth/${config}`)).toContain(
 				'"version_metadata": { "binding": "CF_VERSION_METADATA" }',
 			);

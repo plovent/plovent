@@ -752,7 +752,7 @@ writeFileSync(
 export default defineConfig(async () => ({
 	plugins: [
 		cloudflareTest({
-			wrangler: { configPath: "./wrangler.jsonc" },
+			wrangler: { configPath: "./test/wrangler.jsonc" },
 			miniflare: {
 				bindings: {
 					AUTH_URL: "https://auth.test",

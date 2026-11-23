@@ -10,8 +10,12 @@
  */
 
 import { ploventRequest } from "@plovent/vite/tanstack-start";
+import plovent from "virtual:plovent/server";
 import { isRedirect } from "@tanstack/react-router";
 import { createMiddleware, createStart } from "@tanstack/react-start";
+
+/** The deployment's origin, as the build names it (PLOVENT_HOST); none where it names none. */
+const deployment = plovent?.host ? new URL(plovent.host).origin : "";
 
 const policy = (nonce: string) =>
 	[
@@ -24,8 +28,14 @@ const policy = (nonce: string) =>
 		"img-src 'self' data: blob:",
 		"font-src 'self'",
 		// The logo's worker uses approximate IP location and current weather;
-		// Plovent's client sends its events to the test deployment.
-		"connect-src 'self' https://get.geojs.io https://api.open-meteo.com https://plovent-test.example.workers.dev https://challenges.cloudflare.com",
+		// Plovent's client sends its events to the deployment the build names.
+		[
+			"connect-src 'self' https://get.geojs.io https://api.open-meteo.com",
+			deployment,
+			"https://challenges.cloudflare.com",
+		]
+			.filter(Boolean)
+			.join(" "),
 		// Turnstile, the feedback form's bot check: its script comes in through the
 		// page's own (strict-dynamic) and runs in a frame of its own.
 		"frame-src https://challenges.cloudflare.com",

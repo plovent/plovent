@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../node_modules/wrangler/config-schema.json",
+  // The auth Worker as its tests run it: `wrangler.example.jsonc`'s bindings
+  // with test values (vitest.config.ts binds the vars), never a deployment's
+  // own config, which is untracked (`pnpm configure` writes it).
+  "name": "plovent-auth-test",
+  "main": "../src/index.ts",
+  "compatibility_date": "2026-08-15",
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
+  // Email on, as a deployment that onboarded a sender has it: the tests spy on its sends.
+  "vars": { "EMAIL_FROM": "Plovent <alerts@example.test>" },
+  "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["alerts@example.test"] }],
+  "d1_databases": [
+    {
+      "binding": "AUTH_DB",
+      "database_name": "plovent-auth-test",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "../migrations",
+    },
+  ],
+  "services": [
+    { "binding": "API", "service": "plovent", "entrypoint": "AuthPages" },
+    { "binding": "TOKENS", "service": "plovent", "entrypoint": "Tokens" },
+  ],
+  "assets": {
+    "directory": "../dist/public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/*", "!/assets/*", "!/_app/*", "!/mark.png"],
+  },
+}
