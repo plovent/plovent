@@ -362,8 +362,14 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 	// hashed it.
 	// The conversions endpoint's marks are its own (`serverConversions`): any other caller's
 	// events, a page's capture among them, are stripped of them before anything reads them.
+	// A router's routes carried in the site's own links (`plv_rt`, API.md §5.62) are the page
+	// address's alone: left out of every address an event keeps.
 	const named = payload.events.map((wire) =>
-		withBrowserNamed(withNameAskable(deps.serverConversions ? wire : withoutConversionMarks(wire))),
+		withBrowserNamed(
+			withNameAskable(
+				withoutRouteLinks(deps.serverConversions ? wire : withoutConversionMarks(wire)),
+			),
+		),
 	);
 	const given = optedOut ? named.map(withoutPersonProcessing) : named;
 	const stepOptions = { lastSeen: tenant.person_last_seen_at_enabled === true };
@@ -1443,6 +1449,66 @@ export function withoutConversionMarks(wire: WireEvent): WireEvent {
 	const kept = { ...properties };
 	for (const key of marked) delete kept[key];
 	return { ...wire, properties: kept };
+}
+
+/** The page addresses an event names, as itself and as a person's `$set`/`$set_once` keep them. */
+const ADDRESSES = [
+	"$current_url",
+	"$session_entry_url",
+	"$referrer",
+	"$session_entry_referrer",
+	"$initial_current_url",
+	"$initial_referrer",
+	"$initial_session_entry_url",
+	"$initial_session_entry_referrer",
+	"$prev_pageview_url",
+] as const;
+
+/** An address without its `plv_rt`; anything else as it was. */
+function addressWithoutRoute(value: unknown): unknown {
+	if (typeof value !== "string" || !value.includes("plv_rt=")) return value;
+	try {
+		const url = new URL(value);
+		url.searchParams.delete("plv_rt");
+		return url.href;
+	} catch {
+		return value;
+	}
+}
+
+/** Properties whose addresses carry `plv_rt`, without it; the same object where none does. */
+function routeless(properties: Record<string, unknown>): Record<string, unknown> {
+	let out = properties;
+	for (const key of ADDRESSES) {
+		const value = properties[key];
+		const cut = addressWithoutRoute(value);
+		if (cut === value) continue;
+		if (out === properties) out = { ...properties };
+		out[key] = cut;
+	}
+	return out;
+}
+
+/**
+ * An event without a router's routes carried in the site's own links
+ * (`plv_rt`, API.md §5.62) in the addresses it keeps, its `$set` and
+ * `$set_once` included: the parameter lives in the page address alone, and
+ * the privacy notice says no analytics keeps it.
+ */
+export function withoutRouteLinks(wire: WireEvent): WireEvent {
+	const properties = wire.properties;
+	if (properties === null || typeof properties !== "object" || Array.isArray(properties))
+		return wire;
+	const top = routeless(properties as Record<string, unknown>);
+	const sets: Record<string, unknown> = {};
+	for (const key of ["$set", "$set_once"] as const) {
+		const set = top[key];
+		if (set === null || typeof set !== "object" || Array.isArray(set)) continue;
+		const cut = routeless(set as Record<string, unknown>);
+		if (cut !== set) sets[key] = cut;
+	}
+	if (top === properties && Object.keys(sets).length === 0) return wire;
+	return { ...wire, properties: { ...top, ...sets } };
 }
 
 function groupByDistinctId(events: WireEvent[]): Map<string, WireEvent[]> {

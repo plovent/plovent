@@ -139,6 +139,38 @@ describe("a router, made and changed", () => {
 		expect(holdouts.body.experiment_holdouts).toEqual([]);
 	});
 
+	it("carries cookieless visitors' routes in links where asked, a change too, and refuses anything else", async () => {
+		const p = project({ now: new Date(START).toISOString() });
+		const plain = await p.call("POST", "/v0/routers", BODY);
+		expect(plain.body.cookieless).toBe("control");
+		const made = await p.call("POST", "/v0/routers", {
+			...BODY,
+			name: "Linked",
+			cookieless: "links",
+		});
+		expect(made.status, JSON.stringify(made.body)).toBe(201);
+		expect(made.body.cookieless).toBe("links");
+		expect((await p.call("GET", `/v0/experiments/${made.body.id}`)).body.cookieless).toBe("links");
+		const changed = await p.call("PATCH", `/v0/routers/${plain.body.id}`, { cookieless: "links" });
+		expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+		expect(changed.body.cookieless).toBe("links");
+		for (const cookieless of ["visits", "visit_days"]) {
+			const refused = await p.call("POST", "/v0/routers", {
+				...BODY,
+				name: cookieless,
+				cookieless,
+			});
+			expect(refused.status).toBe(400);
+		}
+		// Never another experiment's.
+		const other = await p.call("POST", "/v0/experiments", {
+			name: "Plain",
+			feature_flag_key: "plain",
+			cookieless: "links",
+		});
+		expect(other.status).toBe(400);
+	});
+
 	it("launches, pauses and ends as an experiment, every route at once, and routes each audience against one holdout", async () => {
 		const p = project({ now: new Date(START).toISOString() });
 		const made = await p.call("POST", "/v0/routers", BODY);

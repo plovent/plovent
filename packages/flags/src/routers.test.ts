@@ -468,6 +468,126 @@ describe("a router and a slot experiment on one slot", () => {
 	});
 });
 
+describe('a router carrying its routes in links (`cookieless: "links"`)', () => {
+	const router = routerFlag();
+	const links = { "40": { mode: "links" as const, control: "control" } };
+	const asked = async (
+		flags: FlagDefinition[],
+		url: string,
+		extra: Partial<Parameters<typeof evaluateFlags>[1]> = {},
+		treatments: EvaluationContext["cookielessExperiments"] = links,
+	) =>
+		evaluateFlags(
+			flags,
+			{
+				distinctId: "$posthog_cookieless",
+				personProperties: {},
+				complete: true,
+				cookieless: true,
+				request: requestPropertiesOf({ page: { url } }),
+				...extra,
+			},
+			context({ cookielessExperiments: treatments }),
+		);
+
+	it("draws a cookieless visitor's route at random where their client carries links, and says what to carry", async () => {
+		const shown = new Map<string, number>();
+		for (let i = 0; i < 400; i++) {
+			const answered = await asked([router], `${LANDING}?plv_ag=111`, {
+				links: { kept: {}, draw: true },
+			});
+			const outcome = answered.flags.get("router-hero")?.outcome;
+			if (outcome?.reason !== "router") throw new Error("routed");
+			expect(outcome.route).toBe("brand");
+			const carried = answered.links?.["40"];
+			expect(carried).toBe(outcome.held ? "brand.~h" : "brand.brand_hero");
+			shown.set(carried ?? "", (shown.get(carried ?? "") ?? 0) + 1);
+		}
+		// The same sentinel each time, yet split: drawn, never by anyone's id. 10% held.
+		expect(Math.abs((shown.get("brand.~h") ?? 0) - 40)).toBeLessThan(20);
+		expect(shown.get("brand.brand_hero")).toBeGreaterThan(300);
+	});
+
+	it("shows a later page, whose own request names no ad, the route its links carry", async () => {
+		const later = LANDING.replace("/landing", "/pricing");
+		const routed = await asked([router], later, {
+			links: { kept: { "40": "brand.brand_hero" }, draw: true },
+		});
+		expect(routed.flags.get("router-hero")?.outcome).toMatchObject({
+			reason: "router",
+			route: "brand",
+			variant_key: "brand_hero",
+			held: false,
+		});
+		expect(routed.links).toEqual({ "40": "brand.brand_hero" });
+		const held = await asked([router], later, {
+			links: { kept: { "40": "brand.~h" }, draw: true },
+		});
+		expect(held.flags.get("router-hero")?.outcome).toMatchObject({
+			reason: "router",
+			variant_key: "control",
+			held: true,
+			holdout_id: 4,
+		});
+		// A slot the carried route decides is the router's: its experiment shows its control.
+		const both = await asked([slotExperiment, router], later, {
+			links: { kept: { "40": "brand.brand_hero" }, draw: true },
+		});
+		expect(both.flags.get("slot-hero")?.outcome.reason).toBe("routed");
+	});
+
+	it("holds to the router's own rule: a route or variant it no longer has, a paused router, a bot", async () => {
+		const later = LANDING.replace("/landing", "/pricing");
+		for (const kept of ["gone.brand_hero", "brand.nope", "brand.control"]) {
+			const answered = await asked([router], later, {
+				links: { kept: { "40": kept }, draw: true },
+			});
+			expect(answered.flags.get("router-hero")?.outcome.reason).toBe("no_rule_match");
+			expect(answered.links).toEqual({});
+		}
+		const paused = routerFlag({ paused: true });
+		expect(
+			(
+				await asked([paused], later, { links: { kept: { "40": "brand.brand_hero" }, draw: true } })
+			).flags.get("router-hero")?.outcome.reason,
+		).toBe("no_rule_match");
+		const bot = await asked([router], `${LANDING}?plv_ag=111`, {
+			bot: true,
+			links: { kept: { "40": "brand.brand_hero" }, draw: true },
+		});
+		expect(bot.flags.get("router-hero")?.outcome.reason).toBe("bot_control");
+	});
+
+	it("holds a cookieless visitor whose client carries no links in its control, and leaves other routers' visitors alone", async () => {
+		const none = await asked([router], `${LANDING}?plv_ag=111`);
+		expect(none.flags.get("router-hero")?.outcome.reason).toBe("cookieless_control");
+		expect(none.links).toBeUndefined();
+		// A router that keeps no links holds them whatever their client carries.
+		const control = await asked(
+			[router],
+			`${LANDING}?plv_ag=111`,
+			{ links: { kept: { "40": "brand.brand_hero" }, draw: true } },
+			{ "40": { mode: "control", control: "control" } },
+		);
+		expect(control.flags.get("router-hero")?.outcome.reason).toBe("cookieless_control");
+		expect(control.links).toEqual({});
+	});
+
+	it("shows a person carried from such a visit what it carried, and draws nothing new", async () => {
+		const later = LANDING.replace("/landing", "/pricing");
+		const carried = await asked([router], later, {
+			cookieless: false,
+			distinctId: "person-1",
+			links: { kept: { "40": "brand.brand_hero" }, draw: false },
+		});
+		expect(carried.flags.get("router-hero")?.outcome).toMatchObject({
+			reason: "router",
+			variant_key: "brand_hero",
+		});
+		expect(carried.links).toBeUndefined();
+	});
+});
+
 describe("a tagged visit landed off the router's pages", () => {
 	const router = routerFlag({ targets: ["/landing", "/offers/$id"] });
 

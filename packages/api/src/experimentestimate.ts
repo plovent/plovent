@@ -749,7 +749,8 @@ export async function estimateOfSaved(
 		flag: e.feature_flag_key,
 		exposure: (e.exposure ?? null) as Json | null,
 		traffic: (body.traffic ?? null) as Json | null,
-		cookieless: e.cookieless ?? "control",
+		// A router carrying its routes in links counts cookieless visitors as visits are (§5.62).
+		cookieless: e.cookieless === "links" ? "visits" : (e.cookieless ?? "control"),
 		filter_test_accounts: e.filter_test_accounts,
 		group: arms?.group ?? null,
 		days,

@@ -1038,6 +1038,27 @@ describe("ingest", () => {
 
 // What v1 needs of the pipeline: its known-bad distinct ids processed without
 // a person, an answer per event, and a sink failure it can pass back per event.
+describe("a router's routes carried in links (`plv_rt`, API.md §5.62)", () => {
+	it("are left out of every address an event keeps, its person's too, and the rest of the query kept", async () => {
+		const ctx = deps();
+		await ingest(
+			payload([
+				pageview("a", {
+					$current_url: "https://example.com/pricing?plan=pro&plv_rt=40%3Dbrand.brand_hero",
+					$referrer: "https://example.com/landing?plv_rt=40%3Dbrand.brand_hero",
+					$set_once: {
+						$initial_current_url: "https://example.com/pricing?plv_rt=40%3Dbrand.brand_hero",
+					},
+				}),
+			]),
+			ctx.deps,
+		);
+		const stored = JSON.stringify(ctx.emitted);
+		expect(stored).not.toContain("plv_rt");
+		expect(stored).toContain("https://example.com/pricing?plan=pro");
+	});
+});
+
 describe("for a protocol that answers per event", () => {
 	let ctx: ReturnType<typeof deps>;
 	beforeEach(() => {

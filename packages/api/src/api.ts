@@ -78,7 +78,9 @@ import {
 	webExperimentStatus,
 	withActions,
 	type Written,
+	carriesLinks,
 	cookielessOf,
+	isRunning,
 } from "@plovent/flags";
 import {
 	type CookielessStore,
@@ -4725,7 +4727,10 @@ async function preparing(
 					: null;
 			if (saved && !saved.experiment.external) {
 				if (question.cookieless === undefined) {
-					asking.experimentCookieless = cookielessOf(saved.experiment);
+					// A router carrying its routes in links splits cookieless visitors, counted as visits are (§5.62).
+					asking.experimentCookieless = carriesLinks(saved.experiment)
+						? "visits"
+						: cookielessOf(saved.experiment);
 				}
 				const cut = saved.experiment.cut_variants ?? [];
 				if (question.cut_variants === undefined && cut.length > 0) {
@@ -6586,6 +6591,12 @@ async function answerPrivacyNotice(a: Unauthenticated): Promise<Response> {
 		destinations: [...new Set(destinations)],
 		// The ad platforms it sends conversions to, named with what each is sent.
 		advertising: adPartnerTemplatesOf(running),
+		// A running router carrying its routes in the site's own links (§5.62).
+		routeLinks: options.flags
+			? (await options.flags.experiments({ op: "list" })).experiments.some(
+					(experiment) => !experiment.deleted && isRunning(experiment) && carriesLinks(experiment),
+				)
+			: false,
 	});
 	const headers = {
 		"cache-control": "public, max-age=300",

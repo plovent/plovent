@@ -119,7 +119,11 @@ export {
 	type FlagsAsk,
 	type FlagsPort,
 	FlagsRequestError,
+	linksOfParam,
+	linksParamOf,
 	readFlagsRequest,
+	readLinksKept,
+	ROUTE_LINKS_PARAM,
 } from "./serve.ts";
 export {
 	answerLocally,

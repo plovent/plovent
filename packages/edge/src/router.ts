@@ -1549,7 +1549,9 @@ async function handleFlags(request: Request, options: EdgeOptions): Promise<Resp
 	// control, and where no visitor is made of them, every one that does not keep visits, as the
 	// site's Worker holds their first page, so the two never differ.
 	const resolved = cookieless.cookieless
-		? await withVisit(withHeld(cookieless, await strictlyHeld(port, cookieless, now)), port, now)
+		? withLinks(
+				await withVisit(withHeld(cookieless, await strictlyHeld(port, cookieless, now)), port, now),
+			)
 		: cookieless;
 	// A visitor carried over from a cookieless visit when they said yes, bucketed as it was.
 	const carried = await withCarriedVisit(
@@ -1590,6 +1592,7 @@ async function handleFlags(request: Request, options: EdgeOptions): Promise<Resp
 		errors: evaluation.errors,
 		...(carried.token ? { cookielessCarry: carried.token } : {}),
 		...(evaluation.visit ? { visit: evaluation.visit } : {}),
+		...(evaluation.links ? { links: evaluation.links } : {}),
 		...(wantsConfig
 			? {
 					config: configFor(
@@ -1697,8 +1700,10 @@ async function countingOfVisitor(
  * is made of them before they answer (`countingFor`: counted page by page,
  * or by a count cookie their request does not name), every one but those
  * that keep visits, which draw them at random, as `/flags` then evaluates
- * them as the sentinel, by which no one can be split. None elsewhere. As
- * `@plovent/worker`'s `strictlyHeld` holds their first page (API.md §5.46).
+ * them as the sentinel, by which no one can be split. None elsewhere. A
+ * router carrying its routes in links (§5.62) is never among them: it draws
+ * at random wherever the visitor's client carries them, and keeps nothing.
+ * As `@plovent/worker`'s `strictlyHeld` holds their first page (API.md §5.46).
  */
 async function strictlyHeld(port: FlagsPort, ask: FlagsAsk, now: number): Promise<number[]> {
 	const country = port.geoip.$geoip_country_code ?? null;
@@ -1706,7 +1711,11 @@ async function strictlyHeld(port: FlagsPort, ask: FlagsAsk, now: number): Promis
 		const definitions = await port.definitions(now);
 		const treatments = definitions.cookielessExperiments ?? {};
 		const strict = definitions.consentStrictCountries ?? STRICT_COUNTRIES;
-		if (country !== null && strict.includes(country)) return Object.keys(treatments).map(Number);
+		if (country !== null && strict.includes(country)) {
+			return Object.entries(treatments)
+				.filter(([, treatment]) => treatment.mode !== "links")
+				.map(([id]) => Number(id));
+		}
 		const counting = countingFor(country, cookielessPolicyOf(definitions));
 		const unlinked =
 			counting === "pages" ||
@@ -1714,12 +1723,25 @@ async function strictlyHeld(port: FlagsPort, ask: FlagsAsk, now: number): Promis
 			(counting === "cookie" && ask.countId === undefined);
 		if (!unlinked) return [];
 		return Object.entries(treatments)
-			.filter(([, treatment]) => treatment.mode !== "visits")
+			.filter(([, treatment]) => treatment.mode !== "visits" && treatment.mode !== "links")
 			.map(([id]) => Number(id));
 	} catch {
 		// Without the definitions there is nothing held; the flags' own read fails as it would.
 		return [];
 	}
+}
+
+/**
+ * A cookieless visitor's routes, carried in the site's own links (API.md
+ * §5.62, a router's `cookieless: "links"`): where their client carries them
+ * (the body's `links`, sent only by a client capturing cookieless before an
+ * answer), a router carrying its routes so shows them the route their page
+ * address carries and draws one it carries none of, in any country: nothing
+ * is kept on the device, only the page address says it. Elsewhere such a
+ * router holds them in its control.
+ */
+function withLinks(ask: FlagsAsk): FlagsAsk {
+	return ask.linksKept === undefined ? ask : { ...ask, links: { kept: ask.linksKept, draw: true } };
 }
 
 /**
@@ -1803,7 +1825,13 @@ async function withCarriedVisit(
 						...ask,
 						hashKey: visit.hash,
 						held: visit.held,
-						...(visit.kept ? { visit: { kept: visit.kept, draw: false } } : {}),
+						// What the visit kept, and the routes it carried in links, by the ids each keeps.
+						...(visit.kept
+							? {
+									visit: { kept: visit.kept, draw: false },
+									links: { kept: visit.kept, draw: false },
+								}
+							: {}),
 					},
 				}
 			: { ask };
@@ -1840,7 +1868,10 @@ async function withCarriedVisit(
 			);
 		held = Object.entries(treatments)
 			.filter(
-				([, treatment]) => treatment.mode === "control" || (treatment.mode === "visits" && !keeps),
+				([, treatment]) =>
+					treatment.mode === "control" ||
+					(treatment.mode === "visits" && !keeps) ||
+					(treatment.mode === "links" && ask.linksKept === undefined),
 			)
 			.map(([id]) => Number(id));
 		// What the visit kept of the experiments that keep visits, shown them from now on.
@@ -1848,6 +1879,15 @@ async function withCarriedVisit(
 			kept = Object.fromEntries(
 				Object.entries(ask.visitKept).filter(([id]) => treatments[id]?.mode === "visits"),
 			);
+		}
+		// And the routes its links carried, shown them from now on, as the visit's are (§5.62).
+		if (ask.linksKept) {
+			kept = {
+				...kept,
+				...Object.fromEntries(
+					Object.entries(ask.linksKept).filter(([id]) => treatments[id]?.mode === "links"),
+				),
+			};
 		}
 	} catch {
 		// Without the definitions there is nothing held; the flags' own read fails as it would.
@@ -1865,7 +1905,9 @@ async function withCarriedVisit(
 			...ask,
 			hashKey: hash,
 			held,
-			...(visit ? { visit: { kept: visit, draw: false } } : {}),
+			...(visit
+				? { visit: { kept: visit, draw: false }, links: { kept: visit, draw: false } }
+				: {}),
 		},
 		token,
 	};

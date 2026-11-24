@@ -4474,7 +4474,7 @@ const FLAG_TOOLS: readonly Tool[] = [
 	folded({
 		name: "routers",
 		title: "Route each audience to its own variant",
-		description: `A router (§5.62) shows each audience a request names its own variant, before any experiment: routes in order, the first whose \`$request.*\` conditions hold deciding (the ad's \`plv_*\` suffix gives \`ad_group\`, \`campaign\`, \`asset_group\`, \`ad\`, \`ad_set\`; also UTM tags, referrer, country, device), against a holdout (20% where a route names an ad, else 10%) shown the control. \`create\` a draft (a \`slot\`'s routes pick its live variants); \`update\` its routes (every one, in order) or targets; \`simulate\` a landing request. It is an experiment: launch, pause, widen and end it with \`update_experiment\`; its lift is \`saved_experiment_results\` \`view: "routes"\`. ${POLICY_BRIEF}`,
+		description: `A router (§5.62) shows each audience a request names its own variant, before any experiment: routes in order, the first whose \`$request.*\` conditions hold deciding (the ad's \`plv_*\` suffix gives \`ad_group\`, \`campaign\`, \`asset_group\`, \`ad\`, \`ad_set\`; also UTM tags, referrer, country, device), against a holdout (20% where a route names an ad, else 10%) shown the control; \`cookieless: "links"\` carries a visitor not yet asked for consent their route in the site's links (\`plv_rt\`). \`create\` a draft (a \`slot\`'s routes pick its live variants); \`update\` its routes (every one, in order) or targets; \`simulate\` a landing request. It is an experiment: launch, pause, widen and end it with \`update_experiment\`; its lift is \`saved_experiment_results\` \`view: "routes"\`. ${POLICY_BRIEF}`,
 		scopes: ["experiment:write"],
 		feature: ["flags", "agent_writes"],
 		writes: true,

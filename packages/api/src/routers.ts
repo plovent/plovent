@@ -46,6 +46,7 @@ import {
 	type StoredExperiment,
 	simulateRouter,
 	targetsOf,
+	carriesLinks,
 	cookielessOf,
 } from "@plovent/flags";
 import * as v from "valibot";
@@ -100,6 +101,20 @@ const RouteSent = describe(
 
 const Metrics = v.optional(v.nullable(v.array(v.record(v.string(), v.unknown()))));
 
+/**
+ * A router's `cookieless` (§5.62, §5.46): `control`, the default, shows a
+ * cookieless visitor not yet answered its control; `links` draws their route
+ * at random and carries it in the site's own links' `plv_rt`, nothing kept
+ * on the device. Anything else is refused, saying why.
+ */
+const RouterCookieless = describe(
+	v.picklist(
+		["control", "links"],
+		"a router shows cookieless visitors its control (`control`), or carries their route in the site's own links (`links`): `visit_days` is retired, as it split them by a hash of their address and browser, which needs consent where it is asked, and a router keeps no visit (§5.46, §5.62)",
+	),
+	"How it treats a visitor counted cookieless before they answer: `control`, the default, shows them its control; `links` draws their route at random and carries it to the site's later pages in the site's own links' `plv_rt` query parameter, nothing kept on their device, and counts them as `visits` is counted",
+);
+
 export const RouterRequest = v.strictObject({
 	name: describe(v.pipe(v.string(), v.minLength(1), v.maxLength(400)), "The router's name"),
 	description: v.optional(v.nullable(v.string())),
@@ -137,12 +152,7 @@ export const RouterRequest = v.strictObject({
 			"The share of each route's audience it enrols; an agent's starts at the ladder's first rung",
 		),
 	),
-	cookieless: v.optional(
-		v.picklist(
-			["control"],
-			"a router shows cookieless visitors its control: `visit_days` is retired, as it split them by a hash of their address and browser, which needs consent where it is asked (§5.46)",
-		),
-	),
+	cookieless: v.optional(RouterCookieless),
 	metrics: Metrics,
 	metrics_secondary: Metrics,
 	launch: v.optional(describe(v.boolean(), "Launched as made, held to the agent policy")),
@@ -155,6 +165,7 @@ export const RouterChange = v.strictObject({
 		describe(v.array(RouteSent), "Every route, in order: a route keeps its rule by its key"),
 	),
 	targets: v.optional(v.nullable(v.array(v.string()))),
+	cookieless: v.optional(RouterCookieless),
 	metrics: Metrics,
 	metrics_secondary: Metrics,
 	version: v.optional(describe(v.number(), "The version read: another is a conflict")),
@@ -285,7 +296,7 @@ export function routerJson(read: ExperimentRead): Json {
 				? null
 				: { id: e.holdout_id, percentage: null },
 		rollout_percentage: first?.rollout_percentage ?? null,
-		cookieless: cookielessOf(e),
+		cookieless: carriesLinks(e) ? "links" : cookielessOf(e),
 		routes: flag
 			? routesOf(flag.filters).map((route) => ({
 					key: route.key,
@@ -429,6 +440,7 @@ export async function updateRouter(a: ExperimentsAsked): Promise<Response> {
 			? { route_values: await routeValues(a, slot, body.routes) }
 			: {}),
 		...(body.targets === undefined ? {} : { targets: body.targets ?? [] }),
+		...(body.cookieless === undefined ? {} : { cookieless: body.cookieless }),
 		...(body.metrics === undefined ? {} : { metrics: body.metrics }),
 		...(body.metrics_secondary === undefined ? {} : { metrics_secondary: body.metrics_secondary }),
 		...(body.version === undefined ? {} : { version: body.version }),

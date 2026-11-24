@@ -795,6 +795,135 @@ describe("cookieless visitors in an experiment that keeps visits", () => {
 	});
 });
 
+/** A router's flag: experiment 40, its route `brand` (ad group 111) showing `brand_hero`, 10% held out. */
+const routerFlag = stored(9, "router-hero", {
+	version: 2,
+	return_type: "string",
+	default_value: null,
+	rules: [
+		{
+			id: ruleId(9),
+			rule_type: "experiment",
+			targeting: {
+				properties: [
+					{ type: "person", key: "$request.ad_group", operator: "exact", value: ["111"] },
+				],
+			},
+			experiment_id: 40,
+			paused: false,
+			rollout_percentage: 100,
+			on_rollout_miss: "return_default",
+			assignment_algorithm: "sha1_60_v1",
+			seed: "route-brand",
+			metadata: { router: true, route: "brand" },
+			holdout: { id: 4, exclusion_percentage: 10, seed: "router-holdout" },
+			variants: [
+				{ key: "control", weight: 0, value: "standard" },
+				{ key: "brand_hero", weight: 100, value: "brand" },
+			],
+		},
+	],
+} as Config);
+
+/** An edge whose router 40 runs, carrying its routes in links unless `mode` says otherwise. */
+function routerEdge(project: string, country: string, mode: "links" | "control" = "links") {
+	const port: FlagsPort = {
+		definitions: async (now): Promise<Definitions> => ({
+			flags: [routerFlag],
+			cohorts: [],
+			tallies: [],
+			tallyZone: "UTC",
+			surveys: [],
+			surveysOptIn: false,
+			groupTypes: {},
+			cookielessExperiments: { "40": { mode, control: "control" } },
+			revision: 1,
+			read_at: now,
+		}),
+		person: async () => null,
+		timezone: "UTC",
+		geoip: country === "" ? {} : { $geoip_country_code: country },
+	};
+	return (request: Request) =>
+		handleRequest(request, {
+			deps: { tenants: new StaticTenantResolver(TOKEN, project) } as unknown as IngestDeps,
+			flags: () => port,
+			cookieless: {
+				store: objectCookielessStore(env.COOKIELESS),
+				mode: async () => 2,
+				timezone: () => "UTC",
+			},
+		});
+}
+
+const LANDED = { url: `${SITE}/landing?plv_ag=111` };
+const LATER = { url: `${SITE}/pricing` };
+
+describe("cookieless visitors and a router carrying its routes in links", () => {
+	it("are routed on landing in any country, answered what to carry, and shown it on a later page", async () => {
+		for (const country of ["DE", "GB", "IT", ""]) {
+			const call = routerEdge(`links-${++projects}`, country);
+			const carried = new Set<string>();
+			for (const ip of addresses) {
+				const landed = await v3(await call(flagsV3({ links: {}, page: LANDED }, ip)));
+				expect(landed.flags["router-hero"]?.reason.code).toBe("router");
+				const links = (landed as V3 & { links?: Record<string, string> }).links;
+				const shown = landed.flags["router-hero"]?.metadata.variant_key;
+				expect(links).toEqual({ "40": shown === "control" ? "brand.~h" : "brand.brand_hero" });
+				carried.add(links?.["40"] ?? "");
+				// A later page names no ad: the route its links carry decides it.
+				const later = await v3(await call(flagsV3({ links, page: LATER }, ip)));
+				expect(later.flags["router-hero"]?.metadata.variant_key).toBe(shown);
+				expect(later.flags["router-hero"]?.reason.code).toBe("router");
+			}
+			expect(carried.has("brand.brand_hero")).toBe(true);
+		}
+	});
+
+	it("are held in its control by a client that carries none, and by a router keeping no links", async () => {
+		const none = routerEdge(`links-${++projects}`, "GB");
+		const held = await v3(await none(flagsV3({ page: LANDED }, addresses[0] as string)));
+		expect(held.flags["router-hero"]?.reason.code).toBe("cookieless_control");
+		expect((held as V3 & { links?: unknown }).links).toBeUndefined();
+		const control = routerEdge(`links-${++projects}`, "GB", "control");
+		const kept = await v3(
+			await control(flagsV3({ links: { "40": "brand.brand_hero" }, page: LATER }, "198.51.100.9")),
+		);
+		expect(kept.flags["router-hero"]?.reason.code).not.toBe("router");
+	});
+
+	it("keep the carried route after a yes, sealed with the visit, wherever they ask from", async () => {
+		const project = `links-carry-${++projects}`;
+		const call = routerEdge(project, "DE");
+		const yes = await v3(
+			await call(
+				flagsV3(
+					{
+						distinct_id: "anon-links",
+						cookieless_carry: true,
+						links: { "40": "brand.brand_hero" },
+						page: LATER,
+					},
+					addresses[2] as string,
+				),
+			),
+		);
+		expect(yes.flags["router-hero"]?.metadata.variant_key).toBe("brand_hero");
+		const after = await v3(
+			await routerEdge(
+				project,
+				"US",
+			)(
+				flagsV3(
+					{ distinct_id: "anon-links", cookieless_carry: yes.cookielessCarry, page: LATER },
+					addresses[2] as string,
+				),
+			),
+		);
+		expect(after.flags["router-hero"]?.metadata.variant_key).toBe("brand_hero");
+	});
+});
+
 describe("a cookieless visit carried over at a yes", () => {
 	it("keeps the bucket the count cookie's id gave, where it counted the visit", async () => {
 		const call = experimentEdge("visit_days", undefined, { country: "GB" });

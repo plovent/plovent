@@ -169,6 +169,7 @@ import {
 	countingOf,
 	isBotRequest,
 	isEditToken,
+	linksOfParam,
 	type LocalFeed,
 	localFlags,
 	pageFactsOf,
@@ -182,6 +183,7 @@ import {
 	readLocalFeed,
 	requestPropertiesOf,
 	requiredFor,
+	ROUTE_LINKS_PARAM,
 	shownExperiments,
 	SITE_SIGNATURE_HEADER,
 	siteSignature,
@@ -2688,6 +2690,12 @@ interface CookielessVisit {
 	 * `visits`): what its cookie said it kept, and the rest drawn.
 	 */
 	readonly visit?: { readonly kept: VisitKept; readonly draw: true } | undefined;
+	/**
+	 * The routes their page address carries in `plv_rt` (API.md §5.62, a
+	 * router's `cookieless: "links"`), and the rest drawn: what a router
+	 * carrying its routes so shows them, and their browser then carries on.
+	 */
+	readonly links?: { readonly kept: VisitKept; readonly draw: true } | undefined;
 }
 
 /** What a page is written with: its snapshot, and the experiments it shows a variant of. */
@@ -2738,6 +2746,7 @@ async function snapshotFor(
 				cookieless: true,
 				held: cookieless.held,
 				...(cookieless.visit ? { visit: cookieless.visit } : {}),
+				...(cookieless.links ? { links: cookieless.links } : {}),
 			},
 			{
 				request,
@@ -3929,11 +3938,14 @@ export async function handle(
 						decided.country,
 						readVisitCookie(request.headers.get("cookie"), options.projectToken),
 					);
+					// The routes their page address carries, which the rest of their visit's links carry.
+					const links = linksOfParam(new URL(request.url).searchParams.get(ROUTE_LINKS_PARAM));
 					cookieless = {
 						id,
 						held: strictlyHeld(local.feed, decided.country, count?.id),
 						...(visit ? { visit } : {}),
 						...(count ? { count } : {}),
+						links: { kept: links ?? {}, draw: true },
 					};
 					planned = local;
 				}

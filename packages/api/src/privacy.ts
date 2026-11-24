@@ -111,6 +111,12 @@ export interface PrivacyInput {
 	 * recipient, with what it is sent and when; none where left out.
 	 */
 	advertising?: string[];
+	/**
+	 * Whether a running router carries a cookieless visitor's route in the
+	 * site's own links' `plv_rt` (§5.62, `cookieless: "links"`), which the
+	 * notice then says; none where absent.
+	 */
+	routeLinks?: boolean;
 }
 
 export interface PrivacySection {
@@ -186,6 +192,17 @@ export interface PrivacyNotice {
 			lasts: "the browser session";
 			domain: "the page's host";
 			set: "before an answer; deleted at a no, and at a yes";
+		} | null;
+		/**
+		 * The page address's parameter a running router carries a visit's
+		 * route in before an answer (§5.62, `cookieless: "links"`); null where
+		 * none does. Nothing of it is stored on the device.
+		 */
+		route_parameter: {
+			name: "plv_rt";
+			holds: "each running router's id, the ad's route and the version shown, nothing else";
+			lives: "the page address alone, on the site's own links";
+			set: "before an answer, while a router runs; dropped at an answer";
 		} | null;
 		consent_cookie: {
 			name: string;
@@ -333,6 +350,9 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 				: settings.consent_required_unknown_country;
 	const strictCountries = settings.consent_strict_countries ?? [...STRICT_COUNTRIES];
 	const strictCounting = settings.consent_strict_counting;
+	// A router carrying a visit's route in the site's own links before a yes (§5.62): only where
+	// someone is asked, and visits are counted without cookies.
+	const routeLinks = input.routeLinks === true && mode !== 0 && requiredIn !== "nowhere";
 	// Where a test keeps a visit's variant before a yes (§5.46, `visits`): never a strict country,
 	// and only where visits are counted without cookies and someone is asked.
 	const visitCookie = `plovent_visit_${input.project.token.replace(/\+/g, "PL").replace(/\//g, "SL").replace(/=/g, "EQ")}`;
@@ -488,6 +508,11 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 			...(cookieCountries.length > 0
 				? [
 						`In ${listed(cookieCountries)}, one more cookie is kept before you answer, as the law there allows for the site's own statistics: **\`${countCookie}\`**, which holds a random id and nothing else, so that the pages you view in one visit are counted as one visitor's. It holds nothing about you, your connection or your browser, is never shared with anyone, is read only to count visits in total, and is deleted when you close your browser. Declining, now or at any time from the site's privacy choices, deletes it, as does agreeing, after which the site's own cookie, above, takes its place.`,
+					]
+				: []),
+			...(routeLinks
+				? [
+						"While the site shows visitors from an ad the version of its pages made for that ad, and you have not answered, which ad brought you is carried from page to page in the address of the site's own links, as **`plv_rt`**: it holds only which version you were shown and the part of the ad campaign it was made for, nothing about you, your connection or your browser, and nothing of it is stored on your device. It goes only to the site's own pages, is left out of what the site's analytics keep of the page's address, and is no longer added once you answer.",
 					]
 				: []),
 			...(visitCountries.length > 0
@@ -737,6 +762,14 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 							set: "before an answer, while a test runs; deleted at a no",
 						}
 					: null,
+			route_parameter: routeLinks
+				? {
+						name: "plv_rt",
+						holds: "each running router's id, the ad's route and the version shown, nothing else",
+						lives: "the page address alone, on the site's own links",
+						set: "before an answer, while a router runs; dropped at an answer",
+					}
+				: null,
 			count_cookie:
 				cookieCountries.length > 0
 					? {

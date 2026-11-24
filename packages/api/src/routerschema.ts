@@ -42,7 +42,10 @@ export const Router = describe(
 		targets: describe(v.array(v.string()), "Where a request tagged by an ad is expected to land"),
 		holdout: v.nullable(v.object({ id: v.number(), percentage: v.nullable(v.number()) })),
 		rollout_percentage: v.nullable(v.number()),
-		cookieless: v.picklist(["control"]),
+		cookieless: describe(
+			v.picklist(["control", "links"]),
+			"How it treats a visitor counted cookieless before they answer: its control, or their route carried in the site's own links (§5.62)",
+		),
 		routes: describe(v.array(RouteShown), "In order: the first whose conditions hold decides"),
 		metrics: v.array(Json),
 		start_date: v.nullable(v.string()),

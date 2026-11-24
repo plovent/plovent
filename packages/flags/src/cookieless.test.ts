@@ -5,7 +5,12 @@
 
 import { describe, expect, it } from "vitest";
 import { evaluateFlags } from "./evaluate.ts";
-import { cookielessOf, cookielessTreatments, type StoredExperiment } from "./experiments.ts";
+import {
+	carriesLinks,
+	cookielessOf,
+	cookielessTreatments,
+	type StoredExperiment,
+} from "./experiments.ts";
 import type { StoredFlag } from "./store.ts";
 import type {
 	CookielessTreatmentOf,
@@ -245,6 +250,15 @@ describe("the running experiments' treatments", () => {
 		expect(cookielessOf({ cookieless: "visit_days", type: "router" })).toBe("control");
 		expect(cookielessOf({ cookieless: "visits", type: "router" })).toBe("control");
 		expect(cookielessOf({})).toBe("control");
+	});
+
+	it("runs a router saved with `links` as `links`, and `links` on anything else as `control`", () => {
+		expect(
+			cookielessTreatments([experiment({ type: "router", cookieless: "links" })], [storedFlag()]),
+		).toEqual({ "7": { mode: "links", control: "control" } });
+		expect(carriesLinks({ type: "router", cookieless: "links" })).toBe(true);
+		expect(carriesLinks({ type: "product", cookieless: "links" })).toBe(false);
+		expect(cookielessOf({ type: "product", cookieless: "links" })).toBe("control");
 	});
 
 	it("leaves out a draft, an ended one, a deleted one, another service's and a group's", () => {

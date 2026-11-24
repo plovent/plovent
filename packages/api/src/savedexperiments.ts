@@ -61,6 +61,7 @@ import {
 	type StoredPoint,
 	type StoredSavedMetric,
 	variantsOf,
+	carriesLinks,
 	cookielessOf,
 } from "@plovent/flags";
 import {
@@ -714,7 +715,7 @@ export function experimentJson(read: ExperimentRead, zone: string, full = true):
 		exposure: e.exposure,
 		activation: e.activation,
 		multiple_variants: e.multiple_variants,
-		cookieless: cookielessOf(e),
+		cookieless: carriesLinks(e) ? "links" : cookielessOf(e),
 		filter_test_accounts: e.filter_test_accounts,
 		stats: e.stats,
 		baseline: e.baseline,

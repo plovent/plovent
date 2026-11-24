@@ -52,7 +52,10 @@ export {
 	groupKeyOf,
 	groupOf,
 	groupReads,
+	type LinkTurn,
+	linkTokenOf,
 	needsStoredPerson,
+	readLinkToken,
 	type RuleContext,
 	type Selection,
 	SURVEY_TARGETING_PREFIX,
@@ -193,8 +196,12 @@ export {
 	type FlagsAsk,
 	type FlagsPort,
 	FlagsRequestError,
+	linksOfParam,
+	linksParamOf,
 	readFlagsRequest,
+	readLinksKept,
 	readVisitKept,
+	ROUTE_LINKS_PARAM,
 } from "./serve.ts";
 export type { ActionFields, ActionMatching, ActionStepFields, StoredAction } from "./actions.ts";
 export {
@@ -320,7 +327,9 @@ export {
 	type VariantShare,
 	variantsOf,
 	COOKIELESS_TREATMENTS,
+	carriesLinks,
 	cookielessOf,
+	isRunning,
 	type CookielessTreatment,
 	banditSchedules,
 	cookielessTreatments,

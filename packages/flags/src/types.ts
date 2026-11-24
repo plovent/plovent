@@ -546,6 +546,16 @@ export interface Subject {
 	 * keeping visits holds in its control while cookieless.
 	 */
 	visit?: SubjectVisit;
+	/**
+	 * The routes a cookieless visit carries in the site's own links (API.md
+	 * §5.62, a router's `cookieless: "links"`): by each router's id, the
+	 * route that decided it and what it showed (`route.token`, a token as a
+	 * visit keeps one), from the page address's `plv_rt`. Drawn, and the
+	 * draw carried, for a cookieless visitor whose client carries them; a
+	 * person carried from such a visit keeps what it carried. Absent for
+	 * anyone else, whom such a router holds in its control while cookieless.
+	 */
+	links?: SubjectVisit;
 }
 
 /**
@@ -576,9 +586,12 @@ export interface CookielessTreatmentOf {
 	/**
 	 * `control`: given its control, uncounted; `visit_days`: split by their
 	 * daily hash; `visits`: drawn at random and kept for the visit where the
-	 * project keeps visits (`consent_visit_countries`), else its control.
+	 * project keeps visits (`consent_visit_countries`), else its control;
+	 * `links`, a router's: drawn at random and carried in the site's own
+	 * links (`Subject.links`) where the visitor's client carries them, else
+	 * its control.
 	 */
-	mode: "control" | "visit_days" | "visits";
+	mode: "control" | "visit_days" | "visits" | "links";
 	/** The variant key its control is. */
 	control: string;
 	/**

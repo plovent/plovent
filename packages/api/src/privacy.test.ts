@@ -725,3 +725,38 @@ describe("how a visit is counted before an answer, by country (§5.46, `counting
 		}
 	});
 });
+
+describe("a router's routes carried in the site's own links (§5.62, `cookieless: \"links\"`)", () => {
+	const write = (routeLinks: boolean, settings: Record<string, unknown> = {}) =>
+		privacyNotice({
+			project: { id: "shop", name: "Shop", token: "phc_shop" },
+			settings: settingsOf(settings),
+			facts: EVERYTHING,
+			offered: { errors: false, surveys: false },
+			destinations: [],
+			routeLinks,
+		});
+	const section = (notice: PrivacyNotice, id: string) =>
+		notice.sections.find((one) => one.id === id)?.paragraphs.join("\n") ?? "";
+
+	it("names the parameter, what it holds, and that it lives in the page address alone, where a router carries it", () => {
+		const notice = write(true);
+		expect(notice.facts.route_parameter).toEqual({
+			name: "plv_rt",
+			holds: "each running router's id, the ad's route and the version shown, nothing else",
+			lives: "the page address alone, on the site's own links",
+			set: "before an answer, while a router runs; dropped at an answer",
+		});
+		const cookie = section(notice, "cookie");
+		expect(cookie).toContain("**`plv_rt`**");
+		expect(cookie).toContain("nothing of it is stored on your device");
+		expect(cookie).toContain("is no longer added once you answer");
+	});
+
+	it("says nothing of it where no router carries it, or no one is asked", () => {
+		for (const notice of [write(false), write(true, { consent_required: false })]) {
+			expect(notice.facts.route_parameter).toBeNull();
+			expect(section(notice, "cookie")).not.toContain("plv_rt");
+		}
+	});
+});

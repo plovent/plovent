@@ -51,6 +51,8 @@ import {
 	runtimeOf,
 } from "@plovent/flags/portable";
 
+export { linksOfParam, ROUTE_LINKS_PARAM } from "@plovent/flags/portable";
+
 export type { ConsentRule, CountingMode, LocalFeed, RequestPlace };
 export {
 	CLICK_ID_KINDS,
@@ -176,14 +178,18 @@ const COOKIELESS_SENTINEL = "$posthog_cookieless";
 export function strictlyHeld(feed: LocalFeed, country: string | null, countId?: string): number[] {
 	const given = readEdgeCookieless((feed as { cookieless?: unknown }).cookieless);
 	if (!given) return [];
+	const treatments = feed.cookielessExperiments as Record<string, { mode?: unknown }>;
+	// A router carrying its routes in links is never held: it draws at random, keeping nothing (§5.62).
 	if (country !== null && given.strict.includes(country)) {
-		return Object.keys(feed.cookielessExperiments).map(Number);
+		return Object.entries(treatments)
+			.filter(([, treatment]) => treatment.mode !== "links")
+			.map(([id]) => Number(id));
 	}
 	const { counting } = countingOf(feed, country);
 	if (counting !== "pages" && counting !== "none" && !(counting === "cookie" && !countId))
 		return [];
-	return Object.entries(feed.cookielessExperiments as Record<string, { mode?: unknown }>)
-		.filter(([, treatment]) => treatment.mode !== "visits")
+	return Object.entries(treatments)
+		.filter(([, treatment]) => treatment.mode !== "visits" && treatment.mode !== "links")
 		.map(([id]) => Number(id));
 }
 
@@ -239,6 +245,8 @@ export interface LocalFlags {
 		readonly errorsWhileComputingFlags: boolean;
 		readonly requestId: string;
 		readonly evaluatedAt: number;
+		/** The routes a cookieless visit's links carry, by router id, `route.token` (API.md §5.62). */
+		readonly links?: Readonly<Record<string, string>>;
 	};
 	readonly unavailable: number;
 	/**
@@ -395,6 +403,10 @@ export async function localFlags(
 		readonly visit?:
 			| { readonly kept: Readonly<Record<string, string>>; readonly draw: true }
 			| undefined;
+		/** The routes a cookieless visit's page address carries (`plv_rt`), drawn where it carries none (API.md §5.62). */
+		readonly links?:
+			| { readonly kept: Readonly<Record<string, string>>; readonly draw: true }
+			| undefined;
 		/** Whether they were here before this page: their identity was known; undefined where it is not known. */
 		readonly returning?: boolean | undefined;
 	},
@@ -448,6 +460,13 @@ export async function localFlags(
 				: carried?.kept
 					? { visit: { kept: carried.kept, draw: false } }
 					: {}),
+			// The routes its links carry: a cookieless visitor's, drawn where they carry none; a
+			// carried one's, as sealed with the visit.
+			...(visitor.links
+				? { links: visitor.links }
+				: carried?.kept
+					? { links: { kept: carried.kept, draw: false } }
+					: {}),
 			...(visitor.bot ? { bot: true } : {}),
 			...(input.request
 				? {
@@ -483,6 +502,8 @@ export async function localFlags(
 			errorsWhileComputingFlags: answer.errors,
 			requestId: crypto.randomUUID(),
 			evaluatedAt: input.now,
+			// What the page's links carry, as `/flags` answers it, for the browser to carry (§5.62).
+			...(answer.links ? { links: answer.links } : {}),
 		},
 		unavailable: answer.unavailable.size,
 		variants,

@@ -36,6 +36,7 @@ import {
 	groupKeyOf,
 	groupReads,
 	needsStoredPerson,
+	readLinkToken,
 } from "./evaluate.ts";
 import { mergePersonProperties } from "./person.ts";
 import { isRequestKey, type PageFacts, readPage, requestPropertiesFor } from "./request.ts";
@@ -100,6 +101,16 @@ export interface FlagsAsk {
 	countId?: string;
 	/** The visit kept for this request, as the deployment or the site's server decided it (`Subject.visit`). */
 	visit?: SubjectVisit;
+	/**
+	 * The body's `links`, Plovent's (API.md §5.62, a router's `cookieless:
+	 * "links"`): the routes the visitor's page address carries (`plv_rt`), by
+	 * each router's id, `route.token`; sent, even empty, only by a client
+	 * that carries them, one cookieless before any answer. Read as `links`
+	 * only where the deployment, or the site's server, says so.
+	 */
+	linksKept?: VisitKept;
+	/** The routes carried for this request, as the deployment or the site's server decided them (`Subject.links`). */
+	links?: SubjectVisit;
 	/**
 	 * Asked by a bot, as the deployment read the request, never the body
 	 * (API.md §5.46): every experiment gives it its control.
@@ -178,6 +189,7 @@ export function readFlagsRequest(body: unknown): FlagsAsk {
 				? b.cookieless_carry
 				: undefined;
 	const visitKept = readVisitKept(b.visit);
+	const linksKept = readLinksKept(b.links);
 	const countId =
 		typeof b.count_id === "string" && /^[A-Za-z0-9_-]{16,64}$/u.test(b.count_id)
 			? b.count_id
@@ -198,6 +210,7 @@ export function readFlagsRequest(body: unknown): FlagsAsk {
 		...(Number.isFinite(sentAt) ? { sentAt } : {}),
 		...(carry === undefined ? {} : { cookielessCarry: carry }),
 		...(visitKept === undefined ? {} : { visitKept }),
+		...(linksKept === undefined ? {} : { linksKept }),
 		...(countId === undefined ? {} : { countId }),
 		...(page === undefined ? {} : { page }),
 	};
@@ -223,6 +236,49 @@ export function readVisitKept(value: unknown): VisitKept | undefined {
 		kept[id] = token;
 	}
 	return kept;
+}
+
+/** The most routers a visit's links carry: more are left out. */
+const MOST_CARRIED = 16;
+
+/**
+ * The routes a client's page address carries (API.md §5.62, `cookieless:
+ * "links"`), as its `/flags` body's `links` or the address's `plv_rt` sends
+ * them: each router's id and `route.token`, a route key and a token of at
+ * most 200 characters. Undefined for anything but an object; an entry that
+ * is not one is left out.
+ */
+export function readLinksKept(value: unknown): VisitKept | undefined {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+	const kept: Record<string, string> = {};
+	for (const [id, carried] of Object.entries(value)) {
+		if (Object.keys(kept).length >= MOST_CARRIED) break;
+		if (!/^[1-9]\d{0,14}$/u.test(id)) continue;
+		if (typeof carried !== "string" || carried.length > 300) continue;
+		const read = readLinkToken(carried);
+		if (!read || read.token.length > 200) continue;
+		kept[id] = carried;
+	}
+	return kept;
+}
+
+/** The page address's parameter a router's routes are carried in (API.md §5.62). */
+export const ROUTE_LINKS_PARAM = "plv_rt";
+
+/**
+ * The routes a page address carries in `plv_rt` (API.md §5.62): its value,
+ * form-encoded `id=route.token` pairs; undefined where it has none.
+ */
+export function linksOfParam(value: string | null | undefined): VisitKept | undefined {
+	if (typeof value !== "string" || value === "" || value.length > 2000) return undefined;
+	return readLinksKept(Object.fromEntries(new URLSearchParams(value)));
+}
+
+/** The `plv_rt` value carrying `links`: form-encoded `id=route.token` pairs; empty for none. */
+export function linksParamOf(links: VisitKept): string {
+	return new URLSearchParams(
+		Object.entries(links).slice(0, MOST_CARRIED) as [string, string][],
+	).toString();
 }
 
 /** What answering needs from the deployment, for the project asked about. */
@@ -350,6 +406,7 @@ export async function answerFrom(
 			...(ask.held && ask.held.length > 0 ? { held: ask.held } : {}),
 			...(ask.bot ? { bot: true } : {}),
 			...(ask.visit ? { visit: ask.visit } : {}),
+			...(ask.links ? { links: ask.links } : {}),
 			request,
 		},
 		{
@@ -388,6 +445,7 @@ export async function answerFrom(
 				flags: evaluation.flags,
 				errors: true,
 				...(evaluation.visit ? { visit: evaluation.visit } : {}),
+				...(evaluation.links ? { links: evaluation.links } : {}),
 			};
 }
 

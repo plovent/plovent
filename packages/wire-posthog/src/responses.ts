@@ -153,6 +153,12 @@ export interface FlagsResponseOptions {
 	 * `visits`). PostHog's SDKs ignore it.
 	 */
 	visit?: Readonly<Record<string, string>>;
+	/**
+	 * Plovent's: the routes a visit carries in the site's own links, by each
+	 * router's id, `route.token`, for the client to carry on its links'
+	 * `plv_rt` (API.md §5.62, `cookieless: "links"`). PostHog's SDKs ignore it.
+	 */
+	links?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -234,6 +240,7 @@ export function flagsResponse(request: Request, options: FlagsResponseOptions): 
 		evaluatedAt: options.now,
 		...(options.cookielessCarry ? { cookielessCarry: options.cookielessCarry } : {}),
 		...(options.visit ? { visit: options.visit } : {}),
+		...(options.links ? { links: options.links } : {}),
 		...(options.config ? { ...REMOTE_CONFIG, ...options.config } : {}),
 	};
 	return new Response(JSON.stringify(body), {

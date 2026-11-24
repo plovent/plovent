@@ -127,6 +127,37 @@ export interface RuleContext {
 	 * person is), and where to keep what decided it. Undefined elsewhere.
 	 */
 	visitFor?: (experimentId: number) => VisitTurn | undefined;
+	/**
+	 * The route a cookieless visit carries in the site's own links for a
+	 * router (API.md §5.62, `cookieless: "links"`): what it carried of the
+	 * router, the random identifier the router is drawn by where it carried
+	 * nothing, and where to carry what decided it. Undefined elsewhere.
+	 */
+	linksFor?: (experimentId: number) => LinkTurn | undefined;
+}
+
+/** One router's turn in a visit that carries its routes in links (`RuleContext.linksFor`). */
+export interface LinkTurn {
+	/** The route it carried, and what that route showed: a variant key, `~h` or `~m`. */
+	kept: { route: string; token: string } | undefined;
+	/** A random identifier to draw the router by, where it carried nothing; never anyone's id. */
+	draw: string | undefined;
+	/** Carries the route that decided it, and what it showed. */
+	keep: (route: string, token: string) => void;
+}
+
+/** A router's route as a link carries it: `route.token` (a route key has no `.`). */
+export function linkTokenOf(route: string, token: string): string {
+	return `${route}.${token}`;
+}
+
+/** The route and token a link carries for a router, undefined for anything else. */
+export function readLinkToken(value: string): { route: string; token: string } | undefined {
+	const dot = value.indexOf(".");
+	if (dot <= 0 || dot === value.length - 1) return undefined;
+	const route = value.slice(0, dot);
+	if (!/^[A-Za-z0-9_-]+$/u.test(route)) return undefined;
+	return { route, token: value.slice(dot + 1) };
 }
 
 /** One experiment's turn in a visit that keeps its variants (`RuleContext.visitFor`). */
@@ -197,6 +228,72 @@ function replayVisit(
 		variant_key: variant.key,
 	};
 }
+
+/**
+ * What a router's route carried in a visit's links showed, shown again
+ * (API.md §5.62, `cookieless: "links"`): its holdout's control, counted as
+ * held; outside its rollout (or on to the next route, where it says so); or
+ * the routed variant it showed. Undefined for what the route no longer has,
+ * which is drawn again where the route holds.
+ */
+function replayRoute(
+	rule: Experiment,
+	decided: DecidingRule,
+	context: RuleContext,
+	route: string,
+	token: string,
+	fallback: FlagValue | null,
+): Outcome | "continue" | undefined {
+	if (token === VISIT_MISS) {
+		if (rule.on_rollout_miss === "continue") return "continue";
+		return {
+			reason: "rollout_miss",
+			value: fallback,
+			rule: decided,
+			experiment_id: rule.experiment_id,
+		};
+	}
+	const control = botVariant(rule, context);
+	if (!control) return undefined;
+	if (token === VISIT_HOLDOUT) {
+		return rule.holdout
+			? {
+					reason: "router",
+					value: control.value,
+					rule: decided,
+					experiment_id: rule.experiment_id,
+					variant_key: control.key,
+					route,
+					held: true,
+					holdout_id: rule.holdout.id,
+				}
+			: undefined;
+	}
+	const variant = rule.variants.find(
+		(one) => one.key === token && one.key !== control.key && one.weight > 0,
+	);
+	if (!variant) return undefined;
+	return {
+		reason: "router",
+		value: variant.value,
+		rule: decided,
+		experiment_id: rule.experiment_id,
+		variant_key: variant.key,
+		route,
+		held: false,
+	};
+}
+
+/** What a router's links carry of its outcome: the variant routed, its holdout or its rollout missed. */
+function routeTokenOf(outcome: Outcome): string | undefined {
+	if (outcome.reason === "router") return outcome.held ? VISIT_HOLDOUT : outcome.variant_key;
+	if (outcome.reason === "rollout_miss") return VISIT_MISS;
+	return undefined;
+}
+
+/** A router's route's key, as its rule's metadata names it. */
+const routeKeyOf = (rule: Experiment): string =>
+	typeof rule.metadata?.route === "string" ? rule.metadata.route : "";
 
 /** What a visit keeps of an experiment's outcome: its variant, its holdout or its rollout missed. */
 function visitTokenOf(outcome: Outcome): string | undefined {
@@ -439,6 +536,22 @@ export async function evaluateRules(
 	if (isRouterConfig(config) && urlExpanded(config, context.request ?? {})) {
 		return { reason: "url_expanded", value: fallback };
 	}
+	// A route a cookieless visit carries in the site's own links (§5.62, `cookieless: "links"`):
+	// shown again on the visit's later pages, whose own request no longer names the ad, while the
+	// route is the router's and runs; a bot is decided as anyone it cannot tell apart is.
+	if (isRouterConfig(config) && context.linksFor && !context.bot) {
+		for (const [index, rule] of config.rules.entries()) {
+			if (rule.rule_type !== "experiment" || !isRouterRule(rule) || rule.paused) continue;
+			const link = context.linksFor(rule.experiment_id);
+			const route = routeKeyOf(rule);
+			if (!link?.kept || link.kept.route !== route) continue;
+			const decided: DecidingRule = { id: rule.id, rule_type: rule.rule_type, index };
+			const replayed = replayRoute(rule, decided, context, route, link.kept.token, fallback);
+			if (replayed === undefined || replayed === "continue") break;
+			link.keep(route, link.kept.token);
+			return replayed;
+		}
+	}
 
 	for (const [index, rule] of config.rules.entries()) {
 		const targeted = targets(rule, context);
@@ -459,11 +572,23 @@ export async function evaluateRules(
 		// A router's route holds only those its rollout enrols: one it leaves out, a bot or a
 		// cookieless visitor among them, is never its to show the control, nor its slot's to claim,
 		// so the slot's own experiment decides them as it would with no router (API.md §5.62).
+		// A router carrying its routes in links draws a cookieless visitor at random, never by
+		// anyone's id, and carries what decided it (§5.62, `cookieless: "links"`).
+		const link =
+			rule.rule_type === "experiment" && isRouterRule(rule) && !context.bot
+				? context.linksFor?.(rule.experiment_id)
+				: undefined;
+		const linkDraw = link?.draw === undefined ? undefined : truncated(link.draw);
+		const routeHash =
+			linkDraw === undefined
+				? hashOf
+				: (prefix: string, salt: string) => hash(prefix, linkDraw, salt);
 		if (rule.rule_type === "experiment" && isRouterRule(rule)) {
 			const enrolled =
-				subject !== "" &&
-				(await inRollout(rule.rollout_percentage, () => hashOf(`${rule.seed}.`, "")));
+				(subject !== "" || linkDraw !== undefined) &&
+				(await inRollout(rule.rollout_percentage, () => routeHash(`${rule.seed}.`, "")));
 			if (!enrolled) {
+				link?.keep(routeKeyOf(rule), VISIT_MISS);
 				if (rule.on_rollout_miss === "continue") continue;
 				return {
 					reason: "rollout_miss",
@@ -550,7 +675,13 @@ export async function evaluateRules(
 		// No one to assign: a miss, whatever the percentage.
 		const assignable = subject !== "" || draw !== undefined;
 		if (rule.rule_type === "experiment" && isRouterRule(rule)) {
-			const routed = await routeOf(rule, decided, context, assignable, hashOf);
+			const routed = await routeOf(
+				rule,
+				decided,
+				context,
+				assignable || linkDraw !== undefined,
+				routeHash,
+			);
 			if (routed === "continue") continue;
 			if (routed === "miss") {
 				return {
@@ -560,6 +691,8 @@ export async function evaluateRules(
 					experiment_id: rule.experiment_id,
 				};
 			}
+			const token = link ? routeTokenOf(routed) : undefined;
+			if (link && token !== undefined) link.keep(routeKeyOf(rule), token);
 			return routed;
 		}
 		if (assignable && rule.rule_type === "experiment" && rule.holdout) {
@@ -722,6 +855,13 @@ export interface Evaluation {
 	 * client to keep for the visit (API.md §5.46, `visits`). Absent for anyone else.
 	 */
 	visit?: Record<string, string>;
+	/**
+	 * What a visit that carries its routes in links (`Subject.links`) carries
+	 * of each router that decided it here, by the router's id: `route.token`,
+	 * for its client to carry on the site's own links (API.md §5.62,
+	 * `cookieless: "links"`). Absent for anyone else.
+	 */
+	links?: Record<string, string>;
 }
 
 /** Whether a flag is left out for the caller's runtime (`collect_excluded_by_runtime`). */
@@ -902,6 +1042,7 @@ export async function evaluateFlags(
 	const memberships = new Map<number, boolean | CohortFailure>();
 	const held = new Set(subject.held ?? []);
 	const drawn: Record<string, string> = {};
+	const carried: Record<string, string> = {};
 	// The global holdout draws by the distinct id asked for, never a cookieless visitor's daily id,
 	// which is held for no round (API.md §5.55). A bot is shown every control before it is asked.
 	const holdout = context.globalHoldout;
@@ -937,7 +1078,8 @@ export async function evaluateFlags(
 			const holds =
 				(subject.cookieless === true &&
 					(treatment.mode === "control" ||
-						(treatment.mode === "visits" && subject.visit?.draw !== true))) ||
+						(treatment.mode === "visits" && subject.visit?.draw !== true) ||
+						(treatment.mode === "links" && subject.links?.draw !== true))) ||
 				held.has(experimentId);
 			return holds ? treatment.control : null;
 		},
@@ -959,6 +1101,30 @@ export async function evaluateFlags(
 							draw: visit.draw ? crypto.randomUUID() : undefined,
 							keep: (token: string) => {
 								if (visit.draw) drawn[String(experimentId)] = token;
+							},
+						};
+					},
+				}
+			: {}),
+		...(subject.links
+			? {
+					linksFor: (experimentId: number) => {
+						const links = subject.links;
+						const treatment = context.cookielessExperiments?.[String(experimentId)];
+						if (!links || !treatment) return undefined;
+						// A cookieless visit draws only where the router carries its routes in links; a
+						// carried person keeps what their visit carried while the router runs.
+						if (links.draw && treatment.mode !== "links") return undefined;
+						const raw = Object.hasOwn(links.kept, String(experimentId))
+							? links.kept[String(experimentId)]
+							: undefined;
+						const kept = raw === undefined ? undefined : readLinkToken(raw);
+						if (kept === undefined && !links.draw) return undefined;
+						return {
+							kept,
+							draw: links.draw ? crypto.randomUUID() : undefined,
+							keep: (route: string, token: string) => {
+								if (links.draw) carried[String(experimentId)] = linkTokenOf(route, token);
 							},
 						};
 					},
@@ -1035,7 +1201,7 @@ export async function evaluateFlags(
 			const named = groupOf(flag.filters, context.groupTypes, subject.groups);
 			// Its group is split as it comes: whether a person said yes holds no group out. A bot
 			// is still shown the control: what it is says nothing of whose group it names.
-			const { controlFor: _person, visitFor: _visit, ...forGroups } = ruleContext;
+			const { controlFor: _person, visitFor: _visit, linksFor: _links, ...forGroups } = ruleContext;
 			outcome = named
 				? await evaluateRules(flag.filters, {
 						...forGroups,
@@ -1059,7 +1225,12 @@ export async function evaluateFlags(
 			outcome,
 		});
 	}
-	return { flags, errors, ...(subject.visit?.draw ? { visit: drawn } : {}) };
+	return {
+		flags,
+		errors,
+		...(subject.visit?.draw ? { visit: drawn } : {}),
+		...(subject.links?.draw ? { links: carried } : {}),
+	};
 }
 
 /**

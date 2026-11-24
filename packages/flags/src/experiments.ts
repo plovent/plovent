@@ -83,10 +83,25 @@ export type Conclusion = (typeof CONCLUSIONS)[number];
  * the project keeps visits (`consent_visit_countries`: the UK, France, the
  * Netherlands and Switzerland by default), keeps it in a session cookie
  * holding nothing but the experiment's id and the variant, and counts them as
- * `visit_days` does; elsewhere it gives them its control.
+ * `visit_days` does; elsewhere it gives them its control. `links`, a
+ * router's alone (§5.62), draws a cookieless visitor's route at random and
+ * carries it in the site's own links' `plv_rt`, nothing kept on the device,
+ * wherever their client carries it.
  */
-export const COOKIELESS_TREATMENTS = ["control", "visit_days", "visits"] as const;
+export const COOKIELESS_TREATMENTS = ["control", "visit_days", "visits", "links"] as const;
 export type CookielessTreatment = (typeof COOKIELESS_TREATMENTS)[number];
+
+/**
+ * Whether a router carries a cookieless visitor's route in the site's own
+ * links (§5.62, `cookieless: "links"`): a router saved so; never another
+ * experiment.
+ */
+export function carriesLinks(experiment: {
+	cookieless?: CookielessTreatment | undefined;
+	type?: ExperimentType | undefined;
+}): boolean {
+	return experiment.type === "router" && experiment.cookieless === "links";
+}
 
 /**
  * How an experiment treats cookieless visitors now, whatever it was saved
@@ -101,7 +116,7 @@ export function cookielessOf(experiment: {
 	type?: ExperimentType | undefined;
 }): "control" | "visits" {
 	const saved = experiment.cookieless ?? "control";
-	if (saved === "control" || experiment.type === "router") return "control";
+	if (saved === "control" || saved === "links" || experiment.type === "router") return "control";
 	return "visits";
 }
 
@@ -515,7 +530,7 @@ export function cookielessTreatments(
 		const cut = cutVariantsOf(experiment);
 		// As it runs now (`cookielessOf`): `visit_days` retired, a router keeping no visit.
 		treatments[String(rule.experiment_id)] = {
-			mode: cookielessOf(experiment),
+			mode: carriesLinks(experiment) ? "links" : cookielessOf(experiment),
 			control: baselineKeyOf(
 				experiment.baseline,
 				rule.variants.map((variant) => variant.key),
@@ -2048,7 +2063,7 @@ export function planDuplicate(
 		exposure: source.exposure,
 		activation: source.activation,
 		multiple_variants: source.multiple_variants,
-		cookieless: cookielessOf(source),
+		cookieless: carriesLinks(source) ? "links" : cookielessOf(source),
 		filter_test_accounts: source.filter_test_accounts,
 		stats: source.stats,
 		baseline: source.baseline,

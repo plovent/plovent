@@ -216,6 +216,7 @@ export async function answerLocally(
 		errors,
 		unavailable,
 		...(evaluation.visit ? { visit: evaluation.visit } : {}),
+		...(evaluation.links ? { links: evaluation.links } : {}),
 	};
 }
 

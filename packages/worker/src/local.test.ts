@@ -739,6 +739,89 @@ describe("a page's flags, decided from the local flags feed", () => {
 		expect(held.variants).toEqual({});
 	});
 
+	it("carries a router's routes in links as /flags does: drawn on landing, shown again from the page address, never held", async () => {
+		const router: StoredFlag = {
+			id: 90,
+			key: "router-hero",
+			name: "",
+			active: true,
+			deleted: false,
+			filters: {
+				version: 2,
+				return_type: "string",
+				default_value: null,
+				rules: [
+					{
+						id: ruleId(90),
+						rule_type: "experiment",
+						targeting: {
+							properties: [
+								{ type: "person", key: "$request.ad_group", operator: "exact", value: ["111"] },
+							],
+						},
+						experiment_id: 40,
+						paused: false,
+						rollout_percentage: 100,
+						on_rollout_miss: "return_default",
+						assignment_algorithm: "sha1_60_v1",
+						seed: "route-brand",
+						metadata: { router: true, route: "brand" },
+						variants: [
+							{ key: "control", weight: 0, value: "standard" },
+							{ key: "brand_hero", weight: 100, value: "brand" },
+						],
+					},
+				],
+			},
+		} as unknown as StoredFlag;
+		const definitions = definitionsOf([router], {
+			"40": { mode: "links", control: "control" },
+		});
+		const plain = feedOf(definitions) as NonNullable<ReturnType<typeof feedOf>>;
+		const feed = { ...plain, cookieless: { mode: 2, salts: {}, strict: ["DE"] } } as typeof plain;
+		// Never held, in a strict country or where no visitor is made of them.
+		expect(strictlyHeld(feed, "DE")).toEqual([]);
+		expect(strictlyHeld(feed, null)).toEqual([]);
+		const landed = await localFlags(
+			feed,
+			{ distinctId: "$posthog_cookieless", cookieless: true, links: { kept: {}, draw: true } },
+			{
+				request: new Request("https://www.shop.example/landing?plv_ag=111"),
+				cf: { country: "DE" },
+				now: NOW,
+			},
+		);
+		expect(landed.response.links).toEqual({ "40": "brand.brand_hero" });
+		expect(landed.variants).toEqual({ "router-hero": "brand_hero" });
+		// A later page, its address carrying the route: shown again, as /flags shows its browser.
+		const later = await localFlags(
+			feed,
+			{
+				distinctId: "$posthog_cookieless",
+				cookieless: true,
+				links: { kept: landed.response.links ?? {}, draw: true },
+			},
+			{
+				request: new Request("https://www.shop.example/pricing?plv_rt=40%3Dbrand.brand_hero"),
+				cf: { country: "DE" },
+				now: NOW,
+			},
+		);
+		expect(later.variants).toEqual({ "router-hero": "brand_hero" });
+		// Without links, held in its control.
+		const held = await localFlags(
+			feed,
+			{ distinctId: "$posthog_cookieless", cookieless: true },
+			{
+				request: new Request("https://www.shop.example/landing?plv_ag=111"),
+				cf: { country: "DE" },
+				now: NOW,
+			},
+		);
+		expect(held.response.links).toBeUndefined();
+		expect(held.variants).toEqual({});
+	});
+
 	it("shows a person carried from a kept visit what it kept", async () => {
 		const definitions = definitionsOf(flagsFor(4), {
 			"107": { mode: "visits", control: "control" },
