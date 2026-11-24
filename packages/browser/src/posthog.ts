@@ -273,6 +273,8 @@ class PostHogBrowserClient implements PostHog {
 	private _requiredFrom: "setting" | "page" | "remote" | undefined;
 	/** What the browser's privacy signal means where consent is required, as the deployment said: unknown until it does. */
 	private _signalRule: "count" | "refuse" | undefined;
+	/** The ad platforms to ask about, as the deployment named them: none until it does. */
+	private _adPartners: readonly string[] = [];
 	private _country: string | null | undefined;
 	private _mode: CaptureMode = "full";
 	private _syncingMode = false;
@@ -363,6 +365,7 @@ class PostHogBrowserClient implements PostHog {
 			dnt: respectDnt,
 		});
 		this._signalRule = remoteConsentOf(options.remoteConfig)?.signal;
+		this._adPartners = remoteConsentOf(options.remoteConfig)?.partners ?? [];
 		if (this._consentSetting === "required" || this._consentSetting === "none") {
 			this._required = this._consentSetting === "required";
 			this._requiredFrom = "setting";
@@ -708,6 +711,12 @@ class PostHogBrowserClient implements PostHog {
 			) {
 				callerProperties["$process_person_profile"] = false;
 			}
+			// The visitor's answer about advertising, once they gave one, which the conversions
+			// destinations read (API.md §5.63): never a yes where they said no to measuring.
+			const advertising = this._state.advertising;
+			if (advertising && !Object.hasOwn(callerProperties, "ad_consent")) {
+				callerProperties["ad_consent"] = advertising === "granted" && this._choiceOf() !== "denied";
+			}
 			const serializedProperties = JSON.stringify(callerProperties);
 			const parsedMessageProperties: unknown = JSON.parse(
 				serializedProperties,
@@ -910,6 +919,11 @@ class PostHogBrowserClient implements PostHog {
 			this.logger.warn(ALWAYS_COOKIELESS);
 			return;
 		}
+		// The answer about advertising first, so that whoever hears of the yes hears it too.
+		const advertising = attempt(() => options?.advertising);
+		if (typeof advertising === "boolean") {
+			this._state.setAdvertising(advertising);
+		}
 		this._optingIn = true;
 		try {
 			// Another tab hears of the yes by the answer's own write: the visitor the yes keeps is
@@ -958,6 +972,10 @@ class PostHogBrowserClient implements PostHog {
 			this.logger.warn(ALWAYS_COOKIELESS);
 			return;
 		}
+		// A no to measuring is a no to advertising too, where Plovent asks about it.
+		if (this._consentSetting !== undefined && this._adPartners.length > 0) {
+			this._state.setAdvertising(false);
+		}
 		if (this._state.optOut()) {
 			this._dispatchConsentChange();
 		}
@@ -979,6 +997,16 @@ class PostHogBrowserClient implements PostHog {
 			return;
 		}
 		this._state.clearConsent();
+		this._dispatchConsentChange();
+		this._syncMode();
+	}
+
+	setAdvertisingConsent(granted: boolean): void {
+		// Only an answer: anything else a page passes changes nothing.
+		if (this._disposed || typeof granted !== "boolean") {
+			return;
+		}
+		this._state.setAdvertising(granted);
 		this._dispatchConsentChange();
 		this._syncMode();
 	}
@@ -1006,6 +1034,8 @@ class PostHogBrowserClient implements PostHog {
 			country: this._country,
 			mode,
 			ask: !this._blocked && choice === "pending" && required === true,
+			advertising: choice === "denied" ? choice : (this._state.advertising ?? "pending"),
+			advertisingPartners: this._adPartners,
 		});
 	}
 
@@ -1201,7 +1231,9 @@ class PostHogBrowserClient implements PostHog {
 			status.required !== last.required ||
 			status.country !== last.country ||
 			status.signal !== last.signal ||
-			status.ask !== last.ask
+			status.ask !== last.ask ||
+			status.advertising !== last.advertising ||
+			status.advertisingPartners.join("\n") !== last.advertisingPartners.join("\n")
 		) {
 			this._lastConsentStatus = status;
 			this._consentStatusPublisher.publish(status);
@@ -1265,8 +1297,10 @@ class PostHogBrowserClient implements PostHog {
 		const remote = remoteConsentOf(config);
 		const rule = this._signalRule;
 		this._signalRule = remote?.signal ?? rule ?? "count";
+		if (remote) this._adPartners = remote.partners;
 		if (this._consentSetting !== "auto") {
 			if (this._signal !== undefined && this._signalRule !== rule) this._syncMode();
+			else this._publishConsentStatus();
 			return;
 		}
 		if (remote) {
@@ -1686,6 +1720,12 @@ class PostHogBrowserClient implements PostHog {
 				return carry
 					? { pending: carry.pending === true, token: carry.token, strict: host._readsNoDevice() }
 					: undefined;
+			},
+			get keepsVisit() {
+				if (host._consentSetting === undefined || host._cookielessMode === "always") return false;
+				if (host._mode !== "cookieless") return false;
+				// Their own no keeps nothing, whatever `cookielessMode: "on_reject"` counts after it.
+				return !(host._choiceOf() === "denied" && host._signal === undefined);
 			},
 			setCookielessCarry: (token: string | undefined) => {
 				host._state.carried(token);

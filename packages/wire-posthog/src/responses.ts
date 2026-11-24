@@ -147,6 +147,12 @@ export interface FlagsResponseOptions {
 	 * SDKs ignore it.
 	 */
 	cookielessCarry?: string;
+	/**
+	 * Plovent's: what the visit keeps of its experiments, for the client to
+	 * keep in its session cookie, by the id each rule carries (API.md §5.46,
+	 * `visits`). PostHog's SDKs ignore it.
+	 */
+	visit?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -227,6 +233,7 @@ export function flagsResponse(request: Request, options: FlagsResponseOptions): 
 		requestId: options.requestId,
 		evaluatedAt: options.now,
 		...(options.cookielessCarry ? { cookielessCarry: options.cookielessCarry } : {}),
+		...(options.visit ? { visit: options.visit } : {}),
 		...(options.config ? { ...REMOTE_CONFIG, ...options.config } : {}),
 	};
 	return new Response(JSON.stringify(body), {
@@ -460,12 +467,17 @@ export interface RemoteConfigOptions {
 	 * Plovent's own, which PostHog's config has no field of: whether the
 	 * visitor must be asked before anything is stored on their device, and
 	 * the country that decided it; and the project's whole rule, by which a
-	 * site's own server decides for any country (API.md §5.46).
+	 * site's own server decides for any country (API.md §5.46). And whether
+	 * the project sends conversions to ad platforms (`advertising`), and
+	 * which, by the names a visitor knows them by (`advertising_partners`):
+	 * where it does, Plovent's consent banner asks about advertising too.
 	 */
 	consent?: {
 		required: boolean;
 		country: string | null;
 		rule?: { required: boolean | string[]; unknown_country: boolean };
+		advertising?: boolean;
+		advertising_partners?: string[];
 	};
 }
 

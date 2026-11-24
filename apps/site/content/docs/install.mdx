@@ -115,6 +115,12 @@ Where it goes on WordPress, Webflow, Shopify, Ghost, Squarespace, Wix, Framer, N
 
 `apiHost` is your deployment's URL with `/posthog`, or `https://<your domain>/_p` where your domain serves capture: through [/start's capture Worker](/docs/start#serving-capture-from-your-domain), or a [proxy of your own](/docs/platforms#a-proxy-of-your-own) on Vercel, Netlify, nginx or another Cloudflare account, which passes each visitor's address and place on with a proxy secret. A plain rewrite, which can't, would make every visitor look like one. Each extension loads its own module from beside the script, so keep the version pinned. jsDelivr is a third party: it sees each visitor's address, and your deployment's privacy notice does not name it. To keep it out, serve the same files, `dist/plovent-*.min.*` from the `@plovent/browser` package, from your own site, and point the tag at them. This path uploads no source maps.
 
+## The consent banner
+
+Where the law asks for consent, `<plovent-consent>` asks one plain question, with Accept and Reject side by side. A footer link or button carrying `data-plovent-consent-open` (the React `PrivacyChoices` button) opens it again, so a visitor can change their answer.
+
+**Advertising.** If your project sends conversions to ad platforms (Google Ads, Meta, Microsoft Advertising or OpenAI), the banner asks a second question, unticked until the visitor ticks it: "Also share my visits with our advertising partners (Google Ads, Meta) to measure our ads." Reject says no to both. Accept with it unticked says yes to measuring your site and no to advertising. Plovent names the platforms from your destinations, keeps the answer in a cookie beside the first (`__ph_opt_in_out_<token>_ads`), and marks every event after with it (`ad_consent`), so a no means nothing of that visitor goes to your ad platforms. Your privacy notice names each platform and what it is sent. To change the wording, set `text.advertising`, where `{partners}` is the list of names.
+
 ## Page views alone
 
 If your site needs page views, visitors and where they came from, and at most a few events of its own, such as a signup or a download, it doesn't need the browser client. Set `capture: "beacon"` in the Vite plugin's or the Astro integration's options:

@@ -8,6 +8,7 @@
  * stored once.
  */
 
+import { AD_PARTNERS } from "@plovent/schema";
 import { beforeEach, describe, expect, it } from "vitest";
 import { consentOf } from "./conversion.ts";
 import { deliver, NEAR_LIMIT_MS } from "./deliver.ts";
@@ -17,6 +18,7 @@ import { metaPlatform, type MetaSettings } from "./meta.ts";
 import { microsoftPlatform, type MicrosoftSettings } from "./microsoft.ts";
 import { type OpenAISettings, openaiPlatform } from "./openai.ts";
 import { sha256Hex } from "./normalize.ts";
+import { CONVERSION_TEMPLATES } from "./templates.ts";
 import {
 	type Call,
 	eventsOf,
@@ -219,6 +221,22 @@ describe("consent, before anything is sent", () => {
 		});
 		expect(event?.adIdentifiers).toEqual({ gclid: "G-it" });
 		expect(event).not.toHaveProperty("userData");
+	});
+
+	it("takes the answer Plovent's own banner asked for, the browser library's `ad_consent`, over the country and the destination's setting", () => {
+		const said = (country: string | undefined, answer: boolean) =>
+			globalsOf({ properties: { $geoip_country_code: country, ad_consent: answer } });
+		for (const mode of ["prompt_countries", "covered_by_prompt"] as const) {
+			// A no to advertising is sent nowhere, wherever they are and whatever the destination says.
+			expect(consentOf(said("DE", false), mode).send).toBe(false);
+			expect(consentOf(said("US", false), mode).send).toBe(false);
+			// A yes is ad user data granted, where consent is asked too.
+			expect(consentOf(said("DE", true), mode)).toEqual({ send: true, adUserData: "granted" });
+		}
+	});
+
+	it("names every ad platform it sends to, for the consent banner's question and the privacy notice", () => {
+		for (const template of CONVERSION_TEMPLATES) expect(AD_PARTNERS[template.id]).toBeTruthy();
 	});
 
 	it("reads a visitor counted cookieless as ingest does: anything truthy", () => {

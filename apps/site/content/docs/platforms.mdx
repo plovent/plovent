@@ -51,7 +51,7 @@ The site builders each have a guide of their own, with flags and experiments in 
 </script>
 ```
 
-Until an answer, a visitor who must be asked is still counted without cookies. Each `optIn()` records an `$opt_in` event, so call it on an answer, not on every page. The sections below say how each platform's banner can be heard, where it can.
+Until an answer, a visitor who must be asked is still counted without cookies. Each `optIn()` records an `$opt_in` event, so call it on an answer, not on every page. If the platform's banner asks about advertising too, pass that answer on with `posthog.setAdvertisingConsent(true)` or `false`, so your ad platforms are sent only what the visitor agreed to. The sections below say how each platform's banner can be heard, where it can.
 
 **Content-Security-Policy.** Where your site sends one, the tag needs:
 

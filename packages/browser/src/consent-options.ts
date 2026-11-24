@@ -25,6 +25,12 @@ export interface ConsentText {
 	signal: string;
 	/** The region's name, for screen readers. */
 	label: string;
+	/**
+	 * The second choice, about advertising, asked only where the site sends
+	 * conversions to ad platforms: `{partners}` is their names, such as
+	 * `Google Ads, Meta`.
+	 */
+	advertising: string;
 }
 
 export const DEFAULT_TEXT: ConsentText = {
@@ -39,6 +45,8 @@ export const DEFAULT_TEXT: ConsentText = {
 	signal:
 		"Your browser asks sites not to track you, so this site counts visits without cookies and stores nothing on your device.",
 	label: "Privacy choices",
+	advertising:
+		"Also share my visits with our advertising partners ({partners}) to measure our ads.",
 };
 
 export type ConsentPosition = "bottom" | "bottom-left" | "bottom-right" | "inline";

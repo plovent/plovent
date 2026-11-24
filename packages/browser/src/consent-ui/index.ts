@@ -5,7 +5,11 @@
  *
  * - It asks one plain question, with Accept and Reject given the same weight:
  *   the same size, the same style, side by side. A short line links the
- *   site's privacy page.
+ *   site's privacy page. Where the site sends conversions to ad platforms
+ *   (`getConsent().advertisingPartners`), a second, separate choice names
+ *   them: a checkbox, unticked until the visitor ticks it, which Accept
+ *   answers with the first (`optIn({ advertising })`). Reject is a no to
+ *   both. Opened again, it shows the answer given, to change.
  * - It is not a modal. It covers a corner of the page and blocks nothing; it
  *   takes no focus when it appears by itself, and is a labelled region that
  *   screen readers announce politely, once it is in the page. It comes first
@@ -42,7 +46,8 @@ export type { ConsentOptions, ConsentPosition, ConsentText };
 export interface ConsentClient {
 	getConsent(): ConsentStatus;
 	onConsent(listener: (status: ConsentStatus) => void): { dispose(): void };
-	optIn(): void;
+	/** A yes; `advertising`, where the banner asked about it, the answer to that too. */
+	optIn(options?: { advertising?: boolean }): void;
 	optOut(): void;
 }
 
@@ -59,6 +64,7 @@ const TEXT_ATTRIBUTES: Record<keyof ConsentText, string> = {
 	denied: "denied-message",
 	signal: "signal-message",
 	label: "label",
+	advertising: "advertising-label",
 };
 
 // The focus ring is the text's colour, which keeps the text's contrast with
@@ -82,10 +88,12 @@ const STYLE = `
 p{margin:0 32px 0 0}
 p+p{margin-top:8px}
 a{color:inherit;text-underline-offset:2px}
+.ads{display:flex;gap:10px;align-items:flex-start;margin-top:12px;cursor:pointer}
+.ads input{flex:none;width:18px;height:18px;margin:2px 0 0;accent-color:var(--_fg);cursor:pointer}
 .actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
 button{font:inherit;font-weight:600;min-height:44px;padding:0 16px;color:var(--_button-fg);background:var(--_button);border:1px solid var(--_border);border-radius:calc(var(--_radius) - 4px);cursor:pointer;transition:background-color 160ms ease-out,transform 160ms ease-out}
 button:active{transform:scale(.97)}
-button:focus-visible,a:focus-visible{outline:2px solid var(--_focus);outline-offset:2px}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--_focus);outline-offset:2px}
 @media (hover:hover) and (pointer:fine){button:hover{background:var(--_button-hover)}}
 .close{position:absolute;top:8px;right:8px;min-height:32px;width:32px;padding:0;color:var(--_fg);background:transparent;border-color:transparent;font-size:1.25rem;line-height:1}
 @media (prefers-reduced-motion:reduce){.banner{animation:none}button{transition:none}button:active{transform:none}}
@@ -234,13 +242,34 @@ export function defineConsentElement(): CustomElementConstructor | undefined {
 			close.className = "close";
 			close.textContent = "×";
 			actions.append(reject, accept);
-			banner.append(close, message, note, actions);
+			// The question about advertising: its own choice, its words its label, before the answers.
+			const ads = document.createElement("label");
+			ads.className = "ads";
+			ads.setAttribute("part", "advertising");
+			const tick = document.createElement("input");
+			tick.type = "checkbox";
+			const adsText = document.createElement("span");
+			ads.append(tick, adsText);
+			banner.append(close, message, note, ads, actions);
 			banner.setAttribute("aria-describedby", "message");
 			banner.addEventListener("keydown", this.#onKey);
 			banner.addEventListener("focusin", this.#onFocusIn);
 			if (style) root.append(style);
 			root.append(said, banner);
-			this.#parts = { banner, message, note, link, actions, reject, accept, close, said };
+			this.#parts = {
+				banner,
+				message,
+				note,
+				link,
+				actions,
+				reject,
+				accept,
+				close,
+				said,
+				ads,
+				tick,
+				adsText,
+			};
 		}
 
 		#button(name: string, onClick: () => void): HTMLButtonElement {
@@ -452,16 +481,24 @@ export function defineConsentElement(): CustomElementConstructor | undefined {
 		#choose(yes: boolean): void {
 			const client = this.#client;
 			if (!client) return;
+			// Asked about advertising, Accept answers it as ticked; Reject is a no to it too.
+			const asked = !(this.#parts.ads as HTMLElement).hidden;
+			const advertising = yes && (this.#parts.tick as HTMLInputElement).checked;
 			try {
-				if (yes) client.optIn();
-				else client.optOut();
+				if (!yes) client.optOut();
+				else if (asked) client.optIn({ advertising });
+				else client.optIn();
 			} catch {
 				// The client's own failure: the banner closes either way.
 			}
 			this.#status = client.getConsent();
 			const choice = yes ? "granted" : "denied";
 			this.dispatchEvent(
-				new CustomEvent("consent", { detail: { choice }, bubbles: true, composed: true }),
+				new CustomEvent("consent", {
+					detail: asked ? { choice, advertising: advertising ? "granted" : "denied" } : { choice },
+					bubbles: true,
+					composed: true,
+				}),
 			);
 			this.close();
 		}
@@ -513,6 +550,15 @@ export function defineConsentElement(): CustomElementConstructor | undefined {
 			}
 			note.hidden = !said && !href;
 			(parts.actions as HTMLElement).hidden = signal;
+			// Where the site has advertising partners: their names, and the answer given, shown as the
+			// banner appears (unticked until a yes), and as the visitor left it while it stays.
+			const partners = signal ? [] : (status.advertisingPartners ?? []);
+			(parts.ads as HTMLElement).hidden = partners.length === 0;
+			(parts.adsText as HTMLElement).textContent = words.advertising.replace(
+				"{partners}",
+				partners.join(", "),
+			);
+			if (appearing) (parts.tick as HTMLInputElement).checked = status.advertising === "granted";
 			(parts.accept as HTMLElement).textContent = words.accept;
 			(parts.reject as HTMLElement).textContent = words.reject;
 			const close = parts.close as HTMLElement;

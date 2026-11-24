@@ -15,6 +15,7 @@ import {
 	type CookielessStore,
 	type ConsentRequired,
 	consentFor,
+	keepsVisit,
 	consentRuleOf,
 	type CookielessPolicy,
 	cookielessDistinctId,
@@ -60,7 +61,12 @@ import {
 	type TenantQuota,
 	type TenantResolver,
 } from "@plovent/ingest";
-import { ARM_SEPARATOR, type IngestionWarning, RECORDINGS_PER_ARM } from "@plovent/schema";
+import {
+	adPartnersOf,
+	ARM_SEPARATOR,
+	type IngestionWarning,
+	RECORDINGS_PER_ARM,
+} from "@plovent/schema";
 import {
 	AI_LIMITS,
 	ANALYTICS_LIMITS,
@@ -1186,6 +1192,11 @@ interface Published {
 	consentRequiredUnknownCountry: boolean;
 	/** The project's `consent_privacy_signal`. */
 	consentPrivacySignal: PrivacySignalRule;
+	/**
+	 * The ad platforms its running conversions destinations send to, by name
+	 * (`adPartnersOf`): where any is, the consent banner asks about advertising.
+	 */
+	adPartners: string[];
 }
 
 const NOTHING_PUBLISHED: Published = {
@@ -1201,6 +1212,7 @@ const NOTHING_PUBLISHED: Published = {
 	consentRequired: null,
 	consentRequiredUnknownCountry: true,
 	consentPrivacySignal: "count",
+	adPartners: [],
 };
 
 async function publishedOf(
@@ -1231,6 +1243,7 @@ async function publishedOf(
 		consentRequired: definitions.consentRequired ?? null,
 		consentRequiredUnknownCountry: definitions.consentRequiredUnknownCountry !== false,
 		consentPrivacySignal: definitions.consentPrivacySignal === "refuse" ? "refuse" : "count",
+		adPartners: adPartnersOf(definitions.destinations ?? []),
 	};
 }
 
@@ -1434,7 +1447,7 @@ async function handleFlags(request: Request, options: EdgeOptions): Promise<Resp
 	// In a country that reads the rule strictly, every running experiment holds them in its
 	// control, as the site's Worker holds their first page, so the two never differ.
 	const resolved = cookieless.cookieless
-		? withHeld(cookieless, await strictlyHeld(port, now))
+		? await withVisit(withHeld(cookieless, await strictlyHeld(port, now)), port, now)
 		: cookieless;
 	// A visitor carried over from a cookieless visit when they said yes, bucketed as it was.
 	const carried = await withCarriedVisit(
@@ -1474,6 +1487,7 @@ async function handleFlags(request: Request, options: EdgeOptions): Promise<Resp
 		flags: asked >= 3 ? v3Records(evaluation.flags) : v2Details(evaluation.flags),
 		errors: evaluation.errors,
 		...(carried.token ? { cookielessCarry: carried.token } : {}),
+		...(evaluation.visit ? { visit: evaluation.visit } : {}),
 		...(wantsConfig
 			? {
 					config: configFor(
@@ -1569,6 +1583,30 @@ async function strictlyHeld(port: FlagsPort, now: number): Promise<number[]> {
 	}
 }
 
+/**
+ * A cookieless visitor's visit, kept (API.md §5.46, `visits`): where their
+ * client keeps one (the body's `visit`, sent only by a client that may) and
+ * the deployment placed them in a country where the project keeps visits
+ * (`consent_visit_countries`, never one it reads strictly), the experiments
+ * that keep visits show them what it kept and draw the rest. Elsewhere those
+ * experiments hold them in their control, and nothing is answered to keep.
+ */
+async function withVisit(ask: FlagsAsk, port: FlagsPort, now: number): Promise<FlagsAsk> {
+	if (ask.visitKept === undefined) return ask;
+	try {
+		const definitions = await port.definitions(now);
+		const keeps = keepsVisit(
+			port.geoip.$geoip_country_code ?? null,
+			definitions.consentVisitCountries,
+			definitions.consentStrictCountries,
+		);
+		return keeps ? { ...ask, visit: { kept: ask.visitKept, draw: true } } : ask;
+	} catch {
+		// Without the definitions nothing is kept; the flags' own read fails as it would.
+		return ask;
+	}
+}
+
 /** `ask` held in the control of the experiments `held` names too. */
 function withHeld(ask: FlagsAsk, held: readonly number[]): FlagsAsk {
 	return held.length === 0 ? ask : { ...ask, held: [...new Set([...(ask.held ?? []), ...held])] };
@@ -1615,7 +1653,16 @@ async function withCarriedVisit(
 	}
 	if (typeof ask.cookielessCarry === "string") {
 		const visit = await openCarry(key, project, ask.cookielessCarry);
-		return visit ? { ask: { ...ask, hashKey: visit.hash, held: visit.held } } : { ask };
+		return visit
+			? {
+					ask: {
+						...ask,
+						hashKey: visit.hash,
+						held: visit.held,
+						...(visit.kept ? { visit: { kept: visit.kept, draw: false } } : {}),
+					},
+				}
+			: { ask };
 	}
 	const day = await withCookielessId(
 		{ ...ask, distinctId: COOKIELESS_SENTINEL },
@@ -1627,18 +1674,49 @@ async function withCarriedVisit(
 	);
 	if ("status" in day || day.distinctId === COOKIELESS_SENTINEL) return { ask };
 	let held: number[] = [];
+	let kept: Record<string, string> = {};
 	try {
-		const treatments = (await port.definitions(now)).cookielessExperiments ?? {};
+		const definitions = await port.definitions(now);
+		const treatments = definitions.cookielessExperiments ?? {};
+		// A visit kept where its client kept one and the project keeps visits there (`withVisit`).
+		const keeps =
+			ask.visitKept !== undefined &&
+			keepsVisit(
+				port.geoip.$geoip_country_code ?? null,
+				definitions.consentVisitCountries,
+				definitions.consentStrictCountries,
+			);
 		held = Object.entries(treatments)
-			.filter(([, treatment]) => treatment.mode === "control")
+			.filter(
+				([, treatment]) => treatment.mode === "control" || (treatment.mode === "visits" && !keeps),
+			)
 			.map(([id]) => Number(id));
+		// What the visit kept of the experiments that keep visits, shown them from now on.
+		if (keeps && ask.visitKept) {
+			kept = Object.fromEntries(
+				Object.entries(ask.visitKept).filter(([id]) => treatments[id]?.mode === "visits"),
+			);
+		}
 	} catch {
 		// Without the definitions there is nothing held; the flags' own read fails as it would.
 	}
 	// Held in every one in a country that reads the rule strictly, as the visit was.
 	held = [...new Set([...held, ...(await strictlyHeld(port, now))])];
-	const token = await sealCarry(key, project, { hash: day.distinctId, held });
-	return { ask: { ...ask, hashKey: day.distinctId, held }, token };
+	const visit = Object.keys(kept).length > 0 ? kept : undefined;
+	const token = await sealCarry(key, project, {
+		hash: day.distinctId,
+		held,
+		...(visit ? { kept: visit } : {}),
+	});
+	return {
+		ask: {
+			...ask,
+			hashKey: day.distinctId,
+			held,
+			...(visit ? { visit: { kept: visit, draw: false } } : {}),
+		},
+		token,
+	};
 }
 
 /**
@@ -1751,7 +1829,9 @@ function shortArms(
  * records and how, its heatmaps and dead clicks, whether it autocaptures,
  * and whether a visitor from `country` is asked for consent (API.md §5.46):
  * the visitor's country, and nothing else of them, so that an answer is the
- * same for everyone in a country.
+ * same for everyone in a country. And whether the project sends conversions
+ * to ad platforms, and which, for the consent banner's question about
+ * advertising: the same for everyone.
  */
 function configFor(
 	tenant: {
@@ -1799,6 +1879,8 @@ function configFor(
 				published.consentRequiredUnknownCountry,
 				published.consentPrivacySignal,
 			),
+			advertising: published.adPartners.length > 0,
+			advertising_partners: published.adPartners,
 		},
 	};
 }

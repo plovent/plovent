@@ -10,7 +10,13 @@ import { MemoryFlagStore, type StoredHogFunctionDoc } from "@plovent/flags";
 import type { Product } from "@plovent/schema";
 import { describe, expect, it } from "vitest";
 import { type ApiEnv, type ApiOptions, handleApi } from "./api.ts";
-import type { PrivacyFacts, PrivacyNotice } from "./privacy.ts";
+import {
+	NO_PRIVACY_FACTS,
+	type PrivacyFacts,
+	type PrivacyNotice,
+	privacyNotice,
+} from "./privacy.ts";
+import { settingsOf } from "./settings.ts";
 import { MemoryTokenStore } from "./tokens.ts";
 
 const ADMIN = "admin-secret-for-tests";
@@ -510,5 +516,87 @@ describe("the privacy notice", () => {
 		).json()) as PrivacyNotice;
 		expect(json.project).toEqual({ id: "blog", name: "Blog <3" });
 		expect(json.facts.cookie.name).toBe("plovent_phc_blog");
+	});
+});
+
+describe("the advertising partners the site measures its ads with", () => {
+	const write = (settings: Record<string, unknown>, advertising?: string[]) =>
+		privacyNotice({
+			project: { id: "shop", name: "Shop", token: "phc_shop" },
+			settings: settingsOf(settings),
+			facts: NO_PRIVACY_FACTS,
+			offered: { errors: false, surveys: false },
+			destinations: ["Google Ads conversions (Data Manager API)", "Meta Conversions API"],
+			...(advertising ? { advertising } : {}),
+		});
+	const section = (notice: PrivacyNotice, id: string) =>
+		notice.sections.find((one) => one.id === id)?.paragraphs.join("\n") ?? "";
+
+	it("names none, and no cookie for them, where the project sends conversions to no ad platform", () => {
+		for (const notice of [write({}), write({}, []), write({}, ["template-webhook"])]) {
+			expect(notice.sections.map(({ id }) => id)).not.toContain("advertising");
+			expect(notice.facts.advertising_partners).toEqual([]);
+			expect(section(notice, "cookie")).toContain("Two first-party cookies");
+			expect(section(notice, "cookie")).not.toContain("_ads");
+		}
+	});
+
+	it("names each platform as a recipient, with what it is sent, and the yes it waits for where consent is asked", () => {
+		const notice = write({}, [
+			"template-google-conversions",
+			"template-meta-conversions",
+			"template-microsoft-conversions",
+			"template-openai-conversions",
+		]);
+		expect(notice.facts.advertising_partners).toEqual([
+			"Google Ads",
+			"Meta",
+			"Microsoft Advertising",
+			"OpenAI",
+		]);
+		const said = section(notice, "advertising");
+		expect(said).toContain(
+			"The site measures its ads with **Google Ads**, **Meta**, **Microsoft Advertising** and **OpenAI**",
+		);
+		expect(said).toContain(
+			"- **Google Ads**: the conversion, its time and value, and the Google ad click it came from; and, where the site has them, your email address and phone number",
+		);
+		expect(said).toContain("- **Meta**: ");
+		expect(said).toContain("hashed first");
+		expect(said).toContain(
+			"you are asked about this apart, unticked until you tick it, and nothing that names you is sent to them before your yes to it",
+		);
+		expect(said).toContain(
+			"Before you answer it, Google Ads and Microsoft Advertising are told only that an ad click led to a conversion, marked as not consented to, and the others nothing.",
+		);
+		expect(said).toContain("A no to it, or declining cookies, sends nothing of yours to them");
+		expect(said).toContain(
+			"Elsewhere, it is sent unless you say no to it in the site's privacy choices.",
+		);
+		// The answer's own cookie, beside the consent cookie.
+		expect(section(notice, "cookie")).toContain("Three first-party cookies");
+		expect(section(notice, "cookie")).toContain(
+			"`__ph_opt_in_out_phc_shop_ads`** holds your answer",
+		);
+		// After who processes the rest, before erasure.
+		const ids = notice.sections.map(({ id }) => id);
+		expect(ids.indexOf("advertising")).toBe(ids.indexOf("processor") + 1);
+	});
+
+	it("says what a platform with no consent field waits for, and what a project asking everywhere or nowhere does", () => {
+		const meta = section(write({}, ["template-meta-conversions"]), "advertising");
+		expect(meta).not.toContain("Before you answer it");
+		expect(meta).toContain("nothing that names you is sent to them before your yes to it");
+		const everywhere = section(
+			write({ consent_required: true }, ["template-google-conversions"]),
+			"advertising",
+		);
+		expect(everywhere).toContain("Before you answer it, Google Ads is told only that");
+		expect(everywhere).not.toContain("Elsewhere");
+		const nowhere = section(
+			write({ consent_required: false }, ["template-meta-conversions"]),
+			"advertising",
+		);
+		expect(nowhere).toContain("You can say no to it in the site's privacy choices");
 	});
 });

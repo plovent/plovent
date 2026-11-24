@@ -281,15 +281,26 @@ export interface PostHog extends BrowserClient, Disposable {
 	/**
 	 * The visitor says yes: they are kept on the device from now on. With
 	 * consent handling (`consent`, `cookielessMode`), an `$opt_in` event
-	 * records it, as posthog-js's `opt_in_capturing` does.
+	 * records it, as posthog-js's `opt_in_capturing` does. `advertising`
+	 * answers the banner's second question with it, as its Accept does.
 	 */
 	optIn(options?: OptInOptions): void;
 	/**
 	 * The visitor says no: nothing more is captured, and with consent handling
 	 * what was kept on the device is forgotten. Only posthog-js's
-	 * `cookielessMode: "on_reject"` goes on counting them, cookieless.
+	 * `cookielessMode: "on_reject"` goes on counting them, cookieless. With
+	 * Plovent's (`consent`), it is a no to advertising too.
 	 */
 	optOut(): void;
+	/**
+	 * Plovent's: the visitor's answer about advertising alone, whether their
+	 * visits may be shared with the site's advertising partners to measure
+	 * its ads (`getConsent().advertising`), as a site's own consent tool
+	 * hears it. Kept beside their answer, in the same place; every event
+	 * after says it (`ad_consent`). It is no yes while they have said no to
+	 * measuring: events say `ad_consent: false` until they say yes to that.
+	 */
+	setAdvertisingConsent(granted: boolean): void;
 	/** Whether the visitor said no, or their browser did for them (`respectDnt`). */
 	hasOptedOut(): boolean;
 	/** Plovent's: the visitor's consent, as the client sees it now. */

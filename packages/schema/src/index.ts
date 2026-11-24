@@ -148,6 +148,10 @@ export {
 export type { Product } from "./products.ts";
 export { ALL_PRODUCTS, offers, parkedOf, PRODUCTS, ProductsError, productsOf } from "./products.ts";
 export {
+	AD_PARTNERS,
+	type AdPartnerFunction,
+	adPartnersOf,
+	adPartnerTemplatesOf,
 	PRIVACY_CONTACT_MAX,
 	PRIVACY_CONTROLLER_MAX,
 	privacyContactKind,

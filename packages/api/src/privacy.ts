@@ -4,8 +4,10 @@
  * fills in: who runs the site, and how to reach them, where it says; what is
  * collected, given the products offered and their settings; the cookies, and
  * when they are set; counting without them before consent; how long each kind
- * of data is kept; who processes it and where; and how erasure works. Plain and short, for a site to publish as it is,
- * as Markdown or HTML, or to render itself from JSON.
+ * of data is kept; who processes it and where; the ad platforms it measures
+ * its ads with, what each is sent, and when; and how erasure works. Plain
+ * and short, for a site to publish as it is, as Markdown or HTML, or to
+ * render itself from JSON.
  */
 
 import {
@@ -13,7 +15,7 @@ import {
 	type CookielessMode,
 	STRICT_COUNTRIES,
 } from "@plovent/cookieless/portable";
-import { privacyContactKind, type RecordingRetention } from "@plovent/schema";
+import { AD_PARTNERS, privacyContactKind, type RecordingRetention } from "@plovent/schema";
 import type { ProjectSettings } from "./settings.ts";
 
 /** What the notice needs of the deployment beyond the API's own, per project. */
@@ -95,6 +97,12 @@ export interface PrivacyInput {
 	offered: { errors: boolean; surveys: boolean };
 	/** The names of the destinations events are sent on to. */
 	destinations: string[];
+	/**
+	 * The templates of the project's running ad conversions destinations
+	 * (`adPartnerTemplatesOf`), each a platform the notice names as a
+	 * recipient, with what it is sent and when; none where left out.
+	 */
+	advertising?: string[];
 }
 
 export interface PrivacySection {
@@ -161,6 +169,12 @@ export interface PrivacyNotice {
 		};
 		processor: { name: "Cloudflare, Inc."; location: string | null };
 		destinations: string[];
+		/**
+		 * The ad platforms the site measures its ads with, by name; where any
+		 * is, visitors are asked about advertising apart, and their answer
+		 * kept in a cookie of its own, `<the consent cookie>_ads`.
+		 */
+		advertising_partners: string[];
 		/** Who runs the site and how to reach them: the project's settings, else the deployment's config. */
 		controller: {
 			name: string | null;
@@ -197,11 +211,55 @@ const MODE_NAMES: Record<Exclude<CookielessMode, 0>, "stateless" | "stateful"> =
 
 /** Countries, as a sentence lists their codes: `BR`, `CA` and `MX`. */
 function listed(codes: readonly string[]): string {
-	const named = codes.map((code) => `\`${code}\``);
-	return named.length <= 1
-		? (named[0] ?? "none")
-		: `${named.slice(0, -1).join(", ")} and ${named.at(-1)}`;
+	return inWords(codes.map((code) => `\`${code}\``));
 }
+
+/** Things, as a sentence lists them: `a`, `b` and `c`. */
+function inWords(things: readonly string[]): string {
+	return things.length <= 1
+		? (things[0] ?? "none")
+		: `${things.slice(0, -1).join(", ")} and ${things.at(-1)}`;
+}
+
+/**
+ * The ad platforms with a consent field, which are sent a conversion before
+ * a yes to advertising where consent is asked, its click id alone, marked
+ * as not consented to (`consentOf` in `@plovent/destinations`).
+ */
+const CLICK_ONLY_BEFORE_YES = new Set([
+	"template-google-conversions",
+	"template-microsoft-conversions",
+]);
+
+/**
+ * What each ad platform is sent of a conversion, by its template, as its
+ * sender builds it (`@plovent/destinations`' conversions): what names the
+ * visitor goes only with their yes to advertising, or where they need not
+ * be asked; without it, Google Ads and Microsoft Advertising are told of the
+ * conversion and its ad click alone, and Meta and OpenAI nothing.
+ */
+const AD_PARTNER_SENT: Readonly<Record<string, { always: string; named: string }>> = {
+	"template-google-conversions": {
+		always: "the conversion, its time and value, and the Google ad click it came from",
+		named:
+			"your email address and phone number, and your name with your postal code and country, each name and contact hashed first",
+	},
+	"template-meta-conversions": {
+		always: "the conversion, its time and value, the page, and Meta's click id and browser cookie",
+		named:
+			"your email address, phone number, name, city, postal code and country, hashed first, an id for you, hashed, where you signed in, and your connection's address and browser",
+	},
+	"template-microsoft-conversions": {
+		always: "the conversion, its time and value, the page, and the Microsoft ad click it came from",
+		named:
+			"your email address and phone number, hashed first, an id for you, hashed, where you signed in, and your connection's address and browser",
+	},
+	"template-openai-conversions": {
+		always: "the conversion, its time and value, the page, and the ChatGPT ad click it came from",
+		named:
+			"your email address, phone number and name, hashed first, your country, an id for you, hashed, where you signed in, and your connection's address and browser",
+	},
+};
 
 /** A contact as the notice's Markdown links it: an address to write to, or a page. */
 function contactLink(contact: string, kind: "email" | "url"): string {
@@ -240,6 +298,9 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 	const strictCounting = settings.consent_strict_counting;
 	const masking = settings.session_recording_masking_config;
 	const recordings = facts.recordings;
+	// The ad platforms the site measures its ads with.
+	const partners = (input.advertising ?? []).filter((template) => AD_PARTNERS[template]);
+	const partnerNames = partners.map((template) => AD_PARTNERS[template] as string);
 
 	// What is collected.
 	const collected: string[] = ["pageviews", "location"];
@@ -341,7 +402,7 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 		id: "cookie",
 		heading: "The cookies",
 		paragraphs: [
-			"Two first-party cookies, each lasting a year, `SameSite=Lax` and `Secure` on HTTPS pages, and shared with the site's subdomains:",
+			`${partners.length > 0 ? "Three" : "Two"} first-party cookies, each lasting a year, \`SameSite=Lax\` and \`Secure\` on HTTPS pages, and shared with the site's subdomains:`,
 			[
 				`- **\`${cookieName}\`** holds a random id for your browser and your current session. ${
 					requiredIn === "nowhere"
@@ -353,6 +414,11 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 						: " If you agree during a visit counted without cookies, it also keeps that visit's daily id, sealed so that only the site's analytics can read it, so that any version of the site you were being shown in a test stays the same."
 				} The site keeps the same in your browser's local storage, and your tab's own ids in its session storage, and removes them if you opt out.`,
 				`- **\`${answerCookie}\`** holds your answer, \`1\` for yes and \`0\` for no, and nothing else. It is set once you answer, so that you are not asked again.`,
+				...(partners.length > 0
+					? [
+							`- **\`${answerCookie}_ads\`** holds your answer about sharing with the site's advertising partners, below, \`1\` or \`0\`, and nothing else, set once you give it.`,
+						]
+					: []),
 			].join("\n"),
 		],
 	};
@@ -438,6 +504,44 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 		],
 	};
 
+	// Told of a conversion before a yes to advertising, where consent is asked: its ad click alone.
+	const clickOnly = partners
+		.filter((template) => CLICK_ONLY_BEFORE_YES.has(template))
+		.map((template) => AD_PARTNERS[template] as string);
+	const advertising: PrivacySection | null =
+		partners.length === 0
+			? null
+			: {
+					id: "advertising",
+					heading: "Advertising partners",
+					paragraphs: [
+						`The site measures its ads with ${inWords(partnerNames.map((name) => `**${name}**`))}: when you do something on the site its ads are meant to lead to, such as buying or signing up, that is sent to them, so that they can tell which ads worked.`,
+						partners
+							.map((template) => {
+								const sent = AD_PARTNER_SENT[template];
+								const name = AD_PARTNERS[template] as string;
+								return sent
+									? `- **${name}**: ${sent.always}; and, where the site has them, ${sent.named}.`
+									: `- **${name}**: the conversion, its time and value.`;
+							})
+							.join("\n"),
+						requiredIn === "nowhere"
+							? "You can say no to it in the site's privacy choices, apart from analytics: from then on, nothing of yours is sent to them."
+							: [
+									"Where you are asked for consent, you are asked about this apart, unticked until you tick it, and nothing that names you is sent to them before your yes to it.",
+									clickOnly.length > 0
+										? `Before you answer it, ${inWords(clickOnly)} ${clickOnly.length > 1 ? "are" : "is"} told only that an ad click led to a conversion, marked as not consented to${clickOnly.length < partners.length ? ", and the others nothing" : ""}.`
+										: null,
+									"A no to it, or declining cookies, sends nothing of yours to them, and visits counted without cookies are never sent.",
+									requiredIn === "everywhere"
+										? null
+										: "Elsewhere, it is sent unless you say no to it in the site's privacy choices.",
+								]
+									.filter((sentence): sentence is string => sentence !== null)
+									.join(" "),
+					],
+				};
+
 	const owner: PrivacySection | null =
 		controller || reach
 			? {
@@ -507,6 +611,7 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 		...(cookieless ? [cookieless] : []),
 		{ id: "retention", heading: "How long it is kept", paragraphs: [kept.join("\n")] },
 		processor,
+		...(advertising ? [advertising] : []),
 		erasure,
 	];
 
@@ -558,6 +663,7 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 			},
 			processor: { name: "Cloudflare, Inc.", location: facts.location },
 			destinations: input.destinations,
+			advertising_partners: partnerNames,
 			controller: { name: controller, contact: reach ? contact : null, contact_kind: contactKind },
 			missing: [
 				...(controller ? [] : ["privacy_controller" as const]),

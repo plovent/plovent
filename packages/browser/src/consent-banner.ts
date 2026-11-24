@@ -16,7 +16,8 @@ export { CONSENT_OPEN_ATTRIBUTE };
 export interface ConsentBannerClient {
 	getConsent(): ConsentStatus;
 	onConsent(listener: (status: ConsentStatus) => void): Disposable;
-	optIn(): void;
+	/** A yes; `advertising`, where the banner asked about it, the answer to that too. */
+	optIn(options?: { advertising?: boolean }): void;
 	optOut(): void;
 }
 

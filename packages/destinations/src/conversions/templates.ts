@@ -41,7 +41,7 @@ const AD_CONSENT: InputSchema = plain({
 	type: "choice",
 	label: "Consent to advertising",
 	description:
-		"Where consent is asked (the EU, the EEA, the UK, Switzerland, or a country unknown), a yes to Plovent's prompt is a yes to measuring the site, not to sharing with advertising platforms: there ad user data is denied, and Meta and OpenAI are sent nothing, unless an event says `ad_consent: true` (your consent tool's yes to advertising). Say your prompt covers it only where it asks about advertising in so many words.",
+		"Where the project has an ad destination, Plovent's own consent banner asks about advertising too, as a separate choice left unticked, and every event after the visitor's answer says it (`ad_consent: true` or `false`): a no is sent nowhere, a yes with ad user data granted. Where nothing says (consent asked in the EU, the EEA, the UK, Switzerland, or a country unknown, and no answer to advertising), a yes to measuring the site is no yes to sharing with advertising platforms: ad user data is denied, and Meta and OpenAI are sent nothing. A site with another consent tool says its prompt covers advertising only where it asks about it in so many words, or sends that tool's answer as `ad_consent`.",
 	choices: [
 		{ value: "prompt_countries", label: "My prompt asks about measuring the site" },
 		{

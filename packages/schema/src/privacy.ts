@@ -44,3 +44,45 @@ export function privacyContactProblem(value: string): string | null {
 		? null
 		: `an email address, or an http or https URL with no spaces or parentheses, of up to ${PRIVACY_CONTACT_MAX} characters`;
 }
+
+/**
+ * The ad platforms a project's conversions destinations send to (API.md
+ * §5.63), by the template each is made from, under the name a visitor knows
+ * them by: what remote config's `consent.advertising_partners` names for the
+ * consent banner's question about advertising (§5.46), and what the privacy
+ * notice names as recipients. `@plovent/destinations` holds every
+ * conversions template it has to a name here, in its tests, so a new
+ * platform is never sent to unnamed.
+ */
+export const AD_PARTNERS: Readonly<Record<string, string>> = {
+	"template-google-conversions": "Google Ads",
+	"template-meta-conversions": "Meta",
+	"template-microsoft-conversions": "Microsoft Advertising",
+	"template-openai-conversions": "OpenAI",
+};
+
+/** A hog function as far as `adPartnerTemplatesOf` reads it. */
+export interface AdPartnerFunction {
+	readonly template_id?: unknown;
+	readonly enabled?: unknown;
+	readonly deleted?: unknown;
+}
+
+/**
+ * The templates of a project's ad conversions destinations that run
+ * (enabled, not deleted), each once, in `AD_PARTNERS`' order: where there
+ * is any, Plovent's consent banner asks about advertising too.
+ */
+export function adPartnerTemplatesOf(functions: readonly AdPartnerFunction[]): string[] {
+	const running = new Set(
+		functions
+			.filter((fn) => fn.enabled === true && fn.deleted !== true)
+			.map((fn) => fn.template_id),
+	);
+	return Object.keys(AD_PARTNERS).filter((template) => running.has(template));
+}
+
+/** The names of the ad platforms a project's running conversions destinations send to (`adPartnerTemplatesOf`). */
+export function adPartnersOf(functions: readonly AdPartnerFunction[]): string[] {
+	return adPartnerTemplatesOf(functions).map((template) => AD_PARTNERS[template] as string);
+}

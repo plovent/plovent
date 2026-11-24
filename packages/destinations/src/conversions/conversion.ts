@@ -17,9 +17,11 @@
  *   Control is an opt-out of exactly this sharing. A visitor who said no is
  *   captured not at all, so there is nothing of theirs to send.
  * - An event that says `ad_consent: false` (or `"denied"`) is never sent;
- *   one that says `ad_consent: true` (or `"granted"`), a site's own consent
- *   tool's yes to advertising, or a server's for its customer, is sent with
- *   ad user data granted.
+ *   one that says `ad_consent: true` (or `"granted"`) is sent with ad user
+ *   data granted. The browser library writes it on every event once the
+ *   visitor answered Plovent's own banner's question about advertising,
+ *   which it asks where the project has an ad destination; a site's own
+ *   consent tool, or a server for its customer, may say it too.
  * - Otherwise, by the visitor's country (`$geoip_country_code`, else their
  *   person's): where consent is asked before counting (the EU, the EEA, the
  *   UK and Switzerland, `AD_CONSENT_COUNTRIES`, and an unknown country), a

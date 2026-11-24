@@ -30,6 +30,16 @@
  * Plovent's own: `consent`, which asks only where the visitor's country
  * requires it, and the answer kept in a first-party cookie, which the site's
  * own server reads (`@plovent/worker`).
+ *
+ * **Advertising** is a second answer, apart from the first: whether the
+ * visitor's visits may be shared with the ad platforms the project sends
+ * conversions to. Plovent's banner asks it only where the deployment says
+ * the project has any (remote config's `consent.advertising`), unticked
+ * until the visitor ticks it, and keeps it beside the first under the
+ * consent key with `_ads` (`ADVERTISING_SUFFIX`), `1` or `0`. A no to
+ * measuring is a no to advertising too. Once answered, every event says it,
+ * `ad_consent: true` or `false`, which the conversions destinations read
+ * (API.md §5.63); where it was never asked, events say nothing of it.
  */
 
 import {
@@ -78,7 +88,25 @@ export interface ConsentStatus {
 	 * not, and consent is required for them. What `<plovent-consent>` shows on.
 	 */
 	readonly ask: boolean;
+	/**
+	 * The visitor's answer about advertising: whether their visits may be
+	 * shared with the site's advertising partners, to measure its ads.
+	 * `pending` until they answer it (the banner's second choice,
+	 * `optIn({ advertising })`, or `setAdvertisingConsent`); `denied` wherever
+	 * `choice` is, a no to measuring being a no to advertising too.
+	 */
+	readonly advertising: ConsentChoice;
+	/**
+	 * The ad platforms the project sends conversions to, as the deployment
+	 * names them (remote config's `consent.advertising_partners`), such as
+	 * `["Google Ads", "Meta"]`: where there is any, the banner asks about
+	 * advertising too. Empty until the deployment says, and where it has none.
+	 */
+	readonly advertisingPartners: readonly string[];
 }
+
+/** What is added to the consent key to keep the answer about advertising beside the first: `__ph_opt_in_out_<token>_ads`. */
+export const ADVERTISING_SUFFIX = "_ads";
 
 /** What `optIn` captures: posthog-js's `opt_in_capturing` options. */
 export interface OptInOptions {
@@ -86,6 +114,13 @@ export interface OptInOptions {
 	captureEventName?: string | false | null;
 	/** Properties for that event. */
 	captureProperties?: Record<string, unknown>;
+	/**
+	 * The visitor's answer about advertising, given with the yes, as the
+	 * banner's Accept gives its second choice: `true` to share their visits
+	 * with the site's advertising partners, `false` not to. Left out, the
+	 * answer about advertising stays as it was.
+	 */
+	advertising?: boolean;
 }
 
 const CONSENT_SETTINGS: readonly ConsentSetting[] = ["auto", "required", "none"];
@@ -286,13 +321,20 @@ export function consentCookieStore(options: ConsentCookieOptions = {}): StorageL
 
 /**
  * The deployment's word on consent for this visitor, from remote config's
- * `consent`: whether they must be asked, by their country; and what their
+ * `consent`: whether they must be asked, by their country; what their
  * browser's privacy signal means where they must be, the project's rule's
- * `signal`, counted where a deployment from before says none.
+ * `signal`, counted where a deployment from before says none; and the ad
+ * platforms to ask about (`partners`), where it says the project sends to
+ * any (`advertising`): none where a deployment from before says nothing.
  */
-export function remoteConsentOf(
-	config: unknown,
-): { required: boolean; country: string | null; signal: "count" | "refuse" } | undefined {
+export function remoteConsentOf(config: unknown):
+	| {
+			required: boolean;
+			country: string | null;
+			signal: "count" | "refuse";
+			partners: string[];
+	  }
+	| undefined {
 	if (typeof config !== "object" || config === null) {
 		return undefined;
 	}
@@ -300,10 +342,12 @@ export function remoteConsentOf(
 	if (typeof consent !== "object" || consent === null) {
 		return undefined;
 	}
-	const { required, country, rule } = consent as {
+	const { required, country, rule, advertising, advertising_partners } = consent as {
 		required?: unknown;
 		country?: unknown;
 		rule?: { signal?: unknown } | null;
+		advertising?: unknown;
+		advertising_partners?: unknown;
 	};
 	if (typeof required !== "boolean") {
 		return undefined;
@@ -312,6 +356,16 @@ export function remoteConsentOf(
 		required,
 		country: typeof country === "string" && /^[A-Z]{2}$/.test(country) ? country : null,
 		signal: rule?.signal === "refuse" ? "refuse" : "count",
+		// Names a sentence can hold: a few, each short.
+		partners:
+			advertising === true && Array.isArray(advertising_partners)
+				? advertising_partners
+						.filter(
+							(name): name is string =>
+								typeof name === "string" && name.trim() !== "" && name.length <= 60,
+						)
+						.slice(0, 8)
+				: [],
 	};
 }
 

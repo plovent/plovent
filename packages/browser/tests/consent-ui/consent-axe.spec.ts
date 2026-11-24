@@ -19,6 +19,8 @@ const status = (overrides: Partial<ConsentStatus> = {}): ConsentStatus => ({
 	country: "DE",
 	mode: "cookieless",
 	ask: true,
+	advertising: "pending",
+	advertisingPartners: [],
 	...overrides,
 });
 
@@ -65,6 +67,14 @@ describe("<plovent-consent> through axe-core", () => {
 	it("has no violation as it asks", async () => {
 		sitePage();
 		mountConsent(client(status()), { privacyUrl: "/privacy" });
+		expect(await violations()).toEqual([]);
+	});
+
+	it("has no violation as it asks about advertising too", async () => {
+		sitePage();
+		mountConsent(client(status({ advertisingPartners: ["Google Ads", "Meta"] })), {
+			privacyUrl: "/privacy",
+		});
 		expect(await violations()).toEqual([]);
 	});
 

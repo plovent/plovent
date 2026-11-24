@@ -4481,7 +4481,7 @@ is served on (its `cloudflare_hosts`); a project that names none fetches
 nothing, and resolves stacks from uploaded source maps alone (§5.22;
 before 2026-11-12, empty meant the site of the page each exception came
 from). An agent may set it;
-`source_map_hosts: ["https://cdn.example.com"]` is refused, a host not a URL. And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, whether every experiment is watched for its whole run, how each guardrail is judged — an experiment's primary metric's margin, web vitals, its split — what an A/B test's breach does, and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And `slot_checks`, Plovent's own: a proposed slot variant's gates (§5.52), `render`, on until set, whether its page is rendered with Browser Run; `renders_per_day`, 0 to 1,000, 50 until set, proposals rendered in any 24 hours; and `vision`, off until set, whether a vision model looks at its screenshots where the deployment has one. Its settings each replace their own when sent; a limited credential may not change them. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked; `consent_strict_countries`, Plovent's own, null until set: where counting without cookies before a yes is itself contested, null for Germany, `[]` for nowhere, or a list of country codes, upper case, which replaces it; and `consent_strict_counting`, Plovent's own, `pages` until set: how a visitor there is counted before a yes, each event on its own with no visitor or session (`pages`), or not at all (`none`). And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
+`source_map_hosts: ["https://cdn.example.com"]` is refused, a host not a URL. And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, whether every experiment is watched for its whole run, how each guardrail is judged — an experiment's primary metric's margin, web vitals, its split — what an A/B test's breach does, and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And `slot_checks`, Plovent's own: a proposed slot variant's gates (§5.52), `render`, on until set, whether its page is rendered with Browser Run; `renders_per_day`, 0 to 1,000, 50 until set, proposals rendered in any 24 hours; and `vision`, off until set, whether a vision model looks at its screenshots where the deployment has one. Its settings each replace their own when sent; a limited credential may not change them. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked; `consent_strict_countries`, Plovent's own, null until set: where counting without cookies before a yes is itself contested, null for Germany, `[]` for nowhere, or a list of country codes, upper case, which replaces it; and `consent_strict_counting`, Plovent's own, `pages` until set: how a visitor there is counted before a yes, each event on its own with no visitor or session (`pages`), or not at all (`none`); and `consent_visit_countries`, Plovent's own, null until set: where an experiment that keeps visits (`cookieless: "visits"`) keeps a cookieless visitor's variant for the visit in a session cookie, null for the United Kingdom, France, the Netherlands and Switzerland, `[]` for nowhere, or a list of country codes, upper case, which replaces it; never a strict country. And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
 
 ```json
 {
@@ -12632,6 +12632,32 @@ carries, beside PostHog's fields, which have no `consent`:
   each visitor's country itself (`@plovent/worker`'s `consentRequirement`),
   so a page never waits on the deployment. `?country=` remains for a server
   that asks per visitor.
+- **Advertising** [2026-11-23]. `consent` also says whether the project
+  sends conversions to ad platforms: `advertising: true` where it has at
+  least one conversions destination running (enabled, not deleted; §5.63),
+  and `advertising_partners`, their names as a visitor knows them, in a
+  fixed order: `["Google Ads", "Meta", "Microsoft Advertising", "OpenAI"]`,
+  those it has (`AD_PARTNERS` in `@plovent/schema`, which a test holds every
+  conversions template to). `false` and `[]` where it has none. The same
+  for every country. Where it is true and the visitor is asked, Plovent's
+  banner asks a second, separate question, unticked by default: "Also share
+  my visits with our advertising partners (Google Ads, Meta) to measure our
+  ads." Reject is a no to both; Accept with it unticked is a yes to
+  measuring and a no to advertising. Reopened from "Privacy choices", it
+  shows both answers to change, wherever the visitor is. The answer is kept
+  beside the consent cookie, with the same attributes, under its name with
+  `_ads` (`__ph_opt_in_out_<token>_ads`), `1` or `0`; a no to measuring
+  writes `0` there too. The browser library's `getConsent()` says it
+  (`advertising`: `granted`, `denied`, `pending`; `denied` wherever the
+  answer is, and `advertisingPartners`), `optIn({advertising})` gives it
+  with a yes, and `setAdvertisingConsent(granted)` alone, for a site's own
+  consent tool. Once answered, every event says it, `ad_consent: true` or
+  `false`, which the conversions destinations read (§5.63): never `true`
+  while the visitor's answer is a no; an event's own `ad_consent` stands.
+  Where it was never asked, events say nothing of it. `@plovent/worker`'s
+  `consentOf` reads it (`advertising`), and a form it records (§5.65) says
+  it as the browser library would. An older client ignores both fields,
+  and a deployment from before says neither: no question.
 
 **The local flags feed, `GET /v0/flags/local?token=<project token>`.** What a
 site's own server keeps, per isolate, to decide its pages' flags itself, as
@@ -12768,10 +12794,15 @@ variant in the first response.
   and nothing kept: their page is decided as their browser's `/flags`
   decides a cookieless visitor's, for their visit's daily hash, and written
   for posthog-js's sentinel, which their browser is, so the hash is never
-  the page's. An experiment that splits cookieless visitors by their visit's
-  day (`visit_days`, opted into per experiment) shows them their variant on
-  the first page; one that holds them (`control`, the default) gives its
-  control, `cookieless_control`; and in a country whose regulators read the
+  the page's. An experiment that keeps visits (`visits`, the default since
+  2026-11-23) draws their variant where the project keeps visits
+  (`consent_visit_countries`), shows it on the first page and sets the
+  visit cookie, `plovent_visit_<project token>`, on that page alone, which
+  is then private; it reads that cookie, and no other of theirs, on the
+  pages after, and gives its control elsewhere. One that splits cookieless
+  visitors by their visit's day (`visit_days`, opted into per experiment)
+  shows them their variant on the first page; one that holds them
+  (`control`) gives its control, `cookieless_control`; and in a country whose regulators read the
   rule strictly (`consent_strict_countries`, Germany by default), every
   running experiment holds them in its control. The Worker works the hash
   out with `/flags`' own code (`@plovent/cookieless`'s `edgeCookielessId`)
@@ -13298,7 +13329,40 @@ a day:
 experiment's `cookieless` (§5.39) says how it treats them, and its
 questions ask with it (§5.18); changed at any time, from then on.
 
-- **`control`, the default.** While it runs, a cookieless visitor its rule
+- **`visits`, the default for experiments made since 2026-11-23**
+  [built 2026-11-23]. Where the project keeps visits
+  (`consent_visit_countries`: the United Kingdom, France, the Netherlands
+  and Switzerland unless set, never a strict country), a cookieless
+  visitor's variant is drawn at random, never by their daily id or anything
+  of their device, and kept for their visit in a first-party session cookie,
+  `plovent_visit_<project token>`: no `Expires`, the page's host alone,
+  `SameSite=Lax`, `Secure` on https, holding each experiment's id and what
+  the visit was shown of it (a variant key, `~h` for its holdout, `~m` for
+  outside its rollout) and nothing else, no visitor id and no click id. The
+  law there exempts storage for A/B testing's statistics, given the privacy
+  notice and a free opt-out: the UK's PECR Sch. A1 para 5 (in force
+  5 February 2026; the ICO names A/B testing), the CNIL's Sheet 16 (A/B
+  testing among exempt trackers), the Netherlands' Tw 11.7a(3)(b) and
+  Switzerland's TCA Art. 45c (an opt-out regime). The browser sends what the
+  cookie kept as the `/flags` body's `visit` (an object, sent, even empty,
+  only by a client capturing cookieless as one who has not answered, or
+  whose browser alone said no to a project that counts it), and the answer's
+  `visit` says what to keep now; the site's Worker reads and sets the same
+  cookie on a first page it decides. A kept variant is shown again for the
+  visit (`experiment_split`), its holdout and a rollout missed too; one its
+  guardrails cut since shows the control (`arm_cut`); one the rule no longer
+  has is drawn again. Elsewhere, Germany, Italy and Spain among them, and
+  for a client that sends no `visit`, the experiment holds them in its
+  control as `control` does. Counted as `visit_days` counts, each visitor's
+  day one participant for metrics reached within it: the results' mode says
+  `visits`. A no removes the cookie and nothing is kept after it; a yes
+  seals what the visit kept with the carried visit (`cookieless_carry`), so
+  the person is shown it from then on while the experiment runs. A router
+  keeps no visit: what it routed by is the ad's, kept only with consent, so
+  its `visits` is `control`. A careful reading as of November 2026, not
+  legal advice; the project's owner decides, and `consent_visit_countries:
+  []` keeps no visit anywhere.
+- **`control`, the default before 2026-11-23.** While it runs, a cookieless visitor its rule
   targets gets its control (its baseline variant), unsplit: the reason
   `cookieless_control`, "Rule N holds cookieless visitors in its control"
   (v2: "Cookieless visitors held in the control"), with the variant's key
@@ -13508,6 +13572,21 @@ project actually do:
   `JURISDICTION`, which keeps every Durable Object in `eu`, `us` or
   `fedramp`, and its buckets' location hint); the destinations events are
   sent on to, by name.
+- **Advertising partners** (`advertising`, where the project has a
+  conversions destination running, §5.63) [2026-11-23]: each ad platform
+  by name (`facts.advertising_partners`), as a recipient; what each is
+  sent, as its sender builds it (the conversion, its time and value and
+  its ad click, and where the site has them the hashed email address,
+  phone and name, and for Meta, Microsoft and OpenAI the connection's
+  address and browser); that where consent is asked, the question is asked
+  apart, unticked, and nothing that names the visitor is sent before a yes
+  to it (Google Ads and Microsoft Advertising told of the click alone,
+  marked as not consented to, before an answer; Meta and OpenAI nothing),
+  a no sending nothing; and elsewhere sent unless the visitor says no in
+  the site's privacy choices. The cookie section then lists a third
+  cookie, the answer's, `__ph_opt_in_out_<token>_ads`. It describes
+  Plovent's own banner: a destination set to `covered_by_prompt`, for a
+  site asking with another consent tool, is not read.
 - **Erasure**: by any id the site knows a person by (§7.4), what of
   theirs goes (recordings and heatmap points where the project keeps
   them), and when it has left storage as this deployment keeps it: about
@@ -16209,8 +16288,9 @@ Sent on to ad platforms by conversions destinations (§5.63), deduplicated
 with a page's pixel by the conversion's own `event_id`.
 
 A conversion's consent to advertising is its `properties.ad_consent`
-(`true` or `false`, the customer's server's word for its customer), else
-read by its person's country as any event's is (§5.63).
+(`true` or `false`, the customer's server's word for its customer, which
+it may read from the visitor's `__ph_opt_in_out_<token>_ads` cookie,
+§5.46), else read by its person's country as any event's is (§5.63).
 
 **Not built.** A click id (`gclid`, `fbclid`) as an identity; a
 per-project limit on conversions apart from its daily quota.
@@ -16446,17 +16526,21 @@ Control is an opt-out of exactly this sharing. A visitor who said no is
 captured not at all. An event that says `ad_consent: false` (or
 `"denied"`) is never sent. Then what of the visitor goes, their ad user
 data, decided:
-- **Granted** where the event says `ad_consent: true` (or `"granted"`): a
-  site's own consent tool's yes to advertising, `register({ad_consent:
-  true})` once it has one, or a server's for its customer; and where the
-  visitor's country (`$geoip_country_code`, else their person's) asks no
-  consent before counting.
+- **Granted** where the event says `ad_consent: true` (or `"granted"`):
+  the visitor's yes to Plovent's own banner's question about advertising,
+  which the browser library writes on every event once it is answered
+  (asked where the project has a conversions destination, §5.46); a site's
+  own consent tool's yes to advertising (`setAdvertisingConsent(true)`, or
+  `register({ad_consent: true})`); or a server's for its customer; and
+  where the visitor's country (`$geoip_country_code`, else their person's)
+  asks no consent before counting.
 - **Denied** where it does: the EU, the EEA, the UK and Switzerland
   (`@plovent/cookieless`'s list, `AD_CONSENT_COUNTRIES` held to it by a
-  test), and a country unknown. A yes to Plovent's prompt there is a yes to
-  measuring the site, not to sharing with advertising platforms, unless the
-  destination says the site's prompt asks about that too (its `ad_consent`
-  input, `covered_by_prompt`; `prompt_countries` unless set). The project's
+  test), and a country unknown, where nothing says the visitor's answer
+  about advertising. A yes to measuring the site there is no yes to sharing
+  with advertising platforms, unless the destination says the site's prompt
+  asks about that too (its `ad_consent` input, `covered_by_prompt`, for a
+  site with another consent tool; `prompt_countries` unless set). The project's
   own `consent_required` is not read here: the list is the law's map, and a
   project that asks nowhere is still in it.
 - **Denied, nothing that names the visitor is sent**: no email or its hash,

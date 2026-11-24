@@ -18,7 +18,7 @@
 
 import { analytics as createAnalytics } from "../src/analytics.ts";
 import type { CaptureV1Event } from "../src/capture-v1.ts";
-import type { ConsentStatus } from "../src/consent.ts";
+import { type ConsentStatus, remoteConsentOf } from "../src/consent.ts";
 import { identityCookie, identityCookieName } from "../src/cookie/index.ts";
 import { createPostHog } from "../src/core.ts";
 import { flags } from "../src/flags/index.ts";
@@ -29,6 +29,7 @@ import type { SentRequest } from "./helpers.ts";
 const HOST = "https://ingest.example.com";
 const TOKEN = "ph_consent";
 const CONSENT_COOKIE = `__ph_opt_in_out_${TOKEN}`;
+const ADS_COOKIE = `${CONSENT_COOKIE}_ads`;
 const STATE_KEY = `ph_${TOKEN}_posthog_browser_v2`;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const USER_AGENT =
@@ -61,7 +62,13 @@ const NOTHING = { cookies: [], local: [], session: [] };
 interface Deployment {
 	/** Remote config's `consent`, and its rule where said; undefined answers without one. */
 	consent?:
-		| { required: boolean; country: string | null; rule?: Record<string, unknown> }
+		| {
+				required: boolean;
+				country: string | null;
+				rule?: Record<string, unknown>;
+				advertising?: boolean;
+				advertising_partners?: unknown;
+		  }
 		| undefined;
 	/** Answer remote config only when this resolves. */
 	hold?: Promise<void>;
@@ -151,6 +158,8 @@ describe("consent handling", () => {
 				country: "DE",
 				mode: "cookieless",
 				ask: true,
+				advertising: "pending",
+				advertisingPartners: [],
 			});
 			posthog.capture("read_article");
 			const events = await sent();
@@ -381,14 +390,16 @@ describe("consent handling", () => {
 				mode: "off",
 				ask: false,
 			});
-			expect(kept()).toEqual({ cookies: [CONSENT_COOKIE], local: [], session: [] });
+			// The answer alone: no advertising partners, so no question about them to answer.
+			const answers = [CONSENT_COOKIE];
+			expect(kept()).toEqual({ cookies: answers, local: [], session: [] });
 			expect(document.cookie).toContain(`${CONSENT_COOKIE}=0`);
 
 			// A no is counted no more, not even cookieless.
 			posthog.capture("after_no");
 			const events = await sent();
 			expect(events.map(({ event }) => event)).toEqual(["while_kept"]);
-			expect(kept()).toEqual({ cookies: [CONSENT_COOKIE], local: [], session: [] });
+			expect(kept()).toEqual({ cookies: answers, local: [], session: [] });
 		});
 
 		it("starts a new visitor at a yes after a no, not the one the page's bootstrap named, whom the no forgot", async () => {
@@ -626,6 +637,140 @@ describe("consent handling", () => {
 			expect(posthog.getConsent()).toMatchObject({ choice: "granted", mode: "full" });
 			expect(localStorage.getItem(CONSENT_COOKIE)).toBeNull();
 			expect(document.cookie).toContain(`${CONSENT_COOKIE}=1`);
+		});
+	});
+
+	describe("advertising: a second answer, asked where the project has ad platforms", () => {
+		const ADS = {
+			required: true,
+			country: "DE",
+			advertising: true,
+			advertising_partners: ["Google Ads", "Meta"],
+		};
+
+		it("names the partners the deployment said, and none where it says nothing or none", async () => {
+			const asked = await setup({ consent: "auto" }, { consent: ADS });
+			await settled(asked.posthog);
+			expect(asked.posthog.getConsent()).toMatchObject({
+				ask: true,
+				advertising: "pending",
+				advertisingPartners: ["Google Ads", "Meta"],
+			});
+			clearDevice();
+			const none = await setup(
+				{ consent: "auto" },
+				{ consent: { ...ADS, advertising: false, advertising_partners: ["Meta"] } },
+			);
+			await settled(none.posthog);
+			expect(none.posthog.getConsent().advertisingPartners).toEqual([]);
+			clearDevice();
+			// A deployment from before says nothing: no question.
+			const before = await setup(
+				{ consent: "auto" },
+				{ consent: { required: true, country: "DE" } },
+			);
+			await settled(before.posthog);
+			expect(before.posthog.getConsent().advertisingPartners).toEqual([]);
+		});
+
+		it("says nothing on events until the visitor answers, then says their answer on every one", async () => {
+			const { posthog, sent } = await setup({ consent: "auto" }, { consent: ADS });
+			await settled(posthog);
+			posthog.capture("before_answer");
+			posthog.optIn({ captureEventName: false, advertising: true });
+			posthog.capture("after_yes");
+			posthog.setAdvertisingConsent(false);
+			posthog.capture("after_ads_no");
+			// The event's own word stands where Plovent's would be a yes, never where it is a no.
+			posthog.capture("own_word", { ad_consent: "granted" });
+
+			const events = await sent();
+			const said = Object.fromEntries(
+				events.map(({ event, properties }) => [event, properties?.ad_consent]),
+			);
+			expect("ad_consent" in (events[0]?.properties ?? {})).toBe(false);
+			expect(said).toMatchObject({
+				after_yes: true,
+				after_ads_no: false,
+				own_word: "granted",
+			});
+			expect(posthog.getConsent()).toMatchObject({ choice: "granted", advertising: "denied" });
+			expect(document.cookie).toContain(`${ADS_COOKIE}=0`);
+		});
+
+		it("keeps the answer beside the consent cookie, for the site's server and the next page", async () => {
+			const first = await setup({ consent: "auto" }, { consent: ADS });
+			await settled(first.posthog);
+			first.posthog.optIn({ captureEventName: false, advertising: true });
+			expect(document.cookie).toContain(`${CONSENT_COOKIE}=1`);
+			expect(document.cookie).toContain(`${ADS_COOKIE}=1`);
+			await first.posthog.shutdown(0);
+
+			const next = await setup({ consent: "auto" }, { consent: ADS });
+			await settled(next.posthog);
+			expect(next.posthog.getConsent()).toMatchObject({
+				choice: "granted",
+				advertising: "granted",
+				ask: false,
+			});
+			next.posthog.capture("next_page");
+			const [event] = await next.sent();
+			expect(event?.properties?.ad_consent).toBe(true);
+		});
+
+		it("takes a yes to measuring alone as leaving advertising unanswered", async () => {
+			const { posthog, sent } = await setup({ consent: "auto" }, { consent: ADS });
+			await settled(posthog);
+			posthog.optIn({ captureEventName: false });
+			posthog.capture("measured");
+			const [event] = await sent();
+			expect("ad_consent" in (event?.properties ?? {})).toBe(false);
+			expect(posthog.getConsent().advertising).toBe("pending");
+			expect(kept().cookies).not.toContain(ADS_COOKIE);
+		});
+
+		it("takes a no to measuring as a no to advertising, and a yes to advertising as none while it stands", async () => {
+			const { posthog } = await setup({ consent: "auto" }, { consent: ADS });
+			await settled(posthog);
+			posthog.optIn({ captureEventName: false, advertising: true });
+			posthog.optOut();
+			expect(posthog.getConsent()).toMatchObject({ choice: "denied", advertising: "denied" });
+			expect(document.cookie).toContain(`${ADS_COOKIE}=0`);
+			posthog.setAdvertisingConsent(true);
+			expect(posthog.getConsent().advertising).toBe("denied");
+		});
+
+		it("reads only names a sentence can hold", () => {
+			expect(
+				remoteConsentOf({
+					consent: {
+						...ADS,
+						advertising_partners: ["Meta", 7, "", "x".repeat(61), null, "OpenAI"],
+					},
+				})?.partners,
+			).toEqual(["Meta", "OpenAI"]);
+			expect(
+				remoteConsentOf({ consent: { ...ADS, advertising_partners: "Meta" } })?.partners,
+			).toEqual([]);
+		});
+
+		it("forgets the answer about advertising with the answer", async () => {
+			const { posthog } = await setup({ consent: "auto" }, { consent: ADS });
+			await settled(posthog);
+			posthog.optIn({ captureEventName: false, advertising: false });
+			posthog.resetConsent();
+			expect(posthog.getConsent()).toMatchObject({ choice: "pending", advertising: "pending" });
+			expect(kept().cookies).not.toContain(ADS_COOKIE);
+		});
+
+		it("tells listeners of a change to the answer about advertising alone", async () => {
+			const { posthog } = await setup({ consent: "auto" }, { consent: ADS });
+			await settled(posthog);
+			posthog.optIn({ captureEventName: false });
+			const heard: string[] = [];
+			posthog.onConsent((status) => heard.push(status.advertising));
+			posthog.setAdvertisingConsent(true);
+			expect(heard).toEqual(["granted"]);
 		});
 	});
 

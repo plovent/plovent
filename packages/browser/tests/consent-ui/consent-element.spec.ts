@@ -24,6 +24,8 @@ const status = (overrides: Partial<ConsentStatus> = {}): ConsentStatus => ({
 	country: "DE",
 	mode: "cookieless",
 	ask: true,
+	advertising: "pending",
+	advertisingPartners: [],
 	...overrides,
 });
 
@@ -42,9 +44,19 @@ function fakeClient(initial: ConsentStatus = status()) {
 			listeners.add(listener);
 			return { dispose: () => void listeners.delete(listener) };
 		},
-		optIn: () => {
-			answers.push("yes");
-			set(status({ choice: "granted", mode: "full", ask: false }));
+		optIn: (options) => {
+			const advertising = options?.advertising;
+			answers.push(advertising === undefined ? "yes" : `yes, advertising ${advertising}`);
+			set(
+				status({
+					choice: "granted",
+					mode: "full",
+					ask: false,
+					advertisingPartners: current.advertisingPartners,
+					advertising:
+						advertising === undefined ? current.advertising : advertising ? "granted" : "denied",
+				}),
+			);
 		},
 		optOut: () => {
 			answers.push("no");
@@ -116,6 +128,114 @@ describe("<plovent-consent>", () => {
 		expect(answers).toEqual(["yes"]);
 		expect(heard).toEqual(["granted"]);
 		expect(banner(element).hidden).toBe(true);
+	});
+
+	describe("advertising, asked apart where the site has advertising partners", () => {
+		const PARTNERS = ["Google Ads", "Meta"];
+		const tick = (element: Element) =>
+			part(element, "advertising").querySelector("input") as HTMLInputElement;
+
+		it("asks nothing of it where the site has none", () => {
+			const { client, answers } = fakeClient();
+			const element = mountConsent(client) as ConsentElement;
+			expect(part(element, "advertising").hidden).toBe(true);
+			part(element, "accept").click();
+			expect(answers).toEqual(["yes"]);
+		});
+
+		it("names the partners in a checkbox of its own, its words its label, unticked, before the answers", () => {
+			const { client } = fakeClient(status({ advertisingPartners: PARTNERS }));
+			const element = mountConsent(client) as ConsentElement;
+			const ads = part(element, "advertising");
+			expect(ads.hidden).toBe(false);
+			expect(ads.tagName).toBe("LABEL");
+			expect(ads.textContent).toBe(
+				"Also share my visits with our advertising partners (Google Ads, Meta) to measure our ads.",
+			);
+			expect(tick(element).type).toBe("checkbox");
+			expect(tick(element).checked).toBe(false);
+			// In the tab order after the question and before Reject and Accept.
+			expect(
+				tick(element).compareDocumentPosition(part(element, "reject")) &
+					Node.DOCUMENT_POSITION_FOLLOWING,
+			).toBeTruthy();
+		});
+
+		it("answers it with Accept as ticked, and Reject as a no to both", () => {
+			const ticked = fakeClient(status({ advertisingPartners: PARTNERS }));
+			const element = mountConsent(ticked.client) as ConsentElement;
+			const heard: unknown[] = [];
+			element.addEventListener("consent", (event) => heard.push((event as CustomEvent).detail));
+			tick(element).click();
+			part(element, "accept").click();
+			expect(ticked.answers).toEqual(["yes, advertising true"]);
+			expect(heard).toEqual([{ choice: "granted", advertising: "granted" }]);
+			document.body.replaceChildren();
+
+			const unticked = fakeClient(status({ advertisingPartners: PARTNERS }));
+			part(mountConsent(unticked.client) as ConsentElement, "accept").click();
+			expect(unticked.answers).toEqual(["yes, advertising false"]);
+			document.body.replaceChildren();
+
+			const rejected = fakeClient(status({ advertisingPartners: PARTNERS }));
+			const again = mountConsent(rejected.client) as ConsentElement;
+			tick(again).click();
+			part(again, "reject").click();
+			expect(rejected.answers).toEqual(["no"]);
+		});
+
+		it("shows the answer given when opened again, to change", () => {
+			const { client, answers } = fakeClient(
+				status({
+					choice: "granted",
+					mode: "full",
+					ask: false,
+					advertising: "granted",
+					advertisingPartners: PARTNERS,
+				}),
+			);
+			const element = openConsent(client, { position: "inline" }) as ConsentElement;
+			expect(part(element, "advertising").hidden).toBe(false);
+			expect(tick(element).checked).toBe(true);
+			tick(element).click();
+			part(element, "accept").click();
+			expect(answers).toEqual(["yes, advertising false"]);
+		});
+
+		it("keeps the visitor's tick while the banner stays, and asks as the partners become known", () => {
+			const { client, set } = fakeClient();
+			const element = mountConsent(client) as ConsentElement;
+			expect(part(element, "advertising").hidden).toBe(true);
+			set(status({ advertisingPartners: PARTNERS }));
+			expect(part(element, "advertising").hidden).toBe(false);
+			tick(element).click();
+			set(status({ advertisingPartners: PARTNERS, country: "FR" }));
+			expect(tick(element).checked).toBe(true);
+		});
+
+		it("asks nothing of it of a visitor whose browser said no", () => {
+			const { client } = fakeClient(
+				status({
+					choice: "denied",
+					signal: "gpc",
+					ask: false,
+					advertising: "denied",
+					advertisingPartners: PARTNERS,
+				}),
+			);
+			const element = openConsent(client) as ConsentElement;
+			expect(part(element, "advertising").hidden).toBe(true);
+		});
+
+		it("takes its words from options or its attribute", () => {
+			const { client } = fakeClient(status({ advertisingPartners: PARTNERS }));
+			const element = mountConsent(client, {
+				text: { advertising: "Mit Werbepartnern teilen: {partners}" },
+			}) as ConsentElement;
+			expect(part(element, "advertising").textContent).toBe(
+				"Mit Werbepartnern teilen: Google Ads, Meta",
+			);
+		});
 	});
 
 	it("is not a modal: a labelled region, taking no focus when it appears, announced politely", () => {

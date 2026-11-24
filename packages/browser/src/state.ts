@@ -16,6 +16,7 @@
 
 import type { KeyValueStore, SessionContext } from "./common/index.ts";
 
+import { ADVERTISING_SUFFIX } from "./consent.ts";
 import { COOKIELESS_SENTINEL } from "./sentinel.ts";
 import { createId } from "./id.ts";
 import type { NewSessionReason, StorageLike } from "./types.ts";
@@ -470,6 +471,8 @@ export class BrowserState {
 	private _cookieless = false;
 	/** The visitor this tab kept ahead of a yes (`seedVisitor`), until the yes reads it back. */
 	private _seededDeviceId: string | undefined;
+	/** The answer about advertising this tab gave, read where none is kept (`advertising`). */
+	private _advertising: string | undefined;
 
 	private readonly _deviceStorage: StorageLike | undefined;
 	private readonly _consentStorage: StorageLike | undefined;
@@ -946,10 +949,44 @@ export class BrowserState {
 	}
 
 	/**
+	 * The visitor's answer about advertising, kept beside their answer under
+	 * the consent key with `_ads`, `1` or `0`: read where it is kept, so
+	 * another tab's is read too; this tab's own where it could not be kept.
+	 * Undefined until they answer it.
+	 */
+	get advertising(): "granted" | "denied" | undefined {
+		let kept: unknown = null;
+		try {
+			kept = this._consentStorage?.getItem(this.consentKey + ADVERTISING_SUFFIX) ?? null;
+		} catch {
+			// What cannot be read is this tab's own.
+		}
+		const answer = decodeConsent(kept ?? this._advertising);
+		return answer === "implicit" ? undefined : answer;
+	}
+
+	setAdvertising(granted: boolean): void {
+		const value = granted ? "1" : "0";
+		this._advertising = value;
+		try {
+			this._consentStorage?.setItem(this.consentKey + ADVERTISING_SUFFIX, value);
+		} catch {
+			// Kept in this tab alone.
+		}
+	}
+
+	/**
 	 * Forgets the visitor's answer, as posthog-js's `clear_opt_in_out_capturing`
-	 * does: consent is the default again until they answer.
+	 * does: consent is the default again until they answer, their answer
+	 * about advertising with it.
 	 */
 	clearConsent(): void {
+		this._advertising = undefined;
+		try {
+			this._consentStorage?.removeItem(this.consentKey + ADVERTISING_SUFFIX);
+		} catch {
+			// What cannot be removed is read still, as the answer is below.
+		}
 		try {
 			this._consentStorage?.removeItem(this.consentKey);
 			this._lastConsentValue = null;

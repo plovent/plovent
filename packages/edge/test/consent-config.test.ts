@@ -18,9 +18,20 @@ const NOW = Date.UTC(2026, 9, 14);
 
 let projects = 0;
 
-async function edgeWith(settings: Record<string, unknown> = {}) {
+async function edgeWith(
+	settings: Record<string, unknown> = {},
+	destinations: Array<{ template_id: string; enabled: boolean; deleted?: boolean }> = [],
+) {
 	const flags = new MemoryFlagStore();
 	await flags.changeProjectSettings(settings, NOW);
+	for (const [index, fn] of destinations.entries())
+		await flags.putHogFunction({
+			id: `fn-${index}`,
+			type: "destination",
+			deleted: false,
+			updated_at: NOW,
+			...fn,
+		});
 	const project = `consent-${++projects}`;
 	const port: FlagsPort = {
 		definitions: (now) => definitionsOf(flags, project, now),
@@ -50,10 +61,15 @@ async function edgeWith(settings: Record<string, unknown> = {}) {
 const consentOf = async (response: Response) =>
 	withoutRule(((await response.json()) as { consent?: unknown }).consent);
 
-/** What remote config says of the visitor, its rule aside (a test of its own reads it). */
+/** What remote config says of the visitor, its rule and advertising aside (tests of their own read them). */
 function withoutRule(consent: unknown): unknown {
 	if (consent === null || typeof consent !== "object") return consent;
-	const { rule: _rule, ...rest } = consent as Record<string, unknown>;
+	const {
+		rule: _rule,
+		advertising: _advertising,
+		advertising_partners: _partners,
+		...rest
+	} = consent as Record<string, unknown>;
 	return rest;
 }
 
@@ -68,6 +84,7 @@ describe("remote config's consent", () => {
 			required: [...CONSENT_COUNTRIES],
 			unknown_country: true,
 			signal: "count",
+			visit: ["GB", "FR", "NL", "CH"],
 		});
 	});
 
@@ -76,6 +93,35 @@ describe("remote config's consent", () => {
 		const answer = await ask(CONFIG, { country: "FR" });
 		const { rule } = ((await answer.json()) as { consent: { rule: { signal: unknown } } }).consent;
 		expect(rule.signal).toBe("refuse");
+	});
+
+	it("says whether the project sends conversions to ad platforms, and which, for the banner's question about advertising", async () => {
+		const advertisingOf = async (response: Response) => {
+			const { advertising, advertising_partners } = (
+				(await response.json()) as {
+					consent: { advertising: unknown; advertising_partners: unknown };
+				}
+			).consent;
+			return { advertising, advertising_partners };
+		};
+		expect(await advertisingOf(await (await edgeWith())(CONFIG, { country: "DE" }))).toEqual({
+			advertising: false,
+			advertising_partners: [],
+		});
+		const ads = await edgeWith({}, [
+			{ template_id: "template-meta-conversions", enabled: true },
+			{ template_id: "template-google-conversions", enabled: true },
+			// Off, or another kind of destination: none of the banner's business.
+			{ template_id: "template-microsoft-conversions", enabled: false },
+			{ template_id: "template-webhook", enabled: true },
+		]);
+		// The same everywhere: a visitor not asked is not asked about advertising either.
+		for (const country of ["DE", "US"]) {
+			expect(await advertisingOf(await ads(CONFIG, { country }))).toEqual({
+				advertising: true,
+				advertising_partners: ["Google Ads", "Meta"],
+			});
+		}
 	});
 
 	it("asks in the EU, the EEA, the UK and Switzerland by default, and not elsewhere", async () => {
