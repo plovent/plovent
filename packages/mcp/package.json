@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@plovent/api": "workspace:*",
+    "@plovent/worker": "workspace:*",
     "jose": "catalog:"
   },
   "devDependencies": {

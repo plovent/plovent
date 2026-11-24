@@ -28,6 +28,29 @@
  */
 
 import {
+	clientOf,
+	complete as completed,
+	eraOf,
+	INTERNAL_ERROR,
+	INVALID_PARAMS,
+	INVALID_REQUEST,
+	initializeResult,
+	isObject,
+	LEGACY,
+	legacyChecked,
+	METHOD_NOT_FOUND,
+	MODERN,
+	modernChecked,
+	RATE_LIMITED,
+	Reply,
+	type RpcId,
+	readMessage,
+	replied,
+	rpcError,
+	SUPPORTED,
+	toolFailed,
+} from "@plovent/worker/mcp-protocol";
+import {
 	type Caller,
 	FULL_ACCESS,
 	grants,
@@ -63,13 +86,9 @@ import {
 import { guardAnswer } from "./untrusted.ts";
 
 type Json = Record<string, unknown>;
-type Id = string | number;
+type Id = RpcId;
 
-/** The revision spoken statelessly, per request. */
-export const MODERN = "2026-07-28";
-/** The `initialize` revisions, served to clients that open with the handshake. */
-export const LEGACY = ["2025-11-25", "2025-06-18"] as const;
-export const SUPPORTED: readonly string[] = [MODERN, ...LEGACY];
+export { LEGACY, MODERN, SUPPORTED };
 
 const SERVER_INFO = { name: "plovent", title: "plovent", version: "v1" };
 
@@ -96,23 +115,8 @@ const DISCOVER_TTL_MS = 3_600_000;
  */
 const MAX_BODY = 3 * 1024 * 1024;
 
-const PARSE_ERROR = -32700;
-const INVALID_REQUEST = -32600;
-const METHOD_NOT_FOUND = -32601;
-const INVALID_PARAMS = -32602;
-const INTERNAL_ERROR = -32603;
-const HEADER_MISMATCH = -32020;
 /** The 2025 era's code for a resource not found; 2026-07-28 uses `-32602`. */
 const RESOURCE_NOT_FOUND = -32002;
-/** Implementation-defined (`-32000` to `-32019`): a token over its rate. */
-const RATE_LIMITED = -32000;
-const UNSUPPORTED_PROTOCOL_VERSION = -32022;
-
-const META = {
-	version: "io.modelcontextprotocol/protocolVersion",
-	capabilities: "io.modelcontextprotocol/clientCapabilities",
-	serverInfo: "io.modelcontextprotocol/serverInfo",
-} as const;
 
 export interface McpOptions {
 	/**
@@ -154,31 +158,6 @@ interface Root {
 	project?: { id: string };
 	token: { id: string; scopes: string[]; template?: string };
 }
-
-class Reply {
-	readonly status: number;
-	readonly body: unknown;
-	readonly headers: Record<string, string>;
-
-	constructor(status: number, body: unknown, headers: Record<string, string> = {}) {
-		this.status = status;
-		this.body = body;
-		this.headers = headers;
-	}
-}
-
-const rpcError = (
-	status: number,
-	id: Id | null,
-	code: number,
-	message: string,
-	data?: unknown,
-): Reply =>
-	new Reply(status, {
-		jsonrpc: "2.0",
-		...(id === null ? {} : { id }),
-		error: { code, message, ...(data === undefined ? {} : { data }) },
-	});
 
 /** Serves one request to the MCP endpoint. */
 export async function handleMcp(request: Request, options: McpOptions): Promise<Response> {
@@ -295,40 +274,10 @@ async function serve(
 	}
 	const root = called.body as Root;
 
-	const type = request.headers.get("content-type") ?? "";
-	if (!/^application\/json\b/i.test(type)) {
-		return rpcError(415, null, INVALID_REQUEST, "send the message as `application/json`");
-	}
-	const text = await request.text();
-	if (text.length > MAX_BODY) {
-		return rpcError(413, null, INVALID_REQUEST, `a message is at most ${MAX_BODY} bytes`);
-	}
-	let message: unknown;
-	try {
-		message = JSON.parse(text);
-	} catch {
-		return rpcError(400, null, PARSE_ERROR, "the body is not JSON");
-	}
-	if (Array.isArray(message)) {
-		return rpcError(
-			400,
-			null,
-			INVALID_REQUEST,
-			"batches are not part of MCP: one message a request",
-		);
-	}
-	if (!isObject(message) || message.jsonrpc !== "2.0" || typeof message.method !== "string") {
-		return rpcError(400, null, INVALID_REQUEST, "not a JSON-RPC 2.0 request or notification");
-	}
-	// A notification: nothing to answer. None is defined over HTTP now, and a
-	// 2025-era `notifications/initialized` needs nothing either.
-	if (!("id" in message)) return new Reply(202, undefined);
-	const id = message.id;
-	if (typeof id !== "string" && typeof id !== "number") {
-		return rpcError(400, null, INVALID_REQUEST, "a request's `id` is a string or a number");
-	}
-	const method = message.method;
-	const params = isObject(message.params) ? message.params : {};
+	// One JSON-RPC request, or why not; a notification is answered 202 with nothing.
+	const rpc = await readMessage(request, MAX_BODY);
+	if (rpc instanceof Reply) return rpc;
+	const { id, method, params } = rpc;
 	const context: Context = {
 		options,
 		request,
@@ -339,23 +288,22 @@ async function serve(
 		...(caller ? { caller } : {}),
 	};
 
-	// The era is how the request is written: per-request metadata is
-	// 2026-07-28, where `initialize` no longer exists; a bare `initialize`
-	// opens a 2025-era client.
-	const meta = isObject(params._meta) ? params._meta : {};
 	// What the client says it is, where the request says: kept with what it writes, as its claim.
-	const clientInfo = meta["io.modelcontextprotocol/clientInfo"];
-	if (isObject(clientInfo) && typeof clientInfo.name === "string") {
-		context.client = [clientInfo.name, clientInfo.version]
-			.filter((part) => typeof part === "string" && part !== "")
-			.join(" ")
-			.slice(0, 64);
+	const client = clientOf(params);
+	if (client !== undefined) context.client = client;
+	// The era is how the request is written (`eraOf`).
+	switch (eraOf(request, rpc)) {
+		case "modern":
+			return modern(context, method, params);
+		case "initialize":
+			return initializeResult(rpc, {
+				capabilities: CAPABILITIES,
+				serverInfo: SERVER_INFO,
+				instructions: INSTRUCTIONS,
+			});
+		default:
+			return legacy(context, method, params);
 	}
-	const header = request.headers.get("mcp-protocol-version");
-	if (META.version in meta) return modern(context, method, params, meta);
-	if (method === "initialize") return initialize(context, params);
-	if (header === MODERN) return modern(context, method, params, meta);
-	return legacy(context, method, params, header);
 }
 
 interface Context {
@@ -380,39 +328,14 @@ interface Context {
 // ---------------------------------------------------------------------------
 // 2026-07-28: stateless, every request saying what it speaks.
 
-async function modern(context: Context, method: string, params: Json, meta: Json): Promise<Reply> {
+async function modern(context: Context, method: string, params: Json): Promise<Reply> {
 	const { request, id } = context;
-	const version = meta[META.version];
-	if (typeof version !== "string" || !isObject(meta[META.capabilities])) {
-		return rpcError(
-			400,
-			id,
-			INVALID_PARAMS,
-			`every request carries \`_meta\` with \`${META.version}\` and \`${META.capabilities}\``,
-		);
-	}
-	// The headers mirror the body so that intermediaries can route on them:
-	// they must say what the body says.
-	const mismatch = headerMismatch(request, method, params, version);
-	if (mismatch) return rpcError(400, id, HEADER_MISMATCH, `Header mismatch: ${mismatch}`);
-	if (version !== MODERN) {
-		return rpcError(400, id, UNSUPPORTED_PROTOCOL_VERSION, "Unsupported protocol version", {
-			supported: SUPPORTED,
-			requested: version,
-		});
-	}
+	// Its `_meta`, its headers held to its body, and its version (`modernChecked`).
+	const checked = modernChecked(request, { id, method, params });
+	if (checked instanceof Reply) return checked;
 	context.modern = true;
-	context.capabilities = meta[META.capabilities] as Json;
-	const complete = (result: Json): Reply =>
-		new Reply(200, {
-			jsonrpc: "2.0",
-			id,
-			result: {
-				resultType: "complete",
-				...result,
-				_meta: { ...(isObject(result._meta) ? result._meta : {}), [META.serverInfo]: SERVER_INFO },
-			},
-		});
+	context.capabilities = checked.capabilities;
+	const complete = (result: Json): Reply => completed(id, result, SERVER_INFO);
 	switch (method) {
 		case "server/discover":
 			return complete({
@@ -446,92 +369,16 @@ async function modern(context: Context, method: string, params: Json, meta: Json
 	}
 }
 
-/** What differs between the headers and the body, if anything. */
-function headerMismatch(
-	request: Request,
-	method: string,
-	params: Json,
-	version: string,
-): string | null {
-	const header = request.headers.get("mcp-protocol-version");
-	if (header === null) return "the MCP-Protocol-Version header is missing";
-	if (header !== version) {
-		return `MCP-Protocol-Version header value '${header}' does not match body value '${version}'`;
-	}
-	const said = request.headers.get("mcp-method");
-	if (said === null) return "the Mcp-Method header is missing";
-	if (said !== method)
-		return `Mcp-Method header value '${said}' does not match body value '${method}'`;
-	if (method === "tools/call" || method === "resources/read" || method === "prompts/get") {
-		const source = method === "resources/read" ? params.uri : params.name;
-		const raw = request.headers.get("mcp-name");
-		if (raw === null) return "the Mcp-Name header is missing";
-		const name = decodeHeader(raw);
-		if (name === null) return "the Mcp-Name header is not a valid encoded value";
-		if (name !== source) {
-			return `Mcp-Name header value '${name}' does not match body value '${String(source)}'`;
-		}
-	}
-	return null;
-}
-
-/** A header value as the client meant it: `=?base64?…?=` is UTF-8 in Base64. */
-function decodeHeader(value: string): string | null {
-	const encoded = /^=\?base64\?(.*)\?=$/.exec(value);
-	if (!encoded) return value;
-	try {
-		const bytes = Uint8Array.from(atob(encoded[1] as string), (c) => c.charCodeAt(0));
-		return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
-	} catch {
-		return null;
-	}
-}
-
 // ---------------------------------------------------------------------------
 // 2025-era clients: the `initialize` handshake, then plain requests, with no
 // session kept — none is needed, and none is minted.
 
-function initialize(context: Context, params: Json): Reply {
-	const asked = params.protocolVersion;
-	// The client's version if it is one of ours, else our newest of its era.
-	const version =
-		typeof asked === "string" && (LEGACY as readonly string[]).includes(asked) ? asked : LEGACY[0];
-	return new Reply(200, {
-		jsonrpc: "2.0",
-		id: context.id,
-		result: {
-			protocolVersion: version,
-			capabilities: CAPABILITIES,
-			serverInfo: SERVER_INFO,
-			instructions: `${INSTRUCTIONS} This server also speaks MCP ${MODERN}.`,
-		},
-	});
-}
-
-async function legacy(
-	context: Context,
-	method: string,
-	params: Json,
-	header: string | null,
-): Promise<Reply> {
+async function legacy(context: Context, method: string, params: Json): Promise<Reply> {
 	const { id } = context;
-	// After `initialize`, a 2025-era client says its version on every request;
-	// one that does not is older than this server serves.
-	if (header === null) {
-		return rpcError(
-			400,
-			id,
-			HEADER_MISMATCH,
-			`the MCP-Protocol-Version header is missing: this server speaks ${SUPPORTED.join(", ")}`,
-		);
-	}
-	if (!(LEGACY as readonly string[]).includes(header)) {
-		return rpcError(400, id, UNSUPPORTED_PROTOCOL_VERSION, "Unsupported protocol version", {
-			supported: SUPPORTED,
-			requested: header,
-		});
-	}
-	const result = (value: Json): Reply => new Reply(200, { jsonrpc: "2.0", id, result: value });
+	// After `initialize`, a 2025-era client says its version on every request (`legacyChecked`).
+	const refused = legacyChecked(context.request, id);
+	if (refused) return refused;
+	const result = (value: Json): Reply => replied(id, value);
 	switch (method) {
 		case "ping":
 			return result({});
@@ -977,7 +824,7 @@ async function answerTool(context: Context, params: Json): Promise<Json | Reply>
 }
 
 /** A tool execution error: what the model is told, so that it can correct the call. */
-const failed = (text: string): Json => ({ content: [{ type: "text", text }], isError: true });
+const failed = toolFailed;
 
 /**
  * A writing tool's refusal, as every one is said (§5.45): the API's problem,
@@ -1092,8 +939,4 @@ function corsHeaders(origin: string): Record<string, string> {
 		"access-control-expose-headers": "www-authenticate",
 		vary: "origin",
 	};
-}
-
-function isObject(value: unknown): value is Json {
-	return value !== null && typeof value === "object" && !Array.isArray(value);
 }

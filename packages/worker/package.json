@@ -36,6 +36,11 @@
       "@plovent/source": "./src/slot-images.ts",
       "types": "./dist/slot-images.d.ts",
       "default": "./src/slot-images.ts"
+    },
+    "./mcp-protocol": {
+      "@plovent/source": "./src/mcp-protocol.ts",
+      "types": "./dist/mcp-protocol.d.ts",
+      "default": "./src/mcp-protocol.ts"
     }
   },
   "publishConfig": {
@@ -49,6 +54,10 @@
       "./slot-images": {
         "types": "./dist/slot-images.d.ts",
         "default": "./dist/slot-images.js"
+      },
+      "./mcp-protocol": {
+        "types": "./dist/mcp-protocol.d.ts",
+        "default": "./dist/mcp-protocol.js"
       },
       "./package.json": "./package.json"
     },

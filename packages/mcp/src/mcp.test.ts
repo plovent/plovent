@@ -567,8 +567,11 @@ describe("what the server may answer from", () => {
 				(m) => m[1],
 			);
 			for (const imported of imports) {
-				// And jose, which checks an OAuth token's signature: no data in it.
-				expect(imported, `${file} imports ${imported}`).toMatch(/^(\.\/|@plovent\/api$|jose$)/);
+				// And jose, which checks an OAuth token's signature, and MCP's own envelope
+				// (`@plovent/worker/mcp-protocol`), which a site's tools speak too: no data in either.
+				expect(imported, `${file} imports ${imported}`).toMatch(
+					/^(\.\/|@plovent\/api$|@plovent\/worker\/mcp-protocol$|jose$)/,
+				);
 			}
 		}
 	});

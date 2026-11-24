@@ -1402,6 +1402,9 @@ importers:
       '@plovent/api':
         specifier: workspace:*
         version: link:../api
+      '@plovent/worker':
+        specifier: workspace:*
+        version: link:../worker
       jose:
         specifier: 'catalog:'
         version: 6.2.12
