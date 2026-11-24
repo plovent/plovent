@@ -372,7 +372,15 @@ no id and nothing is kept: their page is decided as their browser's
 browser is. An experiment that splits cookieless visitors by their visit's
 day (`visit_days`) shows them their variant on the first page; one that
 holds them gives its control; and in a strict country (Germany by default)
-every one does. The hash is worked out here, by `/flags`' own code, from
+every one does. Since 2026-11-24 it is decided as the visitor is counted
+before an answer (`countingOf`, API.md §5.46): by the count cookie's id in
+a cookie country (the UK, Italy, Spain and the Netherlands unless the
+project says), the one their browser sent or one made here, which the page
+then sets as `plovent_count_<project token>` (a session cookie holding a
+random id and nothing else); by the hash of their address, its last part
+dropped, in a hash country (France and Switzerland); and, where no visitor
+is made of them (elsewhere the law asks, or unplaced), for the sentinel,
+every experiment that keeps no visits holding them. The hash is worked out here, by `/flags`' own code, from
 the project's own salts of the days, which the local feed carries through
 the deployment's `Site` entrypoint or with a `feature_flag:read` token alike:
 each derived from the deployment's daily salt for this project alone, so it
@@ -695,9 +703,12 @@ capture as well would be counted twice.
   salted hash of their address and user agent (API.md §5.46), as for those
   events, so nothing is written on the visitor's device. Where the visitor
   must be asked, it keeps only what counting needs (the page without its
-  query, the referrer's site, no campaign), and in a strict country
-  (Germany unless the project says) each view on its own, with no visitor,
-  or none. Whether such counting needs consent itself depends on the
+  query, the referrer's site, no campaign), and counts them as their
+  country's regulator accepts: by that hash with the address's last part
+  dropped in France and Switzerland, by the count cookie's id, which the
+  view carries as `$count_id`, in the UK, Italy, Spain and the Netherlands,
+  and elsewhere the law asks, a strict country among them, each view on its
+  own, with no visitor, or none. Whether such counting needs consent itself depends on the
   country (API.md §5.46). A visitor who said no, by the consent cookie, is
   never recorded, from a page served or from its beacon, whoever handles
   consent; one whose browser sends Global Privacy Control is recorded as

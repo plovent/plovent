@@ -4481,7 +4481,7 @@ is served on (its `cloudflare_hosts`); a project that names none fetches
 nothing, and resolves stacks from uploaded source maps alone (§5.22;
 before 2026-11-12, empty meant the site of the page each exception came
 from). An agent may set it;
-`source_map_hosts: ["https://cdn.example.com"]` is refused, a host not a URL. And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, whether every experiment is watched for its whole run, how each guardrail is judged — an experiment's primary metric's margin, web vitals, its split — what an A/B test's breach does, and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And `slot_checks`, Plovent's own: a proposed slot variant's gates (§5.52), `render`, on until set, whether its page is rendered with Browser Run; `renders_per_day`, 0 to 1,000, 50 until set, proposals rendered in any 24 hours; and `vision`, off until set, whether a vision model looks at its screenshots where the deployment has one. Its settings each replace their own when sent; a limited credential may not change them. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked; `consent_strict_countries`, Plovent's own, null until set: where counting without cookies before a yes is itself contested, null for Germany, `[]` for nowhere, or a list of country codes, upper case, which replaces it; and `consent_strict_counting`, Plovent's own, `pages` until set: how a visitor there is counted before a yes, each event on its own with no visitor or session (`pages`), or not at all (`none`); and `consent_visit_countries`, Plovent's own, null until set: where an experiment that keeps visits (`cookieless: "visits"`) keeps a cookieless visitor's variant for the visit in a session cookie, null for the United Kingdom, France, the Netherlands and Switzerland, `[]` for nowhere, or a list of country codes, upper case, which replaces it; never a strict country. And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
+`source_map_hosts: ["https://cdn.example.com"]` is refused, a host not a URL. And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, whether every experiment is watched for its whole run, how each guardrail is judged — an experiment's primary metric's margin, web vitals, its split — what an A/B test's breach does, and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And `slot_checks`, Plovent's own: a proposed slot variant's gates (§5.52), `render`, on until set, whether its page is rendered with Browser Run; `renders_per_day`, 0 to 1,000, 50 until set, proposals rendered in any 24 hours; and `vision`, off until set, whether a vision model looks at its screenshots where the deployment has one. Its settings each replace their own when sent; a limited credential may not change them. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked; `consent_strict_countries`, Plovent's own, null until set: where counting without cookies before a yes is itself contested, null for Germany, `[]` for nowhere, or a list of country codes, upper case, which replaces it; and `consent_strict_counting`, Plovent's own, `pages` until set: how a visitor there is counted before a yes, each event on its own with no visitor or session (`pages`), or not at all (`none`); and `consent_visit_countries`, Plovent's own, null until set: where an experiment that keeps visits (`cookieless: "visits"`) keeps a cookieless visitor's variant for the visit in a session cookie, null for the United Kingdom, France, the Netherlands and Switzerland, `[]` for nowhere, or a list of country codes, upper case, which replaces it; never a strict country; and `consent_hash_countries` and `consent_cookie_countries`, Plovent's own, null until set: where a visitor not yet asked is counted before a yes, where they are asked, by the daily hash with the address cut (null for France and Switzerland) and by the count cookie's random id (null for the United Kingdom, Italy, Spain and the Netherlands), `[]` for nowhere, or a list of country codes, upper case, which replaces it; a strict country is counted as it says, and anywhere else the law asks, page by page (§5.46). And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
 
 ```json
 {
@@ -12632,6 +12632,13 @@ carries, beside PostHog's fields, which have no `consent`:
   each visitor's country itself (`@plovent/worker`'s `consentRequirement`),
   so a page never waits on the deployment. `?country=` remains for a server
   that asks per visitor.
+- **How the visitor is counted before they answer** [2026-11-24]. `consent`
+  also carries `count`: `hash`, `cookie`, `pages` or `none`, as
+  `countingFor` decides it for this country (below, "Counted by country"),
+  so the browser library keeps the count cookie only where it is `cookie`;
+  and the rule carries `hash` and `cookie`, the project's
+  `consent_hash_countries` and `consent_cookie_countries` with the defaults
+  written out, so a site's own server decides it too.
 - **Advertising** [2026-11-23]. `consent` also says whether the project
   sends conversions to ad platforms: `advertising: true` where it has at
   least one conversions destination running (enabled, not deleted; §5.63),
@@ -12802,7 +12809,14 @@ variant in the first response.
   pages after, and gives its control elsewhere. One that holds them
   (`control`) gives its control, `cookieless_control`; and in a country whose regulators read the
   rule strictly (`consent_strict_countries`, Germany by default), every
-  running experiment holds them in its control. The Worker works the hash
+  running experiment holds them in its control. Since 2026-11-24 the page
+  is decided as the visitor is counted (`countingOf`, above): by the count
+  cookie's id in a cookie country, the one their browser sent or one made
+  here, which that page then sets (`plovent_count_<project token>`), by the
+  hash of the cut address in a hash country, and for the sentinel, every
+  experiment that keeps no visits holding them, where no visitor is made of
+  them. Page views recorded on the site's server carry the count cookie's
+  id. The Worker works the hash
   out with `/flags`' own code (`@plovent/cookieless`'s `edgeCookielessId`)
   from the project's salts the local feed carries (above), the visitor's
   address, network and user agent, the page's origin, and the time zone
@@ -13118,7 +13132,13 @@ their country, which Cloudflare places; unknown, as
 
 - **The browser library sends nothing it reads of the device**: no
   `$screen_*`, `$viewport_*`, `$timezone` or `$timezone_offset`; the day is
-  hashed by the project's time zone. The beacon sends none for anyone.
+  hashed by the project's time zone. Nor, since 2026-11-24, does it read
+  the user agent, language or client hints for them (`$raw_user_agent`,
+  `$browser_language`, `$browser_hints`): reading them in a script is
+  access in itself to Germany's DSK (¶24), and the deployment names a
+  cookieless event's browser, system and device from the request's own
+  `User-Agent` instead, which it then does not keep. The beacon sends none
+  for anyone.
 - **Ingest keeps only what counting needs**, after hashing: `$current_url`
   (and `$session_entry_url`, `$initial_current_url`) without its query or
   fragment; `$referrer` (and `$session_entry_referrer`,
@@ -13127,6 +13147,54 @@ their country, which Cloudflare places; unknown, as
   browser library reads, `$initial_` ones too) or search keyword
   (`ph_keyword`); and no screen, viewport or time zone, whatever sent them.
   `$pathname`, `$host`, `$referring_domain` and `$search_engine` stay.
+- **Counted by country [built 2026-11-24]** (`countingFor`). Research on
+  2026-11-24 found counting by the daily hash of address and browser has
+  the same problem as splitting by it did: the EDPB reads even the address
+  and user agent of the page's own request as in scope where they are used
+  to recognize a visitor (Guidelines 2/2023 ¶¶42–43, 54–55 and n. 28), the
+  UK's PECR leaves out of its statistics exception what the device emits
+  (Sch. A1 para 5(2), as amended 5 February 2026), and Italy's Garante,
+  Ireland's DPC and Belgium's APD read fingerprinting as needing consent.
+  So, where the visitor is asked: in a **hash country**
+  (`consent_hash_countries`, null for France, whose CNIL accepts a
+  fingerprint with a site-specific and a time-limited part given the
+  address is cut, and Switzerland, an opt-out regime under TCA Art. 45c),
+  by the daily hash, the address cut first: an IPv4 address without its
+  last octet, an IPv6 one as its /64 (`truncatedAddress`), so everyone on a
+  network is one visitor. In a **cookie country**
+  (`consent_cookie_countries`, null for the United Kingdom (PECR Sch. A1
+  para 5), Italy (the Garante's 2021 guidelines, §7.2), Spain (the AEPD's
+  2024 audience-measurement guide) and the Netherlands (Tw 11.7a(3)(b)),
+  each exempting a first-party analytics cookie given a notice and an
+  opt-out), by the **count cookie**: `plovent_count_<project token>`, a
+  first-party session cookie (no `Expires`, the page's host alone,
+  `SameSite=Lax`, `Secure` on https) holding a random id of 22 base64url
+  letters and nothing else, made by the browser library, or by a site's
+  Worker on the first page, where remote config's `consent.count` is
+  `cookie` and the visitor has not answered. Each cookieless event carries
+  its id as `$count_id`, which ingest hashes with the day's salt in place of
+  the address and user agent, so visitors, sessions and identifies count as
+  the hash's do, and removes before anything is stored; an event without
+  one is counted page by page. A no removes the cookie, and so does a yes,
+  once the event and `/flags` request carrying the visit have sent its id.
+  **Anywhere else the law asks** (`CONSENT_COUNTRIES` in neither list:
+  the rest of the EU and the EEA, Austria, Belgium and Ireland among them)
+  and for a visitor not placed, page by page, as a strict country's `pages`
+  is, below. A strict country is counted as it says whatever the lists, and
+  the hash list wins over the cookie list. In a country only the project
+  asks in, and where no one is asked, by the hash as ever. Remote config's
+  `consent.count` says how this visitor is counted (`hash`, `cookie`,
+  `pages`, `none`), and its `rule` (and the local feed's) carries `hash`
+  and `cookie`, the defaults written out. `/flags` reads the body's
+  `count_id` and evaluates a cookieless visitor as ingest counts them: by
+  the count cookie's id, by the cut address, or, where no visitor is made
+  of the request (page by page, or a count cookie it does not name), as the
+  sentinel, holding them in the control of every experiment that keeps no
+  visits; at a yes where no visitor was made, the carried visit is sealed
+  with the person's own id and what held them, so nothing they were shown
+  moves. A site's Worker decides a first page the same way. The privacy
+  notice says which countries are counted how (`facts.consent`'s
+  `hash_countries` and `cookie_countries`, `facts.count_cookie`).
 - **In a strict country** (`consent_strict_countries`, Germany unless set),
   with `consent_strict_counting` `pages`, unless set: each event is kept on
   its own, under a distinct id no other event shares

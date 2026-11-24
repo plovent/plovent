@@ -398,13 +398,14 @@ For a site on Workers: connecting Cloudflare's Workers Issues brings the Worker'
 Leave it on. With `capture.consent: "auto"`, the default:
 
 - a visitor whose country requires consent (by default the EU, the EEA,
-  the UK and Switzerland, and anyone Plovent cannot place, as the project's
-  settings decide) is counted cookieless until they say yes, with nothing
-  written to their device but their answer and only what counting needs
-  kept (no query strings, campaign tags or screen and time zone), and asked
-  by a small banner, `<plovent-consent>`, whose code loads only then; in
-  Germany (`consent_strict_countries`), each event is counted on its own,
-  with no visitor id, or not at all (`consent_strict_counting: "none"`);
+  the UK and Switzerland, and anyone Plovent cannot place, per the project's
+  settings) is asked by `<plovent-consent>` and, until they answer, counted
+  with nothing read of their device and only what counting needs kept: by
+  the hash of their address (its last part dropped) in France and
+  Switzerland (`consent_hash_countries`), by a session cookie's random id,
+  `plovent_count_<project token>`, in the UK, Italy, Spain and the
+  Netherlands (`consent_cookie_countries`), and elsewhere (Germany,
+  `consent_strict_countries`, `none` too) each event on its own;
 - in the UK, France, the Netherlands and Switzerland
   (`consent_visit_countries`), an experiment keeps such a visitor's variant
   for their visit in a session cookie, `plovent_visit_<project token>`,
