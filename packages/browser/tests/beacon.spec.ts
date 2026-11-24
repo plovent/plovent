@@ -66,7 +66,7 @@ describe("a page's views, reported to the site's server", () => {
 		]);
 	});
 
-	it("reports a visitor whose browser sends Global Privacy Control, as it keeps nothing of anyone", () => {
+	it("reports a visitor whose browser sends Global Privacy Control, as the deployment keeps nothing of them", () => {
 		const reported = beacons();
 		Object.defineProperty(navigator, "globalPrivacyControl", { configurable: true, value: true });
 		try {
@@ -114,6 +114,78 @@ describe("a page's views, reported to the site's server", () => {
 				body: expect.objectContaining({ k: "phc_shop" }),
 			}),
 		]);
+	});
+
+	describe("the count cookie, where the deployment counts the visitor by it", () => {
+		const COOKIE = "plovent_count_phc_shop";
+		const ID = "a2VwdF9ieV90aGVfYmVhY29u";
+		const kept = () =>
+			document.cookie
+				.split("; ")
+				.find((cookie) => cookie.startsWith(`${COOKIE}=`))
+				?.slice(COOKIE.length + 1);
+		const json = (body: Record<string, unknown>) =>
+			new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+		const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+		afterEach(() => {
+			document.cookie = `${COOKIE}=; Max-Age=0; Path=/`;
+			document.cookie = "__ph_opt_in_out_phc_shop=; Max-Age=0; Path=/";
+		});
+
+		it("keeps the id the answer gives, a session cookie, and sends it with every send after", async () => {
+			const reported = beacons(({ body }) =>
+				json(body.c ? { status: "Ok" } : { status: "Ok", c: ID }),
+			);
+			stop = pageviewBeacon({ token: "phc_shop" });
+			await settled();
+			expect(kept()).toBe(ID);
+			capture("signup");
+			expect(reported.sent.map(({ body }) => body.c)).toEqual([undefined, ID]);
+		});
+
+		it("sends the one the site's server set on the page, and removes it where the answer says", async () => {
+			document.cookie = `${COOKIE}=${ID}; Path=/`;
+			const reported = beacons(() => json({ status: "Ok", c: null }));
+			stop = pageviewBeacon({ token: "phc_shop" });
+			expect(reported.sent[0]?.body.c).toBe(ID);
+			await settled();
+			expect(kept()).toBeUndefined();
+			capture("later");
+			expect(reported.sent[1]?.body).not.toHaveProperty("c");
+		});
+
+		it("keeps nothing an answer says that is no id, nor where the answer says nothing, or is no JSON", async () => {
+			const answers = [
+				json({ status: "Ok", c: "not an id; Path=/" }),
+				json({ status: "Ok" }),
+				new Response(null, { status: 204 }),
+			];
+			beacons(() => answers.shift() ?? new Response(null, { status: 204 }));
+			stop = pageviewBeacon({ token: "phc_shop" });
+			capture("one");
+			capture("two");
+			await settled();
+			expect(kept()).toBeUndefined();
+		});
+
+		it("is removed at a no, and none is sent after", async () => {
+			document.cookie = `${COOKIE}=${ID}; Path=/`;
+			const reported = beacons(() => json({ status: "Ok" }));
+			stop = pageviewBeacon({ token: "phc_shop" });
+			document.cookie = "__ph_opt_in_out_phc_shop=0; Path=/";
+			capture("after_no");
+			expect(reported.sent).toHaveLength(1);
+			expect(kept()).toBeUndefined();
+		});
+
+		it("is never kept by a beacon that names no project, whose cookie it cannot name", async () => {
+			const reported = beacons(() => json({ status: "Ok", c: ID }));
+			stop = pageviewBeacon();
+			await settled();
+			expect(document.cookie).not.toContain("plovent_count_");
+			expect(reported.sent[0]?.body).not.toHaveProperty("c");
+		});
 	});
 
 	it("reports a single-page app's move to another path once its title has followed, and not a change of query alone", () => {

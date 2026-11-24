@@ -4,10 +4,12 @@
  * or to the deployment, as its `/posthog/v`, which a site serves from its
  * own domain as `/_p/v` (the capture Worker "Serve capture from your domain"
  * on /start puts there, or a proxy); either records each as a cookieless
- * event. Under a kilobyte, for a site that wants its web analytics and no
- * more: no client, no storage, no cookie, no id of any kind. The server
- * works out who the visitor is for the day from their address and user
- * agent, as for the browser library's cookieless events.
+ * event. About a kilobyte, for a site that wants its web analytics and no
+ * more: no client, no storage, and no cookie or id of its own but the count
+ * cookie, where the deployment counts the visitor by it (below). The server
+ * works out who the visitor is for the day as for the browser library's
+ * cookieless events: by that cookie's id, else, where the law lets it, from
+ * their address and user agent.
  *
  * A view is reported:
  * - as the page loads, or, for a page prerendered in case it was shown,
@@ -40,8 +42,21 @@
  * at `0`, read where the beacon names its project), which the server that
  * records it refuses as well, or whose browser is driven by automation
  * (`navigator.webdriver`), as the browser library's bot filter sends
- * nothing for it. Global Privacy Control is no such no: the beacon keeps
- * nothing and reads nothing of the device for anyone.
+ * nothing for it. Global Privacy Control is no such no: the beacon reads
+ * nothing of the device for anyone.
+ *
+ * Where the deployment counts a visitor by the count cookie (API.md §5.46,
+ * `consent_cookie_countries`: the UK, Italy, Spain and the Netherlands
+ * unless the project says), the beacon keeps it: a first-party session
+ * cookie, `plovent_count_<project token>`, holding a random id and nothing
+ * else, as the browser library's (`cookie/count.ts`). The beacon never
+ * decides that itself: it sends the id the cookie holds, where it holds one
+ * (`c`), and keeps what the deployment's answer says (`c`: an id to keep,
+ * which the deployment made for the view it answers, or null, to remove
+ * it), so the first page is counted by it too. A visitor not counted so,
+ * one whose browser sends its privacy signal, and one who said no keep
+ * none: the answer removes it, and a no removes it here. Only where the
+ * beacon names its project, which names the cookie.
  */
 
 export interface BeaconOptions {
@@ -98,17 +113,36 @@ export function pageviewBeacon(options: BeaconOptions = {}): () => void {
 	let reported: string | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
+	const { token } = options;
 	// A no the visitor gave the browser library, read at each send: it may come after the page loads.
-	const refused = `; __ph_opt_in_out_${options.token}=0;`;
+	const refused = `; __ph_opt_in_out_${token}=0;`;
+	// The count cookie, as the browser library names it (`cookie/count.ts`): where the beacon names its project.
+	const counter =
+		token && `plovent_count_${token.replace(/\+/g, "PL").replace(/\//g, "SL").replace(/=/g, "EQ")}`;
+	const isCountId = (value: unknown): value is string =>
+		typeof value === "string" && /^[\w-]{16,64}$/.test(value);
+	const keptCountId = (): string | undefined => {
+		const value = `; ${document.cookie}`.split(`; ${counter}=`)[1]?.split(";")[0];
+		return counter && isCountId(value) ? value : undefined;
+	};
+	// Kept as the browser library keeps it, a session cookie on the page's host; or, given none, removed.
+	const keepCountId = (id: string | null): void => {
+		if (!counter || (id === null && !keptCountId())) return;
+		document.cookie = `${counter}=${id ?? ""}; Path=/; SameSite=Lax${location.protocol === "https:" ? "; Secure" : ""}${id === null ? "; Max-Age=0" : ""}`;
+	};
 	const send = (own?: Own): void => {
-		if (options.token && `; ${document.cookie};`.includes(refused)) return;
+		if (token && `; ${document.cookie};`.includes(refused)) {
+			keepCountId(null);
+			return;
+		}
 		// One id for the send and its retry, for the deployment to count once: none outside a secure page.
 		const id = page.crypto?.randomUUID?.();
-		// What is undefined, a token not given, JSON leaves out.
+		// What is undefined, a token not given or no count cookie, JSON leaves out.
 		const body = JSON.stringify({
 			...own,
 			i: id,
-			k: options.token,
+			k: token,
+			c: keptCountId(),
 			u: location.href,
 			r: document.referrer,
 			t: document.title,
@@ -118,6 +152,15 @@ export function pageviewBeacon(options: BeaconOptions = {}): () => void {
 			fetch(path, { method: "POST", body, keepalive: true, credentials: "same-origin" }).then(
 				(answer) => {
 					if (answer.status > 499 || answer.status === 429) throw answer;
+					// The count cookie as the answer says it is kept, where it says: a view is answered whatever this does.
+					if (counter) {
+						answer
+							.json()
+							.then((said: { c?: unknown }) => {
+								if (said && "c" in said) keepCountId(isCountId(said.c) ? said.c : null);
+							})
+							.catch(() => {});
+					}
 				},
 			);
 		post().catch(() => {

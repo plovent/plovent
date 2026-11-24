@@ -13169,9 +13169,10 @@ their country, which Cloudflare places; unknown, as
   opt-out), by the **count cookie**: `plovent_count_<project token>`, a
   first-party session cookie (no `Expires`, the page's host alone,
   `SameSite=Lax`, `Secure` on https) holding a random id of 22 base64url
-  letters and nothing else, made by the browser library, or by a site's
-  Worker on the first page, where remote config's `consent.count` is
-  `cookie` and the visitor has not answered. Each cookieless event carries
+  letters and nothing else, made by the browser library, by a site's
+  Worker on the first page, or kept by the beacon from its answer (below),
+  where remote config's `consent.count` is `cookie` and the visitor has
+  not answered. Each cookieless event carries
   its id as `$count_id`, which ingest hashes with the day's salt in place of
   the address and user agent, so visitors, sessions and identifies count as
   the hash's do, and removes before anything is stored; an event without
@@ -13350,6 +13351,23 @@ a day:
   beacon came to the site's own domain with it. Global Privacy Control is
   no such no, a beacon keeping nothing of anyone, unless the project takes
   it as one where the visitor would be asked (`consent_privacy_signal`).
+- **The count cookie [built 2026-11-24]**: where the project counts the
+  visitor by it (`countingFor`'s `cookie`, by where Cloudflare placed
+  them), a beacon that names its project keeps it as the browser library
+  does (`plovent_count_<project token>`, above): `c` is the id it holds,
+  sent where it holds one, and the deployment's answer says what to keep,
+  `{"status": "Ok", "c": "<id>"}` an id the deployment made for the view
+  it answers, which the beacon then keeps and sends, so the first page is
+  counted by it too, and `"c": null` to remove one (a visitor counted
+  otherwise, or whose browser sends Global Privacy Control, which keeps
+  nothing, the view then counted page by page); no `c`, nothing to do. The
+  beacon decides nothing itself, reads nothing of the device for it, and
+  removes it at a no. An id that is no id (16 to 64 base64url letters) is
+  left out. A site's own Worker takes the beacon's `c` too, where the
+  visitor's cookies do not carry it, and makes none: it sets one only on a
+  first page it decides (§5.46's counting by country). Two sends before
+  the first answer, a page's view and an event at load, may each be given
+  an id, the later one kept: that visitor is then two.
 - **The site's own events [built 2026-11-11]**: `e` its name, which
   `capture(name, properties)` (the tag's `window.plovent.capture`) or a
   click on an element, or inside one, carrying `data-plovent-event` gives,
@@ -13375,9 +13393,11 @@ a day:
   `$referring_domain` and a search engine's keyword; `$browser`, `$os`,
   `$device_type` and the rest from the `User-Agent`; `$browser_language`
   from `Accept-Language`; `$timezone`; `title`; `$screen_width`,
-  `$screen_height`, `$viewport_width` and `$viewport_height`; `$lib:
+  `$screen_height`, `$viewport_width` and `$viewport_height`; the count
+  cookie's id as `$count_id`, which ingest counts by and removes; `$lib:
   "plovent-beacon"`; and `$process_person_profile: false`. Answered as
-  `/batch/` answers.
+  `/batch/` answers, with the count cookie's `c` where there is one to
+  say.
 - **Refused, 400**: a body that is no beacon or is over 16 KB, one that names
   no project, and one a page of another site sent: its `Origin`, where it
   has one, must be the page's host, with or without `www.`. An unknown token

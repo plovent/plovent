@@ -174,6 +174,12 @@ export interface BeaconView {
 	readonly timezone: string | undefined;
 	/** What only the page measures: its screen and viewport, as the web context names them. */
 	readonly measured: Readonly<Record<string, number>>;
+	/**
+	 * The id the visitor's count cookie holds (API.md §5.46), where the
+	 * beacon sent one: 16 to 64 of base64url's letters. What the server
+	 * counts them by where it counts them so, and leaves unread elsewhere.
+	 */
+	readonly countId: string | undefined;
 }
 
 /** A screen's or viewport's side in CSS pixels, where it is one. */
@@ -187,6 +193,9 @@ const TOKEN = /^[\x21-\x7e]{1,200}$/u;
 
 /** An IANA time zone's name, as `Intl` gives one: `Europe/Paris`, `America/Argentina/Buenos_Aires`, `UTC`. */
 const TIME_ZONE = /^[A-Za-z0-9_+\-/]{1,64}$/u;
+
+/** A count cookie's id, as the browser library and the beacon keep one: base64url's letters. */
+const COUNT_ID = /^[A-Za-z0-9_-]{16,64}$/u;
 
 /** An event's id, as a beacon sends one: a UUID, read in lower case. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
@@ -263,6 +272,7 @@ export function readBeacon(text: string): BeaconView | undefined {
 		title: typeof body.t === "string" ? body.t.slice(0, TITLE_MAX) : undefined,
 		timezone: typeof body.z === "string" && TIME_ZONE.test(body.z) ? body.z : undefined,
 		measured,
+		countId: typeof body.c === "string" && COUNT_ID.test(body.c) ? body.c : undefined,
 	};
 }
 

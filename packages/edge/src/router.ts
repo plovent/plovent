@@ -25,6 +25,7 @@ import {
 	type PrivacySignalRule,
 	cookielessProcessor,
 	countryCode,
+	DEFAULT_COOKIELESS_POLICY,
 	namedCountry,
 	carryKeyFor,
 	networkOf,
@@ -132,7 +133,13 @@ import {
 	screenEvent,
 	senderOf,
 } from "./bots.ts";
-import { BEACON_PATH, BEACON_SCRIPT_PATH, beaconBatch, beaconScriptResponse } from "./beacon.ts";
+import {
+	BEACON_PATH,
+	BEACON_SCRIPT_PATH,
+	beaconAnswer,
+	beaconBatch,
+	beaconScriptResponse,
+} from "./beacon.ts";
 import { SERVED_PATH, type ServedCounter, servedPage } from "./served.ts";
 import { clientAddress, type IngestLimits, type RateLimited } from "./limits.ts";
 import { handleRecordings, type RecordingsPort } from "./recordings.ts";
@@ -358,8 +365,9 @@ export async function handleRequest(request: Request, options: EdgeOptions): Pro
 
 	// A page's view as its beacon reports it, taken as the batch it is (beacon.ts); and its script.
 	if (path === BEACON_PATH) {
-		const batch = await beaconBatch(request);
-		return batch instanceof Response ? batch : handleCapture(batch, options, ANALYTICS_LIMITS);
+		const batch = await beaconBatch(request, (token) => beaconCounting(token, options));
+		if (batch instanceof Response) return batch;
+		return beaconAnswer(await handleCapture(batch.request, options, ANALYTICS_LIMITS), batch.keep);
 	}
 	if (path === BEACON_SCRIPT_PATH) return beaconScriptResponse(request);
 	// A page a site's own server served, counted as a number (served.ts).
@@ -756,6 +764,28 @@ async function admittedForHandoff(
 	if (!tenant) return new IngestError("Unknown project token", 401);
 	if (!tenant.enabled) return new IngestError("Project disabled", 403);
 	return tenant.quota?.over_limit ? "over_limit" : tenant;
+}
+
+/**
+ * How the project a beacon names counts its visitor before they answer
+ * (`countingFor`), by where Cloudflare placed them, as ingest counts their
+ * events: undefined where it names none, or its consent settings cannot be
+ * read, so that no count cookie is kept on a guess.
+ */
+async function beaconCounting(
+	token: string,
+	options: EdgeOptions,
+): Promise<CountingMode | undefined> {
+	try {
+		const tenant = await tenantOf(token, options);
+		if (!tenant) return undefined;
+		const policy = options.cookieless?.policy
+			? await options.cookieless.policy(tenant.project_id)
+			: DEFAULT_COOKIELESS_POLICY;
+		return countingFor(countryCode(options.deps.geo?.country), policy);
+	} catch {
+		return undefined;
+	}
 }
 
 /** The project a token names, where it has one; ingest refuses the rest as it always did. */

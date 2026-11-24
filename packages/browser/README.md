@@ -58,7 +58,7 @@ deployment's privacy notice does not name; the same files served from the
 site itself keep it out.
 
 For page views and a few events of the site's own, the beacon has a tag of
-its own, `plovent-beacon.min.js` (under a kilobyte gzipped), which a
+its own, `plovent-beacon.min.js` (about 1.2 KB gzipped), which a
 deployment serves as `/posthog/beacon.js`, and so a site's domain as
 `/_p/beacon.js` where its capture is served there. It reports each view
 beside itself, to `/_p/v`, for the project its tag names:
@@ -80,7 +80,12 @@ deferred tag runs is kept by a stub in the page ahead of it:
 ```
 
 Each is counted as the beacon's views are, cookieless: no identify, no
-flags, and no visitor past the day. A name may not start with `$`, nor a
+flags, and no visitor past the day. Where the deployment counts the
+visitor by the count cookie (API.md §5.46: the UK, Italy, Spain and the
+Netherlands unless the project says), its answer gives the beacon an id to
+keep in `plovent_count_<project token>`, a session cookie holding nothing
+else, which each later send carries; elsewhere, and for a visitor whose
+browser sends Global Privacy Control, it keeps none, and a no removes it. A name may not start with `$`, nor a
 property's. Each send that fails is sent once more, under the same id, so
 the deployment counts it once; nothing is stored for later.
 

@@ -17,6 +17,13 @@
  * event of the site's own (`capture`, a click's `data-plovent-event`) goes
  * the same way under its own name, its properties beside the page's, and the
  * beacon's id as its uuid, so a retry of it is dropped as a copy.
+ *
+ * Where the project counts the visitor by the count cookie (API.md §5.46,
+ * `countingFor`'s `cookie`), the view carries the cookie's id
+ * (`$count_id`): the one the beacon sent (`c`), else one made here, which
+ * the answer gives the beacon to keep (`c`); elsewhere, and where the
+ * visitor's browser sends its privacy signal, none, and the answer tells a
+ * beacon that sent one to remove it (`c: null`).
  */
 
 import { beaconScript } from "@plovent/browser/beacon-script";
@@ -26,6 +33,7 @@ import {
 	pageViewProperties,
 	readBeacon,
 } from "@plovent/browser/page-view";
+import { COUNT_ID_PROPERTY, type CountingMode } from "@plovent/cookieless/portable";
 import {
 	COOKIELESS_SENTINEL,
 	corsHeaders,
@@ -112,9 +120,14 @@ function originHost(origin: string): string | undefined {
  * names no project, and one a page of another site sent (its `Origin`,
  * which a page cannot change, not the page's or `www.` the other). One from
  * a visitor who said no, by the project's consent cookie, is answered as
- * taken and recorded nowhere.
+ * taken and recorded nowhere. `countingOf` says how the project the beacon
+ * names counts this visitor before they answer: where it says `cookie`,
+ * the view carries the count cookie's id, the beacon's or one made here.
  */
-export async function beaconBatch(request: Request): Promise<Request | Response> {
+export async function beaconBatch(
+	request: Request,
+	countingOf?: (token: string) => Promise<CountingMode | undefined>,
+): Promise<BeaconBatch | Response> {
 	if (request.method !== "POST") return errorResponse(request, 405, "Method not allowed");
 	const text = await boundedText(request, BEACON_MAX_BYTES);
 	const view = text === undefined ? undefined : readBeacon(text);
@@ -132,6 +145,11 @@ export async function beaconBatch(request: Request): Promise<Request | Response>
 			headers: { "content-type": "application/json", ...corsHeaders(request) },
 		});
 	}
+	// By the count cookie where the project counts the visitor so, and their browser sends no privacy
+	// signal, which keeps nothing: the beacon's id, else one made here for the beacon to keep.
+	const signalled = request.headers.get("sec-gpc")?.trim() === "1";
+	const counted = !signalled && (await countingOf?.(view.token)) === "cookie";
+	const countId = counted ? (view.countId ?? newCountId()) : undefined;
 	const placed = (request as { cf?: { timezone?: unknown } }).cf?.timezone;
 	const agent = request.headers.get("user-agent");
 	const properties = {
@@ -147,6 +165,7 @@ export async function beaconBatch(request: Request): Promise<Request | Response>
 		}),
 		...view.measured,
 		...view.properties,
+		...(countId ? { [COUNT_ID_PROPERTY]: countId } : {}),
 		$lib: BEACON_LIBRARY,
 		$cookieless_mode: true,
 		$process_person_profile: false,
@@ -155,7 +174,7 @@ export async function beaconBatch(request: Request): Promise<Request | Response>
 	for (const name of ["content-length", "content-encoding", "content-type"]) headers.delete(name);
 	headers.set("content-type", "application/json");
 	// From the request itself, so what Cloudflare said of it (`cf`) goes with it.
-	return new Request(request, {
+	const batch = new Request(request, {
 		method: "POST",
 		headers,
 		body: JSON.stringify({
@@ -170,6 +189,47 @@ export async function beaconBatch(request: Request): Promise<Request | Response>
 			],
 		}),
 	});
+	// The answer's `c`: an id made here, to keep; null, to remove the one the beacon sent; else nothing.
+	const keep =
+		countId && countId !== view.countId ? countId : !countId && view.countId ? null : undefined;
+	return keep === undefined ? { request: batch } : { request: batch, keep };
+}
+
+/** A beacon's view as the batch it is ingested as, and what its answer tells the beacon to keep of its count cookie. */
+export interface BeaconBatch {
+	readonly request: Request;
+	/** The count cookie's id the beacon is to keep, or null to remove it; absent where it is to do nothing. */
+	readonly keep?: string | null;
+}
+
+/** A count cookie's id, as the browser library makes one: 16 random bytes, base64url, 22 letters. */
+function newCountId(): string {
+	const bytes = crypto.getRandomValues(new Uint8Array(16));
+	let binary = "";
+	for (const byte of bytes) binary += String.fromCharCode(byte);
+	return btoa(binary).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/u, "");
+}
+
+/**
+ * The answer to a beacon, with what it is to keep of its count cookie
+ * (`c`) where the capture it went to answered 200 with JSON: as it was
+ * otherwise, and where there is nothing to say.
+ */
+export async function beaconAnswer(
+	answer: Response,
+	keep: string | null | undefined,
+): Promise<Response> {
+	if (keep === undefined || answer.status !== 200) return answer;
+	let said: unknown;
+	try {
+		said = await answer.clone().json();
+	} catch {
+		return answer;
+	}
+	if (typeof said !== "object" || said === null || Array.isArray(said)) return answer;
+	const headers = new Headers(answer.headers);
+	headers.delete("content-length");
+	return new Response(JSON.stringify({ ...said, c: keep }), { status: 200, headers });
 }
 
 /** The beacon's script, for a page's own tag: as any script is fetched, `GET` or `HEAD`. */

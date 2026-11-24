@@ -200,6 +200,7 @@ describe("a page's beacon, as the server that records it reads it", () => {
 				z: "America/Argentina/Buenos_Aires",
 				s: [1440, 900],
 				v: [1280, 720],
+				c: "a2VwdF9ieV90aGVfYmVhY29u",
 			}),
 		);
 		expect(view).toEqual({
@@ -217,6 +218,7 @@ describe("a page's beacon, as the server that records it reads it", () => {
 				$viewport_width: 1280,
 				$viewport_height: 720,
 			},
+			countId: "a2VwdF9ieV90aGVfYmVhY29u",
 		});
 	});
 
@@ -230,9 +232,11 @@ describe("a page's beacon, as the server that records it reads it", () => {
 				z: "<script>",
 				s: [0, -3],
 				v: ["1280", 1.5],
+				c: "not an id; Path=/",
 			}),
 		);
 		expect(view).toMatchObject({
+			countId: undefined,
 			token: undefined,
 			referrer: "",
 			timezone: undefined,

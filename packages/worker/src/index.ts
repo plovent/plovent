@@ -1337,6 +1337,8 @@ export async function pageviewBeacon(
 			event: view.event,
 			properties: view.properties,
 			id: view.id,
+			// The count cookie's id the beacon read, where the request's own cookies do not carry it.
+			...(view.countId ? { countId: view.countId } : {}),
 		}),
 		options,
 	);

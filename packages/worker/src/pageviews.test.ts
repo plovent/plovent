@@ -482,6 +482,29 @@ describe("a page's view reported by its beacon", () => {
 		});
 	});
 
+	it("carries the count cookie's id the beacon read, where the request's own cookies do not", async () => {
+		const id = "a2VwdF9ieV90aGVfYmVhY29u";
+		const { fetch, views } = deployment();
+		await handle(beacon({ u: "https://shop.example.com/", c: id }), () => html(), options(fetch));
+		await settle();
+		const body = (await views()[0]?.json()) as {
+			batch: Array<{ properties: Record<string, unknown> }>;
+		};
+		expect(body.batch[0]?.properties.$count_id).toBe(id);
+		// One that is no id is left out.
+		const other = deployment();
+		await handle(
+			beacon({ u: "https://shop.example.com/", c: "short" }),
+			() => html(),
+			options(other.fetch),
+		);
+		await settle();
+		const sent = (await other.views()[0]?.json()) as {
+			batch: Array<{ properties: Record<string, unknown> }>;
+		};
+		expect(sent.batch[0]?.properties).not.toHaveProperty("$count_id");
+	});
+
 	it("reads no further than a beacon's bound, whatever the request says of its length", async () => {
 		const { fetch, views } = deployment();
 		const endless = new ReadableStream<Uint8Array>({

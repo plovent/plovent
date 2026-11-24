@@ -667,9 +667,12 @@ and `capture: "server"` set it up. A page that runs the browser library's
 capture as well would be counted twice.
 
 - **`"beacon"`: each page reports its own view** to the first-party path's
-  `/v` (`pageviewBeacon`), with `@plovent/browser/beacon`'s script, under a
+  `/v` (`pageviewBeacon`), with `@plovent/browser/beacon`'s script, about a
   kilobyte: its URL, referrer and title, and nothing it would read of the
-  device (no time zone, screen or viewport). Every
+  device (no time zone, screen or viewport), and the count cookie's id
+  where the visitor has one (`c`, carried as `$count_id` where the
+  request's own cookies do not; this Worker makes none for a beacon, only
+  on a first page it decides). Every
   view, a single-page app's own navigations, a page shown again from the
   back-forward cache and a prerendered page once shown among them, whether
   this Worker served the page or not, as a static page from the Worker's
