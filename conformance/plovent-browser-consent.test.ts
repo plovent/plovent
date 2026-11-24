@@ -78,6 +78,9 @@ function deployment() {
 		sink,
 		meter: new NoopMeter(),
 		clock: { now: () => Date.now() },
+		// Where Cloudflare places the visitor: France, whose law asks, and where they are counted by
+		// the day's hash of their address cut (API.md §5.46).
+		geo: { country: "FR", region: null, city: null },
 	};
 	// Stateful, PostHog's default and the deployment's.
 	const cookieless = {
@@ -86,7 +89,7 @@ function deployment() {
 		timezone: () => "UTC",
 	};
 	const asked: string[] = [];
-	/** Every request the page makes, answered as the Worker answers it, from a visitor in Germany. */
+	/** Every request the page makes, answered as the Worker answers it, from a visitor in France. */
 	const fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
 		const body = init.body as Blob | string | undefined | null;
 		const bytes =
@@ -102,7 +105,7 @@ function deployment() {
 		});
 		// What Cloudflare adds: the visitor's address and country.
 		request.headers.set("cf-connecting-ip", VISITOR_ADDRESS);
-		request.headers.set("cf-ipcountry", "DE");
+		request.headers.set("cf-ipcountry", "FR");
 		if (!request.headers.has("user-agent"))
 			request.headers.set("user-agent", page.navigator.userAgent);
 		const url = new URL(request.url);
@@ -168,7 +171,7 @@ describe("@plovent/browser's consent, through Plovent", () => {
 		expect(client.getConsent()).toMatchObject({
 			choice: "pending",
 			required: true,
-			country: "DE",
+			country: "FR",
 			mode: "cookieless",
 			ask: true,
 		});

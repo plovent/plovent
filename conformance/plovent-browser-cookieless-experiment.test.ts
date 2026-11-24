@@ -81,7 +81,7 @@ const CHECKOUT: StoredFlag = {
 } as StoredFlag;
 
 /** A deployment counting cookieless visitors, its experiment treating them as `mode` says. */
-function deployment(mode: "control" | "visit_days", address: string) {
+function deployment(mode: "control" | "visits", address: string) {
 	const sink = new MemorySink();
 	const objects = new MemoryPersonObjects({ overrides: () => {}, persons: () => {} });
 	const deps: IngestDeps = {
@@ -93,6 +93,9 @@ function deployment(mode: "control" | "visit_days", address: string) {
 		sink,
 		meter: new NoopMeter(),
 		clock: { now: () => Date.now() },
+		// Where Cloudflare places the visitor: France, whose law asks, and where they are counted by
+		// the day's hash of their address cut (API.md §5.46).
+		geo: { country: "FR", region: null, city: null },
 	};
 	const cookieless = {
 		store: new MemoryCookielessStore(),
@@ -114,11 +117,12 @@ function deployment(mode: "control" | "visit_days", address: string) {
 		}),
 		person: async () => null,
 		timezone: "UTC",
-		geoip: {},
+		// France, as Cloudflare places the visitor: its law asks, and keeps a visit's variant.
+		geoip: { $geoip_country_code: "FR" },
 	};
 	const route = (request: Request) =>
 		handleRequest(request, { deps, cookieless, flags: () => port });
-	/** The page's requests, from a visitor in Germany at `address`. */
+	/** The page's requests, from a visitor in France at `address`. */
 	const fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
 		const body = init.body as Blob | string | undefined | null;
 		const bytes =
@@ -133,7 +137,7 @@ function deployment(mode: "control" | "visit_days", address: string) {
 			...(bytes ? { body: bytes } : {}),
 		});
 		request.headers.set("cf-connecting-ip", address);
-		request.headers.set("cf-ipcountry", "DE");
+		request.headers.set("cf-ipcountry", "FR");
 		request.headers.set("origin", "https://shop.example");
 		// A person's browser: jsdom names itself in its own user agent, which `/flags` reads as
 		// an automated browser's, and shows only the control.
@@ -258,7 +262,7 @@ async function nextPage(deployed: ReturnType<typeof deployment>): Promise<unknow
 async function nextPageLocally(deployed: ReturnType<typeof deployment>): Promise<unknown> {
 	forgetConsentRequirements();
 	const request = new Request("https://shop.example/pricing", {
-		headers: { cookie: page.document.cookie, "cf-ipcountry": "DE" },
+		headers: { cookie: page.document.cookie, "cf-ipcountry": "FR" },
 	});
 	const visitor = visitorOf(request, TOKEN);
 	const options = {
@@ -299,11 +303,11 @@ afterEach(async () => {
 });
 
 describe("a running experiment and a cookieless visitor, through Plovent", () => {
-	it("counting visit days: the variant they saw while cookieless stays theirs at a yes, in the browser and on the server", async () => {
+	it("keeping the visit: the variant they saw while cookieless stays theirs at a yes, in the browser and on the server", async () => {
 		// Visitors from addresses until both variants have turned up: either may be anyone's.
 		const seen = new Set<unknown>();
 		for (let i = 1; i <= 12 && seen.size < 2; i++) {
-			const deployed = deployment("visit_days", `203.0.113.${i}`);
+			const deployed = deployment("visits", `203.0.113.${i}`);
 			const { client, checkout } = await visit(deployed);
 			await client.getRemoteConfig();
 			await until(() => client.getConsent().mode === "cookieless" && checkout() !== undefined);

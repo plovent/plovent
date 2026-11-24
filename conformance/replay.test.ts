@@ -181,7 +181,9 @@ async function replay(test: RecordedTest) {
 			sink,
 			meter: new NoopMeter(),
 			clock: { now: () => now },
-			geo: { country: null, region: null, city: null },
+			// Placed where no one is asked, as PostHog counts everyone: a visitor not placed is
+			// counted page by page where consent may be asked (API.md §5.46), which PostHog never does.
+			geo: { country: "US", region: null, city: null },
 		};
 		const response = await handleRequest(toRequest(recorded), { deps, cookieless });
 		replayed.push({ recorded, response, body: await response.text() });

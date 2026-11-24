@@ -220,19 +220,22 @@ describe("a trusted proxy's capture", () => {
 			["198.51.100.7", "FR"],
 			["203.0.113.80", "DE"],
 		] as const) {
-			const response = await call(
+			// Cloudflare places the proxy's own request where the proxy is: here, where no one is asked.
+			const request = new Request(
 				capture(SHOP, {
 					[CLIENT_IP_HEADER]: address,
 					[PROXIED_HEADER]: place({ country }),
 				}),
+				{ cf: { country: "US" } },
 			);
+			const response = await call(request);
 			expect(response.status).toBe(200);
 		}
 		const [first, second] = sink.events.filter((event) => event.event === "$pageview");
 		expect(first?.distinct_id).toBe(second?.distinct_id);
 		expect(
 			sink.events.filter((event) => event.event === "signed_up").map((event) => event.country),
-		).toEqual([null, null]);
+		).toEqual(["US", "US"]);
 		expect(counted.every((key) => !key.startsWith("c:") || key.includes(PROXY_ADDRESS))).toBe(true);
 	});
 
