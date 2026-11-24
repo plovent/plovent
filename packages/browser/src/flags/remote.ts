@@ -495,7 +495,7 @@ export class FlagsRemote {
 			if (
 				!errorsLoading &&
 				keepsVisit &&
-				client.keepsVisit === true &&
+				client.keepsVisit &&
 				isRecordObject(json.visit)
 			) {
 				keepVisit(client.projectToken, json.visit as Record<string, unknown>);
