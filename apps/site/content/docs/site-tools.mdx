@@ -17,18 +17,18 @@ Site tools are off until you turn them on. In `vite.config.ts`, or in `astro.con
 
 ```ts
 plovent({
-  siteTools: {
-    forms: [
-      {
-        id: "contact",
-        description: "Ask the team a question about plans or billing.",
-        fields: {
-          email: { type: "email", required: true, description: "Where the team answers" },
-          message: { required: true },
-        },
-      },
-    ],
-  },
+	siteTools: {
+		forms: [
+			{
+				id: "contact",
+				description: "Ask the team a question about plans or billing.",
+				fields: {
+					email: { type: "email", required: true, description: "Where the team answers" },
+					message: { required: true },
+				},
+			},
+		],
+	},
 });
 ```
 
