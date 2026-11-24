@@ -14,6 +14,7 @@
  */
 
 import type { ApiResponse } from "../common/index.ts";
+import { carriedLinks, carryLinks, forgetLinks } from "./links.ts";
 import { forgetVisit, keepVisit, keptVisit } from "./visit.ts";
 import {
 	FeatureFlagError,
@@ -445,6 +446,13 @@ export class FlagsRemote {
 		if (keepsVisit || carry?.pending) {
 			data.visit = keptVisit(client.projectToken) ?? {};
 		}
+		// The routes the visit's links carry (API.md §5.62, `cookieless: "links"`): sent, even none,
+		// by a client that carries them, and by the request carrying the visit at a yes, which seals
+		// them with it.
+		const carriesLinks = client.carriesLinks === true;
+		if (carriesLinks || carry?.pending) {
+			data.links = carriedLinks();
+		}
 		// The count cookie's id, where it counts the visitor (API.md §5.46): what the deployment
 		// evaluates them by, as it counts their events, and carries their visit by at a yes.
 		const countId = client.countId;
@@ -488,8 +496,15 @@ export class FlagsRemote {
 			if (!errorsLoading && data.cookieless_carry === true) {
 				const sealed = typeof json.cookielessCarry === "string" ? json.cookielessCarry : undefined;
 				host.client?.setCookielessCarry?.(sealed);
-				// What the visit kept is sealed with it now: its cookie is done with.
-				if (sealed) forgetVisit(client.projectToken);
+				// What the visit kept is sealed with it now: its cookie, and its links, are done with.
+				if (sealed) {
+					forgetVisit(client.projectToken);
+					forgetLinks();
+				}
+			}
+			// What the visit's links carry now, carried on while the visitor is still cookieless.
+			if (!errorsLoading && carriesLinks && client.carriesLinks && isRecordObject(json.links)) {
+				carryLinks(json.links as Record<string, unknown>);
 			}
 			// What the visit keeps now, kept while the visitor still may have it kept.
 			if (!errorsLoading && keepsVisit && client.keepsVisit && isRecordObject(json.visit)) {

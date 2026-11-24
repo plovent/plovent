@@ -272,6 +272,15 @@ export interface Client {
 	readonly keepsVisit?: boolean;
 
 	/**
+	 * Whether this visitor's routes are carried in the page's own links'
+	 * `plv_rt`, where a router carries them so (API.md §5.62, `cookieless:
+	 * "links"`): captured cookieless and not yet answered, or wherever the
+	 * site keeps nothing at all (`cookielessMode: "always"`). Nothing is kept
+	 * on the device. Plovent's addition.
+	 */
+	readonly carriesLinks?: boolean;
+
+	/**
 	 * The count cookie's id (API.md §5.46, `consent.count`): while the
 	 * visitor is counted by it before they answer, and for the request that
 	 * carries the visit it counted at a yes; `/flags` evaluates them by it

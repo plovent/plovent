@@ -39,6 +39,7 @@
  *   properties for flags, which nothing here asks for.
  */
 
+import { carryLinks } from "./links.ts";
 import type { Client, Disposable } from "../common/index.ts";
 import type { FlagsRemote } from "./remote.ts";
 import {
@@ -587,6 +588,9 @@ export class FeatureFlagsCore implements FlagsHost {
 		if (response && isRecordObject((response as { flags?: unknown }).flags)) {
 			const partial = bootstrap.partial === true;
 			this._receivedFeatureFlags(response, undefined, { persist: false, partial });
+			// The routes the site's server decided its links carry (API.md §5.62), carried on from here.
+			const links = (response as { links?: unknown }).links;
+			if (isRecordObject(links) && this._client?.carriesLinks === true) carryLinks(links);
 			this._bootstrapLacks = partial
 				? "partial"
 				: Object.keys(this._client?.groups ?? {}).length > 0

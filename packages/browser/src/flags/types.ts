@@ -80,6 +80,11 @@ export interface FlagsResponse {
 	 * (API.md §5.46, `visits`), by the id each rule carries.
 	 */
 	readonly visit?: Readonly<Record<string, string>> | undefined;
+	/**
+	 * Plovent's: the routes the visit's links carry, by router id,
+	 * `route.token`, for the page's own links' `plv_rt` (API.md §5.62).
+	 */
+	readonly links?: Readonly<Record<string, string>> | undefined;
 }
 
 /** A flag as this client gives it back. */

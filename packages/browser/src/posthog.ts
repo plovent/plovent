@@ -1809,6 +1809,13 @@ class PostHogBrowserClient implements PostHog {
 				// "on_reject"` counts after it, nor does their browser's, which the banner says keeps nothing.
 				return host._choiceOf() === "pending";
 			},
+			get carriesLinks() {
+				if (host._mode !== "cookieless") return false;
+				// Nothing kept on the device: wherever the site keeps nothing, or before an answer.
+				if (host._cookielessMode === "always") return true;
+				if (host._consentSetting === undefined) return false;
+				return host._choiceOf() === "pending";
+			},
 			get countId() {
 				// While counted by it, and for the request carrying the visit it counted at a yes.
 				if (host._keepsCount()) return countIdKept(host.projectToken);

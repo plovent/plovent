@@ -18,6 +18,7 @@
 import type { BrowserClient } from "../browser-client.ts";
 import type { Disposable, Extension, ExtensionToken } from "../common/index.ts";
 import { type FeatureFlagsConfig, FeatureFlagsCore } from "./feature-flags.ts";
+import { forgetLinks, releaseLinks } from "./links.ts";
 import { forgetVisit } from "./visit.ts";
 import type {
 	FeatureFlagResult,
@@ -209,6 +210,8 @@ export const flags = (options: FlagsOptions = {}): FeatureFlags => {
 						if (change.forget || (!change.canCapture && value.keepsVisit !== true)) {
 							forgetVisit(value.projectToken);
 						}
+						// And the routes its links carry (API.md §5.62): nothing carried on after a no.
+						if (change.forget || !change.canCapture) forgetLinks();
 						const now = change.cookieless === true;
 						if (now === cookieless) return;
 						cookieless = now;
@@ -282,6 +285,8 @@ export const flags = (options: FlagsOptions = {}): FeatureFlags => {
 			disposed = true;
 			subscriptions.splice(0).forEach((subscription) => subscription.dispose());
 			shared.dispose();
+			// Nothing carried on by a client gone; the page's address is read again by the next.
+			releaseLinks();
 		},
 	};
 	return extension;
