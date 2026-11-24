@@ -190,6 +190,43 @@ describe("a page's view recorded on the site's server", () => {
 		expect(event?.properties).not.toHaveProperty("title");
 	});
 
+	it("carries the visitor's count cookie's id, which the deployment counts them by where it counts them so", async () => {
+		const { fetch, views } = deployment();
+		const id = "countcookie-00000001";
+		await handle(
+			pageRequest(undefined, { cookie: `plovent_count_${TOKEN}=${id}; session=secret` }),
+			() => html(),
+			{
+				projectToken: TOKEN,
+				host: "https://plovent.example.com",
+				pageviews: true,
+				fetch,
+				...quiet,
+			},
+		);
+		await settle();
+		const body = (await views()[0]?.json()) as {
+			batch: Array<{ properties: Record<string, unknown> }>;
+		};
+		expect(body.batch[0]?.properties.$count_id).toBe(id);
+		// None sent, none carried; nor one that is no id.
+		for (const cookie of ["session=secret", `plovent_count_${TOKEN}=short`]) {
+			const other = deployment();
+			await handle(pageRequest(undefined, { cookie }), () => html(), {
+				projectToken: TOKEN,
+				host: "https://plovent.example.com",
+				pageviews: true,
+				fetch: other.fetch,
+				...quiet,
+			});
+			await settle();
+			const sent = (await other.views()[0]?.json()) as {
+				batch: Array<{ properties: Record<string, unknown> }>;
+			};
+			expect(sent.batch[0]?.properties).not.toHaveProperty("$count_id");
+		}
+	});
+
 	it("goes over the internet with the proxy secret where no binding reaches, the visitor's address in its own header", async () => {
 		const { fetch, views } = deployment();
 		vi.stubGlobal("fetch", fetch);

@@ -137,10 +137,14 @@
  */
 
 import {
+	COUNT_ID_PROPERTY,
+	countCookie,
 	type IdentityCookie,
 	identityCookieName,
 	liveSessionOf,
 	mergeVisitKept,
+	newCountId,
+	readCountCookie,
 	readIdentityCookie,
 	readVisitCookie,
 	serializeIdentityCookie,
@@ -162,6 +166,7 @@ import {
 import {
 	CLICK_ID_KINDS,
 	cookielessIdOf,
+	countingOf,
 	isBotRequest,
 	isEditToken,
 	type LocalFeed,
@@ -1565,6 +1570,8 @@ interface PageSeen {
 	readonly measured?: Readonly<Record<string, number>> | undefined;
 	/** What saw it, as its `$lib`: this Worker, unless said. */
 	readonly library?: string | undefined;
+	/** A count cookie's id the page itself sets, for a visitor whose request had none (§5.46). */
+	readonly countId?: string | undefined;
 }
 
 /**
@@ -1605,6 +1612,8 @@ async function recordPageview(
 				})
 			: title;
 	const cf = (request as { cf?: Record<string, unknown> }).cf;
+	const countId =
+		seen.countId ?? readCountCookie(request.headers.get("cookie"), options.projectToken);
 	const properties = {
 		...pageViewProperties({
 			url: seen.url,
@@ -1616,6 +1625,9 @@ async function recordPageview(
 		}),
 		...seen.measured,
 		...seen.properties,
+		// The visitor's count cookie's id, which the deployment counts them by where it counts
+		// them so (§5.46), and leaves unread elsewhere.
+		...(countId ? { [COUNT_ID_PROPERTY]: countId } : {}),
 		$lib: seen.library ?? PAGEVIEW_LIBRARY,
 		$cookieless_mode: true,
 		$process_person_profile: false,
@@ -2661,6 +2673,12 @@ const decidesFlags = (planned: FlagsPlanned): boolean =>
 interface CookielessVisit {
 	readonly id: string;
 	readonly held: readonly number[];
+	/**
+	 * Their count cookie's id, where it counts them before they answer (API.md
+	 * §5.46, `consent.count`): the one their browser sent, or one made here,
+	 * which their page then sets (`made`).
+	 */
+	readonly count?: { readonly id: string; readonly made: boolean } | undefined;
 	/**
 	 * Their visit, kept where the project keeps visits (API.md §5.46,
 	 * `visits`): what its cookie said it kept, and the rest drawn.
@@ -3892,7 +3910,14 @@ export async function handle(
 		) {
 			const local = await localPlanned(options, bound);
 			if (local?.way === "local" && local.feed) {
-				const id = await cookielessIdOf(local.feed, request, started);
+				// Counted by the count cookie where the project counts them so (§5.46): the one their
+				// browser sent, else one made here, which this page sets.
+				const sent = readCountCookie(request.headers.get("cookie"), options.projectToken);
+				const count =
+					countingOf(local.feed, decided.country).counting === "cookie"
+						? { id: sent ?? newCountId(), made: sent === undefined }
+						: undefined;
+				const id = await cookielessIdOf(local.feed, request, started, decided.country, count?.id);
 				if (id) {
 					// Their visit kept where the project keeps visits: its cookie, the one read of theirs.
 					const visit = visitOf(
@@ -3902,8 +3927,9 @@ export async function handle(
 					);
 					cookieless = {
 						id,
-						held: strictlyHeld(local.feed, decided.country),
+						held: strictlyHeld(local.feed, decided.country, count?.id),
 						...(visit ? { visit } : {}),
+						...(count ? { count } : {}),
 					};
 					planned = local;
 				}
@@ -4082,6 +4108,19 @@ export async function handle(
 				firstVisitCookie(made, options.projectToken, request.url),
 			);
 		}
+		// A cookieless visit counted by its count cookie (API.md §5.46): the one made here, set on
+		// this visitor's page alone.
+		if (cookieless?.count?.made && isHtml(response)) {
+			response = oneVisitors(response);
+			response.headers.append(
+				"set-cookie",
+				countCookie(
+					options.projectToken,
+					cookieless.count.id,
+					new URL(request.url).protocol === "https:",
+				),
+			);
+		}
 		// A cookieless visit's experiments kept for it (API.md §5.46, `visits`): what was drawn here,
 		// with what its cookie kept, in its session cookie, on this visitor's page alone.
 		const kept = cookieless?.visit && decision ? (await decision).visit : undefined;
@@ -4166,6 +4205,8 @@ export async function handle(
 					url: request.url,
 					referrer: request.headers.get("referer"),
 					title: titled.title,
+					// The count cookie this page sets, where it counts the visitor and they had none.
+					...(cookieless?.count?.made ? { countId: cookieless.count.id } : {}),
 				}),
 				given,
 			);

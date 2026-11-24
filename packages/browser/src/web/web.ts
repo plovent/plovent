@@ -176,6 +176,8 @@ export const webAnalytics = (options: WebAnalyticsOptions = {}): WebAnalyticsExt
 						config.mask_personal_data_properties,
 						config.custom_personal_data_properties,
 						config.disable_capture_url_hashes,
+						// Where consent is asked and not yet given, nothing is read of the device.
+						client.cookielessStrict === true,
 					),
 					...tab.properties(),
 					// A cookieless visitor's session is the deployment's: none of its own to enter.

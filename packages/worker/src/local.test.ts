@@ -566,7 +566,8 @@ describe("a page's flags, decided from the local flags feed", () => {
 				headers: { "cf-connecting-ip": ip, "user-agent": UA },
 			});
 			Object.defineProperty(page, "cf", { value: { timezone: "Europe/Paris", asn: 3215 } });
-			const id = await cookielessIdOf(feed, page, NOW);
+			// Placed where no one is asked, so counted by the daily hash.
+			const id = await cookielessIdOf(feed, page, NOW, "US");
 			// Their browser's `/flags` request, from a page of the same site.
 			const asked = await cookielessDistinctId(
 				{
@@ -620,10 +621,68 @@ describe("a page's flags, decided from the local flags feed", () => {
 		expect(compared).toBeGreaterThan(200);
 		// Without the days' salts, none.
 		expect(await cookielessIdOf(plain, new Request("https://www.shop.example/"), NOW)).toBeNull();
-		// Held in every running experiment's control in a strict country alone.
+		// Held in every running experiment's control in a strict country; where no visitor is made
+		// of them (page by page, or a count cookie they lack), in every one that keeps no visits.
 		expect(strictlyHeld(feed, "DE").toSorted((a, b) => a - b)).toEqual([107, 108, 109]);
 		expect(strictlyHeld(feed, "FR")).toEqual([]);
+		expect(strictlyHeld(feed, "US")).toEqual([]);
+		expect(strictlyHeld(feed, "BE").toSorted((a, b) => a - b)).toEqual([107, 108, 109]);
+		expect(strictlyHeld(feed, null).toSorted((a, b) => a - b)).toEqual([107, 108, 109]);
+		expect(strictlyHeld(feed, "GB").toSorted((a, b) => a - b)).toEqual([107, 108, 109]);
+		expect(strictlyHeld(feed, "GB", "countcookie-00000001")).toEqual([]);
 		expect(strictlyHeld(plain, "DE")).toEqual([]);
+	});
+
+	it("counts a cookieless visitor as ingest and /flags do: by the count cookie, the cut address, or none", async () => {
+		const store = new MemoryCookielessStore();
+		const plain = feedOf(definitionsOf(flagsFor(1), {})) as NonNullable<ReturnType<typeof feedOf>>;
+		const feed = {
+			...plain,
+			cookieless: { mode: 2, salts: await projectSaltsFor(store, "site", NOW), strict: ["DE"] },
+		} as typeof plain;
+		const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/141.0.0.0 Safari/537.36";
+		const page = (ip: string) => {
+			const request = new Request("https://www.shop.example/", {
+				headers: { "cf-connecting-ip": ip, "user-agent": UA },
+			});
+			Object.defineProperty(request, "cf", { value: { timezone: "UTC" } });
+			return request;
+		};
+		const asked = async (input: Record<string, unknown>) => {
+			const answer = await cookielessDistinctId(
+				{
+					distinctId: "$posthog_cookieless",
+					project: "site",
+					mode: 2,
+					timezone: "UTC",
+					ip: "198.51.100.7",
+					network: null,
+					origin: "https://www.shop.example",
+					userAgent: UA,
+					eventTimeZone: "UTC",
+					sentAt: null,
+					now: NOW,
+					...input,
+				},
+				store,
+			);
+			return "distinctId" in answer ? answer.distinctId : null;
+		};
+		const COUNT = "countcookie-00000001";
+		// By the count cookie in the UK: whatever the address, as /flags evaluates it.
+		const gb = await cookielessIdOf(feed, page("198.51.100.7"), NOW, "GB", COUNT);
+		expect(gb).toBe(await cookielessIdOf(feed, page("192.0.2.1"), NOW, "GB", COUNT));
+		expect(gb).toBe(await asked({ counting: "cookie", countId: COUNT }));
+		// In France by the cut address: one network, one visitor.
+		const fr = await cookielessIdOf(feed, page("198.51.100.7"), NOW, "FR");
+		expect(fr).toBe(await cookielessIdOf(feed, page("198.51.100.200"), NOW, "FR"));
+		expect(fr).toBe(await asked({ truncate: true }));
+		// Page by page, and in the UK without a count cookie: the sentinel, as /flags evaluates them.
+		for (const country of ["BE", null, "GB", "DE"]) {
+			expect(await cookielessIdOf(feed, page("198.51.100.7"), NOW, country)).toBe(
+				"$posthog_cookieless",
+			);
+		}
 	});
 
 	it("keeps a cookieless visit where the project keeps visits, as /flags keeps their browser's", async () => {

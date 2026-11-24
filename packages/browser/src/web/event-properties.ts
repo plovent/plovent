@@ -296,11 +296,16 @@ export function getBrowserHints(): BrowserHints | undefined {
  * The page, device and browser context posthog-js puts on every event, but
  * for the browser, system and device, which the deployment names from
  * `$raw_user_agent` and the page's `$browser_hints` (user-agent-properties.ts).
+ * With `readsNoDevice`, where consent is asked and not yet given, the page
+ * alone: nothing is read of the device, its user agent, language, client
+ * hints, screen, viewport and time zone among it (the deployment names the
+ * browser from the request's own `User-Agent`).
  */
 export function getEventProperties(
 	maskPersonalDataProperties?: boolean,
 	customPersonalDataProperties?: string[],
 	disableCaptureUrlHashes = false,
+	readsNoDevice = false,
 ): Record<string, any> {
 	const userAgent = globals.userAgent;
 	if (!userAgent) {
@@ -311,6 +316,18 @@ export function getEventProperties(
 	const paramsToMask = maskPersonalDataProperties
 		? [...PERSONAL_DATA_CAMPAIGN_PARAMS, ...(customPersonalDataProperties || [])]
 		: [];
+	const page = {
+		$current_url: maskQueryParams(
+			disableCaptureUrlHashes ? stripUrlHash(location?.href) : location?.href,
+			paramsToMask,
+			MASKED,
+		),
+		$host: location?.host,
+		$pathname: location?.pathname,
+	};
+	if (readsNoDevice) {
+		return page;
+	}
 
 	return extend(
 		stripEmptyProperties({
@@ -318,13 +335,7 @@ export function getEventProperties(
 			$timezone_offset: getTimezoneOffset(),
 		}),
 		{
-			$current_url: maskQueryParams(
-				disableCaptureUrlHashes ? stripUrlHash(location?.href) : location?.href,
-				paramsToMask,
-				MASKED,
-			),
-			$host: location?.host,
-			$pathname: location?.pathname,
+			...page,
 			$raw_user_agent: userAgent.length > 1000 ? userAgent.substring(0, 997) + "..." : userAgent,
 			[BROWSER_HINTS]: getBrowserHints(),
 			$browser_language: getBrowserLanguage(),

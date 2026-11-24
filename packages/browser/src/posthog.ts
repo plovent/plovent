@@ -67,6 +67,7 @@ import {
 	remoteConsentOf,
 } from "./consent.ts";
 import { COOKIELESS_CARRIED_EVENT } from "./sentinel.ts";
+import { COUNT_ID_PROPERTY, countIdKept, forgetCountId, keptCountId } from "./cookie/count.ts";
 import type {
 	ApiResponse,
 	CapturedEventInfo,
@@ -277,6 +278,10 @@ class PostHogBrowserClient implements PostHog {
 	private _adPartners: readonly string[] = [];
 	/** Whether an experiment keeps this visit before an answer, as the deployment said (`consent.visit`). */
 	private _visitKept = false;
+	/** How the visitor is counted before an answer, as the deployment said (`consent.count`): unknown until it does. */
+	private _countMode: "hash" | "cookie" | "pages" | "none" | undefined;
+	/** The count cookie's id at a yes, for the request that carries the visit it counted. */
+	private _carriedCountId: string | undefined;
 	private _country: string | null | undefined;
 	private _mode: CaptureMode = "full";
 	private _syncingMode = false;
@@ -369,6 +374,7 @@ class PostHogBrowserClient implements PostHog {
 		this._signalRule = remoteConsentOf(options.remoteConfig)?.signal;
 		this._adPartners = remoteConsentOf(options.remoteConfig)?.partners ?? [];
 		this._visitKept = remoteConsentOf(options.remoteConfig)?.visit ?? false;
+		this._countMode = remoteConsentOf(options.remoteConfig)?.count;
 		if (this._consentSetting === "required" || this._consentSetting === "none") {
 			this._required = this._consentSetting === "required";
 			this._requiredFrom = "setting";
@@ -744,10 +750,14 @@ class PostHogBrowserClient implements PostHog {
 		// A cookieless event names no device, session or window: posthog-js's
 		// sentinel and `$cookieless_mode` tell the deployment to count it by a
 		// daily hash of the page's host, user agent and time zone, which go too.
+		// Where the visitor is counted by the count cookie before they answer, its id (API.md §5.46).
+		const counted = cookieless ? this._countId() : undefined;
 		const identity: Record<string, unknown> = cookieless
-			? { [COOKIELESS_PROPERTY]: true }
+			? { [COOKIELESS_PROPERTY]: true, ...(counted ? { [COUNT_ID_PROPERTY]: counted } : {}) }
 			: { $device_id: deviceId, $session_id: session.sessionId, $window_id: session.windowId };
-		const hashed = cookieless ? cookielessContext(this._browserNavigator) : {};
+		const hashed = cookieless
+			? cookielessContext(this._browserNavigator, this._readsNoDevice())
+			: {};
 		for (const [key, value] of Object.entries(hashed)) {
 			if (messageProperties[key] === undefined) messageProperties[key] = value;
 			if (observedProperties[key] === undefined) observedProperties[key] = value;
@@ -1110,6 +1120,8 @@ class PostHogBrowserClient implements PostHog {
 				if (!this._resyncMode) break;
 				next = this._computeMode();
 			}
+			// An answer ends the count cookie (API.md §5.46).
+			this._settleCountCookie();
 		} finally {
 			this._syncingMode = false;
 		}
@@ -1125,6 +1137,60 @@ class PostHogBrowserClient implements PostHog {
 	/** Whether nothing is kept on the device now: cookieless, or waiting to hear. */
 	private _cookielessNow(): boolean {
 		return this._consentManaged && this._mode !== "full";
+	}
+
+	/**
+	 * Whether the visitor is counted by the count cookie now (API.md §5.46,
+	 * `consent.count`): Plovent's consent handling captures them cookieless,
+	 * as one who has not answered, where the deployment says the cookie
+	 * counts them; never after an answer, theirs or their browser's privacy
+	 * signal, nor where the site keeps nothing at all (`cookielessMode:
+	 * "always"`).
+	 */
+	private _keepsCount(): boolean {
+		return (
+			!this._blocked &&
+			this._consentSetting !== undefined &&
+			this._cookielessMode !== "always" &&
+			this._countMode === "cookie" &&
+			this._mode === "cookieless" &&
+			this._choiceOf() === "pending"
+		);
+	}
+
+	/**
+	 * The count cookie's id a cookieless event carries: made where the
+	 * visitor is counted by it, else one the site's server set on the first
+	 * page while they have not answered, else, for the visit carried at a
+	 * yes, the one it had. None after a no.
+	 */
+	private _countId(): string | undefined {
+		if (this._blocked || this._consentSetting === undefined) return undefined;
+		if (this._keepsCount()) return countIdKept(this.projectToken);
+		const choice = this._choiceOf();
+		if (choice === "pending") return keptCountId(this.projectToken);
+		return choice === "granted"
+			? (keptCountId(this.projectToken) ?? this._carriedCountId)
+			: undefined;
+	}
+
+	/**
+	 * The count cookie removed once the visitor answers: at a no, with
+	 * nothing remembered; at a yes, its id remembered for the request that
+	 * carries the visit it counted (`cookieless_carry`), until that is done.
+	 */
+	private _settleCountCookie(): void {
+		if (this._blocked || this._consentSetting === undefined) return;
+		const choice = this._choiceOf();
+		if (choice === "pending") return;
+		const kept = keptCountId(this.projectToken);
+		if (choice === "granted") {
+			if (kept && this._state.carry?.pending === true) this._carriedCountId = kept;
+			if (this._state.carry?.pending !== true) this._carriedCountId = undefined;
+		} else {
+			this._carriedCountId = undefined;
+		}
+		if (kept) forgetCountId(this.projectToken);
 	}
 
 	/**
@@ -1305,6 +1371,7 @@ class PostHogBrowserClient implements PostHog {
 		if (remote) {
 			this._adPartners = remote.partners;
 			this._visitKept = remote.visit;
+			this._countMode = remote.count;
 		}
 		if (this._consentSetting !== "auto") {
 			if (this._signal !== undefined && this._signalRule !== rule) this._syncMode();
@@ -1736,8 +1803,16 @@ class PostHogBrowserClient implements PostHog {
 				// "on_reject"` counts after it, nor does their browser's, which the banner says keeps nothing.
 				return host._choiceOf() === "pending";
 			},
+			get countId() {
+				// While counted by it, and for the request carrying the visit it counted at a yes.
+				if (host._keepsCount()) return countIdKept(host.projectToken);
+				if (host._state.carry?.pending === true) return host._carriedCountId;
+				return host._choiceOf() === "pending" ? keptCountId(host.projectToken) : undefined;
+			},
 			setCookielessCarry: (token: string | undefined) => {
 				host._state.carried(token);
+				// The visit is carried, or cannot be: its count cookie's id is done with.
+				host._carriedCountId = undefined;
 				if (token) host._carryPublisher.publish(undefined);
 			},
 			onCookielessCarry: host._carryPublisher.listener,

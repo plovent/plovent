@@ -213,9 +213,11 @@ export interface ConsentPolicy {
 /**
  * What a cookieless event leaves out where consent is required: what the
  * page reads of the device, which EU regulators count as access to it
- * (ePrivacy Art. 5(3); the EDPB's Guidelines 2/2023): the screen, the
- * viewport and the time zone. The deployment hashes the day by the
- * project's time zone instead.
+ * (ePrivacy Art. 5(3); the EDPB's Guidelines 2/2023; the DSK's OH Digitale
+ * Dienste ¶24): the screen, the viewport, the time zone, the user agent,
+ * the language and the browser's client hints. The deployment hashes the
+ * day by the project's time zone instead, and names the browser from the
+ * request's own `User-Agent`.
  */
 export const STRICT_PROPERTIES: readonly string[] = [
 	"$screen_height",
@@ -224,6 +226,10 @@ export const STRICT_PROPERTIES: readonly string[] = [
 	"$viewport_width",
 	"$timezone",
 	"$timezone_offset",
+	"$raw_user_agent",
+	"$browser_language",
+	"$browser_language_prefix",
+	"$browser_hints",
 ];
 
 /**
@@ -341,6 +347,7 @@ export function remoteConsentOf(config: unknown):
 			signal: "count" | "refuse";
 			partners: string[];
 			visit: boolean;
+			count: "hash" | "cookie" | "pages" | "none" | undefined;
 	  }
 	| undefined {
 	if (typeof config !== "object" || config === null) {
@@ -350,13 +357,14 @@ export function remoteConsentOf(config: unknown):
 	if (typeof consent !== "object" || consent === null) {
 		return undefined;
 	}
-	const { required, country, rule, advertising, advertising_partners, visit } = consent as {
+	const { required, country, rule, advertising, advertising_partners, visit, count } = consent as {
 		required?: unknown;
 		country?: unknown;
 		rule?: { signal?: unknown } | null;
 		advertising?: unknown;
 		advertising_partners?: unknown;
 		visit?: unknown;
+		count?: unknown;
 	};
 	if (typeof required !== "boolean") {
 		return undefined;
@@ -376,11 +384,23 @@ export function remoteConsentOf(config: unknown):
 						.slice(0, 8)
 				: [],
 		visit: visit === true,
+		count:
+			count === "hash" || count === "cookie" || count === "pages" || count === "none"
+				? count
+				: undefined,
 	};
 }
 
-/** The page's host, user agent and time zone: what the deployment hashes a cookieless visitor by. */
-export function cookielessContext(navigator: BrowserNavigator | undefined): Record<string, string> {
+/**
+ * The page's host, user agent and time zone: what the deployment hashes a
+ * cookieless visitor by. With `readsNoDevice`, where consent is asked and
+ * not yet given, the host alone: nothing is read of the device, and the
+ * deployment takes the user agent from the request.
+ */
+export function cookielessContext(
+	navigator: BrowserNavigator | undefined,
+	readsNoDevice = false,
+): Record<string, string> {
 	const context: Record<string, string> = {};
 	try {
 		const host = (globalThis as { location?: { host?: string } }).location?.host;
@@ -388,6 +408,7 @@ export function cookielessContext(navigator: BrowserNavigator | undefined): Reco
 	} catch {
 		// No page, no host.
 	}
+	if (readsNoDevice) return context;
 	try {
 		const userAgent = navigator?.userAgent;
 		if (userAgent) {

@@ -272,6 +272,15 @@ export interface Client {
 	readonly keepsVisit?: boolean;
 
 	/**
+	 * The count cookie's id (API.md §5.46, `consent.count`): while the
+	 * visitor is counted by it before they answer, and for the request that
+	 * carries the visit it counted at a yes; `/flags` evaluates them by it
+	 * as ingest counts their events. Undefined otherwise.
+	 * Plovent's addition.
+	 */
+	readonly countId?: string | undefined;
+
+	/**
 	 * Keeps the deployment's sealed visit, the carry no longer pending; or,
 	 * undefined, forgets a carry the deployment could not make. Plovent's addition.
 	 */

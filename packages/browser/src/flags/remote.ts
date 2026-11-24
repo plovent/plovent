@@ -445,6 +445,12 @@ export class FlagsRemote {
 		if (keepsVisit || carry?.pending) {
 			data.visit = keptVisit(client.projectToken) ?? {};
 		}
+		// The count cookie's id, where it counts the visitor (API.md §5.46): what the deployment
+		// evaluates them by, as it counts their events, and carries their visit by at a yes.
+		const countId = client.countId;
+		if (countId !== undefined) {
+			data.count_id = countId;
+		}
 		const evaluationContexts = this._getValidEvaluationEnvironments();
 		if (evaluationContexts.length) {
 			data.evaluation_contexts = evaluationContexts;

@@ -15,7 +15,10 @@
 
 import {
 	type ConsentRule,
+	type CountingMode,
 	consentFor,
+	cookielessTreatment,
+	countingFor,
 	decodeCarryKey,
 	edgeCookielessId,
 	keepsVisit,
@@ -23,6 +26,7 @@ import {
 	openCarry,
 	readConsentRule,
 	readEdgeCookieless,
+	STRICT_COUNTRIES,
 } from "@plovent/cookieless/portable";
 import { askingBot, botRequestOf, cloudflareVerdictOf } from "@plovent/edge/bots";
 import { v3Records } from "@plovent/edge/records";
@@ -47,7 +51,7 @@ import {
 	runtimeOf,
 } from "@plovent/flags/portable";
 
-export type { ConsentRule, LocalFeed, RequestPlace };
+export type { ConsentRule, CountingMode, LocalFeed, RequestPlace };
 export {
 	CLICK_ID_KINDS,
 	isEditToken,
@@ -84,22 +88,62 @@ export function isBotRequest(request: Request): boolean {
 }
 
 /**
+ * How a visitor in `country` not yet asked is counted before they answer
+ * (API.md §5.46, `@plovent/cookieless`' `countingFor`), by the feed's
+ * consent rule (`hash` and `cookie`, their defaults where a feed from
+ * before names neither) and strict countries, as ingest and `/flags` count
+ * them: by the count cookie, by the hash (the address cut where they must be
+ * asked), page by page, or not at all. A strict country's is `pages`
+ * whatever it is set to: the feed does not say, and neither is a visitor.
+ */
+export function countingOf(
+	feed: LocalFeed,
+	country: string | null,
+): { counting: CountingMode; truncate: boolean } {
+	const rule = readConsentRule(feed.consent);
+	if (!rule) return { counting: "pages", truncate: false };
+	const policy = {
+		required: rule.required,
+		unknownCountry: rule.unknown_country,
+		strictCountries:
+			readEdgeCookieless((feed as { cookieless?: unknown }).cookieless)?.strict ?? STRICT_COUNTRIES,
+		strictCounting: "pages" as const,
+		privacySignal: rule.signal,
+		hashCountries: rule.hash,
+		cookieCountries: rule.cookie,
+	};
+	return {
+		counting: countingFor(country, policy),
+		truncate: cookielessTreatment(country, policy).truncate,
+	};
+}
+
+/**
  * A cookieless visitor's id today, as `/flags` would evaluate their
- * browser's request (`@plovent/cookieless`'s `edgeCookielessId`): their
- * visit's daily hash, from the project's own salts of the days the feed
- * carries (`cookieless`), their address, network and user agent, the page's
- * origin, and the time zone Cloudflare placed them in. Null where the feed
- * carries no salt for their day (cookieless mode off, or a day salted
- * before the deployment's salts were each project's) or the request lacks
- * what is hashed.
+ * browser's request (`@plovent/cookieless`'s `edgeCookielessId`): as they
+ * are counted before they answer (`countingOf`), their visit's daily hash,
+ * from the project's own salts of the days the feed carries (`cookieless`),
+ * their address (cut where they must be asked), network and user agent, the
+ * page's origin, and the time zone Cloudflare placed them in; or the same
+ * keyed by their count cookie's id (`countId`) where it counts them; or
+ * posthog-js's sentinel where no visitor is made of them, as `/flags`
+ * evaluates them then. Null where the feed carries no salt for their day
+ * (cookieless mode off, or a day salted before the deployment's salts were
+ * each project's) or the request lacks what is hashed.
  */
 export async function cookielessIdOf(
 	feed: LocalFeed,
 	request: Request,
 	now: number,
+	country: string | null = null,
+	countId?: string,
 ): Promise<string | null> {
 	const given = readEdgeCookieless((feed as { cookieless?: unknown }).cookieless);
 	if (!given) return null;
+	const { counting, truncate } = countingOf(feed, country);
+	if (counting === "pages" || counting === "none" || (counting === "cookie" && !countId)) {
+		return COOKIELESS_SENTINEL;
+	}
 	const cf = (request as { cf?: { timezone?: unknown } }).cf;
 	return edgeCookielessId(given, {
 		project: feed.project,
@@ -110,20 +154,37 @@ export async function cookielessIdOf(
 		userAgent: request.headers.get("user-agent"),
 		visitorTimezone: typeof cf?.timezone === "string" ? cf.timezone : undefined,
 		now,
+		counting,
+		countId,
+		truncate,
 	});
 }
+
+/** posthog-js's cookieless sentinel: what `/flags` evaluates a visitor of whom no visitor is made. */
+const COOKIELESS_SENTINEL = "$posthog_cookieless";
 
 /**
  * The running experiments a cookieless visitor in `country` is held in the
  * control of whatever their treatment: every one, in a country whose
  * regulators read the rule strictly (the feed's `cookieless.strict`, the
  * project's `consent_strict_countries`), where nothing of the visit is
- * linked to measure a split by; none elsewhere.
+ * linked to measure a split by; where no visitor is made of them before
+ * they answer (`countingOf`: page by page, or by a count cookie they do not
+ * have), every one but those that keep visits; none elsewhere. As `/flags`
+ * holds their browser's.
  */
-export function strictlyHeld(feed: LocalFeed, country: string | null): number[] {
+export function strictlyHeld(feed: LocalFeed, country: string | null, countId?: string): number[] {
 	const given = readEdgeCookieless((feed as { cookieless?: unknown }).cookieless);
-	if (!given || country === null || !given.strict.includes(country)) return [];
-	return Object.keys(feed.cookielessExperiments).map(Number);
+	if (!given) return [];
+	if (country !== null && given.strict.includes(country)) {
+		return Object.keys(feed.cookielessExperiments).map(Number);
+	}
+	const { counting } = countingOf(feed, country);
+	if (counting !== "pages" && counting !== "none" && !(counting === "cookie" && !countId))
+		return [];
+	return Object.entries(feed.cookielessExperiments as Record<string, { mode?: unknown }>)
+		.filter(([, treatment]) => treatment.mode !== "visits")
+		.map(([id]) => Number(id));
 }
 
 /**

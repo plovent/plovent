@@ -49,6 +49,14 @@ export {
 	visitCookie,
 	visitCookieName,
 } from "./visit.ts";
+export {
+	COUNT_ID_PROPERTY,
+	countCookie,
+	countCookieName,
+	isCountId,
+	newCountId,
+	readCountCookie,
+} from "./count.ts";
 
 /** A session ends after this long without activity: the client's own rule. */
 export const SESSION_IDLE_TIMEOUT_MS = 1_800_000;

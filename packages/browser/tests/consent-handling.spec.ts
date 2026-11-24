@@ -160,6 +160,7 @@ describe("consent handling", () => {
 				ask: true,
 				advertising: "pending",
 				advertisingPartners: [],
+				visit: false,
 			});
 			posthog.capture("read_article");
 			const events = await sent();
@@ -481,13 +482,19 @@ describe("consent handling", () => {
 			const before = events.find(({ event }) => event === "before");
 			const after = events.find(({ event }) => event === "after");
 			expect(before?.distinct_id).toBe("$posthog_cookieless");
-			for (const key of ["$screen_width", "$viewport_height", "$timezone", "$timezone_offset"]) {
-				expect(before?.properties).not.toHaveProperty(key);
-				expect(after?.properties).toHaveProperty(key);
+			for (const key of [
+				"$screen_width",
+				"$viewport_height",
+				"$timezone",
+				"$timezone_offset",
+				"$raw_user_agent",
+				"$browser_language",
+			]) {
+				expect(before?.properties, key).not.toHaveProperty(key);
+				expect(after?.properties, key).toHaveProperty(key);
 			}
-			// What the deployment hashes the visitor by still goes: the page's host and user agent.
+			// The page's host still goes; the deployment takes the user agent from the request.
 			expect(before?.properties.$host).toBe(location.host);
-			expect(typeof before?.properties.$raw_user_agent).toBe("string");
 		});
 
 		it("names what the page reads of the device where no yes is required", async () => {
