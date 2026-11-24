@@ -671,8 +671,8 @@ capture as well would be counted twice.
   kilobyte: its URL, referrer and title, and nothing it would read of the
   device (no time zone, screen or viewport), and the count cookie's id
   where the visitor has one (`c`, carried as `$count_id` where the
-  request's own cookies do not; this Worker makes none for a beacon, only
-  on a first page it decides). Every
+  request's own cookies do not; this Worker answers none for a beacon, but
+  sets the cookie on the page itself, below). Every
   view, a single-page app's own navigations, a page shown again from the
   back-forward cache and a prerendered page once shown among them, whether
   this Worker served the page or not, as a static page from the Worker's
@@ -709,7 +709,11 @@ capture as well would be counted twice.
   query, the referrer's site, no campaign), and counts them as their
   country's regulator accepts: by that hash with the address's last part
   dropped in France and Switzerland, by the count cookie's id, which the
-  view carries as `$count_id`, in the UK, Italy, Spain and the Netherlands,
+  view carries as `$count_id`, in the UK, Italy, Spain and the Netherlands
+  (a visitor's page with no count cookie gets one made here and set on it,
+  `plovent_count_<project token>`, which its view and its beacon's sends
+  after it carry, so the first page counts too; by the local flags feed's
+  rule and strict countries, flags or none, and not before the feed is had),
   and elsewhere the law asks, a strict country among them, each view on its
   own, with no visitor, or none. Whether such counting needs consent itself depends on the
   country (API.md §5.46). A visitor who said no, by the consent cookie, is

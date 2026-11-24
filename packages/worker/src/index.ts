@@ -2632,6 +2632,23 @@ async function planFlags(
 	return { way: plan === "ask" ? "asked" : plan };
 }
 
+/** Whether page views are recorded here, by each page's request or by its beacon (`pageviews`). */
+const recordsPageviews = (options: WorkerOptions): boolean =>
+	options.pageviews === true || options.pageviews === "requests" || options.pageviews === "beacon";
+
+/**
+ * The local flags feed as kept, never waited for, for how a visitor is
+ * counted before they answer (`countingOf`): whether or not the project has
+ * flags. Undefined where the Worker may not read it, or has not had it yet.
+ */
+async function countingFeedOf(
+	options: WorkerOptions,
+	bound: boolean,
+): Promise<LocalFeed | undefined> {
+	const source = await feedSourceOf(options, bound);
+	return source ? localFeedOf(options, source).feed : undefined;
+}
+
 /**
  * How a page's flags are had from the local flags feed, where the Worker may
  * read it: decided here (`local`), `none` for a project with none, or `cold`
@@ -3878,6 +3895,8 @@ export async function handle(
 	let decided: VisitorConsent | undefined;
 	let traceId: string | undefined;
 	let cookieless: CookielessVisit | undefined;
+	// A count cookie's id made here for a page whose view is recorded here, decided nowhere else.
+	let pageCount: string | undefined;
 	const settings = bootstrapOptionsOf(options);
 	try {
 		decided = await consent;
@@ -3949,6 +3968,27 @@ export async function handle(
 					};
 					planned = local;
 				}
+			}
+		}
+		// A page whose view is recorded here, by its request or its beacon (`pageviews`), for a
+		// visitor not yet answered whom the project counts by the count cookie (§5.46), where no page
+		// decided above made one: one made here, which this page sets, so that its view, and the
+		// beacon's sends after it, which carry it, are one visitor's from the first page. Counted as
+		// the local flags feed says, strict countries included; nothing where it is not had.
+		if (
+			!cookieless?.count &&
+			!visitor &&
+			page &&
+			!asMarkdown &&
+			recordsPageviews(given) &&
+			decided?.choice === "pending" &&
+			decided.required !== false &&
+			!isBotRequest(request) &&
+			readCountCookie(request.headers.get("cookie"), options.projectToken) === undefined
+		) {
+			const feed = await countingFeedOf(options, bound);
+			if (feed && countingOf(feed, decided.country).counting === "cookie") {
+				pageCount = newCountId();
 			}
 		}
 		await annotateSpan(visitor, options);
@@ -4126,15 +4166,12 @@ export async function handle(
 		}
 		// A cookieless visit counted by its count cookie (API.md §5.46): the one made here, set on
 		// this visitor's page alone.
-		if (cookieless?.count?.made && isHtml(response)) {
+		const madeCount = cookieless?.count?.made ? cookieless.count.id : pageCount;
+		if (madeCount && isHtml(response)) {
 			response = oneVisitors(response);
 			response.headers.append(
 				"set-cookie",
-				countCookie(
-					options.projectToken,
-					cookieless.count.id,
-					new URL(request.url).protocol === "https:",
-				),
+				countCookie(options.projectToken, madeCount, new URL(request.url).protocol === "https:"),
 			);
 		}
 		// A cookieless visit's experiments kept for it (API.md §5.46, `visits`): what was drawn here,
@@ -4222,7 +4259,7 @@ export async function handle(
 					referrer: request.headers.get("referer"),
 					title: titled.title,
 					// The count cookie this page sets, where it counts the visitor and they had none.
-					...(cookieless?.count?.made ? { countId: cookieless.count.id } : {}),
+					...(madeCount ? { countId: madeCount } : {}),
 				}),
 				given,
 			);

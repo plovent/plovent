@@ -7,6 +7,7 @@
  */
 
 import { SITE_SIGNATURE_HEADER, siteSigned } from "@plovent/edge/sitesigned";
+import { localFeed } from "@plovent/flags";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	CLIENT_IP_HEADER,
@@ -682,5 +683,145 @@ describe("a page's view reported by its beacon", () => {
 		expect(views()).toHaveLength(0);
 		// The page served before it was counted as a number; the beacon was sent nowhere.
 		expect(sent().map((request) => new URL(request.url).pathname)).toEqual(["/posthog/served"]);
+	});
+});
+
+describe("the count cookie, on a page whose view is recorded here (API.md §5.46)", () => {
+	const COUNT_NAME = `plovent_count_${TOKEN}`;
+	/** The project's local flags feed: no flags, its consent rule asking in these countries. */
+	const FEED = JSON.parse(
+		JSON.stringify(
+			localFeed(
+				{ flags: [], groupTypes: {}, cookielessExperiments: {} },
+				{
+					id: "default",
+					timezone: "UTC",
+					weekStart: "sunday",
+					consent: { required: ["GB", "IT", "FR", "BE", "DE"], unknown_country: true },
+				},
+			),
+		),
+	) as unknown;
+	/** The deployment, giving the feed to a bearer as well. */
+	const withFeed = () => {
+		const had = deployment();
+		const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input));
+			if (url.pathname === "/v0/flags/local") return Response.json(FEED);
+			return had.fetch(input, init);
+		}) as typeof globalThis.fetch;
+		return { ...had, fetch };
+	};
+	const options = (
+		fetch: typeof globalThis.fetch,
+		pageviews: WorkerOptions["pageviews"],
+	): WorkerOptions => ({
+		projectToken: TOKEN,
+		host: "https://plovent.example.com",
+		flagsToken: "prc_flags",
+		pageviews,
+		fetch,
+		bootstrap: false,
+		serverTiming: false,
+		tracing: null,
+	});
+	const at = (country: string, headers: Record<string, string> = {}) =>
+		pageRequest("https://shop.example.com/pricing", headers, {
+			cf: { country, timezone: "Europe/London" },
+		});
+	/** The isolate with the feed had, as after its first page. */
+	const warm = async (given: WorkerOptions) => {
+		await (await handle(at("US"), () => html(), given)).text();
+		await settle();
+	};
+	const countSet = (response: Response) =>
+		/plovent_count_[^=]+=([A-Za-z0-9_-]{22});/u.exec(response.headers.get("set-cookie") ?? "")?.[1];
+	const propertiesOf = async (view: Request | undefined) => {
+		if (!view) return {};
+		const body = (await view.json()) as { batch: Array<{ properties: Record<string, unknown> }> };
+		return body.batch[0]?.properties ?? {};
+	};
+
+	it("is made where the visitor is counted by it, set on the page, and carried by the view recorded with it", async () => {
+		const { fetch, views } = withFeed();
+		const given = options(fetch, "requests");
+		await warm(given);
+		const before = views().length;
+		const response = await handle(at("GB"), () => html(), given);
+		await response.text();
+		const id = countSet(response);
+		expect(id).toBeDefined();
+		expect(response.headers.get("set-cookie")).toContain(
+			`${COUNT_NAME}=${id}; Path=/; SameSite=Lax; Secure`,
+		);
+		// This visitor's page alone.
+		expect(response.headers.get("cache-control")).toContain("private");
+		await settle();
+		expect((await propertiesOf(views()[before])).$count_id).toBe(id);
+	});
+
+	it("is made by a Worker taking its pages' beacons, which then send it, one visitor from the first page", async () => {
+		const { fetch, views } = withFeed();
+		const given = options(fetch, "beacon");
+		await warm(given);
+		const response = await handle(at("IT"), () => html(), given);
+		await response.text();
+		const id = countSet(response);
+		expect(id).toBeDefined();
+		await settle();
+		// The page's own view is its beacon's: sent with the cookie the page set.
+		const view = new Request("https://shop.example.com/_p/v", {
+			method: "POST",
+			body: JSON.stringify({ u: "https://shop.example.com/pricing", c: id }),
+			headers: {
+				"content-type": "text/plain;charset=UTF-8",
+				"user-agent": CHROME,
+				"cf-connecting-ip": "203.0.113.7",
+				cookie: `${COUNT_NAME}=${String(id)}`,
+			},
+		});
+		Object.defineProperty(view, "cf", { value: { country: "IT", timezone: "Europe/Rome" } });
+		expect((await handle(view, () => html(), given)).status).toBe(204);
+		await settle();
+		const recorded = views();
+		expect((await propertiesOf(recorded.at(-1))).$count_id).toBe(id);
+	});
+
+	it("is not made where the visitor is counted otherwise, already has one, answered, is a bot, or nothing is recorded here", async () => {
+		const { fetch } = withFeed();
+		const given = options(fetch, "requests");
+		await warm(given);
+		const cases: Array<[string, Request, WorkerOptions]> = [
+			["France: by the hash", at("FR"), given],
+			["Belgium: page by page", at("BE"), given],
+			["Germany: strict", at("DE"), given],
+			["the US: not asked", at("US"), given],
+			["unplaced", at(""), given],
+			["has one", at("GB", { cookie: `${COUNT_NAME}=c2VydmVyLXNldC1jb3VudC1pZA` }), given],
+			["said yes", at("GB", { cookie: `__ph_opt_in_out_${TOKEN}=1` }), given],
+			["said no", at("GB", { cookie: `__ph_opt_in_out_${TOKEN}=0` }), given],
+			["Global Privacy Control", at("GB", { "sec-gpc": "1" }), given],
+			[
+				"a bot",
+				at("GB", { "user-agent": "Googlebot/2.1 (+http://www.google.com/bot.html)" }),
+				given,
+			],
+			["page views off", at("GB"), { ...given, pageviews: false }],
+			["no one asked, as the site says", at("GB"), { ...given, consent: { ask: "none" } }],
+		];
+		for (const [what, request, told] of cases) {
+			const response = await handle(request, () => html(), told);
+			await response.text();
+			expect(response.headers.get("set-cookie") ?? "", what).not.toContain("plovent_count_");
+		}
+		await settle();
+	});
+
+	it("is not made before the feed is had, which says how each country is counted", async () => {
+		const { fetch } = withFeed();
+		const response = await handle(at("GB"), () => html(), options(fetch, "beacon"));
+		await response.text();
+		expect(response.headers.get("set-cookie")).toBeNull();
+		await settle();
 	});
 });

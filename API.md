@@ -12827,7 +12827,14 @@ variant in the first response.
   hash of the cut address in a hash country, and for the sentinel, every
   experiment that keeps no visits holding them, where no visitor is made of
   them. Page views recorded on the site's server carry the count cookie's
-  id. The Worker works the hash
+  id; where the Worker records them (`pageviews`, by each page's request or
+  by its beacon) and no page decided as above made one, it makes one on a
+  visitor's page in a cookie country by the local flags feed's rule and
+  strict countries (`countingOf`), whether or not the project has flags,
+  sets it on that page, and records the view with it, so a site whose pages
+  run only the beacon, or no script, counts its first page by it too;
+  nothing where the feed is not had yet, or the visitor answered, already
+  has one, or is a bot. The Worker works the hash
   out with `/flags`' own code (`@plovent/cookieless`'s `edgeCookielessId`)
   from the project's salts the local feed carries (above), the visitor's
   address, network and user agent, the page's origin, and the time zone
@@ -13388,8 +13395,10 @@ a day:
   beacon decides nothing itself, reads nothing of the device for it, and
   removes it at a no. An id that is no id (16 to 64 base64url letters) is
   left out. A site's own Worker takes the beacon's `c` too, where the
-  visitor's cookies do not carry it, and makes none: it sets one only on a
-  first page it decides (§5.46's counting by country). Two sends before
+  visitor's cookies do not carry it, and answers none: with `pageviews:
+  "beacon"` (or `"requests"`) it sets one on the page itself, where the
+  local flags feed says the visitor is counted by it (§5.46's counting by
+  country), so the beacon's first send already carries it. Two sends before
   the first answer, a page's view and an event at load, may each be given
   an id, the later one kept: that visitor is then two.
 - **The site's own events [built 2026-11-11]**: `e` its name, which
