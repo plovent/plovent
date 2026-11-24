@@ -225,11 +225,15 @@ experiment's verdict is final.
 
 Visitors who have not said yes to cookies are counted cookieless, by an id
 that changes every day. The experiment's `cookieless` setting decides what
-it does with them. `control`, the default, shows them the control and counts
-none of them, so the verdict rests on visitors with an identity of their own.
-`visit_days` splits them by their daily id and counts each visitor's day as
-one participant, for goals reached within the day; set it on a site with
-many European visitors, where most visitors never answer the banner.
+it does with them. `visits`, the default, draws each visit a variant and
+keeps it for the visit in a session cookie where the law allows it before
+consent (the UK, France, the Netherlands and Switzerland, the project's
+`consent_visit_countries`), counting each visitor's day as one participant
+for goals reached within the day, and shows the control elsewhere.
+`control` shows them all the control and counts none of them, so the verdict
+rests on visitors with an identity of their own. `visit_days` is retired and
+refused: it split them by a hash of their address and browser, which needs
+consent.
 Gradual rollouts and their guardrails count everyone either way. A visitor
 who says yes keeps what they were shown.
 
@@ -434,7 +438,7 @@ Each answer's `cookieless` block says what the verdict counts (`units`) and
 how many cookieless visitor-days it held out (`held_out`) or counted in each
 segment (`segments`). Decide on the units it names. When `held_out` is large
 next to the stable visitors, the experiment will take long to finish:
-suggest `visit_days` to a person, rather than reading the held-out visits
+check the experiment is on `visits`, and tell a person, rather than reading the held-out visits
 yourself. A guardrail that degraded while the goal improved is a trade-off for
 a person to decide, not for you to ship over.
 

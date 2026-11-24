@@ -58,7 +58,6 @@ export const COOKIELESS = [
 		label: "Split each visit where the law allows (UK, FR, NL, CH), else the control",
 	},
 	{ value: "control", label: "Show them the control, count none" },
-	{ value: "visit_days", label: "Split them by visit day, count each day" },
 ] as const;
 
 /** Whether a flag has a split an experiment can adopt: an experiment rule. */
@@ -352,8 +351,7 @@ function NewExperimentForm({
 						size="sm"
 						value={draft.cookieless}
 						onValueChange={(next) => {
-							if (next === "control" || next === "visit_days" || next === "visits")
-								set({ cookieless: next });
+							if (next === "control" || next === "visits") set({ cookieless: next });
 						}}
 						items={COOKIELESS.map((one) => ({ value: one.value, label: one.label }))}
 					>

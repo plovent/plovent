@@ -42,7 +42,7 @@ export const Router = describe(
 		targets: describe(v.array(v.string()), "Where a request tagged by an ad is expected to land"),
 		holdout: v.nullable(v.object({ id: v.number(), percentage: v.nullable(v.number()) })),
 		rollout_percentage: v.nullable(v.number()),
-		cookieless: v.picklist(["control", "visit_days"]),
+		cookieless: v.picklist(["control"]),
 		routes: describe(v.array(RouteShown), "In order: the first whose conditions hold decides"),
 		metrics: v.array(Json),
 		start_date: v.nullable(v.string()),

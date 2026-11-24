@@ -56,7 +56,6 @@ const UP = { href: "/experiments", label: "Experiments" };
 
 const COOKIELESS = {
 	control: "Held in the control",
-	visit_days: "Counted by visit day",
 	visits: "Each visit kept where the law allows",
 } as const;
 

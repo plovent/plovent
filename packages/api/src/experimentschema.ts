@@ -11,6 +11,19 @@ import * as v from "valibot";
 import type { OperationId } from "./operations.ts";
 import { Experiment as ExperimentQuestion, ExperimentMetric, ExperimentStats } from "./schema.ts";
 
+/**
+ * An experiment's `cookieless` as it may be set (§5.46): `visits` or
+ * `control`; the retired `visit_days` refused, saying why.
+ */
+const CookielessSetting = v.pipe(
+	v.picklist(["control", "visits", "visit_days"]),
+	v.check(
+		(mode) => mode !== "visit_days",
+		"`visit_days` is retired: it split cookieless visitors by a hash of their address and browser, which needs consent where it is asked; `visits` keeps a visit's variant where the law allows, `control` holds them (§5.46)",
+	),
+	v.transform((mode) => mode as "control" | "visits"),
+);
+
 const describe = <T extends v.GenericSchema>(schema: T, text: string) =>
 	v.pipe(schema, v.description(text));
 
@@ -295,8 +308,8 @@ const WRITTEN = {
 	multiple_variants: v.optional(v.picklist(["exclude", "first_seen"])),
 	cookieless: v.optional(
 		describe(
-			v.picklist(["control", "visit_days", "visits"]),
-			"Plovent's: how it treats cookieless visitors, those not yet asked or who have not answered where consent is asked (§5.46). `visits`, the default: where the project keeps visits (`consent_visit_countries`: the UK, France, the Netherlands and Switzerland unless set), each visit is drawn a variant at random, kept for the visit in a first-party session cookie holding the experiment's id and the variant alone, and counted by visit day as `visit_days` is; elsewhere each gets its control, unsplit, uncounted. A router keeps no visit: there `visits` is `control`. `control`: while it runs, each gets its control, unsplit, and none is counted; its results are its stable visitors', and say how many visit days were held out. `visit_days`: each is split by their daily id, one participant a day, counted for metrics reached within the day — a conversion window of a day or less — and left out of those spanning days; results show each segment beside the verdict. Any way, a visitor who says yes keeps what they were shown. Changed at any time, from then on",
+			CookielessSetting,
+			"Plovent's: how it treats cookieless visitors, those not yet asked or who have not answered where consent is asked (§5.46). `visits`, the default: where the project keeps visits (`consent_visit_countries`: the UK, France, the Netherlands and Switzerland unless set), each visit is drawn a variant at random, kept for the visit in a first-party session cookie holding the experiment's id and the variant alone, and counted by visit day, one participant a day, for metrics reached within the day — a conversion window of a day or less — and left out of those spanning days, results showing each segment beside the verdict; elsewhere each gets its control, unsplit, uncounted. A router keeps no visit: there `visits` is `control`. `control`: while it runs, each gets its control, unsplit, and none is counted; its results are its stable visitors', and say how many visit days were held out. `visit_days`, which split them by a daily hash of their address and browser, is retired (2026-11-23) as needing consent where it is asked: refused, and an experiment saved with it is run, and read, as `visits`. Either way, a visitor who says yes keeps what they were shown. Changed at any time, from then on",
 		),
 	),
 	filter_test_accounts: v.optional(
@@ -495,7 +508,7 @@ export const ExperimentEstimateRequest = v.strictObject({
 	stats: v.optional(v.nullable(ExperimentStats)),
 	power: v.optional(Power),
 	max_duration_days: v.optional(MaxDurationDays),
-	cookieless: v.optional(v.picklist(["control", "visit_days", "visits"])),
+	cookieless: v.optional(CookielessSetting),
 	filter_test_accounts: v.optional(
 		describe(
 			v.boolean(),

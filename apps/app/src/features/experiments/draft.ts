@@ -63,7 +63,7 @@ export interface ExperimentDraft {
 	trafficMatch: "exact" | "icontains";
 	effect: string;
 	maxDays: string;
-	cookieless: "control" | "visit_days" | "visits";
+	cookieless: "control" | "visits";
 	/** The shared metrics it links. */
 	links: SharedLink[];
 	/** The holdout its new flag's rule names, by id: empty for none. Only a flag it makes takes one. */

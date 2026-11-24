@@ -88,6 +88,23 @@ export type Conclusion = (typeof CONCLUSIONS)[number];
 export const COOKIELESS_TREATMENTS = ["control", "visit_days", "visits"] as const;
 export type CookielessTreatment = (typeof COOKIELESS_TREATMENTS)[number];
 
+/**
+ * How an experiment treats cookieless visitors now, whatever it was saved
+ * with: `visit_days` is retired (2026-11-23), as it split visitors not yet
+ * asked by a hash of their address and browser, which regulators read as
+ * needing consent where it is asked, and is run as `visits`; a router keeps
+ * no visit, so its `visits` (or `visit_days`) is `control`; and one saved
+ * before any said is `control`.
+ */
+export function cookielessOf(experiment: {
+	cookieless?: CookielessTreatment | undefined;
+	type?: ExperimentType | undefined;
+}): "control" | "visits" {
+	const saved = experiment.cookieless ?? "control";
+	if (saved === "control" || experiment.type === "router") return "control";
+	return "visits";
+}
+
 /** Where an experiment stands: PostHog's `status_label`, less `exposure_frozen`. */
 export type ExperimentStatus = "draft" | "running" | "paused" | "stopped";
 
@@ -496,10 +513,9 @@ export function cookielessTreatments(
 		const rule = ruleOf(experiment, flag);
 		if (!flag || !rule || flag.filters.aggregation_group_type_index !== undefined) continue;
 		const cut = cutVariantsOf(experiment);
-		// A router never keeps a visit: what it routed by is the ad's, kept only with consent (§5.62).
-		const mode = experiment.cookieless ?? "control";
+		// As it runs now (`cookielessOf`): `visit_days` retired, a router keeping no visit.
 		treatments[String(rule.experiment_id)] = {
-			mode: mode === "visits" && experiment.type === "router" ? "control" : mode,
+			mode: cookielessOf(experiment),
 			control: baselineKeyOf(
 				experiment.baseline,
 				rule.variants.map((variant) => variant.key),
@@ -2032,7 +2048,7 @@ export function planDuplicate(
 		exposure: source.exposure,
 		activation: source.activation,
 		multiple_variants: source.multiple_variants,
-		cookieless: source.cookieless ?? "control",
+		cookieless: cookielessOf(source),
 		filter_test_accounts: source.filter_test_accounts,
 		stats: source.stats,
 		baseline: source.baseline,

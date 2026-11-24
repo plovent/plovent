@@ -78,6 +78,7 @@ import {
 	webExperimentStatus,
 	withActions,
 	type Written,
+	cookielessOf,
 } from "@plovent/flags";
 import {
 	type CookielessStore,
@@ -4720,7 +4721,7 @@ async function preparing(
 					: null;
 			if (saved && !saved.experiment.external) {
 				if (question.cookieless === undefined) {
-					asking.experimentCookieless = saved.experiment.cookieless ?? "control";
+					asking.experimentCookieless = cookielessOf(saved.experiment);
 				}
 				const cut = saved.experiment.cut_variants ?? [];
 				if (question.cut_variants === undefined && cut.length > 0) {

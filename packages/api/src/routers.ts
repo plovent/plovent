@@ -46,6 +46,7 @@ import {
 	type StoredExperiment,
 	simulateRouter,
 	targetsOf,
+	cookielessOf,
 } from "@plovent/flags";
 import * as v from "valibot";
 import { noteBody } from "./apicalls.ts";
@@ -136,7 +137,12 @@ export const RouterRequest = v.strictObject({
 			"The share of each route's audience it enrols; an agent's starts at the ladder's first rung",
 		),
 	),
-	cookieless: v.optional(v.picklist(["control", "visit_days"])),
+	cookieless: v.optional(
+		v.picklist(
+			["control"],
+			"a router shows cookieless visitors its control: `visit_days` is retired, as it split them by a hash of their address and browser, which needs consent where it is asked (§5.46)",
+		),
+	),
 	metrics: Metrics,
 	metrics_secondary: Metrics,
 	launch: v.optional(describe(v.boolean(), "Launched as made, held to the agent policy")),
@@ -279,7 +285,7 @@ export function routerJson(read: ExperimentRead): Json {
 				? null
 				: { id: e.holdout_id, percentage: null },
 		rollout_percentage: first?.rollout_percentage ?? null,
-		cookieless: e.cookieless ?? "control",
+		cookieless: cookielessOf(e),
 		routes: flag
 			? routesOf(flag.filters).map((route) => ({
 					key: route.key,

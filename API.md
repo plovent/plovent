@@ -12799,9 +12799,7 @@ variant in the first response.
   (`consent_visit_countries`), shows it on the first page and sets the
   visit cookie, `plovent_visit_<project token>`, on that page alone, which
   is then private; it reads that cookie, and no other of theirs, on the
-  pages after, and gives its control elsewhere. One that splits cookieless
-  visitors by their visit's day (`visit_days`, opted into per experiment)
-  shows them their variant on the first page; one that holds them
+  pages after, and gives its control elsewhere. One that holds them
   (`control`) gives its control, `cookieless_control`; and in a country whose regulators read the
   rule strictly (`consent_strict_countries`, Germany by default), every
   running experiment holds them in its control. The Worker works the hash
@@ -13370,12 +13368,16 @@ questions ask with it (§5.18); changed at any time, from then on.
   stable visitors'; `cookieless.held_out` counts the visit days held. A
   paused experiment, a draft, an ended one, another service's flag and a
   group experiment hold no one: those split everyone as they come.
-- **`visit_days`.** A cookieless visitor is split by their daily id, as
-  anyone; each visitor's day is one participant, counted for metrics
-  reached within the day, and left out of those spanning days.
+- **`visit_days`, retired 2026-11-23.** It split a cookieless visitor by
+  their daily id, a hash of their address and browser, which regulators
+  read as needing consent where it is asked (the EDPB's Guidelines 2/2023,
+  paragraphs 43 and 54–55; PECR Sch. A1 para 5(2) leaves out what the device emits).
+  A create or change naming it is refused (400, saying why); an experiment
+  saved with it is run, shown and read as `visits` (a router's as
+  `control`), whose counting by visit day is the same, so results stand.
 - **In a strict country** (`consent_strict_countries`, Germany unless set)
   [built 2026-11-14], every running experiment holds a cookieless visitor
-  in its control, a `visit_days` one too, `cookieless_control`, as nothing
+  in its control, a `visits` one too, `cookieless_control`, as nothing
   of the visit is linked to measure a split by: placed by the deployment as
   their events are (`$geoip_country_code`, a proxied visitor's own place),
   and not where unplaced. The site's Worker holds their first page the
@@ -16366,7 +16368,7 @@ routed ones' (`$feature_flag_reason_code`, with `$feature_flag_variant`
 its routed variants against its holdout. The global holdout's people and
 bots are shown the control and counted in neither (`global_holdout`,
 `bot_control`), as for any experiment; a cookieless visitor is held in the
-control unless the router's `cookieless` is `visit_days` (§5.46). Each only
+control, a router keeping no visit (`cookieless` is `control` alone; §5.46). Each only
 where the route's rollout enrols them: a bot or a cookieless visitor it
 leaves out is not the router's, and the slot's own experiment decides
 them as it would with no router.

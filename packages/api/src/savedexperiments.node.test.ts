@@ -1175,14 +1175,16 @@ describe("an experiment's treatment of cookieless visitors (§5.46)", () => {
 		expect(listed.cookielessExperiments).toEqual({
 			[String(rule.experiment_id)]: { mode: "visits", control: "control" },
 		});
-		for (const mode of ["visit_days", "control"] as const) {
-			const changed = await p.patch(made.id, { cookieless: mode });
-			expect(changed.status, JSON.stringify(changed.body)).toBe(200);
-			expect((await p.get(made.id)).cookieless).toBe(mode);
-			expect((await p.flags.list()).cookielessExperiments).toEqual({
-				[String(rule.experiment_id)]: { mode, control: "control" },
-			});
-		}
+		const changed = await p.patch(made.id, { cookieless: "control" });
+		expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+		expect((await p.get(made.id)).cookieless).toBe("control");
+		expect((await p.flags.list()).cookielessExperiments).toEqual({
+			[String(rule.experiment_id)]: { mode: "control", control: "control" },
+		});
+		// The retired `visit_days` is refused, saying why; so is anything else.
+		const retired = await p.patch(made.id, { cookieless: "visit_days" });
+		expect(retired.status).toBe(400);
+		expect(JSON.stringify(retired.body)).toContain("retired");
 		const refused = await p.patch(made.id, { cookieless: "sometimes" });
 		expect(refused.status).toBe(400);
 	});
@@ -1190,12 +1192,18 @@ describe("an experiment's treatment of cookieless visitors (§5.46)", () => {
 	it("is made with one, and asked with it", async () => {
 		const p = project();
 		const made = await p.create({
+			name: "Held",
+			feature_flag_key: "held",
+			cookieless: "control",
+		});
+		expect(made.cookieless).toBe("control");
+		// A draft splits everyone: only a running experiment holds anyone out.
+		expect((await p.flags.list()).cookielessExperiments).toEqual({});
+		const retired = await p.call("POST", "/v0/experiments", {
 			name: "Visit days",
 			feature_flag_key: "visit-days",
 			cookieless: "visit_days",
 		});
-		expect(made.cookieless).toBe("visit_days");
-		// A draft splits everyone: only a running experiment holds anyone out.
-		expect((await p.flags.list()).cookielessExperiments).toEqual({});
+		expect(retired.status).toBe(400);
 	});
 });

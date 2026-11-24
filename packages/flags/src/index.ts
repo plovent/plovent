@@ -320,6 +320,7 @@ export {
 	type VariantShare,
 	variantsOf,
 	COOKIELESS_TREATMENTS,
+	cookielessOf,
 	type CookielessTreatment,
 	banditSchedules,
 	cookielessTreatments,

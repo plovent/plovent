@@ -44,7 +44,7 @@ export interface ExperimentEditDraft {
 	rollout: string | null;
 	effect: string;
 	maxDays: string;
-	cookieless: "control" | "visit_days" | "visits";
+	cookieless: "control" | "visits";
 	/** The shared metrics it links, at any stage. */
 	links: SharedLink[];
 	/** The holdout its rule names, by id, empty for none: null once launched, or on another service's flag. */
@@ -403,7 +403,10 @@ function sameAsKept(
 	return JSON.stringify(after) === JSON.stringify(before) ? null : after;
 }
 
-/** How a saved experiment treats cookieless visitors; one kept before any said is `control`. */
-function cookielessOf(saved: string | undefined): "control" | "visit_days" | "visits" {
-	return saved === "visit_days" || saved === "visits" ? saved : "control";
+/**
+ * How a saved experiment treats cookieless visitors; one kept before any said
+ * is `control`, and one saved with the retired `visit_days` runs as `visits`.
+ */
+function cookielessOf(saved: string | undefined): "control" | "visits" {
+	return saved === "visit_days" || saved === "visits" ? "visits" : "control";
 }
