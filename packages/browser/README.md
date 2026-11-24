@@ -730,9 +730,12 @@ on the country, and is disputed: EU regulators apply the device rule
 (the EDPB's Guidelines 2/2023), France's CNIL exempts audience measurement
 that meets its conditions, and Germany's regulators read it strictly. So
 where a visitor is asked, what is counted before a yes is cut to what
-counting needs, and in Germany, unless the project says otherwise, it is
-counted page by page with no visitor id (API.md §5.46). This is what the
-library does, not legal advice.
+counting needs, and the visitor is counted as their country's regulator
+accepts (API.md §5.46, "Counted by country"): by the daily hash, the
+address cut, in France and Switzerland; by the count cookie in the UK,
+Italy, Spain and the Netherlands; page by page, with no visitor id,
+anywhere else the law asks, Germany among it. This is what the library
+does, not legal advice.
 
 - **Cookieless until a yes.** Before the visitor agrees, events go out in
   PostHog's cookieless mode: posthog-js's sentinel for a distinct id,
@@ -744,11 +747,18 @@ library does, not legal advice.
   the day (API.md §5.46). The visitor is counted, by a daily id no one can
   reverse, and nothing is written to their device but the answer's cookie.
   Where they are asked, an event names nothing the page reads of the
-  device (no screen, viewport or time zone), and the deployment keeps the
-  page's address without its query, the referrer's site alone, and no
-  campaign; in a strict country (`consent_strict_countries`, Germany unless
-  set) it keeps each event on its own, with no visitor or session, or none
-  at all. Replay does not record, the identity cookie is not set, tracing
+  device (no screen, viewport, time zone, user agent, language or client
+  hints: the deployment names the browser from the request), and the
+  deployment keeps the page's address without its query, the referrer's
+  site alone, and no campaign. Where remote config's `consent.count` is
+  `cookie`, the library keeps the count cookie, `plovent_count_<project
+  token>`, a session cookie holding a random id and nothing else, and sends
+  its id with each cookieless event (`$count_id`) and flags request
+  (`count_id`), which the deployment counts the visitor by in place of the
+  hash; an answer removes it, a yes once the request carrying the visit has
+  sent it. Where no visitor is made of them (page by page, as in a strict
+  country, `consent_strict_countries`), each event is kept on its own, with
+  no visitor or session, or none at all. Replay does not record, the identity cookie is not set, tracing
   headers carry no id, and flags are asked for the sentinel, which Plovent
   evaluates as the day's hash, and kept in memory only; asked with no time
   zone where the visitor's events name none, so the day both are hashed by
