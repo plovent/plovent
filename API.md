@@ -13510,9 +13510,17 @@ questions ask with it (§5.18); changed at any time, from then on.
   the router runs. Ingest leaves `plv_rt` out of every address an event
   keeps (`$current_url`, `$referrer`, `$initial_*` and the rest), and the
   privacy notice names it where a running router carries it
-  (`facts.route_parameter`). Counted as `visits` counts. A visit whose
-  client-side router navigates without following a link keeps the route in
-  memory until the page is reloaded.
+  (`facts.route_parameter`). Counted as `visits` counts. A client-side
+  router that handles a link's click itself pushes its own address, not the
+  link's, so after each change of the page's history entry (the Navigation
+  API's `currententrychange`, or `pushState`, `replaceState` and `popstate`
+  where a browser has none) the browser gives the current address `plv_rt`
+  again where it carries none or other routes, by the browser's own
+  `replaceState`, the entry's state and the rest of its address kept, and a
+  reload carries the route; never once a no or a yes has ended it. What
+  does this, and adds it to the links followed, is a chunk the browser
+  loads only once a visit carries routes; where it does not load, flags
+  and events go on as before and the links carry nothing.
 - **`control`, the default before 2026-11-23.** While it runs, a cookieless visitor its rule
   targets gets its control (its baseline variant), unsplit: the reason
   `cookieless_control`, "Rule N holds cookieless visitors in its control"

@@ -23,7 +23,11 @@
  *                                   in ESM what asks `/flags` and refreshes
  *                                   is a chunk it imports only once the page
  *                                   must ask, which a page its server
- *                                   evaluated flags for may never do
+ *                                   evaluated flags for may never do; and
+ *                                   what keeps the page's links and address
+ *                                   carrying a router's routes (`plv_rt`) a
+ *                                   chunk it imports only once a visit
+ *                                   carries some
  *   autocapture .mjs/.cjs           clicks, changes and submits as `$autocapture`,
  *                                   and rage clicks; in ESM what captures is a
  *                                   chunk it imports once the project lets it
@@ -197,6 +201,7 @@ const BESIDE = {
 	"src/errors/index.ts": "plovent-errors.min.mjs",
 	"src/errors/processing.ts": "plovent-errors-processing.min.mjs",
 	"src/flags/index.ts": "plovent-flags.min.mjs",
+	"src/flags/links-follow.ts": "plovent-flags-links.min.mjs",
 	"src/replay/index.ts": "plovent-replay.min.mjs",
 	"src/replay/recorder.ts": "plovent-recorder.min.mjs",
 	"src/replay/console-capture.ts": "plovent-replay-console.min.mjs",
@@ -304,7 +309,7 @@ for (const entry of [
 	console.log(`  ${size(entry)}`);
 }
 for (const chunk of readdirSync(path.join(DIST, "chunks")).filter((name) =>
-	/^(recorder|console-capture|network-capture|json-ld|trigger-groups|fflate-gzip|processing|capture|collector|detector)-/.test(
+	/^(links-follow|recorder|console-capture|network-capture|json-ld|trigger-groups|fflate-gzip|processing|capture|collector|detector)-/.test(
 		name,
 	),
 )) {

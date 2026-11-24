@@ -5,10 +5,16 @@
  * from page to page in the page address alone, one query parameter,
  * `plv_rt`, on the links to the site's own pages as they are followed.
  * Nothing is kept on the device: the parameter is read from the address
- * the page was opened at, held in memory while the page is open, and added
- * to a link of the page's own origin as it is clicked. An answer ends it:
- * a no forgets it, the address's own parameter removed; a yes seals it into
- * the carried visit, and then forgets it alike.
+ * the page was opened at, held in memory while the page is open, added to a
+ * link of the page's own origin as it is clicked, and kept in the page's own
+ * address after a client-side navigation, so a reload carries it too. An
+ * answer ends it: a no forgets it, the address's own parameter removed; a
+ * yes seals it into the carried visit, and then forgets it alike.
+ *
+ * What `/flags` needs is here: reading the address, and what is carried.
+ * What the page's links and address do with it is links-follow.ts, a chunk
+ * loaded only once a visit carries routes, so a site whose routers carry
+ * none never loads it.
  */
 
 /** The page address's parameter the routes are carried in. */
@@ -17,18 +23,16 @@ export const ROUTE_LINKS_PARAM = "plv_rt";
 /** The most routers a visit's links carry, as `/flags` reads them. */
 const MOST_CARRIED = 16;
 
-type Carried = Record<string, string>;
+export type Carried = Record<string, string>;
+
+/** What links-follow.ts gives back: the address kept carrying the routes now, and stopping. */
+export interface Following {
+	readonly keep: () => void;
+	readonly stop: () => void;
+}
 
 interface PageLike {
-	location?: { href: string; origin: string };
-	document?: {
-		addEventListener?: (type: string, listener: (event: Event) => void, capture: boolean) => void;
-		removeEventListener?: (
-			type: string,
-			listener: (event: Event) => void,
-			capture: boolean,
-		) => void;
-	};
+	location?: { href: string; pathname: string; search: string; hash: string };
 	history?: {
 		replaceState?: (data: unknown, unused: string, url: string) => void;
 		state?: unknown;
@@ -39,7 +43,9 @@ const page = (): PageLike => globalThis as PageLike;
 
 /** The routes the page's own links carry: undefined until first read of its address. */
 let carried: Carried | undefined;
-let listening = false;
+
+/** What keeps the page's links, and its address, carrying the routes (links-follow.ts), once loaded. */
+let following: Following | undefined;
 
 /** A router's id and `route.token`, as `/flags` reads them; anything else left out. */
 function readCarried(entries: Iterable<[string, unknown]>): Carried {
@@ -73,23 +79,54 @@ export function carriedLinks(): Carried {
 	return { ...carried };
 }
 
+/**
+ * The page's links, and its address after a client-side navigation, carry
+ * the routes from here on: what does it a chunk of its own, loaded only by a
+ * visit that carries routes. A chunk that does not load leaves the links
+ * without them, and nothing else: flags and events go on as before.
+ */
+function follow(): void {
+	if (following) return following.keep();
+	import("./links-follow.ts").then(
+		(module) => {
+			if (!following && Object.keys(carried ?? {}).length > 0)
+				following = module.follow(() => carried);
+		},
+		() => {
+			// Asked for again by the next answer that carries any.
+		},
+	);
+}
+
 /** What `/flags` answered the visit's links carry, laid over what they carried, and carried on. */
 export function carryLinks(answered: Readonly<Record<string, unknown>>): void {
 	carried = { ...carriedLinks(), ...readCarried(Object.entries(answered)) };
-	if (Object.keys(carried).length > 0) listen();
+	if (Object.keys(carried).length > 0) follow();
 }
 
-/** The routes forgotten: nothing carried on, and the page's own address without them. */
+function unfollow(): void {
+	following?.stop();
+	following = undefined;
+}
+
+/**
+ * The routes forgotten: nothing carried on, and the page's own address
+ * without them, the rest of it as it was; by the page's own `replaceState`,
+ * so a client-side router hears it and does not put them back.
+ */
 export function forgetLinks(): void {
 	carried = {};
-	unlisten();
+	unfollow();
 	try {
 		const { location, history } = page();
-		if (!location || !history?.replaceState) return;
-		const url = new URL(location.href);
-		if (!url.searchParams.has(ROUTE_LINKS_PARAM)) return;
-		url.searchParams.delete(ROUTE_LINKS_PARAM);
-		history.replaceState(history.state, "", url.href);
+		const query = location!.search.slice(1);
+		const kept = query.split("&").filter((part) => part.split("=")[0] !== ROUTE_LINKS_PARAM);
+		if (kept.join("&") === query) return;
+		history!.replaceState!(
+			history!.state,
+			"",
+			`${location!.pathname}${kept.length > 0 ? `?${kept.join("&")}` : ""}${location!.hash}`,
+		);
 	} catch {
 		// An address that cannot be changed keeps it; nothing reads it after an answer.
 	}
@@ -98,52 +135,5 @@ export function forgetLinks(): void {
 /** Nothing carried on, and nothing read: the address is read again when next asked. */
 export function releaseLinks(): void {
 	carried = undefined;
-	unlisten();
-}
-
-/**
- * A link followed: one to a page of the site's own origin carries the
- * routes, in place of any it carried; another origin's, a download, a link
- * within the page itself and anything but http(s) never.
- */
-function decorate(event: Event): void {
-	if (!carried || Object.keys(carried).length === 0) return;
-	const target = event.target as { closest?: (selector: string) => unknown } | null;
-	const anchor = target?.closest?.("a[href]") as
-		| { href: string; hasAttribute(name: string): boolean }
-		| null
-		| undefined;
-	const location = page().location;
-	if (!anchor || !location || anchor.hasAttribute("download")) return;
-	let url: URL;
-	let here: URL;
-	try {
-		url = new URL(anchor.href, location.href);
-		here = new URL(location.href);
-	} catch {
-		return;
-	}
-	if (url.origin !== location.origin || (url.protocol !== "http:" && url.protocol !== "https:"))
-		return;
-	// A link within the page: changing its address would load the page again.
-	if (url.hash !== "" && url.pathname === here.pathname && url.search === here.search) return;
-	url.searchParams.set(ROUTE_LINKS_PARAM, new URLSearchParams(Object.entries(carried)).toString());
-	anchor.href = url.href;
-}
-
-function listen(): void {
-	const document = page().document;
-	if (listening || !document?.addEventListener) return;
-	listening = true;
-	// Before the page's own handlers, a client-side router's among them, read the link.
-	document.addEventListener("click", decorate, true);
-	document.addEventListener("auxclick", decorate, true);
-}
-
-function unlisten(): void {
-	const document = page().document;
-	if (!listening || !document?.removeEventListener) return;
-	listening = false;
-	document.removeEventListener("click", decorate, true);
-	document.removeEventListener("auxclick", decorate, true);
+	unfollow();
 }

@@ -9,7 +9,10 @@
  * Changed for Plovent: the wrapper is marked `__plovent_wrapped__`
  * rather than `__posthog_wrapped__`, so that posthog-js on the same page, which
  * skips a history method already carrying its marker, still wraps its own.
- * Layers from posthog-js and rrweb are still recognized when splicing.
+ * Layers from posthog-js and rrweb are still recognized when splicing. A
+ * patch made with `marked` false carries its layer but not the mark, so the
+ * web context's history page views, which skip a method already marked,
+ * still wrap over a method patched so (flags/links-follow.ts).
  */
 
 import { isFunction } from "./helpers.ts";
@@ -37,6 +40,7 @@ export function patch(
 	source: { [key: string]: any },
 	name: string,
 	replacement: (...args: unknown[]) => unknown,
+	marked = true,
 ): () => void {
 	try {
 		if (!(name in source)) {
@@ -61,10 +65,7 @@ export function patch(
 		if (isFunction(wrapped)) {
 			wrapped.prototype = wrapped.prototype || {};
 			Object.defineProperties(wrapped, {
-				__plovent_wrapped__: {
-					enumerable: false,
-					value: true,
-				},
+				...(marked && { __plovent_wrapped__: { enumerable: false, value: true } }),
 				__plovent_layer__: {
 					enumerable: false,
 					value: layer,

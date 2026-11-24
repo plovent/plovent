@@ -6,8 +6,9 @@
  * answered, adds what the deployment answers to the site's own links as they
  * are followed, never another origin's, sends it once more with the request
  * that carries the visit at a yes, and forgets it at a no, the address's own
- * parameter removed. Nothing is kept on the device. A visitor kept on the
- * device sends none.
+ * parameter removed. After a client-side navigation the page's own address
+ * carries them too, so a reload does. Nothing is kept on the device. A
+ * visitor kept on the device sends none.
  */
 
 import { analytics as createAnalytics } from "../src/analytics.ts";
@@ -104,7 +105,8 @@ describe("a router's routes, carried in the site's own links", () => {
 		expect(carriedOf(follow("/pricing?plan=pro"))).toEqual({ "40": "brand.brand_hero" });
 		expect(new URL(follow("/pricing?plan=pro")).searchParams.get("plan")).toBe("pro");
 		expect(carriedOf(follow("https://elsewhere.example/page"))).toBeNull();
-		expect(carriedOf(follow("#top"))).toBeNull();
+		// A link within the page is left as it is.
+		expect(follow("#top")).toBe(new URL("#top", location.href).href);
 		// Nothing kept on the device.
 		expect(document.cookie).not.toContain("plv_rt");
 		expect(JSON.stringify(localStorage)).not.toContain("brand_hero");
@@ -151,5 +153,93 @@ describe("a router's routes, carried in the site's own links", () => {
 		expect(bodies.length).toBeGreaterThan(0);
 		for (const body of bodies) expect(body).not.toHaveProperty("links");
 		expect(carriedOf(follow("/checkout"))).toBeNull();
+	});
+
+	it("stay in the page's own address after a client-side navigation, its state and the rest kept", async () => {
+		const { bodies } = await setup("required");
+		await settle();
+		// The landing page's own address carries what was drawn for it.
+		expect(carriedOf(location.href)).toEqual({ "40": "brand.brand_hero" });
+		// A router that handles the click itself, pushing its own address, not the link's; its own
+		// wrapper of replaceState never called by the address kept, which the router never hears.
+		const routerHeard = vi.fn();
+		const replace = history.replaceState;
+		history.replaceState = function (this: History, ...args: Parameters<History["replaceState"]>) {
+			routerHeard(args[2]);
+			replace.apply(this, args);
+		};
+		try {
+			history.pushState({ key: "r1", idx: 1 }, "", "/pricing?plan=pro&utm_source=a%20b#faq");
+			await settle();
+			expect(location.pathname).toBe("/pricing");
+			expect(location.search).toBe("?plan=pro&utm_source=a%20b&plv_rt=40%3Dbrand.brand_hero");
+			expect(location.hash).toBe("#faq");
+			expect(history.state).toEqual({ key: "r1", idx: 1 });
+			// A router's replace dropping it gets it back; nothing written where it is there already.
+			history.replaceState({ key: "r2", idx: 1 }, "", "/pricing?plan=team");
+			await settle();
+			expect(location.search).toBe("?plan=team&plv_rt=40%3Dbrand.brand_hero");
+			expect(history.state).toEqual({ key: "r2", idx: 1 });
+			expect(routerHeard.mock.calls.map(([url]) => String(url))).toEqual(["/pricing?plan=team"]);
+		} finally {
+			history.replaceState = replace;
+		}
+		// Nothing kept on the device.
+		expect(document.cookie).not.toContain("plv_rt");
+		expect(JSON.stringify(localStorage) + JSON.stringify(sessionStorage)).not.toContain(
+			"brand_hero",
+		);
+		expect(bodies.length).toBeGreaterThan(0);
+	});
+
+	it("carry on after a reload of an address a client-side navigation reached", async () => {
+		history.replaceState(null, "", "/landing?plv_rt=40%3Dspring.~h");
+		const first = await setup("required");
+		await settle();
+		// The address it was opened at, which carries them, as it was.
+		expect(location.search).toBe("?plv_rt=40%3Dspring.~h");
+		history.pushState(null, "", "/checkout");
+		await settle();
+		expect(carriedOf(location.href)).toEqual({ "40": "spring.~h" });
+		// The page reloaded: a new client, reading the address it was opened at.
+		await clients.splice(0).at(0)?.shutdown(0);
+		expect(first.bodies[0]?.links).toEqual({ "40": "spring.~h" });
+		const { bodies } = await setup("required");
+		await settle();
+		expect(bodies[0]?.links).toEqual({ "40": "spring.~h" });
+	});
+
+	it("are never written into the address after a no", async () => {
+		const { posthog } = await setup("required");
+		await settle();
+		history.pushState(null, "", "/pricing");
+		await settle();
+		expect(carriedOf(location.href)).toEqual({ "40": "brand.brand_hero" });
+		posthog.optOut();
+		history.pushState(null, "", "/checkout?plan=pro");
+		await settle();
+		expect(location.search).toBe("?plan=pro");
+		history.back();
+		await settle();
+		expect(location.pathname).toBe("/pricing");
+		expect(location.search).toBe("");
+	});
+
+	it("follow the Navigation API's entry changes where the browser has it, wrapping nothing", async () => {
+		const navigation = new EventTarget();
+		Object.assign(globalThis, { navigation });
+		try {
+			await setup("required");
+			await settle();
+			expect(history.pushState).toBe(History.prototype.pushState);
+			expect(history.replaceState).toBe(History.prototype.replaceState);
+			history.pushState({ idx: 2 }, "", "/pricing");
+			navigation.dispatchEvent(new Event("currententrychange"));
+			await settle();
+			expect(location.search).toBe("?plv_rt=40%3Dbrand.brand_hero");
+			expect(history.state).toEqual({ idx: 2 });
+		} finally {
+			delete (globalThis as { navigation?: unknown }).navigation;
+		}
 	});
 });

@@ -103,8 +103,10 @@ beside the script as the client sets it up (`plovent-errors.min.mjs`,
 themselves in turn (`plovent-errors-processing.min.mjs`,
 `plovent-recorder.min.mjs`, `plovent-replay-*.min.mjs`,
 `plovent-autocapture-capture.min.mjs`, `plovent-heatmaps-collector.min.mjs`,
-`plovent-dead-clicks-detector.min.mjs`). Serve them all from the same place
-as the script. `createPostHog` resolves once its extensions have loaded;
+`plovent-dead-clicks-detector.min.mjs`, and `plovent-flags-links.min.mjs`,
+which keeps a router's routes in the site's links and address, loaded only
+by a visit that carries some). Serve them all from the same place as the
+script. `createPostHog` resolves once its extensions have loaded;
 until then, `captureException` waits for errors to load, a flag reads as not
 loaded, replay as waiting, and autocapture, heatmaps and dead clicks as off.
 A module that has not come in two seconds is waited for no longer, nor are
