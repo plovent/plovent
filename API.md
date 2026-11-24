@@ -16550,7 +16550,11 @@ data, decided:
   `adStorageConsent: "D"`; an ad click tied to a conversion measures the
   ad, which regulators where consent is asked read as needing it (the
   ICO's guidance names it), so they now wait for the yes as Meta and
-  OpenAI did.
+  OpenAI did. Most visitors leave such a box unticked, so a platform
+  reports far fewer conversions from those countries than happen, and its
+  bidding there learns from fewer: the install docs and the setting's
+  description say so. Plovent's own reports still count them, cookieless,
+  though not by campaign before a yes.
 - **Granted**, every platform's consent field is sent as such, never left
   to its default: Google's `adUserData` granted and `adPersonalization` as
   the destination says, denied unless it says granted; Microsoft's
