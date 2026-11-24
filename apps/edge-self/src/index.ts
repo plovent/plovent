@@ -337,6 +337,8 @@ import {
 	placeOf,
 	proxiedProject,
 	proxiedVisitor,
+	takesTestCountry,
+	testPlaced,
 	type ProxySecrets,
 } from "./proxied.ts";
 import { DAILY_JOB_NAME, DailyJob } from "./daily-job.ts";
@@ -2579,6 +2581,13 @@ interface Env {
 	 */
 	DEAD_LETTER_DAYS?: string | number;
 	/**
+	 * A test deployment's switch, never a live one's: "1" takes the country a
+	 * request names in `x-plovent-test-country` as where Cloudflare placed it
+	 * (`testPlaced`, API.md §5.46), to see consent and counting as a visitor
+	 * elsewhere would. Unset, the header is ignored.
+	 */
+	PLOVENT_TEST_COUNTRY_HEADER?: string | number;
+	/**
 	 * Where `POST /v0/exports` writes each query's rows, under `exports/`, a
 	 * day each: the hourly cron deletes them after. Without it, 404.
 	 */
@@ -4355,7 +4364,11 @@ function proxySecretsOf(env: Env): ProxySecrets | undefined {
 export default {
 	...worker,
 	async fetch(request: Request, deployed: Env, ctx: ExecutionContext): Promise<Response> {
-		const taken = await fromTheInternet(request, proxySecretsOf(placedEnv(deployed)));
+		const env = placedEnv(deployed);
+		const taken = await fromTheInternet(
+			testPlaced(request, takesTestCountry(env)),
+			proxySecretsOf(env),
+		);
 		if (taken instanceof Response) return taken;
 		return worker.fetch(taken, deployed, ctx);
 	},

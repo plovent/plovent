@@ -6,6 +6,9 @@ import {
 	PROXIED_HEADER,
 	proxiedVisitor,
 	PROXY_HEADER,
+	TEST_COUNTRY_HEADER,
+	takesTestCountry,
+	testPlaced,
 } from "./proxied.ts";
 
 const marked = (path: string, place: unknown, headers: Record<string, string> = {}) =>
@@ -75,5 +78,53 @@ describe("a visitor's capture a site passed on", () => {
 		const own = new Request("https://deployment.invalid/v0/flags/local");
 		expect(proxiedVisitor(own)).toBeUndefined();
 		expect(placeOf(own)).toBeUndefined();
+	});
+});
+
+describe("a test deployment's country switch", () => {
+	const named = (country: string, init: RequestInit = {}) =>
+		new Request("https://deployment.invalid/posthog/flags/", {
+			method: "POST",
+			body: "{}",
+			...init,
+			headers: {
+				[TEST_COUNTRY_HEADER]: country,
+				"cf-ipcountry": "US",
+				...(init.headers as Record<string, string> | undefined),
+			},
+		});
+
+	it('is off unless the deployment\'s environment says "1"', () => {
+		expect(takesTestCountry({})).toBe(false);
+		expect(takesTestCountry({ PLOVENT_TEST_COUNTRY_HEADER: "0" })).toBe(false);
+		expect(takesTestCountry({ PLOVENT_TEST_COUNTRY_HEADER: "true" })).toBe(false);
+		expect(takesTestCountry({ PLOVENT_TEST_COUNTRY_HEADER: "1" })).toBe(true);
+	});
+
+	it("leaves a request as it came where it is off", () => {
+		const request = named("GB");
+		expect(testPlaced(request, false)).toBe(request);
+		expect(request.headers.get("cf-ipcountry")).toBe("US");
+	});
+
+	it("places the visitor in the country named where it is on, body and all", async () => {
+		const placed = testPlaced(named("gb"), true);
+		expect(placed.headers.get("cf-ipcountry")).toBe("GB");
+		expect(placed.headers.get(TEST_COUNTRY_HEADER)).toBeNull();
+		expect(placeOf(placed)).toEqual({ country: "GB" });
+		expect(await placed.text()).toBe("{}");
+	});
+
+	it("takes XX, nothing or no country code as a visitor not placed", () => {
+		for (const country of ["XX", "", "GBR"]) {
+			const placed = testPlaced(named(country), true);
+			expect(placed.headers.get("cf-ipcountry")).toBeNull();
+			expect(placeOf(placed)).toEqual({});
+		}
+	});
+
+	it("leaves a request without the header as it came", () => {
+		const request = new Request("https://deployment.invalid/posthog/flags/");
+		expect(testPlaced(request, true)).toBe(request);
 	});
 });

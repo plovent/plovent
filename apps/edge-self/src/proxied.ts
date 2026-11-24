@@ -216,6 +216,58 @@ export async function fromTheInternet(
 	return visitor;
 }
 
+/**
+ * The header a test deployment's requests may name a visitor's country in,
+ * as Cloudflare would have placed them (API.md §5.46, "Testing from another
+ * country"): two letters, or `XX` or nothing for a visitor not placed. Read
+ * only where the deployment's own environment says
+ * `PLOVENT_TEST_COUNTRY_HEADER: "1"`; anywhere else it is a header like any.
+ */
+export const TEST_COUNTRY_HEADER = "x-plovent-test-country";
+
+/** Whether the deployment takes `TEST_COUNTRY_HEADER`: only where its environment says "1". */
+export function takesTestCountry(env: { PLOVENT_TEST_COUNTRY_HEADER?: unknown }): boolean {
+	return env.PLOVENT_TEST_COUNTRY_HEADER === "1" || env.PLOVENT_TEST_COUNTRY_HEADER === 1;
+}
+
+/**
+ * A request placed in the country its `TEST_COUNTRY_HEADER` names, where the
+ * deployment takes it (`takesTestCountry`): rebuilt without Cloudflare's
+ * `cf`, its country in `CF-IPCountry` and its place, as a proxied visitor's
+ * is, so consent, counting, `/flags`, remote config and ingest all read the
+ * named country; its network and Bot Management's verdict stay Cloudflare's.
+ * Any other request is the one it was.
+ */
+export function testPlaced(request: Request, takes: boolean): Request {
+	const named = request.headers.get(TEST_COUNTRY_HEADER);
+	if (!takes || named === null) return request;
+	const code = named.trim().toUpperCase();
+	const country = /^[A-Z]{2}$/.test(code) && code !== "XX" && code !== "T1" ? code : undefined;
+	const cf = request.cf as Record<string, unknown> | undefined;
+	const place = {
+		...(country ? { country } : {}),
+		...(typeof cf?.asn === "number" ? { asn: cf.asn } : {}),
+		...(typeof cf?.asOrganization === "string" ? { asOrganization: cf.asOrganization } : {}),
+		...(cf?.botManagement && typeof cf.botManagement === "object"
+			? { botManagement: cf.botManagement }
+			: {}),
+	} as VisitorPlace;
+	const headers = new Headers(request.headers);
+	headers.delete(TEST_COUNTRY_HEADER);
+	if (country) headers.set("cf-ipcountry", country);
+	else headers.delete("cf-ipcountry");
+	const bodied = request.method !== "GET" && request.method !== "HEAD";
+	// A new request, not a copy: a copy would keep Cloudflare's `cf`, its real place.
+	const placed = new Request(request.url, {
+		method: request.method,
+		headers,
+		...(bodied ? { body: request.body, duplex: "half" } : {}),
+		redirect: "manual",
+	} as RequestInit);
+	VISITOR_PLACES.set(placed, place);
+	return placed;
+}
+
 /** A body as text, read no further than `max` bytes; undefined past it. */
 async function boundedText(request: Request, max: number): Promise<string | undefined> {
 	if (Number(request.headers.get("content-length") ?? Number.NaN) > max) return undefined;

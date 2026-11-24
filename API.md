@@ -13691,6 +13691,14 @@ or `nothing` where nothing is counted before consent), `strict_countries`,
 The MCP server's `project_settings` tool reads it with `view:
 "privacy_notice"` (`project:read`).
 
+**Testing from another country.** A test deployment, never a live one, may
+set `PLOVENT_TEST_COUNTRY_HEADER: "1"` in its environment; it then takes the
+country a request names in `x-plovent-test-country` (two letters; `XX` or
+nothing for a visitor not placed) as where Cloudflare placed it, for consent,
+counting, `/flags`, remote config and ingest alike, so a test can see what a
+visitor elsewhere is asked and how they are counted. Unset, the header is
+ignored.
+
 **Not built:** the IP behind a reverse proxy — a site proxying the SDK's
 requests through its own servers sends the proxy's address, so all its
 visitors hash from one, and are told apart by user agent alone; PostHog's
