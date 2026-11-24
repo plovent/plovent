@@ -200,14 +200,16 @@ Keep it first among `requestMiddleware`, so it is around everything else.
 And the Worker's entry, [src/server.ts](references/examples/tanstack-start/src/server.ts):
 Start's handler wrapped in `ploventFetch`, for each page's Markdown at
 `<path>.md`, `llms.txt` counted, and the tools for agents at `/_p/mcp` where
-`siteTools` turns them on. Start's router serves no file the build writes,
-and those tools read `llms.txt`, else the sitemap, through the Worker's own
-handler, so the entry hands both to the static assets; `wrangler.jsonc`
-names it as `main`, with `"assets": { "binding": "ASSETS",
-"run_worker_first": ["/llms.txt"] }`. The build writes `llms.txt` from the
+`siteTools` turns them on. It serves the build's `llms.txt` and sitemap from
+the static assets, which Start's router never does; `wrangler.jsonc` names
+the entry as `main`, with `"assets": { "binding": "ASSETS",
+"run_worker_first": ["/llms.txt"] }`, the binding for those files and the
+pattern so `/llms.txt` is counted. The build writes `llms.txt` from the
 sitemap TanStack Start writes once given `sitemap: { host }` and each page
 in `pages` (one rendered on each request with `prerender: { enabled: false
-}`), as the example's `vite.config.ts` does.
+}`; a prerendered one with `autoSubfolderIndex: false`, so it answers at the
+address the sitemap lists, not a redirect to its trailing slash), as the
+example's `vite.config.ts` does.
 
 ## 3. Astro
 

@@ -51,9 +51,12 @@
  * up to 1.168 it is told (`transferResponseBodyOwnership`); from 1.169 it
  * tells by the page's body being read, and exports no such function.
  *
- * Markdown at `<path>.md`, and `llms.txt` counted, need the Worker's own
- * fetch handler, which runs before Start's router: `ploventFetch` wraps it
- * (`@plovent/worker`'s `serveForAgents`), in the site's server entry.
+ * Markdown at `<path>.md`, `llms.txt` counted, and the site's tools for
+ * agents need the Worker's own fetch handler, which runs before Start's
+ * router: `ploventFetch` wraps it (`@plovent/worker`'s `serveForAgents`),
+ * in the site's server entry, and serves the build's `llms.txt` and
+ * sitemap from the static assets (`assets.binding`), which Start's router
+ * does not.
  *
  * ```ts
  * // src/server.ts
@@ -187,16 +190,88 @@ function nonceOf(context: unknown): string | undefined {
  * The Worker's fetch handler with what agents ask of the site that a
  * middleware cannot answer (`@plovent/worker`'s `serveForAgents`): a
  * page's Markdown at `<path>.md`, Markdown by `Accept` where the request
- * middleware did not make it, a `Link` to it on each page, and `llms.txt`
- * counted. `handler` as it is where `virtual:plovent/server` is null.
+ * middleware did not make it, a `Link` to it on each page, `llms.txt`
+ * counted, and the site's tools for agents where `siteTools` turns them on.
+ * `handler` as it is where `virtual:plovent/server` is null.
+ *
+ * The build's `llms.txt` and sitemap are had from the static assets
+ * (`builtFile`) before `handler` is asked, as Cloudflare serves a file
+ * before the Worker: Start's router serves none of the files the build
+ * writes, and the Worker sees them where `run_worker_first` names them
+ * (`/llms.txt`, so it is counted) and where the site's tools read them
+ * through this handler (`list_pages`).
  */
 export function ploventFetch<Rest extends unknown[]>(
 	handler: (request: Request, ...rest: Rest) => Response | Promise<Response>,
 ): (request: Request, ...rest: Rest) => Promise<Response> {
 	return async (request, ...rest) => {
 		if (!config) return handler(request, ...rest);
-		return serveForAgents(request, (asked) => handler(asked, ...rest), config);
+		return serveForAgents(
+			request,
+			async (asked) => (await builtFile(asked, rest[0])) ?? handler(asked, ...rest),
+			config,
+		);
 	};
+}
+
+/**
+ * A file the build writes beside the pages, by its path: `llms.txt`
+ * (`llms-full.txt` too) and a sitemap at the site's root (`sitemap.xml`,
+ * `sitemap-index.xml`, `sitemap-0.xml` and the like, an index's own).
+ */
+const BUILT_FILE = /^\/(?:llms(?:-full)?\.txt|[\w.-]*sitemap[\w.-]*\.xml)$/iu;
+
+/**
+ * The build's own `llms.txt` or sitemap at the request's path, from the
+ * Worker's static assets binding (`env.ASSETS`, or the one the build's slot
+ * data names): only for a GET or HEAD of such a path, and only a 200 that
+ * is no HTML page (an assets' single-page fallback is none of them).
+ * Undefined, for `handler` to answer, where there is no such file or no
+ * binding.
+ */
+async function builtFile(request: Request, env: unknown): Promise<Response | undefined> {
+	if (request.method !== "GET" && request.method !== "HEAD") return undefined;
+	if (!BUILT_FILE.test(new URL(request.url).pathname)) return undefined;
+	const name = (await slotManifest())?.binding ?? ASSETS;
+	const assets = bindingOf(env, name) ?? bindingOf(await workersEnv(), name);
+	if (!assets) return undefined;
+	try {
+		const response = await assets.fetch(request);
+		const type = response.headers.get("content-type") ?? "";
+		if (response.status === 200 && !/^text\/html\b/iu.test(type)) return response;
+		await response.body?.cancel().catch(() => undefined);
+	} catch {
+		// the handler's, then
+	}
+	return undefined;
+}
+
+/** The static assets binding's name where the build's slot data names none. */
+const ASSETS = "ASSETS";
+
+/** A binding with a `fetch`, by name, in the Worker's `env`. */
+function bindingOf(
+	env: unknown,
+	name: string,
+): { fetch(request: Request): Promise<Response> } | undefined {
+	if (typeof env !== "object" || env === null) return undefined;
+	const bound = (env as Record<string, unknown>)[name];
+	return typeof bound === "object" &&
+		bound !== null &&
+		typeof (bound as { fetch?: unknown }).fetch === "function"
+		? (bound as { fetch(request: Request): Promise<Response> })
+		: undefined;
+}
+
+let runtimeEnv: Promise<unknown> | undefined;
+
+/** `env` from `cloudflare:workers`, where the entry was called without its own; undefined elsewhere. */
+function workersEnv(): Promise<unknown> {
+	runtimeEnv ??= import("cloudflare:workers").then(
+		(module) => (module as { env?: unknown }).env,
+		() => undefined,
+	);
+	return runtimeEnv;
 }
 
 /**

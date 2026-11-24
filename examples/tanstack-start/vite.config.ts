@@ -11,6 +11,16 @@ const SITE_URL = process.env.SITE_URL ?? "https://example.com";
 /** A page rendered on each request, listed in the sitemap: never prerendered for it. */
 const onDemand = (path: string) => ({ path, prerender: { enabled: false } });
 
+/**
+ * A page prerendered at its own path, `landing.html` rather than `landing/index.html`: the static
+ * assets answer `/landing`, as the sitemap lists it, where the folder's index would redirect it
+ * to `/landing/`.
+ */
+const prerendered = (path: string) => ({
+	path,
+	prerender: { enabled: true, crawlLinks: false, autoSubfolderIndex: false },
+});
+
 export default defineConfig({
 	plugins: [
 		// The deployment and the project's token are in .env; the banner links to this site's notice.
@@ -35,10 +45,9 @@ export default defineConfig({
 				onDemand("/pricing"),
 				onDemand("/docs/intro"),
 				onDemand("/privacy"),
-				{ path: "/landing", prerender: { enabled: true, crawlLinks: false } },
+				prerendered("/landing"),
 				...comparisons.map((row) => ({
-					path: `/compare/${row.tool}`,
-					prerender: { enabled: true, crawlLinks: false },
+					...prerendered(`/compare/${row.tool}`),
 					// Out of search until a person reviewed it, so out of the sitemap too.
 					sitemap: { exclude: !row.reviewed },
 				})),

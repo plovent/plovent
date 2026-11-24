@@ -43,7 +43,7 @@ Two ways in, with the same tools on both:
 - **An MCP server at `/_p/mcp` on your own domain.** Your site's Worker serves it. Any MCP client can connect to `https://your-site.com/_p/mcp` with no sign-in. Clients find it three ways: your `/.well-known/ai-catalog.json`, its Server Card at `/_p/mcp/server-card`, and a line the Worker adds to your `llms.txt`. If you already serve an `ai-catalog.json`, yours is kept. Add the server to it yourself.
 - **WebMCP in the page.** An agent working inside the visitor's browser can call the same tools through `document.modelContext`. Only Chrome has WebMCP, as an origin trial, and some of Chrome's own agents don't call it yet. In browsers without it, nothing is registered and nothing loads.
 
-The MCP server needs your Worker's fetch handler wrapped, which is what serves each page's `.md` too. `@plovent/astro/worker` does this for you. With TanStack Start, wrap your server entry's handler in `ploventFetch`, and have it serve `llms.txt` and your sitemap from your static assets, which Start's router doesn't serve: `list_pages` reads them through it ([how](/docs/install#tanstack-start)). To turn one surface off, set `mcp: false` or `webmcp: false`.
+The MCP server needs your Worker's fetch handler wrapped, which is what serves each page's `.md` too. `@plovent/astro/worker` does this for you. With TanStack Start, wrap your server entry's handler in `ploventFetch` and bind your static assets as `ASSETS`: `list_pages` reads your `llms.txt` and sitemap through it, from those assets ([how](/docs/install#tanstack-start)). To turn one surface off, set `mcp: false` or `webmcp: false`.
 
 ## Forms sent by agents
 

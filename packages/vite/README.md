@@ -310,33 +310,21 @@ with the page's Markdown, made from the page's own HTML (`@plovent/worker`,
 `markdown: { contentSignal }` for the `Content-Signal` it carries,
 `search=yes, ai-input=yes, ai-train=no` unless said). For `<path>.md` too,
 and `llms.txt` counted, wrap the server entry's fetch handler, which runs
-before Start's router. Start's router serves none of the files the build
-writes beside the pages, and the site's tools for agents read `llms.txt`,
-else the sitemap, through this handler (`list_pages`), so it hands those to
-the static assets:
+before Start's router. It serves the build's `llms.txt` and sitemap from
+the static assets too, which Start's router never does, and which the
+site's tools for agents read through this handler (`list_pages`):
 
 ```ts
 // src/server.ts
 import handler from "@tanstack/react-start/server-entry";
 import { ploventFetch } from "@plovent/vite/tanstack-start";
 
-interface Env {
-	ASSETS: { fetch(request: Request): Promise<Response> };
-}
-
-const BUILT_FILES = new Set(["/llms.txt", "/sitemap.xml"]);
-
-export default {
-	fetch: ploventFetch((request: Request, env: Env) =>
-		BUILT_FILES.has(new URL(request.url).pathname)
-			? env.ASSETS.fetch(request)
-			: handler.fetch(request),
-	),
-};
+export default { fetch: ploventFetch((request) => handler.fetch(request)) };
 ```
 
-with the entry, the assets' binding, and `llms.txt` run through the Worker
-(else it is served before the Worker runs, uncounted) in `wrangler.jsonc`:
+with the entry, the assets bound as `ASSETS`, and `llms.txt` run through
+the Worker (else Cloudflare serves it before the Worker runs, uncounted,
+with no line naming the MCP endpoint) in `wrangler.jsonc`:
 
 ```jsonc
 {
@@ -345,15 +333,25 @@ with the entry, the assets' binding, and `llms.txt` run through the Worker
 }
 ```
 
+Only a GET or HEAD of `/llms.txt`, `/llms-full.txt` or a sitemap at the
+site's root (`/sitemap.xml`, `/sitemap-index.xml`, `/sitemap-0.xml`) is
+asked of the assets, first, as Cloudflare would serve it; where they have
+no such file, or there is no binding, Start's handler answers, so a
+sitemap the site makes in a route is its own.
+
 The build writes `llms.txt` into the static output from its sitemap
 (TanStack Start's `sitemap`, `sitemap.xml` or a sitemap index), never over
 one of the site's own (`llmsTxt: false` to leave it out, `llmsTxt: { name,
 description }` for its heading). TanStack Start writes `sitemap.xml` from
 its `pages` once given the site's address, `tanstackStart({ sitemap: { host
 }, pages })`; a page rendered on each request is listed with `prerender: {
-enabled: false }`, else a build that prerenders any page prerenders it too. It is cheap, and read by coding agents and
-SEO tools; it is no answer-engine optimization: Ahrefs found 97% of valid
-`llms.txt` files never requested.
+enabled: false }`, else a build that prerenders any page prerenders it
+too, and a prerendered one with `autoSubfolderIndex: false` in its
+`prerender`, written as `landing.html`, so the static assets answer the
+address the sitemap lists, `/landing`, where `landing/index.html` would
+redirect it to `/landing/`. It is cheap, and read by coding agents and SEO tools; it is no
+answer-engine optimization: Ahrefs found 97% of valid `llms.txt` files
+never requested.
 
 ## Flags and experiments in React
 

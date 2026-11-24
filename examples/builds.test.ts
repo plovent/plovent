@@ -465,7 +465,7 @@ describe("examples/tanstack-start: a prerendered page's slot, swapped by the Wor
 	it("takes each live variant's fragment out of the prerendered page, keeps it beside the Worker, and runs the Worker first for the page", async () => {
 		expect(run.code, run.output).toBe(0);
 		expect(run.output).toContain("slot fragment");
-		const html = await readFile(join(dir, "dist", "client", "landing", "index.html"), "utf8");
+		const html = await readFile(join(dir, "dist", "client", "landing.html"), "utf8");
 		// The page as built for no one: the hero's own props, and no variant's markup.
 		expect(html).toContain('<plovent-slot data-slot="hero" data-spec="" style="display:contents">');
 		expect(html).toContain("Analytics on your own Cloudflare");
