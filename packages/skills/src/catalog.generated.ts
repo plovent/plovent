@@ -461,15 +461,6 @@ export const SHIPPED: readonly ShippedSkill[] = [
 				"size": 2105
 			},
 			{
-				"path": "references/examples/tanstack-start/.dev.vars",
-				"content": "PLOVENT_PROXY_SECRET=prx_REDACTED\n",
-				"content_type": "text/plain",
-				"line_count": 2,
-				"char_count": 69,
-				"sha256": "2fddc0cb83f787fd64b2a2846061456941bfb5db8af8329d95cd474588d13373",
-				"size": 69
-			},
-			{
 				"path": "references/examples/tanstack-start/.env",
 				"content": "# The deployment and the project's public token: both safe to commit, as each\n# ends up in every page. PLOVENT_API_TOKEN, which uploads source maps, never\n# goes here: CI's secrets, or an untracked .env.local.\nPLOVENT_HOST=https://plovent.example.com\nPLOVENT_PROJECT_TOKEN=phc_example_public_token\n",
 				"content_type": "text/plain",
@@ -507,21 +498,21 @@ export const SHIPPED: readonly ShippedSkill[] = [
 			},
 			{
 				"path": "references/examples/tanstack-start/vite.config.ts",
-				"content": "import { cloudflare } from \"@cloudflare/vite-plugin\";\nimport { plovent } from \"@plovent/vite\";\nimport { tanstackStart } from \"@tanstack/react-start/plugin/vite\";\nimport react from \"@vitejs/plugin-react\";\nimport { defineConfig } from \"vite\";\nimport comparisons from \"./src/content/compare.json\";\n\nexport default defineConfig({\n\tplugins: [\n\t\t// The deployment and the project's token are in .env; the banner links to this site's notice.\n\t\tplovent({ capture: { consent: { banner: { privacyUrl: \"/privacy\" } } }, siteTools: { forms: [] } }),\n\t\tcloudflare({ viteEnvironment: { name: \"ssr\" } }),\n\t\t// The landing page is prerendered: Plovent's Worker shows it each visitor's slot variant.\n\t\ttanstackStart({\n\t\t\t// Pages from a table too (src/comparisons.ts): a table that fails its checks stops the build.\n\t\t\t// The landing route, `/lp/$slug`, never: a page made after the build has a slug it never knew.\n\t\t\tpages: [\n\t\t\t\t{ path: \"/landing\", prerender: { enabled: true, crawlLinks: false } },\n\t\t\t\t...comparisons.map((row) => ({\n\t\t\t\t\tpath: `/compare/${row.tool}`,\n\t\t\t\t\tprerender: { enabled: true, crawlLinks: false },\n\t\t\t\t})),\n\t\t\t],\n\t\t}),\n\t\treact(),\n\t],\n});\n",
+				"content": "import { cloudflare } from \"@cloudflare/vite-plugin\";\nimport { plovent } from \"@plovent/vite\";\nimport { tanstackStart } from \"@tanstack/react-start/plugin/vite\";\nimport react from \"@vitejs/plugin-react\";\nimport { defineConfig } from \"vite\";\nimport comparisons from \"./src/content/compare.json\";\n\nexport default defineConfig({\n\tplugins: [\n\t\t// The deployment and the project's token are in .env; the banner links to this site's notice.\n\t\tplovent({ capture: { consent: { banner: { privacyUrl: \"/privacy\" } } } }),\n\t\tcloudflare({ viteEnvironment: { name: \"ssr\" } }),\n\t\t// The landing page is prerendered: Plovent's Worker shows it each visitor's slot variant.\n\t\ttanstackStart({\n\t\t\t// Pages from a table too (src/comparisons.ts): a table that fails its checks stops the build.\n\t\t\t// The landing route, `/lp/$slug`, never: a page made after the build has a slug it never knew.\n\t\t\tpages: [\n\t\t\t\t{ path: \"/landing\", prerender: { enabled: true, crawlLinks: false } },\n\t\t\t\t...comparisons.map((row) => ({\n\t\t\t\t\tpath: `/compare/${row.tool}`,\n\t\t\t\t\tprerender: { enabled: true, crawlLinks: false },\n\t\t\t\t})),\n\t\t\t],\n\t\t}),\n\t\treact(),\n\t],\n});\n",
 				"content_type": "text/plain",
 				"line_count": 28,
-				"char_count": 1149,
-				"sha256": "6f4c0fc9832635795b07f504e5086fdf8844d948b414dc4662543e3cce2b2e92",
-				"size": 1149
+				"char_count": 1123,
+				"sha256": "09baeafe63590861f63c51ac7f6c0302ffb31650e8562774ed0c2642b735f236",
+				"size": 1123
 			},
 			{
 				"path": "references/examples/tanstack-start/wrangler.jsonc",
-				"content": "{\n  \"$schema\": \"node_modules/wrangler/config-schema.json\",\n  \"name\": \"plovent-example-tanstack-start\",\n  \"main\": \"src/server.ts\",\n  \"compatibility_date\": \"2026-08-15\",\n  \"compatibility_flags\": [\"nodejs_compat\"],\n  // Where Plovent's middleware puts the visitor's random ids, for Workers Issues.\n  \"observability\": {\n    \"traces\": { \"enabled\": true },\n    \"issues\": { \"enabled\": true },\n  },\n}\n",
+				"content": "{\n  \"$schema\": \"node_modules/wrangler/config-schema.json\",\n  \"name\": \"plovent-example-tanstack-start\",\n  \"main\": \"@tanstack/react-start/server-entry\",\n  \"compatibility_date\": \"2026-08-15\",\n  \"compatibility_flags\": [\"nodejs_compat\"],\n  // Where Plovent's middleware puts the visitor's random ids, for Workers Issues.\n  \"observability\": {\n    \"traces\": { \"enabled\": true },\n    \"issues\": { \"enabled\": true },\n  },\n}\n",
 				"content_type": "text/plain",
 				"line_count": 13,
-				"char_count": 393,
-				"sha256": "8738266825fed5daffe86ba9179a1f234f0c305f8b2715ebb2f7eb88abca31bc",
-				"size": 393
+				"char_count": 414,
+				"sha256": "c08e8df1ae73b2afb68827586381d6bb1b0c3a191cc42738a31789765e1f37aa",
+				"size": 414
 			},
 			{
 				"path": "references/examples/tanstack-start/src/comparisons.ts",
@@ -567,15 +558,6 @@ export const SHIPPED: readonly ShippedSkill[] = [
 				"char_count": 3510,
 				"sha256": "877016edc50de2523f4e73c97a885e2c29627599d382b4363ef63b6e81d57faf",
 				"size": 3510
-			},
-			{
-				"path": "references/examples/tanstack-start/src/server.ts",
-				"content": "import handler from \"@tanstack/react-start/server-entry\";\nimport { ploventFetch } from \"@plovent/vite/tanstack-start\";\n\nexport default { fetch: ploventFetch(handler.fetch) };\n",
-				"content_type": "text/plain",
-				"line_count": 5,
-				"char_count": 175,
-				"sha256": "f56efbe05581b15551b680c4adadf7db472539527cb17aa181d4301071c326f7",
-				"size": 175
 			},
 			{
 				"path": "references/examples/tanstack-start/src/start.ts",

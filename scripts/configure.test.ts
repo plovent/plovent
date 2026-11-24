@@ -79,6 +79,8 @@ describe("the examples", () => {
 		// So is its email, either Worker's: a sender on a domain it onboarded, off in the example.
 		delete expected.vars.EMAIL_FROM;
 		delete (expected as Partial<Config> & { send_email?: unknown }).send_email;
+		// So is the switch that lets a test ask as from another country (API.md §5.46).
+		delete expected.vars.PLOVENT_TEST_COUNTRY_HEADER;
 		// And the Analytics Engine datasets off in the example: its errors' backstop and product
 		// metrics. Pages served is on in both, its dataset named alike.
 		const datasets = expected as Config & {
