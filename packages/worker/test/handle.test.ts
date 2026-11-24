@@ -1480,6 +1480,45 @@ describe("a page's view recorded on the site's server", () => {
 		expect(event?.properties.$pathname).toBe("/");
 	});
 
+	it("sends it with the runtime's own fetch over the internet, called as the runtime allows", async () => {
+		// workerd refuses its `fetch` called as another object's method ("Illegal invocation"),
+		// as a route's `send(…)` once called it: stood in for here, as the runtime checks it.
+		const sent: Array<Record<string, unknown>> = [];
+		const runtime = globalThis.fetch;
+		globalThis.fetch = async function (
+			this: unknown,
+			input: RequestInfo | URL,
+			init?: RequestInit,
+		) {
+			if (this !== undefined && this !== globalThis) throw new TypeError("Illegal invocation");
+			const request = new Request(input, init);
+			if (new URL(request.url).pathname === "/posthog/batch/") sent.push(await request.json());
+			return Response.json({ status: 1 });
+		} as typeof globalThis.fetch;
+		try {
+			const response = await handle(
+				navigation({ "sec-fetch-dest": "document" }),
+				() => titled("Hi"),
+				{
+					projectToken: TOKEN,
+					pageviews: true,
+					bootstrap: false,
+					consent: { ask: "none" },
+					env: {
+						PLOVENT_PROXY_SECRET: `prx_${"k".repeat(43)}`,
+						PLOVENT_HOST: "https://plovent.example.com",
+					},
+				},
+			);
+			await response.text();
+			await settle();
+		} finally {
+			globalThis.fetch = runtime;
+		}
+		const batch = sent[0]?.batch as Array<{ event: string }> | undefined;
+		expect(batch?.[0]?.event).toBe("$pageview");
+	});
+
 	it("goes without a title for a page with none", async () => {
 		const { sent, fetch } = viewed();
 		const response = await handle(

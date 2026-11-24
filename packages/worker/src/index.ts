@@ -895,10 +895,12 @@ async function captureRoute(
 	const bound = options.binding ? await bindingFetch(options.binding, options.env) : undefined;
 	const host = options.host ?? (await envString("PLOVENT_HOST", options.env));
 	const overInternet = !bound && secret !== undefined && host !== undefined;
+	// The runtime's own `fetch` unbound from it: the route's callers call it as `route.send(…)`,
+	// a method call workerd refuses with "Illegal invocation" for anything but the global.
 	const send = bound
 		? (options.fetch ?? bound)
 		: overInternet
-			? (options.fetch ?? globalThis.fetch)
+			? (options.fetch ?? ((input, init) => globalThis.fetch(input, init)))
 			: options.fetch;
 	return { send, host, secret: overInternet ? secret : undefined };
 }
