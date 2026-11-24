@@ -326,6 +326,18 @@ describe("by how the visitor is counted before they answer", () => {
 		).toBe(outcome.event.distinct_id);
 	});
 
+	it("reads a count id only where the cookie counts the visitor: elsewhere as if none were sent", async () => {
+		// The browser sends one it holds in memory before it hears how the visitor is counted.
+		for (const truncate of [false, true]) {
+			expect(await idOf(asked({ counting: "hash", truncate, countId: COUNT_ID }))).toBe(
+				await idOf(asked({ counting: "hash", truncate })),
+			);
+		}
+		for (const counting of ["pages", "none"] as const) {
+			expect(await idOf(asked({ counting, countId: COUNT_ID }))).toBe(COOKIELESS_SENTINEL);
+		}
+	});
+
 	it("is the sentinel, as asked, where no visitor is made of the request", async () => {
 		for (const input of [
 			asked({ counting: "pages" }),

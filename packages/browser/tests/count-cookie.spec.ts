@@ -24,13 +24,14 @@ interface Seen {
 	events: Record<string, unknown>[];
 }
 
-/** A deployment that counts this visitor as `count` says, and seals any carry. */
+/** A deployment that counts this visitor as `count` says, and seals any carry; its config once `heard` resolves. */
 const deployment =
-	(seen: Seen, count: string): BrowserFetch =>
+	(seen: Seen, count: string, heard?: Promise<void>): BrowserFetch =>
 	async (input, init = {}) => {
 		const url = new URL(String(input));
 		const text = typeof init.body === "string" ? init.body : "";
 		if (url.pathname.startsWith("/array/")) {
+			await heard;
 			return Response.json({
 				supportedCompression: [],
 				consent: { required: true, country: "GB", count },
@@ -57,13 +58,19 @@ const deployment =
 
 const clients: PostHog[] = [];
 
-async function setup(consent: "required" | "none" | "auto", count = "cookie") {
+async function setup(
+	consent: "required" | "none" | "auto",
+	count = "cookie",
+	heard?: Promise<void>,
+	more: { cookielessMode?: "always" } = {},
+) {
 	const seen: Seen = { flags: [], events: [] };
 	const posthog = await createPostHog({
 		projectToken: TOKEN,
 		apiHost: HOST,
 		navigator: { userAgent: "Mozilla/5.0 Chrome/141.0.0.0", language: "en-GB" } as never,
-		fetch: deployment(seen, count),
+		fetch: deployment(seen, count, heard),
+		...more,
 		extensions: [createAnalytics({ flushAt: 1, flushInterval: 0 }), flags()],
 		capturePageview: false,
 		consent,
@@ -161,6 +168,132 @@ describe("the count cookie", () => {
 		expect(countOf()).toBeUndefined();
 		const carrying = seen.flags.find((body) => body.cookieless_carry === true);
 		expect(carrying?.count_id).toBe(id);
+		await posthog.getExtension(FeatureFlagsExtension)?.reloadFeatureFlags();
+		expect(seen.flags.at(-1)).not.toHaveProperty("count_id");
+	});
+
+	it("is one id from the first request: the first /flags and the events before remote config send the id the cookie then keeps", async () => {
+		for (const consent of ["required", "auto"] as const) {
+			let hear = (): void => {};
+			const heard = new Promise<void>((resolve) => {
+				hear = resolve;
+			});
+			const { posthog, seen } = await setup(consent, "cookie", heard);
+			posthog.capture("early");
+			await settle();
+			// Before the deployment has said how the visitor is counted: an id in memory, nothing kept.
+			const first = seen.flags[0]?.count_id;
+			expect(first, consent).toMatch(/^[A-Za-z0-9_-]{22}$/u);
+			expect(countOf(), consent).toBeUndefined();
+			expect(localStorage.length + sessionStorage.length, consent).toBe(0);
+			if (consent === "required") {
+				// Sent at once, cookieless, with the same id.
+				const early = seen.events.find((event) => event.event === "early");
+				expect(propertiesOf(early).$count_id).toBe(first);
+			}
+			hear();
+			await settle();
+			// Counted by the cookie: it keeps that same id, which every send carries from then on.
+			expect(countOf(), consent).toBe(first);
+			posthog.capture("later");
+			await settle();
+			for (const name of ["early", "later"]) {
+				const event = seen.events.find((sent) => sent.event === name);
+				expect(propertiesOf(event).$count_id, `${consent} ${name}`).toBe(first);
+			}
+			await posthog.getExtension(FeatureFlagsExtension)?.reloadFeatureFlags();
+			for (const body of seen.flags) expect(body.count_id, consent).toBe(first);
+			await posthog.shutdown(0);
+			clearDevice();
+		}
+	});
+
+	it("gives way to a count cookie the site's server set on the first page, before anything is sent", async () => {
+		const server = "c2VydmVyLXNldC1jb3VudC1pZA";
+		document.cookie = countCookie(TOKEN, server, false);
+		let hear = (): void => {};
+		const heard = new Promise<void>((resolve) => {
+			hear = resolve;
+		});
+		const { posthog, seen } = await setup("required", "cookie", heard);
+		posthog.capture("early");
+		await settle();
+		expect(seen.flags[0]?.count_id).toBe(server);
+		hear();
+		await settle();
+		expect(countOf()).toBe(server);
+		for (const event of seen.events) expect(propertiesOf(event).$count_id).toBe(server);
+	});
+
+	it("drops the id held in memory where the deployment counts the visitor otherwise, nothing stored", async () => {
+		for (const count of ["pages", "hash", "none"]) {
+			let hear = (): void => {};
+			const heard = new Promise<void>((resolve) => {
+				hear = resolve;
+			});
+			const { posthog, seen } = await setup("required", count, heard);
+			await settle();
+			// Sent before the word, which the deployment reads only where it counts by the cookie.
+			expect(seen.flags[0]?.count_id, count).toMatch(/^[A-Za-z0-9_-]{22}$/u);
+			hear();
+			await settle();
+			const before = { flags: seen.flags.length, events: seen.events.length };
+			posthog.capture("viewed");
+			await settle();
+			await posthog.getExtension(FeatureFlagsExtension)?.reloadFeatureFlags();
+			expect(countOf(), count).toBeUndefined();
+			expect(document.cookie, count).not.toContain(countCookieName(TOKEN));
+			expect(localStorage.length + sessionStorage.length, count).toBe(0);
+			for (const event of seen.events.slice(before.events)) {
+				expect(propertiesOf(event), count).not.toHaveProperty("$count_id");
+			}
+			expect(seen.flags.length).toBeGreaterThan(before.flags);
+			for (const body of seen.flags.slice(before.flags)) {
+				expect(body, count).not.toHaveProperty("count_id");
+			}
+			await posthog.shutdown(0);
+			clearDevice();
+		}
+	});
+
+	it("holds no id for a site that keeps nothing at all, nor for a visitor kept on the device", async () => {
+		for (const [consent, more] of [
+			["required", { cookielessMode: "always" }],
+			["none", {}],
+		] as const) {
+			let hear = (): void => {};
+			const heard = new Promise<void>((resolve) => {
+				hear = resolve;
+			});
+			const { posthog, seen } = await setup(consent, "cookie", heard, more);
+			posthog.capture("early");
+			await settle();
+			hear();
+			await settle();
+			expect(countOf(), consent).toBeUndefined();
+			for (const event of seen.events) expect(propertiesOf(event)).not.toHaveProperty("$count_id");
+			for (const body of seen.flags) expect(body).not.toHaveProperty("count_id");
+			await posthog.shutdown(0);
+			clearDevice();
+		}
+	});
+
+	it("carries the id held in memory with the visit at a yes before the deployment said how it counts", async () => {
+		let hear = (): void => {};
+		const heard = new Promise<void>((resolve) => {
+			hear = resolve;
+		});
+		const { posthog, seen } = await setup("required", "cookie", heard);
+		await settle();
+		const first = seen.flags[0]?.count_id;
+		expect(first).toMatch(/^[A-Za-z0-9_-]{22}$/u);
+		posthog.optIn({ captureEventName: false });
+		await settle();
+		const carrying = seen.flags.find((body) => body.cookieless_carry === true);
+		expect(carrying?.count_id).toBe(first);
+		hear();
+		await settle();
+		expect(countOf()).toBeUndefined();
 		await posthog.getExtension(FeatureFlagsExtension)?.reloadFeatureFlags();
 		expect(seen.flags.at(-1)).not.toHaveProperty("count_id");
 	});

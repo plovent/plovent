@@ -191,7 +191,7 @@ export interface PrivacyNotice {
 			holds: "a random id, nothing else";
 			lasts: "the browser session";
 			domain: "the page's host";
-			set: "before an answer; deleted at a no, and at a yes";
+			set: "before an answer, once the deployment says it counts the visitor, holding the id the page held in memory alone until then; deleted at a no, and at a yes";
 		} | null;
 		/**
 		 * The page address's parameter a running router carries a visit's
@@ -507,7 +507,7 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 			].join("\n"),
 			...(cookieCountries.length > 0
 				? [
-						`In ${listed(cookieCountries)}, one more cookie is kept before you answer, as the law there allows for the site's own statistics: **\`${countCookie}\`**, which holds a random id and nothing else, so that the pages you view in one visit are counted as one visitor's. It holds nothing about you, your connection or your browser, is never shared with anyone, is read only to count visits in total, and is deleted when you close your browser. Declining, now or at any time from the site's privacy choices, deletes it, as does agreeing, after which the site's own cookie, above, takes its place.`,
+						`In ${listed(cookieCountries)}, one more cookie is kept before you answer, as the law there allows for the site's own statistics: **\`${countCookie}\`**, which holds a random id and nothing else, so that the pages you view in one visit are counted as one visitor's. It holds nothing about you, your connection or your browser, is never shared with anyone, is read only to count visits in total, and is deleted when you close your browser. Until the site has said how you are counted, the page holds that id in its memory alone, stores nothing, and sends it with its first requests, so that your first page is counted with the rest of your visit; the cookie then keeps the same id, and where you are not counted this way it is dropped, unread. Declining, now or at any time from the site's privacy choices, deletes it, as does agreeing, after which the site's own cookie, above, takes its place.`,
 					]
 				: []),
 			...(routeLinks
@@ -778,7 +778,7 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 							holds: "a random id, nothing else",
 							lasts: "the browser session",
 							domain: "the page's host",
-							set: "before an answer; deleted at a no, and at a yes",
+							set: "before an answer, once the deployment says it counts the visitor, holding the id the page held in memory alone until then; deleted at a no, and at a yes",
 						}
 					: null,
 			consent_cookie: {

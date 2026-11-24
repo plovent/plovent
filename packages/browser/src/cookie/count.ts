@@ -16,6 +16,13 @@
  * id (`$count_id`), which the deployment hashes with the day's salt in place
  * of the address and user agent. A no removes it, and so does a yes, once
  * the visit it counted is carried.
+ *
+ * Until the deployment says how the visitor is counted, the browser holds
+ * one random id in memory alone, drawn once for the page, and sends it from
+ * the first request on: the deployment counts by it only where it counts by
+ * the cookie, and reads it nowhere else. The cookie then keeps that same id,
+ * so the first page and the rest of the visit are one visitor; anywhere else
+ * it is dropped, never stored.
  */
 
 import { cookieValue } from "./domain.ts";
@@ -77,14 +84,17 @@ export function keptCountId(projectToken: string): string | undefined {
 	}
 }
 
-/** The page's count cookie's id, made and kept where there is none; undefined where the page keeps no cookie. */
-export function countIdKept(projectToken: string): string | undefined {
+/**
+ * The page's count cookie's id, kept where there is none: `id`, the one the
+ * page has sent so far, else a new one. One already kept wins. Undefined
+ * where the page keeps no cookie.
+ */
+export function countIdKept(projectToken: string, id: string = newCountId()): string | undefined {
 	const kept = keptCountId(projectToken);
 	if (kept) return kept;
 	try {
 		const jar = pageCookies();
 		if (!jar) return undefined;
-		const id = newCountId();
 		jar.cookie = countCookie(projectToken, id, secure());
 		// Read back: a page that refuses cookies keeps none, and its events are counted page by page.
 		return keptCountId(projectToken);

@@ -710,6 +710,33 @@ describe("cookieless visitors in a running experiment", () => {
 		expect(seen).toEqual(new Set(["control", "test"]));
 	});
 
+	it("are evaluated as if no count id were sent outside a country that counts by the cookie", async () => {
+		// The browser sends one it holds in memory before it hears how the visitor is counted.
+		const ids = addresses.map((_, i) => `countcookie-${String(i).padStart(8, "0")}`);
+		// Held where no visitor is made of them: strict Germany, page by page in Belgium, unplaced.
+		for (const place of [{ country: "DE" }, { country: "BE" }, { country: "" }]) {
+			const call = experimentEdge("visit_days", undefined, place);
+			for (const [i, id] of ids.entries()) {
+				const { flags: answered } = await v3(
+					await call(flagsV3({ count_id: id }, addresses[i] as string)),
+				);
+				expect(answered.checkout?.reason.code, JSON.stringify(place)).toBe("cookieless_control");
+			}
+		}
+		// By the address where the hash counts them: one address is one visitor, whatever the id.
+		for (const place of [{ country: "US" }, { country: "FR" }]) {
+			const call = experimentEdge("visit_days", undefined, place);
+			const seen = new Set<string | undefined>();
+			for (const id of ids) {
+				seen.add(
+					(await v3(await call(flagsV3({ count_id: id }, "198.51.100.20")))).flags.checkout
+						?.metadata.variant_key,
+				);
+			}
+			expect(seen.size, place.country).toBe(1);
+		}
+	});
+
 	it("are told nothing of a carry: a cookieless request asking for one is answered as cookieless", async () => {
 		const call = experimentEdge("visit_days");
 		const answer = await v3(

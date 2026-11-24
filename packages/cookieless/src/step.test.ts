@@ -641,6 +641,24 @@ describe("counting by country (`countingFor`)", () => {
 		expect(props(first)).not.toHaveProperty("$raw_user_agent");
 	});
 
+	it("reads a count id only where the cookie counts the visitor: elsewhere as if none were sent, and keeps none", async () => {
+		// The browser sends one it holds in memory before it hears how the visitor is counted.
+		for (const truncate of [false, true]) {
+			const plain = await processEvent(counted(undefined), { truncate, ip: "198.51.100.7" });
+			const sent = await processEvent(counted(COUNT_ID), { truncate, ip: "198.51.100.7" });
+			expect(sent?.distinct_id).toBe(plain?.distinct_id);
+			expect(String(sent?.distinct_id)).not.toMatch(/^cookieless_unlinked_/u);
+			expect(props(sent).$session_id).toBe(props(plain).$session_id);
+			expect(props(sent)).not.toHaveProperty("$count_id");
+			// Another id on the same address and browser is the same visitor: it is never read.
+			const other = await processEvent(counted("YW5vdGhlciBjb3VudCBpZA"), {
+				truncate,
+				ip: "198.51.100.7",
+			});
+			expect(other?.distinct_id).toBe(plain?.distinct_id);
+		}
+	});
+
 	it("counts an event without a count cookie's id page by page", async () => {
 		for (const id of [undefined, "short", "not an id at all, with spaces"]) {
 			const kept = await processEvent(counted(id), { cookie: true });

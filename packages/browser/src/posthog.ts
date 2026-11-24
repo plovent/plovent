@@ -67,7 +67,13 @@ import {
 	remoteConsentOf,
 } from "./consent.ts";
 import { COOKIELESS_CARRIED_EVENT } from "./sentinel.ts";
-import { COUNT_ID_PROPERTY, countIdKept, forgetCountId, keptCountId } from "./cookie/count.ts";
+import {
+	COUNT_ID_PROPERTY,
+	countIdKept,
+	forgetCountId,
+	keptCountId,
+	newCountId,
+} from "./cookie/count.ts";
 import type {
 	ApiResponse,
 	CapturedEventInfo,
@@ -284,6 +290,14 @@ class PostHogBrowserClient implements PostHog {
 	private _countMode: "hash" | "cookie" | "pages" | "none" | undefined;
 	/** The count cookie's id at a yes, for the request that carries the visit it counted. */
 	private _carriedCountId: string | undefined;
+	/**
+	 * The id a visitor not yet answered is counted by, held in memory alone until the deployment
+	 * says how they are counted (API.md §5.46): drawn once for the page, then kept in the count
+	 * cookie, or dropped.
+	 */
+	private _drawnCountId: string | undefined;
+	/** Whether the deployment has said how the visitor is counted, or will not: remote config had, or given up on. */
+	private _countHeard = false;
 	private _country: string | null | undefined;
 	private _mode: CaptureMode = "full";
 	private _syncingMode = false;
@@ -1163,33 +1177,88 @@ class PostHogBrowserClient implements PostHog {
 	}
 
 	/**
-	 * The count cookie's id a cookieless event carries: made where the
-	 * visitor is counted by it, else one the site's server set on the first
-	 * page while they have not answered, else, for the visit carried at a
-	 * yes, the one it had. None after a no.
+	 * Whether the visitor may yet be counted by the count cookie, the
+	 * deployment not having said how they are counted (remote config not yet
+	 * had): as `_keepsCount`, but for the word, and while the client waits to
+	 * hear whether to ask them too. Their id is then held in memory alone.
+	 */
+	private _awaitsCount(): boolean {
+		return (
+			!this._blocked &&
+			this._consentSetting !== undefined &&
+			this._cookielessMode !== "always" &&
+			this._countMode === undefined &&
+			!this._countHeard &&
+			this._remoteConfigLoader !== undefined &&
+			(this._mode === "cookieless" || this._mode === "waiting") &&
+			this._choiceOf() === "pending"
+		);
+	}
+
+	/**
+	 * The id a visitor who has not answered is counted by (API.md §5.46): the
+	 * count cookie's, one the site's server set on the first page winning;
+	 * where the deployment says the cookie counts them and there is none,
+	 * the one held in memory so far, now kept in it (or still in memory alone,
+	 * where the page keeps no cookie); before it says, that one in memory,
+	 * drawn once for the page, nothing stored, and read by the deployment only
+	 * where it counts by the cookie. None where it counts them otherwise.
+	 */
+	private _unansweredCountId(): string | undefined {
+		if (this._keepsCount()) {
+			const drawn = (this._drawnCountId ??= newCountId());
+			return countIdKept(this.projectToken, drawn) ?? drawn;
+		}
+		const kept = keptCountId(this.projectToken);
+		if (kept !== undefined) return kept;
+		return this._awaitsCount() ? (this._drawnCountId ??= newCountId()) : undefined;
+	}
+
+	/**
+	 * The count cookie's id a cookieless event carries: while the visitor has
+	 * not answered, the one they are counted by (`_unansweredCountId`); for
+	 * the visit carried at a yes, the one it had. None after a no.
 	 */
 	private _countId(): string | undefined {
 		if (this._blocked || this._consentSetting === undefined) return undefined;
-		if (this._keepsCount()) return countIdKept(this.projectToken);
 		const choice = this._choiceOf();
-		if (choice === "pending") return keptCountId(this.projectToken);
+		if (choice === "pending") return this._unansweredCountId();
 		return choice === "granted"
 			? (keptCountId(this.projectToken) ?? this._carriedCountId)
 			: undefined;
 	}
 
 	/**
+	 * The deployment's word on how the visitor is counted, had or given up
+	 * on: the id held in memory kept in the count cookie where it counts them
+	 * by it, so the first page and the rest of the visit are one visitor;
+	 * dropped anywhere else, never stored.
+	 */
+	private _heardCount(): void {
+		this._countHeard = true;
+		if (this._countMode !== "cookie") {
+			this._drawnCountId = undefined;
+			return;
+		}
+		if (this._drawnCountId !== undefined && this._keepsCount()) this._unansweredCountId();
+	}
+
+	/**
 	 * The count cookie removed once the visitor answers: at a no, with
-	 * nothing remembered; at a yes, its id remembered for the request that
-	 * carries the visit it counted (`cookieless_carry`), until that is done.
+	 * nothing remembered; at a yes, its id (or the one held in memory before
+	 * the deployment said how they are counted) remembered for the request
+	 * that carries the visit it counted (`cookieless_carry`), until that is
+	 * done.
 	 */
 	private _settleCountCookie(): void {
 		if (this._blocked || this._consentSetting === undefined) return;
 		const choice = this._choiceOf();
 		if (choice === "pending") return;
 		const kept = keptCountId(this.projectToken);
+		const counted = kept ?? this._drawnCountId;
+		this._drawnCountId = undefined;
 		if (choice === "granted") {
-			if (kept && this._state.carry?.pending === true) this._carriedCountId = kept;
+			if (counted && this._state.carry?.pending === true) this._carriedCountId = counted;
 			if (this._state.carry?.pending !== true) this._carriedCountId = undefined;
 		} else {
 			this._carriedCountId = undefined;
@@ -1382,6 +1451,7 @@ class PostHogBrowserClient implements PostHog {
 		if (this._consentSetting !== "auto") {
 			if (this._signal !== undefined && this._signalRule !== rule) this._syncMode();
 			else this._publishConsentStatus();
+			this._heardCount();
 			return;
 		}
 		if (remote) {
@@ -1404,6 +1474,7 @@ class PostHogBrowserClient implements PostHog {
 			this._requiredFrom = "remote";
 		}
 		this._syncMode();
+		this._heardCount();
 	}
 
 	/** The wait is over: what was held is done in order, and whatever awaited it goes on. */
@@ -1817,10 +1888,10 @@ class PostHogBrowserClient implements PostHog {
 				return host._choiceOf() === "pending";
 			},
 			get countId() {
-				// While counted by it, and for the request carrying the visit it counted at a yes.
-				if (host._keepsCount()) return countIdKept(host.projectToken);
+				// While counted by it, or may be, and for the request carrying the visit it counted at a yes.
+				if (host._choiceOf() === "pending") return host._unansweredCountId();
 				if (host._state.carry?.pending === true) return host._carriedCountId;
-				return host._choiceOf() === "pending" ? keptCountId(host.projectToken) : undefined;
+				return undefined;
 			},
 			setCookielessCarry: (token: string | undefined) => {
 				host._state.carried(token);

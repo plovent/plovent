@@ -12635,7 +12635,8 @@ carries, beside PostHog's fields, which have no `consent`:
 - **How the visitor is counted before they answer** [2026-11-24]. `consent`
   also carries `count`: `hash`, `cookie`, `pages` or `none`, as
   `countingFor` decides it for this country (below, "Counted by country"),
-  so the browser library keeps the count cookie only where it is `cookie`;
+  so the browser library keeps the count cookie only where it is `cookie`
+  (with the id it held in memory until then, which it drops anywhere else);
   and the rule carries `hash` and `cookie`, the project's
   `consent_hash_countries` and `consent_cookie_countries` with the defaults
   written out, so a site's own server decides it too.
@@ -13182,7 +13183,20 @@ their country, which Cloudflare places; unknown, as
   letters and nothing else, made by the browser library, by a site's
   Worker on the first page, or kept by the beacon from its answer (below),
   where remote config's `consent.count` is `cookie` and the visitor has
-  not answered. Each cookieless event carries
+  not answered. **Before remote config says** [2026-11-24], the browser
+  library, handling consent for a visitor who has not answered (not
+  `cookielessMode: "always"`), holds one random id of the same form in
+  the page's memory alone, drawn once for the page: nothing stored, nothing
+  read of the device, a count cookie the site's server set on the first
+  page winning over it. It goes as `count_id` with the first `/flags`
+  request and as `$count_id` with every cookieless event from the first on,
+  so the first page is placed and counted as the rest of the visit is.
+  Where `consent.count` then says `cookie`, the cookie keeps that same id;
+  anywhere else it is dropped, and the deployment never reads it: `/flags`
+  and ingest read a count id only where `countingFor` says `cookie`, and
+  ingest removes it from every event before anything is stored. A yes before
+  remote config carries it with the visit, as the cookie's would be; a no
+  drops it. Each cookieless event carries
   its id as `$count_id`, which ingest hashes with the day's salt in place of
   the address and user agent, so visitors, sessions and identifies count as
   the hash's do, and removes before anything is stored; an event without

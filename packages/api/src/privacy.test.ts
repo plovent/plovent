@@ -694,6 +694,10 @@ describe("how a visit is counted before an answer, by country (§5.46, `counting
 		expect(cookie).toContain("**`plovent_count_phc_shop`**");
 		expect(cookie).toContain("holds a random id and nothing else");
 		expect(cookie).toContain("is deleted when you close your browser");
+		// Held in the page's memory alone until the deployment says the cookie counts them.
+		expect(cookie).toContain("the page holds that id in its memory alone, stores nothing");
+		expect(cookie).toContain("where you are not counted this way it is dropped, unread");
+		expect(notice.facts.count_cookie?.set).toContain("held in memory alone until then");
 		expect(cookie).toContain(
 			"Declining, now or at any time from the site's privacy choices, deletes it",
 		);

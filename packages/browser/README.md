@@ -761,7 +761,13 @@ does, not legal advice.
   its id with each cookieless event (`$count_id`) and flags request
   (`count_id`), which the deployment counts the visitor by in place of the
   hash; an answer removes it, a yes once the request carrying the visit has
-  sent it. Where no visitor is made of them (page by page, as in a strict
+  sent it. Until remote config says how the visitor is counted, the library
+  holds one random id in the page's memory alone, storing nothing, and
+  sends it from the first `/flags` request and event on, so the first page
+  is counted with the rest; the cookie then keeps that same id, and
+  anywhere else it is dropped, which the deployment never reads (a count
+  cookie the site's server set on the first page wins over it). Where no
+  visitor is made of them (page by page, as in a strict
   country, `consent_strict_countries`), each event is kept on its own, with
   no visitor or session, or none at all. Replay does not record, the identity cookie is not set, tracing
   headers carry no id, and flags are asked for the sentinel, which Plovent
