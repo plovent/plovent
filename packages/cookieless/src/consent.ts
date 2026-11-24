@@ -126,7 +126,10 @@ export const DEFAULT_PRIVACY_SIGNAL: PrivacySignalRule = "count";
  * `unknown_country`, whether a visitor whose country is unknown is asked;
  * `signal`, what a browser's privacy signal means where they are; and
  * `visit`, where a cookieless visit's experiment variants are kept for it
- * (`VISIT_COUNTRIES` written out, unless set). Not secret: it is the law's map, as the project reads it. A site's own
+ * (`VISIT_COUNTRIES` written out, unless set); and `hash` and `cookie`,
+ * where a visitor not yet asked is counted by the daily hash or by the
+ * count cookie (`HASH_COUNTRIES`, `COOKIE_COUNTRIES` written out, unless
+ * set; `countingFor`). Not secret: it is the law's map, as the project reads it. A site's own
  * server keeps it, and decides for each visitor's country itself
  * (`consentFor`), never asking per country.
  */
@@ -135,6 +138,8 @@ export interface ConsentRule {
 	unknown_country: boolean;
 	signal: PrivacySignalRule;
 	visit: string[];
+	hash: string[];
+	cookie: string[];
 }
 
 /** The rule from the project's settings: null for `CONSENT_COUNTRIES`. */
@@ -143,19 +148,24 @@ export function consentRuleOf(
 	unknownCountry: boolean | undefined,
 	signal: PrivacySignalRule = DEFAULT_PRIVACY_SIGNAL,
 	visit: readonly string[] | null | undefined = null,
+	hash: readonly string[] | null | undefined = null,
+	cookie: readonly string[] | null | undefined = null,
 ): ConsentRule {
 	return {
 		required: typeof required === "boolean" ? required : [...(required ?? CONSENT_COUNTRIES)],
 		unknown_country: unknownCountry ?? true,
 		signal,
 		visit: [...(visit ?? VISIT_COUNTRIES)],
+		hash: [...(hash ?? HASH_COUNTRIES)],
+		cookie: [...(cookie ?? COOKIE_COUNTRIES)],
 	};
 }
 
 /**
  * A rule as the wire carries it; null for anything that is not one. One
  * from before `signal` counts it; one from before `visit` keeps no visit,
- * as its deployment has no experiment that keeps them.
+ * as its deployment has no experiment that keeps them; one from before
+ * `hash` and `cookie` reads as their defaults.
  */
 export function readConsentRule(value: unknown): ConsentRule | null {
 	if (value === null || typeof value !== "object") return null;
@@ -164,17 +174,24 @@ export function readConsentRule(value: unknown): ConsentRule | null {
 		unknown_country: unknown,
 		signal: said,
 		visit: listed,
+		hash: hashed,
+		cookie: kept,
 	} = value as Record<string, unknown>;
 	if (typeof unknown !== "boolean") return null;
 	const signal: PrivacySignalRule = said === "refuse" ? "refuse" : DEFAULT_PRIVACY_SIGNAL;
-	const visit = Array.isArray(listed)
-		? listed.map(countryCode).filter((code): code is string => code !== null)
-		: [];
-	if (typeof required === "boolean") return { required, unknown_country: unknown, signal, visit };
+	const codes = (given: unknown, otherwise: readonly string[]): string[] =>
+		Array.isArray(given)
+			? given.map(countryCode).filter((code): code is string => code !== null)
+			: [...otherwise];
+	const visit = codes(listed, []);
+	const hash = codes(hashed, HASH_COUNTRIES);
+	const cookie = codes(kept, COOKIE_COUNTRIES);
+	const rest = { unknown_country: unknown, signal, visit, hash, cookie };
+	if (typeof required === "boolean") return { required, ...rest };
 	if (!Array.isArray(required)) return null;
 	const countries = required.map(countryCode);
 	return countries.every((code): code is string => code !== null)
-		? { required: countries, unknown_country: unknown, signal, visit }
+		? { required: countries, ...rest }
 		: null;
 }
 
@@ -237,6 +254,44 @@ export function keepsVisit(
 	return (visitCountries ?? VISIT_COUNTRIES).includes(country);
 }
 
+/**
+ * Where a visitor not yet asked may be counted by the daily hash of their
+ * address and browser before they answer, where consent is asked (API.md
+ * §5.46, `countingFor`): France, whose CNIL accepts a fingerprint with a
+ * part of its own to the site and a part that expires for audience
+ * measurement, given the address is cut before it is hashed (its
+ * self-assessment tool, July 2025), and Switzerland, an opt-out regime
+ * (TCA Art. 45c). A project's `consent_hash_countries` replaces the list.
+ * A careful reading as of November 2026, not legal advice.
+ */
+export const HASH_COUNTRIES: readonly string[] = ["FR", "CH"];
+
+/**
+ * Where a visitor not yet asked is counted by a random id kept in a
+ * first-party session cookie, the count cookie, instead of the daily hash
+ * (API.md §5.46, `countingFor`): the countries whose law or regulator
+ * exempts a first-party analytics cookie for the site's own statistics,
+ * given a notice and a free opt-out, but reads a hash of what the device
+ * sends as needing consent: the United Kingdom (PECR Sch. A1 para 5, whose
+ * para 5(2) leaves out what the device emits), Italy (the Garante's 2021
+ * guidelines, §7.2), Spain (the AEPD's audience-measurement guide, January
+ * 2024) and the Netherlands (Telecommunicatiewet 11.7a(3)(b)). A project's
+ * `consent_cookie_countries` replaces the list. A careful reading as of
+ * November 2026, not legal advice.
+ */
+export const COOKIE_COUNTRIES: readonly string[] = ["GB", "IT", "ES", "NL"];
+
+/**
+ * How a visitor's cookieless events are counted (API.md §5.46):
+ * - `hash`: by the daily hash of their address and browser, as ever; where
+ *   consent is asked, the address cut before it is hashed (`truncated`).
+ * - `cookie`: by the random id their count cookie holds, in its place; an
+ *   event without one is counted as `pages` counts it.
+ * - `pages`: each event on its own, with no visitor or session.
+ * - `none`: not at all.
+ */
+export type CountingMode = "hash" | "cookie" | "pages" | "none";
+
 /** What cookieless counting reads of a project's consent settings (`step.ts`). */
 export interface CookielessPolicy {
 	/** `consent_required`: where a visitor must be asked. */
@@ -249,6 +304,10 @@ export interface CookielessPolicy {
 	strictCounting: StrictCounting;
 	/** `consent_privacy_signal`. */
 	privacySignal: PrivacySignalRule;
+	/** `consent_hash_countries`, written out; `HASH_COUNTRIES` where absent. */
+	hashCountries?: readonly string[] | undefined;
+	/** `consent_cookie_countries`, written out; `COOKIE_COUNTRIES` where absent. */
+	cookieCountries?: readonly string[] | undefined;
 }
 
 /** A project's policy until it sets any of it. */
@@ -258,28 +317,103 @@ export const DEFAULT_COOKIELESS_POLICY: CookielessPolicy = {
 	strictCountries: STRICT_COUNTRIES,
 	strictCounting: DEFAULT_STRICT_COUNTING,
 	privacySignal: DEFAULT_PRIVACY_SIGNAL,
+	hashCountries: HASH_COUNTRIES,
+	cookieCountries: COOKIE_COUNTRIES,
 };
+
+/**
+ * How a visitor in `country` is counted before they answer (`CountingMode`),
+ * by the project's policy. Where they are not asked, by the hash, as ever.
+ * Where they are: in a strict country, as `consent_strict_counting` says
+ * (`pages` unless set); in a hash country (`consent_hash_countries`, France
+ * and Switzerland unless set), by the hash, the address cut; in a cookie
+ * country (`consent_cookie_countries`, the UK, Italy, Spain and the
+ * Netherlands unless set), by the count cookie; anywhere else whose law
+ * asks (`CONSENT_COUNTRIES`: the rest of the EU and the EEA) and for a
+ * visitor not placed, page by page; and in a country only the project asks
+ * in, by the hash. A strict country wins over the lists, and the hash list
+ * over the cookie list.
+ */
+export function countingFor(country: string | null, policy: CookielessPolicy): CountingMode {
+	if (!consentFor(country, policy.required, policy.unknownCountry).required) return "hash";
+	if (country === null) return "pages";
+	if (policy.strictCountries.includes(country)) return policy.strictCounting;
+	if ((policy.hashCountries ?? HASH_COUNTRIES).includes(country)) return "hash";
+	if ((policy.cookieCountries ?? COOKIE_COUNTRIES).includes(country)) return "cookie";
+	return CONSENT_COUNTRIES.includes(country) ? "pages" : "hash";
+}
+
+/**
+ * An address as it is hashed where the visitor must be asked: an IPv4
+ * address without its last octet (`192.0.2.0`), an IPv6 address as its
+ * /64 (`2001:db8:1:2::`), as the CNIL asks of an address an audience
+ * measurement keeps ("en enlevant au moins le dernier octet"). Anything
+ * else as it was.
+ */
+export function truncatedAddress(ip: string): string {
+	const v4 = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}$/u.exec(ip);
+	if (v4) return `${v4[1]}.0`;
+	if (!ip.includes(":")) return ip;
+	// Written out whole, `::` expanded, so that the first four groups are the /64.
+	const [head = "", tail] = ip.split("::");
+	const left = head === "" ? [] : head.split(":");
+	const right = tail === undefined || tail === "" ? [] : tail.split(":");
+	if (tail === undefined && left.length !== 8) return ip;
+	const groups = [
+		...left,
+		...Array<string>(Math.max(0, 8 - left.length - right.length)).fill("0"),
+		...right,
+	];
+	if (groups.length !== 8 || groups.some((group) => !/^[0-9a-f]{1,4}$/iu.test(group))) return ip;
+	return `${groups
+		.slice(0, 4)
+		.map((group) => group.toLowerCase().replace(/^0+(?=.)/u, ""))
+		.join(":")}::`;
+}
 
 /**
  * How a visitor's cookieless events are kept, by their country: cut to
  * what counting needs where they must be asked (`minimize`: the page's
  * address without its query, the referrer's site alone, no campaign, and
- * nothing read of the device); in a strict country, with no visitor or not
- * at all (`unlinked`); and not at all where they must be asked and their
- * browser sends its privacy signal (`signalled`) to a project that takes it
- * as a no (`refused`). A visitor of unknown country is in no strict
- * country, and is asked as the project says.
+ * nothing read of the device); with no visitor or not at all where they
+ * are counted page by page or not at all (`unlinked`, `countingFor`); by
+ * their count cookie's id where it counts them (`cookie`); by the hash of
+ * their address cut where they must be asked and are counted by the hash
+ * (`truncate`); and not at all where they must be asked and their browser
+ * sends its privacy signal (`signalled`) to a project that takes it as a no
+ * (`refused`).
  */
 export function cookielessTreatment(
 	country: string | null,
 	policy: CookielessPolicy,
 	signalled = false,
-): { minimize: boolean; unlinked: StrictCounting | null; refused: boolean } {
+): {
+	minimize: boolean;
+	unlinked: StrictCounting | null;
+	cookie: boolean;
+	truncate: boolean;
+	refused: boolean;
+} {
 	const required = consentFor(country, policy.required, policy.unknownCountry).required;
+	const counting = countingFor(country, policy);
 	return {
 		minimize: required,
-		unlinked:
-			country !== null && policy.strictCountries.includes(country) ? policy.strictCounting : null,
+		unlinked: counting === "pages" || counting === "none" ? counting : null,
+		cookie: counting === "cookie",
+		truncate: required && counting === "hash",
 		refused: required && signalled && policy.privacySignal === "refuse",
 	};
+}
+
+/**
+ * The property a cookieless event carries its count cookie's id in, where
+ * the visitor is counted by it (`countingFor`'s `cookie`): read by ingest
+ * in place of the daily hash's inputs, and removed before anything is
+ * stored. The body's `count_id` says it to `/flags`.
+ */
+export const COUNT_ID_PROPERTY = "$count_id";
+
+/** Whether a value is a count cookie's id: 16 to 64 of base64url's letters, as the browser and the site's Worker make one. */
+export function isCountId(value: unknown): value is string {
+	return typeof value === "string" && /^[A-Za-z0-9_-]{16,64}$/u.test(value);
 }

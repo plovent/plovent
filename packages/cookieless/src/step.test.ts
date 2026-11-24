@@ -117,6 +117,8 @@ interface Asked {
 	at?: Date;
 	mode?: CookielessMode;
 	using?: CookielessStore;
+	cookie?: boolean;
+	truncate?: boolean;
 }
 
 async function processBatch(events: WireEvent[], asked: Asked = {}): Promise<CookielessOutcome[]> {
@@ -131,6 +133,8 @@ async function processBatch(events: WireEvent[], asked: Asked = {}): Promise<Coo
 			userAgent: asked.requestUserAgent ?? null,
 			sentAt: null,
 			now: (asked.at ?? now).getTime(),
+			cookie: asked.cookie,
+			truncate: asked.truncate,
 		},
 		asked.using ?? store,
 	);
@@ -610,6 +614,73 @@ describe("the visitor as hashed (identity.ts)", () => {
 	});
 });
 
+describe("counting by country (`countingFor`)", () => {
+	const COUNT_ID = "dGhpcyBpcyBhIGNvdW50IGlk";
+	const counted = (id: string | undefined, at = now) =>
+		cookieless(at, {
+			properties: {
+				...(cookieless(at).properties as object),
+				...(id === undefined ? {} : { $count_id: id }),
+			},
+		});
+
+	it("counts by the count cookie's id in its place, whatever the address and browser", async () => {
+		const first = await processEvent(counted(COUNT_ID), { cookie: true, ip: "1.2.3.4" });
+		const moved = await processEvent(counted(COUNT_ID, aBitLater), {
+			cookie: true,
+			ip: "5.6.7.8",
+		});
+		expect(first?.distinct_id).toBe(moved?.distinct_id);
+		expect(props(first).$session_id).toBe(props(moved).$session_id);
+		expect(String(first?.distinct_id)).not.toMatch(/^cookieless_unlinked_/u);
+		// Another id is another visitor, on the same address and browser.
+		const other = await processEvent(counted("YW5vdGhlciBjb3VudCBpZA"), { cookie: true });
+		expect(other?.distinct_id).not.toBe(first?.distinct_id);
+		// Nothing of it is kept, nor of what the device sent.
+		expect(props(first)).not.toHaveProperty("$count_id");
+		expect(props(first)).not.toHaveProperty("$raw_user_agent");
+	});
+
+	it("counts an event without a count cookie's id page by page", async () => {
+		for (const id of [undefined, "short", "not an id at all, with spaces"]) {
+			const kept = await processEvent(counted(id), { cookie: true });
+			expect(String(kept?.distinct_id)).toMatch(/^cookieless_unlinked_/u);
+			expect(props(kept).$cookieless_unlinked).toBe(true);
+			expect(props(kept)).not.toHaveProperty("$count_id");
+		}
+	});
+
+	it("hashes the address without its last octet where it says to cut it", async () => {
+		const near = await processEvent(event, { truncate: true, ip: "198.51.100.200" });
+		const same = await processEvent(eventABitLater, { truncate: true, ip: "198.51.100.7" });
+		expect(near?.distinct_id).toBe(same?.distinct_id);
+		const exact = await processEvent(event, { ip: "198.51.100.200" });
+		const apart = await processEvent(eventABitLater, { ip: "198.51.100.7" });
+		expect(exact?.distinct_id).not.toBe(apart?.distinct_id);
+	});
+
+	it("names the browser from the request where the page sent no user agent, and keeps neither", async () => {
+		const chrome =
+			"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
+		const { $raw_user_agent: _agent, ...rest } = cookieless(now).properties as Record<
+			string,
+			unknown
+		>;
+		const kept = await processEvent(cookieless(now, { properties: rest }), {
+			requestUserAgent: chrome,
+		});
+		expect(props(kept).$browser).toBe("Chrome");
+		expect(props(kept).$os).toBe("Mac OS X");
+		expect(props(kept)).not.toHaveProperty("$raw_user_agent");
+		// One the page named keeps its own.
+		const named = await processEvent(
+			cookieless(now, { properties: { ...rest, $browser: "Firefox" } }),
+			{ requestUserAgent: chrome },
+		);
+		expect(props(named).$browser).toBe("Firefox");
+	});
+});
+
 describe("the processor", () => {
 	it("hashes with the request's network", async () => {
 		const processorAt = (ip: string, network?: VisitorNetwork) =>
@@ -617,7 +688,8 @@ describe("the processor", () => {
 				store,
 				mode: async () => 2,
 				timezone: () => "UTC",
-				request: { ip, userAgent: null, ...(network ? { network } : {}) },
+				// Placed where no one is asked, so counted by the hash.
+				request: { ip, userAgent: null, country: "US", ...(network ? { network } : {}) },
 			});
 		const tenant = { project_id: PROJECT, enabled: true, quota: null };
 		const idAt = async (ip: string, network?: VisitorNetwork) => {

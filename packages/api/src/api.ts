@@ -1236,6 +1236,8 @@ async function localFlags(request: Request, env: ApiEnv, options: ApiOptions): P
 				definitions.consentRequiredUnknownCountry,
 				definitions.consentPrivacySignal,
 				definitions.consentVisitCountries,
+				definitions.consentHashCountries,
+				definitions.consentCookieCountries,
 			),
 		}),
 		...(cookieless ? { cookieless } : {}),
@@ -4046,6 +4048,8 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			parsed.output.consent_strict_counting !== undefined ||
 			parsed.output.consent_privacy_signal !== undefined ||
 			parsed.output.consent_visit_countries !== undefined ||
+			parsed.output.consent_hash_countries !== undefined ||
+			parsed.output.consent_cookie_countries !== undefined ||
 			changesReplay(parsed.output)
 		) {
 			await forgetDefinitions(projectOf(a.env), a.options.flagsCache);

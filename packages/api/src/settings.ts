@@ -104,6 +104,17 @@ export interface ProjectSettings {
 	 * the UK, France, the Netherlands and Switzerland, or these countries (§5.46).
 	 */
 	consent_visit_countries: string[] | null;
+	/**
+	 * Where a visitor not yet asked is counted by the daily hash, the address
+	 * cut: null for the default, France and Switzerland, or these countries (§5.46).
+	 */
+	consent_hash_countries: string[] | null;
+	/**
+	 * Where a visitor not yet asked is counted by the count cookie's random
+	 * id: null for the default, the UK, Italy, Spain and the Netherlands, or
+	 * these countries (§5.46).
+	 */
+	consent_cookie_countries: string[] | null;
 	/** Who runs the site, as its privacy notice names them; null for the deployment's, if any (§5.46). */
 	privacy_controller: string | null;
 	/** How to reach them about privacy, an email address or a URL; null for the deployment's, if any. */
@@ -322,6 +333,8 @@ export function consentSettingsOf(
 	| "consent_strict_counting"
 	| "consent_privacy_signal"
 	| "consent_visit_countries"
+	| "consent_hash_countries"
+	| "consent_cookie_countries"
 > {
 	const mode = stored.cookieless_server_hash_mode;
 	const required = stored.consent_required;
@@ -343,16 +356,17 @@ export function consentSettingsOf(
 			stored.consent_strict_counting === "none" ? "none" : DEFAULT_STRICT_COUNTING,
 		consent_privacy_signal:
 			stored.consent_privacy_signal === "refuse" ? "refuse" : DEFAULT_PRIVACY_SIGNAL,
-		consent_visit_countries: Array.isArray(stored.consent_visit_countries)
-			? [
-					...new Set(
-						stored.consent_visit_countries.filter(
-							(code): code is string => typeof code === "string",
-						),
-					),
-				]
-			: null,
+		consent_visit_countries: countriesOrNull(stored.consent_visit_countries),
+		consent_hash_countries: countriesOrNull(stored.consent_hash_countries),
+		consent_cookie_countries: countriesOrNull(stored.consent_cookie_countries),
 	};
+}
+
+/** A list of countries as stored, each once; null for none set. */
+function countriesOrNull(value: unknown): string[] | null {
+	return Array.isArray(value)
+		? [...new Set(value.filter((code): code is string => typeof code === "string"))]
+		: null;
 }
 
 /** A setting kept as an object, or none. */
@@ -449,6 +463,18 @@ export function changedSettings(kept: ProjectSettings, change: Change): ProjectS
 				: change.consent_visit_countries === null
 					? null
 					: [...new Set(change.consent_visit_countries)],
+		consent_hash_countries:
+			change.consent_hash_countries === undefined
+				? kept.consent_hash_countries
+				: change.consent_hash_countries === null
+					? null
+					: [...new Set(change.consent_hash_countries)],
+		consent_cookie_countries:
+			change.consent_cookie_countries === undefined
+				? kept.consent_cookie_countries
+				: change.consent_cookie_countries === null
+					? null
+					: [...new Set(change.consent_cookie_countries)],
 		privacy_controller:
 			change.privacy_controller === undefined ? kept.privacy_controller : change.privacy_controller,
 		privacy_contact:

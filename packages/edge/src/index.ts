@@ -45,6 +45,7 @@ export type {
 	LabArm,
 } from "./router.ts";
 export {
+	cookielessPolicyOf,
 	DEFAULT_BOT_FILTER,
 	handleRequest,
 	ingestCaptured,

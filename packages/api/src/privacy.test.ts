@@ -170,8 +170,11 @@ describe("the privacy notice", () => {
 			privacy_signal: "nothing",
 			strict_countries: ["DE"],
 			strict_counting: "pages",
+			hash_countries: [],
+			cookie_countries: [],
 		});
 		expect(answer.facts.cookieless).toBeNull();
+		expect(answer.facts.count_cookie).toBeNull();
 		expect(answer.sections.map((section) => section.id)).toEqual([
 			"collected",
 			"consent",
@@ -626,7 +629,7 @@ describe("the cookie a test keeps a visit's version in before an answer (§5.46,
 		expect(cookie).toContain(
 			"Declining cookies, now or at any time from the site's privacy choices, deletes it",
 		);
-		expect(section(notice, "consent")).toContain("but for one cookie in");
+		expect(section(notice, "consent")).toContain("but for the session cookies below");
 	});
 
 	it("is not there where the project keeps no visit, counts nothing without cookies, or asks no one", () => {
@@ -642,5 +645,65 @@ describe("the cookie a test keeps a visit's version in before an answer (§5.46,
 		expect(write({ consent_visit_countries: ["DE", "GB"] }).facts.visit_cookie?.countries).toEqual([
 			"GB",
 		]);
+	});
+});
+
+describe("how a visit is counted before an answer, by country (§5.46, `countingFor`)", () => {
+	const write = (settings: Record<string, unknown>, facts: PrivacyFacts = EVERYTHING) =>
+		privacyNotice({
+			project: { id: "shop", name: "Shop", token: "phc_shop" },
+			settings: settingsOf(settings),
+			facts,
+			offered: { errors: false, surveys: false },
+			destinations: [],
+		});
+	const section = (notice: PrivacyNotice, id: string) =>
+		notice.sections.find((one) => one.id === id)?.paragraphs.join("\n") ?? "";
+
+	it("names the count cookie, its countries, what it holds, how long, and that an answer deletes it", () => {
+		const notice = write({});
+		expect(notice.facts.consent).toMatchObject({
+			hash_countries: ["FR", "CH"],
+			cookie_countries: ["GB", "IT", "ES", "NL"],
+		});
+		expect(notice.facts.count_cookie).toMatchObject({
+			name: "plovent_count_phc_shop",
+			countries: ["GB", "IT", "ES", "NL"],
+			holds: "a random id, nothing else",
+			lasts: "the browser session",
+		});
+		const cookie = section(notice, "cookie");
+		expect(cookie).toContain("**`plovent_count_phc_shop`**");
+		expect(cookie).toContain("holds a random id and nothing else");
+		expect(cookie).toContain("is deleted when you close your browser");
+		expect(cookie).toContain(
+			"Declining, now or at any time from the site's privacy choices, deletes it",
+		);
+		const cookieless = section(notice, "cookieless");
+		expect(cookieless).toContain(
+			"for the last part of your address, which is dropped before the hash is made",
+		);
+		expect(cookieless).toContain("no hash of your address or browser is made before you agree");
+		expect(cookieless).toContain(
+			"counted page by page, with no daily id and nothing stored on your device",
+		);
+	});
+
+	it("follows the project's lists, and says none where no one is asked or nothing is counted", () => {
+		const own = write({
+			consent_cookie_countries: [],
+			consent_hash_countries: ["DE"],
+			consent_strict_countries: [],
+		});
+		expect(own.facts.count_cookie).toBeNull();
+		expect(own.facts.consent).toMatchObject({ hash_countries: ["DE"], cookie_countries: [] });
+		expect(section(own, "cookie")).not.toContain("plovent_count_");
+		// A strict country is counted as it says, whatever the lists.
+		const strict = write({ consent_cookie_countries: ["DE"] });
+		expect(strict.facts.consent).toMatchObject({ cookie_countries: [] });
+		for (const notice of [write({ consent_required: false }), write({}, NO_PRIVACY_FACTS)]) {
+			expect(notice.facts.count_cookie).toBeNull();
+			expect(notice.facts.consent).toMatchObject({ hash_countries: [], cookie_countries: [] });
+		}
 	});
 });

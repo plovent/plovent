@@ -29,6 +29,7 @@
  */
 
 import { COOKIELESS_SENTINEL } from "@plovent/wire-posthog";
+import type { CountingMode } from "./consent.ts";
 import { cookielessDistinctId } from "./flags.ts";
 import { isCalendarDateValid } from "./hash.ts";
 import { saltKindOf, schemeOf, type VisitorNetwork } from "./identity.ts";
@@ -128,6 +129,12 @@ export interface EdgeCookielessInput {
 	/** Where Cloudflare placed them, `request.cf.timezone`: their browser's own, as a rule. */
 	readonly visitorTimezone?: string | undefined;
 	readonly now: number;
+	/** How they are counted before they answer (`countingFor`), as `/flags` is told: by the hash where absent. */
+	readonly counting?: CountingMode | undefined;
+	/** Their count cookie's id, where it counts them. */
+	readonly countId?: string | undefined;
+	/** Whether the address is cut before it is hashed (`truncatedAddress`). */
+	readonly truncate?: boolean | undefined;
 }
 
 /**
@@ -135,7 +142,9 @@ export interface EdgeCookielessInput {
  * daily hash), from the project's salts given: by `/flags`' own code, with a
  * store of those salts alone, each the project's already, every identify
  * taken as none. Null where it cannot be
- * worked out: no address or user agent, or no salt for their day here.
+ * worked out: no address or user agent, or no salt for their day here; and
+ * where no visitor is made of them (counted page by page, or by a count
+ * cookie they do not have yet).
  */
 export async function edgeCookielessId(
 	given: EdgeCookieless,
@@ -167,6 +176,9 @@ export async function edgeCookielessId(
 				eventTimeZone: input.visitorTimezone,
 				sentAt: null,
 				now: input.now,
+				counting: input.counting,
+				countId: input.countId,
+				truncate: input.truncate,
 			},
 			store,
 		);

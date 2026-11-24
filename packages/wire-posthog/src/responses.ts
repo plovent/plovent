@@ -472,13 +472,23 @@ export interface RemoteConfigOptions {
 	 * which, by the names a visitor knows them by (`advertising_partners`):
 	 * where it does, Plovent's consent banner asks about advertising too.
 	 * And whether a running experiment keeps this visitor's visit before they
-	 * answer (`visit`, `visits`), which the banner's question says.
+	 * answer (`visit`, `visits`), which the banner's question says. And how
+	 * the visitor is counted before they answer (`count`): by the count
+	 * cookie, which their client then keeps; by the daily hash; page by
+	 * page; or not at all.
 	 */
 	consent?: {
 		required: boolean;
 		country: string | null;
-		rule?: { required: boolean | string[]; unknown_country: boolean; visit?: string[] };
+		rule?: {
+			required: boolean | string[];
+			unknown_country: boolean;
+			visit?: string[];
+			hash?: string[];
+			cookie?: string[];
+		};
 		visit?: boolean;
+		count?: "hash" | "cookie" | "pages" | "none";
 		advertising?: boolean;
 		advertising_partners?: string[];
 	};

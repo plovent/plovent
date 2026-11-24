@@ -6434,7 +6434,7 @@ const SettingsFields = {
 			),
 		),
 		v.description(
-			"Where regulators read the consent rule strictly enough that counting without cookies before a yes is itself contested (API.md §5.46): a visitor there who has not said yes is counted as `consent_strict_counting` says. Null, unless set, for Germany; `[]` for nowhere; or the countries, by ISO 3166-1 alpha-2 code, which replace it",
+			"Where regulators read the consent rule strictly enough that counting without cookies before a yes is itself contested (API.md §5.46): a visitor there who has not said yes is counted as `consent_strict_counting` says, whatever `consent_hash_countries` and `consent_cookie_countries` say. Null, unless set, for Germany; `[]` for nowhere; or the countries, by ISO 3166-1 alpha-2 code, which replace it. Elsewhere the law asks that are in neither list, a visitor is counted page by page, as `pages` counts them",
 		),
 	),
 	consent_strict_counting: v.pipe(
@@ -6456,6 +6456,36 @@ const SettingsFields = {
 		),
 		v.description(
 			"Where an experiment that keeps visits (`cookieless: \"visits\"`, the default) draws a cookieless visitor's variant and keeps it for the visit, in a first-party session cookie holding each experiment's id and the variant alone, before they answer (API.md §5.46): where the law or its regulator exempts storage for A/B testing's statistics, given the privacy notice and a free opt-out. Null, unless set, for the United Kingdom (PECR Sch. A1 para 5), France (the CNIL), the Netherlands (Tw 11.7a(3)(b)) and Switzerland (TCA Art. 45c); `[]` for nowhere; or the countries, by ISO 3166-1 alpha-2 code, which replace it. A strict country (`consent_strict_countries`) never keeps a visit. Elsewhere such an experiment holds cookieless visitors in its control. A careful reading, not legal advice",
+		),
+	),
+	consent_hash_countries: v.pipe(
+		v.nullable(
+			list(
+				v.pipe(
+					v.string(),
+					v.regex(/^[A-Z]{2}$/, "a country is its ISO 3166-1 alpha-2 code, upper case"),
+				),
+				0,
+				300,
+			),
+		),
+		v.description(
+			"Where a visitor who has not said yes is counted by the daily hash of their address and browser, the address cut first (an IPv4 address without its last octet, an IPv6 one as its /64), where consent is asked (API.md §5.46): where the regulator accepts such a fingerprint for the site's own audience measurement, given the privacy notice and a free opt-out. Null, unless set, for France (the CNIL) and Switzerland (TCA Art. 45c); `[]` for nowhere; or the countries, by ISO 3166-1 alpha-2 code, which replace it. A strict country (`consent_strict_countries`) is counted as it says. A careful reading, not legal advice",
+		),
+	),
+	consent_cookie_countries: v.pipe(
+		v.nullable(
+			list(
+				v.pipe(
+					v.string(),
+					v.regex(/^[A-Z]{2}$/, "a country is its ISO 3166-1 alpha-2 code, upper case"),
+				),
+				0,
+				300,
+			),
+		),
+		v.description(
+			"Where a visitor who has not said yes is counted by a random id kept in a first-party session cookie, the count cookie (`plovent_count_<project token>`, holding that id alone and ending with the browser session), instead of the daily hash, where consent is asked (API.md §5.46): where the law or its regulator exempts a first-party analytics cookie for the site's own statistics, given the privacy notice and a free opt-out, but reads a hash of what the device sends as needing consent. Null, unless set, for the United Kingdom (PECR Sch. A1 para 5), Italy (the Garante), Spain (the AEPD) and the Netherlands (Tw 11.7a(3)(b)); `[]` for nowhere; or the countries, by ISO 3166-1 alpha-2 code, which replace it. A strict country, or one in `consent_hash_countries`, is counted as that says. An event that comes without the cookie's id is counted page by page. A careful reading, not legal advice",
 		),
 	),
 	consent_privacy_signal: v.pipe(
@@ -6943,7 +6973,7 @@ export const PrivacyNotice = v.pipe(
 		facts: v.pipe(
 			v.record(v.string(), v.unknown()),
 			v.description(
-				"What the sections are written from: `collected`, `consent`, `cookie` (the identity cookie), `consent_cookie` (the answer's), `visit_cookie` (the session cookie a test keeps a visit's version in before an answer, where the project keeps visits, with its countries; null where none), `cookieless`, `retention`, `processor`, `destinations`, `advertising_partners` (the ad platforms named as recipients), `controller` (who runs the site and how to reach them, each null where unsaid) and `missing`, the settings the notice lacks: `privacy_controller` and `privacy_contact`",
+				"What the sections are written from: `collected`, `consent`, `cookie` (the identity cookie), `consent_cookie` (the answer's), `visit_cookie` (the session cookie a test keeps a visit's version in before an answer, where the project keeps visits, with its countries; null where none), `count_cookie` (the session cookie a visit is counted by before an answer in place of the daily hash, with its countries; null where none), `cookieless`, `retention`, `processor`, `destinations`, `advertising_partners` (the ad platforms named as recipients), `controller` (who runs the site and how to reach them, each null where unsaid) and `missing`, the settings the notice lacks: `privacy_controller` and `privacy_contact`",
 			),
 		),
 	}),
@@ -6997,6 +7027,8 @@ export const ProjectSettingsRequest = v.pipe(
 		consent_strict_counting: v.optional(SettingsFields.consent_strict_counting),
 		consent_privacy_signal: v.optional(SettingsFields.consent_privacy_signal),
 		consent_visit_countries: v.optional(SettingsFields.consent_visit_countries),
+		consent_hash_countries: v.optional(SettingsFields.consent_hash_countries),
+		consent_cookie_countries: v.optional(SettingsFields.consent_cookie_countries),
 		privacy_controller: v.optional(SettingsFields.privacy_controller),
 		privacy_contact: v.optional(SettingsFields.privacy_contact),
 		agent_writes: v.optional(AgentWritesChange),

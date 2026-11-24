@@ -149,6 +149,18 @@ export interface Definitions {
 	 * absent for the default, `VISIT_COUNTRIES`.
 	 */
 	consentVisitCountries?: string[];
+	/**
+	 * The project's `consent_hash_countries`, as set: where a visitor not yet
+	 * asked is counted by the daily hash, the address cut (API.md §5.46);
+	 * absent for the default, `HASH_COUNTRIES`.
+	 */
+	consentHashCountries?: string[];
+	/**
+	 * The project's `consent_cookie_countries`, as set: where a visitor not
+	 * yet asked is counted by the count cookie (API.md §5.46); absent for the
+	 * default, `COOKIE_COUNTRIES`.
+	 */
+	consentCookieCountries?: string[];
 	/** The project's `consent_privacy_signal`; absent for `count`. */
 	consentPrivacySignal?: "count" | "refuse";
 	/**
@@ -330,6 +342,8 @@ function consentDefinitionsOf(
 	| "consentStrictCounting"
 	| "consentPrivacySignal"
 	| "consentVisitCountries"
+	| "consentHashCountries"
+	| "consentCookieCountries"
 > {
 	const mode = settings.cookieless_server_hash_mode;
 	const required = settings.consent_required;
@@ -358,6 +372,20 @@ function consentDefinitionsOf(
 		...(Array.isArray(settings.consent_visit_countries)
 			? {
 					consentVisitCountries: settings.consent_visit_countries.filter(
+						(code): code is string => typeof code === "string",
+					),
+				}
+			: {}),
+		...(Array.isArray(settings.consent_hash_countries)
+			? {
+					consentHashCountries: settings.consent_hash_countries.filter(
+						(code): code is string => typeof code === "string",
+					),
+				}
+			: {}),
+		...(Array.isArray(settings.consent_cookie_countries)
+			? {
+					consentCookieCountries: settings.consent_cookie_countries.filter(
 						(code): code is string => typeof code === "string",
 					),
 				}

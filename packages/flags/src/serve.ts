@@ -90,6 +90,14 @@ export interface FlagsAsk {
 	 * deployment, or the site's server, says the visit may be kept.
 	 */
 	visitKept?: VisitKept;
+	/**
+	 * The body's `count_id`, Plovent's (API.md §5.46): the random id the
+	 * visitor's count cookie holds, sent by a client that keeps one, where
+	 * the visitor is counted by it before they answer. Read by the
+	 * deployment, in place of the daily hash's inputs, only where it counts
+	 * them so.
+	 */
+	countId?: string;
 	/** The visit kept for this request, as the deployment or the site's server decided it (`Subject.visit`). */
 	visit?: SubjectVisit;
 	/**
@@ -170,6 +178,10 @@ export function readFlagsRequest(body: unknown): FlagsAsk {
 				? b.cookieless_carry
 				: undefined;
 	const visitKept = readVisitKept(b.visit);
+	const countId =
+		typeof b.count_id === "string" && /^[A-Za-z0-9_-]{16,64}$/u.test(b.count_id)
+			? b.count_id
+			: undefined;
 	return {
 		token: typeof token === "string" && token !== "" ? token : null,
 		distinctId: distinctId ?? "",
@@ -186,6 +198,7 @@ export function readFlagsRequest(body: unknown): FlagsAsk {
 		...(Number.isFinite(sentAt) ? { sentAt } : {}),
 		...(carry === undefined ? {} : { cookielessCarry: carry }),
 		...(visitKept === undefined ? {} : { visitKept }),
+		...(countId === undefined ? {} : { countId }),
 		...(page === undefined ? {} : { page }),
 	};
 }

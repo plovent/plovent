@@ -154,10 +154,14 @@ describe("a visit before a yes, where the visitor must be asked", () => {
 		const named = deployment("AT", { strictCountries: ["AT"], strictCounting: "none" });
 		await named.call(beacon(view()));
 		expect(named.sink.events).toHaveLength(0);
-		// Germany is the default's, not a list's that leaves it out.
-		const listed = deployment("DE", { strictCountries: [] });
+		// Germany is the default's, not a list's that leaves it out: there it is counted as the
+		// rest of the EU is, page by page, unless the project counts it by the hash.
+		const listed = deployment("DE", { strictCountries: [], strictCounting: "none" });
 		await listed.call(beacon(view()));
-		expect(listed.sink.events[0]?.distinct_id).not.toMatch(/^cookieless_unlinked_/u);
+		expect(listed.sink.events[0]?.distinct_id).toMatch(/^cookieless_unlinked_/u);
+		const hashed = deployment("DE", { strictCountries: [], hashCountries: ["DE"] });
+		await hashed.call(beacon(view()));
+		expect(hashed.sink.events[0]?.distinct_id).not.toMatch(/^cookieless_unlinked_/u);
 	});
 
 	it("is not counted where the visitor said no by the project's consent cookie, and is with Global Privacy Control", async () => {

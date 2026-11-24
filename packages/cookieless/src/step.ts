@@ -46,9 +46,11 @@ import {
 import {
 	COOKIELESS_SENTINEL,
 	correctTimestamp,
+	cutUserAgent,
 	extractDistinctId,
 	isCookieless,
 	type WireEvent,
+	withBrowserNamed,
 } from "@plovent/wire-posthog";
 import {
 	baseHashToDeviceId,
@@ -63,10 +65,13 @@ import {
 	unpadded,
 } from "./hash.ts";
 import {
+	COUNT_ID_PROPERTY,
 	type CookielessPolicy,
 	cookielessTreatment,
 	DEFAULT_COOKIELESS_POLICY,
+	isCountId,
 	type StrictCounting,
+	truncatedAddress,
 } from "./consent.ts";
 import { type HashScheme, inputsForHash, type VisitorNetwork } from "./identity.ts";
 import { saltForHash } from "./project-salt.ts";
@@ -142,11 +147,24 @@ export interface CookielessContext {
 	 */
 	minimize?: boolean | undefined;
 	/**
-	 * In a country whose regulators read the rule strictly
-	 * (`consent_strict_countries`): `pages`, each event kept with no visitor
-	 * or session; `none`, none kept.
+	 * Where the visitor is counted page by page or not at all
+	 * (`countingFor`): `pages`, each event kept with no visitor or session;
+	 * `none`, none kept.
 	 */
 	unlinked?: StrictCounting | null | undefined;
+	/**
+	 * Where the visitor is counted by their count cookie (`countingFor`'s
+	 * `cookie`): each event under the id it carries (`$count_id`), hashed
+	 * with the day's salt in place of the address and user agent; one
+	 * without as `pages` keeps it.
+	 */
+	cookie?: boolean | undefined;
+	/**
+	 * Where the visitor must be asked and is counted by the hash: the
+	 * address hashed without its last octet, an IPv6 one as its /64
+	 * (`truncatedAddress`).
+	 */
+	truncate?: boolean | undefined;
 	/**
 	 * Where the visitor must be asked, their browser sends its privacy
 	 * signal, and the project takes it as a no (`consent_privacy_signal`):
@@ -254,8 +272,9 @@ async function processBatch(
 
 	// PostHog's first pass: what each event is hashed from, and its base hash.
 	const hashed: Hashed[] = [];
-	for (const [index, wire] of events.entries()) {
-		if (!isCookieless(wire)) continue;
+	for (const [index, sent] of events.entries()) {
+		if (!isCookieless(sent)) continue;
+		const wire = namedFromRequest(sent, context.userAgent);
 		const properties = recordOf(wire.properties);
 		const name = wire.event;
 		if (name === "$create_alias" || name === "$merge_dangerously") {
@@ -295,8 +314,20 @@ async function processBatch(
 					: { kind: "kept", event: finished(unlinkedEvent(wire), context) };
 			continue;
 		}
-		const userAgent = text(properties.$raw_user_agent) ?? text(context.userAgent);
-		const ip = text(context.ip);
+		// The count cookie's id, where it counts the visitor: in place of what the device sends.
+		const counted = context.cookie ? properties[COUNT_ID_PROPERTY] : undefined;
+		if (context.cookie && !isCountId(counted)) {
+			outcomes[index] =
+				name === "$identify"
+					? dropped("cookieless_unlinked_identify")
+					: { kind: "kept", event: finished(unlinkedEvent(wire), context) };
+			continue;
+		}
+		const userAgent = isCountId(counted)
+			? `count:${counted}`
+			: (text(properties.$raw_user_agent) ?? text(context.userAgent));
+		const given = isCountId(counted) ? "count" : text(context.ip);
+		const ip = given && context.truncate && !isCountId(counted) ? truncatedAddress(given) : given;
 		const host = text(properties.$host) ?? hostOf(properties.$current_url);
 		if (!userAgent || !ip || !host) {
 			const [reason, type, missingProperty] = !userAgent
@@ -325,13 +356,11 @@ async function processBatch(
 		}
 		const rootDomain = extractRootDomain(host);
 		const extra = hashExtraOf(properties[COOKIELESS_EXTRA_PROPERTY]);
-		// Read by the scheme of the day's salt, so that the day is hashed one way throughout.
-		const { ip: address, userAgent: agent } = inputsForHash(
-			daySalt.scheme,
-			ip,
-			userAgent,
-			context.network,
-		);
+		// Read by the scheme of the day's salt, so that the day is hashed one way throughout; a
+		// count cookie's id as it is, as nothing of it is the device's.
+		const { ip: address, userAgent: agent } = isCountId(counted)
+			? { ip, userAgent }
+			: inputsForHash(daySalt.scheme, ip, userAgent, context.network);
 		// The project's salt of the day from scheme 4 on, the day's before (`saltForHash`).
 		const salt = daySalt.salt;
 		const base = doHash(salt, context.project, address, rootDomain, agent, 0, extra, {
@@ -426,6 +455,27 @@ async function processBatch(
 		};
 	}
 	return outcomes;
+}
+
+/**
+ * A cookieless event whose page sent no user agent, as Plovent's browser
+ * client sends none before a yes where consent is asked (nothing read of
+ * the device): its browser, system and device named from the request's
+ * `User-Agent`, as they would have been from the page's, which the event
+ * then does not keep (`stripPIIProperties`). One that names its browser,
+ * or sent its user agent, as it was.
+ */
+function namedFromRequest(wire: WireEvent, userAgent: string | null): WireEvent {
+	const properties = recordOf(wire.properties);
+	if (!userAgent || properties.$browser !== undefined || text(properties.$raw_user_agent)) {
+		return wire;
+	}
+	const named = withBrowserNamed({
+		...wire,
+		properties: { ...properties, $raw_user_agent: cutUserAgent(userAgent) },
+	});
+	const { $raw_user_agent: _agent, ...rest } = recordOf(named.properties);
+	return { ...named, properties: rest };
 }
 
 /** An event as it is kept: cut to what counting needs where the visitor must be asked. */
@@ -602,7 +652,8 @@ function rewritten(event: Hashed, distinctId: string, session: string): WireEven
 
 /**
  * The event without what it was hashed from, which may not be stored
- * without consent: `$ip`, `$raw_user_agent` and `$cookieless_extra`, the
+ * without consent: `$ip`, `$raw_user_agent`, `$cookieless_extra` and a
+ * count cookie's id (`$count_id`), the
  * user agent its `$set` and `$set_once` carry, wherever the SDK put them,
  * and the event's `ip`. A copy.
  */
@@ -611,6 +662,7 @@ export function stripPIIProperties(wire: WireEvent): WireEvent {
 		$ip: _ip,
 		$raw_user_agent: _agent,
 		[COOKIELESS_EXTRA_PROPERTY]: _extra,
+		[COUNT_ID_PROPERTY]: _count,
 		...properties
 	} = recordOf(wire.properties);
 	if (properties.$set !== undefined) properties.$set = without(properties.$set, "$raw_user_agent");

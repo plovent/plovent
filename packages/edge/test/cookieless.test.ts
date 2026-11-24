@@ -43,6 +43,8 @@ function edge(
 		flags?: StoredFlag[];
 		warnings?: string[];
 		network?: VisitorNetwork | null;
+		/** Where its visitors are placed: the US, where no one is asked and the hash counts, unless given. */
+		country?: string;
 	} = {},
 ): Edge {
 	const sink = new MemorySink();
@@ -66,6 +68,7 @@ function edge(
 		sink,
 		meter: new NoopMeter(),
 		clock: { now: () => clock.at },
+		geo: { country: options.country ?? "US", region: null, city: null },
 	};
 	const port: FlagsPort = {
 		definitions: async (now): Promise<Definitions> => ({
@@ -81,7 +84,7 @@ function edge(
 		}),
 		person: async () => null,
 		timezone: "UTC",
-		geoip: {},
+		geoip: { $geoip_country_code: options.country ?? "US" },
 	};
 	const call = (request: Request) =>
 		handleRequest(request, {
@@ -488,7 +491,7 @@ describe("cookieless visitors whose address changes under them", () => {
 	});
 });
 
-function edgeOf(project: string, flags: StoredFlag[]) {
+function edgeOf(project: string, flags: StoredFlag[], country = "US") {
 	const port: FlagsPort = {
 		definitions: async (now): Promise<Definitions> => ({
 			flags,
@@ -503,7 +506,7 @@ function edgeOf(project: string, flags: StoredFlag[]) {
 		}),
 		person: async () => null,
 		timezone: "UTC",
-		geoip: {},
+		geoip: { $geoip_country_code: country },
 	};
 	return (request: Request) =>
 		handleRequest(request, {
@@ -546,8 +549,8 @@ const experimentFlag = stored(8, "checkout", {
 
 /**
  * An edge whose experiment 7 runs, treating cookieless visitors as `mode` says; or not running.
- * Its visitors placed in `place.country`, where given, and the project's strict countries
- * `place.strict`, where set.
+ * Its visitors placed in `place.country`, the US unless given (`""` for nowhere), and the
+ * project's strict countries `place.strict`, where set.
  */
 function experimentEdge(
 	mode: "control" | "visit_days" | "visits" | "ended",
@@ -571,7 +574,8 @@ function experimentEdge(
 		}),
 		person: async () => null,
 		timezone: "UTC",
-		geoip: place.country ? { $geoip_country_code: place.country } : {},
+		// The US, where no one is asked and the hash counts, unless given; `""` for unplaced.
+		geoip: place.country === "" ? {} : { $geoip_country_code: place.country ?? "US" },
 	};
 	return (request: Request) =>
 		handleRequest(request, {
@@ -657,15 +661,43 @@ describe("cookieless visitors in a running experiment", () => {
 				});
 			}
 		}
-		// Elsewhere, where the project lists others, or where unplaced, split by the day's hash.
-		for (const place of [{ country: "FR" }, { country: "DE", strict: [] }, {}]) {
+		// Where no visitor is made of them before they answer, held too: counted page by page
+		// (Germany where the project does not read it strictly, Belgium, unplaced), or by a count
+		// cookie their request does not name.
+		for (const place of [
+			{ country: "DE", strict: [] },
+			{ country: "BE" },
+			{ country: "" },
+			{ country: "GB" },
+		]) {
+			const call = experimentEdge("visit_days", undefined, place);
+			for (const ip of addresses) {
+				const { flags: answered } = await v3(await call(flagsV3({}, ip)));
+				expect(answered.checkout?.reason.code, JSON.stringify(place)).toBe("cookieless_control");
+			}
+		}
+		// Elsewhere split: by the day's hash where no one is asked, and in France by the hash of
+		// the address cut, so by the visitor's network; by the count cookie's id in the UK.
+		const split = async (place: { country: string }, ask: (i: number) => Request) => {
 			const call = experimentEdge("visit_days", undefined, place);
 			const seen = new Set<string | undefined>();
-			for (const ip of addresses) {
-				seen.add((await v3(await call(flagsV3({}, ip)))).flags.checkout?.metadata.variant_key);
+			for (const i of addresses.keys()) {
+				seen.add((await v3(await call(ask(i)))).flags.checkout?.metadata.variant_key);
 			}
-			expect(seen).toEqual(new Set(["control", "test"]));
+			expect(seen, place.country).toEqual(new Set(["control", "test"]));
+		};
+		await split({ country: "US" }, (i) => flagsV3({}, addresses[i] as string));
+		await split({ country: "FR" }, (i) => flagsV3({}, `198.51.${i + 1}.20`));
+		await split({ country: "GB" }, (i) =>
+			flagsV3({ count_id: `countcookie-${String(i).padStart(8, "0")}` }, "198.51.100.20"),
+		);
+		// In France the address is cut: one network is one visitor.
+		const french = experimentEdge("visit_days", undefined, { country: "FR" });
+		const one = new Set<string | undefined>();
+		for (const ip of addresses) {
+			one.add((await v3(await french(flagsV3({}, ip)))).flags.checkout?.metadata.variant_key);
 		}
+		expect(one.size).toBe(1);
 		// A visitor kept on their device is no cookieless one: split as anyone, there too.
 		const kept = experimentEdge("visit_days", undefined, { country: "DE" });
 		const seen = new Set<string | undefined>();
@@ -764,6 +796,42 @@ describe("cookieless visitors in an experiment that keeps visits", () => {
 });
 
 describe("a cookieless visit carried over at a yes", () => {
+	it("keeps the bucket the count cookie's id gave, where it counted the visit", async () => {
+		const call = experimentEdge("visit_days", undefined, { country: "GB" });
+		for (const i of addresses.keys()) {
+			const count = `countcookie-${String(i).padStart(8, "0")}`;
+			const before = (await v3(await call(flagsV3({ count_id: count }, "198.51.100.20")))).flags
+				.checkout?.metadata.variant_key;
+			const yes = await v3(
+				await call(
+					flagsV3(
+						{ distinct_id: `anon-gb-${i}`, cookieless_carry: true, count_id: count },
+						"192.0.2.9",
+					),
+				),
+			);
+			expect(yes.flags.checkout?.metadata.variant_key).toBe(before);
+			expect(yes.cookielessCarry).toMatch(/^c2\./u);
+		}
+	});
+
+	it("holds a person in the control where no visitor was made of their visit, by their own id", async () => {
+		const call = experimentEdge("visit_days", undefined, { country: "BE" });
+		const yes = await v3(
+			await call(
+				flagsV3({ distinct_id: "anon-be", cookieless_carry: true }, addresses[4] as string),
+			),
+		);
+		expect(yes.flags.checkout?.reason.code).toBe("cookieless_control");
+		expect(yes.cookielessCarry).toMatch(/^c2\./u);
+		const later = await v3(
+			await call(
+				flagsV3({ distinct_id: "anon-be", cookieless_carry: yes.cookielessCarry }, "192.0.2.1"),
+			),
+		);
+		expect(later.flags.checkout?.reason.code).toBe("cookieless_control");
+	});
+
 	it("keeps the visitor's bucket: the yes's request and every one after answer as the visit did", async () => {
 		const call = experimentEdge("visit_days");
 		for (const [i, ip] of addresses.entries()) {

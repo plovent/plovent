@@ -5,13 +5,18 @@ import {
 	CONSENT_COUNTRIES,
 	consentFor,
 	consentRuleOf,
+	COOKIE_COUNTRIES,
 	cookielessTreatment,
+	countingFor,
 	countryCode,
 	DEFAULT_COOKIELESS_POLICY,
+	HASH_COUNTRIES,
+	isCountId,
 	keepsVisit,
 	namedCountry,
 	readConsentRule,
 	sendsPrivacySignal,
+	truncatedAddress,
 	VISIT_COUNTRIES,
 	visitorCountry,
 } from "./consent.ts";
@@ -106,12 +111,16 @@ describe("a browser's privacy signal", () => {
 			unknown_country: true,
 			signal: "refuse",
 			visit: [],
+			hash: ["FR", "CH"],
+			cookie: ["GB", "IT", "ES", "NL"],
 		});
 		expect(readConsentRule({ required: true, unknown_country: false })).toEqual({
 			required: true,
 			unknown_country: false,
 			signal: "count",
 			visit: [],
+			hash: ["FR", "CH"],
+			cookie: ["GB", "IT", "ES", "NL"],
 		});
 	});
 });
@@ -137,5 +146,74 @@ describe("a visit kept", () => {
 		).toMatchObject({
 			visit: ["GB"],
 		});
+	});
+});
+
+describe("counting before an answer", () => {
+	const policy = DEFAULT_COOKIELESS_POLICY;
+
+	it("counts by the hash in France and Switzerland, by the count cookie in the UK, Italy, Spain and the Netherlands, page by page elsewhere the law asks", () => {
+		expect(HASH_COUNTRIES).toEqual(["FR", "CH"]);
+		expect(COOKIE_COUNTRIES).toEqual(["GB", "IT", "ES", "NL"]);
+		for (const country of ["FR", "CH"]) expect(countingFor(country, policy)).toBe("hash");
+		for (const country of ["GB", "IT", "ES", "NL"])
+			expect(countingFor(country, policy)).toBe("cookie");
+		for (const country of ["DE", "AT", "BE", "IE", "PL", "SE", "NO"]) {
+			expect(countingFor(country, policy)).toBe("pages");
+		}
+		// Not placed: page by page, where the project asks them.
+		expect(countingFor(null, policy)).toBe("pages");
+		expect(countingFor(null, { ...policy, unknownCountry: false })).toBe("hash");
+		// Where no one is asked, by the hash, as ever.
+		expect(countingFor("US", policy)).toBe("hash");
+		expect(countingFor("DE", { ...policy, required: false })).toBe("hash");
+	});
+
+	it("follows the project's lists, a strict country first and a country only it asks in by the hash", () => {
+		expect(countingFor("DE", { ...policy, strictCounting: "none" })).toBe("none");
+		expect(countingFor("FR", { ...policy, strictCountries: ["FR"] })).toBe("pages");
+		expect(countingFor("DE", { ...policy, strictCountries: [], hashCountries: ["DE"] })).toBe(
+			"hash",
+		);
+		expect(countingFor("PL", { ...policy, cookieCountries: ["PL"] })).toBe("cookie");
+		expect(countingFor("GB", { ...policy, cookieCountries: [] })).toBe("pages");
+		expect(countingFor("FR", { ...policy, cookieCountries: ["FR"] })).toBe("hash");
+		expect(countingFor("US", { ...policy, required: true })).toBe("hash");
+	});
+
+	it("says how each event is kept", () => {
+		expect(cookielessTreatment("FR", policy)).toEqual({
+			minimize: true,
+			unlinked: null,
+			cookie: false,
+			truncate: true,
+			refused: false,
+		});
+		expect(cookielessTreatment("GB", policy)).toMatchObject({
+			cookie: true,
+			truncate: false,
+			unlinked: null,
+		});
+		expect(cookielessTreatment("BE", policy)).toMatchObject({ cookie: false, unlinked: "pages" });
+		expect(cookielessTreatment("US", policy)).toMatchObject({
+			minimize: false,
+			truncate: false,
+			unlinked: null,
+		});
+	});
+
+	it("cuts an address's last octet, an IPv6 one to its /64", () => {
+		expect(truncatedAddress("198.51.100.200")).toBe("198.51.100.0");
+		expect(truncatedAddress("2001:db8:1:2:3:4:5:6")).toBe("2001:db8:1:2::");
+		expect(truncatedAddress("2001:0db8::7")).toBe("2001:db8:0:0::");
+		expect(truncatedAddress("::1")).toBe("0:0:0:0::");
+		expect(truncatedAddress("not an address")).toBe("not an address");
+	});
+
+	it("knows a count cookie's id", () => {
+		expect(isCountId("dGhpcyBpcyBhIGNvdW50IGlk")).toBe(true);
+		for (const value of ["short", "with spaces in it here", 42, undefined, "x".repeat(65)]) {
+			expect(isCountId(value)).toBe(false);
+		}
 	});
 });

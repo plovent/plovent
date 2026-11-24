@@ -65,7 +65,7 @@ async function edgeWith(
 const consentOf = async (response: Response) =>
 	withoutRule(((await response.json()) as { consent?: unknown }).consent);
 
-/** What remote config says of the visitor, its rule, advertising and visit aside (tests of their own read them). */
+/** What remote config says of the visitor, its rule, advertising, visit and counting aside (tests of their own read them). */
 function withoutRule(consent: unknown): unknown {
 	if (consent === null || typeof consent !== "object") return consent;
 	const {
@@ -73,6 +73,7 @@ function withoutRule(consent: unknown): unknown {
 		advertising: _advertising,
 		advertising_partners: _partners,
 		visit: _visit,
+		count: _count,
 		...rest
 	} = consent as Record<string, unknown>;
 	return rest;
@@ -90,7 +91,44 @@ describe("remote config's consent", () => {
 			unknown_country: true,
 			signal: "count",
 			visit: ["GB", "FR", "NL", "CH"],
+			hash: ["FR", "CH"],
+			cookie: ["GB", "IT", "ES", "NL"],
 		});
+	});
+
+	it("says how the visitor is counted before they answer, by their country and the project's lists", async () => {
+		const countOf = async (response: Response) =>
+			((await response.json()) as { consent: { count: unknown } }).consent.count;
+		const ask = await edgeWith();
+		const expected: Record<string, string> = {
+			FR: "hash",
+			CH: "hash",
+			GB: "cookie",
+			IT: "cookie",
+			ES: "cookie",
+			NL: "cookie",
+			DE: "pages",
+			BE: "pages",
+			IE: "pages",
+			AT: "pages",
+			US: "hash",
+		};
+		for (const [country, count] of Object.entries(expected)) {
+			expect(await countOf(await ask(CONFIG, { country })), country).toBe(count);
+		}
+		const set = await edgeWith({
+			consent_cookie_countries: ["DE"],
+			consent_strict_countries: [],
+			consent_hash_countries: [],
+		});
+		expect(await countOf(await set(CONFIG, { country: "DE" }))).toBe("cookie");
+		expect(await countOf(await set(CONFIG, { country: "FR" }))).toBe("pages");
+		const { rule } = (
+			(await (await set(CONFIG, { country: "FR" })).json()) as {
+				consent: { rule: { hash: unknown; cookie: unknown } };
+			}
+		).consent;
+		expect(rule).toMatchObject({ hash: [], cookie: ["DE"] });
 	});
 
 	it("says where a running experiment keeps a visitor's visit before they answer, for the banner's question", async () => {

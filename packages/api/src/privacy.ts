@@ -12,7 +12,9 @@
 
 import {
 	CONSENT_COUNTRIES,
+	COOKIE_COUNTRIES,
 	type CookielessMode,
+	HASH_COUNTRIES,
 	STRICT_COUNTRIES,
 	VISIT_COUNTRIES,
 } from "@plovent/cookieless/portable";
@@ -138,6 +140,15 @@ export interface PrivacyNotice {
 			/** Where counting without cookies is itself contested, and how visits there are counted before a yes. */
 			strict_countries: string[];
 			strict_counting: "pages" | "none";
+			/**
+			 * How a visitor is counted before a yes where they are asked (§5.46,
+			 * `countingFor`): by the daily hash, the address cut, in
+			 * `hash_countries`; by the count cookie in `cookie_countries`; and
+			 * page by page anywhere else they are asked, a visitor whose
+			 * country cannot be told among them.
+			 */
+			hash_countries: string[];
+			cookie_countries: string[];
 		};
 		cookie: {
 			name: string;
@@ -158,6 +169,18 @@ export interface PrivacyNotice {
 			lasts: "the browser session";
 			domain: "the page's host";
 			set: "before an answer, while a test runs; deleted at a no";
+		} | null;
+		/**
+		 * The session cookie a visit is counted by before an answer, in place
+		 * of the daily hash (§5.46, `consent_cookie_countries`); null where none.
+		 */
+		count_cookie: {
+			name: string;
+			countries: string[];
+			holds: "a random id, nothing else";
+			lasts: "the browser session";
+			domain: "the page's host";
+			set: "before an answer; deleted at a no, and at a yes";
 		} | null;
 		consent_cookie: {
 			name: string;
@@ -308,6 +331,25 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 			: (settings.consent_visit_countries ?? [...VISIT_COUNTRIES]).filter(
 					(code) => !strictCountries.includes(code),
 				);
+	// How a visit is counted before a yes where the visitor is asked (§5.46, `countingFor`): by the
+	// daily hash, the address cut, where the regulator accepts it; by the count cookie where the law
+	// exempts a first-party analytics cookie; page by page anywhere else. Asked nowhere, by the hash.
+	const askedIn = (code: string) =>
+		requiredIn === "everywhere" || (requiredIn !== "nowhere" && countries.includes(code));
+	const hashCountries =
+		mode === 0
+			? []
+			: (settings.consent_hash_countries ?? [...HASH_COUNTRIES]).filter(
+					(code) => askedIn(code) && !strictCountries.includes(code),
+				);
+	const cookieCountries =
+		mode === 0
+			? []
+			: (settings.consent_cookie_countries ?? [...COOKIE_COUNTRIES]).filter(
+					(code) =>
+						askedIn(code) && !strictCountries.includes(code) && !hashCountries.includes(code),
+				);
+	const countCookie = `plovent_count_${input.project.token.replace(/\+/g, "PL").replace(/\//g, "SL").replace(/=/g, "EQ")}`;
 	const masking = settings.session_recording_masking_config;
 	const recordings = facts.recordings;
 	// The ad platforms the site measures its ads with.
@@ -394,7 +436,7 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 	const before =
 		mode === 0
 			? "Until you agree, nothing is collected. If you decline, nothing is collected either."
-			: `Until you agree, your visits are counted without cookies or anything else stored on your device, as the next section says${visitCountries.length > 0 ? `, but for one cookie in ${listed(visitCountries)}, below` : ""}. If you decline, nothing more is collected. ${signal}`;
+			: `Until you agree, your visits are counted without your being told apart from anyone else for longer than a day, as the next section says${cookieCountries.length > 0 || visitCountries.length > 0 ? `, with nothing stored on your device but for the session cookies below, in ${listed([...new Set([...cookieCountries, ...visitCountries])])}` : ", with nothing stored on your device"}. If you decline, nothing more is collected. ${signal}`;
 	const consent: PrivacySection = {
 		id: "consent",
 		heading: "Consent",
@@ -432,6 +474,11 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 						]
 					: []),
 			].join("\n"),
+			...(cookieCountries.length > 0
+				? [
+						`In ${listed(cookieCountries)}, one more cookie is kept before you answer, as the law there allows for the site's own statistics: **\`${countCookie}\`**, which holds a random id and nothing else, so that the pages you view in one visit are counted as one visitor's. It holds nothing about you, your connection or your browser, is never shared with anyone, is read only to count visits in total, and is deleted when you close your browser. Declining, now or at any time from the site's privacy choices, deletes it, as does agreeing, after which the site's own cookie, above, takes its place.`,
+					]
+				: []),
 			...(visitCountries.length > 0
 				? [
 						`In ${listed(visitCountries)}, while the site tests versions of its pages, one more cookie is kept before you answer, as the law there allows for statistics on how a site is used: **\`${visitCookie}\`**, which holds only which test is running and which version of the page you were shown, so that it stays the same while you browse. It holds no id for you or your browser, is never shared with anyone, is read only to show you that version and count the test's results in total, and is deleted when you close your browser. Declining cookies, now or at any time from the site's privacy choices, deletes it, and nothing like it is kept after. Elsewhere, nothing is kept before you agree, and you are shown the site's usual version.`,
@@ -447,14 +494,22 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 					id: "cookieless",
 					heading: "Counting without cookies",
 					paragraphs: [
-						"Before you agree, a visit is counted under a daily id instead: a one-way hash of your connection's address, your browser's user agent and the site's domain, keyed with a random salt that is new every day. The address and the user agent are used for the hash and never stored.",
+						requiredIn === "nowhere"
+							? "Before you agree, a visit is counted under a daily id instead: a one-way hash of your connection's address, your browser's user agent and the site's domain, keyed with a random salt that is new every day. The address and the user agent are used for the hash and never stored."
+							: `Where you are not asked, a visit before you agree is counted under a daily id instead: a one-way hash of your connection's address, your browser's user agent and the site's domain, keyed with a random salt that is new every day. The address and the user agent are used for the hash and never stored.${hashCountries.length > 0 ? ` In ${listed(hashCountries)}, where you are asked, your visits are counted the same way, but for the last part of your address, which is dropped before the hash is made, so that everyone on your network counts as one visitor.` : ""}`,
 						`${mode === 2 ? "A visit ends after 30 minutes without activity. " : "All of a day's visits count as one. "}Each day's salt is deleted once that day has ended everywhere in the world and three days have passed, after which the id cannot be traced back to an address. The next day, you are counted as someone new.`,
-						"Where you are asked, what is kept of a visit before you agree is cut to what counting needs: the page's address without its query, the site you came from without the rest of its address, no campaign or search terms, and nothing read from your device, such as its screen size or time zone.",
+						cookieCountries.length > 0
+							? `In ${listed(cookieCountries)}, no hash of your address or browser is made before you agree: your visit is counted by the random id of the session cookie described above, keyed with the same daily salt, so that it cannot be told apart from anyone else's the next day either. Without that cookie, each page is counted on its own.`
+							: null,
+						requiredIn === "nowhere"
+							? null
+							: `${hashCountries.length > 0 || cookieCountries.length > 0 ? "Anywhere else you are asked" : "Where you are asked"}, a visitor whose country cannot be told among them, visits before you agree are counted page by page, with no daily id and nothing stored on your device, so that no visitor is made of them; the site's server reads your browser's name from the request only to name it in those counts.`,
+						"Where you are asked, what is kept of a visit before you agree is cut to what counting needs: the page's address without its query, the site you came from without the rest of its address, no campaign or search terms, and nothing read from your device, such as its screen size, language or time zone.",
 						strictCountries.length === 0
 							? null
 							: strictCounting === "none"
 								? `In ${listed(strictCountries)}, nothing is counted until you agree.`
-								: `In ${listed(strictCountries)}, visits before you agree are counted page by page instead, with no daily id, so that no visitor is made of them.`,
+								: `In ${listed(strictCountries)}, visits before you agree are counted page by page too.`,
 					].filter((paragraph): paragraph is string => paragraph !== null),
 				};
 
@@ -642,6 +697,8 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 					mode === 0 ? "nothing" : refusesSignal ? "nothing_where_asked" : "cookieless",
 				strict_countries: strictCountries,
 				strict_counting: strictCounting,
+				hash_countries: hashCountries,
+				cookie_countries: cookieCountries,
 			},
 			cookie: {
 				name: cookieName,
@@ -661,6 +718,17 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 							lasts: "the browser session",
 							domain: "the page's host",
 							set: "before an answer, while a test runs; deleted at a no",
+						}
+					: null,
+			count_cookie:
+				cookieCountries.length > 0
+					? {
+							name: countCookie,
+							countries: cookieCountries,
+							holds: "a random id, nothing else",
+							lasts: "the browser session",
+							domain: "the page's host",
+							set: "before an answer; deleted at a no, and at a yes",
 						}
 					: null,
 			consent_cookie: {

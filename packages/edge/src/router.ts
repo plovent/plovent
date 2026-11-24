@@ -18,7 +18,10 @@ import {
 	keepsVisit,
 	consentRuleOf,
 	type CookielessPolicy,
+	type CountingMode,
 	cookielessDistinctId,
+	cookielessTreatment,
+	countingFor,
 	type PrivacySignalRule,
 	cookielessProcessor,
 	countryCode,
@@ -29,11 +32,13 @@ import {
 	sealCarry,
 	sendsPrivacySignal,
 	STRICT_COUNTRIES,
+	DEFAULT_STRICT_COUNTING,
 	type VisitorNetwork,
 	visitorCountry,
 } from "@plovent/cookieless/portable";
 import {
 	answerFlags,
+	type Definitions,
 	type FlagsAsk,
 	type FlagsPort,
 	FlagsRequestError,
@@ -1200,6 +1205,8 @@ interface Published {
 	/** The project's `consent_visit_countries` and `consent_strict_countries`, as set; null for the defaults. */
 	consentVisitCountries: string[] | null;
 	consentStrictCountries: string[] | null;
+	/** How the project counts before an answer (`cookielessPolicyOf`): remote config's `consent.count`. */
+	counting: CookielessPolicy;
 	/** Whether a running experiment keeps cookieless visits (`visits`, API.md §5.46). */
 	keepsVisits: boolean;
 }
@@ -1220,8 +1227,49 @@ const NOTHING_PUBLISHED: Published = {
 	adPartners: [],
 	consentVisitCountries: null,
 	consentStrictCountries: null,
+	counting: {
+		required: null,
+		unknownCountry: true,
+		strictCountries: STRICT_COUNTRIES,
+		strictCounting: DEFAULT_STRICT_COUNTING,
+		privacySignal: "count",
+	},
 	keepsVisits: false,
 };
+
+/**
+ * A project's cookieless policy from its flags' definitions (API.md §5.46):
+ * where its visitors are asked, its strict countries and how they are
+ * counted, its privacy signal's rule, and where it counts by the hash and
+ * by the count cookie, each its default where unset. What ingest and
+ * `/flags` count a visitor not yet asked by (`countingFor`).
+ */
+export function cookielessPolicyOf(
+	definitions: Pick<
+		Definitions,
+		| "consentRequired"
+		| "consentRequiredUnknownCountry"
+		| "consentStrictCountries"
+		| "consentStrictCounting"
+		| "consentPrivacySignal"
+		| "consentHashCountries"
+		| "consentCookieCountries"
+	>,
+): CookielessPolicy {
+	return {
+		required: definitions.consentRequired ?? null,
+		unknownCountry: definitions.consentRequiredUnknownCountry !== false,
+		strictCountries: definitions.consentStrictCountries ?? STRICT_COUNTRIES,
+		strictCounting: definitions.consentStrictCounting ?? DEFAULT_STRICT_COUNTING,
+		privacySignal: definitions.consentPrivacySignal === "refuse" ? "refuse" : "count",
+		...(definitions.consentHashCountries
+			? { hashCountries: definitions.consentHashCountries }
+			: {}),
+		...(definitions.consentCookieCountries
+			? { cookieCountries: definitions.consentCookieCountries }
+			: {}),
+	};
+}
 
 async function publishedOf(
 	port: FlagsPort | undefined,
@@ -1254,6 +1302,7 @@ async function publishedOf(
 		adPartners: adPartnersOf(definitions.destinations ?? []),
 		consentVisitCountries: definitions.consentVisitCountries ?? null,
 		consentStrictCountries: definitions.consentStrictCountries ?? null,
+		counting: cookielessPolicyOf(definitions),
 		keepsVisits: Object.values(definitions.cookielessExperiments ?? {}).some(
 			(treatment) => treatment.mode === "visits",
 		),
@@ -1455,12 +1504,21 @@ async function handleFlags(request: Request, options: EdgeOptions): Promise<Resp
 	}
 	// A cookieless visitor's sentinel, replaced by the id ingest gives them today (API.md
 	// §5.46), so that each is bucketed on their own. Never answered to the client.
-	const cookieless = await withCookielessId(ask, request, url, tenant.project_id, options, now);
+	const cookieless = await withCookielessId(
+		ask,
+		request,
+		url,
+		tenant.project_id,
+		options,
+		port,
+		now,
+	);
 	if ("status" in cookieless) return errorResponse(request, cookieless.status, cookieless.message);
 	// In a country that reads the rule strictly, every running experiment holds them in its
-	// control, as the site's Worker holds their first page, so the two never differ.
+	// control, and where no visitor is made of them, every one that does not keep visits, as the
+	// site's Worker holds their first page, so the two never differ.
 	const resolved = cookieless.cookieless
-		? await withVisit(withHeld(cookieless, await strictlyHeld(port, now)), port, now)
+		? await withVisit(withHeld(cookieless, await strictlyHeld(port, cookieless, now)), port, now)
 		: cookieless;
 	// A visitor carried over from a cookieless visit when they said yes, bucketed as it was.
 	const carried = await withCarriedVisit(
@@ -1537,6 +1595,7 @@ async function withCookielessId(
 	url: URL,
 	project: string,
 	options: EdgeOptions,
+	port: FlagsPort,
 	now: number,
 ): Promise<FlagsAsk | { status: 400 | 500; message: string }> {
 	const cookieless = options.cookieless;
@@ -1544,8 +1603,10 @@ async function withCookielessId(
 	// Cookieless however it is answered: an experiment holding them out gives them its control.
 	if (!cookieless) return { ...ask, cookieless: true };
 	let mode: CookielessMode;
+	let counted: { counting: CountingMode; truncate: boolean };
 	try {
 		mode = await cookieless.mode(project);
+		counted = await countingOfVisitor(port, now);
 	} catch {
 		return { status: 500, message: "An internal error occurred while processing your request." };
 	}
@@ -1564,6 +1625,9 @@ async function withCookielessId(
 			hashExtra: ask.cookielessHashExtra,
 			sentAt: ask.sentAt ?? parseSentAtQueryParam(url.searchParams.get("_")),
 			now,
+			counting: counted.counting,
+			countId: ask.countId,
+			truncate: counted.truncate,
 		},
 		cookieless.store,
 	);
@@ -1573,23 +1637,54 @@ async function withCookielessId(
 }
 
 /**
+ * How a cookieless visitor asking for flags is counted before they answer,
+ * as ingest counts their events (`countingFor`): by where the deployment
+ * placed them (`$geoip_country_code`) and the project's policy. Page by
+ * page, `/flags` evaluates them as the sentinel, as no visitor is made of
+ * them; by the count cookie, by the id their client sends (`count_id`); by
+ * the hash, the address cut where they must be asked.
+ */
+async function countingOfVisitor(
+	port: FlagsPort,
+	now: number,
+): Promise<{ counting: CountingMode; truncate: boolean }> {
+	const policy = cookielessPolicyOf(await port.definitions(now));
+	const country = port.geoip.$geoip_country_code ?? null;
+	return {
+		counting: countingFor(country, policy),
+		truncate: cookielessTreatment(country, policy).truncate,
+	};
+}
+
+/**
  * The running experiments a cookieless visitor is held in the control of
  * whatever their treatment: every one, where the deployment placed them
  * (`$geoip_country_code`, a proxied visitor's own place included, as capture
  * places their events) in a country whose regulators read the rule strictly
  * (the project's `consent_strict_countries`, Germany unless set), where
- * nothing of the visit is linked to measure a split by; none elsewhere, nor
- * where they were not placed. As `@plovent/worker`'s `strictlyHeld` holds
- * their first page (API.md §5.46).
+ * nothing of the visit is linked to measure a split by; and where no visitor
+ * is made of them before they answer (`countingFor`: counted page by page,
+ * or by a count cookie their request does not name), every one but those
+ * that keep visits, which draw them at random, as `/flags` then evaluates
+ * them as the sentinel, by which no one can be split. None elsewhere. As
+ * `@plovent/worker`'s `strictlyHeld` holds their first page (API.md §5.46).
  */
-async function strictlyHeld(port: FlagsPort, now: number): Promise<number[]> {
-	const country = port.geoip.$geoip_country_code;
-	if (!country) return [];
+async function strictlyHeld(port: FlagsPort, ask: FlagsAsk, now: number): Promise<number[]> {
+	const country = port.geoip.$geoip_country_code ?? null;
 	try {
 		const definitions = await port.definitions(now);
+		const treatments = definitions.cookielessExperiments ?? {};
 		const strict = definitions.consentStrictCountries ?? STRICT_COUNTRIES;
-		if (!strict.includes(country)) return [];
-		return Object.keys(definitions.cookielessExperiments ?? {}).map(Number);
+		if (country !== null && strict.includes(country)) return Object.keys(treatments).map(Number);
+		const counting = countingFor(country, cookielessPolicyOf(definitions));
+		const unlinked =
+			counting === "pages" ||
+			counting === "none" ||
+			(counting === "cookie" && ask.countId === undefined);
+		if (!unlinked) return [];
+		return Object.entries(treatments)
+			.filter(([, treatment]) => treatment.mode !== "visits")
+			.map(([id]) => Number(id));
 	} catch {
 		// Without the definitions there is nothing held; the flags' own read fails as it would.
 		return [];
@@ -1639,6 +1734,11 @@ function withHeld(ask: FlagsAsk, held: readonly number[]): FlagsAsk {
  *   after an identify while cookieless, which PostHog ignores, and so does
  *   this; posthog-js's visitors keep PostHog's behaviour.
  *
+ * Where no visitor was made of the visit before the yes (`countingFor`:
+ * counted page by page, or by a count cookie the request does not name),
+ * the person is sealed with their own id in place of the visit's hash, and
+ * held where the visit was held, so nothing they were shown moves.
+ *
  * Anything that cannot be carried — no carry key, a project whose mode is
  * 0, a request without the address, host or user agent the hash needs, a
  * token this deployment did not seal — is evaluated as asked, never refused.
@@ -1683,9 +1783,17 @@ async function withCarriedVisit(
 		url,
 		project,
 		options,
+		port,
 		now,
 	);
-	if ("status" in day || day.distinctId === COOKIELESS_SENTINEL) return { ask };
+	if ("status" in day) return { ask };
+	const mode = await options.cookieless?.mode(project).catch(() => 0 as const);
+	if (!mode) return { ask };
+	// Where no visitor was made of the visit (counted page by page, or by a count cookie the
+	// request does not name), nothing of it hashes them: the person is bucketed by their own id,
+	// held where the visit was, so that nothing they were shown moves at the yes.
+	const hash = day.distinctId === COOKIELESS_SENTINEL ? ask.distinctId : day.distinctId;
+	if (hash === "" || hash === COOKIELESS_SENTINEL) return { ask };
 	let held: number[] = [];
 	let kept: Record<string, string> = {};
 	try {
@@ -1714,17 +1822,17 @@ async function withCarriedVisit(
 		// Without the definitions there is nothing held; the flags' own read fails as it would.
 	}
 	// Held in every one in a country that reads the rule strictly, as the visit was.
-	held = [...new Set([...held, ...(await strictlyHeld(port, now))])];
+	held = [...new Set([...held, ...(await strictlyHeld(port, ask, now))])];
 	const visit = Object.keys(kept).length > 0 ? kept : undefined;
 	const token = await sealCarry(key, project, {
-		hash: day.distinctId,
+		hash,
 		held,
 		...(visit ? { kept: visit } : {}),
 	});
 	return {
 		ask: {
 			...ask,
-			hashKey: day.distinctId,
+			hashKey: hash,
 			held,
 			...(visit ? { visit: { kept: visit, draw: false } } : {}),
 		},
@@ -1892,7 +2000,12 @@ function configFor(
 				published.consentRequiredUnknownCountry,
 				published.consentPrivacySignal,
 				published.consentVisitCountries,
+				published.counting.hashCountries,
+				published.counting.cookieCountries,
 			),
+			// How this visitor is counted before they answer (§5.46): by the count cookie, which
+			// their client then keeps, by the hash, page by page, or not at all.
+			count: countingFor(country, published.counting),
 			// Whether a running experiment keeps this visitor's visit before they answer (§5.46,
 			// `visits`), which the banner's question says.
 			visit:

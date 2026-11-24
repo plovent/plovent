@@ -29,6 +29,7 @@ import {
 	toYYYYMMDDInTimezoneSafe,
 	unpadded,
 } from "./hash.ts";
+import { type CountingMode, isCountId, truncatedAddress } from "./consent.ts";
 import { inputsForHash, type VisitorNetwork } from "./identity.ts";
 import { saltForHash } from "./project-salt.ts";
 import type { CookielessMode, CookielessStore } from "./step.ts";
@@ -56,6 +57,15 @@ export interface CookielessFlagsInput {
 	/** The body's `sent_at`, else the query's: when the visitor asked, epoch ms. */
 	sentAt: number | null;
 	now: number;
+	/**
+	 * How the visitor is counted before they answer (`countingFor`), as
+	 * ingest counts their events: by the hash where absent.
+	 */
+	counting?: CountingMode | undefined;
+	/** Their count cookie's id, the body's `count_id`: what `cookie` counts them by. */
+	countId?: string | undefined;
+	/** Where they must be asked and are counted by the hash: the address cut (`truncatedAddress`). */
+	truncate?: boolean | undefined;
 }
 
 /** The distinct id to evaluate with, or why the request cannot be answered, as PostHog answers it. */
@@ -74,13 +84,20 @@ export async function cookielessDistinctId(
 	if (input.mode === 0 || input.distinctId !== COOKIELESS_SENTINEL) {
 		return { distinctId: input.distinctId };
 	}
-	const missing = !input.ip
-		? "ip"
-		: !input.origin
-			? "host"
-			: !input.userAgent
-				? "user_agent"
-				: null;
+	// Counted page by page, or not at all, or by a count cookie the request does not name: no
+	// visitor is made of the request, so it is evaluated as the sentinel, as ingest links nothing.
+	const counting = input.counting ?? "hash";
+	const counted = counting === "cookie" && isCountId(input.countId) ? input.countId : undefined;
+	if (counting !== "hash" && counted === undefined) return { distinctId: input.distinctId };
+	const missing = !input.origin
+		? "host"
+		: counted !== undefined
+			? null
+			: !input.ip
+				? "ip"
+				: !input.userAgent
+					? "user_agent"
+					: null;
 	if (missing) return { status: 400, message: `Missing required property: ${missing}` };
 	const timestamp = input.sentAt ?? input.now;
 	const day = toYYYYMMDDInTimezoneSafe(timestamp, input.eventTimeZone, input.timezone);
@@ -100,13 +117,17 @@ export async function cookielessDistinctId(
 		if (!daySalt) return outOfRange;
 		// The project's salt of the day from scheme 4 on, as ingest keys its hash (`saltForHash`).
 		salt = await saltForHash(daySalt, input.project);
-		// Read by the scheme of the day's salt, as ingest reads them under it.
-		({ ip, userAgent } = inputsForHash(
-			daySalt.scheme,
-			input.ip as string,
-			input.userAgent as string,
-			input.network,
-		));
+		// Read by the scheme of the day's salt, as ingest reads them under it; a count cookie's id
+		// in their place, as ingest hashes it.
+		({ ip, userAgent } =
+			counted !== undefined
+				? { ip: "count", userAgent: `count:${counted}` }
+				: inputsForHash(
+						daySalt.scheme,
+						input.truncate ? truncatedAddress(input.ip as string) : (input.ip as string),
+						input.userAgent as string,
+						input.network,
+					));
 		const base = doHash(salt, input.project, ip, rootDomain, userAgent, 0, extra);
 		if (input.mode === 2) n = await store.identifies(input.project, day, unpadded(base));
 		if (n === 0) return { distinctId: hashToDistinctId(base) };

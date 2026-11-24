@@ -289,3 +289,79 @@ describe("as PostHog's flags service answers", () => {
 		});
 	});
 });
+
+describe("by how the visitor is counted before they answer", () => {
+	const COUNT_ID = "dGhpcyBpcyBhIGNvdW50IGlk";
+
+	it("is ingest's id by the count cookie's, whatever the address", async () => {
+		const [outcome] = await applyCookieless(
+			[
+				{
+					event: "$pageview",
+					distinct_id: COOKIELESS_SENTINEL,
+					timestamp: new Date(NOW).toISOString(),
+					uuid: crypto.randomUUID(),
+					properties: { $cookieless_mode: true, $host: "www.example.com", $count_id: COUNT_ID },
+				},
+			],
+			{
+				project: PROJECT,
+				mode: 2,
+				timezone: "UTC",
+				ip: "198.51.100.1",
+				userAgent: null,
+				sentAt: null,
+				now: NOW,
+				cookie: true,
+			},
+			store,
+		);
+		if (outcome?.kind !== "kept") throw new Error("not kept");
+		expect(await idOf(asked({ counting: "cookie", countId: COUNT_ID }))).toBe(
+			outcome.event.distinct_id,
+		);
+		// Not even an address or user agent is needed.
+		expect(
+			await idOf(asked({ counting: "cookie", countId: COUNT_ID, ip: null, userAgent: null })),
+		).toBe(outcome.event.distinct_id);
+	});
+
+	it("is the sentinel, as asked, where no visitor is made of the request", async () => {
+		for (const input of [
+			asked({ counting: "pages" }),
+			asked({ counting: "none" }),
+			asked({ counting: "cookie" }),
+			asked({ counting: "cookie", countId: "short" }),
+		]) {
+			expect(await idOf(input)).toBe(COOKIELESS_SENTINEL);
+		}
+	});
+
+	it("is ingest's id by the cut address where the address is cut", async () => {
+		const [outcome] = await applyCookieless(
+			[
+				{
+					event: "$pageview",
+					distinct_id: COOKIELESS_SENTINEL,
+					timestamp: new Date(NOW).toISOString(),
+					uuid: crypto.randomUUID(),
+					properties: { $cookieless_mode: true, $host: "www.example.com", $raw_user_agent: UA },
+				},
+			],
+			{
+				project: PROJECT,
+				mode: 2,
+				timezone: "UTC",
+				ip: "203.0.113.200",
+				userAgent: null,
+				sentAt: null,
+				now: NOW,
+				truncate: true,
+			},
+			store,
+		);
+		if (outcome?.kind !== "kept") throw new Error("not kept");
+		expect(await idOf(asked({ truncate: true }))).toBe(outcome.event.distinct_id);
+		expect(await idOf(asked())).not.toBe(outcome.event.distinct_id);
+	});
+});

@@ -114,6 +114,8 @@ const CONSENT_DEFAULTS = {
 	consent_strict_counting: "pages",
 	consent_privacy_signal: "count",
 	consent_visit_countries: null,
+	consent_hash_countries: null,
+	consent_cookie_countries: null,
 	privacy_controller: null,
 	privacy_contact: null,
 };
@@ -255,6 +257,34 @@ describe("the project's settings", () => {
 		const refused = await call("PATCH", "/v0/project/settings", {
 			consent_visit_countries: ["gb"],
 		});
+		expect(refused.status).toBe(400);
+	});
+
+	it("say where a visitor not yet asked is counted by the daily hash and where by the count cookie", async () => {
+		const { call } = await project([]);
+		const set = await call("PATCH", "/v0/project/settings", {
+			consent_hash_countries: ["FR", "FR"],
+			consent_cookie_countries: ["GB", "PL"],
+		});
+		expect(set.status, JSON.stringify(set.body)).toBe(200);
+		expect(set.body).toMatchObject({
+			consent_hash_countries: ["FR"],
+			consent_cookie_countries: ["GB", "PL"],
+		});
+		const none = await call("PATCH", "/v0/project/settings", { consent_cookie_countries: [] });
+		expect(none.body).toMatchObject({
+			consent_hash_countries: ["FR"],
+			consent_cookie_countries: [],
+		});
+		const reset = await call("PATCH", "/v0/project/settings", {
+			consent_hash_countries: null,
+			consent_cookie_countries: null,
+		});
+		expect(reset.body).toMatchObject({
+			consent_hash_countries: null,
+			consent_cookie_countries: null,
+		});
+		const refused = await call("PATCH", "/v0/project/settings", { consent_hash_countries: ["fr"] });
 		expect(refused.status).toBe(400);
 	});
 
