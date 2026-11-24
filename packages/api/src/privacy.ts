@@ -18,7 +18,12 @@ import {
 	STRICT_COUNTRIES,
 	VISIT_COUNTRIES,
 } from "@plovent/cookieless/portable";
-import { AD_PARTNERS, privacyContactKind, type RecordingRetention } from "@plovent/schema";
+import {
+	AD_OPT_OUT_COUNTRIES,
+	AD_PARTNERS,
+	privacyContactKind,
+	type RecordingRetention,
+} from "@plovent/schema";
 import type { ProjectSettings } from "./settings.ts";
 
 /** What the notice needs of the deployment beyond the API's own, per project. */
@@ -211,6 +216,12 @@ export interface PrivacyNotice {
 		 * kept in a cookie of its own, `<the consent cookie>_ads`.
 		 */
 		advertising_partners: string[];
+		/**
+		 * Where the question about advertising is an opt-out, asked ticked and
+		 * sent unless refused (`AD_OPT_OUT_COUNTRIES`: Switzerland), among the
+		 * countries the visitor is asked in; empty where the site has no partner.
+		 */
+		advertising_opt_out_countries: string[];
 		/** Who runs the site and how to reach them: the project's settings, else the deployment's config. */
 		controller: {
 			name: string | null;
@@ -576,6 +587,9 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 		],
 	};
 
+	// Where consent to advertising is an opt-out (§5.63, `AD_OPT_OUT_COUNTRIES`: Switzerland), among
+	// the countries where the visitor is asked at all.
+	const adOptOutCountries = AD_OPT_OUT_COUNTRIES.filter(askedIn);
 	const advertising: PrivacySection | null =
 		partners.length === 0
 			? null
@@ -598,6 +612,9 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 							: [
 									"Where you are asked for consent, you are asked about this apart, unticked until you tick it, and nothing is sent to them before your yes to it.",
 									"A no to it, or declining cookies, sends nothing of yours to them, and visits counted without cookies are never sent.",
+									adOptOutCountries.length > 0
+										? `In ${inWords(adOptOutCountries.map((code) => (code === "CH" ? "Switzerland" : `\`${code}\``)))}, where the law asks only that you can refuse it, the question is ticked, and once you accept cookies it is sent unless you untick it or say no to it in the site's privacy choices.`
+										: null,
 									requiredIn === "everywhere"
 										? null
 										: "Elsewhere, it is sent unless you say no to it in the site's privacy choices.",
@@ -753,6 +770,7 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 			processor: { name: "Cloudflare, Inc.", location: facts.location },
 			destinations: input.destinations,
 			advertising_partners: partnerNames,
+			advertising_opt_out_countries: partnerNames.length > 0 ? adOptOutCountries : [],
 			controller: { name: controller, contact: reach ? contact : null, contact_kind: contactKind },
 			missing: [
 				...(controller ? [] : ["privacy_controller" as const]),

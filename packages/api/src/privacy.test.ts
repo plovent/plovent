@@ -602,6 +602,24 @@ describe("the advertising partners the site measures its ads with", () => {
 		);
 		expect(nowhere).toContain("You can say no to it in the site's privacy choices");
 	});
+
+	it("says Switzerland asks it ticked and sends unless refused, where Switzerland is asked at all", () => {
+		const SWISS =
+			"In Switzerland, where the law asks only that you can refuse it, the question is ticked, and once you accept cookies it is sent unless you untick it";
+		const listed = write({}, ["template-google-conversions"]);
+		expect(section(listed, "advertising")).toContain(SWISS);
+		expect(listed.facts.advertising_opt_out_countries).toEqual(["CH"]);
+		const everywhere = write({ consent_required: true }, ["template-meta-conversions"]);
+		expect(section(everywhere, "advertising")).toContain(SWISS);
+		// A project that asks only in Germany, or nowhere: never asked in Switzerland, so sent unless refused.
+		for (const settings of [{ consent_required: ["DE"] }, { consent_required: false }]) {
+			const notice = write(settings, ["template-meta-conversions"]);
+			expect(section(notice, "advertising")).not.toContain("In Switzerland");
+			expect(notice.facts.advertising_opt_out_countries).toEqual([]);
+		}
+		// No partner: nothing to ask.
+		expect(write({}).facts.advertising_opt_out_countries).toEqual([]);
+	});
 });
 
 describe("the cookie a test keeps a visit's version in before an answer (§5.46, `visits`)", () => {

@@ -26,6 +26,7 @@ const status = (overrides: Partial<ConsentStatus> = {}): ConsentStatus => ({
 	ask: true,
 	advertising: "pending",
 	advertisingPartners: [],
+	advertisingOptOut: false,
 	visit: false,
 	...overrides,
 });
@@ -183,6 +184,38 @@ describe("<plovent-consent>", () => {
 			tick(again).click();
 			part(again, "reject").click();
 			expect(rejected.answers).toEqual(["no"]);
+		});
+
+		it("asks it ticked where advertising is an opt-out (Switzerland), Accept a yes unless the visitor unticks it", () => {
+			const kept = fakeClient(status({ advertisingPartners: PARTNERS, advertisingOptOut: true }));
+			const element = mountConsent(kept.client) as ConsentElement;
+			expect(tick(element).checked).toBe(true);
+			part(element, "accept").click();
+			expect(kept.answers).toEqual(["yes, advertising true"]);
+			document.body.replaceChildren();
+
+			const refused = fakeClient(
+				status({ advertisingPartners: PARTNERS, advertisingOptOut: true }),
+			);
+			const again = mountConsent(refused.client) as ConsentElement;
+			tick(again).click();
+			part(again, "accept").click();
+			expect(refused.answers).toEqual(["yes, advertising false"]);
+			document.body.replaceChildren();
+
+			// An answer given stays as given: a no is unticked, even there.
+			const answered = fakeClient(
+				status({
+					choice: "granted",
+					mode: "full",
+					advertising: "denied",
+					advertisingPartners: PARTNERS,
+					advertisingOptOut: true,
+				}),
+			);
+			expect(
+				tick(openConsent(answered.client, { position: "inline" }) as ConsentElement).checked,
+			).toBe(false);
 		});
 
 		it("shows the answer given when opened again, to change", () => {

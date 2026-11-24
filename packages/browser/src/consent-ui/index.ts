@@ -556,14 +556,19 @@ export function defineConsentElement(): CustomElementConstructor | undefined {
 			note.hidden = !said && !href;
 			(parts.actions as HTMLElement).hidden = signal;
 			// Where the site has advertising partners: their names, and the answer given, shown as the
-			// banner appears (unticked until a yes), and as the visitor left it while it stays.
+			// banner appears (unticked until a yes, but ticked until a no where advertising is an
+			// opt-out, Switzerland), and as the visitor left it while it stays.
 			const partners = signal ? [] : (status.advertisingPartners ?? []);
 			(parts.ads as HTMLElement).hidden = partners.length === 0;
 			(parts.adsText as HTMLElement).textContent = words.advertising.replace(
 				"{partners}",
 				partners.join(", "),
 			);
-			if (appearing) (parts.tick as HTMLInputElement).checked = status.advertising === "granted";
+			if (appearing) {
+				(parts.tick as HTMLInputElement).checked =
+					status.advertising === "granted" ||
+					(status.advertising === "pending" && status.advertisingOptOut);
+			}
 			(parts.accept as HTMLElement).textContent = words.accept;
 			(parts.reject as HTMLElement).textContent = words.reject;
 			const close = parts.close as HTMLElement;

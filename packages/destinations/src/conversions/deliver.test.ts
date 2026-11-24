@@ -245,6 +245,32 @@ describe("consent, before anything is sent", () => {
 		}
 	});
 
+	it("sends from Switzerland, where advertising is an opt-out, unless the visitor refused it", () => {
+		const from = (properties: Record<string, unknown>) =>
+			globalsOf({ properties: { $geoip_country_code: "CH", ...properties } });
+		// Counted with cookies, so they said yes to measuring; nothing says no to advertising.
+		expect(consentOf(from({}))).toEqual({ send: true, adUserData: "granted" });
+		// The banner's box, asked ticked there, unticked: a no.
+		expect(consentOf(from({ ad_consent: false })).send).toBe(false);
+		// Before a yes to measuring, or after the browser's own no: counted cookieless, never sent.
+		expect(consentOf(from({ $cookieless_mode: true })).send).toBe(false);
+		// The person's first country, for a server's conversion.
+		expect(
+			consentOf(
+				globalsOf({
+					properties: { $geoip_country_code: undefined },
+					person: { $initial_geoip_country_code: "CH" },
+				}),
+			),
+		).toEqual({ send: true, adUserData: "granted" });
+		// Its neighbours ask consent to advertising.
+		for (const country of ["DE", "FR", "IT", "AT", "LI"]) {
+			expect(consentOf(globalsOf({ properties: { $geoip_country_code: country } })).send).toBe(
+				false,
+			);
+		}
+	});
+
 	it("names every ad platform it sends to, for the consent banner's question and the privacy notice", () => {
 		for (const template of CONVERSION_TEMPLATES) expect(AD_PARTNERS[template.id]).toBeTruthy();
 	});

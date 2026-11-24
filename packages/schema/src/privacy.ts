@@ -46,6 +46,20 @@ export function privacyContactProblem(value: string): string | null {
 }
 
 /**
+ * Where consent to advertising is an opt-out, not an opt-in (API.md §5.63):
+ * Switzerland, whose Telecommunications Act (Art. 45c(b)) lets a site
+ * process data on the visitor's device given information and a free way to
+ * refuse, so a visitor counted with cookies there is sent to the site's ad
+ * platforms unless they refused it. Plovent's banner asks the question
+ * there ticked (remote config's `consent.advertising_opt_out`), the
+ * conversions destinations send an event that says nothing of it, and one
+ * that says `ad_consent: false`, unticked, never. The 2026-11-24 legal
+ * research found every other country that asks consent requires it for
+ * ad measurement.
+ */
+export const AD_OPT_OUT_COUNTRIES: readonly string[] = ["CH"];
+
+/**
  * The ad platforms a project's conversions destinations send to (API.md
  * §5.63), by the template each is made from, under the name a visitor knows
  * them by: what remote config's `consent.advertising_partners` names for the

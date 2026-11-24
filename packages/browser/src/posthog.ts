@@ -276,6 +276,8 @@ class PostHogBrowserClient implements PostHog {
 	private _signalRule: "count" | "refuse" | undefined;
 	/** The ad platforms to ask about, as the deployment named them: none until it does. */
 	private _adPartners: readonly string[] = [];
+	// Whether advertising is an opt-out where the visitor is (remote config's `advertising_opt_out`).
+	private _adOptOut = false;
 	/** Whether an experiment keeps this visit before an answer, as the deployment said (`consent.visit`). */
 	private _visitKept = false;
 	/** How the visitor is counted before an answer, as the deployment said (`consent.count`): unknown until it does. */
@@ -373,6 +375,7 @@ class PostHogBrowserClient implements PostHog {
 		});
 		this._signalRule = remoteConsentOf(options.remoteConfig)?.signal;
 		this._adPartners = remoteConsentOf(options.remoteConfig)?.partners ?? [];
+		this._adOptOut = remoteConsentOf(options.remoteConfig)?.adOptOut ?? false;
 		this._visitKept = remoteConsentOf(options.remoteConfig)?.visit ?? false;
 		this._countMode = remoteConsentOf(options.remoteConfig)?.count;
 		if (this._consentSetting === "required" || this._consentSetting === "none") {
@@ -1049,6 +1052,7 @@ class PostHogBrowserClient implements PostHog {
 			ask: !this._blocked && choice === "pending" && required === true,
 			advertising: choice === "denied" ? choice : (this._state.advertising ?? "pending"),
 			advertisingPartners: this._adPartners,
+			advertisingOptOut: this._adOptOut,
 			visit: this._visitKept,
 		});
 	}
@@ -1304,6 +1308,7 @@ class PostHogBrowserClient implements PostHog {
 			status.ask !== last.ask ||
 			status.advertising !== last.advertising ||
 			status.advertisingPartners.join("\n") !== last.advertisingPartners.join("\n") ||
+			status.advertisingOptOut !== last.advertisingOptOut ||
 			status.visit !== last.visit
 		) {
 			this._lastConsentStatus = status;
@@ -1370,6 +1375,7 @@ class PostHogBrowserClient implements PostHog {
 		this._signalRule = remote?.signal ?? rule ?? "count";
 		if (remote) {
 			this._adPartners = remote.partners;
+			this._adOptOut = remote.adOptOut;
 			this._visitKept = remote.visit;
 			this._countMode = remote.count;
 		}

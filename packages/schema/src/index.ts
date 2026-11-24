@@ -148,6 +148,7 @@ export {
 export type { Product } from "./products.ts";
 export { ALL_PRODUCTS, offers, parkedOf, PRODUCTS, ProductsError, productsOf } from "./products.ts";
 export {
+	AD_OPT_OUT_COUNTRIES,
 	AD_PARTNERS,
 	type AdPartnerFunction,
 	adPartnersOf,

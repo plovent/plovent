@@ -492,12 +492,7 @@ export class FlagsRemote {
 				if (sealed) forgetVisit(client.projectToken);
 			}
 			// What the visit keeps now, kept while the visitor still may have it kept.
-			if (
-				!errorsLoading &&
-				keepsVisit &&
-				client.keepsVisit &&
-				isRecordObject(json.visit)
-			) {
+			if (!errorsLoading && keepsVisit && client.keepsVisit && isRecordObject(json.visit)) {
 				keepVisit(client.projectToken, json.visit as Record<string, unknown>);
 			}
 			host.fromRemote(!errorsLoading);

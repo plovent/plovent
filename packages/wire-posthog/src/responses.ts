@@ -470,8 +470,9 @@ export interface RemoteConfigOptions {
 	 * site's own server decides for any country (API.md §5.46). And whether
 	 * the project sends conversions to ad platforms (`advertising`), and
 	 * which, by the names a visitor knows them by (`advertising_partners`):
-	 * where it does, Plovent's consent banner asks about advertising too.
-	 * And whether a running experiment keeps this visitor's visit before they
+	 * where it does, Plovent's consent banner asks about advertising too,
+	 * ticked where it is an opt-out in the visitor's country
+	 * (`advertising_opt_out`, Switzerland). And whether a running experiment keeps this visitor's visit before they
 	 * answer (`visit`, `visits`), which the banner's question says. And how
 	 * the visitor is counted before they answer (`count`): by the count
 	 * cookie, which their client then keeps; by the daily hash; page by
@@ -491,6 +492,7 @@ export interface RemoteConfigOptions {
 		count?: "hash" | "cookie" | "pages" | "none";
 		advertising?: boolean;
 		advertising_partners?: string[];
+		advertising_opt_out?: boolean;
 	};
 }
 

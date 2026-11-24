@@ -68,6 +68,7 @@ import {
 	type TenantResolver,
 } from "@plovent/ingest";
 import {
+	AD_OPT_OUT_COUNTRIES,
 	adPartnersOf,
 	ARM_SEPARATOR,
 	type IngestionWarning,
@@ -1982,7 +1983,8 @@ function shortArms(
  * the visitor's country, and nothing else of them, so that an answer is the
  * same for everyone in a country. And whether the project sends conversions
  * to ad platforms, and which, for the consent banner's question about
- * advertising: the same for everyone.
+ * advertising: the same for everyone; and whether, in the visitor's
+ * country, that question is an opt-out, asked ticked (Switzerland).
  */
 function configFor(
 	tenant: {
@@ -2043,6 +2045,12 @@ function configFor(
 				keepsVisit(country, published.consentVisitCountries, published.consentStrictCountries),
 			advertising: published.adPartners.length > 0,
 			advertising_partners: published.adPartners,
+			// Where advertising is an opt-out (Switzerland, `AD_OPT_OUT_COUNTRIES`): the banner asks it
+			// ticked, the visitor free to untick it, and the conversions destinations send unless they do.
+			advertising_opt_out:
+				published.adPartners.length > 0 &&
+				country !== null &&
+				AD_OPT_OUT_COUNTRIES.includes(country),
 		},
 	};
 }

@@ -12665,6 +12665,16 @@ carries, beside PostHog's fields, which have no `consent`:
   `consentOf` reads it (`advertising`), and a form it records (§5.65) says
   it as the browser library would. An older client ignores both fields,
   and a deployment from before says neither: no question.
+  **Switzerland [changed 2026-11-24]**: where advertising is an opt-out
+  (`AD_OPT_OUT_COUNTRIES` in `@plovent/schema`: Switzerland, whose TCA
+  Art. 45c(b) asks only that the visitor be told and may refuse, which the
+  2026-11-24 legal research found no other country asking consent allows
+  for ad measurement), `consent.advertising_opt_out` is true where
+  `advertising` is, and the banner asks the same question ticked until the
+  visitor answers (`getConsent().advertisingOptOut`): Accept as it stands
+  is a yes to both, unticking it a no to advertising, which events then
+  say (`ad_consent: false`); an answer given shows as given when reopened.
+  `false` everywhere else.
 
 **The local flags feed, `GET /v0/flags/local?token=<project token>`.** What a
 site's own server keeps, per isolate, to decide its pages' flags itself, as
@@ -13670,8 +13680,11 @@ project actually do:
   phone and name, and for Meta, Microsoft and OpenAI the connection's
   address and browser); that where consent is asked, the question is asked
   apart, unticked, and nothing is sent to any of them before a yes to it,
-  a no sending nothing; and elsewhere sent unless the visitor says no in
-  the site's privacy choices. The cookie section then lists a third
+  a no sending nothing; that in Switzerland, where the visitor is asked
+  there, it is asked ticked and sent once they accept cookies unless they
+  untick it or say no (`facts.advertising_opt_out_countries`) [2026-11-24];
+  and elsewhere sent unless the visitor says no in the site's privacy
+  choices. The cookie section then lists a third
   cookie, the answer's, `__ph_opt_in_out_<token>_ads`. It describes
   Plovent's own banner: a destination set to `covered_by_prompt`, for a
   site asking with another consent tool, is not read.
@@ -16627,11 +16640,18 @@ data, decided:
   which the browser library writes on every event once it is answered
   (asked where the project has a conversions destination, §5.46); a site's
   own consent tool's yes to advertising (`setAdvertisingConsent(true)`, or
-  `register({ad_consent: true})`); or a server's for its customer; and
+  `register({ad_consent: true})`); or a server's for its customer;
   where the visitor's country (`$geoip_country_code`, else their person's)
-  asks no consent before counting.
-- **Held, nothing sent to any platform** where it does: the EU, the EEA, the UK and Switzerland
-  (`@plovent/cookieless`'s list, `AD_CONSENT_COUNTRIES` held to it by a
+  asks no consent before counting; and in Switzerland, where nothing says
+  the visitor refused [changed 2026-11-24]: its Telecommunications Act
+  (Art. 45c(b)) asks only that a visitor be told and may refuse, so
+  advertising is an opt-out there (`AD_OPT_OUT_COUNTRIES` in
+  `@plovent/schema`), which the banner asks ticked (§5.46,
+  `advertising_opt_out`) and unticked says (`ad_consent: false`, never
+  sent). A Swiss visitor counted cookieless, before a yes to measuring the
+  site, is still never sent.
+- **Held, nothing sent to any platform** where it does: the EU, the EEA and the UK
+  (`@plovent/cookieless`'s list, Switzerland aside as above, `AD_CONSENT_COUNTRIES` held to it by a
   test), and a country unknown, where nothing says the visitor's answer
   about advertising. A yes to measuring the site there is no yes to sharing
   with advertising platforms, unless the destination says the site's prompt

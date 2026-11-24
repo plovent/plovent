@@ -28,7 +28,11 @@
  *   yes to Plovent's prompt is no yes to advertising, so nothing is sent to
  *   any platform, unless the destination says the site's prompt covers
  *   sharing with advertising platforms (`ad_consent: "covered_by_prompt"`);
- *   elsewhere it is sent, ad user data granted. Until 2026-11-23 Google and
+ *   but in Switzerland (`AD_OPT_OUT_COUNTRIES`, `@plovent/schema`), where
+ *   the law asks only that the visitor may refuse (TCA Art. 45c(b)), it is
+ *   sent, ad user data granted, unless they refused (`ad_consent: false`,
+ *   the banner's box, which it shows ticked there, unticked), as it is
+ *   elsewhere [changed 2026-11-24]. Until 2026-11-23 Google and
  *   Microsoft were sent the conversion and its click id there, marked not
  *   consented to; no longer, as an ad click tied to a conversion measures
  *   the ad, which regulators there read as needing consent (the ICO names
@@ -55,6 +59,7 @@
  * cookie's. A masked value (`<masked>`) is none.
  */
 
+import { AD_OPT_OUT_COUNTRIES } from "@plovent/schema";
 import type { InvocationGlobals } from "../types.ts";
 
 /** The library the conversions endpoint stores its events with (`@plovent/api`'s `CONVERSIONS_LIB`). */
@@ -224,8 +229,9 @@ function countryCode(value: unknown): string | null {
  * with what of them (see the top of this file): never where it was counted
  * cookieless or says `ad_consent: false`, nor where consent is asked and
  * nothing says a yes to advertising; ad user data granted where it says
- * `ad_consent: true`, where the visitor is in no country that asks consent,
- * or where the destination says the site's prompt covers advertising.
+ * `ad_consent: true`, where the visitor is in no country that asks consent
+ * or in one where advertising is an opt-out (`AD_OPT_OUT_COUNTRIES`), or
+ * where the destination says the site's prompt covers advertising.
  */
 export function consentOf(
 	globals: Pick<InvocationGlobals, "event" | "person">,
@@ -252,6 +258,9 @@ export function consentOf(
 		countryCode(person.$geoip_country_code) ??
 		countryCode(person.$initial_geoip_country_code);
 	if (country !== null && !AD_CONSENT_COUNTRIES.includes(country))
+		return { send: true, adUserData: "granted" };
+	// An opt-out country: sent unless the visitor refused, which the event would have said above.
+	if (country !== null && AD_OPT_OUT_COUNTRIES.includes(country))
 		return { send: true, adUserData: "granted" };
 	if (mode === "covered_by_prompt") return { send: true, adUserData: "granted" };
 	return {

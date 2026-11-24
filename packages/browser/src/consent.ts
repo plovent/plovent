@@ -104,6 +104,14 @@ export interface ConsentStatus {
 	 */
 	readonly advertisingPartners: readonly string[];
 	/**
+	 * Whether, in the visitor's country, advertising is an opt-out (remote
+	 * config's `consent.advertising_opt_out`: Switzerland, where the law asks
+	 * only that the visitor may refuse): the banner then shows the question
+	 * ticked, and an untouched answer is a yes. False until the deployment
+	 * says, and elsewhere.
+	 */
+	readonly advertisingOptOut: boolean;
+	/**
 	 * Whether a running experiment keeps this visitor's variants for their
 	 * visit before they answer, in a session cookie holding nothing else
 	 * (remote config's `consent.visit`, API.md §5.46, `visits`): what the
@@ -346,6 +354,7 @@ export function remoteConsentOf(config: unknown):
 			country: string | null;
 			signal: "count" | "refuse";
 			partners: string[];
+			adOptOut: boolean;
 			visit: boolean;
 			count: "hash" | "cookie" | "pages" | "none" | undefined;
 	  }
@@ -357,12 +366,22 @@ export function remoteConsentOf(config: unknown):
 	if (typeof consent !== "object" || consent === null) {
 		return undefined;
 	}
-	const { required, country, rule, advertising, advertising_partners, visit, count } = consent as {
+	const {
+		required,
+		country,
+		rule,
+		advertising,
+		advertising_partners,
+		advertising_opt_out,
+		visit,
+		count,
+	} = consent as {
 		required?: unknown;
 		country?: unknown;
 		rule?: { signal?: unknown } | null;
 		advertising?: unknown;
 		advertising_partners?: unknown;
+		advertising_opt_out?: unknown;
 		visit?: unknown;
 		count?: unknown;
 	};
@@ -383,6 +402,7 @@ export function remoteConsentOf(config: unknown):
 						)
 						.slice(0, 8)
 				: [],
+		adOptOut: advertising === true && advertising_opt_out === true,
 		visit: visit === true,
 		count:
 			count === "hash" || count === "cookie" || count === "pages" || count === "none"

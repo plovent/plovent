@@ -6973,7 +6973,7 @@ export const PrivacyNotice = v.pipe(
 		facts: v.pipe(
 			v.record(v.string(), v.unknown()),
 			v.description(
-				"What the sections are written from: `collected`, `consent`, `cookie` (the identity cookie), `consent_cookie` (the answer's), `visit_cookie` (the session cookie a test keeps a visit's version in before an answer, where the project keeps visits, with its countries; null where none), `count_cookie` (the session cookie a visit is counted by before an answer in place of the daily hash, with its countries; null where none), `cookieless`, `retention`, `processor`, `destinations`, `advertising_partners` (the ad platforms named as recipients), `controller` (who runs the site and how to reach them, each null where unsaid) and `missing`, the settings the notice lacks: `privacy_controller` and `privacy_contact`",
+				"What the sections are written from: `collected`, `consent`, `cookie` (the identity cookie), `consent_cookie` (the answer's), `visit_cookie` (the session cookie a test keeps a visit's version in before an answer, where the project keeps visits, with its countries; null where none), `count_cookie` (the session cookie a visit is counted by before an answer in place of the daily hash, with its countries; null where none), `cookieless`, `retention`, `processor`, `destinations`, `advertising_partners` (the ad platforms named as recipients), `advertising_opt_out_countries` (where the question about advertising is asked ticked and sent unless refused: Switzerland, where the visitor is asked and the site has a partner), `controller` (who runs the site and how to reach them, each null where unsaid) and `missing`, the settings the notice lacks: `privacy_controller` and `privacy_contact`",
 			),
 		),
 	}),

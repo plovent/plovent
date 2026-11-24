@@ -68,6 +68,7 @@ interface Deployment {
 				rule?: Record<string, unknown>;
 				advertising?: boolean;
 				advertising_partners?: unknown;
+				advertising_opt_out?: boolean;
 		  }
 		| undefined;
 	/** Answer remote config only when this resolves. */
@@ -160,6 +161,7 @@ describe("consent handling", () => {
 				ask: true,
 				advertising: "pending",
 				advertisingPartners: [],
+				advertisingOptOut: false,
 				visit: false,
 			});
 			posthog.capture("read_article");
@@ -759,6 +761,26 @@ describe("consent handling", () => {
 			expect(
 				remoteConsentOf({ consent: { ...ADS, advertising_partners: "Meta" } })?.partners,
 			).toEqual([]);
+		});
+
+		it("reads where advertising is an opt-out, and only where the project has partners to ask about", async () => {
+			expect(remoteConsentOf({ consent: { ...ADS, advertising_opt_out: true } })?.adOptOut).toBe(
+				true,
+			);
+			expect(remoteConsentOf({ consent: { ...ADS } })?.adOptOut).toBe(false);
+			expect(
+				remoteConsentOf({ consent: { ...ADS, advertising: false, advertising_opt_out: true } })
+					?.adOptOut,
+			).toBe(false);
+			const { posthog } = await setup(
+				{ consent: "auto" },
+				{ consent: { ...ADS, advertising_opt_out: true } },
+			);
+			await settled(posthog);
+			expect(posthog.getConsent()).toMatchObject({
+				advertising: "pending",
+				advertisingOptOut: true,
+			});
 		});
 
 		it("forgets the answer about advertising with the answer", async () => {

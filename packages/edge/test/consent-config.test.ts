@@ -72,6 +72,7 @@ function withoutRule(consent: unknown): unknown {
 		rule: _rule,
 		advertising: _advertising,
 		advertising_partners: _partners,
+		advertising_opt_out: _optOut,
 		visit: _visit,
 		count: _count,
 		...rest
@@ -157,19 +158,26 @@ describe("remote config's consent", () => {
 		expect(rule.signal).toBe("refuse");
 	});
 
-	it("says whether the project sends conversions to ad platforms, and which, for the banner's question about advertising", async () => {
+	it("says whether the project sends conversions to ad platforms, and which, for the banner's question about advertising, and where that is an opt-out", async () => {
 		const advertisingOf = async (response: Response) => {
-			const { advertising, advertising_partners } = (
+			const { advertising, advertising_partners, advertising_opt_out } = (
 				(await response.json()) as {
-					consent: { advertising: unknown; advertising_partners: unknown };
+					consent: {
+						advertising: unknown;
+						advertising_partners: unknown;
+						advertising_opt_out: unknown;
+					};
 				}
 			).consent;
-			return { advertising, advertising_partners };
+			return { advertising, advertising_partners, advertising_opt_out };
 		};
-		expect(await advertisingOf(await (await edgeWith())(CONFIG, { country: "DE" }))).toEqual({
-			advertising: false,
-			advertising_partners: [],
-		});
+		for (const country of ["DE", "CH"]) {
+			expect(await advertisingOf(await (await edgeWith())(CONFIG, { country }))).toEqual({
+				advertising: false,
+				advertising_partners: [],
+				advertising_opt_out: false,
+			});
+		}
 		const ads = await edgeWith({}, [
 			{ template_id: "template-meta-conversions", enabled: true },
 			{ template_id: "template-google-conversions", enabled: true },
@@ -178,12 +186,19 @@ describe("remote config's consent", () => {
 			{ template_id: "template-webhook", enabled: true },
 		]);
 		// The same everywhere: a visitor not asked is not asked about advertising either.
-		for (const country of ["DE", "US"]) {
+		for (const country of ["DE", "US", "GB"]) {
 			expect(await advertisingOf(await ads(CONFIG, { country }))).toEqual({
 				advertising: true,
 				advertising_partners: ["Google Ads", "Meta"],
+				advertising_opt_out: false,
 			});
 		}
+		// Switzerland, where advertising is an opt-out: asked ticked.
+		expect(await advertisingOf(await ads(CONFIG, { country: "CH" }))).toEqual({
+			advertising: true,
+			advertising_partners: ["Google Ads", "Meta"],
+			advertising_opt_out: true,
+		});
 	});
 
 	it("asks in the EU, the EEA, the UK and Switzerland by default, and not elsewhere", async () => {
