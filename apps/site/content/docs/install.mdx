@@ -43,6 +43,36 @@ export const startInstance = createStart(() => ({
 }));
 ```
 
+And your Worker's entry, wrapped in `ploventFetch`, which answers what comes before Start's router: each page's Markdown at `<path>.md`, `llms.txt`, and [tools for agents](/docs/site-tools) where you turn them on. Start's router serves none of the files the build writes beside your pages, so the entry hands `llms.txt` and the sitemap to the static assets:
+
+```ts title="src/server.ts"
+import { ploventFetch } from "@plovent/vite/tanstack-start";
+import handler from "@tanstack/react-start/server-entry";
+
+interface Env {
+	ASSETS: { fetch(request: Request): Promise<Response> };
+}
+
+const BUILT_FILES = new Set(["/llms.txt", "/sitemap.xml"]);
+
+export default {
+	fetch: ploventFetch((request: Request, env: Env) =>
+		BUILT_FILES.has(new URL(request.url).pathname)
+			? env.ASSETS.fetch(request)
+			: handler.fetch(request),
+	),
+};
+```
+
+```jsonc title="wrangler.jsonc"
+{
+	"main": "./src/server.ts",
+	"assets": { "binding": "ASSETS", "run_worker_first": ["/llms.txt"] },
+}
+```
+
+The build writes `llms.txt` from your sitemap. TanStack Start writes one from its `pages` when you give it your site's address, `tanstackStart({ sitemap: { host: "https://example.com" }, pages: [...] })`. List each page there; one rendered on each request takes `prerender: { enabled: false }`, so the build doesn't prerender it.
+
 And the deployment, in `.env`:
 
 ```sh title=".env"

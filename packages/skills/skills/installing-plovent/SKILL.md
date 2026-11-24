@@ -52,6 +52,7 @@ tests build both on every change, and check what each build carries of it.
 - [references/examples/tanstack-start/](references/examples/tanstack-start/vite.config.ts):
   [vite.config.ts](references/examples/tanstack-start/vite.config.ts),
   the middleware in [src/start.ts](references/examples/tanstack-start/src/start.ts),
+  the Worker's entry in [src/server.ts](references/examples/tanstack-start/src/server.ts),
   the event, flag, experiment and errors in
   [src/plovent.ts](references/examples/tanstack-start/src/plovent.ts) and
   [src/routes/index.tsx](references/examples/tanstack-start/src/routes/index.tsx).
@@ -195,6 +196,18 @@ export const startInstance = createStart(() => ({
 ```
 
 Keep it first among `requestMiddleware`, so it is around everything else.
+
+And the Worker's entry, [src/server.ts](references/examples/tanstack-start/src/server.ts):
+Start's handler wrapped in `ploventFetch`, for each page's Markdown at
+`<path>.md`, `llms.txt` counted, and the tools for agents at `/_p/mcp` where
+`siteTools` turns them on. Start's router serves no file the build writes,
+and those tools read `llms.txt`, else the sitemap, through the Worker's own
+handler, so the entry hands both to the static assets; `wrangler.jsonc`
+names it as `main`, with `"assets": { "binding": "ASSETS",
+"run_worker_first": ["/llms.txt"] }`. The build writes `llms.txt` from the
+sitemap TanStack Start writes once given `sitemap: { host }` and each page
+in `pages` (one rendered on each request with `prerender: { enabled: false
+}`), as the example's `vite.config.ts` does.
 
 ## 3. Astro
 

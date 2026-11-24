@@ -310,20 +310,48 @@ with the page's Markdown, made from the page's own HTML (`@plovent/worker`,
 `markdown: { contentSignal }` for the `Content-Signal` it carries,
 `search=yes, ai-input=yes, ai-train=no` unless said). For `<path>.md` too,
 and `llms.txt` counted, wrap the server entry's fetch handler, which runs
-before Start's router:
+before Start's router. Start's router serves none of the files the build
+writes beside the pages, and the site's tools for agents read `llms.txt`,
+else the sitemap, through this handler (`list_pages`), so it hands those to
+the static assets:
 
 ```ts
 // src/server.ts
 import handler from "@tanstack/react-start/server-entry";
 import { ploventFetch } from "@plovent/vite/tanstack-start";
 
-export default { fetch: ploventFetch((request) => handler.fetch(request)) };
+interface Env {
+	ASSETS: { fetch(request: Request): Promise<Response> };
+}
+
+const BUILT_FILES = new Set(["/llms.txt", "/sitemap.xml"]);
+
+export default {
+	fetch: ploventFetch((request: Request, env: Env) =>
+		BUILT_FILES.has(new URL(request.url).pathname)
+			? env.ASSETS.fetch(request)
+			: handler.fetch(request),
+	),
+};
+```
+
+with the entry, the assets' binding, and `llms.txt` run through the Worker
+(else it is served before the Worker runs, uncounted) in `wrangler.jsonc`:
+
+```jsonc
+{
+	"main": "./src/server.ts",
+	"assets": { "binding": "ASSETS", "run_worker_first": ["/llms.txt"] }
+}
 ```
 
 The build writes `llms.txt` into the static output from its sitemap
 (TanStack Start's `sitemap`, `sitemap.xml` or a sitemap index), never over
 one of the site's own (`llmsTxt: false` to leave it out, `llmsTxt: { name,
-description }` for its heading). It is cheap, and read by coding agents and
+description }` for its heading). TanStack Start writes `sitemap.xml` from
+its `pages` once given the site's address, `tanstackStart({ sitemap: { host
+}, pages })`; a page rendered on each request is listed with `prerender: {
+enabled: false }`, else a build that prerenders any page prerenders it too. It is cheap, and read by coding agents and
 SEO tools; it is no answer-engine optimization: Ahrefs found 97% of valid
 `llms.txt` files never requested.
 

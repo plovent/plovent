@@ -1,9 +1,12 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "plovent-example-tanstack-start",
-  "main": "@tanstack/react-start/server-entry",
+  "main": "./src/server.ts",
   "compatibility_date": "2026-08-15",
   "compatibility_flags": ["nodejs_compat"],
+  // The build's files src/server.ts serves through the Worker; `/llms.txt` runs it first, so it is
+  // counted, and names the site's MCP endpoint where `siteTools` is on.
+  "assets": { "binding": "ASSETS", "run_worker_first": ["/llms.txt"] },
   // Where Plovent's middleware puts the visitor's random ids, for Workers Issues.
   "observability": {
     "traces": { "enabled": true },
