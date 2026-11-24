@@ -13581,9 +13581,7 @@ project actually do:
   its ad click, and where the site has them the hashed email address,
   phone and name, and for Meta, Microsoft and OpenAI the connection's
   address and browser); that where consent is asked, the question is asked
-  apart, unticked, and nothing that names the visitor is sent before a yes
-  to it (Google Ads and Microsoft Advertising told of the click alone,
-  marked as not consented to, before an answer; Meta and OpenAI nothing),
+  apart, unticked, and nothing is sent to any of them before a yes to it,
   a no sending nothing; and elsewhere sent unless the visitor says no in
   the site's privacy choices. The cookie section then lists a third
   cookie, the answer's, `__ph_opt_in_out_<token>_ads`. It describes
@@ -16536,7 +16534,7 @@ data, decided:
   `register({ad_consent: true})`); or a server's for its customer; and
   where the visitor's country (`$geoip_country_code`, else their person's)
   asks no consent before counting.
-- **Denied** where it does: the EU, the EEA, the UK and Switzerland
+- **Held, nothing sent to any platform** where it does: the EU, the EEA, the UK and Switzerland
   (`@plovent/cookieless`'s list, `AD_CONSENT_COUNTRIES` held to it by a
   test), and a country unknown, where nothing says the visitor's answer
   about advertising. A yes to measuring the site there is no yes to sharing
@@ -16545,12 +16543,14 @@ data, decided:
   site with another consent tool; `prompt_countries` unless set). The project's
   own `consent_required` is not read here: the list is the law's map, and a
   project that asks nowhere is still in it.
-- **Denied, nothing that names the visitor is sent**: no email or its hash,
-  phone, name, address, IP, user agent or external id. Google is sent the
-  event with its click id and `consent: {adUserData: CONSENT_DENIED,
-  adPersonalization: CONSENT_DENIED}`; Microsoft with its click id and
-  `adStorageConsent: "D"`; Meta and OpenAI, which have no consent field, are
-  sent nothing (counted `filtered`, its reason logged).
+- **Held, nothing is sent** [changed 2026-11-23]: no platform is told of
+  the conversion, its click id included, counted `filtered` with its reason
+  logged. Until then Google was sent the event with its click id and
+  `consent: {adUserData: CONSENT_DENIED}`, and Microsoft with
+  `adStorageConsent: "D"`; an ad click tied to a conversion measures the
+  ad, which regulators where consent is asked read as needing it (the
+  ICO's guidance names it), so they now wait for the yes as Meta and
+  OpenAI did.
 - **Granted**, every platform's consent field is sent as such, never left
   to its default: Google's `adUserData` granted and `adPersonalization` as
   the destination says, denied unless it says granted; Microsoft's

@@ -25,14 +25,14 @@
  * - Otherwise, by the visitor's country (`$geoip_country_code`, else their
  *   person's): where consent is asked before counting (the EU, the EEA, the
  *   UK and Switzerland, `AD_CONSENT_COUNTRIES`, and an unknown country), a
- *   yes to Plovent's prompt is no yes to advertising, so ad user data is
- *   denied, unless the destination says the site's prompt covers sharing
- *   with advertising platforms (`ad_consent: "covered_by_prompt"`); and
- *   granted elsewhere. Denied, nothing that names the person is sent
- *   (email, phone, name, address, IP, user agent, an external id): Google
- *   and Microsoft are sent the event with their consent fields saying so,
- *   its click id alone; Meta and OpenAI, which have no consent field, are
- *   sent nothing.
+ *   yes to Plovent's prompt is no yes to advertising, so nothing is sent to
+ *   any platform, unless the destination says the site's prompt covers
+ *   sharing with advertising platforms (`ad_consent: "covered_by_prompt"`);
+ *   elsewhere it is sent, ad user data granted. Until 2026-11-23 Google and
+ *   Microsoft were sent the conversion and its click id there, marked not
+ *   consented to; no longer, as an ad click tied to a conversion measures
+ *   the ad, which regulators there read as needing consent (the ICO names
+ *   it; the owner's call).
  * - Where a platform has a consent field it is sent on every event, as
  *   the visitor's state is (`google.ts`, `microsoft.ts`): never a default.
  *
@@ -222,10 +222,10 @@ function countryCode(value: unknown): string | null {
 /**
  * Whether the visitor's consent lets this event go to an ad platform, and
  * with what of them (see the top of this file): never where it was counted
- * cookieless or says `ad_consent: false`; ad user data granted where it says
+ * cookieless or says `ad_consent: false`, nor where consent is asked and
+ * nothing says a yes to advertising; ad user data granted where it says
  * `ad_consent: true`, where the visitor is in no country that asks consent,
- * or where the destination says the site's prompt covers advertising; else
- * denied.
+ * or where the destination says the site's prompt covers advertising.
  */
 export function consentOf(
 	globals: Pick<InvocationGlobals, "event" | "person">,
@@ -255,8 +255,7 @@ export function consentOf(
 		return { send: true, adUserData: "granted" };
 	if (mode === "covered_by_prompt") return { send: true, adUserData: "granted" };
 	return {
-		send: true,
-		adUserData: "denied",
+		send: false,
 		reason: `the visitor is ${country === null ? "in an unknown country" : `in ${country}`}, where consent is asked, and nothing says their yes covers advertising (\`ad_consent: true\`, or the destination's \`ad_consent: "covered_by_prompt"\`)`,
 	};
 }

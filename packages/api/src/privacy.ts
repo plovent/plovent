@@ -235,21 +235,11 @@ function inWords(things: readonly string[]): string {
 }
 
 /**
- * The ad platforms with a consent field, which are sent a conversion before
- * a yes to advertising where consent is asked, its click id alone, marked
- * as not consented to (`consentOf` in `@plovent/destinations`).
- */
-const CLICK_ONLY_BEFORE_YES = new Set([
-	"template-google-conversions",
-	"template-microsoft-conversions",
-]);
-
-/**
  * What each ad platform is sent of a conversion, by its template, as its
  * sender builds it (`@plovent/destinations`' conversions): what names the
  * visitor goes only with their yes to advertising, or where they need not
- * be asked; without it, Google Ads and Microsoft Advertising are told of the
- * conversion and its ad click alone, and Meta and OpenAI nothing.
+ * be asked; where they are asked, nothing at all goes before that yes
+ * (`consentOf` in `@plovent/destinations`).
  */
 const AD_PARTNER_SENT: Readonly<Record<string, { always: string; named: string }>> = {
 	"template-google-conversions": {
@@ -531,10 +521,6 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 		],
 	};
 
-	// Told of a conversion before a yes to advertising, where consent is asked: its ad click alone.
-	const clickOnly = partners
-		.filter((template) => CLICK_ONLY_BEFORE_YES.has(template))
-		.map((template) => AD_PARTNERS[template] as string);
 	const advertising: PrivacySection | null =
 		partners.length === 0
 			? null
@@ -555,10 +541,7 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 						requiredIn === "nowhere"
 							? "You can say no to it in the site's privacy choices, apart from analytics: from then on, nothing of yours is sent to them."
 							: [
-									"Where you are asked for consent, you are asked about this apart, unticked until you tick it, and nothing that names you is sent to them before your yes to it.",
-									clickOnly.length > 0
-										? `Before you answer it, ${inWords(clickOnly)} ${clickOnly.length > 1 ? "are" : "is"} told only that an ad click led to a conversion, marked as not consented to${clickOnly.length < partners.length ? ", and the others nothing" : ""}.`
-										: null,
+									"Where you are asked for consent, you are asked about this apart, unticked until you tick it, and nothing is sent to them before your yes to it.",
 									"A no to it, or declining cookies, sends nothing of yours to them, and visits counted without cookies are never sent.",
 									requiredIn === "everywhere"
 										? null

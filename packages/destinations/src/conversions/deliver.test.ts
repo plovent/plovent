@@ -157,15 +157,20 @@ describe("consent, before anything is sent", () => {
 				},
 			),
 		];
-		await deliver(microsoftPlatform, MICROSOFT, visitors, { fetch, now });
+		const microsoft = await deliver(microsoftPlatform, MICROSOFT, visitors, { fetch, now });
+		// Where consent is asked and nothing says a yes to advertising, nothing goes, the click
+		// included, to a platform with a consent field too; the others with consent granted.
+		expect(microsoft.outcomes.map((one) => one.kind)).toEqual([
+			"skipped",
+			"skipped",
+			"sent",
+			"sent",
+			"skipped",
+		]);
 		const sent = eventsOf(calls[0] as Call);
-		expect(sent.map((one) => one.adStorageConsent)).toEqual(["D", "D", "G", "G", "D"]);
-		// Denied, nothing that names them goes: the click alone.
-		for (const at of [0, 1, 4]) {
-			expect(sent[at]?.userData).toEqual({ msclkid: expect.any(String) });
-		}
-		expect(sent[2]?.userData).toHaveProperty("em");
-		// Meta, with no consent field, is sent none of those denied, and says why.
+		expect(sent.map((one) => one.adStorageConsent)).toEqual(["G", "G"]);
+		expect(sent[0]?.userData).toHaveProperty("em");
+		// Meta, with no consent field, alike, and says why.
 		const meta = metaEndpoint();
 		const run = await deliver(metaPlatform, META, visitors, { fetch: meta.fetch, now });
 		expect(run.outcomes.map((one) => one.kind)).toEqual([
@@ -178,7 +183,6 @@ describe("consent, before anything is sent", () => {
 		expect(run.outcomes[0]).toMatchObject({
 			reason: expect.stringContaining("in DE, where consent is asked"),
 		});
-		expect(run.outcomes[0]).toMatchObject({ reason: expect.stringContaining("no consent field") });
 		// The site's prompt asks about advertising too, its destination says: a yes there is one.
 		const covered = await deliver(metaPlatform, META, visitors, {
 			fetch: meta.fetch,
@@ -194,7 +198,7 @@ describe("consent, before anything is sent", () => {
 		]);
 	});
 
-	it("tells Google ad user data and personalization denied where they are, never granted by default", async () => {
+	it("sends Google nothing where consent is asked before a yes to advertising, and consent granted where it is given", async () => {
 		const { json } = await serviceAccount();
 		forgetGoogleTokens();
 		const granted = googlePlatform.settings({
@@ -208,19 +212,25 @@ describe("consent, before anything is sent", () => {
 				? { status: 200, body: { access_token: "ya29", expires_in: 3600 } }
 				: { status: 200, body: { requestId: "r" } },
 		);
-		await deliver(
+		const held = await deliver(
 			googlePlatform,
 			granted,
 			[globalsOf({ properties: { $geoip_country_code: "IT", gclid: "G-it" } })],
 			{ fetch: fake.fetch, now },
 		);
+		expect(held.outcomes.map((one) => one.kind)).toEqual(["skipped"]);
+		expect(fake.calls.filter((call) => call.url !== GOOGLE_TOKEN_URL)).toEqual([]);
+		await deliver(
+			googlePlatform,
+			granted,
+			[globalsOf({ properties: { $geoip_country_code: "IT", gclid: "G-it", ad_consent: true } })],
+			{ fetch: fake.fetch, now },
+		);
 		const [event] = eventsOf(fake.calls.find((call) => call.url !== GOOGLE_TOKEN_URL) as Call);
 		expect(event?.consent).toEqual({
-			adUserData: "CONSENT_DENIED",
-			adPersonalization: "CONSENT_DENIED",
+			adUserData: "CONSENT_GRANTED",
+			adPersonalization: "CONSENT_GRANTED",
 		});
-		expect(event?.adIdentifiers).toEqual({ gclid: "G-it" });
-		expect(event).not.toHaveProperty("userData");
 	});
 
 	it("takes the answer Plovent's own banner asked for, the browser library's `ad_consent`, over the country and the destination's setting", () => {

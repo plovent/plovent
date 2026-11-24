@@ -564,11 +564,10 @@ describe("the advertising partners the site measures its ads with", () => {
 		expect(said).toContain("- **Meta**: ");
 		expect(said).toContain("hashed first");
 		expect(said).toContain(
-			"you are asked about this apart, unticked until you tick it, and nothing that names you is sent to them before your yes to it",
+			"you are asked about this apart, unticked until you tick it, and nothing is sent to them before your yes to it",
 		);
-		expect(said).toContain(
-			"Before you answer it, Google Ads and Microsoft Advertising are told only that an ad click led to a conversion, marked as not consented to, and the others nothing.",
-		);
+		// Nothing before a yes, Google and Microsoft too: no click alone, marked not consented to.
+		expect(said).not.toContain("Before you answer it");
 		expect(said).toContain("A no to it, or declining cookies, sends nothing of yours to them");
 		expect(said).toContain(
 			"Elsewhere, it is sent unless you say no to it in the site's privacy choices.",
@@ -583,15 +582,16 @@ describe("the advertising partners the site measures its ads with", () => {
 		expect(ids.indexOf("advertising")).toBe(ids.indexOf("processor") + 1);
 	});
 
-	it("says what a platform with no consent field waits for, and what a project asking everywhere or nowhere does", () => {
-		const meta = section(write({}, ["template-meta-conversions"]), "advertising");
-		expect(meta).not.toContain("Before you answer it");
-		expect(meta).toContain("nothing that names you is sent to them before your yes to it");
+	it("says every platform waits for the yes, and what a project asking everywhere or nowhere does", () => {
+		for (const template of ["template-meta-conversions", "template-google-conversions"]) {
+			const said = section(write({}, [template]), "advertising");
+			expect(said).toContain("nothing is sent to them before your yes to it");
+		}
 		const everywhere = section(
 			write({ consent_required: true }, ["template-google-conversions"]),
 			"advertising",
 		);
-		expect(everywhere).toContain("Before you answer it, Google Ads is told only that");
+		expect(everywhere).toContain("nothing is sent to them before your yes to it");
 		expect(everywhere).not.toContain("Elsewhere");
 		const nowhere = section(
 			write({ consent_required: false }, ["template-meta-conversions"]),
