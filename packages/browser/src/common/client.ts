@@ -261,6 +261,17 @@ export interface Client {
 	readonly cookielessCarry?: CookielessCarry | undefined;
 
 	/**
+	 * Whether this visitor's experiment variants may be kept for their visit
+	 * in its session cookie, where the deployment says the project keeps
+	 * visits (API.md §5.46, `visits`): Plovent's consent handling captures
+	 * them cookieless, as one who has not answered; never after a no, theirs
+	 * or their browser's privacy signal, nor where the site keeps nothing at
+	 * all (`cookielessMode: "always"`).
+	 * Plovent's addition.
+	 */
+	readonly keepsVisit?: boolean;
+
+	/**
 	 * Keeps the deployment's sealed visit, the carry no longer pending; or,
 	 * undefined, forgets a carry the deployment could not make. Plovent's addition.
 	 */

@@ -46,7 +46,7 @@ describe("an experiment's estimate", () => {
 			rollout_percentage: 1,
 			minimum_detectable_effect: 30,
 			max_duration_days: 28,
-			cookieless: "control",
+			cookieless: "visits",
 		});
 	});
 

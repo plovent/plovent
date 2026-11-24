@@ -1161,7 +1161,7 @@ describe("TestExperimentCRUD", () => {
 });
 
 describe("an experiment's treatment of cookieless visitors (§5.46)", () => {
-	it("is `control` unless set, changed at any time, and what `/flags` reads while it runs", async () => {
+	it("keeps visits unless set, changed at any time, and what `/flags` reads while it runs", async () => {
 		const p = project();
 		const made = await p.create({
 			name: "Cookieless",
@@ -1169,18 +1169,20 @@ describe("an experiment's treatment of cookieless visitors (§5.46)", () => {
 			end_date: null,
 			feature_flag_key: "cookieless-checkout",
 		});
-		expect(made.cookieless).toBe("control");
+		expect(made.cookieless).toBe("visits");
 		const listed = await p.flags.list();
 		const rule = await p.ruleOf("cookieless-checkout");
 		expect(listed.cookielessExperiments).toEqual({
-			[String(rule.experiment_id)]: { mode: "control", control: "control" },
+			[String(rule.experiment_id)]: { mode: "visits", control: "control" },
 		});
-		const changed = await p.patch(made.id, { cookieless: "visit_days" });
-		expect(changed.status, JSON.stringify(changed.body)).toBe(200);
-		expect((await p.get(made.id)).cookieless).toBe("visit_days");
-		expect((await p.flags.list()).cookielessExperiments).toEqual({
-			[String(rule.experiment_id)]: { mode: "visit_days", control: "control" },
-		});
+		for (const mode of ["visit_days", "control"] as const) {
+			const changed = await p.patch(made.id, { cookieless: mode });
+			expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+			expect((await p.get(made.id)).cookieless).toBe(mode);
+			expect((await p.flags.list()).cookielessExperiments).toEqual({
+				[String(rule.experiment_id)]: { mode, control: "control" },
+			});
+		}
 		const refused = await p.patch(made.id, { cookieless: "sometimes" });
 		expect(refused.status).toBe(400);
 	});

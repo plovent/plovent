@@ -275,6 +275,8 @@ class PostHogBrowserClient implements PostHog {
 	private _signalRule: "count" | "refuse" | undefined;
 	/** The ad platforms to ask about, as the deployment named them: none until it does. */
 	private _adPartners: readonly string[] = [];
+	/** Whether an experiment keeps this visit before an answer, as the deployment said (`consent.visit`). */
+	private _visitKept = false;
 	private _country: string | null | undefined;
 	private _mode: CaptureMode = "full";
 	private _syncingMode = false;
@@ -366,6 +368,7 @@ class PostHogBrowserClient implements PostHog {
 		});
 		this._signalRule = remoteConsentOf(options.remoteConfig)?.signal;
 		this._adPartners = remoteConsentOf(options.remoteConfig)?.partners ?? [];
+		this._visitKept = remoteConsentOf(options.remoteConfig)?.visit ?? false;
 		if (this._consentSetting === "required" || this._consentSetting === "none") {
 			this._required = this._consentSetting === "required";
 			this._requiredFrom = "setting";
@@ -1036,6 +1039,7 @@ class PostHogBrowserClient implements PostHog {
 			ask: !this._blocked && choice === "pending" && required === true,
 			advertising: choice === "denied" ? choice : (this._state.advertising ?? "pending"),
 			advertisingPartners: this._adPartners,
+			visit: this._visitKept,
 		});
 	}
 
@@ -1233,7 +1237,8 @@ class PostHogBrowserClient implements PostHog {
 			status.signal !== last.signal ||
 			status.ask !== last.ask ||
 			status.advertising !== last.advertising ||
-			status.advertisingPartners.join("\n") !== last.advertisingPartners.join("\n")
+			status.advertisingPartners.join("\n") !== last.advertisingPartners.join("\n") ||
+			status.visit !== last.visit
 		) {
 			this._lastConsentStatus = status;
 			this._consentStatusPublisher.publish(status);
@@ -1297,7 +1302,10 @@ class PostHogBrowserClient implements PostHog {
 		const remote = remoteConsentOf(config);
 		const rule = this._signalRule;
 		this._signalRule = remote?.signal ?? rule ?? "count";
-		if (remote) this._adPartners = remote.partners;
+		if (remote) {
+			this._adPartners = remote.partners;
+			this._visitKept = remote.visit;
+		}
 		if (this._consentSetting !== "auto") {
 			if (this._signal !== undefined && this._signalRule !== rule) this._syncMode();
 			else this._publishConsentStatus();
@@ -1724,8 +1732,9 @@ class PostHogBrowserClient implements PostHog {
 			get keepsVisit() {
 				if (host._consentSetting === undefined || host._cookielessMode === "always") return false;
 				if (host._mode !== "cookieless") return false;
-				// Their own no keeps nothing, whatever `cookielessMode: "on_reject"` counts after it.
-				return !(host._choiceOf() === "denied" && host._signal === undefined);
+				// Only before an answer: their own no keeps nothing, whatever `cookielessMode:
+				// "on_reject"` counts after it, nor does their browser's, which the banner says keeps nothing.
+				return host._choiceOf() === "pending";
 			},
 			setCookielessCarry: (token: string | undefined) => {
 				host._state.carried(token);

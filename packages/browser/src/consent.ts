@@ -103,6 +103,13 @@ export interface ConsentStatus {
 	 * advertising too. Empty until the deployment says, and where it has none.
 	 */
 	readonly advertisingPartners: readonly string[];
+	/**
+	 * Whether a running experiment keeps this visitor's variants for their
+	 * visit before they answer, in a session cookie holding nothing else
+	 * (remote config's `consent.visit`, API.md §5.46, `visits`): what the
+	 * banner's question then says. False until the deployment says.
+	 */
+	readonly visit: boolean;
 }
 
 /** What is added to the consent key to keep the answer about advertising beside the first: `__ph_opt_in_out_<token>_ads`. */
@@ -333,6 +340,7 @@ export function remoteConsentOf(config: unknown):
 			country: string | null;
 			signal: "count" | "refuse";
 			partners: string[];
+			visit: boolean;
 	  }
 	| undefined {
 	if (typeof config !== "object" || config === null) {
@@ -342,12 +350,13 @@ export function remoteConsentOf(config: unknown):
 	if (typeof consent !== "object" || consent === null) {
 		return undefined;
 	}
-	const { required, country, rule, advertising, advertising_partners } = consent as {
+	const { required, country, rule, advertising, advertising_partners, visit } = consent as {
 		required?: unknown;
 		country?: unknown;
 		rule?: { signal?: unknown } | null;
 		advertising?: unknown;
 		advertising_partners?: unknown;
+		visit?: unknown;
 	};
 	if (typeof required !== "boolean") {
 		return undefined;
@@ -366,6 +375,7 @@ export function remoteConsentOf(config: unknown):
 						)
 						.slice(0, 8)
 				: [],
+		visit: visit === true,
 	};
 }
 

@@ -220,7 +220,7 @@ export interface Answering {
 	 * How the saved experiment whose rule the question reads treats cookieless
 	 * visitors, its `cookieless`: what the question takes where it says none.
 	 */
-	experimentCookieless?: "control" | "visit_days";
+	experimentCookieless?: "control" | "visit_days" | "visits";
 	/**
 	 * The variants that saved experiment's guardrails cut, its `cut_variants`
 	 * (§5.45): what the question takes where it says none.

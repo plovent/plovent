@@ -205,7 +205,9 @@ export async function askExperimentHeatmap(
 		exposure: {
 			flag: scope.flag,
 			variant,
-			...(scope.cookieless === "visit_days" ? { cookieless: true } : {}),
+			...(scope.cookieless === "visit_days" || scope.cookieless === "visits"
+				? { cookieless: true }
+				: {}),
 		},
 		within: variantCtes(variantScope, given),
 	});

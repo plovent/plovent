@@ -550,9 +550,9 @@ const experimentFlag = stored(8, "checkout", {
  * `place.strict`, where set.
  */
 function experimentEdge(
-	mode: "control" | "visit_days" | "ended",
+	mode: "control" | "visit_days" | "visits" | "ended",
 	project = `carry-${++projects}`,
-	place: { country?: string; strict?: string[] } = {},
+	place: { country?: string; strict?: string[]; visit?: string[] } = {},
 ) {
 	const port: FlagsPort = {
 		definitions: async (now): Promise<Definitions> => ({
@@ -565,6 +565,7 @@ function experimentEdge(
 			groupTypes: {},
 			...(mode === "ended" ? {} : { cookielessExperiments: { "7": { mode, control: "control" } } }),
 			...(place.strict ? { consentStrictCountries: place.strict } : {}),
+			...(place.visit ? { consentVisitCountries: place.visit } : {}),
 			revision: 1,
 			read_at: now,
 		}),
@@ -605,6 +606,7 @@ interface V3 {
 		{ value: unknown; reason: { code: string }; metadata: { variant_key?: string } }
 	>;
 	cookielessCarry?: string;
+	visit?: Record<string, string>;
 }
 const v3 = async (response: Response): Promise<V3> => {
 	expect(response.status).toBe(200);
@@ -682,6 +684,82 @@ describe("cookieless visitors in a running experiment", () => {
 			await call(flagsV3({ cookieless_carry: true }, addresses[0] as string)),
 		);
 		expect(answer.cookielessCarry).toBeUndefined();
+	});
+});
+
+describe("cookieless visitors in an experiment that keeps visits", () => {
+	it("are drawn where the project keeps visits, answered what to keep, and shown it again", async () => {
+		const call = experimentEdge("visits", undefined, { country: "GB" });
+		const seen = new Set<string | undefined>();
+		for (const ip of addresses) {
+			const drawn = await v3(await call(flagsV3({ visit: {} }, ip)));
+			const shown = drawn.flags.checkout?.metadata.variant_key;
+			expect(drawn.flags.checkout?.reason.code).toBe("experiment_split");
+			expect(drawn.visit).toEqual({ "7": shown });
+			seen.add(shown);
+			// Kept: shown again, whatever the day's hash would split them to.
+			const again = await v3(await call(flagsV3({ visit: drawn.visit }, ip)));
+			expect(again.flags.checkout?.metadata.variant_key).toBe(shown);
+			expect(again.visit).toEqual(drawn.visit);
+		}
+		expect(seen).toEqual(new Set(["control", "test"]));
+	});
+
+	it("are held in its control, nothing kept, elsewhere, in a strict country, and without a client that keeps one", async () => {
+		for (const [place, body] of [
+			[{ country: "DE" }, { visit: {} }],
+			[{ country: "IT" }, { visit: { "7": "test" } }],
+			[{ country: "DE", visit: ["DE"] }, { visit: {} }],
+			[{}, { visit: {} }],
+			[{ country: "GB" }, {}],
+			[{ country: "GB", visit: [] }, { visit: {} }],
+		] as const) {
+			const call = experimentEdge("visits", undefined, {
+				...("country" in place ? { country: place.country } : {}),
+				...("visit" in place ? { visit: [...place.visit] } : {}),
+			});
+			const answer = await v3(await call(flagsV3(body, addresses[0] as string)));
+			expect(answer.flags.checkout).toMatchObject({
+				reason: { code: "cookieless_control" },
+				metadata: { variant_key: "control" },
+			});
+			expect(answer.visit).toBeUndefined();
+		}
+	});
+
+	it("is sealed with the visit at a yes, and shown to the person after it, wherever they ask from", async () => {
+		const project = `carry-visit-${++projects}`;
+		const call = experimentEdge("visits", project, { country: "FR" });
+		for (const [i, ip] of addresses.entries()) {
+			const kept = i % 2 === 0 ? "test" : "control";
+			const yes = await v3(
+				await call(
+					flagsV3({ distinct_id: `anon-v-${i}`, cookieless_carry: true, visit: { "7": kept } }, ip),
+				),
+			);
+			expect(yes.flags.checkout?.metadata.variant_key).toBe(kept);
+			expect(yes.visit).toBeUndefined();
+			const elsewhere = experimentEdge("visits", project, { country: "US" });
+			const after = await v3(
+				await elsewhere(
+					flagsV3({ distinct_id: `anon-v-${i}`, cookieless_carry: yes.cookielessCarry }, ip),
+				),
+			);
+			expect(after.flags.checkout?.metadata.variant_key).toBe(kept);
+		}
+	});
+
+	it("holds a visitor who said yes where no visit is kept, as `control` does", async () => {
+		const call = experimentEdge("visits", undefined, { country: "ES" });
+		const yes = await v3(
+			await call(
+				flagsV3(
+					{ distinct_id: "anon-es", cookieless_carry: true, visit: { "7": "test" } },
+					addresses[3] as string,
+				),
+			),
+		);
+		expect(yes.flags.checkout?.reason.code).toBe("cookieless_control");
 	});
 });
 

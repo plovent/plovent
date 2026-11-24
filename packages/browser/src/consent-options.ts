@@ -21,6 +21,12 @@ export interface ConsentText {
 	granted: string;
 	/** Said when the visitor reopens their choices after a no. */
 	denied: string;
+	/**
+	 * The question where an experiment keeps the visit's variants before an
+	 * answer (remote config's `consent.visit`, API.md §5.46): the one cookie
+	 * kept without a yes, said.
+	 */
+	visitMessage: string;
 	/** Said when the visitor's browser said no for them. */
 	signal: string;
 	/** The region's name, for screen readers. */
@@ -40,6 +46,8 @@ export const DEFAULT_TEXT: ConsentText = {
 	reject: "Reject",
 	privacy: "Privacy notice",
 	close: "Close",
+	visitMessage:
+		"May we use cookies to see how this site is used? Without them, we only count visits, and keep just which version of this site you see until you close your browser.",
 	granted: "You allowed cookies.",
 	denied: "You declined cookies.",
 	signal:

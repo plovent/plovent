@@ -40,7 +40,13 @@ import {
 import { mergePersonProperties } from "./person.ts";
 import { isRequestKey, type PageFacts, readPage, requestPropertiesFor } from "./request.ts";
 import type { Runtime } from "./runtime.ts";
-import type { EvaluationError, FlagDefinition, GroupProperties } from "./types.ts";
+import type {
+	EvaluationError,
+	FlagDefinition,
+	GroupProperties,
+	SubjectVisit,
+	VisitKept,
+} from "./types.ts";
 
 export interface FlagsAsk {
 	token: string | null;
@@ -76,6 +82,16 @@ export interface FlagsAsk {
 	hashKey?: string;
 	/** The experiments holding the carried person in their control, by id. */
 	held?: readonly number[];
+	/**
+	 * The body's `visit`, Plovent's (API.md §5.46, `visits`): what the
+	 * visitor's client keeps of their visit's experiments, by the id each
+	 * rule carries; sent, even empty, only by a client that may keep a visit,
+	 * one cookieless and not refused. Read as `visit` only where the
+	 * deployment, or the site's server, says the visit may be kept.
+	 */
+	visitKept?: VisitKept;
+	/** The visit kept for this request, as the deployment or the site's server decided it (`Subject.visit`). */
+	visit?: SubjectVisit;
 	/**
 	 * Asked by a bot, as the deployment read the request, never the body
 	 * (API.md §5.46): every experiment gives it its control.
@@ -150,9 +166,10 @@ export function readFlagsRequest(body: unknown): FlagsAsk {
 			? true
 			: typeof b.cookieless_carry === "string" &&
 				  b.cookieless_carry !== "" &&
-				  b.cookieless_carry.length <= 1000
+				  b.cookieless_carry.length <= 4000
 				? b.cookieless_carry
 				: undefined;
+	const visitKept = readVisitKept(b.visit);
 	return {
 		token: typeof token === "string" && token !== "" ? token : null,
 		distinctId: distinctId ?? "",
@@ -168,8 +185,31 @@ export function readFlagsRequest(body: unknown): FlagsAsk {
 		...(hashExtra === undefined ? {} : { cookielessHashExtra: hashExtra }),
 		...(Number.isFinite(sentAt) ? { sentAt } : {}),
 		...(carry === undefined ? {} : { cookielessCarry: carry }),
+		...(visitKept === undefined ? {} : { visitKept }),
 		...(page === undefined ? {} : { page }),
 	};
+}
+
+/** The most experiments a visit keeps: more are left out, and drawn again. */
+const MOST_KEPT = 64;
+
+/**
+ * What a client keeps of its visit's experiments (API.md §5.46, `visits`),
+ * as its `/flags` body's `visit` or the site's cookie sends it: each
+ * experiment's id, its rule's, and a variant key of at most 200 characters,
+ * `~h` or `~m`. Undefined for anything but an object; an entry that is not
+ * one is left out.
+ */
+export function readVisitKept(value: unknown): VisitKept | undefined {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+	const kept: Record<string, string> = {};
+	for (const [id, token] of Object.entries(value)) {
+		if (Object.keys(kept).length >= MOST_KEPT) break;
+		if (!/^[1-9]\d{0,14}$/u.test(id)) continue;
+		if (typeof token !== "string" || token === "" || token.length > 200) continue;
+		kept[id] = token;
+	}
+	return kept;
 }
 
 /** What answering needs from the deployment, for the project asked about. */
@@ -296,6 +336,7 @@ export async function answerFrom(
 			...(ask.hashKey === undefined ? {} : { hashKey: ask.hashKey }),
 			...(ask.held && ask.held.length > 0 ? { held: ask.held } : {}),
 			...(ask.bot ? { bot: true } : {}),
+			...(ask.visit ? { visit: ask.visit } : {}),
 			request,
 		},
 		{
@@ -328,7 +369,13 @@ export async function answerFrom(
 		const result = evaluation.flags.get(flag.key);
 		if (result) evaluation.flags.set(flag.key, { ...result, outcome: { reason: "error", error } });
 	}
-	return unread.length === 0 ? evaluation : { flags: evaluation.flags, errors: true };
+	return unread.length === 0
+		? evaluation
+		: {
+				flags: evaluation.flags,
+				errors: true,
+				...(evaluation.visit ? { visit: evaluation.visit } : {}),
+			};
 }
 
 /**

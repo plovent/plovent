@@ -44,7 +44,7 @@ export interface ExperimentEditDraft {
 	rollout: string | null;
 	effect: string;
 	maxDays: string;
-	cookieless: "control" | "visit_days";
+	cookieless: "control" | "visit_days" | "visits";
 	/** The shared metrics it links, at any stage. */
 	links: SharedLink[];
 	/** The holdout its rule names, by id, empty for none: null once launched, or on another service's flag. */
@@ -216,10 +216,7 @@ export function editOf(experiment: Experiment): ExperimentEditDraft {
 		effect: String(typeof effect === "number" ? effect : 30),
 		maxDays: String(experiment.max_duration_days ?? 28),
 		// The answer keeps it, which its schema's type leaves out.
-		cookieless:
-			(experiment as { cookieless?: string }).cookieless === "visit_days"
-				? "visit_days"
-				: "control",
+		cookieless: cookielessOf((experiment as { cookieless?: string }).cookieless),
 		links: linksIn(experiment),
 		holdout:
 			experiment.status === "draft" && !experiment.external
@@ -404,4 +401,9 @@ function sameAsKept(
 		return unchanged ? (byUuid.get(slot.uuid) ?? metric) : metric;
 	});
 	return JSON.stringify(after) === JSON.stringify(before) ? null : after;
+}
+
+/** How a saved experiment treats cookieless visitors; one kept before any said is `control`. */
+function cookielessOf(saved: string | undefined): "control" | "visit_days" | "visits" {
+	return saved === "visit_days" || saved === "visits" ? saved : "control";
 }

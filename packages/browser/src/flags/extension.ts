@@ -18,6 +18,7 @@
 import type { BrowserClient } from "../browser-client.ts";
 import type { Disposable, Extension, ExtensionToken } from "../common/index.ts";
 import { type FeatureFlagsConfig, FeatureFlagsCore } from "./feature-flags.ts";
+import { forgetVisit } from "./visit.ts";
 import type {
 	FeatureFlagResult,
 	FeatureFlagsReloadResult,
@@ -203,6 +204,11 @@ export const flags = (options: FlagsOptions = {}): FeatureFlags => {
 				let cookieless = value.cookieless === true;
 				subscriptions.push(
 					value.onConsentChange((change) => {
+						// A no forgets the visit's kept variants (API.md §5.46, `visits`): capture stopped, the
+						// visit no longer theirs to keep, or what the device kept forgotten.
+						if (change.forget || (!change.canCapture && value.keepsVisit !== true)) {
+							forgetVisit(value.projectToken);
+						}
 						const now = change.cookieless === true;
 						if (now === cookieless) return;
 						cookieless = now;

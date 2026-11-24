@@ -113,6 +113,7 @@ const CONSENT_DEFAULTS = {
 	consent_strict_countries: null,
 	consent_strict_counting: "pages",
 	consent_privacy_signal: "count",
+	consent_visit_countries: null,
 	privacy_controller: null,
 	privacy_contact: null,
 };
@@ -238,6 +239,23 @@ describe("the project's settings", () => {
 		// Another setting's change keeps it.
 		const kept = await call("PATCH", "/v0/project/settings", { consent_strict_counting: "none" });
 		expect(kept.body).toMatchObject({ consent_privacy_signal: "refuse" });
+	});
+
+	it("say where a cookieless visit's experiment variants are kept for it", async () => {
+		const { call } = await project([]);
+		const set = await call("PATCH", "/v0/project/settings", {
+			consent_visit_countries: ["GB", "IE", "GB"],
+		});
+		expect(set.status, JSON.stringify(set.body)).toBe(200);
+		expect(set.body).toMatchObject({ consent_visit_countries: ["GB", "IE"] });
+		const none = await call("PATCH", "/v0/project/settings", { consent_visit_countries: [] });
+		expect(none.body).toMatchObject({ consent_visit_countries: [] });
+		const reset = await call("PATCH", "/v0/project/settings", { consent_visit_countries: null });
+		expect(reset.body).toMatchObject({ consent_visit_countries: null });
+		const refused = await call("PATCH", "/v0/project/settings", {
+			consent_visit_countries: ["gb"],
+		});
+		expect(refused.status).toBe(400);
 	});
 
 	it("say where counting without cookies before a yes is contested, and how it is counted there", async () => {

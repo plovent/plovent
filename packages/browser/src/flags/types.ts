@@ -75,6 +75,11 @@ export interface FlagsResponse {
 	readonly minimalFlagCalledEvents?: boolean | undefined;
 	/** Plovent's: the cookieless visit carried over at a yes, sealed by the deployment (API.md §5.46). */
 	readonly cookielessCarry?: string | undefined;
+	/**
+	 * Plovent's: what the visit keeps of its experiments, for the visit cookie
+	 * (API.md §5.46, `visits`), by the id each rule carries.
+	 */
+	readonly visit?: Readonly<Record<string, string>> | undefined;
 }
 
 /** A flag as this client gives it back. */

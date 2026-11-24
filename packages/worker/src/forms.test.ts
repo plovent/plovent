@@ -219,6 +219,26 @@ describe("a form posted without script", () => {
 		expect(d.events()).toHaveLength(0);
 	});
 
+	it("says the visitor's answer about advertising, where they gave one, for the conversions destinations", async () => {
+		const sentWith = async (cookie?: string) => {
+			const d = deployment();
+			await handle(
+				post("/_p/f/contact", "name=Ada", {
+					"x-plovent-distinct-id": "visitor-1",
+					...(cookie ? { cookie } : {}),
+				}),
+				page,
+				options(d),
+			);
+			await settle();
+			const [sent] = (d.events()[0]?.body.batch ?? []) as Json[];
+			return (sent?.properties ?? {}) as Json;
+		};
+		expect(await sentWith(`__ph_opt_in_out_${TOKEN}_ads=1`)).toMatchObject({ ad_consent: true });
+		expect(await sentWith(`__ph_opt_in_out_${TOKEN}_ads=0`)).toMatchObject({ ad_consent: false });
+		expect(await sentWith()).not.toHaveProperty("ad_consent");
+	});
+
 	it("is counted cookieless where the visitor is not named", async () => {
 		const d = deployment();
 		await handle(post("/_p/f/contact", "name=Ada"), page, options(d));

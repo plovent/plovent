@@ -14,6 +14,7 @@ import {
 	CONSENT_COUNTRIES,
 	type CookielessMode,
 	STRICT_COUNTRIES,
+	VISIT_COUNTRIES,
 } from "@plovent/cookieless/portable";
 import { AD_PARTNERS, privacyContactKind, type RecordingRetention } from "@plovent/schema";
 import type { ProjectSettings } from "./settings.ts";
@@ -146,6 +147,18 @@ export interface PrivacyNotice {
 			domain: "the site and its subdomains";
 			set: "after consent where it is asked" | "on the first page view";
 		};
+		/**
+		 * The session cookie a test keeps a visit's version in before an answer
+		 * (§5.46, `visits`), where the project keeps visits; null where none.
+		 */
+		visit_cookie: {
+			name: string;
+			countries: string[];
+			holds: "each running test's id and the version shown, nothing else";
+			lasts: "the browser session";
+			domain: "the page's host";
+			set: "before an answer, while a test runs; deleted at a no";
+		} | null;
 		consent_cookie: {
 			name: string;
 			max_age_days: number;
@@ -296,6 +309,15 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 				: settings.consent_required_unknown_country;
 	const strictCountries = settings.consent_strict_countries ?? [...STRICT_COUNTRIES];
 	const strictCounting = settings.consent_strict_counting;
+	// Where a test keeps a visit's variant before a yes (§5.46, `visits`): never a strict country,
+	// and only where visits are counted without cookies and someone is asked.
+	const visitCookie = `plovent_visit_${input.project.token.replace(/\+/g, "PL").replace(/\//g, "SL").replace(/=/g, "EQ")}`;
+	const visitCountries =
+		mode === 0 || requiredIn === "nowhere"
+			? []
+			: (settings.consent_visit_countries ?? [...VISIT_COUNTRIES]).filter(
+					(code) => !strictCountries.includes(code),
+				);
 	const masking = settings.session_recording_masking_config;
 	const recordings = facts.recordings;
 	// The ad platforms the site measures its ads with.
@@ -382,7 +404,7 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 	const before =
 		mode === 0
 			? "Until you agree, nothing is collected. If you decline, nothing is collected either."
-			: `Until you agree, your visits are counted without cookies or anything else stored on your device, as the next section says. If you decline, nothing more is collected. ${signal}`;
+			: `Until you agree, your visits are counted without cookies or anything else stored on your device, as the next section says${visitCountries.length > 0 ? `, but for one cookie in ${listed(visitCountries)}, below` : ""}. If you decline, nothing more is collected. ${signal}`;
 	const consent: PrivacySection = {
 		id: "consent",
 		heading: "Consent",
@@ -420,6 +442,11 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 						]
 					: []),
 			].join("\n"),
+			...(visitCountries.length > 0
+				? [
+						`In ${listed(visitCountries)}, while the site tests versions of its pages, one more cookie is kept before you answer, as the law there allows for statistics on how a site is used: **\`${visitCookie}\`**, which holds only which test is running and which version of the page you were shown, so that it stays the same while you browse. It holds no id for you or your browser, is never shared with anyone, is read only to show you that version and count the test's results in total, and is deleted when you close your browser. Declining cookies, now or at any time from the site's privacy choices, deletes it, and nothing like it is kept after. Elsewhere, nothing is kept before you agree, and you are shown the site's usual version.`,
+					]
+				: []),
 		],
 	};
 
@@ -642,6 +669,17 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 				set:
 					requiredIn === "nowhere" ? "on the first page view" : "after consent where it is asked",
 			},
+			visit_cookie:
+				visitCountries.length > 0
+					? {
+							name: visitCookie,
+							countries: visitCountries,
+							holds: "each running test's id and the version shown, nothing else",
+							lasts: "the browser session",
+							domain: "the page's host",
+							set: "before an answer, while a test runs; deleted at a no",
+						}
+					: null,
 			consent_cookie: {
 				name: answerCookie,
 				max_age_days: 365,

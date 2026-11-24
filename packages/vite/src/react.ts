@@ -146,6 +146,7 @@ const ATTRIBUTES: Record<keyof ConsentText, string> = {
 	granted: "granted-message",
 	denied: "denied-message",
 	signal: "signal-message",
+	visitMessage: "visit-message",
 	label: "label",
 	advertising: "advertising-label",
 };

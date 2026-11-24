@@ -1197,6 +1197,11 @@ interface Published {
 	 * (`adPartnersOf`): where any is, the consent banner asks about advertising.
 	 */
 	adPartners: string[];
+	/** The project's `consent_visit_countries` and `consent_strict_countries`, as set; null for the defaults. */
+	consentVisitCountries: string[] | null;
+	consentStrictCountries: string[] | null;
+	/** Whether a running experiment keeps cookieless visits (`visits`, API.md §5.46). */
+	keepsVisits: boolean;
 }
 
 const NOTHING_PUBLISHED: Published = {
@@ -1213,6 +1218,9 @@ const NOTHING_PUBLISHED: Published = {
 	consentRequiredUnknownCountry: true,
 	consentPrivacySignal: "count",
 	adPartners: [],
+	consentVisitCountries: null,
+	consentStrictCountries: null,
+	keepsVisits: false,
 };
 
 async function publishedOf(
@@ -1244,6 +1252,11 @@ async function publishedOf(
 		consentRequiredUnknownCountry: definitions.consentRequiredUnknownCountry !== false,
 		consentPrivacySignal: definitions.consentPrivacySignal === "refuse" ? "refuse" : "count",
 		adPartners: adPartnersOf(definitions.destinations ?? []),
+		consentVisitCountries: definitions.consentVisitCountries ?? null,
+		consentStrictCountries: definitions.consentStrictCountries ?? null,
+		keepsVisits: Object.values(definitions.cookielessExperiments ?? {}).some(
+			(treatment) => treatment.mode === "visits",
+		),
 	};
 }
 
@@ -1878,7 +1891,13 @@ function configFor(
 				published.consentRequired,
 				published.consentRequiredUnknownCountry,
 				published.consentPrivacySignal,
+				published.consentVisitCountries,
 			),
+			// Whether a running experiment keeps this visitor's visit before they answer (§5.46,
+			// `visits`), which the banner's question says.
+			visit:
+				published.keepsVisits &&
+				keepsVisit(country, published.consentVisitCountries, published.consentStrictCountries),
 			advertising: published.adPartners.length > 0,
 			advertising_partners: published.adPartners,
 		},

@@ -565,14 +565,14 @@ function cookielessScope(
 	question: Scoped,
 	arms: Arms,
 	answering: Answering,
-): { cookieless?: "control" | "visit_days" } {
+): { cookieless?: CookielessMode } {
 	if (question.cookieless !== undefined) return { cookieless: cookielessOf(question, arms) };
 	const saved = answering.experimentCookieless;
 	return saved !== undefined && arms.group_index === undefined ? { cookieless: saved } : {};
 }
 
 /** How the question treats cookieless visitors: not with a group experiment, whose groups are split as they come. */
-function cookielessOf(question: Scoped, arms: Arms): "control" | "visit_days" {
+function cookielessOf(question: Scoped, arms: Arms): CookielessMode {
 	if (arms.group_index !== undefined) {
 		throw invalid(
 			"invalid_value",
@@ -580,8 +580,19 @@ function cookielessOf(question: Scoped, arms: Arms): "control" | "visit_days" {
 			"cookieless",
 		);
 	}
-	return question.cookieless as "control" | "visit_days";
+	return question.cookieless as CookielessMode;
 }
+
+/** How an experiment treats cookieless visitors (§5.46). */
+type CookielessMode = "control" | "visit_days" | "visits";
+
+/**
+ * Whether cookieless visit days are counted beside the stable visitors:
+ * split by their daily id (`visit_days`), or drawn and kept for each visit
+ * where the project keeps visits (`visits`), counted by their daily id alike.
+ */
+export const countsVisitDays = (mode: CookielessMode | undefined): boolean =>
+	mode === "visit_days" || mode === "visits";
 
 /** Calls no rule matched are counted as misses only where misses are an arm. */
 function unmatchedAlone(question: Scoped): void {
@@ -1171,7 +1182,7 @@ export async function askEligible(
 	if (outcome.dry) return { sums: null, meta };
 	const counted = withinVisitDay(metric);
 	const rows = readExperimentRows(scope, metric, outcome.answered.result.rows).filter(
-		(row) => row.segment !== "cookieless" || (scope.cookieless === "visit_days" && counted),
+		(row) => row.segment !== "cookieless" || (countsVisitDays(scope.cookieless) && counted),
 	);
 	const [sums] = aggregateAcrossBreakdowns(rows);
 	return {
@@ -1423,10 +1434,10 @@ export async function askExperimentExposures(
 							segments: bySegment,
 						},
 					}
-				: scope.cookieless === "visit_days"
+				: scope.cookieless !== undefined && countsVisitDays(scope.cookieless)
 					? {
 							cookieless: {
-								mode: "visit_days",
+								mode: scope.cookieless,
 								units: "stable_and_visit_days",
 								exposed: segments,
 								segments: bySegment,

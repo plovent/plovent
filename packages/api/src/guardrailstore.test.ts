@@ -375,7 +375,7 @@ describe.each(stores)("%s, every flag's owner", (_name, open) => {
 		const read = await store.experiments({ op: "get", id });
 		expect(read?.experiment.cut_variants?.map((one) => one.key)).toEqual(["b"]);
 		expect(Object.values((await store.list()).cookielessExperiments ?? {})).toEqual([
-			{ mode: "control", control: "control", cut: ["b"] },
+			{ mode: "visits", control: "control", cut: ["b"] },
 		]);
 		const status = await store.guardrails?.({
 			op: "status",

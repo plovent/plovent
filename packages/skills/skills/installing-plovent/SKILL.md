@@ -405,6 +405,13 @@ Leave it on. With `capture.consent: "auto"`, the default:
   by a small banner, `<plovent-consent>`, whose code loads only then; in
   Germany (`consent_strict_countries`), each event is counted on its own,
   with no visitor id, or not at all (`consent_strict_counting: "none"`);
+- in the UK, France, the Netherlands and Switzerland
+  (`consent_visit_countries`), an experiment keeps such a visitor's variant
+  for their visit in a session cookie, `plovent_visit_<project token>`,
+  holding only each experiment's id and the variant shown, as the law there
+  allows A/B testing's statistics with a notice and an opt-out; elsewhere
+  where consent is asked they see each experiment's control until they say
+  yes;
 - everyone else is captured as before, and may opt out;
 - after a no, nothing is sent and the visitor is not asked again;
 - Global Privacy Control means nothing kept and never asked, but still

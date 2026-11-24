@@ -20,6 +20,16 @@ describe("a carried visit", () => {
 		expect(await openCarry(k, "default", token)).toEqual({ hash: "abc123", held: [7, 9] });
 	});
 
+	it("carries what a visit kept of its experiments, and nothing where it kept none", async () => {
+		const k = key();
+		const kept = { "12": "test", "15": "~h" };
+		const token = await sealCarry(k, "default", { hash: "abc123", held: [], kept });
+		expect(token).not.toContain("test");
+		expect(await openCarry(k, "default", token)).toEqual({ hash: "abc123", held: [], kept });
+		const none = await sealCarry(k, "default", { hash: "abc123", held: [], kept: {} });
+		expect(await openCarry(k, "default", none)).toEqual({ hash: "abc123", held: [] });
+	});
+
 	it("is sealed afresh each time, so two tokens of one visit differ", async () => {
 		const k = key();
 		const visit = { hash: "abc123", held: [] };

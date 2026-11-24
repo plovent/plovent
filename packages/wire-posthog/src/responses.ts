@@ -471,11 +471,14 @@ export interface RemoteConfigOptions {
 	 * the project sends conversions to ad platforms (`advertising`), and
 	 * which, by the names a visitor knows them by (`advertising_partners`):
 	 * where it does, Plovent's consent banner asks about advertising too.
+	 * And whether a running experiment keeps this visitor's visit before they
+	 * answer (`visit`, `visits`), which the banner's question says.
 	 */
 	consent?: {
 		required: boolean;
 		country: string | null;
-		rule?: { required: boolean | string[]; unknown_country: boolean };
+		rule?: { required: boolean | string[]; unknown_country: boolean; visit?: string[] };
+		visit?: boolean;
 		advertising?: boolean;
 		advertising_partners?: string[];
 	};

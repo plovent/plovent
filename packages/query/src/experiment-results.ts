@@ -240,15 +240,15 @@ export interface MaturitySummary extends MaturityReading {
 
 /** How an answer reads the rows of a scope treating cookieless visitors apart (API.md §5.46). */
 export interface CookielessReading {
-	/** The experiment's treatment: `control` held them in its control; `visit_days` split them. */
-	mode: "control" | "visit_days";
+	/** The experiment's treatment: `control` held them in its control; `visit_days` and `visits` split them. */
+	mode: "control" | "visit_days" | "visits";
 	/** `visit_days`: whether the metric is reached within a visit's day, so visit days count. */
 	counted: boolean;
 }
 
 /** What an answer says of cookieless visitors (API.md §5.46). */
 export interface CookielessSummary {
-	mode: "control" | "visit_days";
+	mode: "control" | "visit_days" | "visits";
 	/**
 	 * What the verdict counts: `stable`, the visitors with an identity of their
 	 * own; or `stable_and_visit_days`, those and each cookieless visitor's day.
@@ -668,7 +668,7 @@ function segmentedAnswer(
 	const visits = rows.filter((row) => row.segment === "cookieless");
 	const units = (list: readonly BrokenDownSums[]) =>
 		list.reduce((sum, row) => sum + (row.sums.number_of_samples ?? 0), 0);
-	const counted = cookieless.mode === "visit_days" && cookieless.counted;
+	const counted = cookieless.mode !== "control" && cookieless.counted;
 	const verdict = answerOf(
 		metric,
 		bySegmentsAdded(counted ? rows : stable),
@@ -687,7 +687,7 @@ function segmentedAnswer(
 	if (!counted) {
 		return {
 			...verdict,
-			cookieless: { mode: "visit_days", units: "stable", exposed, left_out: exposed.cookieless },
+			cookieless: { mode: cookieless.mode, units: "stable", exposed, left_out: exposed.cookieless },
 		};
 	}
 	const segment = (list: readonly BrokenDownSums[]): ExperimentResults => {
@@ -698,7 +698,7 @@ function segmentedAnswer(
 	return {
 		...verdict,
 		cookieless: {
-			mode: "visit_days",
+			mode: cookieless.mode,
 			units: "stable_and_visit_days",
 			exposed,
 			segments: { stable: segment(stable), cookieless: segment(visits) },

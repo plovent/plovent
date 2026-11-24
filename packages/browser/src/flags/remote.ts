@@ -14,6 +14,7 @@
  */
 
 import type { ApiResponse } from "../common/index.ts";
+import { forgetVisit, keepVisit, keptVisit } from "./visit.ts";
 import {
 	FeatureFlagError,
 	type FlagsHost,
@@ -438,6 +439,12 @@ export class FlagsRemote {
 		} else if (carry?.pending) {
 			data.cookieless_carry = true;
 		}
+		// A visit kept (API.md §5.46, `visits`): what its session cookie kept, sent by a client that
+		// may keep one, and by the request carrying it at a yes, which seals what it kept with it.
+		const keepsVisit = client.keepsVisit === true;
+		if (keepsVisit || carry?.pending) {
+			data.visit = keptVisit(client.projectToken) ?? {};
+		}
 		const evaluationContexts = this._getValidEvaluationEnvironments();
 		if (evaluationContexts.length) {
 			data.evaluation_contexts = evaluationContexts;
@@ -473,9 +480,19 @@ export class FlagsRemote {
 			}
 			// The visit asked for comes back sealed, or not at all where it cannot be carried.
 			if (!errorsLoading && data.cookieless_carry === true) {
-				host.client?.setCookielessCarry?.(
-					typeof json.cookielessCarry === "string" ? json.cookielessCarry : undefined,
-				);
+				const sealed = typeof json.cookielessCarry === "string" ? json.cookielessCarry : undefined;
+				host.client?.setCookielessCarry?.(sealed);
+				// What the visit kept is sealed with it now: its cookie is done with.
+				if (sealed) forgetVisit(client.projectToken);
+			}
+			// What the visit keeps now, kept while the visitor still may have it kept.
+			if (
+				!errorsLoading &&
+				keepsVisit &&
+				client.keepsVisit === true &&
+				isRecordObject(json.visit)
+			) {
+				keepVisit(client.projectToken, json.visit as Record<string, unknown>);
 			}
 			host.fromRemote(!errorsLoading);
 

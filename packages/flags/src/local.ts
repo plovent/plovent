@@ -74,7 +74,7 @@ export interface LocalFeed {
 	 */
 	previewKey?: string;
 	/** The project's consent rule, as remote config's `consent.rule` (`consentRuleOf`). */
-	consent: { required: boolean | string[]; unknown_country: boolean };
+	consent: { required: boolean | string[]; unknown_country: boolean; visit?: string[] };
 	/** Whether some flag is active: remote config's `hasFeatureFlags`. */
 	hasFeatureFlags: boolean;
 }
@@ -211,7 +211,12 @@ export async function answerLocally(
 	}
 	const flags = new Map([...evaluation.flags].filter(([key]) => !unavailable.has(key)));
 	const errors = [...flags.values()].some((result) => result.outcome.reason === "error");
-	return { flags, errors, unavailable };
+	return {
+		flags,
+		errors,
+		unavailable,
+		...(evaluation.visit ? { visit: evaluation.visit } : {}),
+	};
 }
 
 /**

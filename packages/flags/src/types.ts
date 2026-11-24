@@ -538,12 +538,47 @@ export interface Subject {
 	 * the stored person.
 	 */
 	request?: Readonly<Record<string, unknown>>;
+	/**
+	 * A visit whose experiment variants are kept for it (API.md §5.46,
+	 * `visits`): a cookieless visitor where the project keeps them
+	 * (`consent_visit_countries`), whose client keeps them; or a person
+	 * carried from such a visit. Absent for anyone else, whom an experiment
+	 * keeping visits holds in its control while cookieless.
+	 */
+	visit?: SubjectVisit;
+}
+
+/**
+ * What a visit kept of its experiments (API.md §5.46, `visits`), each by the
+ * id its rule carries: the variant key it was shown, `~h` for its holdout,
+ * `~m` for outside its rollout.
+ */
+export type VisitKept = Readonly<Record<string, string>>;
+
+/** The token a visit keeps for an experiment's holdout. */
+export const VISIT_HOLDOUT = "~h";
+/** The token a visit keeps for an experiment's rollout missed. */
+export const VISIT_MISS = "~m";
+
+/** A visit's kept variants, and whether what it has not kept yet is drawn for it now. */
+export interface SubjectVisit {
+	kept: VisitKept;
+	/**
+	 * Whether an experiment keeping visits that the visit has not kept yet is
+	 * drawn at random, and kept: a cookieless visitor's. A person carried from
+	 * a visit keeps what it kept, and is split as the carry says for the rest.
+	 */
+	draw: boolean;
 }
 
 /** A running experiment's treatment of cookieless visitors, as evaluation reads it. */
 export interface CookielessTreatmentOf {
-	/** `control`: given its control, uncounted; `visit_days`: split by their daily hash. */
-	mode: "control" | "visit_days";
+	/**
+	 * `control`: given its control, uncounted; `visit_days`: split by their
+	 * daily hash; `visits`: drawn at random and kept for the visit where the
+	 * project keeps visits (`consent_visit_countries`), else its control.
+	 */
+	mode: "control" | "visit_days" | "visits";
 	/** The variant key its control is. */
 	control: string;
 	/**

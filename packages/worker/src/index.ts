@@ -140,8 +140,12 @@ import {
 	type IdentityCookie,
 	identityCookieName,
 	liveSessionOf,
+	mergeVisitKept,
 	readIdentityCookie,
+	readVisitCookie,
 	serializeIdentityCookie,
+	type VisitKept,
+	visitCookie,
 } from "@plovent/browser/cookie";
 import {
 	bootstrapScript,
@@ -177,8 +181,18 @@ import {
 	SITE_SIGNATURE_HEADER,
 	siteSignature,
 	strictlyHeld,
+	visitOf,
 } from "./local.ts";
 import { type FormIo, type FormsOptions, formAsked, submitForm, variantKeysOf } from "./forms.ts";
+import {
+	SITE_TOOLS_LIBRARY,
+	type SiteToolsOptions,
+	serveSiteTools,
+	siteToolsAsked,
+	siteToolsSettingsOf,
+	TOOL_CALLED,
+	withToolsInLlmsTxt,
+} from "./site-tools.ts";
 import {
 	EDITOR_SCRIPT,
 	editCookieOf,
@@ -318,6 +332,18 @@ export {
 	SITEVERIFY_URL,
 	TURNSTILE_FIELD,
 } from "./forms.ts";
+export {
+	AI_CATALOG_PATH,
+	CALLS_PER_MINUTE,
+	forgetSitePages,
+	SERVER_CARD_PATH,
+	SITE_MCP_PATH,
+	SITE_TOOLS_LIBRARY,
+	type SiteForm,
+	type SiteFormField,
+	type SiteToolsOptions,
+	TOOL_CALLED,
+} from "./site-tools.ts";
 
 /** The headers `@plovent/browser`'s tracing headers add to the page's own requests. */
 export const DISTINCT_ID_HEADER = "x-plovent-distinct-id";
@@ -347,6 +373,12 @@ export interface VisitorConsent {
 	readonly choice: "granted" | "denied" | "pending";
 	/** `gpc` where the no is their browser's. */
 	readonly signal?: "gpc" | undefined;
+	/**
+	 * Their answer about advertising, the consent banner's second choice,
+	 * from the cookie beside the consent cookie (`__ph_opt_in_out_<token>_ads`):
+	 * `denied` wherever `choice` is; `pending` until they answer it.
+	 */
+	readonly advertising?: "granted" | "denied" | "pending" | undefined;
 	/**
 	 * Whether they must be asked before anything is kept on their device;
 	 * undefined where it was not needed, or the deployment could not say in time.
@@ -740,6 +772,17 @@ export interface WorkerOptions {
 	 * `form_submitted`, with no value of it. Default on; `false` turns it off.
 	 */
 	forms?: boolean | FormsOptions | undefined;
+	/**
+	 * The site's tools for AI agents (`site-tools.ts`): an MCP endpoint at
+	 * `<first-party path>/mcp` (`/_p/mcp`) with `list_pages`, `get_page` and
+	 * a tool for each form `forms` names, its Server Card at
+	 * `/_p/mcp/server-card`, the site's AI Catalog at
+	 * `/.well-known/ai-catalog.json` (where the site has none of its own),
+	 * and a line in its `llms.txt`, where the Worker's fetch handler is
+	 * wrapped (`serveForAgents`). Each call recorded as `tool_called`. Off
+	 * unless `true` or `{ mcp: true }`.
+	 */
+	siteTools?: boolean | SiteToolsOptions | undefined;
 }
 
 /** Where a site serves its visitors' capture from its own address, unless it says. */
@@ -1103,6 +1146,15 @@ async function formSubmission(
 			const headers = withoutRequestHeaders(visitorHeaders(request, route.secret));
 			headers.set("content-type", "application/json");
 			const named = typeof event.distinct_id === "string";
+			// The visitor's answer about advertising, as the browser library says it on its events, for
+			// the conversions destinations (a form sent may be one): the event's own word first.
+			const advertising = named
+				? storedAnswer(
+						request.headers.get("cookie") ?? "",
+						options.projectToken,
+						ADVERTISING_SUFFIX,
+					)
+				: undefined;
 			await route.send(
 				new Request(deployment("/posthog/batch/"), {
 					method: "POST",
@@ -1114,6 +1166,7 @@ async function formSubmission(
 								...event,
 								distinct_id: named ? event.distinct_id : COOKIELESS_SENTINEL,
 								properties: {
+									...(advertising ? { ad_consent: advertising === "granted" } : {}),
 									...(event.properties as Record<string, unknown>),
 									...(named ? {} : { $cookieless_mode: true }),
 									token: options.projectToken,
@@ -1631,9 +1684,20 @@ const GRANTED = new Set(["1", "true", "yes"]);
 /** posthog-js's distinct id for every cookieless visitor: never anyone's, so never read as a visitor. */
 const COOKIELESS_SENTINEL = "$posthog_cookieless";
 
-/** The answer the browser library keeps for a project, decoded; undefined where it keeps none. */
-function storedAnswer(cookies: string, projectToken: string): "granted" | "denied" | undefined {
-	const name = `__ph_opt_in_out_${projectToken}`;
+/** What the browser library adds to the consent cookie's name for its answer about advertising. */
+const ADVERTISING_SUFFIX = "_ads";
+
+/**
+ * The answer the browser library keeps for a project, decoded; undefined
+ * where it keeps none. With `suffix`, the answer kept beside it: `_ads`,
+ * about advertising.
+ */
+function storedAnswer(
+	cookies: string,
+	projectToken: string,
+	suffix = "",
+): "granted" | "denied" | undefined {
+	const name = `__ph_opt_in_out_${projectToken}${suffix}`;
 	for (const part of cookies.split(";")) {
 		const cookie = part.trimStart();
 		if (cookie.startsWith(`${name}=`)) {
@@ -2109,8 +2173,13 @@ export async function consentOf(
 	const settings = typeof options.consent === "object" ? options.consent : {};
 	const country = countryOf(request);
 	const gpc = request.headers.get("sec-gpc")?.trim() === "1";
-	const stored = storedAnswer(request.headers.get("cookie") ?? "", options.projectToken);
+	const cookies = request.headers.get("cookie") ?? "";
+	const stored = storedAnswer(cookies, options.projectToken);
 	const choice = gpc ? "denied" : (stored ?? "pending");
+	const advertising =
+		choice === "denied"
+			? choice
+			: (storedAnswer(cookies, options.projectToken, ADVERTISING_SUFFIX) ?? "pending");
 	const setting = settings.ask ?? "auto";
 	let required: boolean | undefined;
 	let decidedBy: VisitorConsent["decidedBy"];
@@ -2126,6 +2195,7 @@ export async function consentOf(
 	return {
 		choice,
 		...(gpc ? { signal: "gpc" as const } : {}),
+		advertising,
 		required,
 		country,
 		mayRead: choice === "granted" || (choice === "pending" && required === false),
@@ -2591,6 +2661,11 @@ const decidesFlags = (planned: FlagsPlanned): boolean =>
 interface CookielessVisit {
 	readonly id: string;
 	readonly held: readonly number[];
+	/**
+	 * Their visit, kept where the project keeps visits (API.md §5.46,
+	 * `visits`): what its cookie said it kept, and the rest drawn.
+	 */
+	readonly visit?: { readonly kept: VisitKept; readonly draw: true } | undefined;
 }
 
 /** What a page is written with: its snapshot, and the experiments it shows a variant of. */
@@ -2599,6 +2674,8 @@ interface PageDecided {
 	readonly snapshot: PageSnapshot | undefined;
 	/** The experiments split to a variant other than their control, by flag key; empty where none, or the flags were asked. */
 	readonly variants: Readonly<Record<string, string>>;
+	/** What a cookieless visit keeps of its experiments, for its cookie (`visits`); absent where none is kept. */
+	readonly visit?: VisitKept;
 }
 
 const NOTHING_DECIDED: PageDecided = { snapshot: undefined, variants: {} };
@@ -2634,7 +2711,12 @@ async function snapshotFor(
 	if (cookieless && !visitor && planned.way === "local" && planned.feed) {
 		const answered = await localFlags(
 			planned.feed,
-			{ distinctId: cookieless.id, cookieless: true, held: cookieless.held },
+			{
+				distinctId: cookieless.id,
+				cookieless: true,
+				held: cookieless.held,
+				...(cookieless.visit ? { visit: cookieless.visit } : {}),
+			},
 			{
 				request,
 				cf,
@@ -2653,6 +2735,7 @@ async function snapshotFor(
 				...decided,
 			},
 			variants: answered.variants,
+			...(answered.visit ? { visit: answered.visit } : {}),
 		};
 	}
 	if (!visitor || !options.host) return consentOnly;
@@ -2817,6 +2900,11 @@ export function privateCacheControl(value: string | null): string {
 
 /** A CDN's own caching header (RFC 9213's `CDN-Cache-Control`, a vendor's, `Surrogate-Control`), which it reads before `Cache-Control`. */
 const CDN_CACHE_HEADER = /^(?:(?:[a-z0-9]+-)*cdn-cache-control|surrogate-control)$/iu;
+
+/** Whether what a visit keeps now differs from what its cookie kept. */
+function changesVisit(had: VisitKept, now: VisitKept): boolean {
+	return Object.entries(now).some(([id, token]) => had[id] !== token);
+}
 
 /**
  * The response as one visitor's, kept out of every shared cache: its
@@ -3806,7 +3894,17 @@ export async function handle(
 			if (local?.way === "local" && local.feed) {
 				const id = await cookielessIdOf(local.feed, request, started);
 				if (id) {
-					cookieless = { id, held: strictlyHeld(local.feed, decided.country) };
+					// Their visit kept where the project keeps visits: its cookie, the one read of theirs.
+					const visit = visitOf(
+						local.feed,
+						decided.country,
+						readVisitCookie(request.headers.get("cookie"), options.projectToken),
+					);
+					cookieless = {
+						id,
+						held: strictlyHeld(local.feed, decided.country),
+						...(visit ? { visit } : {}),
+					};
 					planned = local;
 				}
 			}
@@ -3984,6 +4082,25 @@ export async function handle(
 				firstVisitCookie(made, options.projectToken, request.url),
 			);
 		}
+		// A cookieless visit's experiments kept for it (API.md §5.46, `visits`): what was drawn here,
+		// with what its cookie kept, in its session cookie, on this visitor's page alone.
+		const kept = cookieless?.visit && decision ? (await decision).visit : undefined;
+		if (
+			cookieless?.visit &&
+			kept &&
+			changesVisit(cookieless.visit.kept, kept) &&
+			isHtml(response)
+		) {
+			response = oneVisitors(response);
+			response.headers.append(
+				"set-cookie",
+				visitCookie(
+					options.projectToken,
+					mergeVisitKept(cookieless.visit.kept, kept),
+					new URL(request.url).protocol === "https:",
+				),
+			);
+		}
 		// A preview's page: its bar, its headers, and the cookie keeping it, set where a link opened
 		// it; a cookie that shows nothing any more is forgotten.
 		if (editing && isHtml(response)) {
@@ -4119,9 +4236,36 @@ export async function serveForAgents(
 ): Promise<Response> {
 	const settings = markdownSettingsOf(options.markdown);
 	const url = new URL(request.url);
+	// The site's tools for agents, where it offers them (`site-tools.ts`).
+	const tools = siteToolsSettingsOf(options.siteTools);
+	const toolsAsked = tools ? siteToolsAsked(request, firstPartyBase(options)) : undefined;
+	if (tools && toolsAsked) {
+		return serveSiteTools(request, toolsAsked, tools, {
+			handler: async (one) => handler(one),
+			submitForm:
+				options.forms === false ? undefined : (one) => formSubmission(one, options, Date.now()),
+			record: (page, properties) =>
+				inBackground(
+					recordPageview(request, options, Date.now(), {
+						event: TOOL_CALLED,
+						properties,
+						url: page,
+						referrer: null,
+						title: undefined,
+						library: SITE_TOOLS_LIBRARY,
+					}),
+					options,
+				),
+			firstParty: firstPartyBase(options),
+			env: options.env ?? (await workersEnv()),
+		});
+	}
 	if (request.method === "GET" && LLMS_TXT_PATHS.includes(url.pathname)) {
 		const response = await handler(request);
 		if (response.status === 200) countAgentRequest(request, "llms_txt", options);
+		if (tools && url.pathname === "/llms.txt") {
+			return withToolsInLlmsTxt(response, request, firstPartyBase(options)).catch(() => response);
+		}
 		return response;
 	}
 	const asked = settings?.paths ? markdownRequest(request) : undefined;

@@ -4923,7 +4923,7 @@ describe.skipIf(!hasDuckDb())("experiments and cookieless visitors (§5.46)", ()
 		const setup = async (flags: MemoryFlagStore, now: number) => {
 			const made = await flags.experiments({
 				op: "create",
-				fields: { name: "Held", feature_flag_key: FLAG },
+				fields: { name: "Held", feature_flag_key: FLAG, cookieless: "control" },
 				by: "admin",
 				now,
 			});
@@ -4936,7 +4936,7 @@ describe.skipIf(!hasDuckDb())("experiments and cookieless visitors (§5.46)", ()
 		);
 		expect(answer.status, JSON.stringify(answer.body)).toBe(200);
 		const got = answer.body.results as Json;
-		// Its own `cookieless`, `control` unless set: held out, and said so, as `saved_experiment_results` says it.
+		// Its own `cookieless`, here `control`: held out, and said so, as `saved_experiment_results` says it.
 		expect(got.total_exposures).toEqual({ control: 10, test: 10 });
 		expect(got.cookieless).toMatchObject({ mode: "control", units: "stable", held_out: 7 });
 		// Without a saved experiment, flag calls are counted as they come, and nothing is said of them.

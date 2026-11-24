@@ -40,6 +40,7 @@ import {
 	requiredFor,
 	shownExperiments,
 	strictlyHeld,
+	visitOf,
 } from "./local.ts";
 import { variantVector } from "./index.ts";
 
@@ -623,6 +624,94 @@ describe("a page's flags, decided from the local flags feed", () => {
 		expect(strictlyHeld(feed, "DE").toSorted((a, b) => a - b)).toEqual([107, 108, 109]);
 		expect(strictlyHeld(feed, "FR")).toEqual([]);
 		expect(strictlyHeld(plain, "DE")).toEqual([]);
+	});
+
+	it("keeps a cookieless visit where the project keeps visits, as /flags keeps their browser's", async () => {
+		const definitions = definitionsOf(flagsFor(4), {
+			"107": { mode: "visits", control: "control" },
+			"108": { mode: "visits", control: "control" },
+			"109": { mode: "visits", control: "control" },
+		});
+		const plain = feedOf(definitions) as NonNullable<ReturnType<typeof feedOf>>;
+		const feed = {
+			...plain,
+			cookieless: { mode: 2, salts: {}, strict: ["DE"] },
+		} as typeof plain;
+		// The UK, France, the Netherlands and Switzerland by default; never a strict country.
+		expect(visitOf(feed, "GB", undefined)).toEqual({ kept: {}, draw: true });
+		expect(visitOf(feed, "FR", { "107": "test" })).toEqual({ kept: { "107": "test" }, draw: true });
+		expect(visitOf(feed, "DE", undefined)).toBeUndefined();
+		expect(visitOf(feed, "US", undefined)).toBeUndefined();
+		expect(visitOf(feed, null, undefined)).toBeUndefined();
+		expect(visitOf({ ...feed, consent: { ...feed.consent, visit: ["DE"] } }, "DE", undefined)).toBe(
+			undefined,
+		);
+		// A feed from before `visit` keeps none.
+		const { visit: _, ...before } = feed.consent;
+		expect(visitOf({ ...feed, consent: before }, "GB", undefined)).toBeUndefined();
+
+		// Drawn, and kept: what the page shows, its cookie told, and shown again from it.
+		const drawn = await localFlags(
+			feed,
+			{ distinctId: "day-hash", cookieless: true, visit: { kept: {}, draw: true } },
+			{ cf: { country: "GB" }, now: NOW },
+		);
+		expect(Object.keys(drawn.visit ?? {}).sort()).toEqual(["107", "108", "109"]);
+		const again = await localFlags(
+			feed,
+			{
+				distinctId: "another-day-hash",
+				cookieless: true,
+				visit: { kept: drawn.visit ?? {}, draw: true },
+			},
+			{ cf: { country: "GB" }, now: NOW },
+		);
+		expect(again.visit).toEqual(drawn.visit);
+		const experiments = (flags: Record<string, unknown>) =>
+			Object.fromEntries(Object.entries(flags).filter(([key]) => key.startsWith("experiment-")));
+		expect(experiments(again.response.flags)).toEqual(experiments(drawn.response.flags));
+		// Without a visit kept, held in every control, nothing to keep.
+		const held = await localFlags(
+			feed,
+			{ distinctId: "day-hash", cookieless: true },
+			{ cf: { country: "DE" }, now: NOW },
+		);
+		expect(held.visit).toBeUndefined();
+		expect(held.variants).toEqual({});
+	});
+
+	it("shows a person carried from a kept visit what it kept", async () => {
+		const definitions = definitionsOf(flagsFor(4), {
+			"107": { mode: "visits", control: "control" },
+		});
+		const deployment = crypto.getRandomValues(new Uint8Array(32));
+		const key = await carryKeyFor(deployment, "site");
+		const feed = feedOf(definitions, encodeCarryKey(key)) as NonNullable<ReturnType<typeof feedOf>>;
+		const rule = flagsFor(4)
+			.flatMap((flag) => flag.filters.rules)
+			.find((one) => one.rule_type === "experiment" && one.experiment_id === 107);
+		const variants = rule && rule.rule_type === "experiment" ? rule.variants.map((v) => v.key) : [];
+		for (const kept of variants) {
+			const token = await sealCarry(key, "site", {
+				hash: "day-hash",
+				held: [],
+				kept: { "107": kept },
+			});
+			const answered = await localFlags(
+				feed,
+				{ distinctId: "person", cookielessCarry: token },
+				{ cf: { country: "FR" }, now: NOW },
+			);
+			const shown = answered.response.flags["experiment-7"] as {
+				reason: { code: string };
+				metadata: { variant_key?: string };
+			};
+			// A paused rule shows its default, as it would anyone: else what the visit kept.
+			if (shown.reason.code !== "experiment_paused") {
+				expect(shown.metadata.variant_key).toBe(kept);
+			}
+			expect(answered.visit).toBeUndefined();
+		}
 	});
 
 	it("reads the page's own request as /flags reads its browser's: $request.*, never a cache key", async () => {

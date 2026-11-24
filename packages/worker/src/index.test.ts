@@ -1101,6 +1101,33 @@ describe("consent", () => {
 		).toMatchObject({ choice: "denied", signal: "gpc", mayRead: false });
 	});
 
+	it("reads the answer about advertising kept beside it, a no wherever the answer is", async () => {
+		const { fetch } = deployment({ required: true, unknown_country: true });
+		const options = { projectToken: TOKEN, host: HOST, fetch };
+		const yes = `__ph_opt_in_out_${TOKEN}=1`;
+		expect(
+			await consentOf(request({ cookie: `${yes}; __ph_opt_in_out_${TOKEN}_ads=1` }), options),
+		).toMatchObject({ choice: "granted", advertising: "granted" });
+		expect(
+			await consentOf(request({ cookie: `${yes}; __ph_opt_in_out_${TOKEN}_ads=0` }), options),
+		).toMatchObject({ advertising: "denied" });
+		expect(await consentOf(request({ cookie: yes }), options)).toMatchObject({
+			advertising: "pending",
+		});
+		expect(
+			await consentOf(
+				request({ cookie: `__ph_opt_in_out_${TOKEN}=0; __ph_opt_in_out_${TOKEN}_ads=1` }),
+				options,
+			),
+		).toMatchObject({ choice: "denied", advertising: "denied" });
+		expect(
+			await consentOf(
+				request({ cookie: `${yes}; __ph_opt_in_out_${TOKEN}_ads=1`, "sec-gpc": "1" }),
+				options,
+			),
+		).toMatchObject({ advertising: "denied" });
+	});
+
 	it("decides for any country by the project's rule, had once and kept: never waiting", async () => {
 		const { fetch, asked } = deployment(NOT_US);
 		const options = { projectToken: TOKEN, host: HOST, fetch };

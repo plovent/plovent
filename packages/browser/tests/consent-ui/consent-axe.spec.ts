@@ -21,6 +21,7 @@ const status = (overrides: Partial<ConsentStatus> = {}): ConsentStatus => ({
 	ask: true,
 	advertising: "pending",
 	advertisingPartners: [],
+	visit: false,
 	...overrides,
 });
 

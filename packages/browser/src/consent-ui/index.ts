@@ -63,6 +63,7 @@ const TEXT_ATTRIBUTES: Record<keyof ConsentText, string> = {
 	granted: "granted-message",
 	denied: "denied-message",
 	signal: "signal-message",
+	visitMessage: "visit-message",
 	label: "label",
 	advertising: "advertising-label",
 };
@@ -531,7 +532,11 @@ export function defineConsentElement(): CustomElementConstructor | undefined {
 			const words = this.#words();
 			banner.setAttribute("aria-label", words.label);
 			const signal = status.choice === "denied" && status.signal !== undefined;
-			(parts.message as HTMLElement).textContent = signal ? words.signal : words.message;
+			(parts.message as HTMLElement).textContent = signal
+				? words.signal
+				: status.visit
+					? words.visitMessage
+					: words.message;
 			const note = parts.note as HTMLElement;
 			const link = parts.link as HTMLAnchorElement;
 			const href = safeUrl(this.getAttribute("privacy-url"));

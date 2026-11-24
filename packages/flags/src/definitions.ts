@@ -143,6 +143,12 @@ export interface Definitions {
 	consentStrictCountries?: string[];
 	/** The project's `consent_strict_counting`; absent for `pages`. */
 	consentStrictCounting?: "pages" | "none";
+	/**
+	 * The project's `consent_visit_countries`, as set: where a cookieless
+	 * visit's experiment variants are kept for it (API.md §5.46, `visits`);
+	 * absent for the default, `VISIT_COUNTRIES`.
+	 */
+	consentVisitCountries?: string[];
 	/** The project's `consent_privacy_signal`; absent for `count`. */
 	consentPrivacySignal?: "count" | "refuse";
 	/**
@@ -323,6 +329,7 @@ function consentDefinitionsOf(
 	| "consentStrictCountries"
 	| "consentStrictCounting"
 	| "consentPrivacySignal"
+	| "consentVisitCountries"
 > {
 	const mode = settings.cookieless_server_hash_mode;
 	const required = settings.consent_required;
@@ -347,6 +354,13 @@ function consentDefinitionsOf(
 			: {}),
 		...(settings.consent_strict_counting === "none"
 			? { consentStrictCounting: "none" as const }
+			: {}),
+		...(Array.isArray(settings.consent_visit_countries)
+			? {
+					consentVisitCountries: settings.consent_visit_countries.filter(
+						(code): code is string => typeof code === "string",
+					),
+				}
 			: {}),
 		...(settings.consent_privacy_signal === "refuse"
 			? { consentPrivacySignal: "refuse" as const }

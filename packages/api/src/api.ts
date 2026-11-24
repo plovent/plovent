@@ -505,7 +505,14 @@ import {
 	writeHogFunction,
 } from "./hogfunctions.ts";
 import { MAX_CONVERSION_TEST_BYTES, testHogFunctionConversion } from "./adconversions.ts";
-import { FLOOR_BUDGET, offers, parkedOf, type Product, uuidT } from "@plovent/schema";
+import {
+	adPartnerTemplatesOf,
+	FLOOR_BUDGET,
+	offers,
+	parkedOf,
+	type Product,
+	uuidT,
+} from "@plovent/schema";
 import { kindProduct, parked, pathProduct, refuseParked } from "./products.ts";
 import {
 	backfillAt,
@@ -1227,6 +1234,7 @@ async function localFlags(request: Request, env: ApiEnv, options: ApiOptions): P
 				definitions.consentRequired ?? null,
 				definitions.consentRequiredUnknownCountry,
 				definitions.consentPrivacySignal,
+				definitions.consentVisitCountries,
 			),
 		}),
 		...(cookieless ? { cookieless } : {}),
@@ -4036,6 +4044,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			parsed.output.consent_strict_countries !== undefined ||
 			parsed.output.consent_strict_counting !== undefined ||
 			parsed.output.consent_privacy_signal !== undefined ||
+			parsed.output.consent_visit_countries !== undefined ||
 			changesReplay(parsed.output)
 		) {
 			await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
@@ -6548,12 +6557,15 @@ async function answerPrivacyNotice(a: Unauthenticated): Promise<Response> {
 		}
 	}
 	const settings = settingsOf(options.flags ? await options.flags.projectSettings() : {});
-	const destinations =
+	const running =
 		options.flags && options.destinations
-			? (await options.flags.listHogFunctions())
-					.filter((fn) => fn.enabled && !fn.deleted && fn.type === "destination")
-					.map((fn) => (typeof fn.name === "string" && fn.name !== "" ? fn.name : "a destination"))
+			? (await options.flags.listHogFunctions()).filter(
+					(fn) => fn.enabled && !fn.deleted && fn.type === "destination",
+				)
 			: [];
+	const destinations = running.map((fn) =>
+		typeof fn.name === "string" && fn.name !== "" ? fn.name : "a destination",
+	);
 	const notice = privacyNotice({
 		project: {
 			id: projectOf(env),
@@ -6567,6 +6579,8 @@ async function answerPrivacyNotice(a: Unauthenticated): Promise<Response> {
 			surveys: options.flags !== undefined && offers(options.products, "surveys"),
 		},
 		destinations: [...new Set(destinations)],
+		// The ad platforms it sends conversions to, named with what each is sent.
+		advertising: adPartnerTemplatesOf(running),
 	});
 	const headers = {
 		"cache-control": "public, max-age=300",

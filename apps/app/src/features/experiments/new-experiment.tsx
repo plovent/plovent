@@ -53,6 +53,10 @@ const MODES: ReadonlyArray<{ value: FlagMode; label: string }> = [
 ];
 
 export const COOKIELESS = [
+	{
+		value: "visits",
+		label: "Split each visit where the law allows (UK, FR, NL, CH), else the control",
+	},
 	{ value: "control", label: "Show them the control, count none" },
 	{ value: "visit_days", label: "Split them by visit day, count each day" },
 ] as const;
@@ -348,7 +352,8 @@ function NewExperimentForm({
 						size="sm"
 						value={draft.cookieless}
 						onValueChange={(next) => {
-							if (next === "control" || next === "visit_days") set({ cookieless: next });
+							if (next === "control" || next === "visit_days" || next === "visits")
+								set({ cookieless: next });
 						}}
 						items={COOKIELESS.map((one) => ({ value: one.value, label: one.label }))}
 					>

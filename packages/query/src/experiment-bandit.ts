@@ -544,7 +544,7 @@ export function banditAnswer(
 	more: { graduated?: Readonly<Record<string, number>>; holdout?: boolean } = {},
 ): ExperimentAnswer & { bandit: BanditReading } {
 	const counted =
-		cookieless === undefined || (cookieless.mode === "visit_days" && cookieless.counted)
+		cookieless === undefined || (cookieless.mode !== "control" && cookieless.counted)
 			? rows
 			: rows.filter((row) => row.segment !== "cookieless");
 	const epochRows: EpochRow[] = counted.map((row) => ({

@@ -26,6 +26,12 @@ export interface CarriedVisit {
 	hash: string;
 	/** The running experiments that held them in their control when they said yes, by the id their rule carries. */
 	held: number[];
+	/**
+	 * The variants the visit was shown of the experiments that kept them for
+	 * it (`visits`, API.md §5.46), by the id their rule carries: what each
+	 * shows the person from now on, while it runs. Absent where none kept any.
+	 */
+	kept?: Record<string, string>;
 }
 
 const PREFIX = "c2.";
@@ -91,7 +97,13 @@ export async function sealCarry(
 	visit: CarriedVisit,
 ): Promise<string> {
 	const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
-	const plain = new TextEncoder().encode(JSON.stringify({ h: visit.hash, e: visit.held }));
+	const plain = new TextEncoder().encode(
+		JSON.stringify({
+			h: visit.hash,
+			e: visit.held,
+			...(visit.kept && Object.keys(visit.kept).length > 0 ? { k: visit.kept } : {}),
+		}),
+	);
 	const sealed = new Uint8Array(
 		await crypto.subtle.encrypt(
 			{ name: "AES-GCM", iv, additionalData: boundTo(project) },
@@ -120,12 +132,24 @@ export async function openCarry(
 			await keyOf(key),
 			bytes.slice(IV_BYTES),
 		);
-		const parsed = JSON.parse(new TextDecoder().decode(plain)) as { h?: unknown; e?: unknown };
+		const parsed = JSON.parse(new TextDecoder().decode(plain)) as {
+			h?: unknown;
+			e?: unknown;
+			k?: unknown;
+		};
 		if (typeof parsed.h !== "string" || parsed.h === "" || !Array.isArray(parsed.e)) return null;
 		const held = parsed.e.filter(
 			(id): id is number => typeof id === "number" && Number.isSafeInteger(id),
 		);
-		return { hash: parsed.h, held };
+		const kept =
+			typeof parsed.k === "object" && parsed.k !== null && !Array.isArray(parsed.k)
+				? Object.fromEntries(
+						Object.entries(parsed.k).filter(
+							(entry): entry is [string, string] => typeof entry[1] === "string",
+						),
+					)
+				: {};
+		return { hash: parsed.h, held, ...(Object.keys(kept).length > 0 ? { kept } : {}) };
 	} catch {
 		return null;
 	}

@@ -600,3 +600,47 @@ describe("the advertising partners the site measures its ads with", () => {
 		expect(nowhere).toContain("You can say no to it in the site's privacy choices");
 	});
 });
+
+describe("the cookie a test keeps a visit's version in before an answer (§5.46, `visits`)", () => {
+	const write = (settings: Record<string, unknown>, facts: PrivacyFacts = EVERYTHING) =>
+		privacyNotice({
+			project: { id: "shop", name: "Shop", token: "phc_shop" },
+			settings: settingsOf(settings),
+			facts,
+			offered: { errors: false, surveys: false },
+			destinations: [],
+		});
+	const section = (notice: PrivacyNotice, id: string) =>
+		notice.sections.find((one) => one.id === id)?.paragraphs.join("\n") ?? "";
+
+	it("is named, with where it is kept, what it holds, how long, and how to have it deleted", () => {
+		const notice = write({});
+		expect(notice.facts.visit_cookie).toMatchObject({
+			name: "plovent_visit_phc_shop",
+			countries: ["GB", "FR", "NL", "CH"],
+			lasts: "the browser session",
+		});
+		const cookie = section(notice, "cookie");
+		expect(cookie).toContain("**`plovent_visit_phc_shop`**");
+		expect(cookie).toContain("deleted when you close your browser");
+		expect(cookie).toContain(
+			"Declining cookies, now or at any time from the site's privacy choices, deletes it",
+		);
+		expect(section(notice, "consent")).toContain("but for one cookie in");
+	});
+
+	it("is not there where the project keeps no visit, counts nothing without cookies, or asks no one", () => {
+		for (const notice of [
+			write({ consent_visit_countries: [] }),
+			write({ consent_required: false }),
+			write({}, NO_PRIVACY_FACTS),
+		]) {
+			expect(notice.facts.visit_cookie).toBeNull();
+			expect(section(notice, "cookie")).not.toContain("plovent_visit_");
+		}
+		// Never a strict country's.
+		expect(write({ consent_visit_countries: ["DE", "GB"] }).facts.visit_cookie?.countries).toEqual([
+			"GB",
+		]);
+	});
+});

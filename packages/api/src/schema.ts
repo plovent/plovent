@@ -2167,9 +2167,9 @@ const experimentScope = {
 	),
 	cookieless: v.optional(
 		v.pipe(
-			v.picklist(["control", "visit_days"]),
+			v.picklist(["control", "visit_days", "visits"]),
 			v.description(
-				"Plovent's: how the experiment treats cookieless visitors, whose flag calls carry `$cookieless_mode` (§5.46). `control`: it held them in its control, and counts none of them: the verdict is the stable visitors', and `cookieless.held_out` how many visit days were held. `visit_days`: it split them by their daily id, each visitor's day one; a metric reached within a day — a conversion window of a day or less — counts them beside the stable visitors, each segment's own results under `cookieless.segments`, and one spanning days leaves them out (`cookieless.left_out`). Without, as the saved experiment whose rule the question reads does, its own `cookieless`, as its saved results ask it; with no saved experiment, flag calls are counted as they come. Not with a group experiment",
+				"Plovent's: how the experiment treats cookieless visitors, whose flag calls carry `$cookieless_mode` (§5.46). `control`: it held them in its control, and counts none of them: the verdict is the stable visitors', and `cookieless.held_out` how many visit days were held. `visits`: it drew each visit's variant where the project keeps visits and held the rest in its control, counted as `visit_days` is. `visit_days`: it split them by their daily id, each visitor's day one; a metric reached within a day — a conversion window of a day or less — counts them beside the stable visitors, each segment's own results under `cookieless.segments`, and one spanning days leaves them out (`cookieless.left_out`). Without, as the saved experiment whose rule the question reads does, its own `cookieless`, as its saved results ask it; with no saved experiment, flag calls are counted as they come. Not with a group experiment",
 			),
 		),
 	),
@@ -6443,6 +6443,21 @@ const SettingsFields = {
 			"How a visitor in a strict country is counted before a yes: `pages`, unless set, each event on its own, with no visitor or session, so page views and events are counted and visitors are not; or `none`, not at all",
 		),
 	),
+	consent_visit_countries: v.pipe(
+		v.nullable(
+			list(
+				v.pipe(
+					v.string(),
+					v.regex(/^[A-Z]{2}$/, "a country is its ISO 3166-1 alpha-2 code, upper case"),
+				),
+				0,
+				300,
+			),
+		),
+		v.description(
+			"Where an experiment that keeps visits (`cookieless: \"visits\"`, the default) draws a cookieless visitor's variant and keeps it for the visit, in a first-party session cookie holding each experiment's id and the variant alone, before they answer (API.md §5.46): where the law or its regulator exempts storage for A/B testing's statistics, given the privacy notice and a free opt-out. Null, unless set, for the United Kingdom (PECR Sch. A1 para 5), France (the CNIL), the Netherlands (Tw 11.7a(3)(b)) and Switzerland (TCA Art. 45c); `[]` for nowhere; or the countries, by ISO 3166-1 alpha-2 code, which replace it. A strict country (`consent_strict_countries`) never keeps a visit. Elsewhere such an experiment holds cookieless visitors in its control. A careful reading, not legal advice",
+		),
+	),
 	consent_privacy_signal: v.pipe(
 		v.picklist(["count", "refuse"]),
 		v.description(
@@ -6928,7 +6943,7 @@ export const PrivacyNotice = v.pipe(
 		facts: v.pipe(
 			v.record(v.string(), v.unknown()),
 			v.description(
-				"What the sections are written from: `collected`, `consent`, `cookie` (the identity cookie), `consent_cookie` (the answer's), `cookieless`, `retention`, `processor`, `destinations`, `controller` (who runs the site and how to reach them, each null where unsaid) and `missing`, the settings the notice lacks: `privacy_controller` and `privacy_contact`",
+				"What the sections are written from: `collected`, `consent`, `cookie` (the identity cookie), `consent_cookie` (the answer's), `visit_cookie` (the session cookie a test keeps a visit's version in before an answer, where the project keeps visits, with its countries; null where none), `cookieless`, `retention`, `processor`, `destinations`, `advertising_partners` (the ad platforms named as recipients), `controller` (who runs the site and how to reach them, each null where unsaid) and `missing`, the settings the notice lacks: `privacy_controller` and `privacy_contact`",
 			),
 		),
 	}),
@@ -6981,6 +6996,7 @@ export const ProjectSettingsRequest = v.pipe(
 		consent_strict_countries: v.optional(SettingsFields.consent_strict_countries),
 		consent_strict_counting: v.optional(SettingsFields.consent_strict_counting),
 		consent_privacy_signal: v.optional(SettingsFields.consent_privacy_signal),
+		consent_visit_countries: v.optional(SettingsFields.consent_visit_countries),
 		privacy_controller: v.optional(SettingsFields.privacy_controller),
 		privacy_contact: v.optional(SettingsFields.privacy_contact),
 		agent_writes: v.optional(AgentWritesChange),
@@ -8423,7 +8439,7 @@ export const ExperimentAnswer = v.object({
 				cookieless: v.optional(
 					v.pipe(
 						v.object({
-							mode: v.picklist(["control", "visit_days"]),
+							mode: v.picklist(["control", "visit_days", "visits"]),
 							units: v.pipe(
 								v.picklist(["stable", "stable_and_visit_days"]),
 								v.description(
@@ -8441,14 +8457,14 @@ export const ExperimentAnswer = v.object({
 							exposed: v.optional(
 								v.pipe(
 									v.object({ stable: v.number(), cookieless: v.number() }),
-									v.description("`visit_days`: how many of each segment were exposed"),
+									v.description("`visit_days` or `visits`: how many of each segment were exposed"),
 								),
 							),
 							left_out: v.optional(
 								v.pipe(
 									v.number(),
 									v.description(
-										"`visit_days`, a metric spanning days: the visit days it could not count",
+										"`visit_days` or `visits`, a metric spanning days: the visit days it could not count",
 									),
 								),
 							),
@@ -8465,7 +8481,7 @@ export const ExperimentAnswer = v.object({
 										}),
 									}),
 									v.description(
-										"`visit_days`, counted: each segment's own results; the verdict is both",
+										"`visit_days` or `visits`, counted: each segment's own results; the verdict is both",
 									),
 								),
 							),
@@ -8645,7 +8661,7 @@ export const ExperimentExposuresAnswer = v.object({
 				cookieless: v.optional(
 					v.pipe(
 						v.object({
-							mode: v.picklist(["control", "visit_days"]),
+							mode: v.picklist(["control", "visit_days", "visits"]),
 							units: v.pipe(
 								v.picklist(["stable", "stable_and_visit_days"]),
 								v.description(
@@ -8673,7 +8689,7 @@ export const ExperimentExposuresAnswer = v.object({
 							),
 						}),
 						v.description(
-							"With `cookieless`, or the saved experiment's own where the question reads one's rule: `control`, the cookieless visit days held in the control, none in the timeseries or the split's check; `visit_days`, both segments counted (§5.46)",
+							"With `cookieless`, or the saved experiment's own where the question reads one's rule: `control`, the cookieless visit days held in the control, none in the timeseries or the split's check; `visit_days` or `visits`, both segments counted (§5.46)",
 						),
 					),
 				),

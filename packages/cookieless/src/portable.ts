@@ -23,9 +23,11 @@ export {
 	DEFAULT_STRICT_COUNTING,
 	STRICT_COUNTRIES,
 	countryCode,
+	keepsVisit,
 	namedCountry,
 	readConsentRule,
 	sendsPrivacySignal,
+	VISIT_COUNTRIES,
 	visitorCountry,
 } from "./consent.ts";
 export type { EdgeCookieless, EdgeCookielessInput } from "./edge.ts";

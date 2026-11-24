@@ -124,8 +124,9 @@ export const DEFAULT_PRIVACY_SIGNAL: PrivacySignalRule = "count";
  * flags feed carry it (API.md §5.46): `required`, `true` for everywhere,
  * `false` for nowhere, or the countries asked, the default list written out;
  * `unknown_country`, whether a visitor whose country is unknown is asked;
- * and `signal`, what a browser's privacy signal means where they are.
- * Not secret: it is the law's map, as the project reads it. A site's own
+ * `signal`, what a browser's privacy signal means where they are; and
+ * `visit`, where a cookieless visit's experiment variants are kept for it
+ * (`VISIT_COUNTRIES` written out, unless set). Not secret: it is the law's map, as the project reads it. A site's own
  * server keeps it, and decides for each visitor's country itself
  * (`consentFor`), never asking per country.
  */
@@ -133,6 +134,7 @@ export interface ConsentRule {
 	required: boolean | string[];
 	unknown_country: boolean;
 	signal: PrivacySignalRule;
+	visit: string[];
 }
 
 /** The rule from the project's settings: null for `CONSENT_COUNTRIES`. */
@@ -140,25 +142,39 @@ export function consentRuleOf(
 	required: ConsentRequired | undefined,
 	unknownCountry: boolean | undefined,
 	signal: PrivacySignalRule = DEFAULT_PRIVACY_SIGNAL,
+	visit: readonly string[] | null | undefined = null,
 ): ConsentRule {
 	return {
 		required: typeof required === "boolean" ? required : [...(required ?? CONSENT_COUNTRIES)],
 		unknown_country: unknownCountry ?? true,
 		signal,
+		visit: [...(visit ?? VISIT_COUNTRIES)],
 	};
 }
 
-/** A rule as the wire carries it; null for anything that is not one. One from before `signal` counts it. */
+/**
+ * A rule as the wire carries it; null for anything that is not one. One
+ * from before `signal` counts it; one from before `visit` keeps no visit,
+ * as its deployment has no experiment that keeps them.
+ */
 export function readConsentRule(value: unknown): ConsentRule | null {
 	if (value === null || typeof value !== "object") return null;
-	const { required, unknown_country: unknown, signal: said } = value as Record<string, unknown>;
+	const {
+		required,
+		unknown_country: unknown,
+		signal: said,
+		visit: listed,
+	} = value as Record<string, unknown>;
 	if (typeof unknown !== "boolean") return null;
 	const signal: PrivacySignalRule = said === "refuse" ? "refuse" : DEFAULT_PRIVACY_SIGNAL;
-	if (typeof required === "boolean") return { required, unknown_country: unknown, signal };
+	const visit = Array.isArray(listed)
+		? listed.map(countryCode).filter((code): code is string => code !== null)
+		: [];
+	if (typeof required === "boolean") return { required, unknown_country: unknown, signal, visit };
 	if (!Array.isArray(required)) return null;
 	const countries = required.map(countryCode);
 	return countries.every((code): code is string => code !== null)
-		? { required: countries, unknown_country: unknown, signal }
+		? { required: countries, unknown_country: unknown, signal, visit }
 		: null;
 }
 
@@ -184,6 +200,42 @@ export type StrictCounting = "pages" | "none";
 
 /** Each event on its own, until the project says. */
 export const DEFAULT_STRICT_COUNTING: StrictCounting = "pages";
+
+/**
+ * Where a cookieless visitor's experiment variants may be kept for their
+ * visit before they answer (API.md §5.46, `visits`): a first-party session
+ * cookie holding each running experiment's id and the variant the visit
+ * was shown, and nothing else, no visitor id and no click id, read for
+ * nothing but showing the visit the same variant and counting the test in
+ * aggregate. By default the countries whose law or regulator exempts
+ * storage for A/B testing's statistics, given a notice and a free opt-out:
+ * the United Kingdom (PECR Sch. A1 para 5, in force 5 February 2026, which
+ * the ICO's guidance reads as covering A/B testing), France (the CNIL's
+ * Sheet 16, which lists A/B testing among exempt trackers), the
+ * Netherlands (Telecommunicatiewet 11.7a(3)(b), storage to learn of the
+ * service's quality or effectiveness with little or no effect on privacy)
+ * and Switzerland (TCA Art. 45c, an opt-out regime). Elsewhere where
+ * consent is asked, Germany, Italy and Spain among them, nothing is kept,
+ * and an experiment holds the visitor in its control. A project's
+ * `consent_visit_countries` replaces the list; empty keeps nothing anywhere.
+ * A careful reading as of November 2026, not legal advice.
+ */
+export const VISIT_COUNTRIES: readonly string[] = ["GB", "FR", "NL", "CH"];
+
+/**
+ * Whether a cookieless visitor in `country` may have their variants kept
+ * for the visit: one of the project's visit countries (`VISIT_COUNTRIES`
+ * unless set), and never a country it reads strictly.
+ */
+export function keepsVisit(
+	country: string | null,
+	visitCountries: readonly string[] | null | undefined,
+	strictCountries: readonly string[] | null | undefined = STRICT_COUNTRIES,
+): boolean {
+	if (country === null) return false;
+	if ((strictCountries ?? STRICT_COUNTRIES).includes(country)) return false;
+	return (visitCountries ?? VISIT_COUNTRIES).includes(country);
+}
 
 /** What cookieless counting reads of a project's consent settings (`step.ts`). */
 export interface CookielessPolicy {

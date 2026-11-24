@@ -26,6 +26,7 @@ const status = (overrides: Partial<ConsentStatus> = {}): ConsentStatus => ({
 	ask: true,
 	advertising: "pending",
 	advertisingPartners: [],
+	visit: false,
 	...overrides,
 });
 
@@ -388,6 +389,13 @@ describe("<plovent-consent>", () => {
 		banner(element).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 		expect(banner(element).hidden).toBe(true);
 		expect(document.activeElement).toBe(opener);
+	});
+
+	it("says the one cookie kept before an answer where an experiment keeps the visit", () => {
+		const kept = openConsent(
+			fakeClient(status({ ask: true, required: true, mode: "cookieless", visit: true })).client,
+		) as ConsentElement;
+		expect(part(kept, "message").textContent).toBe(DEFAULT_TEXT.visitMessage);
 	});
 
 	it("tells a visitor whose browser said no why it does not ask, and offers no choice", () => {

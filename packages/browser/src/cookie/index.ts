@@ -40,6 +40,15 @@ import { type CookieJar, chooseCookieDomain, cookieValue, isCrossDomainCookie } 
 
 export type { CookieJar } from "./domain.ts";
 export { resetSubDomainCache } from "./domain.ts";
+export {
+	mergeVisitKept,
+	parseVisitCookie,
+	readVisitCookie,
+	serializeVisitCookie,
+	type VisitKept,
+	visitCookie,
+	visitCookieName,
+} from "./visit.ts";
 
 /** A session ends after this long without activity: the client's own rule. */
 export const SESSION_IDLE_TIMEOUT_MS = 1_800_000;

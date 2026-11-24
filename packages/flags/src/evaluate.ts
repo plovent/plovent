@@ -20,6 +20,7 @@ import { type MatchContext, type MatchError, matchProperty } from "./properties.
 import { pattern } from "./regex.ts";
 import { isRequestKey } from "./request.ts";
 import { isRouterConfig, isRouterRule, routerSlotOf, urlExpanded } from "./routers.ts";
+import { VISIT_HOLDOUT, VISIT_MISS } from "./types.ts";
 import type {
 	CohortPredicate,
 	Config,
@@ -119,6 +120,98 @@ export interface RuleContext {
 	 * that slot's experiment shows them its control, unsplit (`routed`).
 	 */
 	routedSlot?: (slot: string) => string | undefined;
+	/**
+	 * A visit keeping its experiments' variants (API.md §5.46, `visits`): for
+	 * an experiment it keeps, what it kept of it, the random identifier the
+	 * experiment is drawn by where it kept nothing (absent: split as the
+	 * person is), and where to keep what decided it. Undefined elsewhere.
+	 */
+	visitFor?: (experimentId: number) => VisitTurn | undefined;
+}
+
+/** One experiment's turn in a visit that keeps its variants (`RuleContext.visitFor`). */
+export interface VisitTurn {
+	/** What the visit kept of it: a variant key, `~h` or `~m` (`VisitKept`). */
+	kept: string | undefined;
+	/** A random identifier to draw it by, where the visit kept nothing; never anyone's id. */
+	draw: string | undefined;
+	/** Keeps what decided it for the visit. */
+	keep: (token: string) => void;
+}
+
+/**
+ * What a visit kept of an experiment, shown again (API.md §5.46, `visits`):
+ * its holdout, outside its rollout (or on to the next rule, where it says
+ * so), or the variant it was shown, unless its guardrails cut that since,
+ * which shows the control unsplit as a split would (`arm_cut`). Undefined
+ * for what the rule no longer has, a variant removed or a holdout gone,
+ * which is drawn again.
+ */
+function replayVisit(
+	rule: Experiment,
+	decided: DecidingRule,
+	context: RuleContext,
+	token: string,
+	fallback: FlagValue | null,
+): Outcome | "continue" | undefined {
+	if (token === VISIT_MISS) {
+		if (rule.on_rollout_miss === "continue") return "continue";
+		return {
+			reason: "rollout_miss",
+			value: fallback,
+			rule: decided,
+			experiment_id: rule.experiment_id,
+		};
+	}
+	if (token === VISIT_HOLDOUT) {
+		return rule.holdout
+			? {
+					reason: "holdout",
+					value: fallback,
+					rule: decided,
+					experiment_id: rule.experiment_id,
+					holdout_id: rule.holdout.id,
+				}
+			: undefined;
+	}
+	const variant = rule.variants.find((one) => one.key === token);
+	if (!variant) return undefined;
+	if (context.cutFor?.(rule.experiment_id)?.includes(variant.key)) {
+		const control = botVariant(rule, context);
+		if (control && control.key !== variant.key) {
+			return {
+				reason: "arm_cut",
+				value: control.value,
+				rule: decided,
+				experiment_id: rule.experiment_id,
+				variant_key: control.key,
+				cut: variant.key,
+			};
+		}
+	}
+	return {
+		reason: "experiment_split",
+		value: variant.value,
+		rule: decided,
+		experiment_id: rule.experiment_id,
+		variant_key: variant.key,
+	};
+}
+
+/** What a visit keeps of an experiment's outcome: its variant, its holdout or its rollout missed. */
+function visitTokenOf(outcome: Outcome): string | undefined {
+	switch (outcome.reason) {
+		case "experiment_split":
+			return outcome.variant_key;
+		case "arm_cut":
+			return outcome.cut;
+		case "holdout":
+			return VISIT_HOLDOUT;
+		case "rollout_miss":
+			return VISIT_MISS;
+		default:
+			return undefined;
+	}
 }
 
 /**
@@ -429,8 +522,33 @@ export async function evaluateRules(
 				};
 			}
 		}
+		// A visit that keeps this experiment's variants (API.md §5.46, `visits`): what it kept is
+		// shown again; what it has not kept yet is drawn at random, never by anyone's id, and kept.
+		const visit =
+			rule.rule_type === "experiment" && !isRouterRule(rule)
+				? context.visitFor?.(rule.experiment_id)
+				: undefined;
+		if (visit?.kept !== undefined && rule.rule_type === "experiment") {
+			const replayed = replayVisit(rule, decided, context, visit.kept, fallback);
+			if (replayed === "continue") {
+				visit.keep(VISIT_MISS);
+				continue;
+			}
+			if (replayed) {
+				visit.keep(visit.kept);
+				return replayed;
+			}
+		}
+		const draw = visit?.draw === undefined ? undefined : truncated(visit.draw);
+		const ruleHash =
+			draw === undefined ? hashOf : (prefix: string, salt: string) => hash(prefix, draw, salt);
+		const kept = <T extends Outcome>(outcome: T): T => {
+			const token = visit ? visitTokenOf(outcome) : undefined;
+			if (visit && token !== undefined) visit.keep(token);
+			return outcome;
+		};
 		// No one to assign: a miss, whatever the percentage.
-		const assignable = subject !== "";
+		const assignable = subject !== "" || draw !== undefined;
 		if (rule.rule_type === "experiment" && isRouterRule(rule)) {
 			const routed = await routeOf(rule, decided, context, assignable, hashOf);
 			if (routed === "continue") continue;
@@ -446,28 +564,31 @@ export async function evaluateRules(
 		}
 		if (assignable && rule.rule_type === "experiment" && rule.holdout) {
 			const { id, seed, exclusion_percentage } = rule.holdout;
-			if (await inRollout(exclusion_percentage, () => hashOf(seed, ""))) {
-				return {
+			if (await inRollout(exclusion_percentage, () => ruleHash(seed, ""))) {
+				return kept({
 					reason: "holdout",
 					value: fallback,
 					rule: decided,
 					experiment_id: rule.experiment_id,
 					holdout_id: id,
-				};
+				});
 			}
 		}
 		const prefix = `${rule.seed}.`;
 		const included =
-			assignable && (await inRollout(rule.rollout_percentage, () => hashOf(prefix, "")));
+			assignable && (await inRollout(rule.rollout_percentage, () => ruleHash(prefix, "")));
 		if (!included) {
-			if (rule.on_rollout_miss === "continue") continue;
+			if (rule.on_rollout_miss === "continue") {
+				visit?.keep(VISIT_MISS);
+				continue;
+			}
 			return rule.rule_type === "experiment"
-				? {
+				? kept({
 						reason: "rollout_miss",
 						value: fallback,
 						rule: decided,
 						experiment_id: rule.experiment_id,
-					}
+					})
 				: { reason: "rollout_miss", value: fallback, rule: decided };
 		}
 		if (rule.rule_type === "percentage_rollout") {
@@ -533,21 +654,22 @@ export async function evaluateRules(
 			};
 		}
 		const split = splitOf(rule, context);
-		const variant = selectVariant(await hashOf(prefix, "variant"), split.variants);
+		const variant = selectVariant(await ruleHash(prefix, "variant"), split.variants);
 		// A variant its guardrails cut: its share shown the control, unsplit, no one else moved (API.md §5.45).
 		if (context.cutFor?.(rule.experiment_id)?.includes(variant.key)) {
 			const control = botVariant(rule, context);
 			if (control && control.key !== variant.key) {
-				return {
+				return kept({
 					reason: "arm_cut",
 					value: control.value,
 					rule: decided,
 					experiment_id: rule.experiment_id,
 					variant_key: control.key,
 					cut: variant.key,
-				};
+				});
 			}
 		}
+		if (visit) visit.keep(variant.key);
 		return {
 			reason: "experiment_split",
 			value: variant.value,
@@ -594,6 +716,12 @@ export interface Evaluation {
 	flags: Map<string, FlagResult>;
 	/** Some flag failed. */
 	errors: boolean;
+	/**
+	 * What a visit that draws (`Subject.visit`) kept of each experiment that
+	 * keeps visits and decided it here, by the id its rule carries: for its
+	 * client to keep for the visit (API.md §5.46, `visits`). Absent for anyone else.
+	 */
+	visit?: Record<string, string>;
 }
 
 /** Whether a flag is left out for the caller's runtime (`collect_excluded_by_runtime`). */
@@ -773,6 +901,7 @@ export async function evaluateFlags(
 				};
 	const memberships = new Map<number, boolean | CohortFailure>();
 	const held = new Set(subject.held ?? []);
+	const drawn: Record<string, string> = {};
 	// The global holdout draws by the distinct id asked for, never a cookieless visitor's daily id,
 	// which is held for no round (API.md §5.55). A bot is shown every control before it is asked.
 	const holdout = context.globalHoldout;
@@ -804,10 +933,37 @@ export async function evaluateFlags(
 		controlFor: (experimentId) => {
 			const treatment = context.cookielessExperiments?.[String(experimentId)];
 			if (!treatment) return null;
+			// One that keeps visits holds a cookieless visitor whose visit it may not keep.
 			const holds =
-				(subject.cookieless === true && treatment.mode === "control") || held.has(experimentId);
+				(subject.cookieless === true &&
+					(treatment.mode === "control" ||
+						(treatment.mode === "visits" && subject.visit?.draw !== true))) ||
+				held.has(experimentId);
 			return holds ? treatment.control : null;
 		},
+		...(subject.visit
+			? {
+					visitFor: (experimentId: number) => {
+						const visit = subject.visit;
+						const treatment = context.cookielessExperiments?.[String(experimentId)];
+						if (!visit || !treatment) return undefined;
+						// A cookieless visit draws only where the experiment keeps visits; a carried
+						// person keeps what their visit kept while the experiment runs, whatever it says now.
+						if (visit.draw && treatment.mode !== "visits") return undefined;
+						const kept = Object.hasOwn(visit.kept, String(experimentId))
+							? visit.kept[String(experimentId)]
+							: undefined;
+						if (kept === undefined && !visit.draw) return undefined;
+						return {
+							kept,
+							draw: visit.draw ? crypto.randomUUID() : undefined,
+							keep: (token: string) => {
+								if (visit.draw) drawn[String(experimentId)] = token;
+							},
+						};
+					},
+				}
+			: {}),
 		...(subject.bot ? { bot: true } : {}),
 		request: subject.request ?? {},
 		baselineFor: (experimentId) =>
@@ -879,7 +1035,7 @@ export async function evaluateFlags(
 			const named = groupOf(flag.filters, context.groupTypes, subject.groups);
 			// Its group is split as it comes: whether a person said yes holds no group out. A bot
 			// is still shown the control: what it is says nothing of whose group it names.
-			const { controlFor: _person, ...forGroups } = ruleContext;
+			const { controlFor: _person, visitFor: _visit, ...forGroups } = ruleContext;
 			outcome = named
 				? await evaluateRules(flag.filters, {
 						...forGroups,
@@ -903,7 +1059,7 @@ export async function evaluateFlags(
 			outcome,
 		});
 	}
-	return { flags, errors };
+	return { flags, errors, ...(subject.visit?.draw ? { visit: drawn } : {}) };
 }
 
 /**

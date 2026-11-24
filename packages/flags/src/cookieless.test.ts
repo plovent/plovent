@@ -256,3 +256,111 @@ describe("the running experiments' treatments", () => {
 		expect(cookielessTreatments([experiment()], [group])).toEqual({});
 	});
 });
+
+const visits: Record<string, CookielessTreatmentOf> = {
+	"7": { mode: "visits", control: "control" },
+};
+
+async function visitOf(
+	subject: Partial<Subject> & { distinctId: string },
+	treatments: Record<string, CookielessTreatmentOf>,
+	definition: FlagDefinition = flag(experimentRule()),
+) {
+	const evaluation = await evaluateFlags(
+		[definition],
+		{ personProperties: {}, complete: true, ...subject },
+		{ timezone: "UTC", now: 0, explicitExactMatching: true, cookielessExperiments: treatments },
+	);
+	return { outcome: evaluation.flags.get(definition.key)?.outcome, visit: evaluation.visit };
+}
+
+describe("an experiment that keeps visits", () => {
+	it("holds a cookieless visitor whose visit may not be kept in its control, keeping nothing", async () => {
+		const { outcome, visit } = await visitOf({ distinctId: "day-hash", cookieless: true }, visits);
+		expect(outcome).toMatchObject({ reason: "cookieless_control", variant_key: "control" });
+		expect(visit).toBeUndefined();
+	});
+
+	it("draws a kept visit at random, never by its daily id, and says what to keep", async () => {
+		const seen = new Set<string>();
+		for (let i = 0; i < 60 && seen.size < 2; i++) {
+			const { outcome, visit } = await visitOf(
+				{ distinctId: "one-day-hash", cookieless: true, visit: { kept: {}, draw: true } },
+				visits,
+			);
+			expect(outcome?.reason).toBe("experiment_split");
+			const key = outcome?.reason === "experiment_split" ? outcome.variant_key : "";
+			expect(visit).toEqual({ "7": key });
+			seen.add(key);
+		}
+		// One daily id, both variants: the draw is the visit's, not the hash's.
+		expect([...seen].sort()).toEqual(["control", "test"]);
+	});
+
+	it("shows a visit what it kept, and keeps it", async () => {
+		for (const kept of ["control", "test"]) {
+			const { outcome, visit } = await visitOf(
+				{ distinctId: "day-hash", cookieless: true, visit: { kept: { "7": kept }, draw: true } },
+				visits,
+			);
+			expect(outcome).toMatchObject({ reason: "experiment_split", variant_key: kept });
+			expect(visit).toEqual({ "7": kept });
+		}
+	});
+
+	it("keeps a rollout missed and a holdout, and shows them again", async () => {
+		const missed = await visitOf(
+			{ distinctId: "d", cookieless: true, visit: { kept: {}, draw: true } },
+			visits,
+			flag(experimentRule({ rollout_percentage: 0 })),
+		);
+		expect(missed.outcome).toMatchObject({ reason: "rollout_miss", experiment_id: 7 });
+		expect(missed.visit).toEqual({ "7": "~m" });
+		const held = await visitOf(
+			{ distinctId: "d", cookieless: true, visit: { kept: { "7": "~h" }, draw: true } },
+			visits,
+			flag(experimentRule({ holdout: { id: 3, seed: "holdout-seed", exclusion_percentage: 10 } })),
+		);
+		expect(held.outcome).toMatchObject({ reason: "holdout", holdout_id: 3 });
+		expect(held.visit).toEqual({ "7": "~h" });
+	});
+
+	it("draws again what the rule no longer has, and shows a variant cut since as the control", async () => {
+		const gone = await visitOf(
+			{ distinctId: "d", cookieless: true, visit: { kept: { "7": "removed" }, draw: true } },
+			visits,
+		);
+		expect(gone.outcome?.reason).toBe("experiment_split");
+		expect(["control", "test"]).toContain(gone.visit?.["7"]);
+		const cut = await visitOf(
+			{ distinctId: "d", cookieless: true, visit: { kept: { "7": "test" }, draw: true } },
+			{ "7": { mode: "visits", control: "control", cut: ["test"] } },
+		);
+		expect(cut.outcome).toMatchObject({ reason: "arm_cut", variant_key: "control", cut: "test" });
+		expect(cut.visit).toEqual({ "7": "test" });
+	});
+
+	it("leaves an experiment of another treatment as it was", async () => {
+		const held = await visitOf(
+			{ distinctId: "d", cookieless: true, visit: { kept: { "7": "test" }, draw: true } },
+			control,
+		);
+		expect(held.outcome).toMatchObject({ reason: "cookieless_control" });
+		expect(held.visit).toEqual({});
+	});
+
+	it("shows a person carried from a kept visit what it kept, and splits the rest as carried", async () => {
+		const carried = await visitOf(
+			{ distinctId: "person", hashKey: "day-hash", visit: { kept: { "7": "test" }, draw: false } },
+			visits,
+		);
+		expect(carried.outcome).toMatchObject({ reason: "experiment_split", variant_key: "test" });
+		expect(carried.visit).toBeUndefined();
+		const unkept = await visitOf(
+			{ distinctId: "person", hashKey: "day-hash", visit: { kept: {}, draw: false } },
+			visits,
+		);
+		const byHash = await visitOf({ distinctId: "person", hashKey: "day-hash" }, visits);
+		expect(unkept.outcome).toEqual(byHash.outcome);
+	});
+});

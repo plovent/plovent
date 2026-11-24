@@ -176,7 +176,7 @@ interface Measuring {
 	flag: string | null;
 	exposure: Json | null;
 	traffic: Json | null;
-	cookieless: "control" | "visit_days";
+	cookieless: "control" | "visit_days" | "visits";
 	filter_test_accounts: boolean;
 	group?: number | null;
 	days: number;

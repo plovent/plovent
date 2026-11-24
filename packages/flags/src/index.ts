@@ -70,7 +70,7 @@ export { mergePersonProperties } from "./person.ts";
 export { dateOf } from "./dates.ts";
 export { type MatchError, matchProperty } from "./properties.ts";
 export { type Pattern, pattern } from "./regex.ts";
-export { BEHAVIOURS, INTERVALS, OPERATORS } from "./types.ts";
+export { BEHAVIOURS, INTERVALS, OPERATORS, VISIT_HOLDOUT, VISIT_MISS } from "./types.ts";
 export type * from "./types.ts";
 export { exceptionAutocaptureOf } from "./capture.ts";
 export {
@@ -194,6 +194,7 @@ export {
 	type FlagsPort,
 	FlagsRequestError,
 	readFlagsRequest,
+	readVisitKept,
 } from "./serve.ts";
 export type { ActionFields, ActionMatching, ActionStepFields, StoredAction } from "./actions.ts";
 export {

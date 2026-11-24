@@ -8,9 +8,11 @@ import {
 	cookielessTreatment,
 	countryCode,
 	DEFAULT_COOKIELESS_POLICY,
+	keepsVisit,
 	namedCountry,
 	readConsentRule,
 	sendsPrivacySignal,
+	VISIT_COUNTRIES,
 	visitorCountry,
 } from "./consent.ts";
 
@@ -103,11 +105,37 @@ describe("a browser's privacy signal", () => {
 			required: ["FR"],
 			unknown_country: true,
 			signal: "refuse",
+			visit: [],
 		});
 		expect(readConsentRule({ required: true, unknown_country: false })).toEqual({
 			required: true,
 			unknown_country: false,
 			signal: "count",
+			visit: [],
+		});
+	});
+});
+
+describe("a visit kept", () => {
+	it("is kept in the UK, France, the Netherlands and Switzerland by default, never a strict country", () => {
+		expect(VISIT_COUNTRIES).toEqual(["GB", "FR", "NL", "CH"]);
+		for (const country of ["GB", "FR", "NL", "CH"]) expect(keepsVisit(country, null)).toBe(true);
+		for (const country of ["DE", "IT", "ES", "US"]) expect(keepsVisit(country, null)).toBe(false);
+		expect(keepsVisit(null, null)).toBe(false);
+		// The project's list replaces the default; empty keeps nothing; a strict country never keeps.
+		expect(keepsVisit("IT", ["IT"])).toBe(true);
+		expect(keepsVisit("GB", [])).toBe(false);
+		expect(keepsVisit("DE", ["DE"])).toBe(false);
+		expect(keepsVisit("DE", ["DE"], [])).toBe(true);
+	});
+
+	it("rides in the project's rule, written out; a rule from before keeps none", () => {
+		expect(consentRuleOf(null, true).visit).toEqual(["GB", "FR", "NL", "CH"]);
+		expect(consentRuleOf(null, true, "count", ["FR"]).visit).toEqual(["FR"]);
+		expect(
+			readConsentRule({ required: true, unknown_country: true, visit: ["gb", "xx", 3] }),
+		).toMatchObject({
+			visit: ["GB"],
 		});
 	});
 });

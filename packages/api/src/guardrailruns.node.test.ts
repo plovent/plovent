@@ -182,7 +182,7 @@ describe("an experiment's whole run", () => {
 		expect(kit.annotations[0]).toContain("cut b, its share shown the control");
 		// Evaluation shows b's share the control, unsplit; the rest split as before.
 		const treatments = Object.values((await p.flags.list()).cookielessExperiments ?? {});
-		expect(treatments).toEqual([{ mode: "control", control: "control", cut: ["b"] }]);
+		expect(treatments).toEqual([{ mode: "visits", control: "control", cut: ["b"] }]);
 		const watch = (await p.call("GET", `/v0/experiments/${id}/guardrails`)).body;
 		expect(watch).toMatchObject({
 			effective: { cut: ["b"] },
@@ -287,7 +287,7 @@ describe("an experiment's whole run", () => {
 			restored_at: expect.any(String),
 		});
 		expect(Object.values((await p.flags.list()).cookielessExperiments ?? {})).toEqual([
-			{ mode: "control", control: "control" },
+			{ mode: "visits", control: "control" },
 		]);
 		const entry = (
 			(await p.call("GET", `/v0/activity?scope=Experiment&item_id=${id}&limit=1`)).body

@@ -353,9 +353,11 @@ export interface ExperimentScope {
 	 * - `visit_days`: split like anyone, each daily id one; a visit that a
 	 *   `$cookieless_carried` event says was carried over to an identity of its
 	 *   own is that identity's, and left out.
+	 * - `visits`: drawn and kept for each visit where the project keeps visits,
+	 *   held in its control elsewhere; counted as `visit_days`, each daily id one.
 	 * Absent: anyone's flag calls as they come.
 	 */
-	cookieless?: "control" | "visit_days";
+	cookieless?: "control" | "visit_days" | "visits";
 	/**
 	 * The arm those the flag's rollout missed are counted in, by key: a plain
 	 * flag's rollout against its own misses, the flag's previous state for

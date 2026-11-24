@@ -98,6 +98,12 @@ export interface ProjectSettings {
 	consent_strict_counting: StrictCounting;
 	/** What a browser's privacy signal means where consent is asked: counted cookieless, or a no (§5.46). */
 	consent_privacy_signal: PrivacySignalRule;
+	/**
+	 * Where a cookieless visit's experiment variants are kept for it in a
+	 * session cookie, for experiments that keep visits: null for the default,
+	 * the UK, France, the Netherlands and Switzerland, or these countries (§5.46).
+	 */
+	consent_visit_countries: string[] | null;
 	/** Who runs the site, as its privacy notice names them; null for the deployment's, if any (§5.46). */
 	privacy_controller: string | null;
 	/** How to reach them about privacy, an email address or a URL; null for the deployment's, if any. */
@@ -315,6 +321,7 @@ export function consentSettingsOf(
 	| "consent_strict_countries"
 	| "consent_strict_counting"
 	| "consent_privacy_signal"
+	| "consent_visit_countries"
 > {
 	const mode = stored.cookieless_server_hash_mode;
 	const required = stored.consent_required;
@@ -336,6 +343,15 @@ export function consentSettingsOf(
 			stored.consent_strict_counting === "none" ? "none" : DEFAULT_STRICT_COUNTING,
 		consent_privacy_signal:
 			stored.consent_privacy_signal === "refuse" ? "refuse" : DEFAULT_PRIVACY_SIGNAL,
+		consent_visit_countries: Array.isArray(stored.consent_visit_countries)
+			? [
+					...new Set(
+						stored.consent_visit_countries.filter(
+							(code): code is string => typeof code === "string",
+						),
+					),
+				]
+			: null,
 	};
 }
 
@@ -427,6 +443,12 @@ export function changedSettings(kept: ProjectSettings, change: Change): ProjectS
 					: [...new Set(change.consent_strict_countries)],
 		consent_strict_counting: change.consent_strict_counting ?? kept.consent_strict_counting,
 		consent_privacy_signal: change.consent_privacy_signal ?? kept.consent_privacy_signal,
+		consent_visit_countries:
+			change.consent_visit_countries === undefined
+				? kept.consent_visit_countries
+				: change.consent_visit_countries === null
+					? null
+					: [...new Set(change.consent_visit_countries)],
 		privacy_controller:
 			change.privacy_controller === undefined ? kept.privacy_controller : change.privacy_controller,
 		privacy_contact:

@@ -218,7 +218,8 @@ export function EditExperiment({
 					size="sm"
 					value={edit.cookieless}
 					onValueChange={(next) => {
-						if (next === "control" || next === "visit_days") set({ cookieless: next });
+						if (next === "control" || next === "visit_days" || next === "visits")
+							set({ cookieless: next });
 					}}
 					items={COOKIELESS.map((one) => ({ value: one.value, label: one.label }))}
 				>

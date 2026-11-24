@@ -21,6 +21,7 @@ let projects = 0;
 async function edgeWith(
 	settings: Record<string, unknown> = {},
 	destinations: Array<{ template_id: string; enabled: boolean; deleted?: boolean }> = [],
+	experiments?: Record<string, { mode: "control" | "visit_days" | "visits"; control: string }>,
 ) {
 	const flags = new MemoryFlagStore();
 	await flags.changeProjectSettings(settings, NOW);
@@ -34,7 +35,10 @@ async function edgeWith(
 		});
 	const project = `consent-${++projects}`;
 	const port: FlagsPort = {
-		definitions: (now) => definitionsOf(flags, project, now),
+		definitions: async (now) => ({
+			...(await definitionsOf(flags, project, now)),
+			...(experiments ? { cookielessExperiments: experiments } : {}),
+		}),
 		person: async () => null,
 		timezone: "UTC",
 		geoip: {},
@@ -61,13 +65,14 @@ async function edgeWith(
 const consentOf = async (response: Response) =>
 	withoutRule(((await response.json()) as { consent?: unknown }).consent);
 
-/** What remote config says of the visitor, its rule and advertising aside (tests of their own read them). */
+/** What remote config says of the visitor, its rule, advertising and visit aside (tests of their own read them). */
 function withoutRule(consent: unknown): unknown {
 	if (consent === null || typeof consent !== "object") return consent;
 	const {
 		rule: _rule,
 		advertising: _advertising,
 		advertising_partners: _partners,
+		visit: _visit,
 		...rest
 	} = consent as Record<string, unknown>;
 	return rest;
@@ -86,6 +91,25 @@ describe("remote config's consent", () => {
 			signal: "count",
 			visit: ["GB", "FR", "NL", "CH"],
 		});
+	});
+
+	it("says where a running experiment keeps a visitor's visit before they answer, for the banner's question", async () => {
+		const visitOf = async (response: Response) =>
+			((await response.json()) as { consent: { visit: unknown } }).consent.visit;
+		const keeping = await edgeWith({}, [], { "7": { mode: "visits", control: "control" } });
+		for (const country of ["GB", "FR", "NL", "CH"]) {
+			expect(await visitOf(await keeping(CONFIG, { country })), country).toBe(true);
+		}
+		for (const country of ["DE", "IT", "ES", "US"]) {
+			expect(await visitOf(await keeping(CONFIG, { country })), country).toBe(false);
+		}
+		// No experiment keeping visits, or a project keeping none: nothing said kept.
+		const holding = await edgeWith({}, [], { "7": { mode: "control", control: "control" } });
+		expect(await visitOf(await holding(CONFIG, { country: "GB" }))).toBe(false);
+		const none = await edgeWith({ consent_visit_countries: [] }, [], {
+			"7": { mode: "visits", control: "control" },
+		});
+		expect(await visitOf(await none(CONFIG, { country: "GB" }))).toBe(false);
 	});
 
 	it("says in its rule what a browser's privacy signal means where a visitor is asked, as the project set it", async () => {

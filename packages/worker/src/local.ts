@@ -18,6 +18,7 @@ import {
 	consentFor,
 	decodeCarryKey,
 	edgeCookielessId,
+	keepsVisit,
 	networkOf,
 	openCarry,
 	readConsentRule,
@@ -126,6 +127,23 @@ export function strictlyHeld(feed: LocalFeed, country: string | null): number[] 
 }
 
 /**
+ * A cookieless visitor's visit, kept (API.md §5.46, `visits`), as `/flags`
+ * keeps their browser's: in a country where the project keeps visits (the
+ * feed's consent rule's `visit`, never a strict country), what the visit
+ * cookie says it kept, and the rest drawn; undefined elsewhere, where every
+ * experiment that keeps visits holds them in its control.
+ */
+export function visitOf(
+	feed: LocalFeed,
+	country: string | null,
+	kept: Readonly<Record<string, string>> | undefined,
+): { kept: Readonly<Record<string, string>>; draw: true } | undefined {
+	const strict = readEdgeCookieless((feed as { cookieless?: unknown }).cookieless)?.strict;
+	if (!keepsVisit(country, feed.consent.visit ?? [], strict)) return undefined;
+	return { kept: kept ?? {}, draw: true };
+}
+
+/**
  * The page a request is for, as `@plovent/browser` sends its own to `/flags`
  * (`page`): its URL without its fragment, each query value but a UTM tag's,
  * `gad_source`'s and a `plv_` one's sent as `1`, so a click id goes by its
@@ -171,6 +189,11 @@ export interface LocalFlags {
 	 * is then the router's, not its experiment's.
 	 */
 	readonly variants: Readonly<Record<string, string>>;
+	/**
+	 * What a cookieless visit keeps of its experiments, for its visit cookie
+	 * (API.md §5.46, `visits`); absent where no visit is kept.
+	 */
+	readonly visit?: Readonly<Record<string, string>>;
 }
 
 type Rule = LocalFeed["flags"][number]["filters"]["rules"][number];
@@ -307,6 +330,10 @@ export async function localFlags(
 		readonly cookieless?: boolean | undefined;
 		/** The experiments that hold them in their control whatever their treatment says, by id. */
 		readonly held?: readonly number[] | undefined;
+		/** A cookieless visitor's visit, kept where the project keeps visits (`visitOf`). */
+		readonly visit?:
+			| { readonly kept: Readonly<Record<string, string>>; readonly draw: true }
+			| undefined;
 		/** Whether they were here before this page: their identity was known; undefined where it is not known. */
 		readonly returning?: boolean | undefined;
 	},
@@ -324,11 +351,19 @@ export async function localFlags(
 		readonly geoipDisable?: boolean | undefined;
 	},
 ): Promise<LocalFlags> {
-	let carried: { hashKey: string; held: readonly number[] } | undefined;
+	let carried:
+		| { hashKey: string; held: readonly number[]; kept?: Readonly<Record<string, string>> }
+		| undefined;
 	if (visitor.cookielessCarry && feed.carryKey) {
 		const key = decodeCarryKey(feed.carryKey);
 		const visit = key ? await openCarry(key, feed.project, visitor.cookielessCarry) : null;
-		if (visit) carried = { hashKey: visit.hash, held: visit.held };
+		if (visit) {
+			carried = {
+				hashKey: visit.hash,
+				held: visit.held,
+				...(visit.kept ? { kept: visit.kept } : {}),
+			};
+		}
 	}
 	const answer = await answerLocally(
 		feed,
@@ -346,6 +381,12 @@ export async function localFlags(
 			...(carried && carried.held.length > 0 ? { held: [...carried.held] } : {}),
 			...(visitor.held && visitor.held.length > 0 ? { held: [...visitor.held] } : {}),
 			...(visitor.cookieless ? { cookieless: true } : {}),
+			// A visit kept: a cookieless visitor's, drawn where it kept nothing; a carried one's, as kept.
+			...(visitor.visit
+				? { visit: visitor.visit }
+				: carried?.kept
+					? { visit: { kept: carried.kept, draw: false } }
+					: {}),
 			...(visitor.bot ? { bot: true } : {}),
 			...(input.request
 				? {
@@ -384,6 +425,7 @@ export async function localFlags(
 		},
 		unavailable: answer.unavailable.size,
 		variants,
+		...(answer.visit ? { visit: answer.visit } : {}),
 	};
 }
 

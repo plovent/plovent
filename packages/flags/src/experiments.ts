@@ -79,9 +79,13 @@ export type Conclusion = (typeof CONCLUSIONS)[number];
  * How an experiment treats cookieless visitors (API.md §5.46): `control`,
  * the default, gives them its control and counts none of them; `visit_days`
  * splits them by their daily hash, each visitor's day one participant, for
- * goals reached that day.
+ * goals reached that day; `visits` draws each visit's variant at random where
+ * the project keeps visits (`consent_visit_countries`: the UK, France, the
+ * Netherlands and Switzerland by default), keeps it in a session cookie
+ * holding nothing but the experiment's id and the variant, and counts them as
+ * `visit_days` does; elsewhere it gives them its control.
  */
-export const COOKIELESS_TREATMENTS = ["control", "visit_days"] as const;
+export const COOKIELESS_TREATMENTS = ["control", "visit_days", "visits"] as const;
 export type CookielessTreatment = (typeof COOKIELESS_TREATMENTS)[number];
 
 /** Where an experiment stands: PostHog's `status_label`, less `exposure_frozen`. */
@@ -492,8 +496,10 @@ export function cookielessTreatments(
 		const rule = ruleOf(experiment, flag);
 		if (!flag || !rule || flag.filters.aggregation_group_type_index !== undefined) continue;
 		const cut = cutVariantsOf(experiment);
+		// A router never keeps a visit: what it routed by is the ad's, kept only with consent (§5.62).
+		const mode = experiment.cookieless ?? "control";
 		treatments[String(rule.experiment_id)] = {
-			mode: experiment.cookieless ?? "control",
+			mode: mode === "visits" && experiment.type === "router" ? "control" : mode,
 			control: baselineKeyOf(
 				experiment.baseline,
 				rule.variants.map((variant) => variant.key),
@@ -912,7 +918,7 @@ const EMPTY: Omit<
 	exposure: null,
 	activation: null,
 	multiple_variants: "exclude",
-	cookieless: "control",
+	cookieless: "visits",
 	filter_test_accounts: true,
 	stats: {},
 	baseline: null,

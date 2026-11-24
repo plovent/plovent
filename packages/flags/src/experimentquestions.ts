@@ -554,7 +554,10 @@ function maturityPointOf(given: unknown): MaturityReading | undefined {
 
 /** An answer's `cookieless`, each segment's results down to their sums. */
 function cookielessPointOf(given: unknown): CookielessPoint | undefined {
-	if (!isObject(given) || (given.mode !== "control" && given.mode !== "visit_days"))
+	if (
+		!isObject(given) ||
+		(given.mode !== "control" && given.mode !== "visit_days" && given.mode !== "visits")
+	)
 		return undefined;
 	const { segments, ...rest } = given as unknown as CookielessSummary;
 	const sumsIn = (results: Json) =>
