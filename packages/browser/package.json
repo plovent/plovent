@@ -121,6 +121,11 @@
       "import": "./dist/beacon-script.mjs",
       "require": "./dist/beacon-script.cjs"
     },
+    "./tools": {
+      "types": "./dist/tools/index.d.ts",
+      "import": "./dist/tools.mjs",
+      "require": "./dist/tools.cjs"
+    },
     "./exposures": {
       "types": "./dist/exposures/index.d.ts",
       "import": "./dist/exposures.mjs",

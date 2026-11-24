@@ -1,0 +1,72 @@
+---
+title: Tools for agents
+description: Offer AI agents your site's pages and chosen forms as tools, over MCP and in the browser with WebMCP.
+---
+
+AI agents can use your site as a set of tools instead of scraping it. Turn site tools on and your site offers three kinds:
+
+- **`list_pages`** lists your pages, with their titles. It reads your `llms.txt`, or your sitemap if there is no `llms.txt`.
+- **`get_page`** reads one page as Markdown: its title, description and main content, without the navigation, header and footer.
+- **`submit_<form>`** sends one of your forms. You choose which forms. An agent gets no other form.
+
+Agents read what any visitor reads. Nothing is written for agents alone, so your pages never say one thing to people and another to bots.
+
+## Turning them on
+
+Site tools are off until you turn them on. In `vite.config.ts`, or in `astro.config.mjs` with `@plovent/astro`:
+
+```ts
+plovent({
+  siteTools: {
+    forms: [
+      {
+        id: "contact",
+        description: "Ask the team a question about plans or billing.",
+        fields: {
+          email: { type: "email", required: true, description: "Where the team answers" },
+          message: { required: true },
+        },
+      },
+    ],
+  },
+});
+```
+
+`siteTools: true` turns them on with no forms.
+
+A form's `id` is the one its page posts to (`/_p/f/contact`) and the one you made it with (`POST /v0/forms`). Write its `description` for the model: say what the form is for, and when it should be sent.
+
+## What agents see
+
+Two ways in, with the same tools on both:
+
+- **An MCP server at `/_p/mcp` on your own domain.** Your site's Worker serves it. Any MCP client can connect to `https://your-site.com/_p/mcp` with no sign-in. Clients find it three ways: your `/.well-known/ai-catalog.json`, its Server Card at `/_p/mcp/server-card`, and a line the Worker adds to your `llms.txt`. If you already serve an `ai-catalog.json`, yours is kept. Add the server to it yourself.
+- **WebMCP in the page.** An agent working inside the visitor's browser can call the same tools through `document.modelContext`. Only Chrome has WebMCP, as an origin trial, and some of Chrome's own agents don't call it yet. In browsers without it, nothing is registered and nothing loads.
+
+The MCP server needs your Worker's fetch handler wrapped, which is what serves each page's `.md` too. `@plovent/astro/worker` does this for you. With TanStack Start, wrap your server entry's handler in `ploventFetch`. To turn one surface off, set `mcp: false` or `webmcp: false`.
+
+## Forms sent by agents
+
+An agent's submission goes to the form's agents' path, `/_p/f/<form>/agent`. There is no Turnstile check there, because an agent can't solve one. Instead, the deployment holds agents to a tighter rate, and your form's `agents` setting decides who gets in. By default that is only agents whose requests Cloudflare checked the signature of (Web Bot Auth). Agent submissions are marked as an agent's and reach your destinations. They never count as a `form_submitted` conversion.
+
+A form's tool is marked as consequential in WebMCP, so the browser can ask the person before it's sent. Over MCP, the tool's description tells the model to send it only when the person it acts for asked.
+
+## Measuring use
+
+Every call is recorded as a `tool_called` event, without what the agent typed:
+
+- `tool`: which tool, such as `get_page`.
+- `surface`: `mcp` or `webmcp`.
+- `outcome`: `ok`, or why not, such as `rate_limited` or `not_found`.
+- Over MCP, the client's name, and whether Cloudflare verified the agent (on zones with Bot Management).
+
+Break `tool_called` down by `tool` or `surface` in a trend to see which tools agents use.
+
+## Limits
+
+- Each address can make 60 tool calls a minute. Without settings, each Worker isolate counts on its own. Add a [rate limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) and name it in `rateLimiter` to count across every location.
+- `list_pages` answers with at most 500 pages. `get_page` returns at most 100,000 characters of a page.
+- A browser page on another site can't call your MCP server unless you list its origin in `origins`. MCP clients that aren't browsers can always call it.
+- A static `llms.txt` is served before your Worker runs, so the MCP line is only added if `run_worker_first` names `/llms.txt`.
+
+API.md §5.69 has the details.

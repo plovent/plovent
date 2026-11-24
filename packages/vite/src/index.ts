@@ -15,6 +15,7 @@ export {
 	plovent,
 	type PloventOptions,
 	type ServerOptions,
+	type SiteToolsSetting,
 	type SourcemapOptions,
 } from "./plugin.ts";
 export type { ReleaseOptions } from "./release.ts";

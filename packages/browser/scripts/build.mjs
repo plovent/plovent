@@ -49,6 +49,11 @@
  *                                   nothing else, in under a kilobyte
  *   on-demand .mjs/.cjs             `sessionReplay`, whose entry is a chunk loaded
  *                                   only where the project records sessions
+ *   tools .mjs/.cjs                 the site's tools for AI agents (`list_pages`,
+ *                                   `get_page`, its forms) registered with the
+ *                                   page's WebMCP where the browser has it, and
+ *                                   their definitions, which `@plovent/worker`
+ *                                   serves over MCP too
  *   exposures .mjs/.cjs             experiment exposures handed to the site's
  *                                   own hook and other tools, once a visitor
  *                                   and variant, held until consent permits;
@@ -121,6 +126,9 @@ const entryPoints = {
 	beacon: "src/beacon.ts",
 	// Extensions whose entries load only once the project turns them on: replay's.
 	"on-demand": "src/on-demand.ts",
+	// The site's tools for AI agents, registered with the page's WebMCP where the browser has it;
+	// their definitions, which the site's Worker serves over MCP too.
+	tools: "src/tools/index.ts",
 	// Experiment exposures handed to the site's other tools, and each tool's recipe, imported
 	// only by a site that forwards to it.
 	exposures: "src/exposures/index.ts",
@@ -288,6 +296,7 @@ for (const entry of [
 	"consent.mjs",
 	"privacy.mjs",
 	"exposures.mjs",
+	"tools.mjs",
 	...["gtm", "ga4", "segment", "statsig", "amplitude", "heap", "adobe"].map(
 		(tool) => `exposures-${tool}.mjs`,
 	),

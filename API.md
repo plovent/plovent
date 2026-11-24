@@ -17330,6 +17330,90 @@ viewer's visit, as a slot's preview link's do; a slot experiment on a
 section slot shows on every page holding the slot, its variants written
 against one page's props.
 
+### 5.69 Site tools for agents: an MCP endpoint and WebMCP **[built]**
+
+The internal plan's G4, built early: a site's own pages and the forms
+it chooses, offered to AI agents as tools, defined once
+(`@plovent/browser/tools`) and served two ways. Read against MCP 2026-07-28
+(Streamable HTTP), the Server Card extension (SEP-2127, final, and its
+`docs/discovery.md`) and the WebMCP draft (webmachinelearning.github.io/webmcp)
+on 2026-11-23. Coframe serves `/_cf/mcp` with `list_pages`, `get_page` and
+`ask_site`, and a WebMCP tool `share_visitor_needs`.
+
+**The tools**, the same names, arguments and answers on both surfaces:
+
+| Tool | Hints | Does |
+| --- | --- | --- |
+| `list_pages` | read-only | The site's pages, `{url, path, title?}`: from its own `llms.txt` (which `@plovent/vite` writes from the sitemap, each page with its title), else its sitemap (`/sitemap-index.xml`, `/sitemap_index.xml`, `/sitemap.xml`, an index's sitemaps followed one level), else the home page alone; the site's own alone (its `www.` too), at most 500. `prefix` keeps a path's pages, `limit` (100 unless given). Answers `{pages, total, truncated, source}` |
+| `get_page` | read-only | A page as Markdown, `{url, markdown, truncated}`: `path` (or a full URL on the site), the home page unless given. At most 100,000 characters. Another site's page, and anything below the first-party path, refused |
+| `submit_<form>` | writes; WebMCP's `consequentialHint` | One for each form the site names (`siteTools.forms`: `id`, `description`, `fields`, each field's `type` of `string`, `email`, `url`, `tel`, `number` or `boolean`, `required`, `enum`, `maxLength`). Its arguments held to the fields first (each required one, none it does not name, each of its type); then posted to the form's agents' path, `/_p/f/<form>/agent` (§5.65), so the deployment holds it to an agent's rate and the form's `agents` setting. Answers `{sent, form, id}`, or the deployment's refusal (`signed_agents_only`, `rate_limited` with its wait) as a tool error |
+
+**Over MCP** (`@plovent/worker`'s `siteTools`, off unless `true` or
+`{mcp: true}`): the endpoint at the first-party path's `/mcp` (`/_p/mcp`),
+served where the Worker's fetch handler is wrapped in `serveForAgents`
+(`@plovent/astro/worker` does; `ploventFetch` of
+`@plovent/vite/tanstack-start` for a server entry). It speaks MCP as
+Plovent's own server does (§9), the two sharing one envelope
+(`@plovent/worker/mcp-protocol`): 2026-07-28 statelessly (`server/discover`,
+`tools/list` with `ttlMs` and `cacheScope: "public"`, `tools/call`, every
+request's `_meta` and its `MCP-Protocol-Version`, `Mcp-Method` and
+`Mcp-Name` held to its body), and a 2025-era client's `initialize`, `ping`,
+`tools/list` and `tools/call` (2025-11-25, 2025-06-18). POST alone (405
+otherwise), 256 KiB a message, no session. No authentication: the tools
+read what any visitor reads, and a form is the one any visitor posts. A
+browser page may call it from the site's own origin (its `www.` too), the
+user's own machine, or an origin `siteTools.origins` names; another origin
+is refused 403. A page is asked of the site's own handler as its `.md` is
+(`x-plovent-markdown: path`), with the agent's user agent and language and
+none of its cookies, so its Markdown is the page's own (§5.49's Markdown
+versions); a redirect on the site is followed three times at most. The
+site's pages are kept per isolate for five minutes. Tool calls are held to
+60 a minute an address: by the site's Workers rate limiting binding where
+`siteTools.rateLimiter` names one, else in each isolate's memory.
+
+**Found** by its Server Card at `/_p/mcp/server-card`
+(`application/mcp-server-card+json`: the `/v1/` schema, `name` the host
+reversed with `/site`, `remotes` the endpoint and the revisions served,
+`Cache-Control: public, max-age=3600`, an `ETag` answered 304, any origin);
+by the site's AI Catalog at `/.well-known/ai-catalog.json`
+(`application/ai-catalog+json`, `specVersion` 1.0, one entry naming the
+card), unless the site's handler serves one of its own, which is kept; and
+by a "Tools for agents" line in the site's `llms.txt` where the Worker
+serves it. A static `llms.txt` reaches the Worker only where
+`run_worker_first` names it.
+
+**In the page** (`@plovent/browser/tools`' `siteTools` extension, or
+`registerSiteTools`): each tool registered with `document.modelContext`
+where the browser has WebMCP (a Chrome origin trial, M149 to M162; WebKit
+opposed, Mozilla neutral), and nothing where it does not: never a
+polyfill. `get_page` reads the page the visitor is on from its DOM (its
+title and description, and its `<main>`'s text without scripts, styles or
+what is hidden); another page is fetched from the page's own origin asking
+for Markdown, else read from its HTML; `list_pages` reads the same files.
+A form posts to its agents' path. `exposedTo` is the page's own origin
+unless given; the client's `dispose` (or the signal given) unregisters
+every tool. `@plovent/vite` and `@plovent/astro` turn both surfaces on with
+`siteTools` (`true`, or `{forms, mcp, webmcp, name, description, origins,
+rateLimiter}`): the Worker's settings in `virtual:plovent/server`, and the
+browser's client installs the extension, its forms posted below the
+first-party path.
+
+**Recorded**: each call as `tool_called`, never with its arguments'
+values: `tool`, `surface` (`mcp` or `webmcp`), `outcome` (`ok`, `invalid`,
+`not_found`, `rate_limited`, the deployment's refusal code, `error`), and a
+form's `form_id`. Over MCP, cookieless as the Worker's own page views are
+(`$lib: "plovent-site-tools"`, `$current_url` the page read, else the
+endpoint), with `mcp_client` (the client's name and version, as it says
+them), `mcp_protocol`, and where the zone has Bot Management whether
+Cloudflare checked the agent's Web Bot Auth signature (`agent_signed`) and
+its verified bot category (`agent_category`). In the page, through the
+client, as the visitor's own event.
+
+**Held back**: WebMCP's declarative HTML attributes, whose fate is the
+plan's open question 13; `ask_site`, an answer written by a model, which
+would be the site's word without a person's review; and tools other
+origins' pages register.
+
 ## 6. SQL: `POST /v0/sql` **[built]**
 
 For what the questions cannot say yet. Needs `sql:read`.

@@ -89,6 +89,8 @@ export interface ClientConfig {
 	deadClicks: ExtensionSetting;
 	tracing: ExtensionSetting;
 	cookie: ExtensionSetting;
+	/** The site's tools for agents, registered with the page's WebMCP: none unless set. */
+	tools?: ExtensionSetting | undefined;
 	/**
 	 * The site's module of exposure destinations, as an import names it, which
 	 * `@plovent/browser/exposures` imports at the first exposure; none where unset.
@@ -162,6 +164,8 @@ const EXTENSIONS = [
 	{ setting: "tracing", make: "tracingHeaders", from: "@plovent/browser/tracing" },
 	// The visitor in a first-party cookie, which the site's server reads on a page's first request.
 	{ setting: "cookie", make: "identityCookie", from: "@plovent/browser/cookie" },
+	// The site's tools for agents, where the browser has WebMCP: nothing registered elsewhere.
+	{ setting: "tools", make: "siteTools", from: "@plovent/browser/tools" },
 ] as const;
 
 /**
@@ -174,7 +178,8 @@ export function clientExtensions(config: ClientConfig): { imports: string[]; ins
 	const installs: string[] = [];
 	for (const { setting, make, from } of EXTENSIONS) {
 		const value = config[setting];
-		if (value === false) continue;
+		// Off where set so, and the tools where not set at all: they are asked for.
+		if (value === false || value === undefined) continue;
 		const options = JSON.stringify(typeof value === "object" ? value : {});
 		// The cookie's reader too: a first visit to another of the site's subdomains starts as its visitor.
 		const names = setting === "cookie" ? `${make}, readIdentityCookie` : make;

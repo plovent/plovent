@@ -94,6 +94,7 @@ import {
 	serverModule,
 } from "./client-module.ts";
 import { type Env, ploventEnv, proxySecretSet } from "./env.ts";
+import type { SiteForm } from "@plovent/browser/tools";
 import { type LlmsTxtOptions, writeLlmsTxt } from "./llms-txt.ts";
 import { PRERENDER_HEADER } from "./prerender.ts";
 import { type ReleaseInfo, type ReleaseOptions, releaseInfo } from "./release.ts";
@@ -309,6 +310,13 @@ export interface ServerOptions {
 	markdown?: boolean | { negotiate?: boolean; paths?: boolean; contentSignal?: string | false };
 }
 
+/** The first-party path as named, whether or not capture is served there: `/_p` unless said, as forms are posted below. */
+function firstPartyBaseOf(server: ServerOptions | undefined): string {
+	const named = typeof server?.firstParty === "object" && server.firstParty.path;
+	const trimmed = (named || "/_p").replace(/^\/+|\/+$/gu, "");
+	return `/${trimmed || "_p"}`;
+}
+
 /** Where the site serves capture, as `@plovent/worker`'s `firstPartyPath` decides it for the server. */
 export function firstPartyPathOf(server: ServerOptions | undefined): string | undefined {
 	if (!server || server.firstParty === false) return undefined;
@@ -399,6 +407,40 @@ export interface PloventOptions {
 	 * on; `false` to leave it out.
 	 */
 	llmsTxt?: false | LlmsTxtOptions;
+	/**
+	 * The site's tools for AI agents: `list_pages`, `get_page`, and a tool for
+	 * each of `forms`, defined once (`@plovent/browser/tools`) and offered two
+	 * ways. `mcp`: an MCP endpoint at the first-party path's `/mcp` (`/_p/mcp`),
+	 * served by the site's own Worker (`@plovent/worker`'s `siteTools`, where
+	 * its fetch handler is wrapped: `ploventFetch`), with its Server Card, the
+	 * site's AI Catalog and a line in its `llms.txt`. `webmcp`: the same tools
+	 * registered with the page's WebMCP (`document.modelContext`), where the
+	 * browser has it, by the browser client. Each call is recorded as
+	 * `tool_called`. Off unless set; `true` turns both on, with no forms.
+	 */
+	siteTools?: boolean | SiteToolsSetting;
+}
+
+/** The site's tools for agents (`PloventOptions.siteTools`). */
+export interface SiteToolsSetting {
+	/** The MCP endpoint, served by the site's own Worker. Default `true`. */
+	mcp?: boolean;
+	/** The tools registered with the page's WebMCP, where the browser has it. Default `true`. */
+	webmcp?: boolean;
+	/**
+	 * The forms agents may send, each a tool, posted to its agents' path
+	 * (`/_p/f/<form>/agent`): its id as the deployment knows it, what it is
+	 * for, and its fields. None unless named.
+	 */
+	forms?: SiteForm[];
+	/** The site's name, as the endpoint's Server Card says it: its host unless given. */
+	name?: string;
+	/** What the site is, as its Server Card says it. */
+	description?: string;
+	/** Origins besides the site's own whose pages may call the endpoint from a browser. */
+	origins?: string[];
+	/** A Workers rate limiting binding (`ratelimits` in wrangler.jsonc) tool calls are held to, by address. */
+	rateLimiter?: string;
 }
 
 export interface SlotsOptions {
@@ -621,6 +663,13 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 				? options.capture
 				: {};
 	const consent = consentOf(captureOptions);
+	/** The site's tools for agents, as set: none unless asked for. */
+	const siteTools: SiteToolsSetting | undefined =
+		options.siteTools === true
+			? {}
+			: typeof options.siteTools === "object"
+				? options.siteTools
+				: undefined;
 	/** What the browser's client is started with, for the deployment and token known. */
 	const clientConfig = (origin: string, token: string): ClientConfig => ({
 		projectToken: token,
@@ -636,6 +685,15 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 		// Read by the site's own server, so off where it has none.
 		tracing: captureOptions?.tracing ?? options.server !== false,
 		cookie: captureOptions?.cookie ?? true,
+		// The site's tools in the page's WebMCP, its forms posted below the first-party path.
+		...(siteTools && siteTools.webmcp !== false
+			? {
+					tools: {
+						...(siteTools.forms ? { forms: siteTools.forms } : {}),
+						path: firstPartyBaseOf(serverOptions),
+					},
+				}
+			: {}),
 		...(captureOptions?.exposures
 			? { exposures: exposuresModule(captureOptions.exposures, root) }
 			: {}),
@@ -687,6 +745,19 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			...(serverOptions.binding ? { binding: serverOptions.binding } : {}),
 			...(serverOptions.firstParty !== undefined ? { firstParty: serverOptions.firstParty } : {}),
 			...(serverOptions.markdown !== undefined ? { markdown: serverOptions.markdown } : {}),
+			// The site's tools for agents, over MCP, where the site offers them.
+			...(siteTools && siteTools.mcp !== false
+				? {
+						siteTools: {
+							mcp: true,
+							...(siteTools.forms ? { forms: siteTools.forms } : {}),
+							...(siteTools.name ? { name: siteTools.name } : {}),
+							...(siteTools.description ? { description: siteTools.description } : {}),
+							...(siteTools.origins ? { origins: siteTools.origins } : {}),
+							...(siteTools.rateLimiter ? { rateLimiter: siteTools.rateLimiter } : {}),
+						},
+					}
+				: {}),
 			// The site's server decides as its pages do, and tells each page what it decided.
 			...(captureOptions ? { consent: consent ? { ask: consent.ask } : (false as const) } : {}),
 			// Page views recorded here, cookieless: no client to start with flags or a decision,
