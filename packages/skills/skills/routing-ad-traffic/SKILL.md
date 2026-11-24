@@ -132,6 +132,13 @@ Over the API, with a unit's conditions as the match report wrote them:
 }
 ```
 
+Visitors not yet asked for consent (most of Europe's) see the control on
+every page unless the router carries their route in the site's own links:
+`"cookieless": "links"` draws them on landing and adds `plv_rt` to the
+site's links they follow, nothing stored on their device. Offer it to the
+person where the ads send European traffic; it is off unless set, and the
+privacy notice then names the parameter.
+
 Launch, pause, widen and end it as an experiment (`update_experiment`). Its
 writes are held to the agent policy like any experiment's. The project's
 routers, each with its holdout:

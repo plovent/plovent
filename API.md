@@ -13455,9 +13455,41 @@ questions ask with it (§5.18); changed at any time, from then on.
   seals what the visit kept with the carried visit (`cookieless_carry`), so
   the person is shown it from then on while the experiment runs. A router
   keeps no visit: what it routed by is the ad's, kept only with consent, so
-  its `visits` is `control`. A careful reading as of November 2026, not
+  its `visits` is `control`; it may carry its route in the site's own links
+  instead (`links`, below). A careful reading as of November 2026, not
   legal advice; the project's owner decides, and `consent_visit_countries:
   []` keeps no visit anywhere.
+- **`links`, a router's alone (§5.62)** [built 2026-11-24]. A cookieless
+  visitor not yet answered is drawn a route's outcome at random (its
+  routed variant, its holdout, or outside its rollout), never by their
+  daily id or anything of their device, wherever the deployment places
+  them, a strict country and the unplaced included, and the route that
+  decided and what it showed are carried to the visit's later pages in the
+  page address alone: one query parameter, `plv_rt`, added to the site's
+  own links as they are followed (form-encoded `id=route.token` pairs, the
+  router's experiment id, its route's key and a variant key, `~h` or `~m`;
+  at most 16), never to another origin's, and nothing kept on the device.
+  The 2026-11-23 legal research named this the way to carry an ad's context
+  before consent where storage is not exempt. The browser sends what the
+  address carries as the `/flags` body's `links` (an object, sent, even
+  empty, only by a client capturing cookieless before an answer, or keeping
+  nothing at all, `cookielessMode: "always"`), and the answer's `links`
+  says what to carry now; the site's Worker reads the request's own
+  `plv_rt` and decides the page the same way, its bootstrap's `links` then
+  carried by the browser. A carried route is shown again (reason `router`)
+  while the router runs, whatever the later page's own request says; a
+  route, or a variant, the router no longer has is decided again as the
+  page's request says, so a stale or made-up value shows nothing it would
+  not. Without `links`, as for a client that sends none, the router holds
+  them in its control as `control` does. A no stops it, and removes the
+  parameter from the page's own address; a yes seals what it carried with
+  the carried visit (`cookieless_carry`), so the person is shown it while
+  the router runs. Ingest leaves `plv_rt` out of every address an event
+  keeps (`$current_url`, `$referrer`, `$initial_*` and the rest), and the
+  privacy notice names it where a running router carries it
+  (`facts.route_parameter`). Counted as `visits` counts. A visit whose
+  client-side router navigates without following a link keeps the route in
+  memory until the page is reloaded.
 - **`control`, the default before 2026-11-23.** While it runs, a cookieless visitor its rule
   targets gets its control (its baseline variant), unsplit: the reason
   `cookieless_control`, "Rule N holds cookieless visitors in its control"
@@ -16475,7 +16507,8 @@ routed ones' (`$feature_flag_reason_code`, with `$feature_flag_variant`
 its routed variants against its holdout. The global holdout's people and
 bots are shown the control and counted in neither (`global_holdout`,
 `bot_control`), as for any experiment; a cookieless visitor is held in the
-control, a router keeping no visit (`cookieless` is `control` alone; §5.46). Each only
+control, a router keeping no visit, unless it carries its routes in the
+site's own links (`cookieless: "links"`, below; §5.46). Each only
 where the route's rollout enrols them: a bot or a cookieless visitor it
 leaves out is not the router's, and the slot's own experiment decides
 them as it would with no router.
@@ -16512,19 +16545,30 @@ UTM tags and the ad's ids reach a person only as the events captured on
 the page carry them (their URL, posthog-js's campaign properties), under
 the visitor's consent (§5.46): kept on a person once they said yes or need
 not be asked, and before a yes a cookieless visit's, linked to no one;
-never through the router. An id-less session cookie to carry the landing context to the
-session's later pages before consent is **not** set: whether one is allowed
-in strict countries needs a legal check (the plan's open question 16), so
-until then a later page of the session reads its own request, its referrer
-the site's own, `referrer_class` `internal`, with no ad id; a route on
-`$request.ad_group` decides the landing page alone. A router whose slot is
-on later pages decides them by what their own request says.
+never through the router. No cookie carries the landing context to the
+session's later pages before consent: a later page of the session reads its
+own request, its referrer the site's own, `referrer_class` `internal`, with
+no ad id, so a route on `$request.ad_group` decides the landing page alone,
+and a router whose slot is on later pages decides them by what their own
+request says. **Unless the router carries its routes in links**
+(`cookieless: "links"`, opt-in, off unless set) [built 2026-11-24]: a
+cookieless visitor not yet answered is drawn on landing, at random, and
+the route that decided and what it showed go with them in the site's own
+links' `plv_rt` query parameter (§5.46's `links`), never stored on their
+device and never sent to another origin; each later page shows them that
+route's variant again, its holdout's control too, counted as the landing
+was. A visitor of a router without it, or whose browser library predates
+it, is held in its control. Nothing but the router's id, the route's key
+and the variant key travels: no click id, no campaign, nothing of the
+visitor. Results by campaign stay first-party and in total: the match
+report and `GET /v0/routers/{id}/results` read the router's flag calls, none
+linked to a person before a yes.
 
 | Route | Needs | What it does |
 | --- | --- | --- |
-| `POST /v0/routers` | `experiment:write` | `{name, routes, slot?, targets?, holdout_percentage? \| holdout_id?, rollout_percentage?, cookieless?, metrics?, metrics_secondary?, feature_flag_key?, launch?}`, each route `{key, name?, conditions, variant \| variants}`: a draft unless `launch`, its flag `router-<name>` unless said, 201; its holdout made beside it, and gone with it where it is refused |
-| `GET /v0/routers`, `GET /v0/routers/{id}` | `experiment:read` | Its routes (each with its `rule_id`), slot, targets, holdout, rollout, status |
-| `PATCH /v0/routers/{id}` | `experiment:write` | `{routes?, targets?, name?, description?, metrics?, metrics_secondary?, version?}`: every route, in order, a route keeping its rule (its id, seed and results) by its key |
+| `POST /v0/routers` | `experiment:write` | `{name, routes, slot?, targets?, holdout_percentage? \| holdout_id?, rollout_percentage?, cookieless?, metrics?, metrics_secondary?, feature_flag_key?, launch?}`, each route `{key, name?, conditions, variant \| variants}`, `cookieless` `control` (the default) or `links`: a draft unless `launch`, its flag `router-<name>` unless said, 201; its holdout made beside it, and gone with it where it is refused |
+| `GET /v0/routers`, `GET /v0/routers/{id}` | `experiment:read` | Its routes (each with its `rule_id`), slot, targets, holdout, rollout, `cookieless` (`control` or `links`), status |
+| `PATCH /v0/routers/{id}` | `experiment:write` | `{routes?, targets?, name?, description?, cookieless?, metrics?, metrics_secondary?, version?}`: every route, in order, a route keeping its rule (its id, seed and results) by its key; `cookieless` `control` or `links`, from then on |
 | `POST /v0/routers/{id}/simulate` | `experiment:read` | `{request: {page?, referrer?, returning?, country?, region?, accept_language?, user_agent?, bot?, properties?}, distinct_id?}`: the request properties it gives, each route's `matches`, the deciding `route`, its `shares` (`not_enrolled`, `holdout`, each variant, in percent), `url_expanded`, and a visitor's own `reason` and `variant` |
 | `GET /v0/routers/{id}/results` | `experiment:read`, `query:read` | `?metric=&to=&weeks=`: below, and §5.66 |
 
