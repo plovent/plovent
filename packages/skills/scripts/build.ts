@@ -4,7 +4,8 @@
  * `019dfc5109`) reduced to what a deployment serves. Each directory of
  * `skills/` is a skill: its `SKILL.md` first, then every file under its
  * `references/` and `scripts/`, then any of the repository's own directories
- * it ships (`LINKED`), text only. Its frontmatter is parsed as YAML
+ * it ships (`LINKED`), as far as git tracks them, text only, and no env
+ * file (`.env`, `.dev.vars`) from anywhere. Its frontmatter is parsed as YAML
  * and held to the Agent Skills spec, and to the form Plovent writes a
  * project's in, so that every parser reads it alike; every file's digest and
  * size are taken over its exact bytes.
@@ -14,6 +15,7 @@
  * and compares.
  */
 
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -152,12 +154,27 @@ function readText(path: string): string {
 	}
 }
 
-/** Every file under a directory, sorted at each level, but those of a name in `skip`. */
+/**
+ * Whether a file is one of a site's environment, by its name: `.env`,
+ * `.env.*` and `.dev.vars*`, whose values may be secrets. No skill ships
+ * one, whatever git tracks; `.env.example`, which names the variables beside
+ * placeholders, is none.
+ */
+export function envLike(name: string): boolean {
+	const lower = name.toLowerCase();
+	if (lower === ".env.example") return false;
+	return lower === ".env" || lower.startsWith(".env.") || lower.startsWith(".dev.vars");
+}
+
+/**
+ * Every file under a directory, sorted at each level, but those of a name in
+ * `skip` and the env files.
+ */
 function walkFiles(root: string, skip: ReadonlySet<string> = new Set()): string[] {
 	const out: string[] = [];
 	const walk = (dir: string) => {
 		const entries = readdirSync(dir, { withFileTypes: true })
-			.filter((entry) => !skip.has(entry.name))
+			.filter((entry) => !skip.has(entry.name) && !(entry.isFile() && envLike(entry.name)))
 			.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 		for (const entry of entries.filter((one) => one.isFile())) out.push(join(dir, entry.name));
 		for (const entry of entries.filter((one) => one.isDirectory())) walk(join(dir, entry.name));
@@ -191,9 +208,10 @@ export const LINKED: Readonly<Record<string, Readonly<Record<string, string>>>> 
 };
 
 /**
- * What a linked directory's walk leaves out: its installs and build output,
- * what git ignores there, and the router's generated tree, which its plugin
- * writes again on the first `vite dev` or build.
+ * What a linked directory's walk leaves out before git is asked: its
+ * installs and build output, which are large, and the router's generated
+ * tree, which git tracks and its plugin writes again on the first `vite dev`
+ * or build.
  */
 const LINKED_SKIP = new Set([
 	"node_modules",
@@ -201,9 +219,35 @@ const LINKED_SKIP = new Set([
 	".astro",
 	".tanstack",
 	".wrangler",
-	".env.local",
 	"routeTree.gen.ts",
 ]);
+
+/**
+ * The files of a linked directory that git tracks, as paths from it. What a
+ * person left beside an example while trying it, a Worker's local secrets
+ * (`.dev.vars`) among it, is no part of the example, ignored by git or not;
+ * so a directory git does not know is refused, never walked whole.
+ */
+function trackedFiles(dir: string): Set<string> {
+	const listed = spawnSync("git", ["ls-files", "-z", "--", "."], {
+		cwd: dir,
+		encoding: "utf8",
+		maxBuffer: 64 * 1024 * 1024,
+	});
+	if (listed.status !== 0)
+		throw new Error(
+			`${dir}: a linked directory ships only what git tracks, and git could not list it: ${(listed.stderr ?? "").trim() || listed.error?.message || "git ls-files failed"}`,
+		);
+	return new Set(listed.stdout.split("\0").filter((path) => path !== ""));
+}
+
+/** A linked directory's files as a skill ships them: tracked, in the walk's order, no env file among them. */
+function linkedFiles(dir: string): string[] {
+	const tracked = trackedFiles(dir);
+	return walkFiles(dir, LINKED_SKIP).filter((path) =>
+		tracked.has(relative(dir, path).split(sep).join("/")),
+	);
+}
 
 /** PostHog's `_MARKDOWN_LINK_RE`. */
 const MARKDOWN_LINK = /\]\(([^)\s]+)\)/g;
@@ -323,7 +367,7 @@ export function buildSkill(
 		...Object.entries(linked)
 			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 			.flatMap(([under, dir]) =>
-				walkFiles(dir, LINKED_SKIP).map((path): [string, string] => [
+				linkedFiles(dir).map((path): [string, string] => [
 					path,
 					`${under}/${relative(dir, path).split(sep).join("/")}`,
 				]),

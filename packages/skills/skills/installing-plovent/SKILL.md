@@ -60,8 +60,9 @@ tests build both on every change, and check what each build carries of it.
   [astro.config.mjs](references/examples/astro/astro.config.mjs), and the
   same in [src/pages/index.astro](references/examples/astro/src/pages/index.astro).
 
-Each has its `.env` (the deployment and the public token, both placeholders),
-its `wrangler.jsonc`, and a privacy page the consent banner links to. Their
+Each has its `.env.example` (the deployment and the public token as
+placeholders: copy it to `.env`; no skill ships an env file itself), its
+`wrangler.jsonc`, and a privacy page the consent banner links to. Their
 `package.json` names Plovent's packages as the repository links them
 (`workspace:*`, `catalog:`): install with this section's commands instead.
 TanStack Start's `src/routeTree.gen.ts` is left out; its router writes it.

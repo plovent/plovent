@@ -13,15 +13,17 @@
  * frontmatter what its block reads as, to YAML 1.1 and 1.2 alike.
  */
 
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import {
 	buildCatalog,
 	buildSkill,
+	envLike,
 	LINKED,
 	MODULE_PATH,
 	parseFrontmatter,
@@ -46,6 +48,17 @@ function root(files: Record<string, string | Uint8Array>): string {
 		writeFileSync(join(dir, path), content);
 	}
 	return dir;
+}
+
+/** Makes the directory a git repository tracking these of its files, and no others. */
+function tracked(dir: string, paths: string[]): void {
+	for (const args of [
+		["init", "-q"],
+		["add", "-f", "--", ...paths],
+	]) {
+		const done = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+		if (done.status !== 0) throw new Error(`git ${args[0]}: ${done.stderr}`);
+	}
 }
 
 /** A `SKILL.md` in the one form Plovent's build takes: canonical frontmatter, a blank line, the body. */
@@ -214,6 +227,7 @@ describe("files and the entry point (test_build_skills.py)", () => {
 			"site/src/routeTree.gen.ts": "no",
 			"site/.env.local": "PLOVENT_API_TOKEN=no",
 		});
+		tracked(dir, ["site"]);
 		const skill = buildSkill(join(dir, "linking"), dir, {
 			"references/site": join(dir, "site"),
 		});
@@ -223,6 +237,71 @@ describe("files and the entry point (test_build_skills.py)", () => {
 			["references/site/src/main.tsx", "text/plain"],
 		]);
 		expect(LINKED["installing-plovent"]).toBeDefined();
+	});
+
+	// What a person left beside a site while trying it, a Worker's local secrets among it, is not the site.
+	it("ships of a linked directory only what git tracks", () => {
+		const dir = root({
+			"linking/SKILL.md": skillMd("linking", "L"),
+			"site/wrangler.jsonc": "{}\n",
+			"site/src/server.ts": "server\n",
+			"site/.dev.vars": "PLOVENT_PROXY_SECRET=no",
+			"site/notes.md": "no",
+			"site/src/scratch.ts": "no",
+		});
+		tracked(dir, ["site/wrangler.jsonc", "site/src/server.ts"]);
+		const skill = buildSkill(join(dir, "linking"), dir, { "references/site": join(dir, "site") });
+		expect(skill.files.map((file) => file.path)).toEqual([
+			"references/site/wrangler.jsonc",
+			"references/site/src/server.ts",
+		]);
+		// And a directory git does not know is refused, never walked whole.
+		const loose = root({
+			"linking/SKILL.md": skillMd("linking", "L"),
+			"site/wrangler.jsonc": "{}\n",
+		});
+		expect(() =>
+			buildSkill(join(loose, "linking"), loose, { "references/site": join(loose, "site") }),
+		).toThrow("ships only what git tracks");
+	});
+
+	// An env file is left out by its name, tracked or not, linked or the skill's own: its values may be secrets.
+	it("never ships an env file, even a tracked one, but `.env.example`", () => {
+		const dir = root({
+			"linking/SKILL.md": skillMd("linking", "L"),
+			"linking/references/.env": "A=no",
+			"linking/references/.dev.vars": "A=no",
+			"linking/scripts/.env.production": "A=no",
+			"linking/references/.env.example": "A=placeholder\n",
+			"site/.env": "A=no",
+			"site/.env.production": "A=no",
+			"site/.env.local": "A=no",
+			"site/.dev.vars": "A=no",
+			"site/.dev.vars.staging": "A=no",
+			"site/.dev.vars.example": "A=no",
+			"site/nested/.env": "A=no",
+			"site/.env.example": "A=placeholder\n",
+			"site/src/env.d.ts": "types\n",
+		});
+		tracked(dir, ["site"]);
+		const skill = buildSkill(join(dir, "linking"), dir, { "references/site": join(dir, "site") });
+		expect(skill.files.map((file) => file.path)).toEqual([
+			"references/.env.example",
+			"references/site/.env.example",
+			"references/site/src/env.d.ts",
+		]);
+		expect(JSON.stringify(skill)).not.toContain("A=no");
+		expect(
+			[".env", ".env.local", ".env.production", ".dev.vars", ".dev.vars.example", ".ENV"].map(
+				envLike,
+			),
+		).toEqual([true, true, true, true, true, true]);
+		expect([".env.example", "env.d.ts", ".environment", "dev.vars.md"].map(envLike)).toEqual([
+			false,
+			false,
+			false,
+			false,
+		]);
 	});
 
 	// Plovent's own: the name a host lists a skill under is its directory's, as the spec has it.
@@ -341,6 +420,22 @@ describe("the catalog that ships", () => {
 		const { skills, errors } = buildCatalog(SKILLS_DIR, LINKED);
 		expect(errors).toEqual([]);
 		expect(readFileSync(MODULE_PATH, "utf8")).toBe(renderModule(skills));
+	});
+
+	it("holds no env file, whatever git tracks: an example's variables are named in its `.env.example`", () => {
+		for (const skill of SHIPPED_SKILLS)
+			expect(
+				skill.files.map((file) => file.path).filter((path) => envLike(basename(path))),
+				skill.name,
+			).toEqual([]);
+		const installing = SHIPPED_SKILLS.find((skill) => skill.name === "installing-plovent");
+		for (const example of ["astro", "tanstack-start"]) {
+			const file = installing?.files.find(
+				(each) => each.path === `references/examples/${example}/.env.example`,
+			);
+			expect(file?.content, example).toMatch(/^PLOVENT_HOST=https:\/\/plovent\.example\.com$/m);
+			expect(file?.content, example).toMatch(/^PLOVENT_PROJECT_TOKEN=phc_/m);
+		}
 	});
 
 	it("keeps each skill within SEP-2640's limits, every digest its bytes'", () => {
