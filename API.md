@@ -18580,7 +18580,9 @@ is recorded in its project's activity record (§5.45, `ProjectSecretAPIKey`)
   for 60 seconds, so the object is not asked on every request. The auth
   Worker asks the object itself, through the `Tokens` entrypoint, so a person
   signed in as a revoked token is refused at their next consent, token or
-  refresh, and at the app's or a recording's next page or call (§9).
+  refresh, and at the app's or a recording's next page or call (§9); and
+  what it answers of a token still live, its scopes and whether it is
+  limited, is what its person holds from then (§9).
 - **`last_used_at` is to the hour.**
 
 **Proxy secrets** **[built]**: `"scopes": ["capture:proxy"]` issues one, a
@@ -18902,7 +18904,8 @@ failed has left Access out, so it is not kept.
     `approver`; signed in as an API token, where that token holds it by
     name, or `*` with full access, as the API reads the token itself: a
     limited token issued `*` decides nothing signed in either (until
-    2026-11-25 its person did). Only a token with full access that holds
+    2026-11-25 its person did; one signed in since before holds it no
+    longer than their next page or call, below). Only a token with full access that holds
     it makes an account with it (403): an account is another person than
     its maker, linked to it by nothing, so one a limited token made would
     decide what that token asked.
@@ -19040,6 +19043,16 @@ failed has left Access out, so it is not kept.
       - **No refresh, whatever it holds**, since 2026-11-12: from
         2026-11-10 a person signed in as a `*` token with full access was
         given `offline_access`, their cap read as everything.
+      - **What the token holds then, not what was stored**, since
+        2026-11-25: each time the API is asked, its answer of a token still
+        live is read as sign-in reads one, and where the person's stored cap
+        differs it is stored again before anything is granted or shown them
+        by it — an approval's token, the app's page and each of its calls,
+        consent, a token issued or refreshed. A cap was stored once, at
+        sign-in, and a session lasts: one stored while a limited `*` token
+        was read as deciding change requests kept deciding them until its
+        person signed in again. The API unable to say, nothing is granted,
+        as above.
 - **Each person has a cap**, and every token issued is held to it, refreshes
   included; the consent page is not the only guard. OAuth offers every one
   of the API's read scopes, each described on the consent page, the six

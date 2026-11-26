@@ -27,7 +27,10 @@
  * or shown them — at consent, at each token issued and each refresh, at each
  * approval, and at the app's page, each of its calls and the recordings
  * pages (`recheckSignedIn`). A token revoked or expired since, their
- * person goes, and its sessions, grants and refresh tokens with it. Nor do
+ * person goes, and its sessions, grants and refresh tokens with it. And what
+ * they hold is what the token holds as the API says then (`capFor`), never
+ * only what a sign-in once stored: a cap stored when a token's grants were
+ * read otherwise is put right at its next use. Nor do
  * they add a way in of their own, a password or a passkey, which would sign
  * them in when the token no longer does.
  *
@@ -91,9 +94,40 @@ export function signedInTokenOf(email: string): string | null {
 	return /^token-(.+)@tokens\.invalid$/.exec(email)?.[1] ?? null;
 }
 
-/** Better Auth's internal adapter and adapter, as far as forgetting a person goes. */
+/**
+ * What a person signed in as a token holds, as their cap is stored
+ * (`capOf`): of what OAuth offers, what the token covers; full access to
+ * grant only where the token has it, never more than it holds; deciding
+ * change requests where it holds the approver's scope by name, or
+ * everything with full access (API.md §5.45: a limited `*` decides
+ * nothing); the app's own writes it holds, for the project's proxy secrets
+ * (API.md §8); and everything, marked so, only where the token holds it
+ * with full access. `grants` is all of it but the last two: without any, a
+ * token signs no one in.
+ */
+export function capFor(found: Pick<TokenFound, "scopes" | "limited">): {
+	grants: string[];
+	cap: string;
+} {
+	const grants = [
+		...coveredBy(found.scopes),
+		...decideOf(found.scopes, found.limited),
+		...(found.limited === false ? [FULL] : []),
+	];
+	const scopes = [
+		...grants,
+		...appWritesOf(found.scopes),
+		...(found.scopes.includes("*") && found.limited === false ? [EVERYTHING] : []),
+	];
+	return { grants, cap: scopes.join(" ") };
+}
+
+/** Better Auth's internal adapter and adapter, as far as forgetting a person goes, and keeping their cap. */
 interface Adapters {
-	internalAdapter: { deleteUser(userId: string): Promise<unknown> };
+	internalAdapter: {
+		deleteUser(userId: string): Promise<unknown>;
+		updateUser(userId: string, data: { scopes: string }): Promise<unknown>;
+	};
 	adapter: {
 		deleteMany(input: {
 			model: string;
@@ -109,10 +143,18 @@ interface Adapters {
  * their person is deleted, and with it their sessions, OAuth grants and
  * refresh tokens. `unknown` where the API could not say, or this Worker
  * cannot ask it: nothing is deleted, and nothing granted until it can.
+ *
+ * Live, their cap is the token's as the API just said it (`capFor`), as a
+ * sign-in now would store it: where the one stored differs, it is stored
+ * again, and `user` given it, so whoever reads their cap after asking here
+ * reads what the token holds now. A cap is stored at sign-in and a session
+ * lasts; one stored while a limited `*` was read as deciding change
+ * requests (until 2026-11-25) would otherwise decide until they signed in
+ * again.
  */
 export async function recheckSignedIn(
 	context: Adapters,
-	user: { id: string; email: string },
+	user: { id: string; email: string; scopes?: string | null | undefined },
 	find: TokenFinder | null,
 ): Promise<"live" | "gone" | "unknown"> {
 	const id = signedInTokenOf(user.email);
@@ -126,7 +168,14 @@ export async function recheckSignedIn(
 			return "unknown";
 		}
 	}
-	if (found) return "live";
+	if (found) {
+		const { cap } = capFor(found);
+		if (user.scopes !== cap) {
+			await context.internalAdapter.updateUser(user.id, { scopes: cap });
+			user.scopes = cap;
+		}
+		return "live";
+	}
 	for (const model of ["oauthRefreshToken", "oauthAccessToken", "oauthConsent"]) {
 		await context.adapter.deleteMany({ model, where: [{ field: "userId", value: user.id }] });
 	}
@@ -212,31 +261,18 @@ export function tokenSignIn(
 								"Signing in with an API token needs this Worker's TOKENS binding, to ask the API again whether the token lasts. Sign in another way.",
 						});
 					}
-					// Full access to grant only where the token has it: never more than it holds.
-					// And deciding change requests, where it holds the approver's scope by name, or
-					// everything with full access (API.md §5.45): a limited `*` decides nothing.
-					const granted = [
-						...coveredBy(found.scopes),
-						...decideOf(found.scopes, found.limited),
-						...(found.limited === false ? [FULL] : []),
-					];
-					if (granted.length === 0) {
+					// What the token holds, and no more (`capFor`): asked again at each use after.
+					const { grants, cap } = capFor(found);
+					if (grants.length === 0) {
 						throw new APIError("FORBIDDEN", { message: "That token may not read anything." });
 					}
-					// And the app's own writes it holds, for the project's proxy secrets (API.md §8);
-					// everything, marked so (`capOf`), only where the token holds it with full access.
-					const scopes = [
-						...granted,
-						...appWritesOf(found.scopes),
-						...(found.scopes.includes("*") && found.limited === false ? [EVERYTHING] : []),
-					];
 					const adapter = ctx.context.internalAdapter;
 					// One person per token, found again by it: the token's id, never the token.
 					const email = emailOf(found.id);
 					const known = await adapter.findUserByEmail(email);
 					const fields = {
 						name: `API token “${found.label}”`,
-						scopes: scopes.join(" "),
+						scopes: cap,
 						...(found.projects ? { projects: keptProjects(found.projects) } : {}),
 					};
 					const user = known

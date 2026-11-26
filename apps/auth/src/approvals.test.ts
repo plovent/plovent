@@ -326,6 +326,45 @@ describe("a person signed in as an API token (API.md §5.45, `approver_must_diff
 		expect(await scopesOf("tok_0e1")).toContain("change_request:write");
 	});
 
+	it("holds what the token holds as it is read now: a cap stored with deciding before is not waited out", async () => {
+		const go = browser();
+		const signed = await go(
+			"/api/auth/sign-in/api-token",
+			post({ token: "held-everything-token" }),
+		);
+		expect(signed.status, await signed.clone().text()).toBe(200);
+		const held = await scopesOf("tok_1a1");
+		// As a sign-in before 2026-11-25 stored it: `*`, limited, read as deciding.
+		await env.AUTH_DB.prepare("UPDATE user SET scopes = ? WHERE email = ?")
+			.bind([...held, "change_request:write"].join(" "), "token-tok_1a1@tokens.invalid")
+			.run();
+		expect(await scopesOf("tok_1a1")).toContain("change_request:write");
+		// Still signed in, their next approval is asked with what the token holds: no deciding.
+		const decided = await go(
+			"/approve",
+			post({ request: 9, project: "default", decision: "approve" }),
+		);
+		const { received } = (await decided.json()) as { received: { token: string } };
+		const claims = await verified(received.token);
+		expect(String(claims.scope).split(" ")).not.toContain("change_request:write");
+		expect(claims.signed_in_as).toBe("tok_1a1");
+		// And their cap is stored as a sign-in now stores it.
+		expect(await scopesOf("tok_1a1")).toEqual(held);
+		// One whose token decides by name keeps it: nothing is taken that the token holds.
+		const writer = browser();
+		await writer("/api/auth/sign-in/api-token", post({ token: "deciding-writer-token" }));
+		const theirs = await scopesOf("tok_1a2");
+		const again = await writer(
+			"/approve",
+			post({ request: 9, project: "default", decision: "approve" }),
+		);
+		const own = (await again.json()) as { received: { token: string } };
+		expect(String((await verified(own.received.token)).scope).split(" ")).toContain(
+			"change_request:write",
+		);
+		expect(await scopesOf("tok_1a2")).toEqual(theirs);
+	});
+
 	it("is named to the API as that token, so it decides nothing the token asked", async () => {
 		const go = browser();
 		const signed = await go(

@@ -603,6 +603,43 @@ describe("the app's changes", () => {
 		);
 	});
 
+	it("carry what the token holds now for a person signed in as one, whatever their cap was stored with", async () => {
+		const go = browser();
+		const signed = await go(
+			"/api/auth/sign-in/api-token",
+			post({ token: "held-everything-token" }),
+		);
+		expect(signed.status, await signed.clone().text()).toBe(200);
+		const email = "token-tok_1a1@tokens.invalid";
+		const stored = async () =>
+			(
+				await env.AUTH_DB.prepare("SELECT scopes FROM user WHERE email = ?")
+					.bind(email)
+					.first<{ scopes: string }>()
+			)?.scopes as string;
+		const held = await stored();
+		expect(held.split(" ")).not.toContain("change_request:write");
+		// As a sign-in before 2026-11-25 stored it: `*`, limited, read as deciding.
+		const before = () =>
+			env.AUTH_DB.prepare("UPDATE user SET scopes = ? WHERE email = ?")
+				.bind(`${held} change_request:write`, email)
+				.run();
+		await before();
+		const sent = await go("/v0/flags/new-checkout/enable", post({}, same));
+		expect(sent.status, await sent.clone().text()).toBe(200);
+		const claims = await verified(((await sent.json()) as Echo).received.token);
+		expect(String(claims.scope).split(" ")).not.toContain("change_request:write");
+		expect(String(claims.scope).split(" ")).toContain("feature_flag:write");
+		expect(await stored()).toBe(held);
+		// The page offers no deciding either.
+		await before();
+		const page = await (await go("/")).text();
+		expect(/<meta name="plovent-changes" content="([^"]*)"/.exec(page)?.[1]).not.toContain(
+			"change_request:write",
+		);
+		expect(await stored()).toBe(held);
+	});
+
 	it("make the props editor's changes as a marketer, an image's longer body only where it is one", async () => {
 		const { go, user } = await signedIn(["marketer"], ["shop"]);
 		const opened = await go(
