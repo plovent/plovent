@@ -26,6 +26,16 @@ function IconsCredit() {
 	);
 }
 
+/** Independence: whose the names and logos on these pages are. */
+function MarksNotice() {
+	return (
+		<p className="text-small text-muted">
+			Plovent is independent, and not affiliated with or endorsed by Cloudflare, PostHog or the
+			other products named here, whose names and logos are their owners&apos; trademarks.
+		</p>
+	);
+}
+
 export function Footer() {
 	return (
 		<Box
@@ -58,6 +68,7 @@ export function Footer() {
 						<BuiltBy />
 						<WeatherCredit />
 						<IconsCredit />
+						<MarksNotice />
 					</Box>
 					<Row flexWrap alignItems="center" gapX="xl" gapY="s">
 						<FeedbackLink />

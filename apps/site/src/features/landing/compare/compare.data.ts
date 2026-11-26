@@ -2,8 +2,8 @@
 //
 // Plovent's cells are checked against this repository (README.md,
 // COMPATIBILITY.md, ROADMAP.md, DESIGN.md, API.md, the site's docs); a
-// Plovent "yes" means built and offered by default (API.md §3.12), not yet
-// validated in production (README.md, Status). The rivals' cells come from
+// Plovent "yes" means built and offered by default (API.md §3.12), in a
+// product that is in beta (README.md, Status). The rivals' cells come from
 // their own pricing and docs pages, read 2026-10-23. Every cell is traced in
 // SOURCES, keyed "<feature> / <rival>". A rival's "no" means the feature isn't
 // on its pricing or docs pages, not that it can't be done some other way. A
@@ -519,13 +519,13 @@ export const FAQ: ReadonlyArray<{ q: string; a: string; source: string }> = [
 	},
 	{
 		q: "How fresh is the data?",
-		a: "Events land in the tables on a five-minute roll and dashboard answers are cached for five minutes, so a number can be up to about five minutes behind. A faster path for urgent errors is planned, not built.",
+		a: "Events land in the tables on a five-minute roll and dashboard answers are cached for five minutes, so a number can be up to about five minutes behind. Errors take a faster path of their own: an exception is in the live list in seconds.",
 		source: "COMPATIBILITY.md#what-is-not-promised-freshness; ROADMAP.md#freshness-has-two-paths",
 	},
 	{
 		q: "Which frameworks does it support?",
-		a: "TanStack Start and Astro come first: @plovent/vite for TanStack Start and any other Vite site, and @plovent/astro through astro add. Anything else takes @plovent/browser's script tag. Next.js through vinext is not planned soon.",
-		source: "README.md#install-on-a-site; ROADMAP.md#refocus-2026-10-08-one-workflow-first",
+		a: "TanStack Start and Astro come first: @plovent/vite for TanStack Start and any other Vite site, and @plovent/astro through astro add. Anything else takes @plovent/browser's script tag, and the docs have guides for Next.js, Nuxt, SvelteKit, React Router and the site builders.",
+		source: "README.md#install-on-a-site; apps/site/content/docs/guides",
 	},
 	{
 		q: "Do I need a cookie banner?",
@@ -541,7 +541,7 @@ export const FAQ: ReadonlyArray<{ q: string; a: string; source: string }> = [
 	{
 		q: "Is Plovent affiliated with Cloudflare?",
 		a: "No. Plovent is independent and not affiliated with Cloudflare.",
-		source: "apps/site/src/components/footer.tsx (line 28); NOTICE",
+		source: "apps/site/src/components/footer.tsx (Independence)",
 	},
 	{
 		q: "How is it licensed?",

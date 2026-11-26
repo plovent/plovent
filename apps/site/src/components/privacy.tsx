@@ -6,7 +6,8 @@ import { Row, Text } from "@plovent/ui";
 
 const FOOT_LINK =
 	"cursor-pointer text-small text-muted transition-colors duration-150 ease-gentle hover:text-ink";
-const TEXT_LINK =
+/** A link in running text. */
+export const TEXT_LINK =
 	"cursor-pointer text-ink underline decoration-line-strong underline-offset-4 transition-colors duration-150 ease-gentle hover:decoration-ink";
 
 /**
@@ -16,9 +17,12 @@ const TEXT_LINK =
  */
 export function PrivacyLinks() {
 	return (
-		<Row as="nav" aria-label="Privacy" flexWrap gapX="xl" gapY="s">
+		<Row as="nav" aria-label="Privacy and terms" flexWrap gapX="xl" gapY="s">
 			<a className={FOOT_LINK} href="/privacy">
 				Privacy
+			</a>
+			<a className={FOOT_LINK} href="/terms">
+				Terms
 			</a>
 			<PrivacyChoices className={FOOT_LINK} />
 		</Row>
@@ -51,14 +55,49 @@ export function Notice({ notice }: { notice: ComponentProps<typeof PrivacyNotice
 	);
 }
 
+/** Where to write about anything on this page or the terms. */
+export const CONTACT = "amir@principlestash.com";
+
+export function ContactLink() {
+	return (
+		<a className={TEXT_LINK} href={`mailto:${CONTACT}`}>
+			{CONTACT}
+		</a>
+	);
+}
+
 /**
- * The site's own additions to the notice: the feedback form and signing in
- * with Cloudflare, which the deployment's notice can't know about, since it
- * describes the analytics.
+ * The site's own additions to the notice: the weather it draws, the feedback
+ * form, signing in with Cloudflare and the hosted waitlist, which the
+ * deployment's notice can't know about, since it describes the analytics.
  */
 export function ContactNotice() {
 	return (
 		<div className="privacy-notice">
+			<section id="weather" aria-labelledby="weather-title">
+				<h2 id="weather-title">The weather on these pages</h2>
+				<p>
+					The sky at the top of the page and in the logo is the weather where you are. To draw it,
+					your browser asks two other services, on every visit and before any choice about
+					analytics, since neither is used to measure you:
+				</p>
+				<ul>
+					<li>
+						<strong>GeoJS</strong> (get.geojs.io) is asked roughly where your IP address is: a city
+						and its coordinates.
+					</li>
+					<li>
+						<strong>Open-Meteo</strong> (api.open-meteo.com) is asked for the weather there, the
+						coordinates rounded to about a kilometre.
+					</li>
+				</ul>
+				<p>
+					Each sees your IP address, as any server your browser reaches does. Neither is sent a
+					cookie or anything else about you, and the place and its weather stay in your browser: we
+					don&apos;t receive or keep them. Where either can&apos;t be reached, the page shows a sky
+					of its own.
+				</p>
+			</section>
 			<section id="contact" aria-labelledby="contact-title">
 				<h2 id="contact-title">If you write to us</h2>
 				<p>
@@ -82,11 +121,7 @@ export function ContactNotice() {
 					</li>
 				</ul>
 				<p>
-					To see, correct or delete what you sent, write to{" "}
-					<a className={TEXT_LINK} href="mailto:amir@principlestash.com">
-						amir@principlestash.com
-					</a>
-					.
+					To see, correct or delete what you sent, write to <ContactLink />.
 				</p>
 			</section>
 			<section id="cloudflare" aria-labelledby="cloudflare-title">
@@ -98,6 +133,11 @@ export function ContactNotice() {
 					and the cookie with it, unless you began an install, an update or a removal: then the
 					cookie keeps your id and address for a day at most, so that its progress and what it shows
 					once stay yours to see. Your accounts are read when shown and not kept.
+				</p>
+				<p>
+					Before an install, to estimate what the deployment would cost, we also read the page views
+					Cloudflare counted on each of that account&apos;s sites over the last week. They are shown
+					to you and not kept.
 				</p>
 				<ul>
 					<li>
@@ -114,11 +154,15 @@ export function ContactNotice() {
 					</li>
 				</ul>
 				<p>
-					To have any of it deleted sooner, write to{" "}
-					<a className={TEXT_LINK} href="mailto:amir@principlestash.com">
-						amir@principlestash.com
-					</a>
-					.
+					To have any of it deleted sooner, write to <ContactLink />.
+				</p>
+			</section>
+			<section id="waitlist" aria-labelledby="waitlist-title">
+				<h2 id="waitlist-title">If you join the hosted waitlist</h2>
+				<p>
+					We keep your email address, why you joined and when, to write to you once when a hosted
+					Plovent opens, and for nothing else. It is deleted then, or sooner if you ask at{" "}
+					<ContactLink />.
 				</p>
 			</section>
 		</div>

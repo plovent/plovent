@@ -23,11 +23,12 @@ export function Facts() {
 			<Stat
 				figure={
 					<>
-						$1.53<StatUnit>/mo</StatUnit>
+						$1.86<StatUnit>/M</StatUnit>
 					</>
 				}
 			>
-				Durable Object cost at 100M events a month on the mixed traffic profile, from the bench.
+				What Cloudflare billed to take in a million events, queue included, in a load test of the
+				real path.
 			</Stat>
 			<Stat figure="Apache-2.0">The self-deployed build is the whole product, not a trial.</Stat>
 		</StatGrid>

@@ -3,6 +3,7 @@ import interTight from "@fontsource-variable/inter-tight/files/inter-tight-latin
 import { createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
+import { Failed, NotFound } from "../components/not-found.tsx";
 import { Feedback } from "../features/landing/components/feedback.tsx";
 import appCss from "../styles/app.css?url";
 
@@ -19,6 +20,13 @@ export const Route = createRootRoute({
 			{ name: "description", content: DESCRIPTION },
 			{ property: "og:title", content: "Plovent" },
 			{ property: "og:description", content: DESCRIPTION },
+			{ property: "og:type", content: "website" },
+			{ property: "og:site_name", content: "Plovent" },
+			// The wordmark and one line, 1200 by 630 (`pnpm og`); absolute, as unfurlers ask.
+			{ property: "og:image", content: "https://plovent.com/og.png" },
+			{ property: "og:image:width", content: "1200" },
+			{ property: "og:image:height", content: "630" },
+			{ name: "twitter:card", content: "summary_large_image" },
 		],
 		links: [
 			// The faces the hero sets above the fold, before the stylesheet asks for them.
@@ -37,6 +45,8 @@ export const Route = createRootRoute({
 		],
 	}),
 	shellComponent: Document,
+	notFoundComponent: NotFound,
+	errorComponent: Failed,
 });
 
 function Document({ children }: { children: ReactNode }) {
