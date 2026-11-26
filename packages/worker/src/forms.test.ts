@@ -189,6 +189,56 @@ describe("a form posted without script", () => {
 		expect(fallback.headers.get("location")).toBe("/merci-beaucoup/%C3%A9");
 	});
 
+	it("never sends the visitor to another site, however _next, the form's redirect or the page's address spells one", async () => {
+		const d = deployment();
+		for (const next of [
+			"/.//evil.example/phish",
+			"/%2e//evil.example",
+			"/%2E/%2e%2E//evil.example",
+			"/a/..//evil.example",
+			"/a/..\\\\evil.example",
+			"/.\\/evil.example",
+			"//evil.example",
+			"/\\evil.example",
+			"https://evil.example/",
+			"javascript:alert(1)",
+		]) {
+			const response = await handle(
+				post("/_p/f/contact", `name=Ada&_next=${encodeURIComponent(next)}`),
+				page,
+				options(d),
+			);
+			expect(response.status, next).toBe(303);
+			expect(response.headers.get("location"), next).toBe("/contact?from=nav");
+		}
+		// The form's own redirect is held to the same, and so is the page it came from.
+		const redirect = deployment((body) => accepted(body, { redirect: "/.//evil.example" }));
+		const own = await handle(post("/_p/f/contact", "name=Ada"), page, options(redirect));
+		expect(own.headers.get("location")).toBe("/contact?from=nav");
+		for (const referer of [
+			"https://shop.example.com//evil.example/x",
+			"https://shop.example.com/.//evil.example/x?y=1",
+			"https://evil.example/contact",
+		]) {
+			const from = await handle(post("/_p/f/contact", "name=Ada", { referer }), page, options(d));
+			expect(from.headers.get("location"), referer).toBe("/");
+			// A refusal's way back is the same address.
+			const refused = await handle(
+				post("/_p/f/Not%20A%20Form", "name=Ada", { referer }),
+				page,
+				options(d),
+			);
+			expect(await refused.text(), referer).toContain('<a href="/">Go back</a>');
+		}
+		// What only looks like one is a path of the site's.
+		const kept = await handle(
+			post("/_p/f/contact", `name=Ada&_next=${encodeURIComponent("/thanks//evil.example?to=//x")}`),
+			page,
+			options(d),
+		);
+		expect(kept.headers.get("location")).toBe("/thanks//evil.example?to=//x");
+	});
+
 	it("goes back to its page where _next is another site's, and makes no event for spam or a visitor who said no", async () => {
 		const d = deployment((body) =>
 			accepted(
@@ -276,6 +326,15 @@ describe("a form posted without script", () => {
 			options(d),
 		);
 		expect(cross.status).toBe(403);
+		// A page can make its `Origin` null (a sandboxed frame, `no-referrer`), never what the browser says of it.
+		for (const origin of ["null", ""]) {
+			const framed = await handle(
+				post("/_p/f/contact", "a=b", { origin, "sec-fetch-site": "cross-site" }),
+				page,
+				options(d),
+			);
+			expect(framed.status, origin).toBe(403);
+		}
 		const got = await handle(
 			new Request("https://shop.example.com/_p/f/contact"),
 			page,
@@ -297,6 +356,44 @@ describe("a form posted without script", () => {
 			env: {},
 		});
 		expect(none.status).toBe(503);
+	});
+});
+
+describe("a form posted with no origin to go by", () => {
+	it("is taken from the site's own page under `Referrer-Policy: no-referrer`, and from what is no browser", async () => {
+		const d = deployment();
+		// A form's POST from a page that sends no referrer says `Origin: null`, the site's own too.
+		for (const site of ["same-origin", "same-site", "none"]) {
+			const own = await handle(
+				post("/_p/f/contact", "name=Ada&_next=%2Fthanks", {
+					origin: "null",
+					referer: "",
+					"sec-fetch-site": site,
+				}),
+				page,
+				options(d),
+			);
+			expect(own.status, site).toBe(303);
+			expect(own.headers.get("location"), site).toBe("/thanks");
+		}
+		// A browser that says nothing of the site, and a server's own request.
+		const old = await handle(
+			post("/_p/f/contact", "name=Ada", { origin: "null" }),
+			page,
+			options(d),
+		);
+		expect(old.status).toBe(303);
+		const server = await handle(
+			new Request("https://shop.example.com/_p/f/contact", {
+				method: "POST",
+				headers: { "content-type": "application/json", accept: "application/json" },
+				body: JSON.stringify({ name: "Ada" }),
+			}),
+			page,
+			options(d),
+		);
+		expect(server.status).toBe(200);
+		expect(d.intakes()).toHaveLength(5);
 	});
 });
 

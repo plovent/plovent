@@ -16882,14 +16882,18 @@ against Cloudflare's Turnstile server-side validation page on 2026-11-18.
 ```
 
 Without script the Worker answers 303 to `_next` (a path on the site,
-never another site), else the form's `redirect`, else the page it came
-from. A page's `fetch` with `Accept: application/json` (or a JSON body) is
+never another site: one a browser would read as another host, such as
+`/.//other.example`, is passed over), else the form's `redirect`, else the
+page it came from, each held to the same. A page's `fetch` with `Accept: application/json` (or a JSON body) is
 answered `{"ok": true, "id"}`, or `{"ok": false, "error"}` with the status:
 `turnstile_failed` (403, for the page to reset its widget), `rate_limited`
 (429, with `Retry-After`), `unknown_form` (404), `too_large` (413). URL-encoded,
 multipart (files are not taken) and JSON bodies are read, 256 KiB at most;
 `Idempotency-Key` makes a retry the same submission. A form posted from
-another site's page (its `Origin`) is refused.
+another site's page is refused: by its `Origin`, and where that is `null`
+or missing, by `Sec-Fetch-Site: cross-site`, which the browser says and no
+page can change. An `Origin` of `null` alone refuses no one, as the site's
+own form posts it from a page under `Referrer-Policy: no-referrer`.
 
 **Checks, at the site's Worker.** The honeypot, `_gotcha`, filled in. And
 Turnstile, where the Worker has the widget's secret (`forms.turnstileSecret`,

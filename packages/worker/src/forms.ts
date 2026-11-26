@@ -285,21 +285,32 @@ const sitePath = (value: string): boolean =>
 /**
  * A path on the site as a `Location` carries it: percent-encoded as a URL
  * writes it, so `/café` or `/お礼` is a header a response can hold, never a
- * value that throws after the submission was kept.
+ * value that throws after the submission was kept. None where what a URL
+ * makes of it starts with two slashes, as `/.//evil.example` does once its
+ * dot segment is gone: a browser reads that `Location` as another host.
  */
-function asLocation(path: string): string {
-	const url = new URL(path, "https://site.invalid");
+function asLocation(path: string): string | undefined {
+	const base = "https://site.invalid";
+	if (!URL.canParse(path, base)) return undefined;
+	const url = new URL(path, base);
+	if (url.origin !== base || url.pathname.startsWith("//")) return undefined;
 	return `${url.pathname}${url.search}${url.hash}`;
 }
 
 /** Where a submission without script goes after: `_next`, the form's own, the page it came from, the home page. */
 function nextOf(request: Request, next: string | undefined, redirect: string | null): string {
-	if (next && sitePath(next)) return asLocation(next);
-	if (redirect && sitePath(redirect)) return asLocation(redirect);
+	for (const path of [next, redirect]) {
+		const location = path && sitePath(path) ? asLocation(path) : undefined;
+		if (location) return location;
+	}
 	const referer = request.headers.get("referer");
 	if (referer && URL.canParse(referer)) {
 		const page = new URL(referer);
-		if (page.host === new URL(request.url).host) return `${page.pathname}${page.search}`;
+		if (page.host === new URL(request.url).host) {
+			// Its path as a browser reads it alone: `https://site.example//evil.example` came from the site, and names another.
+			const location = asLocation(`${page.pathname}${page.search}`);
+			if (location) return location;
+		}
 	}
 	return "/";
 }
@@ -382,13 +393,16 @@ export async function submitForm(
 	}
 	if (!FORM_ID.test(asked.form)) return refusal(request, json, 404, "unknown_form");
 	const host = new URL(request.url).host;
-	// A form of another site's posting here is none of this site's.
+	// A form of another site's posting here is none of this site's: by its `Origin`, and where
+	// that says nothing, by what the browser says of the page, which no page can change. A page
+	// makes its own `Origin` null with a sandboxed frame or `Referrer-Policy: no-referrer`, and
+	// the site's own form posts null under that policy too, so null alone refuses no one.
 	const origin = request.headers.get("origin");
+	const unsaid = origin === null || origin === "" || origin === "null";
 	if (
-		origin !== null &&
-		origin !== "" &&
-		origin !== "null" &&
-		(!URL.canParse(origin) || !oneSite(new URL(origin).host, host))
+		unsaid
+			? request.headers.get("sec-fetch-site") === "cross-site"
+			: !URL.canParse(origin) || !oneSite(new URL(origin).host, host)
 	)
 		return refusal(request, json, 403, "cross_site");
 	const read = await fieldsOf(request);
