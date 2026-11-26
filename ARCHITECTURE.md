@@ -23,42 +23,59 @@ it yourself alongside this page.
 
 ## The one-minute version
 
-A visitor's browser runs **posthog-js, unmodified**. The only change on the
-customer's site is where it sends data. A **Cloudflare Worker** receives each
+A visitor's browser runs **`@plovent/browser`**, Plovent's own client, which
+`@plovent/vite` or `@plovent/astro` starts in every page of the site, or one
+script tag loads. **PostHog's SDKs are a way in too**: posthog-js or a server
+SDK pointed at the deployment carries on, and
+[COMPATIBILITY.md](COMPATIBILITY.md) lists what each is promised. A
+**Cloudflare Worker** receives each
 batch, puts it on a **Cloudflare Queue** and answers, as PostHog's capture puts
-a batch on Kafka. The same Worker consumes the queue: it works out which
+a batch on Kafka. The same Worker consumes the queue: it drops an event an
+earlier request already delivered (**DedupeDO**), works out which
 **person** the visitor is (with help from **Durable Objects**, following
 PostHog's own person rules), reshapes the events into one canonical row
 format, and hands them to **Basin Pipelines**. Pipelines writes
 them as **Parquet files into an R2 bucket** and registers them as **Iceberg
 tables**: `events`; a small `person_overrides` table that records which person
-each merged distinct id belongs to; `persons`, each person as they are now; and
-`person_distinct_ids`, which person each distinct id belongs to now, for a
-persons batch export.
-**Basin SQL** queries them.
+each merged distinct id belongs to; `persons`, each person as they are now;
+`groups`; recordings' `session_replay_events` and `console_logs`; `heatmaps`;
+and three tables derived from events, which answer what they can more cheaply
+(`person_event_daily`, `event_counts_15m`, `person_event_first`). Those ten
+are every deployment's. A parked product's table is made only where the
+deployment offers the product, as `person_distinct_ids`, which person each
+distinct id belongs to now, is for a persons batch export.
+**Basin SQL** queries them, for the API, the MCP server and the app people
+use, which are built on the same questions ([API.md](API.md)).
 
-Everything runs in the customer's own Cloudflare account. Nothing leaves it.
+Everything runs in the customer's own Cloudflare account. Nothing leaves it
+but what a project sends on itself: a destination's deliveries, an export.
+
+The walk-through below follows one event sent by posthog-js in PostHog's first
+protocol, which is what `pnpm trace` pushes through the code. An event from
+`@plovent/browser` arrives by Capture V1 (step 2, "The second protocol") and
+goes the same way from the queue on.
 
 ```mermaid
 flowchart LR
-    sdk["posthog-js<br/>on your website"]
+    sdk["@plovent/browser<br/>or a PostHog SDK,<br/>on your website"]
 
     subgraph account["Your Cloudflare account"]
         worker["Ingest Worker"]
         queue[["Ingest queue"]]
+        dedupe[("DedupeDO<br/>64 pools a project")]
         cache[("Cache<br/>isolate and colo")]
         person[("PersonDO<br/>1,024 pools a project")]
         pipes["Pipelines<br/>stream, then sink"]
         parquet[("R2 bucket<br/>Parquet files,<br/>one partition per day")]
         catalog["Basin Catalog<br/>Iceberg metadata"]
         engine["Basin SQL<br/>query engine"]
+        dash["API, MCP server<br/>and the app"]
     end
 
-    dash["API and MCP server: built<br/>dashboards: API built, UI not yet"]
-
-    sdk -->|"POST /e/, gzip"| worker
+    sdk -->|"a batch: Capture V1,<br/>or POST /e/, gzip"| worker
     worker -->|"the batch, then 200"| queue
     queue -->|"100 messages a batch"| worker
+    worker -->|"sent before?"| dedupe
     worker -->|"who is this?"| cache
     cache -.->|"on a miss"| person
     worker -->|"canonical events"| pipes
@@ -67,24 +84,23 @@ flowchart LR
     pipes -->|"commits snapshots"| catalog
     parquet --> engine
     catalog --> engine
-    engine -.-> dash
-
-    classDef todo stroke-dasharray: 5 5
-    class dash todo
+    engine --> dash
 ```
 
 | Box                    | What it does                                                                                                                                     | Cloudflare product                    | Code                                      |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------- | ----------------------------------------- |
-| posthog-js             | Captures events in the browser. Unmodified.                                                                                                      | —                                     | —                                         |
-| @plovent/browser | Plovent's own browser client, speaking Capture V1. Optional.                                                                               | —                                     | `packages/browser`                        |
+| @plovent/browser       | Plovent's own browser client, speaking Capture V1. Started in every page by `@plovent/vite` or `@plovent/astro`, or loaded by one script tag    | —                                     | `packages/browser`, `packages/vite`, `packages/astro` |
+| A PostHog SDK          | posthog-js or a server SDK, unmodified but for where it sends. What each is promised is [COMPATIBILITY.md](COMPATIBILITY.md)                     | —                                     | `conformance`                             |
 | Ingest Worker          | Decodes every batch and queues it; consuming the queue, identifies, normalizes and forwards it                                                   | Workers                               | `packages/edge`, `packages/ingest`        |
 | Ingest queue           | Holds each batch from the answer until it is stored: what makes an answer mean the batch is durable                                             | Queues                                | `apps/edge-self/src/ingest-queue.ts`      |
+| DedupeDO               | Remembers the events each visitor sent in the last ten minutes, so one sent again is dropped before anything is made of it                      | Durable Objects                       | `packages/dedupe`                         |
 | Cache                  | Remembers which person a visitor is, so most events never reach a Durable Object                                                                 | Cache API, plus memory in the isolate | `packages/person/src/resolver.ts`         |
-| PersonDO               | The durable record of identity: which person a distinct id belongs to, and that person's properties. The only stateful part of ingest            | Durable Objects (SQLite)              | `packages/person/src/`                    |
-| Pipelines              | Accepts rows and writes them out as Parquet: one stream for events, from the Worker; one for person overrides and one for persons, from PersonDO | Basin Pipelines                       | `packages/adapters/src/sink-pipelines.ts` |
+| PersonDO               | The durable record of identity: which person a distinct id belongs to, and that person's properties                                              | Durable Objects (SQLite)              | `packages/person/src/`                    |
+| Pipelines              | Accepts rows and writes them out as Parquet, one stream a table: events from the Worker, person overrides and persons from PersonDO             | Basin Pipelines                       | `packages/adapters/src/sink-pipelines.ts` |
 | R2 bucket              | Stores the Parquet files. Just object storage.                                                                                                   | R2                                    | —                                         |
 | Basin Catalog          | Tracks which files make up the table, as Iceberg metadata                                                                                        | Basin Catalog                         | `scripts/provision.ts`                    |
-| Basin SQL              | Runs SQL over the table                                                                                                                          | Basin SQL                             | `query-lab/` (prototype)                  |
+| Basin SQL              | Runs SQL over the tables                                                                                                                         | Basin SQL                             | `packages/query`, `packages/sql`          |
+| API, MCP server, app   | Ask the dashboard questions and SQL of the tables, for scripts, agents and people                                                                | Workers                               | `packages/api`, `packages/mcp`, `apps/app` |
 
 Three of those are easy to conflate. **R2** only stores bytes. **Basin Catalog**
 turns a pile of Parquet files into a table. **Basin SQL** is the engine that
@@ -774,8 +790,9 @@ Three things about this layout matter for everything downstream:
   column and partitions by its day. A query that wants to skip old data must
   filter on `__ingest_ts`, not on the event's own `timestamp`.
 - **Parquet stores each column separately.** A query that reads four columns
-  reads only those four columns' bytes. `query-lab/` measured this is worth 6
-  to 15 times less data scanned per dashboard query.
+  reads only those four columns' bytes. Measured over a million events in
+  this layout, that is worth 6 to 15 times less data scanned per dashboard
+  query.
 - **File count costs money.** Every file a query touches is a billed R2
   operation, and a five-minute roll produces 288 files a day. Catalog
   **compaction** merges them into 128 MB files in the background. It is enabled
@@ -951,8 +968,8 @@ when it had no person, or its person's, which is the id derived from the
 distinct id that person was born on — and the override records that id as
 `from_person_id`. So the join is on `person_id`, which a person query reads
 anyway, instead of making every person query read `distinct_id` too.
-`query-lab/` checks the two give the same funnel, and measures what the saving
-is worth: a tenth of the table on every person query.
+The two were checked to give the same funnel, and the saving measured: a
+tenth of the table on every person query.
 
 ### People as they are now
 
@@ -1005,7 +1022,7 @@ ORDER BY e.timestamp;
 `overrides` and `people` are the two latest-version selections above; `pnpm
 trace` prints the query whole. Which column is right depends on the question —
 what a person was when they acted, or what they are now — and PostHog's
-person-property cohorts use the second. `query-lab/` asks one cohort both ways.
+person-property cohorts use the second.
 
 ### Across Durable Objects, without a transaction
 
@@ -1112,25 +1129,37 @@ behind the paid one.
 
 ---
 
-## What is not built yet
+## What is built, and what a deployment offers
 
-This is v0: the ingest spine. What exists ends at step 9 above.
+The walk-through above is the ingest spine. What is built on it is below, by
+area: where its code is, and whether a deployment offers it by default or it
+is parked, built and tested but off unless the deployment names it in
+`PRODUCTS` (API.md §3.12; [ROADMAP.md](ROADMAP.md)). [API.md](API.md) has each
+in full, section by section.
 
 |                                                            | Status                                                                                                                                                                                                                                                                                                                                                                                             |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Query layer** — funnels, retention, cohorts, dashboards  | The API ([API.md](API.md)) answers trends, funnels (ordered, strict and unordered, with exclusions, time to convert and conversion over time), retention, stickiness, lifecycle, paths, and web analytics' overview and tables over sessions, on PostHog's definitions, over Basin SQL, at `POST /v0/query`, any of them naming one of PostHog's actions in place of an event, and counting a group type's groups in place of people: every math, PostHog's filters, groups' properties among them, a breakdown, any IANA time zone, the first-time retention types and `all` as a date, each question priced from the tables' manifests before it runs and refused over its budget. The SQL is built in `packages/query`, checked through DuckDB against the definitions worked directly, and funnels against ports of PostHog's own funnel functions. Answers are cached for the roll interval. Three tables derived from events answer what they can — the rollup, a count of events per quarter hour (counts in any time zone), and each person's first event of each name (first-time questions without reading all history) — and each only where hourly reconciliation has checked it against the events table and found it to agree, because the rollup, trusted blindly, was measured ten times wrong; a window running to the present gets them up to the last checked hour and raw events after it, in one query. A window reads what arrived within an hour of its end, and past that the hours a late index, kept every five minutes by the rollup's Durable Object on its own alarm, says hold its late events, so an event counts however late it arrives, five to ten minutes after, as PostHog counts it (API.md §3.8). People are there too: a person by distinct id or id, read from their objects; lists of events and of persons, and a person's events, paged by a cursor on the last row and streamed from Basin SQL into the response, up to 50,000 rows a page; and erasure. And SQL over virtual tables of events, persons and groups (`packages/sql`): parsed by DataFusion's own parser, compiled to WebAssembly and run in the Worker, checked so it reads nothing else, rewritten in place, priced, and streamed; or everything it answers, into a file in R2 kept a day. And an MCP server at `/v0/mcp`, on MCP 2026-07-28 and the 2025 era alike, whose every tool the API answers (API.md §9), signed in to by API token or, through an optional auth Worker (`apps/auth`), by OAuth. Saved insights and dashboards are kept in each project's `LibraryDO` (`packages/library`) and answered through the same questions, a dashboard's filters laid over each tile's (API.md §5.28); insight alerts are checked on the object's alarm, each check a Workflow (`AlertCheckWorkflow`) asking the insight's question as `/v0/query` does and telling the project's internal destinations (§5.29); annotations, notebooks (markdown, saved at versions, searched by PostgreSQL's English full-text search ported to TypeScript) and recording playlists live beside them (§5.30–§5.32). |
-| **Decision layer** — flags, experiments, bandits, holdouts | Flags: PostHog's Rules v2, person flags evaluated as PostHog's service does, experiments and holdouts assigned by the contract, managed at `/v0/flags`, with cohorts at `/v0/cohorts`, a static cohort's people kept on their person objects, behavioural cohorts answered from tallies of each person's events that their object keeps, counted at ingest and seeded from the events table by the project's flags object, and group flags assigning by the group's key, each group type indexed on first sight (FLAGS.md). Experiments' results are PostHog's (API.md §5.18): exposures from `$feature_flag_called`, Bayesian or frequentist lift, sequential tests, CUPED and breakdowns; bandits and holdouts' analysis are not started. Surveys are PostHog's (API.md §5.19): kept in the same object, each with the flags that target it, served to posthog-js at `/api/surveys/`, and their answers counted from the events. Early access features (§5.20) and web experiments (§5.21) are PostHog's too, kept there with the flags they gate and split. Another service's flags, such as Cloudflare Flagship's, are read the same way: `@plovent/openfeature`'s hook sends each split's exposure, and an experiment on an `external` flag takes its variants and `weights` from the question (§5.18). `decision_id` is already a column so exposures join to conversions.                                                                                                                                                                                                                                                                  |
-| **Session replay**                                         | Built ([REPLAY.md](REPLAY.md)): `/posthog/s/` keeps each session's part of a request as a block in R2, a summary row in `session_replay_events` and its console lines in `console_logs`, as PostHog's capture and replay consumer do; `/v0` lists recordings, by their console lines too, plays them back and deletes them, and erasure takes them. posthog-js recording in Chrome is replayed through it in conformance. Unset, `/s/` tells the SDK to stop uploading.                                                                                                                                                                                                                                                                                           |
-| **Error tracking**                                         | Built ([API.md](API.md) §5.22), deployed on plovent-test, with an urgent path beside the historical one (exceptions on their own queue, idempotent links, a notice outbox, incidents, provisional rows and `committed_through`; live in about 3 s, alerted in about 8 s): ingest processes each `$exception` as PostHog's cymbal does (`packages/error-tracking`) before it is stored — frames read, fingerprint chosen, issue found or made in its shard, one of 32 a project (`IssuesDO`, SQLite), rules applied — and the API keeps PostHog's issues, fingerprints and suppression, grouping and severity rules, and answers its issue list from the events. Minified JavaScript resolves through source maps, uploaded with posthog-cli or fetched from the script's URL, their files in R2 (`SYMBOL_SETS`), each frame's result kept in the project's issues object. |
-| **Batch exports**                                          | Built ([API.md](API.md) §5.26), not yet deployed: PostHog's batch exports of the `events` and `persons` models to S3 or an S3-compatible store such as R2 (`packages/batch-exports`); the persons model reads `persons` and `person_distinct_ids`, which PersonDO delivers each distinct id's home to. Each project's exports, runs, backfills, logs and integrations live in its `BatchExportsDO`, whose alarm is the schedule; each run is a Cloudflare Workflow (`BatchExportRunWorkflow`) that reads the interval's events from Basin SQL a slice at a time, stages them as lines in `TABLES`, and streams them to the destination in multipart uploads signed with the integration's key pair, opened with `ENCRYPTION_KEY`, as JSON lines or as Parquet from Plovent's own streaming writer (`packages/iceberg`); its steps retried as PostHog's activities are. A persons backfill from the beginning of time, PostHog's earliest, goes a page of distinct ids a step, a file a page, after the daily job has seeded `person_distinct_ids` once on a deployment older than the table. |
-| **Destinations**                                           | Built ([API.md](API.md) §5.25), not yet deployed: PostHog's hog functions, `destination`s, kept in the project's flags object beside the actions and settings their filters compile with (`packages/destinations`, with PostHog's Hog compiler and VM in `packages/hog`). Once a batch is stored, ingest matches each event to them through the `DestinationDispatcher` port, from the same copy of the definitions flags read, and queues each match, without its inputs; a Cloudflare Queue's consumer in the same Worker admits each project's batch (health and masking, in its `DestinationsDO`), renders the inputs, opening the secrets sealed with `ENCRYPTION_KEY`, runs the code and its `fetch`es as PostHog's CDP does, and keeps its logs and counts there for 90 days. |
-| **Data warehouse imports**                                 | Built ([API.md](API.md) §5.27), not yet deployed: PostHog's data warehouse sources, Stripe for now (`packages/warehouse`). Each project's sources, their tables, syncs and logs live in its `WarehouseDO`, whose alarm is the tables' schedules; each sync is a Cloudflare Workflow (`WarehouseSyncWorkflow`) that reads Stripe with the source's key, opened with `ENCRYPTION_KEY`, about 2,000 rows a step, and writes them as Parquet into an Iceberg table of the `TABLES` catalog's `warehouse` namespace, committing to the catalog itself with `R2_CATALOG_TOKEN` (`packages/iceberg`): each batch appended, or merged on its key with equality deletes, or the table replaced at the end; its steps retried as PostHog's import activity is. SQL reads each synced table through a CTE of its columns. |
-| **Group analytics**                                        | Kept: a `$groupidentify` writes its group — a cell per group, many to a Durable Object, its properties merged as PostHog merges them — and the `groups` table holds each version, of which the highest per type and key is current. Events carry the groups they name, and each group type gets its index on first sight, which group flags name and read a group's cell for (FLAGS.md). What is not built is querying by them: no dashboard reads the table yet.                                                                  |
+| **Query layer** — funnels, retention, cohorts, dashboards  | The API ([API.md](API.md)) answers trends, funnels (ordered, strict and unordered, with exclusions, time to convert and conversion over time), retention, stickiness, lifecycle, paths, and web analytics' overview and tables over sessions, on PostHog's definitions, over Basin SQL, at `POST /v0/query`, any of them naming one of PostHog's actions in place of an event, and counting a group type's groups in place of people: every math, PostHog's filters, groups' properties among them, a breakdown, any IANA time zone, the first-time retention types and `all` as a date, each question priced from the tables' manifests before it runs and refused over its budget. The SQL is built in `packages/query`, checked through DuckDB against the definitions worked directly, and funnels against ports of PostHog's own funnel functions. Answers are cached for the roll interval. Three tables derived from events answer what they can — the rollup, a count of events per quarter hour (counts in any time zone), and each person's first event of each name (first-time questions without reading all history) — and each only where hourly reconciliation has checked it against the events table and found it to agree, because the rollup, trusted blindly, was measured ten times wrong; a window running to the present gets them up to the last checked hour and raw events after it, in one query. A window reads what arrived within an hour of its end, and past that the hours a late index, kept every five minutes by the rollup's Durable Object on its own alarm, says hold its late events, so an event counts however late it arrives, five to ten minutes after, as PostHog counts it (API.md §3.8). People are there too: a person by distinct id or id, read from their objects; lists of events and of persons, and a person's events, paged by a cursor on the last row and streamed from Basin SQL into the response, up to 50,000 rows a page; and erasure. And SQL over virtual tables of events, persons and groups (`packages/sql`): parsed by DataFusion's own parser, compiled to WebAssembly and run in the Worker, checked so it reads nothing else, rewritten in place, priced, and streamed; or everything it answers, into a file in R2 kept a day. And an MCP server at `/v0/mcp`, on MCP 2026-07-28 and the 2025 era alike, whose every tool the API answers (API.md §9), signed in to by API token or, through the auth Worker (`apps/auth`), by OAuth. The app people use (`apps/app`), which the auth Worker serves at the deployment's own address, asks the same API. Saved insights and dashboards are kept in each project's `LibraryDO` (`packages/library`) and answered through the same questions, a dashboard's filters laid over each tile's (API.md §5.28); insight alerts are checked on the object's alarm, each check a Workflow (`AlertCheckWorkflow`) asking the insight's question as `/v0/query` does and telling the project's internal destinations (§5.29); annotations, notebooks (parked; markdown, saved at versions, searched by PostgreSQL's English full-text search ported to TypeScript) and recording playlists live beside them (§5.30–§5.32). |
+| **Decision layer** — flags, experiments, bandits, holdouts | Flags: PostHog's Rules v2, person flags evaluated as PostHog's service does, experiments and holdouts assigned by the contract, managed at `/v0/flags`, with cohorts at `/v0/cohorts`, a static cohort's people kept on their person objects, behavioural cohorts answered from tallies of each person's events that their object keeps, counted at ingest and seeded from the events table by the project's flags object, and group flags assigning by the group's key, each group type indexed on first sight (FLAGS.md). Experiments' results are PostHog's (API.md §5.18): exposures from `$feature_flag_called`, Bayesian or frequentist lift, sequential tests, CUPED and breakdowns. A bandit moves an experiment's split toward its better variants (§5.59), and a global holdout measures the cumulative lift of everything shipped against visitors who got none of it (§5.55). Surveys, parked, are PostHog's (API.md §5.19): kept in the same object, each with the flags that target it, served to posthog-js at `/api/surveys/`, and their answers counted from the events. Early access features (§5.20, parked) and web experiments (§5.21) are PostHog's too, kept there with the flags they gate and split. Another service's flags, such as Cloudflare Flagship's, are read the same way: `@plovent/openfeature`'s hook sends each split's exposure, and an experiment on an `external` flag takes its variants and `weights` from the question (§5.18). `decision_id` is already a column so exposures join to conversions.                                                                                                                                                                                                                                                                  |
+| **Session replay**                                         | In the loop ([REPLAY.md](REPLAY.md)): `/posthog/s/` keeps each session's part of a request as a block in R2, a summary row in `session_replay_events` and its console lines in `console_logs`, as PostHog's capture and replay consumer do; `/v0` lists recordings, by their console lines too, plays them back and deletes them, and erasure takes them. posthog-js recording in Chrome is replayed through it in conformance. Unset, `/s/` tells the SDK to stop uploading.                                                                                                                                                                                                                                                                                           |
+| **Error tracking**                                         | In the loop ([API.md](API.md) §5.22), with an urgent path beside the historical one (exceptions on their own queue, idempotent links, a notice outbox, incidents, provisional rows and `committed_through`; live in about 3 s, alerted in about 8 s): ingest processes each `$exception` as PostHog's cymbal does (`packages/error-tracking`) before it is stored — frames read, fingerprint chosen, issue found or made in its shard, one of 32 a project (`IssuesDO`, SQLite), rules applied — and the API keeps PostHog's issues, fingerprints and suppression, grouping and severity rules, and answers its issue list from the events. Minified JavaScript resolves through source maps, uploaded by `@plovent/vite`'s build or with posthog-cli, or fetched from the script's URL, their files in R2 (`SYMBOL_SETS`), each frame's result kept in the project's issues object. |
+| **Batch exports**                                          | Parked, `batch_exports` ([API.md](API.md) §5.26): PostHog's batch exports of the `events` and `persons` models to S3 or an S3-compatible store such as R2 (`packages/batch-exports`); the persons model reads `persons` and `person_distinct_ids`, which PersonDO delivers each distinct id's home to. Each project's exports, runs, backfills, logs and integrations live in its `BatchExportsDO`, whose alarm is the schedule; each run is a Cloudflare Workflow (`BatchExportRunWorkflow`) that reads the interval's events from Basin SQL a slice at a time, stages them as lines in `TABLES`, and streams them to the destination in multipart uploads signed with the integration's key pair, opened with `ENCRYPTION_KEY`, as JSON lines or as Parquet from Plovent's own streaming writer (`packages/iceberg`); its steps retried as PostHog's activities are. A persons backfill from the beginning of time, PostHog's earliest, goes a page of distinct ids a step, a file a page, after the daily job has seeded `person_distinct_ids` once on a deployment older than the table. |
+| **Destinations**                                           | In the loop, whose alerts they deliver ([API.md](API.md) §5.25): PostHog's hog functions, `destination`s, kept in the project's flags object beside the actions and settings their filters compile with (`packages/destinations`, with PostHog's Hog compiler and VM in `packages/hog`). Once a batch is stored, ingest matches each event to them through the `DestinationDispatcher` port, from the same copy of the definitions flags read, and queues each match, without its inputs; a Cloudflare Queue's consumer in the same Worker admits each project's batch (health and masking, in its `DestinationsDO`), renders the inputs, opening the secrets sealed with `ENCRYPTION_KEY`, runs the code and its `fetch`es as PostHog's CDP does, and keeps its logs and counts there for 90 days. |
+| **Data warehouse imports**                                 | Parked, `warehouse` ([API.md](API.md) §5.27): PostHog's data warehouse sources, Stripe for now (`packages/warehouse`). Each project's sources, their tables, syncs and logs live in its `WarehouseDO`, whose alarm is the tables' schedules; each sync is a Cloudflare Workflow (`WarehouseSyncWorkflow`) that reads Stripe with the source's key, opened with `ENCRYPTION_KEY`, about 2,000 rows a step, and writes them as Parquet into an Iceberg table of the `TABLES` catalog's `warehouse` namespace, committing to the catalog itself with `R2_CATALOG_TOKEN` (`packages/iceberg`): each batch appended, or merged on its key with equality deletes, or the table replaced at the end; its steps retried as PostHog's import activity is. SQL reads each synced table through a CTE of its columns. |
+| **Group analytics**                                        | Kept: a `$groupidentify` writes its group — a cell per group, many to a Durable Object, its properties merged as PostHog merges them — and the `groups` table holds each version, of which the highest per type and key is current. Events carry the groups they name, and each group type gets its index on first sight, which group flags name and read a group's cell for (FLAGS.md). Questions filter by a group's properties and count a group type's groups in place of people, and SQL reads `groups` as a virtual table (API.md §5.2, §6.2).                                                                  |
 
-Known gaps in what _is_ built:
+Known limits of what is built:
 
-- **Duplicates are possible** after a mid-batch failure. Deduplication on
-  `event_id` belongs to the query layer.
+- **An event sent twice is dropped at ingest, within a window.** `DedupeDO`
+  (`packages/dedupe`) knows each event by its uuid for ten minutes, three
+  days for a mobile SDK that saves its queue, so a retry, a page closing
+  with its batch in flight or a queue message tried again is stored once. It
+  fails open: where it does not answer, the event is stored, and a copy can
+  land, as one can where Pipelines delivers a row twice. Once a day has
+  settled the daily job keeps each event's first copy
+  (`scripts/dedupe_events.py`), and until then the questions where a number
+  decides something, an alert's or an experiment's, read each event once by
+  its `event_id` (API.md §5.6).
 - **The hosted build still writes every tenant into one table.** Decided
   2026-09-27: each tenant gets tables of its own, for isolation, residency
   and migrations rolled out tenant by tenant; not built yet. At seventeen
@@ -1150,14 +1179,16 @@ Known gaps in what _is_ built:
   tens of thousands), and the hiding still holds at once, its statements to
   Basin SQL cut at 1 MB. The batch takes an erasure once its objects are all
   wiped, the ids 10,000 a page. Their rows leave the tables' files at
-  the next 03:00 UTC batch, and R2 once snapshot expiration passes the files
-  from before it: seven days as provisioned, at a maintenance run measured
-  every 1¼ to 2 hours. Another colo's person cache can serve them for up to
-  five minutes, and a dashboard answer cached before the erasure for up to an
-  hour. See [research/dpa-erasure.md](research/dpa-erasure.md) and
-  [DESIGN.md](DESIGN.md) §8.
-- **Measured on one real deployment**, from one place: see
-  [research/deployment-2026-09-21.md](research/deployment-2026-09-21.md).
+  the next daily job, in the 03:00 UTC hour unless `DAILY_JOB_HOUR` says
+  another, and R2 once snapshot expiration passes the files from before it:
+  seven days as provisioned, at a maintenance run measured every 1¼ to 2
+  hours. Another colo's person cache can serve them for up to
+  five minutes. An answer cached before the erasure is not read after it: each
+  is keyed by the project's erasure epoch, which the erasure moves, at once
+  in the location that took the request and within a minute in any other
+  (API.md §7.4). See [DESIGN.md](DESIGN.md) §8.
+- **The measurements quoted are one real deployment's**, taken from one place:
+  [DESIGN.md](DESIGN.md) has each, and what it leaves out.
 
 ---
 
@@ -1165,11 +1196,10 @@ Known gaps in what _is_ built:
 
 ```sh
 pnpm trace       # this page, live: events through the real code, stage by stage
-pnpm test        # 3,579 tests: the real PersonDO in workerd against PostHog's
+pnpm test        # every test: the real PersonDO in workerd against PostHog's
                  # own person-state scenarios, forced races between merges, and
                  # PostHog's compliance contracts replayed from real
                  # posthog-js, posthog-node and posthog-python traffic, in both
                  # protocols, and the V1 browser clients' (conformance/)
 pnpm bench       # Durable Object touches per event across traffic shapes
-./query-lab/run.sh   # what dashboards would cost on Basin SQL
 ```
