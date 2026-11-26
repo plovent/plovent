@@ -749,6 +749,42 @@ describe("consent handling", () => {
 			expect(posthog.getConsent().advertising).toBe("denied");
 		});
 
+		it("takes a no before the deployment has named the partners as a no to an earlier advertising yes too", async () => {
+			// Page 1: yes, with advertising ticked.
+			const first = await setup({ consent: "required" }, { consent: ADS });
+			await settled(first.posthog);
+			first.posthog.optIn({ captureEventName: false, advertising: true });
+			expect(document.cookie).toContain(`${ADS_COOKIE}=1`);
+			await first.posthog.shutdown(0);
+
+			// Page 2: a no from the privacy choices before remote config has answered, or without it.
+			const second = await setup(
+				{ consent: "required" },
+				{ fail: true, hold: new Promise(() => {}) },
+			);
+			second.posthog.optOut();
+			expect(second.posthog.getConsent()).toMatchObject({
+				choice: "denied",
+				advertising: "denied",
+			});
+			expect(document.cookie).toContain(`${ADS_COOKIE}=0`);
+			await second.posthog.shutdown(0);
+
+			// Page 3: a plain yes, on a banner that asks nothing of advertising: the old yes is gone.
+			const third = await setup({ consent: "required" }, { fail: true });
+			third.posthog.optIn({ captureEventName: false });
+			third.posthog.capture("purchase");
+			const [event] = await third.sent();
+			expect(event?.properties?.ad_consent).toBe(false);
+			expect(third.posthog.getConsent().advertising).toBe("denied");
+
+			// A no with no answer about advertising kept, and no partners named, still writes none.
+			clearDevice();
+			const plain = await setup({ consent: "required" }, { fail: true });
+			plain.posthog.optOut();
+			expect(kept().cookies).not.toContain(ADS_COOKIE);
+		});
+
 		it("reads only names a sentence can hold", () => {
 			expect(
 				remoteConsentOf({

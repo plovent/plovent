@@ -1002,8 +1002,12 @@ class PostHogBrowserClient implements PostHog {
 			this.logger.warn(ALWAYS_COOKIELESS);
 			return;
 		}
-		// A no to measuring is a no to advertising too, where Plovent asks about it.
-		if (this._consentSetting !== undefined && this._adPartners.length > 0) {
+		// A no to measuring is a no to advertising too, where Plovent asks about it, and to any
+		// answer about it kept from before: the deployment may not have named the partners yet.
+		if (
+			this._consentSetting !== undefined &&
+			(this._adPartners.length > 0 || this._state.advertising !== undefined)
+		) {
 			this._state.setAdvertising(false);
 		}
 		if (this._state.optOut()) {
