@@ -329,10 +329,11 @@ export const DEFAULT_COOKIELESS_POLICY: CookielessPolicy = {
  * and Switzerland unless set), by the hash, the address cut; in a cookie
  * country (`consent_cookie_countries`, the UK, Italy, Spain and the
  * Netherlands unless set), by the count cookie; anywhere else whose law
- * asks (`CONSENT_COUNTRIES`: the rest of the EU and the EEA) and for a
- * visitor not placed, page by page; and in a country only the project asks
- * in, by the hash. A strict country wins over the lists, and the hash list
- * over the cookie list.
+ * they are asked (the rest of the EU and the EEA, and any country only the
+ * project asks in) and for a visitor not placed, page by page: where a
+ * visitor is asked, nothing recognizes them before they answer unless one
+ * of the lists names their country. A strict country wins over the lists,
+ * and the hash list over the cookie list.
  */
 export function countingFor(country: string | null, policy: CookielessPolicy): CountingMode {
 	if (!consentFor(country, policy.required, policy.unknownCountry).required) return "hash";
@@ -340,15 +341,18 @@ export function countingFor(country: string | null, policy: CookielessPolicy): C
 	if (policy.strictCountries.includes(country)) return policy.strictCounting;
 	if ((policy.hashCountries ?? HASH_COUNTRIES).includes(country)) return "hash";
 	if ((policy.cookieCountries ?? COOKIE_COUNTRIES).includes(country)) return "cookie";
-	return CONSENT_COUNTRIES.includes(country) ? "pages" : "hash";
+	return "pages";
 }
 
 /**
  * An address as it is hashed where the visitor must be asked: an IPv4
  * address without its last octet (`192.0.2.0`), an IPv6 address as its
  * /64 (`2001:db8:1:2::`), as the CNIL asks of an address an audience
- * measurement keeps ("en enlevant au moins le dernier octet"). Anything
- * else as it was.
+ * measurement keeps ("en enlevant au moins le dernier octet"). An IPv4
+ * address written as IPv6 (`::ffff:192.0.2.7`, as a proxy may hand it on,
+ * its last 32 bits dotted or in hex) is cut as the IPv4 address it is, and
+ * any other IPv6 address ending in a dotted quad as its /64. Anything else
+ * as it was.
  */
 export function truncatedAddress(ip: string): string {
 	const v4 = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}$/u.exec(ip);
@@ -358,6 +362,14 @@ export function truncatedAddress(ip: string): string {
 	const [head = "", tail] = ip.split("::");
 	const left = head === "" ? [] : head.split(":");
 	const right = tail === undefined || tail === "" ? [] : tail.split(":");
+	// A dotted quad in the last 32 bits, as its two groups.
+	const ending = tail === undefined ? left : right;
+	const quad = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/u.exec(ending.at(-1) ?? "");
+	if (quad) {
+		const [a = 0, b = 0, c = 0, d = 0] = quad.slice(1).map(Number);
+		if (Math.max(a, b, c, d) > 255) return ip;
+		ending.splice(-1, 1, ((a << 8) | b).toString(16), ((c << 8) | d).toString(16));
+	}
 	if (tail === undefined && left.length !== 8) return ip;
 	const groups = [
 		...left,
@@ -365,6 +377,12 @@ export function truncatedAddress(ip: string): string {
 		...right,
 	];
 	if (groups.length !== 8 || groups.some((group) => !/^[0-9a-f]{1,4}$/iu.test(group))) return ip;
+	const bits = groups.map((group) => Number.parseInt(group, 16));
+	// IPv4-mapped (`::ffff:0:0/96`): the IPv4 address, without its last octet.
+	if (bits.slice(0, 5).every((group) => group === 0) && bits[5] === 0xffff) {
+		const [high = 0, low = 0] = bits.slice(6);
+		return `${high >> 8}.${high & 0xff}.${low >> 8}.0`;
+	}
 	return `${groups
 		.slice(0, 4)
 		.map((group) => group.toLowerCase().replace(/^0+(?=.)/u, ""))

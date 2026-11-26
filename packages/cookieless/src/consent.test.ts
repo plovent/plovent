@@ -169,7 +169,7 @@ describe("counting before an answer", () => {
 		expect(countingFor("DE", { ...policy, required: false })).toBe("hash");
 	});
 
-	it("follows the project's lists, a strict country first and a country only it asks in by the hash", () => {
+	it("follows the project's lists, a strict country first, and counts a country only it asks in page by page", () => {
 		expect(countingFor("DE", { ...policy, strictCounting: "none" })).toBe("none");
 		expect(countingFor("FR", { ...policy, strictCountries: ["FR"] })).toBe("pages");
 		expect(countingFor("DE", { ...policy, strictCountries: [], hashCountries: ["DE"] })).toBe(
@@ -178,7 +178,20 @@ describe("counting before an answer", () => {
 		expect(countingFor("PL", { ...policy, cookieCountries: ["PL"] })).toBe("cookie");
 		expect(countingFor("GB", { ...policy, cookieCountries: [] })).toBe("pages");
 		expect(countingFor("FR", { ...policy, cookieCountries: ["FR"] })).toBe("hash");
-		expect(countingFor("US", { ...policy, required: true })).toBe("hash");
+		// Asked by the project alone, in neither list: page by page, as the privacy notice says of
+		// anywhere else a visitor is asked; by the hash or the cookie only where the project lists it.
+		expect(countingFor("US", { ...policy, required: true })).toBe("pages");
+		expect(countingFor("BR", { ...policy, required: ["BR", "DE"] })).toBe("pages");
+		expect(countingFor("US", { ...policy, required: true, hashCountries: ["US"] })).toBe("hash");
+		expect(countingFor("US", { ...policy, required: true, cookieCountries: ["US"] })).toBe(
+			"cookie",
+		);
+		expect(cookielessTreatment("US", { ...policy, required: true })).toMatchObject({
+			minimize: true,
+			unlinked: "pages",
+			cookie: false,
+			truncate: false,
+		});
 	});
 
 	it("says how each event is kept", () => {
@@ -208,6 +221,17 @@ describe("counting before an answer", () => {
 		expect(truncatedAddress("2001:0db8::7")).toBe("2001:db8:0:0::");
 		expect(truncatedAddress("::1")).toBe("0:0:0:0::");
 		expect(truncatedAddress("not an address")).toBe("not an address");
+		// An IPv4 address written as IPv6 (a proxy's `::ffff:` form) is cut as the IPv4 one it is.
+		expect(truncatedAddress("::ffff:198.51.100.200")).toBe("198.51.100.0");
+		expect(truncatedAddress("::FFFF:198.51.100.200")).toBe("198.51.100.0");
+		expect(truncatedAddress("0:0:0:0:0:ffff:198.51.100.200")).toBe("198.51.100.0");
+		expect(truncatedAddress("::ffff:c633:64c8")).toBe("198.51.100.0");
+		// Any other address ending in a dotted quad (NAT64's) as its /64.
+		expect(truncatedAddress("64:ff9b::198.51.100.200")).toBe("64:ff9b:0:0::");
+		expect(truncatedAddress("2001:db8:1:2:3:4:198.51.100.200")).toBe("2001:db8:1:2::");
+		// What is no address stays as it was.
+		expect(truncatedAddress("::ffff:198.51.100.999")).toBe("::ffff:198.51.100.999");
+		expect(truncatedAddress("1:2:3:4:5:6:7:198.51.100.200")).toBe("1:2:3:4:5:6:7:198.51.100.200");
 	});
 
 	it("knows a count cookie's id", () => {

@@ -13216,12 +13216,18 @@ their country, which Cloudflare places; unknown, as
   the hash's do, and removes before anything is stored; an event without
   one is counted page by page. A no removes the cookie, and so does a yes,
   once the event and `/flags` request carrying the visit have sent its id.
-  **Anywhere else the law asks** (`CONSENT_COUNTRIES` in neither list:
-  the rest of the EU and the EEA, Austria, Belgium and Ireland among them)
-  and for a visitor not placed, page by page, as a strict country's `pages`
-  is, below. A strict country is counted as it says whatever the lists, and
-  the hash list wins over the cookie list. In a country only the project
-  asks in, and where no one is asked, by the hash as ever. Remote config's
+  **Anywhere else the visitor is asked** (in neither list: the rest of the
+  EU and the EEA, Austria, Belgium and Ireland among them, and any country
+  only the project asks in, by a list of its own or `consent_required:
+  true` [changed 2026-11-25: those were counted by the hash, uncut, while
+  the privacy notice said page by page]) and for a visitor not placed, page
+  by page, as a strict country's `pages` is, below: where a visitor is
+  asked, nothing recognizes them before they answer unless the project's
+  `consent_hash_countries` or `consent_cookie_countries` names their
+  country. A strict country is counted as it says whatever the lists, and
+  the hash list wins over the cookie list. Where no one is asked, by the
+  hash as ever. An IPv4 address written as IPv6 (`::ffff:192.0.2.7`, as a
+  proxy may hand it on) is cut as the IPv4 address it is. Remote config's
   `consent.count` says how this visitor is counted (`hash`, `cookie`,
   `pages`, `none`), and its `rule` (and the local feed's) carries `hash`
   and `cookie`, the defaults written out. `/flags` reads the body's
