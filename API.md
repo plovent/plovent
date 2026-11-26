@@ -14391,7 +14391,12 @@ page's own URL; `<path>.md` (llmstxt.org's convention: `index.md` for a
 directory) is, where the Worker's fetch handler is wrapped in
 `serveForAgents` (`@plovent/astro/worker` does; `@plovent/vite/tanstack-start`'s
 `ploventFetch` for a server entry), as a framework's middleware runs after
-its router. The Markdown is what Cloudflare's converter documents giving
+its router. A `.md` path with no page behind it (`<path>` answering
+anything but 200 HTML or Markdown) is left to the site: its handler is
+asked for the path as it came, so a `.md` file or route of its own is
+served, uncounted (until 2026-11-25 the page's answer was, a 404 where the
+site had the file); where it answers 404 and the page moved, the page's
+redirect is. The Markdown is what Cloudflare's converter documents giving
 (developers.cloudflare.com/fundamentals/reference/markdown-for-agents,
 read 2026-11-18): YAML frontmatter of the title, description and image its
 meta tags say, the body with navigation, the site's header and footer,

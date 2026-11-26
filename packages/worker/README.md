@@ -761,7 +761,11 @@ on unless `false`):
   does it, and `@plovent/vite/tanstack-start`'s `ploventFetch` for a server
   entry. It answers with `X-Robots-Tag: noindex` and `Link: rel="canonical"`
   to the HTML, so no search engine indexes a copy. It also counts
-  `/llms.txt` where the Worker serves it.
+  `/llms.txt` where the Worker serves it. A `.md` path with no page behind
+  it (`<path>` answering anything but 200 HTML or Markdown) is the site's
+  own: the handler is asked for it as it came, so a `README.md` or a
+  Markdown route of the site's is served as before. A site that serves its
+  own `.md` beside each page sets `markdown: { paths: false }`.
 - **What it holds**, as Cloudflare's Markdown for Agents documents its own:
   frontmatter of the title, description and image the page's meta tags say;
   the page's `<main>` (else its body) without navigation, the site's header

@@ -4310,6 +4310,10 @@ function pageUrlOf(request: Request): string {
  *   its place, for Markdown (`markdownRequest`), and its Markdown served
  *   with `X-Robots-Tag: noindex` and `Link: rel="canonical"` to the HTML:
  *   made by `handle` where the handler runs it, else here. Counted (`md`).
+ *   Where `<path>` answers no page (not 200 HTML or Markdown), the handler
+ *   is asked for the `.md` path as it came, so a site's own `.md` files and
+ *   routes are served, uncounted; where it answers 404 to that and the page
+ *   has moved, the page's redirect is.
  * - **A page asked for with `Accept: text/markdown`**, where the handler
  *   does not run `handle`: its Markdown made here, and counted (`markdown`).
  * - **A page's HTML**: `Link: <path.md>; rel="alternate"; type="text/markdown"`
@@ -4365,18 +4369,34 @@ export async function serveForAgents(
 	const asked = settings?.paths ? markdownRequest(request) : undefined;
 	if (asked && settings) {
 		const response = await handler(asked);
+		let page = false;
 		try {
 			if (isMarkdown(response) && response.status === 200) {
 				countAgentRequest(request, "md", options);
 				return response;
 			}
-			if (!convertible(response)) return response;
-			const made = await markdownResponse(response, pageUrlOf(asked), "path", settings);
-			if (made.read) countAgentRequest(request, "md", options);
-			return made.response;
+			page = convertible(response);
+			if (page) {
+				const made = await markdownResponse(response, pageUrlOf(asked), "path", settings);
+				if (made.read) countAgentRequest(request, "md", options);
+				return made.response;
+			}
 		} catch {
 			return response;
 		}
+		// No page there to make Markdown of, so the path is the site's own to answer as it was
+		// asked: a `.md` file or route of its own, else its own refusal. Where it has none and the
+		// page has moved, the page's redirect stands.
+		let own: Response;
+		try {
+			own = await handler(request);
+		} catch {
+			return response;
+		}
+		const moved = response.status >= 300 && response.status < 400;
+		const [served, dropped] = own.status === 404 && moved ? [response, own] : [own, response];
+		await dropped.body?.cancel().catch(() => undefined);
+		return served;
 	}
 	const response = await handler(request);
 	if (!settings || request.method !== "GET" || !convertible(response)) return response;

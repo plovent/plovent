@@ -331,6 +331,66 @@ describe("Markdown at .md, and llms.txt, through the Worker's fetch handler", ()
 		expect(sent).toHaveLength(0);
 	});
 
+	it("leaves a .md path to the site where it has no page to make Markdown of: its own .md file or route is served", async () => {
+		const { sent, options } = deployment();
+		const asked: string[] = [];
+		const accepts: Array<string | null> = [];
+		const marks: Array<string | null> = [];
+		// A site with Markdown files and routes of its own, and no page at their paths less `.md`.
+		const handler = (request: Request) => {
+			const path = new URL(request.url).pathname;
+			asked.push(path);
+			accepts.push(request.headers.get("accept"));
+			marks.push(request.headers.get("x-plovent-markdown"));
+			if (path === "/guide/raw.md")
+				return new Response("# Mine\n", { headers: { "content-type": "text/markdown" } });
+			if (path === "/README.md")
+				return new Response("# Readme\n", { headers: { "content-type": "text/plain" } });
+			if (path === "/data.json")
+				return new Response("{}", { headers: { "content-type": "application/json" } });
+			if (path === "/pricing") return html();
+			if (path === "/docs")
+				return new Response(null, { status: 308, headers: { location: "/docs/" } });
+			if (path === "/moved")
+				return new Response(null, { status: 301, headers: { location: "/pricing" } });
+			if (path === "/moved.md")
+				return new Response(null, { status: 301, headers: { location: "/pricing.md" } });
+			return new Response(`no ${path}`, { status: 404, headers: { "content-type": "text/plain" } });
+		};
+		const raw = await serveForAgents(asking("/guide/raw.md", "text/x-own"), handler, options);
+		expect(raw.status).toBe(200);
+		expect(await raw.text()).toBe("# Mine\n");
+		expect(raw.headers.get("x-robots-tag")).toBeNull();
+		// The page first, for Markdown; then the path as it was asked, with the request's own headers.
+		expect(asked).toEqual(["/guide/raw", "/guide/raw.md"]);
+		expect(accepts).toEqual(["text/markdown, text/html;q=0.9", "text/x-own"]);
+		expect(marks).toEqual(["path", null]);
+		const readme = await serveForAgents(asking("/README.md", "*/*"), handler, options);
+		expect(readme.status).toBe(200);
+		expect(await readme.text()).toBe("# Readme\n");
+		// A page of the site's is still its Markdown, its handler asked once.
+		asked.length = 0;
+		const pricing = await serveForAgents(asking("/pricing.md", "*/*"), handler, options);
+		expect(pricing.headers.get("x-robots-tag")).toBe("noindex");
+		expect(await pricing.text()).toContain("# Pricing & plans");
+		expect(asked).toEqual(["/pricing"]);
+		// Neither a page nor a file: the site's own answer for the path as asked.
+		const missing = await serveForAgents(asking("/missing.md", "*/*"), handler, options);
+		expect(missing.status).toBe(404);
+		expect(await missing.text()).toBe("no /missing.md");
+		const data = await serveForAgents(asking("/data.json.md", "*/*"), handler, options);
+		expect(data.status).toBe(404);
+		// A page that moved and has no file at its `.md`: its redirect, as before.
+		const docs = await serveForAgents(asking("/docs.md", "*/*"), handler, options);
+		expect([docs.status, docs.headers.get("location")]).toEqual([308, "/docs/"]);
+		// And the site's own redirect of the `.md` path where it has one.
+		const moved = await serveForAgents(asking("/moved.md", "*/*"), handler, options);
+		expect([moved.status, moved.headers.get("location")]).toEqual([301, "/pricing.md"]);
+		await settle();
+		// Only the page's Markdown is counted as `.md`: what the site serves itself is its own.
+		expect(sent.map((one) => [one.body.kind, one.body.path])).toEqual([["md", "/pricing.md"]]);
+	});
+
 	it("counts llms.txt where it is served, and nothing where it is not", async () => {
 		const { sent, options } = deployment();
 		const served = await serveForAgents(
