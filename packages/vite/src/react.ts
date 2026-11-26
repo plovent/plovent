@@ -440,7 +440,7 @@ export interface SlotComponent<P extends object> {
 
 /**
  * A slot: a part of the page whose props a slot experiment may change
- * within `schema` (Generative Slots, the internal plan's B1). Render
+ * within `schema` (Generative Slots, API.md §5.52). Render
  * it with the code's own props, the control's:
  *
  * ```tsx
@@ -551,7 +551,7 @@ export interface SlotImageProps extends SlotImageOptions {
 }
 
 /**
- * A slot's image (B5): an `<img>` with its width and height, so nothing
+ * A slot's image: an `<img>` with its width and height, so nothing
  * shifts as it loads, its alt text, and with `widths` Cloudflare Images'
  * sizes of an uploaded image. For a slot defined with `lcp`, give it the
  * same options with `priority`: `<SlotImage image={props.image} {...Hero.slot.lcp} priority />`.

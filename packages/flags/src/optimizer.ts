@@ -1,5 +1,5 @@
 /**
- * Optimizers (API.md §5.59's optimizer; internal-plan E2): a slot
+ * Optimizers (API.md §5.59's optimizer): a slot
  * experiment's bandit that keeps testing, its weak arms dropped and new ones
  * added as it runs. Pure: what an optimizer is, which arms it holds, when one
  * drops, how one enters, and what each update decides; `banditplan.ts` keeps
@@ -20,12 +20,12 @@
  *   the control from then, its windows ended there for the analysis), its
  *   weight none from that version. The last live arm is never dropped.
  * - **New arm.** The optimizer never makes one: it says it has room, an
- *   agent proposes a slot variant (B3's gates), which waits as a
+ *   agent proposes a slot variant (through a proposal's gates), which waits as a
  *   **candidate** (in the rule, no one's share), and once its checks pass it
  *   is added (`add_arm`), entering at max(2%, 1/K of the test share), its
  *   entry share its floor while protected (those it launched with burn in
  *   together and adapt from there), its prior 20 observations at the
- *   control's own rate (neutral), with triage's (D2, at most 10) summed in.
+ *   control's own rate (neutral), with triage's (API.md §5.57, at most 10) summed in.
  * - **Caps.** At most 6 arms live, the control among them; at most one
  *   arm added a week; 3 candidates waiting; 20 variants in its rule over
  *   the run, as an experiment holds.
@@ -56,7 +56,7 @@ import {
 
 const DAY_MS = 86_400_000;
 
-/** An optimizer's rules, as decided for E2. */
+/** An optimizer's rules (API.md §5.59's optimizer). */
 export const OPTIMIZER = {
 	/** Arms live at once, the control among them. */
 	max_arms: 6,

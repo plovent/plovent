@@ -1,5 +1,5 @@
 /**
- * Generative Slots' images (the internal plan's B5): what a slot's
+ * Generative Slots' images (API.md §5.52): what a slot's
  * image prop holds, where a site serves an uploaded image from, and what
  * `<link rel="preload">` its Worker writes for a slot whose image is the
  * page's largest paint. Pure, and shared: `@plovent/vite/slots` and

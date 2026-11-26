@@ -1,4 +1,4 @@
-// The global holdout (API.md §5.55, the internal plan's C2), end to
+// The global holdout (API.md §5.55), end to
 // end: made, changed and rotated with full access and refused to an agent;
 // read into `/flags`' definitions, its held people shown every experiment's
 // control; an experiment's results leaving them out of every variant alike,

@@ -1,5 +1,5 @@
 /**
- * A slot's images as a site renders them (B5): an `<img>`'s attributes,
+ * A slot's images as a site renders them (API.md §5.52): an `<img>`'s attributes,
  * width and height always set; Cloudflare Images' sizes only of an
  * uploaded image and never wider than it; and the preload a slot defined
  * with `lcp` gets for the variant its page shows, none for the control.

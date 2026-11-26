@@ -1,5 +1,5 @@
 /**
- * Ad-to-page routing's reads (F5) as Basin SQL takes them: the ad tables'
+ * Ad-to-page routing's reads (API.md §5.66) as Basin SQL takes them: the ad tables'
  * text, keywords and search terms read in both engines alike; a router's
  * visits landed off its pages counted by ad group and path; and the sessions
  * an ad sent by the router's arm, joined to the spend that bought them. Run

@@ -1341,7 +1341,7 @@ export interface AgentRequestGroup {
 	requests: number;
 }
 
-/** Agents' requests of a window (G2), counted by the site's own Worker into `PAGE_TALLIES`. */
+/** Agents' requests of a window, counted by the site's own Worker into `PAGE_TALLIES`. */
 export interface AgentRequestsRead {
 	status: ReadStatus;
 	detail: string | null;
@@ -1370,7 +1370,7 @@ const agentsNone = (status: ReadStatus, detail: string): AgentRequestsRead => ({
 });
 
 /**
- * The project's agents' requests (the internal plan's G2): what its
+ * The project's agents' requests (API.md §5.49): what its
  * site's own Worker counted into `PAGE_TALLIES` beside its pages served,
  * each with its kind in `blob4` (`markdown`, `md`, `llms_txt`), then the
  * bot its user agent named, Cloudflare's verified bot category, how it was

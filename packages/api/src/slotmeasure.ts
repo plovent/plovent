@@ -1,6 +1,6 @@
 /**
  * What a slot variant's page is measured with, in the site's own page as a
- * browser renders it (the internal plan's B3, gates 3 and 4): its
+ * browser renders it (API.md §5.52, gates 3 and 4): its
  * layout (whether the page or the slot overflows the viewport sideways, and
  * where the slot is), its layout shifts as Core Web Vitals counts CLS, and
  * axe's accessibility violations, each the same for the control and the
@@ -128,7 +128,7 @@ export function measureLayout(given: { slot: string }): string {
 	const height = window.innerHeight;
 	const root = document.documentElement;
 	const pageWidth = Math.max(root.scrollWidth, document.body ? document.body.scrollWidth : 0);
-	// The element a slot renders in (`<plovent-slot data-slot>`, since B2), else the attribute before it.
+	// The element a slot renders in (`<plovent-slot data-slot>`), else the attribute earlier builds wrote.
 	const found =
 		Array.from(document.querySelectorAll("plovent-slot[data-slot]")).find(
 			(one) => one.getAttribute("data-slot") === given.slot,

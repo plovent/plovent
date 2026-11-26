@@ -196,7 +196,7 @@ describe("the flags object's own tables", () => {
 		expect(await ask(store, { op: "get", id: 1, now: 2_000 })).toMatchObject({
 			status: "pending",
 			body: WHOLE,
-			// Made before requests carried evidence and comments (B6): none, and commented on now.
+			// Made before requests carried evidence and comments: none, and commented on now.
 			evidence: null,
 			comments: [],
 			// Nor the token its asker was signed in as (2026-11-25): none, held as it was.

@@ -1,7 +1,7 @@
 /**
  * The experiment arms a heatmap point or a recording's block was taken in, as
- * a column of its own (`exposures`, API.md §5.17 and §5.8, the internal plan
- * plan's C3): what flags the visitor was served, read from the event that
+ * a column of its own (`exposures`, API.md §5.17 and §5.8): what flags the
+ * visitor was served, read from the event that
  * carried the point or the block, so a heatmap or a list of recordings is
  * filtered by an arm without reading the events table.
  *

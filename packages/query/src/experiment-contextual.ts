@@ -1,6 +1,6 @@
 /**
  * What a bandit's contextual policy trains and is read on (API.md §5.59's
- * contextual; internal-plan E3): each one exposed in the lookback by
+ * contextual): each one exposed in the lookback by
  * their first call of the flag, where that call logged the policy's
  * allocation, as `@plovent/flags`' `contextual.ts` makes it — their
  * allocation, their context's code, the arm they were shown and its

@@ -1,6 +1,6 @@
 /**
  * `@plovent/vite/pages`: a landing page made without a merge, rendered by
- * the site's own landing route (the internal plan's F1, API.md §5.68),
+ * the site's own landing route (API.md §5.68),
  * framework-free. The route reads its slug's page on its server
  * (`landingPage` of `@plovent/vite/tanstack-start`, or
  * `Astro.locals.plovent.landing`), and renders each of its sections with the

@@ -1,5 +1,5 @@
-// Landing pages made without a merge (API.md §5.68, the internal plan's
-// F1), through the API: a page made of the landing route's section slots,
+// Landing pages made without a merge (API.md §5.68), through the API: a page
+// made of the landing route's section slots,
 // each checked against its slot's deployed schema and locked props before
 // anything is written; drafted by a person or, where the project lets agents
 // write, an agent, only a person marking one indexable; versioned over the

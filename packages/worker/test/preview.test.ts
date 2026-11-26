@@ -1,5 +1,5 @@
 /**
- * Preview links in workerd (A5): a link's token checked with the project's
+ * Preview links in workerd (API.md §5.46): a link's token checked with the project's
  * preview key from the local flags feed, its variant shown whatever the
  * visitor's own, kept by a cookie across the site's pages, never the
  * variant cache's, kept out of search, with a bar to leave it by; a forged

@@ -1,5 +1,5 @@
 /**
- * Graduating a flag (API.md §5.54, the internal plan's B8): what
+ * Graduating a flag (API.md §5.54): what
  * happens to a flag once its experiment is decided, or once it has given
  * one answer long enough to be dead code.
  *

@@ -1,6 +1,6 @@
 /*
  * `@plovent/browser/exposures`: the visitor's experiment exposures handed to
- * the site's other tools (the internal plan's F8), Plovent's own.
+ * the site's other tools (API.md §5.60), Plovent's own.
  *
  * One hook, `onExposure(experiment, variant, exposure)`, and opt-in recipes
  * that are each a module of their own (`@plovent/browser/exposures/ga4` and

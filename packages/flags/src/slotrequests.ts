@@ -1,6 +1,6 @@
 /**
- * The props editor's requests to the developer's agent (the internal plan
- * plan's B7, API.md §5.67): what a person asked of a slot that its props
+ * The props editor's requests to the developer's agent (API.md §5.67): what a
+ * person asked of a slot that its props
  * cannot say — a new layout, a prop the schema lacks, a component — kept for
  * whichever agent session reads the queue next (`list_slot_requests`,
  * `claim_slot_request`, the MCP server's `slots`). A request is the person's

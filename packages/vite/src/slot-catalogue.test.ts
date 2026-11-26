@@ -1,5 +1,5 @@
 /**
- * The build's slot catalogue (B1): `defineSlot` calls found in the site's
+ * The build's slot catalogue (API.md §5.52): `defineSlot` calls found in the site's
  * source with their lines, routes from a build's module graph, the
  * catalogue made from what was loaded, and, in real builds by Vite's own
  * CLI, the catalogue written and sent to a stand-in deployment, whose

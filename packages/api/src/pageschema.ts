@@ -1,6 +1,6 @@
 /**
- * Landing pages made without a merge (API.md §5.68, the internal plan
- * plan's F1): what their routes take and answer, for the routes themselves
+ * Landing pages made without a merge (API.md §5.68): what their routes take
+ * and answer, for the routes themselves
  * (the requests) and the OpenAPI document (both).
  */
 

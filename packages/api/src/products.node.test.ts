@@ -70,7 +70,7 @@ const LOOP_SEGMENTS = new Set<string | undefined>([
 	"routers",
 	// Generative Slots' catalogue (§5.52): the experiments' own.
 	"slots",
-	// A site's readiness for agents (§5.49, G3): the loop's site, fetched as the SEO check fetches it.
+	// A site's readiness for agents (§5.49): the loop's site, fetched as the SEO check fetches it.
 	"agent_readiness",
 	// Opportunities (§5.56): evidence for the loop's changes, read from its events.
 	"opportunities",

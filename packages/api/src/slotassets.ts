@@ -1,5 +1,5 @@
 /**
- * A slot's images (API.md §5.52, the internal plan's B5).
+ * A slot's images (API.md §5.52).
  *
  * - **`POST /v0/slots/assets`** (`experiment:write`, as a proposal is; the
  *   MCP server's `put_asset`): an image as base64 JSON, so an agent sends
@@ -279,7 +279,7 @@ export interface ImageAssetsAsked {
 
 /**
  * A proposal's body with its variant's `assets` filled from its image
- * props (B5): each must name an image of this project, by `id`, at its own
+ * props: each must name an image of this project, by `id`, at its own
  * width and height, else 400 at the prop, nothing written. The assets are
  * listed in the schema's order, the first a slot's `lcp` image, and any the
  * body sent beside them kept after. The body as sent where the slot is not

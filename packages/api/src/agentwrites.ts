@@ -1291,7 +1291,7 @@ export function experimentGuard(w: WritesAsked): ExperimentGuard {
 					});
 				}
 			}
-			// An optimizer's new arm (§5.59's optimizer, E2): a generated variant served at a share the
+			// An optimizer's new arm (§5.59's optimizer): a generated variant served at a share the
 			// optimizer sets, not the agent, so no rung of the ladder; within its limits only where the
 			// project lets generated variants go live unasked, else each one a person's to approve.
 			if (change.action === "add_arm") {

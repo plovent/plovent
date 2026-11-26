@@ -429,7 +429,7 @@ export interface BanditEpoch {
 	from: Date | null;
 	/** Each variant's share, by key. */
 	weights: Readonly<Record<string, number>>;
-	/** An optimizer's arms graduated with it, whose confirmatory reads start here (E2). */
+	/** An optimizer's arms graduated with it, whose confirmatory reads start here. */
 	graduated?: readonly string[];
 }
 

@@ -1,4 +1,4 @@
-// Graduating a flag (API.md §5.54, the internal plan's B8), end to
+// Graduating a flag (API.md §5.54), end to
 // end: a ship starts a week's soak kept on the experiment, the plan waits on
 // it, a build that still reads the flag holds the mark, the build without it
 // lets it, the flag answers its winner until it is archived, turned off and

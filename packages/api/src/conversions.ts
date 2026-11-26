@@ -1,5 +1,5 @@
 /**
- * Conversions from a server (API.md §5.61, the internal plan's F6):
+ * Conversions from a server (API.md §5.61):
  * `POST /v0/conversions`, an order, a signed contract or a CRM's closed deal,
  * with its revenue, sent by the customer's own server, landing as an event
  * every experiment, the global holdout and findings count.
@@ -34,7 +34,7 @@
  *   own.
  * - **Never a person's properties**: `$set`, `$set_once` and `$unset` are
  *   refused, and every conversion is sent `$process_person_profile: false`,
- *   so it makes and changes no person. The plan's open question, decided: a
+ *   so it makes and changes no person. Decided so because a
  *   server key that could set them could rename anyone the site knows, and
  *   identify does that already, from the site.
  */

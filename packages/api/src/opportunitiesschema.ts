@@ -1,5 +1,5 @@
 /**
- * Opportunities (API.md §5.56, the internal plan's D1): what its
+ * Opportunities (API.md §5.56): what its
  * routes take and answer, for the OpenAPI document.
  */
 

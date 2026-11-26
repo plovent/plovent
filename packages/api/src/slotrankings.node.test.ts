@@ -1,5 +1,5 @@
-// Variant triage before traffic (API.md §5.57, the internal plan's
-// D2), through the API: a panel planned from a slot experiment's rendered
+// Variant triage before traffic (API.md §5.57), through the API: a panel
+// planned from a slot experiment's rendered
 // variants, voted by the calling agent's model, aggregated with the position
 // taken out, kept as predictions, scored when the experiment decides, and the
 // predictor turning itself off where the project's own record says so.

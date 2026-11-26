@@ -1,6 +1,6 @@
 /**
- * Landing pages made without a merge (API.md §5.68, the internal plan
- * plan's F1): a person with no access to the site's repository makes a
+ * Landing pages made without a merge (API.md §5.68): a person with no access
+ * to the site's repository makes a
  * landing page from the site's own section slots, sees it on the site, and
  * asks for it to go live; a person who may decide it publishes it by
  * approving.
@@ -145,14 +145,14 @@ export interface PagesAsked {
 	killed: boolean;
 	/** The change request this call makes again, where it is an approval's. */
 	approval?: { request: number } | undefined;
-	/** The brand pack's lints, gate 2 (B4), as a slot's proposal runs them. */
+	/** The brand pack's lints, gate 2 (§5.53), as a slot's proposal runs them. */
 	gates: SlotGateOptions;
 	/** The project's own hosts (`seocheck.ts`' `ownHosts`): its `site_hosts`, else those configured or learned, never its events'. */
 	hosts: () => Promise<Set<string>>;
 	previewKey?: (() => Promise<Uint8Array>) | undefined;
 	/** Where a person approves a request. */
 	page?: ((id: number, project: string) => string) | undefined;
-	/** A section's images' assets, as a slot variant lists them (B5). */
+	/** A section's images' assets, as a slot variant lists them (§5.52). */
 	assets?: ((slot: string, props: Json) => Promise<unknown[]>) | undefined;
 	/** Page views by path these 7 days. */
 	traffic?: (() => Promise<Map<string, number>>) | undefined;

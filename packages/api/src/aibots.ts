@@ -10,7 +10,7 @@
  * visits sent back alone, its `cloudflare` saying why. A dry run reads
  * neither.
  *
- * Beside them (the internal plan's G2): **agents' requests**, what
+ * Beside them (API.md §5.49): **agents' requests**, what
  * the site's own Worker served agents (a page's Markdown by negotiation or
  * at `.md`, `llms.txt`), by agent and how each was known, from
  * `PAGE_TALLIES` (`agentRequestsReaderOf`); and **the visits sent back

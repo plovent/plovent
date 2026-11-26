@@ -1,4 +1,4 @@
-// Variant triage's rules (API.md §5.57, the internal plan's D2): the
+// Variant triage's rules (API.md §5.57): the
 // panel's trials, the votes' aggregation with the position taken out and
 // abstention under the margin, the calibration that turns the predictor off,
 // the prior a bandit reads, and what an experiment's decision scores.

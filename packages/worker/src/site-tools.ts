@@ -1,5 +1,5 @@
 /**
- * A site's tools for AI agents over MCP (the internal plan's G4): the
+ * A site's tools for AI agents over MCP (API.md §5.69): the
  * site's own Worker serves an MCP endpoint at `<first-party path>/mcp`
  * (`/_p/mcp`), off unless the site turns it on (`siteTools`), with the
  * tools `@plovent/browser/tools` defines once for both surfaces, MCP here

@@ -1,5 +1,5 @@
 /**
- * Generative Slots' images (API.md §5.52, the internal plan's B5):
+ * Generative Slots' images (API.md §5.52):
  * what an uploaded image is, read from its own bytes, and what a slot
  * variant's image props must be.
  *

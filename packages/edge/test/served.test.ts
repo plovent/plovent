@@ -214,7 +214,7 @@ describe("the host of a page a site's own server served (API.md §5.16)", () => 
 	});
 });
 
-describe("an agent's request a site's own server served (G2)", () => {
+describe("an agent's request a site's own server served", () => {
 	const CLAUDE_USER =
 		"Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +Claude-User@anthropic.com)";
 	const signature = {

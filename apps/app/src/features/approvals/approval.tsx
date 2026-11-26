@@ -1,6 +1,6 @@
 /**
- * One change request with its evidence (API.md §5.45, the internal plan
- * plan's B6): who asked and with which credential, what they say and cite,
+ * One change request with its evidence (API.md §5.45): who asked and with
+ * which credential, what they say and cite,
  * what it would change against the object as it was, the checks run on it,
  * screenshots and preview links of its variants, the call itself, and its
  * comments. An approver (`change_request:write`) or someone with full access

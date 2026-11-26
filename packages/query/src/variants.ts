@@ -1,6 +1,6 @@
 /**
- * An experiment's variants seen as their visitors saw them (API.md §5.18, the
- * internal plan's C3): the recordings of a variant's sessions, from
+ * An experiment's variants seen as their visitors saw them (API.md §5.18):
+ * the recordings of a variant's sessions, from
  * its people's first exposure on, each said converted or not by the
  * experiment's metric, and with an error or a rage click or not; and a
  * variant's heatmap, its points per 1,000 of its exposed sessions.

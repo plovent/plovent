@@ -1,6 +1,6 @@
 /**
  * What each step of an install does in the account, through Cloudflare's
- * API alone (research/install-engine-2026-10-24). Every step can be run
+ * API alone. Every step can be run
  * again: it looks for what it makes before making it, and notes each thing
  * made as soon as it is, so a retry after a failure, or after Cloudflare was
  * busy, carries on from where the last try stopped.

@@ -1,10 +1,9 @@
 /**
- * A slot variant proposed (API.md §5.52, the internal plan's B3, tier
- * 1: props, no deploy): `POST /v0/slots/{key}/proposals`, the MCP server's
+ * A slot variant proposed (API.md §5.52; props alone, no deploy): `POST /v0/slots/{key}/proposals`, the MCP server's
  * `propose_variant`. An agent reads the slot (`GET /v0/slots/{key}`: its
  * schema, the brand pack, its live variants) and sends props with its
  * rationale; the props pass the slot's schema and locked props first (gate
- * 1, B1's validator), else nothing is written; then they become a test
+ * 1, the catalogue's validator), else nothing is written; then they become a test
  * variant of the slot's draft experiment, made where it has none (one
  * experiment a slot), the variant's value naming the checks' id; then the
  * gates run (`slotgates.ts`) and their checks are kept under that id, so

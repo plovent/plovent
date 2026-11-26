@@ -1,5 +1,5 @@
 /**
- * Forms (API.md §5.65, the internal plan's F3): a site's own HTML form
+ * Forms (API.md §5.65): a site's own HTML form
  * posted to its own address, `/_p/f/<form>`, checked by its Worker
  * (`@plovent/worker`'s `forms.ts`: honeypot, Turnstile) and handed to the
  * deployment, which holds each sender to its rate, keeps the submission in
@@ -7,7 +7,7 @@
  * destinations. Its counterpart in analytics, `form_submitted`, carries no
  * value at all, and is recorded by the site's Worker as the visitor's.
  *
- * Decisions (the plan's open questions, and this build's):
+ * Decisions:
  * - **Spam, by signal.** A honeypot hit (`honeypot`), a failed Turnstile
  *   token, or a missing one where the form takes Turnstile (`required`, or
  *   `auto` once a token from its page has passed: a Worker's one secret is

@@ -1,5 +1,5 @@
 /**
- * A slot variant proposed (API.md §5.52, the internal plan's B3):
+ * A slot variant proposed (API.md §5.52):
  * what `POST /v0/slots/{key}/proposals` takes and answers, and the
  * screenshots its gates keep (`GET /v0/slots/screenshots/{name}`), for the
  * OpenAPI document and the MCP server's `propose_variant`.

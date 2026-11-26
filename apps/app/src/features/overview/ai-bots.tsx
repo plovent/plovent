@@ -4,7 +4,7 @@
  * assistants sent back, as the site's own sessions count them. Crawlers run
  * no JavaScript, so the first is Cloudflare's alone; where Cloudflare's side
  * can't be read, the card is the visits sent back, and says why. Beside
- * them (G2): how the visits sent back converted against every other visit,
+ * them: how the visits sent back converted against every other visit,
  * on the project's goal, and what agents asked of the site's own Worker
  * (pages' Markdown, llms.txt), where it counted any.
  */

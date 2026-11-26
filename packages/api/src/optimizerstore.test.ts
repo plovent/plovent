@@ -1,5 +1,5 @@
 // Optimizers kept and run (API.md §5.59's optimizer; `@plovent/flags`'
-// `optimizer.ts`, internal-plan E2), held to one set of cases twice: the
+// `optimizer.ts`), held to one set of cases twice: the
 // project's FlagsDO, on Durable Object SQLite in workerd, and the in-memory
 // store the API's own tests stand on. A slot experiment's draft takes its
 // settings; launch makes its variants its arms; a candidate waits in its

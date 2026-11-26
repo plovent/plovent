@@ -1,5 +1,5 @@
 /**
- * The match report's scoring (API.md §5.66, the internal plan's F5):
+ * The match report's scoring (API.md §5.66):
  * how far the words an ad group's ads, keywords and searches use are said
  * by the page they land on, in its headline, subhead and call to action. A
  * diagnostic, never a predicted lift: it says which of the ads' words the

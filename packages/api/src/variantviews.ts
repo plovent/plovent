@@ -1,6 +1,6 @@
 /**
- * An experiment's variants as their visitors saw them (API.md §5.18, the
- * internal plan's C3), as two questions and a saved experiment's two
+ * An experiment's variants as their visitors saw them (API.md §5.18), as two
+ * questions and a saved experiment's two
  * routes:
  *
  * - `experiment_replays`: a variant's recordings, newest first, from its

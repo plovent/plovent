@@ -1,5 +1,5 @@
 /**
- * Generative Slots through `handle`, in workerd (B2, and A1's route map): a
+ * Generative Slots through `handle`, in workerd (API.md §5.52, and the catalogue's route map): a
  * prerendered page had from the static assets with the visitor's slot
  * variant's fragment swapped into its `<plovent-slot>` by `HTMLRewriter`
  * and the same value written into its head; a variant with no fragment shown

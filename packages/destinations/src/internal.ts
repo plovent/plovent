@@ -52,8 +52,8 @@ export const SUBSCRIPTION_DELIVERED = "$subscription_delivered";
 export const FINDINGS_DIGEST = "$findings_digest";
 
 /**
- * A form submitted on the project's site (API.md §5.65, the internal plan
- * plan's F3): its fields' values, which no stored event carries. Reserved
+ * A form submitted on the project's site (API.md §5.65): its fields' values,
+ * which no stored event carries. Reserved
  * (`RESERVED_INTERNAL_EVENTS`): only a destination the forms API made hears
  * it, so its values reach no destination a credential without
  * `form_submission:read` made. Spam is never told.

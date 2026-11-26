@@ -1,6 +1,6 @@
 /**
  * A slot experiment's launch, and what its change request carries (API.md
- * §5.52, the internal plan's B3 and B6): each test variant's checks,
+ * §5.52, §5.45): each test variant's checks,
  * kept by the id its value names (`proposals.ts`). A variant whose checks
  * failed is never launched, by anyone; one with none, or whose props
  * changed since they were checked, not by a limited credential; and a
@@ -345,7 +345,7 @@ export function checksJson(record: SlotChecksRecord) {
 	};
 }
 
-/** What a slot experiment's change request carries of its variants (B6's evidence): checks, screenshots, props, rationale. */
+/** What a slot experiment's change request carries of its variants (§5.45's evidence): checks, screenshots, props, rationale. */
 export interface SlotEvidence {
 	checks: EvidenceCheck[];
 	screenshots: EvidenceScreenshot[];

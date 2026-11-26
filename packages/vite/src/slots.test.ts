@@ -1,5 +1,5 @@
 /**
- * Generative Slots in the page (B1): a slot rendered on the server with a
+ * Generative Slots in the page (API.md §5.52): a slot rendered on the server with a
  * slot experiment's variant hydrates in the browser with the same props and
  * no mismatch, and reports its exposure with `$slot` and `$slot_spec_hash`;
  * a variant that is not the deployed slot's, or does not pass its schema,
@@ -469,7 +469,7 @@ describe("a slot in React", () => {
 	});
 });
 
-describe("a prerendered page's slot (B2)", () => {
+describe("a prerendered page's slot", () => {
 	const shown = (variant: string, value: unknown) => ({ flag: "hero-slot", variant, value });
 	const BAD = variantValue({ headline: "x".repeat(81), cta: "Start free" });
 	/** The page as a build's prerender renders it: on a server, each slot's live variants given. */

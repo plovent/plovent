@@ -1013,7 +1013,7 @@ export const OPERATIONS = [
 		path: "/v0/slots/rankings/{id}/votes",
 		needs: "experiment:write",
 	},
-	// A slot variant's image (§5.52, B5): uploaded as a proposal is written; read by anyone naming
+	// A slot variant's image (§5.52): uploaded as a proposal is written; read by anyone naming
 	// its hash with the project's public token, as a site's Worker serves it to every visitor.
 	{
 		id: "putSlotAsset",
@@ -1230,7 +1230,7 @@ export const OPERATIONS = [
 		path: "/v0/experiments/{id}/seo_check",
 		needs: { scope: "experiment:read", and: ["query:read"] },
 	},
-	// A site's readiness for agents (G3): its hosts are read from events, its pages fetched.
+	// A site's readiness for agents (§5.49): its hosts are read from events, its pages fetched.
 	{ id: "agentReadiness", method: "POST", path: "/v0/agent_readiness", needs: "query:read" },
 	{ id: "experiment", method: "GET", path: "/v0/experiments/{id}", needs: "experiment:read" },
 	{

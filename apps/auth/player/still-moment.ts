@@ -6,7 +6,7 @@
  *
  * A still is one moment of a recording, rebuilt from its full snapshot and
  * the events after it, drawn whole at the recorded width so that a heatmap
- * can be laid over it (API.md §5.18, the internal plan's C3).
+ * can be laid over it (API.md §5.18).
  */
 
 import type { Line } from "./blocks.ts";

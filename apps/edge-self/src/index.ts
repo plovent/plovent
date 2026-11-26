@@ -2523,7 +2523,7 @@ interface Env {
 	BROWSER?: BrowserWorker;
 	/** A proposed slot variant's screenshots, under `slots/<project>/` (§5.52). */
 	SCREENSHOTS?: R2Bucket;
-	/** A slot variant's images, under `assets/<project>/` (§5.52, B5): immutable, by their hash. */
+	/** A slot variant's images, under `assets/<project>/` (§5.52): immutable, by their hash. */
 	SLOT_ASSETS?: R2Bucket;
 	/**
 	 * A proposed slot variant's render, apart from its request (§5.52): one
@@ -3472,7 +3472,7 @@ const worker = {
 			...(env.SYMBOL_SETS ? { symbolSets: env.SYMBOL_SETS } : {}),
 			// A proposed slot variant's gates: Browser Run, and where its screenshots are kept (§5.52).
 			...(slotGates ? { slotGates } : {}),
-			// …and where a slot variant's images are kept, by their hash (§5.52, B5).
+			// …and where a slot variant's images are kept, by their hash (§5.52).
 			...(env.SLOT_ASSETS ? { slotAssets: bucketAssets(env.SLOT_ASSETS) } : {}),
 			// …and where its render runs, apart from the request: a Workflow instance each.
 			...(env.SLOT_RENDERS ? { slotRenders: workflowRenders(env.SLOT_RENDERS) } : {}),
@@ -3722,7 +3722,7 @@ const worker = {
 									blobs: [page.host, page.path, page.country ?? ""],
 									doubles: [1],
 								}),
-							// An agent's request beside them (G2), told apart by its kind, `blob4`, which a
+							// An agent's request beside them, told apart by its kind, `blob4`, which a
 							// page served leaves empty: then the agent, its category, how it is known, and
 							// its Signature-Agent's host.
 							agent: (asked: AgentRequest) =>

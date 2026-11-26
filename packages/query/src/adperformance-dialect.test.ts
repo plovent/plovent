@@ -1,5 +1,5 @@
 /**
- * Ads against what their visits did (F4): each session an ad sent, by its
+ * Ads against what their visits did (API.md §5.64): each session an ad sent, by its
  * first view's tracking suffix or click id, converted or not by the goal's
  * event with its revenue, as Basin SQL takes it, run in DuckDB with exact
  * counts and in DataFusion with the same rows; `ad_metrics`' spend summed

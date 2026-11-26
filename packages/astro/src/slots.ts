@@ -1,6 +1,6 @@
 /**
- * `@plovent/astro/slots`: Generative Slots in an Astro site (the internal
- * plan's B1). A slot is a part of a page whose props a slot
+ * `@plovent/astro/slots`: Generative Slots in an Astro site (API.md §5.52). A
+ * slot is a part of a page whose props a slot
  * experiment may change, within the schema declared here; the page reads
  * it with `Astro.locals.plovent.slot(slot, props)`, its own props the
  * control's, renders what it gives, and reports it with `<Exposure slot>`.
@@ -31,7 +31,7 @@ export {
 	type SlotResult,
 	type SlotSchema,
 	specHashOf,
-	// A slot's images (B5): the image prop's marker and shape, and an `<img>`'s attributes.
+	// A slot's images: the image prop's marker and shape, and an `<img>`'s attributes.
 	SLOT_IMAGE,
 	SLOT_IMAGE_ALT_MAX,
 	SLOT_IMAGE_GENERATED,

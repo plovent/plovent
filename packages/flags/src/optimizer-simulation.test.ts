@@ -1,6 +1,6 @@
 /**
- * An optimizer simulated (API.md §5.59's optimizer; internal-plan E2's
- * three claims): visitors arrive day by day, each split by the version
+ * An optimizer simulated, to hold its three claims (API.md §5.59's
+ * optimizer): visitors arrive day by day, each split by the version
  * current that day and converting at a base rate that moves with the week
  * and drifts over the run; the optimizer updates daily as `banditrun.ts`
  * decides (`decideOptimizer`, each arm's lifetime against the control read
@@ -401,7 +401,8 @@ describe("an optimizer simulated", () => {
 				control_share: 10,
 				holdout: 0.05,
 			});
-			// The holdout's read: everyone let in against everyone held, as C2's lift reads its cohorts.
+			// The holdout's read: everyone let in against everyone held, as the global holdout's lift
+			// reads its cohorts.
 			const inRate = run.inY / run.inN;
 			const heldRate = run.heldY / run.heldN;
 			const estimate = inRate - heldRate;

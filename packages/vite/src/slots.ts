@@ -1,6 +1,6 @@
 /**
- * `@plovent/vite/slots`: Generative Slots' definitions, framework-free (the
- * internal plan's B1). A slot is a part of a page whose props a slot
+ * `@plovent/vite/slots`: Generative Slots' definitions, framework-free
+ * (API.md §5.52). A slot is a part of a page whose props a slot
  * experiment may change, within a schema the site declares: each test
  * variant is the experiment's flag's value, `{ slot, v, schema, props, … }`,
  * and its control the code's own props. `@plovent/vite/react`'s `defineSlot`
@@ -73,7 +73,7 @@ export interface SlotSchema<Input = unknown, Output = Input> {
 	};
 }
 
-// A slot's images (B5): the image prop's marker and shape, and an `<img>`'s attributes for one.
+// A slot's images: the image prop's marker and shape, and an `<img>`'s attributes for one.
 export {
 	SLOT_ASSET_PATH,
 	SLOT_IMAGE,
@@ -111,7 +111,7 @@ export interface SlotOptions<K extends string, P extends object> {
 	 */
 	readonly migrate?: ((from: number, props: unknown) => unknown) | undefined;
 	/**
-	 * The slot holds the page's largest paint, an image (B5): the site's
+	 * The slot holds the page's largest paint, an image: the site's
 	 * Worker preloads the image of the variant a page shows
 	 * (`<link rel="preload" as="image" fetchpriority="high">` in its head),
 	 * its value's first asset, the first image prop in the schema's order.
@@ -404,7 +404,7 @@ const touchesLocked = (props: Record<string, unknown>, locked: readonly string[]
 	locked.some((key) => Object.hasOwn(props, key));
 
 /**
- * The element a slot is rendered in (B2): `<plovent-slot data-slot="key"
+ * The element a slot is rendered in: `<plovent-slot data-slot="key"
  * data-spec="hash">`, `display: contents`, so it takes no box and changes no
  * layout. `data-spec` is the spec hash of the value shown, the control's or
  * a variant's, empty where the page shows the code's own props with no

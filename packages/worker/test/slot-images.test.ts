@@ -1,5 +1,5 @@
 /**
- * A slot's images through `handle`, in workerd (B5): an uploaded image
+ * A slot's images through `handle`, in workerd (API.md §5.52): an uploaded image
  * served from the site at `/_p/a/<id>`, had from the deployment once and
  * kept a year, refused where its bytes are not its name; and a slot defined
  * with `lcp` given a preload of its variant's image in the head, by

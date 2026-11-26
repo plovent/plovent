@@ -1,6 +1,6 @@
 /**
- * A variant triage's prior for a bandit (API.md §5.57, D2 of the internal
- * plan, read by E1's bandit and E2's optimizer): the pure arithmetic
+ * A variant triage's prior for a bandit (API.md §5.57; read by a bandit and
+ * by an optimizer, §5.59): the pure arithmetic
  * alone, kept apart from `varianttriage.ts` so the bandit can take it
  * without reaching the triage's store, experiments and slots, which import
  * the bandit in turn. `varianttriage.ts` re-exports all of it.
@@ -28,7 +28,7 @@ export interface MeanPrior {
 }
 
 /**
- * A triage's prior for a bandit (E1), at the control's rate or mean: for a
+ * A triage's prior for a bandit (API.md §5.59), at the control's rate or mean: for a
  * binary metric pseudo-counts `{alpha, beta}` summing to at most
  * `TRIAGE_PRIOR_MOST`, for a continuous one `{mean, n}`. Null where the
  * triage gives none (can't tell, the predictor off, no triage): the

@@ -1,5 +1,5 @@
 /**
- * `ploventRequest` and the build's slots (B2): `handle` is given the
+ * `ploventRequest` and the build's slots (API.md §5.52): `handle` is given the
  * build's slot data, had once an isolate; and a request of the build's own
  * prerender, naming the build, is rendered for no one with each slot's live
  * variants beside it, never through `handle`, which a request naming

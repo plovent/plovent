@@ -1,6 +1,6 @@
 /**
- * Findings: a weekly digest of what changed (API.md §5.58, the internal
- * plan's D3). Facts first, prose last:
+ * Findings: a weekly digest of what changed (API.md §5.58). Facts first,
+ * prose last:
  *
  * - **What is read**: one question of the events (`@plovent/query`'s
  *   `findingsCellsQuery`), asked as `/v0/query` asks one, priced and held

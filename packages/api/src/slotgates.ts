@@ -1,18 +1,18 @@
 /**
- * The gates a proposed slot variant passes through (API.md §5.52, the
- * internal plan's B3), server-side and in order, each a check on the
+ * The gates a proposed slot variant passes through (API.md §5.52),
+ * server-side and in order, each a check on the
  * draft (`SlotCheck`), so a variant that overflows on a phone or breaks
  * contrast is a failed check on a draft, never a live page:
  *
- * 1. its schema and locked props: B1's validator, run before anything is
+ * 1. its schema and locked props: the catalogue's validator, run before anything is
  *    written (`proposals.ts`), so a variant failing it is refused, 400;
- * 2. the brand pack's lints (B4): lengths, token-only colours, the link
+ * 2. the brand pack's lints (§5.53): lengths, token-only colours, the link
  *    allow-list, banned and claims phrases, reading level, plugged in as
  *    `SlotGateOptions.lint`;
  * 3. its page rendered at two viewports (1280×800 and 390×844) with
  *    Cloudflare's Browser Run, through preview links of the control and of
  *    the variant on the site's real page, which the site's Worker shows
- *    with no exposure (A5);
+ *    with no exposure (§5.46);
  * 4. axe's violations new against the control's, the page or the slot
  *    overflowing sideways where the control does not, and its layout shift
  *    (CLS) against the control's;
@@ -129,7 +129,7 @@ export interface ScreenshotStore {
 	get(key: string): Promise<{ body: ReadableStream | Uint8Array; contentType: string } | null>;
 }
 
-/** One finding of a lint: B4's `lintSlotProps`' shape. */
+/** One finding of a lint: the brand pack's `lintSlotProps`' shape. */
 export interface LintFinding {
 	id: string;
 	severity: CheckStatus;
@@ -138,7 +138,7 @@ export interface LintFinding {
 	detail: string;
 }
 
-/** The brand pack's lints (B4), over a variant's props and its slot's schema. */
+/** The brand pack's lints, over a variant's props and its slot's schema. */
 export type SlotLint = (input: {
 	props: unknown;
 	schema: unknown;
@@ -162,7 +162,7 @@ export interface SlotGateOptions {
 	screenshots?: ScreenshotStore;
 	/** axe-core's source, injected into each page. */
 	axe?: () => Promise<string>;
-	/** The brand pack's lints (B4). */
+	/** The brand pack's lints. */
 	lint?: SlotLint;
 	/** A vision model, where the deployment has one. */
 	vision?: VisionCheck;

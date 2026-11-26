@@ -1,9 +1,9 @@
 /**
- * Opportunities: an evidence pack, ranked (API.md §5.56, the internal plan
- * plan's D1). Facts, not prose: `GET /v0/opportunities` answers what the
+ * Opportunities: an evidence pack, ranked (API.md §5.56). Facts, not prose:
+ * `GET /v0/opportunities` answers what the
  * project's events say of a page, or of its pages ranked by opportunity, as
  * typed evidence items, each with an id the agent cites when it writes a
- * hypothesis (`propose_variant`'s `evidence_ids`, B3), and the ideas' areas
+ * hypothesis (`propose_variant`'s `evidence_ids`, §5.52), and the ideas' areas
  * ranked by a score whose factors it shows. The agent writes the
  * hypothesis; nothing here does.
  *
@@ -1157,7 +1157,7 @@ export function citedWords(item: EvidenceItem): string {
 }
 
 /**
- * A proposal's check of what it cites (B3's `evidence_ids`): each id read
+ * A proposal's check of what it cites (its `evidence_ids`): each id read
  * again, those Plovent computed said by their numbers in its own words, and
  * any it never computed or no longer keeps a warning. Null where it cites
  * nothing. The ids themselves are the proposer's: under `artifacts`, data.

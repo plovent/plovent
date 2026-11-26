@@ -1,6 +1,6 @@
 /**
  * A launched experiment's variants as their visitors saw them (API.md
- * §5.18, the internal plan's C3): pick a variant, then
+ * §5.18): pick a variant, then
  *
  * - its recordings, newest first, each said converted or not by the
  *   experiment's first primary metric, and whether it held an error or a

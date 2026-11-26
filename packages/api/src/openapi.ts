@@ -3381,11 +3381,11 @@ const DOCS: Record<OperationId, Record<string, unknown>> = {
 	...experimentSchema.experimentDocs({ answer, body, failures, query, id: ID }),
 	// An experiment's check for search engines (§5.39), described beside its shapes.
 	...seoSchema.seoDocs({ answer, body, failures, id: ID }),
-	// A site's readiness for agents (G3), described beside its shapes.
+	// A site's readiness for agents, described beside its shapes.
 	...readinessSchema.readinessDocs({ answer, body, failures }),
 	// Generative Slots' catalogue (§5.52), described beside its shapes.
 	...slotSchema.slotDocs({ answer, body, failures, key: KEY }),
-	// A slot variant's images (§5.52, B5), described beside their shapes.
+	// A slot variant's images (§5.52), described beside their shapes.
 	...assetSchema.assetDocs({ answer, body, failures }),
 	// The brand pack (§5.53), described beside its shapes.
 	...brandSchema.brandDocs({ answer, body, failures, query }),

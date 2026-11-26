@@ -169,7 +169,7 @@ export function recordOf(
 		return { key, value: shown.value, metadata } as FlagRecord;
 	}
 	const snapshot = source;
-	// A preview link's variant, as the page shows it (A5): over whatever the visitor's own is.
+	// A preview link's variant, as the page shows it: over whatever the visitor's own is.
 	const previewed = snapshot.preview?.[key];
 	if (previewed) return previewed;
 	const flags = snapshot.response?.flags;
@@ -292,7 +292,7 @@ export interface ExposureOptions {
 	readonly slotSpecHash?: string | undefined;
 }
 
-/** The query parameter a preview link carries (the internal plan's A5): its views are no exposure. */
+/** The query parameter a preview link carries (API.md §5.46): its views are no exposure. */
 export const PREVIEW_PARAMETER = "__plovent_preview";
 
 /**

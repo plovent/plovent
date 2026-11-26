@@ -1,6 +1,6 @@
 /**
  * A slot variant's props held to its schema and the brand pack (API.md
- * §5.53, the internal plan's B3 gate 2): pure, so the deployment runs
+ * §5.53; a proposal's gate 2, §5.52): pure, so the deployment runs
  * them on a draft and CI on a pull request alike, and each answers the same.
  *
  * `lintSlotProps({ props, schema, brand, hosts })` walks every string in the

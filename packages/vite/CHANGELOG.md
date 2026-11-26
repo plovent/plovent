@@ -55,7 +55,7 @@ The first release.
   for the Worker as the routes the build's module graph puts within it, and the site's base path
   goes with them. The variants a prerender renders are held while each of its pages streams and
   cleared once the last is read.
-- **A slot's images** (B5): an image prop's schema marked with `SLOT_IMAGE` (Zod's `.meta()`,
+- **A slot's images**: an image prop's schema marked with `SLOT_IMAGE` (Zod's `.meta()`,
   Valibot's `v.metadata()`), its id held to `SLOT_IMAGE_ID`; `slotImage()` and `<SlotImage>`
   (`@plovent/vite/react`) write its `<img>` with width and height, and with `widths` a `srcset`
   of Cloudflare Images' sizes; `defineSlot({ lcp })` puts the slot in the catalogue and the

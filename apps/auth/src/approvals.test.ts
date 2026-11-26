@@ -234,7 +234,7 @@ describe("the approval page", () => {
 	});
 });
 
-describe("the approval page, for an approver (B6)", () => {
+describe("the approval page, for an approver", () => {
 	it("decides with the approver's own scope, which the role holds and no write besides", async () => {
 		const { go } = await signedIn(["approver"]);
 		const answered = await go(

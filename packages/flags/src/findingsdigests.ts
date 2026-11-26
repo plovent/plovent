@@ -1,6 +1,6 @@
 /**
- * A project's findings digests, kept (API.md §5.58, the internal plan
- * plan's D3): each digest the weekly Workflow or a caller computed, as it
+ * A project's findings digests, kept (API.md §5.58): each digest the weekly
+ * Workflow or a caller computed, as it
  * was computed, so `GET /v0/findings` reads the latest and any before it by
  * id, and a finding an agent acted on can be read again as it said.
  *

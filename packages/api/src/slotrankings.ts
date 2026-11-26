@@ -1,8 +1,8 @@
 /**
- * Variant triage before traffic (API.md §5.57, the internal plan's
- * D2): `POST /v0/slots/{key}/rankings` plans a counterbalanced panel of a
+ * Variant triage before traffic (API.md §5.57):
+ * `POST /v0/slots/{key}/rankings` plans a counterbalanced panel of a
  * slot experiment's rendered variants against the control, from the
- * screenshots their gates kept (B3); the calling agent's own model judges
+ * screenshots their gates kept (§5.52); the calling agent's own model judges
  * each trial and `POST /v0/slots/rankings/{id}/votes` takes its votes; once
  * every trial is voted each variant is likely better, likely worse or can't
  * tell, kept as a prediction and scored when its experiment decides it

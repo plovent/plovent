@@ -1,5 +1,5 @@
 /**
- * Bandits (API.md §5.59; internal-plan E1): an experiment whose split
+ * Bandits (API.md §5.59): an experiment whose split
  * moves toward its better variants as it runs, batched Thompson sampling
  * over its first primary metric, read honestly against a control that
  * never moves. Pure: what a bandit is, how its split is decided, and which
@@ -39,7 +39,7 @@ import type { ContextualDoc, PolicyScheduleOf } from "./contextual.ts";
 import type { OptimizerDoc } from "./optimizer.ts";
 import { priorFromTriage } from "./triageprior.ts";
 
-/** A bandit's settings and limits, as decided for E1. */
+/** A bandit's settings and limits (API.md §5.59). */
 export const BANDIT = {
 	/** The control's least share, percent. */
 	min_control: 5,
@@ -68,7 +68,7 @@ export const BANDIT = {
 	draws: 10_000,
 	/** No variant is called the winner before this many days (the verdict's). */
 	winner_days: BANDIT_WINNER_DAYS,
-	/** A prior is worth this many observations at most (D2's triage). */
+	/** A prior is worth this many observations at most (triage's, API.md §5.57). */
 	max_prior_weight: 10,
 } as const;
 
@@ -76,7 +76,7 @@ export const BANDIT_CADENCES = ["auto", "hourly", "daily"] as const;
 export type BanditCadence = (typeof BANDIT_CADENCES)[number];
 
 /**
- * What triage says of an arm before it has traffic: D2's `TriagePrior`
+ * What triage says of an arm before it has traffic: its `TriagePrior`
  * (`varianttriage.ts`, `{lift, n}`) under its variant's key, so a
  * prediction's prior is given as it is kept. Its rate or mean a share above
  * or below the control's, worth `n` observations, at most
@@ -149,12 +149,12 @@ export interface BanditDoc {
 	next_at: number | null;
 	last: BanditStep | null;
 	/**
-	 * Its arms replaced as it runs (`optimizer.ts`, internal-plan E2): a
+	 * Its arms replaced as it runs (`optimizer.ts`, API.md §5.59): a
 	 * slot experiment's alone. Absent for a plain bandit.
 	 */
 	optimizer?: OptimizerDoc;
 	/**
-	 * Its contextual policy (`contextual.ts`, internal-plan E3): visitors it
+	 * Its contextual policy (`contextual.ts`, API.md §5.59): visitors it
 	 * can score shown the arm a model of their request draws, once every arm
 	 * has converted enough. Absent for a plain bandit.
 	 */
@@ -165,7 +165,7 @@ export interface BanditDoc {
 export interface BanditScheduleOf {
 	keys: string[];
 	versions: Array<{ version: number; from: number | null; weights: number[] }>;
-	/** Its contextual policy (`contextual.ts`, E3), where it has one: its shares and kept versions. */
+	/** Its contextual policy (`contextual.ts`), where it has one: its shares and kept versions. */
 	contextual?: PolicyScheduleOf;
 }
 
@@ -372,7 +372,7 @@ export function epochsOf(doc: Pick<BanditDoc, "versions">, keys: readonly string
 	return doc.versions.map((one) => ({
 		from: one.from === null ? null : new Date(one.from).toISOString(),
 		weights: keys.map((_, i) => one.weights[i] ?? 0),
-		// An optimizer's arm graduated with it: its confirmatory read starts here (E2).
+		// An optimizer's arm graduated with it: its confirmatory read starts here.
 		...(one.graduated ? { graduated: [one.graduated] } : {}),
 	}));
 }
@@ -474,7 +474,7 @@ export function posteriorOf(
 	if (binary) {
 		const p = Math.min(1, Math.max(0, mean));
 		const worth = variance > 0 ? Math.min(reading.units, (p * (1 - p)) / variance) : reading.units;
-		// Triage's pseudo-counts at the control's rate, as D2 makes them (`priorFromTriage`).
+		// Triage's pseudo-counts at the control's rate, as triage makes them (`priorFromTriage`).
 		const counts = priorFromTriage(given, { rate: baseline }) ?? { alpha: 0, beta: 0 };
 		const c = Math.min(1 - 1e-6, Math.max(1e-6, baseline));
 		const base = neutral > 0 ? 0 : 1;

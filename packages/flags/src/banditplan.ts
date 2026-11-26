@@ -37,7 +37,7 @@ const refused = (attr: string, detail: string): Planned => ({
 });
 
 /**
- * Triage's prior (D2) in its metric's direction: triage's lift is toward
+ * Triage's prior (API.md §5.57) in its metric's direction: triage's lift is toward
  * better, a bandit's prior's toward more of its metric (`ArmPrior`), so it
  * is turned where the first primary metric's goal is to decrease.
  */
@@ -176,7 +176,7 @@ export function withBandit(
 			}
 			const doc = banditDocOf(sent, keys, control, experiment.bandit);
 			if ("attr" in doc) return refused(doc.attr, doc.detail);
-			// An optimizer replaces its arms with proposed slot variants (E2): a slot experiment's alone.
+			// An optimizer replaces its arms with proposed slot variants: a slot experiment's alone.
 			const asked = (sent as { optimizer?: unknown }).optimizer;
 			if (asked === null) delete doc.doc.optimizer;
 			else if (asked !== undefined) {
@@ -190,7 +190,7 @@ export function withBandit(
 				if ("attr" in optimizer) return refused(optimizer.attr, optimizer.detail);
 				doc.doc.optimizer = optimizer.doc;
 			}
-			// A contextual policy scores whom it may by their request (E3): over fixed arms alone.
+			// A contextual policy scores whom it may by their request: over fixed arms alone.
 			const contextual = (sent as { contextual?: unknown }).contextual;
 			if (contextual === null) delete doc.doc.contextual;
 			else if (contextual !== undefined) {
@@ -259,7 +259,7 @@ export function withBandit(
 			"A contextual policy reads its flag's own calls, which log each one's context: not a custom exposure or an activation.",
 		);
 	}
-	// Triage's priors where it gave one and the bandit was given none for that variant (D2), in
+	// Triage's priors where it gave one and the bandit was given none for that variant, in
 	// its metric's direction.
 	const triaged = Object.entries(triage ?? {})
 		.filter(([key]) => key !== control && keys.includes(key))

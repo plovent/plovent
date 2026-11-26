@@ -1,6 +1,6 @@
 /**
  * A prerendered page's slot fragments taken out once the framework has
- * written it (B2): each template kept by slot, spec hash and place, the page
+ * written it (API.md §5.52): each template kept by slot, spec hash and place, the page
  * left as the browser hydrates it, the fragments written beside the Worker,
  * and the Worker run first for the page with its static assets bound.
  */

@@ -1212,7 +1212,7 @@ export class ExperimentDesk {
 			...bandit,
 			last: step,
 			next_at: next,
-			// An optimizer's strikes count whether or not a version is written (E2).
+			// An optimizer's strikes count whether or not a version is written.
 			...(bandit.optimizer && stats
 				? { optimizer: withStats(bandit.optimizer, stats, [], null, step.at) }
 				: {}),

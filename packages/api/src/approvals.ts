@@ -388,7 +388,7 @@ async function flagOfRequest(e: Escalation, bound: Bound): Promise<StoredFlag | 
 
 /**
  * Preview links of the request's flag's variants on the page the requester
- * named (A5, §5.46), lasting as long as the request waits, a week at most:
+ * named (§5.46), lasting as long as the request waits, a week at most:
  * whoever decides it opens each variant on the real site. None without a
  * page, a key, or a flag with an experiment's variants.
  */
@@ -512,7 +512,7 @@ export function changeRequestEvent(
 	return {
 		event: CHANGE_REQUEST_CREATED,
 		properties: {
-			// Its evidence in brief (B6): how its checks came out, and a variant's preview link.
+			// Its evidence in brief: how its checks came out, and a variant's preview link.
 			checks: (["fail", "warn", "pass"] as const)
 				.filter((status) => counted(status) > 0)
 				.map((status) => `${counted(status)} ${status}`)

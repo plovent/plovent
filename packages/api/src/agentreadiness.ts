@@ -1,5 +1,5 @@
 /**
- * A site's readiness for agents (the internal plan's G3):
+ * A site's readiness for agents (API.md §5.49):
  * `POST /v0/agent_readiness`, MCP's `check_agent_readiness`. The checks are
  * Cloudflare's, as its Agent Readiness score publishes them
  * (blog.cloudflare.com/agent-readiness, 2026-04-17, read 2026-11-18): four

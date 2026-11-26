@@ -1,6 +1,6 @@
 /**
- * A slot's props as a form (the internal plan's B7, API.md §5.67): its
- * JSON Schema, as the build declared it (`defineSlot`, B1), read into the
+ * A slot's props as a form (API.md §5.67): its
+ * JSON Schema, as the build declared it (`defineSlot`, §5.52), read into the
  * fields the props editor shows, one a prop, in the schema's order. Pure:
  * the app draws what this says, and the server checks what it is sent
  * against the schema itself (`slotValueProblems`, gate 1), never against
@@ -10,11 +10,11 @@
  *   one (`maxLength` past 160, or `"x-plovent-multiline": true`) a text area.
  * - **Choices**: an `enum`, or an `anyOf`/`oneOf` of `const`s, its `title`s
  *   as the labels.
- * - **Tokens** (B4): a colour prop (`format: "color"`, or named as the brand
+ * - **Tokens** (§5.53): a colour prop (`format: "color"`, or named as the brand
  *   lint reads one: `color`, `background`, `accent`…) picks among the brand
  *   pack's colour tokens where it has any, as the lint holds a colour to
  *   them; with no pack, it is text, which the lint warns of.
- * - **Images** (B5): `"x-plovent": "image"`, or an `id` held to the asset
+ * - **Images**: `"x-plovent": "image"`, or an `id` held to the asset
  *   id's pattern, picked from the project's uploads or uploaded, its alt
  *   text required.
  * - **Numbers**, **switches** and **links**; **groups** for an object's

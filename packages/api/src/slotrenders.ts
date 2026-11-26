@@ -1,6 +1,6 @@
 /**
- * A proposed slot variant's render, apart from its proposal (API.md §5.52,
- * the internal plan's B3): gates 3 to 6 (`renderGates`) take up to a
+ * A proposed slot variant's render, apart from its proposal (API.md §5.52):
+ * gates 3 to 6 (`renderGates`) take up to a
  * minute and a half, longer than many MCP clients and HTTP callers wait, so
  * the proposal answers at once with those checks `pending`, and the render
  * runs as a job: a Workflow instance in a deployment (`SLOT_RENDERS`, one a

@@ -1,6 +1,6 @@
 /**
- * An experiment's check for search engines (API.md §5.39), the last part of
- * the internal plan's A7: `POST /v0/experiments/{id}/seo_check`, and
+ * An experiment's check for search engines (API.md §5.39):
+ * `POST /v0/experiments/{id}/seo_check`, and
  * `POST /v0/experiments/seo_check` for every running one. Google's rules for
  * testing pages: no cloaking (Googlebot sees what a visitor with nothing
  * kept sees, which Plovent makes the control), `rel=canonical` on a

@@ -1,4 +1,4 @@
-// A slot variant's images (API.md §5.52, the internal plan's B5),
+// A slot variant's images (API.md §5.52),
 // through the API: an image uploaded as base64, its type and size read from
 // its own bytes and kept by its hash, SVG and a sender's word refused; read
 // back by anyone naming it with the project's token, immutable; a proposal's

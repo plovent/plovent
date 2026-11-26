@@ -1096,7 +1096,7 @@ export const changeTextTile = (project: string, id: number, tile: number, body: 
 	});
 
 // ---------------------------------------------------------------------------
-// A variant as its visitors saw it (API.md §5.18, the internal plan's C3).
+// A variant as its visitors saw it (API.md §5.18).
 
 /** A variant's recordings, as `GET /v0/experiments/{id}/replays` answers them. */
 export type VariantReplays = v.InferOutput<

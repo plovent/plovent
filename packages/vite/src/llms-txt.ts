@@ -1,5 +1,5 @@
 /**
- * `llms.txt` from the build's sitemap (the internal plan's G3), as
+ * `llms.txt` from the build's sitemap (API.md §5.49), as
  * llmstxt.org lays one out (read 2026-11-18): an H1 with the site's name,
  * a blockquote of what it is, and an H2 list of its pages as Markdown
  * links, each with its title. Written where the build's static output has

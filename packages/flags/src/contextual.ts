@@ -1,6 +1,6 @@
 /**
- * A bandit's contextual policy (API.md §5.59's contextual; internal-plan
- * E3): once each arm has converted enough, the visitors it can score are
+ * A bandit's contextual policy (API.md §5.59's contextual): once each arm has
+ * converted enough, the visitors it can score are
  * shown the arm a model of their request's context draws for them, read
  * honestly against a holdout that never moves and a uniform slice that
  * never learns. Pure: what the policy is, how a visitor is scored, how it
@@ -14,7 +14,7 @@
  *   spread its diagonal's, as Chapelle and Li's Thompson sampling for
  *   display ads keeps it (NeurIPS 2011, Algorithm 3), so a version is a
  *   mean and a spread a feature, about half a kilobyte an arm.
- * - **Its features** are `$request.*` alone (A2): device, referrer class,
+ * - **Its features** are `$request.*` alone (FLAGS.md §3): device, referrer class,
  *   region, language, returning, UTM source and medium, the kind of click
  *   id, and the part of the week the visitor's id was made in. Never a
  *   person's properties. A visitor in a strict-consent country
@@ -33,7 +33,7 @@
  *   says no time, a cookieless or carried visitor's, is the plain bandit's.
  *   A visit's later page reads its own referrer (`internal`), so it may be
  *   scored apart; session stickiness waits on the same id-less session
- *   context cookie as a router's (open question 16).
+ *   context cookie as a router's, an open question.
  * - **The split** of those it scores: a fixed holdout (5%) shown the
  *   control, a uniform slice (10%) shown an arm at random, and the policy
  *   the rest, by the experiment's own hash. Each exposure logs its version,
@@ -52,7 +52,7 @@
 import { BANDIT, normalDraw, seeded } from "./bandit.ts";
 import { normalCdf } from "./optimizer.ts";
 
-/** A contextual policy's settings and limits, as decided for E3. */
+/** A contextual policy's settings and limits (API.md §5.59's contextual). */
 export const CONTEXTUAL = {
 	/** Percent of those it scores held in the control, unsplit: the policy's A/B baseline. */
 	holdout_share: 5,

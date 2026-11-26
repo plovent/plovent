@@ -1,6 +1,6 @@
 /**
- * What a findings digest reads of the events (API.md §5.58, the internal
- * plan's D3): one plan, `findingsCellsQuery`, answering each
+ * What a findings digest reads of the events (API.md §5.58): one plan,
+ * `findingsCellsQuery`, answering each
  * period's sessions, the sessions that converted and their revenue, as a
  * whole and split four ways, and the whole's visitors.
  *

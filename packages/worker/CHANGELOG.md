@@ -73,7 +73,7 @@ The first release.
   read as every page; a slot within another that is swapped is swapped nowhere and written
   nowhere in the head (`slot_nested`), as the fragment around it renders it as built; a slot
   whose fragments the build left out of a page has its experiment left out of that page.
-- **A slot's images** (B5): served from the site at `/_p/a/<sha256>.<ext>`, had once a
+- **A slot's images**: served from the site at `/_p/a/<sha256>.<ext>`, had once a
   location from the deployment (`GET /v0/slots/assets/{id}`), checked against their name and
   kept a year, immutable; and a slot defined with `lcp` given a `<link rel="preload"
   as="image" fetchpriority="high">` of its variant's image in the head. `@plovent/worker/slot-images`

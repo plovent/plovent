@@ -1,5 +1,5 @@
 /**
- * A slot's images (B5): an upload's type and size read from its own bytes,
+ * A slot's images (API.md §5.52): an upload's type and size read from its own bytes,
  * by real encoders' output; what is refused; image props found by their
  * schema's marker or their id's pattern, as Zod 4 and Valibot write them;
  * and what a variant's image props must be.

@@ -2,7 +2,7 @@
  * A built site's Worker served for a test, as `wrangler dev` serves it from
  * its deploy config (`dist/server/wrangler.json`), and what a test asks it
  * with: a returning visitor's identity cookie, and a local flags feed with a
- * slot experiment (Generative Slots, B2). For the example sites' tests,
+ * slot experiment (Generative Slots, API.md §5.52). For the example sites' tests,
  * which resolve none of this themselves.
  */
 

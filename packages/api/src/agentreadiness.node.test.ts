@@ -1,4 +1,4 @@
-// A site's readiness for agents (the internal plan's G3): Cloudflare's
+// A site's readiness for agents (API.md §5.49): Cloudflare's
 // Agent Readiness checks a site's own pages answer, run against a fake site
 // through the API, only on the project's own hosts; each failure with the
 // change to make in the site's repository; robots.txt read as RFC 9309

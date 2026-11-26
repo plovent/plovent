@@ -1,5 +1,5 @@
 /**
- * Generative Slots' catalogue (API.md §5.52, the internal plan's B1):
+ * Generative Slots' catalogue (API.md §5.52):
  * what `POST /v0/slots/catalogue` takes and `GET /v0/slots` and
  * `GET /v0/slots/{key}` answer, for the OpenAPI document. An upload is read
  * by `@plovent/flags`' `readCatalogue`, which these describe.
@@ -164,7 +164,7 @@ export const Slot = v.object({
 				"Where its evidence is read: `opportunities` on its first page (§5.56), each item's id to cite in `evidence_ids`",
 			),
 		}),
-		"Where the evidence for a hypothesis about it is read (D1)",
+		"Where the evidence for a hypothesis about it is read (§5.56)",
 	),
 });
 

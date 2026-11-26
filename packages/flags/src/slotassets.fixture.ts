@@ -1,6 +1,6 @@
 /**
  * Small images made by real encoders, 37×21 each, for the asset tests
- * (B5): what `sniffImage` reads its type and size from.
+ * (API.md §5.52): what `sniffImage` reads its type and size from.
  */
 
 /** an RGB PNG written by hand (zlib). */

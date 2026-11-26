@@ -1,4 +1,4 @@
-// Approvals with evidence (the internal plan's B6, API.md §5.45): the
+// Approvals with evidence (API.md §5.45): the
 // `approver` role, which decides change requests and changes nothing itself;
 // who may not decide a request (whoever asked, and where the project says,
 // the person it was asked for); the evidence a request carries; comments;

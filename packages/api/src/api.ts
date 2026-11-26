@@ -1517,7 +1517,7 @@ function pagesAsked(a: Asked, request: Request = a.request): pagesApi.PagesAsked
 		hosts,
 		previewKey: a.options.previewKey,
 		page: a.options.approvalPage,
-		// A section's images, listed as a slot variant lists them (B5).
+		// A section's images, listed as a slot variant lists them.
 		assets: async (slot, props) => {
 			const filled = (await slotAssets.withImageAssets(
 				{ props },
@@ -1566,7 +1566,7 @@ async function proposeSlot(a: Asked, body: unknown): Promise<Response> {
 	return proposals.proposeVariant({
 		experiments: experimentsAsked(a),
 		key: a.id,
-		// Its image props each an image of the project's, the variant's `assets` filled from them (B5).
+		// Its image props each an image of the project's, the variant's `assets` filled from them.
 		body: await slotAssets.withImageAssets(body, {
 			store: a.options.slotAssets,
 			flags: flagsOf(a),
@@ -1574,8 +1574,8 @@ async function proposeSlot(a: Asked, body: unknown): Promise<Response> {
 			key: a.id,
 		}),
 		settings: slotGates.slotCheckSettingsOf((await flagsOf(a).projectSettings()).slot_checks),
-		// The brand pack's lints are pure, so every deployment runs them (B4); the rest are its own.
-		// Each image's provenance is linted beside them (B5).
+		// The brand pack's lints are pure, so every deployment runs them; the rest are its own.
+		// Each image's provenance is linted beside them.
 		gates: {
 			lint: slotAssets.imageLints(brand.lintWithBrand, a.options.slotAssets, projectOf(a.env)),
 			...a.options.slotGates,
@@ -2061,7 +2061,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			origin: a.url.origin,
 		}),
 	slotRankingCalibration: (a) => slotRankings.rankingCalibration(flagsOf(a), a.now()),
-	// A slot variant's image, kept by its hash, and read by anyone naming it (§5.52, B5).
+	// A slot variant's image, kept by its hash, and read by anyone naming it (§5.52).
 	putSlotAsset: async (a) =>
 		slotAssets.putAsset({
 			store: a.options.slotAssets,
@@ -3468,7 +3468,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		scope: () => "query:read",
 		handle: (a, body) => seoCheck.checkExperimentSeo(seoAsked(a, body, a.id)),
 	}),
-	// A site's readiness for agents (G3): `agentreadiness.ts`, on the project's own hosts.
+	// A site's readiness for agents: `agentreadiness.ts`, on the project's own hosts.
 	agentReadiness: async (a) =>
 		json(
 			await checkAgentReadiness({
@@ -4758,7 +4758,7 @@ async function preparing(
 					asking.experimentBandit = versions.map((one) => ({
 						from: one.from,
 						weights: Object.fromEntries(keys.map((key, i) => [key, one.weights[i] ?? 0])),
-						// An optimizer's graduation: its arm's confirmatory read starts here (E2).
+						// An optimizer's graduation: its arm's confirmatory read starts here.
 						...(one.graduated ? { graduated: [one.graduated] } : {}),
 					}));
 				}
@@ -6542,7 +6542,7 @@ async function testAccountsName(a: Asked, cohortId: number): Promise<boolean> {
 /**
  * `GET /v0/slots/assets/{name}?token=`: the image of the project whose
  * public token is sent (the deployment's one project's where it has one),
- * to anyone naming its hash (§5.52, B5).
+ * to anyone naming its hash (§5.52).
  */
 async function answerSlotAsset(a: Unauthenticated): Promise<Response> {
 	const token = a.url.searchParams.get("token");
@@ -6624,7 +6624,7 @@ async function answerPrivacyNotice(a: Unauthenticated): Promise<Response> {
 }
 
 /**
- * What `web_ai_bots` reads beside its question (G2): the agents' requests
+ * What `web_ai_bots` reads beside its question: the agents' requests
  * the site's Worker counted into `PAGE_TALLIES`, and the project's goal, as
  * a findings digest picks it (§5.58), where the question names none.
  */
@@ -6963,7 +6963,7 @@ function experimentsAsked(a: Asked): experimentsApi.ExperimentsAsked {
 			askEligible(question as ExperimentQuestion, await prepared(a, question)),
 		queries: grants(a.caller.scopes, "query:read"),
 		limited: isLimited(a.caller),
-		// A slot variant's images, each still the project's at its launch (§5.52, B5).
+		// A slot variant's images, each still the project's at its launch (§5.52).
 		...(a.options.slotAssets
 			? { assetExists: slotAssets.assetExistsIn(a.options.slotAssets, projectOf(a.env)) }
 			: {}),

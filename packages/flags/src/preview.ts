@@ -1,5 +1,5 @@
 /**
- * Preview links (the internal plan's A5, API.md §5.46): a link that
+ * Preview links (API.md §5.46): a link that
  * shows one flag's variant on the site's own pages to whoever opens it, a
  * draft experiment's among them, so a person with no account anywhere sees
  * the variant before it is launched. Plovent's own; PostHog's nearest is a
@@ -182,7 +182,7 @@ export async function readPreview(
 }
 
 /**
- * A props editor's session (the internal plan's B7, API.md §5.67): a
+ * A props editor's session (API.md §5.67): a
  * preview link's kin that a signed-in person's app opens the site's page
  * with, inside a frame of the app's own page. `pe1.<payload>.<signature>`,
  * signed as a preview link is, under the project's preview key, the prefix

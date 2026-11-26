@@ -1,4 +1,4 @@
-// Ad accounts (API.md §5.64, the internal plan's F4), through the API:
+// Ad accounts (API.md §5.64), through the API:
 // connected with the customer's own credential, tested with the cheapest read
 // and its setup problem said as what to do, sealed with ENCRYPTION_KEY bound
 // to the project and the account and never said back, read at once and daily,

@@ -1,5 +1,5 @@
 /**
- * A slot's images (API.md §5.52, the internal plan's B5): what
+ * A slot's images (API.md §5.52): what
  * `POST /v0/slots/assets` takes and answers, and the image itself
  * (`GET /v0/slots/assets/{name}`), for the OpenAPI document and the MCP
  * server's `put_asset`.

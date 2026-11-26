@@ -1,4 +1,4 @@
-// Generative Slots' catalogue (API.md §5.52, the internal plan's B1):
+// Generative Slots' catalogue (API.md §5.52):
 // a build's catalogue uploaded, kept and read; a slot experiment's variants'
 // values made from their props and checked against it at every write; and
 // the deploy check, which refuses a catalogue stranding live variants unless

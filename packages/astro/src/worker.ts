@@ -1,7 +1,7 @@
 /**
  * `@plovent/astro/worker`: an Astro site's Worker entry, Astro's own
  * (`@astrojs/cloudflare/handler`) with Plovent in front of its prerendered
- * pages that render a slot (Generative Slots, the internal plan's B2).
+ * pages that render a slot (Generative Slots, API.md §5.52).
  *
  * ```jsonc
  * // wrangler.jsonc

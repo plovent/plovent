@@ -1,6 +1,6 @@
 /**
- * Ads against what their visits did (the internal plan's F4, feeding
- * F5's match report and return on ad spend): each session begun in the
+ * Ads against what their visits did (API.md §5.64, feeding
+ * §5.66's match report and return on ad spend): each session begun in the
  * window that an ad sent, attributed by its first view's URL, and whether
  * it reached the goal and with what revenue; and each ad group's spend, as
  * the platforms reported it into `ad_metrics`; joined by platform,
@@ -38,7 +38,7 @@ export interface AdSessionsQuery {
 	window: TimeWindow;
 	goal: { event: string } | null;
 	/**
-	 * A router's flag (F5): each session's arm by the router's
+	 * A router's flag (API.md §5.66): each session's arm by the router's
 	 * `$feature_flag_called` in it, an `arm` column grouped by. `holdout`
 	 * where the router held the visitor (its control), `routed` where a route
 	 * showed its variant, `url_expanded` where the ad landed off its pages,

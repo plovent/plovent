@@ -1,6 +1,6 @@
 /**
- * Variant triage before traffic (API.md §5.57, the internal plan's
- * D2): never a "predicted winner". Published judges of A/B outcomes are near
+ * Variant triage before traffic (API.md §5.57): never a "predicted winner".
+ * Published judges of A/B outcomes are near
  * chance (WiserUI-Bench, ACL 2026: the best model 39% consistent accuracy
  * against 25% by chance, with a strong position bias; 330 real tests, arXiv
  * 2608.07517: κ = 0.14, human experts at chance), so a slot experiment's
@@ -10,7 +10,7 @@
  *
  * What it is used for is bounded: the order in which arms enter (a launch's
  * or an optimizer's), and a Thompson prior worth at most
- * `TRIAGE_PRIOR_MOST` pseudo-observations for the bandit (E1). It never
+ * `TRIAGE_PRIOR_MOST` pseudo-observations for the bandit (API.md §5.59). It never
  * skips traffic and never blocks a launch.
  *
  * - **The panel**: each variant against the control `votes_per_pair` times
@@ -604,7 +604,7 @@ export function triagePrior(
 
 /**
  * What an experiment decided of a variant, by what it recorded: cut by its
- * guardrails, worse, as soon as it is; dropped by its optimizer (E2), worse
+ * guardrails, worse, as soon as it is; dropped by its optimizer, worse
  * only where its last read put its chance of beating the control under 5%,
  * else `void` (one dropped for its chance of being the best alone may still
  * beat the control, and one never read said nothing); shipped, better; once ended,
@@ -688,7 +688,7 @@ export async function triageCalibration(
 }
 
 /**
- * The priors an experiment's variants carry, for the bandit (E1): each
+ * The priors an experiment's variants carry, for the bandit: each
  * variant's latest prediction's, where it was made with the predictor on,
  * is still the variant's (its spec), and the predictor is on now. A
  * variant with none is absent; `priorFromTriage` takes each at the

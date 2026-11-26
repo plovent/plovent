@@ -1,5 +1,5 @@
 /**
- * Ad account reads (the internal plan's F4): what an ad account
+ * Ad account reads (API.md §5.64): what an ad account
  * connected to a project is, what each daily read of it was, and how a read
  * fails. Customer-owned credentials, no vendor app: a Google service
  * account's JSON key, a Meta system user's token, an OpenAI Advertiser API

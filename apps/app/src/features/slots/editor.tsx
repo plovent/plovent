@@ -1,5 +1,5 @@
 /**
- * The props editor (API.md §5.67, the internal plan's B7): the site's
+ * The props editor (API.md §5.67): the site's
  * own page in a frame of this one, its slots outlined, and beside it a form
  * of the slot picked. A form, not a canvas: only a slot's props change, and
  * only as a draft.

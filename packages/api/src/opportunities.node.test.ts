@@ -601,7 +601,7 @@ describe.skipIf(!hasDuckDb())("a proposal's cited evidence", () => {
 			"evidence",
 		);
 
-		// What a change request about the draft carries (B6): each variant's check of its cites, and the ids.
+		// What a change request about the draft carries (§5.45): each variant's check of its cites, and the ids.
 		const draft = mixed.body.experiment as Json;
 		const evidence = await slotEvidence(p.flags, Number(draft.id ?? draft), p.now());
 		expect(evidence?.checks.map((one) => one.id)).toEqual(

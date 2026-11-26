@@ -1,5 +1,5 @@
-// A slot variant proposed and gated (API.md §5.52, the internal plan's
-// B3): its props checked against the slot's schema before anything is
+// A slot variant proposed and gated (API.md §5.52): its props checked against
+// the slot's schema before anything is
 // written; its page rendered at two viewports against the control through
 // preview links, in a real Chromium standing in for Browser Run, on a fake
 // site whose Worker shows previews as `@plovent/worker` does; axe, overflow
@@ -122,7 +122,7 @@ const escape = (text: string) =>
  * The page, as the site renders it: the hero by `defineSlot`'s own render
  * from the page's snapshot (a preview's variant, where one is shown), the
  * code's own `props` its control's; the page's banner where the props shown
- * ask for one. `old` writes the slot as it was written before B2, with
+ * ask for one. `old` writes the slot as earlier builds wrote it, with
  * `data-plovent-slot`.
  */
 function pageHtml(
@@ -666,7 +666,7 @@ describe.skipIf(!hasChromium)("the scripts the gates run in a page", () => {
 			spec: null,
 			rect: null,
 		});
-		// The attribute a slot was rendered with before B2 is still read.
+		// The attribute earlier builds rendered a slot with is still read.
 		expect(await measure(pageHtml(CONTROL, null, CONTROL, true), 390)).toMatchObject({
 			found: true,
 			spec: null,

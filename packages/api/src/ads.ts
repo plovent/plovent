@@ -1,5 +1,5 @@
 /**
- * Ad accounts (API.md §5.64, the internal plan's F4): a project's
+ * Ad accounts (API.md §5.64): a project's
  * Google Ads, Meta and OpenAI ad accounts, connected with the customer's own
  * credentials, read daily into the `ad_*` tables SQL reads, and the join of
  * their spend to the sessions they sent (`POST /v0/ad_accounts/performance`).

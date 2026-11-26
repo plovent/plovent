@@ -1,5 +1,5 @@
-// An optimizer through the API (API.md §5.59's optimizer; internal-plan
-// E2): a slot experiment's bandit set to keep testing; its state (its arms,
+// An optimizer through the API (API.md §5.59's optimizer): a slot
+// experiment's bandit set to keep testing; its state (its arms,
 // their protection and strikes, its room and what to do next); a variant
 // proposed into it while it runs kept as a candidate at no one's share; an
 // arm added only once its checks passed, by a limited credential through a

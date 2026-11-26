@@ -1,5 +1,5 @@
 /**
- * Generative Slots' catalogue (API.md §5.52, the internal plan's B1):
+ * Generative Slots' catalogue (API.md §5.52):
  * what a site's build declares, uploaded with each production build by
  * `@plovent/vite` (`POST /v0/slots/catalogue`), kept by the project's flags
  * object, and read by agents (`GET /v0/slots`, `GET /v0/slots/{key}`, the
@@ -175,7 +175,7 @@ export async function slotVariants(
 		);
 	}
 	const problems: ConfigProblem[] = [];
-	// A variant made with no brand pack's hash is stamped with the current one's (B4).
+	// A variant made with no brand pack's hash is stamped with the current one's (§5.53).
 	const current = await currentBrandHash(store);
 	const made = variants.map((variant, i) => {
 		const { props, assets, brand, checks, ...share } = variant;
@@ -357,8 +357,8 @@ function evidenceOf(routes: readonly string[]) {
 /**
  * `GET /v0/slots/{key}`: one slot as deployed, its schema whole, and its
  * variants not ended, each with its value, spec hash and whether it renders
- * with the slot as deployed, and its proposal's checks (B3); `brand` is the
- * project's current brand pack as the slot's copy reads it (B4), `evidence`
+ * with the slot as deployed, and its proposal's checks; `brand` is the
+ * project's current brand pack as the slot's copy reads it, `evidence`
  * where the evidence pack of its pages is read (D1, §5.56): read on asking,
  * as it reads events, never here.
  */
@@ -368,7 +368,7 @@ export async function slotAt(store: FlagStore, key: string, now: number): Promis
 	if (!entry) throw notFound(`the deployed catalogue has no slot \`${key}\``);
 	const { live, experiments, flags } = await liveBySlot(store);
 	const byId = new Map(experiments.map((one) => [one.id, one]));
-	// Each proposed variant's checks (B3), as `POST /v0/slots/{key}/proposals` kept them, or
+	// Each proposed variant's checks, as `POST /v0/slots/{key}/proposals` kept them, or
 	// as its render settled them since: `pending` until it does.
 	const checksOf = async (value: unknown) => {
 		const id = (value as Json | null)?.checks;

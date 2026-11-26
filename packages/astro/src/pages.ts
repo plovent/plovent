@@ -1,6 +1,6 @@
 /**
  * `@plovent/astro/pages`: landing pages and pages from a table in an Astro
- * site (the internal plan's F1, API.md §5.68).
+ * site (API.md §5.68).
  *
  * - **A landing page made without a merge**: the site's one landing route,
  *   `src/pages/lp/[slug].astro`, rendered on demand, reads its slug's page

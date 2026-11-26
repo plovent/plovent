@@ -39,7 +39,7 @@ export interface ServedPage {
 
 /**
  * What an agent asked of a site, as `@plovent/worker` counts it beside the
- * pages served (the internal plan's G2): a page's Markdown by
+ * pages served (API.md §5.49): a page's Markdown by
  * negotiation (`markdown`) or at its `.md` path (`md`), or `/llms.txt`
  * (`llms_txt`).
  */

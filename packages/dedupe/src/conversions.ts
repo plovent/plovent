@@ -56,7 +56,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { objectSql } from "@plovent/schema";
 
-/** How long a conversion taken is remembered: a week, as the plan's per-project dedupe asks. */
+/** How long a conversion taken is remembered: a week (API.md §5.61). */
 export const CONVERSION_KEEP_MS = 7 * 24 * 3_600_000;
 
 /** A claim never answered (its Worker ended first) is let go after this. */

@@ -1,5 +1,5 @@
 /**
- * Graduating a flag (API.md §5.54, the internal plan's B8): once an
+ * Graduating a flag (API.md §5.54): once an
  * experiment's winner is shipped and has soaked a week with its guardrails
  * on, the agent makes the winner the code's own in a pull request; once a
  * deploy without the flag is seen, the flag is marked graduated and keeps
@@ -97,7 +97,7 @@ export interface GraduationAsked {
 	ask?: (question: WholeQuestion) => Promise<unknown>;
 	/** An experiment's results, as `GET /v0/experiments/{id}/results` answers them. */
 	results?: (id: number) => Promise<Json>;
-	/** The project's public token, which an image's address on the deployment carries (B5). */
+	/** The project's public token, which an image's address on the deployment carries. */
 	token?: string | null;
 }
 
@@ -482,7 +482,7 @@ export async function graduationPlan(a: GraduationAsked): Promise<Response> {
 		calls_counted: CALLS_COUNTED,
 	};
 	const pull = pullRequest(flag, experiment, checked, standing, calls, refs, slot);
-	// The winner's images (B5), each to copy into the repository with its alt text.
+	// The winner's images, each to copy into the repository with its alt text.
 	const images = slot ? imagesOfWinner(checked.value, props, a.token ?? null) : [];
 	return json({
 		key: flag.key,

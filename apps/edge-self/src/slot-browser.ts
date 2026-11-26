@@ -1,6 +1,6 @@
 /**
  * What a proposed slot variant's gates are given in this deployment (API.md
- * §5.52, the internal plan's B3): Cloudflare's Browser Run through the
+ * §5.52): Cloudflare's Browser Run through the
  * `BROWSER` binding and `@cloudflare/puppeteer`, the `SCREENSHOTS` bucket
  * under `slots/<project>/`, and axe-core's own source to inject into each
  * page. Each is optional: the gates warn where one is missing.

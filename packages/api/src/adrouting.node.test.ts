@@ -1,5 +1,5 @@
-// Ad-to-page routing through the API (API.md §5.66, the internal plan
-// plan's F5): each platform's tracking suffix, exactly; the match report of
+// Ad-to-page routing through the API (API.md §5.66): each platform's tracking
+// suffix, exactly; the match report of
 // an ad group's headlines, keywords and search terms against its landing
 // page, read from the page's HTML (fetched only from the project's own
 // hosts, as Googlebot, its ad parameters left off) and from a slot
@@ -97,7 +97,7 @@ describe("the tracking suffix", () => {
 			["openai", "all", "plv_ad={ad_id}&plv_c={campaign_id}"],
 		]);
 		expect(all.body.instruction).toContain("never set it yourself");
-		expect((all.body.unverified as string[])[0]).toContain("§8 q25");
+		expect((all.body.unverified as string[])[0]).toContain("Unverified: whether Google keeps");
 		const meta = await p.call("GET", "/v0/ad_accounts/tracking_suffix?platform=meta");
 		expect((meta.body.suffixes as Json[]).map((one) => one.platform)).toEqual(["meta"]);
 		expect((await p.call("GET", "/v0/ad_accounts/tracking_suffix?platform=bing")).status).toBe(400);

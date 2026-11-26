@@ -234,7 +234,7 @@ export interface Answering {
 	experimentBandit?: ReadonlyArray<{
 		from: number | null;
 		weights: Record<string, number>;
-		/** An optimizer's arm graduated with the version (E2). */
+		/** An optimizer's arm graduated with the version. */
 		graduated?: readonly string[];
 	}>;
 	/**

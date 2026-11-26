@@ -1,5 +1,5 @@
 /**
- * The props editor (API.md §5.67, the internal plan's B7): what its
+ * The props editor (API.md §5.67): what its
  * routes take and answer, for the routes themselves (the requests) and the
  * OpenAPI document (both), and the MCP server's `slots` views of the queue.
  */

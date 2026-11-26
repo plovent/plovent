@@ -1,6 +1,6 @@
 /**
- * A brand pack: `plovent/brand.json` in a site's repository (API.md §5.53,
- * the internal plan's B4). The repository is its source: the
+ * A brand pack: `plovent/brand.json` in a site's repository (API.md §5.53).
+ * The repository is its source: the
  * `capturing-brand` skill writes it, a pull request reviews it, `plovent
  * brand push` uploads it (`PUT /v0/brand`), and the deployment keeps it,
  * versioned by its content hash, for the agent that drafts a slot's variants
@@ -30,7 +30,7 @@
  *
  * - `tokens` is a DTCG 2025.10 document (`dtcg.ts`): colour, typography,
  *   spacing and radius as the site's stylesheet has them (`extract.ts`).
- * - `components` names the slots the brand covers, by key (B1's catalogue).
+ * - `components` names the slots the brand covers, by key (the slot catalogue's, API.md §5.52).
  * - `voice.samples` holds real copy, 5 to 10 a kind: a slot's key, or a role
  *   such as `headline`, `cta` or `body`. Fewer or more is a warning.
  * - `banned` phrases fail a variant; `claims.phrases`, beside the defaults
@@ -52,7 +52,7 @@ export const BRAND_FORMAT = 1;
 /** A pack at most, as canonical JSON. */
 export const BRAND_BYTES = 262_144;
 
-/** A slot's key or a copy kind: letters, digits, `_`, `.` and `-`, up to 100 (B1's slot keys). */
+/** A slot's key or a copy kind: letters, digits, `_`, `.` and `-`, up to 100 (as the slot catalogue's keys). */
 export const BRAND_KEY = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/u;
 
 /** The samples a kind should have: fewer or more is a warning, never a refusal. */

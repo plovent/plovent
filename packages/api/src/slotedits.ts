@@ -1,5 +1,5 @@
 /**
- * The props editor (API.md §5.67, the internal plan's B7): a person
+ * The props editor (API.md §5.67): a person
  * with no repository access changes a slot's props by hand, sees the change
  * on the site's own page, and asks for it to launch; what its props cannot
  * say is asked of the developer's agent. A form, not a canvas: only
@@ -32,7 +32,7 @@
  * - **Launching** is asked of a person, always (`submitSlotDraft`): a change
  *   request to launch the draft, made whoever submits, full access too
  *   (`escalate`'s `anyone`), carrying the variants' props, checks,
- *   screenshots and preview links (B6). Approving it launches the draft as
+ *   screenshots and preview links (§5.45). Approving it launches the draft as
  *   the approver, held to every check a launch is.
  * - **Ask the agent**: a request kept in the project's queue
  *   (`slotrequests.ts`) until an agent session claims it; the developer's
@@ -521,7 +521,7 @@ function refusedError(answer: SlotRequestsAnswer): asserts answer is SlotRequest
 	if (!answer || Array.isArray(answer)) throw notFound("there is no such request");
 }
 
-/** The most a request's props take, as JSON: a variant's own cap (B1). */
+/** The most a request's props take, as JSON: a variant's own cap (§5.52). */
 const PROPS_BYTES = 8 * 1024;
 
 /** `POST /v0/slots/requests`: a person's request of the developer's agent, kept until one claims it. */

@@ -1,6 +1,6 @@
 /**
- * Forms, from the site's own address (API.md §5.65, the internal plan's
- * F3): a page's plain HTML form, `<form method="post" action="/_p/f/contact">`,
+ * Forms, from the site's own address (API.md §5.65): a page's plain HTML
+ * form, `<form method="post" action="/_p/f/contact">`,
  * checked here and handed to the deployment, which keeps it in the
  * customer's account and tells the form's destinations.
  *

@@ -495,7 +495,7 @@ export function holdoutJson(holdout: StoredHoldout) {
 const BANDIT_VERSIONS_SHOWN = 24;
 
 /**
- * An optimizer's state (§5.59's optimizer, E2): each arm where it stands, its
+ * An optimizer's state (§5.59's optimizer): each arm where it stands, its
  * last update's chances against the control and of being the best, how
  * long it is protected and how many more losing updates drop it; its room
  * for a new arm, and what to do next.
@@ -1172,7 +1172,7 @@ export async function launchExperiment(a: ExperimentsAsked): Promise<Response> {
 		const read = await a.store.experiments({ op: "get", id });
 		const estimate = read ? await estimateSaid(a, read) : { error: noExperiment(a.id).body };
 		const kept = "sample_size_per_variant" in estimate ? runningTimeOf(estimate as never) : null;
-		// A bandit's triage priors, where D2 ranked its variants as they are now (§5.59).
+		// A bandit's triage priors, where triage (§5.57) ranked its variants as they are now (§5.59).
 		const rule = read?.experiment.bandit
 			? ruleOf(read.experiment, read.flag ?? undefined)
 			: undefined;
@@ -1229,7 +1229,7 @@ export const resumeExperiment = async (a: ExperimentsAsked) => {
 
 /**
  * A slot variant proposed into a running or paused optimizer (§5.59's
- * optimizer, E2), kept as a candidate: in its rule at no one's share in
+ * optimizer), kept as a candidate: in its rule at no one's share in
  * every version, so its gates can render it, until `add_arm`. Written
  * through the lifecycle's own path, the agent policy and its record as any
  * action's, with the version its proposer read.
@@ -1249,11 +1249,11 @@ export async function proposeCandidate(
 }
 
 /**
- * `POST …/add_arm` (§5.59's optimizer, E2): a candidate enters a running
+ * `POST …/add_arm` (§5.59's optimizer): a candidate enters a running
  * optimizer's split. Its checks judged as a ship judges a variant served
  * more (failed, by no one; unchecked, pending, stale or unrendered, not by
  * a limited credential), then the agent policy, which asks a person where
- * `generated_variants_need_approval` holds; its triage prior (D2) taken as
+ * `generated_variants_need_approval` holds; its triage prior (§5.57) taken as
  * it enters, summed with its neutral 20.
  */
 export async function addExperimentArm(a: ExperimentsAsked): Promise<Response> {

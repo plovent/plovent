@@ -13,7 +13,7 @@
  * - **record**: a new version written to its rule as the system's change
  *   (`bandit_version`), or, where none moves, what it came to and when the
  *   next is due (`bandit_step`), nothing in the record.
- * - **contextual**: a contextual policy's training (`contextual.ts`, E3),
+ * - **contextual**: a contextual policy's training (`contextual.ts`),
  *   from the cells the same answer carries: the gate, its fit and its
  *   estimates kept, and a version where one is due (`contextual_step`).
  */
@@ -76,7 +76,7 @@ export function readingsOf(answer: unknown, keys: readonly string[]): OptimizerR
 		const arm = Array.isArray(arms) ? arms.find((one) => one.key === key) : undefined;
 		const number = (value: unknown) =>
 			typeof value === "number" && Number.isFinite(value) ? value : null;
-		// Its lifetime against the control, an optimizer's (E2): over the versions both had someone in.
+		// Its lifetime against the control, an optimizer's: over the versions both had someone in.
 		const vs = arm?.vs_control as Record<string, unknown> | null | undefined;
 		const control = number(vs?.control);
 		const own = number(vs?.arm);
@@ -129,7 +129,7 @@ export function cellsOf(answer: unknown): PolicyCell[] {
 	);
 }
 
-/** A contextual policy's training over its plan and its answer (E3): none for a plain bandit. */
+/** A contextual policy's training over its plan and its answer: none for a plain bandit. */
 export function trainFrom(
 	plan: BanditPlan,
 	answer: unknown,
@@ -146,7 +146,7 @@ export function trainFrom(
 	});
 }
 
-/** The decision of an update over its plan and its answer: an optimizer's its own (E2). */
+/** The decision of an update over its plan and its answer: an optimizer's its own. */
 export function decideFrom(
 	plan: BanditPlan,
 	answer: unknown,

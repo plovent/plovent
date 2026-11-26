@@ -1,5 +1,5 @@
 /**
- * The build's code references (API.md §5.54, the internal plan's B8):
+ * The build's code references (API.md §5.54):
  * every flag key the site's own source reads where it reads one, with its
  * file and line, as `plovent/code-references.json`, uploaded with each
  * production build (`POST /v0/code_references`). The deployment keeps the

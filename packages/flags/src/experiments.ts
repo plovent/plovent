@@ -1538,7 +1538,7 @@ export type Lifecycle =
 			/** Plovent's estimate as it launches, kept over its calculator state (API.md §5.39). */
 			running_time_calculation?: Json;
 			/**
-			 * A bandit's triage priors as it launches (§5.59; D2's `triagePriors`), by
+			 * A bandit's triage priors as it launches (§5.59; triage's `triagePriors`), by
 			 * variant: each test variant's without a prior of its own takes its own.
 			 */
 			triage_priors?: Record<string, { lift: number; n: number }>;
@@ -1577,7 +1577,7 @@ export type Lifecycle =
 			p_best?: number[];
 			step: BanditStep;
 			next_at: number | null;
-			/** An optimizer's (E2): the arms its drop rule retires, each cut as the guardrails cut. */
+			/** An optimizer's: the arms its drop rule retires, each cut as the guardrails cut. */
 			drops?: Array<{ key: string; reason: string }>;
 			/** An optimizer's: the arm whose confirmatory read starts with this version. */
 			graduate?: string;
@@ -1593,7 +1593,7 @@ export type Lifecycle =
 	| { action: "optimizer_candidate"; variant_key: string; value: FlagValue }
 	/**
 	 * Plovent's: a candidate enters an optimizer's split, a version written
-	 * with its entry share; its triage prior, where D2 gave one.
+	 * with its entry share; its triage prior, where triage gave one.
 	 */
 	| { action: "add_arm"; variant_key: string; prior?: ArmPrior };
 
@@ -1943,7 +1943,7 @@ export function planLifecycle(
 				...bandit,
 				versions: [...bandit.versions, version],
 				optimizer: added.optimizer,
-				// Triage's prior (D2), where it gave one: summed with the new arm's neutral 20.
+				// Triage's prior (API.md §5.57), where it gave one: summed with the new arm's neutral 20.
 				priors: change.prior
 					? [
 							...bandit.priors.filter((one) => one.key !== change.variant_key),
@@ -1998,7 +1998,7 @@ export function banditSchedules(
 				from: one.from,
 				weights: keys.map((_, i) => one.weights[i] ?? 0),
 			})),
-			// Its contextual policy's kept versions, which score whom it may (E3).
+			// Its contextual policy's kept versions, which score whom it may.
 			...(bandit.contextual
 				? {
 						contextual: {

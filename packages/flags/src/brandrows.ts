@@ -1,6 +1,6 @@
 /**
- * The brand packs a project keeps (API.md §5.53, the internal plan's
- * B4), in its flags object beside the slot catalogue whose variants they
+ * The brand packs a project keeps (API.md §5.53), in its flags object beside
+ * the slot catalogue whose variants they
  * hold to the brand: the current one, and the last `BRANDS_KEPT` by hash,
  * so a variant written under an older pack (its value's `brand`) still
  * finds it. A pack is checked and hashed by the API (`@plovent/schema/brand`)

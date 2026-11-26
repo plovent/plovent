@@ -1,7 +1,7 @@
 /**
  * `$request.*`: what a flag's rules may read of the request a page's flags
- * are asked for, rather than of the person (FLAGS.md §3, the internal plan
- * plan's A2). Each is the request's alone: worked out for that request, read
+ * are asked for, rather than of the person (FLAGS.md §3). Each is the
+ * request's alone: worked out for that request, read
  * by the rules evaluating it, and never kept, on the person or anywhere
  * else. A rule names one as a person property, `$request.utm_campaign`, and
  * evaluation reads it from the request's own map, never from the stored
@@ -110,7 +110,7 @@ const UTM_TAGS = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_c
 
 /**
  * The ad's own ids a landing page's URL carries in Plovent's tracking
- * suffix (the internal plan's F5, `ad_tracking_suffix`), each
+ * suffix (API.md §5.66, `ad_tracking_suffix`), each
  * `$request.<name>` from its `plv_` query parameter: Google Search's
  * `plv_ag={adgroupid}&plv_c={campaignid}`, Performance Max's
  * `plv_asg={assetgroupid}&plv_c={campaignid}`, Meta's

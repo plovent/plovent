@@ -1,5 +1,5 @@
 /**
- * `@plovent/vite/tables`: pages from a table (the internal plan's F1),
+ * `@plovent/vite/tables`: pages from a table (API.md §5.68),
  * held to what makes each worth a page. A route that makes a page a row (a
  * comparison per competitor, a page per city) is what Google's spam
  * policies call scaled content where its pages are "generated … without

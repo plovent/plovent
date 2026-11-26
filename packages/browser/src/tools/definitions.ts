@@ -1,6 +1,6 @@
 /**
- * A site's tools for AI agents, defined once (the internal plan's
- * G4): what the site's own Worker serves over MCP at `/_p/mcp`
+ * A site's tools for AI agents, defined once (API.md §5.69): what the site's
+ * own Worker serves over MCP at `/_p/mcp`
  * (`@plovent/worker`'s `siteTools`) and what a page registers with the
  * browser's WebMCP (`document.modelContext`, `./index.ts`). The two surfaces
  * offer the same tools, by the same names, taking the same arguments and

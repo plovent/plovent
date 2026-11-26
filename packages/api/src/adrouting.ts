@@ -1,5 +1,5 @@
 /**
- * Ad-to-page routing (API.md §5.66, the internal plan's F5): the
+ * Ad-to-page routing (API.md §5.66): the
  * tracking suffix each platform's ads carry, the match report of an ad
  * group's words against its landing page, and what a router's results read
  * of the ads that bought its visits.
@@ -83,9 +83,9 @@ const DAY_MS = 86_400_000;
 export const SUFFIX_INSTRUCTION =
 	"Setting a tracking suffix is a person's: give them the text and where it goes, and never set it yourself. Plovent reads it as `$request.*` on the landing request, and the match report and `ad_performance` attribute visits by it.";
 
-/** Whether Google keeps the suffix on a page AI Max's final URL expansion picked: unverified (§8 q25). */
+/** Whether Google keeps the suffix on a page AI Max's final URL expansion picked: unverified. */
 export const SUFFIX_UNVERIFIED =
-	"Unverified: whether Google keeps the Final URL suffix on a page AI Max's final URL expansion picked (the plan's §8 q25, a live test on one campaign). Where it is kept, such a visit is counted as `url_expanded`; where it is not, the visit carries no `plv_*` and is not seen as the ad group's at all.";
+	"Unverified: whether Google keeps the Final URL suffix on a page AI Max's final URL expansion picked (a live test on one campaign would say). Where it is kept, such a visit is counted as `url_expanded`; where it is not, the visit carries no `plv_*` and is not seen as the ad group's at all.";
 
 export const TRACKING_SUFFIXES = [
 	{

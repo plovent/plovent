@@ -1,5 +1,5 @@
 /**
- * The props editor at the site's edge (the internal plan's B7, API.md
+ * The props editor at the site's edge (API.md
  * §5.67): a page opened inside the Plovent app's frame by a signed-in
  * person's session (a `pe1.` token, checked by `local.ts`' `editSessionOf`
  * with the project's preview key, as a preview link's is).

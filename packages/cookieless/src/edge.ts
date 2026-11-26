@@ -1,6 +1,6 @@
 /**
  * A cookieless visitor's first page decided at the site's edge (API.md
- * §5.46, the internal plan's A1): the site's own Worker
+ * §5.46): the site's own Worker
  * (`@plovent/worker`), given its project's salts of the days in its local
  * flags feed, works out the id `/flags` would evaluate the visitor's browser with
  * that day, by `/flags`' own code (`cookielessDistinctId`), so an

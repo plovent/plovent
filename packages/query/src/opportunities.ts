@@ -1,6 +1,6 @@
 /**
  * What an opportunity's evidence reads of the events, page by page (API.md
- * §5.56, the internal plan's D1), in two plans:
+ * §5.56), in two plans:
  *
  * - **Friction** (`pageFrictionQuery`): each page's rage clicks
  *   (`$rageclick`) and dead clicks (`$dead_click`) by the element clicked,

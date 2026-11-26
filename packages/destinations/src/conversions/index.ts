@@ -1,5 +1,5 @@
 /**
- * Conversions to ad platforms, the internal plan's F7 (API.md §5.63):
+ * Conversions to ad platforms (API.md §5.63):
  * native destinations on the destinations queue, one per platform (Meta's
  * Conversions API, Google's Data Manager API, OpenAI's and Microsoft
  * Advertising's Conversions APIs), each with the customer's own

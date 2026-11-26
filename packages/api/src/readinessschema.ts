@@ -1,5 +1,5 @@
 /**
- * A site's readiness for agents (the internal plan's G3): what
+ * A site's readiness for agents (API.md §5.49): what
  * `POST /v0/agent_readiness` takes and answers, for the OpenAPI document. A
  * request is read with these by `agentreadiness.ts`.
  */
@@ -102,7 +102,7 @@ export function readinessDocs(h: DocHelpers): Record<Extract<OperationId, "agent
 	return {
 		agentReadiness: {
 			summary:
-				"A site's readiness for agents (the internal plan's G3): Cloudflare's published Agent Readiness checks that a site's own pages answer (robots.txt, its sitemap, Link headers, Markdown by `Accept`, Content Signals, AI bots' robots rules), Plovent's `.md` pages, and `llms.txt` where asked; each failure with what to change in the site's repository. Fetched by the deployment, only on the project's own hosts, as an experiment's SEO check fetches. Needs `query:read`",
+				"A site's readiness for agents (§5.49): Cloudflare's published Agent Readiness checks that a site's own pages answer (robots.txt, its sitemap, Link headers, Markdown by `Accept`, Content Signals, AI bots' robots rules), Plovent's `.md` pages, and `llms.txt` where asked; each failure with what to change in the site's repository. Fetched by the deployment, only on the project's own hosts, as an experiment's SEO check fetches. Needs `query:read`",
 			requestBody: { required: false, ...body("AgentReadinessRequest") },
 			responses: {
 				"200": answer("What was found", "AgentReadiness"),

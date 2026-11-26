@@ -1,5 +1,5 @@
 /**
- * Markdown versions of a site's pages (the internal plan's G1): the
+ * Markdown versions of a site's pages (API.md §5.49): the
  * page's own HTML, as the site rendered it, turned into Markdown here, in
  * the site's Worker, for an agent that asks for it. **Derived only**: there
  * is no agent-only copy, nothing an agent reads that a person's page does

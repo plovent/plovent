@@ -13,7 +13,7 @@ The first release.
 - **Generative Slots:** `defineSlot` (`@plovent/astro/slots`), `Astro.locals.plovent.slot()`,
   which gives a slot experiment's variant's props where they fit the deployed slot, and
   `<Exposure slot>`, reporting `$slot` and `$slot_spec_hash`; the build's catalogue is the Vite
-  plugin's. A slot's image props and `slotImage()` (B5) are `@plovent/vite/slots`' own, re-exported.
+  plugin's. A slot's image props and `slotImage()` are `@plovent/vite/slots`' own, re-exported.
 - **Slots on static pages:** `<Slot of={slot} props={…}>{(props) => …}</Slot>` renders a slot
   in its `<plovent-slot>` with its exposure, and, as the build prerenders a page, each live
   variant beside it (an island's serialised props with it) for the build to keep as fragments;

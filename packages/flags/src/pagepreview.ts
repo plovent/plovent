@@ -1,5 +1,5 @@
 /**
- * A landing page's preview link (the internal plan's F1, API.md
+ * A landing page's preview link (API.md
  * §5.68): the site's own landing route, showing a version of a page entry no
  * visitor is shown yet, to whoever opens it — an approver with no account
  * anywhere, the app's page editor in its frame.

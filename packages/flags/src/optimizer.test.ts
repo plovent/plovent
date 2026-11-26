@@ -1,5 +1,5 @@
 /**
- * An optimizer's rules (API.md §5.59's optimizer; `optimizer.ts`, E2): its
+ * An optimizer's rules (API.md §5.59's optimizer; `optimizer.ts`): its
  * settings, its room and candidates, how an arm enters (its share, the
  * others', its prior), the drop rule and its protection, graduation, and
  * that an arm is read against the control over its own lifetime alone.

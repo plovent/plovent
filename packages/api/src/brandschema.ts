@@ -1,5 +1,5 @@
 /**
- * The brand pack (API.md §5.53, the internal plan's B4): what
+ * The brand pack (API.md §5.53): what
  * `PUT /v0/brand` takes and `GET /v0/brand` answers, for the OpenAPI
  * document. A pack is checked by `@plovent/schema/brand`'s `checkBrand`,
  * strictly; this describes it.

@@ -1,6 +1,6 @@
 /*
- * A site's tools for AI agents in the page, by WebMCP (the internal plan
- * plan's G4): the tools `./definitions.ts` defines once, which the site's
+ * A site's tools for AI agents in the page, by WebMCP (API.md §5.69): the
+ * tools `./definitions.ts` defines once, which the site's
  * own Worker serves over MCP at `/_p/mcp` too (`@plovent/worker`'s
  * `siteTools`), registered with the browser's `document.modelContext`, so an
  * agent in the browser reads the site and sends its forms as the page's own

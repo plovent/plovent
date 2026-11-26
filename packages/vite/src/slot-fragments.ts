@@ -1,6 +1,6 @@
 /**
- * Prerendered pages' slot fragments (Generative Slots, the internal plan
- * plan's B2). A page a build prerenders is built for no one: each slot on
+ * Prerendered pages' slot fragments (Generative Slots, API.md §5.52). A page
+ * a build prerenders is built for no one: each slot on
  * it renders the code's own props, the control's, in its
  * `<plovent-slot data-slot data-spec>` element, and, while the build
  * prerenders, each live variant of it too, beside them on the same page and
@@ -14,7 +14,7 @@
  * its slot's element, and the page is had from the static assets through
  * it, which `run_worker_first` in the Worker's deploy config asks for.
  *
- * `plovent/slots.js` also holds the catalogue's route map (A1), which the
+ * `plovent/slots.js` also holds the catalogue's route map, which the
  * Worker reads for every page: it is a module of the Worker's own, made by
  * the build as a chunk of the server's bundle (`virtual:plovent/slot-data`)
  * and written whole once the catalogue and the pages are known, so it is
@@ -87,7 +87,7 @@ export interface SlotData {
 	nested?: Record<string, Record<string, string[]>>;
 	/** Each page's slots whose fragments were left out, every arm's, by path. */
 	left?: Record<string, string[]>;
-	/** The slots defined with `lcp`, each with its image's options (B5). */
+	/** The slots defined with `lcp`, each with its image's options. */
 	lcp?: Record<string, { widths?: readonly number[] | undefined; sizes?: string | undefined }>;
 }
 

@@ -1,5 +1,5 @@
 /**
- * An optimizer's results (API.md §5.59's optimizer; internal-plan E2): an
+ * An optimizer's results (API.md §5.59's optimizer): an
  * arm added late read against the control over its own lifetime alone,
  * never against arms that are gone nor the versions before it; that read
  * always valid; a graduated arm's confirmatory read over the versions from

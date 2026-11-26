@@ -1,5 +1,5 @@
 /**
- * Graduating a flag (API.md §5.54, the internal plan's B8): what its
+ * Graduating a flag (API.md §5.54): what its
  * routes take and answer, for the OpenAPI document. A code-reference
  * manifest is checked by `@plovent/flags`' `readManifest`, strictly; this
  * describes it.

@@ -1,5 +1,5 @@
 /**
- * Routers (API.md §5.62, the internal plan's A2): what their routes
+ * Routers (API.md §5.62): what their routes
  * take and answer, for the OpenAPI document. The bodies are the routes' own
  * valibot schemas (`routers.ts`).
  */

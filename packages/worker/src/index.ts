@@ -3071,7 +3071,7 @@ export function withPreloads(response: Response, links: Promise<readonly string[
 const IMMUTABLE = "public, max-age=31536000, immutable";
 
 /**
- * A slot's uploaded image (B5), asked of the site at `/_p/a/<sha256>.<ext>`
+ * A slot's uploaded image (API.md §5.52), asked of the site at `/_p/a/<sha256>.<ext>`
  * (`SLOT_ASSET_PATH`): from the location's cache, else from the deployment
  * (`GET /v0/slots/assets/<id>?token=`, which needs no secret: the name is its
  * bytes' SHA-256), through the service binding where the Worker has one,
@@ -3839,7 +3839,7 @@ export async function handle(
 	given: WorkerOptions,
 ): Promise<Response> {
 	const started = Date.now();
-	// A slot's uploaded image (B5): the site's own, from the deployment once a location.
+	// A slot's uploaded image: the site's own, from the deployment once a location.
 	const image = await slotAsset(request, given).catch(() => undefined);
 	if (image) return image;
 	// The props editor's script (§5.67): to an editor's session alone.
@@ -3879,7 +3879,7 @@ export async function handle(
 	// site makes Markdown (`markdown: false`). Never a page view, a page served or a visitor to count.
 	const marked = request.headers.get(MARKDOWN_PATH_HEADER) === "path";
 	const agentRead = asMarkdown !== undefined || marked;
-	// A preview link's, or its cookie's (A5): its way out answered at once, else checked here, the
+	// A preview link's, or its cookie's: its way out answered at once, else checked here, the
 	// variant then shown whatever the visitor's own, and the page never the variant cache's.
 	let previewing: PreviewAsked | undefined;
 	let preview: Previewed | undefined;
@@ -4064,7 +4064,7 @@ export async function handle(
 		}));
 		writes = true;
 	}
-	// The build's slots (B2, and A1's route map): the slot experiments the page's route cannot
+	// The build's slots (and the catalogue's route map): the slot experiments the page's route cannot
 	// show left out of its view and vector, and a prerendered page shown its slots' variants.
 	const manifest = options.slots ?? undefined;
 	const path = new URL(request.url).pathname;
@@ -4185,7 +4185,7 @@ export async function handle(
 				writes ? bootstrapOptionsOf(options)?.cache : "keep",
 			);
 		}
-		// A slot defined with `lcp` (B5): the image of the variant its view shows asked for as soon
+		// A slot defined with `lcp`: the image of the variant its view shows asked for as soon
 		// as the head is read. Of the view alone, as the page's cache key is, so a kept page too; the
 		// view holds no slot experiment the route cannot show (`offRouteFlags`).
 		const lcp = manifest?.lcp;

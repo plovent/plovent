@@ -1,5 +1,5 @@
 /**
- * Routers (API.md §5.62, the internal plan's A2): the ad ids a
+ * Routers (API.md §5.62): the ad ids a
  * landing page's suffix gives (`$request.ad_group` and its kin); routes
  * checked and made into a flag's rules; evaluation, a route deciding before
  * any experiment, its holdout the same for a visitor in every route, bots

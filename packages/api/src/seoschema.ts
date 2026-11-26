@@ -1,6 +1,6 @@
 /**
- * An experiment's check for search engines (API.md §5.39, the internal plan
- * plan's A7): what `POST /v0/experiments/{id}/seo_check` and
+ * An experiment's check for search engines (API.md §5.39): what
+ * `POST /v0/experiments/{id}/seo_check` and
  * `POST /v0/experiments/seo_check` take and answer, for the OpenAPI
  * document. A request is read with these by `seocheck.ts`.
  */

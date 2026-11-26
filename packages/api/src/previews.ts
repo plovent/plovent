@@ -1,6 +1,6 @@
 /**
  * `POST /v0/flags/{key}/preview`: a preview link for one of a flag's
- * variants (the internal plan's A5, API.md §5.46), so whoever opens it
+ * variants (API.md §5.46), so whoever opens it
  * sees the variant on the site's own pages, a draft experiment's too, with
  * no account anywhere: an approver before launch. The link is the page the
  * caller names with `__plovent_preview=<token>` in its query; the site's

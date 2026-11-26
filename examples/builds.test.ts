@@ -403,7 +403,7 @@ describe("examples/astro", () => {
 
 /**
  * A prerendered page's slots served through the Worker (Generative Slots,
- * B2): each example built twice against a stand-in deployment, first to
+ * API.md §5.52): each example built twice against a stand-in deployment, first to
  * have its catalogue's schema hash, then with a slot experiment live, whose
  * variants the build renders into the prerendered page's fragments and the
  * Worker swaps in for a visitor shown one, writing its value into the

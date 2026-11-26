@@ -1,5 +1,5 @@
 /**
- * A slot within another on a prerendered page (B2), from React's prerender
+ * A slot within another on a prerendered page (API.md §5.52), from React's prerender
  * through the build's fragments and the Worker's choice of swaps to the
  * browser's hydration: where the outer slot is swapped, its fragment holds
  * the inner one as the code's own props, so the Worker swaps the inner one

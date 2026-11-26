@@ -1,4 +1,4 @@
-// The props editor (API.md §5.67, the internal plan's B7), through the
+// The props editor (API.md §5.67), through the
 // API: an editor's session minted only for a person signed in, bound to them,
 // to the app's origin and to the slot's variant, and short; the slot's props
 // as a form; a person's edit saved as the slot's draft through a proposal's

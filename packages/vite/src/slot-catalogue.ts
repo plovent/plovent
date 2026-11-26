@@ -1,6 +1,6 @@
 /**
- * The build's slot catalogue (Generative Slots, the internal plan's
- * B1): every `defineSlot` of the site's own modules, with its JSON Schema,
+ * The build's slot catalogue (Generative Slots, API.md §5.52): every
+ * `defineSlot` of the site's own modules, with its JSON Schema,
  * the schema's hash, its locked props, whether it migrates older variants,
  * where it is written, and the routes that render it, as `plovent/slots.json`
  * in the server's build output. The deployment checks slot variants against
@@ -45,7 +45,7 @@ export interface CatalogueSlot {
 	schema_hash: string;
 	locked: string[];
 	migrate: boolean;
-	/** Its image's options, where it holds the page's largest paint (`lcp`, B5). */
+	/** Its image's options, where it holds the page's largest paint (`lcp`). */
 	lcp?: { widths?: readonly number[] | undefined; sizes?: string | undefined };
 	/** The module, from the Vite root, with `/`. */
 	file: string;

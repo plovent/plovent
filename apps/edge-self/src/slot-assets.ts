@@ -1,5 +1,5 @@
 /**
- * A slot variant's images (API.md §5.52, B5), kept in the deployment's R2
+ * A slot variant's images (API.md §5.52), kept in the deployment's R2
  * bucket under `assets/<project>/<sha256>.<ext>`: its bytes with their
  * content type, and what the API reads of it (`AssetRecord`: its size, alt
  * text and provenance) as the object's custom metadata, one JSON field, so

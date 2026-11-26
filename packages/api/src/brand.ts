@@ -1,5 +1,5 @@
 /**
- * The project's brand pack (API.md §5.53, the internal plan's B4):
+ * The project's brand pack (API.md §5.53):
  * `plovent/brand.json` from the site's repository, uploaded by `plovent brand
  * push` (`PUT /v0/brand`), kept by the project's flags object versioned by
  * its content hash, and read by the agent that drafts a slot's variants
@@ -135,8 +135,8 @@ export async function putBrand(
 const prepared = new Map<string, PreparedBrand | null>();
 
 /**
- * A slot variant's props linted against the project's current pack (B3's
- * gate 2, `slotgates.ts`'s `SlotLint`): the findings, and the hash of the
+ * A slot variant's props linted against the project's current pack (a
+ * proposal's gate 2, `slotgates.ts`'s `SlotLint`): the findings, and the hash of the
  * pack they were read against, null where the project has none (colours
  * then only warned, nothing banned, links held to the project's hosts).
  */

@@ -1,4 +1,4 @@
-// The brand pack (API.md §5.53, the internal plan's B4) through the
+// The brand pack (API.md §5.53) through the
 // API: uploaded, checked strictly, kept by its content hash and read back,
 // the same pack again changing nothing, an older one made current again, and
 // the scopes that keep the agent from loosening what its variants are held to.

@@ -1,5 +1,5 @@
 /**
- * The global holdout (API.md §5.55, internal-plan C2): its cohorts drawn by
+ * The global holdout (API.md §5.55): its cohorts drawn by
  * MD5 bucket, equal, deterministic and apart from every split; its rounds,
  * rotated by the clock and by a change; what evaluation shows held people,
  * first among an experiment rule's outcomes and nowhere else, the same in a

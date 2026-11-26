@@ -1,5 +1,5 @@
 /**
- * Findings (API.md §5.58, the internal plan's D3): what its routes
+ * Findings (API.md §5.58): what its routes
  * take and answer, for the OpenAPI document. The bodies are the routes'
  * own valibot schemas (`findings.ts`).
  */

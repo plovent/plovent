@@ -1,6 +1,6 @@
 /**
- * An opportunity's rank, computed (API.md §5.56, the internal plan's
- * D1): what an idea in an area of a page (the page, a step, an element) is
+ * An opportunity's rank, computed (API.md §5.56): what an idea in an area of
+ * a page (the page, a step, an element) is
  * worth a day if it is tried, from factors each answer shows.
  *
  *     score = eligible a day × baseline rate × value per conversion

@@ -21,7 +21,7 @@
  * page asks, so a page that reads no flag waits for nothing; none on a
  * prerendered page, whose flags give no variant.
  *
- * Generative Slots (B2): `handle` is given the build's slot data, so a
+ * Generative Slots (API.md §5.52): `handle` is given the build's slot data, so a
  * page's view and variant vector hold only the slot experiments its route
  * can show. A prerendered page is built with each slot's live variants
  * rendered beside it (`<Slot>`), which the build takes out as fragments;

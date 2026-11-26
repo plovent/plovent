@@ -36,7 +36,7 @@
  * middleware passes the nonce on as `next({ context: { nonce } })`, and the
  * script runs under it; a policy already on the response names its own.
  *
- * Generative Slots (B2): the build's slot data (`slotData()` of
+ * Generative Slots (API.md §5.52): the build's slot data (`slotData()` of
  * `virtual:plovent/server`) gives `handle` the catalogue's route map, so a
  * page's view and variant vector hold only the slot experiments its route
  * can show, and the fragments of the prerendered pages' slot variants: a

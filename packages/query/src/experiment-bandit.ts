@@ -1,5 +1,5 @@
 /**
- * A bandit's results read honestly (API.md §5.59; internal-plan E1): its
+ * A bandit's results read honestly (API.md §5.59): its
  * split moves with each weights version, and where the base rate moves
  * too (a weekend, a campaign), a variant's pooled mean is a mixture of the
  * times it was given more people in, so pooled means are biased, and
@@ -306,7 +306,7 @@ export function armEstimates(
 	metric: MetricKind,
 	rows: readonly EpochRow[],
 	keys: readonly string[],
-	/** The control, where each arm is read against it over its own lifetime too (an optimizer's, E2). */
+	/** The control, where each arm is read against it over its own lifetime too (an optimizer's). */
 	control?: string,
 ): ArmEstimate[] {
 	const controlRows = control === undefined ? [] : rows.filter((row) => row.key === control);
@@ -346,7 +346,7 @@ export function armEstimates(
 }
 
 /**
- * A graduated arm's confirmatory read (E2): the versions from the one it
+ * A graduated arm's confirmatory read: the versions from the one it
  * graduated with, people split after it was chosen, against the control,
  * by the always-valid sequential test at 5% whatever the experiment's
  * settings, so it may be read at every update. `above` or `below` the
@@ -469,7 +469,7 @@ export interface ArmEstimate {
 	pooled: number | null;
 	/**
 	 * Against the control over the versions both had someone in, where asked
-	 * (an optimizer's update reads it, E2): both means and the variance of
+	 * (an optimizer's update reads it): both means and the variance of
 	 * their difference; null for an arm sharing none.
 	 */
 	vs_control?: {
@@ -486,7 +486,7 @@ export interface ArmEstimate {
 		interval?: [number, number] | null;
 		status?: Confirmation["status"];
 	} | null;
-	/** A graduated arm's confirmatory read (E2). */
+	/** A graduated arm's confirmatory read. */
 	confirmation?: Confirmation | null;
 }
 
@@ -510,7 +510,7 @@ export interface BanditReading {
 	/** The versions anyone was exposed in. */
 	epochs: number;
 	arms: ArmEstimate[];
-	/** Its test arms together against its fixed control, or where total value is read instead (E2). */
+	/** Its test arms together against its fixed control, or where total value is read instead. */
 	total?: TotalValue | null;
 }
 
@@ -537,7 +537,7 @@ export function banditAnswer(
 	cookieless?: CookielessReading,
 	matched: readonly string[] = [],
 	/**
-	 * An optimizer's (E2): the version each graduated arm's confirmatory read
+	 * An optimizer's: the version each graduated arm's confirmatory read
 	 * starts with, by key; and whether the project runs a global holdout, whose
 	 * lift is total value then.
 	 */

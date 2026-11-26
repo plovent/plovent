@@ -1,5 +1,5 @@
 /**
- * The project's global holdout (API.md §5.55, internal-plan C2): a share of
+ * The project's global holdout (API.md §5.55): a share of
  * its people held from every experiment and every ship of a round, and an
  * equal measurement cohort beside them, so what the round shipped is read
  * whole, as cumulative lift, against people who were shown none of it.

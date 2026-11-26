@@ -1,6 +1,6 @@
 /**
  * A change request's page in the app's router, against a stand-in of the
- * API (API.md §5.45, B6): its evidence shown part by part — the diff field
+ * API (API.md §5.45): its evidence shown part by part — the diff field
  * by field, the checks and whose they are, the preview links, a screenshot,
  * its comments — and nothing missing where it carries none; approve and deny
  * offered where the API says the person may decide it, with the note sent,

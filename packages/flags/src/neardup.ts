@@ -1,5 +1,5 @@
 /**
- * Near-duplicate pages (the internal plan's F1): how much of one
+ * Near-duplicate pages (API.md §5.68): how much of one
  * page's text another says too, read as the Jaccard similarity of their
  * word shingles, estimated with MinHash and found with locality-sensitive
  * hashing, so a table of a thousand rows is read in a build without a

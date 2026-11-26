@@ -1,5 +1,5 @@
 /**
- * The project's global holdout (API.md §5.55, internal-plan C2): made,
+ * The project's global holdout (API.md §5.55): made,
  * changed and rotated through `POST /v0/global_holdout`, read through
  * `GET /v0/global_holdout`, its cumulative lift through `GET
  * /v0/global_holdout/lift`, and a size suggested from the project's traffic

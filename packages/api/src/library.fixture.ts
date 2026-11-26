@@ -65,7 +65,7 @@ export interface ProjectOptions {
 	slotGates?: ApiOptions["slotGates"];
 	/** Where a proposed slot variant's render runs, apart from its request (§5.52). */
 	slotRenders?: ApiOptions["slotRenders"];
-	/** Where a slot variant's images are kept (§5.52, B5). */
+	/** Where a slot variant's images are kept (§5.52). */
 	slotAssets?: ApiOptions["slotAssets"];
 	/** The app's origin, which an editor's session lets frame the site's page (§5.67). */
 	editorOrigin?: ApiOptions["editorOrigin"];

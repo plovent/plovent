@@ -1,5 +1,5 @@
 /**
- * Routers (API.md §5.62, the internal plan's A2): an experiment of
+ * Routers (API.md §5.62): an experiment of
  * `type: "router"` whose flag picks a variant for each audience the request
  * names (`$request.*`), measured against a holdout. Pure: the rules a
  * router's flag carries, read back, checked, and simulated.
@@ -42,8 +42,8 @@ export const ROUTER_CONTROL = "control";
 /** A router's holdout unless set: a tenth of whom each route enrols. */
 export const ROUTER_HOLDOUT_DEFAULT = 10;
 /**
- * An ad router's unless set (F5): a fifth, where a route names an ad
- * (`AD_PROPERTIES`), as the plan's ad routing asks. Its per-ad-group results
+ * An ad router's unless set (API.md §5.66): a fifth, where a route names an ad
+ * (`AD_PROPERTIES`). Its per-ad-group results
  * are small, so the holdout is the larger share: 20% gives the holdout a
  * quarter of the routed arm's visitors, against a ninth at 10%, and narrows
  * every lift's interval by a quarter (√(1/0.2 + 1/0.8) against

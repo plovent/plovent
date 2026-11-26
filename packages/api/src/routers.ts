@@ -1,5 +1,5 @@
 /**
- * Routers (API.md §5.62, the internal plan's A2): a variant for each
+ * Routers (API.md §5.62): a variant for each
  * audience a request names (`$request.*`), against a holdout. A router is
  * an experiment of `type: "router"` (`@plovent/flags`' `routers.ts`), so its
  * launch, pause, resume, rollout and end are an experiment's
@@ -18,8 +18,8 @@
  *   a route's marked `directional` where its interval is too wide to tell
  *   the experiment's minimum detectable effect at 80% power. Read over whole
  *   weeks from its launch, each windowed metric's outcomes to its window's
- *   end (C4), and directional while maturing; routes too small to read alone
- *   clustered by campaign (F5, `clusterUnits`); and, where its routes name
+ *   end, and directional while maturing; routes too small to read alone
+ *   clustered by campaign (§5.66, `clusterUnits`); and, where its routes name
  *   ads, each arm's spend and return beside it (`routerAds`).
  */
 
@@ -519,7 +519,7 @@ const WEEK_MS = 7 * 86_400_000;
 /**
  * How far an answer can be read: directional, and why, where its interval is
  * too wide for the minimum detectable effect (`power`), an arm it rests on
- * has under half its sample's window behind it (`maturing`, C4's
+ * has under half its sample's window behind it (`maturing`,
  * `MATURED_SHARE_TO_DECIDE`), or the router has run less than a whole week
  * (`first_week`); and its holdout's visitors, which clustering reads.
  */
@@ -570,7 +570,7 @@ function goalOf(metric: Json): string | null {
  *
  * Read over whole weeks from its launch (`weeks=all` reads to now), so each
  * day of the week counts alike; a windowed metric's outcomes read to each
- * exposure's window's end as an experiment's are (C4), and directional
+ * exposure's window's end as an experiment's are, and directional
  * while maturing. Routes whose holdout has under `MIN_HOLDOUT_VISITORS` are
  * clustered by campaign and read together (`clusters`). Where its routes
  * name ads, each route's arms beside the spend of its ads (`ads`), as

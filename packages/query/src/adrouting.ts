@@ -1,6 +1,6 @@
 /**
- * Ad-to-page routing's reads (the internal plan's F5, API.md §5.66):
- * what the match report reads of F4's ad tables, the router's visits that an
+ * Ad-to-page routing's reads (API.md §5.66):
+ * what the match report reads of the ad tables (§5.64), the router's visits that an
  * ad sent off its pages (`url_expanded`), and a router's arms joined to the
  * spend that bought them.
  *

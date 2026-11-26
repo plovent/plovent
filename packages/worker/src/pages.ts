@@ -1,6 +1,6 @@
 /**
- * A landing page made without a merge, read by the site's own server (the
- * internal plan's F1, API.md §5.68): the site's one landing route asks
+ * A landing page made without a merge, read by the site's own server (API.md
+ * §5.68): the site's one landing route asks
  * for its slug's page, and renders its sections with the site's own
  * components.
  *

@@ -949,7 +949,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			routes: Record<string, string[]>;
 		},
 	) => {
-		// The slots holding a page's largest paint, whose variant's image the Worker preloads (B5).
+		// The slots holding a page's largest paint, whose variant's image the Worker preloads (API.md §5.52).
 		const lcp = Object.fromEntries(
 			made.slots.flatMap((slot) => (slot.lcp ? [[slot.key, slot.lcp]] : [])),
 		);

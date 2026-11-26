@@ -1,6 +1,5 @@
 /**
- * Generative Slots' catalogue and their variants' values (API.md §5.52,
- * the internal plan's B1).
+ * Generative Slots' catalogue and their variants' values (API.md §5.52).
  *
  * A site declares slots in its code (`defineSlot` in `@plovent/vite/react`
  * or `@plovent/astro`): a component whose props a schema types. Its build
@@ -105,9 +104,9 @@ export interface SlotValue {
 	schema: string;
 	props: Json;
 	assets: Array<{ id: string; sha256: string; w: number; h: number }>;
-	/** The brand pack's hash it was written under (B4); null for none. */
+	/** The brand pack's hash it was written under (API.md §5.53); null for none. */
 	brand: string | null;
-	/** Its checks' id (B3); null for none. */
+	/** Its checks' id; null for none. */
 	checks: string | null;
 }
 
@@ -463,7 +462,7 @@ export function slotValueProblems(
 		if (said.size === 0)
 			problems.push(problem(`${attr}.props`, "Not allowed by the slot's schema."));
 	} else {
-		// Its images (B5): each an uploaded one by `id`, with alt text, listed in `assets` at its own size.
+		// Its images: each an uploaded one by `id`, with alt text, listed in `assets` at its own size.
 		problems.push(...slotImageProblems(value, entry.schema, attr));
 	}
 	return problems;

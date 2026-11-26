@@ -1,10 +1,10 @@
 /**
- * An opportunity's evidence, kept (API.md §5.56, the internal plan's
- * D1): each item an evidence pack held, under its content-addressed id
+ * An opportunity's evidence, kept (API.md §5.56): each item an evidence pack
+ * held, under its content-addressed id
  * (`ev:<kind>:<hash>` of its kind, page, window and numbers), as it was
  * computed, so an id a slot variant cites (`propose_variant`'s
- * `evidence_ids`, B3) can be read again later, its facts as of then: the
- * proposal's check of its cites, and the approval's evidence (B6), read them.
+ * `evidence_ids`, API.md §5.52) can be read again later, its facts as of then: the
+ * proposal's check of its cites, and the approval's evidence (API.md §5.45), read them.
  *
  * Kept by the project's flags object, beside the slots' checks that cite
  * them: 90 days since an item was last computed, and at most 20,000 items,

@@ -1,5 +1,5 @@
 /**
- * A bandit simulated (API.md §5.59; internal-plan E1's pitfalls): visitors
+ * A bandit simulated against its known pitfalls (API.md §5.59): visitors
  * arrive hour by hour, each split by the version current when their id was
  * made, converting at a rate that moves with the week; the bandit updates
  * daily as `banditrun.ts` decides (`decideUpdate`), reading only those

@@ -1,6 +1,6 @@
 /**
- * Variant triage before traffic (API.md §5.57, the internal plan's
- * D2): what its routes take and answer, for the OpenAPI document and the
+ * Variant triage before traffic (API.md §5.57): what its routes take and
+ * answer, for the OpenAPI document and the
  * MCP server's `rank_variants` and `slots`.
  */
 
@@ -83,7 +83,7 @@ const Result = v.object({
 		v.nullable(v.number()),
 		"−1 to 1: how much more the panel picked whichever it was shown first",
 	),
-	prior: describe(Prior, "For a bandit's arm (E1), once complete and where the predictor is on"),
+	prior: describe(Prior, "For a bandit's arm (§5.59), once complete and where the predictor is on"),
 });
 
 const Predictor = v.object({

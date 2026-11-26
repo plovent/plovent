@@ -1,4 +1,4 @@
-// Conversions from a server (API.md §5.61, the internal plan's F6),
+// Conversions from a server (API.md §5.61),
 // through the API: a `conversion:write` credential, held by name, and never a
 // public project token, an agent's or a limited `*`; Standard Webhooks
 // signatures checked where sent and required where the project says, the

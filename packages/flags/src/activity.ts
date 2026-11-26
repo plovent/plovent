@@ -111,7 +111,7 @@ export const ACTIVITY_VERBS = [
 	"sharing_disabled",
 	"sharing_updated",
 	"access_token_refreshed",
-	// Plovent's: a preview link made for one of a flag's variants (A5), which changes nothing.
+	// Plovent's: a preview link made for one of a flag's variants (API.md §5.46), which changes nothing.
 	"previewed",
 	// Plovent's: a flag marked graduated once a deploy without it was seen (§5.54), which changes nothing it serves.
 	"graduated",

@@ -1,4 +1,4 @@
-// Preview links (API.md §5.46, the internal plan's A5): `POST
+// Preview links (API.md §5.46): `POST
 // /v0/flags/{key}/preview` makes a link that shows one of a flag's variants,
 // a draft experiment's too, signed with the project's preview key, which the
 // local flags feed carries to the site's own server; each is recorded.

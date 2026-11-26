@@ -1,6 +1,6 @@
 /**
- * The project's global holdout (API.md §5.55, the internal plan's
- * C2): what its routes take and answer, for the OpenAPI document.
+ * The project's global holdout (API.md §5.55): what its routes take and
+ * answer, for the OpenAPI document.
  */
 
 import * as v from "valibot";

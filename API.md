@@ -16500,7 +16500,7 @@ is public, in every page, so it can't vouch for revenue.
   order's `event_id` taken first (COMPATIBILITY.md). `$conversion` itself
   is an event name like any other: one captured in a browser is a browser's,
   held to a browser's consent and deduplicated by its own uuid (§5.63).
-- **Never a person's properties**, the plan's open question decided: a key
+- **Never a person's properties**: a key
   that could set them could rename anyone the site knows, which identify
   already does, from where the person is. So it makes no person and changes
   none: it reads the person its distinct id has, as an AI event does, and
@@ -17231,7 +17231,7 @@ kept for a person to look at and told to no destination. Whether a signed
 agent's submission is a lead, decided: kept and told to destinations,
 marked (`submitted_by: "an agent (signed)"`), and never `form_submitted`, so
 no conversion metric counts it. Whether Turnstile treats signed agents
-differently stays the plan's open question; the agents' path does not ask
+differently is an open question; the agents' path does not ask
 it.
 
 **Declined**: a form declared `sensitive` (health, financial-account or
@@ -17445,7 +17445,7 @@ it narrows every lift's interval by a quarter (√(1/0.2 + 1/0.8) against
 alone. Final URL expansion, on by default with AI Max, can replace the
 routed page; such a visit, where its suffix survives, is `url_expanded`.
 **Unverified**: whether Google keeps the Final URL suffix on an expanded
-page (the plan's §8 q25, a live test on one campaign); where it does not,
+page (a live test on one campaign would say); where it does not,
 the visit carries no `plv_*` and is not seen as the group's at all. Both
 the suffix and the match report say so.
 

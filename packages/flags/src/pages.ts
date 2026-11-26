@@ -1,6 +1,6 @@
 /**
  * Landing pages made by a person with no access to the site's repository
- * (the internal plan's F1, "publish without merge", API.md §5.68): a
+ * ("publish without merge", API.md §5.68): a
  * page entry is a slug and an ordered list of sections, each a slot of the
  * site's own catalogue and its props, kept here with every version of it.
  *
@@ -38,7 +38,7 @@ export const PAGE_SLUG = /^[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?$/u;
 export const PAGES_MOST = 500;
 /** Sections a page holds at most. */
 export const PAGE_SECTIONS_MOST = 40;
-/** A section's props at most, as canonical JSON: a slot variant's own cap (B1). */
+/** A section's props at most, as canonical JSON: a slot variant's own cap (API.md §5.52). */
 export const PAGE_SECTION_BYTES = 8192;
 /** A version's content at most, as canonical JSON. */
 export const PAGE_CONTENT_BYTES = 131_072;

@@ -1,6 +1,6 @@
 /**
- * What Plovent's exposure-forwarding templates share, its own (the internal
- * plan's F8; API.md §5.60): which events are
+ * What Plovent's exposure-forwarding templates share, its own (API.md §5.60):
+ * which events are
  * exposures, and how a visitor is named to the tool.
  *
  * PostHog ships no such templates: its Segment, Amplitude and Mixpanel

@@ -1,5 +1,5 @@
 /**
- * A slot's image props as a site writes them (B5): Zod 4's `.meta()` and
+ * A slot's image props as a site writes them (API.md §5.52): Zod 4's `.meta()` and
  * Valibot's `v.metadata()` carry `SLOT_IMAGE` into the JSON Schema the
  * catalogue holds, the id held to `SLOT_IMAGE_ID` writes the pattern the
  * deployment reads; and a slot defined with `lcp` says so in the catalogue

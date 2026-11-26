@@ -1,6 +1,6 @@
 /**
- * The visits AI assistants sent, and what they did (the internal plan
- * plan's G2): each session begun in the window by channel type and AI
+ * The visits AI assistants sent, and what they did (API.md §5.49): each
+ * session begun in the window by channel type and AI
  * source, converted or not by the goal's event, as Basin SQL takes it, run
  * in DuckDB with exact counts and in DataFusion, its engine, with the same
  * rows; and the rates read from them, each with its Wilson interval.

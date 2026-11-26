@@ -1,6 +1,6 @@
 /**
- * Where a project's forms are kept (API.md §5.65, the internal plan's
- * F3): one Durable Object a project, `FormsDO`, in the customer's own
+ * Where a project's forms are kept (API.md §5.65): one Durable Object a
+ * project, `FormsDO`, in the customer's own
  * account, holding its form definitions, their submissions, the counts
  * that hold each sender and form to its rate, and the addresses verified to
  * be emailed submissions.

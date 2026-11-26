@@ -1,5 +1,5 @@
 /**
- * A slot variant's checks (API.md §5.52, the internal plan's B3): what
+ * A slot variant's checks (API.md §5.52): what
  * the gates a proposed variant passes through found (its schema, the brand
  * pack's lints, its page rendered at two viewports against the control,
  * axe, overflow and layout shift, screenshots, and a vision check where

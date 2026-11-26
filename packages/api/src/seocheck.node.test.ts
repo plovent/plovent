@@ -1,5 +1,5 @@
-// An experiment's check for search engines (API.md §5.39, the internal plan
-// plan's A7): the experiment's own warnings, and its pages fetched from a
+// An experiment's check for search engines (API.md §5.39): the experiment's
+// own warnings, and its pages fetched from a
 // fake site as each variant and as Googlebot, only on the project's own
 // hosts, within each page's time and size. The project's pages and hosts are
 // read from events through DuckDB; nothing here reaches the internet.

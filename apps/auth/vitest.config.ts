@@ -448,7 +448,7 @@ async function approvalsStandIn(request: Request, path: string): Promise<Respons
 		},
 		// What the page was asked with: the stand-in's echo, for the tests.
 		received_project: received.project,
-		// Its evidence and comments (B6): request 9's whole, 10's held from its reader as theirs.
+		// Its evidence and comments: request 9's whole, 10's held from its reader as theirs.
 		...(id === 9 || id === 10
 			? {
 					preview: { available: false, detail: "this call answers no dry run" },

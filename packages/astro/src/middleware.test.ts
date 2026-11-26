@@ -187,7 +187,7 @@ describe("Astro.locals.plovent", () => {
 			await plovent.variant("hero-test"),
 			await plovent.view(),
 			await plovent.snapshot(),
-			// Built with each slot's live variants beside the page, for the build to take out (B2).
+			// Built with each slot's live variants beside the page, for the build to take out (API.md §5.52).
 			prerenderVariants("heading"),
 		]);
 		expect(read).toEqual([

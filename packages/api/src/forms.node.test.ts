@@ -1,4 +1,4 @@
-// Forms (API.md §5.65, the internal plan's F3): a site's Worker hands
+// Forms (API.md §5.65): a site's Worker hands
 // over a submission; the deployment holds it to its form, its rate and its
 // checks, keeps it sealed, apart where it is spam, for its form's days, and
 // tells only the form's own destinations, which the forms API alone makes;

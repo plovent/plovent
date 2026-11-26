@@ -1,6 +1,6 @@
 /**
- * A findings digest's statistics (API.md §5.58, the internal plan's
- * D3): what changed in the last seven days, tested against the same
+ * A findings digest's statistics (API.md §5.58): what changed in the last
+ * seven days, tested against the same
  * weekdays of the weeks before, and each topline change split into how much
  * came from the traffic's mix and how much from rates within it.
  *

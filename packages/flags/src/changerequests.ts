@@ -494,7 +494,7 @@ export function ensureChangeRequests(sql: SqlStorage): void {
 	const columns = sql.exec<{ name: string }>("PRAGMA table_info(change_requests)").toArray();
 	const has = (name: string) => columns.some((column) => column.name === name);
 	if (!has("shown_body")) sql.exec("ALTER TABLE change_requests ADD COLUMN shown_body TEXT");
-	// Evidence and comments (B6, 2026-11-14): a request made before them carries none.
+	// Evidence and comments (2026-11-14): a request made before them carries none.
 	if (!has("evidence")) sql.exec("ALTER TABLE change_requests ADD COLUMN evidence TEXT");
 	if (!has("comments")) {
 		sql.exec("ALTER TABLE change_requests ADD COLUMN comments TEXT NOT NULL DEFAULT '[]'");

@@ -1,6 +1,6 @@
 /**
- * Generative Slots at the edge (the internal plan's B2 and A1's route
- * map): what a site's build tells its Worker of its slots, and what the
+ * Generative Slots at the edge, with the catalogue's route map (API.md
+ * §5.52): what a site's build tells its Worker of its slots, and what the
  * Worker does with it.
  *
  * - **The route map.** The build's catalogue says which slots each route
@@ -80,7 +80,7 @@ export interface SlotManifest {
 	 */
 	readonly left?: Readonly<Record<string, readonly string[]>> | undefined;
 	/**
-	 * The slots defined with `lcp` (B5), by key, each with its image's
+	 * The slots defined with `lcp` (API.md §5.52), by key, each with its image's
 	 * options: the image of the variant a page shows is preloaded in its head.
 	 */
 	readonly lcp?: Readonly<Record<string, SlotImageOptions>> | undefined;

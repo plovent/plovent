@@ -1,6 +1,6 @@
 /**
- * The weekly findings digest as this Worker runs it (API.md §5.58, the
- * internal plan's D3): a Workflow instance a project and week,
+ * The weekly findings digest as this Worker runs it (API.md §5.58): a
+ * Workflow instance a project and week,
  * `FINDINGS_DIGESTS`, started by the hourly cron on Mondays at
  * `FINDINGS_HOUR` UTC, after the daily job has compacted the week's last
  * day. Each instance is named by its project and window's end, so a second

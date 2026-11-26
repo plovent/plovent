@@ -1088,7 +1088,7 @@ function contextualOf(
 	};
 }
 
-/** Each graduated arm's first version (E2): where its confirmatory read starts, by key. */
+/** Each graduated arm's first version: where its confirmatory read starts, by key. */
 function graduatedOf(epochs: ExperimentScope["bandit_epochs"]): Record<string, number> {
 	const from: Record<string, number> = {};
 	for (const [i, epoch] of (epochs ?? []).entries()) {

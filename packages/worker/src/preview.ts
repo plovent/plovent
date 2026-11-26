@@ -1,5 +1,5 @@
 /**
- * Preview links at the site's edge (the internal plan's A5, API.md
+ * Preview links at the site's edge (API.md
  * §5.46): what a link's query or its cookie asks, the cookie that keeps a
  * preview across the site's pages, the way out of one, and the small bar a
  * previewed page shows. The token itself is checked by `local.ts`'
