@@ -1,0 +1,58 @@
+# Runs what a change must pass before it is done (`pnpm verify`,
+# scripts/verify.sh) on every pull request and on main: the lockfile and
+# versions in line, lint and format, types, every TypeScript test, and the
+# Spark scripts' tests. Its tools are verify's own list: DuckDB for the tests
+# that check answers against their definitions, a JVM and uv for Spark, and
+# Chromium for the tests that drive a browser.
+
+name: Verify
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      # The Node the repository pins (package.json's devEngines).
+      - id: node
+        run: echo "version=$(node -p "require('./package.json').devEngines.runtime.version")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+          cache: pnpm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: astral-sh/setup-uv@v6
+
+      # The DuckDB the answer tests are checked with (scripts/check-versions.ts).
+      - name: DuckDB
+        run: |
+          curl -fsSL -o duckdb.zip https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb_cli-linux-amd64.zip
+          unzip -q duckdb.zip -d "$HOME/.local/bin" && rm duckdb.zip
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm exec playwright install --with-deps chromium
+
+      - run: pnpm verify

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/plovent/plovent/security/advisories/new
+    about: Privately, through GitHub. Please don't open a public issue for it.
+  - name: Docs
+    url: https://plovent.com/docs
+    about: Installing Plovent on a site, deploying your own, and using it.
