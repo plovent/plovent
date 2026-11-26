@@ -54,7 +54,7 @@ The **Order Status Page** field of Code Injection runs on the [page after checko
 {.end}
 ```
 
-`{.if firstPageView}` sends it once, not each time the page is opened again. Squarespace doesn't say whether Header's code runs on the order pages: open one with your browser's tools, and where `window.posthog` isn't there, paste the tag itself above this snippet, in the same field. An experiment measures the order by naming `order_completed` in a metric, its revenue by a mean of `revenue`. It is the visitor's own event, so it counts only where they let Plovent keep them, and an order a blocked script never saw isn't there: for every order, [send it from the server](/docs/guides/shopify#orders-from-shopifys-webhooks) as Shopify's guide does, through `POST /v0/conversions`.
+`{.if firstPageView}` sends it once, not each time the page is opened again. Squarespace doesn't say whether Header's code runs on the order pages: open one with your browser's tools, and where `window.posthog` isn't there, paste the tag itself above this snippet, in the same field. An experiment measures the order by naming `order_completed` in a metric, its revenue by a mean of `revenue`. It is the visitor's own event, so it counts only where they let Plovent keep them, and an order a blocked script never saw isn't there: for every order, [send it from the server](/docs/guides/shopify#orders-from-shopifys-webhook) as Shopify's guide does, through `POST /v0/conversions`.
 
 ## Content-Security-Policy
 
