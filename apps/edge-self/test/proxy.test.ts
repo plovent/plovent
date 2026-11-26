@@ -11,18 +11,23 @@ import { MemorySink, NoopMeter, StaticTenantResolver } from "@plovent/adapters";
 import { handleApi, objectTokenStore, verifyProxySecret } from "@plovent/api";
 import { forgetKeptSalts, networkOf, objectCookielessStore } from "@plovent/cookieless";
 import { handleRequest, type RateLimitBinding, rateLimits } from "@plovent/edge";
+import { forgetSiteHostsSent, MemoryFlagStore, siteHostRegistry } from "@plovent/flags";
 import type { IngestDeps, PersonRef } from "@plovent/ingest";
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 // The site's side, as a Worker on another account runs it: not a dependency of the deployment's.
-import { proxyCapture } from "../../../packages/worker/src/index.ts";
+import { handle, proxyCapture } from "../../../packages/worker/src/index.ts";
 import {
 	CLIENT_IP_HEADER,
 	fromTheInternet,
+	passedOn,
 	placeOf,
 	PROXIED_HEADER,
 	proxiedProject,
+	proxiedVisitor,
 	PROXY_HEADER,
+	TEST_COUNTRY_HEADER,
+	testPlaced,
 } from "../src/proxied.ts";
 
 const ADMIN = "admin-secret-for-proxy-tests";
@@ -33,7 +38,10 @@ const UA =
 /** The proxy's own address: what Cloudflare names as the sender of everything it passes on. */
 const PROXY_ADDRESS = "76.76.21.21";
 
-beforeEach(() => forgetKeptSalts());
+beforeEach(() => {
+	forgetKeptSalts();
+	forgetSiteHostsSent();
+});
 
 const store = objectTokenStore(env.TOKENS);
 
@@ -337,5 +345,202 @@ describe("a trusted proxy's capture", () => {
 		expect(taken.headers.get("x-forwarded-for")).toBeNull();
 		expect(taken.headers.get(PROXY_HEADER)).toBeNull();
 		expect(proxiedProject(taken)).toBe("shop");
+	});
+});
+
+/**
+ * The hosts a project's site is served on, learned from its own server's
+ * word alone (API.md §5.16): a page served, counted through the `Site`
+ * entrypoint or signed under the project's proxy secret, as the
+ * deployment's Worker wires it (`index.ts`: `proxiedVisitor` for the
+ * entrypoint, `testPlaced` then `fromTheInternet` for the internet, and
+ * the registry only where `passedOn` says the site's server vouched).
+ */
+describe("the hosts a site's own server served a page on", () => {
+	function deploymentLearning() {
+		const flags = new Map<string, MemoryFlagStore>();
+		const flagsOf = (project: string) => {
+			let store = flags.get(project);
+			if (!store) {
+				store = new MemoryFlagStore();
+				flags.set(project, store);
+			}
+			return store;
+		};
+		const waiting: Promise<unknown>[] = [];
+		const tenants: IngestDeps["tenants"] = {
+			byToken: async (token) =>
+				(await new StaticTenantResolver(SHOP, "shop").byToken(token)) ??
+				(await new StaticTenantResolver(BLOG, "blog").byToken(token)),
+		};
+		const sink = new MemorySink();
+		const answer = (taken: Request): Promise<Response> => {
+			const project = proxiedProject(taken);
+			const deps: IngestDeps = {
+				tenants,
+				people: {
+					touches: 0,
+					process: async (_p, distinctId, steps) => ({
+						results: steps.map((): PersonRef => ({
+							person_id: `person-${distinctId}`,
+							properties: {},
+							created_at: 0,
+						})),
+						cached: true,
+					}),
+					lookup: async () => null,
+				},
+				sink,
+				meter: new NoopMeter(),
+				clock: { now: () => Date.now() },
+				geo: { country: null, region: null, city: null },
+			};
+			return handleRequest(taken, {
+				deps,
+				...(project !== undefined ? { proxiedFor: project } : {}),
+				...(passedOn(taken)
+					? {
+							passedOn: true,
+							siteHosts: siteHostRegistry(flagsOf, (promise) => waiting.push(promise)),
+						}
+					: {}),
+				bots: { visitor: true },
+			});
+		};
+		/** As the internet reaches the Worker, on a deployment that takes the test country header. */
+		const internet = async (request: Request): Promise<Response> => {
+			const taken = await fromTheInternet(testPlaced(request, true), (secret) =>
+				verifyProxySecret(secret, { store, cache: caches.default, now: Date.now() }),
+			);
+			return taken instanceof Response ? taken : answer(taken);
+		};
+		/** As the `Site` entrypoint takes a request: a Worker's on the deployment's own account. */
+		const entrypoint = async (request: Request): Promise<Response> => {
+			const proxied = proxiedVisitor(request);
+			if (proxied === "refused") return new Response(null, { status: 404 });
+			return answer(proxied ?? request);
+		};
+		const learned = async (project: string) => {
+			await Promise.all(waiting);
+			return (await flagsOf(project).siteHostsSeen()).map((row) => row.host).sort();
+		};
+		return { internet, entrypoint, learned, sink };
+	}
+
+	/** A page a person's browser asks the site's Worker for. */
+	const pageRequest = (url: string) =>
+		new Request(url, {
+			headers: {
+				"sec-fetch-dest": "document",
+				accept: "text/html,application/xhtml+xml",
+				"user-agent": UA,
+				"accept-language": "en-GB,en;q=0.9",
+				"cf-connecting-ip": "198.51.100.7",
+			},
+		});
+	const html = () =>
+		new Response("<!doctype html><html><head><title>Shop</title></head><body>Hi</body></html>", {
+			headers: { "content-type": "text/html; charset=utf-8" },
+		});
+	/** The site's Worker, serving `url` with `@plovent/worker`, its counts sent by `options`. */
+	async function serve(url: string, token: string, options: Record<string, unknown>) {
+		const sent: Promise<unknown>[] = [];
+		const response = await handle(pageRequest(url), () => html(), {
+			projectToken: token,
+			bootstrap: false,
+			serverTiming: false,
+			tracing: null,
+			consent: { ask: "none" },
+			waitUntil: (promise: Promise<unknown>) => void sent.push(promise),
+			...options,
+		});
+		expect(response.status).toBe(200);
+		await Promise.all(sent);
+	}
+	/** A count as anyone might write one, with the project's public token. */
+	const count = (token: string, host: string, headers: Record<string, string> = {}) =>
+		new Request("https://deployment.example/posthog/served", {
+			method: "POST",
+			headers: { "content-type": "application/json", "user-agent": UA, ...headers },
+			body: JSON.stringify({ api_key: token, host, path: "/" }),
+		});
+
+	it("are learned through the `Site` binding and under a proxy secret, each for its own project", async () => {
+		const { secret } = await issueProxySecret("shop");
+		const { internet, entrypoint, learned } = deploymentLearning();
+		// On the deployment's account: the binding, nothing signed.
+		await serve("https://www.blog-example.com/posts/one", BLOG, {
+			binding: "PLOVENT",
+			env: {
+				PLOVENT: {
+					fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+						entrypoint(new Request(input, init)),
+				},
+			},
+		});
+		// On another account: over the internet, signed under the project's proxy secret.
+		const overInternet = {
+			PLOVENT_PROXY_SECRET: secret,
+			PLOVENT_HOST: "https://deployment.example",
+		};
+		for (const url of [
+			"https://www.shop-example.com/pricing",
+			"https://www.shop-example.com/docs",
+			"https://shop-example.com/",
+			// A development server's and a private network's are the site's word too, and no page to fetch.
+			"http://localhost:5173/",
+			"https://shop.internal/",
+			"https://10.0.0.8/",
+		]) {
+			await serve(url, SHOP, {
+				fetch: ((input: RequestInfo | URL, init?: RequestInit) =>
+					internet(new Request(input, init))) as typeof fetch,
+				env: overInternet,
+			});
+		}
+		expect(await learned("shop")).toEqual(["shop-example.com", "www.shop-example.com"]);
+		expect(await learned("blog")).toEqual(["www.blog-example.com"]);
+	});
+
+	it("are learned from nothing the site's server did not vouch for", async () => {
+		const shop = await issueProxySecret("shop");
+		const blog = await issueProxySecret("blog");
+		const { internet, entrypoint, learned, sink } = deploymentLearning();
+		const visitor = {
+			[CLIENT_IP_HEADER]: "198.51.100.7",
+			[PROXIED_HEADER]: place({ country: "FR" }),
+		};
+		// The public token alone, from the internet; and with the header a site's server marks a visitor by.
+		expect((await internet(count(SHOP, "evil-example.net"))).status).toBe(403);
+		expect((await internet(count(SHOP, "evil-example.net", visitor))).status).toBe(403);
+		// The test country header places a request, and vouches for nothing.
+		expect(
+			(await internet(count(SHOP, "evil-example.net", { [TEST_COUNTRY_HEADER]: "DE" }))).status,
+		).toBe(403);
+		// The proxy secret unsigned: what any proxy of the site's sends with a visitor's own request.
+		const unsigned = await internet(
+			count(SHOP, "evil-example.net", { ...visitor, [PROXY_HEADER]: shop.secret }),
+		);
+		expect(unsigned.status).toBe(403);
+		expect(await unsigned.json()).toMatchObject({ code: "unsigned_site_request" });
+		// Another project's site, signing under its own secret and naming this project's token.
+		await serve("https://evil-example.net/", SHOP, {
+			fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+				const answered = await internet(new Request(input, init));
+				expect(answered.status).toBe(401);
+				return answered;
+			}) as typeof fetch,
+			env: { PLOVENT_PROXY_SECRET: blog.secret, PLOVENT_HOST: "https://deployment.example" },
+		});
+		// A visitor's capture the site passed on, through either way: its `$host` is the sender's word.
+		const captured = await internet(capture(SHOP, { ...visitor, [PROXY_HEADER]: shop.secret }));
+		expect(captured.status).toBe(200);
+		const bound = await entrypoint(capture(SHOP, { [PROXIED_HEADER]: place({ country: "FR" }) }));
+		expect(bound.status).toBe(200);
+		expect(sink.events.filter((event) => event.event === "signed_up")).toHaveLength(2);
+		// The site's own request through the binding, marked as no visitor's: not passed on, so no count.
+		expect((await entrypoint(count(SHOP, "evil-example.net"))).status).toBe(403);
+		expect(await learned("shop")).toEqual([]);
+		expect(await learned("blog")).toEqual([]);
 	});
 });

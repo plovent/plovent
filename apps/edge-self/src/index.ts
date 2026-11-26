@@ -309,6 +309,7 @@ import {
 	type PointsKit,
 	renewEveryOf,
 	type Seeding,
+	siteHostRegistry,
 	tallyCounter,
 } from "@plovent/flags";
 import { forgetDefinitions } from "@plovent/flags";
@@ -3701,6 +3702,17 @@ const worker = {
 			// A visitor's request their site's own server passed on, which may count a page served.
 			// Never one the test country header alone placed: that stands in for a country, no more.
 			...(passedOn(request) ? { passedOn: true } : {}),
+			// And the host of a page it says it served is one of its project's own (§5.16): kept by
+			// the project's flags object, a call a day a host an isolate, after the answer. Only
+			// here, where the site's server vouched for the request: no other request teaches one.
+			...(passedOn(request) && FLAGS
+				? {
+						siteHosts: siteHostRegistry(
+							(project) => objectFlagStore(FLAGS, project),
+							(promise) => ctx.waitUntil(promise),
+						),
+					}
+				: {}),
 			...(env.PAGE_TALLIES
 				? {
 						served: {

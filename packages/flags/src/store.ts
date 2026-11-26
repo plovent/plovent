@@ -68,6 +68,12 @@ import {
 } from "./evidencepacks.ts";
 import { type DigestAnswer, type DigestOp, memoryDigests, sqlDigests } from "./findingsdigests.ts";
 import {
+	memorySiteHosts,
+	type SeenSiteHost,
+	type SiteHostRows,
+	sqlSiteHosts,
+} from "./sitehosts.ts";
+import {
 	memoryVariantTriage,
 	sqlVariantTriage,
 	type TriageAnswer,
@@ -743,6 +749,15 @@ export interface FlagStore {
 		change: Readonly<Record<string, unknown>>,
 		now: number,
 	): Promise<SettingsWritten>;
+	/**
+	 * Hosts the site's own server served a page on (API.md §5.16,
+	 * `sitehosts.ts`): each new one kept, and one last written a day ago or
+	 * more marked seen again; how many were written. Only what the site's
+	 * server vouched for is sent here, never a host an event names.
+	 */
+	seeSiteHosts(hosts: readonly string[], now: number): Promise<number>;
+	/** The hosts the site's own server has served a page on, as kept, in no order. */
+	siteHostsSeen(): Promise<SeenSiteHost[]>;
 	/**
 	 * Ingestion warnings, as the person objects send them (API.md §4.7,
 	 * `warnings.ts`): how many were counted.
@@ -2339,6 +2354,23 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 		return { settings };
 	}
 
+	private siteHostRows: SiteHostRows | null = null;
+
+	/** The hosts the site's own server served a page on, in this object's SQLite (API.md §5.16). */
+	private siteHosts(): SiteHostRows {
+		this.siteHostRows ??= sqlSiteHosts(this.sql());
+		return this.siteHostRows;
+	}
+
+	async seeSiteHosts(hosts: readonly string[], now: number): Promise<number> {
+		const rows = this.siteHosts();
+		return this.ctx.storage.transactionSync(() => rows.see(hosts, now));
+	}
+
+	async siteHostsSeen(): Promise<SeenSiteHost[]> {
+		return this.siteHosts().seen();
+	}
+
 	async recordIngestionWarnings(
 		warnings: readonly IngestionWarning[],
 		now: number,
@@ -3828,6 +3860,8 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 			this.prototype.changeProjectSettings,
 			this.prototype.ingestionWarnings,
 			this.prototype.seeGroupTypes,
+			this.prototype.seeSiteHosts,
+			this.prototype.siteHostsSeen,
 			this.prototype.setGroupTypes,
 			this.prototype.get,
 			this.prototype.getCohort,
@@ -4010,6 +4044,8 @@ export function objectFlagStore(
 		projectSettings: async () => (await stub().projectSettings()) as Record<string, unknown>,
 		changeProjectSettings: async (change, now) =>
 			(await stub().changeProjectSettings({ ...change }, now)) as SettingsWritten,
+		seeSiteHosts: async (hosts, now) => await stub().seeSiteHosts([...hosts], now),
+		siteHostsSeen: async () => (await stub().siteHostsSeen()) as SeenSiteHost[],
 		recordIngestionWarnings: async (warnings, now) =>
 			await stub().recordIngestionWarnings([...warnings], now),
 		ingestionWarnings: async (q, now) =>
@@ -4299,6 +4335,16 @@ export class MemoryFlagStore implements FlagStore {
 		if (tooLarge) return { refused: tooLarge };
 		this.settings = settings;
 		return { settings: structuredClone(settings) };
+	}
+
+	private readonly siteHostRows = memorySiteHosts();
+
+	async seeSiteHosts(hosts: readonly string[], now: number): Promise<number> {
+		return this.siteHostRows.see(hosts, now);
+	}
+
+	async siteHostsSeen(): Promise<SeenSiteHost[]> {
+		return this.siteHostRows.seen();
 	}
 
 	private readonly warnings = new MemoryWarnings();

@@ -133,7 +133,7 @@ export interface Escalation {
 	 */
 	previewKey?: (() => Promise<Uint8Array>) | undefined;
 	/**
-	 * The project's own hosts (its `site_hosts`, never its events'): a page the
+	 * The project's own hosts (`seocheck.ts`' `ownHosts`, never its events'): a page the
 	 * requester names is used for preview links only where it is on one.
 	 */
 	hosts?: (() => Promise<Set<string>>) | undefined;

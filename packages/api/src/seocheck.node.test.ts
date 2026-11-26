@@ -20,6 +20,7 @@ import {
 	refusalOf,
 	SEO_MAX_FETCHES,
 	SEO_PAGE_MAX_BYTES,
+	siteHostsOf,
 } from "./seocheck.ts";
 import { ExperimentSeoCheck } from "./seoschema.ts";
 
@@ -86,6 +87,24 @@ describe("where the check may fetch", () => {
 		]) {
 			expect(refusalOf(new URL(url), recorded), url).not.toBeNull();
 		}
+	});
+
+	it("reads the project's own hosts from its setting alone where set, else the deployment's configuration, else what its site's server vouched for", () => {
+		const learned = ["www.learned-example.com", "learned-example.com"];
+		// The owner's word is the whole of them: nothing configured or learned is added to it.
+		expect(
+			siteHostsOf([" WWW.Example.com. ", "www.example.com"], "cf.example.com", learned),
+		).toEqual({ source: "site_hosts", hosts: ["www.example.com"] });
+		// Then what whoever runs the deployment configured, and nothing learned beside it.
+		expect(siteHostsOf([], "cf.example.com, CF2.example.com,", learned)).toEqual({
+			source: "cloudflare_hosts",
+			hosts: ["cf.example.com", "cf2.example.com"],
+		});
+		// Then the hosts the site's own server served a page on, in the order given: the main one first.
+		expect(siteHostsOf([], undefined, learned)).toEqual({ source: "learned", hosts: learned });
+		expect(siteHostsOf([], "", learned)).toEqual({ source: "learned", hosts: learned });
+		expect(siteHostsOf([], undefined)).toEqual({ source: null, hosts: [] });
+		expect(siteHostsOf([], " , ", [])).toEqual({ source: null, hosts: [] });
 	});
 
 	it("names a page by its origin and path alone", () => {
@@ -770,6 +789,92 @@ describe.skipIf(!hasDuckDb())("an experiment's check for search engines", () => 
 			).toBe(400);
 		}
 		expect((await s.check(made.id)).findings).toEqual([]);
+	});
+
+	it("checks a host the site's own server served a page on, and still refuses one only its page views name", async () => {
+		// Most of its page views are on a host someone else sent them for, with its public token.
+		const now = Date.parse(NOW);
+		const spoofed: Made[] = [
+			...events(now),
+			...Array.from({ length: 500 }, (_, i) => ({
+				person: `s${i}`,
+				event: "$pageview",
+				at: at(now - DAY),
+				properties: {
+					$current_url: "https://evil.example.org/pricing",
+					$host: "evil.example.org",
+					[`$feature/${FLAG}`]: "test",
+				},
+			})),
+		];
+		const s = setup(() => html(written()), { hosts: false, made: spoofed });
+		const made = await s.launched();
+		// Nothing set, configured or vouched for: refused, the events' hosts a suggestion alone.
+		const refused = await s.call("POST", `/v0/experiments/${made.id}/seo_check`, {});
+		expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+		expect(refused.body).toMatchObject({
+			code: "no_site_host",
+			extra: { suggested_hosts: ["evil.example.org", HOST] },
+		});
+		expect(String(refused.body.detail)).toContain("learned once the site's Worker serves a page");
+		expect(s.asked).toEqual([]);
+		// Its site's own server counts pages served on its host (`/posthog/served`, the edge's to
+		// take): yesterday and today, and a development server's, which is no page to fetch.
+		await s.flags.seeSiteHosts([HOST, "localhost:5173"], now - DAY);
+		await s.flags.seeSiteHosts([HOST, "preview.example.dev"], now);
+		const settings = await s.call("GET", "/v0/project/settings");
+		expect(settings.body).toMatchObject({
+			site_hosts: [],
+			site_hosts_learned: [
+				{
+					host: HOST,
+					first_seen: new Date(now - DAY).toISOString(),
+					last_seen: new Date(now).toISOString(),
+					days: 2,
+				},
+				{ host: "preview.example.dev", days: 1 },
+			],
+			site_hosts_trusted: { source: "learned", hosts: [HOST, "preview.example.dev"] },
+		});
+		// The check runs, on its own pages alone; the host its page views named most is still refused.
+		const answer = await s.check(made.id);
+		expect(answer.findings).toEqual([]);
+		expect(s.asked.length).toBeGreaterThan(0);
+		expect(s.asked.every((one) => one.url.startsWith(`https://${HOST}/`))).toBe(true);
+		const evil = await s.call("POST", `/v0/experiments/${made.id}/seo_check`, {
+			urls: ["https://evil.example.org/pricing"],
+		});
+		expect(evil.status).toBe(400);
+		expect(String(evil.body.detail)).toContain("not one of the project's hosts");
+		expect(s.asked.some((one) => one.url.includes("evil.example.org"))).toBe(false);
+		// What was learned is read, never set: the setting's request takes neither key.
+		for (const key of ["site_hosts_learned", "site_hosts_trusted"]) {
+			expect((await s.call("PATCH", "/v0/project/settings", { [key]: [] })).status, key).toBe(400);
+		}
+		// The owner's word replaces it whole.
+		const set = await s.call("PATCH", "/v0/project/settings", {
+			site_hosts: ["other.example.net"],
+		});
+		expect(set.body).toMatchObject({
+			site_hosts_learned: [{ host: HOST }, { host: "preview.example.dev" }],
+			site_hosts_trusted: { source: "site_hosts", hosts: ["other.example.net"] },
+		});
+		const other = await s.call("POST", `/v0/experiments/${made.id}/seo_check`, { urls: [PRICING] });
+		expect(other.status).toBe(400);
+		expect(String(other.body.detail)).toContain("other.example.net");
+		// And unset again, a host no page was served on for 30 days counts no more.
+		await s.call("PATCH", "/v0/project/settings", { site_hosts: [] });
+		expect((await s.check(made.id)).findings).toEqual([]);
+		s.clock.now = now + 31 * DAY;
+		const lapsed = await s.call("POST", `/v0/experiments/${made.id}/seo_check`, {
+			urls: [PRICING],
+		});
+		expect(lapsed.status, JSON.stringify(lapsed.body)).toBe(409);
+		expect(lapsed.body.code).toBe("no_site_host");
+		expect((await s.call("GET", "/v0/project/settings")).body).toMatchObject({
+			site_hosts_learned: [],
+			site_hosts_trusted: { source: null, hosts: [] },
+		});
 	});
 
 	it("falls back to the hosts the deployment says the site is served on, where the project names none", async () => {

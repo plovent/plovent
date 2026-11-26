@@ -28,11 +28,19 @@ function deployment(
 ) {
 	const counted: ServedPage[] = [];
 	const agents: AgentRequest[] = [];
+	const learned: Array<[project: string, host: string]> = [];
 	const deps: IngestDeps = {
 		tenants: new StaticTenantResolver(TOKEN, "shop"),
 		people: {
 			touches: 0,
-			process: async () => ({ results: [], cached: true }),
+			process: async (_project, distinctId, steps) => ({
+				results: steps.map(() => ({
+					person_id: `person-${distinctId}`,
+					properties: {},
+					created_at: 0,
+				})),
+				cached: true,
+			}),
 			lookup: async () => null,
 		},
 		sink: new MemorySink(),
@@ -46,9 +54,10 @@ function deployment(
 			deps,
 			...rest,
 			served: { count: (page) => counted.push(page), agent: (asked) => agents.push(asked) },
+			siteHosts: { see: (project, host) => void learned.push([project, host]) },
 			bots: { visitor: true, ...(cloudflare !== undefined ? { cloudflare } : {}) },
 		});
-	return { call, counted, agents };
+	return { call, counted, agents, learned };
 }
 
 const served = (body: unknown, userAgent = CHROME, more: Record<string, string> = {}) =>
@@ -135,6 +144,73 @@ describe("a page a site's own server served", () => {
 		expect((await call(served({ ...page, api_key: "phc_unknown" }))).status).toBe(401);
 		expect((await call(new Request(`${DEPLOYMENT}/served`))).status).toBe(405);
 		expect(counted).toHaveLength(0);
+	});
+});
+
+describe("the host of a page a site's own server served (API.md §5.16)", () => {
+	it("is told as one of its project's own, whoever the page was for: a person, a bot, an agent", async () => {
+		const { call, counted, learned } = deployment();
+		expect((await call(served(page))).status).toBe(204);
+		expect(learned).toEqual([["shop", "Shop.Example.com"]]);
+		// A bot's page is left out of the count, and its host is the site's all the same.
+		const crawler = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
+		await call(served({ ...page, host: "www.example.com" }, crawler));
+		await call(served({ ...page, host: "docs.example.com", path: "/llms.txt", kind: "llms_txt" }));
+		expect(counted).toHaveLength(1);
+		expect(learned.map(([, host]) => host)).toEqual([
+			"Shop.Example.com",
+			"www.example.com",
+			"docs.example.com",
+		]);
+	});
+
+	it("is told of nothing a site's server did not pass on, or passed on for another project", async () => {
+		// From the internet, with the project's public token alone: refused before its host is read.
+		const internet = deployment({});
+		expect((await internet.call(served({ ...page, host: "evil.example.net" }))).status).toBe(403);
+		expect(internet.learned).toHaveLength(0);
+		// With another project's proxy secret: no project's there.
+		const other = deployment({ passedOn: true, proxiedFor: "another" });
+		expect((await other.call(served({ ...page, host: "evil.example.net" }))).status).toBe(401);
+		expect(other.learned).toHaveLength(0);
+		// Its own secret's: told, for its project.
+		const own = deployment({ passedOn: true, proxiedFor: "shop" });
+		expect((await own.call(served(page))).status).toBe(204);
+		expect(own.learned).toEqual([["shop", "Shop.Example.com"]]);
+	});
+
+	it("is told of nothing where the request is no count, names no project, or is past its limits", async () => {
+		let over = false;
+		const { call, learned } = deployment({
+			passedOn: true,
+			limits: { admit: async () => (over ? { scope: "client", retryAfter: 30 } : null) },
+		});
+		for (const body of [
+			{ ...page, path: "pricing" },
+			{ ...page, host: "shop example" },
+			{ ...page, host: "https://shop.example.com" },
+			{ ...page, api_key: "phc_unknown" },
+			{ ...page, kind: "page" },
+		]) {
+			expect((await call(served(body))).status).toBeGreaterThanOrEqual(400);
+		}
+		over = true;
+		expect((await call(served(page))).status).toBe(429);
+		expect(learned).toHaveLength(0);
+		// Any other path teaches none, passed on or not: a capture's `$host` is its sender's word.
+		over = false;
+		const capture = new Request(`${DEPLOYMENT}/e/`, {
+			method: "POST",
+			headers: { "content-type": "application/json", "user-agent": CHROME },
+			body: JSON.stringify({
+				api_key: TOKEN,
+				event: "$pageview",
+				distinct_id: "visitor",
+				properties: { $host: "evil.example.net", $current_url: "https://evil.example.net/" },
+			}),
+		});
+		expect((await call(capture)).status).toBe(200);
+		expect(learned).toHaveLength(0);
 	});
 });
 

@@ -256,6 +256,13 @@ export interface EdgeOptions {
 	/** Where pages served are counted (`served.ts`): absent, each is taken and counted nowhere. */
 	served?: ServedCounter;
 	/**
+	 * Where the host of a page served is kept as one of the site's own
+	 * (`@plovent/flags`' `siteHostRegistry`, API.md §5.16): told only of a
+	 * count the site's own server passed on, for its own project. Absent,
+	 * none is kept.
+	 */
+	siteHosts?: { see(project: string, host: string): void };
+	/**
 	 * The rate limits capture, flags and replay are held to (API.md §3.10),
 	 * where the deployment has bound them: `rateLimits` over Workers Rate
 	 * Limiting. Without it, none.

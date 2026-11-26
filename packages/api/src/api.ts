@@ -50,6 +50,7 @@ import {
 	type ChangeRequest,
 	cohortTallyKeys,
 	type CohortWritten,
+	countedSiteHosts,
 	currentTallies,
 	definitionsFeed,
 	definitionsOf,
@@ -3930,7 +3931,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 	},
 	archiveSurveyResponse: (a) => archiveResponse(a, true),
 	unarchiveSurveyResponse: (a) => archiveResponse(a, false),
-	projectSettings: async (a) => json(settingsOf(await flagsOf(a).projectSettings())),
+	projectSettings: async (a) => json(await settingsShown(a, await flagsOf(a).projectSettings())),
 	updateBudget: (a) => updateBudget(a),
 	privacyNotice: (a) => answerPrivacyNotice(a),
 	updateProjectSettings: async (a) => {
@@ -4063,7 +4064,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		) {
 			await forgetDefinitions(projectOf(a.env), a.options.flagsCache);
 		}
-		return json(settingsOf(changed.settings));
+		return json(await settingsShown(a, changed.settings));
 	},
 	groupTypes: async (a) => json(groupTypesJson(await flagsOf(a).listGroupTypes())),
 	// What capture left out, marked or refused as bots', from the project's usage object (§4.9).
@@ -7112,13 +7113,46 @@ function seoAsked(a: Asked, body: unknown, id: string | undefined): seoCheck.Seo
 /**
  * The project's own hosts, the main one first (`seoCheck.ownHosts`): its
  * `site_hosts` setting, else the hosts the deployment's configuration says
- * its site is served on (`CLOUDFLARE_HOSTS`, the project's `cloudflare_hosts`).
- * What the deployment fetches a page of, links a preview on and offers the
- * editor; never the hosts its events name, which anyone sends.
+ * its site is served on (`CLOUDFLARE_HOSTS`, the project's `cloudflare_hosts`),
+ * else the hosts its site's own server said it served a page on these 30
+ * days (the flags object's `siteHostsSeen`, read only where neither names
+ * one). What the deployment fetches a page of, links a preview on and
+ * offers the editor; never the hosts its events name, which anyone sends.
  */
 async function siteHosts(a: Asked): Promise<Set<string>> {
-	const settings = settingsOf(await flagsOf(a).projectSettings());
-	return seoCheck.ownHosts(settings.site_hosts, a.env.CLOUDFLARE_HOSTS);
+	const store = flagsOf(a);
+	const settings = settingsOf(await store.projectSettings());
+	const named = seoCheck.siteHostsOf(settings.site_hosts, a.env.CLOUDFLARE_HOSTS);
+	if (named.source !== null) return new Set(named.hosts);
+	return new Set(countedSiteHosts(await store.siteHostsSeen(), a.now()).map((row) => row.host));
+}
+
+/**
+ * The project's settings as they are answered (§5.16): each as kept, and
+ * beside `site_hosts`, to read and never to set, the hosts its site's own
+ * server served a page on these 30 days (`site_hosts_learned`) and the hosts
+ * the deployment acts on with what names them (`site_hosts_trusted`:
+ * `seoCheck.siteHostsOf`), so that whoever reads them sees what is fetched,
+ * and why.
+ */
+async function settingsShown(a: Asked, kept: Readonly<Record<string, unknown>>) {
+	const settings = settingsOf(kept);
+	const learned = countedSiteHosts(await flagsOf(a).siteHostsSeen(), a.now());
+	const iso = (at: number) => new Date(at).toISOString();
+	return {
+		...settings,
+		site_hosts_learned: learned.map((row) => ({
+			host: row.host,
+			first_seen: iso(row.first_seen),
+			last_seen: iso(row.last_seen),
+			days: row.days,
+		})),
+		site_hosts_trusted: seoCheck.siteHostsOf(
+			settings.site_hosts,
+			a.env.CLOUDFLARE_HOSTS,
+			learned.map((row) => row.host),
+		),
+	};
 }
 
 /**

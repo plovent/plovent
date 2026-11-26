@@ -153,6 +153,9 @@ describe("the project's settings", () => {
 				autocapture_exceptions_opt_in: true,
 				source_map_hosts: [],
 				site_hosts: [],
+				// What its site's own server vouched for, and what the deployment acts on: none yet.
+				site_hosts_learned: [],
+				site_hosts_trusted: { source: null, hosts: [] },
 				autocapture_opt_out: false,
 				base_currency: "USD",
 				revenue_analytics: { filter_test_accounts: false, events: [] },
@@ -187,6 +190,8 @@ describe("the project's settings", () => {
 			autocapture_exceptions_opt_in: true,
 			source_map_hosts: [],
 			site_hosts: [],
+			site_hosts_learned: [],
+			site_hosts_trusted: { source: null, hosts: [] },
 			autocapture_opt_out: false,
 			base_currency: "USD",
 			revenue_analytics: { filter_test_accounts: false, events: [] },
@@ -221,6 +226,12 @@ describe("the project's settings", () => {
 			source_map_hosts: ["cdn.example.com", "*.assets.example.org"],
 			// The site's own hosts, the main one first, each once (`seocheck.ts`' `ownHosts`).
 			site_hosts: ["www.example.com", "shop.example.com"],
+			// Read only beside it: nothing its site's server vouched for, and the setting's own acted on.
+			site_hosts_learned: [],
+			site_hosts_trusted: {
+				source: "site_hosts",
+				hosts: ["www.example.com", "shop.example.com"],
+			},
 			autocapture_opt_out: true,
 			base_currency: "USD",
 			revenue_analytics: { filter_test_accounts: false, events: [] },

@@ -279,7 +279,7 @@ export interface DraftsAsked {
 	now: number;
 	project: string;
 	page?: ((id: number, project: string) => string) | undefined;
-	/** The project's own hosts (its `site_hosts`): the sites the editor opens. */
+	/** The project's own hosts (`seocheck.ts`' `ownHosts`): the sites the editor opens. */
 	hosts?: (() => Promise<Set<string>>) | undefined;
 }
 

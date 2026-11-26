@@ -68,6 +68,22 @@ export {
 } from "./feed.ts";
 export { forgetGroupTypesSent, type GroupTypeRegistry, groupTypeRegistry } from "./grouptypes.ts";
 export { hash01 } from "./hash.ts";
+export {
+	countedSiteHosts,
+	forgetSiteHostsSent,
+	memorySiteHosts,
+	privateNameRefusal,
+	type SeenSiteHost,
+	SITE_HOST_COUNTED_MS,
+	SITE_HOST_SEEN_EVERY_MS,
+	SITE_HOSTS_KEPT,
+	type SiteHostRegistry,
+	siteHostRegistry,
+	type SiteHostRows,
+	siteHostsAfter,
+	sqlSiteHosts,
+	vouchableHost,
+} from "./sitehosts.ts";
 export { holdoutSeedsOf, resolveIdentity } from "./identity.ts";
 export { mergePersonProperties } from "./person.ts";
 export { dateOf } from "./dates.ts";

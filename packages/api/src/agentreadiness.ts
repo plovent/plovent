@@ -29,7 +29,8 @@
  * site. The site is fetched by the deployment as an experiment's SEO check
  * fetches it (`seocheck.ts`'s `fetchPage`): only `https://` on the default
  * port, a host among the project's own (its `site_hosts`, else the hosts its
- * site is served on: `seocheck.ts`' `ownHosts`, never its events'), each
+ * site is served on, configured or learned from its own server:
+ * `seocheck.ts`' `ownHosts`, never its events'), each
  * redirect held to the same, 5 seconds and 1 MiB a response, ten requests a
  * check. What it reads is data: nothing in it is followed but a sitemap's
  * URL, on the same terms.

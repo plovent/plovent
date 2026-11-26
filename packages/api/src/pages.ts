@@ -147,7 +147,7 @@ export interface PagesAsked {
 	approval?: { request: number } | undefined;
 	/** The brand pack's lints, gate 2 (B4), as a slot's proposal runs them. */
 	gates: SlotGateOptions;
-	/** The project's own hosts (`seocheck.ts`' `ownHosts`): its `site_hosts`, never its events'. */
+	/** The project's own hosts (`seocheck.ts`' `ownHosts`): its `site_hosts`, else those configured or learned, never its events'. */
 	hosts: () => Promise<Set<string>>;
 	previewKey?: (() => Promise<Uint8Array>) | undefined;
 	/** Where a person approves a request. */
@@ -730,7 +730,7 @@ export async function deletePage(a: PagesAsked): Promise<Response> {
 /** The refusal a page is asked of a person with: no one makes a page live unasked. */
 const PUBLISH_REVIEW = "page_publish_review" as const;
 
-/** The site's origin a preview link is made on: the one sent, else the project's main host (`site_hosts`). */
+/** The site's origin a preview link is made on: the one sent, else the project's main host (the first of its own, `ownHosts`). */
 async function originFor(a: PagesAsked, sent: string | undefined): Promise<string | null> {
 	if (sent !== undefined) return pageOf(sent).origin;
 	const hosts = [...(await a.hosts().catch(() => new Set<string>()))];
@@ -982,7 +982,7 @@ export async function previewPage(a: PagesAsked, body: unknown): Promise<Respons
 			type: "invalid_request",
 			code: "no_site_host",
 			detail:
-				"The project names no host of its own to make the link on: send the site's `origin`, or set `site_hosts` in the project's settings (`PATCH /v0/project/settings`) to the hosts its site is served on.",
+				"The project has no host of its own yet to make the link on: send the site's `origin`. One is learned once the site's Worker serves a page (`@plovent/worker` with the `Site` binding or a proxy secret), or set `site_hosts` in the project's settings (`PATCH /v0/project/settings`) to the hosts its site is served on.",
 		});
 	}
 	const expiresAt = a.now() + (parsed.output.expires_in ?? PAGE_PREVIEW_DEFAULT_SECONDS) * 1000;

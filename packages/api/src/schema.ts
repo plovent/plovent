@@ -6318,7 +6318,7 @@ const SettingsFields = {
 		// Each once, as listed: the first is the site's main one.
 		v.transform((hosts) => [...new Set(hosts)]),
 		v.description(
-			"The hosts the project's site is served on, the main one first, such as `www.example.com`: the only hosts the deployment itself fetches a page of (an experiment's check for search engines, §5.39; the agent readiness check, §5.49; an ad group's landing page, §5.66; a slot variant's render, §5.52), makes a preview link on unasked, and offers the props editor. Empty unless set, and then the hosts the deployment's own configuration says the site is served on (`cloudflare_hosts` in `PROJECTS`, or `CLOUDFLARE_HOSTS`), where it names any; where neither names one, nothing is fetched, and each of those answers that this is to set. Never read from the project's events: whoever holds its public token sends a page view naming any host. Set with full access (403 `agent_no_limits` for a limited credential)",
+			"The hosts the project's site is served on, the main one first, such as `www.example.com`: the only hosts the deployment itself fetches a page of (an experiment's check for search engines, §5.39; the agent readiness check, §5.49; an ad group's landing page, §5.66; a slot variant's render, §5.52), makes a preview link on unasked, and offers the props editor. Empty unless set, and then the hosts the deployment's own configuration says the site is served on (`cloudflare_hosts` in `PROJECTS`, or `CLOUDFLARE_HOSTS`), where it names any; else the hosts the site's own server said it served a page on these 30 days (`site_hosts_learned`), so a site whose Worker or proxy counts its pages served needs nothing set; where none of them names one, nothing is fetched, and each of those answers 409 `no_site_host`. Set, it is the only list read: what was learned is then left out. Never read from the project's events: whoever holds its public token sends a page view naming any host. Set with full access (403 `agent_no_limits` for a limited credential)",
 		),
 	),
 	autocapture_opt_out: v.pipe(
@@ -6925,6 +6925,38 @@ export const AgentWritesChange = v.pipe(
 
 export const ProjectSettings = v.object({
 	...SettingsFields,
+	site_hosts_learned: v.pipe(
+		v.array(
+			v.object({
+				host: v.string(),
+				first_seen: v.pipe(v.string(), v.description("When it was first kept, ISO 8601")),
+				last_seen: v.pipe(
+					v.string(),
+					v.description(
+						"When it was last kept, ISO 8601: within a day or two of the last page served on it, as a host is written once a day at most",
+					),
+				),
+				days: v.pipe(v.number(), v.description("The days it was kept on")),
+			}),
+		),
+		v.description(
+			"Read only: the hosts the site's own server said it served a page on these 30 days, the one seen on the most days first, 20 at most. Learned from the pages `@plovent/worker` counts as served (§5.46), which the deployment takes only through the `Site` binding or signed under a proxy secret for this project, never from a visitor or with the project's public token; a host with a port, an address, `localhost` or a private network's name is never kept. What the deployment acts on where neither `site_hosts` nor its configuration names a host",
+		),
+	),
+	site_hosts_trusted: v.pipe(
+		v.object({
+			source: v.pipe(
+				v.nullable(v.picklist(["site_hosts", "cloudflare_hosts", "learned"])),
+				v.description(
+					"What names them: the `site_hosts` setting, and then nothing else; else the deployment's configuration (`cloudflare_hosts` in `PROJECTS`, or `CLOUDFLARE_HOSTS`); else `site_hosts_learned`; null where none of them names a host",
+				),
+			),
+			hosts: v.pipe(v.array(v.string()), v.description("The main one first")),
+		}),
+		v.description(
+			"Read only: the hosts the deployment fetches a page of, makes a preview link on unasked, and offers the props editor, and what names them",
+		),
+	),
 	monthly_budget: v.pipe(
 		v.nullable(v.number()),
 		v.description(

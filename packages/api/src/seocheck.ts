@@ -23,11 +23,13 @@
  * The site is fetched by the deployment, so only the project's own pages:
  * `https://` on the default port, a host the project names as its own
  * (`ownHosts`: its `site_hosts` setting, else the hosts the deployment's
- * configuration says its site is served on), never an address, `localhost`
- * or a private network's name, and each redirect's target held to the same
- * before it is followed. Never a host read from its events: whoever holds
- * the project's public token sends a page view naming any host, so those
- * (`hostsOf`) are only what a refusal suggests the setting may be. Five redirects at most, 5
+ * configuration says its site is served on, else the hosts its site's own
+ * server said it served a page on these 30 days), never an address,
+ * `localhost` or a private network's name, and each redirect's target held
+ * to the same before it is followed. Never a host read from its events:
+ * whoever holds the project's public token sends a page view naming any
+ * host, so those (`hostsOf`) are only what a refusal suggests the setting
+ * may be. Five redirects at most, 5
  * seconds and 1 MiB a page, 60 requests a check. What a page holds is read
  * by parse5 as data, its scripts never run: the Worker's bootstrap is read
  * as JSON.
@@ -39,6 +41,7 @@ import {
 	type FlagStore,
 	mintPreview,
 	previewKeyFor,
+	privateNameRefusal,
 	ruleOf,
 	type StoredExperiment,
 	variantsOf,
@@ -103,40 +106,18 @@ const GOOGLEBOT = "googlebot";
 // Where the check may fetch
 // ---------------------------------------------------------------------------
 
-/** Names private networks use, never the site's own on the internet. */
-const PRIVATE_SUFFIXES = [
-	".localhost",
-	".local",
-	".internal",
-	".intranet",
-	".lan",
-	".home",
-	".corp",
-	".home.arpa",
-	".arpa",
-	".test",
-	".invalid",
-	".example",
-];
-
 /** Why a URL is not fetched; null where it may be. */
 export function refusalOf(url: URL, hosts: ReadonlySet<string>): string | null {
 	if (url.protocol !== "https:") return "only `https://` pages are fetched";
 	if (url.username !== "" || url.password !== "") return "a page's URL carries no credentials";
 	if (url.port !== "") return "only the default port is fetched";
 	const name = url.hostname.toLowerCase().replace(/\.$/u, "");
-	// An address, IPv4 in any of its spellings (the URL parser writes them dotted) or IPv6.
-	if (name.startsWith("[") || /^[0-9.]+$/u.test(name) || /^0x/iu.test(name)) {
-		return "an address is never fetched, only the site's own name";
-	}
-	if (!name.includes(".") || name === "localhost") {
-		return "a name with no domain is a private network's";
-	}
-	if (PRIVATE_SUFFIXES.some((suffix) => name.endsWith(suffix))) {
-		return "a private network's name is never fetched";
-	}
+	// An address, a name with no domain or a private network's: never, whoever names it
+	// (`@plovent/flags`' `sitehosts.ts`, which holds a host learned to the same).
+	const unreachable = privateNameRefusal(name);
+	if (unreachable) return unreachable;
 	if (!hosts.has(name)) {
-		return `${name} is not one of the project's hosts (${[...hosts].join(", ") || "it names none: set `site_hosts` in the project's settings"})`;
+		return `${name} is not one of the project's hosts (${[...hosts].join(", ") || "it names none, and its site's server has served no page through its Worker or proxy: set `site_hosts` in the project's settings"})`;
 	}
 	return null;
 }
@@ -144,30 +125,68 @@ export function refusalOf(url: URL, hosts: ReadonlySet<string>): string | null {
 /** A host as a list of them names it: lower case, no trailing dot. */
 const hostNamed = (host: string) => host.trim().toLowerCase().replace(/\.$/u, "");
 
+/** Where a project's own hosts are read from: what names them. */
+export type SiteHostsSource = "site_hosts" | "cloudflare_hosts" | "learned";
+
+/** A project's own hosts, the main one first, and what names them: null where nothing does. */
+export interface SiteHosts {
+	source: SiteHostsSource | null;
+	hosts: string[];
+}
+
 /**
- * The project's own hosts, the main one first: its `site_hosts` setting
- * where it names any, else the hosts the deployment's configuration says its
- * site is served on (`cloudflare_hosts` in `PROJECTS`, or `CLOUDFLARE_HOSTS`,
- * comma-separated), else none. What the deployment fetches a page of, makes
- * a preview link on unasked, and offers the props editor: both lists are
- * set by whoever runs the project, where its events are anyone's to send.
+ * The project's own hosts, the main one first, and where they are read
+ * from, the first of these that names any:
+ *
+ * 1. its `site_hosts` setting, its owner's word, and then nothing else;
+ * 2. the hosts the deployment's configuration says its site is served on
+ *    (`cloudflare_hosts` in `PROJECTS`, or `CLOUDFLARE_HOSTS`,
+ *    comma-separated), which whoever runs the deployment set;
+ * 3. the hosts its site's own server said it served a page on these 30 days
+ *    (`learned`: `@plovent/flags`' `countedSiteHosts`, written from
+ *    `/posthog/served`, which is taken only from the site's server), the
+ *    one seen on the most days first.
+ *
+ * What the deployment fetches a page of, makes a preview link on unasked,
+ * and offers the props editor. Never a host its events name, which anyone
+ * sends: those (`hostsOf`) are a suggestion alone.
  */
-export function ownHosts(named: readonly string[], served: string | undefined): Set<string> {
-	const listed = named.length > 0 ? named : (served ?? "").split(",");
-	return new Set(listed.map(hostNamed).filter((host) => host !== ""));
+export function siteHostsOf(
+	named: readonly string[],
+	served: string | undefined,
+	learned: readonly string[] = [],
+): SiteHosts {
+	const listed = (hosts: readonly string[]) => [
+		...new Set(hosts.map(hostNamed).filter((host) => host !== "")),
+	];
+	const set = listed(named);
+	if (set.length > 0) return { source: "site_hosts", hosts: set };
+	const configured = listed((served ?? "").split(","));
+	if (configured.length > 0) return { source: "cloudflare_hosts", hosts: configured };
+	const seen = listed(learned);
+	return seen.length > 0 ? { source: "learned", hosts: seen } : { source: null, hosts: [] };
+}
+
+/** The project's own hosts alone (`siteHostsOf`), as each check reads them. */
+export function ownHosts(
+	named: readonly string[],
+	served: string | undefined,
+	learned: readonly string[] = [],
+): Set<string> {
+	return new Set(siteHostsOf(named, served, learned).hosts);
 }
 
 /**
  * The refusal where a page of the site would be fetched, or linked, and the
- * project names no host of its own: what to set, and the hosts its page
- * views were on (`hostsOf`) as what it may be, for a person to check.
+ * project has no host of its own: how one comes to be known, and the hosts
+ * its page views were on (`hostsOf`) as what it may be, for a person to check.
  */
 export function noSiteHosts(suggested: ReadonlySet<string>, what: string): ApiError {
 	const seen = [...suggested];
 	return new ApiError(409, {
 		type: "invalid_request",
 		code: "no_site_host",
-		detail: `The project names no host of its own, so ${what}: set \`site_hosts\` in its settings (\`PATCH /v0/project/settings\`, with full access) to the hosts its site is served on, the main one first.${seen.length > 0 ? ` Its page views these 30 days were on ${seen.join(", ")}: set those of them that are its site's.` : ""}`,
+		detail: `The project has no host of its own yet, so ${what}. One is learned once the site's Worker serves a page (\`@plovent/worker\` with the \`Site\` binding or a proxy secret counts the pages it serves); or set \`site_hosts\` in its settings (\`PATCH /v0/project/settings\`, with full access) to the hosts its site is served on, the main one first.${seen.length > 0 ? ` Its page views these 30 days were on ${seen.join(", ")}: set those of them that are its site's.` : ""}`,
 		attr: "site_hosts",
 		extra: { setting: "site_hosts", suggested_hosts: seen },
 	});

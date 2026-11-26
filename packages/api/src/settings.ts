@@ -57,7 +57,8 @@ export interface ProjectSettings {
 	 * The hosts the project's site is served on, the main one first: the only
 	 * ones the deployment fetches a page of, links a preview on unasked, or
 	 * offers the editor (`seocheck.ts`' `ownHosts`). Empty unless set, and
-	 * then the deployment's own `cloudflare_hosts`; never the events'.
+	 * then the deployment's own `cloudflare_hosts`, else the hosts the site's
+	 * own server served a page on; never the events'.
 	 */
 	site_hosts: string[];
 	/** Whether remote config turns click autocapture off, so no SDK loads or runs it (§5.16). */

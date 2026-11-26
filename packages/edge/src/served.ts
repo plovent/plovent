@@ -10,6 +10,12 @@
  * that a bot's page is left out, as the project's filter reads it
  * (`screenEvent`). The analytics' gap, against what a page's script
  * counted, is then a number rather than a guess.
+ *
+ * And the host it was served on is one of the site's own, by the site's own
+ * server's word (`siteHosts`, API.md §5.16): what the deployment later
+ * fetches a page of where the project names no host itself. Taken from
+ * nothing else: a request no site's server passed on is refused before its
+ * host is read, and a page view's `$host` is anyone's to write.
  */
 
 import { countryCode } from "@plovent/cookieless/portable";
@@ -152,6 +158,8 @@ export async function servedPage(request: Request, options: EdgeOptions): Promis
 	const limited = options.limits ? await options.limits.admit(tenant, request, 1) : null;
 	if (limited) return rateLimited(request, limited.retryAfter);
 	const counted = () => new Response(null, { status: 204 });
+	// The host is the site's own, whoever the page was for: its server said it served one there.
+	options.siteHosts?.see(tenant.project_id, host);
 	const bot = botRequestOf(
 		request,
 		true,

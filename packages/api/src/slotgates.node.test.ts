@@ -1020,9 +1020,7 @@ describe.skipIf(!hasDuckDb())("a proposal without a browser", () => {
 		expect((await p.call("PATCH", "/v0/project/settings", { site_hosts: [] })).status).toBe(200);
 		const unnamed = await p.propose({ props: { headline: "Ship today" } });
 		expect(unnamed.status, JSON.stringify(unnamed.body)).toBe(201);
-		expect(checkOf(unnamed.body, "render")?.detail).toMatch(
-			/names no host of its own.*`site_hosts`/,
-		);
+		expect(checkOf(unnamed.body, "render")?.detail).toMatch(/no host of its own yet.*`site_hosts`/);
 		// Nor one named by its page views alone, where it names another.
 		await p.call("PATCH", "/v0/project/settings", { site_hosts: ["www.example.org"] });
 		const elsewhere = await p.propose({ props: { headline: "Ship now" }, page: PAGE });

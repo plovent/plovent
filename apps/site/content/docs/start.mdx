@@ -46,7 +46,9 @@ pnpm dlx wrangler secret put ADMIN_TOKEN --name my-plovent
 
 Then [install it on your site](/docs/install).
 
-An install is told a name and where its data is kept, and no site, so its project names no host of its own. Once it is on a site, name the hosts the site is served on, the main one first, in the project's `site_hosts` setting, with the admin token or a token that has full access:
+An install is told a name and where its data is kept, and no site, so its project starts with no host of its own. It learns them from the site: once the site's Worker serves a page, with `@plovent/worker` reaching the deployment through its `Site` binding or with a proxy secret, the deployment keeps the host the page was served on as one of the project's own, with nothing to set. The count of a page served is the site's own server's word, which no visitor and no holder of the project's public token can send, so the host is one your Worker answered on; one stays for 30 days after the last page served on it. `GET /v0/project/settings` shows what was learned (`site_hosts_learned`) and which hosts the deployment acts on (`site_hosts_trusted`).
+
+To name them yourself, the main one first, set the project's `site_hosts` setting, with the admin token or a token that has full access. Set, it is the only list read, and nothing learned is added to it: do so for a site with no Worker of its own in front (a static site, one behind another proxy), to choose the main host, or where your Worker answers on hosts you don't want fetched, such as your customers' own domains:
 
 ```sh
 curl -X PATCH https://my-plovent.<your subdomain>.workers.dev/v0/project/settings \
@@ -54,7 +56,7 @@ curl -X PATCH https://my-plovent.<your subdomain>.workers.dev/v0/project/setting
   --json '{ "site_hosts": ["www.example.com"] }'
 ```
 
-They are the only hosts the deployment fetches a page of or makes a preview link on. Until one is named, an experiment's check for search engines and the agent readiness check are refused (409 `no_site_host`, with the hosts your page views were on as a suggestion to check), a slot variant is not rendered, and a change request carries no preview link. The finished install's screen has the command with your deployment's address in it. Updating never sets or changes the setting, and neither does serving capture from your domain, below.
+The project's own hosts are the only ones the deployment fetches a page of or makes a preview link on. Until one is learned or named, an experiment's check for search engines and the agent readiness check are refused (409 `no_site_host`, with the hosts your page views were on as a suggestion to check), a slot variant is not rendered, and a change request carries no preview link. The finished install's screen has the command with your deployment's address in it. Updating never sets or changes the setting, and neither does serving capture from your domain, below.
 
 ## When an install stops
 
@@ -102,7 +104,7 @@ It asks Cloudflare again, for Workers Admin, Zone Read, DNS Read and Workers Rou
 <script defer src="https://example.com/_p/beacon.js" data-token="phc_…"></script>
 ```
 
-Serving capture from a domain doesn't name it as the project's site: it works with Cloudflare's sign-in and holds no token of the deployment's. Where the project's `site_hosts` is still empty, set it as [after an install](#what-an-install-makes); the screen gives the command with the domain in it.
+Serving capture from a domain doesn't name it as the project's site: it works with Cloudflare's sign-in and holds no token of the deployment's. The host is learned as [after an install](#what-an-install-makes), once the site's Worker serves a page on it; where the site has no Worker counting its pages and the project's `site_hosts` is still empty, set it there; the screen gives the command with the domain in it.
 
 It refuses a domain on another account, one not yet active on Cloudflare, one with no DNS record or whose record is **DNS only** (a Worker route runs only on a proxied hostname, so `/_p` would be your host's 404), one whose `/_p` another Worker serves, an account that already has a Worker named `my-plovent-capture` that Plovent didn't make, and a deployment running an older release than the site's: update it first. A site built with the Vite plugin or the Astro integration and bound to the deployment [serves `/_p` itself](/docs/install#your-sites-server), and needs none of this.
 
