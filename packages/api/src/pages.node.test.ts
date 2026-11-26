@@ -222,6 +222,40 @@ describe("a landing page made without a merge", () => {
 		expect(refused.body.code).toBe("no_landing_route");
 	});
 
+	it("is deleted by an agent only where it is the agent's alone: never a person's draft, nor one a person saved to or another agent made", async () => {
+		const p = await setup();
+		const agent = await p.issue(["experiment:read", "experiment:write"]);
+		const other = await p.issue(["experiment:read", "experiment:write"]);
+		// A person's draft, shown to no visitor: an agent's `DELETE` took it, and its versions, at once.
+		const mine = await p.as(MIA, "POST", "/v0/pages", SPRING);
+		const refused = await p.call("DELETE", `/v0/pages/${String(mine.body.id)}`, undefined, agent);
+		expect(refused.status, JSON.stringify(refused.body)).toBe(403);
+		expect(refused.body.code).toBe("agent_not_yours");
+		expect(String(refused.body.detail)).toContain("Mia");
+		expect((await p.as(MIA, "GET", `/v0/pages/${String(mine.body.id)}`)).status).toBe(200);
+		// Its own, which no one else saved to, it deletes.
+		const own = await p.call("POST", "/v0/pages", { ...SPRING, slug: "agents" }, agent);
+		expect(own.status, JSON.stringify(own.body)).toBe(201);
+		// Another agent's is not this one's.
+		const theirs = await p.call("DELETE", `/v0/pages/${String(own.body.id)}`, undefined, other);
+		expect([theirs.status, theirs.body.code]).toEqual([403, "agent_not_yours"]);
+		expect(
+			(await p.call("DELETE", `/v0/pages/${String(own.body.id)}`, undefined, agent)).status,
+		).toBe(200);
+		// One it made that a person then saved a version of holds the person's work.
+		const shared = await p.call("POST", "/v0/pages", { ...SPRING, slug: "shared" }, agent);
+		const saved = await p.as(MIA, "POST", `/v0/pages/${String(shared.body.id)}/versions`, {
+			expected_version: 1,
+			title: "Mia's title",
+		});
+		expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+		const held = await p.call("DELETE", `/v0/pages/${String(shared.body.id)}`, undefined, agent);
+		expect([held.status, held.body.code]).toEqual([403, "agent_not_yours"]);
+		// A person deletes any that no visitor is shown, as before.
+		expect((await p.as(ED, "DELETE", `/v0/pages/${String(shared.body.id)}`)).status).toBe(200);
+		expect((await p.as(MIA, "DELETE", `/v0/pages/${String(mine.body.id)}`)).status).toBe(200);
+	});
+
 	it("is drafted by an agent where the project lets agents write, never marked indexable by one, and not by a viewer", async () => {
 		const p = await setup();
 		const agent = await p.issue(["experiment:read", "experiment:write"]);

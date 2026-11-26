@@ -683,10 +683,45 @@ export async function savePage(a: PagesAsked, body: unknown): Promise<Response> 
 	return json({ ...pageJson(a, now, landing, version), next: nextOf(version, now) }, 201);
 }
 
-/** `DELETE /v0/pages/{id}`: a page no visitor is shown, removed with its versions. */
+/**
+ * Whose a page is besides the caller's: whoever else made it, saved a
+ * version it keeps, or published it. None where it is the caller's alone.
+ */
+async function othersOf(a: PagesAsked, entry: PageEntry): Promise<PagePrincipal[]> {
+	const versions = (await storeOf(a.store)({ op: "versions", id: entry.id })) as PageVersion[];
+	const others = new Map<string, PagePrincipal>();
+	for (const one of [
+		entry.created_by,
+		entry.updated_by,
+		entry.published_by,
+		...(Array.isArray(versions) ? versions.map((version) => version.by) : []),
+	]) {
+		if (one && one.id !== a.caller.id) others.set(one.id, one);
+	}
+	return [...others.values()];
+}
+
+/**
+ * `DELETE /v0/pages/{id}`: a page no visitor is shown, removed with its
+ * versions. A person's to remove, whoever made it; an agent's only where
+ * the page is its own alone, as an agent touches only what it made (§5.45):
+ * a delete takes every version with it, a person's draft and what a person
+ * saved among them, and nothing puts one back.
+ */
 export async function deletePage(a: PagesAsked): Promise<Response> {
-	await writerOf(a);
+	const { person } = await writerOf(a);
 	const entry = await entryOf(a);
+	if (!person) {
+		const others = await othersOf(a, entry);
+		if (others.length > 0) {
+			throw new ApiError(403, {
+				type: "permission_denied",
+				code: "agent_not_yours",
+				detail: `Landing page \`${entry.slug}\` is not this credential's alone: ${others.map((one) => one.label || one.id).join(", ")} made it, saved a version of it or published it. An agent deletes only a page it made and no one else saved to; a person deletes this one in the app.`,
+				extra: { others: others.map((one) => one.id) },
+			});
+		}
+	}
 	const removed = await storeOf(a.store)({ op: "remove", id: entry.id });
 	if (isRefusal(removed)) throw refusedError(removed);
 	return json(pageJson(a, entry, landingOf(await deployedCatalogue(a.store))));

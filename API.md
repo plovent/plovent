@@ -17553,7 +17553,12 @@ its hash, are the old one's.
 a person's at once; a limited credential's asked of a person. The page is
 gone from the next index the site reads: its own 404. `DELETE
 /v0/pages/{id}` removes a page no visitor is shown, with its versions, 409
-`page_live` while it is live.
+`page_live` while it is live: a person's to remove, whoever made it, and an
+agent's only where the page is its own alone, made by it, every version it
+keeps saved by it and never published by anyone else (403
+`agent_not_yours` otherwise, since 2026-11-25, `extra.others` naming whose
+it is besides): a delete takes a person's draft and every version with it,
+and nothing puts one back.
 
 **Reading.** `GET /v0/pages` (`experiment:read`, MCP `list_pages`): each
 page with `status` (`draft`, `submitted`, `live`, `changed` for live with a
