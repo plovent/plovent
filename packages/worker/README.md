@@ -184,7 +184,7 @@ one link to a person is Plovent's:
 - **Plovent maps them back, and an erasure stops it.** Plovent finds the
   person through its own records: the anonymous id merged into the person,
   their events, recordings, and error tracking's joins. Erasing the person
-  (API.md §7.4) deletes those records. What stays at Cloudflare until it
+  ([API.md §7.4][api]) deletes those records. What stays at Cloudflare until it
   expires is a random id that leads to no one through Plovent. The
   erasure's answer names it (`external`).
 - **What Cloudflare keeps for itself** is beyond this helper: each request's
@@ -254,7 +254,7 @@ front of a Worker, so most sites see no change; `bootstrap: { cache: "keep"
 shared stores its pages.
 
 **Decided here, never waited for.** Where the Worker may read the project's
-local flags feed, `GET /v0/flags/local` (API.md §5.46), a page's flags are
+local flags feed, `GET /v0/flags/local` ([API.md §5.46][api]), a page's flags are
 decided in the Worker itself, by the deployment's own code, as PostHog's
 server libraries evaluate locally:
 
@@ -263,7 +263,7 @@ server libraries evaluate locally:
   hold one. Or over the internet with a token holding `feature_flag:read`
   (PostHog's `local_evaluation` preset), `env`'s `PLOVENT_FLAGS_TOKEN` by
   default, a secret: `wrangler secret put PLOVENT_FLAGS_TOKEN`. Issue it
-  with `"expires_at": null` (API.md §8): tokens otherwise end after 90 days,
+  with `"expires_at": null` ([API.md §8][api]): tokens otherwise end after 90 days,
   and when this one did, nothing would say so, as each page would quietly
   go back to asking `/flags`. Revoke it by hand when the site goes.
 - **Kept per isolate, refreshed behind the pages.** Had the first time a
@@ -392,16 +392,16 @@ A first visit that **must be asked first**, and has not answered, is given
 no id and nothing is kept: their page is decided as their browser's
 `/flags` decides a cookieless visitor's, for their visit's daily hash
 (`cookielessIdOf`), and written for posthog-js's sentinel, which their
-browser is. An experiment that keeps visits (`visits`, API.md §5.46) shows
+browser is. An experiment that keeps visits (`visits`, [API.md §5.46][api]) shows
 them a variant on the first page where the project keeps visits (the UK,
 France, the Netherlands and Switzerland unless it says): drawn at random,
 never by their daily id or anything of their device, and kept for the
 visit in the session cookie `plovent_visit_<project token>`, which the
 page sets and `/flags` reads after it. One that holds them (`control`)
 gives its control, as does every one elsewhere and in a strict country
-(Germany by default). `visit_days`, which split them by their daily id,
-was retired on 2026-11-23: an experiment saved with it runs as `visits`. Since 2026-11-24 it is decided as the visitor is counted
-before an answer (`countingOf`, API.md §5.46): by the count cookie's id in
+(Germany by default); one saved with the older `visit_days`, which is no
+longer taken, runs as `visits`. The page is decided as the visitor is counted
+before an answer (`countingOf`, [API.md §5.46][api]): by the count cookie's id in
 a cookie country (the UK, Italy, Spain and the Netherlands unless the
 project says), the one their browser sent or one made here, which the page
 then sets as `plovent_count_<project token>` (a session cookie holding a
@@ -459,7 +459,7 @@ give it no variants: it renders the control's, and the browser shows the
 variant.
 
 **What a page's flags read of its request.** A rule on `$request.*`
-(FLAGS.md §3: the page's UTM tags and click id's kind, its referrer, the
+([FLAGS.md §3][flags]: the page's UTM tags and click id's kind, its referrer, the
 visitor's country, language and device, whether they are returning or a
 bot) is decided from the page's own request, as `/flags` decides its
 browser's: from the local feed here, or, asking `/flags`, with the page as
@@ -621,7 +621,7 @@ handle(request, next, { ...options, slots: await slotData() });
   served is kept by its variants as any page, where its headers let a
   shared cache keep it (`s-maxage`; the static assets' own `max-age=0` keeps
   none), its view's digest covering each value, so each fragment.
-- **A slot's images** (API.md §5.52, B5) are served from the site, never
+- **A slot's images** ([API.md §5.52][api]) are served from the site, never
   from the deployment: `/_p/a/<sha256>.<ext>` (`SLOT_ASSET_PATH`, whatever
   `firstParty` says) is had once a location from the deployment's
   `GET /v0/slots/assets/<id>?token=<projectToken>`, through the `Site`
@@ -642,7 +642,7 @@ handle(request, next, { ...options, slots: await slotData() });
 ## A preview link's page
 
 A preview link (`POST /v0/flags/{key}/preview`, the MCP server's
-`preview_url`, or the app's flag and experiment pages; API.md §5.46) is the
+`preview_url`, or the app's flag and experiment pages; [API.md §5.46][api]) is the
 site's page with `__plovent_preview=<token>` in its query: it shows one
 variant of a flag's experiment, a draft's too, to whoever opens it, so an
 approver sees it on the real site with no account anywhere. The Worker
@@ -710,7 +710,7 @@ capture as well would be counted twice.
   answered 400. It is recorded for this Worker's project, whatever project
   the beacon names. Crawlers that run no JavaScript send none. A site with
   no Worker of its own has the deployment record its beacon's views instead
-  (`/posthog/v`, API.md §5.46).
+  (`/posthog/v`, [API.md §5.46][api]).
 - **`"requests"` (or `true`): each page this serves** is a view, with no
   script in the page at all (`wantsPageview`): a `GET` for the page itself
   (`Sec-Fetch-Dest: document`, or an `Accept` of `text/html` from a browser
@@ -731,7 +731,7 @@ capture as well would be counted twice.
   `$posthog_cookieless`, and `$cookieless_mode: true`, as the browser
   library sends a visitor's events before they may be kept on their device.
   The deployment works out their distinct id and session from a daily
-  salted hash of their address and user agent (API.md §5.46), as for those
+  salted hash of their address and user agent ([API.md §5.46][api]), as for those
   events, so nothing is written on the visitor's device. Where the visitor
   must be asked, it keeps only what counting needs (the page without its
   query, the referrer's site, no campaign), and counts them as their
@@ -744,7 +744,7 @@ capture as well would be counted twice.
   rule and strict countries, flags or none, and not before the feed is had),
   and elsewhere the law asks, a strict country among them, each view on its
   own, with no visitor, or none. Whether such counting needs consent itself depends on the
-  country (API.md §5.46). A visitor who said no, by the consent cookie, is
+  country ([API.md §5.46][api]). A visitor who said no, by the consent cookie, is
   never recorded, from a page served or from its beacon, whoever handles
   consent; one whose browser sends Global Privacy Control is recorded as
   anyone is, cookieless, as it opts out of selling and sharing, not of a
@@ -818,7 +818,7 @@ converts a Worker's response its docs do not say.
 ## Forms
 
 A page's own HTML form, posted to the site's address, checked here and
-kept in your account (API.md §5.65). Make the form at the deployment
+kept in your account ([API.md §5.65][api]). Make the form at the deployment
 (`POST /v0/forms`, or your agent's `save_form`), then:
 
 ```html
@@ -888,7 +888,7 @@ replay reads them. `serverTiming: false` turns both off.
 | `pageviews` | Page views recorded here, each a cookieless `$pageview`, for pages that run no capture script (above): `"beacon"` as each page reports its own, `"requests"` (or `true`) as each is served; the beacon's own events recorded either way. Default off |
 | `markdown` | Markdown versions of pages for agents (above): `{ negotiate, paths, contentSignal, maxBytes }`. Default on; `false` turns it off |
 | `forms` | Forms posted to `/_p/f/<form>` (above): `{ turnstileSecret }`, else `env`'s `TURNSTILE_SECRET_KEY`. Default on; `false` turns it off |
-| `servedPages` | Each page served counted at the deployment as a plain number by page, day and country, for everyone, a visitor who said no among them, with nothing of the visitor kept (`POST /posthog/served`, read back as `web_served`, API.md §5.46). `false` to count none. On unless set, where there is a way to the deployment. A site with no such Worker, a static one's, is counted by Cloudflare instead, where its project names the host |
+| `servedPages` | Each page served counted at the deployment as a plain number by page, day and country, for everyone, a visitor who said no among them, with nothing of the visitor kept (`POST /posthog/served`, read back as `web_served`, [API.md §5.46][api]). `false` to count none. On unless set, where there is a way to the deployment. A site with no such Worker, a static one's, is counted by Cloudflare instead, where its project names the host |
 
 Bundled into a Worker with everything it imports, the deployment's own flag
 evaluation among them, it weighs about 74 KB gzipped (measured 2026-11-10).
@@ -920,3 +920,10 @@ visitor's anonymous id from a Cloudflare occurrence to their person, and
 through an erasure. `conformance/plovent-worker-bootstrap.test.ts` runs a
 returning visitor end to end against Plovent's own router, and
 `conformance/adapters/chrome/plovent-site.js` in Chrome, Firefox and WebKit.
+
+## Licence and docs
+
+Apache-2.0. The docs are at [plovent.com/docs](https://plovent.com/docs).
+
+[api]: https://github.com/plovent/plovent/blob/main/API.md
+[flags]: https://github.com/plovent/plovent/blob/main/FLAGS.md

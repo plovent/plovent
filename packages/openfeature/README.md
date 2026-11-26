@@ -3,7 +3,7 @@
 Experiments on flags Plovent does not keep. Cloudflare Flagship, or any
 OpenFeature provider, decides who sees which variant; this package sends each
 of those decisions to Plovent as an exposure, and Plovent's experiment
-questions measure the result (API.md §5.18, `external`).
+questions measure the result ([API.md §5.18][api], `external`).
 
 An evaluation is an exposure when a random split chose its variant:
 OpenFeature's reason `SPLIT`, which Flagship gives a percentage rollout. A
@@ -128,3 +128,9 @@ the question.
 | `distinctId`  | `targetingKey`, `userId`   | Who was exposed                                                  |
 | `properties`  | none                       | More properties on each exposure                                 |
 | `onError`     | none                       | Where a send that failed is reported; nothing is ever thrown     |
+
+## Licence and docs
+
+Apache-2.0. The docs are at [plovent.com/docs](https://plovent.com/docs).
+
+[api]: https://github.com/plovent/plovent/blob/main/API.md

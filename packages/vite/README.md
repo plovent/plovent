@@ -5,7 +5,7 @@ Cloudflare. In a production build of the client it:
 
 1. **uploads the source maps** for error tracking: hidden maps turned on, a
    chunk id in each chunk, each chunk and its map uploaded to the deployment
-   as a symbol set (API.md §5.22), and the maps deleted, so they are never
+   as a symbol set ([API.md §5.22][api]), and the maps deleted, so they are never
    served;
 2. **works out the release** from git, makes it on the deployment, and pins
    it in the entry chunks, so each exception names the release it came from;
@@ -66,7 +66,7 @@ injects nothing, and says so; capture still starts. Without a host or a
 project token, nothing is captured, and the build says that too.
 
 Issue `PLOVENT_API_TOKEN` with `"expires_at": null`, on the `build`
-template (API.md §3.2, §8): `error_tracking:write` for source maps,
+template ([API.md §3.2, §8][api]): `error_tracking:write` for source maps,
 `release:write` for the slot catalogue and code references (a build's
 alone, never an agent's: what slot variants are checked and flags
 graduated against), and `experiment:read` for the slot variants
@@ -190,7 +190,7 @@ device. Where a visitor would be asked for consent, only what counting needs
 is kept, and in Germany each view on its own; a visitor who said no is not
 counted, and one whose browser sends Global Privacy Control is counted
 cookieless as anyone is, unless the project takes it as a no where they
-would be asked (API.md §5.46). The server sends it to the deployment as first-party capture goes,
+would be asked ([API.md §5.46][api]). The server sends it to the deployment as first-party capture goes,
 so it needs the way there: `server.binding` on the deployment's own account,
 else the Worker's `PLOVENT_PROXY_SECRET` (below); `vite dev` warns without
 either. `virtual:plovent/client` gives `plovent` undefined in the browser
@@ -492,7 +492,7 @@ pnpm exec plovent types
 ```
 
 **Brand.** `plovent brand` keeps the site's brand pack, `plovent/brand.json`,
-which generated slot variants are linted against (API.md §5.53; the
+which generated slot variants are linted against ([API.md §5.53][api]; the
 `capturing-brand` skill writes the rest of it). `extract` reads the design
 tokens out of the site's stylesheets, Tailwind 4's `@theme` blocks and
 `:root`'s custom properties, as DTCG 2025.10 tokens, into the pack's
@@ -664,7 +664,7 @@ export const Hero = defineSlot({
 
 An image prop is `{ id?, src?, w, h, alt }`: the code's own props name a
 file of the site's by `src`, a variant's an image uploaded to the project
-(`POST /v0/slots/assets`, the MCP server's `put_asset`; API.md §5.52) by
+(`POST /v0/slots/assets`, the MCP server's `put_asset`; [API.md §5.52][api]) by
 `id`. Mark its schema with `SLOT_IMAGE`, so the deployment knows it, and
 render it with `<SlotImage>` (React) or `slotImage()` (any framework's
 `<img>`), which set its `width` and `height`, so nothing shifts as it loads:
@@ -756,7 +756,7 @@ import { ConsentBanner, PrivacyChoices, PrivacyNotice } from "@plovent/vite/reac
 ```
 
 **The privacy notice** is written by the deployment from what the project
-actually does (API.md §5.46): who runs the site and how to reach them, what
+actually does ([API.md §5.46][api]): who runs the site and how to reach them, what
 is collected, the two cookies and when they are set, cookieless counting,
 how long data is kept, Cloudflare as processor, and erasure.
 `virtual:plovent/privacy` gives `privacyNotice()`, to fetch it in a loader
@@ -985,3 +985,9 @@ In the repository, this package, `@plovent/astro` and `@plovent/worker` run
 from their source, but their types are their built declarations, as a site
 that installs them gets: `pnpm build` before typechecking what depends on
 them (`pnpm verify` does).
+
+## Licence and docs
+
+Apache-2.0. The docs are at [plovent.com/docs](https://plovent.com/docs).
+
+[api]: https://github.com/plovent/plovent/blob/main/API.md

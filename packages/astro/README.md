@@ -294,3 +294,7 @@ starts the built Worker in workerd (wrangler's `unstable_startWorker`): a
 returning visitor's page rendered on demand comes with their flags, a first
 visit's as it is, each with its Ray ID. It uses `@plovent/vite`'s test
 helpers.
+
+## Licence and docs
+
+Apache-2.0. The docs are at [plovent.com/docs](https://plovent.com/docs).

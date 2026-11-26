@@ -81,7 +81,7 @@ deferred tag runs is kept by a stub in the page ahead of it:
 
 Each is counted as the beacon's views are, cookieless: no identify, no
 flags, and no visitor past the day. Where the deployment counts the
-visitor by the count cookie (API.md §5.46: the UK, Italy, Spain and the
+visitor by the count cookie ([API.md §5.46][api]: the UK, Italy, Spain and the
 Netherlands unless the project says), its answer gives the beacon an id to
 keep in `plovent_count_<project token>`, a session cookie holding nothing
 else, which each later send carries; elsewhere, and for a visitor whose
@@ -173,9 +173,9 @@ posthog-js does: `$snapshot` events, their full snapshots and mutations
 compressed as posthog-js compresses them (`cv: "2024-10"`), each request
 gzipped as `gzip-js` where the browser can, retried as the client's own
 deliveries are, and paused a minute when Plovent answers `quota_limited`
-(REPLAY.md §3). A request refused over a rate limit, 429, is dropped, as
+([REPLAY.md §3][replay]). A request refused over a rate limit, 429, is dropped, as
 posthog-js drops it and as the client's own events are, rather than sent
-again into the window that refused it (API.md §3.10). It is a port of posthog-js's recorder (packages/browser,
+again into the window that refused it ([API.md §3.10][api]). It is a port of posthog-js's recorder (packages/browser,
 `lazy-loaded-session-recorder.ts`, MIT), and it behaves as that does:
 
 - **Lazy, in parts:** the entry adds about 5 KB gzipped. The recorder,
@@ -268,7 +268,7 @@ posthog.getExtension(ErrorsExtension)?.captureException(error, { step: "payment"
 It sends what posthog-js sends: a `$exception` event whose
 `$exception_list` holds each exception's type, value, mechanism and stack
 frames, delivered over Capture V1, where Plovent's ingest groups it into an
-issue and resolves its frames (API.md §5.22). It is a port of posthog-js's
+issue and resolves its frames ([API.md §5.22][api]). It is a port of posthog-js's
 exception autocapture and error tracking (packages/browser
 `posthog-exceptions.ts` and `exception-autocapture`, packages/core
 `error-tracking`, MIT, at `524cc47`), with posthog-js's tests:
@@ -276,7 +276,7 @@ exception autocapture and error tracking (packages/browser
 - **What it captures:** uncaught errors and unhandled rejections when the
   deployment's remote config turns exception autocapture on, as Plovent's
   does unless the project set `autocapture_exceptions_opt_in` false (on by
-  default, where PostHog's is off; API.md §5.16). `capture: true`
+  default, where PostHog's is off; [API.md §5.16][api]). `capture: true`
   captures both whatever it says, `false` neither, and `{ unhandledErrors,
   unhandledRejections, consoleErrors }` picks. `captureException(error,
   properties)` captures one by hand, always.
@@ -331,7 +331,7 @@ featureFlags?.onFeatureFlags(() => {
 });
 ```
 
-It asks Plovent's `/flags` for v3 (FLAGS.md §3), one typed value a flag (a
+It asks Plovent's `/flags` for v3 ([FLAGS.md §3][flags]), one typed value a flag (a
 boolean, a string, a number, an object or null) with its reason and
 metadata, and never PostHog's legacy `?v=2`. It is a port of posthog-js's
 feature flags client (packages/browser-common `feature-flags.ts` and
@@ -502,7 +502,7 @@ to make it; `name` and `consent` too. The entry adds about 1.1 KB gzipped
 to a page that installs it, each recipe about 0.3 KB; the client and the
 flags carry none of it. Server-side, the deployment's Segment, Amplitude and
 Mixpanel exposure destinations forward the same exposures from the events
-stored (API.md, "Exposure forwarding").
+stored ([API.md][api], "Exposure forwarding").
 
 ## Autocapture
 
@@ -519,8 +519,8 @@ const posthog = await createPostHog({
 
 It captures what posthog-js's autocapture does: clicks, changes and submits
 as `$autocapture`, with the element and its ancestors as `$elements_chain`,
-which Plovent's actions match by selector, text, `href` and URL (API.md
-§5.14); three clicks in a second in the same place as `$rageclick`; and, with
+which Plovent's actions match by selector, text, `href` and URL ([API.md
+§5.14][api]); three clicks in a second in the same place as `$rageclick`; and, with
 `captureCopiedText`, a cut, copy or paste as `$copy_autocapture`, with what
 was cut or copied, never what was pasted. It is a port of
 posthog-js's autocapture (packages/browser `autocapture.ts`, browser-common's
@@ -574,7 +574,7 @@ each where it was, the viewport, and whether the element was fixed, never
 the element or its text. They are buffered and sent every five seconds as
 one `$$heatmap` event, and as the page closes; Plovent keeps them as points
 of its `heatmaps` table, never as events, and answers the `heatmap` question
-from them (API.md §5.17). Scroll depth needs nothing more: every page view
+from them ([API.md §5.17][api]). Scroll depth needs nothing more: every page view
 carries the last page's (`$prev_pageview_max_scroll`), which Plovent keeps as
 `scrolldepth` points. It is a port of posthog-js's heatmaps (packages/browser
 `heatmaps.ts`, MIT, at `524cc47`), with posthog-js's tests:
@@ -602,8 +602,8 @@ createPostHog({ projectToken, apiHost, extensions: [deadClicks()] });
 
 A click after which nothing happens, no change to the page, no scroll and no
 selection, is captured as `$dead_click` with the element it landed on, as
-autocapture's are, and web analytics' frustration metrics count it (API.md
-§5.13); a touch swipe after which nothing happens, as `$dead_swipe`. It is a
+autocapture's are, and web analytics' frustration metrics count it ([API.md
+§5.13][api]); a touch swipe after which nothing happens, as `$dead_swipe`. It is a
 port of posthog-js's dead clicks autocapture (packages/browser
 `extensions/dead-clicks-autocapture.ts` and its detector, MIT, at `524cc47`),
 with posthog-js's tests:
@@ -738,7 +738,7 @@ on the country, and is disputed: EU regulators apply the device rule
 that meets its conditions, and Germany's regulators read it strictly. So
 where a visitor is asked, what is counted before a yes is cut to what
 counting needs, and the visitor is counted as their country's regulator
-accepts (API.md §5.46, "Counted by country"): by the daily hash, the
+accepts ([API.md §5.46][api], "Counted by country"): by the daily hash, the
 address cut, in France and Switzerland; by the count cookie in the UK,
 Italy, Spain and the Netherlands; page by page, with no visitor id,
 anywhere else the law asks, Germany among it. This is what the library
@@ -751,7 +751,7 @@ does, not legal advice.
   posthog-js does; stored events carry `$cookieless_mode: true`), no
   device, session or window id, and the page's
   host and user agent, which Plovent hashes with a salt it deletes after
-  the day (API.md §5.46). The visitor is counted, by a daily id no one can
+  the day ([API.md §5.46][api]). The visitor is counted, by a daily id no one can
   reverse, and nothing is written to their device but the answer's cookie.
   Where they are asked, an event names nothing the page reads of the
   device (no screen, viewport, time zone, user agent, language or client
@@ -809,7 +809,7 @@ does, not legal advice.
   them as the visit was. The visit sends `$cookieless_carried`, still
   cookieless, before the yes, so that an experiment counting visit days
   counts it once. posthog-js resets instead, and its visitor's buckets can
-  move (API.md §5.46).
+  move ([API.md §5.46][api]).
 - **A no** (`optOut()`) stops capture: nothing more is sent, not even
   cookieless. It forgets what was kept: the client's state, its tab's
   window and campaign data, the identity cookie, and a recording held for
@@ -916,8 +916,8 @@ const notice = await fetchPrivacyNotice({ host, projectToken }); // on a server,
 const html = noticeHtml(notice); // its sections in the page's own markup
 ```
 
-The deployment writes the notice from what the project actually does (API.md
-§5.46): what is collected, the cookie and when it is set, counting before
+The deployment writes the notice from what the project actually does ([API.md
+§5.46][api]): what is collected, the cookie and when it is set, counting before
 consent, how long each kind of data is kept, who processes it and where, and
 how erasure works. `privacyNoticeUrl()` is the deployment's own page of it,
 to link to.
@@ -1002,6 +1002,15 @@ ids and releases, frames resolved through an uploaded symbol set) and
 `plovent-consent.js` (the banner with a keyboard and assistive technology:
 axe-core, its accessibility tree, the live region, zoom, colour schemes and
 forced colours, contrast). `plovent-live.js` visits a live site and says
-what it keeps on the device, and who set it. conformance/README.md says how
+what it keeps on the device, and who set it. [conformance/README.md][conformance] says how
 to run each; checked on 2026-10-16 in Chrome 155, Firefox 154 and WebKit
 26.6.
+
+## Licence and docs
+
+Apache-2.0. The docs are at [plovent.com/docs](https://plovent.com/docs).
+
+[api]: https://github.com/plovent/plovent/blob/main/API.md
+[flags]: https://github.com/plovent/plovent/blob/main/FLAGS.md
+[replay]: https://github.com/plovent/plovent/blob/main/REPLAY.md
+[conformance]: https://github.com/plovent/plovent/blob/main/conformance/README.md
