@@ -1,0 +1,131 @@
+---
+title: SQL over your tables
+description: Ask anything of your events, people and groups in SQL, from the app, the API or your agent, and see what each query reads and costs.
+---
+
+When a trend, funnel or retention can't say what you want to know, write SQL. A query reads your project's events, people and groups, and answers with its rows, how many bytes it read and what that cost.
+
+Use a question kind when one fits. A funnel or a retention has edge cases (conversion windows, repeated attempts, first-time cohorts) that are easy to get wrong by hand, and its answer is cached and often cheaper. Write SQL for joins, CTEs, window functions, or rows shaped your own way.
+
+## In the app
+
+The **SQL** screen runs one query over the range you pick, on Run or ⌘Enter (Ctrl+Enter). It shows up to 500 rows, the bytes the query read and its estimated cost. A query the server refuses says why where the rows would be. A new screen starts with this one:
+
+```sql
+SELECT event, count() AS events
+FROM events
+GROUP BY event
+ORDER BY events DESC
+LIMIT 20
+```
+
+The query last run is kept in the URL, so a query is a link. **Save** keeps it as an insight, which can go on a dashboard and be watched by an alert.
+
+## The tables
+
+| Table     | One row per                                                                                                                            |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `events`  | Event in the range: `uuid`, `event`, `timestamp`, `distinct_id`, `person_id`, `properties`, `person_properties`, `session_id` and more |
+| `persons` | Person as they are now: `id`, `created_at`, `properties`, `is_identified`, `last_seen_at`                                              |
+| `groups`  | Group as it is now: `type`, `key`, `properties`, `created_at`                                                                          |
+
+`GET /v0/schema` lists every table your project has, with its columns. Every table keeps to the project you are asking as.
+
+`person_id` is the person an event belongs to now, with merges applied, so count people with `count(DISTINCT person_id)`.
+
+## Properties
+
+Write a property as a path. The server turns it into the right JSON function, or into the column that holds it.
+
+| Write                                     | Reads                                           |
+| ----------------------------------------- | ----------------------------------------------- |
+| `properties.$browser`                     | The event's property, as text. Null when absent |
+| `person.properties.email`                 | The person's property as of the event           |
+| `p.properties.email`, `p` being `persons` | The person's property now                       |
+| `properties.$groups.company`              | The event's key in the group type `company`     |
+| `try_cast(properties.price AS DOUBLE)`    | A number, or null where the value isn't one     |
+
+Every property is text. Cast it before you compare or add it as a number: `try_cast(properties.price AS DOUBLE) > 100`, not `properties.price > 100`.
+
+```sql
+SELECT
+  properties.$pathname AS page,
+  count(*) AS views,
+  count(DISTINCT person_id) AS people
+FROM events
+WHERE event = '$pageview'
+GROUP BY page
+ORDER BY views DESC
+LIMIT 20
+```
+
+## The dialect
+
+The engine is Cloudflare's Basin SQL, which is Apache DataFusion: PostgreSQL-flavoured standard SQL, with CTEs, joins, subqueries, window functions and JSON functions. It is not HogQL and not ClickHouse SQL, so `toStartOfDay`, `countIf`, `uniq` and `JSONExtractString` are refused. The engine's error names the function.
+
+Time works as in PostgreSQL. `timestamp` is UTC, and `date_trunc('day', timestamp)` cuts UTC days. For local days, convert twice:
+
+```sql
+date_trunc('day', (timestamp AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Berlin')
+```
+
+`date_trunc('week', …)` starts weeks on Monday. The app's other screens start them on your project's week start, Sunday unless set.
+
+The server checks each query before the engine sees it, and a refusal names the line and column.
+
+| Refused                                     | Write instead                          |
+| ------------------------------------------- | -------------------------------------- |
+| `OFFSET`                                    | Page by a column the query orders on   |
+| `UNNEST`, `arrayJoin`                       | Aggregate, or use a question kind      |
+| `SELECT 1` with no table, `VALUES`          | Read a table. Every query reads one    |
+| `SELECT * EXCLUDE (…)`                      | Name the columns                       |
+| `?`, `$1`                                   | `:name` placeholders, with `variables` |
+| A CTE named `events`, `persons` or `groups` | Another name                           |
+| Two output columns with one name            | `AS` on each                           |
+
+## From the API
+
+`POST /v0/sql`, with a token that holds `sql:read`. The `window` says which events the `events` table holds, and is required whenever the query reads `events`.
+
+```sh
+curl https://plovent.example.com/v0/sql \
+  -H "authorization: Bearer $PLOVENT_TOKEN" \
+  --json '{
+    "query": "SELECT event, count(*) AS events FROM events WHERE properties.$browser = :browser GROUP BY event ORDER BY events DESC",
+    "window": { "from": "-7d" },
+    "variables": { "browser": "Chrome" }
+  }'
+```
+
+A `:name` placeholder takes its value from `variables`. A value never becomes SQL: it is written as the literal of its JSON type. The answer shows 100 rows unless `limit` asks for more, up to 50,000, and `has_more` says there were rows past it. There is no cursor: page by a column the query orders on, or take everything as [an export](/docs/your-data#exports).
+
+## With your agent
+
+Over MCP, the `sql` tool runs a query and the `sql_schema` tool describes the tables. Running a query needs `sql:read`, which reads rows of people's data, so the `agent` template leaves it out. Add it when you issue the token:
+
+```sh
+curl https://plovent.example.com/v0/tokens \
+  -H "authorization: Bearer $ADMIN_TOKEN" \
+  --json '{ "label": "claude: analysis", "scopes": ["agent", "sql:read"] }'
+```
+
+With a sign-in, tick SQL on the consent page. The `writing-plovent-sql` skill teaches an agent the dialect.
+
+## What a query costs
+
+Cloudflare bills the compressed bytes a query reads: $2.50 a terabyte, with 10 GB a month included and at least 10 MB counted a query. Every answer says what it read.
+
+- **Price it first.** `"dry_run": true` answers the estimate and reads nothing.
+- **Limits.** A query over the deployment's limit, 10 GB unless set (`QUERY_MAX_BYTES`), is refused before it reads. Each token may read 20 GB an hour unless set (`TOKEN_HOURLY_BYTES`).
+- **Keep the range tight.** What the window leaves out is never read and never billed.
+- **Name the columns and the events.** `SELECT *` reads every column, `properties` the widest. `WHERE event = 'signed_up'` lets the engine skip files that hold none.
+- **A CTE is read once for each reference.** Aggregate first, then join the smaller results.
+
+## What to know
+
+- **Events are a few minutes behind**, as everywhere: they land on a five-minute roll.
+- **Big properties read as null in places.** The engine's JSON functions refuse a document over 2,000 bytes. The server rewrites your paths to stay under that, so a key you name as a literal reads as long as its own value fits in 2,000 bytes, and reads as null when it doesn't.
+- **An event stored twice is two rows.** Count `DISTINCT uuid` where that matters.
+- **Past the monthly budget, SQL counts what was kept.** The other screens weight each kept visitor to stand for those sampled out. Your own SQL doesn't, unless it sums `sample_interval` itself. See [Usage and limits](/docs/volume-limits).
+
+API.md §6 has the details.

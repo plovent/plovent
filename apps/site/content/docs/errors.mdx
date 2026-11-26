@@ -1,0 +1,122 @@
+---
+title: Error tracking
+description: Errors grouped into issues, resolved to your source and tied to a release, in the live list within seconds, with alerts, a diagnosis and the recordings of the visits they hit.
+---
+
+Plovent groups the errors your site throws into issues, resolves each stack to your source, and shows how often an issue happens, to how many people, on which pages, browsers and releases. From an issue you can open the recordings of the visits it hit, and be told when it starts, comes back or spikes.
+
+## What is captured
+
+With the Vite plugin, the Astro integration or the script tag, the browser client captures uncaught errors and unhandled promise rejections with no code. Capture one you caught yourself with `captureException`:
+
+```ts
+import { ErrorsExtension } from "@plovent/browser/errors";
+import { plovent } from "virtual:plovent/client";
+
+const client = await plovent;
+client?.getExtension(ErrorsExtension)?.captureException(error, { step: "import" });
+```
+
+- **Source maps.** A production build with the Vite plugin or the Astro integration uploads the client's source maps and deletes them from what it deploys, so stacks resolve to your source and the maps are never served. It also pins the release, from git, so each error says which release threw it. The upload needs `PLOVENT_API_TOKEN`: see [tokens](/docs/install#tokens).
+- **The script tag** uploads no source maps. The deployment then fetches a script's map from its URL, but only from hosts the project names as its own (its `source_map_hosts` setting, or the hosts its site is served on).
+- **Automatic capture is a project setting**, `autocapture_exceptions_opt_in`, on until you set it false.
+- **Before a visitor consents**, errors are captured without cookies, as every event is.
+
+## Issues
+
+**Errors** in the app lists the project's issues over the range: each one's volume, how often it happened and to how many, and when it was last seen. Filter by status: Active, Resolved, Suppressed or All.
+
+An issue's page shows:
+
+- **Occurrences, People and Sessions** over the range, and the occurrences over time. Click a point on the chart for the people who hit it then, most occurrences first, each with the recordings of them.
+- **Latest occurrence**: the exception and its stack trace, resolved to source.
+- **About**: status, severity, first and last seen, and the latest occurrence's release and browser.
+- **Seen on**: its occurrences by page, browser, operating system and release. A cause confined to one browser or one release shows here.
+- **Diagnosis**: a model's reading of the issue, below.
+
+From the page you resolve, suppress or reopen an issue, and set its severity (low, medium, high or critical).
+
+- **Resolved** issues reopen on their next occurrence.
+- **Suppressed** issues have their occurrences dropped when they arrive. Because that hides errors, suppressing by anyone without full access waits for someone with full access to approve it.
+
+## Seconds, not minutes
+
+Most of Plovent's numbers are about five minutes behind, because events are written to your tables in batches. Errors take a faster path. An exception goes ahead of other events on its own queue and is linked to its issue within seconds, so:
+
+- A new issue appears in the list before the tables have it, marked **Live**, with its count as it arrives.
+- An issue's page says its live occurrences apart from the committed ones.
+- Alerts are sent as the exception is linked, not five minutes later.
+
+The committed counts follow about five minutes behind, and the two can differ briefly.
+
+## Being told
+
+Four things about an issue can notify you, each sent to the project's destinations the moment its exception arrives:
+
+| Event                             | When                                                                                                                                   |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `$error_tracking_issue_created`   | An issue's first exception                                                                                                             |
+| `$error_tracking_issue_reopened`  | A resolved issue's next exception                                                                                                      |
+| `$error_tracking_issue_spiking`   | Its exceptions in five minutes reach the spike threshold (500 unless set) and pass ten times its baseline, the hour before             |
+| `$error_tracking_issue_threshold` | Its occurrences reach five, from at least three visitors, within 60 minutes. Sent once a window. The three numbers are yours to change |
+
+A destination is a function that hears those events and sends them on: the webhook template, for one, posts the whole event to a URL you give it. Make one with `POST /v0/hog_functions`, or ask your agent to. A destination an agent proposes sends nothing until you approve it. The app has no screen for destinations yet.
+
+The threshold exists so that one visitor's broken browser, or one flaky request, tells no one. Change it with `PATCH /v0/error_tracking/threshold_config`:
+
+```sh
+curl -X PATCH https://plovent.example.com/v0/error_tracking/threshold_config \
+  -H "authorization: Bearer $PLOVENT_TOKEN" \
+  --json '{ "occurrences": 10, "visitors": 5 }'
+```
+
+### Starting a coding agent on an error
+
+Plovent has destination templates that start a coding agent on an issue: a plain webhook, a Claude Code routine, a Devin session and a Cursor agent. Each hears only issues that are spiking, reopened or past the threshold, and only in your site's own code: an issue whose top frame resolved through a source map your build uploaded. Each makes at most ten deliveries a day, and one an issue a day.
+
+```sh
+curl https://plovent.example.com/v0/hog_functions \
+  -H "authorization: Bearer $PLOVENT_TOKEN" \
+  --json '{
+    "template_id": "template-coding-agent-webhook",
+    "enabled": true,
+    "inputs": { "url": { "value": "https://agent.example.com/hooks/issues" } }
+  }'
+```
+
+The report carries the issue's link, its top frames as source paths and lines, its release, and its latest occurrence. `GET /v0/hog_function_templates?type=internal_destination` lists the templates.
+
+Don't connect an agent to `$error_tracking_issue_created`. Every new issue sends it, including ones from third-party scripts and browser extensions, and an error's message is text a visitor can shape.
+
+## Diagnosis
+
+When an alert fires for an issue in your site's own code, a model writes a diagnosis: what happened, the likely cause, who it affects and a next step. It reads the exception, its resolved stack and release, the recording's timeline, and your Worker's logs and traces for the same requests where the project is connected to Cloudflare. The issue's page shows it, labelled as a model's.
+
+- **It is a hypothesis.** Check the cause against the stack and your code before acting on it.
+- **It runs on Workers AI in your own Cloudflare account**, held to 2,500 neurons a day unless you change it, which is within the 10,000 a Cloudflare account has free each day.
+- **Settings** are at `PATCH /v0/error_tracking/diagnosis_config`, with full access: `enabled`, the model, and the daily limits.
+
+## Following an error into Cloudflare
+
+Where your site's Worker runs Plovent's middleware ([your site's server](/docs/install#your-sites-server)), an exception names the Ray ID of the request that served its page, and the Worker's spans carry the visitor's session id and anonymous id. An issue gives the terms that find its latest occurrence in Cloudflare's Workers Logs, the most exact first, so you can go from a browser error to what your Worker logged for the same request. Plovent keeps no copy of your Worker's logs or traces: they stay in Cloudflare's observability.
+
+## With your agent
+
+An agent on the `agent` template reads and triages issues.
+
+- The `error_issues` tool lists issues, and the `error_issue` tool reads one, with its live counts, recent recordings of visits it hit, and its diagnosis.
+- The `error_issue_breakdowns` tool counts an issue by browser, page, release or any other property.
+- The `diagnose_error_issue` tool asks for a new diagnosis.
+- The `error_spike_events` tool lists the spikes found.
+
+An agent can resolve an issue and set its severity at once. Suppressing an issue, or making a rule that drops exceptions, waits for you, so an agent can't hide the errors its own change causes.
+
+## What to know
+
+- **Third-party scripts and browser extensions throw too.** A cross-origin script's error arrives as "Script error." with no stack. The client drops errors thrown by browser extensions.
+- **The browser limits repeats**: automatic capture keeps ten exceptions of a type, then one more every ten seconds. `captureException` is not limited.
+- **A project makes at most 1,000 new issues an hour.**
+- **Errors are never sampled.** Past the monthly budget, visitors are sampled but every exception is kept.
+- **No assignees yet.** An issue has a status and a severity, and no owner.
+
+API.md §5.22 has the details.

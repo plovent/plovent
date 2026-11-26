@@ -1,0 +1,63 @@
+---
+title: Experiments before consent
+description: What an experiment shows a visitor who has not answered the consent banner. A variant kept for the visit, a route carried in your site's own links, or the control.
+---
+
+An experiment needs to show a visitor the same variant on every page. For a visitor who has said yes to cookies, their stored id does that. A visitor who has not answered has no stored id, so each experiment has a setting for what to do with them. It applies only where a visitor is asked for consent ([Consent](/docs/consent)). Everywhere else an experiment splits everyone as usual.
+
+| Setting   | What a visitor who hasn't answered gets                                                                             | For                      |
+| --------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| `visits`  | A variant drawn at random and kept for the visit, in the countries whose law allows it. The control everywhere else | Experiments. The default |
+| `control` | The control, always. They are counted in no variant                                                                 | Experiments and routers  |
+| `links`   | A route drawn at random and carried from page to page in your site's own links                                      | Routers only             |
+
+In the app, it is **Visitors without consent** on an experiment's form: "Split each visit where the law allows (UK, FR, NL, CH), else the control", or "Show them the control, count none". Over the API it is the experiment's `cookieless` field. You can change it at any time, and it applies from then on.
+
+## `visits`: a variant kept for the visit
+
+In the United Kingdom, France, the Netherlands and Switzerland, the law allows storage for A/B testing's statistics before a visitor answers, given a privacy notice and a free opt-out. There, a visitor who hasn't answered is drawn a variant at random, never by anything of their device, and it is kept for their visit in a first-party session cookie:
+
+- **The cookie** is `plovent_visit_<project token>`. It goes when the browser closes.
+- **It holds** each running experiment's id and what the visit was shown of it. It holds no visitor id and no click id.
+- **A no** removes the cookie, and nothing is kept after it.
+- **A yes** keeps what they were shown: the person sees the same variants from then on, while the experiment runs.
+
+Anywhere else a visitor is asked, Italy and Spain among them, the experiment shows them its control and counts them in no variant.
+
+**How they count.** Each such visitor's day is one participant, for goals reached within that day. An experiment's results say which units it counted and how many visitor-days it held out. If most of your traffic is held out, the experiment will take longer to finish.
+
+The list of countries is the project's `consent_visit_countries` setting. Set it to `[]` to keep no visit anywhere.
+
+## `control`: hold them out
+
+Every visitor who hasn't answered gets the experiment's control and is counted in no variant. The verdict then rests on visitors who said yes, or who are not asked. Use it where you would rather not split anyone before consent.
+
+## `links`: a route carried in your links
+
+A router shows each audience its own variant, such as the visitors one ad group sends. What it routes by is the ad's own ids, which Plovent keeps only with consent, so a router keeps no visit cookie. Set to `links`, it carries the route another way:
+
+- **On landing**, a visitor who hasn't answered is drawn a route's outcome at random.
+- **From then on**, the route travels in the page address alone: one query parameter, `plv_rt`, added to your site's own links as they are followed. It is never added to a link to another site, and nothing is stored on the device.
+- **It carries** the router's id, the route's key and the variant's key. It carries no click id, no campaign and nothing of the visitor.
+- **A no** stops it and removes the parameter from the address. **A yes** keeps what they were shown.
+
+Because nothing is stored, this works in every country, Germany included. Plovent removes `plv_rt` from every address it stores, so it never shows in your page reports, heatmaps or recordings, and your privacy notice names the parameter while a router carries it. A link carries it only while it is being followed, so a link copied from the page has none.
+
+It is off unless you set it (`"cookieless": "links"` on the router). Without it, a router shows visitors who haven't answered its control.
+
+## Germany, and other strict countries
+
+In a strict country, Germany unless you change the project's `consent_strict_countries`, nothing links one page of a visit to the next before a yes. So every experiment shows a visitor there its control until they answer, a `visits` experiment too. A router set to `links` still routes them, as that stores nothing.
+
+## What is not affected
+
+- **Gradual rollouts and their guardrails** count everyone, consent or not. Errors are counted per event, which needs no visitor.
+- **Visitors who are not asked**, outside the countries your project asks in, are split as usual.
+
+## What to know
+
+- **Your site's server and the browser agree.** Where your site's Worker renders pages with Plovent's middleware, it decides a first page the same way the browser's flags request would, and sets the same cookie.
+- **An older setting, `visit_days`, is retired.** It split visitors by a daily hash of their address and browser, which regulators read as needing consent. An experiment saved with it runs as `visits`.
+- **This is a careful reading of each country's rules as of November 2026, not legal advice.** The project's owner decides.
+
+API.md §5.46 has the details.

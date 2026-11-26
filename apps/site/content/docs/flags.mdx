@@ -1,0 +1,100 @@
+---
+title: Feature flags
+description: Ship a change to a share of your visitors, widen it a step at a time while guardrails watch, and put it back when something breaks.
+---
+
+A feature flag decides, for each visitor, whether they get a change: everyone you target, a share of them, or one of several variants. You ship the code dark, turn the flag on for a few people, and widen it while nothing gets worse. Every change to a flag is recorded and can be put back.
+
+## Reading a flag in your site
+
+The browser client asks for the visitor's flags as the page starts. Read one where what it decides is shown:
+
+```ts
+import { FeatureFlagsExtension } from "@plovent/browser/flags";
+import { plovent } from "virtual:plovent/client";
+
+const client = await plovent;
+const flags = client?.getExtension(FeatureFlagsExtension);
+flags?.onFeatureFlags(() => {
+	flags.isFeatureEnabled("new-pricing"); // true, false, or undefined for no such flag
+});
+```
+
+A flag rendered on your server, so nothing flickers, is on [Install on your site](/docs/install#from-your-code), with recipes for other frameworks in [the guides](/docs/guides/server-flags). `pnpm exec plovent types` writes your project's flags and their variants as types, so a mistyped key fails the type check.
+
+## Making a flag
+
+**Flags** in the app lists each flag, on or off, with whom it serves what and when it last changed. **New flag** takes:
+
+- **Key**: what your site's code asks for. Letters, digits, `_` and `-`.
+- **Returns**: on or off, variants as text, a number, or a JSON payload. This can't change once the flag is made.
+- **Anyone else gets**: the value for anyone no rule decides.
+- **Evaluated in**: browser and server, browser only, or server only.
+- **Rules**, tried in order. The first that matches decides.
+
+Each rule is for everyone, or for those its conditions match: a person property, a group property, a cohort, or another flag's value. It gives them one of three things:
+
+| Rule                     | What they get                                                                                                 |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| Everyone it matches      | One value                                                                                                     |
+| A share of them          | One value for a percentage, by a stable hash of their id. The rest get the default, or go on to the next rule |
+| A split between variants | One of several variants by weight. This is an [experiment](/docs/experiments)'s rule                          |
+
+A flag is on or off as a whole. Off, everyone gets the default.
+
+## Widening a rollout
+
+A flag's page has a **Rollout** card for each rule that gives a share. It offers the project's ladder, 1, 5, 10, 25, 50 and 100% unless you set another, with the next rung marked, and a field for why.
+
+- **See what it would do** is a dry run: whom the flag reaches now and after, and anything that would block the change.
+- **Narrowing never waits.** Lowering a share or turning a flag off happens at once.
+- **Widening is held to the project's limits** for anyone without full access, a person or an agent: one rung at a time, 30 minutes between increases, and never past half of the traffic alone. Past a limit, the change becomes a request for someone with full access to approve, under **Approvals**.
+
+A change reaches every visitor's flag evaluation within 30 seconds.
+
+## Guardrails
+
+A guardrail is what must not get worse while a flag widens. After each widening, Plovent checks it every 15 minutes for a day. If it breaches, the change is rolled back on its own: the flag is turned off or put back at the share it had before, and the record says which guardrail breached and how.
+
+- **Exceptions per exposed person** is on by default. It compares the people the rollout reached with those it missed, split by the same hash.
+- **Insight alerts** you name for the flag: one firing since a widening began rolls it back.
+
+The flag's **Guardrails** card shows what guards it and how the last check stood: Watching, Cleared, Rolled back, Stopped or Not checked. It also says what the guardrails can't see. Two cases matter:
+
+- **Too few people.** A check judges nothing until each side has 100 people exposed. On a small site a low rung may never be judged within the day.
+- **No comparison.** If a rule's misses go on to another rule, there is no clean group to compare with, and the widening goes unwatched. Make the rule's misses get the default.
+
+"Cleared" means nothing breached that the check could see. It does not mean safe.
+
+## Previewing a variant
+
+A flag with a split between variants has a **Preview** card. Pick a variant and a page of your site, and it makes a link that lasts an hour, a day or a week. Whoever opens it sees that variant across the site, in that browser, for an hour or until they exit, with no account needed. The page shows a small bar with the way out, counts no exposure, and is kept out of search. Your site's Worker checks the link, so it works where the site runs Plovent's middleware ([your site's server](/docs/install#your-sites-server)).
+
+## The record of changes
+
+A flag's **Changes** card lists every change to it, whoever made it: a person, an agent, or the guardrails. Each has why, as its writer said, and what it links to, such as a pull request. A change that can be put back offers it, showing what putting it back would do first.
+
+## With your agent
+
+An agent connected over MCP does what the app does, held to the same limits ([what it may change](/docs/agents#what-it-may-change)).
+
+- The `flags` tool lists flags and reads one, and the `create_flag` tool makes one.
+- The `update_flag` tool widens or narrows a rollout, or turns a flag on or off. With `dry_run` it answers what would change and every blocker.
+- The `guardrails` tool reads a flag's guardrails and its last check, and the `set_guardrails` tool adds to them. An agent can add a guardrail and can never take one away.
+- The `revert_change` tool puts a change back, and the `changes` tool reads the record.
+
+An agent may change the flags agents made. A flag a person made is closed to it unless you open that flag's rollout and on/off to agents.
+
+Once a flag has won and is at everyone, the `graduation` tool plans its removal from the code: where the deployed build reads it, and a pull request body with the evidence.
+
+## Flags kept in Cloudflare Flagship
+
+If your flags are in [Cloudflare Flagship](https://developers.cloudflare.com/flagship/), keep them there. `@plovent/openfeature` sends Plovent each evaluation as an exposure, and an experiment measures what those people did next ([how](/docs/install#flags-kept-in-cloudflare-flagship)). Widening and rolling back then happen in Flagship: the ladder and the guardrails drive Plovent's own flags alone.
+
+## What to know
+
+- **Visitors who haven't consented** have no stored id, so a flag is evaluated for them by how their country lets them be counted. What an experiment does with them is on [Experiments before consent](/docs/experiments-before-consent).
+- **Flags are still evaluated when the project is over its daily quota.** Someone who floods your project with events can't switch off what your flags show.
+- **PostHog's SDKs** read the same flags from `/flags` when pointed at your deployment ([PostHog's SDKs](/docs/posthog)).
+
+FLAGS.md has how flags are evaluated, and API.md §5.45 the limits and the record.

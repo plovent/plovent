@@ -1,0 +1,97 @@
+---
+title: Web and product analytics
+description: Who visits, from where, what they do and whether they come back. The overview, trends, funnels, retention, paths, cohorts and dashboards.
+---
+
+Plovent's app shows what visitors do on your site: how many came and from where, which steps they take toward a goal, where they drop off, and who comes back. Each number opens the people behind it, with their session recordings.
+
+The app is served at your deployment's own address. Open it in a browser and sign in. A new deployment shows **First steps** above the overview until each is done: keep a way in, connect your agent, send your first event.
+
+## Finding your way around
+
+- **Range.** Most screens read one range, kept in the URL: 24h, 7d (the default), 30d or 90d, or one you type as a count and a unit, such as `6h`, `2w` or `3m`.
+- **Links.** A screen keeps its settings in the URL, so a trend, a funnel or a filtered list is a link you can share with anyone who can sign in.
+- **Keyboard.** ⌘K (Ctrl+K) opens a palette of every screen, range, project, saved insight and dashboard. `g` then a letter goes to a screen, and `?` lists the keys.
+- **Projects.** One deployment serves several sites, each its own project. With more than one, the sidebar has a project picker.
+
+## Overview
+
+The first screen answers how many came, from where, to what, and on what.
+
+- **The figures**: Visitors, Page views, Sessions, Session length and Bounce rate, each against the same length of time before. Click Visitors, Page views or Sessions to chart it.
+- **The chart**: click a point, or pick a period from the card's list, to see the people behind it, most page views first, each with the recordings of those page views.
+- **Pages**: all pages, entry pages and exit pages.
+- **Sources**: channels, referrers and UTM sources.
+- **Devices**: type, browser and operating system.
+- **Places**: countries, cities and languages.
+- **Page speed**: how fast each page loads beside how often it converts. See [Page speed](/docs/page-speed).
+- **AI bots**: which AI companies read the site and the visits their assistants sent back. See [AI bots](/docs/ai-bots).
+- **This week's findings**: a weekly digest of what changed against the same weekdays of the weeks before, five findings at most.
+
+Where the deployment counts them, a sixth figure, **Pages served, everyone**, is a plain count of every page the site served, including to visitors who said no to being measured. It is counted by your site's Worker, or read from Cloudflare where no Worker counts, and the card says which.
+
+## Trends
+
+How often things happen, and to how many people, over time.
+
+Add up to ten series. Each is one event, or **All events**, counted one way: total count, unique users, weekly or monthly active users, unique sessions, first-time users, or the sum, average, minimum, maximum, median or a percentile (90th, 95th, 99th) of a property. Break the series down by an event's or a person's property: the ten largest values each get a line and the rest are one "other" line. **Compare** draws the period before, **Interval** groups by hour, day, week or month, and **Display** draws a line, bars or one number.
+
+## Funnels
+
+How many reach a goal, step by step, and who dropped off where.
+
+Pick between two and twenty events in the order people do them. The conversion window is how long a person has to get from the first step to the last: 1 hour, 1 day, 7, 14 (the default), 30 or 90 days. The screen shows how many entered, how many converted, the conversion rate and the median time, then each step's share of the first step, its share of the step before, the share dropped and the median time to reach it. Click a step to list who reached it or who dropped before it. Each person comes with the recording of the moment they are counted at.
+
+## Retention
+
+Who comes back, period after period.
+
+Pick the event that puts a person in a cohort, whether it counts **for the first time** or **in any period**, and the event that counts as coming back (or any event). Choose days, weeks or months, and 4, 8, 12, 16 or 26 of them. The default is page views by week, eight weeks. The screen draws the curve and the table of cohorts.
+
+## Paths
+
+The routes people take, step by step.
+
+A step is a page (by its path), a screen (by its name) or one of the events you pick. Paths run from anywhere, or are anchored to start at or end at one page, screen or event. Choose 3 to 10 steps and 3, 5 or 10 places a step.
+
+## Insights and dashboards
+
+**Save** on a trend, funnel, retention, paths or SQL screen keeps the question as an insight. **Insights** lists them, whoever saved them, a person or an agent, and opens each back in its screen to change.
+
+A dashboard is saved insights side by side.
+
+- **Tiles** sit on a 12-column grid. On a wide screen, drag them, resize them, or set each small, medium or large and short, medium or tall. You can also add notes written in Markdown.
+- **Filters** on the dashboard are laid over every insight on it: a window, property filters, a breakdown, the interval, and whether test accounts are left out. A tile can have filters of its own, which win for that tile.
+- **View over** lets anyone look at the dashboard over another window without saving it.
+- **Duplicate** copies the dashboard on the same insights, or on copies of them.
+
+## People and cohorts
+
+**People** lists who your site has seen, as they are now. Search by email, name, person id or distinct id, and filter by any of their properties. What you search for stays on the page and is never put in the URL. A person's page shows their properties, their events over the range, their recordings and the errors they met.
+
+A **cohort** is a named group of people that flags and questions can name.
+
+- **Dynamic** cohorts are worked out whenever they are asked: all or any of a list of conditions, each a person property compared to a value, or an event done or not done in the last so many days, weeks or months.
+- **Static** cohorts hold the people you add by person id or distinct id, a hundred at a time.
+
+Whether a cohort is static can't change once it's made. A cohort that a flag or another cohort names can't be deleted until they stop naming it.
+
+## Being told when a number moves
+
+An alert watches a saved trend, funnel or SQL insight, asks its question again on a schedule, and compares the answer with a threshold: the value itself, or its rise or fall from the interval before. It checks daily unless you choose every 2 minutes, every 15 minutes, hourly, weekly or monthly. A firing alert is sent to its destinations: a webhook, Discord, Microsoft Teams, or email where the deployment has email set up.
+
+The app has no screen for alerts yet. Ask your agent, which makes one with the `create_alert` tool, or use `POST /v0/alerts`. An alert an agent makes starts checking at once, but where it sends waits for you to approve it.
+
+## With your agent
+
+A [connected agent](/docs/agents) asks the same questions over MCP, and each answer is the one the app would show. The `web_stats` tool answers the overview and its breakdowns, the `trend`, `funnel`, `retention` and `paths` tools the screens above, and the `find_actors` tool who is behind a number. Two more questions have no screen yet: the `stickiness` tool (how many people were active on exactly 1, 2, 3 or more of a window's periods) and the `lifecycle` tool (each period's new, returning, resurrecting and dormant people). The `insights` and `dashboards` tools read what is saved, and an agent can save its own.
+
+## What to know
+
+- **Numbers are a few minutes behind.** Events are written to your tables on a five-minute roll, and the same question is answered from a cache for five minutes, or for an hour once its window has ended.
+- **Local development is left out.** Unless you change the project's test account filters, events from `localhost`, `*.localhost`, `*.test`, `127.0.0.1` and `::1` are not counted.
+- **Visitors who haven't answered the consent banner** are counted without cookies, and in most of Europe page by page with no visitor at all. They add to page views but not to visitors, funnels or retention. See [Consent](/docs/consent).
+- **Past the monthly budget, visitors are sampled**, and every count is weighted to stand for the ones left out. See [Usage and limits](/docs/volume-limits).
+- **Names are case-sensitive.** A misspelt event name is not an error. It is a question about nothing, answered with zeros.
+
+API.md §5 has every question's fields.

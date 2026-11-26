@@ -1,0 +1,109 @@
+---
+title: Your data
+description: Where your data is kept, how long, how to take it out, and how to erase a person.
+---
+
+Everything Plovent collects stays in your own Cloudflare account. This page says where each kind of data is, how long it is kept, how to export it, and how to erase one person from all of it.
+
+## Where it lives
+
+| What                                                                              | Where, in your account                                                       |
+| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Events, people, groups, heatmap points                                            | Iceberg tables in the deployment's R2 bucket, written every five minutes     |
+| Session recordings                                                                | Compressed blocks in the same bucket, with a summary row for each in a table |
+| Source maps                                                                       | The same bucket                                                              |
+| People as they are now, flags, experiments, saved insights and dashboards, tokens | Durable Objects of the deployment's Worker                                   |
+| Accounts that sign in                                                             | The auth Worker's D1 database                                                |
+
+Cloudflare processes it, as the provider of your own account. Events go nowhere else unless you add a destination that sends them on.
+
+**Region.** An install from [/start](/docs/start) asks where the data is kept: in the EU or the US, near Asia-Pacific or Oceania, or near where you install from. By hand, the deployment's `JURISDICTION` var (`eu`, `us` or `fedramp`) keeps every Durable Object in that jurisdiction, and the bucket's location hint places the tables. Two limits:
+
+- **Set `JURISDICTION` before the first deploy and never change it.** Changed, every object starts empty.
+- **The tables can only be hinted to a region**, best effort. Cloudflare's catalog refuses a bucket with a jurisdiction.
+
+Your privacy notice says where the data is, from the deployment's `DATA_LOCATION` var.
+
+**Open format.** The tables are Apache Iceberg, in the bucket's catalog under the `plovent` namespace: `events`, `persons`, `groups` and the rest. Any engine that reads Iceberg can query them with a Cloudflare API token of your own. One deployment's tables hold every project it serves, so filter by `project_id` when you read them directly, and expect the stored columns to differ a little from the tables Plovent's own [SQL](/docs/sql) shows, where each query already keeps to its project.
+
+## How long it is kept
+
+| Data                                                | Kept                    | Setting                                                         |
+| --------------------------------------------------- | ----------------------- | --------------------------------------------------------------- |
+| Events                                              | Until you delete them   | `EVENTS_RETENTION_DAYS`, or a project's `events_retention_days` |
+| People's profiles                                   | Until deleted or erased | None                                                            |
+| Session recordings                                  | 30 days                 | `SESSION_RECORDING`: `30d`, `90d`, `1y` or `5y`                 |
+| Heatmap points                                      | 90 days                 | `HEATMAPS_RETENTION_DAYS`                                       |
+| Export files                                        | A day                   | None                                                            |
+| The daily salts that count visitors without cookies | Four and a half days    | None                                                            |
+
+With a retention set for events, the deployment's daily job deletes each event once that many whole days have passed since the day it arrived, with the counts made from it. It is an operator's setting, in the deployment's config, because deleting can't be undone. Your [privacy notice](/docs/consent#the-privacy-notice) states each period as the deployment actually has it.
+
+## Exports
+
+To take out everything a query answers, post the query to `/v0/exports`. It takes what [`/v0/sql`](/docs/sql#from-the-api) takes, without `limit`, and needs `sql:read`.
+
+```sh
+curl https://plovent.example.com/v0/exports \
+  -H "authorization: Bearer $PLOVENT_TOKEN" \
+  --json '{
+    "query": "SELECT uuid, event, timestamp, distinct_id, properties FROM events",
+    "window": { "from": "-30d" }
+  }'
+```
+
+The answer names the file, its rows and bytes, and when it expires. Fetch it from `GET /v0/exports/{id}`, whole or by `Range`.
+
+- **The file is JSON lines**, one row an object.
+- **At most 2 GiB** a file. For more, export by window.
+- **It lasts a day**, then it is deleted. An export holds personal data, and an erasure doesn't reach into it, which is why it is short-lived.
+- **The answer comes once the file is written.**
+
+Two other ways out:
+
+- **Read the tables directly** with your own engine, as above.
+- **Scheduled exports to S3 or R2**, from every five minutes to every week, as JSON lines or Parquet, are built but off by default. A deployment offers them by naming `batch_exports` in its `PRODUCTS` var, after making that product's table with `pnpm provision`.
+
+## Erasing a person
+
+Erasing removes one person from everything: their profile, every id of theirs, their events, their recordings, their heatmap points, and error tracking's links to them. Nothing undoes it.
+
+**In the app**, open the person from **People** and use **Erase** on their page. It is offered only to an account that holds everything, and asks you to type `erase` to confirm.
+
+**From the API**, by any id your site knows the person by:
+
+```sh
+curl https://plovent.example.com/v0/persons/erase \
+  -H "authorization: Bearer $PLOVENT_TOKEN" \
+  --json '{ "distinct_id": "user_123" }'
+```
+
+It needs `person:write`. The answer says what was erased and hidden.
+
+What happens, in order:
+
+1. **At once**, the person is hidden from every question, list and recording, and their profile is wiped. Another Cloudflare location may still read them from its cache for up to five minutes.
+2. **At the daily job's next run**, their rows are deleted from the tables' files. `POST /v0/erasures/run` starts the job now. It takes an erasure once it is ten minutes old, so that events already on their way have landed.
+3. **About eight days later**, the older copies of those files have left storage too, as the tables keep a week of history. Where the deployment keeps the optional daily backup, it is about 30 days.
+
+`GET /v0/erasures` says what is outstanding and what completed, in counts. It names nobody.
+
+What an erasure does not reach:
+
+- **Export files** made before it. They expire within a day.
+- **Cloudflare's own logs and traces of your site's Worker**, where it runs Plovent's middleware. They hold only random ids, can't be deleted on request, and expire on Cloudflare's schedule. Once the erasure is done, nothing in Plovent maps those ids to the person.
+- **Visits counted without cookies.** They were never tied to a person, so there is none to find.
+- **What the person sends afterward.** Someone who comes back after their erasure is a new person.
+
+If you ever restore a table from its history or a backup, erasures done since must be applied again. `docs/recovery.md` in the repository says how.
+
+## Deleting other things
+
+- **One recording**: `DELETE /v0/recordings/{id}`.
+- **Everything**: removing the deployment from [/start](/docs/start#removing) with **Delete it too** removes the bucket and the database with every event, recording and account in them.
+
+## With your agent
+
+An agent on the `agent` template reads counts, not rows of people's data, and can't erase anyone. Exports need `sql:read`, which you add to a token on purpose.
+
+API.md §6.4 has exports, and §7.4 erasure.

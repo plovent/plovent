@@ -1,0 +1,88 @@
+---
+title: Session replay
+description: Watch what a visitor did on screen, find the recordings that matter, and control what is recorded and masked.
+---
+
+A session recording plays back what one visitor saw and did: the pages, clicks, scrolls and typing (masked), with the console errors and failed requests beside them. Plovent links recordings from the numbers they explain, so a funnel's drop-off, an error or an experiment's variant each opens the sessions behind it.
+
+## What is on by default
+
+A deployment records sessions unless you turn it off, and keeps each recording 30 days. The browser client installed by the Vite plugin, the Astro integration or the script tag includes the recorder, and loads it only when a session is recorded.
+
+- **How long they are kept** is the deployment's `SESSION_RECORDING` var: `30d`, `90d`, `1y` or `5y`, or `false` to record nothing. A site's own entry in `PROJECTS` can set its own.
+- **Where a visitor is asked for consent, nothing is recorded until they say yes.** Saying yes mid-page starts recording at once. Saying no stops it, and nothing held is sent.
+- **A tab no one looked at is not recorded.** A recording is sent once the visitor first interacts, and five minutes without input pause it.
+
+To turn the recorder off for one site whatever the deployment says, set `capture: { replay: false }` in the Vite plugin's or the Astro integration's options, or leave `plovent.sessionReplay()` out of the script tag's extensions.
+
+## Watching recordings
+
+**Replays** in the app lists recordings over the range, each with how long it ran, how much of it was active, its console errors and the page it began on. Narrow the list by:
+
+- **Length**: 10 seconds, 30 seconds, a minute or 5 minutes or more.
+- **Errors**: with an exception the site captured, or with console errors.
+- **Went to a page**, such as `/checkout`.
+- **Did an event** of your project's.
+- **Person's email**. This stays on the page and is never put in the URL.
+
+Sort by newest, longest, most active time, most activity or most console errors. The filters live in the URL, so a filtered list is a link.
+
+Each recording opens in the player, with a position slider, a speed control, **Skip inactivity**, which is ticked at first and jumps over more than 5 seconds without activity, and **What happened**, the session's events in order. The recorded page is rebuilt in a sandboxed frame, so none of its scripts run. A session with several tabs shows the one active last.
+
+You also reach recordings from the screens they explain:
+
+- A point on the overview's chart, or a funnel step, lists the people behind it with their recordings.
+- A person's page lists theirs.
+- A point on an error's chart lists the people who hit it, each with the recordings of it.
+- A launched experiment's page lists each variant's recordings, marked converted or not, and whether each held an error or a rage click.
+
+## Privacy
+
+Recordings are private by default, and you can mask more.
+
+- **Every input is masked**, and passwords always.
+- **`plovent-no-capture`** on an element leaves it out of the recording. **`plovent-mask`** masks its text. posthog-js's `ph-no-capture` and `ph-mask` work too.
+- **More masking** is the recorder's options: `maskAllText`, `maskTextSelector`, `blockSelector` and `maskInputFn`. Pass them as `capture: { replay: { … } }`, or to `plovent.sessionReplay({ … })` in a script tag.
+- **Network requests are not recorded** until you turn them on with the project setting `capture_performance_opt_in`. Then each request's timing is kept, and its headers and bodies where the project says. Headers that carry credentials and bodies over 1 MB are left out.
+- **Erasing a person erases their recordings.** See [Your data](/docs/your-data#erasing-a-person).
+
+## Recording less
+
+The project's replay settings decide which sessions are recorded. Set them with `PATCH /v0/project/settings`, with a token that holds `project:write`:
+
+| Setting                                           | What it does                                                   |
+| ------------------------------------------------- | -------------------------------------------------------------- |
+| `session_recording_sample_rate`                   | The share of sessions recorded, 0 to 1, decided once a session |
+| `session_recording_minimum_duration_milliseconds` | Sessions shorter than this are not kept                        |
+| `session_recording_url_trigger_config`            | Record only once the visitor reaches a matching URL            |
+| `session_recording_url_blocklist_config`          | Never record on matching URLs                                  |
+| `session_recording_event_trigger_config`          | Record only once one of these events happens                   |
+| `session_recording_linked_flag`                   | Record only where a feature flag is on, or is one variant      |
+| `session_recording_masking_config`                | Masking, applied where the site's own options set none         |
+
+```sh
+curl -X PATCH https://plovent.example.com/v0/project/settings \
+  -H "authorization: Bearer $PLOVENT_TOKEN" \
+  --json '{ "session_recording_sample_rate": "0.25" }'
+```
+
+Whatever the sample rate, a running experiment gets recordings of each variant: Plovent's own client records a session the rate left out until each variant has had 20 that day, so there is something to watch for every arm. This stops once the project is past its monthly budget, or where the site sets its own `sampleRate`.
+
+## With your agent
+
+An agent on the `agent` template can read recordings, to see what happened before an error or a drop-off.
+
+- The `find_recordings` tool lists recordings, with the same filters as the app and more: the events a session holds, the pages it visited, its console lines, and its length and counts.
+- The `recording` tool reads one. With `view: "timeline"` it says what happened in order: pages, clicks (rage and dead clicks among them), exceptions, console warnings and errors, failed requests with their Ray IDs, and where the visitor left.
+- Each recording has a `player_url`, which the agent gives you with the moment to watch.
+
+The timeline never says text the recording masked, nor anything a visitor typed.
+
+## What to know
+
+- **A new recording takes a few minutes to appear.** It is listed once its first rows land in the tables.
+- **Recordings count toward the monthly budget**, and a project over its daily quota records nothing more that day. See [Usage and limits](/docs/volume-limits).
+- **In the player, canvases show as first drawn**, and a mobile app's recording is not offered.
+- **A recording is gone at the start of the day it began plus its retention.** Delete one sooner with `DELETE /v0/recordings/{id}`.
+
+REPLAY.md has how recordings are stored, and API.md §5.8 the recordings question.

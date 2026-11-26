@@ -1,0 +1,80 @@
+---
+title: Usage and limits
+description: A monthly budget with alerts, sampling past it, a daily quota, rate limits and a bot filter, so a flood of events can't run up your Cloudflare bill.
+---
+
+Your project's token ships in every page, so anyone can send events with it. Plovent holds each project to limits so that a traffic spike, a bug that fires an event in a loop, or a stranger with your token can't store as much as they like in your Cloudflare account. The defaults are generous. A small or medium site never meets them.
+
+## The Usage screen
+
+**Usage** in the app shows what the project spends against its limits, and when it will reach them at its pace.
+
+- **This month**: what was spent of the budget, the events stored, what went on events, on recordings and on AI evaluations, and where the month ends at this pace.
+- **Today** (the day is UTC): events against the daily quota, and the data those events carry against its share.
+- **Bots**: the events left out and marked as bots' this month and today, the bots and networks that sent the most, and the project's bot filter.
+
+## The monthly budget
+
+Each project has a budget for a calendar month, $100 unless you set another. It counts what the project stored at Cloudflare's list prices: events, session recordings, and AI evaluations. It doesn't count questions you ask, destinations, or the Workers Paid plan's own $5.
+
+**You are told before it is spent.** An hourly check says when the month passes 50%, 80% and 100% of the budget, or is on pace to. Each mark is recorded as an ingestion warning on the project, and raised once as a Workers Issue on the deployment's Worker. Cloudflare emails you those once your account has a notification for Workers Issues, which `pnpm notifications`, run from the repository, sets up.
+
+**Past the budget, Plovent samples instead of refusing.** It keeps one visitor in two, then fewer as more is spent: one in twice as many for each further tenth of the budget, down to one in 64.
+
+- **A kept visitor is kept whole**: all of their events and their recordings. No session is cut in half.
+- **Every count is weighted.** Each kept event stands for the ones left out, so trends, funnels, retention, heatmaps and experiment results still read as your real traffic. A person's own page is exact.
+- **Errors are never sampled.** Every exception is kept.
+- **It starts over** at every visitor when the month turns, or the day after you raise the budget.
+
+Some answers count only what was kept: lists of rows (events, people, recordings) and SQL of your own, unless it sums the `sample_interval` column itself.
+
+## The daily quota
+
+The quota is the hard stop. A project stores at most so many events in a UTC day: three times its budget's daily share, about 4.7 million events at the default budget, and never under one million. The data those events carry is held to 8 KB an event of that.
+
+Past the quota, events are accepted and dropped until midnight UTC, so no SDK sends them again, and sessions are not recorded. Feature flags are still evaluated: someone who spends your project's day can't switch off what your flags show.
+
+Set a quota of your own with the deployment's `DAILY_EVENT_QUOTA` var, or `daily_event_quota` on a site's entry in `PROJECTS`.
+
+## Rate limits
+
+Capture, flags and replay are also rate limited, in each Cloudflare location:
+
+| Limit                                     | Default | Setting                    |
+| ----------------------------------------- | ------- | -------------------------- |
+| Requests a minute to a project            | 12,000  | `INGEST_RATE_LIMIT`        |
+| Requests a minute from one client address | 1,200   | `INGEST_CLIENT_RATE_LIMIT` |
+| Events in one request                     | 1,000   | None                       |
+
+A request over a rate limit is answered 429, and one over 1,000 events 413. The browser client drops a refused capture rather than sending it again into the window that refused it. If many of your visitors share one address, as an office does, raise the client limit for that project (`client_rate_limit` in its `PROJECTS` entry).
+
+## Bots
+
+By default, capture leaves out events from requests that say they are bots (search crawlers, AI crawlers, headless browsers, `curl`), and marks those that only look like one. The `BOT_FILTER` var changes it: `drop` (the default), `mark` to keep and mark both, or `off`. What was left out still counts toward the day's quota, and the Usage screen shows it.
+
+## Changing the budget
+
+Set the project's own budget in whole dollars, or `null` to go back to the deployment's:
+
+```sh
+curl -X PATCH https://plovent.example.com/v0/project/budget \
+  -H "authorization: Bearer $PLOVENT_TOKEN" \
+  --json '{ "monthly_budget": 250 }'
+```
+
+It needs `budget:write`. The deployment's own default is its `MONTHLY_BUDGET` var, or `monthly_budget` on a site's entry in `PROJECTS`, with `false` for no budget. Every change is kept in the project's record of changes. A raise lifts the daily quota within the hour.
+
+An agent can lower the budget on its own, with the `set_budget` tool. Raising it becomes a request for you to approve. It can't set one so low that most of your visitors would be sampled out.
+
+## Limits on questions
+
+Reading is limited too, so one query can't read your whole history by accident. A question or SQL query reads at most 10 GB unless the deployment sets `QUERY_MAX_BYTES`, and each token reads at most 20 GB an hour unless it sets `TOKEN_HOURLY_BYTES`. See [what a query costs](/docs/sql#what-a-query-costs).
+
+## What to know
+
+- **Limits need the deployment's usage object.** A deployment made from /start or by the deploy guide has it. Without it, no budget or quota is held.
+- **Rate limits count in each Cloudflare location on its own.** They are a brake on a flood from one place, not an exact account-wide count.
+- **The quota holds to within seconds of traffic**, not to the event.
+- **A budget alert is a notice, not a failure.** Nothing is broken, and the deployment's health stays ok.
+
+API.md §3.10 has the details.

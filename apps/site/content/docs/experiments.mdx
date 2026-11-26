@@ -1,0 +1,95 @@
+---
+title: Experiments
+description: Split visitors between variants, measure a goal, and act on a verdict, with guardrails that cut a variant that makes things worse.
+---
+
+An experiment splits visitors between a control and one or more variants, measures a goal for each, and says what to do: ship the variant, keep the control, keep running, or that it can't tell. While it runs, guardrails watch every variant and cut one that makes things worse.
+
+## Estimate first
+
+An experiment tells you something only once each variant has had enough people, and on a small site that can take years. So **New experiment** estimates before it makes anything.
+
+You give it the goal, who would see the change (views of the page it touches) and the smallest change worth seeing, 30% unless you say. It reads the last 14 days and answers how many people each variant needs and how many days that takes on your traffic.
+
+- **Run an experiment**: it can conclude in time, 28 days unless you set another limit.
+- **A guarded rollout**: it can't. Ship the change behind a [plain flag](/docs/flags) instead, widened by the ladder and watched by guardrails. That catches a change that breaks things. It can't say whether the change helps.
+
+## Making one
+
+An experiment needs:
+
+- **A flag that splits people.** A new flag the experiment makes, one of the project's flags that already has a split, or another service's flag, such as Cloudflare Flagship's.
+- **A goal**, its primary metric. One of four kinds: a conversion funnel of steps after seeing the change; a mean of an event per person (how many times, in how many sessions, whether at all, or the sum or average of a property); a ratio of one event to another; or retention, coming back to do something within so many days. Each should go up or down.
+- **What must not get worse**, its secondary metrics. Each is a guardrail.
+- **Of the traffic**: the share of visitors enrolled, which you widen later. Keep the split between variants equal and widen the share instead. Changing the split mid-run moves people between variants.
+
+It is made a draft. Nobody sees it until you launch it from its page.
+
+In your site's code, show the variant where the flag is read. The read is the exposure the experiment counts, so read it where what it decides is shown. In React, `<Experiment>` from `@plovent/vite/react` renders the visitor's variant on the server and in the browser alike, and reports the exposure once it's shown ([from your code](/docs/install#from-your-code)). Without code, on a site builder: [flags and experiments with the script tag](/docs/guides/script-tag-experiments).
+
+**Shared metrics** are measured the same way in every experiment that links them, and a **holdout** is a share of people kept out of every experiment that names it, the same people in each. Both are made on **Shared metrics & holdouts**, from the Experiments screen.
+
+## Running it
+
+An experiment's page runs it.
+
+1. **Launch.** **See what launching would do** shows the estimate and whom the flag would reach. Launching turns its flag on and starts counting.
+2. **Widen**, one rung of the project's ladder at a time, or narrow. You can pause and resume.
+3. **Read what it says.** The page leads with the verdict on the primary metric, then each metric's variants against the control.
+4. **End it**, with a conclusion, or **ship** a variant to everyone.
+
+| The verdict      | Means                                                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Ship the variant | It is significantly better on the primary metric                                                                                |
+| Keep the control | No variant beat the control by the effect it was sized for, or a variant is making a guardrail metric worse                     |
+| Keep it running  | No result yet. Where a variant is ahead early, it says so: early results can turn back, so wait for the sample it was sized for |
+| Inconclusive     | At its traffic it can't reach a result within its days, or it ran past them                                                     |
+
+If the winner made a guardrail metric worse, the page says so, and whether that trade is worth it is yours to decide.
+
+Results are worked out as Bayesian, with 95% credible intervals, unless you change the experiment's method to frequentist (optionally sequential, which stays valid however often you look). CUPED, which cuts noise using each person's metric from before they saw the change, is an option.
+
+Once launched, the page also shows each variant as its visitors saw it: their recordings, marked converted or not, and its [heatmap](/docs/heatmaps) beside the control's.
+
+## Guardrails
+
+Every experiment is watched for its whole run, whoever launched it.
+
+- **Exceptions per exposed person**: each variant against the control, checked every 15 minutes.
+- **The primary metric**: a variant surely worse than the control by more than a margin, 10% unless set, is cut.
+- **The secondary metrics** you named, each against its goal, checked hourly.
+- **The split**: if the variants' shares of people don't match what was set, something is wrong with the assignment, and the experiment is paused.
+
+A metric is judged by a sequential test, and only once each side has 100 people exposed. A variant that breaches is cut alone: its share is shown the control, and the rest runs on. If it was the last test variant, the experiment is paused for you to decide, or ended with the control shipped if you set that. A cut variant stays cut until a person restores it.
+
+The experiment's **Guardrails** card shows what guards it, how the last check stood, the variants cut, and what the guardrails can't see.
+
+## What an agent may change
+
+An agent runs experiments as you do, held to the project's limits ([what it may change](/docs/agents#what-it-may-change)). With the defaults, an agent:
+
+- makes and launches experiments, up to 20 flags and experiments a day;
+- widens one rung at a time, 30 minutes apart, to half of the traffic at most;
+- pauses, ends or narrows a running experiment on its own. A project can leave stopping to a person instead (`stop_experiments`);
+- ships a variant to everyone only where the project's ceiling is 100%. Otherwise it asks you;
+- adds guardrails and never removes one, and never ships a variant its guardrails cut.
+
+What the limits refuse becomes a change request under **Approvals**, with the agent's reason, what it would change, and preview links. An agent's launch of variants an agent generated waits for a person, unless the project turns that off.
+
+Over MCP, the `estimate_experiment` tool sizes one, the `create_experiment` tool makes it, the `update_experiment` tool launches, widens, pauses, ends or ships it, and the `saved_experiment_results` tool reads each metric and the verdict. The `running-measured-changes` skill teaches an agent the whole loop.
+
+## The global holdout
+
+A global holdout keeps a share of people out of every experiment and every shipped winner for a round, so you can read what all of a quarter's changes did together, as one cumulative lift against people who saw none of them.
+
+It is off until someone with full access turns it on (`POST /v0/global_holdout`): 5% of people and 90-day rounds unless you say. An agent can read its lift with the `global_holdout` tool, and can't change it. A small site's round may not be able to read anything, and the lift says "not measurable" then.
+
+## What to know
+
+- **Bots are shown the control** and counted in no variant.
+- **Visitors who haven't consented** are handled by the experiment's "Visitors without consent" setting: [Experiments before consent](/docs/experiments-before-consent).
+- **Local development is left out** of results, as everywhere.
+- **Results are a few minutes behind**, as events land on a five-minute roll.
+- **Another service's experiment** only launches and ends here. Its flag is widened, paused and shipped where it lives.
+
+API.md §5.18 and §5.39 have the details.

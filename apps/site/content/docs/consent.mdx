@@ -1,0 +1,139 @@
+---
+title: Consent
+description: Plovent asks for consent only where the law asks for it, counts visitors without cookies until they answer, and writes your privacy notice from what your project does.
+---
+
+Plovent handles consent for your site by default. A visitor is asked only where their country's law asks for it. Until they answer, they are counted without anything stored on their device, in the way their country's regulator accepts. The deployment also writes a privacy notice from what your project really collects, for you to publish.
+
+This page says what Plovent does. It is a careful reading of each regulator's guidance, not legal advice, and your site's owner decides.
+
+## What happens by default
+
+With the Vite plugin or the Astro integration, consent is on (`capture.consent: "auto"`). The script tag turns it on with `consent: "auto"`.
+
+- **Who is asked**: visitors in the EU, the EEA, the UK and Switzerland, and any visitor Plovent can't place in a country.
+- **Until they answer**, they are counted without cookies, nothing is read from their device, and no session is recorded.
+- **A yes** keeps the visitor from then on, with the identity cookie and session replay.
+- **A no** stops capture. Nothing more is sent, what was kept on the device is removed, and they aren't asked again.
+- **Everyone else** is captured as usual, and can opt out from your site's privacy choices.
+- **Global Privacy Control**, which Brave and DuckDuckGo send by default: nothing is kept on the device and the visitor is never asked, but their visits are still counted without cookies. The signal opts out of selling and sharing data, not of a site counting its own visits. To treat it as a no where a visitor would be asked, set the project's `consent_privacy_signal` to `refuse`.
+
+## Counting before an answer
+
+Regulators differ on whether counting a visitor without cookies needs consent itself. So where a visitor is asked, Plovent counts them the way their country accepts until they answer:
+
+| Where                                                            | How a visitor is counted before they answer                                                                                                        |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| France, Switzerland                                              | As a visitor for the day, by a one-way hash of their address and browser, with the last part of the address dropped first                          |
+| The UK, Italy, Spain, the Netherlands                            | By a session cookie, `plovent_count_<project token>`, holding a random id and nothing else. It goes when the browser closes or the visitor answers |
+| Germany                                                          | Page by page. Each page view is counted on its own, with no visitor and no session                                                                 |
+| The rest of the EU and the EEA, and visitors Plovent can't place | Page by page                                                                                                                                       |
+
+The hash is made with a salt that changes every day and is deleted within days, so the id can't be reversed and is a new one the next day.
+
+Where a visitor is asked, Plovent also keeps less before they answer: page addresses without their query, the referring site without the rest of its address, and no campaign tags.
+
+**What page by page means for your reports.** Page views and events are counted. Visitors and sessions are not, so these visits are left out of unique visitors, funnels, retention, paths, cohorts and experiment results until the visitor says yes. In those countries, expect your reports to show page views from everyone and visitors only from people who accepted.
+
+The overview's **Pages served, everyone** counts every page your site served as a plain number, whatever a visitor answered, so you can see the gap.
+
+## The banner
+
+`<plovent-consent>` asks one plain question, with Accept and Reject side by side at the same size, and a link to your privacy page. It is not a modal: it sits in a corner, blocks nothing, and works with the keyboard and screen readers. Its code loads only when it shows.
+
+Point it at your privacy page:
+
+```ts title="vite.config.ts"
+plovent({ capture: { consent: { banner: { privacyUrl: "/privacy" } } } });
+```
+
+- **`position`** is `bottom-left` (the default), `bottom-right`, `bottom` or `inline`.
+- **`text`** changes its words.
+- **Its look** follows your page's `color-scheme`, and `--plovent-consent-*` CSS variables set its background, text colour, border, buttons, radius, font and width.
+- **`banner: false`** leaves the banner to you to place.
+
+The law asks that an answer be as easy to change as to give. Add a "Privacy choices" link or button to your footer: any element carrying `data-plovent-consent-open` opens the banner again. In React it is `<PrivacyChoices />` from `@plovent/vite/react`, and in Astro `@plovent/astro/components/PrivacyChoices.astro`.
+
+If your project sends conversions to ad platforms, the banner asks a second, separate question about advertising. [Install on your site](/docs/install#the-consent-banner) says how that works and what it does to your ad dashboards.
+
+## Asking everyone, or no one
+
+`capture.consent` takes:
+
+| Value        | What it does                                                         |
+| ------------ | -------------------------------------------------------------------- |
+| `"auto"`     | Asks where the project's settings say. The default                   |
+| `"required"` | Asks everyone                                                        |
+| `"none"`     | Asks no one, but still honours an opt-out and Global Privacy Control |
+| `false`      | Leaves consent to your own code or consent tool                      |
+
+## Changing the countries
+
+Where to ask, and how to count before an answer, are the project's settings. Each list is ISO country codes in upper case, and replaces the default.
+
+| Setting                            | Default                                      | What it decides                                                                                                    |
+| ---------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `consent_required`                 | The EU, the EEA, the UK and Switzerland      | Where visitors are asked. `true` for everywhere, `false` for nowhere, or a list                                    |
+| `consent_required_unknown_country` | `true`                                       | Whether a visitor Plovent can't place is asked                                                                     |
+| `consent_hash_countries`           | France, Switzerland                          | Counted by the daily hash before an answer                                                                         |
+| `consent_cookie_countries`         | The UK, Italy, Spain, the Netherlands        | Counted by the count cookie before an answer                                                                       |
+| `consent_strict_countries`         | Germany                                      | Counted page by page whatever the two lists above say                                                              |
+| `consent_strict_counting`          | `pages`                                      | In a strict country: `pages`, or `none` to count nothing before a yes                                              |
+| `consent_visit_countries`          | The UK, France, the Netherlands, Switzerland | Where an experiment keeps a variant for the visit ([Experiments before consent](/docs/experiments-before-consent)) |
+| `consent_privacy_signal`           | `count`                                      | `refuse` makes Global Privacy Control a no where a visitor would be asked                                          |
+
+```sh
+curl -X PATCH https://plovent.example.com/v0/project/settings \
+  -H "authorization: Bearer $PLOVENT_TOKEN" \
+  --json '{ "consent_strict_countries": ["DE", "AT"] }'
+```
+
+These settings are a person's to change. An agent's token can read them and can't set them.
+
+## The privacy notice
+
+The deployment writes your privacy notice from what the project does, so it can't drift from the truth:
+
+- who runs the site and how to reach them;
+- what is collected: pages, clicks, recordings, heatmaps and errors, each only where it is on;
+- where visitors are asked, the cookies and when each is set, and how visitors are counted before consent, by country;
+- how long each kind of data is kept;
+- Cloudflare as the processor, where the data is kept, and each destination events are sent on to;
+- how a person's data is erased.
+
+Publish it on your privacy page. In Astro:
+
+```astro
+---
+import PrivacyNotice from "@plovent/astro/components/PrivacyNotice.astro";
+---
+
+<PrivacyNotice required />
+```
+
+With `required`, the page fails rather than ship without its notice. A prerendered page fetches the notice as the site builds, so render it on demand (`export const prerender = false`) where your builds can't reach the deployment.
+
+In React, `privacyNotice()` from `virtual:plovent/privacy` fetches it in a loader, and `<PrivacyNotice notice={notice} />` from `@plovent/vite/react` renders it. For any other site, the notice is public at `/v0/privacy/notice` on your deployment, as JSON, Markdown or a standalone HTML page:
+
+```sh
+curl "https://plovent.example.com/v0/privacy/notice?token=phc_…&format=markdown"
+```
+
+**Say who runs the site.** The notice names the site's operator and a contact once you set them:
+
+```sh
+curl -X PATCH https://plovent.example.com/v0/project/settings \
+  -H "authorization: Bearer $PLOVENT_TOKEN" \
+  --json '{ "privacy_controller": "Example Ltd", "privacy_contact": "privacy@example.com" }'
+```
+
+Until they are set, the notice says only "the site", and a build that uploads source maps warns of it.
+
+## What to know
+
+- **A visitor's country comes from Cloudflare.** If you proxy capture through your own server, use a [proxy with a proxy secret](/docs/platforms#a-proxy-of-your-own), which passes each visitor's place on. Behind a plain rewrite, every visitor looks like your server.
+- **The first page waits briefly.** Until the deployment has said how a visitor is counted, the page holds its first events and flags request: one small cached request, three seconds at most. A page your site's Worker renders usually waits for nothing, as the Worker tells the page.
+- **Counting without cookies can't follow a visitor past the day**, so a funnel or retention over several days doesn't join their days until they say yes.
+- **The cookies**, once a visitor says yes or isn't asked: the identity cookie, `plovent_<project token>`, and the answer's, `__ph_opt_in_out_<project token>`, each kept a year.
+
+API.md §5.46 has the details.

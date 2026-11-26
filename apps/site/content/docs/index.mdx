@@ -1,19 +1,37 @@
 ---
 title: Introduction
-description: Product analytics that lands in your own Cloudflare account.
+description: Analytics, experiments and self-improving pages for sites on Cloudflare.
 ---
 
-Plovent captures events in the browser, accepts them at the nearest Cloudflare location, and writes them to Iceberg tables in your R2 on a five-minute roll. PostHog's SDKs send here when you change one host.
+Plovent runs in your own Cloudflare account. It captures events in the browser, accepts them at the nearest Cloudflare location, and writes them to Iceberg tables in your R2 bucket on a five-minute roll. PostHog's SDKs send here when you change one host.
 
 It is built for one loop, which you or your coding agent can run: install it on a site, see what visitors do and where they hit errors, ship a change behind a flag, measure it, and keep it or roll it back.
 
 ## Start here
 
-1. [Deploy your own](/docs/deploy): two Workers, a bucket and its tables, on your Cloudflare account.
+1. **Make a deployment** at [plovent.com/start](https://plovent.com/start). Sign in with Cloudflare, name it and choose where its data is kept, and it is made in your account in about two minutes ([what it does](/docs/start)). To make it by hand instead: [Deploy your own](/docs/deploy).
 2. [Install it on your site](/docs/install): TanStack Start, Astro, any other Vite site, or one script tag for anything else.
 3. [Connect your agent](/docs/agents): over MCP, with Plovent's skills.
 
 Sending with PostHog's SDKs already? [Point them here](/docs/posthog).
+
+## Use it
+
+Once events arrive, open the app at your deployment's address. A connected agent asks the same questions over MCP.
+
+| To                                                            | Read                                                           |
+| ------------------------------------------------------------- | -------------------------------------------------------------- |
+| See who visits, what they do and whether they come back       | [Web and product analytics](/docs/analytics)                   |
+| Ask anything else of your events                              | [SQL over your tables](/docs/sql)                              |
+| Watch what a visitor did                                      | [Session replay](/docs/replay)                                 |
+| See where on a page people click and how far they scroll      | [Heatmaps](/docs/heatmaps)                                     |
+| Find, diagnose and be told of errors                          | [Error tracking](/docs/errors)                                 |
+| Ship a change to a share of visitors, and roll it back        | [Feature flags](/docs/flags)                                   |
+| Measure whether a change works                                | [Experiments](/docs/experiments)                               |
+| Know what an experiment shows a visitor who hasn't consented  | [Experiments before consent](/docs/experiments-before-consent) |
+| Ask for consent only where the law asks, and publish a notice | [Consent](/docs/consent)                                       |
+| Cap what a flood of events can cost                           | [Usage and limits](/docs/volume-limits)                        |
+| Export your data, or erase a person                           | [Your data](/docs/your-data)                                   |
 
 ## Install
 

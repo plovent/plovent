@@ -1,0 +1,79 @@
+---
+title: Heatmaps
+description: Where on a page visitors click, rage click, click on nothing and rest the mouse, and how far they scroll.
+---
+
+A heatmap shows where on a page visitors clicked, where they clicked in frustration, where they clicked on something that did nothing, where the mouse rested, and how far down they scrolled. Use it to see whether people find a button, what they mistake for one, and whether they reach the part of the page that matters.
+
+## What is recorded
+
+A deployment records heatmaps unless you turn them off, and the browser client installed by the Vite plugin, the Astro integration or the script tag sends them.
+
+| Kind         | What it is                                                               |
+| ------------ | ------------------------------------------------------------------------ |
+| Clicks       | Where visitors clicked                                                   |
+| Rage clicks  | Repeated clicks on one spot in quick succession                          |
+| Dead clicks  | A click after which nothing happened: no change, no scroll, no selection |
+| Mouse        | Where the pointer rested                                                 |
+| Scroll depth | The deepest point each page view scrolled to                             |
+
+A point is a place on the page: its position, the viewport's size, and whether the element was fixed. It never holds the element or its text. Points are rounded to 16-pixel cells, sent every five seconds, and stored in their own table, not as events. They are kept 90 days.
+
+To turn heatmaps off for the deployment, set its `HEATMAPS_OPT_IN` var to `false`. For one site, set `capture: { heatmaps: false }` in the Vite plugin's or the Astro integration's options.
+
+## In the app
+
+The app draws heatmaps on an experiment's page. Once an experiment is launched, pick a variant to see its heatmap of a page beside the control's:
+
+- **Over the real page.** Each heatmap is drawn over the page as one of that variant's visitors saw it, rebuilt from one of its recordings. Where a variant has no recording of the page, its points are placed on a plain page of the same width.
+- **On one scale.** Points are counted per 1,000 of the variant's exposed sessions, so variants of any size compare.
+- **By kind**: clicks, rage clicks, dead clicks or mouse movement.
+- **By width**: any width, desktop, tablet or mobile.
+
+The app has no heatmap screen for a page outside an experiment yet. For any other page, ask your agent or the API, below.
+
+## With your agent
+
+The `heatmap` tool answers where people clicked on a page, hottest first, with how many of the points were below the fold. An agent on the `agent` template can call it. Ask it something like "where do people rage click on /pricing?" and it reads the places and tells you what is there.
+
+- With `view: "scroll"`, it answers scroll depth: how many page views reached each 100 pixels down.
+- With `experiment` and `variant`, it answers one variant's heatmap, as the app draws it.
+
+## From the API
+
+A heatmap is a question, posted to `/v0/query` with a token that holds `heatmap:read`:
+
+```sh
+curl https://plovent.example.com/v0/query \
+  -H "authorization: Bearer $PLOVENT_TOKEN" \
+  --json '{
+    "kind": "heatmap",
+    "type": "rageclick",
+    "url_pattern": "https://example.com/products/*",
+    "window": { "from": "-30d" }
+  }'
+```
+
+| Field                                      | What it takes                                                              | Default         |
+| ------------------------------------------ | -------------------------------------------------------------------------- | --------------- |
+| `type`                                     | `click`, `rageclick`, `deadclick` or `mousemove`                           | `click`         |
+| `url_exact`                                | One page, trailing slashes aside                                           | Any page        |
+| `url_pattern`                              | A pattern the whole address must match, with `*` for any run of characters | Any page        |
+| `viewport_width_min`, `viewport_width_max` | Only visitors whose viewport was this wide, in pixels                      | Any width       |
+| `aggregation`                              | `total_count` for points, or `unique_visitors` for the people behind them  | `total_count`   |
+| `window`                                   | Whole days in the project's time zone                                      | The last 7 days |
+
+Each row of the answer is a place: `pointer_relative_x`, its position across as a fraction of the viewport's width, `pointer_y`, its pixels from the top of the page, and its `count`. `fold` says what share of the points were below the viewport they were seen in.
+
+`{"kind": "scroll_depth"}` takes the same page and window, and answers a row for each 100 pixels of depth, with how many page views reached at least that far.
+
+## What to know
+
+- **Give one page.** `url_exact` and `url_pattern` together are refused. Without either, the answer mixes every page's points.
+- **Layouts differ by width.** A click at the same place means different things on a phone and a desktop, so filter by viewport width.
+- **Erasing a person removes their points.** See [Your data](/docs/your-data#erasing-a-person).
+- **Past the monthly budget**, points are sampled with their visitors and weighted, as events are.
+- **An event carries at most 500 points.** Real pages send tens.
+- **Not here**: saved heatmaps and their screenshots.
+
+API.md §5.17 has the details.
