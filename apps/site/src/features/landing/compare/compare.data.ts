@@ -201,7 +201,7 @@ export const ROWS: ReadonlyArray<Row> = [
 			Mixpanel: { mark: "yes" },
 			Heap: { mark: "yes" },
 		},
-		note: "Plovent's backend is substantial; complete UI workflows and production validation are the current focus, and its repository is not public yet.",
+		note: "Plovent is in beta: it has run on Cloudflare since 2026-10-14 and taken real sites' traffic since 2026-10-15.",
 	},
 	{
 		group: "Operations",
