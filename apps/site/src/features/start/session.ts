@@ -1,8 +1,8 @@
 /**
  * The server's side of signing in: which Cloudflare to ask, and the two
  * sealed cookies, one carrying OAuth's state and PKCE verifier across the
- * trip to Cloudflare and back, one the session itself. Only the server
- * imports this.
+ * trip to Cloudflare and back, one the session itself (what it holds and
+ * how long, session-state.ts). Only the server imports this.
  */
 
 import { getCookie, setCookie, deleteCookie } from "@tanstack/react-start/server";
@@ -10,9 +10,12 @@ import { env } from "cloudflare:workers";
 
 import { type Cloudflare, fakeCloudflare } from "./cloudflare.ts";
 import { cloudflareApi, type Installer } from "./cloudflare-api.ts";
-import type { Location, Person } from "./journey.ts";
+import type { Location } from "./journey.ts";
 import { challengeOf, randomToken, seal, unseal } from "./seal.ts";
+import { afterSignIn, type Session, untilOf, watching, withoutToken } from "./session-state.ts";
 import type { Served } from "./trip.ts";
+
+export type { Session };
 
 const SESSION = "plovent_session";
 const TRIP = "plovent_oauth";
@@ -21,12 +24,6 @@ const TRIP_MS = 10 * 60 * 1000;
 
 /** Signs the stand-in's cookies in `vite dev`, where there is no secret. */
 const DEV_SECRET = "plovent-site-dev-only";
-
-/** What the session cookie holds: who signed in, and the token signing in gave, which reads only. */
-export interface Session {
-	person: Person;
-	token: string;
-}
 
 /** An install waiting on Cloudflare's second consent, carried there and back. */
 export interface PendingInstall {
@@ -134,12 +131,56 @@ export async function endTrip(secret: string): Promise<Trip | null> {
 	return trip;
 }
 
-export async function startSession(session: Session, expiresAt: number, secret: string) {
-	setCookie(SESSION, await seal(session, secret, expiresAt), cookie(expiresAt - Date.now()));
+/** Seals the session into its cookie, for as long as it says the person is known (session-state.ts). */
+async function sealSession(session: Session, secret: string) {
+	const until = untilOf(session);
+	setCookie(SESSION, await seal(session, secret, until), cookie(until - Date.now()));
 }
 
+/**
+ * Starts the session of someone who signed in: theirs for their token's
+ * hour, `expiresAt`, and longer only where a run of theirs already keeps
+ * them known (session-state.ts).
+ */
+export async function startSession(
+	session: Pick<Session, "person" | "token">,
+	expiresAt: number,
+	secret: string,
+) {
+	await sealSession(afterSignIn({ ...session, expiresAt }, await sessionOf(secret)), secret);
+}
+
+/**
+ * Keeps the session for as long as a run its person is reading stays theirs
+ * (`Install.yoursUntil`), where that is longer than it lasts: so the run's
+ * screen is not lost when their token's hour is up.
+ */
+export async function keepWatching(
+	session: Session,
+	yoursUntil: number | undefined,
+	secret: string,
+): Promise<void> {
+	const longer = watching(session, yoursUntil, Date.now());
+	if (longer) await sealSession(longer, secret);
+}
+
+/**
+ * The session: who the person is, while the cookie lasts. Whether its token
+ * may still be put to Cloudflare is `signedIn`'s to say (session-state.ts).
+ */
 export async function sessionOf(secret: string): Promise<Session | null> {
 	return unseal<Session>(getCookie(SESSION), secret);
+}
+
+/**
+ * Cloudflare no longer takes the session's token: it goes from the cookie,
+ * and the cookie with it unless the person is known longer, for a run of
+ * theirs.
+ */
+export async function lapseSession(session: Session, secret: string): Promise<void> {
+	const left = withoutToken(session, Date.now());
+	if (left) await sealSession(left, secret);
+	else endSession();
 }
 
 export function endSession(): void {

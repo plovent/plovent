@@ -2143,7 +2143,8 @@ describe("an install's own object", () => {
 		const done = (await installs.progress(ACCOUNT, "person-1")) as Install;
 		expect(finished(done)).toBe(true);
 		expect(revoked).toEqual(["r1", "r2"]);
-		expect([...storage.keys()].sort()).toEqual(["admin", "by", "state"]);
+		// And, no value of Cloudflare's, until when it stays its beginner's to watch.
+		expect([...storage.keys()].sort()).toEqual(["admin", "by", "state", "yoursUntil"]);
 		expect(done.adminTokenHeld).toBe(true);
 		expect(await installs.revealAdminToken("elsewhere", "person-1")).toBeNull();
 		// Only to the person who began it: not to someone else in the account.
@@ -2153,6 +2154,24 @@ describe("an install's own object", () => {
 		expect(await installs.revealAdminToken(ACCOUNT, "person-1")).toBeNull();
 		expect((await installs.progress(ACCOUNT, "person-1"))?.adminTokenHeld).toBe(false);
 		expect(alarm.at).toBe(Date.now() + DAY);
+	});
+
+	it("says to the person who began it, and no one else, how long it stays theirs to watch: as long as its sign-in could be held", async () => {
+		const { installs, storage, drive } = object(fakeCloudflare());
+		await start(installs, { bucket: false, database: false }, true);
+		// Running: a day from when Cloudflare gave it its sign-in.
+		expect((await installs.progress(ACCOUNT, "person-1"))?.yoursUntil).toBe(HOLD_MS);
+		expect(await installs.progress(ACCOUNT, "someone-else")).toBeNull();
+		await drive(10 * 60_000);
+		// Done, its sign-in let go of: theirs still, to see its admin token once.
+		const done = (await installs.progress(ACCOUNT, "person-1")) as Install;
+		expect(finished(done)).toBe(true);
+		expect(storage.has("grant")).toBe(false);
+		expect(done.adminTokenHeld).toBe(true);
+		expect(done.yoursUntil).toBe(HOLD_MS);
+		// Past it, nothing is said: the person signs in again to see it.
+		vi.setSystemTime(HOLD_MS + 1);
+		expect((await installs.progress(ACCOUNT, "person-1"))?.yoursUntil).toBeUndefined();
 	});
 
 	it("makes the tokens without stopping where Install's consent let it", async () => {
@@ -2178,7 +2197,7 @@ describe("an install's own object", () => {
 		await drive(Date.now() + 10 * 60_000);
 		expect(storage.has("admin")).toBe(true);
 		await drive(Date.now() + DAY);
-		expect([...storage.keys()].sort()).toEqual(["by", "state"]);
+		expect([...storage.keys()].sort()).toEqual(["by", "state", "yoursUntil"]);
 	});
 
 	it("tries a failed install again with a fresh sign-in, from the step that stopped", async () => {
@@ -2460,7 +2479,7 @@ describe("an install's own object", () => {
 		// Woken early to revoke it again, the admin token still waits out its day.
 		expect(done.adminTokenHeld).toBe(true);
 		await drive(Date.now() + DAY);
-		expect([...storage.keys()].sort()).toEqual(["by", "state"]);
+		expect([...storage.keys()].sort()).toEqual(["by", "state", "yoursUntil"]);
 	});
 
 	it("gives way to a new run where it's an update or a removal that stopped, and only then", async () => {

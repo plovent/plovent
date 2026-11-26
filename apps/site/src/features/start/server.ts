@@ -1,6 +1,9 @@
 /**
  * The flow's server functions: what each screen loads, and what its buttons
  * do. Each reads the session first; with none, the screen asks to sign in.
+ * What asks Cloudflare needs the session's token still good; a run's own
+ * screen needs only who the person is, which the session says for as long
+ * as a run may take (session-state.ts).
  */
 
 import { redirect } from "@tanstack/react-router";
@@ -18,6 +21,7 @@ import {
 	type Person,
 	waitlistEntry,
 } from "./journey.ts";
+import type { Session } from "./session-state.ts";
 import type { Asked, Intent, Served } from "./trip.ts";
 
 /** What /start loads: sign-in, or the accounts. */
@@ -27,33 +31,43 @@ export type StartData =
 
 export const loadStart = createServerFn({ method: "GET" }).handler(async (): Promise<StartData> => {
 	const { cloudflareOf, sessionOf } = await import("./session.ts");
+	const { signedIn } = await import("./session-state.ts");
 	const set = cloudflareOf();
 	const session = set && (await sessionOf(set.secret));
-	if (!set || !session) return { signedIn: false, available: set !== null };
+	// Known still for a run of theirs, their token's hour up: to Cloudflare, signed out.
+	if (!set || !session || !signedIn(session, Date.now()))
+		return { signedIn: false, available: set !== null };
 	return {
 		signedIn: true,
 		person: session.person,
-		accounts: await accountsOf(set.cloudflare, session.token),
+		accounts: await accountsOf(set.cloudflare, session, set.secret),
 	};
 });
 
 /**
  * The session's accounts. Where Cloudflare no longer takes its token, as
- * once an install has let go of it, the session ends and sign-in says why.
+ * once an install has let go of it, the token goes from the session and
+ * sign-in says why; the person stays known where a run of theirs keeps them
+ * so (session-state.ts).
  */
-async function accountsOf(cloudflare: Cloudflare, token: string) {
+async function accountsOf(cloudflare: Cloudflare, session: Session, secret: string) {
 	try {
-		return await cloudflare.accounts(token);
+		return await cloudflare.accounts(session.token);
 	} catch (error) {
 		const { SignInLapsed } = await import("./cloudflare.ts");
 		if (!(error instanceof SignInLapsed)) throw error;
-		const { endSession } = await import("./session.ts");
-		endSession();
+		const { lapseSession } = await import("./session.ts");
+		await lapseSession(session, secret);
 		throw redirect({ to: "/start", search: { error: "lapsed" } });
 	}
 }
 
-/** The session, or off to /start. */
+/**
+ * The session, or off to /start: who the person is, which is all a run's
+ * own screen asks (its progress, its admin token once, a way back into its
+ * dashboard, carrying it on through Cloudflare's consent). Its token may
+ * have lapsed: what asks Cloudflare with it goes through `accountFor`.
+ */
 async function sessionFor() {
 	const { cloudflareOf, sessionOf } = await import("./session.ts");
 	const set = cloudflareOf();
@@ -62,10 +76,13 @@ async function sessionFor() {
 	return { ...set, session };
 }
 
-/** The session and one of its accounts, or off to /start. */
+/** The session, its token still Cloudflare's to take, and one of its accounts, or off to /start. */
 async function accountFor(accountId: string) {
 	const set = await sessionFor();
-	const accounts = await accountsOf(set.cloudflare, set.session.token);
+	const { signedIn } = await import("./session-state.ts");
+	if (!signedIn(set.session, Date.now()))
+		throw redirect({ to: "/start", search: { error: "lapsed" } });
+	const accounts = await accountsOf(set.cloudflare, set.session, set.secret);
 	const account = accounts.find((one) => one.id === accountId);
 	if (!account) throw redirect({ to: "/start", search: {} });
 	return { ...set, account, accounts };
@@ -167,9 +184,13 @@ export const beginRun = createServerFn({ method: "POST" })
 export const loadInstall = createServerFn({ method: "GET" })
 	.validator((input: { accountId: string; installId: string }) => input)
 	.handler(async ({ data }): Promise<{ install: Install; person: Person }> => {
-		const { cloudflare, session } = await sessionFor();
+		const { cloudflare, session, secret } = await sessionFor();
 		const install = await cloudflare.progress(session.person.id, data.accountId, data.installId);
 		if (!install) throw redirect({ to: "/start/$account", params: { account: data.accountId } });
+		// Theirs, as its object answered: the session lasts as long as the run stays theirs to
+		// watch, so this screen is not lost when their sign-in's hour is up.
+		const { keepWatching } = await import("./session.ts");
+		await keepWatching(session, install.yoursUntil, secret);
 		return { install, person: session.person };
 	});
 

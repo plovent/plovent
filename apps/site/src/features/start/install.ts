@@ -107,6 +107,14 @@ export interface Install {
 	ranMs?: number;
 	/** When it last began running (ms since the epoch), while it runs. */
 	runningSince?: number;
+	/**
+	 * Until when it stays its beginner's to watch without signing in again
+	 * (ms since the epoch): as long as the sign-in Cloudflare last gave it
+	 * could be held, a day from then at most, whether or not it holds it
+	 * still. Said only to the person who began it, whose session it keeps
+	 * that long (session-state.ts).
+	 */
+	yoursUntil?: number;
 }
 
 /**

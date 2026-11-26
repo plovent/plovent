@@ -34,8 +34,17 @@ import {
 	statusOf,
 	waitlistEntry,
 } from "./journey.ts";
+import { HOLD_MS } from "./installer/grant.ts";
 import { challengeOf, seal, unseal } from "./seal.ts";
 import type { Trip } from "./session.ts";
+import {
+	afterSignIn,
+	type Session,
+	signedIn,
+	untilOf,
+	watching,
+	withoutToken,
+} from "./session-state.ts";
 import {
 	asksForMore,
 	backFrom,
@@ -232,6 +241,72 @@ describe("sealed cookies", () => {
 		expect(await challengeOf("dBjftJeZ4CVP-mJ92K9pYfDX0WjHCVJcmtxv5ZXaFlYvaEf2yJA4fFoz54k")).toBe(
 			"O-SjLrLHe3cLd_S7faGnTRu9V_aBHaYZ5J2dWUtKyZM",
 		);
+	});
+});
+
+describe("the session: who the person is, and the token signing in gave", () => {
+	const ME = { id: "p1", email: "me@example.com" };
+	const HOUR = 3_600_000;
+	const NOW = 1_000_000_000;
+	const signIn = (at = NOW) => ({ person: ME, token: "read", expiresAt: at + HOUR });
+	/** A run begun fifty minutes into the session, its sign-in held a day from then at most. */
+	const BEGAN = NOW + 50 * 60_000;
+	const run = (session: Session, at = BEGAN + 1000) =>
+		watching(session, BEGAN + HOLD_MS, at) as Session;
+
+	it("lasts its token's hour where no run is watched, as it did", () => {
+		const session = afterSignIn(signIn(), null);
+		expect(untilOf(session)).toBe(NOW + HOUR);
+		expect(signedIn(session, NOW + HOUR - 1)).toBe(true);
+		expect(signedIn(session, NOW + HOUR)).toBe(false);
+		// A run that says nothing of how long it is theirs, or whose time is up, changes nothing.
+		expect(watching(session, undefined, NOW)).toBeNull();
+		expect(watching(session, NOW - 1, NOW)).toBeNull();
+	});
+
+	it("knows the person for as long as a run of theirs they watch stays theirs, its token still lapsing at its hour and never the run's", () => {
+		const session = run(afterSignIn(signIn(), null));
+		expect(session.token).toBe("read");
+		expect(untilOf(session)).toBe(BEGAN + HOLD_MS);
+		// Ten minutes on the token's hour is up: Cloudflare is asked nothing, the person still known.
+		expect(signedIn(session, NOW + HOUR + 1)).toBe(false);
+		expect(untilOf(session)).toBeGreaterThan(NOW + HOUR + 1);
+		// Sealed once a run, not at each read; and no run keeps them longer than a day from now.
+		expect(watching(session, BEGAN + HOLD_MS, BEGAN + 2000)).toBeNull();
+		expect(untilOf(watching(session, NOW + 400 * HOUR, BEGAN + 2000) as Session)).toBe(
+			BEGAN + 2000 + HOLD_MS,
+		);
+	});
+
+	it("keeps a run's longer standing through signing in again, and not another person's", () => {
+		const running = run(afterSignIn(signIn(), null));
+		const again = afterSignIn({ ...signIn(NOW + 2 * HOUR), token: "fresh" }, running);
+		expect(again).toMatchObject({ token: "fresh", tokenExpiresAt: NOW + 3 * HOUR });
+		expect(untilOf(again)).toBe(BEGAN + HOLD_MS);
+		const other = afterSignIn({ ...signIn(), person: { ...ME, id: "p2" } }, running);
+		expect(untilOf(other)).toBe(NOW + HOUR);
+	});
+
+	it("drops a token Cloudflare no longer takes, the person known only where a run keeps them so", () => {
+		expect(withoutToken(afterSignIn(signIn(), null), NOW + HOUR)).toBeNull();
+		const running = run(afterSignIn(signIn(), null));
+		expect(withoutToken(running, BEGAN + 60_000)).toEqual({
+			person: ME,
+			token: "",
+			tokenExpiresAt: 0,
+			until: BEGAN + HOLD_MS,
+		});
+		expect(signedIn(withoutToken(running, BEGAN + 60_000) as Session, BEGAN + 60_000)).toBe(false);
+		expect(withoutToken(running, BEGAN + HOLD_MS)).toBeNull();
+	});
+
+	it("reads a cookie sealed before the two lapsed apart as it was: signed in while it lasts", () => {
+		const old: Session = { person: ME, token: "read" };
+		expect(signedIn(old, NOW)).toBe(true);
+		expect(withoutToken(old, NOW)).toBeNull();
+		// Watching a run from one: known for the run, the token's own end no longer known, so
+		// Cloudflare's refusal is what ends it (server.ts's `accountsOf`).
+		expect(run(old)).toEqual({ person: ME, token: "read", until: BEGAN + HOLD_MS });
 	});
 });
 

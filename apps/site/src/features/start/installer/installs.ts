@@ -165,9 +165,15 @@ export class Installs extends DurableObject<Env> {
 		return unseal<Held>(await this.ctx.storage.get<string>("grant"), this.secret);
 	}
 
+	/**
+	 * Holds the sign-in, and notes how long it could be held: for that long
+	 * the run is its beginner's to watch without signing in again
+	 * (`progress`), kept past letting go of the sign-in itself.
+	 */
 	private async hold(sign: Held) {
 		await this.ctx.storage.put({
 			grant: await seal(sign, this.secret, sign.until + LET_GO_MS),
+			yoursUntil: sign.until,
 		});
 	}
 
@@ -336,9 +342,11 @@ export class Installs extends DurableObject<Env> {
 		if (!state) return null;
 		const admin = await unseal<string>(await this.ctx.storage.get<string>("admin"), this.secret);
 		const removing = await this.ctx.storage.get<Removing>("removing");
+		const yoursUntil = await this.ctx.storage.get<number>("yoursUntil");
 		return {
 			...installOf(state),
 			adminTokenHeld: admin !== null,
+			...(yoursUntil !== undefined && yoursUntil > Date.now() ? { yoursUntil } : {}),
 			...(removing && (removing.error ? { removeError: removing.error } : { removing: true })),
 		};
 	}
