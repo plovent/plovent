@@ -306,7 +306,9 @@ const SITE_HOST = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61
  * The command that names the hosts a project's site is served on, its
  * `site_hosts` setting (`PATCH /v0/project/settings`, API.md §5.16), on the
  * deployment at `url`: the only hosts the deployment fetches a page of or
- * makes a preview link on, 409 `no_site_host` until one is named. Said, not
+ * makes a preview link on once set, where otherwise it reads the hosts it
+ * learned from the pages the site's Worker counts as served, and answers 409
+ * `no_site_host` with neither. Said, not
  * run, as nothing here can set it: an install is told no site, only a name
  * and where its data is kept, and serving capture from a domain (capture.ts),
  * which is told one, holds Cloudflare's sign-in and no credential of the

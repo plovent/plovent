@@ -508,10 +508,12 @@ function ServeCapture({
 							<CopyCommand snippet command={`apiHost: "${served.at}"`} />
 							{servedApi && (
 								<SiteHosts url={servedApi} host={new URL(served.at).host}>
-									Serving its capture doesn&apos;t tell {served.name} that this is its site. Where
-									the project&apos;s site_hosts setting names no host yet, name this one, with a
-									token that has full access, so that Plovent checks and previews your pages there.
-									It replaces the list:
+									Serving its capture doesn&apos;t tell {served.name} that this is its site. Plovent
+									learns a site&apos;s hosts by itself once the site&apos;s Worker serves a page.
+									Where no Worker counts your pages, or to choose the hosts yourself, name this one
+									in the project&apos;s site_hosts setting, with a token that has full access, so
+									that Plovent checks and previews your pages there. It replaces the list, and what
+									was learned is then no longer read:
 								</SiteHosts>
 							)}
 						</Stack>
@@ -1371,11 +1373,13 @@ export function InstallScreen({
 					{/* Its own address, known once its Workers are up: never the dashboard's page of it. */}
 					{install.dashboard && (
 						<SiteHosts url={install.dashboard}>
-							An install isn&apos;t told which site it is for, so its project names no host yet, and
-							until it does Plovent fetches and previews none of the site&apos;s pages: its checks
-							for search engines and for agents, slot renders and preview links all ask for one.
-							Once it is on a site, set site_hosts to the hosts the site is served on, the main one
-							first, with the admin token below:
+							An install isn&apos;t told which site it is for, and until it knows Plovent fetches
+							and previews none of the site&apos;s pages: its checks for search engines and for
+							agents, slot renders and preview links all ask for a host. It learns one by itself
+							once the site&apos;s Worker serves a page. For a site with no Worker counting its
+							pages, or to choose the hosts yourself, set site_hosts to the hosts the site is served
+							on, the main one first, with the admin token below. Once set, it is the only list
+							read:
 						</SiteHosts>
 					)}
 					<OpenDashboard install={install} />
@@ -1390,8 +1394,11 @@ export function InstallScreen({
  * How to name the hosts a project's site is served on, its `site_hosts`
  * setting, and why: said with the command (install.ts's `siteHostsCommand`),
  * as neither an install, told no site, nor serving capture from a domain,
- * which holds no credential of the deployment's, can set it. `host` where
- * one is known, as the domain capture was just served from.
+ * which holds no credential of the deployment's, can set it. The deployment
+ * learns a host by itself from the pages the site's Worker counts as served
+ * (API.md §5.16), so the command is for a site with no such Worker, or to
+ * choose the hosts. `host` where one is known, as the domain capture was
+ * just served from.
  */
 function SiteHosts({
 	url,

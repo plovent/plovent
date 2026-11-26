@@ -121,10 +121,11 @@ function SlotsShown() {
 								onChange={(event) => setTyped(event.target.value)}
 							/>
 							<Text variant="small" tone="muted" wrap="pretty">
-								This project names no host for its site, so type the site these pages are on. The
-								project setting <Mono>site_hosts</Mono> names the site's hosts, the main one first:
-								someone with full access sets it (<Mono>PATCH /v0/project/settings</Mono>), and
-								pages then open on them.
+								This project knows no host for its site yet, so type the site these pages are on. It
+								learns one once the site's Worker serves a page; or the project setting{" "}
+								<Mono>site_hosts</Mono> names the site's hosts, the main one first: someone with
+								full access sets it (<Mono>PATCH /v0/project/settings</Mono>), and pages then open
+								on them.
 							</Text>
 						</Stack>
 					)}
