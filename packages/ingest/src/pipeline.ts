@@ -365,10 +365,14 @@ export async function ingest(payload: WirePayload, deps: IngestDeps): Promise<In
 	// events, a page's capture among them, are stripped of them before anything reads them.
 	// A router's routes carried in the site's own links (`plv_rt`, API.md §5.62) are the page
 	// address's alone: left out of every address an event keeps.
+	// A visitor's answer about advertising, where an event says it, is kept on their person
+	// (`withAdAnswer`); a server's conversion speaks for itself alone, and changes no person.
 	const named = payload.events.map((wire) =>
 		withBrowserNamed(
 			withNameAskable(
-				withoutRouteLinks(deps.serverConversions ? wire : withoutConversionMarks(wire)),
+				withoutRouteLinks(
+					deps.serverConversions ? wire : withAdAnswer(withoutConversionMarks(wire)),
+				),
 			),
 		),
 	);
@@ -1450,6 +1454,43 @@ export function withoutConversionMarks(wire: WireEvent): WireEvent {
 	const kept = { ...properties };
 	for (const key of marked) delete kept[key];
 	return { ...wire, properties: kept };
+}
+
+/** The person property a visitor's last answer about advertising is kept in (API.md §5.63). */
+export const AD_ANSWER_PROPERTY = "$ad_consent";
+
+/**
+ * An event that says the visitor's answer about advertising (`ad_consent`,
+ * which the browser library writes on every event once it is given, API.md
+ * §5.46) keeps it on their person too, as `$ad_consent`, true or false:
+ * their last answer, which an event that says none, a server's conversion
+ * for them among them, is then held to (`consentOf` in
+ * `@plovent/destinations`). Where the event sets `$ad_consent` itself, that
+ * stands; an `ad_consent` that is no answer keeps nothing. A person's
+ * property like any other: read with them, and erased with them.
+ */
+export function withAdAnswer(wire: WireEvent): WireEvent {
+	const properties = wire.properties;
+	if (properties === null || typeof properties !== "object" || Array.isArray(properties))
+		return wire;
+	const said = (properties as Record<string, unknown>).ad_consent;
+	const answer =
+		said === true || said === "granted" || said === "true"
+			? true
+			: said === false || said === "denied" || said === "false"
+				? false
+				: undefined;
+	if (answer === undefined) return wire;
+	const set = (properties as Record<string, unknown>).$set;
+	const kept =
+		set !== null && typeof set === "object" && !Array.isArray(set)
+			? (set as Record<string, unknown>)
+			: {};
+	if (Object.hasOwn(kept, AD_ANSWER_PROPERTY)) return wire;
+	return {
+		...wire,
+		properties: { ...properties, $set: { ...kept, [AD_ANSWER_PROPERTY]: answer } },
+	};
 }
 
 /** The page addresses an event names, as itself and as a person's `$set`/`$set_once` keep them. */

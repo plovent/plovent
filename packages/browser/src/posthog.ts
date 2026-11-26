@@ -1008,7 +1008,18 @@ class PostHogBrowserClient implements PostHog {
 			this._consentSetting !== undefined &&
 			(this._adPartners.length > 0 || this._state.advertising !== undefined)
 		) {
+			// A yes to advertising withdrawn by a visitor the deployment keeps a person of: the last
+			// thing captured under the yes is the no itself, so that their last answer as the
+			// deployment keeps it (API.md §5.63) is the no, and what the site's own servers report of
+			// them after, an order say, is held to it. Nothing else is captured for a no.
+			const withdraws =
+				this._state.advertising === "granted" &&
+				this._syncMode() === "full" &&
+				this._hasPersonProcessing();
 			this._state.setAdvertising(false);
+			if (withdraws) {
+				this._capture("$set", null, { set: { $ad_consent: false } });
+			}
 		}
 		if (this._state.optOut()) {
 			this._dispatchConsentChange();

@@ -10,7 +10,7 @@
 
 import type { Fetcher } from "../fetch.ts";
 import type { Inputs, InvocationGlobals, RunnableFunction } from "../types.ts";
-import type { Conversion } from "./conversion.ts";
+import type { ConsentRequiredRule, Conversion } from "./conversion.ts";
 import { adConsentModeOf, consentOf, conversionOf } from "./conversion.ts";
 import { deliver, type Outcome, type Sent } from "./deliver.ts";
 import { googlePlatform } from "./google.ts";
@@ -20,6 +20,7 @@ import { openaiPlatform } from "./openai.ts";
 import type { CheckKind, Platform } from "./platform.ts";
 
 export {
+	AD_ANSWER_PROPERTY,
 	AD_CONSENT_COUNTRIES,
 	AD_CONSENT_MODES,
 	adConsentModeOf,
@@ -28,7 +29,7 @@ export {
 	conversionOf,
 	minorUnits,
 } from "./conversion.ts";
-export type { AdConsentMode, AdUserData, Conversion } from "./conversion.ts";
+export type { AdConsentMode, AdUserData, ConsentRequiredRule, Conversion } from "./conversion.ts";
 export { deliver, NEAR_LIMIT_MS } from "./deliver.ts";
 export type { Outcome, Sent } from "./deliver.ts";
 export { forgetGoogleTokens } from "./google-auth.ts";
@@ -76,7 +77,7 @@ export interface ConversionsRun {
 export async function sendConversions(
 	fn: RunnableFunction,
 	globals: readonly InvocationGlobals[],
-	deps: { fetch: Fetcher; now: () => number },
+	deps: { fetch: Fetcher; now: () => number; consentRequired?: ConsentRequiredRule },
 ): Promise<ConversionsRun> {
 	const platform = conversionPlatformOf(fn.template_id);
 	if (!platform) throw new Error(`${fn.template_id ?? "none"} is not a conversions template`);

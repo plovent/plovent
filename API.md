@@ -12694,6 +12694,20 @@ carries, beside PostHog's fields, which have no `consent`:
   consent tool. Once answered, every event says it, `ad_consent: true` or
   `false`, which the conversions destinations read (§5.63): never `true`
   while the visitor's answer is a no; an event's own `ad_consent` stands.
+  **Their last answer, kept** [2026-11-25]: ingest keeps what an event
+  says of it on the visitor's person, where they have one, as
+  `$ad_consent`, `true` or `false` (`withAdAnswer`; an `ad_consent` that
+  is no answer keeps nothing, an event's own `$set` of it stands, and a
+  server's conversion, which changes no person, keeps none), so an event
+  that says nothing, a server's conversion for them above all, is held to
+  it (§5.63). A person's property like any other: read with them, erased
+  with them. A no to measuring sends nothing more, so one that withdraws
+  a yes to advertising, by a visitor whose events make a person, is said
+  first: the last thing captured under the yes is one `$set` of
+  `$ad_consent: false`, saying `ad_consent: false`, and nothing else is
+  captured for a no. A no also writes the advertising no where an answer
+  about it was kept, whether or not the deployment has named its partners
+  yet.
   Where it was never asked, events say nothing of it. `@plovent/worker`'s
   `consentOf` reads it (`advertising`), and a form it records (§5.65) says
   it as the browser library would. An older client ignores both fields,
@@ -16517,7 +16531,14 @@ with a page's pixel by the conversion's own `event_id`.
 A conversion's consent to advertising is its `properties.ad_consent`
 (`true` or `false`, the customer's server's word for its customer, which
 it may read from the visitor's `__ph_opt_in_out_<token>_ads` cookie,
-§5.46), else read by its person's country as any event's is (§5.63).
+§5.46); else its person's last answer, as their browser's events said it
+(`$ad_consent`, §5.46); else, with neither, it is sent only where its
+visitor is not asked (§5.63) [changed 2026-11-25: it was read by its
+person's country as a browser's event is, so one for a customer who had
+refused advertising in their browser was sent from Switzerland and from
+any country only the project asks in]. A conversion matched to a visitor
+with no person (a `plovent_id` of one never identified) has no answer
+kept: where such a visitor may have refused, the server says it.
 
 **Not built.** A click id (`gclid`, `fbclid`) as an identity; a
 per-project limit on conversions apart from its daily quota.
@@ -16764,7 +16785,10 @@ where consent is asked, after the browser's own no, or a site's
 id is Plovent's daily hash, which no platform joins, and Global Privacy
 Control is an opt-out of exactly this sharing. A visitor who said no is
 captured not at all. An event that says `ad_consent: false` (or
-`"denied"`) is never sent. Then what of the visitor goes, their ad user
+`"denied"`) is never sent. One that says nothing is held to the visitor's
+last answer, kept on their person (`$ad_consent`, §5.46) [2026-11-25]: a
+no there is a no, whatever the country and the destination's setting, and
+a yes is ad user data granted. Then what of the visitor goes, their ad user
 data, decided:
 - **Granted** where the event says `ad_consent: true` (or `"granted"`):
   the visitor's yes to Plovent's own banner's question about advertising,
@@ -16781,6 +16805,18 @@ data, decided:
   `advertising_opt_out`) and unticked says (`ad_consent: false`, never
   sent). A Swiss visitor counted cookieless, before a yes to measuring the
   site, is still never sent.
+- **A server's conversion that says nothing, for a visitor with no answer
+  kept, is sent only where they are not asked** [2026-11-25]. A browser's
+  event that is no cookieless one comes from a visitor who accepted, and
+  says so if they refused advertising; a server's conversion (§5.61) comes
+  from no browser, and a visitor who refused everything sent nothing more,
+  so their refusal never reached the deployment. So it is held in
+  Switzerland too, and in a country only the project asks in (its
+  `consent_required`, `true` or a list of its own, where the deployment
+  gives the consumer the rule: `ConsumerDeps.consentRequired`), counted
+  `filtered` with the reason logged, unless the destination says the
+  site's prompt covers advertising (`covered_by_prompt`) or the conversion
+  says `ad_consent` itself. Where no one is asked it is sent as before.
 - **Held, nothing sent to any platform** where it does: the EU, the EEA and the UK
   (`@plovent/cookieless`'s list, Switzerland aside as above, `AD_CONSENT_COUNTRIES` held to it by a
   test), and a country unknown, where nothing says the visitor's answer

@@ -572,6 +572,10 @@ describe("the advertising partners the site measures its ads with", () => {
 		// Nothing before a yes, Google and Microsoft too: no click alone, marked not consented to.
 		expect(said).not.toContain("Before you answer it");
 		expect(said).toContain("A no to it, or declining cookies, sends nothing of yours to them");
+		// Their last answer, kept on their person, which a server's conversion is held to (§5.63).
+		expect(said).toContain(
+			"Your last answer about this is kept with your profile, where the site keeps one of you",
+		);
 		expect(said).toContain(
 			"Elsewhere, it is sent unless you say no to it in the site's privacy choices.",
 		);

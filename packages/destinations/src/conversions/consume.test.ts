@@ -303,6 +303,43 @@ describe("the queue's consumer", () => {
 		expect(totals).toMatchObject({ matched: 2, succeeded: 2 });
 	});
 
+	it("holds a server's conversion with no answer where the project asks its visitors, and one whose customer said no anywhere", async () => {
+		const { fn } = await meta();
+		const endpoint = metaEndpoint();
+		const { object, deps } = await setup(fn, endpoint.fetch);
+		const server = (uuid: string, person: Record<string, unknown>) =>
+			message(
+				fn,
+				globalsOf({
+					uuid,
+					person,
+					properties: { $geoip_country_code: undefined, $lib: "plovent-conversions" },
+				}),
+			);
+		const { batch, acked } = queued([
+			server("asked-1", { $initial_geoip_country_code: "US" }),
+			server("agreed-2", { $initial_geoip_country_code: "US", $ad_consent: true }),
+			server("refused-3", { $initial_geoip_country_code: "US", $ad_consent: false }),
+		]);
+		// The project asks everywhere (`consent_required: true`).
+		await consume(batch, { ...deps, consentRequired: async () => true });
+		expect(acked).toEqual([0, 1, 2]);
+		expect(endpoint.calls.flatMap((call) => eventsOf(call).map((one) => one.event_id))).toEqual([
+			"agreed-2",
+		]);
+		const logs = object.state.logs(fn.id, { limit: 50, after: 0 }).map((log) => log.message);
+		expect(logs).toEqual(
+			expect.arrayContaining([
+				expect.stringContaining(
+					"Conversion [Event:asked-1] not sent: a server's conversion for a visitor in US, where they are asked",
+				),
+				expect.stringContaining(
+					"Conversion [Event:refused-3] not sent: the visitor's last answer about advertising, kept on their person, is a no",
+				),
+			]),
+		);
+	});
+
 	it("keeps a rejected conversion dead once, however often its batch is delivered again, and sends it once replayed", async () => {
 		const { fn } = await meta();
 		let outage = true;

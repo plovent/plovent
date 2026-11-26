@@ -10,7 +10,7 @@ import type { WirePayload } from "@plovent/wire-posthog";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { isDistinctIdIllegal, personIdFor } from "./identity.ts";
 import { applyPersonSteps } from "./person-ops.ts";
-import { IngestError, ingest, rollupRows, STAMPED_MAX_BYTES } from "./pipeline.ts";
+import { IngestError, ingest, rollupRows, STAMPED_MAX_BYTES, withAdAnswer } from "./pipeline.ts";
 import { keepsVisitor } from "./sampling.ts";
 import type {
 	Deduplicator,
@@ -2671,6 +2671,71 @@ describe("an invocation that counts its subrequests", () => {
 		expect(result).toMatchObject({ accepted: 2, too_many: 1 });
 		expect(result.again).toEqual([sent[1]]);
 		expect(ctx.emitted.map((event) => event.event)).toEqual(["$groupidentify", "viewed"]);
+	});
+});
+
+describe("a visitor's answer about advertising (`ad_consent`, API.md §5.46, §5.63)", () => {
+	const identified = { $process_person_profile: true };
+
+	it("is kept on their person as their last answer, which a server's conversion for them then carries", async () => {
+		const { deps: d, people, emitted } = deps();
+		await ingest(
+			payload([
+				plain("viewed", "customer-1", { ...identified, ad_consent: true }),
+				plain("viewed", "customer-1", { ...identified, ad_consent: "denied" }),
+			]),
+			d,
+		);
+		expect((await people.lookup("proj_1", "customer-1"))?.properties.$ad_consent).toBe(false);
+		// The event's own word is stored as it was said.
+		expect(emitted.map((event) => JSON.parse(event.properties).ad_consent)).toEqual([
+			true,
+			"denied",
+		]);
+		emitted.length = 0;
+		await ingest(
+			payload([
+				plain("purchase", "customer-1", {
+					$lib: "plovent-conversions",
+					$conversion_event_id: "order-1",
+					$process_person_profile: false,
+				}),
+			]),
+			{ ...d, serverConversions: true },
+		);
+		expect(JSON.parse(emitted[0]?.person_properties ?? "{}").$ad_consent).toBe(false);
+	});
+
+	it("is not kept from what is no answer, for a visitor with no person, or from a server's conversion, which speaks for itself alone", async () => {
+		const { deps: d, people } = deps();
+		people.seed("customer-1", "person_known", { $ad_consent: true });
+		await ingest(
+			payload([
+				plain("viewed", "customer-1", { ...identified, ad_consent: "maybe" }),
+				plain("viewed", "customer-1", { ...identified }),
+				plain("viewed", "anonymous-1", { $process_person_profile: false, ad_consent: false }),
+			]),
+			d,
+		);
+		expect((await people.lookup("proj_1", "customer-1"))?.properties.$ad_consent).toBe(true);
+		expect(await people.lookup("proj_1", "anonymous-1")).toBeNull();
+		await ingest(
+			payload([
+				plain("purchase", "customer-1", {
+					$lib: "plovent-conversions",
+					$conversion_event_id: "order-2",
+					$process_person_profile: false,
+					ad_consent: false,
+				}),
+			]),
+			{ ...d, serverConversions: true },
+		);
+		expect((await people.lookup("proj_1", "customer-1"))?.properties.$ad_consent).toBe(true);
+		// What the event sets of it itself stands.
+		expect(
+			withAdAnswer(plain("viewed", "a", { ad_consent: true, $set: { $ad_consent: false } }))
+				.properties,
+		).toMatchObject({ $set: { $ad_consent: false } });
 	});
 });
 

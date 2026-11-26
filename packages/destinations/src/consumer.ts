@@ -19,7 +19,11 @@
  * is marked in the object as it is sent and not sent again on a retry.
  */
 
-import { conversionPlatformOf, sendConversions } from "./conversions/index.ts";
+import {
+	type ConsentRequiredRule,
+	conversionPlatformOf,
+	sendConversions,
+} from "./conversions/index.ts";
 import type { InvocationMessage, OutcomeMessage } from "./dispatch.ts";
 import type { EmailSender } from "./email.ts";
 import { type ExecutorDeps, runInvocation } from "./executor.ts";
@@ -112,6 +116,13 @@ export interface ConsumerDeps {
 	 * fails the batch, which the queue delivers again.
 	 */
 	deadLetter?: (project: string, messages: InvocationMessage[]) => Promise<void>;
+	/**
+	 * Where the project asks its visitors for consent, its `consent_required`
+	 * (API.md §5.46): a server's conversion that says nothing of advertising,
+	 * for a visitor with no answer kept, is held where they are asked
+	 * (`consentOf`). Without it, the law's own map.
+	 */
+	consentRequired?: (project: string) => Promise<ConsentRequiredRule>;
 	/** Runs in flight at once: a Worker opens six connections at a time. */
 	concurrency?: number;
 	now?: () => number;
@@ -333,6 +344,11 @@ async function sendAllConversions(
 	const byFunction = new Map<string, Prepared[]>();
 	for (const item of items)
 		byFunction.set(item.fn.id, [...(byFunction.get(item.fn.id) ?? []), item]);
+	// Where the project asks, read once for its batch; unread, the law's own map decides.
+	const consentRequired =
+		items.length > 0 && deps.consentRequired
+			? await deps.consentRequired(project).catch(() => null)
+			: null;
 	for (const [functionId, batch] of byFunction) {
 		const fn = (batch[0] as Prepared).fn;
 		const log = (item: Prepared, level: LogRow["level"], message: string) =>
@@ -350,7 +366,7 @@ async function sendAllConversions(
 			run = await sendConversions(
 				runnable,
 				batch.map((item) => item.globals),
-				{ fetch: deps.fetch, now },
+				{ fetch: deps.fetch, now, consentRequired },
 			);
 		} catch (error) {
 			const why = error instanceof Error ? error.message : String(error);

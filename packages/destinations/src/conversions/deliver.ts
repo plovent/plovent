@@ -30,7 +30,13 @@
 
 import { attemptFetch, type Fetcher } from "../fetch.ts";
 import type { InvocationGlobals } from "../types.ts";
-import { type AdConsentMode, consentOf, type Conversion, conversionOf } from "./conversion.ts";
+import {
+	type AdConsentMode,
+	type ConsentRequiredRule,
+	consentOf,
+	type Conversion,
+	conversionOf,
+} from "./conversion.ts";
 import { parsed, type Platform, type TestMode, type Verdict } from "./platform.ts";
 
 /** What became of one event. */
@@ -57,6 +63,8 @@ export interface DeliverDeps {
 	maxRequests?: number;
 	/** What the destination says of the site's consent to advertising: `prompt_countries` unless said. */
 	adConsent?: AdConsentMode;
+	/** Where the project asks its visitors for consent (`consent_required`): the law's map unless given. */
+	consentRequired?: ConsentRequiredRule;
 	timeoutMs?: number;
 }
 
@@ -92,7 +100,7 @@ export async function deliver<S>(
 	const outcomes: Outcome[] = Array.from({ length: globals.length });
 	const ready: Ready[] = [];
 	for (const [index, one] of globals.entries()) {
-		const consent = consentOf(one, deps.adConsent);
+		const consent = consentOf(one, deps.adConsent, deps.consentRequired);
 		if (!consent.send) {
 			outcomes[index] = { kind: "skipped", reason: consent.reason };
 			continue;

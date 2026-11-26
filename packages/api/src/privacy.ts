@@ -646,6 +646,7 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 								]
 									.filter((sentence): sentence is string => sentence !== null)
 									.join(" "),
+						"Your last answer about this is kept with your profile, where the site keeps one of you, so that what the site's own servers report of you later, an order for instance, follows it too.",
 					],
 				};
 

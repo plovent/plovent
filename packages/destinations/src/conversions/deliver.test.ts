@@ -271,6 +271,78 @@ describe("consent, before anything is sent", () => {
 		}
 	});
 
+	it("holds an event that says nothing of advertising to the visitor's last answer, kept on their person", () => {
+		// A server's conversion for a customer who said no to advertising in their browser.
+		for (const country of ["US", "CH", "DE"]) {
+			const refused = serverConversion(
+				"order-1",
+				{},
+				{ $initial_geoip_country_code: country, $ad_consent: false },
+			);
+			for (const mode of ["prompt_countries", "covered_by_prompt"] as const) {
+				expect(consentOf(refused, mode), country).toEqual({
+					send: false,
+					reason: "the visitor's last answer about advertising, kept on their person, is a no",
+				});
+			}
+			// And for one who said yes, where consent is asked too.
+			const agreed = serverConversion(
+				"order-2",
+				{},
+				{ $initial_geoip_country_code: country, $ad_consent: true },
+			);
+			expect(consentOf(agreed), country).toEqual({ send: true, adUserData: "granted" });
+		}
+		// Any other event of theirs that says none: another library's, a server's own capture.
+		expect(
+			consentOf(
+				globalsOf({ properties: { $geoip_country_code: "US" }, person: { $ad_consent: false } }),
+			).send,
+		).toBe(false);
+		// The event's own word stands over what is kept: the server's for its customer, either way.
+		expect(
+			consentOf(serverConversion("order-3", { ad_consent: true }, { $ad_consent: false })),
+		).toEqual({ send: true, adUserData: "granted" });
+		expect(
+			consentOf(serverConversion("order-4", { ad_consent: false }, { $ad_consent: true })).send,
+		).toBe(false);
+		// What is no answer is none.
+		expect(
+			consentOf(
+				serverConversion("order-5", {}, { $initial_geoip_country_code: "US", $ad_consent: "no" }),
+			),
+		).toEqual({ send: true, adUserData: "granted" });
+	});
+
+	it("holds a server's conversion with no answer wherever its visitor is asked: a refusal of everything never reaches the deployment", () => {
+		const from = (country: string | undefined, more: Record<string, unknown> = {}) =>
+			serverConversion("order-1", more, country ? { $initial_geoip_country_code: country } : {});
+		// Where no one is asked, sent as before.
+		expect(consentOf(from("US"))).toEqual({ send: true, adUserData: "granted" });
+		// Switzerland: a browser's event there comes from a visitor who accepted, a server's may not.
+		expect(consentOf(from("CH"))).toEqual({
+			send: false,
+			reason:
+				"a server's conversion for a visitor in CH, where they are asked, and nothing says their answer about advertising (the conversion's `ad_consent`, or the last answer kept on their person)",
+		});
+		// A country only the project asks in, by its own list or everywhere.
+		expect(consentOf(from("US"), "prompt_countries", true).send).toBe(false);
+		expect(consentOf(from("BR"), "prompt_countries", ["BR", "DE"]).send).toBe(false);
+		expect(consentOf(from("US"), "prompt_countries", ["BR", "DE"]).send).toBe(true);
+		// A project that asks nowhere is still in the law's map.
+		expect(consentOf(from("DE"), "prompt_countries", false).send).toBe(false);
+		expect(consentOf(from("US"), "prompt_countries", false).send).toBe(true);
+		expect(consentOf(from("US"), "prompt_countries", null).send).toBe(true);
+		// The destination's own word that its prompt covers advertising still sends.
+		expect(consentOf(from("CH"), "covered_by_prompt").send).toBe(true);
+		expect(consentOf(from("US"), "covered_by_prompt", true).send).toBe(true);
+		// A browser's event in a country only the project asks in: counted with cookies, so they
+		// said yes to measuring, and their no to advertising would be on the event.
+		expect(
+			consentOf(globalsOf({ properties: { $geoip_country_code: "US" } }), "prompt_countries", true),
+		).toEqual({ send: true, adUserData: "granted" });
+	});
+
 	it("names every ad platform it sends to, for the consent banner's question and the privacy notice", () => {
 		for (const template of CONVERSION_TEMPLATES) expect(AD_PARTNERS[template.id]).toBeTruthy();
 	});

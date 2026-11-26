@@ -785,6 +785,39 @@ describe("consent handling", () => {
 			expect(kept().cookies).not.toContain(ADS_COOKIE);
 		});
 
+		it("says a yes to advertising withdrawn by a no, once, for a visitor the deployment keeps a person of, and nothing for any other no", async () => {
+			const withdrawing = await setup({ consent: "auto" }, { consent: ADS });
+			await settled(withdrawing.posthog);
+			withdrawing.posthog.optIn({ captureEventName: false, advertising: true });
+			await withdrawing.posthog.identify("ada");
+			withdrawing.posthog.optOut();
+			withdrawing.posthog.capture("after_no");
+			const last = (await withdrawing.sent()).at(-1);
+			expect(last).toMatchObject({
+				event: "$set",
+				distinct_id: "ada",
+				properties: { ad_consent: false, $set: { $ad_consent: false } },
+			});
+			await withdrawing.posthog.shutdown(0);
+			clearDevice();
+
+			// No person kept of them, an answer about advertising that was no yes, or none: nothing.
+			for (const answer of [true, false, undefined]) {
+				const { posthog, sent } = await setup({ consent: "auto" }, { consent: ADS });
+				await settled(posthog);
+				posthog.optIn({
+					captureEventName: false,
+					...(answer === undefined ? {} : { advertising: answer }),
+				});
+				if (answer !== true) await posthog.identify("ada");
+				posthog.capture("viewed");
+				posthog.optOut();
+				expect((await sent()).map((event) => event.event)).not.toContain("$set");
+				await posthog.shutdown(0);
+				clearDevice();
+			}
+		});
+
 		it("reads only names a sentence can hold", () => {
 			expect(
 				remoteConsentOf({
