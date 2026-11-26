@@ -94,8 +94,10 @@ export function ContactNotice() {
 				<p>
 					Signing in shows us your Cloudflare user&apos;s id and email address, your accounts and
 					your role in each, and whether Plovent is already in them. Your id, address and sign-in
-					stay only in a sealed cookie in your browser, which lapses within the hour; your accounts
-					are read when shown and not kept.
+					stay only in a sealed cookie in your browser. The sign-in in it lapses within the hour,
+					and the cookie with it, unless you began an install, an update or a removal: then the
+					cookie keeps your id and address for a day at most, so that its progress and what it shows
+					once stay yours to see. Your accounts are read when shown and not kept.
 				</p>
 				<ul>
 					<li>
