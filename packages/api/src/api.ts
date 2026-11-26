@@ -7547,8 +7547,8 @@ async function issue(a: Asked, store: TokenStore): Promise<Response> {
 		: accessOf(named, parsed.output.full_access);
 	if (typeof access === "string") throw invalid("contradictory", access, "full_access");
 	const scopes = expandScopes(named) as Grant[];
-	// Nobody issues more than they have.
-	const refused = beyond(caller.scopes, scopes);
+	// Nobody issues more than they have: a limited `*` holds nothing that is held by name (§3.2).
+	const refused = beyond(caller.scopes, scopes, isLimited(caller));
 	if (refused) {
 		throw new ApiError(403, {
 			type: "permission_denied",

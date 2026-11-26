@@ -480,7 +480,11 @@ refused as a contradiction. A token is on `agent` unless its scopes say
 otherwise, so the safe choice is the default. An OAuth grant is on `agent`
 too unless the person, whose own role must have it, ticks `full_access`
 (§9). A limited credential issues only limited ones, with no more scopes
-than it holds (403 `limited_issuer`). `GET /v0` says the caller's
+than it holds (403 `limited_issuer`): the scopes held by name
+(`change_request:write`, `release:write`, `conversion:write` and
+`form_submission:read`, above) it passes on only where it holds them by
+name, so a limited token issued `*` issues no approver, build or
+conversions token (403 `missing_scope`). `GET /v0` says the caller's
 `template` and `limited`, the token list each token's, every refusal of the
 policy names the template behind it (`extra.template`), and the change
 record keeps each change's (§5.45). A token kept from before templates
@@ -18338,7 +18342,9 @@ Full access is a choice: `editor`, `admin` or `all_access` among its
 scopes, or `"full_access": true` with scopes listed by hand. `"full_access":
 false` limits any template. Only a credential with full access issues one
 with it (403 `limited_issuer`), and nobody issues scopes they lack (403
-`missing_scope`).
+`missing_scope`): a limited token issued `*` lacks the four held by name
+(§3.2), `change_request:write`, `release:write`, `conversion:write` and
+`form_submission:read`, so issues none of them.
 
 `expires_at` is when it stops working: 90 days from now unless sent, and
 never for `null` (§3.2). A token issued by one that expires lasts no longer

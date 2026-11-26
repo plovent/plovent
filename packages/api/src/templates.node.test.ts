@@ -164,6 +164,56 @@ describe("issuing a token", () => {
 		const more = await p.issue({ label: "more", scopes: ["person:read"] }, agent);
 		expect(more.body).toMatchObject({ code: "missing_scope" });
 	});
+
+	it("by a limited credential holding `*`, passes on what is held by name only where it holds it by name", async () => {
+		const p = setup();
+		// Everything, limited: no approver, no build's, no server's, and reads no form's answers (§3.2).
+		const all = (await p.issue({ label: "all, held", scopes: ["*"], full_access: false })).body
+			.token as string;
+		for (const scopes of [
+			["approver"],
+			["change_request:write"],
+			["release:write"],
+			["conversion:write"],
+			["form_submission:read"],
+		]) {
+			const refused = await p.issue({ label: "x", scopes }, all);
+			expect(refused.status, scopes.join()).toBe(403);
+			expect(refused.body, scopes.join()).toMatchObject({ code: "missing_scope" });
+		}
+		expect((await p.issue({ label: "x", scopes: ["approver"] }, all)).body.extra).toEqual({
+			scope: "change_request:write",
+		});
+		// What `*` does give a limited credential, and `*` itself, limited as it is.
+		const flags = await p.issue({ label: "flags", scopes: ["feature_flag:write"] }, all);
+		expect(flags.body).toMatchObject({ template: "custom", limited: true });
+		const same = await p.issue({ label: "same", scopes: ["*"], full_access: false }, all);
+		expect(same.status).toBe(201);
+		expect(same.body).toMatchObject({ limited: true });
+		// And what the token it issued holds through `*` is no more than its own.
+		const again = await p.issue({ label: "x", scopes: ["approver"] }, same.body.token as string);
+		expect(again.body).toMatchObject({ code: "missing_scope" });
+
+		// Held by name, it is passed on, and nothing else that is.
+		const named = (
+			await p.issue({
+				label: "a build's, issuing",
+				scopes: ["build", "token:write"],
+			})
+		).body.token as string;
+		expect((await p.issue({ label: "build", scopes: ["release:write"] }, named)).status).toBe(201);
+		expect((await p.issue({ label: "x", scopes: ["conversion:write"] }, named)).body).toMatchObject(
+			{
+				code: "missing_scope",
+				extra: { scope: "conversion:write" },
+			},
+		);
+
+		// Full access holds them all through `*`, as before.
+		for (const scopes of [["approver"], ["release:write"], ["conversion:write"]]) {
+			expect((await p.issue({ label: "x", scopes })).status).toBe(201);
+		}
+	});
 });
 
 describe("a credential's limits, shown", () => {

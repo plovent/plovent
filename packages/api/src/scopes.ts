@@ -258,15 +258,26 @@ export function grants(held: readonly string[], needed: Scope): boolean {
 
 /**
  * The first of `requested` that a token holding `held` cannot pass on, or
- * null when it can pass on all of them. Nobody issues more than they have.
+ * null when it can pass on all of them. Nobody issues more than they have:
+ * a `limited` issuer holds the scopes held by name (`HELD_BY_NAME`) only
+ * where it has them by name, never through `*` alone, so passes on no other.
  */
-export function beyond(held: readonly string[], requested: readonly Grant[]): Grant | null {
+export function beyond(
+	held: readonly string[],
+	requested: readonly Grant[],
+	limited = false,
+): Grant | null {
 	for (const scope of requested) {
 		if (scope === PROXY_SCOPE) {
 			if (!grants(held, PROXY_ISSUER_SCOPE)) return scope;
 			continue;
 		}
-		if (scope === "*" ? !held.includes("*") : !grants(held, scope)) return scope;
+		if (scope === "*") {
+			if (!held.includes("*")) return scope;
+			continue;
+		}
+		if (limited && HELD_BY_NAME.has(scope) ? !held.includes(scope) : !grants(held, scope))
+			return scope;
 	}
 	return null;
 }
@@ -506,6 +517,20 @@ export const CONVERSIONS = "conversion:write" satisfies Scope;
  * but reads no one's message unless a person gives it this by name.
  */
 export const FORM_SUBMISSIONS = "form_submission:read" satisfies Scope;
+
+/**
+ * The scopes a limited credential holds only by name, never through `*`
+ * alone (§3.2): deciding change requests, a build's uploads, a server's
+ * conversions and what people wrote in forms. What it does not hold it does
+ * not pass on either (`beyond`), or a limited token issued with everything
+ * would issue itself an approver.
+ */
+export const HELD_BY_NAME: ReadonlySet<Scope> = new Set<Scope>([
+	DECIDES,
+	RELEASES,
+	CONVERSIONS,
+	FORM_SUBMISSIONS,
+]);
 
 /**
  * The scope the props editor's writes need (§5.67): a slot's props edited
