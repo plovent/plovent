@@ -60,6 +60,66 @@ describe("a request's body", () => {
 		expect(read).toEqual({ id: 7, method: "tools/list", params: {} });
 	});
 
+	it("is read no further than its limit: refused by its Content-Length unread, and a longer stream cut off", async () => {
+		/** A body streamed a kibibyte a chunk: how many chunks were asked for, and whether it was cut off. */
+		const streamed = (chunks: number, headers: Record<string, string> = {}) => {
+			const state = { pulled: 0, cancelled: false };
+			const body = new ReadableStream<Uint8Array>(
+				{
+					pull(controller) {
+						state.pulled += 1;
+						if (state.pulled > chunks) controller.close();
+						else controller.enqueue(new Uint8Array(1024).fill(0x20));
+					},
+					cancel() {
+						state.cancelled = true;
+					},
+				},
+				{ highWaterMark: 0 },
+			);
+			const request = new Request("https://site.example.com/_p/mcp", {
+				method: "POST",
+				headers: { "content-type": "application/json", ...headers },
+				body,
+				duplex: "half",
+			} as RequestInit);
+			return { request, state };
+		};
+		// Said to be too long: refused before a byte of it is read.
+		const declared = streamed(4096, { "content-length": String(4096 * 1024) });
+		const refused = (await readMessage(declared.request, 2048)) as Reply;
+		expect(refused.status).toBe(413);
+		expect(errorOf(refused).error.message).toBe("a message is at most 2048 bytes");
+		expect(declared.state.pulled).toBe(0);
+		// Not said, or said short: read to the limit and no further, whatever is still to come.
+		const unsaid: Array<Record<string, string>> = [{}, { "content-length": "10" }];
+		for (const headers of unsaid) {
+			const long = streamed(4096, headers);
+			expect(((await readMessage(long.request, 2048)) as Reply).status).toBe(413);
+			expect(long.state.pulled).toBeLessThanOrEqual(4);
+			expect(long.state.cancelled).toBe(true);
+		}
+		// Counted in bytes, as the limit is said: 600 characters of two bytes each are past 1,024.
+		expect(((await readMessage(post(`"${"é".repeat(600)}"`), 1024)) as Reply).status).toBe(413);
+		// Within it, the message is read as before, streamed or not.
+		const message = new TextEncoder().encode(
+			JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+		);
+		const small = new Request("https://site.example.com/_p/mcp", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(message.subarray(0, 10));
+					controller.enqueue(message.subarray(10));
+					controller.close();
+				},
+			}),
+			duplex: "half",
+		} as RequestInit);
+		expect(await readMessage(small, 2048)).toEqual({ id: 1, method: "ping", params: {} });
+	});
+
 	it("is refused where it is not JSON, too large, a batch or no request; a notification is answered 202", async () => {
 		const text = new Request("https://site.example.com/", {
 			method: "POST",

@@ -22,6 +22,8 @@
  * takes and what its tools do stay each server's own.
  */
 
+import { boundedText } from "./bounded.ts";
+
 type Json = Record<string, unknown>;
 /** A JSON-RPC request's id. */
 export type RpcId = string | number;
@@ -109,7 +111,8 @@ export interface RpcRequest {
 
 /**
  * A request's body as one JSON-RPC request, or the reply that refuses it:
- * not JSON (`415`, `400`), past `maxBytes` (`413`), a batch, which MCP has
+ * not JSON (`415`, `400`), past `maxBytes` (`413`: by its `Content-Length`
+ * unread, else read to the limit and cut off), a batch, which MCP has
  * none of, or not a JSON-RPC request. A notification is answered 202 with
  * nothing: none is defined over HTTP now, and a 2025-era
  * `notifications/initialized` needs nothing either.
@@ -119,8 +122,9 @@ export async function readMessage(request: Request, maxBytes: number): Promise<R
 	if (!/^application\/json\b/i.test(type)) {
 		return rpcError(415, null, INVALID_REQUEST, "send the message as `application/json`");
 	}
-	const text = await request.text();
-	if (text.length > maxBytes) {
+	// Read no further than the limit: one that says it is longer is refused unread.
+	const text = await boundedText(request, maxBytes);
+	if (text === undefined) {
 		return rpcError(413, null, INVALID_REQUEST, `a message is at most ${maxBytes} bytes`);
 	}
 	let message: unknown;

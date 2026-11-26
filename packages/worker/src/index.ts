@@ -190,6 +190,7 @@ import {
 	strictlyHeld,
 	visitOf,
 } from "./local.ts";
+import { boundedText } from "./bounded.ts";
 import { type FormIo, type FormsOptions, formAsked, submitForm, variantKeysOf } from "./forms.ts";
 import {
 	SITE_TOOLS_LIBRARY,
@@ -1232,36 +1233,6 @@ function firstPartyBase(options: Pick<WorkerOptions, "firstParty">): string {
 		(typeof options.firstParty === "object" && options.firstParty.path) || FIRST_PARTY_PATH;
 	const trimmed = path.replace(/^\/+|\/+$/gu, "");
 	return trimmed ? `/${trimmed}` : FIRST_PARTY_PATH;
-}
-
-/**
- * A request's body as text, read no further than `max` bytes: undefined for
- * one longer, which is no beacon, whatever its `Content-Length` says or does
- * not say.
- */
-async function boundedText(request: Request, max: number): Promise<string | undefined> {
-	const declared = Number(request.headers.get("content-length") ?? Number.NaN);
-	if (declared > max || !request.body) return declared > max ? undefined : "";
-	const reader = request.body.getReader();
-	const chunks: Uint8Array[] = [];
-	let length = 0;
-	for (;;) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		length += value.byteLength;
-		if (length > max) {
-			await reader.cancel().catch(() => undefined);
-			return undefined;
-		}
-		chunks.push(value);
-	}
-	const bytes = new Uint8Array(length);
-	let at = 0;
-	for (const chunk of chunks) {
-		bytes.set(chunk, at);
-		at += chunk.byteLength;
-	}
-	return new TextDecoder().decode(bytes);
 }
 
 /** Whether a request is a page's beacon, `POST <first-party path>/v`. */

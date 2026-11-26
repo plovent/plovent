@@ -35,6 +35,7 @@
  */
 
 import { oneSite } from "@plovent/browser/page-view";
+import { boundedBytes } from "./bounded.ts";
 
 /** Where forms are posted, below the first-party path: `/_p/f/<form>`. */
 export const FORMS_PATH = "/f";
@@ -109,33 +110,6 @@ export function wantsJson(request: Request): boolean {
 	return /\bapplication\/json\b/iu.test(request.headers.get("accept") ?? "");
 }
 
-/** A body read no further than `max` bytes; undefined past it. */
-async function bounded(request: Request, max: number): Promise<Uint8Array | undefined> {
-	const declared = Number(request.headers.get("content-length") ?? Number.NaN);
-	if (declared > max) return undefined;
-	if (!request.body) return new Uint8Array();
-	const reader = request.body.getReader();
-	const chunks: Uint8Array[] = [];
-	let length = 0;
-	for (;;) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		length += value.byteLength;
-		if (length > max) {
-			await reader.cancel().catch(() => undefined);
-			return undefined;
-		}
-		chunks.push(value);
-	}
-	const bytes = new Uint8Array(length);
-	let at = 0;
-	for (const chunk of chunks) {
-		bytes.set(chunk, at);
-		at += chunk.byteLength;
-	}
-	return bytes;
-}
-
 type Fields = Record<string, string | string[]>;
 
 const add = (fields: Fields, name: string, value: string) => {
@@ -153,7 +127,7 @@ export async function fieldsOf(
 	request: Request,
 ): Promise<{ fields: Fields; files: string[] } | "too_large" | undefined> {
 	const type = (request.headers.get("content-type") ?? "").toLowerCase();
-	const bytes = await bounded(request, FORM_BODY_MAX);
+	const bytes = await boundedBytes(request, FORM_BODY_MAX);
 	if (!bytes) return "too_large";
 	const fields: Fields = {};
 	const files: string[] = [];
