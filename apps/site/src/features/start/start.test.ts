@@ -21,10 +21,12 @@ import {
 	failure,
 	finished,
 	partsOf,
+	siteHostsCommand,
 	stepsOf,
 	tablePartsOf,
 	waitingOnYou,
 } from "./install.ts";
+import { domainOf } from "./installer/capture.ts";
 import { RENEW_SCOPE } from "./installer/oauth.ts";
 import {
 	type Account,
@@ -244,6 +246,46 @@ describe("sealed cookies", () => {
 		expect(await challengeOf("dBjftJeZ4CVP-mJ92K9pYfDX0WjHCVJcmtxv5ZXaFlYvaEf2yJA4fFoz54k")).toBe(
 			"O-SjLrLHe3cLd_S7faGnTRu9V_aBHaYZ5J2dWUtKyZM",
 		);
+	});
+});
+
+describe("naming a site's hosts, which no install is told and none can set", () => {
+	const URL = "https://plovent.acme.workers.dev";
+	const sets = (hosts: string[]) => `--json '${JSON.stringify({ site_hosts: hosts })}'`;
+
+	it("says the command that sets the project's site_hosts, at the deployment's own address, for the person's token", () => {
+		expect(siteHostsCommand(URL)).toBe(
+			`curl -X PATCH ${URL}/v0/project/settings -H "authorization: Bearer $ADMIN_TOKEN" ${sets(["www.example.com"])}`,
+		);
+		// An install's address, its dashboard's root or a page of it: the API's is the same.
+		for (const url of [`${URL}/`, `${URL}/install`])
+			expect(siteHostsCommand(url)).toBe(siteHostsCommand(URL));
+		// The domain capture was just served from, the main one first where there are more.
+		expect(siteHostsCommand(URL, ["shop.example.com"])).toContain(sets(["shop.example.com"]));
+		expect(siteHostsCommand(URL, [" Shop.Example.com ", "example.com"])).toContain(
+			sets(["shop.example.com", "example.com"]),
+		);
+		expect(siteHostsCommand(URL, [domainOf("https://Example.com/x") ?? ""])).toContain(
+			sets(["example.com"]),
+		);
+	});
+
+	it("writes nothing into the command but a host's name, as the setting takes one", () => {
+		for (const not of [
+			"https://example.com",
+			"example.com/_p",
+			"example.com:8443",
+			"*.example.com",
+			"-a.example.com",
+			"localhost",
+			"example.com'; rm -rf ~ #",
+			'"$(id)".example.com',
+			"",
+		]) {
+			expect(siteHostsCommand(URL, [not, "example.com"]), not).toContain(sets(["example.com"]));
+			// None left: the placeholder, never what was sent.
+			expect(siteHostsCommand(URL, [not]), not).toBe(siteHostsCommand(URL));
+		}
 	});
 });
 

@@ -23,7 +23,7 @@ import {
 } from "@phosphor-icons/react/ssr";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { type MouseEvent, useEffect, useState } from "react";
+import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
 
 import { AgentCopy } from "../../../components/agent-copy.tsx";
 import { type ButtonAction, ButtonList } from "../../../components/button.tsx";
@@ -60,6 +60,7 @@ import {
 	finished,
 	type Install,
 	partsOf,
+	siteHostsCommand,
 	type Step,
 	type RunStepId,
 	waitingOnYou,
@@ -454,6 +455,9 @@ function ServeCapture({
 	// Where its project's token is shown: the product's Install page, at the deployment's root.
 	const servedUrl = served && deployments.find((one) => one.name === served.name)?.url;
 	const installPage = servedUrl ? new URL("/install", servedUrl).href : undefined;
+	// Where its API answers: its workers.dev address, not the dashboard's page of it where none was read.
+	const servedApi =
+		servedUrl && new URL(servedUrl).host.endsWith(".workers.dev") ? servedUrl : undefined;
 	const [problem, setProblem] = useState(failed);
 	const begin = useBegin();
 	const submit = async () => {
@@ -502,6 +506,14 @@ function ServeCapture({
 								Or, for everything else, point the browser client there:
 							</Text>
 							<CopyCommand snippet command={`apiHost: "${served.at}"`} />
+							{servedApi && (
+								<SiteHosts url={servedApi} host={new URL(served.at).host}>
+									Serving its capture doesn&apos;t tell {served.name} that this is its site. Where
+									the project&apos;s site_hosts setting names no host yet, name this one, with a
+									token that has full access, so that Plovent checks and previews your pages there.
+									It replaces the list:
+								</SiteHosts>
+							)}
 						</Stack>
 					) : (
 						<Text as="p" variant="small" tone="muted" wrap="pretty">
@@ -1356,11 +1368,47 @@ export function InstallScreen({
 							from the dashboard&apos;s Install page, and everyone signs in again.
 						</Text>
 					)}
+					{/* Its own address, known once its Workers are up: never the dashboard's page of it. */}
+					{install.dashboard && (
+						<SiteHosts url={install.dashboard}>
+							An install isn&apos;t told which site it is for, so its project names no host yet, and
+							until it does Plovent fetches and previews none of the site&apos;s pages: its checks
+							for search engines and for agents, slot renders and preview links all ask for one.
+							Once it is on a site, set site_hosts to the hosts the site is served on, the main one
+							first, with the admin token below:
+						</SiteHosts>
+					)}
 					<OpenDashboard install={install} />
 				</Panel>
 			)}
 			{done && !update && !removal && <AdminToken install={install} />}
 		</StartLayout>
+	);
+}
+
+/**
+ * How to name the hosts a project's site is served on, its `site_hosts`
+ * setting, and why: said with the command (install.ts's `siteHostsCommand`),
+ * as neither an install, told no site, nor serving capture from a domain,
+ * which holds no credential of the deployment's, can set it. `host` where
+ * one is known, as the domain capture was just served from.
+ */
+function SiteHosts({
+	url,
+	host,
+	children,
+}: {
+	url: string;
+	host?: string | undefined;
+	children: ReactNode;
+}) {
+	return (
+		<Stack gap="s">
+			<Text as="p" variant="small" tone="muted" wrap="pretty">
+				{children}
+			</Text>
+			<CopyCommand command={siteHostsCommand(url, host ? [host] : [])} />
+		</Stack>
 	);
 }
 

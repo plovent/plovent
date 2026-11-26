@@ -299,6 +299,30 @@ export function updateStepsOf(name: string): Omit<Step, "state">[] {
 	];
 }
 
+/** A host as the project's `site_hosts` setting takes one (API.md §5.16): a name, no scheme, port, path or `*`. */
+const SITE_HOST = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/u;
+
+/**
+ * The command that names the hosts a project's site is served on, its
+ * `site_hosts` setting (`PATCH /v0/project/settings`, API.md §5.16), on the
+ * deployment at `url`: the only hosts the deployment fetches a page of or
+ * makes a preview link on, 409 `no_site_host` until one is named. Said, not
+ * run, as nothing here can set it: an install is told no site, only a name
+ * and where its data is kept, and serving capture from a domain (capture.ts),
+ * which is told one, holds Cloudflare's sign-in and no credential of the
+ * deployment's. `hosts` the main one first, as serving capture knows its
+ * domain, or a placeholder where none is known; anything but a host's name
+ * is left out, the command being pasted into a shell. The token is the
+ * person's to fill in: the setting is full access's to set.
+ */
+export function siteHostsCommand(url: string, hosts: readonly string[] = []): string {
+	const named = hosts
+		.map((host) => host.trim().toLowerCase())
+		.filter((host) => SITE_HOST.test(host));
+	const body = JSON.stringify({ site_hosts: named.length > 0 ? named : ["www.example.com"] });
+	return `curl -X PATCH ${new URL("/v0/project/settings", url).href} -H "authorization: Bearer $ADMIN_TOKEN" --json '${body}'`;
+}
+
 /** Whether every step is done. */
 export const finished = (install: Install) => install.steps.every((step) => step.state === "done");
 

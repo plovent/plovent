@@ -8,6 +8,11 @@
  * request as the visitor's (API.md §5.46). A service binding reaches only a
  * Worker on its own account, so only the deployment's account's domains can.
  * Done at once, in the callback, as it is two calls: no install runs it.
+ * The domain is told to Cloudflare alone: it is not made one of the
+ * project's own hosts (its `site_hosts` setting, API.md §5.16), which takes
+ * full access to the deployment, and this holds Cloudflare's sign-in and no
+ * token of the deployment's. The screen says the command instead
+ * (install.ts's `siteHostsCommand`).
  */
 
 import { CaptureRefused } from "../cloudflare.ts";
