@@ -66,6 +66,63 @@ function setup(
 	return { ...p, token, agentFlag, request };
 }
 
+/** A running bandit an agent made and launched, on the flag `key`: its id. */
+async function banditOf(p: ReturnType<typeof setup>, agent: string, key: string) {
+	const made = await p.call(
+		"POST",
+		"/v0/experiments",
+		{
+			name: `Hero ${key}`,
+			feature_flag_key: key,
+			variants: [
+				{ key: "control", rollout_percentage: 20 },
+				{ key: "a", rollout_percentage: 40 },
+				{ key: "b", rollout_percentage: 40 },
+			],
+			metrics: [{ type: "funnel", steps: [{ event: "purchase" }], name: "Purchases" }],
+			bandit: { control_share: 20 },
+		},
+		agent,
+	);
+	expect(made.status, JSON.stringify(made.body)).toBe(201);
+	const id = made.body.id as number;
+	const launched = await p.call("POST", `/v0/experiments/${id}/launch`, {}, agent);
+	expect(launched.status, JSON.stringify(launched.body)).toBe(200);
+	return id;
+}
+
+/** A version of a bandit's split, as an update writes it (`banditrun.ts`): the experiment's version after. */
+async function reweighOf(
+	p: ReturnType<typeof setup>,
+	flags: MemoryFlagStore,
+	id: number,
+	weights: number[],
+) {
+	const written = await flags.experiments({
+		op: "lifecycle",
+		id,
+		change: {
+			action: "bandit_version",
+			weights,
+			reason: "update",
+			step: { at: p.now(), outcome: "written", detail: "b ahead." },
+			next_at: p.now() + 60 * MINUTE,
+		},
+		now: p.now(),
+		note: {
+			principal: { ...BANDIT_PRINCIPAL },
+			template: "system",
+			limited: false,
+			via: "api",
+			reason: "bandit: b ahead.",
+			links: {},
+			experimentId: id,
+		},
+	});
+	if (!written || !("read" in written)) throw new Error(JSON.stringify(written));
+	return written.read.experiment.version;
+}
+
 describe("a refusal asked of a person", () => {
 	it("tells the project's destinations it waits, as $change_request_created", async () => {
 		const told: Array<{ project: string; event: Json }> = [];
@@ -387,55 +444,8 @@ describe("a refusal asked of a person", () => {
 		const p = setup({ flags });
 		const agent = await p.token(WRITES, true);
 		const person = await p.token(WRITES, false, "Ada");
-		const bandit = async (key: string) => {
-			const made = await p.call(
-				"POST",
-				"/v0/experiments",
-				{
-					name: `Hero ${key}`,
-					feature_flag_key: key,
-					variants: [
-						{ key: "control", rollout_percentage: 20 },
-						{ key: "a", rollout_percentage: 40 },
-						{ key: "b", rollout_percentage: 40 },
-					],
-					metrics: [{ type: "funnel", steps: [{ event: "purchase" }], name: "Purchases" }],
-					bandit: { control_share: 20 },
-				},
-				agent,
-			);
-			expect(made.status, JSON.stringify(made.body)).toBe(201);
-			const id = made.body.id as number;
-			const launched = await p.call("POST", `/v0/experiments/${id}/launch`, {}, agent);
-			expect(launched.status, JSON.stringify(launched.body)).toBe(200);
-			return id;
-		};
-		/** A version of its split, as an update writes it (`banditrun.ts`). */
-		const reweigh = async (id: number, weights: number[]) => {
-			const written = await flags.experiments({
-				op: "lifecycle",
-				id,
-				change: {
-					action: "bandit_version",
-					weights,
-					reason: "update",
-					step: { at: p.now(), outcome: "written", detail: "b ahead." },
-					next_at: p.now() + 60 * MINUTE,
-				},
-				now: p.now(),
-				note: {
-					principal: { ...BANDIT_PRINCIPAL },
-					template: "system",
-					limited: false,
-					via: "api",
-					reason: "bandit: b ahead.",
-					links: {},
-					experimentId: id,
-				},
-			});
-			if (!written || !("read" in written)) throw new Error(JSON.stringify(written));
-			return written.read.experiment.version;
-		};
+		const bandit = (key: string) => banditOf(p, agent, key);
+		const reweigh = (id: number, weights: number[]) => reweighOf(p, flags, id, weights);
 		const ask = async (id: number) => {
 			const asked = await p.call(
 				"POST",
@@ -478,6 +488,95 @@ describe("a refusal asked of a person", () => {
 		const stale = await p.call("POST", `/v0/approvals/${other.id}/approve`, {}, person);
 		expect([stale.status, stale.body.code]).toEqual([409, "request_stale"]);
 		expect(await rolloutOf(second)).toBe(1);
+	});
+
+	it("stands through a bandit's own weights where it was asked through the flag's own route, and fails on any other change of the flag", async () => {
+		const flags = new MemoryFlagStore();
+		const p = setup({ flags });
+		const agent = await p.token(WRITES, true);
+		const person = await p.token(WRITES, false, "Ada");
+		const flagOf = async (key: string) => (await p.call("GET", `/v0/flags/${key}`)).body;
+		const ruleOf = async (key: string) => rulesOf(await flagOf(key))[0] as Json;
+		/** The bandit's rule asked to 25% by its flag's own route: a request against the flag's version. */
+		const ask = async (key: string) => {
+			const asked = await p.call(
+				"POST",
+				`/v0/flags/${key}/rollout`,
+				{ rollout_percentage: 25, rule_id: (await ruleOf(key)).id },
+				agent,
+			);
+			expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+			const request = asked.body.request as Json;
+			expect(request).toMatchObject({
+				scope: "FeatureFlag",
+				version: (await flagOf(key)).version,
+			});
+			return request;
+		};
+		const weightsOf = async (key: string) =>
+			((await ruleOf(key)).variants as Json[]).map((variant) => variant.weight);
+
+		// Two updates between the ask and the approval, each moving the flag's version: it stands,
+		// and its call is made on the flag as the last of them left it, its weights the bandit's.
+		const first = await banditOf(p, agent, "hero-a");
+		const request = await ask("hero-a");
+		p.later(60 * MINUTE);
+		await reweighOf(p, flags, first, [20, 30, 50]);
+		p.later(60 * MINUTE);
+		await reweighOf(p, flags, first, [20, 10, 70]);
+		expect((await flagOf("hero-a")).version).toBe((request.version as number) + 2);
+		expect((await p.request(request.id as number)).status).toBe("pending");
+		const read = await p.call("GET", `/v0/approvals/${request.id}?preview=true`, undefined, person);
+		expect(read.body.preview, JSON.stringify(read.body.preview)).toMatchObject({ available: true });
+		const approved = await p.call("POST", `/v0/approvals/${request.id}/approve`, {}, person);
+		expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+		expect((await ruleOf("hero-a")).rollout_percentage).toBe(25);
+		expect(await weightsOf("hero-a")).toEqual([20, 10, 70]);
+		expect(await p.request(request.id as number)).toMatchObject({ status: "applied" });
+
+		// A person's change of the flag among the updates is a change all the same: it fails.
+		const second = await banditOf(p, agent, "hero-b");
+		const other = await ask("hero-b");
+		p.later(60 * MINUTE);
+		await reweighOf(p, flags, second, [20, 30, 50]);
+		expect(
+			(await p.call("PATCH", "/v0/flags/hero-b", { name: "The hero's flag" }, person)).status,
+		).toBe(200);
+		p.later(60 * MINUTE);
+		await reweighOf(p, flags, second, [20, 10, 70]);
+		const stale = await p.call("POST", `/v0/approvals/${other.id}/approve`, {}, person);
+		expect([stale.status, stale.body.code]).toEqual([409, "request_stale"]);
+		expect((await ruleOf("hero-b")).rollout_percentage).toBe(1);
+
+		// So is its experiment's own, where it writes the flag: a pause among the updates.
+		const third = await banditOf(p, agent, "hero-c");
+		const paused = await ask("hero-c");
+		p.later(60 * MINUTE);
+		await reweighOf(p, flags, third, [20, 30, 50]);
+		expect((await p.call("POST", `/v0/experiments/${third}/pause`, {}, person)).status).toBe(200);
+		const held = await p.call("POST", `/v0/approvals/${paused.id}/approve`, {}, person);
+		expect([held.status, held.body.code]).toEqual([409, "request_stale"]);
+
+		// A request for the flag's whole config holds the split it was asked with: an update since
+		// would be written over, so it fails as it did.
+		const fourth = await banditOf(p, agent, "hero-d");
+		const whole = await p.call(
+			"PATCH",
+			"/v0/flags/hero-d",
+			{ filters: { ...((await flagOf("hero-d")).filters as Json), default_value: "control" } },
+			agent,
+		);
+		expect(whole.status, JSON.stringify(whole.body)).toBe(202);
+		p.later(60 * MINUTE);
+		await reweighOf(p, flags, fourth, [20, 30, 50]);
+		const over = await p.call(
+			"POST",
+			`/v0/approvals/${(whole.body.request as Json).id}/approve`,
+			{},
+			person,
+		);
+		expect([over.status, over.body.code]).toEqual([409, "request_stale"]);
+		expect(await weightsOf("hero-d")).toEqual([20, 30, 50]);
 	});
 
 	it("leaves standing what no person is asked for", async () => {

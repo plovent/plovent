@@ -590,6 +590,92 @@ describe("the approval flow, on the flags object", () => {
 		expect(await d.rollout()).toBe(1);
 	});
 
+	it("stands a rollout asked through a bandit's flag through the bandit's own updates, told by the record's order", async () => {
+		const d = deployment();
+		const agent = await d.token(true, "an agent");
+		const ada = await d.token(false, "Ada");
+		const made = await d.call(
+			"POST",
+			"/v0/experiments",
+			{
+				name: "Hero",
+				feature_flag_key: "beta",
+				variants: [
+					{ key: "control", rollout_percentage: 20 },
+					{ key: "a", rollout_percentage: 40 },
+					{ key: "b", rollout_percentage: 40 },
+				],
+				metrics: [{ type: "funnel", steps: [{ event: "purchase" }], name: "Purchases" }],
+				bandit: { control_share: 20 },
+			},
+			agent,
+		);
+		expect(made.status, JSON.stringify(made.body)).toBe(201);
+		const id = made.body.id as number;
+		expect((await d.call("POST", `/v0/experiments/${id}/launch`, {}, agent)).status).toBe(200);
+		const flagNow = async () =>
+			(await d.call("GET", "/v0/flags/beta")).body as {
+				version: number;
+				filters: { rules: { id: string; variants: { weight: number }[] }[] };
+			};
+		const store = objectFlagStore(env.FLAGS, d.project);
+		/** A version of its split, as an update writes it (`banditrun.ts`). */
+		const reweigh = async (weights: number[]) => {
+			const at = d.later(60 * 60_000);
+			const written = await store.experiments({
+				op: "lifecycle",
+				id,
+				change: {
+					action: "bandit_version",
+					weights,
+					reason: "update",
+					step: { at, outcome: "written", detail: "b ahead." },
+					next_at: at + 60 * 60_000,
+				},
+				now: at,
+				note: {
+					principal: { id: "system", label: "Plovent bandit" },
+					template: "system",
+					limited: false,
+					via: "api",
+					reason: "bandit: b ahead.",
+					links: {},
+					experimentId: id,
+				},
+			});
+			expect(written && "read" in written, JSON.stringify(written)).toBe(true);
+		};
+		const ask = async (to: number) => {
+			const rule = (await flagNow()).filters.rules[0]?.id;
+			const asked = await d.call(
+				"POST",
+				"/v0/flags/beta/rollout",
+				{ rollout_percentage: to, rule_id: rule },
+				agent,
+			);
+			expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+			return asked.body.request as { id: number; version: number };
+		};
+		// An update before the request is no change since it; two after it are the bandit's own.
+		await reweigh([20, 35, 45]);
+		const request = await ask(25);
+		await reweigh([20, 30, 50]);
+		await reweigh([20, 10, 70]);
+		expect((await flagNow()).version).toBe(request.version + 2);
+		const approved = await d.call("POST", `/v0/approvals/${request.id}/approve`, {}, ada);
+		expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+		expect(await d.rollout()).toBe(25);
+		expect((await flagNow()).filters.rules[0]?.variants.map((one) => one.weight)).toEqual([
+			20, 10, 70,
+		]);
+		// A person's write of the flag beside an update is a version no update accounts for.
+		const second = await ask(100);
+		await reweigh([20, 20, 60]);
+		expect((await d.call("PATCH", "/v0/flags/beta", { name: "Beta" }, ada)).status).toBe(200);
+		const stale = await d.call("POST", `/v0/approvals/${second.id}/approve`, {}, ada);
+		expect([stale.status, stale.body.code]).toEqual([409, "request_stale"]);
+	});
+
 	it("keeps the people a request named only while it waits: decided each way, no row of its table names them", async () => {
 		// People who answer to an address each; their objects unbound while `away`, failing while `broken`.
 		const byAddress: Record<string, string> = { "ada@example.com": "person-ada" };

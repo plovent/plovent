@@ -12119,7 +12119,19 @@ unless a person approves it.
   so a request on one stands through them, where every version written
   since it was asked is the record's `reweighted`, the system's, and its
   call, and its preview's dry run, is made against the version the last of
-  them left; anyone else's change among them fails it as ever. A denial is recorded as
+  them left; anyone else's change among them fails it as ever. Each update
+  writes its flag too, a version on, so a request asked through the flag's
+  own narrow writes (`POST /v0/flags/{key}/rollout` of the bandit's rule,
+  `…/enable`, `…/disable`), held to the flag's version, stands the same
+  way, since 2026-11-25: where the system's `reweighted` entries recorded
+  after the request's own, of the experiments whose rules the flag holds,
+  are as many as the versions the flag has moved, nothing else wrote it,
+  and its call is made on the flag as the last update left it, the split
+  the bandit's. Any other write of the flag is a version no update accounts
+  for and fails it — a person's, a rollout, its experiment's pause, an
+  update that landed while the request was being asked — and a request for
+  the flag's whole config (`PATCH /v0/flags/{key}`), which would write the
+  split it was asked with over the bandit's, fails on any change, as ever. A denial is recorded as
   `denied`. A request not decided in `approval_ttl_minutes` expires
   (`expired`, 409 `request_expired` after); one whose approval did not
   finish within five minutes is `failed`.

@@ -590,9 +590,13 @@ async function pageAsked(e: Pick<Escalation, "store" | "id" | "project">): Promi
 	};
 }
 
+/** A flag as kept, by its id, as an entry names it. */
+const flagKept = async (store: FlagStore, id: string): Promise<StoredFlag | null> =>
+	(await store.list()).flags.find((one) => String(one.id) === id) ?? null;
+
 /** A flag by its id, as an entry names it. */
 async function flagById(store: FlagStore, id: string): Promise<Bound | null> {
-	const flag = (await store.list()).flags.find((one) => String(one.id) === id);
+	const flag = await flagKept(store, id);
 	return flag
 		? {
 				scope: "FeatureFlag",
@@ -1824,11 +1828,83 @@ async function onlyReweighted(
 }
 
 /**
+ * A flag's writes that set one thing of it, on the flag as it is when they
+ * are made (§5.45's narrow writes): a rule's share, or the flag on or off.
+ * Made after a bandit's update, they keep the split it wrote. A whole
+ * config (`updateFlag`) carries the split it was asked with, and would
+ * write over one.
+ */
+const NARROW_FLAG_WRITES = new Set(["setFlagRollout", "enableFlag", "disableFlag"]);
+
+/**
+ * Whether every version a flag was written at since a request on it was
+ * made was a bandit's own update of a rule of it (`reweighted`, §5.59).
+ * The record keeps a flag's version on the flag's own entries, and none on
+ * an experiment's, which is what a bandit's update is: so it is told by
+ * count. Each update writes its flag once, one version on. The request's
+ * own entry (`request_entry`) was recorded after its flag was read, and the
+ * record's ids only rise, so every entry after it is a change since. Where
+ * the system's `reweighted` entries after it, of the experiments whose
+ * rules the flag holds, are as many as the versions the flag moved, nothing
+ * else wrote it: any other write, recorded or not — a person's, a rollout,
+ * its experiment's pause, a holdout's, an update that landed before the
+ * request was kept — is a version no update accounts for, and a change
+ * like any other.
+ */
+async function onlyReweightedFlag(
+	store: FlagStore,
+	flag: StoredFlag,
+	request: Pick<ChangeRequest, "version" | "request_entry">,
+): Promise<boolean> {
+	const since = request.request_entry;
+	if (since === null || request.version === null) return false;
+	const moved = flag.version - request.version;
+	if (moved <= 0) return false;
+	const experiments = new Set(
+		flag.filters.rules.flatMap((rule) =>
+			rule.rule_type === "experiment" ? [rule.experiment_id] : [],
+		),
+	);
+	let updates = 0;
+	for (const id of experiments) {
+		let before: number | undefined;
+		pages: for (let page = 0; page < REWEIGHT_PAGES; page++) {
+			const { entries } = await store.activity({
+				op: "list",
+				query: {
+					scope: "Experiment",
+					item_id: String(id),
+					limit: REWEIGHT_PAGE,
+					...(before === undefined ? {} : { before_id: before }),
+				},
+			});
+			for (const entry of entries) {
+				if (entry.id <= since) break pages;
+				if (
+					entry.activity === "reweighted" &&
+					entry.principal.id === BANDIT_PRINCIPAL.id &&
+					entry.after_version !== null &&
+					entry.before_version === entry.after_version - 1 &&
+					++updates > moved
+				) {
+					return false;
+				}
+			}
+			if (entries.length < REWEIGHT_PAGE) break;
+			before = entries.at(-1)?.id;
+		}
+	}
+	return updates === moved;
+}
+
+/**
  * The object a request was asked against, as it is now: why it may not be
  * applied (`changed`), or the version its call is made against. That is the
  * request's own, but for an experiment only its bandit has written since
- * (`onlyReweighted`): its call is then made against the version the last
- * of those updates left, as its route would refuse the one before.
+ * (`onlyReweighted`), and for a flag only a bandit of its rules has, where
+ * the request is one of the flag's narrow writes (`onlyReweightedFlag`):
+ * its call is then made against the version the last of those updates
+ * left, as its route would refuse the one before.
  */
 async function standing(
 	store: FlagStore,
@@ -1846,9 +1922,11 @@ async function standing(
 		request.scope === "Project"
 	)
 		return { version: request.version };
+	// A flag whole, for the rules it holds: whose bandits may have written it since.
+	const flag = request.scope === "FeatureFlag" ? await flagKept(store, request.item_id) : null;
 	const now =
 		request.scope === "FeatureFlag"
-			? await flagById(store, request.item_id)
+			? flag && { version: flag.version ?? null }
 			: request.scope === "Cohort"
 				? await cohortById(store, request.item_id)
 				: request.scope === "Destination"
@@ -1865,6 +1943,13 @@ async function standing(
 		(await onlyReweighted(store, request.item_id, request.version, now.version))
 	) {
 		return { version: now.version };
+	}
+	if (
+		flag &&
+		NARROW_FLAG_WRITES.has(request.operation) &&
+		(await onlyReweightedFlag(store, flag, request))
+	) {
+		return { version: flag.version };
 	}
 	return {
 		changed: `${request.item_key} changed since the request was made: it was at version ${request.version}, and is at ${now.version}. The agent can ask again`,
