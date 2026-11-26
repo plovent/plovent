@@ -584,6 +584,25 @@ describe("the app's changes", () => {
 		]);
 	});
 
+	it("name the API token their person signed in as, so the API holds what they decide as its own", async () => {
+		const go = browser();
+		const signed = await go(
+			"/api/auth/sign-in/api-token",
+			post({ token: "deciding-writer-token" }),
+		);
+		expect(signed.status, await signed.clone().text()).toBe(200);
+		const sent = await go("/v0/flags/new-checkout/enable", post({}, same));
+		expect(sent.status, await sent.clone().text()).toBe(200);
+		const claims = await verified(((await sent.json()) as Echo).received.token);
+		expect(claims).toMatchObject({ purpose: "app_change", signed_in_as: "tok_1a2" });
+		// An account's person is no token's.
+		const account = await signedIn(["query:read", "feature_flag:write"], ["shop"]);
+		const theirs = await account.go("/v0/flags/new-checkout/enable", post({}, same));
+		expect(await verified(((await theirs.json()) as Echo).received.token)).not.toHaveProperty(
+			"signed_in_as",
+		);
+	});
+
 	it("make the props editor's changes as a marketer, an image's longer body only where it is one", async () => {
 		const { go, user } = await signedIn(["marketer"], ["shop"]);
 		const opened = await go(

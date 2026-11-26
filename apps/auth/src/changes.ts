@@ -50,7 +50,7 @@ import type { Env } from "./env.ts";
 import { notSetUp } from "./owner-link.ts";
 import { parseProjects } from "./projects.ts";
 import { capOf, DECIDE, EDIT_PROPS, FULL } from "./scopes.ts";
-import { recheckSignedIn } from "./token-sign-in.ts";
+import { recheckSignedIn, signedInTokenOf } from "./token-sign-in.ts";
 
 const TOKEN_SECONDS = 300;
 /** A change's body, at most: a flag's rules, an experiment's metrics or an insight's SQL, as a question's is. */
@@ -113,6 +113,7 @@ const refusal = (status: number, code: string, detail: string, headers = {}) =>
 async function changeToken(env: Env, auth: Auth, user: User, scopes: string[]): Promise<string> {
 	const projects = parseProjects(user.projects);
 	const now = Math.floor(Date.now() / 1000);
+	const signedInAs = signedInTokenOf(user.email);
 	const { token } = await auth.api.signJWT({
 		body: {
 			payload: {
@@ -123,6 +124,8 @@ async function changeToken(env: Env, auth: Auth, user: User, scopes: string[]): 
 				exp: now + TOKEN_SECONDS,
 				purpose: "app_change",
 				name: user.name,
+				// Signed in as an API token: its id, so the API holds what they decide as the token's.
+				...(signedInAs === null ? {} : { signed_in_as: signedInAs }),
 				scope: scopes.join(" "),
 				...(projects === null ? {} : { projects }),
 			},

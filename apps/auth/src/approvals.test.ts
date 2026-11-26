@@ -288,6 +288,103 @@ describe("the approval page, for an approver (B6)", () => {
 	});
 });
 
+describe("a person signed in as an API token (API.md §5.45, `approver_must_differ`)", () => {
+	const scopesOf = async (id: string) =>
+		String(
+			(
+				await env.AUTH_DB.prepare("SELECT scopes FROM user WHERE email = ?")
+					.bind(`token-${id}@tokens.invalid`)
+					.first<{ scopes: string }>()
+			)?.scopes,
+		).split(" ");
+
+	it("decides nothing where the token holds everything, limited: `*` alone is no approver", async () => {
+		const go = browser();
+		const signed = await go(
+			"/api/auth/sign-in/api-token",
+			post({ token: "held-everything-token" }),
+		);
+		expect(signed.status, await signed.clone().text()).toBe(200);
+		const cap = await scopesOf("tok_1a1");
+		expect(cap).not.toContain("change_request:write");
+		expect(cap).not.toContain("full_access");
+		expect(cap).not.toContain("*");
+		expect(cap).toContain("feature_flag:write");
+		// Its approval's token carries no deciding: the API refuses it as any limited credential.
+		const decided = await go(
+			"/approve",
+			post({ request: 9, project: "default", decision: "approve" }),
+		);
+		const { received } = (await decided.json()) as { received: { token: string } };
+		const claims = await verified(received.token);
+		expect(String(claims.scope).split(" ")).not.toContain("change_request:write");
+		expect(String(claims.scope).split(" ")).not.toContain("full_access");
+		expect(claims.signed_in_as).toBe("tok_1a1");
+		// With full access it does, as before.
+		const owner = browser();
+		await owner("/api/auth/sign-in/api-token", post({ token: "owner-token" }));
+		expect(await scopesOf("tok_0e1")).toContain("change_request:write");
+	});
+
+	it("is named to the API as that token, so it decides nothing the token asked", async () => {
+		const go = browser();
+		const signed = await go(
+			"/api/auth/sign-in/api-token",
+			post({ token: "deciding-writer-token" }),
+		);
+		expect(signed.status, await signed.clone().text()).toBe(200);
+		expect(await scopesOf("tok_1a2")).toContain("change_request:write");
+		const decided = await go(
+			"/approve",
+			post({ request: 9, project: "default", decision: "approve" }),
+		);
+		expect(decided.status, await decided.clone().text()).toBe(200);
+		const { received } = (await decided.json()) as { received: { token: string } };
+		const claims = await verified(received.token);
+		expect(claims).toMatchObject({ purpose: "approval", signed_in_as: "tok_1a2" });
+		expect(String(claims.scope).split(" ")).toContain("change_request:write");
+		// An account's person is no token's: nothing is named.
+		const account = await signedIn(["approver"]);
+		const theirs = await account.go(
+			"/approve",
+			post({ request: 9, project: "default", decision: "approve" }),
+		);
+		const own = (await theirs.json()) as { received: { token: string } };
+		expect(await verified(own.received.token)).not.toHaveProperty("signed_in_as");
+	});
+
+	it("makes no account that decides, where the token is limited: everything held, or the scope by name", async () => {
+		for (const token of ["held-everything-token", "deciding-writer-token"]) {
+			for (const scopes of [["approver"], ["query:read", "change_request:write"]]) {
+				const made = await SELF.fetch(
+					`${AUTH}/api/auth/accounts`,
+					post({
+						token,
+						email: `minted${++accounts}@example.com`,
+						name: "Minted",
+						password: "a-password-of-twelve",
+						scopes,
+					}),
+				);
+				expect(made.status, `${token} ${scopes.join(" ")}`).toBe(403);
+				expect(await made.text(), token).toContain("change_request:write");
+			}
+		}
+		// What a limited token does give an account, it still gives.
+		const reader = await SELF.fetch(
+			`${AUTH}/api/auth/accounts`,
+			post({
+				token: "deciding-writer-token",
+				email: `minted${++accounts}@example.com`,
+				name: "Reader",
+				password: "a-password-of-twelve",
+				scopes: ["query:read"],
+			}),
+		);
+		expect(reader.status, await reader.clone().text()).toBe(200);
+	});
+});
+
 describe("the approval page, for what owns flags, what flags read, and skills", () => {
 	/** Each kind of request, by its id in the stand-in, what it needs, and what the page calls it. */
 	const KINDS = [

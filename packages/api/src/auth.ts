@@ -69,6 +69,14 @@ export interface Caller {
 	 * and revokes proxy secrets, and asks nothing else, whatever its scopes.
 	 */
 	proxySecretsOnly?: boolean;
+	/**
+	 * The API token a person signed in to the app as (API.md §9), by its id,
+	 * as the auth Worker's token for the app's changes and for approvals
+	 * says: the person is that token's holder, so whoever it stands for, they
+	 * stand for, and a request the token asked is not theirs to decide
+	 * (§5.45, `approver_must_differ`). Absent for anyone signed in another way.
+	 */
+	signedInAs?: string;
 }
 
 export const ADMIN: Caller = {

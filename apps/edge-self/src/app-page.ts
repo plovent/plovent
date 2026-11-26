@@ -246,6 +246,17 @@ export async function appViewerOf(request: Request, oauth: OAuthResource): Promi
 }
 
 /**
+ * The API token a person signed in to the app as, where the auth Worker's
+ * token says (`signed_in_as`, the token's id): what they decide of change
+ * requests is held as the token's own (API.md §5.45, `Caller.signedInAs`).
+ * Nothing for anyone signed in another way.
+ */
+export const signedInAsOf = (claims: Record<string, unknown>): { signedInAs?: string } =>
+	typeof claims.signed_in_as === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(claims.signed_in_as)
+		? { signedInAs: claims.signed_in_as }
+		: {};
+
+/**
  * The person the app makes a change as, where its token verifies: of the
  * writes the app makes, those they hold; full access, and so no agent
  * policy, only where their role has it, as an assistant's grant is
@@ -265,6 +276,7 @@ export async function appChangerOf(request: Request, oauth: OAuthResource): Prom
 		scopes,
 		template: personTemplate(scopes, full),
 		limited: !full,
+		...signedInAsOf(claims),
 		...(Array.isArray(claims.projects)
 			? {
 					projects: claims.projects.filter(

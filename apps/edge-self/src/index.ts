@@ -378,6 +378,7 @@ import {
 	forProxySecrets,
 	personTemplate,
 	proxySecretKeeperOf,
+	signedInAsOf,
 } from "./app-page.ts";
 import { forRecordingsPage, recordingsViewerOf } from "./recordings-page.ts";
 import { labIngestOptions, labOf } from "./lab.ts";
@@ -2140,6 +2141,8 @@ async function approverOf(request: Request, oauth: OAuthResource): Promise<Calle
 		// An approver deciding with `change_request:write`, or full access (§5.45).
 		template: personTemplate(scopes, full),
 		limited: !full,
+		// Signed in as an API token, they decide nothing that token asked (`requesterHold`).
+		...signedInAsOf(claims),
 		...(Array.isArray(claims.projects)
 			? {
 					projects: claims.projects.filter(

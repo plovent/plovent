@@ -402,6 +402,24 @@ describe("the app's token for changes", () => {
 		});
 	});
 
+	it("names the API token its person signed in as, where the auth Worker says one (§5.45)", async () => {
+		const signedIn = await token({
+			...CHANGER,
+			scope: "feature_flag:write change_request:write",
+			signed_in_as: "tok_0a1b2c",
+		});
+		expect(await appChangerOf(at(signedIn), oauth)).toMatchObject({
+			id: "oauth:u1",
+			signedInAs: "tok_0a1b2c",
+		});
+		// Nothing that is no token's id, and nothing for a person signed in another way.
+		for (const claim of [7, "", "tok 1", ["tok_1"], "x".repeat(65)]) {
+			const odd = await token({ ...CHANGER, signed_in_as: claim });
+			expect(await appChangerOf(at(odd), oauth)).not.toHaveProperty("signedInAs");
+		}
+		expect(await appChangerOf(at(await token(CHANGER)), oauth)).not.toHaveProperty("signedInAs");
+	});
+
 	it("is a marketer editing slots' props as themselves, the props editor's alone (§5.67)", async () => {
 		const marketer = await token({ ...CHANGER, scope: "slot_draft:write query:read" });
 		expect(await appChangerOf(at(marketer, "POST", "/v0/slots/hero/drafts"), oauth)).toMatchObject({

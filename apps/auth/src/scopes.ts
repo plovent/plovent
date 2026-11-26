@@ -64,9 +64,14 @@ export const EDIT_PROPS: Scope = "slot_draft:write";
 export const editPropsOf = (grants: readonly string[]): Scope[] =>
 	grants.includes("*") || grants.includes(EDIT_PROPS) ? [EDIT_PROPS] : [];
 
-/** The person's own decisions a Plovent token's grants cover: `*`, or the scope by name. */
-export const decideOf = (grants: readonly string[]): Scope[] =>
-	grants.includes("*") || grants.includes(DECIDE) ? [DECIDE] : [];
+/**
+ * The person's own decisions a Plovent token's grants cover, as the API
+ * reads them (`approves`, API.md §3.2): the scope by name, or `*` with full
+ * access. A `limited` token issued `*` decides nothing, so gives no one the
+ * deciding it lacks; limited unless the API says otherwise.
+ */
+export const decideOf = (grants: readonly string[], limited: boolean | undefined): Scope[] =>
+	grants.includes(DECIDE) || (grants.includes("*") && limited === false) ? [DECIDE] : [];
 
 /** What a cap may hold: OAuth's, the app's own writes, deciding requests and, holding everything, erasure. */
 export const CAP_SCOPES: readonly string[] = [...SCOPES, ...APP_WRITES, DECIDE, EDIT_PROPS, ERASE];
@@ -199,7 +204,8 @@ export function oauthScopes(names: readonly string[]): { scopes: string[]; unkno
 		scopes: [
 			...coveredBy(expanded),
 			// Deciding change requests, where named or `approver` is (API.md §5.45).
-			...decideOf(expanded),
+			// A name that is everything gives full access too (`givesFullAccess`).
+			...decideOf(expanded, false),
 			// The props editor, where named or `marketer` or `editor` is (API.md §5.67).
 			...editPropsOf(expanded),
 			...(givesFullAccess(names) ? [FULL] : []),

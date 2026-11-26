@@ -213,10 +213,11 @@ export function tokenSignIn(
 						});
 					}
 					// Full access to grant only where the token has it: never more than it holds.
-					// And deciding change requests, where it holds the approver's scope (API.md §5.45).
+					// And deciding change requests, where it holds the approver's scope by name, or
+					// everything with full access (API.md §5.45): a limited `*` decides nothing.
 					const granted = [
 						...coveredBy(found.scopes),
-						...decideOf(found.scopes),
+						...decideOf(found.scopes, found.limited),
 						...(found.limited === false ? [FULL] : []),
 					];
 					if (granted.length === 0) {
@@ -302,10 +303,18 @@ export function tokenSignIn(
 							message: `That token does not hold ${lacking.join(" or ")}, so cannot give it.`,
 						});
 					}
-					// Nor deciding change requests by one that does not hold it (API.md §5.45).
-					if (scopes.includes(DECIDE) && decideOf(found.scopes).length === 0) {
+					// Nor deciding change requests by one that does not hold it (API.md §5.45): by name,
+					// or `*` with full access, as the API reads it.
+					if (scopes.includes(DECIDE) && decideOf(found.scopes, found.limited).length === 0) {
 						throw new APIError("FORBIDDEN", {
 							message: `That token does not hold ${DECIDE}, so cannot give it.`,
+						});
+					}
+					// Nor by a limited one that does: the account is another person than its maker, whom
+					// nothing links to it, so it would decide what its maker asked (`approver_must_differ`).
+					if (scopes.includes(DECIDE) && found.limited !== false) {
+						throw new APIError("FORBIDDEN", {
+							message: `That token is limited, so cannot make an account that decides change requests (${DECIDE}): the account would decide what the token itself asked. Use a token with full access.`,
 						});
 					}
 					// Nor the props editor by one that does not hold it (API.md §5.67).

@@ -1510,12 +1510,26 @@ async function standsFor(id: string, a: ApprovalsAsked): Promise<Set<string>> {
 }
 
 /**
+ * Whom the caller stands for: itself, and for a person signed in to the app
+ * as an API token (`signedInAs`), that token and whoever issued it too. The
+ * person is the token's holder under another id, so what the token asked,
+ * or a token up its line, they asked.
+ */
+async function callerStandsFor(a: ApprovalsAsked): Promise<Set<string>> {
+	const ids = await standsFor(a.caller.id, a);
+	if (a.caller.signedInAs !== undefined) {
+		for (const id of await standsFor(a.caller.signedInAs, a)) ids.add(id);
+	}
+	return ids;
+}
+
+/**
  * Whether the caller is who asked for the request, as the project holds it
  * (`approver_must_differ`, `approver_other_person`): the same credential —
- * the same token, or a person signed in deciding what they asked as
- * themselves, not through an assistant (`via: "mcp"`) — or, where the
- * project asks for another person, anyone the request was asked for. The
- * refusal, or null where they may.
+ * the same token, a person signed in to the app as it, or a person signed
+ * in deciding what they asked as themselves, not through an assistant
+ * (`via: "mcp"`) — or, where the project asks for another person, anyone
+ * the request was asked for. The refusal, or null where they may.
  */
 async function requesterHold(
 	a: ApprovalsAsked,
@@ -1524,13 +1538,13 @@ async function requesterHold(
 ): Promise<ApiError | null> {
 	const { caller } = a;
 	// The requester's own credential, or one it issued, up the line: a token a requester mints
-	// itself is the requester deciding its own request.
+	// itself is the requester deciding its own request, as is the person it signs in to the app as.
 	const same =
 		(caller.id === request.principal.id &&
 			(!caller.id.startsWith("oauth:") || request.via !== "mcp")) ||
 		(caller.id !== request.principal.id &&
 			request.principal.id.startsWith("tok_") &&
-			(await standsFor(caller.id, a)).has(request.principal.id));
+			(await callerStandsFor(a)).has(request.principal.id));
 	if (same && settings.approver_must_differ) {
 		return new ApiError(403, {
 			type: "permission_denied",
@@ -1540,7 +1554,7 @@ async function requesterHold(
 	}
 	if (!settings.approver_other_person) return null;
 	const theirs = await standsFor(request.principal.id, a);
-	const mine = await standsFor(caller.id, a);
+	const mine = await callerStandsFor(a);
 	if (![...mine].some((id) => theirs.has(id))) return null;
 	return new ApiError(403, {
 		type: "permission_denied",

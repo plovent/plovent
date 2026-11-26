@@ -25,7 +25,7 @@ import { escape, page } from "./pages.ts";
 import { SET_UP, notSetUp } from "./owner-link.ts";
 import { parseProjects } from "./projects.ts";
 import { capOf, DECIDE, FULL } from "./scopes.ts";
-import { recheckSignedIn } from "./token-sign-in.ts";
+import { recheckSignedIn, signedInTokenOf } from "./token-sign-in.ts";
 
 /**
  * What an approval's token may carry: the writes an approval needs — a
@@ -164,6 +164,7 @@ async function approvalToken(
 	const may = new Set(capOf(user.scopes));
 	const projects = parseProjects(user.projects);
 	const now = Math.floor(Date.now() / 1000);
+	const signedInAs = signedInTokenOf(user.email);
 	const { token } = await auth.api.signJWT({
 		body: {
 			payload: {
@@ -174,6 +175,8 @@ async function approvalToken(
 				exp: now + TOKEN_SECONDS,
 				purpose: "approval",
 				name: user.name,
+				// Signed in as an API token: its id, so the API holds what they decide as the token's.
+				...(signedInAs === null ? {} : { signed_in_as: signedInAs }),
 				scope: [...new Set([...APPROVAL_SCOPES, ...needs])]
 					.filter((scope) => may.has(scope))
 					.join(" "),

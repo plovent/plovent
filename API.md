@@ -11683,7 +11683,7 @@ the project's to set, with the user's defaults:
 | `alerts_per_day` | 10 | Insight alerts limited credentials make a day, those still standing (429 `agent_alert_creates`, §5.29) |
 | `real_time_alerts` | 2 | Limited credentials' own enabled real-time alerts, below `REAL_TIME_ALERTS_MAX` (403 `agent_real_time_alerts`, §5.29) |
 | `generated_variants_need_approval` | `true` | Whether a limited credential's launch of variants an agent generated (a Generative Slot's) waits for a person: 403 `agent_generated_review`, a change request where `approvals` is on, with its evidence. The hook slot experiments call (`generatedLaunch`); nothing generates variants yet. A variant in code needs none: its pull request is its approval |
-| `approver_must_differ` | `true` | Whether the credential that asked for a change is refused deciding it (403 `approver_is_requester`): the same token, or one it issued itself up the line (since 2026-11-14: a requester holding `token:write` mints no approver of its own requests), or a person deciding in the app what they asked there. An assistant signed in as a person is another credential than the person's own sign-in, so a person approves what their assistant asked |
+| `approver_must_differ` | `true` | Whether the credential that asked for a change is refused deciding it (403 `approver_is_requester`): the same token, or one it issued itself up the line (since 2026-11-14: a requester holding `token:write` mints no approver of its own requests), a person signed in to the app as that token or as one up the line (since 2026-11-25: the auth Worker's tokens for approvals and for the app's changes name the token signed in as, `signed_in_as`), or a person deciding in the app what they asked there. An assistant signed in as a person is another credential than the person's own sign-in, so a person approves what their assistant asked |
 | `approver_other_person` | `false` | Whether the person a request was asked for is refused deciding it too (403 `approver_same_person`): an assistant signed in as a person asks for that person, a token for whoever issued it, up the line (`ADMIN_TOKEN` aside, nobody's person), so another person decides. For a team whose every agent's change a second person sees |
 | `stop_experiments` | `true` | Whether an agent may cut a running experiment short on its own: pause it, end, ship or archive it (paused too, for those three), or narrow whom it reaches — its rollout lowered, its flag's rule lowered or the flag turned off, or a change put back that does any of these (403 `agent_no_stop`, below) |
 
@@ -12140,7 +12140,10 @@ unless a person approves it.
   would reach, and posts their decision with a token it makes for that call
   alone: five minutes long, its audience `/v0/approvals`, `purpose:
   "approval"`, its scopes the person's own write scopes, and
-  `change_request:write` where their role holds it. The API takes that
+  `change_request:write` where their role holds it; and, for a person
+  signed in as an API token, that token's id (`signed_in_as`), so what the
+  token asked, or one that issued it, is not theirs to decide
+  (`approver_must_differ`). The API takes that
   token on `/v0/approvals` alone. It shows the request's checks, preview
   links, screenshots' links, what it cites, its diff where no dry run says
   what approving changes, and its comments; and, where the person may not
@@ -18719,6 +18722,15 @@ failed has left Access out, so it is not kept.
     has it where their scopes, `ACCESS_SCOPES` or group name a full-access
     template, or `full_access`; signed in as an API token, where that token
     has it. Only a credential with full access makes an account with it.
+  - **Deciding change requests** (`change_request:write`, §5.45) is a
+    person's where their scopes, `ACCESS_SCOPES` or group name it or
+    `approver`; signed in as an API token, where that token holds it by
+    name, or `*` with full access, as the API reads the token itself: a
+    limited token issued `*` decides nothing signed in either (until
+    2026-11-25 its person did). Only a token with full access that holds
+    it makes an account with it (403): an account is another person than
+    its maker, linked to it by nothing, so one a limited token made would
+    decide what that token asked.
 - **Tokens are JWTs bound to `/v0/mcp`** (RFC 8707), valid for an hour.
   - The endpoint checks each against the auth Worker's published keys:
     signature, issuer, audience and expiry.
@@ -18923,7 +18935,8 @@ failed has left Access out, so it is not kept.
   who made what (`GET /v0/principals`, §5.51). Its
   changes, with a token of their own (`purpose: "app_change"`) carrying of
   `error_tracking:write`, `feature_flag:write`, `cohort:write`,
-  `person:write` and full access what the person holds, are an issue's
+  `person:write` and full access what the person holds, and for a person
+  signed in as an API token that token's id (`signed_in_as`, §5.45), are an issue's
   status, severity and diagnosis, a flag on or off, and since 2026-11-10 a
   cohort made (`name`, `description`, `filters`, `is_static`), changed
   (`name`, `description`, `filters`) or deleted, a static cohort's people

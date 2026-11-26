@@ -271,6 +271,62 @@ describe("who asked", () => {
 		).toBe(200);
 	});
 
+	it("is the person signed in to the app as the token that asked, or as one it issued", async () => {
+		const p = setup();
+		// A limited writer that decides by name: its own request is another approver's to decide.
+		const made = await p.call("POST", "/v0/tokens", {
+			label: "Ada",
+			scopes: [...WRITES, "change_request:write", "token:write"],
+		});
+		const both = made.body.token as string;
+		const request = await p.asked(both);
+		// Signed in to the app with that token, it is a person of another id, and the token still.
+		const person: Caller = {
+			id: "oauth:u-ada",
+			label: "API token “Ada”",
+			scopes: [...WRITES, "change_request:write"] as Caller["scopes"],
+			template: "approver",
+			limited: true,
+			signedInAs: made.body.id as string,
+		};
+		const read = await p.call("GET", `/v0/approvals/${request.id}`, undefined, undefined, {
+			options: { caller: person },
+		});
+		expect(read.body).toMatchObject({ may_decide: false });
+		for (const decision of ["approve", "deny"]) {
+			const own = await p.call("POST", `/v0/approvals/${request.id}/${decision}`, {}, undefined, {
+				options: { caller: person },
+			});
+			expect(own.status, decision).toBe(403);
+			expect(own.body.code, decision).toBe("approver_is_requester");
+		}
+		// Nor one signed in as a token the requester issued itself.
+		const minted = await p.call(
+			"POST",
+			"/v0/tokens",
+			{ label: "Ada's approver", scopes: ["change_request:write"] },
+			both,
+		);
+		const mintedPerson: Caller = {
+			...person,
+			id: "oauth:u-minted",
+			signedInAs: minted.body.id as string,
+		};
+		const theirs = await p.call("POST", `/v0/approvals/${request.id}/approve`, {}, undefined, {
+			options: { caller: mintedPerson },
+		});
+		expect(theirs.status).toBe(403);
+		expect(theirs.body.code).toBe("approver_is_requester");
+		expect((await p.request(request.id as number)).status).toBe("pending");
+		// A person signed in as another token, or as no token, decides it.
+		const grace = await p.call("POST", "/v0/tokens", { label: "Grace", scopes: ["approver"] });
+		const other: Caller = { ...person, id: "oauth:u-grace", signedInAs: grace.body.id as string };
+		const approved = await p.call("POST", `/v0/approvals/${request.id}/approve`, {}, undefined, {
+			options: { caller: other },
+		});
+		expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+	});
+
 	it("is another credential where an assistant asked for a person, unless the project wants another person", async () => {
 		const p = setup();
 		const ada: Caller = {

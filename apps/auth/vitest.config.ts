@@ -141,6 +141,30 @@ const TOKENS: Record<
 		template: "custom",
 		limited: true,
 	},
+	// Everything, limited (`"full_access": false`): by `*` alone it decides no change request.
+	"held-everything-token": {
+		id: "tok_1a1",
+		label: "everything, held",
+		scopes: ["*"],
+		projects: ["*"],
+		template: "admin",
+		limited: true,
+	},
+	// A limited writer that decides by name and manages tokens: what it asks is not its person's to decide.
+	"deciding-writer-token": {
+		id: "tok_1a2",
+		label: "deciding writer",
+		scopes: [
+			"feature_flag:write",
+			"activity_log:read",
+			"query:read",
+			"change_request:write",
+			"token:write",
+		],
+		projects: ["*"],
+		template: "custom",
+		limited: true,
+	},
 	// One with full access and both of the app's own writes, and not everything: what a cap
 	// holding everything is not told by.
 	"secrets-manager-token": {
