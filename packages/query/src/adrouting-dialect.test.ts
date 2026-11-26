@@ -478,6 +478,53 @@ describe("a router's arms beside the spend that bought them", () => {
 		expect(pooled?.note).toContain("openai");
 	});
 
+	it("never adds spend billed in two currencies: none is joined, and the note says which", () => {
+		const euro = {
+			platform: "meta",
+			campaign_id: "77",
+			ad_group_id: "777",
+			cost: 30,
+			clicks: 6,
+			impressions: 60,
+			currency: "EUR",
+		};
+		const visits = {
+			platform: "meta",
+			campaign_id: "77",
+			ad_group_id: "777",
+			arm: "routed",
+			sessions: 3,
+			conversions: 1,
+			revenue: 40,
+		};
+		const routes: RouteAds[] = [
+			...ROUTES,
+			{ key: "social", campaign_ids: ["77"], group_ids: null, ad_ids: null },
+			{ key: "both", campaign_ids: null, group_ids: ["111", "777"], ad_ids: null },
+		];
+		const [pooled, brand, , , social, both] = joinArmSpend(
+			[...SESSIONS, visits],
+			[...SPEND, euro],
+			routes,
+		);
+		// Each route billed in one currency keeps its own spend.
+		expect(brand?.spend).toMatchObject({ cost: 50, currency: "USD" });
+		expect(social?.spend).toEqual({ cost: 30, clicks: 6, impressions: 60, currency: "EUR" });
+		expect(social?.arms.find((one) => one.arm === "routed")).toMatchObject({ cost: 30 });
+		// A route naming ads of both, and the pooled, have none: 50 USD and 30 EUR are not 80 of either.
+		for (const mixed of [both, pooled]) {
+			expect(mixed?.spend).toBeNull();
+			expect(mixed?.arms.every((one) => one.cost === null && one.roas === null)).toBe(true);
+			expect(mixed?.note).toContain("EUR, USD");
+		}
+		// Their sessions are theirs all the same, and the pooled still names the route left out.
+		expect(both?.arms.find((one) => one.arm === "routed")).toMatchObject({ sessions: 11 });
+		expect(pooled?.note).toContain("openai");
+		// A row whose currency was never read is its account's, not another currency.
+		const [, unread] = joinArmSpend(SESSIONS, [...SPEND, { ...SPEND[0], currency: null }], ROUTES);
+		expect(unread?.spend).toMatchObject({ cost: 100, currency: "USD" });
+	});
+
 	it("says no spend was read, and leaves each arm's cost out", () => {
 		const [, brand] = joinArmSpend(SESSIONS, null, ROUTES);
 		expect(brand?.spend).toBeNull();

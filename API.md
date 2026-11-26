@@ -17303,7 +17303,12 @@ it narrows every lift's interval by a quarter (√(1/0.2 + 1/0.8) against
   pooled as `*`. A route naming ads alone (OpenAI's `plv_ad`) has no spend
   joined, as `ad_metrics` is read by ad group; the pooled are the routes
   with spend, where any has it, the rest left out and named in its `note`,
-  so its cost and its revenue are of the same sessions.
+  so its cost and its revenue are of the same sessions. Amounts in
+  different currencies are never added: a route whose ads are billed in two
+  or more (a Google account in dollars and a Meta one in euros), and the
+  pooled where its routes are, has no spend joined (`spend` null, each
+  arm's `cost` null) and its `note` names the currencies; each route billed
+  in one keeps its own.
 
 **Performance Max and AI Max** are tailored by asset group or campaign
 alone. Final URL expansion, on by default with AI Max, can replace the

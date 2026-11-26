@@ -287,24 +287,43 @@ function armsOf(
  * naming ads alone (OpenAI's `plv_ad`) has no spend joined: `ad_metrics` is
  * read by ad group. The pooled are the routes with spend, where any has it,
  * those without left out and named, so its cost and its revenue are of the
- * same sessions.
+ * same sessions. Spend in two currencies is never added: such a route, and
+ * the pooled where its routes' ads are billed in more than one, has none
+ * joined, and its `note` names them.
  */
 export function joinArmSpend(
 	sessions: ReadonlyArray<Record<string, unknown>>,
 	spend: ReadonlyArray<Record<string, unknown>> | null,
 	routes: readonly RouteAds[],
 ): RouteSpend[] {
-	const spendOf = (keep: (row: Record<string, unknown>) => boolean) => {
-		if (spend === null) return null;
+	// A route's ads' spend, or the currencies it is billed in where they are two or more: amounts
+	// of different currencies are never added, so such a route has no spend joined, and says so.
+	const spendOf = (
+		keep: (row: Record<string, unknown>) => boolean,
+	): { spend: RouteSpend["spend"]; mixed: string | null } => {
+		if (spend === null) return { spend: null, mixed: null };
 		const rows = spend.filter(keep);
+		// A row whose currency was never read is its account's, which the others of it say.
+		const currencies = unique(
+			rows.map((row) => str(row.currency)).filter((one) => one !== null),
+		).sort();
+		if (currencies.length > 1) {
+			return {
+				spend: null,
+				mixed: `its ads are billed in more than one currency (${currencies.join(", ")}), which are not added: no spend is joined`,
+			};
+		}
 		return {
-			cost: round(
-				rows.reduce((sum, row) => sum + num(row.cost), 0),
-				6,
-			),
-			clicks: rows.reduce((sum, row) => sum + num(row.clicks), 0),
-			impressions: rows.reduce((sum, row) => sum + num(row.impressions), 0),
-			currency: rows.map((row) => str(row.currency)).find((one) => one !== null) ?? null,
+			spend: {
+				cost: round(
+					rows.reduce((sum, row) => sum + num(row.cost), 0),
+					6,
+				),
+				clicks: rows.reduce((sum, row) => sum + num(row.clicks), 0),
+				impressions: rows.reduce((sum, row) => sum + num(row.impressions), 0),
+				currency: currencies[0] ?? null,
+			},
+			mixed: null,
 		};
 	};
 	const named = (route: RouteAds) => route.campaign_ids !== null || route.group_ids !== null;
@@ -313,12 +332,14 @@ export function joinArmSpend(
 		const bought = named(route) ? spendOf((row) => ofRoute(route, row, false)) : null;
 		return {
 			key: route.key,
-			spend: bought,
-			arms: armsOf(own, bought),
+			spend: bought?.spend ?? null,
+			arms: armsOf(own, bought?.spend ?? null),
 			...(named(route)
 				? spend === null
 					? { note: "no spend read: `ad_metrics` is not made, or the account is not connected" }
-					: {}
+					: bought?.mixed
+						? { note: bought.mixed }
+						: {}
 				: { note: "the route names no campaign or ad group, which spend is read by" }),
 		};
 	});
@@ -329,19 +350,25 @@ export function joinArmSpend(
 	const pooledSpend =
 		spent.length > 0 ? spendOf((row) => spent.some((route) => ofRoute(route, row, false))) : null;
 	const left = routes.filter((route) => !pooled.includes(route)).map((route) => route.key);
+	const notes = [
+		...(pooledSpend?.mixed
+			? [pooledSpend.mixed.replace("its ads are", "the routes' ads are")]
+			: []),
+		...(left.length > 0
+			? [
+					`the routes naming no campaign or ad group are left out, as their spend is not read: ${left.join(", ")}`,
+				]
+			: []),
+	];
 	return [
 		{
 			key: "*",
-			spend: pooledSpend,
+			spend: pooledSpend?.spend ?? null,
 			arms: armsOf(
 				sessions.filter((row) => pooled.some((route) => ofRoute(route, row, true))),
-				pooledSpend,
+				pooledSpend?.spend ?? null,
 			),
-			...(left.length > 0
-				? {
-						note: `the routes naming no campaign or ad group are left out, as their spend is not read: ${left.join(", ")}`,
-					}
-				: {}),
+			...(notes.length > 0 ? { note: notes.join("; ") } : {}),
 		},
 		...out,
 	];
