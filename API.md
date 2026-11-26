@@ -14667,7 +14667,7 @@ plan's B1; the design is `research/generative-ui-2026-10-22.md`).
 | `POST /v0/slots/{key}/proposals` | `experiment:write` | A variant proposed: written to the slot's draft and gated (below) |
 | `GET /v0/slots/screenshots/{name}` | `experiment:read` | A screenshot the gates kept |
 | `POST /v0/slots/assets` | `experiment:write` | An image for a variant's image prop, kept by its hash (below) |
-| `GET /v0/slots/assets/{id}?token=…` | none | The image, immutable: what a site's Worker serves at `/_p/a/<id>` |
+| `GET /v0/slots/assets/{id}?token=…` | none | The image, immutable: what a site's Worker serves at `/_p/a/<id>`. A `HEAD` answers its headers alone, as a browser, a CDN or a link checker asks of a file (405 until 2026-11-25) |
 
 ```json
 {

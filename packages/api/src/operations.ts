@@ -46,6 +46,11 @@ export interface Operation {
 	method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 	path: `/v0${string}`;
 	needs: Needs;
+	/**
+	 * Whether a `HEAD` of its path is answered as this `GET`, without its
+	 * body: a file's, which a browser, a CDN or a link checker asks of.
+	 */
+	head?: true;
 }
 
 export const OPERATIONS = [
@@ -1016,7 +1021,14 @@ export const OPERATIONS = [
 		path: "/v0/slots/assets",
 		needs: "experiment:write",
 	},
-	{ id: "slotAsset", method: "GET", path: "/v0/slots/assets/{name}", needs: "nothing" },
+	{
+		id: "slotAsset",
+		method: "GET",
+		path: "/v0/slots/assets/{name}",
+		needs: "nothing",
+		// A file: a site's Worker passes a visitor's `HEAD` of `/_p/a/<id>` on as one.
+		head: true,
+	},
 	// Generative Slots' catalogue (§5.52): uploaded with a build, which may hold a live experiment's
 	// variants back from rendering and is what every variant is checked against, so a build's own
 	// `release:write`, never an agent's; read with the experiments.

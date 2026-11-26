@@ -193,6 +193,32 @@ describe("an image uploaded", () => {
 		expect(answered.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
 		expect(answered.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
 		expect((await read(`/v0/slots/assets/${id}`)).status).toBe(200);
+		// A `HEAD` is the `GET` without its body: a browser's, a CDN's or a link checker's.
+		const head = (await handleApi(
+			new Request(`https://example.com/v0/slots/assets/${id}?token=phc_shop`, { method: "HEAD" }),
+			{ PROJECT_ID: "test", PROJECT_TOKEN: "phc_shop" },
+			{ slotAssets: p.assets },
+		)) as Response;
+		expect(head.status).toBe(200);
+		expect(await head.text()).toBe("");
+		expect(head.headers.get("content-type")).toBe("image/webp");
+		expect(head.headers.get("etag")).toBe(answered.headers.get("etag"));
+		const missing = (await handleApi(
+			new Request(`https://example.com/v0/slots/assets/${"f".repeat(64)}.webp?token=phc_shop`, {
+				method: "HEAD",
+			}),
+			{ PROJECT_ID: "test", PROJECT_TOKEN: "phc_shop" },
+			{ slotAssets: p.assets },
+		)) as Response;
+		expect(missing.status).toBe(404);
+		// Any other method is still refused, and told what it may ask.
+		const put = (await handleApi(
+			new Request(`https://example.com/v0/slots/assets/${id}`, { method: "PUT" }),
+			{ PROJECT_ID: "test", PROJECT_TOKEN: "phc_shop" },
+			{ slotAssets: p.assets },
+		)) as Response;
+		expect(put.status).toBe(405);
+		expect(put.headers.get("allow")).toBe("GET, HEAD");
 		expect((await read(`/v0/slots/assets/${id}?token=phc_other`)).status).toBe(404);
 		expect((await read(`/v0/slots/assets/${"f".repeat(64)}.webp?token=phc_shop`)).status).toBe(404);
 		expect((await read("/v0/slots/assets/..%2F..%2Fsecrets")).status).toBe(404);

@@ -4230,8 +4230,15 @@ async function route(
 	seen?: RouteSeen,
 ): Promise<Response> {
 	const found = operationsAt(path);
-	const operation = found?.operations.find((o) => o.method === request.method);
-	const methods = () => methodNotAllowed(found?.operations.map((o) => o.method) ?? []);
+	// A `HEAD` is answered by the `GET` that says it answers one (`head`), which sends no body.
+	const heads = (o: Operation) => o.method === "GET" && o.head === true;
+	const operation =
+		found?.operations.find((o) => o.method === request.method) ??
+		(request.method === "HEAD" ? found?.operations.find(heads) : undefined);
+	const methods = () =>
+		methodNotAllowed(
+			found?.operations.flatMap((o) => (heads(o) ? [o.method, "HEAD"] : [o.method])) ?? [],
+		);
 	// What needs nothing answers before anything else, even with the API off.
 	if (found?.operations.every((o) => o.needs === "nothing")) {
 		if (!operation) throw methods();
