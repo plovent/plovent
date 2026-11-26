@@ -5,8 +5,8 @@ moment a visitor's browser sends it to the moment you can query it. For the
 _why_ — the thesis, the decisions and the measurements behind them — see
 [DESIGN.md](DESIGN.md).
 
-[ROADMAP.md](ROADMAP.md) describes future source/release context, edge observations,
-links/SEO, AI workflows and an urgent event path. Those plans do not change the
+[ROADMAP.md](ROADMAP.md) says what a deployment does by default, what is parked and
+what follows, links and SEO among it. Those plans do not change the
 implemented paths documented here. In particular, the current historical path
 uses a configured 300-second roll, not a guaranteed five-minute end-to-end SLA.
 

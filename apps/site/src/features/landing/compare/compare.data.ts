@@ -279,7 +279,7 @@ export const SOURCES: Record<string, string[]> = {
 	// Region of your choice
 	"Region of your choice / Plovent": [
 		'README.md#deploy-your-own, "Where the data is kept" (line 312)',
-		"DESIGN.md §8, risk 8",
+		"DESIGN.md §8, EU residency is storage-only",
 	],
 	"Region of your choice / PostHog": [
 		`https://posthog.com/docs/privacy/gdpr-compliance (${READ_ON})`,
@@ -302,7 +302,7 @@ export const SOURCES: Record<string, string[]> = {
 	"Web analytics / Plovent": [
 		"API.md §5.12, §5.13",
 		"API.md §3.12 (in the loop)",
-		"ROADMAP.md, Refocus 2026-10-08 (line 28)",
+		"ROADMAP.md, Refocus 2026-10-08 (in the loop)",
 	],
 	"Web analytics / PostHog": [
 		`https://posthog.com/docs/web-analytics (${READ_ON})`,
@@ -343,7 +343,7 @@ export const SOURCES: Record<string, string[]> = {
 	"Session replay / Plovent": [
 		'COMPATIBILITY.md#features, "Session replay"',
 		"API.md §5.8",
-		"ROADMAP.md, Refocus 2026-10-08 (line 28: web replay)",
+		"ROADMAP.md, Refocus 2026-10-08 (in the loop: web replay)",
 	],
 	"Session replay / PostHog": [
 		`https://posthog.com/docs/session-replay/mobile (${READ_ON})`,
