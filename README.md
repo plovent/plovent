@@ -27,7 +27,7 @@ Every stage writes into the same table. An exposure is an event, a decision rece
 ## What you get
 
 - **Web and product analytics**: page views and sources, trends, funnels, retention, paths, cohorts, dashboards and SQL over your own tables.
-- **Session replay and heatmaps.**
+- **Session replay**, and **heatmaps**: each variant's in an experiment, any other page's through the API or your agent.
 - **Error tracking**: source-mapped, tied to the release and the code that shipped it. An exception is in the live list in seconds and can alert in seconds more.
 - **Feature flags and experiments**, with guardrails that cut a losing variant. Flags can stay in Cloudflare Flagship, with Plovent measuring them ([FLAGS.md](FLAGS.md#where-cloudflare-flagship-fits)).
 - **Consent handled**: before a visitor agrees they are counted without cookies, or not as a visitor at all where the law asks that. The banner is shown only in the countries whose law asks for one, and the privacy notice is generated from the project's settings.
