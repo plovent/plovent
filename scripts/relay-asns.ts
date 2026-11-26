@@ -42,6 +42,7 @@
  */
 
 import { readFileSync, writeFileSync } from "node:fs";
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -125,9 +126,21 @@ const ACCESS_NAME =
 /** RIPEstat asks for no more than 8 requests at once; these go one at a time, this far apart. */
 const RIPESTAT_GAP_MS = 250;
 
+/**
+ * A source's text. A 429, a 5xx and a connection that fails are tried again,
+ * four times in all: a far host's connection has timed out from a hosted
+ * runner (stats.labs.apnic.net, 2026-11-16 and 11-23) and stopped the run.
+ */
 async function fetchText(url: string): Promise<string> {
 	for (let attempt = 1; ; attempt++) {
-		const response = await fetch(url, { headers: { "user-agent": USER_AGENT } });
+		let response: Response;
+		try {
+			response = await fetch(url, { headers: { "user-agent": USER_AGENT } });
+		} catch (error) {
+			if (attempt >= 4) throw new Error(`${url} could not be reached`, { cause: error });
+			await sleep(2000 * attempt);
+			continue;
+		}
 		if (response.ok) return response.text();
 		if (attempt >= 4 || (response.status !== 429 && response.status < 500)) {
 			throw new Error(`${url} answered ${response.status}`);
@@ -332,6 +345,9 @@ const ABOUT =
 	"A change to the networks is a new hash scheme (schemes.json).";
 
 async function main(): Promise<void> {
+	// Node gives each address of a host 250 ms to connect before trying the
+	// next, and fails when all run out: too short for a host an ocean away.
+	setDefaultAutoSelectFamilyAttemptTimeout(5_000);
 	const args = process.argv.slice(2);
 	const write = args.includes("--write");
 	const samplesAt = args.indexOf("--samples");
