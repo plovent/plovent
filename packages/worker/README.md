@@ -369,10 +369,15 @@ A first visit that **must be asked first**, and has not answered, is given
 no id and nothing is kept: their page is decided as their browser's
 `/flags` decides a cookieless visitor's, for their visit's daily hash
 (`cookielessIdOf`), and written for posthog-js's sentinel, which their
-browser is. An experiment that splits cookieless visitors by their visit's
-day (`visit_days`) shows them their variant on the first page; one that
-holds them gives its control; and in a strict country (Germany by default)
-every one does. Since 2026-11-24 it is decided as the visitor is counted
+browser is. An experiment that keeps visits (`visits`, API.md §5.46) shows
+them a variant on the first page where the project keeps visits (the UK,
+France, the Netherlands and Switzerland unless it says): drawn at random,
+never by their daily id or anything of their device, and kept for the
+visit in the session cookie `plovent_visit_<project token>`, which the
+page sets and `/flags` reads after it. One that holds them (`control`)
+gives its control, as does every one elsewhere and in a strict country
+(Germany by default). `visit_days`, which split them by their daily id,
+was retired on 2026-11-23: an experiment saved with it runs as `visits`. Since 2026-11-24 it is decided as the visitor is counted
 before an answer (`countingOf`, API.md §5.46): by the count cookie's id in
 a cookie country (the UK, Italy, Spain and the Netherlands unless the
 project says), the one their browser sent or one made here, which the page

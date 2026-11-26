@@ -257,6 +257,58 @@ describe("a page's view recorded on the site's server", () => {
 		expect(view?.headers.get("x-forwarded-for")).toBeNull();
 	});
 
+	it("calls a `fetch` it was given as the runtime's own is called: never as a method of anything", async () => {
+		// workerd's `fetch`, handed over as `fetch: fetch`, refuses a call with any other `this`.
+		const sent: Request[] = [];
+		const runtime = function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+			if (this !== undefined && this !== globalThis) throw new TypeError("Illegal invocation");
+			const request = new Request(input, init);
+			sent.push(request);
+			return Promise.resolve(
+				new URL(request.url).pathname === "/posthog/form"
+					? Response.json({
+							status: "accepted",
+							id: "018f0000-0000-7000-8000-000000000001",
+							record: true,
+							redirect: null,
+							form_name: "Contact",
+							fields: ["name"],
+						})
+					: Response.json({ status: 1 }),
+			);
+		} as typeof globalThis.fetch;
+		const given: WorkerOptions = {
+			projectToken: TOKEN,
+			host: "https://plovent.example.com",
+			proxySecret: "phx_secret",
+			fetch: runtime,
+			pageviews: true,
+			env: {},
+			...quiet,
+		};
+		await handle(pageRequest(), () => html(), given);
+		await handle(
+			new Request("https://shop.example.com/_p/f/contact", {
+				method: "POST",
+				headers: {
+					"content-type": "application/x-www-form-urlencoded",
+					origin: "https://shop.example.com",
+					"sec-fetch-mode": "navigate",
+					"user-agent": CHROME,
+				},
+				body: "name=Ada",
+			}),
+			() => html(),
+			given,
+		);
+		await settle();
+		const paths = sent.map((request) => new URL(request.url).pathname);
+		// The page's view and its count, then the form's intake and its `form_submitted`.
+		expect(paths.filter((path) => path === "/posthog/batch/")).toHaveLength(2);
+		expect(paths).toContain("/posthog/served");
+		expect(paths).toContain("/posthog/form");
+	});
+
 	it("records nothing unless asked, nor for what is no view", async () => {
 		const { fetch, views } = deployment();
 		const options = { projectToken: TOKEN, host: "https://plovent.example.com", fetch, ...quiet };

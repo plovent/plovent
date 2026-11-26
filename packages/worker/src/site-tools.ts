@@ -7,7 +7,8 @@
  *
  * - **`list_pages`**: the site's pages, from its own `llms.txt`, else its
  *   sitemap, each read through the Worker's own fetch handler, as any
- *   visitor would be served them; kept per isolate for `PAGES_KEPT_MS`.
+ *   visitor would be served them; kept per isolate for `PAGES_KEPT_MS`,
+ *   unless a read of them failed.
  * - **`get_page`**: a page's main content as Markdown, asked of the
  *   Worker's own handler as its `.md` is (`markdown.ts`), so it is made from
  *   the page's own HTML as every visitor's, never written for agents alone;
@@ -602,18 +603,31 @@ function formRequest(
 	return made;
 }
 
-/** A path of the site's own, asked of its handler as a plain visitor's GET: its text where it answers 200. */
+/**
+ * A path of the site's own, asked of its handler as a plain visitor's GET:
+ * its text where it answers 200. `read.failed` is set where the handler
+ * threw, or answered 429 or a 5xx: not an answer about the file, which may
+ * be there the next time it is asked.
+ */
 async function readText(
 	request: Request,
 	io: SiteToolsIo,
 	path: string,
+	read?: { failed: boolean },
 ): Promise<string | undefined> {
 	const url = new URL(path, request.url);
 	if (url.origin !== new URL(request.url).origin) return undefined;
-	const response = await io.handler(
-		new Request(url, { headers: agentHeaders(request, "text/plain, application/xml, */*") }),
-	);
+	let response: Response;
+	try {
+		response = await io.handler(
+			new Request(url, { headers: agentHeaders(request, "text/plain, application/xml, */*") }),
+		);
+	} catch (error) {
+		if (read) read.failed = true;
+		throw error;
+	}
 	if (response.status !== 200) {
+		if (read && (response.status === 429 || response.status >= 500)) read.failed = true;
 		await response.body?.cancel().catch(() => undefined);
 		return undefined;
 	}
@@ -644,8 +658,11 @@ async function sitePages(
 	const origin = new URL(request.url).origin;
 	const had = kept.get(origin);
 	if (had && Date.now() - had.at < PAGES_KEPT_MS) return had;
-	const read = await readSitePages((path) => readText(request, io, path), origin);
-	kept.set(origin, { at: Date.now(), ...read });
+	const reads = { failed: false };
+	const read = await readSitePages((path) => readText(request, io, path, reads), origin);
+	// Kept only where every read was an answer: one that failed (the handler threw, a 429, a 5xx)
+	// would otherwise leave the site listed short, or as its home page alone, for five minutes.
+	if (!reads.failed) kept.set(origin, { at: Date.now(), ...read });
 	return read;
 }
 

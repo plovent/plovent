@@ -17629,8 +17629,12 @@ user's own machine, or an origin `siteTools.origins` names; another origin
 is refused 403. A page is asked of the site's own handler as its `.md` is
 (`x-plovent-markdown: path`), with the agent's user agent and language and
 none of its cookies, so its Markdown is the page's own (§5.49's Markdown
-versions); a redirect on the site is followed three times at most. The
-site's pages are kept per isolate for five minutes. Tool calls are held to
+versions); a redirect on the site is followed three times at most, and
+the read is never a page view or a page served, whether or not the site
+makes Markdown (`markdown: false`): it is recorded as its `tool_called`
+alone. The site's pages are kept per isolate for five minutes, unless a
+read of them failed (the handler threw, a 429, a 5xx), which keeps
+nothing, so the next call reads them again. Tool calls are held to
 60 a minute an address: by the site's Workers rate limiting binding where
 `siteTools.rateLimiter` names one, else in each isolate's memory.
 

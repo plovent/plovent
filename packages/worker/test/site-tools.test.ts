@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import {
 	AI_CATALOG_PATH,
 	forgetSitePages,
+	handle,
 	serveForAgents,
 	settle,
 	type WorkerOptions,
@@ -281,6 +282,56 @@ describe("the tools", () => {
 		expect(body.pages.map((page) => page.path)).toEqual(["/", "/docs/a?x=1&y=2"]);
 	});
 
+	it("keep the pages they read, and nothing of a read that failed", async () => {
+		forgetSitePages();
+		const llms = `- [Home](${SITE}/)\n- [Pricing](${SITE}/pricing)\n`;
+		const sitemap = `<urlset><url><loc>${SITE}/docs</loc></url></urlset>`;
+		let down = true;
+		let throws = false;
+		const asked: string[] = [];
+		// A site whose files answer an error for a moment, as a cold origin or a deploy does.
+		const handler = (request: Request): Response => {
+			const path = new URL(request.url).pathname;
+			asked.push(path);
+			if (throws) throw new Error("origin unreachable");
+			if (path === "/llms.txt")
+				return down
+					? new Response("busy", { status: 503 })
+					: new Response(llms, { headers: { "content-type": "text/plain" } });
+			if (path === "/sitemap.xml")
+				return new Response(sitemap, { headers: { "content-type": "application/xml" } });
+			return new Response("no", { status: 404 });
+		};
+		const { options } = deployment();
+		const list = async () =>
+			(await resultOf(await serveForAgents(call("list_pages"), handler, options())))
+				.structuredContent as { source: string; pages: Json[] };
+		// llms.txt failed: the sitemap's pages are answered, and not kept in its place.
+		expect((await list()).source).toBe("sitemap");
+		down = false;
+		expect((await list()).source).toBe("llms_txt");
+		// Read whole, they are kept: the handler is not asked again.
+		const before = asked.length;
+		expect((await list()).pages).toHaveLength(2);
+		expect(asked).toHaveLength(before);
+		// Every read failing leaves the home page alone, for that call only.
+		forgetSitePages();
+		throws = true;
+		expect((await list()).source).toBe("home");
+		throws = false;
+		expect((await list()).source).toBe("llms_txt");
+		// A site with neither file is no failure: its home page is kept, as its pages would be.
+		forgetSitePages();
+		const none = site();
+		const bare = async () =>
+			(await resultOf(await serveForAgents(call("list_pages"), none.handler, options())))
+				.structuredContent as { source: string };
+		expect((await bare()).source).toBe("home");
+		const once = none.asked.length;
+		expect((await bare()).source).toBe("home");
+		expect(none.asked).toHaveLength(once);
+	});
+
 	it("read a page as Markdown through the site's own handler, with no visitor's cookie", async () => {
 		const { handler, asked } = site({
 			"/pricing": PRICING,
@@ -436,6 +487,45 @@ describe("the tools", () => {
 			},
 		});
 		expect(JSON.stringify(event)).not.toContain('"path"');
+	});
+
+	it("read a page without its being a page view or a page served, with Markdown on or off", async () => {
+		for (const markdown of [undefined, false, { paths: false }] as const) {
+			const { options, sent, events } = deployment();
+			const given = options({
+				pageviews: "requests",
+				bootstrap: false,
+				...(markdown === undefined ? {} : { markdown }),
+			});
+			// The site's handler runs `handle`, which records each page's view where it is one.
+			const inner = (request: Request) =>
+				handle(
+					request,
+					() => new Response(PRICING, { headers: { "content-type": "text/html; charset=utf-8" } }),
+					given,
+				);
+			const read = await resultOf(
+				await serveForAgents(
+					call(
+						"get_page",
+						{ path: "/pricing" },
+						{ headers: { "user-agent": "SomeAgent/1.0 (no known bot)" } },
+					),
+					inner,
+					given,
+				),
+			);
+			expect(read.isError, JSON.stringify(markdown)).toBe(false);
+			await settle();
+			const names = events().map(
+				(one) => ((one.body.batch as Json[])[0] as { event: string }).event,
+			);
+			expect(names, JSON.stringify(markdown)).toEqual(["tool_called"]);
+			expect(
+				sent.filter((one) => one.path === "/posthog/served"),
+				JSON.stringify(markdown),
+			).toEqual([]);
+		}
 	});
 
 	it("are held to the site's rate limiting binding, where it names one", async () => {

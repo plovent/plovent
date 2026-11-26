@@ -898,13 +898,15 @@ async function captureRoute(
 	const bound = options.binding ? await bindingFetch(options.binding, options.env) : undefined;
 	const host = options.host ?? (await envString("PLOVENT_HOST", options.env));
 	const overInternet = !bound && secret !== undefined && host !== undefined;
-	// The runtime's own `fetch` unbound from it: the route's callers call it as `route.send(…)`,
-	// a method call workerd refuses with "Illegal invocation" for anything but the global.
-	const send = bound
+	const chosen: typeof fetch | undefined = bound
 		? (options.fetch ?? bound)
 		: overInternet
 			? (options.fetch ?? ((input, init) => globalThis.fetch(input, init)))
 			: options.fetch;
+	// Whichever it is, called through a closure and never as `route.send(…)`: a method call,
+	// which workerd refuses with "Illegal invocation" for its own `fetch`, the global's or one
+	// a site handed over as `fetch: fetch`.
+	const send: typeof fetch | undefined = chosen ? (input, init) => chosen(input, init) : undefined;
 	return { send, host, secret: overInternet ? secret : undefined };
 }
 
@@ -3810,6 +3812,11 @@ export async function handle(
 		}
 	}
 	const page = isPageRequest(request) || asMarkdown !== undefined;
+	// An agent's read of the page, by what marks it: its Markdown, or the wrapper's own request for
+	// the page (`serveForAgents`' `.md`, the site's tools' `get_page`), marked whether or not this
+	// site makes Markdown (`markdown: false`). Never a page view, a page served or a visitor to count.
+	const marked = request.headers.get(MARKDOWN_PATH_HEADER) === "path";
+	const agentRead = asMarkdown !== undefined || marked;
 	// A preview link's, or its cookie's (A5): its way out answered at once, else checked here, the
 	// variant then shown whatever the visitor's own, and the page never the variant cache's.
 	let previewing: PreviewAsked | undefined;
@@ -3950,7 +3957,7 @@ export async function handle(
 			!cookieless?.count &&
 			!visitor &&
 			page &&
-			!asMarkdown &&
+			!agentRead &&
 			recordsPageviews(given) &&
 			decided?.choice === "pending" &&
 			decided.required !== false &&
@@ -4199,8 +4206,9 @@ export async function handle(
 			const made = await markdownResponse(response, pageUrlOf(request), asMarkdown, markdown);
 			response = made.response;
 			if (made.read) {
-				// At `.md`, the fetch handler's wrapper counts it, as it alone serves that path.
-				if (asMarkdown === "negotiated") countAgentRequest(request, "markdown", given);
+				// At `.md`, the fetch handler's wrapper counts it, as it alone serves that path; and a
+				// tool's read is recorded as its call, here too where the site's `.md` paths are off.
+				if (asMarkdown === "negotiated" && !marked) countAgentRequest(request, "markdown", given);
 			} else {
 				response = new Response(response.body, response);
 				withVaryAccept(response.headers);
@@ -4215,7 +4223,7 @@ export async function handle(
 			);
 		}
 		if (
-			!asMarkdown &&
+			!agentRead &&
 			(given.pageviews === true || given.pageviews === "requests") &&
 			page &&
 			wantsPageview(request, served) &&
@@ -4237,7 +4245,7 @@ export async function handle(
 		}
 		// Every page served, counted as a plain number for everyone, a no included: nothing of them
 		// is kept, so the analytics' gap is seen rather than guessed.
-		if (!asMarkdown && given.servedPages !== false && page && wantsPageview(request, served)) {
+		if (!agentRead && given.servedPages !== false && page && wantsPageview(request, served)) {
 			inBackground(countServed(request, given), given);
 		}
 		if (options.serverTiming !== false) {
