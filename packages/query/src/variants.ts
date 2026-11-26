@@ -103,9 +103,54 @@ const sessionWindow = (scope: ExperimentScope): TimeWindow => ({
 });
 
 /**
+ * A funnel's exposed as `exposures`, where its plan has none: with no
+ * activation it reads its exposures and its steps in one scan (`fev`, whose
+ * first step is the exposure), and keeps who is in which variant as `farm`,
+ * less the bots and the visits carried over. Each of `farm`'s with their
+ * first exposure, the first row that was one: the funnel's own reading, so
+ * its events are read once.
+ */
+function funnelExposures(scope: ExperimentScope): string[] {
+	const segment = scope.cookieless ? `, a.${COOKIELESS_SEGMENT}` : "";
+	return [
+		"funnel_firsts AS (SELECT person, min(ts) AS first_exposure_time FROM fev WHERE s1 = 1 GROUP BY person)",
+		`exposures AS (
+    SELECT a.person AS entity_id, a.variant, a.weight${segment}, f.first_exposure_time
+    FROM farm a
+    JOIN funnel_firsts f ON f.person = a.person
+)`,
+	];
+}
+
+/**
+ * Whether a row of the metric's `entity_metrics`, `m`, converted, as SQL:
+ * what the metric itself counts as its success, of each exposed one from
+ * their first exposure. A funnel's, its last step reached; a mean's, its
+ * threshold where it has one, else a value over 0; a ratio's, a numerator
+ * over 0, as a ratio has no success of its own and its numerator is what it
+ * counts; a retention's, returned in its window. One with no row, a
+ * retention's who never started, did not.
+ */
+function convertedSql(metric: ExperimentMetric): string {
+	switch (metric.kind) {
+		case "funnel":
+			// `k`, the furthest step reached, the exposure the first.
+			return `m.k >= ${metric.steps.length + 1}`;
+		case "ratio":
+			return "m.nvalue > 0";
+		case "mean":
+			return metric.threshold === undefined
+				? "m.value > 0"
+				: `m.value >= ${Number(metric.threshold)}`;
+		case "retention":
+			return "m.value > 0";
+	}
+}
+
+/**
  * The variant's people and their sessions, as CTEs: `arm_entities`, each
  * exposed one in the variant with their first exposure, their weight and,
- * with a metric, whether they converted (their value over 0); and
+ * with a metric, whether they converted (`convertedSql`); and
  * `arm_sessions`, each session of theirs from their first exposure, with
  * when it first did anything after it, and whether it had a rage click or
  * an exception.
@@ -116,22 +161,25 @@ export function variantCtes(variant: VariantScope, given: BuildOptions): Variant
 		throw new Error("A group experiment's units are groups, whose sessions are no one's");
 	}
 	const b = built(given);
-	const plan = variant.metric
-		? experimentQuery(scope, variant.metric, given)
+	const { metric } = variant;
+	const plan = metric
+		? experimentQuery(scope, metric, given)
 		: experimentExposuresQuery(scope, "UTC", given);
+	// Every plan has `exposures` but a funnel's without activation.
+	const exposed =
+		metric?.kind === "funnel" && scope.activation === undefined ? funnelExposures(scope) : [];
 	const held =
 		scope.cookieless === "control" ? `\n      AND x.${COOKIELESS_SEGMENT} <> 'cookieless'` : "";
-	const converted = variant.metric
-		? "max(CASE WHEN coalesce(m.value, 0) > 0 THEN 1 ELSE 0 END)"
+	const converted = metric
+		? `max(CASE WHEN ${convertedSql(metric)} THEN 1 ELSE 0 END)`
 		: "CAST(NULL AS INTEGER)";
-	const metrics = variant.metric
-		? "\n    LEFT JOIN entity_metrics m ON m.entity_id = x.entity_id"
-		: "";
+	const metrics = metric ? "\n    LEFT JOIN entity_metrics m ON m.entity_id = x.entity_id" : "";
 	const window = sessionWindow(scope);
 	const { catalog } = b;
 	return {
 		ctes: [
 			experimentCtes(plan),
+			...exposed,
 			`arm_entities AS (
     SELECT x.entity_id, min(x.first_exposure_time) AS first_exposure_time, min(x.weight) AS weight,
         ${converted} AS converted

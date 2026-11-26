@@ -5062,11 +5062,14 @@ and are refused.
 - **`experiment_replays`** (`session_recording:read`, where the deployment
   records): its sessions with a recording that runs past their person's
   first exposure, newest first, `limit` 1 to 100, 20 unless said. With a
-  `metric`, each says whether its person `converted`, their value over 0
-  from their first exposure; `error` is an `$exception` in the session or a
-  console error in its recording, `rageclick` a `$rageclick`, as the
-  frustration signals read them (REPLAY.md §5). `filter` keeps one of
-  `converted`, `not_converted`, `error`, `rageclick`. Each row:
+  `metric`, each says whether its person `converted` from their first
+  exposure, as the metric counts its own success: a funnel's last step
+  reached, a mean's value over 0 (at its `threshold` or above, where it has
+  one), a retention's return in its window, and a ratio's numerator over 0,
+  a ratio having no success of its own; `error` is an `$exception` in the
+  session or a console error in its recording, `rageclick` a `$rageclick`,
+  as the frustration signals read them (REPLAY.md §5). `filter` keeps one
+  of `converted`, `not_converted`, `error`, `rageclick`. Each row:
   `{"session_id", "distinct_id", "start_time", "end_time", "duration",
   "first_url", "first_exposure_time", "converted", "error", "rageclick",
   "exposures"}`, `first_exposure_time` where to play it from.

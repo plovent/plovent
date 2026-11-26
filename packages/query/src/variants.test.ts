@@ -56,6 +56,92 @@ const PURCHASES: ExperimentMetric = {
 };
 const NOW = Date.parse("2020-01-16T00:00:00Z");
 
+const PURCHASE = { event: "purchase" } as const;
+/** Each kind of metric an experiment's first primary one can be, and whose scope it is asked of. */
+const KINDS: Array<[string, ExperimentMetric, ExperimentScope]> = [
+	["a funnel", { kind: "funnel", steps: [PURCHASE], order: "ordered", window_s: 0 }, SCOPE],
+	[
+		"an unordered funnel",
+		{ kind: "funnel", steps: [PURCHASE], order: "unordered", window_s: 3600 },
+		SCOPE,
+	],
+	[
+		"a funnel, cookieless held",
+		{ kind: "funnel", steps: [PURCHASE], order: "ordered", window_s: 0 },
+		{ ...SCOPE, cookieless: "control" },
+	],
+	[
+		"a funnel, visits counted",
+		{ kind: "funnel", steps: [PURCHASE], order: "ordered", window_s: 0 },
+		{ ...SCOPE, cookieless: "visits" },
+	],
+	[
+		"a funnel with CUPED",
+		{
+			kind: "funnel",
+			steps: [PURCHASE],
+			order: "ordered",
+			window_s: 0,
+			cuped: { lookback_days: 7 },
+		},
+		SCOPE,
+	],
+	[
+		"a funnel from an activation",
+		{ kind: "funnel", steps: [PURCHASE], order: "ordered", window_s: 0 },
+		{ ...SCOPE, activation: { event: "$feature_flag_called" } },
+	],
+	[
+		"a ratio",
+		{
+			kind: "ratio",
+			numerator: { event: "purchase", math: "total" },
+			denominator: { event: "$feature_flag_called", math: "total" },
+			window_s: 0,
+		},
+		SCOPE,
+	],
+	[
+		"a clamped ratio",
+		{
+			kind: "ratio",
+			numerator: { event: "purchase", math: "total" },
+			denominator: { event: "$feature_flag_called", math: "total" },
+			numerator_outliers: { upper: 0.99 },
+			window_s: 0,
+		},
+		SCOPE,
+	],
+	[
+		"a retention",
+		{
+			kind: "retention",
+			start: "exposure",
+			completion: PURCHASE,
+			retention: { start: 0, end: 1, unit: "day" },
+			start_handling: "first_seen",
+			window_s: 0,
+			zone: "UTC",
+		},
+		SCOPE,
+	],
+	[
+		"a mean past a threshold",
+		{ kind: "mean", source: { event: "purchase", math: "total" }, window_s: 0, threshold: 2 },
+		SCOPE,
+	],
+	[
+		"a clamped mean",
+		{
+			kind: "mean",
+			source: { event: "purchase", math: "total" },
+			window_s: 0,
+			outliers: { upper: 0.99 },
+		},
+		SCOPE,
+	],
+];
+
 const called = (variant: string, extra: Record<string, unknown> = {}) => ({
 	$feature_flag: "hero",
 	$feature_flag_response: variant,
@@ -368,6 +454,24 @@ function plans(given: BuildOptions): Array<[string, QueryPlan]> {
 			given,
 		);
 	return [
+		...KINDS.map(([name, metric, scope]): [string, QueryPlan] => [
+			`test's recordings by ${name}`,
+			variantReplaysQuery({ scope, metric, variant: "test", limit: 10, now: NOW }, given),
+		]),
+		[
+			"test's converted by a funnel",
+			variantReplaysQuery(
+				{
+					scope: SCOPE,
+					metric: (KINDS[0] as (typeof KINDS)[number])[1],
+					variant: "test",
+					limit: 10,
+					now: NOW,
+					filter: "converted",
+				},
+				given,
+			),
+		],
 		["test's recordings", replays("test")],
 		["test's converted", replays("test", "converted")],
 		["test's not converted", replays("test", "not_converted")],
@@ -469,6 +573,31 @@ describe.skipIf(!hasDuckDb())("a variant's recordings and heatmap, in DuckDB", (
 		expect(control.rows.map((row) => [row.session_id, row.converted, row.error])).toEqual([
 			["c1", true, true],
 		]);
+	});
+
+	it("says who converted by every kind of metric: a funnel's last step, a ratio's numerator, a retention, a mean's threshold", async () => {
+		const said = async (name: string) =>
+			readVariantReplays({ limit: 10 }, await run(name)).rows.map((row) => [
+				row.session_id,
+				row.converted,
+			]);
+		// a bought once after their exposure; b never did.
+		const bought = [
+			["b1", false],
+			["a1", true],
+		];
+		for (const [name] of KINDS) {
+			expect(await said(`test's recordings by ${name}`), name).toEqual(
+				// One purchase is under a threshold of two.
+				name === "a mean past a threshold"
+					? [
+							["b1", false],
+							["a1", false],
+						]
+					: bought,
+			);
+		}
+		expect(await said("test's converted by a funnel")).toEqual([["a1", true]]);
 	});
 
 	it("counts each variant's exposed sessions: a heatmap's per 1,000 is of these", async () => {

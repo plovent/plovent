@@ -135,7 +135,9 @@ const BLOCKS: MadeBlock[] = [
 	},
 ];
 
-async function launched(recordings: Recordings | null = RECORDINGS) {
+const PURCHASES: Json = { type: "mean", source: { event: "purchase" }, name: "Purchases" };
+
+async function launched(recordings: Recordings | null = RECORDINGS, metric: Json = PURCHASES) {
 	const { engine, done } = madeEngine(EVENTS, [], [], HEATMAPS, BLOCKS);
 	cleanups.push(done);
 	const p = project({
@@ -154,7 +156,7 @@ async function launched(recordings: Recordings | null = RECORDINGS) {
 			{ key: "control", rollout_percentage: 50 },
 			{ key: "test", rollout_percentage: 50 },
 		],
-		metrics: [{ type: "mean", source: { event: "purchase" }, name: "Purchases" }],
+		metrics: [metric],
 	});
 	const started = await p.action(made.id, "launch");
 	expect(started.status, JSON.stringify(started.body)).toBe(200);
@@ -197,6 +199,46 @@ describe.skipIf(!hasDuckDb())("a saved experiment's variants, through the API", 
 		const refused = await none.p.call("GET", `/v0/experiments/${none.id}/replays?variant=test`);
 		expect(refused.status).toBe(404);
 		expect((refused.body as Json).code).toBe("not_configured");
+	});
+
+	it("says who converted where the first primary metric is a funnel or a ratio", async () => {
+		const metrics: Json[] = [
+			{ type: "funnel", steps: [{ event: "purchase" }], name: "Bought" },
+			{
+				type: "ratio",
+				numerator: { event: "purchase" },
+				denominator: { event: "$feature_flag_called" },
+				name: "Purchases a call",
+			},
+		];
+		for (const metric of metrics) {
+			const { p, id } = await launched(RECORDINGS, metric);
+			const read = await p.call("GET", `/v0/experiments/${id}/replays?variant=test`);
+			expect(read.status, JSON.stringify(read.body)).toBe(200);
+			const rows = (read.body as unknown as Answer).answer.results.rows as Json[];
+			expect(
+				rows.map((row) => [row.session_id, row.converted]),
+				String(metric.type),
+			).toEqual([
+				["b1", false],
+				["a1", true],
+			]);
+			const kept = await p.call(
+				"GET",
+				`/v0/experiments/${id}/replays?variant=test&filter=not_converted`,
+			);
+			expect(
+				((kept.body as unknown as Answer).answer.results.rows as Json[]).map(
+					(row) => row.session_id,
+				),
+			).toEqual(["b1"]);
+			// Its heatmap reads no metric, and answers as before.
+			const heatmap = await p.call(
+				"GET",
+				`/v0/experiments/${id}/heatmap?variant=test&url_exact=${encodeURIComponent(PAGE)}`,
+			);
+			expect(heatmap.status, JSON.stringify(heatmap.body)).toBe(200);
+		}
 	});
 
 	it("counts a variant's heatmap per 1,000 of its exposed sessions, with a recording of the page to lay it over", async () => {
