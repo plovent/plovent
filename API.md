@@ -12085,7 +12085,13 @@ unless a person approves it.
   entry linked to the request, its `principal` who approved it. Once only
   (409 `request_decided`), and only while the object is at the version the
   request was asked against: one changed since fails (409 `request_stale`),
-  recorded as `failed`, and the agent asks again. A denial is recorded as
+  recorded as `failed`, and the agent asks again. A bandit's or an
+  optimizer's own updates of its split (§5.59) are no such change, since
+  2026-11-25: each writes a version of its experiment, as often as hourly,
+  so a request on one stands through them, where every version written
+  since it was asked is the record's `reweighted`, the system's, and its
+  call, and its preview's dry run, is made against the version the last of
+  them left; anyone else's change among them fails it as ever. A denial is recorded as
   `denied`. A request not decided in `approval_ttl_minutes` expires
   (`expired`, 409 `request_expired` after); one whose approval did not
   finish within five minutes is `failed`.

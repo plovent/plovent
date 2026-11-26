@@ -27,6 +27,7 @@
 import {
 	type ActivityNote,
 	type ActivityScope,
+	BANDIT_PRINCIPAL,
 	type ChangeRequest,
 	CHECK_STATUSES,
 	type CheckStatus,
@@ -1717,7 +1718,12 @@ export async function oneRequest(a: ApprovalsAsked): Promise<Response> {
 			detail: "this call answers no dry run: its body says what it would do",
 		};
 	} else {
-		const answered = await a.replay(request, true);
+		// Its dry run against the version it stands at: a bandit's updates since leave it standing.
+		const stands = await standing(a.store, request);
+		const answered = await a.replay(
+			"changed" in stands ? request : asStanding(request, stands.version),
+			true,
+		);
 		const body = await answered.json().catch(() => null);
 		preview = answered.ok
 			? { available: true, answer: body }
@@ -1755,8 +1761,69 @@ async function decisionOf(a: ApprovalsAsked): Promise<string | null> {
 	return parsed.output.note ?? null;
 }
 
-/** The object a request was asked against, as it is now: why it may not be applied, or null where it may. */
-async function drift(store: FlagStore, request: ChangeRequest): Promise<string | null> {
+/** A page of an experiment's record, read back for a bandit's own versions. */
+const REWEIGHT_PAGE = 100;
+/** The pages read: 800 versions, more than a bandit writes (`BANDIT.max_versions`, 720). */
+const REWEIGHT_PAGES = 8;
+
+/**
+ * Whether every version an experiment was written at after `from`, up to
+ * `to`, was a bandit's own update of its split (`reweighted`, §5.59): the
+ * system's, each recorded with the version it wrote. A bandit writes one
+ * as often as hourly, each moving the experiment's version, so a request
+ * asked against the version before would otherwise never last long enough
+ * to be decided. A step the record does not hold, or anyone else's, is a
+ * change like any other.
+ */
+async function onlyReweighted(
+	store: FlagStore,
+	id: string,
+	from: number,
+	to: number,
+): Promise<boolean> {
+	const steps = new Set<number>();
+	let before: number | undefined;
+	for (let page = 0; page < REWEIGHT_PAGES && steps.size < to - from; page++) {
+		const { entries } = await store.activity({
+			op: "list",
+			query: {
+				scope: "Experiment",
+				item_id: id,
+				limit: REWEIGHT_PAGE,
+				...(before === undefined ? {} : { before_id: before }),
+			},
+		});
+		for (const entry of entries) {
+			const { before_version: was, after_version: after } = entry;
+			// A request's own entries, and its comments', write no version.
+			if (after === null || after === was) continue;
+			if (after <= from) return steps.size === to - from;
+			if (
+				entry.activity !== "reweighted" ||
+				entry.principal.id !== BANDIT_PRINCIPAL.id ||
+				was !== after - 1
+			) {
+				return false;
+			}
+			steps.add(after);
+		}
+		if (entries.length < REWEIGHT_PAGE) break;
+		before = entries.at(-1)?.id;
+	}
+	return steps.size === to - from;
+}
+
+/**
+ * The object a request was asked against, as it is now: why it may not be
+ * applied (`changed`), or the version its call is made against. That is the
+ * request's own, but for an experiment only its bandit has written since
+ * (`onlyReweighted`): its call is then made against the version the last
+ * of those updates left, as its route would refuse the one before.
+ */
+async function standing(
+	store: FlagStore,
+	request: ChangeRequest,
+): Promise<{ changed: string } | { version: number | null }> {
 	// A skill's is its route's: a publish names the version it edits from, and a newer one is 409.
 	// An insight, a dashboard or an alert keeps no version: its call, made again, finds it or answers 404.
 	// The project's budget is always there: its call sets what was asked, whatever it is now.
@@ -1768,7 +1835,7 @@ async function drift(store: FlagStore, request: ChangeRequest): Promise<string |
 		request.scope === "Alert" ||
 		request.scope === "Project"
 	)
-		return null;
+		return { version: request.version };
 	const now =
 		request.scope === "FeatureFlag"
 			? await flagById(store, request.item_id)
@@ -1777,12 +1844,26 @@ async function drift(store: FlagStore, request: ChangeRequest): Promise<string |
 				: request.scope === "Destination"
 					? await destinationById(store, request.item_id)
 					: await experimentById(store, request.item_id);
-	if (!now) return `${request.item_key} is gone`;
-	if (request.version !== null && now.version !== request.version) {
-		return `${request.item_key} changed since the request was made: it was at version ${request.version}, and is at ${now.version}. The agent can ask again`;
+	if (!now) return { changed: `${request.item_key} is gone` };
+	if (request.version === null || now.version === request.version) {
+		return { version: request.version };
 	}
-	return null;
+	if (
+		request.scope === "Experiment" &&
+		now.version !== null &&
+		now.version > request.version &&
+		(await onlyReweighted(store, request.item_id, request.version, now.version))
+	) {
+		return { version: now.version };
+	}
+	return {
+		changed: `${request.item_key} changed since the request was made: it was at version ${request.version}, and is at ${now.version}. The agent can ask again`,
+	};
 }
+
+/** A request as its call is made again: at the version it stands at now (`standing`). */
+const asStanding = (request: ChangeRequest, version: number | null): ChangeRequest =>
+	version === request.version ? request : { ...request, version };
 
 /**
  * `POST /v0/approvals/{id}/approve`: the request's call made again as the
@@ -1802,8 +1883,9 @@ export async function approveRequest(a: ApprovalsAsked): Promise<Response> {
 	const claimed = await requests({ op: "claim", id: idOf(a.id), by, note, now: a.now() });
 	if ("refused" in claimed) throw refusedError(claimed.refused);
 	const request = claimed.request;
-	const changed = await drift(a.store, request);
-	if (changed) {
+	const stands = await standing(a.store, request);
+	if ("changed" in stands) {
+		const { changed } = stands;
 		const settled = await requests({
 			op: "settle",
 			id: request.id,
@@ -1820,7 +1902,7 @@ export async function approveRequest(a: ApprovalsAsked): Promise<Response> {
 	}
 	let answered: Response;
 	try {
-		answered = await a.replay(request, false);
+		answered = await a.replay(asStanding(request, stands.version), false);
 	} catch (error) {
 		const why = error instanceof Error ? error.message : "it could not be made";
 		await tellDecided(
