@@ -8,7 +8,9 @@
  * still its beginner's to watch: while they watch a run of theirs the cookie
  * stays for as long as that run may hold the sign-in Cloudflare gave it
  * (`Install.yoursUntil`, a day at most), its token no use past its hour.
- * Pure: session.ts seals it.
+ * And where the cookie lapsed on the way to Cloudflare's consent for a run,
+ * it says again who Cloudflare then signed in for it, with no token
+ * (`backForRun`). Pure: session.ts seals it.
  */
 
 import { HOLD_MS } from "./installer/grant.ts";
@@ -65,6 +67,28 @@ export function watching(
 	if (yoursUntil === undefined || yoursUntil <= now) return null;
 	const until = Math.min(yoursUntil, now + HOLD_MS);
 	return until > untilOf(session) ? { ...session, until } : null;
+}
+
+/**
+ * How long someone back from Cloudflare's consent for a run they began is
+ * known where the cookie no longer said who they are (`backForRun`): time to
+ * reach the run's own screen, whose first read keeps them as long as the run
+ * stays theirs (`watching`). As long as the trip there may take.
+ */
+export const BACK_MS = 10 * 60_000;
+
+/**
+ * The session of someone Cloudflare just signed in for a run they began
+ * (trip.ts's `begunBy`), where the cookie no longer says who anyone is, its
+ * hour having ended on the way to Cloudflare's consent and back: the person,
+ * known for `BACK_MS`, with no token, as the run's sign-in is the run's and
+ * never the session's. Null where a session still stands, which stays as it
+ * is: theirs reads the run already, and another person's is not theirs to
+ * take the place of.
+ */
+export function backForRun(person: Person, before: Session | null, now: number): Session | null {
+	if (before) return null;
+	return { person, token: "", tokenExpiresAt: 0, until: now + BACK_MS };
 }
 
 /**

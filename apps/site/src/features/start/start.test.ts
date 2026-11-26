@@ -39,6 +39,8 @@ import { challengeOf, seal, unseal } from "./seal.ts";
 import type { Trip } from "./session.ts";
 import {
 	afterSignIn,
+	BACK_MS,
+	backForRun,
 	type Session,
 	signedIn,
 	untilOf,
@@ -301,6 +303,30 @@ describe("the session: who the person is, and the token signing in gave", () => 
 		expect(withoutToken(running, BEGAN + HOLD_MS)).toBeNull();
 	});
 
+	it("knows who Cloudflare signed in for a run they began where the cookie lapsed on the way, with no token, and leaves a session still standing as it is", () => {
+		// Fifty-five minutes in they began a run; back from Cloudflare's consent, the hour was up.
+		const BACK = NOW + HOUR + 2 * 60_000;
+		const back = backForRun(ME, null, BACK) as Session;
+		expect(back).toEqual({ person: ME, token: "", tokenExpiresAt: 0, until: BACK + BACK_MS });
+		// Nothing of the run's sign-in, or of any: to Cloudflare, signed out.
+		expect(signedIn(back, BACK)).toBe(false);
+		// The run's screen, read, keeps them as long as the run stays theirs, a day at most.
+		expect(watching(back, BACK + HOLD_MS, BACK + 1000)).toEqual({
+			...back,
+			until: BACK + HOLD_MS,
+		});
+		expect(untilOf(watching(back, BACK + 400 * HOUR, BACK + 1000) as Session)).toBe(
+			BACK + 1000 + HOLD_MS,
+		);
+		// Never read, as where the run was not theirs after all, it is gone with the trip's own time.
+		expect(untilOf(back)).toBeLessThan(BACK + HOUR);
+		// A session still standing stays: theirs with its token, theirs known for a run, another's.
+		const mine = afterSignIn(signIn(), null);
+		expect(backForRun(ME, mine, NOW + 1)).toBeNull();
+		expect(backForRun(ME, withoutToken(run(mine), BEGAN + 60_000), BEGAN + 60_000)).toBeNull();
+		expect(backForRun({ ...ME, id: "p2" }, mine, NOW + 1)).toBeNull();
+	});
+
 	it("reads a cookie sealed before the two lapsed apart as it was: signed in while it lasts", () => {
 		const old: Session = { person: ME, token: "read" };
 		expect(signedIn(old, NOW)).toBe(true);
@@ -492,6 +518,40 @@ describe("a trip to Cloudflare's consent and back", () => {
 			expect(again.begun, what).toEqual([what]);
 			expect(again.letGo, what).toEqual([]);
 		}
+	});
+
+	it("says who began a run it set going, the person Cloudflare just signed in, and no one where no run was", async () => {
+		// A stopped install of the stand-in's, to carry on or have what it made removed.
+		const stopped = await fakeCloudflare(() => 0).install(
+			{ token: "fake", expiresAt: 0, scopes: [] },
+			{ id: "acc-new", name: "Personal", plan: "paid", canDeploy: true, deployments: [] },
+			{ name: "plovent", location: "eu", by: PERSON.id },
+		);
+		for (const intent of [
+			INSTALL,
+			{ update: { accountId: "acc-installed", name: "plovent" } },
+			{ uninstall: { accountId: "acc-installed", name: "plovent", data: true } },
+			{ carry: { accountId: "acc-new", installId: stopped, tokens: true } },
+			{ carry: { accountId: "acc-new", installId: stopped, tokens: true, remove: true } },
+		] satisfies Intent[]) {
+			const landing = await back(standIn().cloudflare, trip(intent));
+			// Who they are, and nothing of the sign-in, which is the run's.
+			expect(landing, JSON.stringify(intent)).toEqual({ to: landing.to, began: PERSON });
+			expect(landing.to, JSON.stringify(intent)).toMatch(/^\/start\/[^/]+\/install\/[^/?]+$/u);
+		}
+		// Signing in starts its own session; capture served is no run; and a run not begun says no one.
+		expect((await back(standIn().cloudflare, trip({}, null))).began).toBeUndefined();
+		const serve = { serve: { accountId: "acc-installed", name: "plovent", domain: "example.com" } };
+		expect((await back(standIn().cloudflare, trip(serve))).began).toBeUndefined();
+		expect((await back(standIn().cloudflare, trip(INSTALL, "someone-else"))).began).toBeUndefined();
+		const offTokens = scopesOf(INSTALL).filter((scope) => scope !== TOKEN_SCOPES[0]);
+		expect((await back(standIn().cloudflare, trip(INSTALL), offTokens)).began).toBeUndefined();
+		const refused = standIn({
+			install: async () => {
+				throw new InstallRefused("taken", "taken", ["worker"]);
+			},
+		});
+		expect((await back(refused.cloudflare, trip(INSTALL))).began).toBeUndefined();
 	});
 
 	it("runs nothing for a trip no session began, or one another person's began, and lets its sign-in go", async () => {

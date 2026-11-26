@@ -199,6 +199,12 @@ export interface Landing {
 	to: string;
 	/** Signing in's own: the session to start, which reads only. */
 	session?: { person: Person; token: string; expiresAt: number };
+	/**
+	 * A run set going: the person Cloudflare just signed in, who began it
+	 * (`begunBy`). Who they are and no more, never the run's sign-in: the run's
+	 * screen is theirs to land on where their session's hour ended on the way.
+	 */
+	began?: Person;
 	/** A deployment's capture just served, to say on its account's screen. */
 	served?: Served;
 }
@@ -213,7 +219,8 @@ export interface Landing {
  * its progress; back from removing one, the removal does; back from serving
  * capture, it is served. A run is its beginner's alone (`begunBy`), and the
  * sign-in given to one is the run's, which lets go of it when it stops: it
- * never becomes the session's, which stays as it was. A sign-in no run took,
+ * never becomes the session's, which stays as it was; the landing says who
+ * began it (`began`), for a session whose hour ended on the way. A sign-in no run took,
  * as where Cloudflare's screen left a permission off or the account couldn't
  * take the install, is let go of here. Every failure lands on a page with a
  * reason it can say, an install's form as it was left.
@@ -250,11 +257,14 @@ export async function land(
 			if (carry.remove) {
 				await cloudflare.remove(grant, carry.accountId, carry.installId, person.id);
 				handed = true;
-				return { to: `/start/${account}/install/${encodeURIComponent(carry.installId)}` };
+				return {
+					to: `/start/${account}/install/${encodeURIComponent(carry.installId)}`,
+					began: person,
+				};
 			}
 			const id = await cloudflare.carryOn(grant, carry.accountId, carry.installId, person.id);
 			handed = true;
-			return { to: `/start/${account}/install/${encodeURIComponent(id)}` };
+			return { to: `/start/${account}/install/${encodeURIComponent(id)}`, began: person };
 		}
 		if (update) {
 			// Switched off on Cloudflare's screen, what updating needs wasn't granted. Tokens may be:
@@ -266,7 +276,7 @@ export async function land(
 			if (!account) return back("unavailable-install");
 			const id = await cloudflare.update(grant, account, { name: update.name, by: person.id });
 			handed = true;
-			return { to: `/start/${account.id}/install/${encodeURIComponent(id)}` };
+			return { to: `/start/${account.id}/install/${encodeURIComponent(id)}`, began: person };
 		}
 		if (serve) {
 			// Switched off on Cloudflare's screen, the domain's scopes weren't granted.
@@ -304,7 +314,7 @@ export async function land(
 				by: person.id,
 			});
 			handed = true;
-			return { to: `/start/${account.id}/install/${encodeURIComponent(id)}` };
+			return { to: `/start/${account.id}/install/${encodeURIComponent(id)}`, began: person };
 		}
 		if (!install) return { to: "/start" };
 		// Switched off on Cloudflare's screen, the install's permissions weren't granted.
@@ -317,7 +327,7 @@ export async function land(
 			return back("unavailable-install");
 		const id = await cloudflare.install(grant, account, { ...install, by: person.id });
 		handed = true;
-		return { to: `/start/${account.id}/install/${encodeURIComponent(id)}` };
+		return { to: `/start/${account.id}/install/${encodeURIComponent(id)}`, began: person };
 	} catch (error) {
 		// Found at the install's first step, before anything was made: the upgrade screen.
 		if (error instanceof NeedsWorkersPaid && install)

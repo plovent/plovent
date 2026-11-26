@@ -10,9 +10,16 @@ import { env } from "cloudflare:workers";
 
 import { type Cloudflare, fakeCloudflare } from "./cloudflare.ts";
 import { cloudflareApi, type Installer } from "./cloudflare-api.ts";
-import type { Location } from "./journey.ts";
+import type { Location, Person } from "./journey.ts";
 import { challengeOf, randomToken, seal, unseal } from "./seal.ts";
-import { afterSignIn, type Session, untilOf, watching, withoutToken } from "./session-state.ts";
+import {
+	afterSignIn,
+	backForRun,
+	type Session,
+	untilOf,
+	watching,
+	withoutToken,
+} from "./session-state.ts";
 import type { Served } from "./trip.ts";
 
 export type { Session };
@@ -172,6 +179,18 @@ export async function keepWatching(
 ): Promise<void> {
 	const longer = watching(session, yoursUntil, Date.now());
 	if (longer) await sealSession(longer, secret);
+}
+
+/**
+ * Says who the person is where the cookie no longer does, back from
+ * Cloudflare's consent for a run they began (session-state.ts's
+ * `backForRun`): Cloudflare has just signed them in, so the run's own screen
+ * is theirs to land on though their sign-in's hour ended on the way. No
+ * token is kept, and a session still standing stays as it is.
+ */
+export async function knownForRun(person: Person, secret: string): Promise<void> {
+	const known = backForRun(person, await sessionOf(secret), Date.now());
+	if (known) await sealSession(known, secret);
 }
 
 /**
