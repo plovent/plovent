@@ -294,7 +294,26 @@ export function testPlaced(request: Request, takes: boolean): Request {
 		redirect: "manual",
 	} as RequestInit);
 	VISITOR_PLACES.set(placed, place);
+	TEST_PLACED.add(placed);
 	return placed;
+}
+
+/**
+ * Requests placed by `TEST_COUNTRY_HEADER` alone: anyone's, from the
+ * internet. The header stands in for the country Cloudflare would name,
+ * and for nothing else.
+ */
+const TEST_PLACED = new WeakSet<Request>();
+
+/**
+ * Whether a site's own server passed the request on, through the `Site`
+ * entrypoint or with a proxy secret: what may count a page served
+ * (`@plovent/edge`'s `served.ts`). Never a request the test country header
+ * placed: it carries a place of its own as a proxied visitor's does, and
+ * came from whoever sent the header.
+ */
+export function passedOn(request: Request): boolean {
+	return VISITOR_PLACES.has(request) && !TEST_PLACED.has(request);
 }
 
 /** A body as text, read no further than `max` bytes; undefined past it. */

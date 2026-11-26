@@ -4,6 +4,7 @@ import { MemoryFlagStore } from "@plovent/flags";
 import { describe, expect, it } from "vitest";
 import {
 	CLIENT_IP_HEADER,
+	passedOn,
 	placeOf,
 	PROXIED_HEADER,
 	proxiedVisitor,
@@ -174,5 +175,22 @@ describe("a test deployment's country switch", () => {
 	it("leaves a request without the header as it came", () => {
 		const request = new Request("https://deployment.invalid/posthog/flags/");
 		expect(testPlaced(request, true)).toBe(request);
+	});
+
+	it("stands in for the country alone: the request is no one a site's server passed on", () => {
+		// Placed as a proxied visitor's is, and still whoever's sent the header.
+		const placed = testPlaced(named("GB"), true);
+		expect(placeOf(placed)).toEqual({ country: "GB" });
+		expect(passedOn(placed)).toBe(false);
+		// So it counts no page served, which is the site's own server's word (`served.ts`, 403).
+		const unplaced = testPlaced(named("XX"), true);
+		expect(placeOf(unplaced)).toEqual({});
+		expect(passedOn(unplaced)).toBe(false);
+		// One a site's server did pass on, through the `Site` entrypoint, is.
+		const visitor = proxiedVisitor(marked("/posthog/e/", { country: "FR" }));
+		if (!(visitor instanceof Request)) throw new Error("not passed on");
+		expect(passedOn(visitor)).toBe(true);
+		// And one from the internet, placed by Cloudflare, is not.
+		expect(passedOn(new Request("https://deployment.invalid/posthog/e/"))).toBe(false);
 	});
 });

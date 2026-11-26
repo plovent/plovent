@@ -334,6 +334,7 @@ import { cacheOf } from "./cache.ts";
 import { agentCallsOf, restCallsOf, throughBinding } from "./agentcalls.ts";
 import {
 	fromTheInternet,
+	passedOn,
 	placeOf,
 	proxiedProject,
 	proxiedVisitor,
@@ -3698,7 +3699,8 @@ const worker = {
 				? { proxiedFor: proxiedProject(request) as string }
 				: {}),
 			// A visitor's request their site's own server passed on, which may count a page served.
-			...(cf !== request.cf ? { passedOn: true } : {}),
+			// Never one the test country header alone placed: that stands in for a country, no more.
+			...(passedOn(request) ? { passedOn: true } : {}),
 			...(env.PAGE_TALLIES
 				? {
 						served: {

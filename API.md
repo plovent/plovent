@@ -13865,7 +13865,10 @@ set `PLOVENT_TEST_COUNTRY_HEADER: "1"` in its environment; it then takes the
 country a request names in `x-plovent-test-country` (two letters; `XX` or
 nothing for a visitor not placed) as where Cloudflare placed it, for consent,
 counting, `/flags`, remote config and ingest alike, so a test can see what a
-visitor elsewhere is asked and how they are counted. Unset, the header is
+visitor elsewhere is asked and how they are counted. It stands in for the
+country and nothing else: a request it places is still whoever's sent it,
+never one the site's own server passed on, so it counts no page served
+(403, since 2026-11-25; until then it did). Unset, the header is
 ignored.
 
 **Not built:** the IP behind a reverse proxy — a site proxying the SDK's
