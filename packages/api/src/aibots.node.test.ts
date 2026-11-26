@@ -517,6 +517,25 @@ describe.skipIf(!hasDuckDb())(
 			expect(conversions?.channels.find((one) => one.channel === "AI")?.sessions).toBe(2);
 		});
 
+		it("answers a goal beside a session filter, the filter kept in both reads", async () => {
+			// Every session here entered at `/`: as unfiltered.
+			const entered = await ask({
+				conversion_goal: { event: "signed_up" },
+				filters: [{ type: "session", key: "$entry_pathname", value: "/" }],
+			});
+			expect(entered.results?.conversions?.ai).toMatchObject({ sessions: 2, conversions: 1 });
+			expect(entered.results?.conversions?.rest).toMatchObject({ sessions: 4, conversions: 1 });
+			// The AI channel's sessions alone: the two an assistant sent, none of the rest.
+			const channel = await ask({
+				conversion_goal: { event: "signed_up" },
+				filters: [{ type: "session", key: "$channel_type", value: "AI" }],
+			});
+			const conversions = channel.results?.conversions;
+			expect(conversions?.ai).toMatchObject({ sessions: 2, conversions: 1 });
+			expect(conversions?.rest).toMatchObject({ sessions: 0, conversions: 0 });
+			expect(conversions?.channels.map((one) => one.channel)).toEqual(["AI"]);
+		});
+
 		it("takes the project's goal where the question names none, as a findings digest picks it", async () => {
 			const flags = new MemoryFlagStore();
 			await flags.changeProjectSettings({ findings: { goal: "signed_up" } }, NOW);

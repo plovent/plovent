@@ -91,6 +91,31 @@ function plans(given: BuildOptions): Array<[string, QueryPlan]> {
 				given,
 			),
 		],
+		[
+			"with a filter on the session",
+			aiConversionsQuery(
+				{
+					...QUERY,
+					filters: {
+						type: "session",
+						key: "$entry_pathname",
+						operator: "exact",
+						value: ["/"],
+					},
+				},
+				given,
+			),
+		],
+		[
+			"with a filter on the session's channel",
+			aiConversionsQuery(
+				{
+					...QUERY,
+					filters: { type: "session", key: "$channel_type", operator: "exact", value: ["AI"] },
+				},
+				given,
+			),
+		],
 	];
 }
 
@@ -148,6 +173,23 @@ describe.skipIf(!hasDuckDb())("the AI conversions read, in DuckDB", () => {
 		expect(read.channels.reduce((x, one) => x + one.sessions, 0)).toBe(
 			read.ai.sessions + read.rest.sessions,
 		);
+	});
+
+	it("keeps the sessions a session filter passes, beside the goal", async () => {
+		const read = async (name: string) => {
+			const plan = plans({ project: "test", catalog: LOCAL_CATALOG, dialect: "duckdb" }).find(
+				([n]) => n === name,
+			) as [string, QueryPlan];
+			return readAiConversions((await engine.run(plan[1])).rows, GOAL);
+		};
+		// Every session entered at `/`: as unfiltered.
+		const entered = await read("with a filter on the session");
+		expect(entered.ai).toMatchObject({ sessions: 6, conversions: 5 });
+		expect(entered.rest).toMatchObject({ sessions: 3, conversions: 1 });
+		// The AI channel's alone.
+		const channel = await read("with a filter on the session's channel");
+		expect(channel.ai).toMatchObject({ sessions: 6, conversions: 5 });
+		expect(channel.rest).toMatchObject({ sessions: 0, conversions: 0 });
 	});
 });
 

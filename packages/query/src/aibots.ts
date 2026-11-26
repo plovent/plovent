@@ -521,8 +521,9 @@ export function aiConversionsQuery(input: AiConversionsQuery, given: BuildOption
 		overridesCte(b, since),
 		...(current ? [personsNowCte(b)] : []),
 		...sessions.ctes,
+		// Every column of a session, as `aiReferralsQuery`'s `sai`: a session filter reads any as `s.`.
 		`cai AS (
-    SELECT sid, start_ts, channel_type,
+    SELECT *,
         coalesce(${sourceKeySql(utm, AI_SOURCE_KEYS)}, ${sourceKeySql("ch_r", AI_SOURCE_KEYS)}) AS ai_source
     FROM sessions
     WHERE start_ts >= ${iso(query.window.from)} AND start_ts < ${iso(query.window.to)}
