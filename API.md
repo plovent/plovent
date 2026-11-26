@@ -11745,8 +11745,12 @@ the project's to set, with the user's defaults:
   `update_feature_flag_params` or without, once the experiment was launched,
   paused or its flag off among it, or wherever its rule is serving
   (`agent_narrow_only`): its rollout is `…/rollout`'s, which the policy
-  judges, and its split a person's. A draft's, whose rule serves no one, is
-  its edit's.
+  judges, and its split a person's. So is how it treats cookieless visitors
+  (`cookieless`, §5.46; a router's too, §5.62), since 2026-11-25: `visits`,
+  or a router's `links`, enrols the visitors its `control` holds in the
+  control, everyone not yet asked where the law asks, and `control` takes
+  them out again, either at once and by no rung; sent as it already runs,
+  it is no change. A draft's, whose rule serves no one, is its edit's.
 - **Making:** an agent's new flag starts at nothing or the first rung, judged
   by its widest rule, every rule of it, and by whom it could give a value
   that is on: whoever no rule decides, where its `default_value` is on, and
@@ -16659,8 +16663,9 @@ share) and ended at `/v0/experiments/{id}/…`, every route at once; it ships
 nothing (400: each audience has its own variant) and its variants are not
 cut. **Agents:** a router is a flag write held to the same limits: made at
 the ladder's first rung unless it says, launched and widened a rung at a
-time under the ceiling; a launched router's routes, targets and holdout are
-full access's to change (`agent_narrow_only`), as an experiment's split is.
+time under the ceiling; a launched router's routes, targets, holdout and
+`cookieless` are full access's to change (`agent_narrow_only`), as an
+experiment's split is.
 
 **Its lift.** `GET /v0/routers/{id}/results` asks one metric (the first
 primary unless `metric` names one) as `experiment` questions (§5.18): once

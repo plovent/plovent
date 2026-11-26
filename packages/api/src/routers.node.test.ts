@@ -275,6 +275,42 @@ describe("an agent and a router", () => {
 		expect(changed.status).toBe(403);
 		expect(changed.body.code).toBe("agent_narrow_only");
 	});
+
+	it("never changes how a launched one treats cookieless visitors: `links` routes those its control held", async () => {
+		const p = project({ now: new Date(START).toISOString() });
+		await p.flags.changeProjectSettings({ agent_writes: { approvals: false } }, 0);
+		const issued = await p.call("POST", "/v0/tokens", {
+			label: "an agent",
+			scopes: ["experiment:write", "feature_flag:write", "experiment:read"],
+		});
+		const agent = issued.body.token as string;
+		const made = await p.call("POST", "/v0/routers", BODY, agent);
+		expect(made.body.cookieless).toBe("control");
+		const id = made.body.id as number;
+		// A draft's is its maker's to set, either way.
+		for (const cookieless of ["links", "control"]) {
+			const draft = await p.call("PATCH", `/v0/routers/${id}`, { cookieless }, agent);
+			expect(draft.status, JSON.stringify(draft.body)).toBe(200);
+		}
+		expect((await p.action(id, "launch")).status).toBe(200);
+		const widened = await p.call("PATCH", `/v0/routers/${id}`, { cookieless: "links" }, agent);
+		expect(widened.status).toBe(403);
+		expect(widened.body.code).toBe("agent_narrow_only");
+		expect(String(widened.body.detail)).toContain("cookieless");
+		expect((await p.call("GET", `/v0/routers/${id}`)).body.cookieless).toBe("control");
+		// As it is, with the rest of an edit, is no change of it.
+		const same = await p.call(
+			"PATCH",
+			`/v0/routers/${id}`,
+			{ cookieless: "control", description: "Mine" },
+			agent,
+		);
+		expect(same.status, JSON.stringify(same.body)).toBe(200);
+		// Full access changes it, and the agent then takes it back no more than it gave it.
+		expect((await p.call("PATCH", `/v0/routers/${id}`, { cookieless: "links" })).status).toBe(200);
+		const narrowed = await p.call("PATCH", `/v0/routers/${id}`, { cookieless: "control" }, agent);
+		expect(narrowed.body.code).toBe("agent_narrow_only");
+	});
 });
 
 describe("a route's power", () => {

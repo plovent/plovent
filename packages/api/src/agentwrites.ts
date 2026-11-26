@@ -15,8 +15,10 @@ import {
 	type ActivityNote,
 	type ActivityQuery,
 	type ActivityScope,
+	carriesLinks,
 	changesOf,
 	type CohortFields,
+	cookielessOf,
 	DEFINITION_SCOPES,
 	type ExperimentFields,
 	type ExperimentRead,
@@ -1113,20 +1115,34 @@ export function experimentGuard(w: WritesAsked): ExperimentGuard {
 				fields.routes !== undefined ||
 				fields.targets !== undefined ||
 				fields.route_values !== undefined;
-			if (config || fields.holdout_id !== undefined) {
+			if (config || fields.holdout_id !== undefined || fields.cookieless !== undefined) {
 				const found = await w.store.experiments({ op: "get", id });
 				const rule = found ? ruleOf(found.experiment, found.flag ?? undefined) : undefined;
 				const serving = found?.flag?.active === true && rule !== undefined && !rule.paused;
 				const launched = found !== null && found.experiment.start_date !== null;
+				// How it treats cookieless visitors, as it runs (`cookielessOf`, a router's `links`):
+				// `visits` and `links` enrol those its `control` holds in the control, everyone not yet
+				// asked where the law asks, and `control` takes them out again. Either moves whom it
+				// enrolls at once, by no rung of the ladder.
+				const treats = (cookieless: ExperimentFields["cookieless"]) => {
+					const as = { type: found?.experiment.type, cookieless };
+					return carriesLinks(as) ? "links" : cookielessOf(as);
+				};
+				const treated =
+					fields.cookieless !== undefined &&
+					found !== null &&
+					treats(fields.cookieless) !== treats(found.experiment.cookieless);
 				if (
 					(serving || launched) &&
-					(config || fields.holdout_id !== found?.experiment.holdout_id)
+					(config ||
+						treated ||
+						(fields.holdout_id !== undefined && fields.holdout_id !== found?.experiment.holdout_id))
 				) {
 					held.add({
 						code: "agent_narrow_only",
 						status: 403,
 						detail:
-							"A limited credential widens or narrows an experiment that was launched, or whose rule is serving, through `…/rollout`, which the policy judges, not by an edit: its split, holdout and group type are then full access's to change.",
+							"A limited credential widens or narrows an experiment that was launched, or whose rule is serving, through `…/rollout`, which the policy judges, not by an edit: its split, holdout, group type and how it treats cookieless visitors (`cookieless`) are then full access's to change.",
 					});
 				}
 			}

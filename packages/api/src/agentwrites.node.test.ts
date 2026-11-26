@@ -1028,6 +1028,37 @@ describe("experiments", () => {
 		}
 	});
 
+	it("leaves how a launched experiment treats cookieless visitors to full access: an edit of it moves whom it enrolls", async () => {
+		const p = setup();
+		const agent = await p.token(AGENT_SCOPES, true);
+		const made = await make(p, agent);
+		const at = `/v0/experiments/${made.id}`;
+		expect(made.cookieless).toBe("visits");
+		// A draft's is its maker's to set: its rule serves no one.
+		const draft = await p.call("PATCH", at, { cookieless: "control" }, agent);
+		expect(draft.status, JSON.stringify(draft.body)).toBe(200);
+		expect(draft.body.cookieless).toBe("control");
+		expect((await p.call("POST", `${at}/launch`, {}, agent)).status).toBe(200);
+		// Launched, `visits` would enrol every cookieless visitor its control held, past the ladder.
+		const widened = await p.call("PATCH", at, { cookieless: "visits" }, agent);
+		expect(widened.status).toBe(403);
+		expect(widened.body.code).toBe("agent_narrow_only");
+		expect(String(widened.body.detail)).toContain("cookieless");
+		expect((await p.call("GET", at)).body.cookieless).toBe("control");
+		// As it is, with the rest of an edit, is no change of it; paused, it is still launched.
+		const same = await p.call("PATCH", at, { cookieless: "control", description: "Mine" }, agent);
+		expect(same.status, JSON.stringify(same.body)).toBe(200);
+		expect((await p.call("POST", `${at}/pause`, {}, agent)).status).toBe(200);
+		expect((await p.call("PATCH", at, { cookieless: "visits" }, agent)).body.code).toBe(
+			"agent_narrow_only",
+		);
+		// Full access changes it; taking them out again is an edit of its split too.
+		expect((await p.call("PATCH", at, { cookieless: "visits" })).status).toBe(200);
+		expect((await p.call("PATCH", at, { cookieless: "control" }, agent)).body.code).toBe(
+			"agent_narrow_only",
+		);
+	});
+
 	it("never lets an agent ship below a 100% ceiling, or reset; a person can", async () => {
 		const p = setup();
 		const agent = await p.token(AGENT_SCOPES, true);
