@@ -17,6 +17,8 @@ export interface Deployment {
 	/** For a deployment serving several projects, which one (`X-Plovent-Project`). */
 	project?: string;
 	fetch?: typeof fetch;
+	/** How long a call waits for its answer (`CALL_TIMEOUT_MS` unless said). */
+	timeoutMs?: number;
 }
 
 export class DeploymentError extends Error {
@@ -30,12 +32,30 @@ export class DeploymentError extends Error {
 	}
 }
 
-const TIMEOUT_MS = 60_000;
+/**
+ * How long a call waits for the deployment's answer: each is a small JSON
+ * request a Worker answers in well under a second, so a quarter of a minute
+ * without one is a deployment that cannot be reached from here, not a slow one.
+ */
+export const CALL_TIMEOUT_MS = 15_000;
+/** How long a symbol set's upload may take: its bytes, over whatever line the build has. */
+const PUT_TIMEOUT_MS = 60_000;
 const ATTEMPTS = 3;
+/** How long a deployment that gave no answer is left unasked, so a build's other calls do not each wait for it. */
+const SILENT_MS = 60_000;
+
+/** The deployments that gave no answer, by host: when, and what happened. */
+const silent = new Map<string, { at: number; reason: string }>();
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** A request to the deployment, tried again after a network error or a 5xx. */
+/**
+ * A request to the deployment, tried again after a network error or a 5xx.
+ * One that gets no answer within the timeout is not tried again: a second
+ * wait as long would tell the build nothing new. And a deployment that gave
+ * no answer at all, to any attempt, is not asked again for a minute: a build
+ * makes several calls, each of which would otherwise wait in its turn.
+ */
 export async function call(
 	deployment: Deployment,
 	method: string,
@@ -44,7 +64,14 @@ export async function call(
 ): Promise<{ status: number; json: Record<string, unknown> }> {
 	const doFetch = deployment.fetch ?? fetch;
 	const url = `${deployment.host}${path}`;
-	let lastError: unknown;
+	const quiet = silent.get(deployment.host);
+	if (quiet && Date.now() - quiet.at < SILENT_MS) {
+		throw new DeploymentError(
+			`${method} ${path} failed: ${deployment.host} gave no answer a moment ago (${quiet.reason}), and is not asked again for a minute`,
+		);
+	}
+	const timeout = deployment.timeoutMs ?? CALL_TIMEOUT_MS;
+	let reason = "";
 	for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
 		try {
 			const response = await doFetch(url, {
@@ -55,7 +82,7 @@ export async function call(
 					...(body === undefined ? {} : { "content-type": "application/json" }),
 				},
 				...(body === undefined ? {} : { body: JSON.stringify(body) }),
-				signal: AbortSignal.timeout(TIMEOUT_MS),
+				signal: AbortSignal.timeout(timeout),
 			});
 			const text = await response.text();
 			let json: Record<string, unknown> = {};
@@ -64,21 +91,25 @@ export async function call(
 			} catch {
 				json = {};
 			}
+			silent.delete(deployment.host);
 			if (response.status >= 500 && attempt < ATTEMPTS) {
-				lastError = new DeploymentError(
-					`${method} ${path} answered ${response.status}`,
-					response.status,
-				);
 				await sleep(500 * 2 ** (attempt - 1));
 				continue;
 			}
 			return { status: response.status, json };
 		} catch (error) {
-			lastError = error;
+			if (error instanceof Error && error.name === "TimeoutError") {
+				reason = `no answer from ${deployment.host} within ${
+					timeout % 1000 === 0 ? `${timeout / 1000} s` : `${timeout} ms`
+				}`;
+				break;
+			}
+			reason = error instanceof Error ? error.message : String(error);
 			if (attempt < ATTEMPTS) await sleep(500 * 2 ** (attempt - 1));
 		}
 	}
-	const reason = lastError instanceof Error ? lastError.message : String(lastError);
+	// No answer to the last attempt: the build's next calls would wait as long.
+	silent.set(deployment.host, { at: Date.now(), reason });
 	throw new DeploymentError(`${method} ${path} failed: ${reason}`);
 }
 
@@ -250,7 +281,7 @@ async function put(deployment: Deployment, url: string, data: Uint8Array): Promi
 				method: "PUT",
 				headers: { "content-length": String(data.length) },
 				body: data,
-				signal: AbortSignal.timeout(TIMEOUT_MS),
+				signal: AbortSignal.timeout(PUT_TIMEOUT_MS),
 			});
 			await response.arrayBuffer();
 			if (response.ok) return;

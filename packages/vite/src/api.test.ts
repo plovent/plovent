@@ -111,6 +111,37 @@ describe("calls to a deployment", () => {
 		expect((error as DeploymentError).message).not.toContain(wrong);
 	});
 
+	it("waits no longer than its timeout for a deployment that never answers, once, and asks it nothing more for now", async () => {
+		// A host that takes the connection and says nothing: each request hangs until it is given up.
+		let asked = 0;
+		const hang = ((_input: RequestInfo | URL, init?: RequestInit) =>
+			new Promise<Response>((_resolve, reject) => {
+				asked += 1;
+				const signal = init?.signal;
+				signal?.addEventListener("abort", () => reject(signal.reason as Error), { once: true });
+			})) as typeof fetch;
+		const silent = { host: "https://silent.example", token: "prc_x", fetch: hang, timeoutMs: 40 };
+		const started = Date.now();
+		const error = await resolveRelease(silent, RELEASE).catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(DeploymentError);
+		expect((error as Error).message).toMatch(
+			/^GET \/v0\/error_tracking\/releases\/hash\/[0-9a-f]+ failed: no answer from https:\/\/silent\.example within 40 ms$/u,
+		);
+		// Not tried again: a second wait as long would tell the build nothing new.
+		expect(asked).toBe(1);
+		expect(Date.now() - started).toBeLessThan(2_000);
+		// The build's next calls to it fail at once, saying why, without the token.
+		const next = await uploadSymbolSets(silent, [set("c1", "one()")]).catch(
+			(caught: unknown) => caught,
+		);
+		expect(next).toBeInstanceOf(DeploymentError);
+		expect((next as Error).message).toContain("gave no answer a moment ago");
+		expect((next as Error).message).not.toContain("prc_x");
+		expect(asked).toBe(1);
+		// Another deployment is asked as ever.
+		expect(await resolveRelease(target(), RELEASE)).toMatch(/^[0-9a-f-]{36}$/u);
+	});
+
 	it("gives up on a deployment that is not there, saying where it called", async () => {
 		const error = await resolveRelease(
 			{ host: "http://127.0.0.1:9", token: "prc_x" },
