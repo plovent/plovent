@@ -607,7 +607,7 @@ export function privacyNotice(input: PrivacyInput): PrivacyNotice {
 					: "It is kept in Cloudflare R2 and Durable Objects, where the site placed them."
 			}`,
 			input.destinations.length > 0
-				? `It is also sent on to ${input.destinations.map((name) => `**${name}**`).join(", ")}, as the site has set up.`
+				? `It is also sent on to ${input.destinations.map((name) => `**${plain(name)}**`).join(", ")}, as the site has set up.`
 				: "No one else receives it.",
 		],
 	};
@@ -827,14 +827,39 @@ const escape = (text: string) =>
 	text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /**
+ * A name someone else wrote, a destination's, as the notice's Markdown says
+ * it in plain words: on one line, each character Markdown reads as markup
+ * escaped with a backslash, so it makes no link, emphasis, code, HTML or
+ * heading of its own, here or wherever the Markdown is rendered. Its
+ * brackets, not its parentheses, which mean nothing without them; and the
+ * `:` and `@` of an address and the dot of a `www.`, which GitHub's Markdown
+ * links unasked. The notice is public, and whoever names a destination is
+ * not whoever answers for the notice.
+ */
+const plain = (name: string) =>
+	name
+		.replace(/[\s\uE000\uE001]+/gu, " ")
+		.trim()
+		.replace(/[\\`*_[\]<>:@~|]/g, "\\$&")
+		.replace(/\bwww\./giu, "www\\.");
+
+/**
  * The notice's own Markdown, inline: `code`, **strong** and [links](…) to
- * an http(s) page or a mailto address, the rest escaped.
+ * an http(s) page or a mailto address, the rest escaped. A backslash before
+ * punctuation says the character itself, as Markdown reads it (`plain`):
+ * set aside while the markup is read, so what a name escaped makes none.
  */
 function inline(text: string): string {
+	const kept: string[] = [];
 	return escape(text)
+		.replace(/\\(&(?:amp|lt|gt|quot);|[!-/:-@[-`{-~])/g, (_, said: string) => {
+			kept.push(said);
+			return `\uE000${kept.length - 1}\uE001`;
+		})
 		.replace(/`([^`]+)`/g, "<code>$1</code>")
 		.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-		.replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^)\s]+)\)/g, '<a href="$2">$1</a>');
+		.replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^)\s]+)\)/g, '<a href="$2">$1</a>')
+		.replace(/\uE000(\d+)\uE001/g, (_, at: string) => kept[Number(at)] ?? "");
 }
 
 /** The notice as a page of HTML, standalone, to link to or to take the `<main>` of. */

@@ -13807,7 +13807,12 @@ project actually do:
   configure --jurisdiction --location` writes it from the deployment's
   `JURISDICTION`, which keeps every Durable Object in `eu`, `us` or
   `fedramp`, and its buckets' location hint); the destinations events are
-  sent on to, by name.
+  sent on to, by name. A name is said as its own words, since 2026-11-25:
+  on one line, what Markdown would read as markup in it escaped (its
+  brackets, `*`, `_`, backticks, `<` and `>`, an address's `:`), which the
+  page's HTML reads back as the characters themselves, so a destination
+  named as a link, a heading or a tag puts none in the notice; the
+  notice's `facts.destinations` keeps each as it was named.
 - **Advertising partners** (`advertising`, where the project has a
   conversions destination running, §5.63) [2026-11-23]: each ad platform
   by name (`facts.advertising_partners`), as a recipient; what each is

@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import { type ApiEnv, type ApiOptions, handleApi } from "./api.ts";
 import {
 	NO_PRIVACY_FACTS,
+	noticeHtml,
 	type PrivacyFacts,
 	type PrivacyNotice,
 	privacyNotice,
@@ -519,6 +520,74 @@ describe("the privacy notice", () => {
 		).json()) as PrivacyNotice;
 		expect(json.project).toEqual({ id: "blog", name: "Blog <3" });
 		expect(json.facts.cookie.name).toBe("plovent_phc_blog");
+	});
+});
+
+describe("a destination's name in the notice", () => {
+	const write = (destinations: string[]) =>
+		privacyNotice({
+			project: { id: "shop", name: "Shop", token: "phc_shop" },
+			settings: settingsOf({}),
+			facts: NO_PRIVACY_FACTS,
+			offered: { errors: false, surveys: false },
+			destinations,
+		});
+	const processor = (notice: PrivacyNotice) =>
+		notice.sections.find((one) => one.id === "processor")?.paragraphs.join("\n") ?? "";
+	const html = (notice: PrivacyNotice) =>
+		/<section id="processor">.*?<\/section>/s.exec(noticeHtml(notice))?.[0] ?? "";
+
+	it("is said as its words: a name written as a link, markup or HTML makes none, in Markdown or as a page", () => {
+		// A name is whoever's made the destination: nothing of it is the notice's own markup.
+		const names = [
+			"Slack** [Reset your password](https://evil.example/reset) **",
+			"`code` and *stars* and _lines_",
+			"<a href=https://evil.example>here</a> <https://evil.example>",
+			"see https://evil.example or www.evil.example, mail owner@evil.example",
+			"line one\n\n# A heading of its own\n- and a list",
+		];
+		const notice = write(names);
+		// The facts keep each as it was named: data, not prose.
+		expect(notice.facts.destinations).toEqual(names);
+		const page = html(notice);
+		expect(page).not.toContain("<a ");
+		expect(page).not.toContain("<code>");
+		expect(page.match(/<h\d/g)).toEqual(["<h2"]);
+		expect(page).not.toContain("<li>");
+		// Each said whole, in bold, as its own characters.
+		expect(page).toContain(
+			"<strong>Slack** [Reset your password](https://evil.example/reset) **</strong>",
+		);
+		expect(page).toContain("<strong>`code` and *stars* and _lines_</strong>");
+		expect(page).toContain(
+			"<strong>&lt;a href=https://evil.example&gt;here&lt;/a&gt; &lt;https://evil.example&gt;</strong>",
+		);
+		expect(page).toContain("<strong>line one # A heading of its own - and a list</strong>");
+		// Its Markdown escapes what Markdown would read: no link, no autolink, no line of its own.
+		const said = processor(notice);
+		expect(said).not.toMatch(/(?<!\\)\[[^\]]*\]\(/);
+		expect(said).not.toMatch(/(?<!\\)<|https:\/\/|www\.|[^\\]@/);
+		expect(said.split("\n")).toHaveLength(2);
+		expect(said).toContain(
+			"**Slack\\*\\* \\[Reset your password\\](https\\://evil.example/reset) \\*\\***",
+		);
+	});
+
+	it("is unchanged where it holds none: a name with parentheses, a dash or an ampersand reads as it did", () => {
+		const notice = write(["Google Ads conversions (Data Manager API)", "Ops & alerts - #general"]);
+		expect(processor(notice)).toContain(
+			"**Google Ads conversions (Data Manager API)**, **Ops & alerts - #general**",
+		);
+		const page = html(notice);
+		expect(page).toContain("<strong>Google Ads conversions (Data Manager API)</strong>");
+		expect(page).toContain("<strong>Ops &amp; alerts - #general</strong>");
+	});
+
+	it("leaves the notice's own markup as it was: its code, its strong words and its links", () => {
+		const page = noticeHtml(write([]));
+		expect(page).toContain("<code>");
+		expect(page).toContain("<strong>");
+		expect(page).not.toContain("\\");
 	});
 });
 
