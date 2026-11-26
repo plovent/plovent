@@ -343,7 +343,9 @@ const duckdb = versionOf("duckdb", ["--version"], /v?(\d+\.\d+)\.\d+/);
 if (duckdb !== DUCKDB)
 	problem(`DuckDB is ${duckdb ?? "missing"}; the answer tests are checked with ${DUCKDB}`);
 // Every Worker config, the tests' and the examples a deployment's are written
-// from among them, on one date; and none past what the oldest workerd a test
+// from among them, on one date (a deployment's own two are written by `pnpm
+// configure` and not in the repository: checked where they are, as the
+// examples they come from always are); and none past what the oldest workerd a test
 // or build runs supports, or they run an older runtime than production does: a
 // runtime falls back to its own date, quietly.
 const workers = [
@@ -355,7 +357,7 @@ const workers = [
 	...readdirSync(join(ROOT, "packages"))
 		.map((name) => `packages/${name}/wrangler.jsonc`)
 		.filter((file) => existsSync(join(ROOT, file))),
-];
+].filter((file) => existsSync(join(ROOT, file)));
 const dates = workers.map((file) => ({
 	file,
 	date: /"compatibility_date":\s*"([\d-]+)"/.exec(read(file))?.[1] ?? "",

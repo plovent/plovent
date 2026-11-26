@@ -18,7 +18,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -80,6 +80,11 @@ function main(argv: string[]): number {
 		console.log(`daily image: ${CONFIG} names ${image}`);
 		return 0;
 	}
+	// Written by `pnpm configure`, not in the repository: a fresh clone deploys nothing.
+	if (!existsSync(`${ROOT}${CONFIG}`)) {
+		console.log(`daily image: no ${CONFIG} here (pnpm configure writes it); nothing to check`);
+		return 0;
+	}
 	const pushed = pushedImageOf(readFileSync(`${ROOT}${CONFIG}`, "utf8"));
 	if (!pushed) {
 		console.log(`daily image: ${CONFIG} builds it from the Dockerfile on deploy; nothing to check`);
@@ -88,9 +93,13 @@ function main(argv: string[]): number {
 	try {
 		git("cat-file", "-e", `${pushed.commit}^{commit}`);
 	} catch {
-		console.error(
-			`daily image: ${pushed.image} names commit ${pushed.commit}, which this repository does not have; rebuild it with sh scripts/push-daily-image.sh`,
-		);
+		const message = `daily image: ${pushed.image} names commit ${pushed.commit}, which this repository does not have; rebuild it with sh scripts/push-daily-image.sh`;
+		// Unknowable, so a deploy is refused; verify only says so, as for a stale one.
+		if (argv.includes("--warn")) {
+			console.warn(message);
+			return 0;
+		}
+		console.error(message);
 		return 1;
 	}
 	// The commit against the working tree: committed and uncommitted changes alike.
