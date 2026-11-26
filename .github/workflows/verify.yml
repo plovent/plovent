@@ -54,6 +54,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - run: pnpm exec playwright install --with-deps chromium
+      # Playwright is the site's and the API's dependency, not the root's.
+      - run: pnpm --filter @plovent/site exec playwright install --with-deps chromium
 
       - run: pnpm verify
