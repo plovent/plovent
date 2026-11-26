@@ -21,10 +21,13 @@
  *   against the control's, and Googlebot's against the control's.
  *
  * The site is fetched by the deployment, so only the project's own pages:
- * `https://` on the default port, a host among those the project's page
- * views were on these 30 days (each at least 1% of them, the top 20), never
- * an address, `localhost` or a private network's name, and each redirect's
- * target held to the same before it is followed. Five redirects at most, 5
+ * `https://` on the default port, a host the project names as its own
+ * (`ownHosts`: its `site_hosts` setting, else the hosts the deployment's
+ * configuration says its site is served on), never an address, `localhost`
+ * or a private network's name, and each redirect's target held to the same
+ * before it is followed. Never a host read from its events: whoever holds
+ * the project's public token sends a page view naming any host, so those
+ * (`hostsOf`) are only what a refusal suggests the setting may be. Five redirects at most, 5
  * seconds and 1 MiB a page, 60 requests a check. What a page holds is read
  * by parse5 as data, its scripts never run: the Worker's bootstrap is read
  * as JSON.
@@ -43,7 +46,7 @@ import {
 import { type DefaultTreeAdapterMap, parse } from "parse5";
 import * as v from "valibot";
 import type { Fetcher } from "./crawlers.ts";
-import { invalid, json, notFound } from "./errors.ts";
+import { ApiError, invalid, json, notFound } from "./errors.ts";
 import { problemOf } from "./issues.ts";
 import { readQuestion, type WholeQuestion } from "./question.ts";
 import { SeoCheckRequest } from "./seoschema.ts";
@@ -133,9 +136,41 @@ export function refusalOf(url: URL, hosts: ReadonlySet<string>): string | null {
 		return "a private network's name is never fetched";
 	}
 	if (!hosts.has(name)) {
-		return `${name} is not one of the project's hosts (${[...hosts].join(", ") || "none seen these 30 days"})`;
+		return `${name} is not one of the project's hosts (${[...hosts].join(", ") || "it names none: set `site_hosts` in the project's settings"})`;
 	}
 	return null;
+}
+
+/** A host as a list of them names it: lower case, no trailing dot. */
+const hostNamed = (host: string) => host.trim().toLowerCase().replace(/\.$/u, "");
+
+/**
+ * The project's own hosts, the main one first: its `site_hosts` setting
+ * where it names any, else the hosts the deployment's configuration says its
+ * site is served on (`cloudflare_hosts` in `PROJECTS`, or `CLOUDFLARE_HOSTS`,
+ * comma-separated), else none. What the deployment fetches a page of, makes
+ * a preview link on unasked, and offers the props editor: both lists are
+ * set by whoever runs the project, where its events are anyone's to send.
+ */
+export function ownHosts(named: readonly string[], served: string | undefined): Set<string> {
+	const listed = named.length > 0 ? named : (served ?? "").split(",");
+	return new Set(listed.map(hostNamed).filter((host) => host !== ""));
+}
+
+/**
+ * The refusal where a page of the site would be fetched, or linked, and the
+ * project names no host of its own: what to set, and the hosts its page
+ * views were on (`hostsOf`) as what it may be, for a person to check.
+ */
+export function noSiteHosts(suggested: ReadonlySet<string>, what: string): ApiError {
+	const seen = [...suggested];
+	return new ApiError(409, {
+		type: "invalid_request",
+		code: "no_site_host",
+		detail: `The project names no host of its own, so ${what}: set \`site_hosts\` in its settings (\`PATCH /v0/project/settings\`, with full access) to the hosts its site is served on, the main one first.${seen.length > 0 ? ` Its page views these 30 days were on ${seen.join(", ")}: set those of them that are its site's.` : ""}`,
+		attr: "site_hosts",
+		extra: { setting: "site_hosts", suggested_hosts: seen },
+	});
 }
 
 // ---------------------------------------------------------------------------
@@ -849,7 +884,12 @@ type Ask = (question: WholeQuestion) => Promise<unknown>;
 
 const windowFrom = (now: number) => ({ from: new Date(now - DAYS_READ * DAY_MS).toISOString() });
 
-/** The hosts the project's page views were on these 30 days: each with 1% of them at least, 20 at most. */
+/**
+ * The hosts the project's page views were on these 30 days, the busiest
+ * first: each with 1% of them at least, 20 at most. A suggestion of what
+ * its `site_hosts` may be, and nothing the deployment acts on: a page view
+ * is sent with the project's public token, so anyone names any host in one.
+ */
 export async function hostsOf(ask: Ask, now: number): Promise<Set<string>> {
 	const answer = await ask(
 		readQuestion({
@@ -864,7 +904,7 @@ export async function hostsOf(ask: Ask, now: number): Promise<Set<string>> {
 	const all = rowsOf(answer).reduce((sum, row) => sum + (row.total ?? 0), 0);
 	const hosts = new Set<string>();
 	for (const [host, total] of totalsBy(answer)) {
-		if (all > 0 && total / all >= HOST_MIN_SHARE) hosts.add(host.toLowerCase().replace(/\.$/u, ""));
+		if (all > 0 && total / all >= HOST_MIN_SHARE) hosts.add(hostNamed(host));
 	}
 	return hosts;
 }
@@ -912,6 +952,8 @@ export interface SeoAsked {
 	now: number;
 	/** A question asked as `/v0/query` asks it. */
 	ask: Ask;
+	/** The project's own hosts (`ownHosts`): the only ones a page is fetched of. */
+	hosts: () => Promise<Set<string>>;
 	/** How the site is fetched. */
 	fetch: Fetcher;
 	/** The deployment's key preview links are signed under; without it, no variant's page is fetched. */
@@ -1128,13 +1170,17 @@ async function checkPages(
 	}
 }
 
+/** Whether an experiment's pages are never fetched: another service's flag, or a change made in the browser. */
+const pagesUnread = (experiment: StoredExperiment): boolean =>
+	experiment.external || experiment.type === "web";
+
 /** The check of one experiment. */
 async function checkOne(
 	asked: SeoAsked,
 	read: ExperimentRead,
 	maxPages: number,
 	urls: readonly string[] | undefined,
-	hosts: Set<string> | null,
+	hosts: Set<string>,
 	budget: FetchBudget,
 ): Promise<Checked> {
 	const { experiment } = read;
@@ -1151,7 +1197,7 @@ async function checkOne(
 			fix,
 		});
 	await checkDuration(say, asked.store, read, asked.now);
-	if (experiment.external || experiment.type === "web") {
+	if (pagesUnread(experiment)) {
 		say(
 			"info",
 			"pages_not_checked",
@@ -1160,16 +1206,6 @@ async function checkOne(
 				? "Its flag is another service's, which a preview link cannot show: its pages were not fetched."
 				: "A web experiment changes the page in the browser, which a fetch does not see: its pages were not fetched.",
 			"Check its variants by hand, with Search Console's URL Inspection.",
-		);
-		return { findings, pages: [] };
-	}
-	if (hosts === null) {
-		say(
-			"info",
-			"hosts_unknown",
-			{},
-			"The project's hosts could not be read from its page views, so no page was fetched.",
-			"Ask again with a credential holding `query:read`, once page views are recorded.",
 		);
 		return { findings, pages: [] };
 	}
@@ -1250,11 +1286,14 @@ export async function checkExperimentSeo(asked: SeoAsked): Promise<Response> {
 			.sort((a, b) => (a.experiment.start_date ?? 0) - (b.experiment.start_date ?? 0))
 			.slice(0, SEO_MAX_EXPERIMENTS);
 	}
-	let hosts: Set<string> | null = null;
-	try {
-		hosts = await hostsOf(asked.ask, asked.now);
-	} catch {
-		hosts = null;
+	const hosts = await asked.hosts();
+	// A page would be fetched, and the project names no host to fetch one of: said, with what to
+	// set, where it would else answer that nothing was found on pages it never read.
+	if (hosts.size === 0 && reads.some(({ experiment }) => !pagesUnread(experiment))) {
+		throw noSiteHosts(
+			await hostsOf(asked.ask, asked.now).catch(() => new Set<string>()),
+			"no page of its experiments is fetched",
+		);
 	}
 	const budget: FetchBudget = { used: 0, max: SEO_MAX_FETCHES };
 	const experiments: Json[] = [];

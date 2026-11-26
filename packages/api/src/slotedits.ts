@@ -279,7 +279,7 @@ export interface DraftsAsked {
 	now: number;
 	project: string;
 	page?: ((id: number, project: string) => string) | undefined;
-	/** The project's own hosts, where its page views were: the sites the editor opens. */
+	/** The project's own hosts (its `site_hosts`): the sites the editor opens. */
 	hosts?: (() => Promise<Set<string>>) | undefined;
 }
 
@@ -331,7 +331,7 @@ export async function slotForm(
 
 /**
  * `GET /v0/slots/drafts`: each slot's experiment not ended, the catalogue's
- * routes, and the project's hosts, busiest first, that the editor opens.
+ * routes, and the project's own hosts, the main one first, that the editor opens.
  */
 export async function listDrafts(a: DraftsAsked): Promise<Response> {
 	const hosts = a.hosts ? [...(await a.hosts().catch(() => new Set<string>()))] : [];

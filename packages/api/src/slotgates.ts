@@ -449,10 +449,10 @@ export interface InlineAsked {
 	store: FlagStore;
 	slot: SlotEntry;
 	props: Json;
-	/** The page sent, else null for the slot's first route on the project's busiest host. */
+	/** The page sent, else null for the slot's first route on the project's main host (`site_hosts`). */
 	page: string | null;
 	settings: SlotCheckSettings;
-	/** The project's own hosts, as the SEO check reads them: where its page views were. */
+	/** The project's own hosts, as the SEO check reads them (`ownHosts`): its `site_hosts`, never its events'. */
 	hosts: () => Promise<Set<string>>;
 	previewKey?: (() => Promise<Uint8Array>) | undefined;
 	gates: SlotGateOptions;
@@ -617,7 +617,7 @@ export function pageRefusal(page: string, slot: SlotEntry): string | null {
 	return `Not a page of the slot \`${slot.key}\`: its path is none of the routes the deployed catalogue renders it on (${slot.routes.map((route) => `\`${route}\``).join(", ")}).`;
 }
 
-/** The page a variant is rendered on: the one sent, else its slot's first plain route on the project's busiest host. */
+/** The page a variant is rendered on: the one sent, else its slot's first plain route on the project's main host (`site_hosts`). */
 export function pageFor(
 	sent: string | null,
 	slot: SlotEntry,
@@ -986,6 +986,9 @@ async function renderRefusal(
 		return "this deployment signs no preview links (its `COOKIELESS` Durable Object is not bound)";
 	}
 	const page = pageFor(asked.page, asked.slot, hosts);
+	if (hosts.size === 0) {
+		return "the project names no host of its own to render on: set `site_hosts` in its settings (`PATCH /v0/project/settings`) to the hosts its site is served on";
+	}
 	if (!page) {
 		return "there is no page to render on: send `page`, one of the site's `https://` pages showing the slot";
 	}

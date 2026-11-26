@@ -4485,7 +4485,7 @@ is served on (its `cloudflare_hosts`); a project that names none fetches
 nothing, and resolves stacks from uploaded source maps alone (§5.22;
 before 2026-11-12, empty meant the site of the page each exception came
 from). An agent may set it;
-`source_map_hosts: ["https://cdn.example.com"]` is refused, a host not a URL. And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, whether every experiment is watched for its whole run, how each guardrail is judged — an experiment's primary metric's margin, web vitals, its split — what an A/B test's breach does, and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And `slot_checks`, Plovent's own: a proposed slot variant's gates (§5.52), `render`, on until set, whether its page is rendered with Browser Run; `renders_per_day`, 0 to 1,000, 50 until set, proposals rendered in any 24 hours; and `vision`, off until set, whether a vision model looks at its screenshots where the deployment has one. Its settings each replace their own when sent; a limited credential may not change them. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked; `consent_strict_countries`, Plovent's own, null until set: where counting without cookies before a yes is itself contested, null for Germany, `[]` for nowhere, or a list of country codes, upper case, which replaces it; and `consent_strict_counting`, Plovent's own, `pages` until set: how a visitor there is counted before a yes, each event on its own with no visitor or session (`pages`), or not at all (`none`); and `consent_visit_countries`, Plovent's own, null until set: where an experiment that keeps visits (`cookieless: "visits"`) keeps a cookieless visitor's variant for the visit in a session cookie, null for the United Kingdom, France, the Netherlands and Switzerland, `[]` for nowhere, or a list of country codes, upper case, which replaces it; never a strict country; and `consent_hash_countries` and `consent_cookie_countries`, Plovent's own, null until set: where a visitor not yet asked is counted before a yes, where they are asked, by the daily hash with the address cut (null for France and Switzerland) and by the count cookie's random id (null for the United Kingdom, Italy, Spain and the Netherlands), `[]` for nowhere, or a list of country codes, upper case, which replaces it; a strict country is counted as it says, and anywhere else the law asks, page by page (§5.46). And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
+`source_map_hosts: ["https://cdn.example.com"]` is refused, a host not a URL. And `site_hosts`, Plovent's own, since 2026-11-25, empty until set: the hosts the project's site is served on, the main one first, each a name such as `www.example.com` (no scheme, port, path or `*`), at most 20, each kept once in lower case. They are the project's **own hosts**: the only ones the deployment itself fetches a page of (an experiment's check for search engines, §5.39; the agent readiness check, §5.49; an ad group's landing page, §5.66; a slot variant's render, §5.52), makes a preview link on where a request names a page (§5.45) or names no origin (§5.68), and offers the props editor (§5.67). Empty, they are the hosts the deployment's own configuration says the site is served on, the project's `cloudflare_hosts` (`CLOUDFLARE_HOSTS` where the deployment lists no projects), where it names any; where neither names one, nothing of the site is fetched or linked, and each of those says so, naming this setting (409 `no_site_host`, `extra.suggested_hosts` the hosts the project's page views of the last 30 days were on, for a person to check). Never read from the project's events, as they were before: a page view is sent with the project's public token, so anyone could name a host in enough of them to have the deployment fetch it. Full access sets it (403 `agent_no_limits` for a limited credential). And `agent_writes`, Plovent's own: the agent policy, what a limited credential (§3.2) may change of flags and experiments, and of whom flags reach through web experiments, surveys, early access features and cohorts, and how fast, and whether what it may not is asked of someone with full access, and for how long (§5.45). Its limits each replace their own when sent; a limited credential may not change them. And `guardrails`, Plovent's own: whose widenings of flags and experiments are watched, limited credentials' or those with full access, whether every experiment is watched for its whole run, how each guardrail is judged — an experiment's primary metric's margin, web vitals, its split — what an A/B test's breach does, and how often it is checked (§5.45). Its settings each replace their own when sent; a limited credential may not change them. And `agent_calls`, Plovent's own: `full_access`, off until set, whether REST requests by tokens with full access are recorded as agents' calls too, never `ADMIN_TOKEN`'s; and `failures_to_tell`, 1 to 100, 1 until set, how many failures of one tool in 30 minutes tell it failing (§5.48). Its settings each replace their own when sent; a limited credential may not change them, as what is heard of agents is the owners' to choose. And `slot_checks`, Plovent's own: a proposed slot variant's gates (§5.52), `render`, on until set, whether its page is rendered with Browser Run; `renders_per_day`, 0 to 1,000, 50 until set, proposals rendered in any 24 hours; and `vision`, off until set, whether a vision model looks at its screenshots where the deployment has one. Its settings each replace their own when sent; a limited credential may not change them. And consent's (§5.46): `cookieless_server_hash_mode`, PostHog's setting and values, `2` until set where PostHog's is `0`: how events sent cookieless are counted, stateful (`2`), stateless (`1`) or not at all (`0`); `consent_required`, Plovent's own, null until set: where remote config's `consent` asks, null for the EU, the EEA, the UK and Switzerland, `true` for everywhere, `false` for nowhere, or a list of country codes, upper case; `consent_required_unknown_country`, Plovent's own, true until set: whether a visitor whose country is unknown is asked; `consent_strict_countries`, Plovent's own, null until set: where counting without cookies before a yes is itself contested, null for Germany, `[]` for nowhere, or a list of country codes, upper case, which replaces it; and `consent_strict_counting`, Plovent's own, `pages` until set: how a visitor there is counted before a yes, each event on its own with no visitor or session (`pages`), or not at all (`none`); and `consent_visit_countries`, Plovent's own, null until set: where an experiment that keeps visits (`cookieless: "visits"`) keeps a cookieless visitor's variant for the visit in a session cookie, null for the United Kingdom, France, the Netherlands and Switzerland, `[]` for nowhere, or a list of country codes, upper case, which replaces it; never a strict country; and `consent_hash_countries` and `consent_cookie_countries`, Plovent's own, null until set: where a visitor not yet asked is counted before a yes, where they are asked, by the daily hash with the address cut (null for France and Switzerland) and by the count cookie's random id (null for the United Kingdom, Italy, Spain and the Netherlands), `[]` for nowhere, or a list of country codes, upper case, which replaces it; a strict country is counted as it says, and anywhere else the law asks, page by page (§5.46). And the privacy notice's (§5.46): `privacy_controller`, who runs the site, a name of plain text up to 200 characters, and `privacy_contact`, how to reach them about their data, an email address or an http(s) URL with no spaces or parentheses, up to 300; each Plovent's own, null until set for the deployment's (`PRIVACY_CONTROLLER`, `PRIVACY_CONTACT`, or the project's in `PROJECTS`), and trimmed.
 
 ```json
 {
@@ -10422,16 +10422,22 @@ and `fix`, a line; `ok` where none is an `error`.
   `@plovent/worker`, so a variant decided in the browser is not seen),
   `preview_not_shown`, `preview_unavailable` (no deployment key; Googlebot
   alone fetched), `pages_not_checked` (another service's flag, or a web
-  experiment), `no_pages`, `hosts_unknown`, `page_truncated`,
+  experiment), `no_pages`, `page_truncated`,
   `page_not_html`, `budget_spent`; `page_unreachable`, `page_refused` and
   `redirect_refused` are warnings.
 - **Only the project's own pages are fetched**, by the deployment:
-  `https://` on the default port; a host among those the project's page
-  views of the last 30 days were on, each with at least 1% of them, the
-  top 20; never an address, `localhost`, a name with no domain or a
+  `https://` on the default port; a host the project names as its own,
+  its `site_hosts` setting, else the hosts the deployment's configuration
+  says its site is served on (§5.16), and never, since 2026-11-25, one its
+  page views name, which anyone holding its public token sends; never an
+  address, `localhost`, a name with no domain or a
   private network's (`.internal`, `.local`, `.lan`, …), and a redirect's
   target held to the same before it is followed. A `url` that is not is
-  refused, 400. Five redirects, 5 seconds and 1 MiB a page, four requests
+  refused, 400. Where a page would be fetched and the project names no
+  host at all, the check is refused, 409 `no_site_host`, saying to set
+  `site_hosts` and which hosts its page views suggest
+  (`extra.suggested_hosts`); until 2026-11-25 it answered `hosts_unknown`
+  beside whatever else it found. Five redirects, 5 seconds and 1 MiB a page, four requests
   at once and 60 a check. A page is read by parse5 as data: its scripts
   never run, and the Worker's bootstrap is read as JSON.
 
@@ -12130,7 +12136,7 @@ unless a person approves it.
   `x-plovent-evidence` header, percent-encoded JSON: `cites` (20 at most),
   `checks` (30), `screenshots` (16) and `page`, the site's page for the
   preview links (`https://`, or `http://` on this machine), used only
-  where it is on one of the project's own hosts (where its page views were,
+  where it is on one of the project's own hosts (its `site_hosts`, §5.16:
   §5.39's rule); each read for
   what it may be and the rest left out. 48 KiB is kept at most, the diff
   cut first.
@@ -14500,9 +14506,10 @@ Cloudflare's own scanner runs (isitagentready.com, or the URL Scanner API's
 Cloudflare's is: of 137K domains, Ahrefs found 97% of the valid ones never
 requested (ahrefs.com/blog/llmstxt-study), so it is no answer-engine
 optimization. Takes `url`, a page on one of the project's hosts, else its
-busiest host's home page. Fetched by the deployment as an experiment's SEO
+main host's home page. Fetched by the deployment as an experiment's SEO
 check fetches (§5.39): `https://` on the default port, the project's own
-hosts alone (its page views' these 30 days), each redirect held to the
+hosts alone (its `site_hosts`, §5.16; 409 `no_site_host` where it names
+none), each redirect held to the
 same, never an address or a private network's name, a sitemap robots.txt
 names elsewhere not followed, 5 seconds and 1 MiB a response, ten requests
 a check. Answers `{ok, url, checked_at, score: {passed, scored}, source,
@@ -14796,7 +14803,8 @@ it, so no caller waits on a browser (below):
    the variant's, each through a preview link (§5.46) in the
    `plovent_preview` cookie, which the site's Worker shows with no
    exposure. The page is `page`, else the slot's first route with no
-   wildcard or parameter on the project's busiest host; a `page` whose
+   wildcard or parameter on the project's main host (the first of its
+   `site_hosts`, §5.16); a `page` whose
    path is none of the slot's routes in the deployed catalogue (any page,
    for a slot it routes nowhere) is refused, 400 at `page`, nothing
    written. A new variant
@@ -14804,7 +14812,8 @@ it, so no caller waits on a browser (below):
    every 2.5 s for 35 s at most, until its Worker says `preview shown`. It
    warns, and the gates after it do not run, where the deployment has no
    `BROWSER` binding or signs no preview links, there is no page, the page
-   is not on one of the project's own hosts (the SEO check's rule, §5.39),
+   is not on one of the project's own hosts (the SEO check's rule, §5.39;
+   where it names none, the warning says to set `site_hosts`),
    the site answers with no `Server-Timing: plovent…` (no Plovent Worker
    shows previews on it) or never shows the preview, the page is
    prerendered and its build has no fragment of the variant (its Worker
@@ -17388,7 +17397,7 @@ of the agent. Beside them, the slot's experiment not ended with its variants'
 props and checks (`status`, `current`, `by`, `at`) and the change requests
 waiting on it, `requests_open`, and `editor` (whether sessions open).
 `GET /v0/slots/drafts` lists each slot's, the catalogue's routes and the
-project's own hosts (where its page views were these 30 days), which the app
+project's own hosts (its `site_hosts`, §5.16; none where it names none), which the app
 opens pages on. The server checks what is sent against the schema itself; the
 form only says what it can see first.
 
@@ -17558,7 +17567,7 @@ props editor draws them (§5.67). `GET /v0/pages/{id}` (`version` to read
 another), `GET /v0/pages/{id}/versions`.
 
 **Previews.** `POST /v0/pages/{id}/preview` (`version`, `origin`: the
-project's busiest host unless sent, `https://` or this machine; `expires_in`,
+project's main host, the first of its `site_hosts` (§5.16), unless sent, 409 `no_site_host` where neither names one, `https://` or this machine; `expires_in`,
 3,600 seconds unless sent, at most seven days) answers the site's landing
 route with `__plovent_page=<token>`: `pg1.`, signed as a slot's preview
 link is (§5.46) under the project's preview key, its prefix inside what is

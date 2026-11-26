@@ -14,7 +14,7 @@ export const AgentReadinessRequest = v.strictObject({
 	url: v.optional(
 		describe(
 			v.pipe(v.string(), v.minLength(1), v.maxLength(2048)),
-			"The page to check, a whole `https://` URL on one of the project's own hosts: else its busiest host's home page. The site's `robots.txt`, sitemap and `llms.txt` are read at its origin",
+			"The page to check, a whole `https://` URL on one of the project's own hosts (its `site_hosts`, §5.16): else its main host's home page. The site's `robots.txt`, sitemap and `llms.txt` are read at its origin",
 		),
 	),
 	llms_txt: v.optional(

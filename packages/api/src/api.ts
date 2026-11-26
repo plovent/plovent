@@ -1497,8 +1497,7 @@ type HandlerOf<O extends Operations> = O["needs"] extends readonly Scope[]
  * change request is asked. `request` an unread copy, for an escalation.
  */
 function pagesAsked(a: Asked, request: Request = a.request): pagesApi.PagesAsked {
-	const hosts = () =>
-		seoCheck.hostsOf(async (question) => ask(question, await prepared(a, question)), a.now());
+	const hosts = () => siteHosts(a);
 	return {
 		store: flagsOf(a),
 		project: projectOf(a.env),
@@ -1580,8 +1579,7 @@ async function proposeSlot(a: Asked, body: unknown): Promise<Response> {
 			lint: slotAssets.imageLints(brand.lintWithBrand, a.options.slotAssets, projectOf(a.env)),
 			...a.options.slotGates,
 		},
-		hosts: () =>
-			seoCheck.hostsOf(async (question) => ask(question, await prepared(a, question)), a.now()),
+		hosts: () => siteHosts(a),
 		previewKey: a.options.previewKey,
 		// The gates that render run apart from the request, as a job (§5.52).
 		renders: a.options.slotRenders,
@@ -1966,8 +1964,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			now: a.now(),
 			project: projectOf(a.env),
 			page: a.options.approvalPage,
-			hosts: () =>
-				seoCheck.hostsOf(async (question) => ask(question, await prepared(a, question)), a.now()),
+			hosts: () => siteHosts(a),
 		}),
 	saveSlotDraft: async (a) =>
 		slotEdits.saveDraft({
@@ -1993,8 +1990,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 				...(a.options.approvalPage ? { page: a.options.approvalPage } : {}),
 				...(a.options.internalEvents ? { notify: notifyOf(a) } : {}),
 				previewKey: a.options.previewKey,
-				hosts: () =>
-					seoCheck.hostsOf(async (question) => ask(question, await prepared(a, question)), a.now()),
+				hosts: () => siteHosts(a),
 			},
 		}),
 	putSlotDraftAsset: async (a) => {
@@ -2290,8 +2286,7 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 			await adRoutingApi.adMatchReport(await readBodyOrNothing(a.request), metered(a), {
 				tables: () => adsApi.adSqlTables(a.options.ads, projectOf(a.env)),
 				flags: flagsOf(a),
-				hosts: () =>
-					seoCheck.hostsOf(async (question) => ask(question, await prepared(a, question)), a.now()),
+				hosts: () => siteHosts(a),
 				fetch: a.options.seoFetch ?? ((url, init) => fetch(url, init)),
 			}),
 		),
@@ -3472,13 +3467,14 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 		scope: () => "query:read",
 		handle: (a, body) => seoCheck.checkExperimentSeo(seoAsked(a, body, a.id)),
 	}),
-	// A site's readiness for agents (G3): `agentreadiness.ts`, its hosts read from events.
+	// A site's readiness for agents (G3): `agentreadiness.ts`, on the project's own hosts.
 	agentReadiness: async (a) =>
 		json(
 			await checkAgentReadiness({
 				body: await readBodyOrNothing(a.request),
 				now: a.now(),
 				ask: async (question) => ask(question, await prepared(a, question)),
+				hosts: () => siteHosts(a),
 				fetch: a.options.seoFetch ?? ((url, init) => fetch(url, init)),
 			}),
 		),
@@ -3953,6 +3949,17 @@ const HANDLERS: { [O in Operations as O["id"]]: HandlerOf<O> } = {
 				extra: { template: a.caller.template ?? "custom", limited: true },
 			});
 		}
+		// The site's own hosts are full access's to name: what the deployment fetches and links
+		// on, so a limited credential adding one would have it fetch, and link, where it likes.
+		if (parsed.output.site_hosts !== undefined && isLimited(a.caller)) {
+			throw new ApiError(403, {
+				type: "permission_denied",
+				code: "agent_no_limits",
+				detail: `The site's own hosts are set with full access: this credential, on the \`${a.caller.template ?? "custom"}\` template, is limited, and may not change \`site_hosts\`.`,
+				attr: "site_hosts",
+				extra: { template: a.caller.template ?? "custom", limited: true },
+			});
+		}
 		// Revenue analytics' two fields each replace their own, as PostHog's merge has them.
 		const revenue = parsed.output.revenue_analytics
 			? withRevenueKept(parsed.output, await flagsOf(a).projectSettings())
@@ -4370,11 +4377,7 @@ async function answer(operation: Operation, asked: Asked, seen?: RouteSeen): Pro
 				// Preview links of its flag's variants, where the agent names the site's page (§5.46),
 				// one of the project's own hosts'.
 				previewKey: asked.options.previewKey,
-				hosts: () =>
-					seoCheck.hostsOf(
-						async (question) => ask(question, await prepared(asked, question)),
-						asked.now(),
-					),
+				hosts: () => siteHosts(asked),
 				// A launch of variants an agent generated: a slot's, with its gates' checks (§5.52).
 				generated: error.blockers.some((one) => one.code === "agent_generated_review"),
 				...(asked.options.library
@@ -7093,9 +7096,22 @@ function seoAsked(a: Asked, body: unknown, id: string | undefined): seoCheck.Seo
 		project: projectOf(a.env),
 		now: a.now(),
 		ask: async (question) => ask(question, await prepared(a, question)),
+		hosts: () => siteHosts(a),
 		fetch: a.options.seoFetch ?? ((url, init) => fetch(url, init)),
 		deploymentKey: a.options.previewKey,
 	};
+}
+
+/**
+ * The project's own hosts, the main one first (`seoCheck.ownHosts`): its
+ * `site_hosts` setting, else the hosts the deployment's configuration says
+ * its site is served on (`CLOUDFLARE_HOSTS`, the project's `cloudflare_hosts`).
+ * What the deployment fetches a page of, links a preview on and offers the
+ * editor; never the hosts its events name, which anyone sends.
+ */
+async function siteHosts(a: Asked): Promise<Set<string>> {
+	const settings = settingsOf(await flagsOf(a).projectSettings());
+	return seoCheck.ownHosts(settings.site_hosts, a.env.CLOUDFLARE_HOSTS);
 }
 
 /**

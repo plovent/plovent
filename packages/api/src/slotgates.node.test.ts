@@ -339,6 +339,8 @@ async function setup(
 	} = {},
 ) {
 	const flags = new MemoryFlagStore();
+	// The project's own host, named: the only one a variant is rendered on.
+	void flags.changeProjectSettings({ site_hosts: [HOST] }, 0);
 	const now = Date.parse(NOW);
 	const { engine, done } = madeEngine(events(now));
 	cleanups.push(done);
@@ -1008,6 +1010,23 @@ describe.skipIf(!hasDuckDb())("a proposal without a browser", () => {
 			agent,
 		);
 		expect(refused.status).toBe(403);
+	});
+
+	it("renders on no host the project does not name, whatever its page views were on, and says which setting to set", async () => {
+		const p = await setup({
+			gates: () => ({ browser: { open: async () => Promise.reject(new Error("no")) } }),
+		});
+		// The fixture's page views are on its host; the project names none of its own.
+		expect((await p.call("PATCH", "/v0/project/settings", { site_hosts: [] })).status).toBe(200);
+		const unnamed = await p.propose({ props: { headline: "Ship today" } });
+		expect(unnamed.status, JSON.stringify(unnamed.body)).toBe(201);
+		expect(checkOf(unnamed.body, "render")?.detail).toMatch(
+			/names no host of its own.*`site_hosts`/,
+		);
+		// Nor one named by its page views alone, where it names another.
+		await p.call("PATCH", "/v0/project/settings", { site_hosts: ["www.example.org"] });
+		const elsewhere = await p.propose({ props: { headline: "Ship now" }, page: PAGE });
+		expect(checkOf(elsewhere.body, "render")?.detail).toMatch(/not one of the project's hosts/);
 	});
 
 	it("lints against the brand pack, stamps its hash, and answers it with the slot", async () => {

@@ -152,6 +152,7 @@ describe("the project's settings", () => {
 				// On until set false: Plovent's default, where PostHog's is off (§5.16).
 				autocapture_exceptions_opt_in: true,
 				source_map_hosts: [],
+				site_hosts: [],
 				autocapture_opt_out: false,
 				base_currency: "USD",
 				revenue_analytics: { filter_test_accounts: false, events: [] },
@@ -185,6 +186,7 @@ describe("the project's settings", () => {
 			surveys_opt_in: false,
 			autocapture_exceptions_opt_in: true,
 			source_map_hosts: [],
+			site_hosts: [],
 			autocapture_opt_out: false,
 			base_currency: "USD",
 			revenue_analytics: { filter_test_accounts: false, events: [] },
@@ -204,6 +206,9 @@ describe("the project's settings", () => {
 		await call("PATCH", "/v0/project/settings", {
 			source_map_hosts: ["CDN.example.com", " *.assets.example.org ", "cdn.example.com"],
 		});
+		await call("PATCH", "/v0/project/settings", {
+			site_hosts: ["WWW.example.com", "shop.example.com", "www.example.com"],
+		});
 		await call("PATCH", "/v0/project/settings", { autocapture_opt_out: true });
 		await call("PATCH", "/v0/project/settings", { test_account_filters_default_checked: false });
 		expect((await call("GET", "/v0/project/settings")).body).toEqual({
@@ -214,6 +219,8 @@ describe("the project's settings", () => {
 			surveys_opt_in: true,
 			autocapture_exceptions_opt_in: false,
 			source_map_hosts: ["cdn.example.com", "*.assets.example.org"],
+			// The site's own hosts, the main one first, each once (`seocheck.ts`' `ownHosts`).
+			site_hosts: ["www.example.com", "shop.example.com"],
 			autocapture_opt_out: true,
 			base_currency: "USD",
 			revenue_analytics: { filter_test_accounts: false, events: [] },

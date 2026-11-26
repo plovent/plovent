@@ -6295,6 +6295,26 @@ const SettingsFields = {
 			"The hosts error tracking fetches a script's source map from, where an exception's frame names its script by URL and no map was uploaded for it (§5.22): each a host, such as `cdn.example.com`, or `*.` before a domain for the domain and every host under it. Empty unless set. A map is fetched only from a host the project names as its own: one listed here, or one its site is served on (the deployment's `cloudflare_hosts` for the project), and only for an exception from a page on one of them, or from a server. A project that names none fetches nothing, and resolves stacks from uploaded source maps alone. Fetches are also held to `SOURCE_MAP_FETCHES_PER_HOUR` and `SOURCE_MAP_BYTES_PER_HOUR`",
 		),
 	),
+	site_hosts: v.pipe(
+		list(
+			v.pipe(
+				v.string(),
+				v.trim(),
+				v.toLowerCase(),
+				v.regex(
+					/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/,
+					"a host is a name such as `www.example.com`: no scheme, port or path, and no `*`",
+				),
+			),
+			0,
+			20,
+		),
+		// Each once, as listed: the first is the site's main one.
+		v.transform((hosts) => [...new Set(hosts)]),
+		v.description(
+			"The hosts the project's site is served on, the main one first, such as `www.example.com`: the only hosts the deployment itself fetches a page of (an experiment's check for search engines, §5.39; the agent readiness check, §5.49; an ad group's landing page, §5.66; a slot variant's render, §5.52), makes a preview link on unasked, and offers the props editor. Empty unless set, and then the hosts the deployment's own configuration says the site is served on (`cloudflare_hosts` in `PROJECTS`, or `CLOUDFLARE_HOSTS`), where it names any; where neither names one, nothing is fetched, and each of those answers that this is to set. Never read from the project's events: whoever holds its public token sends a page view naming any host. Set with full access (403 `agent_no_limits` for a limited credential)",
+		),
+	),
 	autocapture_opt_out: v.pipe(
 		v.boolean(),
 		v.description(
@@ -6993,6 +7013,7 @@ export const ProjectSettingsRequest = v.pipe(
 		surveys_opt_in: v.optional(SettingsFields.surveys_opt_in),
 		autocapture_exceptions_opt_in: v.optional(SettingsFields.autocapture_exceptions_opt_in),
 		source_map_hosts: v.optional(SettingsFields.source_map_hosts),
+		site_hosts: v.optional(SettingsFields.site_hosts),
 		autocapture_opt_out: v.optional(SettingsFields.autocapture_opt_out),
 		base_currency: v.optional(SettingsFields.base_currency),
 		revenue_analytics: v.optional(SettingsFields.revenue_analytics),

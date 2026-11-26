@@ -54,7 +54,7 @@ afterAll(() => {
 	for (const done of cleanups) done();
 });
 
-/** The project's page views on `host` these 30 days: what its own hosts are read from. */
+/** The project's page views on `host` these 30 days: what a host it names as its own was seen on. */
 function viewsOn(host: string) {
 	const { engine, done } = madeEngine(
 		Array.from({ length: 20 }, (_, i) => ({
@@ -68,13 +68,24 @@ function viewsOn(host: string) {
 	return { engine, build: { catalog: LOCAL_CATALOG, dialect: "duckdb" as const } };
 }
 
-function setup(options: { internalEvents?: ProjectOptions["internalEvents"]; host?: string } = {}) {
+function setup(
+	options: {
+		internalEvents?: ProjectOptions["internalEvents"];
+		/** The site's host: named by the project, its page views on it. */
+		host?: string;
+		/** A host the project's page views were on, which it does not name. */
+		views?: string;
+	} = {},
+) {
+	const flags = new MemoryFlagStore();
+	// The project's own host, named (`site_hosts`): its page views alone make none its own.
+	if (options.host) void flags.changeProjectSettings({ site_hosts: [options.host] }, 0);
 	const p = libraryProject(nodeSql(), {
-		flags: new MemoryFlagStore(),
+		flags,
 		approvalPage: PAGE,
 		previewKey: async () => DEPLOYMENT_KEY,
 		...(options.internalEvents ? { internalEvents: options.internalEvents } : {}),
-		...(options.host ? viewsOn(options.host) : {}),
+		...(options.host || options.views ? viewsOn((options.host ?? options.views) as string) : {}),
 	});
 	/** A token on the scopes or presets named, issued by `by` (ADMIN_TOKEN unless named). */
 	const token = async (
@@ -545,6 +556,31 @@ describe("a request's evidence", () => {
 				},
 			});
 			expect(((elsewhere.body.request as Json).evidence as Json).previews).toEqual([]);
+			// Nor on a host its page views were on and it does not name: anyone sends a page view.
+			const unnamed = setup({ views: "site.example.com" });
+			const other = await unnamed.token(WRITES, "deploy-agent");
+			const draft = await unnamed.call(
+				"POST",
+				"/v0/experiments",
+				{ name: "Checkout copy", feature_flag_key: "checkout-copy" },
+				other,
+			);
+			await unnamed.call("POST", `/v0/experiments/${draft.body.id}/launch`, {}, other);
+			const seen = await unnamed.call(
+				"POST",
+				`/v0/experiments/${draft.body.id}/ship_variant`,
+				{ variant_key: "test" },
+				other,
+				{
+					headers: {
+						"x-plovent-evidence": encodeURIComponent(
+							JSON.stringify({ page: "https://site.example.com/pricing" }),
+						),
+					},
+				},
+			);
+			expect(seen.status, JSON.stringify(seen.body)).toBe(202);
+			expect(((seen.body.request as Json).evidence as Json).previews).toEqual([]);
 			// Without a page, none.
 			const reset = await p.call("POST", `/v0/experiments/${id}/reset`, {}, agent);
 			expect(((reset.body.request as Json).evidence as Json).previews).toEqual([]);

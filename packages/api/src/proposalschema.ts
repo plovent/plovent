@@ -37,7 +37,7 @@ export const SlotProposalRequest = v.strictObject({
 	page: v.optional(
 		describe(
 			v.pipe(v.string(), v.url(), v.startsWith("https://")),
-			"The site's page to render it on, `https://`; the slot's first route on the project's busiest host unless sent",
+			"The site's page to render it on, `https://`; the slot's first route on the project's main host (the first of its `site_hosts`, §5.16) unless sent",
 		),
 	),
 	assets: v.optional(describe(v.array(v.unknown()), "Its assets, each `{id, sha256, w, h}`")),

@@ -98,7 +98,7 @@ export const PagePreviewRequest = v.strictObject({
 	origin: v.optional(
 		describe(
 			v.pipe(v.string(), v.maxLength(500)),
-			"The site's origin, `https://…`: the project's busiest host unless sent",
+			"The site's origin, `https://…`: the project's main host (the first of its `site_hosts`, §5.16) unless sent",
 		),
 	),
 	expires_in: v.optional(

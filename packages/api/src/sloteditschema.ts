@@ -149,7 +149,7 @@ export const SlotDraftList = v.object({
 	routes: describe(Json, "The catalogue's routes, each with the slots it renders"),
 	hosts: describe(
 		v.array(v.string()),
-		"The project's own hosts, where its page views were these 30 days: the sites the editor opens",
+		"The project's own hosts, its `site_hosts` (§5.16), the main one first: the sites the editor opens; none where the project names none",
 	),
 });
 

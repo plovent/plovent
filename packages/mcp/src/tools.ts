@@ -2090,7 +2090,7 @@ const TOOLS_ALL: readonly Tool[] = [
 		name: "check_agent_readiness",
 		title: "A site's readiness for agents",
 		description:
-			"Cloudflare's Agent Readiness checks a site's own page answers, fetched by the deployment on the project's own hosts: robots.txt, its sitemap, Link headers, Markdown by `Accept: text/markdown` (and Plovent's `.md` page), Content Signals, AI bots' robots rules; `llms_txt: true` adds llms.txt (no answer-engine optimization: Ahrefs found 97% never requested). `url`, a page of the site's, else its busiest host's home. Each failure has a `fix`: the repository file, what to do, text to add. Make the change in the repo; Plovent writes nothing to the site.",
+			"Cloudflare's Agent Readiness checks a site's own page answers, fetched by the deployment on the project's own hosts: robots.txt, its sitemap, Link headers, Markdown by `Accept: text/markdown` (and Plovent's `.md` page), Content Signals, AI bots' robots rules; `llms_txt: true` adds llms.txt (no answer-engine optimization: Ahrefs found 97% never requested). `url`, a page of the site's, else its main host's home. Each failure has a `fix`: the repository file, what to do, text to add. Make the change in the repo; Plovent writes nothing to the site.",
 		scopes: ["query:read"],
 		feature: "query",
 		inputSchema: standalone(COMPONENTS.AgentReadinessRequest),

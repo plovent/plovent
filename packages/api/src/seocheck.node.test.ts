@@ -417,7 +417,7 @@ function events(now: number): Made[] {
 			},
 		});
 	}
-	// Barely seen: under 1% of page views, so never one of the project's hosts.
+	// Barely seen: under 1% of page views, so never among the hosts a refusal suggests.
 	made.push({
 		person: "x",
 		event: "$pageview",
@@ -441,10 +441,20 @@ afterAll(() => {
 	for (const done of cleanups) done();
 });
 
-/** A project with the events, the fake site and the deployment's key, at `NOW`. */
+/**
+ * A project with the events, the fake site and the deployment's key, at
+ * `NOW`, naming `HOST` as its site's (`site_hosts`) unless `hosts` says
+ * otherwise: `false` for a project that names none.
+ */
 function setup(
 	answer: (asked: SiteRequest) => Response,
-	given: { worker?: boolean; previewKey?: boolean; made?: Made[] } = {},
+	given: {
+		worker?: boolean;
+		previewKey?: boolean;
+		made?: Made[];
+		hosts?: string[] | false;
+		env?: Record<string, string>;
+	} = {},
 ) {
 	const now = Date.parse(NOW);
 	const { engine, done } = madeEngine(given.made ?? events(now));
@@ -453,7 +463,7 @@ function setup(
 	const fake = site(answer, { ...given, now: () => clock.now() });
 	const p = project({
 		now: NOW,
-		env: { PROJECT_TOKEN: "phc_seo" },
+		env: { PROJECT_TOKEN: "phc_seo", ...given.env },
 		options: {
 			engine,
 			build: { catalog: LOCAL_CATALOG, dialect: "duckdb" },
@@ -461,6 +471,10 @@ function setup(
 			...(given.previewKey === false ? {} : { previewKey: async () => DEPLOYMENT_KEY }),
 		},
 	});
+	// The memory store takes the setting at once.
+	if (given.hosts !== false) {
+		void p.flags.changeProjectSettings({ site_hosts: given.hosts ?? [HOST] }, 0);
+	}
 	clock.now = () => p.clock.now;
 	/** An experiment launched `days` ago, the clock then put back to now. */
 	const launched = async (days = 10, body: Json = {}) => {
@@ -495,7 +509,7 @@ describe.skipIf(!hasDuckDb())("an experiment's check for search engines", () => 
 		const answer = await s.check(made.id);
 		expect(answer.findings).toEqual([]);
 		expect(answer.ok).toBe(true);
-		// Its busiest pages, without query or fragment; the host barely seen never fetched.
+		// Its busiest pages, without query or fragment; a host the project does not name never fetched.
 		expect(answer.experiments).toEqual([
 			{
 				id: made.id,
@@ -685,6 +699,93 @@ describe.skipIf(!hasDuckDb())("an experiment's check for search engines", () => 
 			expect(answered.body.attr).toBe("urls");
 		}
 		expect(s.asked).toEqual([]);
+	});
+
+	it("fetches no host for the events' saying so: a page view names any host, and whoever holds the public token sends it", async () => {
+		// Most of the project's page views, as someone else sent them, on a host of theirs.
+		const now = Date.parse(NOW);
+		const spoofed: Made[] = [
+			...events(now),
+			...Array.from({ length: 500 }, (_, i) => ({
+				person: `s${i}`,
+				event: "$pageview",
+				at: at(now - DAY),
+				properties: {
+					$current_url: "https://evil.example.org/pricing",
+					$host: "evil.example.org",
+					[`$feature/${FLAG}`]: "test",
+				},
+			})),
+		];
+		const s = setup(() => html(written()), { made: spoofed });
+		const made = await s.launched();
+		const refused = await s.call("POST", `/v0/experiments/${made.id}/seo_check`, {
+			urls: ["https://evil.example.org/pricing"],
+		});
+		expect(refused.status).toBe(400);
+		expect(String(refused.body.detail)).toContain("not one of the project's hosts");
+		// Unasked, its own pages alone are read, the busiest of the others' left out.
+		const answer = await s.check(made.id);
+		expect(answer.experiments[0]?.pages.every((page) => page.startsWith(`https://${HOST}/`))).toBe(
+			true,
+		);
+		expect(s.asked.some((one) => one.url.includes("evil.example.org"))).toBe(false);
+	});
+
+	it("refuses where the project names no host, saying which setting to set and what its page views suggest", async () => {
+		const s = setup(() => html(written()), { hosts: false });
+		const made = await s.launched();
+		for (const body of [{}, { urls: [PRICING] }]) {
+			const refused = await s.call("POST", `/v0/experiments/${made.id}/seo_check`, body);
+			expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+			expect(refused.body).toMatchObject({
+				code: "no_site_host",
+				attr: "site_hosts",
+				extra: { setting: "site_hosts", suggested_hosts: [HOST] },
+			});
+			expect(String(refused.body.detail)).toContain("PATCH /v0/project/settings");
+		}
+		expect((await s.call("POST", "/v0/experiments/seo_check", {})).status).toBe(409);
+		expect(s.asked).toEqual([]);
+		// Set, by full access alone, it is fetched; the main host first.
+		const agent = (
+			await s.call("POST", "/v0/tokens", { label: "agent", scopes: ["agent", "project:write"] })
+		).body.token as string;
+		const byAgent = await s.call(
+			"PATCH",
+			"/v0/project/settings",
+			{ site_hosts: ["evil.example.org"] },
+			agent,
+		);
+		expect([byAgent.status, byAgent.body.code]).toEqual([403, "agent_no_limits"]);
+		const set = await s.call("PATCH", "/v0/project/settings", {
+			site_hosts: [` ${HOST.toUpperCase()} `, HOST],
+		});
+		expect(set.status, JSON.stringify(set.body)).toBe(200);
+		expect(set.body.site_hosts).toEqual([HOST]);
+		for (const bad of ["https://shop.example.com", "shop.example.com:8443", "*.example.com", "x"]) {
+			expect(
+				(await s.call("PATCH", "/v0/project/settings", { site_hosts: [bad] })).status,
+				bad,
+			).toBe(400);
+		}
+		expect((await s.check(made.id)).findings).toEqual([]);
+	});
+
+	it("falls back to the hosts the deployment says the site is served on, where the project names none", async () => {
+		const s = setup(() => html(written()), {
+			hosts: false,
+			env: { CLOUDFLARE_HOSTS: `www.example.org, ${HOST}` },
+		});
+		const made = await s.launched();
+		expect((await s.check(made.id)).findings).toEqual([]);
+		// Its own setting, once it names any, is the whole of them.
+		await s.call("PATCH", "/v0/project/settings", { site_hosts: ["other.example.net"] });
+		const refused = await s.call("POST", `/v0/experiments/${made.id}/seo_check`, {
+			urls: [PRICING],
+		});
+		expect(refused.status).toBe(400);
+		expect(String(refused.body.detail)).toContain("other.example.net");
 	});
 
 	it("follows no variant's redirect off the project's hosts", async () => {

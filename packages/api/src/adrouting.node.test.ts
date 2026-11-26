@@ -258,7 +258,7 @@ describe("clustering", () => {
 
 const BRAND = `https://${HOST}/trail?plv_ag=111&plv_c=11`;
 
-/** The project's page views, so its host is its own; and visits landed off the router's pages. */
+/** The project's page views on its host, which it names as its own (`site_hosts`); and visits landed off the router's pages. */
 function siteEvents(): Made[] {
 	const made: Made[] = [];
 	for (let i = 0; i < 20; i++)
@@ -434,6 +434,8 @@ describe.skipIf(!hasDuckDb())("the match report, through the API", () => {
 		const asked: string[] = [];
 		const fetched: Array<{ url: string; agent: string | null }> = [];
 		const p = project({ now: new Date(START + 7 * DAY).toISOString() });
+		// Its own host, named: the only one a landing page is fetched of.
+		void p.flags.changeProjectSettings({ site_hosts: [HOST] }, 0);
 		// A slot on the page, its live variant saying the search's words.
 		const slotted = await p.flags.experiments({
 			op: "create",

@@ -28,7 +28,8 @@
  * file, what to do, and the text to add. Plovent changes nothing of the
  * site. The site is fetched by the deployment as an experiment's SEO check
  * fetches it (`seocheck.ts`'s `fetchPage`): only `https://` on the default
- * port, a host among the project's own (its page views' these 30 days), each
+ * port, a host among the project's own (its `site_hosts`, else the hosts its
+ * site is served on: `seocheck.ts`' `ownHosts`, never its events'), each
  * redirect held to the same, 5 seconds and 1 MiB a response, ten requests a
  * check. What it reads is data: nothing in it is followed but a sitemap's
  * URL, on the same terms.
@@ -41,7 +42,14 @@ import { invalid } from "./errors.ts";
 import { problemOf } from "./issues.ts";
 import type { WholeQuestion } from "./question.ts";
 import { AgentReadinessRequest } from "./readinessschema.ts";
-import { type FetchBudget, type Fetched, fetchPage, hostsOf, refusalOf } from "./seocheck.ts";
+import {
+	type FetchBudget,
+	type Fetched,
+	fetchPage,
+	hostsOf,
+	noSiteHosts,
+	refusalOf,
+} from "./seocheck.ts";
 
 type Json = Record<string, unknown>;
 
@@ -144,8 +152,10 @@ export function aiBotRules(robots: Robots): { named: string[]; blocked: string[]
 export interface ReadinessAsked {
 	body: unknown;
 	now: number;
-	/** A question asked as `/v0/query` asks it: the project's hosts, from its page views. */
+	/** A question asked as `/v0/query` asks it: the hosts its page views were on, which a refusal suggests. */
 	ask: (question: WholeQuestion) => Promise<unknown>;
+	/** The project's own hosts (`seocheck.ts`' `ownHosts`): the only ones fetched. */
+	hosts: () => Promise<Set<string>>;
 	/** How the site is fetched. */
 	fetch: Fetcher;
 }
@@ -177,11 +187,12 @@ export async function checkAgentReadiness(asked: ReadinessAsked): Promise<Json> 
 	const parsed = v.safeParse(AgentReadinessRequest, asked.body ?? {});
 	if (!parsed.success) throw problemOf(parsed.issues, "an agent readiness check");
 	const { url: given, llms_txt } = parsed.output;
-	let hosts: Set<string>;
-	try {
-		hosts = await hostsOf(asked.ask, asked.now);
-	} catch {
-		hosts = new Set();
+	const hosts = await asked.hosts();
+	if (hosts.size === 0) {
+		throw noSiteHosts(
+			await hostsOf(asked.ask, asked.now).catch(() => new Set<string>()),
+			"no page of its site is fetched",
+		);
 	}
 	let page: URL;
 	if (given !== undefined) {
@@ -193,15 +204,8 @@ export async function checkAgentReadiness(asked: ReadinessAsked): Promise<Json> 
 		const refused = refusalOf(page, hosts);
 		if (refused) throw invalid("invalid_value", `\`url\`: ${refused}`, "url");
 	} else {
-		const host = [...hosts][0];
-		if (!host) {
-			throw invalid(
-				"invalid_value",
-				"the project has no page views these 30 days to name its hosts by: send `url`, a page on its site, once it has some",
-				"url",
-			);
-		}
-		page = new URL(`https://${host}/`);
+		// Its main host: the first it names.
+		page = new URL(`https://${[...hosts][0] as string}/`);
 		const refused = refusalOf(page, hosts);
 		if (refused) throw invalid("invalid_value", `the project's host: ${refused}`, "url");
 	}

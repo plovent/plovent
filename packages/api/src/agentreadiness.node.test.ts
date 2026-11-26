@@ -121,7 +121,8 @@ afterAll(() => {
 	for (const done of cleanups) done();
 });
 
-function setup(fake: { fetch: Fetcher }, hosts: string[] = [HOST]) {
+/** A project whose page views were on `hosts`, naming `named` as its site's (`site_hosts`). */
+function setup(fake: { fetch: Fetcher }, hosts: string[] = [HOST], named: string[] = hosts) {
 	const now = Date.parse(NOW);
 	const made: Made[] = hosts.flatMap((host, n) =>
 		Array.from({ length: 10 - n }, (_, i) => ({
@@ -137,6 +138,8 @@ function setup(fake: { fetch: Fetcher }, hosts: string[] = [HOST]) {
 		now: NOW,
 		options: { engine, build: { catalog: LOCAL_CATALOG, dialect: "duckdb" }, seoFetch: fake.fetch },
 	});
+	// The memory store takes the setting at once.
+	void p.flags.changeProjectSettings({ site_hosts: named }, 0);
 	return async (body: Record<string, unknown> = {}) => p.call("POST", "/v0/agent_readiness", body);
 }
 
@@ -144,7 +147,7 @@ const statuses = (body: unknown) =>
 	Object.fromEntries(v.parse(AgentReadiness, body).checks.map((check) => [check.id, check.status]));
 
 describe.skipIf(!hasDuckDb())("an agent readiness check, through the API", () => {
-	it("passes a site that answers every check, its busiest host's home page by default", async () => {
+	it("passes a site that answers every check, its main host's home page by default", async () => {
 		const fake = site(true);
 		const answered = await setup(fake)({ llms_txt: true });
 		expect(answered.status, JSON.stringify(answered.body)).toBe(200);
@@ -254,10 +257,25 @@ describe.skipIf(!hasDuckDb())("an agent readiness check, through the API", () =>
 		expect(read.fetches).toBeLessThanOrEqual(READINESS_MAX_FETCHES);
 	});
 
-	it("says what to send where the project has no page views to name its hosts by", async () => {
-		const answered = await setup(site(true), [])();
-		expect(answered.status).toBe(400);
-		expect(JSON.stringify(answered.body)).toContain("send `url`");
+	it("refuses where the project names no host, whatever its page views say, with the setting to set", async () => {
+		const fake = site(true);
+		const ask = setup(fake, [HOST, "evil.example.org"], []);
+		for (const body of [{}, { url: `${ORIGIN}/` }, { url: "https://evil.example.org/" }]) {
+			const answered = await ask(body);
+			expect(answered.status, JSON.stringify(answered.body)).toBe(409);
+			expect(answered.body).toMatchObject({
+				code: "no_site_host",
+				extra: { setting: "site_hosts", suggested_hosts: [HOST, "evil.example.org"] },
+			});
+		}
+		expect(fake.asked).toEqual([]);
+		// Named, a host its page views were on is still not its own.
+		const named = setup(fake, ["evil.example.org", HOST], [HOST]);
+		const refused = await named({ url: "https://evil.example.org/" });
+		expect(refused.status).toBe(400);
+		expect(JSON.stringify(refused.body)).toContain("not one of the project's hosts");
+		expect((await named()).status).toBe(200);
+		expect(fake.asked.every((one) => one.url.startsWith(ORIGIN))).toBe(true);
 	});
 });
 

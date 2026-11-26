@@ -53,6 +53,13 @@ export interface ProjectSettings {
 	 * served on; none, and no host served on, and nothing is fetched.
 	 */
 	source_map_hosts: string[];
+	/**
+	 * The hosts the project's site is served on, the main one first: the only
+	 * ones the deployment fetches a page of, links a preview on unasked, or
+	 * offers the editor (`seocheck.ts`' `ownHosts`). Empty unless set, and
+	 * then the deployment's own `cloudflare_hosts`; never the events'.
+	 */
+	site_hosts: string[];
 	/** Whether remote config turns click autocapture off, so no SDK loads or runs it (§5.16). */
 	autocapture_opt_out: boolean;
 	/** The currency revenue is converted to (§5.35). */
@@ -274,6 +281,9 @@ export function settingsOf(stored: Readonly<Record<string, unknown>>): ProjectSe
 		source_map_hosts: listed<unknown>(stored.source_map_hosts).filter(
 			(host): host is string => typeof host === "string",
 		),
+		site_hosts: listed<unknown>(stored.site_hosts).filter(
+			(host): host is string => typeof host === "string",
+		),
 		autocapture_opt_out: stored.autocapture_opt_out === true,
 		base_currency:
 			typeof stored.base_currency === "string" && isCurrencyCode(stored.base_currency)
@@ -433,6 +443,7 @@ export function changedSettings(kept: ProjectSettings, change: Change): ProjectS
 		source_map_hosts: change.source_map_hosts
 			? [...new Set(change.source_map_hosts)]
 			: kept.source_map_hosts,
+		site_hosts: change.site_hosts ? [...new Set(change.site_hosts)] : kept.site_hosts,
 		autocapture_opt_out: change.autocapture_opt_out ?? kept.autocapture_opt_out,
 		base_currency: change.base_currency ?? kept.base_currency,
 		revenue_analytics: change.revenue_analytics

@@ -147,7 +147,7 @@ export interface PagesAsked {
 	approval?: { request: number } | undefined;
 	/** The brand pack's lints, gate 2 (B4), as a slot's proposal runs them. */
 	gates: SlotGateOptions;
-	/** The project's own hosts, where its page views were. */
+	/** The project's own hosts (`seocheck.ts`' `ownHosts`): its `site_hosts`, never its events'. */
 	hosts: () => Promise<Set<string>>;
 	previewKey?: (() => Promise<Uint8Array>) | undefined;
 	/** Where a person approves a request. */
@@ -695,7 +695,7 @@ export async function deletePage(a: PagesAsked): Promise<Response> {
 /** The refusal a page is asked of a person with: no one makes a page live unasked. */
 const PUBLISH_REVIEW = "page_publish_review" as const;
 
-/** The site's origin a preview link is made on: the one sent, else the project's busiest host. */
+/** The site's origin a preview link is made on: the one sent, else the project's main host (`site_hosts`). */
 async function originFor(a: PagesAsked, sent: string | undefined): Promise<string | null> {
 	if (sent !== undefined) return pageOf(sent).origin;
 	const hosts = [...(await a.hosts().catch(() => new Set<string>()))];
@@ -946,7 +946,8 @@ export async function previewPage(a: PagesAsked, body: unknown): Promise<Respons
 		throw new ApiError(409, {
 			type: "invalid_request",
 			code: "no_site_host",
-			detail: "The project has no page views to tell its site by: send the site's `origin`.",
+			detail:
+				"The project names no host of its own to make the link on: send the site's `origin`, or set `site_hosts` in the project's settings (`PATCH /v0/project/settings`) to the hosts its site is served on.",
 		});
 	}
 	const expiresAt = a.now() + (parsed.output.expires_in ?? PAGE_PREVIEW_DEFAULT_SECONDS) * 1000;
