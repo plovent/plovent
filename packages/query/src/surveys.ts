@@ -24,6 +24,12 @@
  *   the responses list, whose rows are the submissions kept.
  *
  * Windows are instants, both ends included; with no end, everything since.
+ *
+ * A window function's keys here are columns of a stage below it (`found`,
+ * then `ev`; `ev`, then `merged`), never a property read written into its
+ * `PARTITION BY` or `ORDER BY`: DuckDB, from 2.0, refuses a volatile key,
+ * which a read held there to Basin SQL's cap on a JSON document is
+ * (`JSON_CAP_MACROS` in `duckdb.ts`).
  */
 
 import { type Built, built, projectArrivalWhere, weight, windowScanOf } from "./common.ts";
@@ -160,12 +166,17 @@ export function surveyStatsQuery(query: SurveyStatsQuery, given: BuildOptions): 
 		`${surveyId} IN (${query.surveys.map(literal).join(", ")})`,
 		`(e.event IN (${[SURVEY_SHOWN, SURVEY_DISMISSED_EVENT, SURVEY_SENT].map(literal).join(", ")}) OR ${response})`,
 	];
-	const sql = `WITH ev AS (
+	const sql = `WITH found AS (
   SELECT e.event AS event, e.event_id AS uuid, e.person_id AS person_id, e.timestamp AS ts,
     ${response} AS response, ${weight("e")} AS w,
-    row_number() OVER (PARTITION BY ${surveyId}, ${submissionSql(b)}, ${response} ORDER BY e.timestamp DESC, e.event_id DESC) AS rn
+    ${surveyId} AS survey, ${submissionSql(b)} AS sub
   FROM ${catalog.events} e
   WHERE ${where.join("\n    AND ")}
+),
+ev AS (
+  SELECT event, uuid, person_id, ts, response, w,
+    row_number() OVER (PARTITION BY survey, sub, response ORDER BY ts DESC, uuid DESC) AS rn
+  FROM found
 ),
 kept AS (
   SELECT * FROM ev${query.excluded.length > 0 ? `\n  WHERE ${notIn("uuid", query.excluded).join(" AND ")}` : ""}
@@ -318,11 +329,16 @@ export function responsesCountQuery(query: ResponsesCountQuery, given: BuildOpti
 		responseSql(b),
 		...(query.surveys ? [`${surveyId} IN (${query.surveys.map(literal).join(", ")})`] : []),
 	];
-	const sql = `WITH ev AS (
-  SELECT ${surveyId} AS survey_id, e.event_id AS uuid, ${weight("e")} AS w,
-    row_number() OVER (PARTITION BY ${surveyId}, ${submissionSql(b)} ORDER BY e.timestamp DESC, e.event_id DESC) AS rn
+	const sql = `WITH found AS (
+  SELECT ${surveyId} AS survey_id, e.event_id AS uuid, e.timestamp AS ts, ${weight("e")} AS w,
+    ${submissionSql(b)} AS sub
   FROM ${b.catalog.events} e
   WHERE ${where.join("\n    AND ")}
+),
+ev AS (
+  SELECT survey_id, uuid, w,
+    row_number() OVER (PARTITION BY survey_id, sub ORDER BY ts DESC, uuid DESC) AS rn
+  FROM found
 )
 SELECT survey_id, CAST(sum(w) AS BIGINT) AS responses
 FROM ev

@@ -29,6 +29,13 @@ const run = promisify(execFile);
  * here, not in a deployment. Every engine here runs with them; the dialect
  * reads past the cap by the functions' full names, `system.main.…`, where
  * Basin SQL's reads use regular expressions instead.
+ *
+ * `error()` is volatile, and DuckDB, from 2.0, refuses a volatile expression
+ * as a window function's key ("PARTITION BY window expressions cannot be
+ * volatile", and `ORDER BY`'s the same), which Basin SQL takes: so a query
+ * here names a JSON read as a column in the stage below a window, and
+ * partitions and orders by the column. As a window function's argument, in
+ * `GROUP BY`, a join's `ON` and an aggregate's `ORDER BY` it is taken.
  */
 export const JSON_CAP_MACROS = (
 	[
