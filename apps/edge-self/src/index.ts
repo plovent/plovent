@@ -337,6 +337,8 @@ import {
 	placeOf,
 	proxiedProject,
 	proxiedVisitor,
+	SITE_CALLER,
+	siteFeed,
 	takesTestCountry,
 	testPlaced,
 	type ProxySecrets,
@@ -3607,8 +3609,9 @@ const worker = {
 				);
 			}
 		}
-		// A site's own server through the `Site` entrypoint: its project's local flags feed (§5.46).
-		if (SITE_REQUESTS.has(request) && pathname === "/v0/flags/local") {
+		// A site's own server through the `Site` entrypoint: its project's local feeds, its flags
+		// (§5.46) and its landing pages (§5.68), with no token.
+		if (SITE_REQUESTS.has(request) && siteFeed(pathname)) {
 			return (
 				(await handleApi(request, apiEnv, { ...apiOptions, caller: SITE_CALLER })) ??
 				new Response(null, { status: 404 })
@@ -4381,20 +4384,6 @@ export default {
 const SITE_REQUESTS = new WeakSet<Request>();
 
 /**
- * A site's own server, asking through the `Site` entrypoint: its project's
- * local flags feed with no bearer, where a request over the internet needs a
- * token with `feature_flag:read` (API.md §5.46). Nothing else.
- */
-const SITE_CALLER: Caller = {
-	id: "site",
-	label: "a site's service binding",
-	scopes: ["feature_flag:read"],
-	projects: ["*"],
-	template: "custom",
-	limited: true,
-};
-
-/**
  * What the auth Worker binds to with `"entrypoint": "Tokens"`: whether the
  * API token a person signed in with is still live, by its id (`tokens.ts`,
  * API.md §9). Only a Worker on this account can hold such a binding.
@@ -4414,7 +4403,7 @@ export class Tokens extends placed(WorkerEntrypoint)<Env> {
 /**
  * The entrypoint a site's own Worker binds to (`"entrypoint": "Site"` in its
  * service binding): everything the deployment answers, as over the internet,
- * and its local flags feed without a token. Only a Worker on this account can
+ * and its local feeds, flags and landing pages, without a token. Only a Worker on this account can
  * hold such a binding, so what comes through it is the account's own.
  */
 export class Site extends placed(WorkerEntrypoint)<Env> {

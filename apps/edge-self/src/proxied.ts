@@ -14,6 +14,7 @@
  *   addresses and countries for its project; revoking it ends that.
  */
 
+import type { Caller } from "@plovent/api";
 import { invalidProxySecret } from "@plovent/edge";
 import {
 	SITE_SIGNATURE_HEADER,
@@ -21,6 +22,34 @@ import {
 	SITE_SIGNED_PATHS,
 	siteSigned,
 } from "@plovent/edge/sitesigned";
+
+/**
+ * A site's own server, asking through the `Site` entrypoint: its project's
+ * local feeds (`siteFeed`) with no bearer, where a request over the internet
+ * needs a token with `feature_flag:read` (API.md §5.46). Nothing else.
+ */
+export const SITE_CALLER: Caller = {
+	id: "site",
+	label: "a site's service binding",
+	scopes: ["feature_flag:read"],
+	projects: ["*"],
+	template: "custom",
+	limited: true,
+};
+
+/**
+ * Whether a path is one of the feeds a site's own server keeps, asked
+ * through the `Site` entrypoint as `SITE_CALLER`: its flags
+ * (`/v0/flags/local`, API.md §5.46), and its landing pages, the index of
+ * which version is live where and each version's content by its hash
+ * (`/v0/pages/local`, `/v0/pages/local/{hash}`, §5.68). `@plovent/worker`
+ * asks both the same way, with no token where it has the binding, so a site
+ * installed with the binding alone serves its published pages.
+ */
+export const siteFeed = (pathname: string): boolean =>
+	pathname === "/v0/flags/local" ||
+	pathname === "/v0/pages/local" ||
+	/^\/v0\/pages\/local\/[0-9a-f]{64}$/u.test(pathname);
 
 /**
  * The header a site's server marks a visitor's request with when it serves

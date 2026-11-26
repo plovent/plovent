@@ -1,4 +1,6 @@
+import { handleApi } from "@plovent/api";
 import { cloudflareVerdictOf } from "@plovent/edge";
+import { MemoryFlagStore } from "@plovent/flags";
 import { describe, expect, it } from "vitest";
 import {
 	CLIENT_IP_HEADER,
@@ -6,6 +8,8 @@ import {
 	PROXIED_HEADER,
 	proxiedVisitor,
 	PROXY_HEADER,
+	SITE_CALLER,
+	siteFeed,
 	TEST_COUNTRY_HEADER,
 	takesTestCountry,
 	testPlaced,
@@ -78,6 +82,50 @@ describe("a visitor's capture a site passed on", () => {
 		const own = new Request("https://deployment.invalid/v0/flags/local");
 		expect(proxiedVisitor(own)).toBeUndefined();
 		expect(placeOf(own)).toBeUndefined();
+	});
+});
+
+describe("a site's own server, through the `Site` entrypoint", () => {
+	const HASH = "ab".repeat(32);
+
+	it("asks its local feeds with no token: its flags, its landing pages' index and each version", () => {
+		for (const path of ["/v0/flags/local", "/v0/pages/local", `/v0/pages/local/${HASH}`]) {
+			expect(siteFeed(path), path).toBe(true);
+		}
+		for (const path of [
+			"/v0/pages",
+			"/v0/pages/local/",
+			"/v0/pages/local/not-a-hash",
+			`/v0/pages/local/${HASH}/publish`,
+			"/v0/pages/localx",
+			"/v0/flags",
+			"/v0/flags/local/activity",
+			"/v0/query",
+			"/v0/tokens",
+		]) {
+			expect(siteFeed(path), path).toBe(false);
+		}
+	});
+
+	it("is answered the pages feed as the flags feed, where the internet needs a token", async () => {
+		const env = { ADMIN_TOKEN: "admin-secret", PROJECT_ID: "shop", PROJECT_TOKEN: "phc_shop" };
+		const flags = new MemoryFlagStore();
+		const ask = (path: string, bound: boolean) =>
+			handleApi(new Request(`https://deployment.invalid${path}?token=phc_shop`), env, {
+				flags,
+				...(bound ? { caller: SITE_CALLER } : {}),
+			});
+		for (const path of ["/v0/flags/local", "/v0/pages/local"]) {
+			expect((await ask(path, true))?.status, path).toBe(200);
+			expect((await ask(path, false))?.status, path).toBe(401);
+		}
+		expect(await (await ask("/v0/pages/local", true))?.json()).toEqual({ format: 1, pages: [] });
+		// A version it does not have is no page, not a refusal.
+		expect((await ask(`/v0/pages/local/${HASH}`, true))?.status).toBe(404);
+		expect((await ask(`/v0/pages/local/${HASH}`, false))?.status).toBe(401);
+		// And it holds nothing else: no write, no other read.
+		expect(SITE_CALLER.scopes).toEqual(["feature_flag:read"]);
+		expect(SITE_CALLER.limited).toBe(true);
 	});
 });
 
