@@ -1,16 +1,20 @@
 # Plovent
 
-**Product analytics that closes the loop.** Ingest that PostHog's SDKs can send to, open Iceberg tables in your own Cloudflare account, and a decision layer that acts on what the data says — then proves it worked.
+**Analytics, experiments and self-improving pages for sites on Cloudflare.** Plovent runs in your own Cloudflare account. It measures what visitors do, lets your AI agent ship a change behind a flag, and proves whether the change worked. The data stays yours, as open Iceberg tables in your R2 bucket.
 
-> Status: **In development: substantial backend coverage; complete UI workflows and production validation remain the delivery focus.** [The parity inventory](research/posthog-parity-2026-10-03.md) distinguishes built features from gaps and live validation. [ROADMAP.md](ROADMAP.md) sets the current priorities (since 2026-10-08, one workflow first: Vite sites on Cloudflare, TanStack Start and Astro first, run by an AI agent), and [the October 7 evidence note](research/platform-roadmap-evidence-2026-10-07.md) records the competitive findings. [ARCHITECTURE.md](ARCHITECTURE.md) explains the implemented data path; [DESIGN.md](DESIGN.md) records the thesis and decisions. [COMPATIBILITY.md](COMPATIBILITY.md) defines PostHog SDK support, and [API.md](API.md) describes the HTTP API.
+> Status: **beta.** It has run on Cloudflare since 2026-10-14 and taken real sites' traffic since 2026-10-15. [ROADMAP.md](ROADMAP.md) says what a deployment does by default, what is parked and what follows. [ARCHITECTURE.md](ARCHITECTURE.md) explains how it works, [DESIGN.md](DESIGN.md) why, with the measurements behind each decision. [API.md](API.md) is the HTTP API, and [COMPATIBILITY.md](COMPATIBILITY.md) what PostHog's SDKs are promised.
+
+## Start
+
+1. **Make a deployment.** At [plovent.com/start](https://plovent.com/start), sign in with Cloudflare, name it and choose where its data is kept: it is made in your account in about two minutes. The account must be on Workers Paid, $5 a month. Or make it by hand: [Deploy your own](#deploy-your-own).
+2. **Install it on a site**: [TanStack Start, Astro, any other Vite site, or one script tag](#install-on-a-site).
+3. **Connect your agent**: [the deployment is an MCP server](#connect-an-agent).
 
 ---
 
 ## Why
 
-The major analytics vendors now offer analysis, agents, flags and experiments around a closed product-development loop. Plovent's ambition is to make that workflow natural for websites on Cloudflare, with source/release context, authorized edge observations and product outcomes connected in the customer's own account.
-
-The workflow we are building is:
+A site should be able to improve itself, and show that it did:
 
 ```
 observe ──► diagnose ──► act ──► prove ──┐
@@ -18,24 +22,32 @@ observe ──► diagnose ──► act ──► prove ──┐
    └─────────────────────────────────────┘
 ```
 
-Every stage writes into the same table. An exposure is an event, a decision receipt is an event, a holdout assignment is an event. There is no second data model and no ETL between stages — which is why bolting a decision layer onto someone else's analytics never works well.
+Every stage writes into the same table. An exposure is an event, a decision receipt is an event, a holdout assignment is an event. There is no second data model and no ETL between stages, so what an agent changed, who saw it and what they did next are one question.
 
-Three things make it buildable now: Cloudflare has the whole stack in one request path, calibrated decisions got cheap enough to personalize the long tail, and accepting PostHog's SDKs lets an existing setup start sending here by changing its host.
+## What you get
+
+- **Web and product analytics**: page views and sources, trends, funnels, retention, paths, cohorts, dashboards and SQL over your own tables.
+- **Session replay and heatmaps.**
+- **Error tracking**: source-mapped, tied to the release and the code that shipped it. An exception is in the live list in seconds and can alert in seconds more.
+- **Feature flags and experiments**, with guardrails that cut a losing variant. Flags can stay in Cloudflare Flagship, with Plovent measuring them ([FLAGS.md](FLAGS.md#where-cloudflare-flagship-fits)).
+- **Consent handled**: before a visitor agrees they are counted without cookies, or not as a visitor at all where the law asks that. The banner is shown only in the countries whose law asks for one, and the privacy notice is generated from the project's settings.
+- **An agent's seat**: an MCP server and skills, so your coding agent can investigate, change a flag or an experiment within the limits your project sets, and ask a person for what goes past them. Every change is recorded and can be reverted.
+- **What machines read**: which AI bots and agents reach the site, an `llms.txt` written by the build, and each page served as Markdown to an agent that asks for it.
 
 ## What makes it different
 
-- **Your data, your account, open format.** Events land as Iceberg tables in _your_ R2 bucket. PostHog's self-hosted build is [officially unsupported](https://posthog.com/docs/self-host/open-source/disclaimer), all paid features are Cloud-only, and their own docs steer you to Cloud above 300k events/month; a team at 10M+ events that wants its data in its own region has nowhere to go.
+- **Your data, your account, open format.** Events land as Iceberg tables in _your_ R2 bucket, which any engine that reads Iceberg can query.
 - **PostHog's SDKs are a way in.** Point `api_host` at `https://<your host>/posthog` and events keep flowing. What that promises — which SDKs, at which versions, with which features — is what [COMPATIBILITY.md](COMPATIBILITY.md) lists, from recordings of the SDKs themselves; Plovent's own clients are the main path.
-- **Runs on your Cloudflare account for tens of dollars.** The free build is genuinely complete, not crippled.
-- **Never trained on your data.** No opt-out fine print.
-- **Beside Cloudflare's own tools, not against them.** A Worker's logs, traces and errors stay in Cloudflare's [observability](https://developers.cloudflare.com/observability/) (Workers Logs, Traces, Issues, Monitors); Plovent adds who they happened to and what those people did next, and links each one back by Ray ID, trace and session. Flags can stay in Cloudflare's Flagship, with Plovent measuring them ([FLAGS.md](FLAGS.md#where-cloudflare-flagship-fits)).
+- **Runs on your Cloudflare account for tens of dollars** ([what it costs](#what-it-costs)). The free build is complete, not a trial.
+- **Never trained on your data.**
+- **Beside Cloudflare's own tools, not against them.** A Worker's logs, traces and errors stay in Cloudflare's [observability](https://developers.cloudflare.com/observability/) (Workers Logs, Traces, Issues, Monitors); Plovent adds who they happened to and what those people did next, and links each one back by Ray ID, trace and session.
 
 **Historical analytics freshness.** The current data path lands events in batches rather than making every accepted event immediately queryable:
 
 - **The configured file roll is 300 seconds.** The documented Iceberg sink minimum is 60 seconds; the five-minute choice reduces file count and associated costs.
 - **Dashboard answers use five-minute caching and rounded query horizons.** Commit timing, refresh behavior and late-arrival indexing also affect observed freshness; these settings must be considered together.
 
-Five minutes is a design setting, not a guaranteed end-to-end upper bound. [ROADMAP.md](ROADMAP.md#freshness-has-two-paths) describes the separate arrival-triggered path beside batched history: built for urgent errors (2026-11-07, API.md §5.22), planned for other live reactions. [The latency comparison](research/platform-roadmap-evidence-2026-10-07.md#4-freshness-and-the-proposed-urgent-path) separates SDK batching, ingestion, query freshness and alerts, and [performance.md](research/performance.md) preserves the architecture measurements and models.
+Five minutes is a design setting, not a guaranteed end-to-end upper bound. [ROADMAP.md](ROADMAP.md#freshness-has-two-paths) describes the separate arrival-triggered path beside batched history: built for urgent errors (2026-11-07, API.md §5.22), planned for other live reactions.
 
 ## Repo layout
 
@@ -71,6 +83,11 @@ Five minutes is a design setting, not a guaranteed end-to-end upper bound. [ROAD
 | `packages/vite`          | `@plovent/vite`, the Vite plugin for sites on Cloudflare, TanStack Start first: the client's source maps uploaded for error tracking and deleted, chunk ids and the release pinned in the client, and `@plovent/browser` started in every page with errors, flags and replay |
 | `packages/astro`         | `@plovent/astro`, the Astro integration (`astro add`): `@plovent/vite`'s plugin in Astro's build, the client started from a page script |
 | `packages/openfeature`   | `@plovent/openfeature`: experiments on flags another service keeps (API.md §5.18, `external`). `withExposures` around a Worker's Cloudflare Flagship binding, or `exposureHook` on an OpenFeature SDK, sends each split evaluation to Plovent as an exposure |
+| `packages/worker`        | `@plovent/worker`, Plovent in a site's own Cloudflare Worker: which visitor each request serves, set on its span for Cloudflare's Issues and traces; a returning visitor's flags written into the page; pages served counted, and each page as Markdown and `llms.txt` for agents |
+| `packages/cookieless`    | Counting before consent: PostHog's daily-salted hash, the countries each way of counting is used in, and the object that keeps the salts |
+| `packages/dedupe`        | Ingest's deduplicator: an event an earlier request already took is dropped before anything is made of it |
+| `packages/skills`        | The skills an agent reads, served over MCP and shipped in the site packages for TanStack Intent |
+| `packages/ui`            | The design system: the theme, its fonts, and the typed layout and text primitives the site and the app compose |
 | `apps/edge-self`         | Self-deploy Worker — your sites, your Cloudflare account                                                                                                                                                                                                                                                                                             |
 | `apps/site`              | The website: TanStack Start on a Worker. The landing page runs `@plovent/browser` live, answering its own requests in the page until there is a deployment, and shows each event's progress through the pipeline and into the dashboard demo. `pnpm --filter @plovent/site dev` |
 | `commercial/edge-hosted` | Hosted Worker — many tenants, metering in the request path. **Not Apache-2.0**                                                                                                                                                                                                                                                                       |
@@ -94,7 +111,6 @@ Five minutes is a design setting, not a guaranteed end-to-end upper bound. [ROAD
 | `containers/daily`      | The daily job as a Cloudflare Container: a JVM, Spark and the Iceberg jars around those three scripts, started by the Worker's cron                                                                                                                                                                                                                                                                                                                                                              |
 | `conformance`            | Real SDK traffic in both capture protocols — posthog-js in Chrome, and posthog-node, -python, -go, -ruby, -php, -dotnet and -rs; PostHog's next browser client and Plovent's own — recorded under PostHog's own compliance contracts and replayed through Plovent. What it records is what [COMPATIBILITY.md](COMPATIBILITY.md) promises |
 | `examples`               | Example sites with Plovent installed as the docs say, TanStack Start and Astro on Workers, built by `examples/builds.test.ts`; and `pnpm trace`, events traced through the real ingest code |
-| `research`               | The three research passes this is built on                                                                                                                                                                                                                                                                                                           |
 
 The core packages know nothing about how a tenant is identified or where its data lands. Both deploy targets bind the same ports. Extracting a self-deploy build out of a multi-tenant one later is the migration nobody finishes, so it is split from the first commit.
 
@@ -159,11 +175,10 @@ Workers Paid: Pipelines and Containers need it.
   it a person's pages through its binding, and its own workers.dev address
   sends people there.
 
-Each one's config is `wrangler.jsonc` in its directory. This repository's
-are the test deployment's. `wrangler.example.jsonc` beside each is the
-same with every value an account's own as a `{{placeholder}}`, and `pnpm
-configure` writes yours from them; a test holds the examples to the live
-configs (`scripts/configure.test.ts`).
+Each one's config is `wrangler.jsonc` in its directory, which the
+repository does not hold: `wrangler.example.jsonc` beside each has every
+value an account's own as a `{{placeholder}}`, and `pnpm configure` writes
+yours from them.
 
 You need the Node in `package.json`'s `devEngines` and pnpm; wrangler signed in to the account (`pnpm exec
 wrangler login`); a `.env` with `CLOUDFLARE_ACCOUNT_ID`, and
@@ -188,7 +203,7 @@ pnpm provision --bucket my-events   # writes infra/ for that bucket
 sets a 300-second roll interval rather than the 60-second minimum. Both are
 deliberate and both are immutable: file count, not byte count, drives R2's
 Class B charge, and an uncompacted table costs ~$1,023/month against ~$2.58
-for identical data. See [query-lab/R2-LAYER.md](query-lab/R2-LAYER.md).
+for identical data.
 
 **2. The queues and the database** the Workers bind, made once, each with
 `--jurisdiction eu` (or `us`, `fedramp`) where the deployment will have one,
@@ -210,10 +225,10 @@ pnpm exec wrangler d1 create my-plovent-auth
 **3. The configs**, every id in them read from the account:
 
 ```sh
-pnpm configure --name my-plovent --bucket my-events --subdomain <sub> --force
+pnpm configure --name my-plovent --bucket my-events --subdomain <sub>
 ```
 
-`--force` because the configs it replaces are the test deployment's. It
+It replaces a config naming another Worker only with `--force`. It
 reads the ten streams' ids and the database's (wrangler, reading only),
 makes the project's public token, and names the daily job's image as step 4
 pushes it; `--url` and `--auth-url` in place of `--subdomain` put the two
@@ -343,8 +358,7 @@ and the backup of a bucket one binds.
   `eu`, `us` or `fedramp`, and `DATA_LOCATION`, which the privacy notice
   says; the queues and the database take the same `--jurisdiction` when
   step 2 makes them. The tables can only be hinted: Basin Catalog refuses a bucket with
-  a jurisdiction ([research/data-residency.md](research/data-residency.md)
-  §1). A deployment that changes its jurisdiction starts every object
+  a jurisdiction. A deployment that changes its jurisdiction starts every object
   empty, so `configure` changes it only with `--force`. `wrangler dev` has
   no jurisdictions: set `JURISDICTION=` in `apps/edge-self/.dev.vars`.
 - **A daily backup of the tables**, off by default: the tables' history is
@@ -357,8 +371,7 @@ and the backup of a bucket one binds.
   again, and deploy. After each daily job the Worker copies the tables and
   the activity record's archive there; `GET /v0/health` says how the last
   copy went, and [docs/recovery.md](docs/recovery.md) §6 how to restore
-  from it. An erased person leaves it within about 30 days
-  ([research/dpa-erasure.md](research/dpa-erasure.md)).
+  from it. An erased person leaves it within about 30 days.
 - **Email**, off by default: alerts, subscriptions and change requests
   emailed through Cloudflare's Email Service, to addresses a project writes
   into its destinations and to no one else (API.md §5.25). Email Sending
@@ -387,7 +400,7 @@ and the backup of a bucket one binds.
 
 ```sh
 pnpm install
-pnpm test        # 3,579 tests, incl. PostHog's compliance contracts replayed (conformance/)
+pnpm test        # every test, incl. PostHog's compliance contracts replayed (conformance/)
 pnpm typecheck
 pnpm check       # oxlint + oxfmt + dependency-cruiser + ruff
 pnpm check:types # the lint rules that need a type checker (slower)
@@ -411,62 +424,34 @@ packs the five into `.tarballs/`, and the site points pnpm's `overrides` in its
 `pnpm-workspace.yaml` at them, each Plovent package it installs by its
 tarball, as `"@plovent/browser": file:vendor/plovent-browser-0.1.0.tgz`.
 
-## The number v0 exists to find
+## What it costs
 
-Nobody has published measured cost, ingest latency and query latency for a PostHog-compatible pipeline at 10M–250M events/month on Cloudflare. `bench/` produces that table.
+A deployment's bill is Cloudflare's, paid by its owner. `bench/` models it from
+what Cloudflare billed a load test of the real ingest path (2026-10-29/30),
+and `pnpm bench:month` prints it:
 
-The specific unknown was the **Durable Object touch ratio** — how many events actually need person-state coordination versus resolving from cache. The original cost model excluded that line and worried about it.
+- **Ingest** was billed $1.16 a million events, $1.86 with the queue in front
+  of it that a deployment runs. Workers Logs, on for every request, are the
+  largest line; Workers CPU is 2.7 ms an event.
+- **A month whole**, at 100M events with a new visitor every ten events and
+  every request logged: ingest, storage kept a year and 22k dashboard
+  questions come to **$199–$242** with anonymous visitors, by window length
+  (7 to 90 days), and **$256–$300** with every visitor identified, logs priced
+  as Cloudflare bills them from 2026-12-01. PostHog's list price for the same
+  volume is $2,618 anonymous and $5,713 identified.
+- **Anonymous visitors make no person** under `@plovent/browser`'s default
+  (`identified_only`), so their cost is the request's. Persons are kept many
+  to an object, 1,024 objects a project: a new one writes 7.0 rows and keeps
+  974 bytes.
 
-`pnpm bench` answered it first by simulation: 0.006 to 0.741 touches per event
-across traffic shapes, which at $0.15 per million Durable Object requests looked
-negligible. **What Cloudflare billed says otherwise.** The ingest lab's load tests
-(2026-10-29/30, research/ingest-lab.md, local-only) were billed $1.16 a million
-events before the queue in front of ingest, $1.86 with it, where the model had
-$0.23. Requests were the small part. What the simulation never priced:
+It is a model, not a bill: session replay, error tracking and alerts add to
+it, and real traffic's properties are likely larger than a load test's. The
+site's calculator shows the month with recordings at each volume, and
+[DESIGN.md](DESIGN.md) §5 has every measurement and what each leaves out.
 
-- **A new person** wrote ~9.8 SQLite rows (indexes count) and kept its own
-  database of about **40.5 KB**, every table and index a page of its own:
-  122 GB for the lab's ~3.0M visitors. Persons are now kept many to an
-  object, 1,024 objects a project, and measured locally a new one writes
-  7.0 rows and keeps 974 bytes.
-- **The deduplicator** answers about two calls a capture request.
-- **The queue** bills each message written, read and deleted.
-- **Workers CPU** is 2.7 ms an event, not 0.03.
-- **Workers Logs**, on for every request, write about two log events of ~1 KB
-  an event: October's invoice's largest line, $0.58 a million events under
-  December's volume pricing.
-
-Under plovent-browser's default (`identified_only`), an anonymous visitor makes
-no person, so its cost is the request's. Every visitor identified, persons add
-about a quarter at 100M events, kept a year.
-
-So ingest is cheap, and the read side was the other question. If query costs land where the research feared —
-30–150 GB scanned per 90-day dashboard window, $550–$2,750/month in Basin SQL scans —
-then "runs entirely on Cloudflare" fails and the query layer needs a different
-engine. That is v1's job.
-
-`query-lab/` has now answered the read side too, against local Parquet. All four
-dashboard shapes — funnel, retention, cohort, trend — are expressible inside
-Basin SQL's documented surface — person queries resolving anonymous visitors
-through PostHog-style overrides, as they must. Priced whole again on 2026-11-01 from what the lab was
-billed (`pnpm bench:month`): at 100M events/month, with a new visitor every ten
-events and every request logged, ingest, storage and 22k questions come to
-**$199–$242/month** on Cloudflare with anonymous visitors, by window length (7
-to 90 days), and **$256–$300** with every visitor identified, logs priced as
-Cloudflare bills them from 2026-12-01. PostHog charges $2,618
-anonymous and $5,713 identified for the same volume. The research feared $550–$2,750 in
-scans alone and called it fatal, so **the kill criterion does not fire**. See
-DESIGN.md §5.
-
-The surprise is where the bytes are: identifiers are 68% of the table and
-timestamps another 16%, while the `properties` JSON blob everyone assumes
-dominates is only 14% — it is repetitive and compresses 28x, where
-high-cardinality ids barely compress at all. `event_id`, which no dashboard query
-reads, is a fifth of the table on its own.
-
-Two things left to test against a real endpoint: whether Basin SQL prunes
-columns (a 4.2x swing), and whether its budget gate admits the retention query
-at scale.
+Where the bytes are: identifiers are 68% of the events table and timestamps
+another 16%, while the `properties` JSON is only 14%: it is repetitive and
+compresses 28x, where high-cardinality ids barely compress at all.
 
 ## Licensing
 

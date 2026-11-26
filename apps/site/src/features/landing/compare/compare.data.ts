@@ -3,7 +3,7 @@
 // Plovent's cells are checked against this repository (README.md,
 // COMPATIBILITY.md, ROADMAP.md, DESIGN.md, API.md, the site's docs); a
 // Plovent "yes" means built and offered by default (API.md §3.12), not yet
-// validated in production (README.md, line 5). The rivals' cells come from
+// validated in production (README.md, Status). The rivals' cells come from
 // their own pricing and docs pages, read 2026-10-23. Every cell is traced in
 // SOURCES, keyed "<feature> / <rival>". A rival's "no" means the feature isn't
 // on its pricing or docs pages, not that it can't be done some other way. A
@@ -194,7 +194,7 @@ export const ROWS: ReadonlyArray<Row> = [
 		group: "Operations",
 		feature: "Generally available",
 		cells: {
-			Plovent: { mark: "partial", text: "in development" },
+			Plovent: { mark: "partial", text: "beta" },
 			"Plovent Hosted": { mark: "soon", text: "beta, coming soon" },
 			PostHog: { mark: "yes" },
 			Amplitude: { mark: "yes" },
@@ -234,7 +234,7 @@ export const ROWS: ReadonlyArray<Row> = [
 export const SOURCES: Record<string, string[]> = {
 	// Events stored in your own cloud account
 	"Events stored in your own cloud account / Plovent": [
-		"README.md#what-makes-it-different (line 27)",
+		"README.md#what-makes-it-different",
 		"apps/site/content/docs/deploy.mdx#what-it-is (line 11)",
 	],
 	"Events stored in your own cloud account / PostHog": [
@@ -257,7 +257,7 @@ export const SOURCES: Record<string, string[]> = {
 	// Raw events in your storage, open format
 	"Raw events in your storage, open format / Plovent": [
 		"apps/site/content/docs/deploy.mdx#what-it-is (line 11)",
-		"README.md#what-makes-it-different (line 27)",
+		"README.md#what-makes-it-different",
 	],
 	"Raw events in your storage, open format / PostHog": [
 		`https://posthog.com/docs/cdp/batch-exports/s3 (${READ_ON})`,
@@ -278,7 +278,7 @@ export const SOURCES: Record<string, string[]> = {
 
 	// Region of your choice
 	"Region of your choice / Plovent": [
-		'README.md#deploy-your-own, "Where the data is kept" (line 312)',
+		'README.md#deploy-your-own, "Where the data is kept"',
 		"DESIGN.md §8, EU residency is storage-only",
 	],
 	"Region of your choice / PostHog": [
@@ -471,7 +471,7 @@ export const SOURCES: Record<string, string[]> = {
 
 	// Generally available
 	"Generally available / Plovent": [
-		"README.md (line 5, Status)",
+		"README.md (Status)",
 		"apps/site/content/docs/deploy.mdx (line 7)",
 	],
 	"Generally available / PostHog": [`https://posthog.com/pricing (${READ_ON})`],
@@ -492,7 +492,7 @@ export const SOURCES: Record<string, string[]> = {
 	// Free tier
 	"Free tier / Plovent": [
 		"apps/site/content/docs/deploy.mdx#what-it-is (line 19)",
-		"README.md#deploy-your-own (line 146)",
+		"README.md#deploy-your-own",
 	],
 	"Free tier / PostHog": [`https://posthog.com/pricing (${READ_ON})`],
 	"Free tier / Amplitude": [`https://amplitude.com/pricing (${READ_ON})`],
@@ -509,8 +509,8 @@ export const FAQ: ReadonlyArray<{ q: string; a: string; source: string }> = [
 	},
 	{
 		q: "Is it ready for production?",
-		a: "Not yet. The backend covers a lot; complete UI workflows and production validation are the current focus, and the repository is not public yet.",
-		source: "README.md (Status, line 5); apps/site/content/docs/deploy.mdx (line 7)",
+		a: "It is in beta. It has run on Cloudflare since 2026-10-14 and taken real sites' traffic since 2026-10-15.",
+		source: "README.md (Status); ROADMAP.md#refocus-2026-10-08-one-workflow-first",
 	},
 	{
 		q: "What happens to my data if Plovent goes away?",
