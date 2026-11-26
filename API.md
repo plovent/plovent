@@ -1,8 +1,9 @@
 # The Plovent API, v1
 
-**A draft for review, 2026-09-24.** This is the HTTP API a deployment answers
-for dashboards, scripts and agents. It is the contract the MCP server is
-built on, one tool per endpoint (§9).
+**Status: beta.** This is the HTTP API a deployment answers for dashboards,
+scripts and agents, as it is built: each section says what exists and what
+does not. It is the contract the MCP server is built on, one tool per
+endpoint (§9).
 
 It replaced the deployment's first two routes, `POST /_plovent/query`
 and `POST /_plovent/erase`. Markers used below:

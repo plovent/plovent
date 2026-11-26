@@ -30,10 +30,11 @@
  * own since, its projects with their tokens and the image pushed, and writes
  * the rest from the examples again: that is how a binding an update adds
  * reaches a deployment, so make a lasting change of your own in the
- * examples. It replaces a config naming another Worker only with `--force`:
- * this repository's own are its test deployment's. Its jurisdiction is kept
- * too, and changed, or set where there was none, only with `--force`: every
- * object of a deployment that has run would start empty.
+ * examples. It replaces a config naming another Worker only with `--force`,
+ * so one deployment's configs are never written over as another's by
+ * accident. Its jurisdiction is kept too, and changed, or set where there
+ * was none, only with `--force`: every object of a deployment that has run
+ * would start empty.
  *
  *   node --experimental-strip-types scripts/configure.ts --name <worker> --bucket <bucket> \
  *     (--subdomain <workers.dev subdomain> | --url <https://…>) [--auth-url <https://…>] \
@@ -398,7 +399,7 @@ function main(): number {
 	const existing = existingOf(current, name, account);
 	if (current !== null && !existing.sameWorker && !process.argv.includes("--force")) {
 		console.error(
-			`${CONFIGS.edge.config} is ${existing.worker ?? "another Worker"}'s config, not ${name}'s. In a copy of Plovent's repository it is the test deployment's: run again with --force to replace it, and the auth Worker's beside it.`,
+			`${CONFIGS.edge.config} is ${existing.worker ?? "another Worker"}'s config, not ${name}'s: run again with --force to replace it, and the auth Worker's beside it.`,
 		);
 		return 1;
 	}

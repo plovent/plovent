@@ -1,11 +1,11 @@
 /**
- * The examples against the configs they stand for: filled with the test
+ * The examples against the configs they stand for: filled with a
  * deployment's own values, they are its live configs, so the examples cannot
  * drift from what a deployment runs; and they hold no value of its own.
  *
  * A deployment's own configs are untracked (`pnpm configure` writes them):
- * where this tree has the test deployment's, they are read and compared;
- * elsewhere (a clone, a worktree) the tests run against a made-up
+ * where this tree has a deployment's, they are read and compared;
+ * elsewhere (a new clone, a worktree) the tests run against a made-up
  * deployment's, the examples filled.
  */
 
@@ -33,7 +33,7 @@ const read = (path: string) => readFileSync(at(path), "utf8");
 
 const examples = { edge: read(CONFIGS.edge.example), auth: read(CONFIGS.auth.example) };
 
-/** Whether this tree has the test deployment's own configs. */
+/** Whether this tree has a deployment's own configs. */
 const own = existsSync(at(CONFIGS.edge.config)) && existsSync(at(CONFIGS.auth.config));
 
 const live = own
@@ -57,7 +57,7 @@ const edge = parseJsonc(live.edge) as Config;
 const auth = parseJsonc(live.auth) as Config;
 const written = (text: string) => parseJsonc(text) as Config;
 
-/** The test deployment, as its configs say it. */
+/** The deployment the tests read, this tree's or the made-up one, as its configs say it. */
 const TEST: Deployment = {
 	name: edge.name,
 	bucket: edge.vars.R2_SQL_BUCKET as string,
@@ -71,10 +71,10 @@ const TEST: Deployment = {
 };
 
 describe("the examples", () => {
-	it.skipIf(!own)("are the test deployment's configs, filled with its own values", () => {
+	it.skipIf(!own)("are this tree's deployment's configs, filled with its own values", () => {
 		const configs = configsFor(TEST, examples, live.edge);
 		const expected = structuredClone(edge);
-		// How far back the rollup first reached is the test deployment's alone.
+		// How far back the rollup first reached is a running deployment's alone.
 		delete expected.vars.ROLLUP_START_BEHIND_MS;
 		// So is its email, either Worker's: a sender on a domain it onboarded, off in the example.
 		delete expected.vars.EMAIL_FROM;
@@ -108,7 +108,7 @@ describe("the examples", () => {
 		expect(shop.vars.PAGE_TALLIES_DATASET).toBe("my_shop_page_tallies");
 	});
 
-	it("hold no value of the test deployment's own", () => {
+	it("hold no value of the deployment's own", () => {
 		const own = [
 			TEST.name,
 			// The account's workers.dev subdomain.
