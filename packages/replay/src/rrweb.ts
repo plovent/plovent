@@ -8,6 +8,8 @@
  * `nodejs/src/ingestion/pipelines/sessionreplay/rrweb-types.ts`.
  */
 
+import { withoutRouteLinksParam } from "@plovent/schema";
+
 /** An rrweb event as it arrives: an object with a timestamp, the rest unchecked. */
 export interface SnapshotEvent {
 	timestamp: number;
@@ -115,6 +117,23 @@ export function hrefFrom(event: SnapshotEvent): string | undefined {
 			? trimmed((payload as Record<string, unknown>).href)
 			: undefined;
 	return meta || custom || undefined;
+}
+
+/**
+ * The event without a router's routes (`plv_rt`, API.md §5.62) in the page
+ * it names, changed in place: a Meta event's `href`, and a custom event's
+ * `payload.href`, the address a recording starts at or moves to. The
+ * parameter lives in the page address alone, and no recording keeps it.
+ */
+export function withoutRouteHref(event: SnapshotEvent): void {
+	const data = dataOf(event);
+	const payload = data?.payload;
+	for (const named of [data, payload]) {
+		if (named === null || typeof named !== "object" || Array.isArray(named)) continue;
+		const holder = named as Record<string, unknown>;
+		const cut = withoutRouteLinksParam(holder.href);
+		if (cut !== holder.href) holder.href = cut;
+	}
 }
 
 function trimmed(value: unknown): string | undefined {

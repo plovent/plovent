@@ -7,7 +7,11 @@
  *   `click` and `auxclick` listener on the document adds `plv_rt` to it
  *   before the page's own handlers read it, in place of any it had; never to
  *   another origin's, a download, a link within the page itself or anything
- *   but http(s).
+ *   but http(s). Only while it is followed: once the click is done, the
+ *   browser having read where it leads, the link is as the page wrote it, so
+ *   nothing that reads the page after (a copied link, a recording, a
+ *   click's own analytics) finds the routes in it. An SVG link is read and
+ *   written by its attribute, its `href` being no string.
  * - The page's own address carries them after a client-side navigation:
  *   a router that handles a link's click itself pushes its own address, not
  *   the link's, so after each change of the current history entry (the
@@ -92,15 +96,25 @@ export function follow(carriedNow: () => Carried | undefined): Following {
 		const value = carried();
 		const target = event.target as { closest?: (selector: string) => unknown } | null;
 		const anchor = target?.closest?.("a[href]") as
-			| { href: string; hasAttribute(name: string): boolean }
+			| (Pick<Element, "getAttribute" | "setAttribute" | "hasAttribute"> & {
+					href?: unknown;
+					baseURI?: string;
+			  })
 			| null
 			| undefined;
 		const location = page.location;
 		if (!value || !anchor || !location || anchor.hasAttribute("download")) return;
+		const written = anchor.getAttribute("href");
+		if (written === null) return;
 		let url: URL;
 		let here: URL;
 		try {
-			url = new URL(anchor.href, location.href);
+			// An HTML link's `href` is where it leads, whole; an SVG link's is no string
+			// (`SVGAnimatedString`), and its attribute is read against the document's base.
+			url =
+				typeof anchor.href === "string"
+					? new URL(anchor.href, location.href)
+					: new URL(written, anchor.baseURI || location.href);
 			here = new URL(location.href);
 		} catch {
 			return;
@@ -110,7 +124,13 @@ export function follow(carriedNow: () => Carried | undefined): Following {
 		// A link within the page: changing its address would load the page again.
 		if (url.hash !== "" && url.pathname === here.pathname && url.search === here.search) return;
 		url.searchParams.set(ROUTE_LINKS_PARAM, value);
-		anchor.href = url.href;
+		const followed = url.href;
+		anchor.setAttribute("href", followed);
+		// Once the click is done, the browser having read where the link leads as it was
+		// dispatched: as the page wrote it, unless the page has written it again since.
+		setTimeout(() => {
+			if (anchor.getAttribute("href") === followed) anchor.setAttribute("href", written);
+		});
 	};
 
 	/** The current entry carrying the routes, a microtask from now: after the router that changed it. */

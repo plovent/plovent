@@ -1057,6 +1057,37 @@ describe("a router's routes carried in links (`plv_rt`, API.md §5.62)", () => {
 		expect(stored).not.toContain("plv_rt");
 		expect(stored).toContain("https://example.com/pricing?plan=pro");
 	});
+
+	it("are left out of the links autocapture read, as a chain or as elements, the rest of each kept", async () => {
+		const ctx = deps();
+		await ingest(
+			payload([
+				plain("$autocapture", "a", {
+					$event_type: "click",
+					$elements_chain:
+						'a.cta:attr__href="/pricing?plan=pro&plv_rt=40%3Dbrand.brand_hero%2641%3Dspring.~h"href="/pricing?plv_rt=40%3Dbrand.brand_hero&plan=pro"nth-child="1"nth-of-type="1"text="See plv_rt=pricing";div:attr__data-next="/checkout?plv_rt=40%3Dbrand.brand_hero#pay"nth-child="2"nth-of-type="1"',
+				}),
+				plain("$autocapture", "a", {
+					$event_type: "click",
+					$elements: [
+						{
+							tag_name: "a",
+							$el_text: "Pricing",
+							attr__href: "https://example.com/pricing?plv_rt=40%3Dbrand.brand_hero",
+							nth_child: 1,
+							nth_of_type: 1,
+						},
+						{ tag_name: "body", nth_child: 1, nth_of_type: 1 },
+					],
+				}),
+			]),
+			ctx.deps,
+		);
+		expect(ctx.emitted.map((event) => event.elements_chain)).toEqual([
+			'a.cta:attr__href="/pricing?plan=pro"href="/pricing?plan=pro"nth-child="1"nth-of-type="1"text="See plv_rt=pricing";div:attr__data-next="/checkout#pay"nth-child="2"nth-of-type="1"',
+			'a:attr__href="https://example.com/pricing"href="https://example.com/pricing"nth-child="1"nth-of-type="1"text="Pricing";body:nth-child="1"nth-of-type="1"',
+		]);
+	});
 });
 
 describe("for a protocol that answers per event", () => {

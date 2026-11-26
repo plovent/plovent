@@ -13520,6 +13520,12 @@ questions ask with it (§5.18); changed at any time, from then on.
   own links as they are followed (form-encoded `id=route.token` pairs, the
   router's experiment id, its route's key and a variant key, `~h` or `~m`;
   at most 16), never to another origin's, and nothing kept on the device.
+  A link carries it only while it is followed [2026-11-25]: written before
+  the page's own handlers and the browser read where the click leads, and
+  the link put back as the page wrote it once the click is done (unless
+  the page wrote it again meanwhile), so a link copied later, or read by
+  anything else on the page, has none. An SVG link (`<a>` inside `<svg>`)
+  carries it as an HTML one does.
   The 2026-11-23 legal research named this the way to carry an ad's context
   before consent where storage is not exempt. The browser sends what the
   address carries as the `/flags` body's `links` (an object, sent, even
@@ -13536,7 +13542,13 @@ questions ask with it (§5.18); changed at any time, from then on.
   parameter from the page's own address; a yes seals what it carried with
   the carried visit (`cookieless_carry`), so the person is shown it while
   the router runs. Ingest leaves `plv_rt` out of every address an event
-  keeps (`$current_url`, `$referrer`, `$initial_*` and the rest), and the
+  keeps (`$current_url`, `$referrer`, `$initial_*` and the rest), out of
+  the links autocapture read (`$elements_chain`, and each of `$elements`),
+  out of the pages heatmap points are of (`$heatmap_data`'s keys, one
+  page's points together however it was spelled) and out of the page a
+  recording names (a Meta event's `href`, a custom event's `payload.href`,
+  the summary's `first_url` and `urls`), the rest of each byte for byte
+  [2026-11-25: only the events' own addresses were cut], and the
   privacy notice names it where a running router carries it
   (`facts.route_parameter`). Counted as `visits` counts. A client-side
   router that handles a link's click itself pushes its own address, not the

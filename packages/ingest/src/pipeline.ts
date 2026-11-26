@@ -28,6 +28,7 @@ import {
 	type RollupRow,
 	storedJson,
 	utf8Bytes,
+	withoutRouteLinksParam,
 } from "@plovent/schema";
 import {
 	extractDistinctId,
@@ -1464,24 +1465,15 @@ const ADDRESSES = [
 	"$prev_pageview_url",
 ] as const;
 
-/** An address without its `plv_rt`; anything else as it was. */
-function addressWithoutRoute(value: unknown): unknown {
-	if (typeof value !== "string" || !value.includes("plv_rt=")) return value;
-	try {
-		const url = new URL(value);
-		url.searchParams.delete("plv_rt");
-		return url.href;
-	} catch {
-		return value;
-	}
-}
-
-/** Properties whose addresses carry `plv_rt`, without it; the same object where none does. */
-function routeless(properties: Record<string, unknown>): Record<string, unknown> {
+/** A record's values without `plv_rt`, those of `keys` or all of them; the same object where none carries it. */
+function routeless(
+	properties: Record<string, unknown>,
+	keys: readonly string[] = Object.keys(properties),
+): Record<string, unknown> {
 	let out = properties;
-	for (const key of ADDRESSES) {
+	for (const key of keys) {
 		const value = properties[key];
-		const cut = addressWithoutRoute(value);
+		const cut = withoutRouteLinksParam(value);
 		if (cut === value) continue;
 		if (out === properties) out = { ...properties };
 		out[key] = cut;
@@ -1489,26 +1481,55 @@ function routeless(properties: Record<string, unknown>): Record<string, unknown>
 	return out;
 }
 
+/** A `$heatmap_data` whose pages carry no `plv_rt`: one page's points together, however it was spelled. */
+function heatmapWithoutRoute(data: unknown): unknown {
+	if (data === null || typeof data !== "object" || Array.isArray(data)) return data;
+	const pages = Object.entries(data as Record<string, unknown>);
+	if (!pages.some(([page]) => page.includes("plv_rt="))) return data;
+	const out: Record<string, unknown> = {};
+	for (const [page, points] of pages) {
+		const cut = withoutRouteLinksParam(page);
+		const had = out[cut];
+		out[cut] = Array.isArray(had) && Array.isArray(points) ? [...had, ...points] : (had ?? points);
+	}
+	return out;
+}
+
 /**
  * An event without a router's routes carried in the site's own links
- * (`plv_rt`, API.md §5.62) in the addresses it keeps, its `$set` and
- * `$set_once` included: the parameter lives in the page address alone, and
- * the privacy notice says no analytics keeps it.
+ * (`plv_rt`, API.md §5.62) in what it keeps of an address: the addresses it
+ * names, its `$set` and `$set_once` included; the links autocapture read
+ * (`$elements_chain`, and each of `$elements`), which the browser has just
+ * written the routes into as one is followed; and the pages its heatmap
+ * points are of (`$heatmap_data`'s keys). The parameter lives in the page
+ * address alone, and the privacy notice says no analytics keeps it.
  */
 export function withoutRouteLinks(wire: WireEvent): WireEvent {
 	const properties = wire.properties;
 	if (properties === null || typeof properties !== "object" || Array.isArray(properties))
 		return wire;
-	const top = routeless(properties as Record<string, unknown>);
-	const sets: Record<string, unknown> = {};
+	const given = properties as Record<string, unknown>;
+	const top = routeless(given, [...ADDRESSES, "$elements_chain"]);
+	const more: Record<string, unknown> = {};
 	for (const key of ["$set", "$set_once"] as const) {
 		const set = top[key];
 		if (set === null || typeof set !== "object" || Array.isArray(set)) continue;
-		const cut = routeless(set as Record<string, unknown>);
-		if (cut !== set) sets[key] = cut;
+		const cut = routeless(set as Record<string, unknown>, ADDRESSES);
+		if (cut !== set) more[key] = cut;
 	}
-	if (top === properties && Object.keys(sets).length === 0) return wire;
-	return { ...wire, properties: { ...top, ...sets } };
+	const elements = top.$elements;
+	if (Array.isArray(elements)) {
+		const cut = elements.map((element: unknown) =>
+			element !== null && typeof element === "object" && !Array.isArray(element)
+				? routeless(element as Record<string, unknown>)
+				: element,
+		);
+		if (cut.some((element, at) => element !== elements[at])) more.$elements = cut;
+	}
+	const heatmap = heatmapWithoutRoute(top.$heatmap_data);
+	if (heatmap !== top.$heatmap_data) more.$heatmap_data = heatmap;
+	if (top === given && Object.keys(more).length === 0) return wire;
+	return { ...wire, properties: { ...top, ...more } };
 }
 
 function groupByDistinctId(events: WireEvent[]): Map<string, WireEvent[]> {

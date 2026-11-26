@@ -27,6 +27,7 @@ import {
 	type SnapshotEvent,
 	type SnapshotMode,
 	snapshotModeFrom,
+	withoutRouteHref,
 } from "./rrweb.ts";
 import { activeMilliseconds, type SegmentationEvent, toSegmentationEvent } from "./segmentation.ts";
 
@@ -157,6 +158,9 @@ export function buildBlock(session: SessionSnapshots, context: BlockContext): Bl
 		if (summary.snapshot_mode === null && session.snapshotSource === "mobile") {
 			summary.snapshot_mode = snapshotModeFrom(event);
 		}
+		// A router's routes carried in the page address (`plv_rt`, API.md §5.62) are the address's
+		// alone: the page a recording names is stored, and summarized, without them.
+		withoutRouteHref(event);
 		lines.push(`${JSON.stringify([windowId, event])}\n`);
 		segmentation.push(toSegmentationEvent(event));
 

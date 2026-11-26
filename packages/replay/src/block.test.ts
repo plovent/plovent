@@ -226,6 +226,30 @@ describe("the summary's pages", () => {
 		expect([none.summary.first_url, none.summary.urls]).toEqual([null, []]);
 	});
 
+	it("keep no router's route (`plv_rt`, API.md §5.62), in the summary or the events stored, the rest of each address kept", () => {
+		const block = summaryOf(
+			one("w", [
+				meta(0, "https://example.com/pricing?plan=pro&plv_rt=40%3Dbrand.brand_hero"),
+				{
+					type: EventType.Custom,
+					timestamp: at(1),
+					data: {
+						tag: "$url_changed",
+						payload: { href: "https://example.com/checkout?plv_rt=40%3Dbrand.brand_hero#pay" },
+					},
+				},
+				meta(2, "https://example.com/pricing?plan=pro"),
+			]),
+		);
+		expect(block.summary.first_url).toBe("https://example.com/pricing?plan=pro");
+		expect(block.summary.urls).toEqual([
+			"https://example.com/pricing?plan=pro",
+			"https://example.com/checkout#pay",
+		]);
+		expect(block.lines).not.toContain("plv_rt");
+		expect(block.lines).toContain("https://example.com/checkout#pay");
+	});
+
 	it("come from custom page events too, but never from JSON-LD", () => {
 		const block = summaryOf(
 			one("w", [

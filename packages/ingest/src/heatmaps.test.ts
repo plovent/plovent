@@ -475,6 +475,46 @@ const PAGEVIEW = {
 };
 
 describe("heatmap points, through ingest", () => {
+	it("keeps no router's route (`plv_rt`, API.md §5.62) in a point's page, the rest of its address kept", async () => {
+		const ctx = setup({ heatmaps_opt_in: true });
+		const click = { x: 100, y: 200, target_fixed: false, type: "click" };
+		const routed = "https://example.com/pricing?plan=pro&plv_rt=40%3Dbrand.brand_hero";
+		await ingest(
+			payload([
+				{
+					...POINTS,
+					properties: {
+						...POINTS.properties,
+						$heatmap_data: {
+							[routed]: [click],
+							// The same page without it: one page's points, both kept.
+							"https://example.com/pricing?plan=pro": [{ ...click, type: "rageclick" }],
+							"https://example.com/landing?plv_rt=40%3Dbrand.~h": [click],
+						},
+					},
+				},
+				{
+					...PAGEVIEW,
+					properties: {
+						...PAGEVIEW.properties,
+						$current_url: "https://example.com/next?plv_rt=40%3Dbrand.brand_hero",
+						$heatmap_data: { [routed]: [click] },
+					},
+				},
+			]),
+			ctx.deps,
+		);
+		expect(JSON.stringify(ctx.rows)).not.toContain("plv_rt");
+		expect(JSON.stringify(ctx.emitted)).not.toContain("plv_rt");
+		expect(ctx.rows.map((row) => `${row.type} ${row.current_url}`).sort()).toEqual([
+			"click https://example.com/landing",
+			"click https://example.com/pricing?plan=pro",
+			"click https://example.com/pricing?plan=pro",
+			"rageclick https://example.com/pricing?plan=pro",
+			"scrolldepth https://example.com/old",
+		]);
+	});
+
 	it("makes a $$heatmap rows, never an event: extracts heatmap data from $$heatmap events", async () => {
 		const ctx = setup({ heatmaps_opt_in: true });
 		const result = await ingest(payload([POINTS]), ctx.deps);

@@ -114,6 +114,73 @@ describe("a router's routes, carried in the site's own links", () => {
 		expect(bodies.at(-1)?.links).toEqual({ "40": "brand.brand_hero" });
 	});
 
+	it("are in a link only while it is followed: as the page wrote it once the click is done", async () => {
+		await setup("required");
+		await settle();
+		const anchor = document.createElement("a");
+		anchor.setAttribute("href", "/pricing?plan=pro");
+		document.body.append(anchor);
+		const read: string[] = [];
+		anchor.addEventListener("click", (event) => {
+			event.preventDefault();
+			read.push(anchor.href);
+		});
+		anchor.click();
+		// What the page's own handlers, and the browser, read as the click is dispatched.
+		expect(carriedOf(read[0] ?? "")).toEqual({ "40": "brand.brand_hero" });
+		await settle();
+		expect(anchor.getAttribute("href")).toBe("/pricing?plan=pro");
+		// Followed again, it carries them again.
+		anchor.click();
+		expect(carriedOf(read[1] ?? "")).toEqual({ "40": "brand.brand_hero" });
+		// A link the page wrote again during the click is the page's.
+		anchor.addEventListener("click", () => anchor.setAttribute("href", "/elsewhere"), {
+			once: true,
+		});
+		anchor.click();
+		await settle();
+		expect(anchor.getAttribute("href")).toBe("/elsewhere");
+		anchor.remove();
+	});
+
+	it("are carried by an SVG link too, whose `href` is no string, with nothing thrown", async () => {
+		await setup("required");
+		await settle();
+		const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+		const anchor = document.createElementNS("http://www.w3.org/2000/svg", "a");
+		const shape = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+		anchor.setAttribute("href", "/pricing?plan=pro");
+		// As a browser has it: an `SVGAnimatedString`, which cannot be assigned to.
+		Object.defineProperty(anchor, "href", {
+			configurable: true,
+			get: () => ({ baseVal: anchor.getAttribute("href"), animVal: anchor.getAttribute("href") }),
+		});
+		anchor.append(shape);
+		svg.append(anchor);
+		document.body.append(svg);
+		const read: string[] = [];
+		anchor.addEventListener("click", (event) => {
+			event.preventDefault();
+			read.push(anchor.getAttribute("href") ?? "");
+		});
+		const errors: unknown[] = [];
+		const onError = (event: ErrorEvent): void => {
+			errors.push(event.error);
+			event.preventDefault();
+		};
+		window.addEventListener("error", onError);
+		shape.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+		window.removeEventListener("error", onError);
+		expect(errors).toEqual([]);
+		expect(carriedOf(new URL(read[0] ?? "", location.href).href)).toEqual({
+			"40": "brand.brand_hero",
+		});
+		expect(new URL(read[0] ?? "", location.href).searchParams.get("plan")).toBe("pro");
+		await settle();
+		expect(anchor.getAttribute("href")).toBe("/pricing?plan=pro");
+		svg.remove();
+	});
+
 	it("are read from the address the page was opened at", async () => {
 		history.replaceState(null, "", "/pricing?plv_rt=40%3Dspring.~h");
 		const { bodies } = await setup("required");

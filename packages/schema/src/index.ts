@@ -55,6 +55,7 @@ export {
 	UNLINKED_PREFIX,
 } from "./person.ts";
 export { storedJson } from "./stored-json.ts";
+export { withoutRouteLinksParam } from "./route-links.ts";
 
 export type { Price } from "./pricing.ts";
 export { PRICING } from "./pricing.ts";
