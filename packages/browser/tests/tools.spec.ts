@@ -12,6 +12,7 @@
 import {
 	type ModelContextTool,
 	PAGES_LISTED_MAX,
+	pageAsked,
 	pagesFromLlmsTxt,
 	pagesFromSitemap,
 	registerSiteTools,
@@ -123,6 +124,11 @@ describe("site tools in the page", () => {
 		await expect(
 			tools.get("get_page")?.tool.execute({ path: "https://other.example.org/" }),
 		).rejects.toThrow(/only this site's pages/u);
+		for (const path of ["/.//other.example.org/x", "//other.example.org/x"])
+			await expect(tools.get("get_page")?.tool.execute({ path })).rejects.toThrow(
+				/a path on this site|only this site's pages/u,
+			);
+		expect(asked).toHaveLength(1);
 	});
 
 	it("lists the site's pages from its llms.txt", async () => {
@@ -224,6 +230,76 @@ describe("the definitions", () => {
 			{ url: `${ORIGIN}/`, path: "/", title: "Index" },
 		]);
 		expect(PAGES_LISTED_MAX).toBe(500);
+	});
+
+	it("keep `get_page` on the site's own origin, however the path spells another host", () => {
+		const site = "https://site.example";
+		const asked = (path: unknown) => {
+			const page = pageAsked({ path }, site, "/_p");
+			return page instanceof URL ? page.href : page;
+		};
+		expect(asked("/pricing?plan=team#top")).toBe(`${site}/pricing?plan=team`);
+		expect(asked("docs/intro")).toBe(`${site}/docs/intro`);
+		expect(asked("https://www.site.example/a/b?c=1")).toBe(`${site}/a/b?c=1`);
+		expect(asked(undefined)).toBe(`${site}/`);
+		// A path left starting with two slashes, read against the origin again, names another host.
+		for (const path of [
+			"/.//evil.example/x",
+			"/%2e//evil.example/x",
+			"/%2E/%2e%2E//evil.example/x",
+			"/a/..//evil.example/x",
+			"/..//evil.example",
+			"//evil.example",
+			"//evil.example/x?y=1",
+			"/\\evil.example",
+			"\\\\evil.example/x",
+			"/\t/evil.example",
+			" //evil.example ",
+			"https://site.example//evil.example/x",
+			"https://site.example/.//evil.example/x",
+			"https://www.site.example/a/../..//evil.example",
+			"//_p/mcp",
+			"/.//_p/mcp",
+		]) {
+			const page = pageAsked({ path }, site, "/_p");
+			expect(page instanceof URL ? page.href : "refused", path).toBe("refused");
+		}
+		// What only looks like one stays a path of the site's.
+		for (const path of [
+			"/%2F%2Fevil.example/x",
+			"/a//evil.example",
+			"/redirect?to=//evil.example",
+			"/@evil.example",
+		]) {
+			const page = pageAsked({ path }, site, "/_p");
+			expect(page instanceof URL && page.origin, path).toBe(site);
+		}
+		expect(asked("https://evil.example/x")).toEqual({
+			refused: "only this site's pages are read: site.example",
+		});
+		expect(asked("/_p/mcp")).toEqual({ refused: "/_p is Plovent's, not a page of the site" });
+	});
+
+	it("list no page a sitemap or llms.txt spells onto another host", () => {
+		const site = "https://site.example";
+		expect(
+			pagesFromLlmsTxt(
+				[
+					"- [In](/pricing.md)",
+					"- [Out](/.//evil.example/x)",
+					"- [Out](//evil.example/y)",
+					`- [Out](${site}//evil.example/z)`,
+					`- [Out](${site}/a/..//evil.example/index.md)`,
+				].join("\n"),
+				site,
+			),
+		).toEqual([{ url: `${site}/pricing`, path: "/pricing", title: "In" }]);
+		expect(
+			pagesFromSitemap(
+				`<sitemapindex><sitemap><loc>${site}/.//evil.example/s.xml</loc></sitemap><sitemap><loc>${site}/s1.xml</loc></sitemap></sitemapindex>`,
+				site,
+			).sitemaps,
+		).toEqual(["/s1.xml"]);
 	});
 
 	it("hold a form's arguments to its fields", () => {

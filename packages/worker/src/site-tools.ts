@@ -526,6 +526,12 @@ async function runTool(
 	if (tool.name === GET_PAGE.name) {
 		const asked = pageAsked(args, origin, io.firstParty);
 		if (!(asked instanceof URL)) return { result: toolFailed(asked.refused), outcome: "invalid" };
+		// The site's handler may end in `fetch(request)`: it is asked for the site's own origin alone.
+		if (asked.origin !== origin)
+			return {
+				result: toolFailed(`only this site's pages are read: ${new URL(origin).host}`),
+				outcome: "invalid",
+			};
 		const read = await readPage(request, io, asked);
 		if ("failed" in read) return { result: toolFailed(read.failed), outcome: "not_found" };
 		const { text, truncated } = capped(read.markdown, PAGE_TEXT_MAX);

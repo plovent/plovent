@@ -322,6 +322,45 @@ describe("the tools", () => {
 		expect(((await unknown.json()) as { error: { code: number } }).error.code).toBe(-32602);
 	});
 
+	it("never ask the site's handler for another host, however `get_page`'s path spells one", async () => {
+		// A Worker in front of an origin: what is not Plovent's goes on with `fetch(request)`.
+		const { handler, asked } = site({ "/pricing": PRICING });
+		const { options, events } = deployment();
+		for (const path of [
+			"/.//evil.example/x",
+			"/%2e//evil.example/x",
+			"/a/..//evil.example/x",
+			"//evil.example/x",
+			"/\\evil.example/x",
+			`${SITE}//evil.example/x`,
+			`${SITE}/.//internal.example/admin`,
+			"//_p/mcp",
+		]) {
+			const read = await resultOf(
+				await serveForAgents(call("get_page", { path }), handler, options()),
+			);
+			expect(read.isError, path).toBe(true);
+			expect(((read.content as Json[])[0] as { text: string }).text, path).toMatch(
+				/a path on this site|only this site's pages are read: site\.example\.com|is Plovent's/u,
+			);
+		}
+		expect(asked).toEqual([]);
+		// A redirect spelled the same way is followed on the site, or not at all.
+		const moved = site({
+			"/old": new Response(null, { status: 302, headers: { location: "//evil.example/x" } }),
+			"/older": new Response(null, { status: 302, headers: { location: "/.//evil.example/x" } }),
+		});
+		for (const path of ["/old", "/older"]) {
+			const read = await resultOf(
+				await serveForAgents(call("get_page", { path }), moved.handler, options()),
+			);
+			expect(read.isError, path).toBe(true);
+		}
+		expect(moved.asked.map((request) => new URL(request.url).origin)).toEqual([SITE, SITE, SITE]);
+		await settle();
+		expect(JSON.stringify(events())).not.toContain("evil.example");
+	});
+
 	it("send a form as an agent's: its address and signature passed on; a field it lacks refused first", async () => {
 		const { handler } = site();
 		const { options, intakes } = deployment();

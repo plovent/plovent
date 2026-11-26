@@ -303,6 +303,21 @@ function textOf(raw: string): string {
 		.trim();
 }
 
+/**
+ * A path and query as a URL of the site's own origin: set on a URL of the
+ * origin, never read against it again, since a path left starting with two
+ * slashes (`/.//other.example/x`, once its dot segment is gone) read again
+ * names another host. Undefined for such a path: no page of a site is at
+ * one, and whatever reads it next may read it as a URL.
+ */
+function onSite(pathname: string, search: string, origin: string): URL | undefined {
+	const site = new URL(origin).origin;
+	const own = new URL(site);
+	own.pathname = pathname;
+	own.search = search;
+	return own.origin === site && !own.pathname.startsWith("//") ? own : undefined;
+}
+
 /** A URL of the site's own, as a page; undefined for another site's, or what is no URL. */
 function pageOf(raw: string, origin: string, title?: string): SitePage | undefined {
 	let url: URL;
@@ -322,8 +337,9 @@ function pageOf(raw: string, origin: string, title?: string): SitePage | undefin
 				? url.pathname.slice(0, -"index.md".length)
 				: url.pathname.slice(0, -3)
 		: url.pathname;
-	const href = new URL(path + url.search, origin).href;
-	return { url: href, path: path + url.search, ...(title ? { title } : {}) };
+	const own = onSite(path, url.search, origin);
+	if (!own) return undefined;
+	return { url: own.href, path: own.pathname + own.search, ...(title ? { title } : {}) };
 }
 
 /** A sitemap's pages, of the site's own, and the sitemaps an index of them names. */
@@ -420,8 +436,10 @@ export function listPagesAnswer(
 /**
  * `get_page`'s page, as a URL of the site's own: its path, or its full URL
  * on the site (its `www.` too); the home page where none is given. Refused:
- * another site's, what is no path, and the paths Plovent serves for itself
- * below `firstParty` (`/_p` unless said), which are no page.
+ * another site's, what is no path, a path that starts with two slashes once
+ * read (`/.//other.example/x`), which read again would be another site's,
+ * and the paths Plovent serves for itself below `firstParty` (`/_p` unless
+ * said), which are no page. What it gives is always of `origin`'s origin.
  */
 export function pageAsked(
 	args: Readonly<Record<string, unknown>>,
@@ -442,8 +460,11 @@ export function pageAsked(
 		return { refused: `only this site's pages are read: ${new URL(origin).host}` };
 	if (url.pathname === firstParty || url.pathname.startsWith(`${firstParty}/`))
 		return { refused: `${firstParty} is Plovent's, not a page of the site` };
-	const own = new URL(url.pathname + url.search, origin);
-	return own;
+	return (
+		onSite(url.pathname, url.search, origin) ?? {
+			refused: "`path` is a path on this site, such as `/pricing`",
+		}
+	);
 }
 
 /** Text cut to `max` characters, said where it was. */
