@@ -53,8 +53,7 @@ export const MORE_COUNT = 15;
 export const POSTHOG_REPLAY = [0, 0, 25, 85, 172.5, 272.5, 542.5, 967.5, 1717.5] as const;
 
 /**
- * Plovent Hosted's beta card, set at
- * every stop: a base a month with events and recordings included, events past them by the
+ * Plovent Hosted's beta card: a base a month with events and recordings included, events past them by the
  * million, identified events again by the million, recordings past them by the thousand.
  */
 export const HOSTED = {

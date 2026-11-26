@@ -29,8 +29,7 @@ import {
 
 /**
  * Plovent Hosted's estimated month at `events`, `identified` of them
- * identified, and `recordings`: the beta card
- * from the deployment's model, error events left unbilled.
+ * identified, and `recordings`: by the beta card, error events left unbilled.
  * Not a price yet: shown as "est." and labelled beta.
  */
 const hostedAt = (events: number, recordings: number, identified = 0) =>

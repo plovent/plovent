@@ -13,7 +13,7 @@
  * in a thousand events) and its ten alerts, every allowance taken once, billed
  * as Cloudflare bills them (`bill.ts`). PostHog's is its product analytics,
  * session replay and error tracking at the same volumes. Plovent Hosted's
- * card is derived from the same model (`hosted.ts`).
+ * beta card is its price list, written out with them.
  *
  * And what a stored event, and a recording's block, cost past every
  * allowance, which a project's monthly budget counts them at, into
@@ -31,7 +31,6 @@ import { fileURLToPath } from "node:url";
 import { atListPrice, METERS, together } from "./bill.ts";
 import { POSTHOG_PRODUCTS, posthogAnalyticsUsd, tiered } from "./cost.ts";
 import { featureLines, replayBlocks, SCENARIO_EXCEPTIONS_PER_EVENT } from "./features.ts";
-import { deriveCard } from "./hosted.ts";
 import {
 	ask,
 	asking,
@@ -131,8 +130,20 @@ const stops = STOPS.map((events) => ({
 	amplitude: plan(events, AMPLITUDE_PLUS),
 	mixpanel: plan(events, MIXPANEL_GROWTH),
 }));
-/** Plovent Hosted's beta card, its price list. */
-const hosted = deriveCard(STOPS, RECORDINGS);
+/**
+ * Plovent Hosted's beta card: a base a month with events and recordings
+ * included, events past them by the million, identified events again by the
+ * million on top, and recordings past them by the thousand. Error events
+ * (`$exception`) aren't billed.
+ */
+const hosted = {
+	base: 79,
+	includedEvents: 1e6,
+	includedRecordings: 5_000,
+	eventsPerMillion: 14,
+	identifiedPerMillion: 5,
+	recordingsPerThousand: 1.75,
+};
 
 /** PostHog's session replay, by recordings, in RECORDINGS' order. */
 const posthogReplay = RECORDINGS.map((recordings) =>
@@ -186,8 +197,7 @@ export const MORE_COUNT = ${MORE.products.length};
 export const POSTHOG_REPLAY = ${JSON.stringify(posthogReplay)} as const;
 
 /**
- * Plovent Hosted's beta card, set at
- * every stop: a base a month with events and recordings included, events past them by the
+ * Plovent Hosted's beta card: a base a month with events and recordings included, events past them by the
  * million, identified events again by the million, recordings past them by the thousand.
  */
 export const HOSTED = ${JSON.stringify(hosted)} as const;
