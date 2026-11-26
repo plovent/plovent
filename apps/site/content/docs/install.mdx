@@ -88,6 +88,16 @@ import { defineConfig } from "astro/config";
 export default defineConfig({ adapter: cloudflare(), integrations: [plovent()] });
 ```
 
+Then name Plovent's entry as your Worker's. `astro add` doesn't set it:
+
+```jsonc title="wrangler.jsonc"
+{
+	"main": "@plovent/astro/worker",
+}
+```
+
+It's Astro's own handler with, in front of it, what a middleware can't answer: each page's Markdown at `<path>.md`, `llms.txt` counted, [tools for agents](/docs/site-tools) where you turn them on, and a visitor's variant of a slot on a prerendered page. If your site has an entry of its own, wrap its handler in `ploventFetch` from `@plovent/astro/worker`.
+
 It takes the same `.env`. The integration adds Plovent's middleware ahead of your own, for pages rendered on demand; a prerendered page has no request to run it for. A privacy page showing the deployment's notice with `<PrivacyNotice required />`, from `@plovent/astro/components/PrivacyNotice.astro`, fetches it as the page is built, and fails the build where it cannot; render that page on demand (`export const prerender = false`) where your builds cannot reach the deployment.
 
 ## Any other Vite site

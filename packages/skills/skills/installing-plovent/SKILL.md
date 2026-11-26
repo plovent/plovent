@@ -242,6 +242,14 @@ it runs for pages rendered on demand (`export const prerender = false`, or
 `output: "server"`), never for prerendered ones. `plovent({ server: false })`
 leaves it out.
 
+Then the Worker's entry, which `astro add` does not set: `"main":
+"@plovent/astro/worker"` in [wrangler.jsonc](references/examples/astro/wrangler.jsonc).
+It is Astro's own handler with, in front of it, what no middleware answers:
+each page's Markdown at `<path>.md`, `llms.txt` counted, the tools for
+agents at `/_p/mcp` where `siteTools` turns them on, and a visitor's variant
+of a slot on a prerendered page. A site with an entry of its own wraps its
+handler in that module's `ploventFetch`.
+
 ## 4. Any other Vite site
 
 ```bash
