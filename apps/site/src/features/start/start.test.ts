@@ -49,6 +49,7 @@ import {
 	asksForMore,
 	backFrom,
 	begunBy,
+	carrying,
 	type Intent,
 	intentOf,
 	land,
@@ -390,6 +391,26 @@ describe("a trip to Cloudflare's consent and back", () => {
 		expect(serving).toContain(INSTALL_SCOPES[0]);
 		for (const scope of [INSTALL_SCOPES[1], TOKEN_SCOPES[0], RENEW_SCOPE])
 			expect(serving, scope).not.toContain(scope);
+	});
+
+	it("asks a removal carried on for the zone scopes its consent had, to take its capture's routes, and no install for them", () => {
+		const carry = { accountId: "a", installId: "i", tokens: false, remove: false };
+		const removing = { removal: { data: true } };
+		// A removal that stopped and is carried on: as removing asked.
+		const carried = carrying({ carry }, removing);
+		expect(carried).toEqual({ carry: { ...carry, zones: true } });
+		for (const scope of DOMAIN_SCOPES) expect(scopesOf(carried)).toContain(scope);
+		expect(scopesOf(carried)).toEqual(
+			expect.arrayContaining(scopesOf({ uninstall: { accountId: "a", name: "n", data: true } })),
+		);
+		// An install or an update carried on, one not theirs to read, and any other run: as they were.
+		for (const run of [{}, { update: { to: "v2" } }, null])
+			expect(carrying({ carry }, run)).toEqual({ carry });
+		// Its zones' names it reads already, for the estimate; their routes it does not.
+		expect(scopesOf({ carry })).not.toContain("workers-routes.write");
+		expect(scopesOf({ carry })).not.toContain("dns.read");
+		const update: Intent = { update: { accountId: "a", name: "n" } };
+		expect(carrying(update, removing)).toBe(update);
 	});
 
 	it("checks what a screen asks to begin: a removal's name typed, a domain that is one", () => {

@@ -175,10 +175,19 @@ export const beginRun = createServerFn({ method: "POST" })
 	.validator((input: Asked) => input)
 	.handler(async ({ data }) => {
 		const set = await sessionFor();
-		const { intentOf } = await import("./trip.ts");
+		const { carrying, intentOf } = await import("./trip.ts");
 		const intent = intentOf(data);
 		if ("problem" in intent) return intent;
-		return { authorize: await consentFor(set, intent) };
+		// A stopped run carried on is asked what it is, as its object says it to its beginner:
+		// a removal's consent asks for the zone scopes again (`carrying`).
+		const run = intent.carry
+			? await set.cloudflare.progress(
+					set.session.person.id,
+					intent.carry.accountId,
+					intent.carry.installId,
+				)
+			: null;
+		return { authorize: await consentFor(set, carrying(intent, run)) };
 	});
 
 export const loadInstall = createServerFn({ method: "GET" })

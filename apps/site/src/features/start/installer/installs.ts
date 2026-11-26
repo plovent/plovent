@@ -22,6 +22,7 @@ import { seal, unseal } from "../seal.ts";
 import {
 	advance,
 	afterRateLimit,
+	beginAgain,
 	carryOn,
 	currentStep,
 	type InstallState,
@@ -416,17 +417,28 @@ export class Installs extends DurableObject<Env> {
 		// take from under it, and one done has let go of its own and has no use for another.
 		const id = currentStep(state);
 		if (!id || !["failed", "needs-you"].includes(stepOf(state, id).state)) return false;
-		// Removing cleared the tags of what it got to, so those it made say nothing now.
-		if (removing?.scope) {
-			delete state.made.tagged;
-			await this.ctx.storage.put({ state });
+		// Removing got to taking things: what the install noted as made may be gone, its tags
+		// cleared and its tokens deleted, so it begins again from its first step (`beginAgain`),
+		// and makes its tokens anew, the values it held being of tokens that may be no more.
+		const again = removing?.scope !== undefined;
+		if (again) {
+			const kept =
+				(await unseal<Kept>(await this.ctx.storage.get<string>("kept"), this.secret)) ?? {};
+			const {
+				tablesToken: _tables,
+				analyticsToken: _analytics,
+				updateToken: _update,
+				...rest
+			} = kept;
+			await this.ctx.storage.put({ kept: await seal(rest, this.secret, Date.now() + KEPT_MS) });
 		}
 		await this.ctx.storage.delete(["removing"]);
 		// The new sign-in replaces the one held, which goes as it would at the end.
 		const before = await this.held();
 		if (before?.refreshToken !== signIn.refreshToken) await this.letGo(before);
 		await this.hold(held(signIn, signIn.mayMakeTokens, Date.now()));
-		carryOn(state, Date.now());
+		if (again) beginAgain(state, Date.now());
+		else carryOn(state, Date.now());
 		await this.ctx.storage.put({ state });
 		await this.ctx.storage.setAlarm(Date.now());
 		return true;

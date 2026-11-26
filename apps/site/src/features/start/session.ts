@@ -47,7 +47,17 @@ export interface Trip {
 	 * A stopped install, carried to Cloudflare's consent and back: waiting on
 	 * its tokens, failed and tried again, or to have what it made removed.
 	 */
-	carry?: { accountId: string; installId: string; tokens: boolean; remove?: boolean };
+	carry?: {
+		accountId: string;
+		installId: string;
+		tokens: boolean;
+		remove?: boolean;
+		/**
+		 * The stopped run is a deployment's removal: its consent asks again for
+		 * the zone scopes removing asked, to take any route serving its capture.
+		 */
+		zones?: boolean;
+	};
 	/** A deployment to update, by its name: the callback checks it's there before starting. */
 	update?: { accountId: string; name: string };
 	/** A deployment to remove, its name typed to confirm, and whether its data goes too. */

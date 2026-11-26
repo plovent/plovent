@@ -584,6 +584,20 @@ export async function tables(context: StepContext) {
 				const token = await tablesToken();
 				catalog ??= await catalogOf(rest(token, api.accountId, fetch), parts.bucket);
 				const found = await catalog.find(table.namespace, table.table);
+				// Set aside and never moved back: by this install's own try that stopped before its
+				// sink was made, or by an install before it that stopped there and was removed or
+				// forgotten, which noted it nowhere this one reads. Either way the kept table still.
+				const aside = await catalog.find(table.namespace, asideOf(table.table));
+				// Both: the one can't be moved aside over the other, and which to keep is no one's to
+				// choose but theirs, said before anything moves.
+				if (found && aside)
+					throw new FixFirst(
+						`${parts.bucket} holds both ${table.table} and ${asideOf(table.table)}: delete the one you don't want, then try again`,
+					);
+				// One of that name Pipelines didn't make, or of other columns' types, is not it: left alone.
+				const waiting =
+					aside !== null &&
+					(made.keeping?.includes(table.binding) === true || notOurs(table, aside) === null);
 				if (found) {
 					const why = notOurs(table, found);
 					if (why)
@@ -595,6 +609,12 @@ export async function tables(context: StepContext) {
 						made.keeping = [...(made.keeping ?? []), table.binding];
 					await save();
 					await catalog.rename(table.namespace, table.table, asideOf(table.table));
+				} else if (aside && waiting) {
+					// Where it waits: given the release's columns, and moved back once its sink is made.
+					await catalog.widen({ ...table, table: asideOf(table.table) }, aside);
+					if (!made.keeping?.includes(table.binding))
+						made.keeping = [...(made.keeping ?? []), table.binding];
+					await save();
 				}
 				sink = await makeSink(api, table, names.sink, parts.bucket, token);
 			}

@@ -27,6 +27,7 @@ import {
 	type Made,
 	NeedsYou,
 	NotYet,
+	nothingMade,
 	STEPS,
 	type StepContext,
 	WaitUntil,
@@ -216,6 +217,30 @@ export function carryOn(state: InstallState, now: number): boolean {
 	state.since = now;
 	if (state.ranMs !== undefined) state.runningSince = now;
 	return true;
+}
+
+/**
+ * Begins a stopped install again from its first step, as carrying on after
+ * a removal that took part of what it made must: what it noted as made may
+ * be gone, and a step whose note says done would never make it again, while
+ * a later one asked Cloudflare for a queue or a token by an id that is no
+ * more. Every step runs again, finding by its name what is still there and
+ * making what is not, as a run from nothing noted makes nothing twice. Kept
+ * of what it noted: what was there before it (`kept`), which removing left
+ * and installing must not take for its own, and the tokens it began
+ * (`tokensBegun`), so one of those still there is known for its own.
+ */
+export function beginAgain(state: InstallState, now: number): void {
+	const { kept, tokensBegun } = state.made;
+	state.made = {
+		...nothingMade(),
+		...(kept ? { kept } : {}),
+		...(tokensBegun ? { tokensBegun } : {}),
+	};
+	state.steps = Object.fromEntries(idsOf(state).map((id) => [id, { state: "waiting" }]));
+	state.attempts = 0;
+	state.since = now;
+	if (state.ranMs !== undefined) state.runningSince = now;
 }
 
 /** The install as its screen shows it. */

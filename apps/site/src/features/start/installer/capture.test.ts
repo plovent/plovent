@@ -84,9 +84,14 @@ function standIn(
 			calls.push(`${method} /zones${path}`);
 			if (!zoneScopes) throw new ApiError(403, [10000], "Authentication error", path);
 			if (path.startsWith("?")) {
-				const name = new URLSearchParams(path.slice(1)).get("name");
+				const asked = new URLSearchParams(path.slice(1));
+				const name = asked.get("name");
+				// A page at a time, as Cloudflare lists them: 20 unless asked for more, 50 at most.
+				const per = Math.min(50, Number(asked.get("per_page") ?? 20));
+				const page = Number(asked.get("page") ?? 1);
 				return zones
 					.filter((zone) => name === null || zone.name === name)
+					.slice((page - 1) * per, page * per)
 					.map((zone) => ({
 						id: zone.id,
 						name: zone.name,
@@ -239,6 +244,26 @@ describe("taking capture off its domains", () => {
 			{ id: "r2", pattern: "example.com/api/*", script: "someone-elses" },
 		]);
 		expect(cloudflare.scripts.has("acme-capture")).toBe(false);
+	});
+
+	it("takes its routes off every zone of the account, past the first page of them", async () => {
+		// 120 zones, as Cloudflare lists them fifty a page; its capture serves from the last.
+		const zones = Array.from({ length: 120 }, (_, at) => ({ id: `z${at}`, name: `site${at}.com` }));
+		const cloudflare = standIn(zones, {
+			z7: [{ id: "r1", pattern: "site7.com/_p/*", script: "acme-capture" }],
+			z119: [{ id: "r1", pattern: "site119.com/_p/*", script: "acme-capture" }],
+		});
+		cloudflare.scripts.add("acme-capture");
+		cloudflare.tags.set("acme-capture", [CAPTURE_TAG]);
+		const removed = await stopCapture({ api: cloudflare.api, zones: cloudflare.api.zone }, "acme");
+		expect(removed).toEqual([
+			"route site7.com/_p/*",
+			"route site119.com/_p/*",
+			"Worker acme-capture",
+		]);
+		expect(cloudflare.routes.z119).toEqual([]);
+		// Three pages asked, the last short of full.
+		expect(cloudflare.calls.filter((call) => call.startsWith("GET /zones?"))).toHaveLength(3);
 	});
 
 	it("still takes the Worker where the zones can't be read, and nothing where there is none", async () => {

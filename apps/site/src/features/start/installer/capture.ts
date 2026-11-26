@@ -164,6 +164,10 @@ async function proxiedOn(zones: ZoneCall, zone: Zone, domain: string): Promise<v
 		throw new CaptureRefused("domain-unproxied", `${domain}'s DNS record isn't proxied`);
 }
 
+/** How many of an account's zones are asked for at a time, Cloudflare's most, and the most pages read. */
+const ZONES_A_PAGE = 50;
+const ZONE_PAGES = 40;
+
 /**
  * Takes the deployment `name`'s capture off every domain it serves, as
  * removing the deployment does: the routes running its capture Worker, on
@@ -184,13 +188,20 @@ export async function stopCapture(
 	const refused = (error: unknown) =>
 		error instanceof ApiError && (error.status === 401 || error.status === 403);
 	if (zones) {
-		const listed = await zones<Zone[]>(
-			"GET",
-			`?account.id=${encodeURIComponent(api.accountId)}&per_page=50`,
-		).catch((error: unknown) => {
-			if (refused(error)) return [];
-			throw error;
-		});
+		// Every page of the account's zones: a route on its sixtieth domain is its own as on its first.
+		const listed: Zone[] = [];
+		for (let page = 1; page <= ZONE_PAGES; page++) {
+			const some = await zones<Zone[]>(
+				"GET",
+				`?account.id=${encodeURIComponent(api.accountId)}&per_page=${ZONES_A_PAGE}&page=${page}`,
+			).catch((error: unknown) => {
+				if (refused(error)) return [];
+				throw error;
+			});
+			listed.push(...some);
+			// A page short of full is the last.
+			if (some.length < ZONES_A_PAGE) break;
+		}
 		for (const zone of listed) {
 			const routes = await zones<Route[]>("GET", `/${zone.id}/workers/routes`).catch(
 				(error: unknown) => {

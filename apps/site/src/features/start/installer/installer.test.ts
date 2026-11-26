@@ -2412,6 +2412,65 @@ describe("an install's own object", () => {
 		expect((await installs.progress(ACCOUNT, "person-1"))?.removeError).toBeUndefined();
 	});
 
+	it("carries on installing after a removal that took part of what it made: begun again, what is gone made anew", async () => {
+		const cloudflare = fakeCloudflare();
+		const { installs, drive } = object(cloudflare);
+		// Stopped at the Workers, its bucket, queues, tokens and tables made.
+		cloudflare.refuse(/^\/workers\/scripts\/acme$/u, 403, { method: "PUT", times: 1 });
+		await start(installs, { bucket: false, database: false }, true);
+		await drive(10 * 60_000);
+		expect(failure((await installs.progress(ACCOUNT, "person-1")) as Install)?.id).toBe("workers");
+		const before = {
+			queues: cloudflare.made.queues.map((one) => one.queue_id),
+			tokens: cloudflare.made.tokens.map((one) => one.id),
+		};
+		expect(before.queues).toHaveLength(5);
+		// Removing takes its queues, streams and tokens, and stops at the database.
+		cloudflare.refuse(/^\/d1\/database\/[^/]+$/u, 403, { method: "DELETE", times: 1 });
+		await installs.remove(ACCOUNT, "person-1", {
+			token: "t2",
+			expiresAt: Date.now() + HOUR,
+			refreshToken: "r2",
+			mayMakeTokens: true,
+		});
+		await drive(Date.now() + 10 * 60_000);
+		expect((await installs.progress(ACCOUNT, "person-1"))?.removeError).toBeTruthy();
+		expect(cloudflare.made.queues).toEqual([]);
+		expect(cloudflare.made.streams).toEqual([]);
+		expect(cloudflare.made.tokens).toEqual([]);
+		expect([...cloudflare.made.buckets]).toEqual(["acme-events"]);
+		// Carrying on after all: every step again, finding the bucket and database still there.
+		expect(
+			await installs.carryOn(ACCOUNT, "person-1", {
+				token: "t3",
+				expiresAt: Date.now() + HOUR,
+				refreshToken: "r3",
+				mayMakeTokens: true,
+			}),
+		).toBe(true);
+		await drive(Date.now() + 10 * 60_000);
+		const done = (await installs.progress(ACCOUNT, "person-1")) as Install;
+		expect(failure(done)).toBeUndefined();
+		expect(finished(done)).toBe(true);
+		// New queues and tokens, none of the ids it had noted; one bucket, one database.
+		expect(cloudflare.made.queues).toHaveLength(5);
+		expect(cloudflare.made.queues.some((one) => before.queues.includes(one.queue_id))).toBe(false);
+		expect(cloudflare.made.consumers.length).toBeGreaterThan(0);
+		expect(
+			cloudflare.made.consumers.every((one) =>
+				cloudflare.made.queues.some((queue) => queue.queue_id === one.queue_id),
+			),
+		).toBe(true);
+		expect(cloudflare.made.tokens.some((one) => before.tokens.includes(one.id))).toBe(false);
+		expect(cloudflare.made.tokens.map((one) => one.name).sort()).toEqual(
+			expect.arrayContaining(["acme-analytics", "acme-tables"]),
+		);
+		expect([...cloudflare.made.buckets]).toEqual(["acme-events"]);
+		expect(cloudflare.made.databases).toHaveLength(1);
+		expect([...cloudflare.made.scripts.keys()].sort()).toEqual(["acme", "acme-auth"]);
+		expect(done.adminTokenHeld).toBe(true);
+	});
+
 	it("lets go of a stopped install's sign-in at once, and of the install a week on", async () => {
 		const cloudflare = fakeCloudflare();
 		cloudflare.refuse(/^\/r2\/buckets$/u, 403);
@@ -2602,6 +2661,61 @@ describe("uninstalling", () => {
 			type: "string",
 		});
 		expect(again.made.keeping).toEqual([]);
+	});
+
+	it("carries on a kept table an install that stopped had set aside and never moved back", async () => {
+		const cloudflare = await installed();
+		const { made } = cloudflare;
+		await uninstall(api(cloudflare), { name: "acme", tables: RELEASE.tables, data: false });
+		const history = made.tables.get("acme-events/plovent.events");
+		expect(history).toBeDefined();
+		// Installed again over its data: the events' table moved aside, and its sink refused.
+		cloudflare.refuse(/^\/pipelines\/v1\/sinks$/u, 403, { method: "POST", times: 1 });
+		const stopped = begin();
+		await run(stopped, cloudflare);
+		expect(failure(installOf(stopped))?.id).toBe("tables");
+		const aside = [...made.tables.keys()].find((key) => key.endsWith("__kept"));
+		expect(aside).toBeDefined();
+		expect(made.tables.has((aside as string).replace(/__kept$/u, ""))).toBe(false);
+		// What it made removed, as a stopped install's is: the data it found stays, set aside still.
+		await uninstall(api(cloudflare), { name: "acme", tables: RELEASE.tables, data: false });
+		expect(made.tables.has(aside as string)).toBe(true);
+		// The next install, which knows nothing of that one, finds the table aside and carries
+		// it on: back under its name before its sink writes, nothing left aside.
+		const next = begin();
+		await run(next, cloudflare);
+		const install = installOf(next);
+		expect(finished(install)).toBe(true);
+		expect(install.steps.find((step) => step.id === "tables")?.detail).toMatch(
+			/Its history, kept from before, carries on$/u,
+		);
+		expect([...made.tables.keys()].filter((key) => key.startsWith("acme-events/")).sort()).toEqual([
+			"acme-events/plovent.events",
+			"acme-events/plovent.persons",
+		]);
+		expect(made.tables.get((aside as string).replace(/__kept$/u, ""))).toBeDefined();
+		expect(next.made.keeping).toEqual([]);
+	});
+
+	it("stops with words to act on where a table and one set aside from it are both there", async () => {
+		const cloudflare = await installed();
+		const { made } = cloudflare;
+		await uninstall(api(cloudflare), { name: "acme", tables: RELEASE.tables, data: false });
+		// As a table set aside and never moved back, then a new one written beside it, leave a bucket.
+		made.tables.set(
+			"acme-events/plovent.events__kept",
+			structuredClone(made.tables.get("acme-events/plovent.events") ?? []),
+		);
+		const state = begin();
+		await run(state, cloudflare);
+		expect(failure(installOf(state))).toMatchObject({
+			id: "tables",
+			error:
+				"acme-events holds both events and events__kept: delete the one you don't want, then try again",
+		});
+		// Neither was touched.
+		expect(made.tables.has("acme-events/plovent.events")).toBe(true);
+		expect(made.tables.has("acme-events/plovent.events__kept")).toBe(true);
 	});
 
 	it("tags what it makes as its own, keeping tags a piece had", async () => {

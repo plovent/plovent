@@ -59,8 +59,9 @@ export const asksForMore = (params: URLSearchParams) => RUN_PARAMS.some((name) =
  * run asks for all an install takes, at once, so it never stops halfway to
  * ask, its tokens' included, and to renew, so it never stops to ask again
  * either; a removal asks besides for the zone scopes, to take any route
- * serving its capture. Serving capture from a domain asks only for Workers
- * Admin and the zone scopes.
+ * serving its capture, and so does carrying one on that stopped
+ * (`carrying`): its new sign-in is the one it goes on with. Serving capture
+ * from a domain asks only for Workers Admin and the zone scopes.
  */
 export function scopesOf({ install, carry, update, uninstall, serve }: Intent = {}): string[] {
 	if (serve)
@@ -75,7 +76,7 @@ export function scopesOf({ install, carry, update, uninstall, serve }: Intent = 
 				...INSTALL_SCOPES,
 				...TAG_SCOPES,
 				...TOKEN_SCOPES,
-				...(uninstall ? DOMAIN_SCOPES : []),
+				...(uninstall || carry?.zones ? DOMAIN_SCOPES : []),
 				RENEW_SCOPE,
 			]),
 		];
@@ -130,6 +131,23 @@ export function intentOf(asked: Asked): Intent | { problem: string } {
 		default:
 			return nothing;
 	}
+}
+
+/**
+ * A carry's intent, as the run it carries on makes it: a deployment's
+ * removal that stopped (its sign-in lapsed, or Cloudflare refused a step)
+ * goes on with the sign-in the carry's consent gives, which without the zone
+ * scopes would leave the routes serving its capture, their Worker gone. So
+ * it asks for them as removing did. `run` is the stopped run as its object
+ * shows it to the person who began it, null where it shows them none; any
+ * other intent, and any other run, is as it was.
+ */
+export function carrying(
+	intent: Intent,
+	run: { removal?: unknown; update?: unknown } | null,
+): Intent {
+	if (!intent.carry || intent.carry.remove || !run?.removal) return intent;
+	return { ...intent, carry: { ...intent.carry, zones: true } };
 }
 
 /**

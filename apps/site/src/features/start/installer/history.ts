@@ -5,6 +5,9 @@
  * write, and appends to one of its columns found there then. So a kept table
  * is widened to the release's columns, moved aside while its sink is made, and
  * moved back before anything is written (tried on a real account, 2026-10-26).
+ * An install that stops between the two moves leaves it aside: the next try,
+ * or the next install of that name, finds it there by its name and carries it
+ * on as it would have (steps.ts's `tables`).
  */
 
 import type { ReleaseTable } from "./release.ts";
