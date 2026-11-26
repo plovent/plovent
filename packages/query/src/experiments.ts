@@ -354,7 +354,8 @@ export interface ExperimentScope {
 	 *   `$cookieless_carried` event says was carried over to an identity of its
 	 *   own is that identity's, and left out.
 	 * - `visits`: drawn and kept for each visit where the project keeps visits,
-	 *   held in its control elsewhere; counted as `visit_days`, each daily id one.
+	 *   held in its control elsewhere; counted as `visit_days`, each daily id
+	 *   one, a visit carried over left out the same.
 	 * Absent: anyone's flag calls as they come.
 	 */
 	cookieless?: "control" | "visit_days" | "visits";
@@ -1329,16 +1330,24 @@ function carriedCte(scope: ExperimentScope, b: Built): { cte: string; scans: Sca
 }
 
 /**
+ * Whether the scope counts cookieless visit days beside the stable visitors:
+ * `visits` (a `links` router's results too, which the API asks as `visits`)
+ * and the retired `visit_days` it is read as, each daily id one.
+ */
+const countsVisitDays = (scope: Pick<ExperimentScope, "cookieless">): boolean =>
+	scope.cookieless === "visit_days" || scope.cookieless === "visits";
+
+/**
  * `exposures` less the visits carried over, where an experiment counts
- * cookieless visit days (`visit_days`): the CTE built as `exposures_all`, and
- * `exposures` its rows whose one is not `carried`.
+ * cookieless visit days (`visits`, `visit_days`): the CTE built as
+ * `exposures_all`, and `exposures` its rows whose one is not `carried`.
  */
 function withoutCarried(
 	scope: ExperimentScope,
 	b: Built,
 	built: { cte: string; scans: Scan[] },
 ): { cte: string; scans: Scan[] } {
-	if (scope.cookieless !== "visit_days") return built;
+	if (!countsVisitDays(scope)) return built;
 	const carried = carriedCte(scope, b);
 	return {
 		cte: `${built.cte.replace(/(^|\n)exposures AS \(/u, "$1exposures_all AS (")},
@@ -2008,7 +2017,7 @@ function funnelPlan(
 		source = "fsrc";
 	}
 	// Counting cookieless visit days, a visit carried over is the identity it became's alone.
-	const dropping = !activation && scope.cookieless === "visit_days";
+	const dropping = !activation && countsVisitDays(scope);
 	const carriedVisits = dropping ? carriedCte(scope, b) : null;
 	if (activation) {
 		ctes.push(

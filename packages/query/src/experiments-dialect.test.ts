@@ -501,6 +501,18 @@ function plans(given: BuildOptions): Array<[string, QueryPlan]> {
 			"cookieless visit days, by day and segment",
 			experimentExposuresQuery({ ...SCOPE, ...COOKIELESS, cookieless: "visit_days" }, "UTC", given),
 		],
+		[
+			"cookieless visits, those carried over left out",
+			experimentQuery({ ...SCOPE, ...COOKIELESS, cookieless: "visits" }, SAME_DAY, given),
+		],
+		[
+			"cookieless visits in a funnel, those carried over left out",
+			experimentQuery({ ...SCOPE, ...COOKIELESS, cookieless: "visits" }, SAME_DAY_FUNNEL, given),
+		],
+		[
+			"cookieless visits, by day and segment",
+			experimentExposuresQuery({ ...SCOPE, ...COOKIELESS, cookieless: "visits" }, "UTC", given),
+		],
 		["a rollout against its misses", experimentQuery({ ...SCOPE, ...MISSES }, EXCEPTIONS, given)],
 		[
 			"a rollout against its misses, those no rule matched among them",
@@ -961,23 +973,27 @@ describe.skipIf(!hasDuckDb() || !hasUv())("experiments' SQL, in both engines", (
 		});
 	});
 
-	it("counts cookieless visit days split by the experiment, those held and those carried over left out", async () => {
-		for (const metric of [SAME_DAY, SAME_DAY_FUNNEL]) {
-			const plan = experimentQuery({ ...SCOPE, ...COOKIELESS, cookieless: "visit_days" }, metric, {
-				...local,
-				dialect: "duckdb",
-			});
-			const segments = await segmentsOf(plan);
-			expect(Object.keys(segments).sort()).toEqual([
-				"cookieless:test",
-				"stable:control",
-				"stable:test",
-			]);
-			expect(segments["cookieless:test"]?.[0]).toBe(1);
-			const names = (plan.scans ?? []).flatMap((scan) => scan.names ?? []);
-			expect(names).toContain("$cookieless_carried");
-		}
-	});
+	// `visits` (the default, and a `links` router's results) counts as the retired `visit_days` did.
+	for (const mode of ["visit_days", "visits"] as const) {
+		it(`counts cookieless visit days split by the experiment (${mode}), those held and those carried over left out`, async () => {
+			for (const metric of [SAME_DAY, SAME_DAY_FUNNEL]) {
+				const plan = experimentQuery({ ...SCOPE, ...COOKIELESS, cookieless: mode }, metric, {
+					...local,
+					dialect: "duckdb",
+				});
+				const segments = await segmentsOf(plan);
+				// q3 said yes during its visit: the identity it became counts, its visit day does not.
+				expect(Object.keys(segments).sort()).toEqual([
+					"cookieless:test",
+					"stable:control",
+					"stable:test",
+				]);
+				expect(segments["cookieless:test"]?.[0]).toBe(1);
+				const names = (plan.scans ?? []).flatMap((scan) => scan.names ?? []);
+				expect(names).toContain("$cookieless_carried");
+			}
+		});
+	}
 
 	it("reads no segment where the scope says nothing of cookieless visitors", async () => {
 		const plan = experimentQuery({ ...SCOPE, ...COOKIELESS }, SAME_DAY, {

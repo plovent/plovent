@@ -200,3 +200,66 @@ for (const [label, events] of [
 		});
 	});
 }
+
+/**
+ * A router carrying its routes in the site's links (`cookieless: "links"`,
+ * §5.46) is asked as `visits`: c1 and c2, cookieless, routed by brand; c2
+ * said yes mid-visit (`$cookieless_carried`), so the identity it became,
+ * k2, counts in its place.
+ */
+const LINKS: ExperimentScope = { ...POOLED, cookieless: "visits" };
+const cookieless = { $cookieless_mode: true };
+const LINKS_EVENTS: Made[] = [
+	...EVENTS,
+	call("c1", "brand_hero", BRAND, START + HOUR, "router", cookieless),
+	{ ...buy("c1", START + 2 * HOUR), properties: { amount: 10, ...cookieless } },
+	call("c2", "brand_hero", BRAND, START + HOUR, "router", cookieless),
+	{
+		person: "c2",
+		distinct_id: "c2",
+		event: "$cookieless_carried",
+		at: iso(START + 2 * HOUR),
+		properties: cookieless,
+	},
+	call("k2", "brand_hero", BRAND, START + 2 * HOUR),
+	buy("k2", START + 3 * HOUR),
+];
+
+describe("a links router's SQL, as Basin SQL takes it", () => {
+	it("checks, and reads the visits carried over", () => {
+		const plan = experimentQuery(LINKS, CONVERTED, { project: "test", dialect: "r2sql" });
+		expect(checkDialect(plan.sql)).toEqual([]);
+		expect(unkept(plan)).toEqual([]);
+		expect((plan.scans ?? []).flatMap((scan) => scan.names ?? [])).toContain("$cookieless_carried");
+	});
+});
+
+describe.skipIf(!hasDuckDb() || !hasUv())("a links router's results, in both engines", () => {
+	const { engine, done } = madeEngine(LINKS_EVENTS, []);
+	afterAll(done);
+	const tables = madeFusionTables(LINKS_EVENTS, []);
+	const local = { project: "test", catalog: LOCAL_CATALOG } as const;
+
+	it("counts a visitor who said yes mid-visit once, as the identity they became", async () => {
+		const duckPlan = experimentQuery(LINKS, CONVERTED, { ...local, dialect: "duckdb" });
+		const duck = (await engine.run(duckPlan)).rows as Array<Record<string, unknown>>;
+		const fusion = datafusionWith(
+			experimentQuery(LINKS, CONVERTED, { ...local, dialect: "r2sql" }).sql,
+			tables,
+		);
+		expect(comparable(fusion)).toEqual(comparable(duck));
+		const segments = Object.fromEntries(
+			readExperimentRows(LINKS, CONVERTED, duck).map((row) => [
+				`${row.segment}:${row.sums.key}`,
+				[row.sums.number_of_samples, row.sums.step_counts?.[0] ?? 0],
+			]),
+		);
+		expect(segments).toEqual({
+			"stable:control": [3, 1],
+			// b1–b3, p1–p2 and k2.
+			"stable:routed": [6, 4],
+			// c1 alone: c2's visit day is k2's.
+			"cookieless:routed": [1, 1],
+		});
+	});
+});
