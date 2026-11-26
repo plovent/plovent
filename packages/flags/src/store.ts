@@ -302,6 +302,17 @@ export interface FlagWriteOptions {
 	note?: ActivityNote;
 	ifVersion?: number;
 	/**
+	 * `update` alone: the experiment the write was judged with, as its writer
+	 * read it. Another version of it, or none left, is a conflict (409), as
+	 * another of the flag's is. A rollout of an experiment's rule is judged
+	 * by the experiment, whether it runs and what it did last, and writes
+	 * the flag alone; what changes the experiment and leaves its flag (its
+	 * end, a reset, a variant cut, an edit of what its flag does not keep)
+	 * moves only the experiment's version, so a write judged on both names
+	 * both.
+	 */
+	ifExperiment?: { id: number; version: number };
+	/**
 	 * A revert's: the flag's `filters` as the record kept them before the
 	 * change put back, whose rules may come back with the ids and seeds they
 	 * had (`resolveIdentity`). The server's own, never what a client sends.
@@ -467,6 +478,31 @@ export function versionRefusal(key: string, current: number, expected: number): 
 		status: 409,
 		detail: `The flag ${key} is at version ${current}, not ${expected}: it changed since it was read. Read it again, and decide again.`,
 		extra: { current_version: current },
+	};
+}
+
+/**
+ * A flag's write refused as the experiment it was judged with is no longer
+ * at the version its writer read (`FlagWriteOptions.ifExperiment`); null
+ * where it is, or the writer named none. Its `extra` says the flag's version
+ * as every refusal of a flag's write does, and the experiment's beside it.
+ */
+export function experimentMovedRefusal(
+	flag: Pick<StoredFlag, "key" | "version">,
+	held: FlagWriteOptions["ifExperiment"],
+	experiment: Pick<StoredExperiment, "name" | "version"> | null,
+): Refusal | null {
+	if (held === undefined || experiment?.version === held.version) return null;
+	return {
+		status: 409,
+		detail: experiment
+			? `The experiment '${experiment.name}', whose rule of the flag ${flag.key} this changes, is at version ${experiment.version}, not ${held.version} as when it was read: it changed since. Read it again, and decide again.`
+			: `The experiment ${held.id}, whose rule of the flag ${flag.key} this changes, is gone: it changed since it was read. Read the flag again, and decide again.`,
+		extra: {
+			current_version: flag.version,
+			experiment_id: held.id,
+			current_experiment_version: experiment?.version ?? null,
+		},
 	};
 }
 
@@ -2433,6 +2469,14 @@ export class FlagsDO<Env = Cloudflare.Env> extends DurableObject<Env> implements
 		if (write?.ifVersion !== undefined && current.version !== write.ifVersion) {
 			return { refused: versionRefusal(key, current.version, write.ifVersion) };
 		}
+		const moved =
+			write?.ifExperiment &&
+			experimentMovedRefusal(
+				current,
+				write.ifExperiment,
+				this.experimentState(sql).experiment(write.ifExperiment.id),
+			);
+		if (moved) return { refused: moved };
 		const { agent_access, ...flagFields } = fields;
 		const gated = featureFlagRefusal(current, this.liveFeatures(sql), {
 			filters: flagFields.filters,
@@ -4435,6 +4479,14 @@ export class MemoryFlagStore implements FlagStore {
 		if (write?.ifVersion !== undefined && flag.version !== write.ifVersion) {
 			return { refused: versionRefusal(key, flag.version, write.ifVersion) };
 		}
+		const moved =
+			write?.ifExperiment &&
+			experimentMovedRefusal(
+				flag,
+				write.ifExperiment,
+				this.experimentStore.experiment(write.ifExperiment.id),
+			);
+		if (moved) return { refused: moved };
 		const { agent_access, ...flagFields } = fields;
 		const gated = featureFlagRefusal(flag, this.features, { filters: flagFields.filters });
 		if (gated) return { refused: gated };

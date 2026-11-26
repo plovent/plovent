@@ -11691,6 +11691,21 @@ launch had just made live. `expected_version`, where sent, must be the
 version read. Full access, which the policy does not hold, writes against
 the version it names, or none.
 
+A rollout is held the same way, since 2026-11-25:
+`POST /v0/experiments/{id}/rollout`, and `POST /v0/flags/{key}/rollout` of
+an experiment's rule, write the flag, and are judged by the experiment
+too — whether it runs, and what it widened last. The flag's write was
+already made against the flag's version as read, which a launch, a pause
+and a resume each move (a launch writes its flag whatever it finds there);
+it is now made against the experiment's as well, which alone says that it
+was ended, reset, edited or a variant of it cut in between: 409 `conflict`,
+nothing written, `extra` naming the experiment's version and the flag's
+(`current_version` and `current_flag_version` from the experiment's route;
+`current_version`, the flag's, and `current_experiment_version` from the
+flag's). For a limited credential always; for full access where
+`…/experiments/{id}/rollout` names `expected_version`, which is then held
+through the write, not only where it is read.
+
 **The agent policy,** the project setting `agent_writes` (§5.16), each limit
 the project's to set, with the user's defaults:
 

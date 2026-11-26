@@ -450,6 +450,42 @@ function staleExperiment(name: string, current: number, expected: number): ApiEr
 	return error;
 }
 
+/**
+ * The experiment a flag's write was judged with, as the store holds the
+ * write to it (`FlagWriteOptions.ifExperiment`, §5.45): a rollout of an
+ * experiment's rule is judged by the experiment, whether it runs and what
+ * it did last, and writes its flag alone, so what changed the experiment
+ * and left its flag between the two (its end, a reset, a variant cut, an
+ * edit) would otherwise go unseen. A limited credential's write is held to
+ * the experiment it read; full access, held to no limits, only where it
+ * named the experiment's version.
+ */
+const heldExperiment = (
+	held: boolean,
+	experiment: Pick<StoredExperiment, "id" | "version"> | undefined,
+): { ifExperiment?: { id: number; version: number } } =>
+	held && experiment ? { ifExperiment: { id: experiment.id, version: experiment.version } } : {};
+
+/**
+ * A flag's write refused as its experiment moved (`heldExperiment`), as the
+ * experiment's own route answers it: its versions named as that route names
+ * them, the experiment's `current_version` and its flag's
+ * `current_flag_version`. Null for any other refusal.
+ */
+function experimentMoved(refused: { status: number; detail?: string; extra?: unknown }) {
+	const extra = refused.extra as
+		| { current_version?: number; current_experiment_version?: number | null }
+		| undefined;
+	if (refused.status !== 409 || extra?.current_experiment_version === undefined) return null;
+	const error = conflict(refused.detail ?? "the experiment changed since it was read");
+	error.body.attr = "expected_version";
+	error.body.extra = {
+		current_version: extra.current_experiment_version,
+		current_flag_version: extra.current_version,
+	};
+	return error;
+}
+
 /** A store's refusal as the API answers it. */
 function storeRefused(refused: {
 	status: number;
@@ -710,6 +746,8 @@ async function changeFlag(w: WritesAsked, change: FlagChange): Promise<Response>
 			body,
 		),
 		ifVersion: flag.version,
+		// An experiment's rule widened by its flag's route is judged by the experiment all the same.
+		...heldExperiment(isLimited(w.caller), change.experiment?.experiment),
 	});
 	if (!written) throw notFound(`there is no flag with the key ${flag.key}`);
 	if ("refused" in written) throw storeRefused(written.refused);
@@ -1462,9 +1500,11 @@ export async function setExperimentRollout(w: WritesAsked): Promise<Response> {
 	const written = await w.store.update(flag.key, { filters }, w.now(), {
 		note: withBody(noteOf(w, { activity: "rolled_out", experimentId: experiment.id }), body),
 		ifVersion: flag.version,
+		// And against the experiment it was judged on, or the version of it full access named.
+		...heldExperiment(isLimited(w.caller) || body.expected_version !== undefined, experiment),
 	});
 	if (!written) throw notFound(`there is no flag with the key ${flag.key}`);
-	if ("refused" in written) throw storeRefused(written.refused);
+	if ("refused" in written) throw experimentMoved(written.refused) ?? storeRefused(written.refused);
 	await w.forget();
 	const entry = await latestEntry(w.store, "FeatureFlag", String(flag.id));
 	const annotation = await annotated(

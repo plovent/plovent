@@ -78,6 +78,69 @@ describe.each(stores)("%s", (_name, open) => {
 		]).toEqual([true, true]);
 	});
 
+	it("holds a flag's write to the experiment it was judged with: one changed since, its flag as it was, refuses it", async () => {
+		const store = open();
+		const made = readOf(
+			await store.experiments({
+				op: "create",
+				fields: { name: "Checkout", feature_flag_key: "checkout" },
+				by: "admin",
+				now: 1000,
+			}),
+		);
+		const launched = readOf(
+			await store.experiments({ op: "lifecycle", id: 1, change: { action: "launch" }, now: 2000 }),
+		);
+		const flag = launched.flag as NonNullable<ExperimentRead["flag"]>;
+		const widened = {
+			filters: {
+				...flag.filters,
+				rules: flag.filters.rules.map((rule) => ({ ...rule, rollout_percentage: 5 })),
+			},
+		} as Parameters<FlagStore["update"]>[1];
+		// Ended: the experiment's version moves, its flag's stays.
+		const ended = readOf(
+			await store.experiments({ op: "lifecycle", id: 1, change: { action: "end" }, now: 3000 }),
+		);
+		expect(ended.experiment.version).toBe(launched.experiment.version + 1);
+		expect((await store.get("checkout"))?.version).toBe(flag.version);
+		const held = {
+			ifVersion: flag.version,
+			ifExperiment: { id: 1, version: launched.experiment.version },
+		};
+		const refused = await store.update("checkout", widened, 4000, held);
+		expect(refused).toMatchObject({
+			refused: {
+				status: 409,
+				extra: {
+					current_version: flag.version,
+					experiment_id: 1,
+					current_experiment_version: ended.experiment.version,
+				},
+			},
+		});
+		expect((await store.get("checkout"))?.version).toBe(flag.version);
+		// One that is gone is no experiment to have been judged with.
+		expect(
+			await store.update("checkout", widened, 4000, {
+				ifVersion: flag.version,
+				ifExperiment: { id: 99, version: 1 },
+			}),
+		).toMatchObject({ refused: { status: 409, extra: { current_experiment_version: null } } });
+		// As read now, it is written; and a write naming no experiment is held to none.
+		const written = await store.update("checkout", widened, 4000, {
+			ifVersion: flag.version,
+			ifExperiment: { id: 1, version: ended.experiment.version },
+		});
+		expect(written).toMatchObject({ flag: { version: flag.version + 1 } });
+		expect(made.experiment.version).toBeLessThan(ended.experiment.version);
+		expect(
+			await store.update("checkout", { name: "Checkout's flag" }, 5000, {
+				ifVersion: flag.version + 1,
+			}),
+		).toMatchObject({ flag: { version: flag.version + 2 } });
+	});
+
 	it("a refused write leaves nothing behind: no flag, no experiment, no id used", async () => {
 		const store = open();
 		const refused = await store.experiments({

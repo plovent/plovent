@@ -100,6 +100,19 @@ function between(flags: MemoryFlagStore, op: string, first: () => Promise<unknow
 	}) as typeof flags.experiments;
 }
 
+/** The same for the store's next write of a flag (`update`): what a rollout's write is. */
+function betweenFlagWrite(flags: MemoryFlagStore, first: () => Promise<unknown>) {
+	const real = flags.update.bind(flags);
+	let raced = false;
+	flags.update = (async (...args: Parameters<typeof flags.update>) => {
+		if (!raced) {
+			raced = true;
+			await first();
+		}
+		return real(...args);
+	}) as typeof flags.update;
+}
+
 const AGENT_SCOPES = ["feature_flag:write", "experiment:write", "activity_log:read"];
 
 describe("the activity record", () => {
@@ -1057,6 +1070,103 @@ describe("experiments", () => {
 		expect((await p.call("PATCH", at, { cookieless: "control" }, agent)).body.code).toBe(
 			"agent_narrow_only",
 		);
+	});
+
+	it("holds a limited credential's rollout to the experiment it was judged on, as to its flag", async () => {
+		const ruleOfFlag = async (p: ReturnType<typeof setup>) =>
+			rulesOf((await p.call("GET", "/v0/flags/checkout-copy")).body)[0] as Json;
+		// A launch writes its flag whatever it finds there, so a draft's rollout judged before one
+		// is refused by the flag's version: the launched experiment is no rung up without its dwell.
+		{
+			const p = setup();
+			const agent = await p.token(AGENT_SCOPES, true);
+			const made = await make(p, agent);
+			const at = `/v0/experiments/${made.id}`;
+			let launch: { status: number } | undefined;
+			betweenFlagWrite(p.flags, async () => {
+				launch = await p.call("POST", `${at}/launch`, {}, agent);
+			});
+			const widened = await p.call("POST", `${at}/rollout`, { rollout_percentage: 5 }, agent);
+			expect(launch?.status).toBe(200);
+			expect(widened.status, JSON.stringify(widened.body)).toBe(409);
+			expect((await ruleOfFlag(p)).rollout_percentage).toBe(1);
+			// Asked again, it is a running experiment's widening: its launch's dwell first.
+			const again = await p.call("POST", `${at}/rollout`, { rollout_percentage: 5 }, agent);
+			expect(again.body.code, JSON.stringify(again.body)).toBe("agent_dwell");
+		}
+		// What changes the experiment and leaves its flag, an end among them, moves the experiment's
+		// version alone: the rollout judged on the running one is not written to the ended one.
+		for (const route of ["experiment", "flag"] as const) {
+			const p = setup();
+			const agent = await p.token(AGENT_SCOPES, true);
+			const made = await make(p, agent);
+			const at = `/v0/experiments/${made.id}`;
+			expect((await p.call("POST", `${at}/launch`, {}, agent)).status).toBe(200);
+			p.later(30 * MINUTE);
+			const flagVersion = (await p.call("GET", "/v0/flags/checkout-copy")).body.version;
+			let ended: { status: number; body: Json } | undefined;
+			betweenFlagWrite(p.flags, async () => {
+				ended = await p.call("POST", `${at}/end`, {});
+			});
+			const widened =
+				route === "experiment"
+					? await p.call("POST", `${at}/rollout`, { rollout_percentage: 5 }, agent)
+					: await p.call(
+							"POST",
+							"/v0/flags/checkout-copy/rollout",
+							{ rollout_percentage: 5, rule_id: (await ruleOfFlag(p)).id },
+							agent,
+						);
+			expect(ended?.status, JSON.stringify(ended?.body)).toBe(200);
+			expect(widened.status, `${route}: ${JSON.stringify(widened.body)}`).toBe(409);
+			// Each route names its own object's version `current_version`, and the other's beside it.
+			expect(widened.body.extra, route).toMatchObject(
+				route === "experiment"
+					? { current_version: ended?.body.version, current_flag_version: flagVersion }
+					: { current_version: flagVersion, current_experiment_version: ended?.body.version },
+			);
+			expect(String(widened.body.detail), route).toContain("The experiment");
+			expect((await ruleOfFlag(p)).rollout_percentage, route).toBe(1);
+			expect((await p.call("GET", "/v0/flags/checkout-copy")).body.version, route).toBe(
+				flagVersion,
+			);
+		}
+		// Nothing between: the rollout is made, the experiment's version as it was.
+		{
+			const p = setup();
+			const agent = await p.token(AGENT_SCOPES, true);
+			const made = await make(p, agent);
+			const at = `/v0/experiments/${made.id}`;
+			const widened = await p.call("POST", `${at}/rollout`, { rollout_percentage: 5 }, agent);
+			expect(widened.status, JSON.stringify(widened.body)).toBe(200);
+			expect(widened.body.experiment_version).toBe(made.version);
+		}
+		// Full access is held to no limits, so to the version it names alone: named, it is held
+		// through the write; unnamed, the last write wins.
+		{
+			const p = setup();
+			const made = await make(p);
+			const at = `/v0/experiments/${made.id}`;
+			const was = (await ruleOfFlag(p)).rollout_percentage;
+			expect(was).not.toBe(50);
+			const flagVersion = (await p.call("GET", "/v0/flags/checkout-copy")).body.version;
+			betweenFlagWrite(p.flags, () => p.call("PATCH", at, { description: "The copy test" }));
+			const named = await p.call("POST", `${at}/rollout`, {
+				rollout_percentage: 50,
+				expected_version: made.version,
+			});
+			expect(named.status, JSON.stringify(named.body)).toBe(409);
+			// The edit left the flag as it was: only the experiment's version says it landed.
+			expect(named.body.extra).toEqual({
+				current_version: (made.version as number) + 1,
+				current_flag_version: flagVersion,
+			});
+			expect((await ruleOfFlag(p)).rollout_percentage).toBe(was);
+			betweenFlagWrite(p.flags, () => p.call("PATCH", at, { description: "Checkout's copy" }));
+			const unnamed = await p.call("POST", `${at}/rollout`, { rollout_percentage: 50 });
+			expect(unnamed.status, JSON.stringify(unnamed.body)).toBe(200);
+			expect((await ruleOfFlag(p)).rollout_percentage).toBe(50);
+		}
 	});
 
 	it("never lets an agent ship below a 100% ceiling, or reset; a person can", async () => {
