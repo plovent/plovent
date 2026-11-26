@@ -1,3 +1,4 @@
+import { createHash, createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cloudflareApi, type Installer, type ListedInstall, preflight } from "../cloudflare-api.ts";
@@ -34,7 +35,7 @@ import {
 import { rest } from "./rest.ts";
 import { type Binding, type Kept, nothingMade } from "./steps.ts";
 import { DRAIN_MS } from "./update.ts";
-import { EMPTIED_A_TURN, uninstall } from "./uninstall.ts";
+import { BATCHES_A_TURN, EMPTIED_A_TURN, uninstall } from "./uninstall.ts";
 
 const ACCOUNT = "a".repeat(32);
 
@@ -146,6 +147,10 @@ function fakeCloudflare() {
 		 */
 		/** Uploads a sink left half done. */
 		uploads: [] as { bucket: string; key: string; uploadId: string }[],
+		/** How many keys each `DeleteObjects` R2's S3 API took named. */
+		s3Deletes: [] as number[],
+		/** Keys a `DeleteObjects` says it could not delete, though Cloudflare's own API can. */
+		stuck: new Set<string>(),
 		/**
 		 * Resource tags, by `type:id`, kept past their piece as Cloudflare keeps
 		 * them; `tagged` says when, where a test didn't set them itself.
@@ -244,6 +249,79 @@ function fakeCloudflare() {
 		retryAfter?: number;
 	}[] = [];
 	let healthy = true;
+	/**
+	 * How R2's S3 API answers `DeleteObjects`: deleting what it names; refusing
+	 * the request, as an API that didn't take it would; or saying it deleted
+	 * what it left. And refusals of it, by status, a number of times.
+	 */
+	let s3Deleting: "fine" | "refused" | "lying" = "fine";
+	const s3Refusals: { status: number; code: string; times: number }[] = [];
+	const s3Error = (status: number, code: string) =>
+		new Response(
+			`<?xml version="1.0" encoding="UTF-8"?><Error><Code>${code}</Code><Message>${code}</Message></Error>`,
+			{ status, headers: { "content-type": "application/xml" } },
+		);
+	const entities = (text: string) =>
+		text
+			.replaceAll("&", "&amp;")
+			.replaceAll("<", "&lt;")
+			.replaceAll(">", "&gt;")
+			.replaceAll('"', "&quot;")
+			.replaceAll("'", "&apos;")
+			.replaceAll("\r", "&#13;");
+	const unentities = (text: string) =>
+		text
+			.replaceAll(/&#(\d+);/gu, (_, code: string) => String.fromCodePoint(Number(code)))
+			.replaceAll("&lt;", "<")
+			.replaceAll("&gt;", ">")
+			.replaceAll("&quot;", '"')
+			.replaceAll("&apos;", "'")
+			.replaceAll("&amp;", "&");
+	/**
+	 * Whether an S3 request is signed as AWS Signature Version 4 says, by the
+	 * token its credential names: worked out here from the request as sent,
+	 * apart from the installer's own signing.
+	 */
+	const s3Signed = (url: URL, method: string, headers: Headers, body: string, value: string) => {
+		const sent =
+			/^AWS4-HMAC-SHA256 Credential=([^/]+)\/(\d{8})\/auto\/s3\/aws4_request, SignedHeaders=([^,]+), Signature=([0-9a-f]{64})$/u.exec(
+				headers.get("authorization") ?? "",
+			);
+		if (!sent) return false;
+		const [, , day = "", names = "", signature] = sent;
+		const payload = headers.get("x-amz-content-sha256") ?? "";
+		if (
+			payload !== "UNSIGNED-PAYLOAD" &&
+			payload !== createHash("sha256").update(body).digest("hex")
+		)
+			return false;
+		const query = [...url.searchParams]
+			.map(([name, one]) => `${encodeURIComponent(name)}=${encodeURIComponent(one)}`)
+			.sort()
+			.join("&");
+		const canonical = [
+			method,
+			url.pathname,
+			query,
+			...names
+				.split(";")
+				.map((name) => `${name}:${name === "host" ? url.host : headers.get(name)}`),
+			"",
+			names,
+			payload,
+		].join("\n");
+		const toSign = [
+			"AWS4-HMAC-SHA256",
+			headers.get("x-amz-date"),
+			`${day}/auto/s3/aws4_request`,
+			createHash("sha256").update(canonical).digest("hex"),
+		].join("\n");
+		const secret = createHash("sha256").update(value).digest("hex");
+		let key: Buffer = createHmac("sha256", `AWS4${secret}`).update(day).digest();
+		for (const part of ["auto", "s3", "aws4_request"])
+			key = createHmac("sha256", key).update(part).digest();
+		return createHmac("sha256", key).update(toSign).digest("hex") === signature;
+	};
 
 	const ok = (result: unknown) => Response.json({ success: true, result, errors: [] });
 	const no = (status: number, message: string, code = 1000) =>
@@ -285,14 +363,61 @@ function fakeCloudflare() {
 			return new Response("", { status: 404 });
 		}
 		if (url.hostname === `${ACCOUNT}.r2.cloudflarestorage.com`) {
-			// R2 over S3: only aborting an upload, signed by a token this bucket's alone.
+			// R2 over S3: aborting an upload, and deleting objects up to a thousand a call, each
+			// signed by a token this bucket's alone.
 			const uploadId = url.searchParams.get("uploadId");
 			const [, bucket = ""] = url.pathname.split("/");
-			const signed = new Headers(init.headers).get("authorization") ?? "";
+			const headers = new Headers(init.headers);
+			const signed = headers.get("authorization") ?? "";
 			const token = made.tokens.find((one) => signed.includes(`Credential=${one.id}/`));
 			const scope = JSON.stringify(token?.policies ?? []);
 			if (!token || !scope.includes(`_default_${bucket}"`))
 				return new Response("", { status: 403 });
+			const sent = typeof init.body === "string" ? init.body : "";
+			if (!s3Signed(url, method, headers, sent, `value-of-${token.name}`))
+				return s3Error(403, "SignatureDoesNotMatch");
+			if (method === "POST" && url.searchParams.has("delete") && url.pathname === `/${bucket}`) {
+				// As S3 asks of a multi-object delete: the body's MD5, which must be its own.
+				const md5 = headers.get("content-md5");
+				if (!md5) return s3Error(400, "MissingContentMD5");
+				if (md5 !== createHash("md5").update(sent).digest("base64"))
+					return s3Error(400, "BadDigest");
+				const refusal = s3Refusals.find((one) => one.times > 0);
+				if (refusal) {
+					refusal.times -= 1;
+					return s3Error(refusal.status, refusal.code);
+				}
+				if (s3Deleting === "refused") return s3Error(501, "NotImplemented");
+				if (!sent.includes('<Delete xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'))
+					return s3Error(400, "MalformedXML");
+				const keys = [...sent.matchAll(/<Object><Key>([\s\S]*?)<\/Key><\/Object>/gu)].map(
+					([, key = ""]) => unentities(key),
+				);
+				// A document S3 won't take is answered 200, its error the whole of it.
+				if (keys.length === 0 || keys.length > 1000) {
+					return new Response(
+						'<?xml version="1.0" encoding="UTF-8"?><Error><Code>MalformedXML</Code></Error>',
+						{ status: 200 },
+					);
+				}
+				made.s3Deletes.push(keys.length);
+				const failed = keys.filter((key) => made.stuck.has(key));
+				const deleted = new Set(keys.filter((key) => !made.stuck.has(key)));
+				const list = made.objects.get(bucket) ?? [];
+				if (s3Deleting === "fine")
+					list.splice(0, list.length, ...list.filter((key) => !deleted.has(key)));
+				// A key that was never there is said deleted, as S3 says it.
+				return new Response(
+					`<?xml version="1.0" encoding="UTF-8"?>\n<DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">${[
+						...deleted,
+					]
+						.map((key) => `<Deleted><Key>${entities(key)}</Key></Deleted>`)
+						.join(
+							"",
+						)}${failed.map((key) => `<Error><Key>${entities(key)}</Key><Code>InternalError</Code><Message>We encountered an internal error. Please try again.</Message></Error>`).join("")}</DeleteResult>`,
+					{ status: 200, headers: { "content-type": "application/xml" } },
+				);
+			}
 			if (init.method !== "DELETE" || !uploadId) return new Response("", { status: 400 });
 			const before = made.uploads.length;
 			made.uploads = made.uploads.filter((one) => one.uploadId !== uploadId);
@@ -825,6 +950,14 @@ function fakeCloudflare() {
 		/** How versions uploaded from now on answer. */
 		uploadsAnswer: (how: typeof uploads) => {
 			uploads = how;
+		},
+		/** How R2's S3 API answers `DeleteObjects` from now on. */
+		s3Deletes: (how: typeof s3Deleting) => {
+			s3Deleting = how;
+		},
+		/** Its next `times` answers to `DeleteObjects`: this status and S3 error code. */
+		s3Refuse: (status: number, code: string, times = 1) => {
+			s3Refusals.push({ status, code, times });
 		},
 		servingOf,
 	};
@@ -2203,8 +2336,9 @@ describe("an install's own object", () => {
 		expect(cloudflare.made.buckets.size).toBe(0);
 	});
 
-	it("removes what a stopped install made though its bucket takes many turns and the rate limit is met", async () => {
+	it("removes what a stopped install made though its bucket takes many turns and the rate limit is met, where R2's S3 API won't take its objects a thousand a call", async () => {
 		const cloudflare = fakeCloudflare();
+		cloudflare.s3Deletes("refused");
 		const { installs, storage, drive } = object(cloudflare);
 		await start(installs);
 		await drive(10 * 60_000);
@@ -3122,8 +3256,9 @@ describe("removing a whole deployment", () => {
 		expect(cloudflare.made.databases).toEqual([]);
 	});
 
-	it("empties a bucket of any size over as many turns as it takes, the rate limit met on the way waited out", async () => {
+	it("empties a bucket of any size a call an object where R2's S3 API refuses them a thousand a call, over as many turns as it takes, the rate limit met on the way waited out", async () => {
 		const { cloudflare, clock } = await installed();
+		cloudflare.s3Deletes("refused");
 		cloudflare.made.objects.set(
 			"acme-events",
 			Array.from({ length: 1700 }, (_, at) => `plovent/events/data/${at} of 1700.parquet`),
@@ -3143,6 +3278,132 @@ describe("removing a whole deployment", () => {
 		expect(turns).toBeGreaterThanOrEqual(8 + Math.ceil(1700 / EMPTIED_A_TURN));
 		expect(state.attempts).toBe(0);
 		expect(clock.now - began).toBeGreaterThanOrEqual(8 * 120_000);
+	});
+
+	const objectDeletes = (cloudflare: ReturnType<typeof fakeCloudflare>) =>
+		cloudflare.calls.filter(
+			(call) =>
+				call.method === "DELETE" && call.path.startsWith("/r2/buckets/acme-events/objects/"),
+		);
+
+	it("empties a bucket through R2's S3 API, a thousand objects a call, in one turn", async () => {
+		const { cloudflare, clock } = await installed();
+		const odd = ["a&b <c>.parquet", 'it\'s "quoted"', "line\rreturn", "tab\there", "ünï/côdé 🎈"];
+		cloudflare.made.objects.set("acme-events", [
+			...odd,
+			...Array.from({ length: 2495 }, (_, at) => `plovent/events/data/${at}.parquet`),
+		]);
+		const state = removal(true, clock.now);
+		const before = cloudflare.calls.length;
+		const { turns } = await run(state, cloudflare, { clock });
+		expect(finished(installOf(state))).toBe(true);
+		expect(turns).toBe(1);
+		expect(cloudflare.made.objects.get("acme-events")).toEqual([]);
+		expect([...cloudflare.made.buckets]).toEqual([]);
+		// Three calls for 2,500 objects, each key said as XML says it; none deleted a call each.
+		expect(cloudflare.made.s3Deletes).toEqual([1000, 1000, 500]);
+		expect(objectDeletes(cloudflare)).toEqual([]);
+		// The token it signed them with was this bucket's alone, and is gone.
+		const tokens = cloudflare.calls
+			.slice(before)
+			.filter((call) => call.method === "POST" && call.path === "/tokens");
+		expect(tokens.map((call) => (call.body as { name: string }).name)).toEqual([
+			"acme-events-uninstall",
+		]);
+		expect(cloudflare.made.tokens).toEqual([]);
+	});
+
+	it("goes on in the next turn past fifty thousand objects, a token for each turn", async () => {
+		const { cloudflare, clock } = await installed();
+		cloudflare.made.objects.set(
+			"acme-events",
+			Array.from({ length: BATCHES_A_TURN * 1000 + 1200 }, (_, at) => `data/${at}.parquet`),
+		);
+		const state = removal(true, clock.now);
+		const before = cloudflare.calls.length;
+		const { turns } = await run(state, cloudflare, { clock });
+		expect(finished(installOf(state))).toBe(true);
+		expect(turns).toBe(2);
+		expect(cloudflare.made.s3Deletes).toHaveLength(BATCHES_A_TURN + 2);
+		expect(objectDeletes(cloudflare)).toEqual([]);
+		expect(state.attempts).toBe(0);
+		const made = cloudflare.calls
+			.slice(before)
+			.filter((call) => call.method === "POST" && call.path === "/tokens");
+		expect(made).toHaveLength(2);
+		expect(cloudflare.made.tokens).toEqual([]);
+		expect([...cloudflare.made.buckets]).toEqual([]);
+	});
+
+	it("deletes a call each what a thousand-a-call delete could not name or said it could not delete", async () => {
+		const { cloudflare, clock } = await installed();
+		// A control character XML can't carry, and a key S3 answers an error for.
+		const unsayable = "data/\u0001.parquet";
+		cloudflare.made.stuck.add("data/7.parquet");
+		cloudflare.made.objects.set("acme-events", [
+			unsayable,
+			...Array.from({ length: 40 }, (_, at) => `data/${at}.parquet`),
+		]);
+		const state = removal(true, clock.now);
+		await run(state, cloudflare, { clock });
+		expect(finished(installOf(state))).toBe(true);
+		expect(cloudflare.made.objects.get("acme-events")).toEqual([]);
+		// Forty named in one call; the two it left deleted through Cloudflare's own API.
+		expect(cloudflare.made.s3Deletes).toEqual([40]);
+		expect(objectDeletes(cloudflare).map((call) => decodeURIComponent(call.path))).toEqual([
+			`/r2/buckets/acme-events/objects/${unsayable}`,
+			"/r2/buckets/acme-events/objects/data/7.parquet",
+		]);
+		expect([...cloudflare.made.buckets]).toEqual([]);
+	});
+
+	it("goes a call an object where R2 says it deleted what is still there, or the sign-in may make no token", async () => {
+		const lying = await installed();
+		lying.cloudflare.s3Deletes("lying");
+		lying.cloudflare.made.objects.set(
+			"acme-events",
+			Array.from({ length: 30 }, (_, at) => `data/${at}.parquet`),
+		);
+		const first = removal(true, lying.clock.now);
+		await run(first, lying.cloudflare, { clock: lying.clock });
+		expect(finished(installOf(first))).toBe(true);
+		// Asked once, believed once: listed again, they went a call each.
+		expect(lying.cloudflare.made.s3Deletes).toEqual([30]);
+		expect(objectDeletes(lying.cloudflare)).toHaveLength(30);
+		expect([...lying.cloudflare.made.buckets]).toEqual([]);
+
+		const tokenless = await installed();
+		tokenless.cloudflare.refuse(/^\/tokens$/u, 403, { method: "POST" });
+		tokenless.cloudflare.made.objects.set(
+			"acme-events",
+			Array.from({ length: 30 }, (_, at) => `data/${at}.parquet`),
+		);
+		const second = removal(true, tokenless.clock.now);
+		await run(second, tokenless.cloudflare, { clock: tokenless.clock });
+		expect(finished(installOf(second))).toBe(true);
+		expect(tokenless.cloudflare.made.s3Deletes).toEqual([]);
+		expect(objectDeletes(tokenless.cloudflare)).toHaveLength(30);
+		expect([...tokenless.cloudflare.made.buckets]).toEqual([]);
+	});
+
+	it("tries again where R2 is busy, and lets go of a token a turn left behind", async () => {
+		const { cloudflare, clock } = await installed();
+		cloudflare.made.objects.set(
+			"acme-events",
+			Array.from({ length: 1500 }, (_, at) => `data/${at}.parquet`),
+		);
+		// A turn that ended before its token was deleted, as an object evicted mid-turn leaves one.
+		cloudflare.made.tokens.push({ id: "left", name: "acme-events-uninstall", policies: [] });
+		cloudflare.s3Refuse(503, "ServiceUnavailable", 2);
+		const state = removal(true, clock.now);
+		const { turns } = await run(state, cloudflare, { clock });
+		expect(finished(installOf(state))).toBe(true);
+		// Two tries R2 was busy for, then the one that emptied it.
+		expect(turns).toBe(3);
+		expect(cloudflare.made.s3Deletes).toEqual([1000, 500]);
+		expect(objectDeletes(cloudflare)).toEqual([]);
+		expect(cloudflare.made.tokens).toEqual([]);
+		expect([...cloudflare.made.buckets]).toEqual([]);
 	});
 
 	it("removes the streams its Worker writes to, though another release's columns named them", async () => {
