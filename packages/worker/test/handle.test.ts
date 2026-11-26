@@ -334,6 +334,168 @@ describe("consent", () => {
 	});
 });
 
+describe("how a visitor is counted before they answer, told to their page (API.md §5.46)", () => {
+	// As a site that lets its pages be shared.
+	const shared = { "cache-control": "public, max-age=300, s-maxage=600", etag: '"page-1"' };
+	const RULE = { required: ["GB", "IT", "FR", "BE", "DE"], unknown_country: true };
+	/** The project's local flags feed: no flags, and its consent rule. */
+	const feedOf = (name: string, consent: unknown = RULE) => ({
+		...localFeed(
+			{ flags: [], groupTypes: {}, cookielessExperiments: {} },
+			{ id: name, timezone: "UTC", weekStart: "sunday", consent: RULE },
+		),
+		consent,
+	});
+	/** A deployment of its own: remote config carrying the project's rule, and the feed for a token. */
+	const deployment = (name: string, more: { token?: boolean; consent?: unknown } = {}) => {
+		const asked: string[] = [];
+		const options = {
+			projectToken: TOKEN,
+			host: `https://${name}.plovent.example.com`,
+			servedPages: false,
+			...(more.token === false ? {} : { flagsToken: "phx_local" }),
+			fetch: async (input: RequestInfo | URL) => {
+				const url = new URL(input instanceof Request ? input.url : input.toString());
+				asked.push(url.pathname);
+				if (url.pathname === "/v0/flags/local") {
+					return Response.json(feedOf(name, more.consent ?? RULE));
+				}
+				return Response.json({
+					supportedCompression: [],
+					hasFeatureFlags: false,
+					consent: { required: false, country: "US", rule: RULE },
+				});
+			},
+		};
+		return { options, asked };
+	};
+	/** The project's rule had, as behind an earlier page; the feed not asked for yet. */
+	const ruled = async (options: ReturnType<typeof deployment>["options"]) => {
+		projectConfig(options);
+		await settle();
+	};
+	/** The rule and the feed had, as after the isolate's first page. */
+	const warm = async (options: ReturnType<typeof deployment>["options"]) => {
+		await ruled(options);
+		await (await handle(navigation({ "cf-ipcountry": "US" }), () => page(), options)).text();
+		await settle();
+	};
+	const from = (country: string | null, headers: Record<string, string> = {}) =>
+		navigation({ ...(country ? { "cf-ipcountry": country } : {}), "user-agent": UA, ...headers });
+	const told = async (response: Response) =>
+		(bootstrapOf(await response.text()) as { consent?: unknown } | null)?.consent;
+
+	it("says it as the feed's rule counts their country, beside whether they must be asked, on a page that is theirs alone", async () => {
+		const { options } = deployment("count-told");
+		await warm(options);
+		const cases: Array<[string, string | null, unknown]> = [
+			["the UK: by the count cookie", "GB", { required: true, country: "GB", count: "cookie" }],
+			["Italy: by the count cookie", "IT", { required: true, country: "IT", count: "cookie" }],
+			["France: by the hash", "FR", { required: true, country: "FR", count: "hash" }],
+			["Belgium: page by page", "BE", { required: true, country: "BE", count: "pages" }],
+			["Germany: strict", "DE", { required: true, country: "DE", count: "pages" }],
+			["the US: not asked", "US", { required: false, country: "US", count: "hash" }],
+			["unplaced", null, { required: true, country: null, count: "pages" }],
+		];
+		for (const [what, country, consent] of cases) {
+			const response = await handle(from(country), () => page(shared), options);
+			expect(response.headers.get("cache-control"), what).toBe("private, max-age=300");
+			expect(response.headers.get("etag"), what).toBe('W/"page-1"');
+			// The page says it and makes nothing: where the cookie counts them, their browser keeps it.
+			expect(response.headers.get("set-cookie"), what).toBeNull();
+			expect(await told(response), what).toEqual(consent);
+		}
+		await settle();
+	});
+
+	it("says it of no one who has answered, themselves or by their browser's privacy signal", async () => {
+		const { options } = deployment("count-answered");
+		await warm(options);
+		const everyone = { ...options, consent: { ask: "required" as const } };
+		const cases: Array<[string, Record<string, string>, unknown]> = [
+			["said yes", { cookie: `__ph_opt_in_out_${TOKEN}=1` }, { required: true, country: "GB" }],
+			["said no", { cookie: `__ph_opt_in_out_${TOKEN}=0` }, { required: true, country: "GB" }],
+			["Global Privacy Control", { "sec-gpc": "1" }, { required: true, country: "GB" }],
+		];
+		for (const [what, headers, consent] of cases) {
+			// Where the site asks everyone, the page is told so, and no more.
+			expect(await told(await handle(from("GB", headers), () => page(), everyone)), what).toEqual(
+				consent,
+			);
+			// Where the project's rule decides, an answer leaves nothing to tell.
+			const html = await (await handle(from("GB", headers), () => page(), options)).text();
+			expect(html, what).not.toContain('"count"');
+		}
+		// One who has not answered, asked as the site says: counted as the project's rule says.
+		expect(await told(await handle(from("GB"), () => page(), everyone))).toEqual({
+			required: true,
+			country: "GB",
+			count: "cookie",
+		});
+		expect(await told(await handle(from("US"), () => page(), everyone))).toEqual({
+			required: true,
+			country: "US",
+			count: "hash",
+		});
+		await settle();
+	});
+
+	it("waits for no feed: the page before it is had says whether they must be asked, and its browser waits to hear the rest", async () => {
+		const { options, asked } = deployment("count-cold");
+		await ruled(options);
+		expect(asked).not.toContain("/v0/flags/local");
+		const first = await handle(from("GB"), () => page(shared), options);
+		expect(await told(first)).toEqual({ required: true, country: "GB" });
+		await settle();
+		// Had behind that page: the next is told.
+		expect(asked).toContain("/v0/flags/local");
+		expect(await told(await handle(from("GB"), () => page(), options))).toEqual({
+			required: true,
+			country: "GB",
+			count: "cookie",
+		});
+		await settle();
+	});
+
+	it("says nothing where the Worker may read no feed, or the feed carries no rule", async () => {
+		// Neither a binding nor a token: the feed is never asked for.
+		const without = deployment("count-no-feed", { token: false });
+		await warm(without.options);
+		expect(await told(await handle(from("GB"), () => page(), without.options))).toEqual({
+			required: true,
+			country: "GB",
+		});
+		await settle();
+		expect(without.asked).not.toContain("/v0/flags/local");
+		// Turned off by the site.
+		const off = deployment("count-feed-off");
+		const turnedOff = { ...off.options, localFlags: false as const };
+		await warm(turnedOff);
+		expect(await told(await handle(from("GB"), () => page(), turnedOff))).toEqual({
+			required: true,
+			country: "GB",
+		});
+		// A feed from before it carried the rule says how no one is counted.
+		const old = deployment("count-old-feed", { consent: {} });
+		await warm(old.options);
+		expect(await told(await handle(from("GB"), () => page(), old.options))).toEqual({
+			required: true,
+			country: "GB",
+		});
+		await settle();
+	});
+
+	it("keeps the site's headers where the site says no shared cache stores its pages, as for what else is the visitor's", async () => {
+		const { options } = deployment("count-keep");
+		const keeping = { ...options, bootstrap: { cache: "keep" as const } };
+		await warm(keeping);
+		const response = await handle(from("GB"), () => page(shared), keeping);
+		expect(response.headers.get("cache-control")).toBe(shared["cache-control"]);
+		expect(await told(response)).toEqual({ required: true, country: "GB", count: "cookie" });
+		await settle();
+	});
+});
+
 describe("a first visit, decided at the edge", () => {
 	const V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 	/** A deployment of its own, whose `/flags` says whom it was asked for. */
@@ -531,6 +693,8 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 			modes?: Record<number, "control" | "visit_days">;
 			cookieless?: unknown;
 			consent?: { ask: "required" | "auto" | "none" } | false;
+			/** The project's consent rule in the feed; Germany alone asked, unless given. */
+			rule?: { required: string[]; unknown_country: boolean };
 		} = {},
 	) => {
 		const made = localFeed(
@@ -548,7 +712,7 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 				id: name,
 				timezone: "UTC",
 				weekStart: "sunday",
-				consent: { required: ["DE"], unknown_country: true },
+				consent: more.rule ?? { required: ["DE"], unknown_country: true },
 			},
 		);
 		const feed = more.cookieless ? { ...made, cookieless: more.cookieless } : made;
@@ -1127,7 +1291,8 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 			};
 		};
 		expect(bootstrap.distinctId).toBe("$posthog_cookieless");
-		expect(bootstrap.consent).toEqual({ required: true, country: "FR" });
+		// Asked as the site says; counted by the hash, as the project's own rule asks no one in France.
+		expect(bootstrap.consent).toEqual({ required: true, country: "FR", count: "hash" });
 		// Split by the visit's day where the experiment says so; held in control where it does not.
 		expect(bootstrap.response.flags.hero).toMatchObject({
 			metadata: { variant_key: "bold" },
@@ -1171,7 +1336,70 @@ describe("a page showing a variant, and the cache it is kept in", () => {
 			consent: { ask: "required" },
 		});
 		const without = bootstrapOf(await (await handle(visit("FR"), handler, bare)).text());
-		expect(without).toEqual({ consent: { required: true, country: "FR" } });
+		expect(without).toEqual({ consent: { required: true, country: "FR", count: "hash" } });
+	});
+
+	it("gives a kept page to a visitor of another country with how their own is counted, never the first's", async () => {
+		const salts = new MemoryCookielessStore();
+		const options = await deployment("count-shared", [experiment(1, "hero", "bold")], {
+			modes: { 1: "visit_days" },
+			cookieless: {
+				mode: 2,
+				salts: await projectSaltsFor(salts, "count-shared", Date.now()),
+				strict: ["DE"],
+			},
+			consent: { ask: "required" },
+			rule: { required: ["GB", "FR", "DE"], unknown_country: true },
+		});
+		const { seen, handler } = site();
+		const visit = (country: string, ip: string) =>
+			new Request("https://site.example.com/count-landing", {
+				headers: {
+					accept: "text/html",
+					"cf-connecting-ip": ip,
+					"cf-ipcountry": country,
+					"user-agent": UA,
+				},
+			});
+		// The UK's visitor, counted by the count cookie, which their page sets: the page is kept
+		// for the next shown its variant, as the handler rendered it.
+		const first = await handle(visit("GB", "203.0.113.7"), handler, options);
+		const british = await first.text();
+		expect(british).toContain("<main>hero=bold #1</main>");
+		expect(first.headers.get("server-timing")).toContain("variant miss");
+		expect(first.headers.get("set-cookie")).toContain(`plovent_count_${TOKEN}=`);
+		expect(first.headers.get("cache-control")).toBe("private");
+		expect((bootstrapOf(british) as { consent?: unknown }).consent).toEqual({
+			required: true,
+			country: "GB",
+			count: "cookie",
+		});
+		await settle();
+		// France's, counted by the hash: the same page, their own head, and no cookie.
+		const second = await handle(visit("FR", "198.51.100.9"), handler, options);
+		const french = await second.text();
+		expect(seen).toHaveLength(1);
+		expect(second.headers.get("server-timing")).toContain("variant hit");
+		expect(french).toContain("<main>hero=bold #1</main>");
+		expect((bootstrapOf(french) as { consent?: unknown }).consent).toEqual({
+			required: true,
+			country: "FR",
+			count: "hash",
+		});
+		expect(french).not.toContain('"count":"cookie"');
+		expect(second.headers.get("set-cookie")).toBeNull();
+		expect(second.headers.get("cache-control")).toBe("private");
+		// And the UK's next, the cookie theirs to keep again.
+		const third = await handle(visit("GB", "203.0.113.8"), handler, options);
+		const again = await third.text();
+		expect(seen).toHaveLength(1);
+		expect((bootstrapOf(again) as { consent?: unknown }).consent).toEqual({
+			required: true,
+			country: "GB",
+			count: "cookie",
+		});
+		expect(third.headers.get("set-cookie")).not.toBe(first.headers.get("set-cookie"));
+		await settle();
 	});
 
 	it("says whether the visitor is returning to the flags it decides: the cookie named them, or a first visit's was made", async () => {

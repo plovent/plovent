@@ -96,7 +96,29 @@ visitor who must be asked and has not said yes (below).
 Their identity cookie is read only after a yes, or where no one need ask.
 The page is told what was decided, `__PLOVENT_BOOTSTRAP__.consent = {
 required, country }`, so the browser starts with it rather than waiting to
-hear. Flags are written in only for a visitor with an identity of their own:
+hear. Where the Worker keeps the local flags feed
+([A returning visitor's page](#a-returning-visitors-page)),
+it says `count` beside them for a visitor who has not answered: how they
+are counted before they answer (`hash`, `cookie` or `pages`, as remote
+config's `consent.count`), by the feed's consent rule and strict countries
+(`countingOf`), whether or not the project has flags. The browser then
+holds nothing back to hear it: its first events and its first `/flags`
+request go at once, with the count cookie's id where it counts them and
+with none elsewhere, where they would wait for remote config, one request.
+The feed is read as kept, never waited for: before it is had, on a cold
+isolate's first pages, or where the Worker may read none (no `Site`
+binding and no `PLOVENT_FLAGS_TOKEN`, or `localFlags: false`), the page
+says `required` and `country` alone and the browser waits as before. A
+strict country's is said `pages` whatever the project's
+`consent_strict_counting`, which the feed does not carry: no id is made
+either way, and remote config, read behind the page, says which. It is the
+visitor's country's, as `required` is, so the page it is written into is
+one visitor's, `Cache-Control: private`, and a page kept by its variants
+([A page showing a variant](#a-page-showing-a-variant)) is kept without
+it. `bootstrapFor` says it too; `consentOf` alone, which reads no feed,
+leaves `count` undefined.
+
+Flags are written in only for a visitor with an identity of their own:
 the server never asks `/flags` for the sentinel, which the deployment would
 hash as the server, not the visitor. Nothing here writes a cookie but a
 first visit's identity cookie, where they may be kept
@@ -211,7 +233,8 @@ page goes without, and the browser asks as on a first visit.
 `bootstrap.flagKeys` asks for fewer; `bootstrap: false` turns it off.
 
 **The page is one visitor's, and says so.** A page that may be written with
-a bootstrap, a visitor's id and flags or what their country asks of consent,
+a bootstrap, a visitor's id and flags or what their country asks of consent
+and how it counts them,
 goes out with `Cache-Control: private` (`oneVisitors`): what the handler set
 is kept but for `public` and `s-maxage`, a page that set nothing says
 `private`, the headers a CDN reads first are dropped (`CDN-Cache-Control`,

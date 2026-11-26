@@ -327,6 +327,57 @@ describe("the count cookie", () => {
 		expect(waiting.seen.events.map((event) => event.event)).toEqual(["early"]);
 	});
 
+	it("starts at once on a page whose server said how the visitor is counted: with no id where they are counted page by page or by the hash, with the cookie's where by the cookie", async () => {
+		// As `@plovent/worker` writes a page's bootstrap where it keeps the local flags feed
+		// (`consent.count` beside `required` and `country`); the country is this harness's.
+		for (const consent of ["auto", "required"] as const) {
+			for (const count of ["pages", "hash", "none", "cookie"] as const) {
+				const what = `${consent}, ${count}`;
+				const { heard, hear } = word();
+				const { posthog, seen } = await setup(consent, count, heard, {
+					bootstrap: { consent: { required: true, country: "GB", count } } as never,
+				});
+				posthog.capture("early");
+				posthog.capture("next");
+				await settle();
+				// Before the deployment's word: `/flags` asked once, and every event sent, in order.
+				expect(seen.flags, what).toHaveLength(1);
+				expect(
+					seen.events.map((event) => event.event),
+					what,
+				).toEqual(["early", "next"]);
+				for (const event of seen.events) {
+					expect(
+						(event.options as { cookieless_mode?: unknown } | undefined)?.cookieless_mode,
+						what,
+					).toBe(true);
+				}
+				const id = countOf();
+				if (count === "cookie") {
+					// The id drawn as the first of them goes, kept in the cookie, and carried by each.
+					expect(id, what).toMatch(/^[A-Za-z0-9_-]{22}$/u);
+					expect(seen.flags[0]?.count_id, what).toBe(id);
+					for (const event of seen.events) expect(propertiesOf(event).$count_id, what).toBe(id);
+				} else {
+					// No id made, kept or sent.
+					expect(id, what).toBeUndefined();
+					expect(seen.flags[0], what).not.toHaveProperty("count_id");
+					for (const event of seen.events) {
+						expect(propertiesOf(event), what).not.toHaveProperty("$count_id");
+					}
+				}
+				// The deployment's word, saying the same, changes nothing and asks nothing again.
+				hear();
+				await settle();
+				expect(seen.flags, what).toHaveLength(1);
+				expect(seen.events, what).toHaveLength(2);
+				expect(countOf(), what).toBe(id);
+				await posthog.shutdown(0);
+				clearDevice();
+			}
+		}
+	});
+
 	it("gives way to a count cookie the site's server set on the first page, before anything is sent", async () => {
 		const server = "c2VydmVyLXNldC1jb3VudC1pZA";
 		document.cookie = countCookie(TOKEN, server, false);

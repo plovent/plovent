@@ -1211,6 +1211,74 @@ describe("consent", () => {
 		expect(asked).toEqual([`/posthog/array/${TOKEN}/config`]);
 	});
 
+	it("says how a visitor not yet answered is counted, from the local flags feed as kept, never waiting for it", async () => {
+		const RULE = { required: ["GB", "FR", "DE"], unknown_country: true };
+		const asked: string[] = [];
+		const fetch = (async (input: RequestInfo | URL) => {
+			const url = new URL(urlOf(input));
+			asked.push(url.pathname);
+			if (url.pathname === "/v0/flags/local") {
+				return Response.json({ ...(feedOf([]) as object), consent: RULE });
+			}
+			return Response.json(
+				{ hasFeatureFlags: false, consent: { required: false, country: "US", rule: RULE } },
+				{ headers: { "cache-control": "public, max-age=300" } },
+			);
+		}) as typeof globalThis.fetch;
+		const options = {
+			projectToken: TOKEN,
+			host: "https://count.plovent.example.com",
+			fetch,
+			flagsToken: "phx_local",
+		};
+		await known(options);
+		const from = (country: string, headers: Record<string, string> = {}) =>
+			consentOf(request({ "cf-ipcountry": country, ...headers }), options);
+		const script = (consent: object) => `window.__PLOVENT_BOOTSTRAP__=${JSON.stringify(consent)};`;
+		// What a request says of their consent names no counting: the feed is not its to read.
+		expect((await from("GB")).count).toBeUndefined();
+		expect(asked).not.toContain("/v0/flags/local");
+		// Before the feed is had, the page is told whether to ask, and its browser hears the rest.
+		expect(await bootstrapFor(undefined, options, await from("GB"))).toBe(
+			script({ consent: { required: true, country: "GB" } }),
+		);
+		await settle();
+		expect(asked).toContain("/v0/flags/local");
+		// Had: each country as the feed's rule counts it, a strict one page by page.
+		for (const [country, required, count] of [
+			["GB", true, "cookie"],
+			["FR", true, "hash"],
+			["DE", true, "pages"],
+			["US", false, "hash"],
+		] as const) {
+			expect(await bootstrapFor(undefined, options, await from(country)), country).toBe(
+				script({ consent: { required, country, count } }),
+			);
+		}
+		// One that says it already is left as it says.
+		expect(await bootstrapFor(undefined, options, { ...(await from("GB")), count: "none" })).toBe(
+			script({ consent: { required: true, country: "GB", count: "none" } }),
+		);
+		// An answer, theirs or their browser's, leaves no counting to tell.
+		const everyone = { ...options, consent: { ask: "required" as const } };
+		const answers: Array<Record<string, string>> = [
+			{ cookie: `__ph_opt_in_out_${TOKEN}=1` },
+			{ cookie: `__ph_opt_in_out_${TOKEN}=0` },
+			{ "sec-gpc": "1" },
+		];
+		for (const headers of answers) {
+			const consent = await consentOf(request({ "cf-ipcountry": "GB", ...headers }), everyone);
+			expect(await bootstrapFor(undefined, everyone, consent)).toBe(
+				script({ consent: { required: true, country: "GB" } }),
+			);
+		}
+		// Nor is it told where the site turns the feed off.
+		expect(await bootstrapFor(undefined, { ...options, localFlags: false }, await from("GB"))).toBe(
+			script({ consent: { required: true, country: "GB" } }),
+		);
+		await settle();
+	});
+
 	it("bootstraps a visitor who need not be asked, and one who said yes, but never the sentinel", async () => {
 		const { fetch, asked } = deployment({ required: false, unknown_country: false });
 		await known({ projectToken: TOKEN, host: HOST, fetch });

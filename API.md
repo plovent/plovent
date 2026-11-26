@@ -12682,9 +12682,10 @@ carries, beside PostHog's fields, which have no `consent`:
   `countingFor` decides it for this country (below, "Counted by country"),
   so the browser library keeps the count cookie only where it is `cookie`,
   and makes and sends no id before it says so (below, "Before remote
-  config says"); a page's bootstrap may say it too (`consent.count`, as
-  remote config's), where the site's server decided it, and the page then
-  waits for no one;
+  config says"); a page's bootstrap says it too (`consent.count`, as
+  remote config's), where the site's server decided it, as `@plovent/worker`
+  does from the local flags feed [2026-11-25] (below, "How they are
+  counted, said to their page"), and the page then waits for no one;
   and the rule carries `hash` and `cookie`, the project's
   `consent_hash_countries` and `consent_cookie_countries` with the defaults
   written out, so a site's own server decides it too.
@@ -12909,6 +12910,45 @@ variant in the first response.
   or a deployment from before 2026-11-14 read over the internet), the page
   is told what was decided of consent, as before.
   `Server-Timing` says `visitor cookieless`.
+- **How they are counted, said to their page** [built 2026-11-25]. A page
+  written with what was decided of a visitor's consent
+  (`window.__PLOVENT_BOOTSTRAP__.consent`: `required` and `country`) says
+  `count` beside them, as remote config's `consent.count` would for their
+  country, for a visitor who has not answered, wherever the Worker keeps
+  the local flags feed to say it from (`countingOf`: the feed's consent
+  rule, its `hash` and `cookie` lists and its strict countries, whether or
+  not the project has flags):
+
+  ```json
+  "consent": { "required": true, "country": "GB", "count": "cookie" }
+  ```
+
+  Their browser then waits for no one (below, "Before remote config
+  says"): its first events and its first `/flags` request go at once, with
+  no id where they are counted by the hash or page by page, and with the
+  count cookie's id where it counts them, the one the Worker set on the
+  page or one their browser draws then. The feed is read as kept, never
+  waited for, as for a page's flags: had again behind the pages every 30
+  seconds, and read for five minutes more where it cannot be. Nothing is
+  said, and the page waits for remote config as before, one request:
+  before the feed is had (a cold isolate's first pages); where the Worker
+  may read none (neither the `Site` binding nor `PLOVENT_FLAGS_TOKEN`, or
+  `localFlags: false`), or one from before it carried the rule; and for a
+  visitor who has answered, themselves or by Global Privacy Control, whose
+  browser waits for nothing. A strict country's is said `pages` whatever
+  `consent_strict_counting` is, which the feed does not carry: no id is
+  made either way, and remote config, still read behind the page, says
+  which; wherever the two differ, a feed a few minutes old among them, the
+  deployment's word stands once it comes. Where the site's own setting
+  asks (`consent: { ask: "required" }`) a visitor the project's rule does
+  not, `count` is as the deployment counts them, by the project's rule:
+  `hash`. As `required` and `country`, it is their country's, not the
+  page's: the page it is written into is one visitor's, `Cache-Control:
+  private`, unless the site says no shared cache stores its pages
+  (`bootstrap: { cache: "keep" }`), and a page kept by its variants (next)
+  is kept without its head's bootstrap and given each visitor with their
+  own. `bootstrapFor` says it too, for a site's own server
+  (`@plovent/vite/snapshot`).
 - **A page showing a variant, kept by its variants.** Flags decided from
   the local feed are decided before the site's handler renders the page,
   and handed to it: the experiments split to a variant other than their
@@ -13282,7 +13322,8 @@ their country, which Cloudflare places; unknown, as
   to a no. Nothing waits where there is nothing to hear: a visitor who has
   answered, `cookielessMode: "always"`, a site without `consent`, a remote
   config given in the options, a page whose bootstrap says how they are
-  counted (`consent.count`), and a page on which the site's server set a
+  counted (`consent.count`, as `@plovent/worker` writes it wherever it
+  keeps the local flags feed), and a page on which the site's server set a
   count cookie, which has placed the visitor already: its id goes at once.
   Where remote config then says the visitor is counted otherwise, a count
   cookie the page holds is removed, as the beacon's `"c": null` does.
@@ -13784,7 +13825,9 @@ asked no `/flags` at all. What a site's owner sees: on such a first page,
 flags the page did not bootstrap load one request later than before
 (remote config, cached five minutes, then `/flags`), three seconds later
 at the worst; a page whose server bootstraps its flags and says
-`consent.required` and `consent.count` waits for nothing.
+`consent.required` and `consent.count` waits for nothing, as a page
+`@plovent/worker` writes does wherever it keeps the local flags feed
+(above, "How they are counted, said to their page").
 
 - **Mode `0`** evaluates the sentinel itself, as PostHog does: every
   cookieless visitor in one bucket. So does a deployment without

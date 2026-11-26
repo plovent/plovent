@@ -162,8 +162,17 @@ export interface FlagsBootstrap {
 	 * Whether the visitor must be asked for consent, as the server that rendered
 	 * the page decided by their country (`@plovent/worker`): the client starts
 	 * with it rather than waiting for remote config, which still corrects it.
+	 * And `count`, how they are counted before they answer, as remote config's
+	 * `consent.count` says it (API.md §5.46), where that server could say:
+	 * the client then holds nothing back to hear it.
 	 */
-	readonly consent?: { readonly required: boolean; readonly country: string | null } | undefined;
+	readonly consent?:
+		| {
+				readonly required: boolean;
+				readonly country: string | null;
+				readonly count?: "hash" | "cookie" | "pages" | "none" | undefined;
+		  }
+		| undefined;
 	/**
 	 * The version of the flags feed the server decided `response` from
 	 * (`@plovent/worker`, from the deployment's local feed), which an

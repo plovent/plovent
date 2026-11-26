@@ -165,6 +165,7 @@ import {
 } from "@plovent/browser/page-view";
 import {
 	CLICK_ID_KINDS,
+	type CountingMode,
 	cookielessIdOf,
 	countingOf,
 	isBotRequest,
@@ -318,6 +319,7 @@ export {
 } from "./pages.ts";
 export {
 	type ComparedText,
+	type CountingMode,
 	NEAR_DUPLICATE_FAIL,
 	NEAR_DUPLICATE_WARN,
 	type NearDuplicate,
@@ -394,6 +396,16 @@ export interface VisitorConsent {
 	readonly required: boolean | undefined;
 	/** Their country, ISO 3166-1 alpha-2, upper case; null where unknown (Cloudflare's `XX`, Tor's `T1`). */
 	readonly country: string | null;
+	/**
+	 * How they are counted before they answer (API.md §5.46, remote config's
+	 * `consent.count`): by the daily hash, by the count cookie, page by page,
+	 * or not at all. Said by `handle` and `bootstrapFor`, for a visitor who
+	 * has not answered, where the Worker keeps the local flags feed to say it
+	 * from (`countingOf`), and written into their page beside `required`;
+	 * `consentOf` alone, which reads no feed, leaves it undefined, as it is
+	 * wherever the feed is not had.
+	 */
+	readonly count?: CountingMode | undefined;
 	/** Whether their identity cookie may be read: a yes, or no answer where none is needed. */
 	readonly mayRead: boolean;
 	/**
@@ -478,7 +490,8 @@ export interface BootstrapOptions {
 	/**
 	 * What a page's caching headers say once it may be written with what is
 	 * one visitor's: their id, their flags, whether their country asks for
-	 * consent. `"private"` (the default) keeps it out of every shared cache
+	 * consent and how it counts them before they answer. `"private"` (the
+	 * default) keeps it out of every shared cache
 	 * (`oneVisitors`); `"keep"` leaves the headers as the handler set them,
 	 * for a site that knows no shared cache stores its pages.
 	 */
@@ -2623,6 +2636,39 @@ async function countingFeedOf(
 }
 
 /**
+ * What was decided of a visitor's consent, with how they are counted before
+ * they answer (`count`), for their page to be told (API.md §5.46: the
+ * bootstrap's `consent.count`, as remote config's), so their browser waits
+ * for no one to say it: by the local flags feed as kept, never waited for
+ * (`countingFeedOf`), its consent rule and strict countries, as the
+ * deployment counts them (`countingOf`). As given, so that the page waits
+ * for remote config as before, for a visitor who has answered, themselves
+ * or by their browser's privacy signal, whose browser waits for nothing;
+ * where nothing is told of their consent (`required` undefined), their page
+ * then being no one's own; and where the Worker has no feed, not yet or at
+ * all, or one from before it carried the rule. One that says it already is
+ * left as it says.
+ */
+async function withCounting(
+	consent: VisitorConsent | undefined,
+	options: WorkerOptions,
+	bound: boolean,
+): Promise<VisitorConsent | undefined> {
+	if (
+		!consent ||
+		consent.count !== undefined ||
+		consent.choice !== "pending" ||
+		consent.required === undefined
+	) {
+		return consent;
+	}
+	const feed = await countingFeedOf(options, bound);
+	return feed && readConsentRule(feed.consent)
+		? { ...consent, count: countingOf(feed, consent.country).counting }
+		: consent;
+}
+
+/**
  * How a page's flags are had from the local flags feed, where the Worker may
  * read it: decided here (`local`), `none` for a project with none, or `cold`
  * before it is had; undefined where it may not be read, or was refused.
@@ -2712,10 +2758,18 @@ async function snapshotFor(
 ): Promise<PageDecided> {
 	const bootstrap = bootstrapOptionsOf(options);
 	if (!bootstrap) return NOTHING_DECIDED;
+	// What was decided of their consent, and how they are counted before they answer where the
+	// feed says (`withCounting`): each their country's, on a page that is theirs alone.
 	const decided =
 		consent?.required === undefined
 			? {}
-			: { consent: { required: consent.required, country: consent.country } };
+			: {
+					consent: {
+						required: consent.required,
+						country: consent.country,
+						...(consent.count ? { count: consent.count } : {}),
+					},
+				};
 	// A visitor made here is named whatever else is had: the browser takes them up from it.
 	const consentOnly: PageDecided = {
 		snapshot:
@@ -2848,7 +2902,9 @@ async function scriptFor(
 
 /**
  * The bootstrap script for a visitor's page, as `window.__PLOVENT_BOOTSTRAP__`:
- * what was decided of their consent, where consent is handled, and their
+ * what was decided of their consent, where consent is handled, with how
+ * they are counted before they answer where the local flags feed as kept
+ * says (`withCounting`), and their
  * flags, where the visitor is known and there is a host: decided here from
  * the local flags feed where it is kept (`local.ts`), else asked of
  * `/flags`. Undefined where there is neither, or the flags could not be had
@@ -2865,7 +2921,13 @@ export async function bootstrapFor(
 	if (!bootstrapOptionsOf(options)) return undefined;
 	const bound = await boundTo(options);
 	const resolved = { ...options, fetch: await deploymentFetch(options) };
-	return scriptFor(await planFlags(visitor, resolved, bound), visitor, resolved, consent, cf);
+	return scriptFor(
+		await planFlags(visitor, resolved, bound),
+		visitor,
+		resolved,
+		await withCounting(consent, resolved, bound),
+		cf,
+	);
 }
 
 /** Whether the deployment is asked through the Worker's service binding. */
@@ -2934,7 +2996,7 @@ function changesVisit(had: VisitKept, now: VisitKept): boolean {
  * being no longer the bytes it named, though the same page. A cache in front
  * of the Worker, another CDN or the site's own `caches.default` around this,
  * would else give one visitor's page to the next: their id and flags, and
- * what their country asks of consent.
+ * what their country asks of consent and how it counts them.
  */
 export function oneVisitors(response: Response): Response {
 	// A copy made from the response itself, as `withServerTiming` makes its own.
@@ -3980,7 +4042,8 @@ export async function handle(
 				planned,
 				visitor,
 				options,
-				decided,
+				// With how they are counted before they answer, where the feed as kept says.
+				await withCounting(decided, options, bound),
 				(request as { cf?: unknown }).cf,
 				cookieless,
 				request,
