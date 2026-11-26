@@ -338,6 +338,128 @@ describe("who asked", () => {
 		expect(approved.status, JSON.stringify(approved.body)).toBe(200);
 	});
 
+	it("is the token a person was signed in to the app as when they asked there, or one it issued", async () => {
+		const p = setup();
+		const made = await p.call("POST", "/v0/tokens", {
+			label: "Ada",
+			scopes: [...WRITES, "change_request:write", "token:write"],
+		});
+		const both = made.body.token as string;
+		// Signed in to the app with that token, they ask there: the request is the person's.
+		const person: Caller = {
+			id: "oauth:u-ada",
+			label: "API token “Ada”",
+			scopes: [...WRITES, "change_request:write"] as Caller["scopes"],
+			template: "approver",
+			limited: true,
+			signedInAs: made.body.id as string,
+		};
+		const inApp = { options: { caller: person } };
+		const asks = async (key: string) => {
+			const flag = await p.call(
+				"POST",
+				"/v0/flags",
+				{ key, filters: oneRule(1) },
+				undefined,
+				inApp,
+			);
+			expect(flag.status, JSON.stringify(flag.body)).toBe(201);
+			const ask = await p.call(
+				"POST",
+				`/v0/flags/${key}/rollout`,
+				{ rollout_percentage: 25 },
+				undefined,
+				inApp,
+			);
+			expect(ask.status, JSON.stringify(ask.body)).toBe(202);
+			return ask.body.request as Json;
+		};
+		const request = await asks("beta");
+		// It keeps which token its asker was signed in as, beside the person who asked.
+		expect(request).toMatchObject({
+			principal: { id: "oauth:u-ada" },
+			signed_in_as: made.body.id,
+		});
+		// The token itself, over the API, is that person under another id.
+		const read = (await p.call("GET", `/v0/approvals/${request.id}`, undefined, both)).body;
+		expect(read).toMatchObject({ may_decide: false, signed_in_as: made.body.id });
+		expect(String(read.may_decide_detail)).toContain("approver_must_differ");
+		for (const decision of ["approve", "deny"]) {
+			const own = await p.call("POST", `/v0/approvals/${request.id}/${decision}`, {}, both);
+			expect(own.status, `${decision}: ${JSON.stringify(own.body)}`).toBe(403);
+			expect(own.body.code, decision).toBe("approver_is_requester");
+		}
+		// Nor a token it issued itself, nor a person signed in as that one.
+		const minted = await p.call(
+			"POST",
+			"/v0/tokens",
+			{ label: "Ada's approver", scopes: ["change_request:write"] },
+			both,
+		);
+		const byMinted = await p.call(
+			"POST",
+			`/v0/approvals/${request.id}/approve`,
+			{},
+			minted.body.token as string,
+		);
+		expect(byMinted.status, JSON.stringify(byMinted.body)).toBe(403);
+		expect(byMinted.body.code).toBe("approver_is_requester");
+		const mintedPerson = await p.call(
+			"POST",
+			`/v0/approvals/${request.id}/approve`,
+			{},
+			undefined,
+			{
+				options: {
+					caller: { ...person, id: "oauth:u-minted", signedInAs: minted.body.id as string },
+				},
+			},
+		);
+		expect(mintedPerson.status).toBe(403);
+		expect(mintedPerson.body.code).toBe("approver_is_requester");
+		expect((await p.request(request.id as number)).status).toBe("pending");
+		// Where the project asks only for another person, the token is the person it was asked for.
+		expect(
+			(await p.settings({ approver_must_differ: false, approver_other_person: true })).status,
+		).toBe(200);
+		const same = await p.call("POST", `/v0/approvals/${request.id}/approve`, {}, both);
+		expect(same.status, JSON.stringify(same.body)).toBe(403);
+		expect(same.body.code).toBe("approver_same_person");
+		expect(
+			(await p.settings({ approver_must_differ: true, approver_other_person: false })).status,
+		).toBe(200);
+		// Another token decides it, as another person signed in would.
+		const grace = await p.token(["approver"], "Grace");
+		const approved = await p.call("POST", `/v0/approvals/${request.id}/approve`, {}, grace);
+		expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+		// A person signed in as no token keeps none: only they are its asker.
+		const plain: Caller = { ...person, id: "oauth:u-eve" };
+		delete plain.signedInAs;
+		expect(
+			(
+				await p.call("POST", "/v0/flags", { key: "gamma", filters: oneRule(1) }, undefined, {
+					options: { caller: plain },
+				})
+			).status,
+		).toBe(201);
+		const theirs = await p.call(
+			"POST",
+			"/v0/flags/gamma/rollout",
+			{ rollout_percentage: 25 },
+			undefined,
+			{ options: { caller: plain } },
+		);
+		expect(theirs.status, JSON.stringify(theirs.body)).toBe(202);
+		expect((theirs.body.request as Json).signed_in_as).toBeNull();
+		const decided = await p.call(
+			"POST",
+			`/v0/approvals/${(theirs.body.request as Json).id}/approve`,
+			{},
+			both,
+		);
+		expect(decided.status, JSON.stringify(decided.body)).toBe(200);
+	});
+
 	it("is another credential where an assistant asked for a person, unless the project wants another person", async () => {
 		const p = setup();
 		const ada: Caller = {

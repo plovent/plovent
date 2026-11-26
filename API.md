@@ -11707,8 +11707,8 @@ the project's to set, with the user's defaults:
 | `alerts_per_day` | 10 | Insight alerts limited credentials make a day, those still standing (429 `agent_alert_creates`, §5.29) |
 | `real_time_alerts` | 2 | Limited credentials' own enabled real-time alerts, below `REAL_TIME_ALERTS_MAX` (403 `agent_real_time_alerts`, §5.29) |
 | `generated_variants_need_approval` | `true` | Whether a limited credential's launch of variants an agent generated (a Generative Slot's) waits for a person: 403 `agent_generated_review`, a change request where `approvals` is on, with its evidence. The hook slot experiments call (`generatedLaunch`); nothing generates variants yet. A variant in code needs none: its pull request is its approval |
-| `approver_must_differ` | `true` | Whether the credential that asked for a change is refused deciding it (403 `approver_is_requester`): the same token, or one it issued itself up the line (since 2026-11-14: a requester holding `token:write` mints no approver of its own requests), a person signed in to the app as that token or as one up the line (since 2026-11-25: the auth Worker's tokens for approvals and for the app's changes name the token signed in as, `signed_in_as`), or a person deciding in the app what they asked there. An assistant signed in as a person is another credential than the person's own sign-in, so a person approves what their assistant asked |
-| `approver_other_person` | `false` | Whether the person a request was asked for is refused deciding it too (403 `approver_same_person`): an assistant signed in as a person asks for that person, a token for whoever issued it, up the line (`ADMIN_TOKEN` aside, nobody's person), so another person decides. For a team whose every agent's change a second person sees |
+| `approver_must_differ` | `true` | Whether the credential that asked for a change is refused deciding it (403 `approver_is_requester`): the same token, or one it issued itself up the line (since 2026-11-14: a requester holding `token:write` mints no approver of its own requests), a person signed in to the app as that token or as one up the line (since 2026-11-25: the auth Worker's tokens for approvals and for the app's changes name the token signed in as, `signed_in_as`), or a person deciding in the app what they asked there; and the other way round, the token a person was signed in to the app as when they asked there, a token it issued, or a person signed in as either (since 2026-11-25: the request keeps that token's id, `signed_in_as`, null for one asked any other way; one made before names none and is held as it was). An assistant signed in as a person is another credential than the person's own sign-in, so a person approves what their assistant asked |
+| `approver_other_person` | `false` | Whether the person a request was asked for is refused deciding it too (403 `approver_same_person`): an assistant signed in as a person asks for that person, a token for whoever issued it, up the line (`ADMIN_TOKEN` aside, nobody's person), and a person signed in to the app as a token for that token and whoever issued it too (the request's `signed_in_as`), so another person decides. For a team whose every agent's change a second person sees |
 | `stop_experiments` | `true` | Whether an agent may cut a running experiment short on its own: pause it, end, ship or archive it (paused too, for those three), or narrow whom it reaches — its rollout lowered, its flag's rule lowered or the flag turned off, or a change put back that does any of these (403 `agent_no_stop`, below) |
 
 - **Narrowing never waits.** Turning off, pausing and lowering a rollout
@@ -12164,7 +12164,9 @@ unless a person approves it.
   `cursor`; `GET /v0/approvals/{id}` is one, and for a person, with
   `?preview=true`, what approving it would do now: its call's dry run, with
   its `reach`. One request's read says whether the caller may decide it now
-  (`may_decide`), and if not, why (`may_decide_detail`). The MCP server's
+  (`may_decide`), and if not, why (`may_decide_detail`). Each says who asked
+  (`principal`), and where that was a person in the app signed in as an API
+  token, which (`signed_in_as`, the token's id; null otherwise). The MCP server's
   `change_requests` tool reads them, one by `id`. The app's
   Approvals page (`/approvals`) lists them and shows one with its evidence,
   comments and decision, for an approver as for anyone who may decide.
@@ -19109,7 +19111,8 @@ failed has left Access out, so it is not kept.
   changes, with a token of their own (`purpose: "app_change"`) carrying of
   `error_tracking:write`, `feature_flag:write`, `cohort:write`,
   `person:write` and full access what the person holds, and for a person
-  signed in as an API token that token's id (`signed_in_as`, §5.45), are an issue's
+  signed in as an API token that token's id (`signed_in_as`, §5.45: a change
+  request they ask keeps it, so the token decides none of theirs), are an issue's
   status, severity and diagnosis, a flag on or off, and since 2026-11-10 a
   cohort made (`name`, `description`, `filters`, `is_static`), changed
   (`name`, `description`, `filters`) or deleted, a static cohort's people

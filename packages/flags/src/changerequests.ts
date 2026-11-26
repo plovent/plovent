@@ -189,6 +189,14 @@ export interface ChangeRequest {
 	refused: { code: string; detail: string };
 	/** The agent, and how it asked. */
 	principal: Principal;
+	/**
+	 * The API token its asker was signed in to the app as, by its id, where a
+	 * person asked so (`Caller.signedInAs`): the person is that token's holder
+	 * under another id, so the token, or one it issued, is not who decides it
+	 * (`approver_must_differ`). Null for one asked any other way, and for one
+	 * kept before requests kept it (2026-11-25).
+	 */
+	signed_in_as: string | null;
 	via: "api" | "mcp";
 	tool: string | null;
 	client: string | null;
@@ -230,6 +238,8 @@ export interface RequestDraft {
 	refused: { code: string; detail: string };
 	/** The agent's note, as its write would have been recorded with. */
 	note: ActivityNote;
+	/** The API token its asker was signed in to the app as, where a person asked so. */
+	signed_in_as?: string | null;
 	/** How long it waits for a person. */
 	ttl_ms: number;
 	/** What it carries for whoever decides it. */
@@ -464,6 +474,7 @@ CREATE TABLE IF NOT EXISTS change_requests (
 	client TEXT,
 	reason TEXT,
 	links TEXT NOT NULL,
+	signed_in_as TEXT,
 	decided_by_id TEXT,
 	decided_by_label TEXT,
 	decided_at INTEGER,
@@ -490,6 +501,8 @@ export function ensureChangeRequests(sql: SqlStorage): void {
 	if (!has("comments")) {
 		sql.exec("ALTER TABLE change_requests ADD COLUMN comments TEXT NOT NULL DEFAULT '[]'");
 	}
+	// The token its asker was signed in as (2026-11-25): a request kept before it names none.
+	if (!has("signed_in_as")) sql.exec("ALTER TABLE change_requests ADD COLUMN signed_in_as TEXT");
 }
 
 /**
@@ -521,6 +534,7 @@ interface RequestRow extends Record<string, SqlStorageValue> {
 	client: string | null;
 	reason: string | null;
 	links: string;
+	signed_in_as: string | null;
 	decided_by_id: string | null;
 	decided_by_label: string | null;
 	decided_at: number | null;
@@ -549,6 +563,7 @@ function requestOf(row: RequestRow): ChangeRequest {
 		body: row.body,
 		refused: { code: row.refused_code, detail: row.refused_detail },
 		principal: { id: row.principal_id, label: row.principal_label },
+		signed_in_as: row.signed_in_as ?? null,
 		via: row.via as "api" | "mcp",
 		tool: row.tool,
 		client: row.client,
@@ -651,8 +666,8 @@ function answerFromSql(sql: SqlStorage, call: RequestCall, keeping: Keeping): un
 				.exec<{ id: number }>(
 					`INSERT INTO change_requests (at, expires_at, status, scope, item_id, item_key, version,
 					 operation, method, path, body, shown_body, refused_code, refused_detail, principal_id,
-					 principal_label, via, tool, client, reason, links, evidence)
-					 VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+					 principal_label, via, tool, client, reason, links, evidence, signed_in_as)
+					 VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 					call.now,
 					call.now + draft.ttl_ms,
 					draft.scope,
@@ -674,6 +689,7 @@ function answerFromSql(sql: SqlStorage, call: RequestCall, keeping: Keeping): un
 					note.reason ?? null,
 					JSON.stringify(note.links ?? {}),
 					draft.evidence ? JSON.stringify(keptEvidence(draft.evidence)) : null,
+					draft.signed_in_as ?? null,
 				)
 				.one().id;
 			const made = requestOf(rowOf(sql, id) as RequestRow);
@@ -924,6 +940,7 @@ export class MemoryChangeRequests {
 					body: draft.body,
 					refused: { ...draft.refused },
 					principal: { ...note.principal },
+					signed_in_as: draft.signed_in_as ?? null,
 					via: note.via,
 					tool: note.tool ?? null,
 					client: note.client ?? null,

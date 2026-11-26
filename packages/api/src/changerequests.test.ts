@@ -199,6 +199,8 @@ describe("the flags object's own tables", () => {
 			// Made before requests carried evidence and comments (B6): none, and commented on now.
 			evidence: null,
 			comments: [],
+			// Nor the token its asker was signed in as (2026-11-25): none, held as it was.
+			signed_in_as: null,
 		});
 		expect(
 			await ask(store, { op: "comment", id: 1, by: ADA, text: "who are they?", now: 2_000 }),
@@ -206,9 +208,12 @@ describe("the flags object's own tables", () => {
 		// One made since is kept as shown once decided; the one from before, as it was.
 		await ask(store, {
 			op: "make",
-			draft: draft({ body: WHOLE, shown: SHOWN }),
+			draft: draft({ body: WHOLE, shown: SHOWN, signed_in_as: ADA.id }),
 			now: 2_000,
 			max_pending: 100,
+		});
+		expect(await ask(store, { op: "get", id: 2, now: 2_000 })).toMatchObject({
+			signed_in_as: ADA.id,
 		});
 		for (const id of [1, 2]) await ask(store, { op: "deny", id, by: ADA, note: null, now: 2_001 });
 		const { requests } = await ask(store, { op: "list", query: { limit: 10 }, now: 2_002 });
@@ -243,6 +248,38 @@ describe.each(stores)("%s", (_name, open) => {
 			links: { change: "https://git.example/pr/7", request: "1" },
 			exposure: "none",
 			reversible: false,
+		});
+	});
+
+	it("keeps the token its asker was signed in to the app as, and none for one asked any other way", async () => {
+		const store = open();
+		const person = { ...AGENT, principal: { id: "oauth:u1", label: "API token “Ada”" } };
+		const asked = await ask(store, {
+			op: "make",
+			draft: draft({ note: { ...person, via: "api" }, signed_in_as: ADA.id }),
+			now: 1_000,
+			max_pending: 100,
+		});
+		expect(asked).toMatchObject({
+			request: { principal: { id: "oauth:u1" }, signed_in_as: ADA.id },
+		});
+		await ask(store, { op: "make", draft: draft(), now: 1_000, max_pending: 100 });
+		const { requests } = await ask(store, { op: "list", query: { limit: 10 }, now: 1_001 });
+		expect(requests.map((request) => [request.id, request.signed_in_as])).toEqual([
+			[2, null],
+			[1, ADA.id],
+		]);
+		// Decided, it is kept still: who asked is no part of the call.
+		await ask(store, {
+			op: "deny",
+			id: 1,
+			by: { id: "tok_grace", label: "Grace" },
+			note: null,
+			now: 2_000,
+		});
+		expect(await ask(store, { op: "get", id: 1, now: 2_001 })).toMatchObject({
+			status: "denied",
+			signed_in_as: ADA.id,
 		});
 	});
 

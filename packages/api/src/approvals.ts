@@ -1371,6 +1371,8 @@ export async function escalate(
 			shown: text.trim() === "" ? null : JSON.stringify(shownCall),
 			refused: { code: refusal.refused.code, detail: refusal.refused.detail },
 			note: kept,
+			// A person in the app, signed in as an API token: which, so the token decides nothing they asked.
+			signed_in_as: e.caller.signedInAs ?? null,
 			ttl_ms: ttl,
 			evidence,
 		},
@@ -1529,8 +1531,11 @@ async function callerStandsFor(a: ApprovalsAsked): Promise<Set<string>> {
  * (`approver_must_differ`, `approver_other_person`): the same credential —
  * the same token, a person signed in to the app as it, or a person signed
  * in deciding what they asked as themselves, not through an assistant
- * (`via: "mcp"`) — or, where the project asks for another person, anyone
- * the request was asked for. The refusal, or null where they may.
+ * (`via: "mcp"`); and the other way round, the token a person was signed in
+ * as when they asked in the app (the request's `signed_in_as`), or one it
+ * issued — or, where the project asks for another person, anyone the
+ * request was asked for. A request kept before requests kept that token
+ * names none, and is held as it was. The refusal, or null where they may.
  */
 async function requesterHold(
 	a: ApprovalsAsked,
@@ -1538,14 +1543,18 @@ async function requesterHold(
 	settings: AgentWritesSettings,
 ): Promise<ApiError | null> {
 	const { caller } = a;
+	// The token the person who asked was signed in to the app as: they are its holder under another id.
+	const asToken = request.signed_in_as ?? null;
 	// The requester's own credential, or one it issued, up the line: a token a requester mints
-	// itself is the requester deciding its own request, as is the person it signs in to the app as.
+	// itself is the requester deciding its own request, as is the person it signs in to the app as;
+	// and the token a person asked as in the app, as themselves, is that person deciding by the API.
 	const same =
 		(caller.id === request.principal.id &&
 			(!caller.id.startsWith("oauth:") || request.via !== "mcp")) ||
 		(caller.id !== request.principal.id &&
 			request.principal.id.startsWith("tok_") &&
-			(await callerStandsFor(a)).has(request.principal.id));
+			(await callerStandsFor(a)).has(request.principal.id)) ||
+		(asToken !== null && request.via !== "mcp" && (await callerStandsFor(a)).has(asToken));
 	if (same && settings.approver_must_differ) {
 		return new ApiError(403, {
 			type: "permission_denied",
@@ -1555,6 +1564,7 @@ async function requesterHold(
 	}
 	if (!settings.approver_other_person) return null;
 	const theirs = await standsFor(request.principal.id, a);
+	if (asToken !== null) for (const id of await standsFor(asToken, a)) theirs.add(id);
 	const mine = await callerStandsFor(a);
 	if (![...mine].some((id) => theirs.has(id))) return null;
 	return new ApiError(403, {

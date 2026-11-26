@@ -4248,6 +4248,12 @@ export const ChangeRequest = v.object({
 		v.description("Why the agent policy would not let the agent make it"),
 	),
 	principal: v.pipe(PrincipalField, v.description("The agent that asked")),
+	signed_in_as: v.pipe(
+		v.nullable(v.string()),
+		v.description(
+			"The API token its asker was signed in to the app as, by its id, where a person asked there: that token, and one it issued, decides it no more than the person does (`approver_must_differ`). Null for one asked any other way, and for one made before 2026-11-25",
+		),
+	),
 	via: v.picklist(["api", "mcp"]),
 	tool: v.nullable(v.string()),
 	client: v.nullable(v.string()),
