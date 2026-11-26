@@ -16836,8 +16836,14 @@ Meta fails a whole request for one event past 7 days. Then, by platform:
   destination is fixed and deleted after `DEAD_LETTER_DAYS`.
 - **Nothing to read of the events** (a refused credential or pixel, a rate
   limit, an outage, the destination's settings wrong): each event waits.
-  The project's queue batch goes again, what it sent marked first so
-  nothing is sent twice, then the dead-letter queue keeps it.
+  Its own queue message goes again, after the wait that doubles from 30
+  seconds, until the queue's retries run out and the dead-letter queue
+  keeps it; the rest of the project's batch, reported, is acknowledged
+  [changed 2026-11-25: the whole batch went again, so every delivery wrote
+  the batch's matching counts and a "sent before" line for each finished
+  run once more]. What the batch sent is marked all the same, so nothing
+  is sent twice should the queue deliver it again. A rejected event the
+  dead letters could not keep waits the same way.
 
 **Testing one**: `POST /v0/hog_functions/{id}/test_conversion`
 (`hog_function:write`; MCP `destinations` with `view: "test_conversion"`)

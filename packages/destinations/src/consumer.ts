@@ -11,7 +11,9 @@
  *
  * A project whose batch fails as a whole is retried by the queue, after a
  * wait that doubles (`retryDelaySeconds`); its masking counts each invocation
- * once, so one delivered again is answered as it was. One
+ * once, so one delivered again is answered as it was. A conversion an ad
+ * platform could not take yet is retried by itself, after the same wait:
+ * the rest of its batch, reported, is acknowledged. One
  * invocation's failure is that invocation's, logged and counted. A coding
  * agent's alert, whose start has no idempotency key at Claude Code or Devin,
  * is marked in the object as it is sent and not sent again on a retry.
@@ -309,14 +311,6 @@ async function withDiagnoses(
 		);
 }
 
-/** Conversions an ad platform could not take yet: the project's batch goes again. */
-class ConversionsRetry extends Error {
-	constructor(count: number) {
-		super(`${count} conversion${count === 1 ? "" : "s"} to send again`);
-		this.name = "ConversionsRetry";
-	}
-}
-
 /**
  * The batch's conversions destinations (`conversions/`), each destination's
  * events sent together by its platform's sender, each event's outcome
@@ -414,12 +408,18 @@ async function sendAllConversions(
 	return { finished, rejected, retry };
 }
 
-/** One project's messages: admitted, run, reported, then acknowledged. */
+/**
+ * One project's messages: admitted, run and reported. Answers those that go
+ * again by themselves, the rest of the batch done with: conversions an ad
+ * platform could not take yet (a refused credential, a limit, an outage),
+ * and rejected ones the dead letters could not keep. Throws where the batch
+ * as a whole is to be delivered again.
+ */
 async function consumeProject(
 	project: string,
 	messages: readonly QueuedMessage[],
 	deps: ConsumerDeps,
-): Promise<void> {
+): Promise<ReadonlySet<InvocationMessage>> {
 	const now = deps.now ?? Date.now;
 	const report: Report = { results: [], logs: [], metrics: [] };
 	const count = (functionId: string, kind: MetricRow["kind"], name: string, n = 1) =>
@@ -789,7 +789,7 @@ async function consumeProject(
 				);
 		} catch (error) {
 			console.error(
-				"rejected conversions not kept: the batch goes again",
+				"rejected conversions not kept: they go again",
 				error instanceof Error ? error.message : error,
 			);
 			sendAgain.push(...conversionRun.rejected);
@@ -815,14 +815,7 @@ async function consumeProject(
 		await mark(unmarked.filter(runsOnce));
 		if (report.results.length > 0 || report.logs.length > 0 || report.metrics.length > 0)
 			await object.report(report);
-		// Conversions a platform could not take yet (a refused credential, a limit, an outage):
-		// the batch goes again, what it sent marked first so it is not sent twice.
-		if (sendAgain.length > 0) {
-			await mark(unmarked);
-			throw new ConversionsRetry(sendAgain.length);
-		}
 	} catch (error) {
-		if (error instanceof ConversionsRetry) throw error;
 		// The queue delivers the batch again for this: what it sent is marked first, so that
 		// delivery, which asks, does not send it twice. Not a run whose captured events were
 		// not ingested, which is run again for them; and unmarked where the object cannot be
@@ -830,14 +823,25 @@ async function consumeProject(
 		await mark(ingested ? unmarked : unmarked.filter((item) => !capturing.has(item)));
 		throw error;
 	}
+	// Conversions a platform could not take yet go again, and they alone: the batch is reported,
+	// so what finished is acknowledged, and what matching counted (the outcome messages) and
+	// every other run's rows are never written a second time for one conversion's wait. What
+	// the batch sent is marked all the same, should the queue deliver any of it again.
+	const waiting = new Set(sendAgain.map((item) => item.message));
+	if (waiting.size > 0) await mark(unmarked);
 	for (const message of invocations) {
-		// One queued anew to wait for its diagnosis reads its event there again.
-		if (message.spilled && !deferred.has(message))
+		// One queued anew to wait for its diagnosis reads its event there again, as one sent again does.
+		if (message.spilled && !deferred.has(message) && !waiting.has(message))
 			await deps.spilled?.delete(message.spilled).catch(() => undefined);
 	}
+	return waiting;
 }
 
-/** A batch from the queue, by project; each project's acknowledged once reported, or retried. */
+/**
+ * A batch from the queue, by project: each project's acknowledged once
+ * reported, but for the messages that go again by themselves
+ * (`consumeProject`), or retried whole where it failed as a whole.
+ */
 export async function consume(
 	messages: readonly QueuedMessage[],
 	deps: ConsumerDeps,
@@ -855,8 +859,12 @@ export async function consume(
 	await Promise.all(
 		[...byProject].map(async ([project, batch]) => {
 			try {
-				await consumeProject(project, batch, deps);
-				for (const message of batch) message.ack();
+				const waiting = await consumeProject(project, batch, deps);
+				for (const message of batch) {
+					if (waiting.has(message.body as InvocationMessage))
+						message.retry({ delaySeconds: retryDelaySeconds(message.attempts) });
+					else message.ack();
+				}
 			} catch (error) {
 				console.error(
 					"destination invocations not run",

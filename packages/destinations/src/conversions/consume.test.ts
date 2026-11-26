@@ -2,7 +2,7 @@
  * Conversions destinations as the queue runs them: made from their
  * templates (credentials sealed, code fixed), their events of a batch sent
  * together by the consumer, rejected ones handed to the dead letters, ones
- * a platform could not take yet sent again with the batch and never twice;
+ * a platform could not take yet sent again by themselves and never twice;
  * and `test_conversion`, which says which kind of check it ran.
  */
 
@@ -219,7 +219,7 @@ describe("the queue's consumer", () => {
 		expect(totals).toMatchObject({ failed: 1 });
 	});
 
-	it("sends the batch again where the platform could not take it yet, never twice what it took", async () => {
+	it("sends again what the platform could not take yet, never twice what it took, the batch delivered again whole or not", async () => {
 		const { fn } = await meta();
 		let outage = true;
 		// Meta is down for batches of more than one: the near-limit event, sent alone, gets through.
@@ -233,8 +233,8 @@ describe("the queue's consumer", () => {
 		];
 		const first = queued(messages);
 		await consume(first.batch, deps);
-		expect(first.retried).toEqual([0, 1, 2]);
-		expect(first.acked).toEqual([]);
+		expect(first.retried).toEqual([1, 2]);
+		expect(first.acked).toEqual([0]);
 		outage = false;
 		endpoint.calls.length = 0;
 		const second = queued(messages, 2);
@@ -243,6 +243,64 @@ describe("the queue's consumer", () => {
 		expect(endpoint.calls.map((call) => eventsOf(call).map((one) => one.event_id))).toEqual([
 			["a", "b"],
 		]);
+	});
+
+	it("sends again only the conversions that wait: what finished is acknowledged, and what matching counted is recorded once", async () => {
+		const { fn } = await meta();
+		let outage = true;
+		// Meta is down for `slow-…` until the outage ends; the rest it takes.
+		const endpoint = fakeFetch((call) => {
+			const events = eventsOf(call);
+			if (outage && events.some((one) => String(one.event_id).startsWith("slow")))
+				return { status: 503, body: "" };
+			return { status: 200, body: { events_received: events.length } };
+		});
+		const { object, deps } = await setup(fn, endpoint.fetch);
+		// A week old, less ten minutes: sent alone, at once, and so through the outage.
+		const near = message(fn, globalsOf({ uuid: "near", at: NOW - 7 * 86_400_000 + 600_000 }));
+		const slow = message(fn, globalsOf({ uuid: "slow-1" }));
+		// What matching the events counted and logged, queued beside the invocations.
+		const outcome = {
+			kind: "outcome",
+			project: "p",
+			logs: [
+				{
+					functionId: fn.id,
+					instanceId: "matching",
+					timestamp: NOW,
+					level: "info",
+					message: "Matched 2 events.",
+				},
+			],
+			metrics: [{ functionId: fn.id, kind: "other", name: "matched", count: 2, timestamp: NOW }],
+		} as unknown as InvocationMessage;
+		const first = queued([outcome, near, slow]);
+		await consume(first.batch, deps);
+		expect(first.retried).toEqual([2]);
+		expect(first.acked).toEqual([0, 1]);
+
+		// The queue delivers what waits again, twice: still down, then taken.
+		const second = queued([slow], 2);
+		await consume(second.batch, deps);
+		expect(second.retried).toEqual([0]);
+		outage = false;
+		endpoint.calls.length = 0;
+		const third = queued([slow], 3);
+		await consume(third.batch, deps);
+		expect(third.acked).toEqual([0]);
+		expect(endpoint.calls.map((call) => eventsOf(call).map((one) => one.event_id))).toEqual([
+			["slow-1"],
+		]);
+
+		const logs = object.state.logs(fn.id, { limit: 50, after: 0 }).map((log) => log.message);
+		expect(logs.filter((line) => line === "Matched 2 events.")).toHaveLength(1);
+		expect(logs.filter((line) => line.includes("[Event:near] sent"))).toHaveLength(1);
+		expect(logs.filter((line) => line.includes("[Event:slow-1] sent"))).toHaveLength(1);
+		expect(logs.some((line) => line.startsWith("Sent before"))).toBe(false);
+		const totals = Object.fromEntries(
+			object.state.metrics(fn.id, { breakdownBy: "name" }).map((row) => [row.breakdown, row.count]),
+		);
+		expect(totals).toMatchObject({ matched: 2, succeeded: 2 });
 	});
 
 	it("keeps a rejected conversion dead once, however often its batch is delivered again, and sends it once replayed", async () => {
@@ -267,7 +325,8 @@ describe("the queue's consumer", () => {
 		];
 		const first = queued(messages);
 		await consume(first.batch, deps);
-		expect(first.retried).toEqual([0, 1]);
+		expect(first.retried).toEqual([1]);
+		expect(first.acked).toEqual([0]);
 		expect(kept.map((one) => one.globals?.event.uuid)).toEqual(["bad-1"]);
 		// Delivered again, the outage over: the slow one sent, the rejected one neither sent nor kept again.
 		outage = false;
