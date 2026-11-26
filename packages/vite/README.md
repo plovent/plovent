@@ -166,7 +166,7 @@ records each page view, cookieless, and the page loads none of
 `@plovent/browser`'s client:
 
 - **`capture: "beacon"`**: each page reports its own views to the site's
-  server with `@plovent/browser/beacon`, under a kilobyte gzipped (about
+  server with `@plovent/browser/beacon`, about 1.2 KB gzipped (about
   830 bytes with Brotli): its URL, referrer and title, nothing it would read
   of the device (no time zone, screen or viewport), and the
   project's token (`PLOVENT_PROJECT_TOKEN`, public as it is), as it loads,

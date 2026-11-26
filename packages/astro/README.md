@@ -50,7 +50,7 @@ deployment's origin to `connect-src`.
 ## Page views alone
 
 For a site that wants its web analytics and no more, `plovent({ capture:
-"beacon" })` gives each page a page-view beacon of under a kilobyte gzipped in
+"beacon" })` gives each page a page-view beacon of about 1.2 KB gzipped in
 place of the client, and the site's middleware records each view it reports,
 cookieless, prerendered pages among them: Astro serves those from the
 Worker's assets, without its middleware, but their beacons come to the

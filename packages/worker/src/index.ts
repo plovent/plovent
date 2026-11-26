@@ -118,7 +118,7 @@
  * - **Page views without the browser library** (`pageviews`). For a site
  *   that wants its web analytics and no more, each page's view is a
  *   cookieless `$pageview` recorded here and sent to the deployment the way
- *   first-party capture goes: as the page's own beacon of under a kilobyte
+ *   first-party capture goes: as the page's own beacon of about 1.2 KB
  *   reports it (`"beacon"`, `pageviewBeacon`), or with no script at all, as
  *   each page is served (`"requests"`, `wantsPageview`), with the page, its
  *   title, the referrer, campaign and browser. The beacon's own events
@@ -736,7 +736,7 @@ export interface WorkerOptions {
 	 *
 	 * - `"beacon"`: each view as its page reports it to the first-party path's
 	 *   `/v` (`pageviewBeacon`), from `@plovent/browser/beacon`'s script of
-	 *   under a kilobyte: every page, a single-page app's own navigations, a
+	 *   about 1.2 KB: every page, a single-page app's own navigations, a
 	 *   page restored from the back-forward cache and one prerendered then
 	 *   shown among them, whether or not this Worker served it.
 	 * - `"requests"`, or `true`: each page this serves (`wantsPageview`), with

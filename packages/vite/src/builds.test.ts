@@ -752,7 +752,7 @@ describe("a page that wants its page views alone", () => {
 	}
 
 	it(
-		"reports each view with the beacon alone, under a kilobyte, and none of the browser library",
+		"reports each view with the beacon alone, about 1.2 KB, and none of the browser library",
 		async () => {
 			const { code, gzipped } = await built("beacon");
 			expect(code).toContain("/_p/v");

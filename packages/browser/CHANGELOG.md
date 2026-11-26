@@ -54,7 +54,7 @@ The first release.
   as the web context names them, for a server that records page views itself. The browser,
   system and device are named from no more of the request's user agent than a page sends, its
   first 1,000 characters, so a header of any length costs the server nothing.
-- **A page-view beacon** (`./beacon`, `pageviewBeacon`), under a kilobyte: a page's views, and
+- **A page-view beacon** (`./beacon`, `pageviewBeacon`), about 1.2 KB gzipped: a page's views, and
   nothing else, reported to the site's own server, single-page navigations and the back-forward
   cache included; or, with the project's `token`, to the deployment, for a site with no server
   of its own. Each names its page, referrer and title, and nothing read of the device. The site's own events go the same way,

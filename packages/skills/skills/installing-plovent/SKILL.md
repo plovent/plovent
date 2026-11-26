@@ -22,7 +22,7 @@ from the site and its project, before choosing, and say which you chose:
 
 | The site needs | Set | The page loads |
 | --- | --- | --- |
-| Page views, visitors and where they came from, and a few events of the site's own at most (a signup, a download): a blog, docs, a marketing site | `capture: "beacon"` | A beacon of under a kilobyte gzipped, which reports each view and event to the site's own server, or, for a static site, to the deployment at the domain's `/_p` |
+| Page views, visitors and where they came from, and a few events of the site's own at most (a signup, a download): a blog, docs, a marketing site | `capture: "beacon"` | A beacon of about 1.2 KB gzipped, which reports each view and event to the site's own server, or, for a static site, to the deployment at the domain's `/_p` |
 | Anything more that happens in the page: identified visitors, errors, recordings, flags or experiments, autocapture, heatmaps, dead clicks, or funnels that follow a visitor over days | `capture` left as it is | The browser client, about 26 KB gzipped, and each feature's small entry, unless turned off (`capture.heatmaps: false`, …); replay's entry only where the project records sessions |
 | Page views from pages the server renders on each request, with no script at all | `capture: "server"` | Nothing. Not for TanStack Start, whose own navigations ask the server for no page, nor for Astro's prerendered pages, which Astro serves without its middleware: the build warns of both |
 

@@ -4,7 +4,7 @@
  * are uploaded for error tracking and the release goes with its exceptions,
  * and starts Plovent's browser client, `@plovent/browser`, in every page with
  * a page script (`injectScript`): or, with `capture: "beacon"`, only a
- * page-view beacon of under a kilobyte, whose views the site's server
+ * page-view beacon of about 1.2 KB, whose views the site's server
  * records, or, for a static site, the deployment, which serves its `/_p`.
  * Astro's server environments, the Worker's among them, get the release, and
  * Plovent's middleware (`@plovent/astro/middleware`): the visitor set on each
@@ -70,7 +70,7 @@ export default function plovent(options: PloventOptions = {}): AstroIntegration 
 				// Astro serves a prerendered page from the Worker's assets, without its middleware.
 				if (capture === "server" && config.output !== "server") {
 					logger.warn(
-						`capture: "server" counts the pages Astro renders on request, and this site's prerendered pages are served without its middleware, so they go uncounted. capture: "beacon" counts every page, with a script of under a kilobyte.`,
+						`capture: "server" counts the pages Astro renders on request, and this site's prerendered pages are served without its middleware, so they go uncounted. capture: "beacon" counts every page, with a script of about 1.2 KB.`,
 					);
 				}
 				updateConfig({

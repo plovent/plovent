@@ -4,7 +4,7 @@
  * or to the deployment, as its `/posthog/v`, which a site serves from its
  * own domain as `/_p/v` (the capture Worker "Serve capture from your domain"
  * on /start puts there, or a proxy); either records each as a cookieless
- * event. About a kilobyte, for a site that wants its web analytics and no
+ * event. About 1.2 KB gzipped, for a site that wants its web analytics and no
  * more: no client, no storage, and no cookie or id of its own but the count
  * cookie, where the deployment counts the visitor by it (below). The server
  * works out who the visitor is for the day as for the browser library's

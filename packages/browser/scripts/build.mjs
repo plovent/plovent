@@ -50,7 +50,7 @@
  *                                   for a server that records page views itself
  *                                   (`@plovent/worker`'s `pageviews`)
  *   beacon .mjs/.cjs                a page's views reported to that server, and
- *                                   nothing else, in under a kilobyte
+ *                                   nothing else, in about 1.2 KB
  *   on-demand .mjs/.cjs             `sessionReplay`, whose entry is a chunk loaded
  *                                   only where the project records sessions
  *   tools .mjs/.cjs                 the site's tools for AI agents (`list_pages`,

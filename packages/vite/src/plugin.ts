@@ -357,7 +357,7 @@ export interface PloventOptions {
 	 * library in the page:
 	 *
 	 * - `"beacon"`: each page reports its own views with
-	 *   `@plovent/browser/beacon`, under a kilobyte, a single-page app's own
+	 *   `@plovent/browser/beacon`, about 1.2 KB, a single-page app's own
 	 *   navigations and a static page among them, to `/_p/v` on the site's
 	 *   domain: recorded by the site's own server (`server` on, reaching the
 	 *   deployment: a `binding`, or the Worker's `PLOVENT_PROXY_SECRET`), or,
@@ -1065,7 +1065,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 				) {
 					warnOnce(
 						"pageviews-spa",
-						`Plovent: capture: "server" counts the pages the site's server serves, and TanStack Start serves a visit's first alone: its own navigations go uncounted. capture: "beacon" counts them, with a script of under a kilobyte.`,
+						`Plovent: capture: "server" counts the pages the site's server serves, and TanStack Start serves a visit's first alone: its own navigations go uncounted. capture: "beacon" counts them, with a script of about 1.2 KB.`,
 					);
 				}
 			}

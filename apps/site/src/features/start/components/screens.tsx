@@ -490,7 +490,7 @@ function ServeCapture({
 						<Stack gap="s">
 							<Text as="p" wrap="pretty">
 								{served.name}'s capture is served at {served.at}. For page views alone, give your
-								pages its beacon, under a kilobyte, with your project's token from{" "}
+								pages its beacon, about 1.2 KB, with your project's token from{" "}
 								{installPage ? (
 									<ExternalLink href={installPage}>its Install page</ExternalLink>
 								) : (
