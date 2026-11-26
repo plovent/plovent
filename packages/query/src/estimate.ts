@@ -40,7 +40,7 @@
  * here counts data and delete files only.
  *
  * `estimateScan` in `budget.ts` is the fallback, for when the manifests cannot
- * be read. It is far rougher: a per-column model from `query-lab`, which put
+ * be read. It is far rougher: a per-column model from a generated dataset, which put
  * `timestamp` at 4.8 MB per million events where a compacted table holds 44 KB.
  *
  * The file shapes are `@plovent/iceberg`'s `DataFile` and `TableFiles`,

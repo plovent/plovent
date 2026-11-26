@@ -2,7 +2,7 @@
  * What Plovent relies on R2 SQL doing, checked against R2 SQL itself.
  *
  * R2 SQL is in beta, and changes under us: its 10,000-row cap went away
- * unannounced (`research/r2-sql-limits-2026-09-26.md`), and between
+ * unannounced, and between
  * 2026-09-24 and 2026-09-26 it began accepting a bare `FROM … |>`. The unit
  * tests run against DuckDB and recorded answers, so they cannot notice. This
  * asks R2 SQL, one small query per behaviour, and names the code that relies

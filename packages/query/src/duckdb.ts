@@ -1,6 +1,6 @@
 /**
  * DuckDB, over Parquet on disk: R2 SQL's stand-in for tests and for
- * `query-lab`.
+ * measuring locally.
  *
  * It reads the same layout Pipelines writes — day-partitioned zstd Parquet,
  * `__ingest_ts` and all — so a query that answers here answers there, as far
@@ -68,8 +68,8 @@ export interface DuckDbOptions {
 	max_output_bytes?: number;
 	/**
 	 * Columns a table's files were written before, each with its type, read
-	 * as null: as Iceberg reads a widened table's older files. `query-lab`'s
-	 * dataset predates `sample_interval`.
+	 * as null: as Iceberg reads a widened table's older files. The local
+	 * dataset the tests read predates `sample_interval`.
 	 */
 	predates?: Record<string, Record<string, string>>;
 }

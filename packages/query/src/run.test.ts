@@ -1,7 +1,7 @@
 /**
  * Every question, run.
  *
- * DuckDB over `query-lab`'s dataset — 1M events in the Parquet layout
+ * DuckDB over a generated dataset — 1M events in the Parquet layout
  * Pipelines writes, with anonymous visitors who later identify, their
  * overrides, the persons table and the rollup — so these check what the
  * questions *answer* at scale, not only what they say. The definitions are
@@ -9,8 +9,9 @@
  * `trends.test.ts`, `funnels.test.ts` and `retention.test.ts`; R2 SQL's own
  * grammar in `sql.test.ts`.
  *
- * Skipped where the dataset or DuckDB is absent: `./query-lab/run.sh` makes
- * the first, and the second is a `brew install duckdb` away.
+ * Skipped where the dataset or DuckDB is absent: the first is read from
+ * `query-lab/data`, a local directory the repository does not hold, and the
+ * second is a `brew install duckdb` away.
  */
 
 import { execFileSync } from "node:child_process";
@@ -62,7 +63,7 @@ const WINDOW = { from: new Date("2026-06-01T00:00:00Z"), to: new Date("2026-08-3
  * checks the other source against it, which is the whole case for
  * pre-aggregating.
  */
-/** `query-lab`'s dataset is one project's: the self-deployed default. */
+/** The dataset is one project's: the self-deployed default. */
 const local: BuildOptions = {
 	project: "default",
 	catalog: LOCAL_CATALOG,
@@ -109,7 +110,7 @@ const funnel = async (query: FunnelQuery, given = local) =>
 const retention = async (query: RetentionQuery, given = local) =>
 	readRetention(query, await rowsOf(retentionQuery(query, given)));
 
-describe.skipIf(!ready)("against query-lab's dataset", () => {
+describe.skipIf(!ready)("against the local dataset", () => {
 	it("counts a funnel that narrows at every step", async () => {
 		const [line] = await funnel(funnelOf());
 		const [pageview, started, completed] = line?.persons ?? [];

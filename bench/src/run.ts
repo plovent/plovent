@@ -107,7 +107,7 @@ whose object is in Frankfurt pays that RTT on the acknowledgement path.
 This is the structural difference from PostHog, which acknowledges after its
 Kafka write and resolves identity afterwards in a consumer. We resolve first.
 The trade buys exactly-resolved identity at write time; it costs latency that
-is invisible in the per-event ratio. See \`research/performance.md\`.`);
+is invisible in the per-event ratio.`);
 
 /**
  * What the ratio costs. This uses only the simulated ratio and verified list

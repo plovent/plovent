@@ -6,8 +6,8 @@
  * the budget is the limit — and writes each row as R2 SQL answers it, one
  * JSON object a line (NDJSON), straight into R2. Nothing is parsed, and no
  * more than a part is held: R2 SQL's answer was 446 MB for every column of
- * two hours of test events, and a Worker has 128 MB
- * (`research/r2-sql-limits-2026-09-26.md`). `GET /v0/exports/{id}` hands the
+ * two hours of test events, and a Worker has 128 MB.
+ * `GET /v0/exports/{id}` hands the
  * file back, whole or by `Range`.
  *
  * An export is personal data, as its rows are, and erasure does not reach

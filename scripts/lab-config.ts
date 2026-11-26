@@ -1,5 +1,5 @@
 /**
- * Writes the ingest lab's Worker config (research/ingest-lab.md):
+ * Writes the ingest lab's Worker config:
  * apps/edge-self/wrangler.lab.jsonc, from the test deployment's
  * wrangler.jsonc and what the lab's install made, read live from the
  * account, so the lab's own code deploys over its install with every
@@ -97,7 +97,7 @@ Object.assign(vars, {
 	// The load generator is one client at many times a real one's rate.
 	INGEST_RATE_LIMIT: false,
 	INGEST_CLIENT_RATE_LIMIT: false,
-	// Nor a day's quota: its million a day stopped the first suite at 18:40 (research/ingest-lab.md).
+	// Nor a day's quota: its million a day stopped the first suite at 18:40.
 	DAILY_EVENT_QUOTA: false,
 	...(values["k2-endpoint"] ? { LAB_K2_ENDPOINT: values["k2-endpoint"] } : {}),
 	...(values["k2-subscription"] ? { LAB_K2_SUBSCRIPTION: values["k2-subscription"] } : {}),
@@ -173,6 +173,6 @@ if (values["k2-stream"]) config.k2 = [{ binding: "LAB_K2", stream: values["k2-st
 
 writeFileSync(
 	"apps/edge-self/wrangler.lab.jsonc",
-	`// Written by scripts/lab-config.ts for ${NAME}: the ingest lab (research/ingest-lab.md).\n// Never deploy it over a real deployment.\n${JSON.stringify(config, null, 2)}\n`,
+	`// Written by scripts/lab-config.ts for ${NAME}: the ingest lab.\n// Never deploy it over a real deployment.\n${JSON.stringify(config, null, 2)}\n`,
 );
 console.log(`wrote apps/edge-self/wrangler.lab.jsonc for ${NAME}`);

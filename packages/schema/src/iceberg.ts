@@ -227,12 +227,12 @@ export const ROLLUP_TABLE = "person_event_daily" as const;
  *
  * ## Why it exists, when raw events were affordable
  *
- * `query-lab` settled that serving dashboards from raw events is *cheap*
- * enough. It did not settle that it is *fast* enough, and the two are not the
+ * Measuring the queries over local Parquet settled that serving dashboards
+ * from raw events is *cheap* enough. It did not settle that it is *fast* enough, and the two are not the
  * same question: at 100M events a month a 90-day funnel models out to several
  * seconds, which is a bill worth paying and a dashboard nobody waits for.
  *
- * Measured, in `query-lab/ROLLUP.md`: a trend reads **25x** less from this
+ * Measured (DESIGN.md §5, third result): a trend reads **25x** less from this
  * table, a funnel or retention grid **1.3x** less on the lab's dataset and
  * about **2.2x** at a realistic session density. The trend is the win; the
  * other two are an improvement rather than a transformation, and the honest
@@ -290,10 +290,9 @@ export const ROLLUP_TABLE = "person_event_daily" as const;
  * by a scheduled job reading the events table back through R2 SQL, which works
  * and was capped: R2 SQL returned at most 10,000 rows with no `OFFSET`, so a
  * slice dense enough to exceed that had to be split, and past sixteen splits
- * the engine starts refusing. (The cap was gone by 2026-09-26;
- * `research/r2-sql-limits-2026-09-26.md`.) Ingest at 3,175 events/s produced slices the job
+ * the engine starts refusing. (The cap was gone by 2026-09-26.) Ingest at 3,175 events/s produced slices the job
  * could not read. The Worker, which already holds the batch and has to group
- * it anyway, has no such ceiling. See `research/deployment-2026-09-21.md`.
+ * it anyway, has no such ceiling.
  *
  * The scheduled job remains, for backfilling events ingested before a rollup
  * existed. It is not on the hot path any more.

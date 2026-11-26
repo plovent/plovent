@@ -41,7 +41,7 @@ import type { PersonOutcome, PersonRef, PersonResolver, PersonWork } from "./por
  * How long a round waits, from its first message's asking, for the rest of
  * the batch: past it, what has been asked is written. A message's ingest
  * reaches its persons after its deduplication and error tracking, tens to
- * hundreds of milliseconds in the lab (research/ingest-lab.md); one slower
+ * hundreds of milliseconds in the lab; one slower
  * than this costs a second write, not a stall.
  */
 export const PERSON_WAIT_MS = 500;

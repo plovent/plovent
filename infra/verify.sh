@@ -38,7 +38,7 @@ else
   else
     echo "    COMPACTION IS NOT ENABLED."
     echo "    An uncompacted table costs roughly 400x more in R2 Class B"
-    echo "    operations for identical data — see query-lab/R2-LAYER.md."
+    echo "    operations for identical data — see DESIGN.md §4."
     echo "    Response: $MAINTENANCE"
     fail=1
   fi

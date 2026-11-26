@@ -6,7 +6,7 @@
  * of the same partition, written before it, whose column holds one of them is
  * deleted. Writing one needs no scan, only the partitions the rows are in, so
  * a Worker can do it the moment a person is erased; R2 SQL and Spark were
- * both measured honouring it (research/data-residency.md §6b).
+ * both measured honouring it.
  *
  * It hides; it does not erase. The rows stay in their data files until a
  * rewrite applies the delete — the daily job's `rewrite_data_files` — and the

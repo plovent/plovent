@@ -1,5 +1,5 @@
 /**
- * The ingest lab's comparison report (research/ingest-lab.md): a run's
+ * The ingest lab's comparison report: a run's
  * summary from the load generator, what the lab's table holds of it, and
  * what it cost, as `report.html` and `report.json` beside the summary.
  *

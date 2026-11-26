@@ -115,7 +115,7 @@ def compact_day(spark, table: str, day: dt.date) -> dict:
             GROUP BY {GROUP}"""
     ).select(*COLUMNS)
     # Files split by arrival hour, each sorted by arrival then person — the
-    # order query-lab measured every column of the rollup compressing smallest.
+    # order every column of the rollup was measured compressing smallest in.
     # Split, because a window reads the arrivals an hour either side of it:
     # written as one file, a day is opened whole for that one hour, and a
     # one-day window reads nearly two days — measured on the test deployment,

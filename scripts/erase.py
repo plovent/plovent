@@ -51,7 +51,7 @@ ids reach Spark as a view, not as text in the SQL: measured on a local Spark,
 
 ## Three operations, not one
 
-Measured on a real deployment (research/data-residency.md §6b):
+Measured on a real deployment:
 
 1. **Hide.** A delete file hides the rows from R2 SQL and Spark at once. The
    Worker's erase route writes one itself — an equality delete per partition

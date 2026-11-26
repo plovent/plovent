@@ -50,8 +50,6 @@ long, and the window it asks for is rounded down to the same boundary. That
 adds no staleness beyond the roll — data younger than a roll is not in the
 table to be read — but it means **a number can be up to about five minutes
 behind**, and that is the figure to quote rather than the roll interval alone.
-[research/performance.md](research/performance.md) has the measurement and the
-comparison.
 
 ## Recorded SDKs
 

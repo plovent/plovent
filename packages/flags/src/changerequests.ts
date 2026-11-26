@@ -1,7 +1,6 @@
 /**
  * Change requests: what an agent asked of a person, where the agent policy
- * would not let it make the change itself (API.md §5.45; research/agent-writes-design-2026-10-08.md
- * §8). Approvals are an escalation path, not a gate: a change within an
+ * would not let it make the change itself (API.md §5.45). Approvals are an escalation path, not a gate: a change within an
  * agent's limits never waits for one.
  *
  * A request keeps the call the agent made, as it made it, and the version
@@ -123,8 +122,7 @@ export interface EvidencePreview {
 }
 
 /**
- * What a request carries for whoever decides it (API.md §5.45, the internal
- * plan's B6): why the requester wants it, what it would change, the
+ * What a request carries for whoever decides it (API.md §5.45): why the requester wants it, what it would change, the
  * checks run on it, screenshots, what the requester cites, who asked with
  * which credential, and preview links. Each part that is not had is empty.
  */

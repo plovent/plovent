@@ -1,5 +1,5 @@
 /**
- * The ingest lab's arm h (research/ingest-lab.md, lab.ts), answered once
+ * The ingest lab's arm h (lab.ts), answered once
  * taken: capture answers at once and ingests in `waitUntil`, the pool
  * deduplicator before the sink as inline. What fails there, or the sink
  * leaves unsent, goes to the ingest queue (ingest-queue.ts), whose consumer

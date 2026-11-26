@@ -48,7 +48,7 @@ export const DEFAULT_CATALOG: Catalog = {
 	heatmaps: `${EVENTS_NAMESPACE}.${HEATMAPS_TABLE}`,
 };
 
-/** What DuckDB is given locally: the views `query-lab/run.sh` creates. */
+/** What DuckDB is given locally: a view of each table's Parquet files, by its name. */
 export const LOCAL_CATALOG: Catalog = {
 	events: "events",
 	person_overrides: "person_overrides",

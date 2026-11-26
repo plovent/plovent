@@ -1,5 +1,5 @@
 /**
- * Approvals (API.md §5.45; research/agent-writes-design-2026-10-08.md §8):
+ * Approvals (API.md §5.45):
  * an escalation path, not a gate. A change within an agent's limits never
  * waits for anyone. What the agent policy refuses an agent becomes, where
  * the project has approvals on, a change request a person approves instead:
@@ -139,7 +139,7 @@ export interface Escalation {
 	hosts?: (() => Promise<Set<string>>) | undefined;
 	/**
 	 * A change that waits for a person whoever asks: a person's own draft (a
-	 * slot's props edited by hand, the internal plan's B7) is a request
+	 * slot's props edited by hand, API.md §5.67) is a request
 	 * though they have full access. Unset, only a limited credential's
 	 * refusal is asked of a person.
 	 */

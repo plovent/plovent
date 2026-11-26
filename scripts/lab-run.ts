@@ -1,5 +1,5 @@
 /**
- * Drives the ingest lab's load generator (packages/lab, research/ingest-lab.md):
+ * Drives the ingest lab's load generator (packages/lab):
  * starts a run, follows it, and downloads its summary to
  * `research/lab-runs/<run>/summary.json`.
  *

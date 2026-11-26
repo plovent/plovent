@@ -24,8 +24,7 @@ export const DEFAULT_BACKUP_RETENTION_DAYS = 21;
  * the daily job's rewrite, a day after the erasure at most; the files from
  * before leave R2 at snapshot expiration, 7 days on; and their last copies
  * expire this many days after that, with up to a day of the lifecycle's own
- * lag: 30 days in all, within the month Article 12(3) allows
- * (research/dpa-erasure.md §1).
+ * lag: 30 days in all, within the month Article 12(3) allows.
  */
 export const MAX_BACKUP_RETENTION_DAYS = 21;
 
@@ -36,8 +35,8 @@ export const MAX_BACKUP_RETENTION_DAYS = 21;
  * six, and a day between runs): 14 days at least of the default 21, and 21
  * at most. That is what lets a state from two weeks back be restored whole,
  * where copying a file only as its copy neared expiry kept some of a state's
- * files for a day or two. Each live file costs a write every six days
- * (research/follow-ups.md). A copy that has expired, or is missing, is made
+ * files for a day or two. Each live file costs a write every six days.
+ * A copy that has expired, or is missing, is made
  * again at once.
  */
 export const BACKUP_REFRESH_DAYS = 6;

@@ -159,8 +159,7 @@ page) does, and the dashboard and the MCP tool will when they come.
 
 **The legacy v2 projection**, for `v=2` only, is kept because every PostHog
 SDK still asks for it: even `@posthog/core` 1.55.2 builds `/flags/?v=2` and
-reads `variant ?? enabled`. It goes as soon as they ask for v3
-(`research/follow-ups.md`). Its record is `key`, `enabled`, `variant`,
+reads `variant ?? enabled`. It goes as soon as they ask for v3. Its record is `key`, `enabled`, `variant`,
 `reason{code, condition_index, description}` and `metadata{id, version,
 description, payload, has_experiment}`, with `failed` added only when true.
 A Rules v2 flag projects into it as PostHog's service projects one
@@ -265,7 +264,7 @@ subdivision, latitude or longitude.
 **Request properties, `$request.*` [built 2026-11-14].** Plovent's: a rule
 may read the request its flags are asked for, as well as the person, for a
 page that answers its visitor by where they came from, where they are or
-what they use (the internal plan's routers, A2). A rule names one as a
+what they use (routers, API.md §5.62). A rule names one as a
 person property, `$request.<name>`. Each is the request's alone, worked out
 for it and never kept, on the person or anywhere: a rule reads it from the
 request's own map, never from the stored person, so it never waits on a

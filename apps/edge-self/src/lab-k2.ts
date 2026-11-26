@@ -1,5 +1,5 @@
 /**
- * The ingest lab's arm e (research/ingest-lab.md): K2 in front. Capture
+ * The ingest lab's arm e: K2 in front. Capture
  * produces the request's batch to a K2 stream and answers once K2 has it;
  * consumers pull it back and run the real ingest, as PostHog's ingestion
  * reads capture's Kafka topic.

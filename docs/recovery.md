@@ -6,7 +6,7 @@ Iceberg tables, and what R2 and Pipelines keep, the daily backup among it.
 Each is run by hand, by whoever runs the deployment, signed in as wrangler
 is. Written 2026-10-16 from Cloudflare's documentation as it stood then;
 nothing here has been rehearsed on the test deployment yet, but the restore
-from the backup on local tables (`research/follow-ups.md`).
+from the backup on local tables.
 
 Read §1 before any restore.
 
@@ -65,8 +65,7 @@ rows, files and recordings come back.
 - **Tell the controller** where a restore went back past an erasure: the
   DPA's timeline assumes none.
 - **Never restore the cookieless salts** (the `COOKIELESS` object `salts`): a
-  salt brought back ties stored hashes to addresses again
-  (`research/dpa-erasure.md` §5).
+  salt brought back ties stored hashes to addresses again.
 - **Never restore the token object** (`TOKENS`, `tokens`): it brings back
   every token revoked since. Issue new ones instead (API.md §8).
 - **Nor the erasure queue** (`ERASURE_QUEUE`, `queue`): it loses the
@@ -128,7 +127,7 @@ the record, and never touch erasures.
 | `GROUP` | `gp:1024:<slot>:<project>`, 1,024 pools a project | Each pool's groups' properties, which the tables already hold: restoring one puts every group in it back |
 | `TOKENS`, `COOKIELESS`, `ERASURE_QUEUE` | `tokens`, `salts`, `queue` | Never: §1 |
 
-**No object takes a restore yet** (`research/follow-ups.md`). One takes a
+**No object takes a restore yet.** One takes a
 method, deployed for the restore and removed after:
 
 ```ts
@@ -231,7 +230,7 @@ recordings' blocks (`recordings/`, which lifecycle rules expire), source maps
 the last two, where the deployment keeps one.
 
 A copy kept elsewhere, with rclone or `aws s3 sync` and an R2 token, is the
-controller's own, and outside every erasure (`research/dpa-erasure.md` §3).
+controller's own, and outside every erasure.
 A bucket lock would keep objects from being deleted at all, which is what an
 erasure and a recording's expiry do: never lock `recordings/`.
 
@@ -248,7 +247,7 @@ exports stage. A copy is made where the backup's is missing or six days
 old; nothing deletes from the backup but its lifecycle rule,
 which deletes each copy `BACKUP_RETENTION_DAYS` after it was written: 21
 unless set, and at most 21, which keeps an erased person out of it within
-the month (`research/dpa-erasure.md` §1). A run goes a page an alarm of the
+the month. A run goes a page an alarm of the
 daily job's object, and ends in its heartbeat, `backup` in `GET /v0/health`,
 with what it copied; two days without one that went well is an error the
 hourly check logs, and Workers Issues emails (API.md §4.8).

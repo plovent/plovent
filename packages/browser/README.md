@@ -837,7 +837,7 @@ does, not legal advice.
   localStorage is moved into it. `consentPersistence: "storage"` keeps it in
   localStorage instead. Safari caps it at seven days, as it caps every
   cookie a script writes, and it is written only as the visitor answers: a
-  visitor there is asked again a week on (research/follow-ups.md).
+  visitor there is asked again a week on.
 
 `getConsent()` says where things stand: the visitor's `choice` (`granted`,
 `denied` or `pending`), the browser `signal` a no is, whether consent is

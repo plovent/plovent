@@ -1,5 +1,5 @@
 /**
- * The ingest lab's arms f and g (research/ingest-lab.md): a pool of objects
+ * The ingest lab's arms f and g: a pool of objects
  * as ingest's buffer, as a Kafka partition is PostHog's. A visitor's batches
  * go to one object, by project and visitor hash, as the deduplicator's pool
  * names them; the object drops what it took in the last `MEMORY_MS`, writes

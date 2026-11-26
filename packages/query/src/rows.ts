@@ -3,8 +3,8 @@
  *
  * An answer is one JSON document — `{"result": {"request_id", "schema",
  * "rows": [...], "metrics": {...}}, "success", "errors", "messages"}`, rows
- * before metrics, measured 2026-09-26 — and R2 SQL no longer caps its rows
- * (`research/r2-sql-limits-2026-09-26.md`): every column of two hours of test
+ * before metrics, measured 2026-09-26 — and R2 SQL no longer caps its rows:
+ * every column of two hours of test
  * events was 446 MB. A Worker has 128 MB. So a list reads rows as they come,
  * passes each on, and holds none of them longer than that.
  *

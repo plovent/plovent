@@ -2575,7 +2575,7 @@ interface Env {
 	 * activity record's archive is copied there under its own key, a copy made
 	 * again once it is six days old (`backup.ts`). Its lifecycle rule
 	 * deletes each `BACKUP_RETENTION_DAYS` after it was written, which keeps an
-	 * erased person's rows out of it within the month (research/dpa-erasure.md).
+	 * erased person's rows out of it within the month.
 	 * Made with its rule by `pnpm provision --backup`. Without it, no backup.
 	 */
 	BACKUP?: R2Bucket;
@@ -3225,7 +3225,7 @@ const worker = {
 			...(hide ? { hide } : {}),
 			...(replay ? { recordings: replay.erase } : {}),
 			// The project's error tracking forgets them too: the links between their ids and
-			// sessions and the Worker's errors at Cloudflare (research/dpa-erasure.md).
+			// sessions and the Worker's errors at Cloudflare.
 			...(ISSUES
 				? {
 						issues: async (projectId: string, distinctIds: string[]) => ({

@@ -6,8 +6,8 @@
  * 1 exceeds the maximum byte length of 2000 (got 3478 bytes)`. Measured
  * 2026-10-15 and 2026-10-16 for `json_as_text`, `json_get_str`,
  * `json_get_json`, `json_get`, `json_contains` and `json_length`: 2,000 bytes
- * answer, 2,001 do not, a literal as much as a column. It is undocumented
- * (`research/r2-sql-limits-2026-09-26.md`). Every `$exception` is over
+ * answer, 2,001 do not, a literal as much as a column. It is undocumented.
+ * Every `$exception` is over
  * it, and posthog-js's events often are. DataFusion and DuckDB have no such
  * cap, so the tests enforce it themselves (`scripts/datafusion_sql.py`,
  * `JSON_CAP_MACROS`).

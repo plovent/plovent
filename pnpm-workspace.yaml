@@ -113,7 +113,7 @@ engineStrict: true
 
 # A release is installed only once it is a week old: of ten well-known supply
 # chain attacks, eight were caught within a week, most within hours, and a
-# fixed library bug is rarely exploited that fast (research/dependency-cooldowns-2026-09-26.md).
+# fixed library bug is rarely exploited that fast.
 # A version that fixes an advisory against what we run may be excepted, by
 # `pnpm update:latest`, naming the advisory. A requested first-party release
 # (FIRST-PARTY) or one a person asked for once (REQUESTED <date>) is also

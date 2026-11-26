@@ -261,7 +261,7 @@ const RETENTION_DAYS: Record<RecordingRetention, number> = {
 /**
  * Days from an erasure to its person's rows leaving the tables' bucket: the
  * daily job's day, and the week of the tables' history the files from before
- * its rewrite are kept (research/dpa-erasure.md §1).
+ * its rewrite are kept.
  */
 const ERASED_FROM_STORAGE_DAYS = 8;
 

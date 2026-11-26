@@ -6,7 +6,7 @@
  *
  * The values were cross-checked against the same fold expressed in DuckDB —
  * `xor(('0x'||substr(hex,1,16))::UBIGINT, ('0x'||substr(hex,17,16))::UBIGINT)`
- * — so `query-lab` and the Worker agree on what a person is.
+ * — so SQL written for DuckDB and the Worker agree on what a person is.
  */
 
 import { describe, expect, it } from "vitest";

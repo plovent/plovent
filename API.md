@@ -441,8 +441,8 @@ account, kept as its scopes like any other.
 | `viewer` | `query:read`, and the reads of what people build: insights, dashboards, alerts, subscriptions, annotations, notebooks, flags, experiments, early access features, actions, group types, skills and prompts | Looking at dashboards and asking counting questions. No rows of people's data |
 | `analyst` | Every read scope | Reading everything: events, people, recordings and SQL among it |
 | `agent` | The viewer's reads, `heatmap:read`, `error_tracking:read`, `session_recording:read`, `project:read` and `activity_log:read`; and `feature_flag:write`, `experiment:write`, `annotation:write`, `event_definition:write`, `property_definition:write` and `llm_skill:write`; `hog_function:read` and `hog_function:write`; `insight:write` and `alert:write`; and `form:read` and `form:write`, the site's forms without what people wrote in them (§5.65) | An agent: investigating, changing flags, experiments and annotations within the project's limits (§5.45), leaving context for the next one: what events and properties mean (§4.6), and a project skill, which waits for a person's approval (§5.44); proposing destinations, each that would send anew waiting for a person's approval (§5.25); and setting up its own alerts, made at once, where they send waiting the same (§5.29). Limited. A token is on it unless it says. Rows of people's data (events, persons, heatmaps' points, SQL) only where its maker adds the scopes. `heatmap:read` since 2026-10-15: heatmaps and scroll depth are aggregates, and the points behind them need `event:read` too. `session_recording:read` since 2026-10-16: an agent diagnosing a visit watches it as a person would, through its timeline (§5.8), which never says a text the recording masked nor an input's value; a token issued before keeps its scopes. The definition and skill writes since 2026-10-21, for the install skill's last step, and destinations the same day, which an editor may not approve: `hog_function:write` is beyond the editor; not `project:write`, which reaches consent and the privacy notice, so test-account filters stay a person's write |
-| `approver` | The viewer's reads, `activity_log:read`, `project:read`, `cohort:read`, `survey:read`, `hog_function:read` and `error_tracking:read`; and `change_request:write` | Signing off on agents' changes (since 2026-11-14, the internal plan's B6): reading each change request, its evidence, the flag or experiment it changes, its results and the record, making a preview link of its variant (`POST /v0/flags/{key}/preview` is a read), commenting, and approving or denying it. Writes nothing itself: an approval makes the request's call as theirs (§5.45). Limited. A person is given it as an account's role (`/setup`, Access's groups), signing in by the emailed link like anyone; a token is issued on it for a reviewer's own tooling. Never with `agent` |
-| `marketer` | The viewer's reads, and `slot_draft:write` | Changing a slot's copy, images and choices on the site's own pages in the props editor, with no access to its repository (since 2026-11-18, the internal plan's B7, §5.67): each change a draft a person approves before any visitor sees it, and what props cannot say asked of the developer's agent. Limited. A person is given it as an account's role (`/setup`, Access's groups), signing in by the emailed link; a token issued on it opens no session and saves no draft (`person_only`). Never with `agent` |
+| `approver` | The viewer's reads, `activity_log:read`, `project:read`, `cohort:read`, `survey:read`, `hog_function:read` and `error_tracking:read`; and `change_request:write` | Signing off on agents' changes (since 2026-11-14): reading each change request, its evidence, the flag or experiment it changes, its results and the record, making a preview link of its variant (`POST /v0/flags/{key}/preview` is a read), commenting, and approving or denying it. Writes nothing itself: an approval makes the request's call as theirs (§5.45). Limited. A person is given it as an account's role (`/setup`, Access's groups), signing in by the emailed link like anyone; a token is issued on it for a reviewer's own tooling. Never with `agent` |
+| `marketer` | The viewer's reads, and `slot_draft:write` | Changing a slot's copy, images and choices on the site's own pages in the props editor, with no access to its repository (since 2026-11-18, §5.67): each change a draft a person approves before any visitor sees it, and what props cannot say asked of the developer's agent. Limited. A person is given it as an account's role (`/setup`, Access's groups), signing in by the emailed link; a token issued on it opens no session and saves no draft (`person_only`). Never with `agent` |
 | `editor` | Every read scope, and the writes of what people build: flags, cohorts, actions, groups, surveys, early access features, experiments, error tracking, insights, dashboards, alerts, subscriptions, annotations, notebooks, recording playlists, endpoints, views, skills, prompts, AI evaluations and scorers, and event and property definitions | An analyst who builds. Not erasure, deleting recordings, the project's settings, tokens, destinations, batch exports, integrations, imports or LLM provider keys |
 | `admin` | `*` | Everything |
 | `build` | `error_tracking:write`, `release:write` and `experiment:read` | A site's build, `PLOVENT_API_TOKEN` (since 2026-11-14): its source maps, its slot catalogue and code references, and the live slot variants its prerendered pages render. Limited, holding `release:write` by name. Never an agent's: what it uploads is what agents' slot variants are checked and flags graduated against |
@@ -768,8 +768,7 @@ contract:
   timestamp, uuid and arrival time for events, and its ordering time and id
   for persons. Basin SQL orders by any column, so a page is
   `ORDER BY timestamp DESC, event_id DESC, ingested_at DESC` from the cursor
-  on; it returned exactly the next rows **[M]**
-  (`research/r2-sql-limits-2026-09-26.md`).
+  on; it returned exactly the next rows **[M]**.
 - A page is streamed: rows go out as Basin SQL's answer arrives, so a page's
   size is not the Worker's memory. Every column of two hours of test events
   was 446 MB, and a Worker has 128 MB. So `meta` comes after the rows, and a
@@ -1048,7 +1047,7 @@ included and a 10 MB minimum per query (`packages/query/src/budget.ts`). So:
 | Filters in a question | 50 in a list, nested at most 3 deep | **[built]** |
 | Breakdown values | 25 by default, up to 1,000 | **[built]** |
 | A funnel correlation's | `events` 20, `properties` 50, `exclude` 1,000; its funnel's steps 2 to 20, as a funnel's; 21 rows answered at most | PostHog's ten each way, and the totals' row (§5.33) **[built]** |
-| Cells in a question's answer | 100,000: periods × series × breakdown values | Basin SQL answered at most 10,000 rows; it no longer does, measured 2026-09-26, and a Worker has 128 MB. So the limit is the answer's size, known before the query runs, and a question over it is refused before it is asked (`research/r2-sql-limits-2026-09-26.md`) **[built]** |
+| Cells in a question's answer | 100,000: periods × series × breakdown values | Basin SQL answered at most 10,000 rows; it no longer does, measured 2026-09-26, and a Worker has 128 MB. So the limit is the answer's size, known before the query runs, and a question over it is refused before it is asked **[built]** |
 | Rows in a page | 50,000, 100 by default | PostHog's. A page is streamed, not held (§3.7) **[built]** |
 | Discovery's page | 1,000 | **[built]** |
 | SQL's query | 20,000 characters | **[built]** |
@@ -1815,7 +1814,7 @@ elsewhere within the minute. Each owner's properties are kept apart.
   and `metrics`; PostHog's activity log's paths (the record of changes,
   §5.45, holds each write); PostHog's core events;
 - event schemas, property groups, their enforcement at ingest, and typed
-  code (`research/follow-ups.md`);
+  code;
 - an MCP tool that forgets a definition: `describe_event` and
   `describe_property` write them (§9), PostHog's `event-definition-create`,
   `-update` and `property-definition-update` in two; `DELETE` is the API's.
@@ -5051,8 +5050,7 @@ it as a saved experiment's results do: `cookieless.mode`, `units` (what the
 timeseries counts, `stable` or `stable_and_visit_days`), `exposed` (each
 segment's) and `segments` (each segment's exposed, by variant).
 
-**A variant as its visitors saw it**, Plovent's (the internal plan's
-C3), two more kinds of the same scope as `experiment_exposures`, and a
+**A variant as its visitors saw it**, Plovent's, two more kinds of the same scope as `experiment_exposures`, and a
 `variant` by its key; each reads who is in the variant as the results do
 (bots, cookieless visitors the experiment holds in its control, a global
 holdout's people, a call that split no one and anyone in two variants are
@@ -5959,7 +5957,7 @@ again at each `reset()` and when a signed-in visitor is identified as
 someone else), `session.id` and `plovent.window_id`, version 4 or 7 UUIDs,
 and none that is not one. Never the distinct id, which may be
 an email or the site's own user id: Cloudflare keeps what it is given until
-it expires and deletes no single record sooner (research/dpa-erasure.md).
+it expires and deletes no single record sooner.
 Nothing is set for a visitor who opted out where the server can tell:
 `@plovent/browser` drops its identity cookie and tracing headers as they
 do, and posthog-js says so only where it keeps consent in a cookie
@@ -5978,7 +5976,7 @@ so the loop sees the server's errors beside the client's. Cloudflare
 documents neither the deliveries nor the occurrences yet: Plovent reads them
 as they were captured live on 2026-10-09 (`@plovent/error-tracking`'s
 `fixtures/cloudflare-issues.json`), to be checked against Cloudflare's docs
-once it publishes them (`research/follow-ups.md`).
+once it publishes them.
 - `PUT /v0/error_tracking/cloudflare` (`project:write`) connects the
   project: `account_id`, 32 hex characters; `api_token`, an API token of
   that account with Workers Observability Read; and `webhook_secret`,
@@ -6602,7 +6600,7 @@ and email, their code as PostHog ships it. `/{id}` reads one.
 - A webhook's URL is its credential, kept a plain input as PostHog keeps
   it; a receipt or an alert's destinations show only its host.
 - Slack's template posts through PostHog's own Slack app with OAuth, which
-  Plovent does not have: not shipped (`research/follow-ups.md`).
+  Plovent does not have: not shipped.
 
 **Email** (`template-email`, PostHog's code, `sendEmail(inputs.email)`, and
 its one `native_email` input, at `0899a94`), sent through **Cloudflare's
@@ -6720,7 +6718,7 @@ shape, and the diagnosis is written from it.
   `delivery_id`: Cursor answers a repeat `409 agent_id_conflict`, read as
   the agent launched before, so it is retried as the webhook is.
 - Not built: a preset for Cursor's automations' webhook triggers, which
-  Cursor does not document (`research/follow-ups.md`).
+  Cursor does not document.
 
 **Experiment exposures' templates**, Plovent's own (§5.60): each
 experiment exposure in the shape the tool's experiment analysis reads,
@@ -8524,8 +8522,7 @@ not apply it. Needs `person:read`, or `group:read` for groups.
   `correlation_config` (event names, event property names, person property
   names), and without a person list from 18 geoip keys
   (`funnelPropertyCorrelationLogic.ts`); no query reads it. Here they are
-  the request's: `/v0/project/settings` takes it with the UI
-  (`research/follow-ups.md`).
+  the request's: `/v0/project/settings` takes it with the UI.
 - **An `$autocapture` row's elements**, parsed from the chain as PostHog's
   `chain_to_elements` parses them: with the UI. The chain is answered raw.
 - PostHog's UI's phi coefficient and its skew warning, from the funnel's
@@ -8764,8 +8761,7 @@ changes. `ai_traces` reads twice, and `ai_sessions` twice for its tools;
 both reads are priced together before either runs, the second over the
 whole window it could read. The tools' read joins a CTE to itself, which
 Basin SQL evaluates at each reference, so it is priced twice. None of this
-has run on Basin yet: `research/follow-ups.md` says what to measure, and
-when to move to PostHog's split.
+has run on Basin yet.
 
 **Checked:**
 - `packages/query/src/aitree.test.ts`, the redesign's own cases, from
@@ -9493,8 +9489,7 @@ Where this deliberately differs from PostHog's:
   keys as their own kind, restore, AI suggestions, signals, analytics
   events, the activity log, and access control by endpoint.
 - **Not measured live yet:** a run of spliced literals, and an endpoint's
-  kept answer, against Basin SQL, which need a redeploy
-  (`research/follow-ups.md`).
+  kept answer, against Basin SQL, which need a redeploy.
 
 ### 5.37 Data modeling **[built]**
 
@@ -9894,8 +9889,7 @@ Where this deliberately differs from PostHog's:
 - **Incremental runs**: no feature flag. An update that cannot be applied
   rebuilds in the same run, where PostHog's activity fails and its retry
   rebuilds; a slice is written whole or not at all, and holds its key unique
-  within itself, where PostHog's check spans a run's batches
-  (`research/follow-ups.md`); rows of one key that are alike collapse; the
+  within itself, where PostHog's check spans a run's batches; rows of one key that are alike collapse; the
   watermark moves with each slice; a full refresh of a key of event time is
   cut into key ranges; the fingerprint holds the window and its zone; a window
   must not move; compaction writes a new generation, where PostHog's Delta
@@ -9914,8 +9908,7 @@ Where this deliberately differs from PostHog's:
   quality gates and failure notices.
 - **Not measured live yet:** a view over events materialized, read back and
   rebuilt on Basin SQL; a `WITH` inside a CTE's body there, which DataFusion
-  runs; a 2 GiB slice's CPU; the schema Basin SQL answers for no rows
-  (`research/follow-ups.md`).
+  runs; a 2 GiB slice's CPU; the schema Basin SQL answers for no rows.
 
 ### 5.39 Saved experiments **[built]**
 
@@ -10385,7 +10378,7 @@ checks one experiment, a draft's too, and `POST /v0/experiments/seo_check`
 every running one, the ten launched first, against Google's rules for
 testing pages: no cloaking, `rel=canonical` on a variant's page, a
 temporary redirect to a variant and never a permanent one, and tests
-removed once done (the internal plan's A7; PostHog and GrowthBook
+removed once done (PostHog and GrowthBook
 check none of it). It needs `query:read` beside `experiment:read`, as it
 reads its pages and the project's hosts from events, and takes
 `{"urls": [...], "max_pages": 3}`, both optional: `urls` only with an id.
@@ -10973,7 +10966,7 @@ Where this deliberately differs from PostHog's:
 publishes a minute a key; access control by object; and the playground.
 
 **Not measured live yet:** both SDKs against a deployment, and the
-location's cache there (`research/follow-ups.md`).
+location's cache there.
 
 ### 5.43 AI evaluations **[built]**
 
@@ -11393,8 +11386,7 @@ evaluation, the activity log, the MCP's slim list, and email. Prompts are
 minute are an account's or a model's; Basin SQL's `md5()` and the window
 functions the results read; Pipelines' landing lag, which the settle probe
 pads by the roll interval; AI Gateway's routes beyond chat completions; and
-a generation sent by posthog-python judged end to end
-(`research/follow-ups.md`).
+a generation sent by posthog-python judged end to end.
 
 ### 5.44 Skills **[built]**
 
@@ -11637,7 +11629,7 @@ Where this deliberately differs from PostHog's:
 provenance keys, the activity log, and export and import.
 
 **Not measured live yet:** a host that loads the extension, against a
-deployment (`research/follow-ups.md`).
+deployment.
 
 ### 5.45 Agent writes, and the activity record of flags, experiments and cohorts **[built]**
 
@@ -11645,7 +11637,7 @@ An agent changes flags and experiments here as a person does, through
 narrow writes, each held to the project's agent policy, and every change to
 a flag, an experiment or a cohort, whoever makes it and through whichever
 product, is kept in an activity record
-that can put it back (`research/agent-writes-design-2026-10-08.md`, decided
+that can put it back (decided
 on 2026-10-08). An agent is a principal like any other, and
 the policy holds the credential, never a guess at who is behind it: a
 **limited** credential (§3.2), which is the `agent` template, every token
@@ -12137,7 +12129,7 @@ unless a person approves it.
   `denied`. A request not decided in `approval_ttl_minutes` expires
   (`expired`, 409 `request_expired` after); one whose approval did not
   finish within five minutes is `failed`.
-- **Evidence** (since 2026-11-14, the internal plan's B6): each
+- **Evidence** (since 2026-11-14): each
   request made since carries `evidence` for whoever decides it, null on
   one from before. `rationale`, the requester's reason; `diff`, a flag's
   or an experiment's fields its call sends against the same as the API
@@ -12873,7 +12865,7 @@ schema.
 
 **A first visit, decided at the site's edge [built 2026-11-14].**
 `@plovent/worker` decides a first visit's page as it does a returning
-visitor's (the internal plan's A1): a page with no identity cookie
+visitor's: a page with no identity cookie
 is written with its flags, so a landing page's first visitor sees their
 variant in the first response.
 - **Where they may be kept** on their device as the browser library would
@@ -13018,12 +13010,12 @@ variant in the first response.
   control's (the product of their variants); past it none is kept, and the
   Worker says so in words. A route's experiments are those the Worker is
   told (`bootstrap.flagKeys`), else all of them, until a build manifest
-  names each route's (B1, A3).
+  names each route's.
 
 **Preview links [built 2026-11-14].** A link that shows one of a flag's
 experiment variants on the site's own page to whoever opens it, a draft
 experiment's too, so a person with no account anywhere (an approver before
-launch) sees the variant on the real site; the internal plan's A5.
+launch) sees the variant on the real site.
 PostHog's nearest is its toolbar's override, set in the browser of someone
 signed in; GrowthBook's, its "include drafts".
 - **Made by `POST /v0/flags/{key}/preview`** (`feature_flag:read`: whoever
@@ -14182,7 +14174,7 @@ Where this differs from PostHog's, on purpose:
 - **Activity:** PostHog logs a password's every try, right or wrong, in its
   activity log; here none is, so a link's visitors cannot fill the record.
 
-**Not built:** the rendered page and the embed script (`research/follow-ups.md`);
+**Not built:** the rendered page and the embed script;
 sharing recordings and notebooks, which PostHog has: a recording is a
 person's visit, which a link here never shows, and a notebook embeds
 questions and recordings both; the share's Open Graph image; a cookie for
@@ -14544,7 +14536,7 @@ tested against a fake of its API. `verifiedBotCategory_neq: ""`, the values
 the new categories take in GraphQL, and the zone permission an OAuth grant
 can hand a token it makes are each unread on a live account.
 
-**Agents' requests** (`agents`, the internal plan's G2, built
+**Agents' requests** (`agents`, built
 2026-11-18): what agents asked of the site's own Worker, which a site's
 capture never sees either. `@plovent/worker` counts each, as it counts
 pages served (§5.46), into the deployment's `PAGE_TALLIES` dataset, told
@@ -14573,7 +14565,7 @@ first is neither served nor counted unless `assets.run_worker_first` names
 it, and Cloudflare's own Markdown for Agents keeps its count in the zone's
 `markdownForAgentsAdaptiveGroups`, not read here.
 
-**The visits sent back, tied to conversions** (`conversions`, G2): each
+**The visits sent back, tied to conversions** (`conversions`): each
 session begun in the window, by its channel type (the project's own rules
 first, PostHog's after) and the AI source that sent it, as above, with
 whether it held the goal's event (each event once, weighted by its
@@ -14589,7 +14581,7 @@ convert on most; `goal.source` says which. With none, `conversions` is
 null and nothing more is read. It is priced and held to the question's
 budget with the visits sent back (§3.9).
 
-**Markdown versions of pages** (G1, `@plovent/worker`'s `markdown`, on
+**Markdown versions of pages** (`@plovent/worker`'s `markdown`, on
 unless `false`). Made in the site's own Worker from the page it rendered,
 so a page's Markdown says what its HTML says and nothing written for agents
 alone, which Google and Bing reportedly treat as cloaking. A request whose
@@ -14633,7 +14625,7 @@ says it fetches "the original HTML version from the origin": whether it
 converts a Worker's response is not said, so the Worker's own is used, on
 any plan.
 
-**Readiness: `POST /v0/agent_readiness`** (G3, `query:read`; MCP
+**Readiness: `POST /v0/agent_readiness`** (`query:read`; MCP
 `check_agent_readiness`). Cloudflare's Agent Readiness score's checks
 (blog.cloudflare.com/agent-readiness, read 2026-11-18) that a site's own
 pages answer: discoverability (`robots_txt`; `sitemap`, its `Sitemap:`
@@ -14795,8 +14787,7 @@ types (`defineSlot({ key, version, schema, locked, migrate, Default })` in
 production build collects them into a **catalogue**, `plovent/slots.json`,
 and uploads it; an agent reads it and writes a **slot experiment**, whose
 variants are props for the slot, checked against it, which the site
-renders on its server and hydrates with the same props (the internal plan
-plan's B1; the design is `research/generative-ui-2026-10-22.md`).
+renders on its server and hydrates with the same props.
 
 | Path | Scope | What |
 | --- | --- | --- |
@@ -14860,7 +14851,7 @@ plan's B1; the design is `research/generative-ui-2026-10-22.md`).
   ```
 
   and the control's `{"slot": "hero"}` alone. `v` and `schema` are the
-  deployed slot's; `assets` are `{id, sha256, w, h}` (B5 stores them),
+  deployed slot's; `assets` are `{id, sha256, w, h}` (Images, below),
   `brand` a brand pack's hash (§5.53; a variant made without one is
   stamped with the current pack's), `checks` its checks' id (below).
 - **Every write is checked against the deployed catalogue**: an
@@ -14913,7 +14904,7 @@ plan's B1; the design is `research/generative-ui-2026-10-22.md`).
   it: `{pages, next}`, its routes that name one page each, and the
   `opportunities` tool on the first (§5.56).
 
-**Proposals and their gates** (the internal plan's B3, tier 1: props,
+**Proposals and their gates** (props,
 no deploy). An agent reads the slot (`slots` with its `key`), writes props
 for it, and proposes them with `POST /v0/slots/{key}/proposals` (MCP:
 `propose_variant`):
@@ -14935,7 +14926,7 @@ status, detail, artifacts}`, `status` `pass`, `warn` or `fail`, or
 gates 3 to 6, which render (a minute or so, 90 s at most), run apart from
 it, so no caller waits on a browser (below):
 
-1. **`schema`**: the slot's schema and locked props, B1's validator. A
+1. **`schema`**: the slot's schema and locked props, the catalogue's validator. A
    variant failing it is refused, 400 at its field (`props.headline`), and
    nothing is written.
 2. **`lint.<lint>`**: the brand pack's lints (§5.53), one check a lint,
@@ -14968,7 +14959,7 @@ it, so no caller waits on a browser (below):
    load, or its slot's element is missing, and the control's did not; it
    warns, *not rendered*, where neither page was measured, the slot's
    element (`<plovent-slot data-slot>`, or `data-plovent-slot` as written
-   before B2) is not on the page, or it shows another value than the
+   by earlier builds) is not on the page, or it shows another value than the
    variant's (its `data-spec` is not the variant's spec hash: a variant
    the site's slot refuses shows the control). What the browser said of a
    page that failed is kept under `artifacts.page.errors`, never in the
@@ -15089,7 +15080,7 @@ browser-seconds (15 with the control's renders reused): about 1,400
 proposals a month free, then $0.000625 each (`bench/src/bill.ts`'s
 `proposalUse`).
 
-**On the site** (B2, `@plovent/vite`'s and `@plovent/worker`'s READMEs).
+**On the site** (`@plovent/vite`'s and `@plovent/worker`'s READMEs).
 A slot renders in `<plovent-slot data-slot data-spec>`. The site's build
 reads the slot's live variants here (`GET /v0/slots/{key}`, as above) as
 it starts and, where it prerenders a page with a slot, renders each beside
@@ -15117,7 +15108,7 @@ page the build's route tree puts within it (a pathless layout's `/_auth`
 on its pages alone, a parent's `/posts` on `/posts/42`), any other route
 taken as its whole subtree, and one not read as every page.
 
-**Images** (B5). A slot's image prop is `{ id?, src?, w, h, alt }`, its
+**Images.** A slot's image prop is `{ id?, src?, w, h, alt }`, its
 schema marked `"x-plovent": "image"` (`@plovent/vite/slots`' `SLOT_IMAGE`:
 Zod 4's `.meta(SLOT_IMAGE)`, Valibot's `v.metadata(SLOT_IMAGE)`; an `id`
 held to `SLOT_IMAGE_ID` is read as one too, for a library whose JSON Schema
@@ -15192,7 +15183,7 @@ keeps no metadata). The code's own props may name a file of the site's by
 
 ### 5.53 The brand pack **[built: the format, the extractor, the lints, the API and `get_brand`; the lints run on each proposed slot variant (§5.52)]**
 
-The internal plan's B4. A site's brand is a file in its repository,
+A site's brand is a file in its repository,
 `plovent/brand.json`, and the repository is its source: the
 `capturing-brand` skill writes it, a pull request reviews it, `plovent brand
 push` uploads it, and the project keeps it by its content hash. What keeps a
@@ -15270,7 +15261,7 @@ to the format and prints its hash; `push` checks it and sends it to
 `PUT /v0/brand` with `PLOVENT_API_TOKEN`.
 
 **The lints** (`lintSlotProps({props, schema, brand, hosts})`, pure, for
-B3's gate 2, the API and CI alike): each finding `{id, severity, path,
+a proposal's gate 2 (§5.52), the API and CI alike): each finding `{id, severity, path,
 detail}`, `severity` `pass`, `warn` or `fail`, `path` a JSON Pointer into
 the props, one `pass` at the root for a lint with nothing to say:
 - `text_length`: a string past its schema's `maxLength` or under its
@@ -15328,7 +15319,7 @@ without a `brand` is stamped with the current pack's hash.
 
 ### 5.54 Graduating a flag: soak, code references, stale flags **[built]**
 
-The internal plan's B8: a decided experiment's winner becomes the
+A decided experiment's winner becomes the
 code's own by a pull request, and its flag is retired once the deploy
 without it is seen, never deleted.
 
@@ -15498,7 +15489,7 @@ no manifest names.
 
 ### 5.55 The global holdout and cumulative lift **[built]**
 
-The internal plan's C2: a share of the project's people held from
+A share of the project's people held from
 every experiment and every ship of a round, and as many measured beside
 them, so what the round's experiments and ships did together is read as
 one cumulative lift, against people who were shown none of it.
@@ -15634,14 +15625,14 @@ The MCP server's `global_holdout` tool is all of it: no `action` its state,
 `lift` its report, `suggest` a size, `set` a change, a person's alone.
 
 **Open**: a change request bound to it, so an agent's ask is a person's to
-approve; bandits and routers (E1, A2), which will read it as experiments
+approve; bandits and routers (§5.59, §5.62), which will read it as experiments
 do; a count of evaluations, which would let the report read who was asked
 rather than everyone seen; experience continuity across identification,
 which Plovent's flags do not keep for any split.
 
 ### 5.56 Opportunities: an evidence pack, ranked **[built]**
 
-The internal plan's D1. Facts, not prose: what the project's events
+Facts, not prose: what the project's events
 say of a page, as typed items an agent cites when it writes a hypothesis,
 and the areas an idea could change, ranked by a score whose factors it
 shows. The agent writes the hypothesis; Plovent writes none.
@@ -15759,7 +15750,7 @@ measured layout), in place of the hottest click.
 
 ### 5.57 Variant triage before traffic **[built]**
 
-The internal plan's D2. **No "predicted winner".** Published judges
+**No "predicted winner".** Published judges
 of A/B outcomes are near chance: WiserUI-Bench (ACL 2026) found the best
 model right in both orders 39% of the time against 25% by chance, with a
 strong position bias, and a pre-registered study of 330 real tests (arXiv
@@ -15833,7 +15824,7 @@ the order arms enter in and a bandit's prior, is the experiment's.
   likely better first by preference, then can't tell, then likely worse;
   and each result's `prior`, `{lift, n}`: centred 5% above (below) the
   control's rate or mean, worth `n` = 10 × the predictor's reliability
-  pseudo-observations, never more than 10, for a bandit's arm (E1); below
+  pseudo-observations, never more than 10, for a bandit's arm (§5.59); below
   (above) it where the first primary metric's goal is `decrease`, as a
   bandit takes it at launch and as an arm enters.
   `priorFromTriage(prediction, {rate})` in `@plovent/flags` gives a Beta's
@@ -15882,7 +15873,7 @@ the order arms enter in and a bandit's prior, is the experiment's.
 
 ### 5.58 Findings: a weekly digest of what changed **[built]**
 
-The internal plan's D3. What changed last week, tested, five findings
+What changed last week, tested, five findings
 at most; "nothing notable" is a digest too. Facts first, prose last: each
 finding is a typed object with its numbers, its test, its split, what
 happened beside it and a tool to call next, and its sentence is Plovent's
@@ -15996,7 +15987,7 @@ template with the numbers put in.
 
 ### 5.59 Bandits: a split that moves toward the better variants **[built]**
 
-The internal plan's E1. An experiment whose test variants share
+An experiment whose test variants share
 their traffic by each one's chance of being the best, batched Thompson
 sampling over its first primary metric, read honestly against a control
 whose share never moves. Not a type: a setting of a `product` or `slot`
@@ -16118,7 +16109,7 @@ people needs their version kept on their side, not built.
 
 #### The optimizer: arms replaced as it runs **[built]**
 
-The internal plan's E2. A slot experiment's bandit that keeps
+A slot experiment's bandit that keeps
 testing: `bandit.optimizer` (`{}`, or `{max_arms}`, 3 to 6 arms live at
 once, the control among them, 6 unless sent; a draft's only, null for a
 plain bandit), refused on any other type, as its new arms are proposed slot
@@ -16174,7 +16165,7 @@ the bandit's, in the same Workflow step.
 - **Who may add.** Decided: adding a checked arm is within an agent's
   limits only where the project turns `generated_variants_need_approval`
   off; otherwise each new arm is asked of a person (`agent_generated_review`,
-  B6's `generatedLaunch`), a change request carrying the slot's checks,
+  §5.45's `generatedLaunch`), a change request carrying the slot's checks,
   screenshots and rationale. No rung of the ladder: the optimizer sets its
   share, not the agent. The guardrails' holds and the owner policy apply as
   to any change of the experiment.
@@ -16186,7 +16177,7 @@ the bandit's, in the same Workflow step.
   with the control over the versions from that one on — people split after
   it was chosen, so no winner's curse — by the always-valid sequential test
   at 5% whatever the experiment's settings, read at every update
-  (`above`, `below` or `pending`). Ship it (B8's graduation) once it says
+  (`above`, `below` or `pending`). Ship it (§5.54's graduation) once it says
   `above`; once a graduated arm drops, another may graduate.
 - **Total value.** Where the project runs a global holdout (§5.55), total
   value is its lift alone (`GET /v0/global_holdout/lift`): the answer's
@@ -16226,8 +16217,7 @@ the draft's variants.
 
 #### The contextual policy: an arm for each visitor's context **[built]**
 
-The internal plan's E3, after the plain bandit and gated on traffic
-(§4 item 7). A bandit's `bandit.contextual` (`{}` for the defaults; a
+After the plain bandit, and gated on traffic. A bandit's `bandit.contextual` (`{}` for the defaults; a
 draft's only, null for none) shows the visitors it can score the arm a
 model of their request draws for them, once every arm has converted
 enough; until then, and whenever it falls under that, the plain bandit
@@ -16366,7 +16356,7 @@ fits, not the version each visitor was served under.
 
 ### 5.60 Exposure forwarding: a site's other tools told each variant **[built]**
 
-The internal plan's F8. A site that reads its analytics in other
+A site that reads its analytics in other
 tools too can hand each experiment exposure to them, in the browser or
 from the deployment, so their own reports break down by variant. Plovent's
 own analysis is unchanged: it reads `$feature_flag_called` as before.
@@ -16449,7 +16439,7 @@ templates forward every daily report, not once a visitor.
 
 ### 5.61 Conversions from a server **[built]**
 
-The internal plan's F6. An order paid, a contract signed, a deal a CRM
+An order paid, a contract signed, a deal a CRM
 closed: outcomes that happen on the customer's server, often days after the
 visit, sent with their revenue and stored as events, so experiments, the
 global holdout (§5.55) and findings (§5.58) count them as they count what
@@ -16700,13 +16690,13 @@ per-project limit on conversions apart from its daily quota.
 
 ### 5.62 Routers: a variant for each audience, against a holdout **[built]**
 
-The internal plan's A2, its routers: what F5's ad-to-page routing
+What ad-to-page routing (§5.66)
 runs on. A **router** shows each audience a request names its own variant:
 a Google ad group its own hero, a campaign its own headline, a country its
 own offer. It reads the request alone (`$request.*`, FLAGS.md §3), so it
 decides on the landing request, before anyone is stored.
 
-**The ad's own ids.** Plovent's tracking suffix (F5's `ad_tracking_suffix`)
+**The ad's own ids.** Plovent's tracking suffix (§5.66's `ad_tracking_suffix`)
 puts the ad's ids in the landing URL, and the page's request properties
 read them, each from its `plv_` query parameter, as the page's other
 properties are read (from `page`, any caller's; the browser library keeps
@@ -16790,12 +16780,12 @@ default and which may replace the final URL, or a mistyped one) decides no
 route: the router's answer is the default, reason `url_expanded`. Plovent's
 browser library reports such a record once a visitor, flag and day as the
 router's flag call, whichever answer brought it (a page's bootstrap or
-`/flags`), so F5's match report counts each ad group's landings off its
+`/flags`), so §5.66's match report counts each ad group's landings off its
 pages from `$feature_flag_called` and the landing URL's `plv_*`; no result
 counts it.
 
 **The cache key.** A page's key at the Worker is its variants' vector and
-its view's digest (A1): a router decided for the visitor is in the vector
+its view's digest (§5.46): a router decided for the visitor is in the vector
 at its variant, its holdout's `control` too, and in the view (`router:
 true`), never what was read of the request. Two campaigns routed to one
 variant are one page; a router no route decided for is out of both, its
@@ -16866,7 +16856,7 @@ session context cookie waits on a legal check.
 
 ### 5.63 Conversions to ad platforms **[built: Meta, Google Ads, OpenAI, Microsoft Advertising]**
 
-The internal plan's F7. A conversion the site captured, or a server
+A conversion the site captured, or a server
 sent (§5.61), sent on to the ad platforms that bought the visit, so their
 bidding learns from what happened after the click. Each platform is a
 destination (§5.25) made from its template, with the customer's own
@@ -17067,7 +17057,7 @@ action per event at Google (one destination a conversion action); a
 
 ### 5.64 Ad accounts: the daily reads, and spend against the sessions it sent **[built]**
 
-The internal plan's F4, the warehouse unparked for ad data alone: a
+The warehouse unparked for ad data alone: a
 project's Google Ads, Meta and OpenAI ad accounts, connected with the
 customer's own credentials (no vendor app), read once a day into tables SQL
 reads, and their spend joined to the sessions their ads sent. Read against
@@ -17107,7 +17097,7 @@ OpenAI's Advertiser API v1.
 
 ### 5.65 Forms **[built]**
 
-The internal plan's F3: a site's own HTML form, checked by its
+A site's own HTML form, checked by its
 Worker, kept in the customer's account, told to the form's destinations,
 and counted as a conversion with none of what was written in it. Read
 against Cloudflare's Turnstile server-side validation page on 2026-11-18.
@@ -17318,7 +17308,7 @@ workerd (its purge is tested on SQLite in Node).
 
 ### 5.66 Ad-to-page routing and the match report **[built]**
 
-The internal plan's F5, on A2's routers (§5.62) and F4's ad tables
+On routers (§5.62) and the ad tables
 (§5.64): the tracking suffix each platform's ads carry, a report of how far
 an ad group's words are said by its landing page, and a router's lift read
 the way ad traffic needs it. The facts were checked on 2026-11-18 against
@@ -17389,7 +17379,7 @@ at a time (`@plovent/query`'s `adTextSql`, `adKeywordsSql`,
   page's siblings, as URL exclusions on the campaign, or turn final URL
   expansion off for it.
 - **Evidence**: each group's `ad_match` (its score, sources and ratings)
-  and `url_expanded` items, with D1's content-addressed ids
+  and `url_expanded` items, with §5.56's content-addressed ids
   (`ev:ad_match:<16 hex>`), kept 90 days as an opportunities pack's are
   (§5.56), so `propose_variant` cites them in `evidence_ids`.
 
@@ -17423,7 +17413,7 @@ it narrows every lift's interval by a quarter (√(1/0.2 + 1/0.8) against
   every weekday counts alike (`weeks=all` reads to now, or `to`); before
   the first week ends, everything read is directional (`first_week`).
 - **Lag-aware**: a windowed metric's outcomes are read to each exposure's
-  window's end, as an experiment's are (C4), and a result whose arms have
+  window's end, as an experiment's are, and a result whose arms have
   under half their window behind them is directional (`maturing`).
 - **Directional, and why**: the pooled result, each route's and each
   cluster's carry `directional` and `why` (`power`, `maturing`,
@@ -17473,7 +17463,7 @@ condition.
 
 ### 5.67 The props editor **[built]**
 
-Since 2026-11-18, the internal plan's B7: a person with no access to
+Since 2026-11-18: a person with no access to
 the site's repository, a marketer, changes a slot's props by hand on the
 site's own pages, sees the change there, and asks for it to launch; what
 props cannot say is asked of the developer's agent. A form, not a canvas:
@@ -17565,7 +17555,7 @@ experiment, made where it has none, and its gates, its rationale the note or
 shown. The app then opens the frame again on that variant: the site's own
 components with the new props, never a stand-in drawn by the editor. A page
 built ahead of time shows a draft made since its build as its control
-(B2's `slot_fragment_missing`), which the editor says; its checks' render and
+(`slot_fragment_missing`, §5.52), which the editor says; its checks' render and
 screenshots show it. Images: `POST /v0/slots/drafts/assets`, as `put_asset`
 keeps one, alt text required, a person's (the app's change allows its body up
 to 2.7 MB).
@@ -17575,7 +17565,7 @@ to 2.7 MB).
 a change request for `launchExperiment` made whoever submits, full access
 too (the escalation's `anyone`), refused `slot_edit_review`, carrying the
 variants' props against the control, their checks, screenshots, the note as
-its reason and preview links made on the page its checks rendered (B6).
+its reason and preview links made on the page its checks rendered (§5.45).
 Approving it launches the draft as the approver, held to every check a
 launch is; never by its requester (`approver_must_differ`). 409 where it is
 not a draft, or where the project asks no one (`approvals_off`: approvals or
@@ -17611,11 +17601,11 @@ waits (only the change request is told today); an edit session's page views
 are counted as the person's visit, as a preview link's are; the overlay's
 outlines on a slot rendered inside another's are drawn over each other; a
 draft on a prerendered page is seen by its render, not in the frame, until
-on-demand rendering (B2) is built.
+on-demand rendering is built.
 
 ### 5.68 Landing pages made without a merge **[built]**
 
-Since 2026-11-18, the internal plan's F1: a person with no access to
+Since 2026-11-18: a person with no access to
 the site's repository, a marketer, makes a landing page from the site's own
 section slots, sees it on the site, and asks for it to go live; a person who
 may decide it publishes it by approving. The owner decided that day that
@@ -17667,8 +17657,8 @@ nothing (400 at the first place, every problem in `extra.problems`): its
 own limits, then each section as a slot variant's gate 1 checks one (§5.52):
 its slot one of the landing route's, its props passing the slot's deployed
 JSON Schema, no locked prop set, its images uploaded ones listed at their
-size (B5). Then, kept with the version as its `checks` (`worst` the worst):
-each section's brand lints (gate 2, B4), `sections[i].lint.*`; a warning
+size (§5.52). Then, kept with the version as its `checks` (`worst` the worst):
+each section's brand lints (gate 2, §5.53), `sections[i].lint.*`; a warning
 where a section's slot has an experiment running or paused, whose variants
 show on this page over its props; `near_duplicate`, the page's title,
 description and sections' prose against every other page's newest and live
@@ -17786,7 +17776,7 @@ near (the same measure, 0.6 a warning, 0.8 a failure), else the build stops
 until its `reviewed` says a person read it.
 
 **Graduating.** A page that has settled is moved into the repository by the
-developer's agent (B8): its live version's sections become a route of the
+developer's agent (§5.54): its live version's sections become a route of the
 site's own, and the entry is taken down once that deploy is live. The
 `building-landing-pages` skill says how.
 
@@ -17798,7 +17788,7 @@ against one page's props.
 
 ### 5.69 Site tools for agents: an MCP endpoint and WebMCP **[built]**
 
-The internal plan's G4, built early: a site's own pages and the forms
+A site's own pages and the forms
 it chooses, offered to AI agents as tools, defined once
 (`@plovent/browser/tools`) and served two ways. Read against MCP 2026-07-28
 (Streamable HTTP), the Server Card extension (SEP-2127, final, and its
@@ -18398,8 +18388,6 @@ each issue's latest occurrence was.
   expires, and why it leads to no one once the erasure is done. Where
   `issues` failed, its `link` says error tracking's links stay until they
   expire.
-- The timeline, copy by copy, is in
-  [research/dpa-erasure.md](research/dpa-erasure.md).
 - Where the deployment keeps the daily backup (`BACKUP`, docs/recovery.md
   §6), the person's rows leave it too: its copies of the files from before
   the job's rewrite expire at most `BACKUP_RETENTION_DAYS` after those files
@@ -18945,7 +18933,7 @@ holds, whatever the model makes of the words:
 Not held: a plain-text order a person could read is still there, quoted, for
 the model to refuse; statistics (an experiment's verdict, a guardrail's) can
 be skewed by forged events; and human-facing notices in Discord and Teams
-render breakdown values as Markdown (`research/follow-ups.md`).
+render breakdown values as Markdown.
 
 **OAuth, beside API tokens [built]**, 2026-09-28. An MCP client can sign a
 person in instead of holding a token: `apps/auth`, a second Worker (optional
@@ -19372,8 +19360,7 @@ approval pages (`apps/auth/src/recordings.ts`; REPLAY.md §5).
   first page, console errors, and its player.
 - **Not yet:** canvases show as first drawn, as replaying them would run
   scripts in the frame; a mobile recording, whose wireframes need PostHog's
-  transformer, is not offered. Firefox is unchecked
-  (research/follow-ups.md).
+  transformer, is not offered. Firefox is unchecked.
 - **Checked:** in workerd on D1, sign-in, cap, project, HTML, CSP, the token
   and what is passed on (`apps/auth/src/recordings.test.ts`); the blocks and
   events of posthog-js's Chrome recording and of `@plovent/browser`'s
@@ -20005,8 +19992,7 @@ Stored things, once listed here, are built: saved insights and dashboards
 (§5.28), alerts (§5.29), annotations (§5.30), notebooks (§5.31) and
 playlists (§5.32); so are exports (§6.4), placeholders in SQL (§6), and
 views and their materialization (§5.37).
-What PostHog has that this does not is kept in
-`research/posthog-parity-2026-10-03.md`.
+What PostHog has that this does not is under each section's "Not built".
 
 ## 13. Build order
 

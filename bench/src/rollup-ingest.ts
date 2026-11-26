@@ -11,7 +11,7 @@
  * So this runs the same traffic through the real ingest pipeline three ways —
  * `stream`, `session` and `browser` batching (`TrafficProfile.batching`) —
  * keeps the events and the rollup rows exactly as ingest produces them, and
- * encodes both the way `query-lab` does: zstd Parquet, in the order they
+ * encodes both as the query layer's local measurements do: zstd Parquet, in the order they
  * arrived, as Pipelines writes them. Then it prices each dashboard shape in
  * compressed bytes per event, against raw events, and against the rollup
  * compacted once a day into one row per person, day, event and arrival hour —

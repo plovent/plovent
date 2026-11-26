@@ -99,7 +99,7 @@ So a table per tenant — the correct answer on isolation — fit **two tenants 
 **Decided, 2026-09-27: a table per tenant** — (1), and (4).
 
 - **Isolation.** A tenant's queries read only its files, and its erasure rewrites only its files.
-- **Residency.** A tenant's tables can live in a bucket in its region. Today that is a location hint, since Basin Catalog refuses a jurisdictional bucket (measured 2026-09-22 and again 2026-10-21, [research/data-residency.md](research/data-residency.md)); a jurisdiction once it accepts one. Its person state can take a Durable Object jurisdiction now (`JURISDICTION`, 2026-10-21).
+- **Residency.** A tenant's tables can live in a bucket in its region. Today that is a location hint, since Basin Catalog refuses a jurisdictional bucket (measured 2026-09-22 and again 2026-10-21); a jurisdiction once it accepts one. Its person state can take a Durable Object jurisdiction now (`JURISDICTION`, 2026-10-21).
 - **Migrations, tenant by tenant.** A stream's schema, a pipeline's SQL and a sink are immutable, so a change is a script run against each tenant's tables in turn. That lets a change reach a few tenants before the rest, and lets tenants run different versions: A/B tests among them.
 - **The cost is accounts.** At seventeen streams a tenant, an account holds one tenant until Cloudflare raises its limits, so hosted needs the increase, or an account per tenant, from its second tenant on.
 - The query layer filters every virtual table by project all the same, as HogQL filters by team: a second guard, not the isolation.
@@ -244,7 +244,7 @@ Related immutability constraints, all verified: a stream's schema, a pipeline's 
 
 Basin SQL's reads are billed twice: once by the engine per TB scanned, and once by R2 as Class B operations **per file touched**. The scan charge does not care how many files the data sits in. The Class B charge is nothing but file count.
 
-Measured in [query-lab/R2-LAYER.md](query-lab/R2-LAYER.md), at 100M events/month and 22k queries over a 90-day window:
+Measured, at 100M events/month and 22k queries over a 90-day window:
 
 | Layout                   | Files in window | Class B cost/month |
 | ------------------------ | --------------- | ------------------ |
@@ -317,10 +317,9 @@ Duration, rows written and CPU time are not simulated at all. The deployed harne
 
 ### Second result: query cost is not the killer either
 
-`query-lab/` prototypes the v1 query layer against local Parquet with DuckDB.
+The v1 query layer was prototyped against local Parquet with DuckDB.
 Bytes come from Parquet column-chunk metadata, which is exactly what Basin SQL
-bills on. Full method and caveats in [query-lab/README.md](query-lab/README.md);
-results in [query-lab/RESULTS.md](query-lab/RESULTS.md).
+bills on.
 
 **All four dashboard shapes — funnel, retention, cohort, trend — are expressible
 inside Basin SQL's documented surface.** No UNNEST, no OFFSET, no named WINDOW
@@ -375,7 +374,6 @@ Two consequences for v1:
    which was the other query-layer risk. It also found that Basin SQL's latency
    does not follow bytes at all — the same 2.89 MB scan took 14.8 s once and
    1.8 s later — so a result cache is worth more than further scan reduction.
-   See [research/deployment-2026-09-21.md](research/deployment-2026-09-21.md).
 2. ~~**Pre-aggregation may be an optimisation rather than a prerequisite.**~~
    **Reversed, 2026-09-20 — see below.** This said to wait for the endpoint
    before building it. That was right about cost and wrong about latency.
@@ -391,7 +389,7 @@ replaced them is a latency problem that is not about bytes at all (above).
 
 The finding above — "pre-aggregation may be an optimisation rather than a
 prerequisite" — measured **cost** and concluded about **latency**, which it had
-not measured. [research/performance.md](research/performance.md) §5 closed that
+not measured. Modelling latency closed that
 gap: the same scans, at 100M events a month over a 90-day window, model out to a
 **3–20 second funnel**. A bill worth paying and a dashboard nobody waits for.
 
@@ -413,8 +411,7 @@ estimating it. Seven tests in `packages/query/src/run.test.ts` run each shape
 against both tables over the same million events and require the answers to be
 identical.
 
-**What it actually bought**, measured in
-[query-lab/ROLLUP.md](query-lab/ROLLUP.md):
+**What it actually bought**, measured:
 
 | | Saving |
 | --- | --- |
@@ -436,10 +433,10 @@ And **most of the funnel's saving came from `person_key`, not from the
 aggregation**: the raw builders read it too now, and got 1.35x for nothing.
 
 How far the aggregation itself goes depends entirely on how many events a
-person sends on a day they are active. `query-lab`'s generator spreads a
+person sends on a day they are active. The test data's generator spreads a
 person's events across the window instead of clustering them into sessions, so
-its 1.04 events per rollup row is a floor; ROLLUP.md measures the curve from 1
-to 32 events per person-hour rather than leaving it to be guessed. Rows built
+its 1.04 events per rollup row is a floor; the curve was measured from 1
+to 32 events per person-hour rather than left to be guessed. Rows built
 at ingest are one per request rather than per hour — and **for browser traffic
 that does not pay** ([bench/ROLLUP-INGEST.md](bench/ROLLUP-INGEST.md), the real
 ingest pipeline over a day of sessions with real timelines). posthog-js sends
@@ -480,7 +477,7 @@ silently be wrong rather than visibly broken:
 - **Basin SQL returned at most 10,000 rows, with no `OFFSET` and ordering only
   on partition keys**, so there was no way to page through a large answer. (By
   2026-09-26 the cap was gone and `ORDER BY` took any column; `OFFSET` is still
-  refused. See `research/r2-sql-limits-2026-09-26.md`.) A slice
+  refused.) A slice
   that comes back exactly full has probably been truncated, and a truncated
   slice written to the rollup would under-count for ever. The job treats a full
   result as a failed slice, halves it and asks again — and if a slice at the
@@ -497,8 +494,7 @@ silently be wrong rather than visibly broken:
   copy rather than a new contribution to `sum(events)`.
 
 Rows add up rather than replace: a late arrival is a second row under the day it
-happened, and every reader aggregates. `query-lab/rollup.sql` expresses the same
-aggregate for the lab, so the two cannot drift.
+happened, and every reader aggregates.
 
 **And nothing answers from it unchecked.** Trusted over a day it did not hold,
 the rollup answered a funnel ten times too small on a real deployment — quickly,
@@ -514,13 +510,12 @@ exactly the arrivals the raw query reads for the same reason. Within each cell,
 event counts *and* distinct people must agree, so a rollup crediting the right
 number of events to the wrong person is caught. On its first live run it found
 the incomplete day, and the person an erasure had left in the rollup, and
-confirmed the hour ingest had built exactly; see
-[research/deployment-2026-09-21.md §11](research/deployment-2026-09-21.md).
+confirmed the hour ingest had built exactly.
 An hour is checked a quarter of an hour after it ends, so a window running to
 the present reads arrivals nothing has checked yet. For those the rollup answers
 up to the last checked hour and raw events answer the rest, unioned in one
 query and split on the arrival clock both tables share — exact, and measured
-so against raw events on `query-lab`'s million and on the deployment.
+so against raw events on a local million and on the deployment.
 
 ### Fourth result: the whole bill, beside PostHog's
 
@@ -711,7 +706,7 @@ beta allows an account (§3), and nothing to the bill but its events.
 
 ### Sixth result: what Cloudflare billed, and the model redone
 
-The ingest lab (2026-10-29/30, research/ingest-lab.md, local-only) sent
+The ingest lab (2026-10-29/30) sent
 millions of events to a throwaway deployment and read what Cloudflare billed
 from its billing analytics, meter by meter (`scripts/lab/cost.ts`). On the
 chosen design, a queue in front of ingest, browsing visitors batched as
@@ -811,7 +806,7 @@ generation likely understates.
 
    What replaces it is a subtler constraint: window functions, any `DISTINCT` aggregate, `MEDIAN`, `PERCENTILE_CONT`, `ARRAY_AGG` and `STRING_AGG` are **budget-gated up front** — Basin SQL estimates the memory needed before running and rejects with a 400 if the scan is too large. `OFFSET` is unsupported (cursor-paginate on an ordered column instead), `LIMIT` caps at 10,000 — the documented default of 500 was not applied when measured on 2026-09-22, which returned all 52,461 rows of an unlimited query — and `UNNEST` works in Pipelines SQL but **not** in Basin SQL — so unnest at ingest, never at query time. The v1 question is therefore not "can it express a funnel" but "how much pre-aggregation does it take to stay inside the budget," which is a much better question to be facing.
 
-   _Found 2026-10-15, undocumented:_ **its JSON functions refuse a document over 2,000 bytes, and fail the whole query.** Every `$exception` is over it, and posthog-js events often are, so error tracking failed outright on the test deployment. Reads now keep under it (`packages/query/src/json.ts`): a document past it is cut down to the member asked for by a regular expression first, exact for any value a document of its own fits, and null otherwise, never wrong; ingest writes flat members first so none is out of reach. It costs a regular expression per read of a big document, and a value over 2,000 bytes can only be read raw. If Cloudflare lifts or raises the cap, the reads simplify; `scripts/check-r2-sql.ts` watches it ([research/r2-sql-limits-2026-09-26.md](research/r2-sql-limits-2026-09-26.md)).
+   _Found 2026-10-15, undocumented:_ **its JSON functions refuse a document over 2,000 bytes, and fail the whole query.** Every `$exception` is over it, and posthog-js events often are, so error tracking failed outright on the test deployment. Reads now keep under it (`packages/query/src/json.ts`): a document past it is cut down to the member asked for by a regular expression first, exact for any value a document of its own fits, and null otherwise, never wrong; ingest writes flat members first so none is out of reach. It costs a regular expression per read of a big document, and a value over 2,000 bytes can only be read raw. If Cloudflare lifts or raises the cap, the reads simplify; `scripts/check-r2-sql.ts` watches it.
 
-- **Erasure works, cheaply — with a JVM.** _Tested 2026-09-22 against 1M real events._ Basin SQL is `SELECT`-only, but Basin Catalog's REST surface is writable, and **Basin SQL honours Iceberg merge-on-read delete files**. Spark erased a person's **52,690 events by writing an 83 KB delete file in 21 s**, and Basin SQL immediately returned 0 for them and exactly 52,690 fewer rows overall. The copy-on-write path, for contrast, rewrote **55 MB to erase 688 events**. So hiding a person is a feature rather than a subsystem, and its cost does not grow with the size of the files a person sits in — but hiding is not erasing (below). The catch is the dependency, and an attempt to remove it failed. Spark writes *position* deletes, which name `(file, row)` for every deleted row and therefore require reading the data files — a real Iceberg reader, so a JVM. *Equality* deletes would need no scan at all and could run in a Worker. A hand-built one looked ignored by Basin SQL and by Spark when it was committed; **both honour it** — checked again on 2026-09-22, Basin SQL and a Spark session with its table cache off each returned 0 of the 637 rows it names, which are still in the files. The likeliest cause of the first result is a stale read, since Spark caches a table's metadata by default. So the step that hides a person can leave the JVM; the rewrite that removes them cannot yet. **And a delete is not an erasure.** Cloudflare documents that deleted data is not removed from R2 until **snapshot expiration** runs, and it is **disabled by default** — measured on our own bucket, which still held 178.8 MB across 30 Parquet files, every pre-delete original among them, after the rows had vanished from Basin SQL. Erasure is therefore two operations, and the second one's defaults (`older-than-days 30`, `retain-last 5`) mean an erased person persists for thirty days unless configured otherwise. That is inside GDPR's one-month response window, but it is a number that belongs in a DPA rather than a surprise. **And for merge-on-read even expiration is not enough** — measured 2026-09-22 after it ran: the copy-on-write erasures were physically gone, but all 52,690 merge-on-read rows were still in a live data file, masked by the delete file and readable by anything that reads Parquet directly. Merge-on-read erasure is three operations — hide, rewrite the files with deletes against them, expire — so its real advantage is that the expensive rewrite can be deferred and batched, not avoided. Whether Cloudflare's compaction applies delete files when it rewrites was unmeasured, so the rewrite belongs in the erasure job — _measured since, 2026-09-23: it does; merging a partition, it dropped the rows the Worker's equality delete hid, so compaction removes hidden people before the job when it gets there first, and never brings them back._ **Nor does erasure reach the rollup:** the same person still has all 52,690 events in `person_event_daily`, so every table keyed by the person — `events`, `person_event_daily`, `person_overrides`, `persons` — is in scope. **Nor everyone the person was:** an anonymous visitor merged into them keeps their own pre-merge `person_id` on their events, and the override still points those at the erased person — 17 such events outlived the test erasure. **Erasure is now two steps, both built and run against the test deployment:** `POST /v0/persons/erase` (at `/_plovent/erase` until 2026-09-26) wipes the person's Durable Objects — the survivor's, and the object of every distinct id that points at it — and names every id the tables know them by; `scripts/erase.py` then follows the merges, deletes from all four tables and rewrites the files the deletes touched. Run end to end on 2026-09-22, the live data file held none of the five people erased, the pre-rewrite files leave at the next maintenance — which ran about every two hours, not hourly — and the one cost is the rewrite: **27 events erased meant rewriting the 54.3 MB file they sat in**, which is why erasures belong in a batch. **And it runs itself, on the deployment's own Cloudflare account.** The route queues each erasure for the tables (`ErasureDO`, which keeps the person ids only until they are done, then counts alone); a Cloudflare Container holding the JVM (`containers/daily/`) is started by the Worker's cron once a day, drains the queue in one pass — one rewrite however many people — and reports back; run on the test deployment, it erased a queued person's 505 events and 9 rollup rows in 183 seconds, cold start included. Every run also retires the delete files that no longer apply to anything (Iceberg 1.11's `removeDanglingDeleteFiles`), which on the test bucket took the two hand-built equality deletes, and the erased id in them, out of the table. A batch's own position deletes stay referenced until the next batch retires them — Iceberg keeps a rewrite's starting sequence number, the safe default — and hold file paths and row numbers, never ids. What remains is Durable Object caches in other colos, which can serve an erased person for up to five minutes. **And since 2026-09-23 the hiding needs no JVM:** the route commits an equality delete to each table itself — a Parquet file of the person's ids per partition they are in, and a catalog commit — and Basin SQL returned none of the person, in any of the four tables, on the first query after the route answered, 7–15 s after it was called; events still in Pipelines at that moment are hidden by the hourly cron's second pass. An equality delete applies to every older file in its partition, so the batch finds the files that actually hold hidden rows with Iceberg's `_deleted` column and rewrites only those — measured, a quarter of a day's files for the average person — then retires the deletes itself. The timeline an erased person's data follows, store by store, is drafted for a DPA in [research/dpa-erasure.md](research/dpa-erasure.md). See [research/data-residency.md](research/data-residency.md) §6b.
-- **EU residency is storage-only, and weaker than the word implies.** Measured 2026-09-22: Basin Catalog refuses a jurisdiction-restricted bucket, so the events table can only be *location-hinted* to the EU, not jurisdictionally guaranteed. Durable Objects do take a jurisdiction, so person state can be pinned — since 2026-10-21 every object is, where `JURISDICTION` is set (`apps/edge-self/src/jurisdiction.ts`), and `pnpm provision --location` hints the buckets; measured again that day, the catalog still refuses. And a Worker executes wherever the request lands — pinning *processing* needs Cloudflare's Enterprise-only Data Localization Suite. Say "EU storage", never "EU data residency" unqualified. See [research/data-residency.md](research/data-residency.md) §1.
+- **Erasure works, cheaply — with a JVM.** _Tested 2026-09-22 against 1M real events._ Basin SQL is `SELECT`-only, but Basin Catalog's REST surface is writable, and **Basin SQL honours Iceberg merge-on-read delete files**. Spark erased a person's **52,690 events by writing an 83 KB delete file in 21 s**, and Basin SQL immediately returned 0 for them and exactly 52,690 fewer rows overall. The copy-on-write path, for contrast, rewrote **55 MB to erase 688 events**. So hiding a person is a feature rather than a subsystem, and its cost does not grow with the size of the files a person sits in — but hiding is not erasing (below). The catch is the dependency, and an attempt to remove it failed. Spark writes *position* deletes, which name `(file, row)` for every deleted row and therefore require reading the data files — a real Iceberg reader, so a JVM. *Equality* deletes would need no scan at all and could run in a Worker. A hand-built one looked ignored by Basin SQL and by Spark when it was committed; **both honour it** — checked again on 2026-09-22, Basin SQL and a Spark session with its table cache off each returned 0 of the 637 rows it names, which are still in the files. The likeliest cause of the first result is a stale read, since Spark caches a table's metadata by default. So the step that hides a person can leave the JVM; the rewrite that removes them cannot yet. **And a delete is not an erasure.** Cloudflare documents that deleted data is not removed from R2 until **snapshot expiration** runs, and it is **disabled by default** — measured on our own bucket, which still held 178.8 MB across 30 Parquet files, every pre-delete original among them, after the rows had vanished from Basin SQL. Erasure is therefore two operations, and the second one's defaults (`older-than-days 30`, `retain-last 5`) mean an erased person persists for thirty days unless configured otherwise. That is inside GDPR's one-month response window, but it is a number that belongs in a DPA rather than a surprise. **And for merge-on-read even expiration is not enough** — measured 2026-09-22 after it ran: the copy-on-write erasures were physically gone, but all 52,690 merge-on-read rows were still in a live data file, masked by the delete file and readable by anything that reads Parquet directly. Merge-on-read erasure is three operations — hide, rewrite the files with deletes against them, expire — so its real advantage is that the expensive rewrite can be deferred and batched, not avoided. Whether Cloudflare's compaction applies delete files when it rewrites was unmeasured, so the rewrite belongs in the erasure job — _measured since, 2026-09-23: it does; merging a partition, it dropped the rows the Worker's equality delete hid, so compaction removes hidden people before the job when it gets there first, and never brings them back._ **Nor does erasure reach the rollup:** the same person still has all 52,690 events in `person_event_daily`, so every table keyed by the person — `events`, `person_event_daily`, `person_overrides`, `persons` — is in scope. **Nor everyone the person was:** an anonymous visitor merged into them keeps their own pre-merge `person_id` on their events, and the override still points those at the erased person — 17 such events outlived the test erasure. **Erasure is now two steps, both built and run against the test deployment:** `POST /v0/persons/erase` (at `/_plovent/erase` until 2026-09-26) wipes the person's Durable Objects — the survivor's, and the object of every distinct id that points at it — and names every id the tables know them by; `scripts/erase.py` then follows the merges, deletes from all four tables and rewrites the files the deletes touched. Run end to end on 2026-09-22, the live data file held none of the five people erased, the pre-rewrite files leave at the next maintenance — which ran about every two hours, not hourly — and the one cost is the rewrite: **27 events erased meant rewriting the 54.3 MB file they sat in**, which is why erasures belong in a batch. **And it runs itself, on the deployment's own Cloudflare account.** The route queues each erasure for the tables (`ErasureDO`, which keeps the person ids only until they are done, then counts alone); a Cloudflare Container holding the JVM (`containers/daily/`) is started by the Worker's cron once a day, drains the queue in one pass — one rewrite however many people — and reports back; run on the test deployment, it erased a queued person's 505 events and 9 rollup rows in 183 seconds, cold start included. Every run also retires the delete files that no longer apply to anything (Iceberg 1.11's `removeDanglingDeleteFiles`), which on the test bucket took the two hand-built equality deletes, and the erased id in them, out of the table. A batch's own position deletes stay referenced until the next batch retires them — Iceberg keeps a rewrite's starting sequence number, the safe default — and hold file paths and row numbers, never ids. What remains is Durable Object caches in other colos, which can serve an erased person for up to five minutes. **And since 2026-09-23 the hiding needs no JVM:** the route commits an equality delete to each table itself — a Parquet file of the person's ids per partition they are in, and a catalog commit — and Basin SQL returned none of the person, in any of the four tables, on the first query after the route answered, 7–15 s after it was called; events still in Pipelines at that moment are hidden by the hourly cron's second pass. An equality delete applies to every older file in its partition, so the batch finds the files that actually hold hidden rows with Iceberg's `_deleted` column and rewrites only those — measured, a quarter of a day's files for the average person — then retires the deletes itself.
+- **EU residency is storage-only, and weaker than the word implies.** Measured 2026-09-22: Basin Catalog refuses a jurisdiction-restricted bucket, so the events table can only be *location-hinted* to the EU, not jurisdictionally guaranteed. Durable Objects do take a jurisdiction, so person state can be pinned — since 2026-10-21 every object is, where `JURISDICTION` is set (`apps/edge-self/src/jurisdiction.ts`), and `pnpm provision --location` hints the buckets; measured again that day, the catalog still refuses. And a Worker executes wherever the request lands — pinning *processing* needs Cloudflare's Enterprise-only Data Localization Suite. Say "EU storage", never "EU data residency" unqualified.

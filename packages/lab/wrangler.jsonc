@@ -1,6 +1,6 @@
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
-  // The ingest lab's load generator (research/ingest-lab.md). Deployed for
+  // The ingest lab's load generator. Deployed for
   // lab runs only, beside the lab deployment it loads; set LAB_KEY with
   // `wrangler secret put LAB_KEY`. `pnpm lab:run` drives it.
   "name": "plovent-lab-loadgen",

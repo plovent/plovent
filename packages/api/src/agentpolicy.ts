@@ -1,6 +1,5 @@
 /**
- * The agent policy (API.md §5.45; research/agent-writes-design-2026-10-08.md
- * §0 and §5): what a limited credential may change of a project's flags and
+ * The agent policy (API.md §5.45): what a limited credential may change of a project's flags and
  * experiments, and how fast. Limits are the credential's, never a guess at
  * who is behind it: the `agent` template, an OAuth grant without full
  * access, or any token issued without it (API.md §3.2). Nothing else about
@@ -53,7 +52,7 @@ export interface AgentWritesSettings {
 	stop_experiments: boolean;
 	/**
 	 * Whether a limited credential's launch of variants an agent generated (a
-	 * Generative Slot's, the internal plan's B3 and B6) waits for a
+	 * Generative Slot's) waits for a
 	 * person, as a change request where approvals are on: on unless set. The
 	 * hook slot experiments call is `generatedLaunch`; a variant in code needs
 	 * none, its pull request being its approval.
@@ -547,8 +546,8 @@ export const SHARE_REVIEW: Refused = {
 };
 
 /**
- * The hook a Generative Slot's launch calls (the internal plan's B6;
- * `generated_variants_need_approval`): a limited credential's launch of
+ * The hook a Generative Slot's launch calls
+ * (`generated_variants_need_approval`): a limited credential's launch of
  * variants an agent generated, refused so it is asked of a person as a
  * change request where approvals are on, with its evidence (`approvals.ts`).
  * Null where nothing holds it: full access, a launch of no generated variant,

@@ -613,8 +613,7 @@ export async function fromTheStart(
  * The most cells — periods × series × breakdown values — one answer holds.
  * A question's rows are held in the Worker, a hundred bytes or so each, and
  * PostHog allows retention as many (`MAX_SELECT_RETENTION_LIMIT`). It was
- * R2 SQL's 10,000 rows until R2 SQL stopped capping them
- * (`research/r2-sql-limits-2026-09-26.md`).
+ * R2 SQL's 10,000 rows until R2 SQL stopped capping them.
  */
 export const MAX_CELLS = 100_000;
 

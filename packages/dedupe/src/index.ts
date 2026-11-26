@@ -122,8 +122,8 @@ export function dedupePoolFor(requestsPerSecond: number): number {
 /**
  * A deployment's pool where `DEDUPE_OBJECTS` is unset: 64 objects a project,
  * about 11,000 capture requests a second (`dedupePoolFor`). The pool, not an
- * object a visitor, is what the ingest queue's consumer was measured with
- * (research/ingest-lab.md): a claim's p50 25 ms against 496 ms for a
+ * object a visitor, is what the ingest queue's consumer was measured with:
+ * a claim's p50 25 ms against 496 ms for a
  * visitor's own object, created cold.
  */
 export const DEFAULT_POOL = 64;

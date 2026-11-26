@@ -2,7 +2,7 @@
  * The SQL Plovent may write, and the two engines that run it.
  *
  * R2 SQL is the engine in a deployment; DuckDB stands in for it locally, over
- * the same Parquet layout Pipelines produces (`query-lab/`). They agree on
+ * the same Parquet layout Pipelines produces. They agree on
  * nearly everything a dashboard needs — CTEs, joins, `GROUP BY`, `HAVING`,
  * window functions, `date_trunc` — so the queries are written once, and this
  * names the few places they differ.
@@ -453,7 +453,7 @@ export function timestamp(value: Date): string {
 /**
  * The most rows one answer is asked for. R2 SQL refused a `LIMIT` over 10,000
  * when this was written ("maximum LIMIT is 10000"); by 2026-09-26 it had no cap
- * at all (`research/r2-sql-limits-2026-09-26.md`). What binds now is the Worker
+ * at all. What binds now is the Worker
  * holding the answer — 128 MB, and a parsed answer takes two to three times its
  * JSON — so the limit is set by how wide a row is. This is for grouped rows and
  * ids, about 100 bytes each: an answer of about 10 MB.

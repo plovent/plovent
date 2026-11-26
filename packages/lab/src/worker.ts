@@ -1,5 +1,5 @@
 /**
- * `plovent-lab-loadgen`: the ingest lab's load generator (research/ingest-lab.md).
+ * `plovent-lab-loadgen`: the ingest lab's load generator.
  *
  * - `POST /runs` with a `RunConfig` starts a run: its `RunDO` places
  *   `workersPerRegion` load objects (`LoadDO`) in each of its regions, by

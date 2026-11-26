@@ -1,6 +1,5 @@
 /**
- * Guardrails on a widening (API.md §5.45; research/agent-writes-design-2026-10-08.md
- * §9 and slice 5): while a flag's rollout or an experiment is widening, its
+ * Guardrails on a widening (API.md §5.45): while a flag's rollout or an experiment is widening, its
  * guardrails are checked every few minutes, and one that breaches puts the
  * change back on its own — the experiment paused, the flag returned to where
  * it was before the widening began — recorded as `system`, marked on the

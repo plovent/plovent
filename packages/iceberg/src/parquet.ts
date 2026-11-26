@@ -5,7 +5,7 @@
  * An equality delete is a data file whose rows say "delete every row with
  * this value in this column" — for erasure, a handful of person ids. Iceberg
  * reads it by field id, so the column carries the table's own: the file R2 SQL
- * and Spark were measured honouring (research/data-residency.md §6b) was
+ * and Spark were measured honouring was
  * `required binary field_id=8 person_id (String)`, and so is this one.
  *
  * The footer is Thrift's compact protocol, written by `thrift.ts`. Values

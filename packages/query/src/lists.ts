@@ -1,8 +1,8 @@
 /**
  * Lists, a page at a time: events, and people. API.md §5.6 and §5.7.
  *
- * R2 SQL refuses `OFFSET` in every form, and orders by any column
- * (`research/r2-sql-limits-2026-09-26.md`). So a page starts after the last
+ * R2 SQL refuses `OFFSET` in every form, and orders by any column.
+ * So a page starts after the last
  * row of the one before — ordered by time, then id, and past that pair — which
  * reads only its window, whatever the page, and which rows arriving meanwhile
  * cannot shift. Each plan asks one row more than the page holds, to say

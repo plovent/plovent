@@ -206,7 +206,7 @@ export const NO_PERSON_KEY = "0000000000000000";
  * the table — 17.5% of it, measured — because high-cardinality identifiers
  * barely compress. Every person-level query reads it, so it dominates their
  * scans, and R2 SQL bills by the byte. Folded to 16 hex characters it costs
- * 7.93 bytes an event where the UUID costs 15.40 (`query-lab`, measured), so
+ * 7.93 bytes an event where the UUID costs 15.40 (measured, over local Parquet), so
  * reading it instead makes every person query on the raw table about 1.35x
  * cheaper — and it is what the pre-aggregated table is keyed by, where sorting
  * shrinks it further still.

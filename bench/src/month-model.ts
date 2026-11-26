@@ -313,7 +313,7 @@ export function ask(tables: ReturnType<typeof tablesAt>, days: number, breakdown
 /**
  * Ingest's use as Cloudflare billed it on the ingest lab, arm d (a queue in
  * front of ingest, the design chosen on 2026-10-30), from its billing
- * analytics (research/lab-runs, `scripts/lab/cost.ts`): lab-20261030192102,
+ * analytics (`scripts/lab/cost.ts`): lab-20261030192102,
  * 6,535,173 events from 206,250 visitors browsing as plovent-browser batches
  * (browser-mix), and lab-20261030214710, 3,122,383 events each its own
  * request and visitor (browser-arrivals), which splits what a request costs

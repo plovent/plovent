@@ -16,9 +16,8 @@
  *
  * **R2 SQL returned at most 10,000 rows**, has no `OFFSET`, and ordered only
  * on partition keys — so there was no way to page through a large answer. (By
- * 2026-09-26 the cap was gone and `ORDER BY` took any column:
- * `research/r2-sql-limits-2026-09-26.md`. The halving below still guards a
- * Worker's memory.) A slice
+ * 2026-09-26 the cap was gone and `ORDER BY` took any column. The halving
+ * below still guards a Worker's memory.) A slice
  * that comes back exactly full has probably been truncated, and a truncated
  * answer written to the rollup is silent, permanent under-counting. So the job
  * treats a full result as a failure of that slice, halves it, and asks again.

@@ -1,5 +1,4 @@
-// Change requests (API.md §5.45; research/agent-writes-design-2026-10-08.md
-// §8): what the agent policy refuses an agent, asked of a person instead. An
+// Change requests (API.md §5.45): what the agent policy refuses an agent, asked of a person instead. An
 // escalation path, not a gate: a change within an agent's limits never waits,
 // and what no person may lift stands.
 

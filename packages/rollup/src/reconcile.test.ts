@@ -3,7 +3,7 @@
  * was built from, and whether it lets the rollup answer only where it agrees.
  *
  * Two halves. A fake engine checks the loop's decisions — where it starts, how
- * far it goes, what it does with an answer too big to read. `query-lab`'s
+ * far it goes, what it does with an answer too big to read. A local dataset's
  * million events, through DuckDB, check the thing those decisions serve: that a
  * faithful rollup reconciles to zero, and an unfaithful one is caught — short
  * by a batch, or still holding a person the events table has erased.
@@ -378,7 +378,8 @@ describe("coverage", () => {
 });
 
 // ---------------------------------------------------------------------------
-// For real, over query-lab's million events
+// For real, over a local dataset's million events: `query-lab/data`, which the
+// repository does not hold. Skipped without it.
 
 const LAB = join(import.meta.dirname, "../../../query-lab");
 const EVENTS = join(LAB, "data/events/*/*.parquet");
@@ -403,7 +404,7 @@ const build = { catalog: LOCAL_CATALOG, dialect: "duckdb" } as const;
 /** A week of the lab's arrivals: enough to be real, few enough to be quick. */
 const WEEK = { from: Date.parse("2026-07-01T00:00:00Z"), to: Date.parse("2026-07-08T00:00:00Z") };
 
-describe.skipIf(!ready)("against query-lab's dataset", () => {
+describe.skipIf(!ready)("against the local dataset", () => {
 	const scratch = mkdtempSync(join(tmpdir(), "reconcile-"));
 	afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 

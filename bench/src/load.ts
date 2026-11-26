@@ -7,12 +7,12 @@
  * queryable. A general load generator would do the throughput part, but not
  * the first: **the events have to be shaped like real events.**
  *
- * `query-lab`'s scan measurements moved substantially when its identity was
- * made realistic, because `person_id` is a 36-character UUID and the single
+ * The query layer's scan measurements, made on local Parquet with DuckDB,
+ * moved substantially when the data's identity was made realistic, because `person_id` is a 36-character UUID and the single
  * largest column in the table. Traffic whose `distinct_id` is a counter
  * compresses far better than traffic from real visitors, so a pruning ratio
  * measured against it would not transfer to anyone's real table. This reuses
- * `generate.ts` — the same generator `bench` and `query-lab` use — so what
+ * `generate.ts` — the same generator `bench` and those measurements use — so what
  * lands is comparable to what was modelled.
  *
  * Nothing here is a benchmark of Cloudflare. It is a way to fill a table and

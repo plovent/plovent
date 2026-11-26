@@ -31,7 +31,7 @@ export const DEFINITIONS_TTL_MS = 30_000;
  * while another caller in it reads the object anew, or where reading it
  * fails: so a copy lapsing never sends every caller in the isolate to the
  * project's one object at once, nor fails them while it is overloaded (the
- * 2026-10-30 scale run, research/ingest-lab.md).
+ * 2026-10-30 scale run).
  */
 export const DEFINITIONS_STALE_MS = 5 * 60_000;
 

@@ -1157,7 +1157,7 @@ export interface IssueStore extends SymbolStore, CloudflareStore, DiagnosisStore
 	noticesHeld(held: readonly HeldNotice[], now: number): Promise<void>;
 	/**
 	 * Forgets a person, by every distinct id of theirs, anonymous ids among
-	 * them (an erasure, research/dpa-erasure.md): the Worker's occurrences kept
+	 * them (an erasure): the Worker's occurrences kept
 	 * under those ids, or in the sessions the object knew as theirs, deleted,
 	 * and never kept or recorded again from a later read of Cloudflare, which
 	 * still has them for days; each issue's latest occurrence that was theirs

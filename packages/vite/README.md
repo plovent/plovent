@@ -520,7 +520,7 @@ key held in a constant:
 ## Generative Slots
 
 A slot is a part of a page whose props a slot experiment may change, within
-a schema the site declares (the internal plan's B1). Each test variant
+a schema the site declares. Each test variant
 is the experiment's flag's value, `{ slot, v, schema, props, assets, brand,
 checks }`, at most 8 KB as canonical JSON; its control's is `{ slot }`, the
 code's own props.

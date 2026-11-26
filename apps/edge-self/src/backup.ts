@@ -12,7 +12,7 @@
  * its last copy for the retention less up to seven days, 14 days at least of
  * the default 21, and the whole retention at most. Never longer: every copy
  * is made while its file is in R2, which is what keeps an erased person's
- * rows out of the backup within the month (research/dpa-erasure.md §1).
+ * rows out of the backup within the month.
  *
  * Both buckets are listed in key order, each page of the live bucket against
  * the copies in its range, so finding what is due costs a list call a

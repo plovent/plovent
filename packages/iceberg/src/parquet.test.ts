@@ -1,8 +1,8 @@
 /**
  * The Parquet writer, read back by a reader that is not this code: DuckDB,
  * as `packages/query/src/run.test.ts` uses it — skipped where it is not
- * installed. The live proof, that R2 SQL and Spark honour a delete built from
- * it, is in research/data-residency.md §6b.
+ * installed. R2 SQL and Spark were measured, on a real deployment, honouring a
+ * delete built from it.
  */
 
 import { execFileSync } from "node:child_process";

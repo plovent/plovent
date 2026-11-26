@@ -7,7 +7,7 @@
  * A page is `limit` rows, 100 unless asked, 50,000 at most, and a cursor on
  * its last row for the next: R2 SQL refuses `OFFSET`, and a page read after
  * the last row reads only its window, which rows arriving meanwhile cannot
- * shift (`research/r2-sql-limits-2026-09-26.md`). A cursor holds the window
+ * shift. A cursor holds the window
  * the first page read, so the pages after it read the same one, and a
  * fingerprint of the question, so it serves no other.
  *

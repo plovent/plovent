@@ -247,7 +247,8 @@ export function tablesFor(products: ReadonlySet<Product>): Table[] {
  * 300 seconds — the sink default, and deliberately not the 60-second minimum.
  *
  * Roll interval decides how many objects the table is spread across, and
- * `query-lab/R2-LAYER.md` measures what that costs: every R2 SQL query pays R2
+ * what that costs was measured (DESIGN.md §4, "Small files are the expensive
+ * trap"): every R2 SQL query pays R2
  * Class B operations per file it touches, so a 60-second roll produces five
  * times the files and five times that charge for identical data. Before
  * compaction catches up, the difference is roughly $1,000/month versus
@@ -276,7 +277,7 @@ const COMPACTION_TARGET_MB = 128;
  * time travel to recover from a bad write, and erased rows gone from R2
  * about a week after the job that erased them — measured on the test
  * deployment as the job's day, plus this, plus one maintenance run of up to
- * two hours (research/data-residency.md §6b). The DPA's timeline states it.
+ * two hours. The DPA's timeline states it.
  */
 const SNAPSHOT_RETENTION_DAYS = 7;
 
@@ -355,8 +356,8 @@ const BACKUP_DAYS = backupDaysOf(process.argv);
  * region Cloudflare names it for. A hint is best effort, not a guarantee, and
  * is honoured only when a bucket of its name is first made: one made before
  * stays where it is. It is all the tables can have: Basin Catalog refuses a
- * bucket with a jurisdiction, `R2 bucket not found` (research/data-residency.md
- * §1; measured again 2026-10-21). The Durable Objects take a real one,
+ * bucket with a jurisdiction, `R2 bucket not found` (measured 2026-09-22, and
+ * again 2026-10-21). The Durable Objects take a real one,
  * `JURISDICTION` (apps/edge-self/src/jurisdiction.ts).
  */
 export const LOCATION_HINTS = {
@@ -578,11 +579,11 @@ run npx wrangler r2 bucket catalog enable "$BUCKET"
 # Before the table exists, so the table inherits it. This is not tuning.
 #
 # Every R2 SQL query pays R2 Class B operations for each file it touches, and an
-# uncompacted table is spread across hundreds of thousands of them. Measured in
-# query-lab/R2-LAYER.md: ~$2.58/month compacted versus ~$1,023/month not, for
+# uncompacted table is spread across hundreds of thousands of them. Measured
+# (DESIGN.md §4): ~$2.58/month compacted versus ~$1,023/month not, for
 # identical data and identical queries. Enabling it later leaves a window where
 # the table is accumulating files that nothing will merge.
-echo "==> ${step()}  Compaction (mandatory — see query-lab/R2-LAYER.md)"
+echo "==> ${step()}  Compaction (mandatory — see DESIGN.md §4)"
 run npx wrangler r2 bucket catalog compaction enable "$BUCKET" \\
   --target-size ${COMPACTION_TARGET_MB} \\
   --token "$CATALOG_TOKEN"
@@ -637,8 +638,8 @@ function backupSteps(days: number, location: LocationHint | null): string {
 	return `
 # The daily backup's bucket (docs/recovery.md §6), never the tables' own: its
 # rule deletes everything in it, each copy ${days} days after it was written,
-# which keeps an erased person's rows out of it within the month an erasure has
-# (research/dpa-erasure.md). The rule is put on afresh, so a run with other days
+# which keeps an erased person's rows out of it within the month an erasure has.
+# The rule is put on afresh, so a run with other days
 # changes it. The Worker copies to the bucket once it binds it as BACKUP.
 backup() {
   echo "==> $1  Backup bucket"
@@ -721,7 +722,7 @@ else
   else
     echo "    COMPACTION IS NOT ENABLED."
     echo "    An uncompacted table costs roughly 400x more in R2 Class B"
-    echo "    operations for identical data — see query-lab/R2-LAYER.md."
+    echo "    operations for identical data — see DESIGN.md §4."
     echo "    Response: $MAINTENANCE"
     fail=1
   fi
@@ -785,8 +786,8 @@ if echo "$RULES" | grep -q "Expire objects after ${days} days"; then
   echo "    $BACKUP_BUCKET: each copy deleted ${days} days after it was written"
 else
   echo "    THE BACKUP'S COPIES DO NOT EXPIRE AFTER ${days} DAYS."
-  echo "    An erased person's rows would outlast the month an erasure has"
-  echo "    (research/dpa-erasure.md). ./infra/provision.sh --backup-only puts the rule on."
+  echo "    An erased person's rows would outlast the month an erasure has."
+  echo "    ./infra/provision.sh --backup-only puts the rule on."
   echo "    Its rules: $RULES"
   fail=1
 fi
@@ -1078,8 +1079,7 @@ knowing before you run it:
                   week of time travel, and erased rows gone from R2 about a
                   week after the daily job erases them. Off, they never go.
 
-The first two are measured in query-lab/R2-LAYER.md; the third follows from
-research/data-residency.md §6b.
+The first two are measured in DESIGN.md §4; the third in its §8.
 `);
 }
 

@@ -9,7 +9,7 @@
  * however often Cloudflare delivers it (API.md §5.22). A person who signed
  * in is named to Cloudflare by their anonymous id alone, found again through
  * Plovent's merge, and an erasure leaves nothing in Plovent that leads from
- * that id or their sessions back to them (§7.4, research/dpa-erasure.md).
+ * that id or their sessions back to them (§7.4).
  */
 
 import { readFileSync } from "node:fs";

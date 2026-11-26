@@ -1,6 +1,6 @@
 /**
  * Agent writes for flags and experiments, and the activity record's routes
- * (API.md §5.45; research/agent-writes-design-2026-10-08.md): narrow writes
+ * (API.md §5.45): narrow writes
  * that change one thing of a flag or an experiment, each taking the version
  * its writer read; the record of every change, whoever made it; putting a
  * change back; and the agent policy (`agentpolicy.ts`) every write by an

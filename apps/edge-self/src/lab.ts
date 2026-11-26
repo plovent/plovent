@@ -1,5 +1,5 @@
 /**
- * The ingest lab's arms (research/ingest-lab.md): how a capture request is
+ * The ingest lab's arms: how a capture request is
  * ingested, named by its `X-Plovent-Lab-Arm`, on a deployment with
  * `LAB_ARMS=1` only. Each arm runs the real ingest; they differ in where
  * and when.

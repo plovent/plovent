@@ -392,7 +392,7 @@
   // after the tables' week of history can still be undone. `pnpm provision
   // --backup` makes it, with the lifecycle rule that deletes each copy
   // BACKUP_RETENTION_DAYS after it was written, which keeps an erased person
-  // out of it within the month (research/dpa-erasure.md).
+  // out of it within the month.
   "r2_buckets": [
     { "binding": "TABLES", "bucket_name": "{{bucket}}" },
     { "binding": "EXPORTS", "bucket_name": "{{bucket}}" },

@@ -1,6 +1,6 @@
 /**
  * Copies of a person Plovent has no hold on, named in each erasure's answer
- * and in `GET /v0/erasures` (API.md §7.4–§7.5, research/dpa-erasure.md):
+ * and in `GET /v0/erasures` (API.md §7.4–§7.5):
  * what Cloudflare keeps of the site's own Worker, where it runs
  * `@plovent/worker` with Cloudflare's tracing or Workers Issues on.
  *

@@ -91,11 +91,11 @@ run npx wrangler r2 bucket catalog enable "$BUCKET"
 # Before the table exists, so the table inherits it. This is not tuning.
 #
 # Every R2 SQL query pays R2 Class B operations for each file it touches, and an
-# uncompacted table is spread across hundreds of thousands of them. Measured in
-# query-lab/R2-LAYER.md: ~$2.58/month compacted versus ~$1,023/month not, for
+# uncompacted table is spread across hundreds of thousands of them. Measured
+# (DESIGN.md §4): ~$2.58/month compacted versus ~$1,023/month not, for
 # identical data and identical queries. Enabling it later leaves a window where
 # the table is accumulating files that nothing will merge.
-echo "==> 4/35  Compaction (mandatory — see query-lab/R2-LAYER.md)"
+echo "==> 4/35  Compaction (mandatory — see DESIGN.md §4)"
 run npx wrangler r2 bucket catalog compaction enable "$BUCKET" \
   --target-size 128 \
   --token "$CATALOG_TOKEN"

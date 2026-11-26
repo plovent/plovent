@@ -2,7 +2,7 @@
  * Does R2 SQL bill for the columns a query reads, or for whole files?
  *
  * This is the single unverified fact the whole query layer's economics rest
- * on. `query-lab/RESULTS.md` measured both answers from Parquet metadata and
+ * on. Both answers were measured from Parquet metadata, on local files, and
  * they differ by about 4.2x — $312/month against $1,323 at 100M events — but
  * only the endpoint can say which one is true.
  *
@@ -142,7 +142,7 @@ if (narrow && widest && narrow.metrics.bytes_scanned > 0) {
 			`R2 SQL is\n${ratio > 2 ? "**pruning**: what a query reads decides what it pays." : "**not obviously pruning at this scale** — see the caveat below."}\n`,
 	);
 	console.log(
-		`\`query-lab\` predicts the two differ by roughly the ratio of the columns'\n` +
+		`Parquet metadata predicts the two differ by roughly the ratio of the columns'\n` +
 			`own sizes: \`properties\` is 12.4 bytes an event and \`event\` is 0.29, so a\n` +
 			`pruning engine should show something near 40x and a whole-file engine 1x.\n`,
 	);

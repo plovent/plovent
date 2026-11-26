@@ -15,12 +15,12 @@
  *
  * ## Why bother, when raw events were affordable
  *
- * Because affordable and fast are different questions. `query-lab` measured a
- * 90-day funnel at 20.33 MB per million events in the window, which at 100M
+ * Because affordable and fast are different questions. A 90-day funnel was
+ * measured, over local Parquet, at 20.33 MB per million events in the window, which at 100M
  * events a month is ~6 GB and a several-second wait.
  *
  * What the rollup then saves, measured rather than hoped for
- * (`query-lab/ROLLUP.md`): **25x on a trend**, which never touches a person at
+ * (DESIGN.md §5, third result): **25x on a trend**, which never touches a person at
  * all, and **1.3x on a retention grid** on that dataset — rising to about 2.2x
  * at a realistic session density, since how far a rollup row collapses is
  * exactly how many events a person sends on a day they are active, and the
@@ -309,7 +309,7 @@ export function rolledRows(
  * becomes the row's `slice`. A backfilled row then says which arrivals it
  * holds as exactly as a row built at ingest does, so a reader can ask it for
  * the same arrivals it asks the events table for, and reconciliation can
- * compare it hour by hour. It costs rows: measured on `query-lab`, splitting by
+ * compare it hour by hour. It costs rows: measured on a local million events, splitting by
  * arrival hour makes 970,056 rows of what was 794,880.
  *
  * And an event dated at or after the end of the hour it arrived in is a row

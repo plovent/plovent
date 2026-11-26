@@ -1,8 +1,7 @@
 /**
  * The activity record of a project's flags and experiments: every change to
  * one, whoever makes it and however it arrives, kept in the project's flags
- * object in the same write as the change (research/agent-writes-design-2026-10-08.md
- * §6; API.md §5.45). Every credential is recorded the same way, an agent's as
+ * object in the same write as the change (API.md §5.45). Every credential is recorded the same way, an agent's as
  * a person's: its id and label, the template it was issued from, and whether
  * the project's limits held it.
  *

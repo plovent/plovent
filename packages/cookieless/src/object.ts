@@ -22,7 +22,7 @@
  *
  * Deleted means gone from the object at once. Like everything an object
  * keeps, it stays in the object's point-in-time recovery for Cloudflare's 30
- * days, which only the account's owner can restore (research/dpa-erasure.md).
+ * days, which only the account's owner can restore.
  */
 
 import { retryable } from "cloudflare:durable-objects";

@@ -8,7 +8,7 @@
 import type { ArmWorst, CellReport, Report, Worst } from "./model.ts";
 import { GAPS } from "./sql.ts";
 
-/** What each arm is (apps/edge-self/src/lab.ts, research/ingest-lab.md). */
+/** What each arm is (apps/edge-self/src/lab.ts). */
 export const ARM_LABELS: Record<string, string> = {
 	a: "inline, no dedupe",
 	b: "inline, dedupe: an object per visitor",

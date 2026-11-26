@@ -29,8 +29,8 @@
  * - the conformance adapters' SDKs to the builds the corpus was recorded
  *   against: moving one is re-recording it (`conformance/README.md`);
  * - and everything to releases at least a week old — npm, PyPI, Maven, DuckDB
- *   and the base image alike — `minimumReleaseAge` in `pnpm-workspace.yaml`
- *   (research/dependency-cooldowns-2026-09-26.md). An exception: a
+ *   and the base image alike — `minimumReleaseAge` in `pnpm-workspace.yaml`.
+ *   An exception: a
  *   version that fixes an advisory against what we run, found in OSV. An npm
  *   package's is excepted in `minimumReleaseAgeExclude`, naming the advisory;
  *   a requested first-party release, or one a person asked for once (REQUESTED

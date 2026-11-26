@@ -1,6 +1,6 @@
 /**
- * How long an exception takes to be seen, step 1 of the urgent errors path
- * (research/follow-ups.md): no product change, only a measurement. Each
+ * How long an exception takes to be seen, step 1 of the urgent errors path:
+ * no product change, only a measurement. Each
  * probe captures an `$exception` of its own, a new issue, and times it from
  * the capture's answer to
  * - **live**: its issue in `GET /v0/error_tracking/issues`, as the issues

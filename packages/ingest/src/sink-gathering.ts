@@ -5,7 +5,7 @@
  * one by one, they came to 1,000–2,700 sends a minute to one Pipelines
  * stream in an error storm, and the binding refused about a tenth with a
  * bare `10037`, some of which had landed, so their retries were stored
- * twice (lab runs of 2026-10-30, research/ingest-lab.md). Gathered, the
+ * twice (lab runs of 2026-10-30). Gathered, the
  * stream takes one send a batch.
  *
  * Gathered only within one invocation, as `LinkGathering` in

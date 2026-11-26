@@ -1,5 +1,5 @@
 // Agent writes for flags and experiments, and the activity record (API.md
-// §5.45; research/agent-writes-design-2026-10-08.md).
+// §5.45).
 //
 // The narrow writes' cases marked "PostHog" are ported from PostHog's
 // `products/feature_flags/backend/api/test/test_feature_flag_rollout_actions.py`

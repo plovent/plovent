@@ -16,9 +16,9 @@ import type { QueryPlan, TimeWindow } from "./types.ts";
 
 /**
  * Compressed bytes per event, per column, measured with DuckDB from
- * `query-lab`'s dataset: 1,005,265 events in 96.63 MB of zstd Parquet, day
- * partitioned, UUIDv7 ids, a ~400-byte property bag. Re-measure with
- * `./query-lab/run.sh`; a real table's mix will differ, which is why
+ * a generated dataset: 1,005,265 events in 96.63 MB of zstd Parquet, day
+ * partitioned, UUIDv7 ids, a ~400-byte property bag. A real table's mix will
+ * differ, which is why
  * `estimateScan` takes these rather than assuming them.
  */
 export const MEASURED_COLUMN_BYTES: Readonly<Record<string, number>> = {
@@ -49,7 +49,7 @@ export const MEASURED_COLUMN_BYTES: Readonly<Record<string, number>> = {
 	sample_interval: 0.01,
 	elements_chain: 0.003,
 	city: 0.003,
-	// Not in `query-lab`'s dataset. A handful of values each, as `country` has,
+	// Not in that dataset. A handful of values each, as `country` has,
 	// so as `country` until measured there: the test deployment's, with one
 	// browser and one OS, stored 0.03.
 	browser: 0.381,
@@ -71,12 +71,12 @@ export const MEASURED_COLUMN_BYTES: Readonly<Record<string, number>> = {
  * That makes these the most traffic-dependent numbers in this file. A rollup
  * row covers one person, one day, one event name and one hour of arrival, so
  * how many events it covers is how densely that product's users are active;
- * `query-lab`'s seed spreads a person's events across the window instead of
+ * that dataset's seed spreads a person's events across the window instead of
  * clustering them into sessions, so its 1.04 events per rollup row is a
  * pessimistic floor for rows the backfill builds. Rows built at ingest are one
  * per request, not per hour, and have not been measured at volume.
- * `query-lab/ROLLUP.md` measures the sensitivity to density rather than leaving
- * it to be guessed.
+ * The sensitivity to density was measured rather than left to be guessed
+ * (DESIGN.md §5, third result).
  */
 export const MEASURED_ROLLUP_COLUMN_BYTES: Readonly<Record<string, number>> = {
 	person_key: 8.337,

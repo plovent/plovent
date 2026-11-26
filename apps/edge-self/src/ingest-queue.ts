@@ -4,7 +4,7 @@
  * `INGEST_QUEUE` and the request answered once the queue has all of it, so
  * an answer means the batch is durable; this Worker consumes the queue and
  * ingests each message as its request would have been ingested
- * (`ingestCaptured`). The ingest lab's arm d (research/ingest-lab.md),
+ * (`ingestCaptured`). The ingest lab's arm d,
  * chosen over ingesting inline for reliability: it lost nothing and stored
  * no copies where inline ingest timed out under an error storm.
  *

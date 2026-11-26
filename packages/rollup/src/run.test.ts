@@ -1,13 +1,14 @@
 /**
- * The job, run for real against `query-lab`'s million events through DuckDB.
+ * The job, run for real against a local dataset's million events through DuckDB.
  *
  * `job.test.ts` checks the loop's decisions against a fake engine. This checks
  * the thing those decisions are in service of: that what the job writes is a
  * faithful aggregate of what it read. A loop that slices and narrows correctly
  * but drops an event somewhere is still broken, and only real data shows it.
  *
- * Skipped where the dataset or DuckDB is absent: `./query-lab/run.sh` makes
- * the first, and the second is a `brew install duckdb` away.
+ * Skipped where the dataset or DuckDB is absent: the first is read from
+ * `query-lab/data`, a local directory the repository does not hold, and the
+ * second is a `brew install duckdb` away.
  */
 
 import { execFileSync } from "node:child_process";
@@ -73,7 +74,7 @@ function directly(from: number, to: number): Array<Record<string, string>> {
 	return [{ events: events ?? "0", groups: groups ?? "0" }];
 }
 
-describe.skipIf(!ready)("the rollup job, over query-lab's events", () => {
+describe.skipIf(!ready)("the rollup job, over the local dataset's events", () => {
 	it("writes exactly the events it read, and one row per person-day-event", async () => {
 		const days = 5;
 		const collector = new Collector();
@@ -102,7 +103,7 @@ describe.skipIf(!ready)("the rollup job, over query-lab's events", () => {
 		// lab's generator spreads a person's events across the window instead of
 		// clustering them into sessions, so in a five-day slice almost every
 		// person-day-event triple is unique and the rollup collapses nothing.
-		// That is a property of the seed, measured in query-lab/ROLLUP.md, not of
+		// That is a property of the seed (DESIGN.md §5, third result), not of
 		// the job — which is why the real assertion is the one above, that the
 		// rows equal the distinct triples exactly.
 		expect(report.rows).toBeLessThanOrEqual(report.events);

@@ -45,7 +45,7 @@ Nothing under PostHog's `ee/` is read.
    session it carries: about a write every 3 s while someone is active,
    posthog-js's flush interval. At $4.50 a million writes that is roughly
    $0.0002 for a 50-request recording, against PostHog's $0.0017 to $0.0027
-   a recording at 100k to 1M a month (`research/cloudflare-analytics-thesis.md`).
+   a recording at 100k to 1M a month.
    Buffering can come later without changing the layout.
 3. **PostHog's block lines, gzipped.** A block is the JSONL PostHog writes,
    `[windowId, event]` a line, every event's timestamp already corrected.

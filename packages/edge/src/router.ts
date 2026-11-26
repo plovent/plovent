@@ -192,7 +192,7 @@ export interface EdgeOptions {
 	 */
 	handoff?: (batch: CapturedBatch) => Promise<void>;
 	/**
-	 * The ingest lab only (research/ingest-lab.md): a capture request's
+	 * The ingest lab only: a capture request's
 	 * `X-Plovent-Lab-Arm` names how its batch is ingested, in place of
 	 * `handoff`. Unset, or an arm not named here, as the deployment does.
 	 */
