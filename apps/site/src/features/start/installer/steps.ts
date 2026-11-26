@@ -109,6 +109,8 @@ export interface Made {
 	namespaceId?: string;
 	applicationId?: string;
 	updateTokenId?: string;
+	/** The update token set as the edge Worker's `UPDATE_TOKEN`: the step is done only then. */
+	updateBound?: boolean;
 	/** Why the update token wasn't made, where it wasn't. */
 	updatesNote?: string;
 	/** An update's own, beside what it found made (update.ts). */
@@ -1165,28 +1167,38 @@ export async function daily({ api, install, release, made, save }: StepContext) 
  * updates are deployed with a token of the person's own.
  */
 async function updates({ api, install, made, kept, save }: StepContext) {
-	if (made.updateTokenId || made.updatesNote) return;
+	if (made.updatesNote || (made.updateTokenId && made.updateBound)) return;
 	const parts = partsOf(install.name);
 	try {
-		// A Worker is named in a policy by its tag, under the account: flat, or by
-		// name, Cloudflare answers with a server error or a token that opens nothing.
-		const scripts = await api.get<{ id: string; tag: string }[]>("/workers/scripts");
-		const tags = scripts
-			.filter((one) => one.id === parts.worker || one.id === parts.auth)
-			.map((one) => [`com.cloudflare.edge.worker.script.${one.tag}`, "*"]);
-		const token = await freshToken({ api, made, save }, parts.token, [
-			{
-				effect: "allow",
-				resources: { [`com.cloudflare.api.account.${api.accountId}`]: Object.fromEntries(tags) },
-				permission_groups: await groupsNamed(api, ["Individual Workers Editor"]),
-			},
-		]);
-		kept.updateToken = token.value;
-		made.updateTokenId = token.id;
-		await save();
+		// Made once: a try that stopped with it made and not yet the Worker's goes on to hand it over.
+		if (!made.updateTokenId || !kept.updateToken) {
+			// A Worker is named in a policy by its tag, under the account: flat, or by
+			// name, Cloudflare answers with a server error or a token that opens nothing.
+			const scripts = await api.get<{ id: string; tag: string }[]>("/workers/scripts");
+			const tags = scripts
+				.filter((one) => one.id === parts.worker || one.id === parts.auth)
+				.map((one) => [`com.cloudflare.edge.worker.script.${one.tag}`, "*"]);
+			const token = await freshToken({ api, made, save }, parts.token, [
+				{
+					effect: "allow",
+					resources: {
+						[`com.cloudflare.api.account.${api.accountId}`]: Object.fromEntries(tags),
+					},
+					permission_groups: await groupsNamed(api, ["Individual Workers Editor"]),
+				},
+			]);
+			kept.updateToken = token.value;
+			made.updateTokenId = token.id;
+			await save();
+		}
 		await api.patch(`/workers/scripts/${parts.worker}/secrets-bulk`, {
-			secrets: { UPDATE_TOKEN: { name: "UPDATE_TOKEN", type: "secret_text", text: token.value } },
+			secrets: {
+				UPDATE_TOKEN: { name: "UPDATE_TOKEN", type: "secret_text", text: kept.updateToken },
+			},
 		});
+		// Noted only once the Worker has it: Cloudflare busy just then, the step is tried again,
+		// and a token noted as made would have ended it there, made and never the Worker's.
+		made.updateBound = true;
 	} catch (error) {
 		if (error instanceof ApiError && error.passing) throw error;
 		made.updatesNote = error instanceof Error ? error.message : String(error);

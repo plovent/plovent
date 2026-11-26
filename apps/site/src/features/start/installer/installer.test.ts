@@ -1459,6 +1459,27 @@ describe("an install, against a stand-in Cloudflare", () => {
 		);
 	});
 
+	it("gives the Worker its update token though Cloudflare was busy when it was first handed over", async () => {
+		const cloudflare = fakeCloudflare();
+		// The token is made, and setting it as the Worker's secret answers 503, twice.
+		cloudflare.refuse(/^\/workers\/scripts\/acme\/secrets-bulk$/u, 503, {
+			method: "PATCH",
+			times: 2,
+		});
+		const state = begin();
+		await run(state, cloudflare);
+		const install = installOf(state);
+		expect(finished(install)).toBe(true);
+		expect(install.steps.find((step) => step.id === "updates")?.detail).not.toMatch(/Not made/u);
+		// Bound, and by the one token: none made again for the tries.
+		expect(cloudflare.made.secrets.get("acme")).toEqual(["UPDATE_TOKEN"]);
+		expect(cloudflare.made.tokens.filter((one) => one.name === "acme-updates")).toHaveLength(1);
+		expect(cloudflare.made.tokens.find((one) => one.name === "acme-updates")?.id).toBe(
+			state.made.updateTokenId,
+		);
+		expect(state.made.updateBound).toBe(true);
+	});
+
 	it("lets the analytics token read the account's zones, for the AI bots report", async () => {
 		const cloudflare = fakeCloudflare();
 		const state = begin();
@@ -2025,6 +2046,25 @@ describe("holding the person's sign-in", () => {
 		await expect(ready(sign, CLIENT, busy.fetcher, HOUR - 60_000)).rejects.toBeInstanceOf(
 			TokenError,
 		);
+		// Rate limited, or timed out: neither says the refresh token is spent, which a request
+		// Cloudflare never took can't have, so the sign-in is kept and asked for again.
+		for (const answer of [
+			new Response(null, { status: 429, headers: { "retry-after": "30" } }),
+			new Response(null, { status: 408 }),
+			new Response(null, { status: 425 }),
+		]) {
+			const error = await ready(sign, CLIENT, endpoint(answer).fetcher, HOUR - 60_000).catch(
+				(caught: unknown) => caught,
+			);
+			expect(error, String(answer.status)).toBeInstanceOf(TokenError);
+			expect((error as TokenError).lapsed, String(answer.status)).toBe(false);
+		}
+		// Any other refusal, 401's among them, is one asking again won't change: lapsed.
+		for (const status of [401, 403])
+			expect(
+				await ready(sign, CLIENT, endpoint(new Response(null, { status })).fetcher, HOUR - 60_000),
+				String(status),
+			).toBeNull();
 		expect(await ready(sign, CLIENT, endpoint().fetcher, HOLD_MS)).toBeNull();
 		// Without a refresh token, or a client to renew with, the hour is all there is.
 		expect(await ready(sign, undefined, endpoint().fetcher, HOUR + 1)).toBeNull();

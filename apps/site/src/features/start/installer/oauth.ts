@@ -58,6 +58,9 @@ async function post(client: Client, path: string, body: Record<string, string>, 
 	}
 }
 
+/** The refusals under 500 that are for now, as a busy 5xx is: none of them judged the token. */
+const FOR_NOW: ReadonlySet<number> = new Set([408, 425, 429]);
+
 /** A grant from the token endpoint, its token's life capped at an hour. */
 export async function tokensFrom(
 	client: Client,
@@ -73,8 +76,13 @@ export async function tokensFrom(
 		scope?: string;
 	} | null;
 	if (!response.ok || !json?.access_token)
-		// OAuth's 400 (invalid_grant) and 401: the refresh token is spent, revoked or lapsed.
-		throw new TokenError("Cloudflare didn't hand over a token", response.status < 500);
+		// OAuth's 400 (invalid_grant) and 401: the refresh token is spent, revoked or lapsed. Busy
+		// (5xx), rate limited (429) or too slow or early to be taken (408, 425) says nothing of the
+		// token, which a request Cloudflare never took has not spent: maybe for now, asked again.
+		throw new TokenError(
+			"Cloudflare didn't hand over a token",
+			response.status < 500 && !FOR_NOW.has(response.status),
+		);
 	return {
 		token: json.access_token,
 		expiresAt: now + Math.min((json.expires_in ?? 3600) * 1000, TOKEN_MS),
