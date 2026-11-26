@@ -12,6 +12,7 @@
     "withastro"
   ],
   "homepage": "https://plovent.com/docs",
+  "bugs": "https://github.com/plovent/plovent/issues",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
