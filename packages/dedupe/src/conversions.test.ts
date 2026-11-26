@@ -24,7 +24,10 @@ import { CONVERSION_KEEP_MS, CONVERSION_SHARDS, MATCH_KEEP_MS, PENDING_MS } from
 let n = 0;
 const fresh = () => env.CONVERSIONS.getByName(`conversions-test-${n++}`);
 const project = () => `p${n++}`;
-const NOW = Date.parse("2026-11-18T12:00:00Z");
+// The real clock's now, to the second: the object's alarm is set by the times it is
+// given, and workerd runs one that has come due, so a fixed date ran every test's
+// alarm for real once that date's week had passed (2026-11-25), wiping what it kept.
+const NOW = Math.floor(Date.now() / 1000) * 1000;
 
 /** Keys whose objects differ: their first hex picks the shard. */
 const keyIn = (shard: number, tail: string) =>
