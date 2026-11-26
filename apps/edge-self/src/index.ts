@@ -3892,6 +3892,10 @@ const worker = {
 			functions: async (project) =>
 				((await definitions(project, Date.now())).destinations ??
 					[]) as unknown as StoredHogFunction[],
+			// Where the project asks for consent, so a server's conversion with no
+			// advertising answer is held there as the law's own countries are (API.md §5.63).
+			consentRequired: async (project) =>
+				(await definitions(project, Date.now())).consentRequired ?? null,
 			box: await boxOf(env),
 			destinations: (project) => objectDestinations(DESTINATIONS, project),
 			fetch: (url, init) => fetch(url, init),
