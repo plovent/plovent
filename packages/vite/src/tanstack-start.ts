@@ -227,7 +227,10 @@ const BUILT_FILE = /^\/(?:llms(?:-full)?\.txt|[\w.-]*sitemap[\w.-]*\.xml)$/iu;
  * data names): only for a GET or HEAD of such a path, and only a 200 that
  * is no HTML page (an assets' single-page fallback is none of them).
  * Undefined, for `handler` to answer, where there is no such file or no
- * binding.
+ * binding. The assets are asked for the file whole, as a first read
+ * (`WHOLE`): they answer a request that says what it has 304 and one for a
+ * part 206, neither of which is the file, and `llms.txt` is counted, and
+ * given its MCP line, as it is served.
  */
 async function builtFile(request: Request, env: unknown): Promise<Response | undefined> {
 	if (request.method !== "GET" && request.method !== "HEAD") return undefined;
@@ -236,7 +239,9 @@ async function builtFile(request: Request, env: unknown): Promise<Response | und
 	const assets = bindingOf(env, name) ?? bindingOf(await workersEnv(), name);
 	if (!assets) return undefined;
 	try {
-		const response = await assets.fetch(request);
+		const headers = new Headers(request.headers);
+		for (const name of WHOLE) headers.delete(name);
+		const response = await assets.fetch(new Request(request, { headers }));
 		const type = response.headers.get("content-type") ?? "";
 		if (response.status === 200 && !/^text\/html\b/iu.test(type)) return response;
 		await response.body?.cancel().catch(() => undefined);
@@ -245,6 +250,16 @@ async function builtFile(request: Request, env: unknown): Promise<Response | und
 	}
 	return undefined;
 }
+
+/** What makes a request one for less than the file: its validators and its range. */
+const WHOLE = [
+	"if-none-match",
+	"if-modified-since",
+	"if-match",
+	"if-unmodified-since",
+	"if-range",
+	"range",
+];
 
 /** The static assets binding's name where the build's slot data names none. */
 const ASSETS = "ASSETS";

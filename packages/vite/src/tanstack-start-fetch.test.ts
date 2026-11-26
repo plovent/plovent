@@ -155,6 +155,74 @@ describe("ploventFetch, with the build's files in the static assets", () => {
 		expect(fromSitemap.pages.map((page) => page.path)).toEqual(["/", "/pricing"]);
 	});
 
+	it("serves the file whole to a request that asks whether it changed, or for a part of it", async () => {
+		// The assets as Cloudflare's answer: 304 to a validator that matches, 206 to a range.
+		const asked: Request[] = [];
+		const files = {
+			fetch: async (request: Request) => {
+				asked.push(request);
+				const path = new URL(request.url).pathname;
+				const file = path === "/llms.txt" ? LLMS : path === "/sitemap.xml" ? SITEMAP : undefined;
+				if (file === undefined) return new Response("not found", { status: 404 });
+				const headers = {
+					"content-type": path.endsWith(".xml") ? "application/xml" : "text/plain; charset=utf-8",
+					etag: '"built"',
+					"last-modified": "Tue, 24 Nov 2026 18:00:00 GMT",
+				};
+				if (
+					request.headers.get("if-none-match") === '"built"' ||
+					request.headers.has("if-modified-since")
+				)
+					return new Response(null, { status: 304, headers });
+				if (request.headers.has("range"))
+					return new Response(file.slice(0, 10), {
+						status: 206,
+						headers: { ...headers, "content-range": `bytes 0-9/${file.length}` },
+					});
+				return new Response(file, { headers });
+			},
+		};
+		const { asked: handled, handler } = start();
+		const fetch = ploventFetch((request: Request, _env: unknown) => handler(request));
+		const conditions: Array<Record<string, string>> = [
+			{ "if-none-match": '"built"' },
+			{ "if-modified-since": "Tue, 24 Nov 2026 18:00:00 GMT" },
+			{ range: "bytes=0-9", "if-range": '"built"' },
+			{ "if-match": '"other"', "if-unmodified-since": "Mon, 23 Nov 2026 18:00:00 GMT" },
+		];
+		for (const headers of conditions) {
+			const llms = await fetch(
+				new Request(`${SITE}/llms.txt`, { headers: { ...headers, "user-agent": "Agent/1.0" } }),
+				{ ASSETS: files },
+			);
+			expect(llms.status, JSON.stringify(headers)).toBe(200);
+			const text = await llms.text();
+			expect(text).toContain("- [Pricing](https://site.example/pricing)");
+			expect(text).toContain("/_p/mcp");
+			const sitemap = await fetch(new Request(`${SITE}/sitemap.xml`, { headers }), {
+				ASSETS: files,
+			});
+			expect(sitemap.status, JSON.stringify(headers)).toBe(200);
+			expect(await sitemap.text()).toBe(SITEMAP);
+		}
+		expect(handled).toEqual([]);
+		// Asked of the assets as a first read, the request's other headers kept; the request itself untouched.
+		for (const request of asked) {
+			for (const name of [
+				"if-none-match",
+				"if-modified-since",
+				"if-match",
+				"if-unmodified-since",
+				"if-range",
+				"range",
+			])
+				expect(request.headers.has(name), name).toBe(false);
+		}
+		expect(asked[0]?.headers.get("user-agent")).toBe("Agent/1.0");
+		// Counted each time, as a read of the file.
+		expect(sent.filter((url) => url.includes("/posthog/")).length).toBeGreaterThanOrEqual(4);
+	});
+
 	it("leaves every other path, and any other method, to the site's handler", async () => {
 		const files = assets({ "/llms.txt": LLMS, "/pricing": "a file" });
 		const { asked, handler } = start();
