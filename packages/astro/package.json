@@ -18,6 +18,9 @@
     "url": "git+https://github.com/plovent/plovent.git",
     "directory": "packages/astro"
   },
+  "bin": {
+    "plovent": "./src/bin.ts"
+  },
   "files": [
     "dist",
     "components",
@@ -67,6 +70,9 @@
     }
   },
   "publishConfig": {
+    "bin": {
+      "plovent": "./dist/bin.js"
+    },
     "main": "./dist/index.js",
     "types": "./dist/index.d.ts",
     "exports": {

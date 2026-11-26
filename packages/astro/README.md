@@ -180,7 +180,9 @@ uncounted.
   variant and feed a day; never for a visitor shown the control's page who
   is in no arm, a bot shown the control, an automated browser or a preview.
   `plovent types` and the `literal-flag-key` lint are the Vite plugin's (its
-  README).
+  README). Its command, `plovent` (`plovent types`, `plovent brand`), is
+  this package's too, so `pnpm exec plovent types` runs in a site that has
+  `@plovent/astro` alone.
 - **Generative Slots:** a slot is defined in a module of its own with
   `defineSlot` of `@plovent/astro/slots` (no component: the page renders
   it), and read with `Astro.locals.plovent.slot(slot, props)`, the code's

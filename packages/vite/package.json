@@ -74,6 +74,11 @@
       "types": "./dist/tables.d.ts",
       "default": "./src/tables.ts"
     },
+    "./cli": {
+      "@plovent/source": "./src/cli.ts",
+      "types": "./dist/cli.d.ts",
+      "default": "./src/cli.ts"
+    },
     "./client": {
       "types": "./client.d.ts"
     },
@@ -121,6 +126,10 @@
       "./tables": {
         "types": "./dist/tables.d.ts",
         "default": "./dist/tables.js"
+      },
+      "./cli": {
+        "types": "./dist/cli.d.ts",
+        "default": "./dist/cli.js"
       },
       "./client": {
         "types": "./client.d.ts"

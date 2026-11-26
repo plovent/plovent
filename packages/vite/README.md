@@ -477,7 +477,8 @@ export const Route = createFileRoute("/pricing")({
   />`, with the island's content inside `<PloventProvider
   bootstrap={bootstrap}>`.
 
-**Types.** `plovent types`, this package's command, writes the project's
+**Types.** `plovent types`, this package's command (and `@plovent/astro`'s,
+which names the same one for an Astro site), writes the project's
 flags and the variants each can give (`GET /v0/flags`, with a token holding
 `feature_flag:read`: `PLOVENT_FLAGS_TOKEN`, else `PLOVENT_API_TOKEN`, and
 `PLOVENT_HOST`, from the environment or `.env`) into
