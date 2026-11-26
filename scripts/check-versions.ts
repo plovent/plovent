@@ -61,7 +61,7 @@ const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
  * release does not change the SQL they write. Moving it is a decision: run
  * `pnpm verify` on the new one first.
  */
-const DUCKDB = "1.5";
+const DUCKDB = "2.0";
 
 /** An Ubuntu release's own Python, for the image's base. */
 const UBUNTU_PYTHON: Record<string, string> = { jammy: "3.10", noble: "3.12" };
