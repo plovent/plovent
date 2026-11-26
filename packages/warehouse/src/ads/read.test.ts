@@ -25,6 +25,7 @@ import {
 	googleError,
 	serviceAccount,
 } from "./fakes.fixture.ts";
+import { META_BLOCK_MS } from "./meta.ts";
 import { AdAccounts } from "./object.ts";
 import { type AdReadDeps, type AdSteps, runAdRead } from "./read.ts";
 import { adTableName } from "./tables.ts";
@@ -500,6 +501,76 @@ describe("a Meta read", () => {
 			currency: "EUR",
 			time_zone: "Europe/Berlin",
 		});
+	});
+});
+
+describe("a Meta read whose account is nearly used up", () => {
+	it("keeps the answer that said so: one insights job started, the read paused after it, never started again", async () => {
+		const p = await setup("meta");
+		const nearly = { "x-fb-ads-insights-throttle": JSON.stringify({ acc_id_util_pct: 95 }) };
+		const meta = fakeFetch((request): Answer => {
+			const url = new URL(request.url);
+			// The job is started, and its answer says the account is at 95%.
+			if (request.method === "POST") return { body: { report_run_id: "6000" }, headers: nearly };
+			if (url.pathname.endsWith("/6000"))
+				return { body: { async_status: "Job Completed", async_percent_completion: 100 } };
+			if (url.pathname.endsWith("/6000/insights")) return { body: { data: [] } };
+			if (url.pathname.endsWith("/act_42"))
+				return { body: { name: "Acme", currency: "EUR", timezone_name: "Europe/Berlin" } };
+			return { body: { data: [] } };
+		});
+		const s = steps();
+		await runAdRead(
+			s.steps,
+			{ ...p.deps(meta.fetch), target: () => fakeTarget() },
+			p.started[0] as AdReadParams,
+		);
+		// One job: the one Meta started is the one polled and read.
+		expect(meta.requests.filter((r) => r.method === "POST")).toHaveLength(1);
+		expect(s.ran.filter((name) => name.startsWith("insights job"))).toEqual(["insights job"]);
+		// The read stops for as long as Meta's block lasts before its next call.
+		expect(s.slept).toEqual([
+			["insights job pause", META_BLOCK_MS],
+			["insights wait 1", 10_000],
+		]);
+		expect(p.accounts.state.run(p.started[0]?.run ?? "")).toMatchObject({
+			status: "completed",
+			requests: 7,
+		});
+	});
+
+	it("makes no further call in the part that heard it, which is tried again after the wait", async () => {
+		const p = await setup("meta");
+		let campaigns = 0;
+		const meta = fakeFetch((request): Answer => {
+			const url = new URL(request.url);
+			if (request.method === "POST") return { body: { report_run_id: "6000" } };
+			if (url.pathname.endsWith("/6000"))
+				return { body: { async_status: "Job Completed", async_percent_completion: 100 } };
+			if (url.pathname.endsWith("/act_42"))
+				return { body: { name: "Acme", currency: "EUR", timezone_name: "Europe/Berlin" } };
+			// The first read of the campaigns says the account is at 95%; the next does not.
+			if (url.pathname.endsWith("/campaigns") && campaigns++ === 0)
+				return {
+					body: { data: [] },
+					headers: { "x-fb-ads-insights-throttle": JSON.stringify({ acc_id_util_pct: 95 }) },
+				};
+			return { body: { data: [] } };
+		});
+		const s = steps();
+		await runAdRead(
+			s.steps,
+			{ ...p.deps(meta.fetch), target: () => fakeTarget() },
+			p.started[0] as AdReadParams,
+		);
+		// The ad sets were not asked for while the account was near its end.
+		const asked = meta.requests.map((r) => new URL(r.url).pathname.split("/").at(-1));
+		expect(asked.slice(0, 5)).toEqual(["act_42", "campaigns", "campaigns", "adsets", "ads"]);
+		expect(s.slept[0]).toEqual(["objects wait 1", META_BLOCK_MS]);
+		expect(s.ran).toContain("objects #2");
+		const run = p.accounts.state.run(p.started[0]?.run ?? "");
+		// The call not made is not counted: eight made.
+		expect(run).toMatchObject({ status: "completed", requests: 8 });
 	});
 });
 

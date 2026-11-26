@@ -79,9 +79,17 @@ describe("a read's calls", () => {
 		await client.call("act_42", {});
 		await client.call("act_42", {});
 		expect(time.waits.at(-1)).toBe(META_SLOW_GAP_MS);
+		// An answer that says the account is nearly used up is kept: what it asked was done.
 		pct = 95;
+		expect(client.pauseMs).toBe(0);
+		expect(await client.call("act_42", {})).toEqual({ data: [] });
+		expect(client.pauseMs).toBe(META_BLOCK_MS);
+		// The next call is the one stopped, and is not made.
+		const made = meta.requests.length;
 		const stopped = await client.call("act_42", {}).catch((e: unknown) => e);
 		expect(stopped).toMatchObject({ kind: "rate_limited", retryAfterMs: META_BLOCK_MS });
+		expect(meta.requests).toHaveLength(made);
+		expect(client.calls).toBe(made);
 		expect(meta.requests[0]?.headers.authorization).toBe("Bearer tok");
 		expect(meta.requests[0]?.url).toBe("https://graph.facebook.com/v27.0/act_42");
 	});

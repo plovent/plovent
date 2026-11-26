@@ -134,10 +134,19 @@ export function metaFailure(status: number, body: unknown, accountId: string): A
 	return null;
 }
 
-/** Calls of one read: paced, and stopped where Meta says the account is used up. */
+/**
+ * Calls of one read: paced, and stopped where Meta says the account is used
+ * up. An answer that came with the account nearly used up is the caller's
+ * all the same, as what it asked for was done (an insights job started, a
+ * page read): the stop is the next call's, which is not made (`limited`),
+ * and the caller's to wait out before anything further (`pauseMs`).
+ */
 export class MetaClient {
 	private last: number | null = null;
 	private gap = META_MIN_GAP_MS;
+	/** What the next call is refused with, unmade: the last answer said the account is nearly used up. */
+	private limited: AdReadError | null = null;
+	/** The calls made, a refused one's among them, never one not made. */
 	calls = 0;
 
 	readonly accountId: string;
@@ -160,12 +169,19 @@ export class MetaClient {
 		this.now = now;
 	}
 
+	/** How long to stop for before another call, as the last answer said; 0 where it said nothing. */
+	get pauseMs(): number {
+		return this.limited?.retryAfterMs ?? 0;
+	}
+
 	/** A GET or POST of a Graph path, its answer's JSON. */
 	async call(
 		path: string,
 		params: Record<string, string>,
 		method: "GET" | "POST" = "GET",
 	): Promise<Row> {
+		// The answer before this said the next would be refused: not asked.
+		if (this.limited) throw this.limited;
 		const since = this.last === null ? Number.POSITIVE_INFINITY : this.now() - this.last;
 		if (since < this.gap) await this.wait(this.gap - since);
 		this.last = this.now();
@@ -192,8 +208,10 @@ export class MetaClient {
 			throw new Error(`Meta answered ${response.status}`);
 		}
 		if (usage.pct >= 90 || usage.regainMs > 0) {
-			// This answer counts; the next call would be refused: stop the read for as long as Meta says.
-			throw new AdReadError(
+			// This answer counts, and is returned: thrown away, a job it started would be started
+			// again and the first left running. The next call would be refused: it is the one stopped,
+			// for as long as Meta says.
+			this.limited = new AdReadError(
 				"rate_limited",
 				{
 					code: "rate_limited",

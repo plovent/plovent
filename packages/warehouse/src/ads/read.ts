@@ -116,6 +116,8 @@ type PartResult =
 			requests: number;
 			read?: AccountRead;
 			value?: string;
+			/** How long the platform said to stop for before another call, with its last answer. */
+			pause_ms?: number;
 	  }
 	| {
 			ok: false;
@@ -137,6 +139,8 @@ interface Session {
 	/** What an earlier part returned as its value: Meta's insights job. */
 	values: Map<string, string>;
 	counted: (n: number) => void;
+	/** The platform said, with an answer it gave, to stop this long before another call. */
+	paused: (ms: number) => void;
 }
 
 interface Part {
@@ -250,8 +254,11 @@ function metaClient(session: Session, deps: AdReadDeps): MetaClient {
 	);
 	const call = client.call.bind(client);
 	client.call = async (...args) => {
-		session.counted(1);
-		return call(...args);
+		// A call the client refuses unmade, its last answer having said to stop, is none.
+		if (client.pauseMs === 0) session.counted(1);
+		const answer = await call(...args);
+		if (client.pauseMs > 0) session.paused(client.pauseMs);
+		return answer;
 	};
 	return client;
 }
@@ -454,6 +461,7 @@ export async function runAdRead(
 	const step = (name: string, part: Part): Promise<PartResult> =>
 		steps.do(name, async () => {
 			let counted = 0;
+			let paused = 0;
 			const written: Partial<Record<AdTableKind, number>> = {};
 			try {
 				const credential = await deps.credential(context);
@@ -463,6 +471,7 @@ export async function runAdRead(
 					read,
 					values,
 					counted: (n) => void (counted += n),
+					paused: (ms) => void (paused = Math.max(paused, ms)),
 					write: async (kind, list) => {
 						const done = await replaceAccountRows(
 							deps.target(),
@@ -480,9 +489,10 @@ export async function runAdRead(
 					},
 				};
 				const out = await part.run(session);
+				const pause = paused > 0 ? { pause_ms: paused } : {};
 				return typeof out === "string"
-					? { ok: true, rows: written, requests: counted, value: out }
-					: { ok: true, rows: written, requests: counted, ...(out ? { read: out } : {}) };
+					? { ok: true, rows: written, requests: counted, value: out, ...pause }
+					: { ok: true, rows: written, requests: counted, ...(out ? { read: out } : {}), ...pause };
 			} catch (error) {
 				if (error instanceof AdReadError) return failedOf(error, counted);
 				throw error;
@@ -524,6 +534,14 @@ export async function runAdRead(
 			outcome = await step(attempt === 1 ? part.name : `${part.name} #${attempt}`, part);
 			requests += outcome.requests;
 			if (outcome.ok) {
+				// The part's last answer came with the account nearly used up: it is kept, and the
+				// read stops for as long as the platform said before it asks anything more.
+				if (outcome.pause_ms) {
+					await steps.sleep(
+						attempt === 1 ? `${part.name} pause` : `${part.name} pause ${attempt}`,
+						outcome.pause_ms,
+					);
+				}
 				if (part.poll && outcome.value === "waiting") continue;
 				break;
 			}
