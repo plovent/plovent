@@ -97,4 +97,20 @@ describe("writing", () => {
 		const { records } = await readContainer(writeContainer(schema, [record]));
 		expect(records[0]).toEqual(record);
 	});
+
+	it("writes no block for no records: the header, then its sync marker, and nothing after", async () => {
+		const schema: AvroSchema = {
+			type: "record",
+			name: "entry",
+			fields: [{ name: "long", type: "long" }],
+		};
+		const none = writeContainer(schema, [], { "format-version": "2" });
+		const one = writeContainer(schema, [{ long: 1n }], { "format-version": "2" });
+		// One record's block is its count, its size, the record and the marker again: 1 + 1 + 1 + 16.
+		expect(one.length - none.length).toBe(19);
+		const read = await readContainer(none);
+		expect(read.records).toEqual([]);
+		expect(read.schema).toEqual(schema);
+		expect(read.metadata["format-version"]).toBe("2");
+	});
 });

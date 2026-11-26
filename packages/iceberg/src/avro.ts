@@ -432,7 +432,11 @@ export async function readContainer(bytes: Uint8Array): Promise<ContainerFile> {
 /**
  * Writes an Avro object container file, uncompressed, one block. `metadata`
  * joins `avro.schema` and `avro.codec` in the header: Iceberg keeps its own
- * there, such as a manifest's partition spec and content type.
+ * there, such as a manifest's partition spec and content type. No records is
+ * no block, the header and its sync marker alone, as Avro's own writers end
+ * a file of none: a block of no records is one DuckDB's reader refuses
+ * (2.0.1: "Invalid Avro file block count or size"), and a manifest list of a
+ * table with no files is such a file.
  */
 export function writeContainer(
 	schema: AvroSchema,
@@ -454,6 +458,7 @@ export function writeContainer(
 	}
 	out.long(0);
 	out.push(sync);
+	if (records.length === 0) return out.finish();
 
 	const block = new Writer();
 	for (const record of records) encodeValue(block, record, schema, names);
