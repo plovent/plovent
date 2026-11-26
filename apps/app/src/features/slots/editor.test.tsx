@@ -383,6 +383,65 @@ describe("the Slots page", () => {
 	});
 });
 
+describe("the Slots page, where the project names no host", () => {
+	const inputOf = (label: string) => {
+		const found = [...document.querySelectorAll("label")].find(
+			(one) => one.textContent?.startsWith(label) ?? false,
+		);
+		return document.getElementById(found?.htmlFor ?? "") as HTMLInputElement | null;
+	};
+	const edits = () =>
+		[...document.querySelectorAll("a")]
+			.filter((a) => a.textContent === "Edit")
+			.map((a) => decodeURIComponent(a.getAttribute("href") ?? ""));
+	const render = (hosts: string[]) =>
+		renderApp("/slots", (sent) => {
+			if (sent.path === "/slots/drafts") {
+				return Response.json({
+					results: [],
+					routes: { "/": ["hero"], "/pricing": ["plans"], "/blog/$slug": ["hero"] },
+					hosts,
+				});
+			}
+			if (sent.path === "/slots/requests") return Response.json({ results: [], open: 0 });
+			return undefined;
+		});
+
+	it("takes the site typed, opens each page on it, and says which setting names the site's hosts", async () => {
+		const app = await render([]);
+		unmount = app.unmount;
+		await until(() => text().includes("Drafts"));
+		// No host to open a page on: said, with the setting that names one, and a field to type it.
+		expect(text()).toContain("site_hosts");
+		const site = inputOf("Site");
+		expect(site).not.toBeNull();
+		expect(edits().some((href) => href.includes("page="))).toBe(false);
+		type(site as HTMLInputElement, "https://shop.example");
+		await until(() => edits().some((href) => href.includes("page=")));
+		const [home, pricing, post] = edits();
+		expect(home).toContain("page=https://shop.example/");
+		expect(pricing).toContain("page=https://shop.example/pricing");
+		// A route with a parameter has no one page, whatever the site.
+		expect(post).not.toContain("page=");
+		// A host alone is the site's, on https; a path typed with it is left off.
+		type(site as HTMLInputElement, "www.shop.example/sale");
+		await until(() => (edits()[1] ?? "").includes("page=https://www.shop.example/pricing"));
+		// What is no site opens none, and says so.
+		type(site as HTMLInputElement, "http://shop.example");
+		await until(() => !edits().some((href) => href.includes("page=")));
+		expect(text()).toContain("https://");
+	});
+
+	it("asks for none where the project names its hosts", async () => {
+		const app = await render(["shop.example"]);
+		unmount = app.unmount;
+		await until(() => text().includes("Drafts"));
+		expect(inputOf("Site")).toBeNull();
+		expect(text()).not.toContain("site_hosts");
+		expect(edits()[0]).toContain("page=https://shop.example/");
+	});
+});
+
 describe("the frame's messages", () => {
 	const frame = {};
 	const ok = { source: "plovent-editor", type: "select", slot: "hero" };

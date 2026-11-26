@@ -94,3 +94,15 @@ export function pageUrlOf(text: string, host?: string): URL | null {
 	if (url.username !== "" || url.password !== "") return null;
 	return url;
 }
+
+/**
+ * A site as a person types it, as its origin: a whole address or a host
+ * alone, taken as `https:`; whatever path came with it left off. Null for
+ * what `pageUrlOf` opens no page of.
+ */
+export function siteOriginOf(text: string): string | null {
+	const trimmed = text.trim();
+	if (trimmed === "") return null;
+	const whole = /^[a-z][a-z0-9+.-]*:\/\//iu.test(trimmed) ? trimmed : `https://${trimmed}`;
+	return pageUrlOf(whole)?.origin ?? null;
+}

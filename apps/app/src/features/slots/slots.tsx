@@ -1,12 +1,15 @@
 /**
  * The site's slots (API.md §5.67): the pages the slot catalogue maps, each
- * opened in the props editor on one of the project's own hosts; each slot's
+ * opened in the props editor on one of the project's own hosts, or, where
+ * the project names none (its `site_hosts` setting, §5.16), on the site a
+ * person types; each slot's
  * draft, its variants' checks and who made them, and the change requests
  * waiting on it; and the requests people made of the developer's agent,
  * which wait until an agent session claims them.
  */
 
 import { Badge } from "@cloudflare/kumo/components/badge";
+import { Input } from "@cloudflare/kumo/components/input";
 import { Link } from "@cloudflare/kumo/components/link";
 import { Select } from "@cloudflare/kumo/components/select";
 import { Row, Stack, Text } from "@plovent/ui";
@@ -21,6 +24,7 @@ import type { SlotDraftVariant, SlotRequestRow } from "../../lib/api.ts";
 import { formatAgo } from "../../lib/format.ts";
 import { slotDrafts, slotRequests } from "../../lib/queries.ts";
 import { useProject } from "../../lib/search.ts";
+import { siteOriginOf } from "./frame.ts";
 
 export function Slots() {
 	return (
@@ -70,6 +74,10 @@ function SlotsShown() {
 	const { data } = useSuspenseQuery(slotDrafts(project.id));
 	const { data: asked } = useSuspenseQuery(slotRequests(project.id));
 	const [host, setHost] = useState(data.hosts[0] ?? "");
+	// The project names no host (`site_hosts`): the site is typed, as the Pages editor's preview takes one.
+	const [typed, setTyped] = useState("");
+	const named = data.hosts.length > 0;
+	const origin = named ? (host ? `https://${host}` : null) : siteOriginOf(typed);
 	const routes = Object.entries(data.routes);
 	if (routes.length === 0 && data.results.length === 0)
 		return (
@@ -97,6 +105,29 @@ function SlotsShown() {
 							))}
 						</Select>
 					)}
+					{!named && (
+						<Stack gap="xs">
+							<Input
+								label="Site"
+								size="sm"
+								type="url"
+								placeholder="https://www.example.com"
+								value={typed}
+								error={
+									typed.trim() !== "" && origin === null
+										? "A whole https:// address (http:// on localhost)"
+										: undefined
+								}
+								onChange={(event) => setTyped(event.target.value)}
+							/>
+							<Text variant="small" tone="muted" wrap="pretty">
+								This project names no host for its site, so type the site these pages are on. The
+								project setting <Mono>site_hosts</Mono> names the site's hosts, the main one first:
+								someone with full access sets it (<Mono>PATCH /v0/project/settings</Mono>), and
+								pages then open on them.
+							</Text>
+						</Stack>
+					)}
 					<Stack gap="s">
 						{routes.map(([route, slots]) => (
 							<Row key={route} gap="s" flexWrap alignItems="center">
@@ -107,8 +138,8 @@ function SlotsShown() {
 								<SearchLink
 									to="/slots/edit"
 									search={{
-										...(host && !/[*:$[\]{}()]/u.test(route)
-											? { page: `https://${host}${route}` }
+										...(origin && !/[*:$[\]{}()]/u.test(route)
+											? { page: `${origin}${route}` }
 											: {}),
 										...(slots[0] ? { slot: slots[0] } : {}),
 									}}

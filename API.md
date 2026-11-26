@@ -17534,7 +17534,9 @@ props and checks (`status`, `current`, `by`, `at`) and the change requests
 waiting on it, `requests_open`, and `editor` (whether sessions open).
 `GET /v0/slots/drafts` lists each slot's, the catalogue's routes and the
 project's own hosts (its `site_hosts`, §5.16; none where it names none), which the app
-opens pages on. The server checks what is sent against the schema itself; the
+opens pages on; where it lists none, the app's Slots page takes the site typed
+(a whole `https://` address, or a host alone), as the Pages editor's preview
+does, and says that `site_hosts` names the site's hosts. The server checks what is sent against the schema itself; the
 form only says what it can see first.
 
 **Saving.** `POST /v0/slots/{key}/drafts` (`slot_draft:write`, a person)
