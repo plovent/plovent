@@ -644,7 +644,16 @@ export interface ExperimentOps {
 		answer: ExperimentWritten;
 	};
 	update: {
-		call: { id: number; fields: ExperimentFields; now: number; note?: ActivityNote };
+		call: {
+			id: number;
+			fields: ExperimentFields;
+			now: number;
+			note?: ActivityNote;
+			/** The version the writer read; another is a conflict (409). */
+			if_version?: number;
+			/** Its flag's version as the writer read it, null for none; another is a conflict (409). */
+			if_flag_version?: number | null;
+		};
 		answer: ExperimentWritten | null;
 	};
 	lifecycle: {
@@ -655,6 +664,12 @@ export interface ExperimentOps {
 			note?: ActivityNote;
 			/** The version the writer read; another is a conflict (409). */
 			if_version?: number;
+			/**
+			 * Its flag's version as the writer read it, null for none; another is
+			 * a conflict (409). A rollout moves the flag's version and leaves the
+			 * experiment's, so a write judged on both names both.
+			 */
+			if_flag_version?: number | null;
 		};
 		answer: ExperimentWritten | null;
 	};
@@ -1028,6 +1043,8 @@ export class ExperimentDesk {
 				const current = this.state.experiment(call.id);
 				// A deleted one is found only to be restored.
 				if (!current || (current.deleted && call.fields.deleted !== false)) return null;
+				const moved = this.moved(current, call);
+				if (moved) return moved;
 				return this.write(current, current.created_by, call.now, (ctx) =>
 					withBandit(planUpdate(current, call.fields, ctx), current, call.fields, ctx),
 				);
@@ -1035,15 +1052,8 @@ export class ExperimentDesk {
 			case "lifecycle": {
 				const current = this.live(call.id);
 				if (!current) return null;
-				if (call.if_version !== undefined && current.version !== call.if_version) {
-					return {
-						refused: {
-							status: 409,
-							detail: `The experiment is at version ${current.version}, not ${call.if_version}: it changed since it was read. Read it again, and decide again.`,
-							extra: { current_version: current.version },
-						},
-					};
-				}
+				const moved = this.moved(current, call);
+				if (moved) return moved;
 				return this.write(current, current.created_by, call.now, (ctx) =>
 					withBandit(
 						planLifecycle(current, directedLifecycle(call.change, current, ctx), ctx),
@@ -1257,6 +1267,40 @@ export class ExperimentDesk {
 			}
 		}
 		return { due, next };
+	}
+
+	/**
+	 * The conflict where an experiment, or its flag, is no longer at the
+	 * version its writer read (`if_version`, `if_flag_version`); null where it
+	 * is, or the writer named none.
+	 */
+	private moved(
+		current: StoredExperiment,
+		held: { if_version?: number; if_flag_version?: number | null },
+	): { refused: ExperimentRefusal } | null {
+		if (held.if_version !== undefined && current.version !== held.if_version) {
+			return {
+				refused: {
+					status: 409,
+					detail: `The experiment is at version ${current.version}, not ${held.if_version}: it changed since it was read. Read it again, and decide again.`,
+					extra: { current_version: current.version },
+				},
+			};
+		}
+		if (held.if_flag_version === undefined) return null;
+		const flag =
+			current.feature_flag_id === null
+				? undefined
+				: this.flags.live().find((one) => one.id === current.feature_flag_id);
+		const version = flag?.version ?? null;
+		if (version === held.if_flag_version) return null;
+		return {
+			refused: {
+				status: 409,
+				detail: `The experiment's flag ${flag ? `${flag.key} is at version ${version}` : "is gone"}, not ${held.if_flag_version === null ? "absent" : `at version ${held.if_flag_version}`} as when the experiment was read: it changed since. Read the experiment again, and decide again.`,
+				extra: { current_version: current.version, current_flag_version: version },
+			},
+		};
 	}
 
 	// -------------------------------------------------------------------------

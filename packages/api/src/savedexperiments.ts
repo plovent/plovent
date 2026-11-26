@@ -965,6 +965,8 @@ export async function updateExperiment(a: ExperimentsAsked): Promise<Response> {
 		deleted: parsed.output.deleted === false,
 	});
 	if (!current) throw noExperiment(a.id);
+	// A limited credential's edit is written against what it is judged on (`HeldVersions`).
+	const held = heldVersions(a, current);
 	const fields = fieldsOf(parsed.output);
 	if (fields.variants) {
 		const slot =
@@ -1039,8 +1041,42 @@ export async function updateExperiment(a: ExperimentsAsked): Promise<Response> {
 		fields,
 		now: a.now(),
 		...(a.guard ? { note: a.guard.note() } : {}),
+		...held,
 	});
 	return answered(a, written);
+}
+
+// ---------------------------------------------------------------------------
+// The versions a limited credential's write is held to.
+
+/**
+ * The experiment's version and its flag's, as a write read them before
+ * anything was judged on them (§5.45): what the store then writes against,
+ * a conflict (409) where either moved since. The agent policy judges a
+ * launch by the rollout the draft has, and an edit by whether it has
+ * launched; unheld, an edit landing between a launch's judging and its
+ * write launched whatever the edit set, and a launch landing before an
+ * edit's write let the edit move a running experiment's split.
+ */
+export interface HeldVersions {
+	if_version: number;
+	if_flag_version: number | null;
+}
+
+/** A limited credential's write is held to what it read; full access, held to no limits, to what it names alone. */
+export const heldVersions = (
+	a: Pick<ExperimentsAsked, "limited">,
+	read: ExperimentRead,
+): HeldVersions | undefined =>
+	a.limited === true
+		? { if_version: read.experiment.version, if_flag_version: read.flag?.version ?? null }
+		: undefined;
+
+/** The same, read now: before a lifecycle action's first check. */
+async function heldNow(a: ExperimentsAsked, id: number): Promise<HeldVersions | undefined> {
+	if (a.limited !== true) return undefined;
+	const read = await a.store.experiments({ op: "get", id });
+	return read ? heldVersions(a, read) : undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -1054,17 +1090,29 @@ async function lifecycle(
 	change: Lifecycle,
 	expectedVersion?: number,
 	said?: Said,
+	/** What a limited credential's action read before its own checks, where it made any. */
+	read?: HeldVersions,
 ): Promise<Response> {
 	const id = idOf(a.id, noExperiment);
+	// Before the policy judges it: what it judges is what is written against.
+	const held = read ?? (await heldNow(a, id));
 	await a.guard?.lifecycle(id, change);
 	const made = said ? await said(id) : { change, more: {} };
+	// The version its writer names is the one judged, or it is stale already.
+	if (held && expectedVersion !== undefined && expectedVersion !== held.if_version) {
+		throw refusedOf({
+			status: 409,
+			detail: `The experiment is at version ${held.if_version}, not ${expectedVersion}: it changed since it was read. Read it again, and decide again.`,
+			extra: { current_version: held.if_version },
+		});
+	}
 	const written = await a.store.experiments({
 		op: "lifecycle",
 		id,
 		change: made.change,
 		now: a.now(),
 		...(a.guard ? { note: a.guard.note() } : {}),
-		...(expectedVersion === undefined ? {} : { if_version: expectedVersion }),
+		...(held ?? (expectedVersion === undefined ? {} : { if_version: expectedVersion })),
 	});
 	const answer = await answered(a, written, 200, async () => made.more);
 	if (written && "read" in written && a.annotate) {
@@ -1110,6 +1158,7 @@ export async function launchExperiment(a: ExperimentsAsked): Promise<Response> {
 		ExperimentLaunchRequest,
 		"a launch",
 	);
+	const held = await heldNow(a, idOf(a.id, noExperiment));
 	// A slot variant whose checks failed never goes live; one unchecked or not rendered, not by a
 	// limited credential, nor unrendered by a person who does not say they know (§5.52).
 	await checkSlotLaunch(a.store, idOf(a.id, noExperiment), {
@@ -1145,7 +1194,7 @@ export async function launchExperiment(a: ExperimentsAsked): Promise<Response> {
 		};
 	};
 	if (dry_run) return lifecycleShown(a, { action: "launch" }, expected_version, said);
-	return lifecycle(a, { action: "launch" }, expected_version, said);
+	return lifecycle(a, { action: "launch" }, expected_version, said, held);
 }
 export const pauseExperiment = (a: ExperimentsAsked) =>
 	plainAction(a, { action: "pause" }, "a pause");
@@ -1153,7 +1202,8 @@ export const resumeExperiment = async (a: ExperimentsAsked) => {
 	// A slot experiment's variants served again: judged as its launch judges them (§5.52); an
 	// optimizer's live arms alone, its candidates serving no one.
 	const id = idOf(a.id, noExperiment);
-	const optimizer = (await a.store.experiments({ op: "get", id }))?.experiment;
+	const read = await a.store.experiments({ op: "get", id });
+	const optimizer = read?.experiment;
 	await checkSlotLaunch(a.store, id, {
 		limited: a.limited === true,
 		now: a.now(),
@@ -1167,7 +1217,14 @@ export const resumeExperiment = async (a: ExperimentsAsked) => {
 				}
 			: {}),
 	});
-	return plainAction(a, { action: "resume" }, "a resume");
+	const body = await lifecycleBody(a, ExperimentActionRequest, "a resume");
+	return lifecycle(
+		a,
+		{ action: "resume" },
+		body.expected_version,
+		undefined,
+		read ? heldVersions(a, read) : undefined,
+	);
 };
 
 /**
@@ -1206,6 +1263,7 @@ export async function addExperimentArm(a: ExperimentsAsked): Promise<Response> {
 		"an arm added",
 	);
 	const id = idOf(a.id, noExperiment);
+	const held = await heldNow(a, id);
 	await checkSlotLaunch(a.store, id, {
 		limited: a.limited === true,
 		now: a.now(),
@@ -1232,7 +1290,7 @@ export async function addExperimentArm(a: ExperimentsAsked): Promise<Response> {
 	};
 	const change: Lifecycle = { action: "add_arm", variant_key };
 	if (dry_run) return lifecycleShown(a, change, expected_version, said);
-	return lifecycle(a, change, expected_version, said);
+	return lifecycle(a, change, expected_version, said, held);
 }
 export const resetExperiment = (a: ExperimentsAsked) => lifecycle(a, { action: "reset" });
 export const unarchiveExperiment = (a: ExperimentsAsked) => lifecycle(a, { action: "unarchive" });
@@ -1249,6 +1307,7 @@ export async function shipVariant(a: ExperimentsAsked): Promise<Response> {
 		"a variant shipped",
 	);
 	const change: Lifecycle = { action: "ship_variant", ...body };
+	const held = await heldNow(a, idOf(a.id, noExperiment));
 	// A slot variant shipped is served to everyone: judged as its launch judged it (§5.52).
 	await checkSlotLaunch(a.store, idOf(a.id, noExperiment), {
 		limited: a.limited === true,
@@ -1274,7 +1333,7 @@ export async function shipVariant(a: ExperimentsAsked): Promise<Response> {
 		});
 	}
 	if (dry_run) return lifecycleShown(a, change, expected_version);
-	return lifecycle(a, change, expected_version);
+	return lifecycle(a, change, expected_version, undefined, held);
 }
 
 /**

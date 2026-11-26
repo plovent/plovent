@@ -59,6 +59,7 @@ import { readQuestion, type WholeQuestion } from "./question.ts";
 import {
 	checkRouterMetrics,
 	type ExperimentsAsked,
+	heldVersions,
 	METRICS_AT_ONCE,
 	metricErrorOf,
 	writtenOf,
@@ -453,6 +454,8 @@ export async function updateRouter(a: ExperimentsAsked): Promise<Response> {
 		fields,
 		now: a.now(),
 		...(a.guard ? { note: a.guard.note() } : {}),
+		// A limited credential's edit is written against the router it was judged on (§5.45).
+		...heldVersions(a, current),
 	});
 	return json(routerJson(await writtenOf(a, written)));
 }

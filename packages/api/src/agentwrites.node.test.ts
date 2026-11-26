@@ -80,7 +80,24 @@ function setup(env: Record<string, string> = {}) {
 		expect(made.status, JSON.stringify(made.body)).toBe(201);
 		return made.body;
 	};
-	return { ...p, token, flag };
+	return { ...p, token, flag, flags };
+}
+
+/**
+ * The store's next experiment write of `op`, held until `first` is done: a
+ * second request landing between a route's read and its write, as two
+ * requests at once would.
+ */
+function between(flags: MemoryFlagStore, op: string, first: () => Promise<unknown>) {
+	const real = flags.experiments.bind(flags);
+	let raced = false;
+	flags.experiments = (async (call: { op: string }) => {
+		if (call.op === op && !raced) {
+			raced = true;
+			await first();
+		}
+		return real(call as never);
+	}) as typeof flags.experiments;
 }
 
 const AGENT_SCOPES = ["feature_flag:write", "experiment:write", "activity_log:read"];
@@ -924,6 +941,91 @@ describe("experiments", () => {
 		expect(launch.flag_before).toBeTruthy();
 		expect(launch.flag_after).toBeTruthy();
 		expect((launch.links as Json).annotation).toBeTruthy();
+	});
+
+	it("holds a limited credential's launch and edit to the experiment and flag they were judged on, so neither races the other past the ladder", async () => {
+		const rolloutOf = async (p: ReturnType<typeof setup>) =>
+			(rulesOf((await p.call("GET", "/v0/flags/checkout-copy")).body)[0] as Json)
+				.rollout_percentage;
+		// A draft's rollout is its maker's to set; its launch is judged on the rollout it has.
+		{
+			const p = setup();
+			const agent = await p.token(AGENT_SCOPES, true);
+			const made = await make(p, agent);
+			const at = `/v0/experiments/${made.id}`;
+			// The edit lands after the launch was judged at 1%, before it is written.
+			let edit: { status: number } | undefined;
+			between(p.flags, "lifecycle", async () => {
+				edit = await p.call("PATCH", at, { rollout_percentage: 100 }, agent);
+			});
+			const launched = await p.call("POST", `${at}/launch`, {}, agent);
+			expect(edit?.status).toBe(200);
+			expect(launched.status, JSON.stringify(launched.body)).toBe(409);
+			expect((await p.call("GET", at)).body.start_date).toBeNull();
+			// Asked again, it is judged on what the draft is now.
+			const again = await p.call("POST", `${at}/launch`, {}, agent);
+			expect(again.body.code, JSON.stringify(again.body)).toBe("agent_ceiling");
+		}
+		// The launch lands after the edit was judged a draft's, before it is written.
+		{
+			const p = setup();
+			const agent = await p.token(AGENT_SCOPES, true);
+			const made = await make(p, agent);
+			const at = `/v0/experiments/${made.id}`;
+			let launch: { status: number } | undefined;
+			between(p.flags, "update", async () => {
+				launch = await p.call("POST", `${at}/launch`, {}, agent);
+			});
+			const edited = await p.call("PATCH", at, { rollout_percentage: 100 }, agent);
+			expect(launch?.status).toBe(200);
+			expect(edited.status, JSON.stringify(edited.body)).toBe(409);
+			expect(await rolloutOf(p)).toBe(1);
+			// Asked again, it is a running experiment's split: full access's.
+			const again = await p.call("PATCH", at, { rollout_percentage: 100 }, agent);
+			expect(again.status).toBe(403);
+		}
+		// A draft's rollout through its flag moves the flag's version alone: the launch holds that too.
+		{
+			const p = setup();
+			const agent = await p.token(AGENT_SCOPES, true);
+			const made = await make(p, agent);
+			const at = `/v0/experiments/${made.id}`;
+			let widened: { status: number } | undefined;
+			between(p.flags, "lifecycle", async () => {
+				widened = await p.call("POST", `${at}/rollout`, { rollout_percentage: 5 }, agent);
+			});
+			const launched = await p.call("POST", `${at}/launch`, {}, agent);
+			expect(widened?.status).toBe(200);
+			expect(launched.status, JSON.stringify(launched.body)).toBe(409);
+			expect(launched.body.extra).toMatchObject({ current_flag_version: expect.any(Number) });
+			expect((await p.call("GET", at)).body.start_date).toBeNull();
+		}
+		// Nothing between: the launch is made, and with the version its writer read too.
+		{
+			const p = setup();
+			const agent = await p.token(AGENT_SCOPES, true);
+			const made = await make(p, agent);
+			const at = `/v0/experiments/${made.id}`;
+			const stale = await p.call("POST", `${at}/launch`, { expected_version: 99 }, agent);
+			expect(stale.status).toBe(409);
+			expect(stale.body.extra).toMatchObject({ current_version: made.version });
+			const launched = await p.call(
+				"POST",
+				`${at}/launch`,
+				{ expected_version: made.version },
+				agent,
+			);
+			expect(launched.status, JSON.stringify(launched.body)).toBe(200);
+		}
+		// Full access is held to no ladder, so to no version it did not name: the last write wins.
+		{
+			const p = setup();
+			const made = await make(p);
+			const at = `/v0/experiments/${made.id}`;
+			between(p.flags, "lifecycle", () => p.call("PATCH", at, { rollout_percentage: 100 }));
+			expect((await p.call("POST", `${at}/launch`, {})).status).toBe(200);
+			expect(await rolloutOf(p)).toBe(100);
+		}
 	});
 
 	it("never lets an agent ship below a 100% ceiling, or reset; a person can", async () => {

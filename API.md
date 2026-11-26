@@ -11667,6 +11667,21 @@ rule reaching more of its people, or the flag turned on, is more), its
 field-level `changes` and its `activity_id`. `PATCH /v0/flags/{key}` takes
 `expected_version` too, and `agent_access`.
 
+**A limited credential's write to an experiment is made against what it was
+judged on,** since 2026-11-25, whether or not it names a version: a
+lifecycle action (`…/launch`, `…/resume`, `…/ship_variant`, `…/add_arm` and
+the rest), `PATCH /v0/experiments/{id}` and `PATCH /v0/routers/{id}` read
+the experiment's version and its flag's before anything is checked, and
+write only while both still stand: 409 `conflict` otherwise, `extra` naming
+`current_version` and, where the flag moved, `current_flag_version`, and
+nothing written. The policy judges a launch by the rollout its draft has,
+and an edit by whether the experiment has launched, so two of an agent's
+requests at once could otherwise each be judged before the other landed: a
+launch at whatever a draft's edit then set, or an edit of a split its
+launch had just made live. `expected_version`, where sent, must be the
+version read. Full access, which the policy does not hold, writes against
+the version it names, or none.
+
 **The agent policy,** the project setting `agent_writes` (§5.16), each limit
 the project's to set, with the user's defaults:
 
