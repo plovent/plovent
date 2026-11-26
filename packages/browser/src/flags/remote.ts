@@ -109,6 +109,8 @@ export class FlagsRemote {
 	private _pendingReloads = new Set<ReloadCompletion>();
 	private _activeReloads = new Set<ReloadCompletion>();
 	private _requestInFlight: boolean = false;
+	/** Whether a request waits for the client to place the visitor (`client.placing`), to be asked then. */
+	private _awaitsPlacing: boolean = false;
 	private _requestGeneration: number = 0;
 	private _additionalReloadRequested: boolean = false;
 	private _reloadDebouncer: ReturnType<typeof setTimeout> | undefined;
@@ -363,7 +365,12 @@ export class FlagsRemote {
 	}
 
 	ensureLoaded(): void {
-		if (this._host.hasLoadedFlags || this._requestInFlight || this._reloadDebouncer) {
+		if (
+			this._host.hasLoadedFlags ||
+			this._requestInFlight ||
+			this._awaitsPlacing ||
+			this._reloadDebouncer
+		) {
 			// If we are or have already loaded the flags then we don't want to do anything
 			return;
 		}
@@ -399,6 +406,23 @@ export class FlagsRemote {
 		}
 		if (this._requestInFlight) {
 			this._additionalReloadRequested = true;
+			return;
+		}
+		// A visitor the client has not placed yet (API.md §5.46): whether they must be asked, and
+		// how they are counted before they answer, is the deployment's to say. The request waits
+		// for it, a few seconds at most, so that it is made once, as who the visitor then is, with
+		// their visit, their links and their count id; asked before, it named none of them, and a
+		// visitor who need not be asked was evaluated a second time as someone else.
+		const placing = client.placing;
+		if (placing) {
+			if (!this._awaitsPlacing) {
+				this._awaitsPlacing = true;
+				const placed = (): void => {
+					this._awaitsPlacing = false;
+					this.ask();
+				};
+				void placing.then(placed, placed);
+			}
 			return;
 		}
 

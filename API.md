@@ -12641,7 +12641,9 @@ carries, beside PostHog's fields, which have no `consent`:
   cookieless, as before an answer: it opts out of selling and sharing
   (CCPA), not of a site counting its own visits [2026-11-12]. Where it
   is false: capture with the cookie, and offer an opt-out. A visitor's own
-  earlier answer wins over both.
+  earlier answer wins over both. Until the client has heard, it holds what
+  is asked of it and its first `/flags` request, about three seconds at
+  most (below, "Before remote config says").
 - **A site's own server asks with `?country=`.** Rendering a page, a
   site's Worker asks for its visitor, and its subrequest's own `cf.country`
   is the server's, not the visitor's: `/posthog/array/<token>/config?country=DE`
@@ -12676,8 +12678,11 @@ carries, beside PostHog's fields, which have no `consent`:
 - **How the visitor is counted before they answer** [2026-11-24]. `consent`
   also carries `count`: `hash`, `cookie`, `pages` or `none`, as
   `countingFor` decides it for this country (below, "Counted by country"),
-  so the browser library keeps the count cookie only where it is `cookie`
-  (with the id it held in memory until then, which it drops anywhere else);
+  so the browser library keeps the count cookie only where it is `cookie`,
+  and makes and sends no id before it says so (below, "Before remote
+  config says"); a page's bootstrap may say it too (`consent.count`, as
+  remote config's), where the site's server decided it, and the page then
+  waits for no one;
   and the rule carries `hash` and `cookie`, the project's
   `consent_hash_countries` and `consent_cookie_countries` with the defaults
   written out, so a site's own server decides it too.
@@ -13245,20 +13250,43 @@ their country, which Cloudflare places; unknown, as
   letters and nothing else, made by the browser library, by a site's
   Worker on the first page, or kept by the beacon from its answer (below),
   where remote config's `consent.count` is `cookie` and the visitor has
-  not answered. **Before remote config says** [2026-11-24], the browser
-  library, handling consent for a visitor who has not answered (not
-  `cookielessMode: "always"`), holds one random id of the same form in
-  the page's memory alone, drawn once for the page: nothing stored, nothing
-  read of the device, a count cookie the site's server set on the first
-  page winning over it. It goes as `count_id` with the first `/flags`
-  request and as `$count_id` with every cookieless event from the first on,
-  so the first page is placed and counted as the rest of the visit is.
-  Where `consent.count` then says `cookie`, the cookie keeps that same id;
-  anywhere else it is dropped, and the deployment never reads it: `/flags`
-  and ingest read a count id only where `countingFor` says `cookie`, and
-  ingest removes it from every event before anything is stored. A yes before
-  remote config carries it with the visit, as the cookie's would be; a no
-  drops it. Each cookieless event carries
+  not answered. **Before remote config says** [changed 2026-11-25, the
+  owner's decision], nothing that links the visitor leaves the page: the
+  browser library makes no id and sends none. From 2026-11-24 it drew one
+  in the page's memory and sent it with its first requests, in every
+  country, for the deployment to read only where it counts by the cookie;
+  the EDPB's Guidelines 2/2023 read an id held in memory as stored on the
+  device, so in a strict country (Germany, Austria, Belgium, Ireland) an id
+  made and sent before consent was itself the risk. Instead the library,
+  handling consent for a visitor who has not answered (not
+  `cookielessMode: "always"`) with remote config still to come, **waits
+  for the deployment's word**: what is asked of it (events, identifies,
+  resets) is held as asked, its time, its id and its order, and its first
+  `/flags` request is not made, until remote config says how the visitor
+  is counted (and, for `consent: "auto"`, whether they must be asked).
+  Then, where `consent.count` is `cookie`, the id is drawn and the cookie
+  kept, and what waited goes with it (`$count_id`, `count_id`), so the
+  first page is placed and counted as the rest of the visit is; anywhere
+  else it goes with none. The wait ends without the word after about three
+  seconds (`WORD_WAIT_MS`), when the page is hidden or left
+  (`visibilitychange`, `pagehide`, before the delivery's own unload flush,
+  so what was held is among what a page left sends), at a shutdown, or
+  past 100 calls held: the visitor is then one Plovent cannot place, asked
+  and counted with no id, nothing held is dropped, and a word that comes
+  later is still heard (the cookie kept from then on; a visitor found not
+  to be asked carried over from the visit, as at a yes). An answer during
+  the wait sends what was held first, as the cookieless visitor it was
+  asked of and with no id: never under the visitor a yes keeps, nor lost
+  to a no. Nothing waits where there is nothing to hear: a visitor who has
+  answered, `cookielessMode: "always"`, a site without `consent`, a remote
+  config given in the options, a page whose bootstrap says how they are
+  counted (`consent.count`), and a page on which the site's server set a
+  count cookie, which has placed the visitor already: its id goes at once.
+  Where remote config then says the visitor is counted otherwise, a count
+  cookie the page holds is removed, as the beacon's `"c": null` does.
+  `/flags` and ingest read a count id only where `countingFor` says
+  `cookie`, and ingest removes it from every event before anything is
+  stored. Each cookieless event carries
   its id as `$count_id`, which ingest hashes with the day's salt in place of
   the address and user agent, so visitors, sessions and identifies count as
   the hash's do, and removes before anything is stored; an event without
@@ -13735,6 +13763,26 @@ mode the visitor's identifies that day are counted in, read and never
 written. So each visitor is bucketed on their own, and an experiment's
 exposures join its conversions. The id is never answered to the client.
 Nothing is asked of a request that turns flags off.
+
+**Plovent's browser library asks once it has placed the visitor**
+[2026-11-25]. While it waits for the deployment's word on a visitor who
+has not answered (above, "Before remote config says": whether they must be
+asked, under `consent: "auto"`, and how they are counted), its first
+`/flags` request waits too, a few seconds at most, and is then made once,
+as who the visitor is: cookieless, with what their visit kept (`visit`),
+what their links carry (`links`) and their count cookie's id (`count_id`);
+or the visitor the device keeps, where no one need be asked. Until then it
+was asked at once, as the sentinel and with none of the three, and never
+again where the visitor turned out to be asked: on a page the site's
+Worker had not told `required`, a `visits` experiment kept no visit and a
+`links` router carried no route; and a visitor who need not be asked was
+evaluated twice, the sentinel's control first and their own variant after.
+A visitor whose browser's privacy signal the project takes as a no is
+asked no `/flags` at all. What a site's owner sees: on such a first page,
+flags the page did not bootstrap load one request later than before
+(remote config, cached five minutes, then `/flags`), three seconds later
+at the worst; a page whose server bootstraps its flags and says
+`consent.required` and `consent.count` waits for nothing.
 
 - **Mode `0`** evaluates the sentinel itself, as PostHog does: every
   cookieless visitor in one bucket. So does a deployment without

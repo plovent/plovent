@@ -91,7 +91,7 @@ the deployment counts it once; nothing is stored for later.
 
 `apiHost` is required: the client sends nothing anywhere it was not told to.
 Its API is `@posthog/browser`'s, so code written for one runs on the other.
-The script, about 29 KB gzipped, carries the client, and `plovent.errors()`,
+The script, about 31 KB gzipped, carries the client, and `plovent.errors()`,
 `plovent.flags()`, `plovent.sessionReplay()`, `plovent.autocapture()`,
 `plovent.heatmaps()`, `plovent.deadClicks()`, `plovent.tracingHeaders()` and
 `plovent.identityCookie()` for its `extensions`: each imports its module from
@@ -764,11 +764,19 @@ does, not legal advice.
   (`count_id`), which the deployment counts the visitor by in place of the
   hash; an answer removes it, a yes once the request carrying the visit has
   sent it. Until remote config says how the visitor is counted, the library
-  holds one random id in the page's memory alone, storing nothing, and
-  sends it from the first `/flags` request and event on, so the first page
-  is counted with the rest; the cookie then keeps that same id, and
-  anywhere else it is dropped, which the deployment never reads (a count
-  cookie the site's server set on the first page wins over it). Where no
+  makes no id and sends none: nothing that links a visitor leaves the page
+  before the deployment has answered. Its first events and its first
+  `/flags` request wait for that word instead (remote config, one small
+  request cached for five minutes), about three seconds at most, or until
+  the page is hidden or left or the client shut down, and then go with the
+  id the cookie keeps, or with none where the visitor is counted
+  otherwise or the word did not come; held as they were asked (their time,
+  their order), none is dropped, and a word that comes late is still
+  heard. A count cookie the site's server set on the first page has placed
+  the visitor already, so its id goes at once, as does everything where
+  the page's bootstrap says how they are counted (`consent.count`); a
+  visitor who has answered, `cookielessMode: "always"` and a site without
+  `consent` wait for nothing. Where no
   visitor is made of them (page by page, as in a strict
   country, `consent_strict_countries`), each event is kept on its own, with
   no visitor or session, or none at all. Replay does not record, the identity cookie is not set, tracing
@@ -782,10 +790,15 @@ does, not legal advice.
   and anyone it cannot place, as the project's settings decide. Elsewhere the
   visitor is captured as without consent handling, and may opt out.
   `"required"` asks everyone; `"none"` asks no one. Until the client knows,
-  it holds what is captured (in memory, at most 100 calls) and keeps
-  nothing; a page its server rendered usually tells it at once
-  (`@plovent/worker`'s `__PLOVENT_BOOTSTRAP__.consent`), and one left before
-  it hears is counted cookieless.
+  it holds what is captured (in memory) and keeps nothing, and its first
+  `/flags` request waits too, so flags are asked once, as who the visitor
+  then is: with their visit's variants, their links' routes and their count
+  id where they must be asked, as the visitor the device keeps where they
+  need not be. A page its server rendered usually tells it at once
+  (`@plovent/worker`'s `__PLOVENT_BOOTSTRAP__.consent`); one that hears
+  nothing in about three seconds, or is hidden or left first, is counted
+  cookieless, as a visitor Plovent cannot place, and what it held is sent
+  then.
 - **A yes** (`optIn()`) records `$opt_in`, and keeps the visitor on the
   device from then on, as a new client would: their own state if they had
   one, else a new one, identified as they were in the page. A new one is

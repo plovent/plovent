@@ -116,8 +116,15 @@ import type {
 import { LIBRARY_NAME, version } from "./version.ts";
 
 const CONSENT_CHANGE_EVENT = "__posthog_browser_consent_change__";
-/** What a client holds while it waits to hear whether consent is required: more is dropped. */
+/** What a client holds while it waits for the deployment's word: more ends the wait. */
 const MAX_HELD = 100;
+/**
+ * How long a client waits for the deployment's word (remote config's
+ * `consent`: whether this visitor must be asked, and how they are counted
+ * before they answer) before it goes on without it, as for a visitor it
+ * cannot place: what it held is sent then, a late word still heard.
+ */
+export const WORD_WAIT_MS = 3000;
 const NO_SESSION: SessionContext = Object.freeze({
 	sessionId: "",
 	windowId: "",
@@ -195,6 +202,18 @@ const bootstrapRequired = (value: unknown): boolean | undefined =>
 		const consent = isRecord(value) ? value.consent : undefined;
 		return isRecord(consent) ? readBoolean(consent.required) : undefined;
 	});
+
+/**
+ * A page's bootstrap that says how the visitor is counted before they answer
+ * (`consent.count`, as remote config says it), where the site's server
+ * decided it: the page then waits for no one to say.
+ */
+const bootstrapCount = (value: unknown): "hash" | "cookie" | "pages" | "none" | undefined =>
+	attempt(() =>
+		isRecord(value) && isRecord(value.consent)
+			? remoteConsentOf({ consent: { required: true, count: value.consent.count } })?.count
+			: undefined,
+	);
 
 const deepFreeze = <T>(value: T): T => {
 	if (value && typeof value === "object") {
@@ -291,13 +310,17 @@ class PostHogBrowserClient implements PostHog {
 	/** The count cookie's id at a yes, for the request that carries the visit it counted. */
 	private _carriedCountId: string | undefined;
 	/**
-	 * The id a visitor not yet answered is counted by, held in memory alone until the deployment
-	 * says how they are counted (API.md §5.46): drawn once for the page, then kept in the count
-	 * cookie, or dropped.
+	 * The id a visitor not yet answered is counted by, once the deployment has said the count
+	 * cookie counts them (API.md §5.46): drawn once for the page, and kept in the cookie, or in
+	 * memory alone where the page keeps no cookie. Never drawn, nor sent, before that word.
 	 */
 	private _drawnCountId: string | undefined;
-	/** Whether the deployment has said how the visitor is counted, or will not: remote config had, or given up on. */
-	private _countHeard = false;
+	/**
+	 * Whether the client waits to hear how the visitor is counted before it sends what could be
+	 * counted by the count cookie (API.md §5.46): Plovent handles consent, the word is still to
+	 * come, and the site's server set no count cookie on the page. Until the word, or the wait's end.
+	 */
+	private _countAwaited = false;
 	private _country: string | null | undefined;
 	private _mode: CaptureMode = "full";
 	private _syncingMode = false;
@@ -305,11 +328,12 @@ class PostHogBrowserClient implements PostHog {
 	/** Set once extensions are installed: the initial pageview waits for them. */
 	_ready = false;
 	private _optingIn = false;
-	/** What was asked of the client while it waited to hear whether consent is required, in order. */
+	/** What was asked of the client while it waited for the deployment's word, in order. */
 	private _held: Array<() => void> = [];
 	private _decided: Promise<void> | undefined;
 	private _resolveDecided: (() => void) | undefined;
-	private _pagehideListener: (() => void) | undefined;
+	/** What ends the wait without the word: the page hidden or left, and its time run out. */
+	private _stopWait: (() => void) | undefined;
 
 	static create(options: CorePostHogOptions, capture: CaptureSink): PostHogBrowserClient {
 		return new PostHogBrowserClient(options, capture);
@@ -391,7 +415,9 @@ class PostHogBrowserClient implements PostHog {
 		this._adPartners = remoteConsentOf(options.remoteConfig)?.partners ?? [];
 		this._adOptOut = remoteConsentOf(options.remoteConfig)?.adOptOut ?? false;
 		this._visitKept = remoteConsentOf(options.remoteConfig)?.visit ?? false;
-		this._countMode = remoteConsentOf(options.remoteConfig)?.count;
+		this._countMode =
+			remoteConsentOf(options.remoteConfig)?.count ??
+			bootstrapCount(attempt(() => options.bootstrap));
 		if (this._consentSetting === "required" || this._consentSetting === "none") {
 			this._required = this._consentSetting === "required";
 			this._requiredFrom = "setting";
@@ -508,7 +534,16 @@ class PostHogBrowserClient implements PostHog {
 			this.logger,
 		);
 		this._captureSink = capture;
-		if (this._mode === "waiting") {
+		// How a visitor not yet answered is counted is the deployment's to say: where it has not,
+		// and will, what could be counted by the count cookie waits for it. A count cookie the
+		// site's server set on the page has placed them already.
+		this._countAwaited =
+			this._countsUnanswered() &&
+			this._countMode === undefined &&
+			this._remoteConfigLoader !== undefined &&
+			this._remoteConfig === undefined &&
+			keptCountId(projectToken) === undefined;
+		if (this._holding(this._mode)) {
 			this._startWaiting();
 		}
 		this._lastConsentStatus = this._consentStatus();
@@ -584,7 +619,7 @@ class PostHogBrowserClient implements PostHog {
 		options: CaptureOptions = {},
 	): Promise<CaptureSummary> {
 		try {
-			if (this._syncMode() === "waiting") {
+			if (this._waits()) {
 				// When it happened, not when the client heard whether it may keep the visitor.
 				options = {
 					...options,
@@ -615,7 +650,7 @@ class PostHogBrowserClient implements PostHog {
 		options: CaptureOptions = {},
 		skipRateLimit = false,
 	): boolean {
-		if (this._syncMode() === "waiting") {
+		if (this._waits()) {
 			if (!isNonEmptyString(event) || this._closing || this._disposed) {
 				return false;
 			}
@@ -861,7 +896,7 @@ class PostHogBrowserClient implements PostHog {
 		if (!isValidDistinctId(distinctId) || this._closing || this._disposed) {
 			return;
 		}
-		if (this._syncMode() === "waiting") {
+		if (this._waits()) {
 			return this._holdAsync(() => this.identify(distinctId, set, setOnce));
 		}
 		this._state.prepare();
@@ -903,7 +938,7 @@ class PostHogBrowserClient implements PostHog {
 		if (!isNonEmptyString(type) || !isNonEmptyString(key) || this._closing || this._disposed) {
 			return;
 		}
-		if (this._syncMode() === "waiting") {
+		if (this._waits()) {
 			return this._holdAsync(() => this.group(type, key, properties));
 		}
 
@@ -928,7 +963,7 @@ class PostHogBrowserClient implements PostHog {
 		if (this._closing || this._disposed) {
 			return;
 		}
-		if (this._syncMode() === "waiting") {
+		if (this._waits()) {
 			this._hold(() => this.reset());
 			return;
 		}
@@ -1173,6 +1208,21 @@ class PostHogBrowserClient implements PostHog {
 	}
 
 	/**
+	 * Whether a visitor's count before they answer is Plovent's to keep at all
+	 * (API.md §5.46): its consent handling is on, the site keeps something
+	 * (not `cookielessMode: "always"`), and the visitor has not answered,
+	 * themselves or by their browser's privacy signal.
+	 */
+	private _countsUnanswered(): boolean {
+		return (
+			!this._blocked &&
+			this._consentSetting !== undefined &&
+			this._cookielessMode !== "always" &&
+			this._choiceOf() === "pending"
+		);
+	}
+
+	/**
 	 * Whether the visitor is counted by the count cookie now (API.md §5.46,
 	 * `consent.count`): Plovent's consent handling captures them cookieless,
 	 * as one who has not answered, where the deployment says the cookie
@@ -1181,52 +1231,53 @@ class PostHogBrowserClient implements PostHog {
 	 * "always"`).
 	 */
 	private _keepsCount(): boolean {
-		return (
-			!this._blocked &&
-			this._consentSetting !== undefined &&
-			this._cookielessMode !== "always" &&
-			this._countMode === "cookie" &&
-			this._mode === "cookieless" &&
-			this._choiceOf() === "pending"
-		);
+		return this._countsUnanswered() && this._countMode === "cookie" && this._mode === "cookieless";
 	}
 
 	/**
-	 * Whether the visitor may yet be counted by the count cookie, the
-	 * deployment not having said how they are counted (remote config not yet
-	 * had): as `_keepsCount`, but for the word, and while the client waits to
-	 * hear whether to ask them too. Their id is then held in memory alone.
+	 * Whether what is asked of the client waits for the deployment's word
+	 * (API.md §5.46): whether this visitor must be asked (`waiting`), or,
+	 * for one captured cookieless who has not answered, how they are counted
+	 * (`_countAwaited`), so that their first events and `/flags` request
+	 * carry the count cookie's id where it counts them, and nothing that
+	 * links them before the deployment says so. Until the word, or the
+	 * wait's end (`WORD_WAIT_MS`, the page hidden or left, a shutdown).
 	 */
-	private _awaitsCount(): boolean {
+	private _holding(mode: CaptureMode): boolean {
 		return (
-			!this._blocked &&
-			this._consentSetting !== undefined &&
-			this._cookielessMode !== "always" &&
-			this._countMode === undefined &&
-			!this._countHeard &&
-			this._remoteConfigLoader !== undefined &&
-			(this._mode === "cookieless" || this._mode === "waiting") &&
-			this._choiceOf() === "pending"
+			mode === "waiting" ||
+			(mode === "cookieless" && this._countAwaited && this._countsUnanswered())
 		);
 	}
 
 	/**
-	 * The id a visitor who has not answered is counted by (API.md §5.46): the
-	 * count cookie's, one the site's server set on the first page winning;
-	 * where the deployment says the cookie counts them and there is none,
-	 * the one held in memory so far, now kept in it (or still in memory alone,
-	 * where the page keeps no cookie); before it says, that one in memory,
-	 * drawn once for the page, nothing stored, and read by the deployment only
-	 * where it counts by the cookie. None where it counts them otherwise.
+	 * Whether what is asked now waits for the deployment's word (`_holding`),
+	 * the wait begun where none is under way: one that an answer ended, then
+	 * taken back, before the word came.
+	 */
+	private _waits(): boolean {
+		if (this._closing || !this._holding(this._syncMode())) return false;
+		if (!this._resolveDecided) this._startWaiting();
+		return this._holding(this._mode);
+	}
+
+	/**
+	 * The id a visitor who has not answered is counted by (API.md §5.46):
+	 * where the deployment says the count cookie counts them, the cookie's,
+	 * one the site's server set winning, else one drawn now and kept in it
+	 * (or in memory alone, where the page keeps no cookie). Before it says,
+	 * only one the site's server set on the page, which has placed them:
+	 * nothing is drawn, so nothing that links the visitor leaves the page
+	 * before the deployment has answered. None where it counts them otherwise.
 	 */
 	private _unansweredCountId(): string | undefined {
 		if (this._keepsCount()) {
 			const drawn = (this._drawnCountId ??= newCountId());
 			return countIdKept(this.projectToken, drawn) ?? drawn;
 		}
-		const kept = keptCountId(this.projectToken);
-		if (kept !== undefined) return kept;
-		return this._awaitsCount() ? (this._drawnCountId ??= newCountId()) : undefined;
+		return this._countsUnanswered() && this._countMode === undefined && this._mode !== "full"
+			? keptCountId(this.projectToken)
+			: undefined;
 	}
 
 	/**
@@ -1245,25 +1296,27 @@ class PostHogBrowserClient implements PostHog {
 
 	/**
 	 * The deployment's word on how the visitor is counted, had or given up
-	 * on: the id held in memory kept in the count cookie where it counts them
-	 * by it, so the first page and the rest of the visit are one visitor;
-	 * dropped anywhere else, never stored.
+	 * on: where it counts them by the count cookie, the cookie is kept now,
+	 * so what was held for the word carries its id; where it says otherwise,
+	 * no id is theirs to be counted by, and a count cookie the page holds,
+	 * the site's server's, is removed.
 	 */
 	private _heardCount(): void {
-		this._countHeard = true;
-		if (this._countMode !== "cookie") {
-			this._drawnCountId = undefined;
+		if (this._countMode === "cookie") {
+			if (this._keepsCount()) this._unansweredCountId();
 			return;
 		}
-		if (this._drawnCountId !== undefined && this._keepsCount()) this._unansweredCountId();
+		this._drawnCountId = undefined;
+		if (this._countMode !== undefined && this._countsUnanswered()) {
+			forgetCountId(this.projectToken);
+		}
 	}
 
 	/**
 	 * The count cookie removed once the visitor answers: at a no, with
-	 * nothing remembered; at a yes, its id (or the one held in memory before
-	 * the deployment said how they are counted) remembered for the request
-	 * that carries the visit it counted (`cookieless_carry`), until that is
-	 * done.
+	 * nothing remembered; at a yes, its id (or the one held in memory, where
+	 * the page keeps no cookie) remembered for the request that carries the
+	 * visit it counted (`cookieless_carry`), until that is done.
 	 */
 	private _settleCountCookie(): void {
 		if (this._blocked || this._consentSetting === undefined) return;
@@ -1297,6 +1350,13 @@ class PostHogBrowserClient implements PostHog {
 	 */
 	private _transition(next: CaptureMode): void {
 		const previous = this._mode;
+		// An answer while the client waited to hear how a cookieless visitor is counted: what was
+		// held was asked of that visitor, and goes as theirs, cookieless and with no id, before
+		// anything of the answer applies. Never under the visitor a yes keeps, who said yes after it.
+		if (previous === "cookieless" && this._countAwaited) {
+			this._countAwaited = false;
+			this._runHeld();
+		}
 		// A yes on a cookieless visit, with no visitor kept to read back: the new one is carried
 		// from the visit (API.md §5.46), and the visit, still cookieless, says so, so that it is
 		// counted as the identity it became rather than as a visit day as well.
@@ -1331,7 +1391,7 @@ class PostHogBrowserClient implements PostHog {
 		}
 		this._publishConsentChange(leavingFull && this._consentManaged, carrying);
 		this._publishConsentStatus();
-		if (next !== "waiting") {
+		if (!this._holding(next)) {
 			this._settleWaiting();
 		}
 		// The page is counted once it may be, after extensions are installed; a
@@ -1400,13 +1460,22 @@ class PostHogBrowserClient implements PostHog {
 		}
 	}
 
-	/** Holds what is asked while the client waits to hear whether consent is required. */
+	/**
+	 * Holds what is asked while the client waits for the deployment's word.
+	 * More than it holds ends the wait, as its time running out does: nothing
+	 * asked is dropped for it.
+	 */
 	private _hold(action: () => void): boolean {
 		if (this._held.length >= MAX_HELD) {
-			this.logger.warn(
-				"Dropped a call made while waiting to hear whether this visitor must be asked for consent",
-			);
-			return false;
+			this._endWait();
+			if (this._holding(this._mode)) {
+				this.logger.warn(
+					"Dropped a call made while waiting to hear whether this visitor must be asked for consent",
+				);
+				return false;
+			}
+			action();
+			return true;
 		}
 		this._held.push(action);
 		return true;
@@ -1421,12 +1490,15 @@ class PostHogBrowserClient implements PostHog {
 	}
 
 	/**
-	 * Waits to hear whether consent is required: remote config is asked for
-	 * now, and a page hidden before it answers is counted cookieless, as a
-	 * visitor Plovent cannot place is asked. Where nothing more will be heard,
-	 * no loader or a config given already, which is never asked for again,
-	 * what is in hand decides at once: a config with no word on consent as
-	 * one that could not be had.
+	 * Waits for the deployment's word, whether consent is required and how
+	 * the visitor is counted before they answer: remote config is asked for
+	 * now, and where it has not answered in `WORD_WAIT_MS`, or the page is
+	 * hidden or left first, the client goes on without it (`_endWait`), as
+	 * for a visitor Plovent cannot place, who is asked and counted with no
+	 * id; a word that comes later is still heard. Where nothing more will be
+	 * heard, no loader or a config given already, which is never asked for
+	 * again, what is in hand decides at once: a config with no word on
+	 * consent as one that could not be had.
 	 */
 	private _startWaiting(): void {
 		this._decided = new Promise<void>((resolve) => {
@@ -1436,15 +1508,29 @@ class PostHogBrowserClient implements PostHog {
 			this._decideRequired(this._remoteConfig);
 			return;
 		}
-		const onHide = (): void => {
-			if (this._mode === "waiting") {
-				this._decideRequired(undefined);
-			}
+		const end = (): void => this._endWait();
+		const onHidden = (): void => {
+			if (globalThis.document?.visibilityState === "hidden") end();
 		};
+		// Before the delivery's own, so what was held is among what a page left sends.
 		// oxlint-disable-next-line posthog-js/no-add-event-listener
-		globalThis.addEventListener?.("pagehide", onHide, { capture: true });
-		this._pagehideListener = onHide;
+		globalThis.addEventListener?.("pagehide", end, { capture: true });
+		// oxlint-disable-next-line posthog-js/no-add-event-listener
+		globalThis.document?.addEventListener?.("visibilitychange", onHidden, { capture: true });
+		const timer = setTimeout(end, WORD_WAIT_MS);
+		this._stopWait = () => {
+			clearTimeout(timer);
+			globalThis.removeEventListener?.("pagehide", end, { capture: true });
+			globalThis.document?.removeEventListener?.("visibilitychange", onHidden, { capture: true });
+		};
 		void this.getRemoteConfig();
+	}
+
+	/** The wait ended without the deployment's word: decided as for a visitor it cannot place. */
+	private _endWait(): void {
+		if (!this._disposed && this._holding(this._mode)) {
+			this._decideRequired(undefined);
+		}
 	}
 
 	/**
@@ -1463,10 +1549,13 @@ class PostHogBrowserClient implements PostHog {
 			this._visitKept = remote.visit;
 			this._countMode = remote.count;
 		}
+		// The word is had, or given up on: nothing waits for how the visitor is counted any more.
+		this._countAwaited = false;
 		if (this._consentSetting !== "auto") {
 			if (this._signal !== undefined && this._signalRule !== rule) this._syncMode();
 			else this._publishConsentStatus();
 			this._heardCount();
+			if (!this._holding(this._mode)) this._settleWaiting();
 			return;
 		}
 		if (remote) {
@@ -1490,14 +1579,21 @@ class PostHogBrowserClient implements PostHog {
 		}
 		this._syncMode();
 		this._heardCount();
+		if (!this._holding(this._mode)) this._settleWaiting();
 	}
 
 	/** The wait is over: what was held is done in order, and whatever awaited it goes on. */
 	private _settleWaiting(): void {
-		this._removePagehideListener();
+		this._stopWait?.();
+		this._stopWait = undefined;
 		const resolve = this._resolveDecided;
 		this._resolveDecided = undefined;
 		resolve?.();
+		this._runHeld();
+	}
+
+	/** What was held, done in order where the client captures; dropped where it captures nothing. */
+	private _runHeld(): void {
 		const held = this._held;
 		this._held = [];
 		if (this._mode !== "full" && this._mode !== "cookieless") {
@@ -1510,13 +1606,6 @@ class PostHogBrowserClient implements PostHog {
 				this.logger.error("A call held for consent failed", error);
 			}
 		}
-	}
-
-	private _removePagehideListener(): void {
-		if (this._pagehideListener) {
-			globalThis.removeEventListener?.("pagehide", this._pagehideListener, { capture: true });
-		}
-		this._pagehideListener = undefined;
 	}
 
 	/**
@@ -1673,13 +1762,17 @@ class PostHogBrowserClient implements PostHog {
 
 	shutdown(shutdownTimeoutMs = DEFAULT_SHUTDOWN_TIMEOUT_MS): Promise<void> {
 		if (!this._shutdownPromise) {
+			// What waited for the deployment's word goes without it, as when the page is left:
+			// nothing held is lost to a shutdown.
+			this._endWait();
 			const captureFlush = this._captureSink?.flush("shutdown") ?? Promise.resolve();
 			this._closing = true;
 			this._removePageviewListener();
 			this._consentObservation.dispose();
 			this._cancelRemoteConfigWait?.();
-			// Nothing more is held: what waited for consent goes on, and finds the client closing.
-			this._removePagehideListener();
+			// Nothing more is held: what waits still goes on, and finds the client closing.
+			this._stopWait?.();
+			this._stopWait = undefined;
 			this._held = [];
 			this._resolveDecided?.();
 			this._resolveDecided = undefined;
@@ -1903,10 +1996,13 @@ class PostHogBrowserClient implements PostHog {
 				return host._choiceOf() === "pending";
 			},
 			get countId() {
-				// While counted by it, or may be, and for the request carrying the visit it counted at a yes.
+				// While counted by it, and for the request carrying the visit it counted at a yes.
 				if (host._choiceOf() === "pending") return host._unansweredCountId();
 				if (host._state.carry?.pending === true) return host._carriedCountId;
 				return undefined;
+			},
+			get placing() {
+				return host._waits() ? host._decided : undefined;
 			},
 			setCookielessCarry: (token: string | undefined) => {
 				host._state.carried(token);

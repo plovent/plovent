@@ -290,6 +290,17 @@ export interface Client {
 	readonly countId?: string | undefined;
 
 	/**
+	 * While the client waits for the deployment's word on this visitor
+	 * (API.md §5.46: whether they must be asked, and how they are counted
+	 * before they answer), what settles once it is had or given up on, a few
+	 * seconds at most; undefined otherwise. A request that would name the
+	 * visitor, `/flags`, waits for it, so that it is asked once, as who they
+	 * then are, with the visit, the links and the count id theirs to send.
+	 * Plovent's addition.
+	 */
+	readonly placing?: Promise<void> | undefined;
+
+	/**
 	 * Keeps the deployment's sealed visit, the carry no longer pending; or,
 	 * undefined, forgets a carry the deployment could not make. Plovent's addition.
 	 */

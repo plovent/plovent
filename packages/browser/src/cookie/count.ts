@@ -17,12 +17,13 @@
  * of the address and user agent. A no removes it, and so does a yes, once
  * the visit it counted is carried.
  *
- * Until the deployment says how the visitor is counted, the browser holds
- * one random id in memory alone, drawn once for the page, and sends it from
- * the first request on: the deployment counts by it only where it counts by
- * the cookie, and reads it nowhere else. The cookie then keeps that same id,
- * so the first page and the rest of the visit are one visitor; anywhere else
- * it is dropped, never stored.
+ * Until the deployment says how the visitor is counted, the browser makes
+ * no id and sends none: its first events and its first `/flags` request
+ * wait for that word, a few seconds at most, so that they carry the id the
+ * cookie then keeps and the first page and the rest of the visit are one
+ * visitor, and so that nothing linking a visitor leaves the page where they
+ * are counted otherwise. A cookie the site's server set on the first page
+ * has placed them already, and its id goes at once.
  */
 
 import { cookieValue } from "./domain.ts";
