@@ -103,12 +103,14 @@ The deployment's config names each project's token: `PROJECT_TOKEN`, or the
 site's entry in `PROJECTS`, whose projects `GET /v0` lists with their tokens
 too.
 
-Issue the API token with one that may issue tokens (`token:write`), give it
-nothing else, and name the site in its label, so the list of tokens says
-what each is for:
+Issue the API token with one that may issue tokens (`token:write`), on the
+`build` template and nothing else, and name the site in its label, so the
+list of tokens says what each is for. Source maps alone need only
+`error_tracking:write`, but every build also sends its code references,
+which need `release:write`: a token without it has each build warned 403.
 
 ```json POST /v0/tokens
-{ "label": "shop: CI source map uploads", "scopes": ["error_tracking:write"], "expires_at": null }
+{ "label": "shop: CI build uploads", "scopes": ["build"], "expires_at": null }
 ```
 
 The answer holds the secret, `token`, once. Put it straight into CI's
@@ -125,7 +127,7 @@ build still captures events; it just uploads nothing, and says so.
 `"expires_at": null`. This one is held by a machine, and when it ends,
 nothing fails loudly: builds pass, upload no maps, and the site's errors
 quietly stop resolving to source; nothing warns before a token ends. So it
-is issued to last, holding one scope, and revoked by hand when the site or
+is issued to last, holding the build's scopes alone, and revoked by hand when the site or
 its CI goes, or as soon as it may have leaked, into a log or a transcript.
 The list shows every token by label, without its secret:
 

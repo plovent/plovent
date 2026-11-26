@@ -112,7 +112,7 @@ describe("the plugin's logs", () => {
 				} as unknown as ResolvedConfig);
 			}
 			expect(notes).toEqual([
-				"Plovent: source maps not uploaded: set PLOVENT_API_TOKEN (a token with error_tracking:write) to upload them.",
+				"Plovent: source maps not uploaded: set PLOVENT_API_TOKEN (a token on the build template) to upload them.",
 			]);
 		} finally {
 			vi.unstubAllEnvs();

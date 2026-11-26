@@ -2,7 +2,7 @@
  * A Plovent deployment for the plugin's tests: the API's own handlers
  * (`handleApi`), with the issues object and R2 in memory, served over HTTP on
  * a local port, so a build uploads to it as it would to a Worker. A token
- * holding `error_tracking:write` and `experiment:write` is issued through the
+ * on the `build` template is issued through the
  * API, as a person would issue one; the project's flags object is in memory,
  * where its slot catalogue and code references are kept. `/posthog/flags/`
  * answers every visitor one flag, as a site's server asks it for a returning
@@ -25,7 +25,7 @@ const ADMIN = "admin-secret-for-the-plugin-tests";
 export interface TestDeployment {
 	/** `http://127.0.0.1:<port>` */
 	url: string;
-	/** A `prc_` token with `error_tracking:write` and `experiment:write`. */
+	/** A `prc_` token on the `build` template: `error_tracking:write`, `release:write`, `experiment:read`. */
 	token: string;
 	/** The project's flags object, in memory: what the builds' code references were kept by. */
 	flags: MemoryFlagStore;

@@ -285,11 +285,11 @@ The Vite plugin and the Astro integration bundle the client into your own script
 
 ## Tokens
 
-Three tokens are held by machines, and each is issued with one scope:
+Three tokens are held by machines, and each is issued with only what it needs:
 
 | Token                  | Scope                                                                                                                                                        | Where it lives                                                  |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
-| `PLOVENT_API_TOKEN`    | `error_tracking:write`, to upload source maps                                                                                                                | Your CI's secrets                                               |
+| `PLOVENT_API_TOKEN`    | The `build` template: `error_tracking:write` for source maps, `release:write` for code references and the slot catalogue, `experiment:read`                  | Your CI's secrets                                               |
 | `PLOVENT_FLAGS_TOKEN`  | `feature_flag:read`, for a site on another account                                                                                                           | The site's Worker secret                                        |
 | `PLOVENT_PROXY_SECRET` | `capture:proxy`, for capture at `/_p` where no binding reaches: a proxy secret, `prx_…`, which never expires, outlives its issuer and authorizes no API call | The site's Worker secret, or its host's server-side environment |
 
@@ -298,10 +298,10 @@ Issue the first two with `"expires_at": null`, using a token that may issue toke
 ```sh
 curl https://plovent.example.com/v0/tokens \
   -H "authorization: Bearer $ADMIN_TOKEN" \
-  --json '{ "label": "shop: CI source map uploads", "scopes": ["error_tracking:write"], "expires_at": null }'
+  --json '{ "label": "shop: CI build uploads", "scopes": ["build"], "expires_at": null }'
 ```
 
-Tokens last 90 days unless issued so. These never expire, by choice: when one ends, nothing fails loudly. Builds pass but upload no maps, so errors stop resolving to source; a site's server quietly asks for flags on every page; a proxy's capture is refused. Nothing warns before a token ends. So each is issued to last, holding one scope, labelled with its site, and revoked by hand when the site or its CI goes, or as soon as it may have leaked:
+Tokens last 90 days unless issued so. These never expire, by choice: when one ends, nothing fails loudly. Builds pass but upload no maps, so errors stop resolving to source; a site's server quietly asks for flags on every page; a proxy's capture is refused. Nothing warns before a token ends. So each is issued to last, holding only what it needs, labelled with its site, and revoked by hand when the site or its CI goes, or as soon as it may have leaked:
 
 ```sh
 curl https://plovent.example.com/v0/tokens -H "authorization: Bearer $ADMIN_TOKEN"   # each by label

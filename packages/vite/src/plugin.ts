@@ -392,7 +392,8 @@ export interface PloventOptions {
 	/**
 	 * Where the site's source reads each flag, written to
 	 * `plovent/code-references.json` and sent to the deployment
-	 * (`POST /v0/code_references`, `experiment:write`) with each build, its
+	 * (`POST /v0/code_references`, a token with `release:write`, the `build`
+	 * template's, in `PLOVENT_API_TOKEN`) with each build, its
 	 * site and environment said, so a flag's graduation sees the production
 	 * deploy that stops reading it (API.md §5.54). `false` to leave it out.
 	 */
@@ -1071,7 +1072,7 @@ export function plovent(options: PloventOptions = {}, hints: IntegrationHints = 
 			if (command !== "build" || !sourcemapOptions) return;
 			if (!host() || !(sourcemapOptions.apiToken ?? env.PLOVENT_API_TOKEN)) {
 				const asked = options.sourcemaps !== undefined;
-				const message = `Plovent: source maps not uploaded: set ${host() ? "" : "PLOVENT_HOST and "}PLOVENT_API_TOKEN (a token with error_tracking:write) to upload them.`;
+				const message = `Plovent: source maps not uploaded: set ${host() ? "" : "PLOVENT_HOST and "}PLOVENT_API_TOKEN (a token on the build template) to upload them.`;
 				if (asked) warnOnce("no-upload", message);
 				// A note, once a process: a framework may run several Vite builds in one.
 				else if (!said.has(message)) {

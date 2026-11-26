@@ -216,7 +216,7 @@ function expectClient(client: Map<string, string>) {
 
 const offline = (output: string) =>
 	expect(output).toContain(
-		"Plovent: source maps not uploaded: set PLOVENT_API_TOKEN (a token with error_tracking:write) to upload them.",
+		"Plovent: source maps not uploaded: set PLOVENT_API_TOKEN (a token on the build template) to upload them.",
 	);
 
 describe("examples/tanstack-start", () => {

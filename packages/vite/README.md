@@ -70,7 +70,10 @@ template (API.md §3.2, §8): `error_tracking:write` for source maps,
 `release:write` for the slot catalogue and code references (a build's
 alone, never an agent's: what slot variants are checked and flags
 graduated against), and `experiment:read` for the slot variants
-prerendered pages render. A site with no slots may hold
+prerendered pages render. Name the template, not `error_tracking:write`
+alone: every build sends its code references, slots or none, and a token
+without `release:write` has each build warned 403. Only a site that turns
+them off too (`codeReferences: false`, and no slots) can hold
 `error_tracking:write` alone.
 
 ```json
