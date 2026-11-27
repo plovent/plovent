@@ -12,7 +12,8 @@ import { chromium } from "playwright";
 
 import { HEIGHT, LETTERS, ORB, VIEWBOX, WIDTH } from "../src/components/wordmark.gen.ts";
 
-const LINE = "Analytics, experiments and self-improving pages for sites on Cloudflare.";
+const LINE = "Growth, analytics, and self-improving Cloudflare sites.";
+// Set with hyphens that hold a word together: "self-" never ends a line.
 
 const require = createRequire(import.meta.url);
 const here = (path) => new URL(path, import.meta.url);
@@ -50,7 +51,7 @@ const html = `<!doctype html>
 	<image href="${mark}" x="${cx - r}" y="${cy - r}" width="${2 * r}" height="${2 * r}"/>
 </svg>
 <div>
-	<p>${LINE}</p>
+	<p>${LINE.replaceAll("-", "\u2011")}</p>
 	<small>plovent.com</small>
 </div>`;
 

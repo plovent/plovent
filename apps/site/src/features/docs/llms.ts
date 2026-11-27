@@ -20,7 +20,7 @@ export interface LlmsPage {
 }
 
 const SUMMARY =
-	"Plovent is analytics, experiments and self-improving pages for sites on Cloudflare: product analytics, session replay, error tracking, feature flags and experiments that run in your own Cloudflare account, built to be run by your coding agent. PostHog's SDKs send to it too, by changing one host.";
+	"Plovent is growth, analytics, and self-improving Cloudflare sites: product analytics, session replay, error tracking, feature flags and experiments that run in your own Cloudflare account, built to be run by your coding agent. PostHog's SDKs send to it too, by changing one host.";
 
 const SKILLS_NOTE =
 	"Plovent's skills teach an agent its API. A deployment serves the same ones over MCP (`https://<your deployment>/v0/mcp`), and where the two differ, the deployment's matches what it runs. `installing-plovent` ships two whole example sites, TanStack Start and Astro, that Plovent's tests build on every change.";

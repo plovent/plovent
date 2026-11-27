@@ -1,6 +1,6 @@
 # Plovent
 
-**Analytics, experiments and self-improving pages for sites on Cloudflare.** Plovent runs in your own Cloudflare account. It measures what visitors do, lets your AI agent ship a change behind a flag, and proves whether the change worked. The data stays yours, as open Iceberg tables in your R2 bucket.
+**Growth, analytics, and self-improving Cloudflare sites.** Plovent runs in your own Cloudflare account. It measures what visitors do, lets your AI agent ship a change behind a flag, and proves whether the change worked. The data stays yours, as open Iceberg tables in your R2 bucket.
 
 > Status: **beta.** It has run on Cloudflare since 2026-10-14 and taken real sites' traffic since 2026-10-15. [ROADMAP.md](ROADMAP.md) says what a deployment does by default, what is parked and what follows. [ARCHITECTURE.md](ARCHITECTURE.md) explains how it works, [DESIGN.md](DESIGN.md) why, with the measurements behind each decision. [API.md](API.md) is the HTTP API, and [COMPATIBILITY.md](COMPATIBILITY.md) what PostHog's SDKs are promised.
 
