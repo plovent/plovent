@@ -388,6 +388,21 @@ describe("a run of the hourly cron, watched", () => {
 		expect(beats.has("cron:daily_job")).toBe(false);
 	});
 
+	it("holds the deadline of a part this run is not the hour of, and moves one kept too early", async () => {
+		const { health } = object();
+		vi.spyOn(Date, "now").mockReturnValue(NOW + MINUTE);
+		// A weekly part, kept with an hour's deadline, as it was.
+		const monday = new CronRun(namespaceOf(health), NOW);
+		void monday.part("findings_digests", Promise.resolve());
+		await monday.kept();
+		// The hours after: nothing of it runs, and it is not late.
+		const later = new CronRun(namespaceOf(health), NOW + 5 * HOUR);
+		later.waits("findings_digests", NOW + 7 * 24 * HOUR);
+		await later.kept();
+		const beat = (await health.heartbeats()).find((b) => b.name === "cron:findings_digests");
+		expect(beat).toMatchObject({ ok_at: NOW + MINUTE, due_at: NOW + 7 * 24 * HOUR });
+	});
+
 	it("hands each part's work back as it was", async () => {
 		const run = new CronRun(undefined, NOW);
 		expect(await run.part("rehide", Promise.resolve({ hidden: 2 }))).toEqual({ hidden: 2 });

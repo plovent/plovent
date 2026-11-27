@@ -359,6 +359,7 @@ import {
 	movedAlarm,
 	versionAnswer,
 	watchedAlarm,
+	CRON_ALLOWANCE_MS,
 } from "./health.ts";
 import { keepHeartbeat, moveHeartbeat } from "./heartbeat.ts";
 import {
@@ -366,7 +367,12 @@ import {
 	startAlertDiagnoses,
 	startAskedDiagnosis,
 } from "./issue-diagnoses.ts";
-import { findingsDigestWorkflow, isDigestHour, startWeeklyDigests } from "./findings-digests.ts";
+import {
+	findingsDigestWorkflow,
+	isDigestHour,
+	nextDigestHour,
+	startWeeklyDigests,
+} from "./findings-digests.ts";
 import { sendIssueNotices } from "./issue-notices.ts";
 import { placed, placedEnv } from "./jurisdiction.ts";
 import { offeredEnv, productsFor, publishedDefinitions } from "./products.ts";
@@ -4036,6 +4042,11 @@ const worker = {
 
 		// Monday's findings digests, a Workflow instance each project (§5.58).
 		const { FINDINGS_DIGESTS } = env;
+		// Weekly, so due again an allowance after next Monday's run, and held there in the hours between.
+		const digestsDue = nextDigestHour(controller.scheduledTime) + CRON_ALLOWANCE_MS;
+		if (FINDINGS_DIGESTS && env.FLAGS && !isDigestHour(controller.scheduledTime)) {
+			run.waits("findings_digests", digestsDue);
+		}
 		if (FINDINGS_DIGESTS && env.FLAGS && isDigestHour(controller.scheduledTime)) {
 			ctx.waitUntil(
 				run
@@ -4046,6 +4057,7 @@ const worker = {
 							projects.map((project) => project.id),
 							controller.scheduledTime,
 						),
+						() => ({ ok: true, due_at: digestsDue }),
 					)
 					.catch((error: unknown) => {
 						console.error(

@@ -398,10 +398,13 @@ export async function movedAlarm(
  * One run of the hourly cron's work, watched. The cron's own heartbeat is
  * kept at once; each part's once every part has settled, due again within the
  * cron's allowance. A part's outcome is its promise's, unless `judged` reads
- * it otherwise, or as nothing to keep.
+ * it otherwise, or as nothing to keep. A part that is not every hour's is
+ * judged with a deadline of its own, and in the hours between `waits` holds
+ * its deadline there.
  */
 export class CronRun {
 	private readonly parts: Array<Promise<(Outcome & { name: string }) | null>> = [];
+	private readonly waiting: Array<{ name: string; due_at: number }> = [];
 	private readonly health: HealthNamespace | undefined;
 	/** When the cron fired: what its heartbeats are due again from. */
 	private readonly at: number;
@@ -427,6 +430,16 @@ export class CronRun {
 	}
 
 	/**
+	 * A part this run is not the hour of: its heartbeat's deadline is held at
+	 * `due_at`, and nothing else of it changes. A weekly part judged with an
+	 * hour's deadline was late all week (plovent-test, 2026-11-23 to 11-27):
+	 * this also moves a deadline kept so.
+	 */
+	waits(name: string, due_at: number): void {
+		this.waiting.push({ name: `${CRON}:${name}`, due_at });
+	}
+
+	/**
 	 * Keeps the cron's heartbeat, then every part's. The parts are named as
 	 * the handler runs, after this is called: it waits until no more come.
 	 */
@@ -443,6 +456,7 @@ export class CronRun {
 				for (const outcome of await Promise.all(batch)) if (outcome) outcomes.push(outcome);
 			}
 			if (outcomes.length > 0) await object.beats(outcomes, Date.now());
+			for (const { name, due_at } of this.waiting) await object.due(name, due_at, Date.now());
 		} catch (error) {
 			console.error("heartbeats not kept", CRON, errorName(error));
 		}

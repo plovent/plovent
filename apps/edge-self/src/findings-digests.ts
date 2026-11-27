@@ -24,6 +24,14 @@ export function isDigestHour(scheduledTime: number): boolean {
 	return at.getUTCDay() === 1 && at.getUTCHours() === FINDINGS_HOUR;
 }
 
+/** The cron's next run of the week's after `scheduledTime`: what the digests' heartbeat is due by, with the cron's allowance. */
+export function nextDigestHour(scheduledTime: number): number {
+	let at = scheduledTime;
+	do at += 3_600_000;
+	while (!isDigestHour(at));
+	return at;
+}
+
 /**
  * How long Cloudflare keeps an instance's params and steps' answers: a week.
  * They hold the digest, counts and the names of what changed, no person's.

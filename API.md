@@ -1968,6 +1968,7 @@ it.
   (`cron:reconcile`, `cron:counts`, `cron:firsts`, `cron:revenue_events`,
   `cron:rehide`, `cron:exports`, `cron:symbol_sets:<project>`,
   `cron:surveys:<project>`, `cron:exchange_rates`, `cron:backfill`), the
+  week's findings digests (`cron:findings_digests`), the
   daily job's start (`cron:daily_job`), the daily backup (`backup`, below),
   each alarm that schedules work — the late index's (`alarm:late_index`)
   and each project's flags, library, batch exports and imports objects'
@@ -1976,8 +1977,9 @@ it.
   when it last went well, when it last failed and with what error's name
   (never its message, which can carry data), and by when it is due again:
   the cron and its parts two hours and ten minutes after the last that went
-  well, so one missed hour is not said and two are; the daily job a day and
-  two hours after its last start; an alarm half an hour after the next one
+  well, so one missed hour is not said and two are; the findings digests,
+  Monday's alone, that long after the next Monday's run; the daily job a day
+  and two hours after its last start; an alarm half an hour after the next one
   it set, and nothing where it set none, or after the one the library
   object set since, outside its run, as an alert check or a subscription's
   delivery reporting back moves it from the check's hold to the next one
