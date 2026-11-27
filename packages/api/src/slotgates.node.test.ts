@@ -646,20 +646,18 @@ describe.skipIf(!hasChromium)("the scripts the gates run in a page", () => {
 		// The slot as `defineSlot` renders it: `<plovent-slot data-slot data-spec>`.
 		expect(fits).toMatchObject({ found: true, spec: "", page_overflow: 0, overflowing: [] });
 		expect((fits.rect as Json).width).toBeGreaterThan(100);
-		const long = await measure(
-			pageHtml({ headline: "Unbelievablyfastcheckoutforeveryoneeverywhereallday" }),
-			390,
-		);
+		// One word of 35 letters at 40px: past a phone's 358px and inside a
+		// desktop's 1,248 in any system font, a narrow one (about 700px) or a
+		// wide one (about 1,000). A longer word fit a desktop on macOS and
+		// not in Linux's wider default.
+		const long = await measure(pageHtml({ headline: "Unbelievablyfastcheckoutforeveryone" }), 390);
 		expect(long.page_overflow).toBeGreaterThan(100);
 		expect(long.overflowing).toContainEqual(
 			expect.objectContaining({ path: "section:1 > h1:1", kind: "clipped" }),
 		);
 		// The same copy fits a desktop.
 		expect(
-			await measure(
-				pageHtml({ headline: "Unbelievablyfastcheckoutforeveryoneeverywhereallday" }),
-				1280,
-			),
+			await measure(pageHtml({ headline: "Unbelievablyfastcheckoutforeveryone" }), 1280),
 		).toMatchObject({ page_overflow: 0, overflowing: [] });
 		expect(await measure("<p>no slot</p>", 390)).toMatchObject({
 			found: false,
@@ -1411,7 +1409,7 @@ describe.skipIf(!hasDuckDb() || !hasChromium)("a proposal rendered in a browser"
 	it("fails a variant that overflows on a phone: a failed check on the draft, never launched", async () => {
 		const p = await rendered();
 		const made = await p.propose({
-			props: { headline: "Unbelievablyfastcheckoutforeveryoneeverywhereallday" },
+			props: { headline: "Unbelievablyfastcheckoutforeveryone" },
 		});
 		expect(made.status, JSON.stringify(made.body)).toBe(202);
 		await p.render();
