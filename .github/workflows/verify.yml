@@ -1,5 +1,6 @@
 # Runs what a change must pass before it is done (`pnpm verify`,
-# scripts/verify.sh) on every pull request and on main: the lockfile and
+# scripts/verify.sh) on every pull request and on main, in parts beside one
+# another (its checks, and the tests in four shares): the lockfile and
 # versions in line, lint and format, types, every TypeScript test, and the
 # Spark scripts' tests. Its tools are verify's own list: DuckDB for the tests
 # that check answers against their definitions, a JVM and uv for Spark, and
@@ -21,9 +22,15 @@ concurrency:
 
 jobs:
   verify:
+    name: ${{ matrix.part == 'checks' && 'checks' || format('tests {0}', matrix.part) }}
     runs-on: ubuntu-latest
-    # The tests alone took 55 minutes on a hosted runner (2026-11-27).
-    timeout-minutes: 120
+    # The tests alone took 55 minutes in one job on a hosted runner
+    # (2026-11-27), so they run as four shares beside the checks.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [checks, 1/4, 2/4, 3/4, 4/4]
     steps:
       - uses: actions/checkout@v4
 
@@ -56,6 +63,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       # Playwright is the site's and the API's dependency, not the root's.
-      - run: pnpm --filter @plovent/site exec playwright install --with-deps chromium
+      - if: matrix.part != 'checks'
+        run: pnpm --filter @plovent/site exec playwright install --with-deps chromium
 
-      - run: pnpm verify
+      - if: matrix.part == 'checks'
+        run: sh scripts/verify.sh checks
+
+      - if: matrix.part != 'checks'
+        run: sh scripts/verify.sh tests ${{ matrix.part }}

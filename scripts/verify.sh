@@ -9,7 +9,25 @@
 # the tests that check answers against their definitions — trends, funnels,
 # retention, lists, SQL, exports — skip themselves; and the Spark scripts'
 # tests need a JVM, as the job does, and uv, which fetches their Spark, and ruff.
+#
+#   sh scripts/verify.sh                 everything, as `pnpm verify` runs it
+#   sh scripts/verify.sh checks          everything but the tests
+#   sh scripts/verify.sh tests [i/n]     the tests alone, or the i-th of n shares
+#                                        of the TypeScript ones (vitest's --shard);
+#                                        the Spark scripts' tests go with the first
+#
+# The parts are for a runner with few cores, where the tests take most of an
+# hour: the workflow runs the checks and each share beside one another.
 set -eu
+part="${1:-all}"
+shard="${2:-}"
+case "$part" in
+all | checks | tests) ;;
+*)
+	echo "verify: unknown part '$part' (checks, tests, or none for everything)" >&2
+	exit 1
+	;;
+esac
 missing=""
 command -v duckdb >/dev/null 2>&1 || missing="$missing\n  the DuckDB CLI (macOS: brew install duckdb)"
 command -v uv >/dev/null 2>&1 || missing="$missing\n  uv (macOS: brew install uv)"
@@ -28,16 +46,28 @@ pnpm install --frozen-lockfile --prefer-offline --silent
 pnpm --filter=@plovent/browser --filter=@plovent/worker --filter=@plovent/vite --filter=@plovent/astro --filter=@plovent/openfeature run build
 # What they import, a site has: none of the deployment's own packages, nor the Workers' types
 # (scripts/check-packages.ts).
-pnpm run check:packages
-node --experimental-strip-types scripts/check-versions.ts
-# The daily job's pushed image against the scripts it runs: a warning here,
-# a refusal in edge-self's deploy (scripts/check-daily-image.ts).
-node --experimental-strip-types --no-warnings scripts/check-daily-image.ts --warn
-pnpm run check
-pnpm -r typecheck
-pnpm run check:types
-pnpm test
-for test in scripts/test_*.py; do
-	echo "verify: $test"
-	uv run --quiet "$test"
-done
+if [ "$part" != tests ]; then
+	pnpm run check:packages
+	node --experimental-strip-types scripts/check-versions.ts
+	# The daily job's pushed image against the scripts it runs: a warning here,
+	# a refusal in edge-self's deploy (scripts/check-daily-image.ts).
+	node --experimental-strip-types --no-warnings scripts/check-daily-image.ts --warn
+	pnpm run check
+	pnpm -r typecheck
+	pnpm run check:types
+fi
+if [ "$part" != checks ]; then
+	if [ -n "$shard" ]; then
+		pnpm test --shard="$shard"
+	else
+		pnpm test
+	fi
+	case "$shard" in
+	"" | 1/*)
+		for test in scripts/test_*.py; do
+			echo "verify: $test"
+			uv run --quiet "$test"
+		done
+		;;
+	esac
+fi
