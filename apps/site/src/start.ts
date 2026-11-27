@@ -27,13 +27,9 @@ const policy = (nonce: string) =>
 		// The glass's displacement maps are data: images, drawn in the page.
 		"img-src 'self' data: blob:",
 		"font-src 'self'",
-		// The logo's worker uses approximate IP location and current weather;
+		// The logo's worker asks this site for the weather (routes/api/weather.ts);
 		// Plovent's client sends its events to the deployment the build names.
-		[
-			"connect-src 'self' https://get.geojs.io https://api.open-meteo.com",
-			deployment,
-			"https://challenges.cloudflare.com",
-		]
+		["connect-src 'self'", deployment, "https://challenges.cloudflare.com"]
 			.filter(Boolean)
 			.join(" "),
 		// Turnstile, the feedback form's bot check: its script comes in through the

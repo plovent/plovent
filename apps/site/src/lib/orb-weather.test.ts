@@ -1,36 +1,32 @@
 import { compileOrb, OrbRuntime } from "@orb3d/core/program";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import {
-	approximateLocation,
-	fetchLocalWeather,
-	heroConfig,
-	localSky,
-	orbConfig,
-	weatherObservation,
-} from "./orb-weather.ts";
+import { fetchLocalWeather, heroConfig, localSky, localWeather, orbConfig } from "./orb-weather.ts";
 import { weatherDimensions } from "./weather-scene.ts";
 
-const location = { latitude: 43.65, longitude: -79.38 };
+const place = { latitude: 43.7, longitude: -79.4, label: "Toronto" };
 const time = Date.UTC(2026, 9, 11, 16);
-const current = {
-	temperature_2m: 12,
-	dew_point_2m: 10,
-	cloud_cover: 80,
+/** What `/api/weather` answers: the hour's weather, in the sky's own units. */
+const weather = {
+	temperature: 12,
+	dewPoint: 10,
+	cloudCover: 0.8,
 	visibility: 4000,
-	wind_speed_10m: 36,
-	wind_gusts_10m: 54,
-	rain: 0.5,
-	snowfall: 0.7,
-	interval: 900,
-	weather_code: 95,
+	windSpeed: 10,
+	windGust: 15,
+	rainRate: 2,
+	snowRate: 4,
+	thunder: 0.8,
+	freezingFog: false,
 };
+const answered = { place, weather };
+const observed = () => localWeather(answered, time).observation;
 
 afterEach(() => vi.useRealTimers());
 
 describe("the weather in the logo and hero", () => {
-	it("converts provider units and produces a finite orb frame for the small logo", () => {
-		const observation = weatherObservation({ current }, location, time);
+	it("reads the server's answer and produces a finite orb frame for the small logo", () => {
+		const observation = observed();
 		expect(observation).toMatchObject({
 			time,
 			cloudCover: 0.8,
@@ -51,13 +47,13 @@ describe("the weather in the logo and hero", () => {
 		const observation = localSky(time, 240);
 		expect(observation.longitude).toBe(-60);
 		expect(observation.rainRate).toBe(0);
-		const config = orbConfig(weatherObservation({ current }, location, time), true);
+		const config = orbConfig(observed(), true);
 		expect(config.weather.reducedMotion).toBe(true);
 		expect(config.weather.clouds.coverage).toBe(0.8);
 	});
 
 	it("renders a full hero sky with precipitation matching the observations", () => {
-		const observation = weatherObservation({ current }, location, time);
+		const observation = observed();
 		const config = heroConfig(observation, false);
 		expect(config.weather.view).toBe("sky");
 		expect(config.weather.air.amount).toBe(1);
@@ -71,9 +67,8 @@ describe("the weather in the logo and hero", () => {
 	});
 
 	it("keeps clear skies dry, follows local solar time, and honors reduced motion", () => {
-		const observation = weatherObservation(
-			{ current: { temperature_2m: 15, rain: 0, snowfall: 0, weather_code: 0 } },
-			location,
+		const { observation } = localWeather(
+			{ place, weather: { temperature: 15, rainRate: 0, snowRate: 0 } },
 			time,
 		);
 		const day = heroConfig(observation, false);
@@ -138,73 +133,62 @@ describe("the weather in the logo and hero", () => {
 		expect(weatherDimensions(11, 11, 3, "orb")).toEqual({ width: 22, height: 22 });
 	});
 
-	it("refreshes current weather without repeating the IP lookup", async () => {
-		const fetcher = vi
-			.fn<typeof fetch>()
-			.mockResolvedValueOnce(new Response(JSON.stringify({ current })));
-		const result = await fetchLocalWeather(time, fetcher, { ...location, label: "Toronto" });
-		expect(fetcher).toHaveBeenCalledTimes(1);
-		expect(fetcher.mock.calls[0]?.[0]).toContain("https://api.open-meteo.com/v1/forecast?");
-		expect(result.location).toEqual({ ...location, label: "Toronto" });
-	});
-
 	it.each([
 		null,
 		[],
-		{ latitude: " ", longitude: 0 },
-		{ latitude: 91, longitude: 0 },
-		{ latitude: 0, longitude: -181 },
-		{ latitude: null, longitude: 0 },
-	])("rejects invalid IP locations: %j", (data) => {
-		expect(() => approximateLocation(data)).toThrow();
+		{ weather },
+		{ place: { latitude: " ", longitude: 0 }, weather },
+		{ place: { latitude: 91, longitude: 0 }, weather },
+		{ place: { latitude: 0, longitude: -181 }, weather },
+		{ place: { latitude: null, longitude: 0 }, weather },
+	])("rejects an answer with no usable place: %j", (data) => {
+		expect(() => localWeather(data, time)).toThrow();
 	});
 
 	it.each([
-		null,
-		{ current: [] },
-		{ current: {} },
-		{ current: { temperature_2m: null } },
-		{ current: { temperature_2m: Infinity } },
+		{ place },
+		{ place, weather: [] },
+		{ place, weather: {} },
+		{ place, weather: { temperature: null } },
+		{ place, weather: { temperature: "12" } },
 	])("rejects incomplete weather: %j", (data) => {
-		expect(() => weatherObservation(data, location, time)).toThrow();
+		expect(() => localWeather(data, time)).toThrow();
 	});
 
-	it("accepts numeric-string coordinates, including zero", () => {
-		expect(approximateLocation({ latitude: "0", longitude: "0", city: " Equator " })).toEqual({
-			latitude: 0,
-			longitude: 0,
-			label: "Equator",
-		});
+	it("takes only numbers and flags from the answer, and labels a place with no name", () => {
+		const read = localWeather(
+			{
+				place: { latitude: 0, longitude: 0, label: " " },
+				weather: { temperature: 21.4, cloudCover: "0.9", windSpeed: Number.NaN, rainRate: 1 },
+			},
+			time,
+		);
+		expect(read.label).toBe("Nearby · 21°C");
+		expect(read.observation).toMatchObject({ temperature: 21.4, cloudCover: 0, rainRate: 1 });
 	});
 
-	it("fetches rounded coordinates and current observations with explicit units and no credentials", async () => {
-		const fetcher = vi
-			.fn<typeof fetch>()
-			.mockResolvedValueOnce(
-				new Response(
-					JSON.stringify({ latitude: "43.6519", longitude: "-79.3819", city: "Toronto" }),
-				),
-			)
-			.mockResolvedValueOnce(new Response(JSON.stringify({ current })));
-		expect((await fetchLocalWeather(time, fetcher)).label).toBe("Toronto · 12°C");
-		const url = new URL(fetcher.mock.calls[1]?.[0] as string);
-		expect(url.searchParams.get("latitude")).toBe("43.65");
-		expect(url.searchParams.get("longitude")).toBe("-79.38");
-		expect(url.searchParams.get("timeformat")).toBe("unixtime");
-		expect(url.searchParams.get("temperature_unit")).toBe("celsius");
-		expect(url.searchParams.get("wind_speed_unit")).toBe("kmh");
-		expect(url.searchParams.get("precipitation_unit")).toBe("mm");
-		for (const [, options] of fetcher.mock.calls)
-			expect(options).toMatchObject({ cache: "no-store", credentials: "omit" });
+	it("asks the site's own server, once, with no cookie", async () => {
+		const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(answered));
+		const result = await fetchLocalWeather(time, fetcher);
+		expect(result.label).toBe("Toronto · 12°C");
+		expect(result.location).toEqual(place);
+		expect(fetcher).toHaveBeenCalledTimes(1);
+		expect(fetcher.mock.calls[0]?.[0]).toBe("/api/weather");
+		expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ credentials: "omit" });
 	});
 
-	it("rejects provider errors so the caller can retain the local sky", async () => {
+	it("keeps the local sky where the server has no weather to give", async () => {
+		const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+		await expect(fetchLocalWeather(time, fetcher)).rejects.toThrow("Weather unavailable");
+	});
+
+	it("rejects the server's errors so the caller can retain the local sky", async () => {
 		const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("", { status: 503 }));
-		await expect(fetchLocalWeather(time, fetcher)).rejects.toThrow("Weather provider unavailable");
+		await expect(fetchLocalWeather(time, fetcher)).rejects.toThrow("Weather unavailable");
 		expect(fetcher).toHaveBeenCalledTimes(1);
 	});
 
-	it("bounds a hung provider request and clears its timeout", async () => {
+	it("bounds a hung request and clears its timeout", async () => {
 		vi.useFakeTimers();
 		const fetcher = vi.fn<typeof fetch>(
 			(_url, options) =>

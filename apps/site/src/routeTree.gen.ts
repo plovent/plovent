@@ -17,6 +17,7 @@ import { Route as RobotsDottxtRouteImport } from './routes/robots[.]txt'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as ApiSearchRouteImport } from './routes/api/search'
+import { Route as ApiWeatherRouteImport } from './routes/api/weather'
 import { Route as AuthSignOutRouteImport } from './routes/auth/sign-out'
 import { Route as DocsSplatRouteImport } from './routes/docs/$'
 import { Route as SkillsSplatRouteImport } from './routes/skills/$'
@@ -64,6 +65,11 @@ const TermsRoute = TermsRouteImport.update({
 const ApiSearchRoute = ApiSearchRouteImport.update({
   id: '/api/search',
   path: '/api/search',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiWeatherRoute = ApiWeatherRouteImport.update({
+  id: '/api/weather',
+  path: '/api/weather',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthSignOutRoute = AuthSignOutRouteImport.update({
@@ -117,6 +123,7 @@ export interface FileRoutesByFullPath {
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/terms': typeof TermsRoute
   '/api/search': typeof ApiSearchRoute
+  '/api/weather': typeof ApiWeatherRoute
   '/auth/sign-out': typeof AuthSignOutRoute
   '/docs/$': typeof DocsSplatRoute
   '/skills/$': typeof SkillsSplatRoute
@@ -135,6 +142,7 @@ export interface FileRoutesByTo {
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/terms': typeof TermsRoute
   '/api/search': typeof ApiSearchRoute
+  '/api/weather': typeof ApiWeatherRoute
   '/auth/sign-out': typeof AuthSignOutRoute
   '/docs/$': typeof DocsSplatRoute
   '/skills/$': typeof SkillsSplatRoute
@@ -154,6 +162,7 @@ export interface FileRoutesById {
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/terms': typeof TermsRoute
   '/api/search': typeof ApiSearchRoute
+  '/api/weather': typeof ApiWeatherRoute
   '/auth/sign-out': typeof AuthSignOutRoute
   '/docs/$': typeof DocsSplatRoute
   '/skills/$': typeof SkillsSplatRoute
@@ -174,6 +183,7 @@ export interface FileRouteTypes {
     | '/sitemap.xml'
     | '/terms'
     | '/api/search'
+    | '/api/weather'
     | '/auth/sign-out'
     | '/docs/$'
     | '/skills/$'
@@ -192,6 +202,7 @@ export interface FileRouteTypes {
     | '/sitemap.xml'
     | '/terms'
     | '/api/search'
+    | '/api/weather'
     | '/auth/sign-out'
     | '/docs/$'
     | '/skills/$'
@@ -210,6 +221,7 @@ export interface FileRouteTypes {
     | '/sitemap.xml'
     | '/terms'
     | '/api/search'
+    | '/api/weather'
     | '/auth/sign-out'
     | '/docs/$'
     | '/skills/$'
@@ -229,6 +241,7 @@ export interface RootRouteChildren {
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   TermsRoute: typeof TermsRoute
   ApiSearchRoute: typeof ApiSearchRoute
+  ApiWeatherRoute: typeof ApiWeatherRoute
   AuthSignOutRoute: typeof AuthSignOutRoute
   DocsSplatRoute: typeof DocsSplatRoute
   SkillsSplatRoute: typeof SkillsSplatRoute
@@ -295,6 +308,13 @@ declare module '@tanstack/react-router' {
       path: '/api/search'
       fullPath: '/api/search'
       preLoaderRoute: typeof ApiSearchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/weather': {
+      id: '/api/weather'
+      path: '/api/weather'
+      fullPath: '/api/weather'
+      preLoaderRoute: typeof ApiWeatherRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/auth/sign-out': {
@@ -365,6 +385,7 @@ const rootRouteChildren: RootRouteChildren = {
   SitemapDotxmlRoute: SitemapDotxmlRoute,
   TermsRoute: TermsRoute,
   ApiSearchRoute: ApiSearchRoute,
+  ApiWeatherRoute: ApiWeatherRoute,
   AuthSignOutRoute: AuthSignOutRoute,
   DocsSplatRoute: DocsSplatRoute,
   SkillsSplatRoute: SkillsSplatRoute,

@@ -63,9 +63,15 @@ function WeatherOrb() {
 export function WeatherCredit() {
 	return (
 		<p className="text-small">
-			<a href="https://open-meteo.com/" className="text-muted hover:text-ink">
-				Weather by Open-Meteo
+			<a href="https://www.met.no/en" className="text-muted hover:text-ink">
+				Weather by MET Norway
 			</a>
+			<span className="text-muted">
+				,{" "}
+				<a href="https://creativecommons.org/licenses/by/4.0/" className="hover:text-ink">
+					CC BY 4.0
+				</a>
+			</span>
 		</p>
 	);
 }

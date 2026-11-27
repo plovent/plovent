@@ -77,25 +77,26 @@ export function ContactNotice() {
 			<section id="weather" aria-labelledby="weather-title">
 				<h2 id="weather-title">The weather on these pages</h2>
 				<p>
-					The sky at the top of the page and in the logo is the weather where you are. To draw it,
-					your browser asks two other services, on every visit and before any choice about
-					analytics, since neither is used to measure you:
+					The sky at the top of the page and in the logo is the weather where you are. Your browser
+					asks only this site for it, on every visit and before any choice about analytics, since it
+					is not used to measure you:
 				</p>
 				<ul>
 					<li>
-						<strong>GeoJS</strong> (get.geojs.io) is asked roughly where your IP address is: a city
-						and its coordinates.
+						<strong>Where.</strong> Cloudflare, which serves this site, tells our server roughly
+						where each request comes from. We round that to about ten kilometres and use the
+						city&apos;s name as the label.
 					</li>
 					<li>
-						<strong>Open-Meteo</strong> (api.open-meteo.com) is asked for the weather there, the
-						coordinates rounded to about a kilometre.
+						<strong>The weather.</strong> Our server asks MET Norway, the Norwegian Meteorological
+						Institute, for the forecast at that rounded point. MET Norway hears from our server, not
+						from you: it gets the point and nothing about you, your IP address included.
 					</li>
 				</ul>
 				<p>
-					Each sees your IP address, as any server your browser reaches does. Neither is sent a
-					cookie or anything else about you, and the place and its weather stay in your browser: we
-					don&apos;t receive or keep them. Where either can&apos;t be reached, the page shows a sky
-					of its own.
+					We keep a point&apos;s forecast for up to an hour, to ask MET Norway less often, and
+					nothing that ties it to you. Where your place can&apos;t be told or the forecast
+					can&apos;t be had, the page shows a sky of its own.
 				</p>
 			</section>
 			<section id="contact" aria-labelledby="contact-title">

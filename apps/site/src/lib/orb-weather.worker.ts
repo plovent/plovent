@@ -153,7 +153,7 @@ function requestWeather(time: number) {
 	if (fetching || time - requestedAt < WEATHER_INTERVAL) return;
 	requestedAt = time;
 	fetching = true;
-	void fetchLocalWeather(time, fetch, weather?.location)
+	void fetchLocalWeather(time)
 		.then((result) => {
 			weather = result;
 			for (const [id, scene] of scenes) {

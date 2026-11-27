@@ -1,7 +1,6 @@
 import {
 	CONTENTS,
 	ensureOrbConfig,
-	fromOpenMeteo,
 	normalizeWeather,
 	weatherConfig,
 	type WeatherSnapshot,
@@ -38,45 +37,47 @@ function record(data: unknown): Record<string, unknown> {
 	return data as Record<string, unknown>;
 }
 
-export function approximateLocation(data: unknown) {
+/**
+ * What `/api/weather` answered, as the sky's observation: the visitor's
+ * place, rounded on the server, and the hour's weather there in
+ * @orb3d/core's own units (lib/met-weather.ts). Only numbers and flags are
+ * taken from it, and a place or a temperature that is not one is refused.
+ */
+export function localWeather(data: unknown, time: number) {
 	const row = record(data);
-	const coordinate = (value: unknown, limit: number) => {
-		if (
-			(typeof value !== "number" && typeof value !== "string") ||
-			(typeof value === "string" && value.trim() === "")
-		)
-			throw new Error("Missing location");
-		const number = Number(value);
-		if (!Number.isFinite(number) || Math.abs(number) > limit) throw new Error("Invalid location");
-		return number;
-	};
-	const label = [row.city, row.region, row.country].find(
-		(value) => typeof value === "string" && value.trim(),
-	);
-	return {
-		latitude: coordinate(row.latitude, 90),
-		longitude: coordinate(row.longitude, 180),
-		label: typeof label === "string" ? label.trim() : "Nearby",
-	};
-}
-
-export function weatherObservation(
-	data: unknown,
-	location: { latitude: number; longitude: number },
-	time: number,
-) {
-	const current = record(record(data).current);
-	const row = Object.fromEntries(
-		Object.entries(current).filter(
-			([, value]) => typeof value === "number" && Number.isFinite(value),
+	const place = record(row.place);
+	const { latitude, longitude } = place;
+	if (
+		typeof latitude !== "number" ||
+		typeof longitude !== "number" ||
+		!Number.isFinite(latitude) ||
+		!Number.isFinite(longitude) ||
+		Math.abs(latitude) > 90 ||
+		Math.abs(longitude) > 180
+	)
+		throw new Error("Invalid location");
+	const weather = Object.fromEntries(
+		Object.entries(record(row.weather)).filter(
+			([, value]) =>
+				typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value)),
 		),
-	) as Record<string, number>;
-	if (typeof row.temperature_2m !== "number") throw new Error("Missing temperature");
-	return fromOpenMeteo(row, { ...location, time, intervalSeconds: row.interval ?? 900 });
+	) as Partial<WeatherSnapshot>;
+	if (typeof weather.temperature !== "number") throw new Error("Missing temperature");
+	const location = {
+		latitude,
+		longitude,
+		label: typeof place.label === "string" && place.label.trim() ? place.label.trim() : "Nearby",
+	};
+	const observation = normalizeWeather({ ...weather, latitude, longitude, time });
+	return {
+		observation,
+		location,
+		label: `${location.label} · ${Math.round(observation.temperature)}°C`,
+	};
 }
 
 export function localSky(time: number, offset: number) {
-	// A clock-driven sky while IP location is unavailable; no invented observations.
+	// A clock-driven sky while the place is unknown; no invented observations.
 	return normalizeWeather({
 		time,
 		latitude: 0,
@@ -107,48 +108,24 @@ export function heroConfig(observation: WeatherSnapshot, reduced: boolean) {
 	);
 }
 
-async function json(url: string, fetcher: typeof fetch) {
+/**
+ * The weather where the visitor is, from the site's own server, which places
+ * the request and asks MET Norway (routes/api/weather.ts): the browser
+ * reaches no other service, and sends this one no cookie. A place the server
+ * cannot tell, or a forecast it cannot get, is an error here, and the caller
+ * keeps the sky of its clock.
+ */
+export async function fetchLocalWeather(time: number, fetcher: typeof fetch = fetch) {
 	const controller = new AbortController();
 	const timeout = setTimeout(() => controller.abort(), 3000);
 	try {
-		const response = await fetcher(url, {
+		const response = await fetcher("/api/weather", {
 			signal: controller.signal,
-			cache: "no-store",
 			credentials: "omit",
 		});
-		if (!response.ok) throw new Error("Weather provider unavailable");
-		return (await response.json()) as unknown;
+		if (response.status !== 200) throw new Error("Weather unavailable");
+		return localWeather(await response.json(), time);
 	} finally {
 		clearTimeout(timeout);
 	}
-}
-
-/** The reference site's GeoJS → Open-Meteo flow, with rounded coordinates and no credentials. */
-export async function fetchLocalWeather(
-	time: number,
-	fetcher: typeof fetch = fetch,
-	knownLocation?: ReturnType<typeof approximateLocation>,
-) {
-	const location =
-		knownLocation ??
-		approximateLocation(await json("https://get.geojs.io/v1/ip/geo.json", fetcher));
-	const url = new URL("https://api.open-meteo.com/v1/forecast");
-	url.search = new URLSearchParams({
-		latitude: location.latitude.toFixed(2),
-		longitude: location.longitude.toFixed(2),
-		current:
-			"temperature_2m,dew_point_2m,cloud_cover,visibility,wind_speed_10m,wind_gusts_10m,wind_direction_10m,rain,showers,snowfall,weather_code",
-		temperature_unit: "celsius",
-		wind_speed_unit: "kmh",
-		precipitation_unit: "mm",
-		timeformat: "unixtime",
-		timezone: "GMT",
-		forecast_days: "1",
-	}).toString();
-	const observation = weatherObservation(await json(url.href, fetcher), location, time);
-	return {
-		observation,
-		location,
-		label: `${location.label} · ${Math.round(observation.temperature)}°C`,
-	};
 }

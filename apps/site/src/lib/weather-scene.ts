@@ -101,7 +101,7 @@ export function mountWeatherScene(
 		if (message.type === "ready") {
 			root.dataset.orbReady = "true";
 		} else if (message.type === "weather") {
-			if (titled) root.title = `${message.label} · Weather by Open-Meteo`;
+			if (titled) root.title = `${message.label} · Weather by MET Norway`;
 			onWeather?.(message.label);
 			root.dataset.orbWeather = "live";
 		} else {
