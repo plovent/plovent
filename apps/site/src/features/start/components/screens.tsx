@@ -53,6 +53,7 @@ import {
 	TextField,
 	WaitlistForm,
 } from "../../../components/start.tsx";
+import { TermsNote } from "../../../components/terms.tsx";
 import { Row, Stack, Text } from "@plovent/ui";
 import { live } from "../../../lib/live/live.ts";
 import {
@@ -131,11 +132,14 @@ export function SignInScreen({ available, error }: { available: boolean; error?:
 					</Text>
 				)}
 				{available && (
-					<Row>
-						<SignInButton
-							onClick={(link) => live.capture("cta_clicked", { cta: "start_sign_in" }, link)}
-						/>
-					</Row>
+					<Stack gap="s">
+						<Row>
+							<SignInButton
+								onClick={(link) => live.capture("cta_clicked", { cta: "start_sign_in" }, link)}
+							/>
+						</Row>
+						<TermsNote />
+					</Stack>
 				)}
 				<Stack gap="s">
 					<Text as="p" variant="small" tone="muted">

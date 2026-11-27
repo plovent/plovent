@@ -1,5 +1,22 @@
 import { ContactLink, TEXT_LINK } from "./privacy.tsx";
 
+/** Beside the sign-in: what signing in agrees to, and where what it leaves with us is said. */
+export function TermsNote() {
+	return (
+		<p className="m-0 text-small text-muted">
+			By signing in you agree to the{" "}
+			<a className={TEXT_LINK} href="/terms">
+				terms
+			</a>
+			. The{" "}
+			<a className={TEXT_LINK} href="/privacy#cloudflare">
+				privacy notice
+			</a>{" "}
+			says what signing in shows us.
+		</p>
+	);
+}
+
 /**
  * The terms for the site and its installer, in the privacy notice's type
  * (`privacy-notice`, in styles/privacy.css).
@@ -39,8 +56,9 @@ export function TermsNotice() {
 				<h2 id="installer-title">The installer</h2>
 				<p>
 					Signing in with Cloudflare lets the installer do, in the account you choose, what you ask
-					of it there: make a deployment, update it, or remove it, with or without its data. It does
-					nothing in an account without your asking.
+					of it there: make a deployment, update it, or remove it, with or without its data. It
+					reads what it shows you, which the privacy notice lists, and changes nothing in an account
+					without your asking.
 				</p>
 				<ul>
 					<li>Use it only on an account you own or have the right to change.</li>
