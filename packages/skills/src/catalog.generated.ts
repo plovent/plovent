@@ -579,12 +579,12 @@ export const SHIPPED: readonly ShippedSkill[] = [
 			},
 			{
 				"path": "references/examples/tanstack-start/src/server.ts",
-				"content": "import { ploventFetch } from \"@plovent/vite/tanstack-start\";\nimport handler from \"@tanstack/react-start/server-entry\";\n\n// The Worker's entry (`main` in wrangler.jsonc): Start's own handler, wrapped so the Worker\n// answers what runs before Start's router: a page's Markdown at `<path>.md`, `llms.txt` counted,\n// and the site's tools for agents at `/_p/mcp` where `siteTools` turns them on, which read the\n// build's llms.txt and sitemap from the static assets (`assets.binding`). The middleware in\n// src/start.ts is still what serves every page, Plovent's proxy at `/_p` and its page views.\nexport default { fetch: ploventFetch((request) => handler.fetch(request)) };\n",
+				"content": "import { ploventFetch } from \"@plovent/vite/tanstack-start\";\nimport handler from \"@tanstack/react-start/server-entry\";\n\n// The Worker's entry (`main` in wrangler.jsonc): Start's own handler, wrapped so the Worker\n// answers what runs before Start's router: a page's Markdown at `<path>.md`, `llms.txt` counted,\n// and the site's tools for agents at `/_p/mcp` where `siteTools` turns them on, which read the\n// build's llms.txt and sitemap from the static assets (`assets.binding`). The middleware in\n// src/start.ts is still what serves every page and its page views, and Plovent's proxy at `/_p`\n// where the plugin's `server` options turn it on.\nexport default { fetch: ploventFetch((request) => handler.fetch(request)) };\n",
 				"content_type": "text/plain",
-				"line_count": 10,
-				"char_count": 671,
-				"sha256": "39216b1795065c792af19f54e9275ca2a5f83c6cb2dc7f613109f87b0e58cccd",
-				"size": 671
+				"line_count": 11,
+				"char_count": 725,
+				"sha256": "2750c41b2bbc65ec7d03cc072a29424fdd3b98b239ff6a8a62dce06c074643a9",
+				"size": 725
 			},
 			{
 				"path": "references/examples/tanstack-start/src/start.ts",

@@ -135,8 +135,10 @@ and the website's docs (`apps/site/content/docs`), for a person.
 
 `examples/tanstack-start` and `examples/astro` are those installs done as the
 docs say, on Cloudflare Workers: capture with consent by default, a custom
-event, errors caught by hand, a flag gating a component and an experiment's
-variant read. Copy from them. `examples/builds.test.ts` builds both offline,
+event, errors caught by hand, a flag gating a component, an experiment's
+variant rendered on the server, slots, landing pages made without a merge and
+pages made from a table. Each has a README that says which file does what.
+Copy from them. `examples/builds.test.ts` builds both offline,
 and `pnpm check:docs` holds the docs' install snippets to them.
 
 ## Connect an agent
