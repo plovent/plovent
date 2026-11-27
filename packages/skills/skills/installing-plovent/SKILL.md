@@ -49,14 +49,14 @@ Two whole sites ship with this skill, installed as it says: copy from them,
 and compare the site against them when something does not work. Plovent's
 tests build both on every change, and check what each build carries of it.
 
-- [references/examples/tanstack-start/](references/examples/tanstack-start/vite.config.ts):
+- [references/examples/tanstack-start/](references/examples/tanstack-start/README.md):
   [vite.config.ts](references/examples/tanstack-start/vite.config.ts),
   the middleware in [src/start.ts](references/examples/tanstack-start/src/start.ts),
   the Worker's entry in [src/server.ts](references/examples/tanstack-start/src/server.ts),
   the event, flag, experiment and errors in
   [src/plovent.ts](references/examples/tanstack-start/src/plovent.ts) and
   [src/routes/index.tsx](references/examples/tanstack-start/src/routes/index.tsx).
-- [references/examples/astro/](references/examples/astro/astro.config.mjs):
+- [references/examples/astro/](references/examples/astro/README.md):
   [astro.config.mjs](references/examples/astro/astro.config.mjs), and the
   same in [src/pages/index.astro](references/examples/astro/src/pages/index.astro).
 
