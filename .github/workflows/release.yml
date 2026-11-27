@@ -1,0 +1,63 @@
+# Publishes the packages a site installs to npm, from a commit on main, by
+# npm's trusted publishing: npm takes GitHub's OIDC token for this workflow
+# in this repository as the publisher, so no npm token is kept anywhere. Each
+# package names this file as its trusted publisher (`npm trust github
+# @plovent/<name> --repo plovent/plovent --file release.yml --allow-publish`).
+#
+# scripts/release-site-packages.ts packs and checks every package first
+# (`--dry-run`: everything but the upload); what it checked is what npm's own
+# client then publishes, in the order each depends on the last. A version npm
+# has already is left as it is, so a run stopped halfway is finished by
+# running it again. Started by hand.
+
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      # The Node the repository pins (package.json's devEngines).
+      - id: node
+        run: echo "version=$(node -p "require('./package.json').devEngines.runtime.version")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+          cache: pnpm
+
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@^11.15.0
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm --filter=@plovent/browser --filter=@plovent/worker --filter=@plovent/vite --filter=@plovent/astro --filter=@plovent/openfeature run build
+
+      - name: Pack and check
+        run: node --experimental-strip-types --no-warnings scripts/release-site-packages.ts --dry-run
+
+      - name: Publish
+        run: |
+          for name in browser worker vite astro openfeature; do
+            version=$(node -p "require('./packages/$name/package.json').version")
+            if [ "$(npm view "@plovent/$name@$version" version 2>/dev/null)" = "$version" ]; then
+              echo "@plovent/$name@$version is on npm already"
+              continue
+            fi
+            npm publish ".tarballs/plovent-$name-$version.tgz" --access public
+          done
