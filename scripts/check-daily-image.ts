@@ -94,8 +94,8 @@ function main(argv: string[]): number {
 		git("cat-file", "-e", `${pushed.commit}^{commit}`);
 	} catch {
 		const message = `daily image: ${pushed.image} names commit ${pushed.commit}, which this repository does not have; rebuild it with sh scripts/push-daily-image.sh`;
-		// Unknowable, so a deploy is refused; verify only says so, as for a stale one.
-		if (argv.includes("--warn")) {
+		// Unknowable, so a deploy is refused, unless told to go on as with a stale one; verify only says so.
+		if (argv.includes("--warn") || process.env.PLOVENT_ALLOW_STALE_DAILY_IMAGE === "1") {
 			console.warn(message);
 			return 0;
 		}
