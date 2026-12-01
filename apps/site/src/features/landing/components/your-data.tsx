@@ -9,23 +9,19 @@ export function YourData() {
 			<CellGrid>
 				<Cell title="Iceberg tables in your R2">
 					<Text as="p">
-						Events land as Apache Iceberg tables in your own bucket. Query them with R2 SQL, DuckDB
-						or Spark without asking anyone, and keep them if you stop using Plovent.
+						Your events, in your bucket. Query them with any engine, and keep them if you leave.
 					</Text>
 				</Cell>
 				<Cell title="Kept where you choose">
 					<Text as="p">
-						The tables are placed near the region you pick: the EU, the US, Asia-Pacific or Oceania.
-						Pick the EU or the US and everything else, people, flags and tokens, stays inside that
-						jurisdiction.
+						EU, US, Asia-Pacific or Oceania. In the EU or US, people, flags and tokens stay there
+						too.
 					</Text>
 				</Cell>
 				<Cell title="Fewer cookie banners">
 					<Text as="p">
-						The prompt shows only where the visitor&apos;s country requires one. Before a yes,
-						visits are counted without cookies and cut to what counting needs, and a no is never
-						counted. Whether that counting needs consent too varies by country, so check what your
-						site needs. The privacy notice is written from your real settings.
+						Asks only where the law does, and counts without cookies until then. Laws vary, so check
+						yours.
 					</Text>
 				</Cell>
 			</CellGrid>
