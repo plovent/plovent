@@ -500,7 +500,7 @@ export const SOURCES: Record<string, string[]> = {
 	"Free tier / Heap": [`https://www.heap.io/pricing (${READ_ON})`],
 };
 
-/** Five; consent and independence are answered elsewhere on the page (YourData, the footer). */
+/** The questions people ask before they sign in; consent and independence are answered elsewhere on the page (YourData, the footer). */
 export const FAQ: ReadonlyArray<{ q: string; a: string; source: string }> = [
 	{
 		q: "What does it cost?",
@@ -519,6 +519,11 @@ export const FAQ: ReadonlyArray<{ q: string; a: string; source: string }> = [
 		source: "apps/site/content/docs/deploy.mdx#what-it-is",
 	},
 	{
+		q: "How fresh is the data?",
+		a: "Dashboard numbers are at most about five minutes behind, and errors show up within seconds.",
+		source: "COMPATIBILITY.md#what-is-not-promised-freshness; ROADMAP.md#freshness-has-two-paths",
+	},
+	{
 		q: "Which frameworks does it support?",
 		a: "TanStack Start and Astro come first: @plovent/vite for TanStack Start and any other Vite site, and @plovent/astro through astro add. Anything else takes @plovent/browser's script tag, and the docs have guides for Next.js, Nuxt, SvelteKit, React Router and the site builders.",
 		source: "README.md#install-on-a-site; apps/site/content/docs/guides",
@@ -528,5 +533,10 @@ export const FAQ: ReadonlyArray<{ q: string; a: string; source: string }> = [
 		a: "An agent's token is held by your project's limits: it widens a flag or experiment one step at a time, 1, 5, 10, 25 and 50%, 30 minutes apart, never past half the traffic on its own, and guardrails roll a change back when errors rise. What the limits refuse becomes a request for you to approve, and every change is recorded and can be put back. Code changes go through a pull request, and its review is the human checkpoint.",
 		source:
 			"apps/site/content/docs/agents.mdx#what-it-may-change; packages/skills/skills/running-measured-changes/SKILL.md (line 23)",
+	},
+	{
+		q: "How is it licensed?",
+		a: "Apache-2.0, except the commercial/ directory, which only holds what runs Plovent as a service for others.",
+		source: "README.md#licensing; LICENSING.md",
 	},
 ];
