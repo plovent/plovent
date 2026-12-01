@@ -16,7 +16,7 @@ export const Route = createRootRoute({
 			{ charSet: "utf-8" },
 			{ name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
 			{ name: "color-scheme", content: "light dark" },
-			{ title: "Plovent: the missing context layer for your Cloudflare website" },
+			{ title: "Plovent: growth, analytics, and self-improving Cloudflare sites" },
 			{ name: "description", content: DESCRIPTION },
 			{ property: "og:title", content: "Plovent" },
 			{ property: "og:description", content: DESCRIPTION },

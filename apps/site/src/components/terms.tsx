@@ -27,7 +27,7 @@ export function TermsNotice() {
 			<section id="covers" aria-labelledby="covers-title">
 				<h2 id="covers-title">What these terms cover</h2>
 				<p>
-					This website, its documentation and the installer at /start, which Principle Stash
+					This website, its documentation and the installer at /start, which Principle Stash Inc.
 					(&ldquo;we&rdquo;) runs. By using them you agree to these terms. If you use them for an
 					organisation, you agree for it, and say you may.
 				</p>

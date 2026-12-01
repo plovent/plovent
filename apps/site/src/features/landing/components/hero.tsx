@@ -10,7 +10,7 @@ import { WeatherHero } from "../../../components/weather-hero.tsx";
 import { live } from "../../../lib/live/live.ts";
 import { MiniRack } from "../rack/mini-rack.tsx";
 
-const HEADLINE = ["The", "missing", "context", "layer", "for", "your", "Cloudflare", "website"];
+const HEADLINE = ["Growth,", "analytics,", "and", "self‑improving", "Cloudflare", "sites"];
 
 /** The hero: local weather, the pitch on the left, and the mini rack on the glass. */
 export function Hero() {

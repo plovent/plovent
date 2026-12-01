@@ -94,9 +94,11 @@ export function ContactNotice() {
 					</li>
 				</ul>
 				<p>
-					We keep a point&apos;s forecast for up to an hour, to ask MET Norway less often, and
-					nothing that ties it to you. Where your place can&apos;t be told or the forecast
-					can&apos;t be had, the page shows a sky of its own.
+					We keep a point&apos;s forecast for up to an hour, to ask MET Norway less often, with
+					nothing in it about you. The page&apos;s analytics records the place and temperature it
+					showed you as part of your visit, under the same choices as the rest of it. Where your
+					place can&apos;t be told or the forecast can&apos;t be had, the page shows a sky of its
+					own.
 				</p>
 			</section>
 			<section id="contact" aria-labelledby="contact-title">
