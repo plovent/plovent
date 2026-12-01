@@ -1,3 +1,18 @@
+import {
+	Bell,
+	BellRing,
+	Bot,
+	Bug,
+	ChartColumn,
+	ChartLine,
+	Flag,
+	FlaskConical,
+	GitCommitHorizontal,
+	type IconNode,
+	Play,
+	Rewind,
+	Wrench,
+} from "lucide";
 import { lazy, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { Section } from "../../../components/section.tsx";
@@ -34,10 +49,13 @@ const STOPS: ReadonlyArray<{
 	tab: string;
 	title: string;
 	line: string;
+	/** Its glyph at rest, and the one it morphs to when chosen. */
+	icon: { rest: IconNode; hover: IconNode };
 	panel: ReactNode;
 }> = [
 	{
 		id: "analytics",
+		icon: { rest: ChartColumn, hover: ChartLine },
 		tab: "Analytics",
 		title: "Web and product analytics",
 		line: "Visitors, sources and pages, then trends, funnels, retention and paths. Ask in the dashboard, over the API, or in SQL.",
@@ -45,6 +63,7 @@ const STOPS: ReadonlyArray<{
 	},
 	{
 		id: "errors",
+		icon: { rest: Bug, hover: GitCommitHorizontal },
 		tab: "Errors",
 		title: "Errors, with the release behind them",
 		line: "Browser errors, source-mapped to your code and tied to the release that shipped them.",
@@ -52,6 +71,7 @@ const STOPS: ReadonlyArray<{
 	},
 	{
 		id: "replay",
+		icon: { rest: Play, hover: Rewind },
 		tab: "Replay",
 		title: "Session replay",
 		line: "Watch what led up to an error or a drop-off. The recorder loads only when it records, and waits for consent where the law asks for it.",
@@ -59,6 +79,7 @@ const STOPS: ReadonlyArray<{
 	},
 	{
 		id: "flags",
+		icon: { rest: Flag, hover: FlaskConical },
 		tab: "Flags & experiments",
 		title: "Flags and experiments",
 		line: "Roll out in steps, run A/B tests, and roll back on their own when a guardrail metric drops.",
@@ -66,6 +87,7 @@ const STOPS: ReadonlyArray<{
 	},
 	{
 		id: "alerts",
+		icon: { rest: Bell, hover: BellRing },
 		tab: "Alerts",
 		title: "Told when it moves",
 		line: "Alerts on any insight, delivered by webhook, and deploys marked on your charts, so a change and its effect sit side by side.",
@@ -73,6 +95,7 @@ const STOPS: ReadonlyArray<{
 	},
 	{
 		id: "agent",
+		icon: { rest: Bot, hover: Wrench },
 		tab: "Your agent",
 		title: "Your agent, within limits",
 		line: "An MCP server gives your coding agent the view you have. It widens a rollout a step at a time, up to the cap you set, and every change it makes is recorded and can be undone.",
