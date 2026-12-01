@@ -14,11 +14,20 @@ export default defineConfig({
 	// Only code fumadocs-mdx generates imports its runtime, so the dependency scan
 	// misses it. Found mid-session, it makes Vite re-bundle and reload, and the
 	// render in flight meets two copies of React ("Invalid hook call"). tldts and
-	// re2js come in the same way, through the workspace packages the server's
-	// middleware loads (cookieless, flags, hog, query), which the scan skips.
+	// re2js come in the same way, through @plovent/worker, which the server's
+	// middleware loads; they are its dependencies, not the site's, hence the
+	// nested names.
 	optimizeDeps: { include: ["fumadocs-mdx/runtime/macro"] },
 	environments: {
-		ssr: { optimizeDeps: { include: ["fumadocs-mdx/runtime/macro", "tldts", "re2js"] } },
+		ssr: {
+			optimizeDeps: {
+				include: [
+					"fumadocs-mdx/runtime/macro",
+					"@plovent/vite > @plovent/worker > tldts",
+					"@plovent/vite > @plovent/worker > re2js",
+				],
+			},
+		},
 	},
 	plugins: [
 		// Plovent's own capture, dogfooded against the test deployment: the
