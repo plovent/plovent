@@ -69,10 +69,7 @@
 	}
 }
 
-/* Stat and the event tips and toasts */
-@utility grid-cols-facts {
-	grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
-}
+/* The event tips and toasts */
 
 /* Events: a bead on the glass where you acted, a toast for the rest. The glass is
    a GlassLayer under each one's content. The host only moves; its parts do the

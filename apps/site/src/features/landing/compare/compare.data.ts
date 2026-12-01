@@ -500,7 +500,7 @@ export const SOURCES: Record<string, string[]> = {
 	"Free tier / Heap": [`https://www.heap.io/pricing (${READ_ON})`],
 };
 
-/** Five; freshness, the licence, consent and independence are answered elsewhere on the page (Facts, YourData, the footer), caveats included. */
+/** Five; consent and independence are answered elsewhere on the page (YourData, the footer). */
 export const FAQ: ReadonlyArray<{ q: string; a: string; source: string }> = [
 	{
 		q: "What does it cost?",

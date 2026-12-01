@@ -8,9 +8,7 @@ import { EventToasts } from "../features/landing/components/event-toasts.tsx";
 import { Closing } from "../features/landing/components/closing.tsx";
 import { Compare } from "../features/landing/components/compare.tsx";
 import { CostCalculator } from "../features/landing/components/cost-calculator.tsx";
-import { Facts } from "../features/landing/components/facts.tsx";
 import { Footer } from "../components/footer.tsx";
-import { Section } from "../components/section.tsx";
 import { Hero } from "../features/landing/components/hero.tsx";
 import { Proof } from "../features/landing/components/proof.tsx";
 import { Questions } from "../features/landing/components/questions.tsx";
@@ -44,9 +42,6 @@ function Landing() {
 				<Box as="main" id="top">
 					<Hero />
 					<Proof />
-					<Section id="facts" title="In numbers">
-						<Facts />
-					</Section>
 					<Tour />
 					<CostCalculator />
 					<Compare />

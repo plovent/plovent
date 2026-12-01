@@ -113,17 +113,6 @@ const PRESETS: readonly Preset[] = [
 				: null,
 	},
 	{
-		slot: "facts-roll",
-		short: "↑ stat",
-		when: ({ landed }) =>
-			landed.length >= 5
-				? {
-						why: `${plural(landed.length, "event", "events")} of yours have landed, so the stat counts them.`,
-						vars: { landed: String(landed.length) },
-					}
-				: null,
-	},
-	{
 		slot: "features-agent",
 		short: "↑ new copy",
 		when: () => {
