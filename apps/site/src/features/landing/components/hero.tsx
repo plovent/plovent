@@ -5,13 +5,19 @@ import { CloudflareLogo } from "../../../components/cloudflare-logo.tsx";
 import { ButtonList } from "../../../components/button.tsx";
 import { Tweak } from "../../../components/tweak.tsx";
 import { Box, Grid, Row, Text } from "@plovent/ui";
+import { DashboardDemo } from "../../../components/dashboard-demo/dashboard-demo.tsx";
+import { Frame } from "../../../components/frame.tsx";
+import { HeroProduct } from "../../../components/hero-product.tsx";
 import { WeatherHero } from "../../../components/weather-hero.tsx";
 import { live } from "../../../lib/live/live.ts";
-import { MiniRack } from "../rack/mini-rack.tsx";
 
 const HEADLINE = ["Growth,", "analytics,", "and", "self‑improving", "Cloudflare", "sites"];
 
-/** The hero: local weather, the pitch on the left, and the mini rack on the glass. */
+/**
+ * The hero: local weather, the pitch, and under it the product itself, the
+ * dashboard filling with this visit's own events and showing what your agent
+ * decided, cropped to the screen and faded out at its foot.
+ */
 export function Hero() {
 	return (
 		<Box
@@ -27,15 +33,8 @@ export function Hero() {
 		>
 			<WeatherHero />
 			{/* Taps between the words fall through to the glass. */}
-			<Grid
-				columns="hero"
-				marginX="auto"
-				maxWidth="content"
-				alignItems="center"
-				gap="hero"
-				passThrough
-			>
-				<Grid columns="single" alignContent="center" gap="xl" passThrough>
+			<Grid columns="single" marginX="auto" maxWidth="content" gap="2xl" passThrough>
+				<Grid columns="single" alignContent="center" gap="xl" maxWidth="lede" passThrough>
 					{/* The headline arrives word by word, 40ms apart: first view only. */}
 					<Text as="h1" id="hero-title" variant="h1" tone="hero-ink">
 						{HEADLINE.map((word, i) => (
@@ -56,6 +55,9 @@ export function Hero() {
 							</Text>
 						)}
 					</Tweak>
+				</Grid>
+				{/* The actions, and the agent's way in, on one line where it fits; the install command is on /start and in the docs. */}
+				<Row flexWrap alignItems="center" gap="m">
 					<Tweak slot="hero-actions" passThrough>
 						{(variant) => (
 							<ButtonList
@@ -80,26 +82,31 @@ export function Hero() {
 													live.capture("cta_clicked", { cta: "hero_docs" }, event.currentTarget),
 											}
 										: {
-												label: "See it live",
+												label: "Take the tour",
 												variant: "glass",
-												href: "#dashboard",
+												href: "#features",
 												ownEvent: true,
 												onClick: (event) =>
-													live.capture("cta_clicked", { cta: "hero_live" }, event.currentTarget),
+													live.capture("cta_clicked", { cta: "hero_tour" }, event.currentTarget),
 											},
 								]}
 							/>
 						)}
 					</Tweak>
-					{/* The agent's way in; the install command is on /start and in the docs. */}
-					<Row>
-						<AgentCopy
-							enter={500}
-							onCopy={(button) => live.capture("code_copied", { snippet: "agent_brief" }, button)}
-						/>
-					</Row>
-				</Grid>
-				<MiniRack />
+					<AgentCopy
+						enter={500}
+						onCopy={(button) => live.capture("code_copied", { snippet: "agent_brief" }, button)}
+					/>
+				</Row>
+				<HeroProduct
+					id="dashboard"
+					label="The dashboard, with sample data and your own events"
+					enter={520}
+				>
+					<Frame>
+						<DashboardDemo />
+					</Frame>
+				</HeroProduct>
 			</Grid>
 		</Box>
 	);

@@ -39,6 +39,8 @@ export const tweaks = {
 	get: (slot: string): Tweaked | undefined => made.get(slot),
 	/** How many changes are on the page now. */
 	count: () => made.size,
+	/** Every change on the page now, by slot, in the order they were made. Read only. */
+	list: (): ReadonlyMap<string, Tweaked> => made,
 	apply(slot: string, change: Omit<Tweaked, "at">) {
 		latest = { ...change, at: performance.now() };
 		made = new Map(made).set(slot, latest);
@@ -65,6 +67,11 @@ export const useLatestTweak = () =>
 		() => latest,
 		() => undefined,
 	);
+
+const NONE: ReadonlyMap<string, Tweaked> = new Map();
+
+/** Every change your agent has made to the page and not undone, by slot. */
+export const useTweaks = () => useSyncExternalStore(tweaks.subscribe, tweaks.list, () => NONE);
 
 /** The change in `slot`, if your agent has made one. */
 export const useTweak = (slot: string) =>

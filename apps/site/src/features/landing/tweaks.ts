@@ -1,14 +1,12 @@
 /**
  * The changes your agent can make to this page, and when. Each one answers
  * something the visitor did, read from the events that have landed: tapping
- * the rack, clicking in a hurry, moving the calculator's sliders, opening
+ * around the dashboard, clicking in a hurry, moving the calculator's sliders, opening
  * questions, or just reading, which the page records too (../use-engagement.ts). The agent makes one only where its slot is on screen, at most one
  * every few seconds, and each once: undone, it stays undone.
  *
- * The rack asks for the next change when your agent has read a roll
- * (`nextChange`), and makes it when the change reaches the device. Until the
- * rack is drawn, or where it never is (a visitor who lands on a section further
- * down), the page runs your agent itself (`runAgent`).
+ * The page runs your agent (`runAgent`): after each roll it reads what landed
+ * and asks for the next change (`nextChange`).
  */
 
 import { live, type LiveEntry } from "../../lib/live/live.ts";
@@ -52,13 +50,13 @@ const PRESETS: readonly Preset[] = [
 		slot: "hero-actions",
 		short: "↑ new cta",
 		when: ({ count }) => {
-			const taps = count("rack_tapped");
-			if (taps >= 2)
+			const tabs = count("dashboard_tab_clicked");
+			if (tabs >= 2)
 				return {
-					why: `you tapped the rack ${taps} times, so the second button opens the live dashboard.`,
+					why: `you tried the dashboard's menu ${tabs} times, so the second button opens the tour, where each part works.`,
 				};
 			return count("$rageclick") > 0
-				? { why: "you clicked fast and often, so the second button opens the live dashboard." }
+				? { why: "you clicked fast and often, so the second button opens the tour." }
 				: null;
 		},
 	},
@@ -192,31 +190,16 @@ export const nextChange = (): AgentChange | null => {
 	return null;
 };
 
-/** How long your agent works on a roll before it changes anything, as the rack draws it too. */
+/** How long your agent works on a roll before it changes anything. */
 export const THINK_MS = 1800;
 
-/** Racks drawing your agent right now. */
-let drawn = 0;
-
-/** The rack draws your agent while mounted: the page leaves each roll to it. Returns a release. */
-export const drawAgent = () => {
-	drawn++;
-	return () => {
-		drawn--;
-	};
-};
-
-/**
- * Runs your agent while no rack draws it: after each roll that lands events, it
- * reads them and may change the page. Returns a stop.
- */
+/** Runs your agent: after each roll that lands events, it reads them and may change the page. Returns a stop. */
 export const runAgent = () => {
 	const timers = new Set<number>();
 	const off = live.on("roll", ({ landed }) => {
-		if (drawn || !landed.length) return;
+		if (!landed.length) return;
 		const timer = window.setTimeout(() => {
 			timers.delete(timer);
-			if (drawn) return;
 			const next = nextChange();
 			if (next) makeChange(next);
 		}, THINK_MS);

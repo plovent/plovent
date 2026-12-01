@@ -4,7 +4,7 @@
  * own, after the hero, with the stylesheet of Kumo's component classes.
  */
 
-import "../kumo.css";
+import "./kumo.css";
 
 import { Badge } from "@cloudflare/kumo/components/badge";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
@@ -12,14 +12,7 @@ import { Table } from "@cloudflare/kumo/components/table";
 import { Tabs } from "@cloudflare/kumo/components/tabs";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import {
-	CardHead,
-	FunnelStep,
-	InlineBadge,
-	Kpi,
-	SeriesLegend,
-	StageBadge,
-} from "../../../components/dashboard/cards.tsx";
+import { CardHead, InlineBadge, Kpi, SeriesLegend, StageBadge } from "../dashboard/cards.tsx";
 import {
 	DashboardBar,
 	DashboardBody,
@@ -29,13 +22,13 @@ import {
 	DashboardShell,
 	KpiRow,
 	RollStatus,
-} from "../../../components/dashboard/shell.tsx";
+} from "../dashboard/shell.tsx";
+import { AgentLog } from "../dashboard/agent-log.tsx";
 import { Box, cx } from "@plovent/ui";
-import { live, ROLL_MS, type LiveEntry } from "../../../lib/live/live.ts";
-import { FUNNEL, FUNNEL_BASE, SAMPLE_EVENTS, sampleWeek, type Day } from "../sample-data.ts";
+import { live, ROLL_MS, type LiveEntry } from "../../lib/live/live.ts";
+import { SAMPLE_EVENTS, sampleWeek, type Day } from "./sample-data.ts";
 
 const fmt = new Intl.NumberFormat("en");
-const pct = new Intl.NumberFormat("en", { style: "percent", maximumFractionDigits: 1 });
 const clock = new Intl.DateTimeFormat("en", {
 	hour: "numeric",
 	minute: "2-digit",
@@ -171,13 +164,6 @@ export default function Demo() {
 	const landed = entries.filter((e) => e.stage === "landed");
 	const total = days.reduce((n, d) => n + d.views + d.custom, 0) + landed.length;
 	const todayViews = (days[6]?.views ?? 0) + landed.filter((e) => e.event === "$pageview").length;
-	const reached: Record<(typeof FUNNEL)[number]["key"], boolean> = {
-		viewed: true,
-		dashboard: entries.some(
-			(e) => e.event === "section_viewed" && e.properties.section === "dashboard",
-		),
-		acted: entries.some((e) => e.event === "cta_clicked" || e.event === "code_copied"),
-	};
 	const mine = [...entries].reverse().slice(0, 6);
 
 	return (
@@ -247,17 +233,9 @@ export default function Demo() {
 						</LayerCard.Primary>
 					</LayerCard>
 					<LayerCard className="col-span-2 col-start-4 row-start-2 max-md:col-span-full max-md:col-start-auto max-md:row-start-auto">
-						<CardHead title="Landing funnel" aside="7 days" />
-						<LayerCard.Primary className="flex flex-col gap-3.5">
-							{FUNNEL.map((step) => (
-								<FunnelStep
-									key={step.key}
-									label={step.label}
-									value={step.share * 100}
-									display={`${fmt.format(Math.round(FUNNEL_BASE * step.share))} · ${pct.format(step.share)}`}
-									mark={reached[step.key] && <Badge variant="success">You</Badge>}
-								/>
-							))}
+						<CardHead title="Your agent" aside="within your limits" />
+						<LayerCard.Primary className="flex flex-col gap-3">
+							<AgentLog />
 						</LayerCard.Primary>
 					</LayerCard>
 					<LayerCard className="col-span-full">

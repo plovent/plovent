@@ -1,0 +1,135 @@
+import { lazy, type ReactNode, useEffect, useRef, useState } from "react";
+
+import { Section } from "../../../components/section.tsx";
+import { TourPanel, TourTabs } from "../../../components/tour-tabs.tsx";
+import { Box } from "@plovent/ui";
+import { live } from "../../../lib/live/live.ts";
+
+type Load = () => Promise<{ default: () => ReactNode }>;
+
+const load = {
+	analytics: () => import("./panels/analytics.tsx"),
+	errors: () => import("./panels/errors.tsx"),
+	replay: () => import("./panels/replay.tsx"),
+	flags: () => import("./panels/flags.tsx"),
+	alerts: () => import("./panels/alerts.tsx"),
+	agent: () => import("./panels/agent.tsx"),
+} satisfies Record<string, Load>;
+
+// Each made once, here: a component made during render would start over each time.
+const Analytics = lazy(load.analytics);
+const Errors = lazy(load.errors);
+const Replay = lazy(load.replay);
+const Flags = lazy(load.flags);
+const Alerts = lazy(load.alerts);
+const Agent = lazy(load.agent);
+
+/**
+ * What Plovent does, one working miniature at a time. Each stop's copy is a
+ * claim and a line; its panel shows it working on this visit, with sample
+ * data where a visit has none.
+ */
+const STOPS: ReadonlyArray<{
+	id: keyof typeof load;
+	tab: string;
+	title: string;
+	line: string;
+	panel: ReactNode;
+}> = [
+	{
+		id: "analytics",
+		tab: "Analytics",
+		title: "Web and product analytics",
+		line: "Visitors, sources and pages, then trends, funnels, retention and paths. Ask in the dashboard, over the API, or in SQL.",
+		panel: <Analytics />,
+	},
+	{
+		id: "errors",
+		tab: "Errors",
+		title: "Errors, with the release behind them",
+		line: "Browser errors, source-mapped to your code and tied to the release that shipped them.",
+		panel: <Errors />,
+	},
+	{
+		id: "replay",
+		tab: "Replay",
+		title: "Session replay",
+		line: "Watch what led up to an error or a drop-off. The recorder loads only when it records, and waits for consent where the law asks for it.",
+		panel: <Replay />,
+	},
+	{
+		id: "flags",
+		tab: "Flags & experiments",
+		title: "Flags and experiments",
+		line: "Roll out in steps, run A/B tests, and roll back on their own when a guardrail metric drops.",
+		panel: <Flags />,
+	},
+	{
+		id: "alerts",
+		tab: "Alerts",
+		title: "Told when it moves",
+		line: "Alerts on any insight, delivered by webhook, and deploys marked on your charts, so a change and its effect sit side by side.",
+		panel: <Alerts />,
+	},
+	{
+		id: "agent",
+		tab: "Your agent",
+		title: "Your agent, within limits",
+		line: "An MCP server gives your coding agent the view you have. It widens a rollout a step at a time, up to the cap you set, and every change it makes is recorded and can be undone.",
+		panel: <Agent />,
+	},
+];
+
+/** Fetches a panel's code ahead of its tab being chosen; a failure is left to the tab's own load. */
+const warm = (index: number) => {
+	const stop = STOPS[index];
+	if (stop) void load[stop.id]().catch(() => {});
+};
+
+/**
+ * The tour: a row of tabs and the chosen one's panel. The panels' code loads
+ * only as the tour nears the screen, the first one then, the others as a tab
+ * is pointed at or chosen, so the page's first paint carries none of it.
+ */
+export function Tour() {
+	const [chosen, setChosen] = useState(0);
+	const [near, setNear] = useState(false);
+	const root = useRef<HTMLElement>(null);
+
+	useEffect(() => {
+		const el = root.current;
+		if (!el) return;
+		const observer = new IntersectionObserver(
+			([entry]) => {
+				if (!entry?.isIntersecting) return;
+				setNear(true);
+				observer.disconnect();
+			},
+			{ rootMargin: "400px 0px" },
+		);
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, []);
+
+	const stop = STOPS[chosen] ?? STOPS[0];
+	if (!stop) return null;
+	return (
+		<Section id="features" title="What it does">
+			<Box ref={root}>
+				<TourTabs
+					label="What Plovent does"
+					tabs={STOPS}
+					chosen={chosen}
+					onChoose={(index, tab) => {
+						setChosen(index);
+						live.capture("tour_tab", { tab: STOPS[index]?.id ?? "" }, tab);
+					}}
+					onWarm={warm}
+				/>
+				<TourPanel id={stop.id} title={stop.title} line={stop.line}>
+					{near ? stop.panel : null}
+				</TourPanel>
+			</Box>
+		</Section>
+	);
+}

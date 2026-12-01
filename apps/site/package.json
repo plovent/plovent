@@ -11,8 +11,7 @@
     "typecheck": "tsc --noEmit",
     "deploy": "vite build && wrangler deploy",
     "mark": "orb3d poster --preset sunset --size 96 --out public/mark.png",
-    "og": "node --experimental-strip-types --no-warnings scripts/og.mjs",
-    "rack": "node scripts/rack.mjs"
+    "og": "node --experimental-strip-types --no-warnings scripts/og.mjs"
   },
   "dependencies": {
     "@base-ui/react": "catalog:",

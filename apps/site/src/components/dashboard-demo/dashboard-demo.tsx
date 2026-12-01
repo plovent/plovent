@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 
-import { DashboardPlaceholder } from "../../../components/dashboard/shell.tsx";
+import { DashboardPlaceholder } from "../dashboard/shell.tsx";
 import { Box } from "@plovent/ui";
 
 // Kumo arrives with the demo, only once it is near the screen.

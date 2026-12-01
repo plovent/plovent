@@ -2,7 +2,7 @@
  * The docs' stylesheet: the page's own, whole, then Fumadocs' UI. The docs
  * route links it after app.css. It imports all of app.css rather than adding
  * to it because two partial Tailwind builds on one page disagree on order: see
- * features/dashboard-demo/kumo.css.
+ * components/dashboard-demo/kumo.css.
  *
  * Fumadocs' colours are the site's tokens, so the docs follow the system's light
  * or dark as the landing page does, with no theme script for the CSP to allow.
