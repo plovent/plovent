@@ -24,7 +24,8 @@ export function YourData() {
 					<Text as="p">
 						The prompt shows only where the visitor&apos;s country requires one. Before a yes,
 						visits are counted without cookies and cut to what counting needs, and a no is never
-						counted. The privacy notice is written from your real settings.
+						counted. Whether that counting needs consent too varies by country, so check what your
+						site needs. The privacy notice is written from your real settings.
 					</Text>
 				</Cell>
 			</CellGrid>

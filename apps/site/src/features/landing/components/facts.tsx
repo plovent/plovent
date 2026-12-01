@@ -30,7 +30,10 @@ export function Facts() {
 				What Cloudflare billed to take in a million events, queue included, in a load test of the
 				real path.
 			</Stat>
-			<Stat figure="Apache-2.0">The self-deployed build is the whole product, not a trial.</Stat>
+			<Stat figure="Apache-2.0">
+				Everything you need to run it yourself, not a trial. Only the code for running it as a
+				service for others, in commercial/, is licensed apart.
+			</Stat>
 		</StatGrid>
 	);
 }
