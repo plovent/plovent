@@ -6,8 +6,8 @@ import { live, type LiveEntry } from "../../../lib/live/live.ts";
 
 const LINGER = 2600;
 const LEAVE = 760;
-/** How many of a stack show, in depth behind its front: Sonner's three. */
-const VISIBLE_TOASTS = 3;
+/** How many of the corner's stack show: its front alone, so the corner stays quiet. */
+const VISIBLE_TOASTS = 1;
 const VISIBLE_TIPS = 3;
 /** How near a new tip's point must be to a showing one's, in px, to join its stack. */
 const NEAR = { x: 120, y: 56 };
@@ -49,11 +49,23 @@ const stageLabel = (shown: Shown) =>
 				? `Sent · batch of ${shown.batchSize}`
 				: "Sent";
 
+/**
+ * Whether the hero or the dashboard demo is still on screen. Past them the
+ * events with nowhere to point (a section seen, a scroll) aren't shown in the
+ * corner, where they would sit over the reading; those a click makes still
+ * show where it was.
+ */
+const showcasing = () => {
+	const end = document.getElementById("dashboard")?.getBoundingClientRect().bottom;
+	return end === undefined || end > 0;
+};
+
 const view = (shown: Shown): EventView => ({ ...shown, status: stageLabel(shown) });
 
 /**
- * Every event the page's client records, shown where it happened, updated in
- * place when its batch is answered, then gone. The droplet takes the stage's
+ * The events the page's client records, shown where they happened, updated in
+ * place when their batch is answered, then gone; those with no place, in the
+ * corner, one at a time and only up to the dashboard demo. The droplet takes the stage's
  * colour as it moves on.
  */
 export function EventToasts() {
@@ -77,6 +89,7 @@ export function EventToasts() {
 		};
 		const offRecorded = live.on("recorded", (entry) => {
 			const point = anchor(entry);
+			if (!point && !showcasing()) return;
 			setShown((list) => {
 				// Near a tip still showing, it joins that tip's stack, at its point.
 				const near =

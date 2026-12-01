@@ -500,6 +500,7 @@ export const SOURCES: Record<string, string[]> = {
 	"Free tier / Heap": [`https://www.heap.io/pricing (${READ_ON})`],
 };
 
+/** Five; freshness, the licence, consent and independence are answered elsewhere on the page (Facts, YourData, the footer). */
 export const FAQ: ReadonlyArray<{ q: string; a: string; source: string }> = [
 	{
 		q: "What does it cost?",
@@ -518,34 +519,14 @@ export const FAQ: ReadonlyArray<{ q: string; a: string; source: string }> = [
 		source: "apps/site/content/docs/deploy.mdx#what-it-is",
 	},
 	{
-		q: "How fresh is the data?",
-		a: "Events land in the tables on a five-minute roll and dashboard answers are cached for five minutes, so a number can be up to about five minutes behind. Errors take a faster path of their own: an exception is in the live list in seconds.",
-		source: "COMPATIBILITY.md#what-is-not-promised-freshness; ROADMAP.md#freshness-has-two-paths",
-	},
-	{
 		q: "Which frameworks does it support?",
 		a: "TanStack Start and Astro come first: @plovent/vite for TanStack Start and any other Vite site, and @plovent/astro through astro add. Anything else takes @plovent/browser's script tag, and the docs have guides for Next.js, Nuxt, SvelteKit, React Router and the site builders.",
 		source: "README.md#install-on-a-site; apps/site/content/docs/guides",
-	},
-	{
-		q: "Do I need a cookie banner?",
-		a: "Plovent handles consent by default with the Vite plugin and the Astro integration: it asks only where the visitor's country requires it (by default the EU, the EEA, the UK, Switzerland, and anyone it cannot place). Until a visitor says yes, it counts them without cookies, by a hash whose salt is deleted after the day, keeping only what counting needs: no query strings, campaign tags or device details, and in Germany no visitor id at all. Visitors who say no aren't counted. Whether that counting needs consent too varies by country, so check what your site needs. The banner ships with the client, and the deployment writes a privacy notice from what it does.",
-		source: "packages/browser/README.md#consent-and-privacy; API.md §5.46",
 	},
 	{
 		q: "Can the agent change my site without me?",
 		a: "An agent's token is held by your project's limits: it widens a flag or experiment one step at a time, 1, 5, 10, 25 and 50%, 30 minutes apart, never past half the traffic on its own, and guardrails roll a change back when errors rise. What the limits refuse becomes a request for you to approve, and every change is recorded and can be put back. Code changes go through a pull request, and its review is the human checkpoint.",
 		source:
 			"apps/site/content/docs/agents.mdx#what-it-may-change; packages/skills/skills/running-measured-changes/SKILL.md (line 23)",
-	},
-	{
-		q: "Is Plovent affiliated with Cloudflare?",
-		a: "No. Plovent is independent and not affiliated with Cloudflare.",
-		source: "apps/site/src/components/footer.tsx (Independence)",
-	},
-	{
-		q: "How is it licensed?",
-		a: "Apache-2.0, except the commercial/ directory, which holds what exists to run Plovent as a service for other people. Everything you need to run it yourself is Apache-2.0, and contributions are covered by a CLA.",
-		source: "README.md#licensing; LICENSING.md",
 	},
 ];

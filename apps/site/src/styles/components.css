@@ -591,16 +591,27 @@
 		opacity: 0;
 	}
 }
-/* Its key: over the drawing's empty corner where the plate is wide enough, under it where not. */
+/* Its key, over the drawing's empty corner: out of sight until the plate is
+   pointed at or focused, so the drawing stands alone, and read by a screen
+   reader all along. Where the plate is too narrow for the corner, or nothing
+   points, it never shows. */
 @utility drawing-key {
 	display: grid;
 	row-gap: var(--spacing-space-s);
-	margin-block: var(--spacing-space-m);
+	position: absolute;
+	inset-block-start: var(--spacing-space-xs);
+	inset-inline-start: 0;
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 200ms var(--ease-gentle);
 	@container (min-width: 28rem) {
-		position: absolute;
-		inset-block-start: var(--spacing-space-xs);
-		inset-inline-start: 0;
-		margin-block: 0;
+		@media (hover: hover) {
+			figure:hover &,
+			figure:focus-within & {
+				opacity: 1;
+				pointer-events: auto;
+			}
+		}
 	}
 }
 

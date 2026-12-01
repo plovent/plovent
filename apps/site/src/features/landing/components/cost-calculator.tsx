@@ -345,7 +345,7 @@ export function CostCalculator() {
 					{(variant) => (
 						<Text as="p" variant="lede" tone="muted" wrap="balance">
 							{variant === 0
-								? "Compare all you like. We'll save you the trouble: Plovent was literally engineered to be the best."
+								? "What each would bill you in a month, read off its own pricing page."
 								: "Still comparing? Fair. Every price here is read off the product's own pricing page."}
 						</Text>
 					)}

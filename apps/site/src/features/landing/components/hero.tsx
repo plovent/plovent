@@ -3,7 +3,6 @@ import { Fragment } from "react";
 import { AgentCopy } from "../../../components/agent-copy.tsx";
 import { CloudflareLogo } from "../../../components/cloudflare-logo.tsx";
 import { ButtonList } from "../../../components/button.tsx";
-import { InstallCommand } from "../../../components/install-command.tsx";
 import { Tweak } from "../../../components/tweak.tsx";
 import { Box, Grid, Row, Text } from "@plovent/ui";
 import { WeatherHero } from "../../../components/weather-hero.tsx";
@@ -52,7 +51,7 @@ export function Hero() {
 						{(variant) => (
 							<Text as="p" variant="lede" tone="hero-copy" maxWidth="lede" enter={380}>
 								{variant === 0
-									? "One-click deploy analytics, errors, replays, flags and experiments: who visits, what they do, what broke and whether the last change worked, kept in your own account where you and your agent can act on it. Today, a site you understand; next, one that improves itself."
+									? "One-click deploy analytics, errors, replays, flags and experiments, kept in your own Cloudflare account, where you and your agent can act on them."
 									: "One-click deploy analytics, errors, replays, flags and experiments, kept in your own Cloudflare account, where your agent can act on them. As it just did here."}
 							</Text>
 						)}
@@ -92,17 +91,11 @@ export function Hero() {
 							/>
 						)}
 					</Tweak>
-					<Row flexWrap alignItems="center" gap="m">
+					{/* The agent's way in; the install command is on /start and in the docs. */}
+					<Row>
 						<AgentCopy
 							enter={500}
 							onCopy={(button) => live.capture("code_copied", { snippet: "agent_brief" }, button)}
-						/>
-						<InstallCommand
-							pkg="@plovent/vite"
-							enter={520}
-							onCopy={(button, manager) =>
-								live.capture("code_copied", { snippet: "install", manager }, button)
-							}
 						/>
 					</Row>
 				</Grid>
