@@ -1,7 +1,6 @@
 import { type ReactNode, useEffect, useState } from "react";
 
 import { Button } from "./button.tsx";
-import { GlassLayer } from "./glass-layer.tsx";
 import { Logo } from "./logo.tsx";
 import { Tweak } from "./tweak.tsx";
 
@@ -10,8 +9,10 @@ const LINK_ALWAYS =
 const LINK = `${LINK_ALWAYS} max-sm:hidden`;
 
 /**
- * The site's nav: transparent over the page's top, settling onto glass once the
- * page moves. The landing page and the docs share it.
+ * The site's nav: transparent over the page's top, frosting over once the page
+ * moves. The landing page and the docs share it. Its frost is a plain blur and
+ * its button has no glass of its own: the bar is on screen for every frame of
+ * a scroll, and liquid glass there cost most of them (styles/components.css).
  */
 export function SiteNav({
 	onDeploy,
@@ -29,18 +30,33 @@ export function SiteNav({
 }) {
 	const [scrolled, setScrolled] = useState(false);
 	useEffect(() => {
-		const onScroll = () => setScrolled(window.scrollY > 8);
-		onScroll();
+		const root = document.documentElement;
+		let moving = 0;
+		const rest = () => {
+			moving = 0;
+			delete root.dataset.scrolling;
+		};
+		const read = () => setScrolled(window.scrollY > 8);
+		const onScroll = () => {
+			read();
+			// While the page moves, liquid glass gives way to a plain blur (base.css, glass-layer).
+			if (!moving) root.dataset.scrolling = "";
+			clearTimeout(moving);
+			moving = window.setTimeout(rest, 160);
+		};
+		read();
 		window.addEventListener("scroll", onScroll, { passive: true });
-		return () => window.removeEventListener("scroll", onScroll);
+		return () => {
+			window.removeEventListener("scroll", onScroll);
+			clearTimeout(moving);
+			rest();
+		};
 	}, []);
 	return (
 		<header
 			className="nav-glass frost-glass fixed inset-x-0 top-0 z-20 isolate px-gutter pt-safe transition-shadow duration-200 ease-gentle data-scrolled:shadow-hairline"
 			data-scrolled={scrolled || undefined}
 		>
-			{/* Firefox refracts the page under the bar live; Chromium refracts it, Safari frosts it. */}
-			<GlassLayer square behind="#page" depth={12} strength={12} blur={8} />
 			<div className="mx-auto flex min-h-nav max-w-content items-center gap-7">
 				<Logo />
 				<nav className="ms-auto flex items-center gap-6 text-small" aria-label="Site">
@@ -71,7 +87,7 @@ export function SiteNav({
 					)}
 					{trailing ?? (
 						<Button
-							variant="glass"
+							variant="ghost"
 							size="small"
 							href="/start"
 							ownEvent={onDeploy !== undefined}

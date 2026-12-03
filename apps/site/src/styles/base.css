@@ -113,6 +113,14 @@
 	z-index: -1;
 	pointer-events: none;
 }
+/* While the page scrolls (SiteNav marks the root), the lens gives way to a plain
+   blur under the same tint and rim. The lens is an SVG filter, rastered again for
+   every frame its backdrop moves: scrolling past the hero's two glass buttons in
+   Chrome at 120 Hz, 24 to 47 of 118 frames came late with it, none with this.
+   Important, as the library sets the lens in the element's own style. */
+:root[data-scrolling] .ps-glass__surface {
+	backdrop-filter: blur(6px) saturate(1.2) !important;
+}
 /* What the glass is frosted with: `frost-glass`, `frost-ghost`, `hover:frost-ghost-hover`. */
 @utility frost-* {
 	--glass-frost-bg: --value(--color-*);

@@ -28,12 +28,20 @@ export const useEngagement = () => {
 		);
 		for (const section of document.querySelectorAll("main section[id]")) sections.observe(section);
 
+		// Read once a frame, when the browser lays the page out anyway: asked for
+		// in the scroll event itself, the page's height forces a layout each time.
 		const marks = [...DEPTHS];
-		const onScroll = () => {
+		let frame = 0;
+		const measure = () => {
+			frame = 0;
 			const depth =
 				((window.scrollY + window.innerHeight) / document.documentElement.scrollHeight) * 100;
 			while (marks.length && depth >= (marks[0] ?? Infinity))
 				live.capture("scrolled", { depth: marks.shift() });
+			if (!marks.length) window.removeEventListener("scroll", onScroll);
+		};
+		const onScroll = () => {
+			frame ||= requestAnimationFrame(measure);
 		};
 
 		// Time in sight: counted only while the tab is showing.
@@ -101,6 +109,7 @@ export const useEngagement = () => {
 		return () => {
 			sections.disconnect();
 			paints.disconnect();
+			cancelAnimationFrame(frame);
 			clearTimeout(timer);
 			clearTimeout(settled);
 			window.removeEventListener("scroll", onScroll);

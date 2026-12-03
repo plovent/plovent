@@ -109,15 +109,30 @@ const warm = (index: number) => {
 	if (stop) void load[stop.id]().catch(() => {});
 };
 
+/** Once the browser has nothing else to do, or after three seconds of never being idle. */
+const idle = (run: () => void) =>
+	typeof requestIdleCallback === "function"
+		? requestIdleCallback(run, { timeout: 3000 })
+		: setTimeout(run, 400);
+
 /**
- * The tour: a row of tabs and the chosen one's panel. The panels' code loads
- * only as the tour nears the screen, the first one then, the others as a tab
- * is pointed at or chosen, so the page's first paint carries none of it.
+ * The tour: a row of tabs and the chosen one's panel. None of the panels'
+ * code is in the page's first load: the first one's is fetched once the page
+ * has loaded and the browser is idle, so it is there before a visitor scrolls
+ * to it, and drawn as the tour nears the screen; the others' as a tab is
+ * pointed at or chosen.
  */
 export function Tour() {
 	const [chosen, setChosen] = useState(0);
 	const [near, setNear] = useState(false);
 	const root = useRef<HTMLElement>(null);
+
+	useEffect(() => {
+		const fetchFirst = () => idle(() => warm(0));
+		if (document.readyState === "complete") fetchFirst();
+		else addEventListener("load", fetchFirst, { once: true });
+		return () => removeEventListener("load", fetchFirst);
+	}, []);
 
 	useEffect(() => {
 		const el = root.current;

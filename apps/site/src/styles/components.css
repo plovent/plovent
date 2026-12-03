@@ -55,17 +55,25 @@
 }
 
 /* SiteNav */
-/* The nav's glass shows once the page moves. The layer's parts fade, never the
-   layer, which would cut the glass off from what is behind it. */
+/* The nav frosts once the page moves: a plain blur behind the bar, which the
+   compositor draws. It was liquid glass, an SVG filter over the whole bar run
+   again on every frame of a scroll: scrolling the landing page top to bottom
+   in Chrome at 120 Hz, 114 of about 195 frames came late with it, 12 with this
+   (the hero's two glass buttons), none with no liquid glass on the page. */
 @utility nav-glass {
-	& > .glass-layer > * {
-		transition:
-			opacity 200ms ease,
-			visibility 200ms;
-	}
-	&:not([data-scrolled]) > .glass-layer > * {
+	&::before {
+		content: "";
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		background: var(--glass-frost-bg);
+		backdrop-filter: blur(12px) saturate(1.4);
 		opacity: 0;
-		visibility: hidden;
+		pointer-events: none;
+		transition: opacity 200ms ease;
+	}
+	&[data-scrolled]::before {
+		opacity: 1;
 	}
 }
 
