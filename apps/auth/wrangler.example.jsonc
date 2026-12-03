@@ -1,7 +1,7 @@
 {
   // The auth Worker's config, every value an account's own a {{placeholder}}:
   // `pnpm configure` writes wrangler.jsonc from it (scripts/configure.ts), or
-  // copy it there and fill them in by hand. README.md, "Deploy your own".
+  // copy it there and fill them in by hand. docs/deploy.md.
   "$schema": "../../node_modules/wrangler/config-schema.json",
   // The auth Worker, beside the deployment's own: where people sign in and use
   // the app, at its root, and the authorization server MCP clients send them

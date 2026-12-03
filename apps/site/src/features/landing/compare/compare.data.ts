@@ -234,7 +234,7 @@ export const ROWS: ReadonlyArray<Row> = [
 export const SOURCES: Record<string, string[]> = {
 	// Events stored in your own cloud account
 	"Events stored in your own cloud account / Plovent": [
-		"README.md#what-makes-it-different",
+		"README.md (the opening)",
 		"apps/site/content/docs/deploy.mdx#what-it-is (line 11)",
 	],
 	"Events stored in your own cloud account / PostHog": [
@@ -257,7 +257,7 @@ export const SOURCES: Record<string, string[]> = {
 	// Raw events in your storage, open format
 	"Raw events in your storage, open format / Plovent": [
 		"apps/site/content/docs/deploy.mdx#what-it-is (line 11)",
-		"README.md#what-makes-it-different",
+		"README.md (the opening)",
 	],
 	"Raw events in your storage, open format / PostHog": [
 		`https://posthog.com/docs/cdp/batch-exports/s3 (${READ_ON})`,
@@ -278,7 +278,7 @@ export const SOURCES: Record<string, string[]> = {
 
 	// Region of your choice
 	"Region of your choice / Plovent": [
-		'README.md#deploy-your-own, "Where the data is kept"',
+		'docs/deploy.md, "Where the data is kept"',
 		"DESIGN.md §8, EU residency is storage-only",
 	],
 	"Region of your choice / PostHog": [
@@ -366,7 +366,7 @@ export const SOURCES: Record<string, string[]> = {
 	"Error tracking with source maps / Plovent": [
 		"API.md §5.22",
 		"apps/site/content/docs/install.mdx (line 15)",
-		"README.md#repo-layout, packages/error-tracking and packages/vite",
+		"docs/repo-layout.md, packages/error-tracking and packages/vite",
 	],
 	"Error tracking with source maps / PostHog": [
 		`https://posthog.com/docs/error-tracking/issues-and-exceptions (${READ_ON})`,
@@ -492,7 +492,7 @@ export const SOURCES: Record<string, string[]> = {
 	// Free tier
 	"Free tier / Plovent": [
 		"apps/site/content/docs/deploy.mdx#what-it-is (line 19)",
-		"README.md#deploy-your-own",
+		"docs/deploy.md",
 	],
 	"Free tier / PostHog": [`https://posthog.com/pricing (${READ_ON})`],
 	"Free tier / Amplitude": [`https://amplitude.com/pricing (${READ_ON})`],

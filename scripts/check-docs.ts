@@ -114,6 +114,8 @@ export function proseFiles(): string[] {
 			"REPLAY.md",
 			"ARCHITECTURE.md",
 			"COMPATIBILITY.md",
+			"docs/deploy.md",
+			"docs/repo-layout.md",
 		].filter((path) => existsSync(join(ROOT, path))),
 		...under("apps/site/content/docs", markdown),
 		...under("packages/skills/skills", markdown),

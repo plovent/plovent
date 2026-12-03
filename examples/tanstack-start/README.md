@@ -42,7 +42,7 @@ Cloudflare account needs. `@plovent/worker` is not installed by itself:
 ## Run it
 
 You need a deployment: [plovent.com/start](https://plovent.com/start) makes
-one, or [Deploy your own](../../README.md#deploy-your-own). `.env.example`
+one, or [deploy your own](../../docs/deploy.md). `.env.example`
 names what the site takes from it: `PLOVENT_HOST`, the deployment's URL, and
 `PLOVENT_PROJECT_TOKEN`, the project's public token (`phc_…`). Copy it to
 `.env`; in a checkout of this repository, where `.env` already holds the
