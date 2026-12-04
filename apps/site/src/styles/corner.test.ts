@@ -4,8 +4,6 @@ import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { CORNER } from "../components/glass-layer.tsx";
-
 const require = createRequire(import.meta.url);
 const tailwind = dirname(require.resolve("tailwindcss/package.json"));
 /** The theme, with the primitives' CSS, lives in the design system's package. */
@@ -46,10 +44,5 @@ describe("the site's one corner", () => {
 		);
 		expect(steps.length).toBeGreaterThan(0);
 		expect(steps.filter((step) => !mapped.has(step))).toEqual([]);
-	});
-
-	it("is the radius liquid glass is drawn with", () => {
-		const theme = readFileSync(join(ui, "theme.css"), "utf8");
-		expect(/--radius-corner:\s*([^;]+);/.exec(theme)?.[1]).toBe(`${CORNER}px`);
 	});
 });

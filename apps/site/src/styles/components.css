@@ -59,7 +59,7 @@
    compositor draws. It was liquid glass, an SVG filter over the whole bar run
    again on every frame of a scroll: scrolling the landing page top to bottom
    in Chrome at 120 Hz, 114 of about 195 frames came late with it. The rest of
-   the site's glass is a plain blur too (GlassLayer). */
+   the site's glass is a plain blur too (`glass-layer`, base.css). */
 @utility nav-glass {
 	&::before {
 		content: "";
@@ -80,7 +80,7 @@
 /* The event tips and toasts */
 
 /* Events: a bead on the glass where you acted, a toast for the rest. The glass is
-   a GlassLayer under each one's content. The host only moves; its parts do the
+   a GlassLayer under each one's content. The host only moves; its children do the
    fading, because opacity or a filter on the host would cut the glass off from
    what is behind it until the fade ended. */
 @utility tip {
@@ -124,7 +124,7 @@
 		translate: calc(-50% + var(--nudge, 0px)) calc(-100% - 2px);
 	}
 	& > :not(.glass-layer),
-	& > .glass-layer > * {
+	& > .glass-layer {
 		transition:
 			opacity 240ms var(--ease-out),
 			visibility 240ms;
@@ -137,8 +137,7 @@
 		transform-origin: 50% 100%;
 	}
 	/* Behind the front: the front's size, none of its own words, and one even surface.
-	   Live glass would refract whatever the page has under each edge, so every edge
-	   would differ; frost, the page's line for a rim and a light shadow make them all alike. */
+	   Frost, the page's line for a rim and a light shadow make them all alike. */
 	&[data-behind] {
 		inline-size: var(--front-w, auto);
 		block-size: var(--front-h, auto);
@@ -156,12 +155,11 @@
 		clip-path: inset(calc(100% - 10px) 0 0 0 round 0 0 var(--radius-corner) var(--radius-corner));
 	}
 	&[data-behind] > :not(.glass-layer),
-	&[data-behind] > .glass-layer > * {
+	&[data-behind] > .glass-layer {
 		opacity: 0;
 	}
 	/* Sent: the bead lets go and runs down the pane. Its shadow and its glass go with
-	   its content: the shadow is the host's own, and the glass's refraction stays
-	   painted at no opacity, so it is hidden as the nav's is. */
+	   its content: the shadow is the host's own, and the glass fades as the words do. */
 	&[data-leaving] {
 		translate: calc(-50% + var(--nudge, 0px)) calc(-100% + 48px - var(--rise));
 		box-shadow: 0 12px 30px -10px transparent;
@@ -170,7 +168,7 @@
 			box-shadow 220ms var(--ease-out);
 	}
 	&[data-leaving] > :not(.glass-layer),
-	&[data-leaving] > .glass-layer > * {
+	&[data-leaving] > .glass-layer {
 		opacity: 0;
 		visibility: hidden;
 		transition-duration: 220ms;
@@ -186,7 +184,7 @@
 		box-shadow: 0 12px 30px -10px transparent;
 	}
 	&[data-buried] > :not(.glass-layer),
-	&[data-buried] > .glass-layer > * {
+	&[data-buried] > .glass-layer {
 		opacity: 0;
 		visibility: hidden;
 	}
@@ -241,7 +239,7 @@
 		translate: 0 100%;
 	}
 	& > :not(.glass-layer),
-	& > .glass-layer > * {
+	& > .glass-layer {
 		transition: opacity 400ms ease;
 		@starting-style {
 			opacity: 0;
@@ -251,7 +249,7 @@
 		box-shadow: none;
 	}
 	&[data-buried] > :not(.glass-layer),
-	&[data-buried] > .glass-layer > * {
+	&[data-buried] > .glass-layer {
 		opacity: 0;
 	}
 	/* Behind the front: the front's height, none of its own words, and one even surface,
@@ -268,7 +266,7 @@
 		clip-path: inset(0 0 calc(100% - 13px) 0 round var(--radius-corner) var(--radius-corner) 0 0);
 	}
 	&[data-behind] > :not(.glass-layer),
-	&[data-behind] > .glass-layer > * {
+	&[data-behind] > .glass-layer {
 		opacity: 0;
 	}
 	/* Done: a toast fades where it is, settling a touch smaller; one behind the front,
@@ -283,7 +281,7 @@
 		opacity: 0;
 	}
 	&[data-leaving] > :not(.glass-layer),
-	&[data-leaving] > .glass-layer > * {
+	&[data-leaving] > .glass-layer {
 		opacity: 0;
 		transition-duration: 220ms;
 	}

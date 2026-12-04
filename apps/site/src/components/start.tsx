@@ -25,7 +25,7 @@ export function Panel({ children, enter }: { children: ReactNode; enter?: number
 			)}
 			style={enter === undefined ? undefined : ({ "--d": enter } as React.CSSProperties)}
 		>
-			<GlassLayer blur={8} />
+			<GlassLayer blur={16} />
 			{children}
 		</div>
 	);

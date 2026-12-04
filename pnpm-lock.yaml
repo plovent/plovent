@@ -227,12 +227,6 @@ catalogs:
     '@guanmingchiu/sqlparser-ts':
       specifier: 0.62.0
       version: 0.62.0
-    '@liquidglassjs/core':
-      specifier: 0.6.1
-      version: 0.6.1
-    '@liquidglassjs/react':
-      specifier: 0.6.1
-      version: 0.6.1
     '@modelcontextprotocol/client':
       specifier: 2.1.0
       version: 2.1.0
@@ -746,12 +740,6 @@ importers:
       '@fumadocs/base-ui':
         specifier: 'catalog:'
         version: 16.15.14(@date-fns/tz@1.5.0)(@types/mdx@2.0.14)(@types/react@19.3.0)(date-fns@4.4.0)(fumadocs-core@16.15.14(@mdx-js/mdx@3.1.1(supports-color@10.2.2))(@tanstack/react-router@1.170.46(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.0)(lucide-react@1.48.0(react@19.3.0))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@10.2.2)(zod@4.6.7))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(tailwindcss@4.3.3)
-      '@liquidglassjs/core':
-        specifier: 'catalog:'
-        version: 0.6.1(astro@7.3.5(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
-      '@liquidglassjs/react':
-        specifier: 'catalog:'
-        version: 0.6.1(astro@7.3.5(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(react@19.3.0)
       '@orb3d/core':
         specifier: 'catalog:'
         version: 0.3.0(playwright@1.63.0)
@@ -2834,19 +2822,6 @@ packages:
 
   '@levischuck/tiny-cbor@0.2.11':
     resolution: {integrity: sha512-llBRm4dT4Z89aRsm6u2oEZ8tfwL/2l6BwpZ7JcyieouniDECM5AqNgr/y08zalEIvW3RSK4upYyybDcmjXqAow==}
-
-  '@liquidglassjs/core@0.6.1':
-    resolution: {integrity: sha512-wGpvItEVHHnAFNSkQ9eXyR0d3unZWDef5i59RMEgBByZUBS8yzVnZ18wmLYbXXTyoI7WV6ZxdG8e2/8pB3bB5Q==}
-    peerDependencies:
-      astro: '>=4'
-    peerDependenciesMeta:
-      astro:
-        optional: true
-
-  '@liquidglassjs/react@0.6.1':
-    resolution: {integrity: sha512-QVwbFKwiszTLrY5n2s/Px5bfFiGypSofR1ctWfJhOfINZdxBdDGbRLJiugRJNH1D4ozSVHAjn8vRVLjOm2tnpw==}
-    peerDependencies:
-      react: '>=18'
 
   '@mdx-js/mdx@3.1.1':
     resolution: {integrity: sha512-f6ZO2ifpwAQIpzGWaBQT2TXxPv6z3RBzQKpVftEWN78Vl/YweF1uwussDx8ECAXVtr3Rs89fKyG9YlzUs9DyGQ==}
@@ -6803,9 +6778,11 @@ packages:
 
   yuku-analyzer@0.10.2:
     resolution: {integrity: sha512-UBRcDcZtIn14g88loZUZ123d6MOkc2hMTawUle5MkuWboowM90KbWHN3Zz+HfuS06sw935ygecBpcJlXHB/pOA==}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
   yuku-ast@0.10.2:
     resolution: {integrity: sha512-UnG9mA6giglCvSErft2/40TVFX750Sj1xgwddPLpG7J7rlr/P1wPADg9G2RK+d/1tNLtRVoLdMMOMVBB9561TQ==}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
   yuku@0.27.0:
     resolution: {integrity: sha512-YmSD4xYlESRi8egxzC4guegQdMhAcz1G9NUsMNrTABAIV9dQxoBzDC7ZyAG/dSG18o1Oxt4xDok2irvPy9FSJQ==}
@@ -7805,17 +7782,6 @@ snapshots:
       '@jridgewell/sourcemap-codec': 1.6.0
 
   '@levischuck/tiny-cbor@0.2.11': {}
-
-  '@liquidglassjs/core@0.6.1(astro@7.3.5(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))':
-    optionalDependencies:
-      astro: 7.3.5(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1)
-
-  '@liquidglassjs/react@0.6.1(astro@7.3.5(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))(react@19.3.0)':
-    dependencies:
-      '@liquidglassjs/core': 0.6.1(astro@7.3.5(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.1))
-      react: 19.3.0
-    transitivePeerDependencies:
-      - astro
 
   '@mdx-js/mdx@3.1.1(supports-color@10.2.2)':
     dependencies:

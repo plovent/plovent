@@ -13,9 +13,6 @@
 @import "tailwindcss/preflight.css" layer(base);
 @import "tailwindcss/utilities.css" layer(utilities);
 
-/* Liquid glass's own chrome, unlayered as it asks: it sets only defaults, under :where(). */
-@import "@liquidglassjs/core/css";
-
 @import "./base.css";
 @import "@plovent/ui/primitives.css";
 @import "./components.css";

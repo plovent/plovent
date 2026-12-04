@@ -33,8 +33,6 @@ catalog:
   "@fontsource-variable/jetbrains-mono": 5.3.0
   "@fumadocs/base-ui": 16.15.14
   "@guanmingchiu/sqlparser-ts": 0.62.0
-  "@liquidglassjs/core": 0.6.1
-  "@liquidglassjs/react": 0.6.1
   "@modelcontextprotocol/client": 2.1.0
   # Types only, for the Netlify recipe in examples/proxies: what its edge functions are given.
   "@netlify/edge-functions": 4.0.3

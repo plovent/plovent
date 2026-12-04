@@ -20,8 +20,6 @@
     "@fontsource-variable/inter-tight": "catalog:",
     "@fontsource-variable/jetbrains-mono": "catalog:",
     "@fumadocs/base-ui": "catalog:",
-    "@liquidglassjs/core": "catalog:",
-    "@liquidglassjs/react": "catalog:",
     "@orb3d/core": "catalog:",
     "@phosphor-icons/react": "catalog:",
     "@plovent/browser": "workspace:*",

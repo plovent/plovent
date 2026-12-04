@@ -84,7 +84,7 @@
 
 	/* corners: one radius for everything with a corner, the one Sign in with Cloudflare
 	   has, as Cloudflare's own buttons do. `rounded-corner` in classes, var(--radius-corner)
-	   in CSS, glass-layer.tsx's CORNER for liquid glass; rounded-full only for a circle.
+	   in CSS; rounded-full only for a circle.
 	   design.mjs's one-corner and theme.test.ts keep it the only one. */
 	--radius-corner: 6px;
 
@@ -156,7 +156,7 @@
 	--veil-side: #ffffffe6;
 	--veil-mid: #ffffffa3;
 	--veil-foot: #fff;
-	/* what @liquidglassjs/core tints and rims its surfaces with */
+	/* what the site's frosted glass (`glass-layer`) rims with, and fills with where less transparency is asked for */
 	--glass-paper: #fff;
 	--glass-ink: #000;
 
