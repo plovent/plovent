@@ -10,7 +10,7 @@ function Dead({ label, title, children }: { label: string; title: string; childr
 	return (
 		<>
 			<SiteNav />
-			{/* What the nav refracts, as on the landing page. */}
+			{/* What the nav frosts, as on the landing page. */}
 			<Box id="page">
 				<Box as="main" paddingX="gutter" paddingTop="hero-top" paddingBottom="5xl">
 					<Box marginX="auto" maxWidth="measure">

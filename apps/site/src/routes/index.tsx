@@ -37,7 +37,7 @@ function Landing() {
 				onDeploy={(link) => live.capture("cta_clicked", { cta: "nav_deploy" }, link)}
 				onPricing={(link) => live.capture("cta_clicked", { cta: "nav_pricing" }, link)}
 			/>
-			{/* What the nav and the toasts refract: a sibling of both, never an ancestor. */}
+			{/* What the nav and the toasts frost: a sibling of both, never an ancestor. */}
 			<Box id="page">
 				<Box as="main" id="top">
 					<Hero />

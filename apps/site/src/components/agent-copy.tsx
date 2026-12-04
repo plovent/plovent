@@ -158,7 +158,7 @@ export function AgentCopy({
 				onFocus={preload}
 				onClick={(event) => void copy(event.currentTarget)}
 			>
-				<GlassLayer depth={8} dome={6} strength={18} blur={5} />
+				<GlassLayer />
 				<AgentMarks />
 				<span className="grid" aria-hidden="true">
 					<span

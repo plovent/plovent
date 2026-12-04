@@ -10,9 +10,8 @@ const LINK = `${LINK_ALWAYS} max-sm:hidden`;
 
 /**
  * The site's nav: transparent over the page's top, frosting over once the page
- * moves. The landing page and the docs share it. Its frost is a plain blur and
- * its button has no glass of its own: the bar is on screen for every frame of
- * a scroll, and liquid glass there cost most of them (styles/components.css).
+ * moves. The landing page and the docs share it. Its frost is a plain blur
+ * (styles/components.css), as its button's is (GlassLayer).
  */
 export function SiteNav({
 	onDeploy,
@@ -30,27 +29,10 @@ export function SiteNav({
 }) {
 	const [scrolled, setScrolled] = useState(false);
 	useEffect(() => {
-		const root = document.documentElement;
-		let moving = 0;
-		const rest = () => {
-			moving = 0;
-			delete root.dataset.scrolling;
-		};
 		const read = () => setScrolled(window.scrollY > 8);
-		const onScroll = () => {
-			read();
-			// While the page moves, liquid glass gives way to a plain blur (base.css, glass-layer).
-			if (!moving) root.dataset.scrolling = "";
-			clearTimeout(moving);
-			moving = window.setTimeout(rest, 160);
-		};
 		read();
-		window.addEventListener("scroll", onScroll, { passive: true });
-		return () => {
-			window.removeEventListener("scroll", onScroll);
-			clearTimeout(moving);
-			rest();
-		};
+		window.addEventListener("scroll", read, { passive: true });
+		return () => window.removeEventListener("scroll", read);
 	}, []);
 	return (
 		<header
@@ -87,7 +69,7 @@ export function SiteNav({
 					)}
 					{trailing ?? (
 						<Button
-							variant="ghost"
+							variant="glass"
 							size="small"
 							href="/start"
 							ownEvent={onDeploy !== undefined}

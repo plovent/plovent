@@ -152,7 +152,7 @@ export function EventTip({
 				} as CSSProperties
 			}
 		>
-			<GlassLayer behind="#page" depth={8} dome={6} strength={14} blur={7} />
+			<GlassLayer blur={7} />
 			<Droplet stage={view.stage} size="lg" />
 			<span className="flex min-w-0 items-baseline gap-2.5">
 				<span className="font-medium text-strong">{view.event}</span>
@@ -204,7 +204,7 @@ export function EventToast({
 				} as CSSProperties
 			}
 		>
-			<GlassLayer behind="#page" depth={10} dome={6} strength={14} blur={7} />
+			<GlassLayer blur={7} />
 			<Droplet stage={view.stage} size="lg" />
 			<span className="grid min-w-0 gap-0.5">
 				<span className="font-mono text-code font-medium leading-note text-strong">
