@@ -6,6 +6,8 @@ import {
 	type WeatherSnapshot,
 } from "@orb3d/core";
 
+import type { ObservedSky, SkyOverride } from "./sky.ts";
+
 export type OrbCommand = { id: number } & (
 	| {
 			type: "init";
@@ -23,11 +25,13 @@ export type OrbCommand = { id: number } & (
 	| { type: "active"; active: boolean }
 	| { type: "motion"; reduced: boolean }
 	| { type: "dispose" }
+	/** The sky as a visitor set it, over the observation, for every scene; null for the observation again. */
+	| { type: "sky"; sky: SkyOverride | null }
 );
 export type WeatherTarget = "orb" | "hero";
 export type OrbReply = { id: number } & (
 	| { type: "ready" }
-	| { type: "weather"; label: string }
+	| { type: "weather"; label: string; observed: ObservedSky }
 	| { type: "error" }
 );
 

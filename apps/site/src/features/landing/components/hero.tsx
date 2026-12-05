@@ -8,6 +8,7 @@ import { Box, Grid, Row, Text } from "@plovent/ui";
 import { DashboardDemo } from "../../../components/dashboard-demo/dashboard-demo.tsx";
 import { Frame } from "../../../components/frame.tsx";
 import { HeroProduct } from "../../../components/hero-product.tsx";
+import { SkyControls } from "../../../components/sky-controls.tsx";
 import { WeatherHero } from "../../../components/weather-hero.tsx";
 import { live } from "../../../lib/live/live.ts";
 
@@ -33,7 +34,14 @@ export function Hero() {
 		>
 			<WeatherHero />
 			{/* Taps between the words fall through to the glass. */}
-			<Grid columns="single" marginX="auto" maxWidth="content" gap="2xl" passThrough>
+			<Grid
+				columns="single"
+				position="relative"
+				marginX="auto"
+				maxWidth="content"
+				gap="2xl"
+				passThrough
+			>
 				<Grid columns="single" alignContent="center" gap="xl" maxWidth="lede" passThrough>
 					{/* The headline arrives word by word, 40ms apart: first view only. */}
 					<Text as="h1" id="hero-title" variant="h1" tone="hero-ink">
@@ -98,6 +106,8 @@ export function Hero() {
 						onCopy={(button) => live.capture("code_copied", { snippet: "agent_brief" }, button)}
 					/>
 				</Row>
+				{/* The sky's dials, beside the headline: after the actions for a keyboard. */}
+				<SkyControls />
 				<HeroProduct
 					id="dashboard"
 					label="The dashboard, with sample data and your own events"
