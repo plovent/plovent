@@ -96,7 +96,7 @@ function FlagTable() {
 			<Table.Body>
 				{data.map((flag) => (
 					<Table.Row key={flag.id}>
-						<Table.Cell className="max-w-0 w-1/3">
+						<Table.Cell className="max-w-0 w-1/3 max-md:w-3/5">
 							<Stack gap="2xs" minWidth="0">
 								<Text weight="medium">
 									<Link href={`/flags/${flag.key}`}>

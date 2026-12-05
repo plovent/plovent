@@ -29,7 +29,16 @@ function useMode() {
 
 const FOLDED = "plovent.sidebar-folded";
 
-/** Whether the sidebar is open, kept in this browser as the person left it. */
+/** Kumo's sidebar is a drawer over the page under this width (its `mobileBreakpoint`). */
+const PHONE = "(max-width: 767px)";
+
+/**
+ * Whether the sidebar is open. Beside the page, it is as the person left it,
+ * kept in this browser. On a phone it is a drawer over the page, which starts
+ * closed on every load and is never kept: Kumo opens the drawer whenever it is
+ * told the sidebar is open, so the kept answer, open by default, covered each
+ * screen as it loaded.
+ */
 function useSidebarOpen() {
 	const [open, setOpen] = useState(() => {
 		try {
@@ -38,6 +47,14 @@ function useSidebarOpen() {
 			return true;
 		}
 	});
+	const [phone, setPhone] = useState(() => matchMedia(PHONE).matches);
+	const [drawer, setDrawer] = useState(false);
+	useEffect(() => {
+		const query = matchMedia(PHONE);
+		const read = () => setPhone(query.matches);
+		query.addEventListener("change", read);
+		return () => query.removeEventListener("change", read);
+	}, []);
 	const change = (next: boolean) => {
 		setOpen(next);
 		try {
@@ -46,7 +63,9 @@ function useSidebarOpen() {
 			// Storage refused: it opens as the default next time.
 		}
 	};
-	return [open, change] as const;
+	return phone
+		? ([drawer, setDrawer, () => setDrawer(false)] as const)
+		: ([open, change, () => {}] as const);
 }
 
 export interface NavItem {
@@ -85,7 +104,8 @@ export function AppFrame({
 	children: ReactNode;
 }) {
 	useMode();
-	const [open, setOpen] = useSidebarOpen();
+	// `leave` closes the phone's drawer once a screen is chosen from it.
+	const [open, setOpen, leave] = useSidebarOpen();
 	return (
 		<LinkProvider component={AppLink}>
 			{/*
@@ -143,6 +163,7 @@ export function AppFrame({
 										href={item.href}
 										icon={item.icon}
 										active={item.active}
+										onClick={leave}
 									>
 										{item.label}
 									</Sidebar.MenuButton>
@@ -191,17 +212,22 @@ export function PageHeader({
 }) {
 	return (
 		<header className="flex flex-wrap items-center gap-x-4 gap-y-3 pb-4 lg:pb-6">
-			{/* On a phone the sidebar is a drawer, closed, so its own toggle is out of reach. */}
-			<span className="md:hidden">
-				<Sidebar.Trigger />
-			</span>
 			<div className="me-auto flex min-w-0 flex-col gap-1">
 				{up && (
 					<span className="w-fit text-sm">
 						<Link href={up.href}>{up.label}</Link>
 					</span>
 				)}
-				<h1 className="break-words text-xl font-semibold text-kumo-default">{title}</h1>
+				<div className="flex min-w-0 items-center gap-3">
+					{/*
+						On a phone the sidebar is a drawer, closed, so its own toggle is out of reach.
+						This one stays beside the title, whatever is said above and under it.
+					*/}
+					<span className="flex-none md:hidden">
+						<Sidebar.Trigger />
+					</span>
+					<h1 className="min-w-0 break-words text-xl font-semibold text-kumo-default">{title}</h1>
+				</div>
 				{description && <div className="text-sm text-kumo-subtle">{description}</div>}
 			</div>
 			{children}
