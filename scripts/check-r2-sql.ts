@@ -13,8 +13,12 @@
  *
  * Usage:
  *   node --experimental-strip-types scripts/check-r2-sql.ts \
- *     --bucket <bucket> --token-file <R2 SQL token file>
+ *     --bucket <bucket> --token-file <R2 SQL token file> [--project <id>]
  *   with CLOUDFLARE_ACCOUNT_ID in the environment or in .env
+ *
+ * `--project` is the project whose rows the questions' own SQL reads,
+ * `default` unless said. It runs daily against the test deployment
+ * (.github/workflows/basin-sql.yml), which opens an issue on a DRIFT.
  */
 
 import {
@@ -38,6 +42,9 @@ import { option, r2sql } from "./r2-sql-direct.ts";
 const USAGE =
 	"node --experimental-strip-types scripts/check-r2-sql.ts --bucket <bucket> --token-file <file>";
 const ask = r2sql(option("bucket", USAGE), option("token-file", USAGE));
+/** The project the builders' SQL reads: each takes one, since a deployment holds several. */
+const named = process.argv.indexOf("--project");
+const PROJECT = (named === -1 ? undefined : process.argv[named + 1]) ?? "default";
 const NS = EVENTS_NAMESPACE;
 const DAY = 86_400_000;
 
@@ -58,10 +65,15 @@ const refused = (sql: string, pattern: RegExp) => async (): Promise<Verdict> => 
 
 const CHECKS: Check[] = [
 	{
-		name: "OFFSET is refused",
+		name: "OFFSET is refused, or runs: lists page by a cursor either way",
 		reliedOn:
-			"lists page by a cursor on the last row: packages/query/src/lists.ts, packages/api/src/lists.ts",
-		run: refused(`SELECT id FROM ${NS}.persons ORDER BY id LIMIT 1 OFFSET 1`, /OFFSET/i),
+			"lists page by a cursor on the last row: packages/query/src/lists.ts, packages/api/src/lists.ts; a query's own OFFSET is refused before it is sent: packages/query/src/dialect.ts (REFUSED)",
+		async run() {
+			// Refused until 2026-12; found running on 2026-12-05.
+			const answer = await ask(`SELECT id FROM ${NS}.persons ORDER BY id LIMIT 1 OFFSET 1`);
+			if (answer.ok) return { ok: true, note: "OFFSET runs now: `REFUSED` could let it through" };
+			return /OFFSET/i.test(answer.error) ? { ok: true } : { ok: false, got: answer.error };
+		},
 	},
 	{
 		name: "an answer has no row cap",
@@ -167,7 +179,7 @@ const CHECKS: Check[] = [
 		},
 	},
 	{
-		name: "a JSON function refuses a document over 2,000 bytes, and takes one of 2,000",
+		name: "a JSON function takes a document of 2,000 bytes, and refuses one over or takes more",
 		reliedOn:
 			"every JSON read kept under the cap: packages/query/src/json.ts (JSON_CAP), packages/query/src/dialect.ts, packages/sql/src/compile.ts (jsonCall)",
 		async run() {
@@ -180,9 +192,15 @@ const CHECKS: Check[] = [
 			const [within, over] = await Promise.all([at(JSON_CAP), at(JSON_CAP + 1)]);
 			if (!within.ok) return { ok: false, got: `${JSON_CAP} bytes refused: ${within.error}` };
 			if (over.ok) {
+				// Refused past 2,000 bytes until 2026-12; found answering on 2026-12-05. How far it goes now:
+				let most = JSON_CAP + 1;
+				for (const bytes of [4_000, 16_000, 64_000, 250_000]) {
+					if (!(await at(bytes)).ok) break;
+					most = bytes;
+				}
 				return {
-					ok: false,
-					got: `${JSON_CAP + 1} bytes answered: the cap is gone or higher, so JSON_CAP can rise`,
+					ok: true,
+					note: `the cap is gone or higher: ${most} bytes answered, so JSON_CAP can rise`,
 				};
 			}
 			return /exceeds the maximum byte length of 2000/.test(over.error)
@@ -333,7 +351,7 @@ const CHECKS: Check[] = [
 				{ kind: "trail", event: "$pageview", filters: null, first: true, days: "Asia/Kolkata" },
 				{ before: now, horizon: now - 30 * 86_400_000 },
 				{ after: null, limit: 10 },
-				{ catalog: DEFAULT_CATALOG, dialect: DIALECTS.r2sql, lag: RAW_LAG_MS },
+				{ project: PROJECT, catalog: DEFAULT_CATALOG, dialect: DIALECTS.r2sql, lag: RAW_LAG_MS },
 			);
 			const answer = await ask(sql);
 			if (!answer.ok) return { ok: false, got: answer.error };
@@ -418,6 +436,7 @@ const CHECKS: Check[] = [
 					series: [{ event: "$pageview", math: "dau" }],
 				},
 				{
+					project: PROJECT,
 					source: "raw",
 					late: () => [{ from: new Date(day - DAY), to: new Date(day - DAY + 7_200_000) }],
 				},
@@ -448,7 +467,7 @@ const CHECKS: Check[] = [
 			const since = new Date(Math.floor(Date.now() / DAY) * DAY - 2 * DAY);
 			const read = (bound: Date | null) =>
 				ask(
-					`WITH ${overridesCte(DEFAULT_CATALOG, DIALECTS.r2sql, bound)} SELECT count(*) AS n, count(DISTINCT person_key) AS p FROM overrides`,
+					`WITH ${overridesCte({ project: PROJECT, catalog: DEFAULT_CATALOG, dialect: DIALECTS.r2sql }, bound)} SELECT count(*) AS n, count(DISTINCT person_key) AS p FROM overrides`,
 				);
 			const older = await ask(
 				`SELECT count(*) AS n FROM ${DEFAULT_CATALOG.person_overrides} WHERE __ingest_ts < TIMESTAMP '${since.toISOString().replace("T", " ").replace("Z", "")}'`,

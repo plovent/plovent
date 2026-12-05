@@ -1,0 +1,127 @@
+# Asks Basin SQL (R2 SQL) daily whether it still behaves as the query builders
+# rely on (scripts/check-r2-sql.ts), and opens an issue when it does not. The
+# engine changes unannounced and the tests run against DuckDB and DataFusion,
+# so they cannot notice: on 2026-12-05 it was found refusing how "not in a
+# subquery" was written, which had broken the recordings list and a cohort's
+# `not_in` for nobody knows how long.
+#
+# It asks a test deployment's own tables, and reads a few megabytes a run. It
+# needs three repository secrets, and says so and passes where one is missing:
+#   BASIN_SQL_ACCOUNT_ID  the Cloudflare account the bucket is in
+#   BASIN_SQL_BUCKET      the deployment's bucket
+#   BASIN_SQL_TOKEN       an API token that may read its catalog and run R2 SQL
+
+name: Basin SQL
+
+on:
+  schedule:
+    # Daily, 05:41 UTC.
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: basin-sql
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BASIN_SQL_ACCOUNT_ID }}
+      BASIN_SQL_BUCKET: ${{ secrets.BASIN_SQL_BUCKET }}
+      BASIN_SQL_TOKEN: ${{ secrets.BASIN_SQL_TOKEN }}
+    steps:
+      - name: Whether a deployment to ask is named
+        id: named
+        run: |
+          if [ -n "$CLOUDFLARE_ACCOUNT_ID" ] && [ -n "$BASIN_SQL_BUCKET" ] && [ -n "$BASIN_SQL_TOKEN" ]; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::BASIN_SQL_ACCOUNT_ID, BASIN_SQL_BUCKET and BASIN_SQL_TOKEN are not all set, so Basin SQL was not asked."
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.named.outputs.yes == 'true'
+
+      - uses: pnpm/action-setup@v4
+        if: steps.named.outputs.yes == 'true'
+
+      # The Node the repository pins (package.json's devEngines).
+      - id: node
+        if: steps.named.outputs.yes == 'true'
+        run: echo "version=$(node -p "require('./package.json').devEngines.runtime.version")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        if: steps.named.outputs.yes == 'true'
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+        if: steps.named.outputs.yes == 'true'
+
+      - name: Ask Basin SQL
+        id: ask
+        if: steps.named.outputs.yes == 'true'
+        run: |
+          set -o pipefail
+          umask 077
+          printf '%s' "$BASIN_SQL_TOKEN" > "$RUNNER_TEMP/token"
+          ask() {
+            node --experimental-strip-types --no-warnings scripts/check-r2-sql.ts \
+              --bucket "$BASIN_SQL_BUCKET" --token-file "$RUNNER_TEMP/token" 2>&1 |
+              tee "$RUNNER_TEMP/answer.txt"
+          }
+          # Twice before it counts: an outage answers every question wrongly for a while.
+          ask || { echo "Asking again in five minutes."; sleep 300; ask; }
+
+      - name: Say what it answered
+        if: always() && steps.named.outputs.yes == 'true'
+        run: |
+          rm -f "$RUNNER_TEMP/token"
+          [ -f "$RUNNER_TEMP/answer.txt" ] || exit 0
+          {
+            echo '```'
+            sed -e "s/$BASIN_SQL_BUCKET/<bucket>/g" -e "s/$CLOUDFLARE_ACCOUNT_ID/<account>/g" "$RUNNER_TEMP/answer.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open an issue on a change
+        if: failure() && steps.ask.conclusion == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Basin SQL no longer behaves as the code expects"
+          # What drifted, without the names an issue should not carry.
+          grep -A2 '^DRIFT' "$RUNNER_TEMP/answer.txt" |
+            sed -e "s/$BASIN_SQL_BUCKET/<bucket>/g" -e "s/$CLOUDFLARE_ACCOUNT_ID/<account>/g" > "$RUNNER_TEMP/drift.txt" || true
+          if [ ! -s "$RUNNER_TEMP/drift.txt" ]; then
+            tail -n 20 "$RUNNER_TEMP/answer.txt" |
+              sed -e "s/$BASIN_SQL_BUCKET/<bucket>/g" -e "s/$CLOUDFLARE_ACCOUNT_ID/<account>/g" > "$RUNNER_TEMP/drift.txt"
+          fi
+          # The same drift is said once: a day's run adds to an open issue only what it has not said.
+          mark="drift-$(grep '^DRIFT' "$RUNNER_TEMP/drift.txt" | sha256sum | cut -c1-16)"
+          {
+            echo "\`scripts/check-r2-sql.ts\` asked Basin SQL twice, five minutes apart, and these answers are not what the code relies on. Each names the code to look at; the tests run against DuckDB and DataFusion and will not have noticed."
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/drift.txt"
+            echo '```'
+            echo
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo "<!-- $mark -->"
+          } > "$RUNNER_TEMP/body.md"
+          number=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [ -z "$number" ]; then
+            gh issue create --title "$title" --label bug --body-file "$RUNNER_TEMP/body.md"
+          elif ! gh issue view "$number" --json body,comments --jq '.body, .comments[].body' | grep -q "$mark"; then
+            gh issue comment "$number" --body-file "$RUNNER_TEMP/body.md"
+          else
+            echo "Issue #$number already says this."
+          fi
