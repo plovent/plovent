@@ -27,7 +27,8 @@ let issues: readonly Issue[] = [];
 const subscribers = new Set<() => void>();
 
 export const issueStore = {
-	subscribe(notify: () => void) {
+	// A property, not a method: it is handed to useSyncExternalStore on its own.
+	subscribe: (notify: () => void) => {
 		subscribers.add(notify);
 		return () => {
 			subscribers.delete(notify);
