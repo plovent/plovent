@@ -13,7 +13,7 @@ import { Stack, Text } from "@plovent/ui";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 
-import { Shortened } from "../../components/bits.tsx";
+import { Breaks, Shortened } from "../../components/bits.tsx";
 import { Card } from "../../components/cards.tsx";
 import { RangeChoice } from "../../components/range.tsx";
 import { PageBody, PageHeader, Segmented } from "../../components/shell.tsx";
@@ -113,7 +113,9 @@ function IssueTable({ status }: { status: IssueStatus | "all" }) {
 								<Table.Cell className="max-w-0 w-full">
 									<Stack gap="2xs" minWidth="0">
 										<Text weight="medium">
-											<Link href={`/errors/${issue.id}`}>{issue.name}</Link>{" "}
+											<Link href={`/errors/${issue.id}`}>
+												<Breaks>{issue.name}</Breaks>
+											</Link>{" "}
 											{issue.provisional && <Badge variant="secondary">Live</Badge>}{" "}
 											{issue.status !== "active" && status === "all" && (
 												<Badge variant="secondary">
@@ -122,11 +124,13 @@ function IssueTable({ status }: { status: IssueStatus | "all" }) {
 											)}
 										</Text>
 										<Text variant="small" tone="muted" wrap="pretty">
-											{issue.description}
+											<Breaks>{issue.description}</Breaks>
 										</Text>
 										{where && (
 											<Text variant="small" tone="muted">
-												<code>{where}</code>
+												<code>
+													<Breaks>{where}</Breaks>
+												</code>
 											</Text>
 										)}
 									</Stack>

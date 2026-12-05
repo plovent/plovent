@@ -13,6 +13,7 @@ import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-q
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
+import { Breaks } from "../../components/bits.tsx";
 import { Card } from "../../components/cards.tsx";
 import { NameForm } from "../../components/name-form.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
@@ -106,7 +107,7 @@ function DashboardTable() {
 							<Stack gap="2xs" minWidth="0">
 								<Text weight="medium">
 									<Link href={`/dashboards/${dashboard.id}`}>
-										{dashboard.name || `Dashboard ${dashboard.id}`}
+										<Breaks>{dashboard.name || `Dashboard ${dashboard.id}`}</Breaks>
 									</Link>{" "}
 									{dashboard.pinned && <Badge variant="secondary">Pinned</Badge>}
 								</Text>

@@ -15,6 +15,7 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useDeferredValue, useState } from "react";
 
+import { Breaks, OnPhone } from "../../components/bits.tsx";
 import { Card } from "../../components/cards.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
@@ -101,7 +102,7 @@ function InsightTable({ search }: { search: string }) {
 			<Table.Header>
 				<Table.Row>
 					<Table.Head>Insight</Table.Head>
-					<Table.Head>Kind</Table.Head>
+					<Table.Head className="max-sm:hidden">Kind</Table.Head>
 					<Table.Head className="text-end max-md:hidden">Dashboards</Table.Head>
 					<Table.Head className="whitespace-nowrap text-end">Changed</Table.Head>
 				</Table.Row>
@@ -109,19 +110,24 @@ function InsightTable({ search }: { search: string }) {
 			<Table.Body>
 				{data.map((insight) => (
 					<Table.Row key={insight.id}>
-						<Table.Cell className="max-w-0 w-1/2">
+						<Table.Cell className="max-w-0 w-1/2 max-sm:w-full">
 							<Stack gap="2xs" minWidth="0">
 								<Text weight="medium">
-									<Link href={`/insights/${insight.id}`}>{nameOf(insight)}</Link>
+									<Link href={`/insights/${insight.id}`}>
+										<Breaks>{nameOf(insight)}</Breaks>
+									</Link>
 								</Text>
 								{insight.description && (
 									<Text variant="small" tone="muted" wrap="pretty">
 										{insight.description}
 									</Text>
 								)}
+								<OnPhone>
+									<Badge variant="secondary">{kindOf(insight)}</Badge>
+								</OnPhone>
 							</Stack>
 						</Table.Cell>
-						<Table.Cell>
+						<Table.Cell className="max-sm:hidden">
 							<Badge variant="secondary">{kindOf(insight)}</Badge>
 						</Table.Cell>
 						<Table.Cell className="text-end tabular-nums max-md:hidden">

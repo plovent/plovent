@@ -14,6 +14,7 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import * as v from "valibot";
 
+import { Breaks, OnPhone } from "../../components/bits.tsx";
 import { Card } from "../../components/cards.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
@@ -88,7 +89,7 @@ function FlagTable() {
 			<Table.Header>
 				<Table.Row>
 					<Table.Head>Flag</Table.Head>
-					<Table.Head>Status</Table.Head>
+					<Table.Head className="max-sm:hidden">Status</Table.Head>
 					<Table.Head className="max-md:hidden">Serves</Table.Head>
 					<Table.Head className="whitespace-nowrap text-end">Changed</Table.Head>
 				</Table.Row>
@@ -96,11 +97,13 @@ function FlagTable() {
 			<Table.Body>
 				{data.map((flag) => (
 					<Table.Row key={flag.id}>
-						<Table.Cell className="max-w-0 w-1/3 max-md:w-3/5">
+						<Table.Cell className="max-w-0 w-1/3 max-md:w-3/5 max-sm:w-full">
 							<Stack gap="2xs" minWidth="0">
 								<Text weight="medium">
 									<Link href={`/flags/${flag.key}`}>
-										<code>{flag.key}</code>
+										<code>
+											<Breaks>{flag.key}</Breaks>
+										</code>
 									</Link>
 								</Text>
 								{flag.name && (
@@ -108,9 +111,14 @@ function FlagTable() {
 										{flag.name}
 									</Text>
 								)}
+								<OnPhone>
+									<Badge variant={flag.active ? "success" : "secondary"}>
+										{flag.active ? "On" : "Off"}
+									</Badge>
+								</OnPhone>
 							</Stack>
 						</Table.Cell>
-						<Table.Cell>
+						<Table.Cell className="max-sm:hidden">
 							<Badge variant={flag.active ? "success" : "secondary"}>
 								{flag.active ? "On" : "Off"}
 							</Badge>

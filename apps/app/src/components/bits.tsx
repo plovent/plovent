@@ -2,7 +2,8 @@
  * Small pieces of markup the people, replays and cohorts screens share,
  * each owning its classes: a form a field submits on Enter, text cut to
  * one line, a list that scrolls in place, a field of a set width, lines
- * kept as they're indented, and a word with a shorter one for a phone.
+ * kept as they're indented, a word with a shorter one for a phone, what
+ * only a phone shows, and a name that breaks where it must.
  */
 
 import type { ReactNode } from "react";
@@ -53,6 +54,16 @@ export function FieldWidth({ children }: { children: ReactNode }) {
 /** A line whose leading spaces say how deep it sits: a condition in a group. */
 export function Indented({ children }: { children: ReactNode }) {
 	return <span className="whitespace-pre-wrap">{children}</span>;
+}
+
+/** What a list shows under a row's name on a phone, where its own column is hidden: a status or a kind. */
+export function OnPhone({ children }: { children: ReactNode }) {
+	return <span className="inline-flex self-start sm:hidden">{children}</span>;
+}
+
+/** A name with no spaces to break at, an email or an id: broken where the line ends, never run past its cell. */
+export function Breaks({ children }: { children: ReactNode }) {
+	return <span className="wrap-anywhere">{children}</span>;
 }
 
 /** A word, and a shorter one shown in its place on a phone, where a screen reader still hears the whole one. */

@@ -15,6 +15,7 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import * as v from "valibot";
 
+import { Breaks, OnPhone } from "../../components/bits.tsx";
 import { Card } from "../../components/cards.tsx";
 import { PageBody, PageHeader, Segmented } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
@@ -132,7 +133,7 @@ function ExperimentTable({ archived }: { archived: boolean }) {
 			<Table.Header>
 				<Table.Row>
 					<Table.Head>Experiment</Table.Head>
-					<Table.Head>Status</Table.Head>
+					<Table.Head className="max-sm:hidden">Status</Table.Head>
 					<Table.Head className="max-md:hidden">Split</Table.Head>
 					<Table.Head className="whitespace-nowrap text-end">Started</Table.Head>
 				</Table.Row>
@@ -140,17 +141,24 @@ function ExperimentTable({ archived }: { archived: boolean }) {
 			<Table.Body>
 				{shown.map((experiment) => (
 					<Table.Row key={experiment.id}>
-						<Table.Cell className="max-w-0 w-1/2">
+						<Table.Cell className="max-w-0 w-1/2 max-sm:w-full">
 							<Stack gap="2xs" minWidth="0">
 								<Text weight="medium">
-									<Link href={`/experiments/${experiment.id}`}>{experiment.name}</Link>
+									<Link href={`/experiments/${experiment.id}`}>
+										<Breaks>{experiment.name}</Breaks>
+									</Link>
 								</Text>
 								<Text variant="small" tone="muted">
-									<code>{experiment.feature_flag_key}</code>
+									<code>
+										<Breaks>{experiment.feature_flag_key}</Breaks>
+									</code>
 								</Text>
+								<OnPhone>
+									<StatusBadge status={experiment.status} />
+								</OnPhone>
 							</Stack>
 						</Table.Cell>
-						<Table.Cell>
+						<Table.Cell className="max-sm:hidden">
 							<StatusBadge status={experiment.status} />
 						</Table.Cell>
 						<Table.Cell className="max-md:hidden">

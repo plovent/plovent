@@ -19,7 +19,7 @@ import { useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-quer
 import { getRouteApi } from "@tanstack/react-router";
 import { useState } from "react";
 
-import { SubmitOnEnter } from "../../components/bits.tsx";
+import { Breaks, SubmitOnEnter } from "../../components/bits.tsx";
 import { Card } from "../../components/cards.tsx";
 import { PageBody, PageHeader, Segmented } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
@@ -209,7 +209,7 @@ function PeopleTable({
 								<Stack gap="2xs" minWidth="0">
 									<Text weight="medium">
 										<Link href={`/people/${person.id}`}>
-											{nameOf(person.properties, person.id)}
+											<Breaks>{nameOf(person.properties, person.id)}</Breaks>
 										</Link>{" "}
 										{!person.is_identified && <Badge variant="secondary">Anonymous</Badge>}
 									</Text>

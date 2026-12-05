@@ -14,6 +14,7 @@ import { Stack, Text } from "@plovent/ui";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 
+import { Breaks, OnPhone } from "../../components/bits.tsx";
 import { Card } from "../../components/cards.tsx";
 import { PageBody, PageHeader } from "../../components/shell.tsx";
 import { Asked, Nothing, Placeholder } from "../../components/states.tsx";
@@ -68,7 +69,7 @@ function CohortTable() {
 			<Table.Header>
 				<Table.Row>
 					<Table.Head>Cohort</Table.Head>
-					<Table.Head>Kind</Table.Head>
+					<Table.Head className="max-sm:hidden">Kind</Table.Head>
 					<Table.Head className="text-end max-sm:hidden">People</Table.Head>
 					<Table.Head className="whitespace-nowrap text-end">Changed</Table.Head>
 				</Table.Row>
@@ -79,16 +80,21 @@ function CohortTable() {
 						<Table.Cell className="max-w-0 w-full">
 							<Stack gap="2xs" minWidth="0">
 								<Text weight="medium">
-									<Link href={`/cohorts/${cohort.id}`}>{cohort.name}</Link>
+									<Link href={`/cohorts/${cohort.id}`}>
+										<Breaks>{cohort.name}</Breaks>
+									</Link>
 								</Text>
 								{cohort.description && (
 									<Text variant="small" tone="muted" wrap="pretty">
 										{cohort.description}
 									</Text>
 								)}
+								<OnPhone>
+									<Badge variant="secondary">{cohort.is_static ? "Static" : "Dynamic"}</Badge>
+								</OnPhone>
 							</Stack>
 						</Table.Cell>
-						<Table.Cell>
+						<Table.Cell className="max-sm:hidden">
 							<Badge variant="secondary">{cohort.is_static ? "Static" : "Dynamic"}</Badge>
 						</Table.Cell>
 						<Table.Cell className="text-end tabular-nums max-sm:hidden">
