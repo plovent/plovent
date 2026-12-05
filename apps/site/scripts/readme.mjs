@@ -1,6 +1,7 @@
 // The README's pictures, taken from the site itself so they are what a visitor
 // sees: the wordmark, the button that starts an install, the dashboard in the
-// hero, the price comparison, and the diagram of what an install makes. Each
+// hero, the price comparison, and the diagram of what an install makes; and
+// one drawn here in the site's type, the loop. Each
 // is written twice to docs/images, for a light page and a dark one, with
 // nothing behind it, so GitHub's own page shows through.
 //
@@ -9,11 +10,14 @@
 //
 //   CLOUDFLARE_INCLUDE_PROCESS_ENV=true FAKE_CLOUDFLARE=1 pnpm dev --port 4391
 //   pnpm readme-art [--url http://localhost:4391]
+//   pnpm readme-art --drawn            only the wordmark and the loop, which need no server
 //
-// Run it again when the prices, the diagram or the button change. Nothing but
+// Run it again when the prices, the diagram or the button change (the
+// dashboard's counts tick, so its picture differs every time). Nothing but
 // the dev server is asked: every other request is refused, capture included.
 
 import { mkdir, readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 
 import { chromium } from "playwright";
 
@@ -21,6 +25,8 @@ import { HEIGHT, LETTERS, ORB, VIEWBOX, WIDTH } from "../src/components/wordmark
 
 const flag = process.argv.indexOf("--url");
 const origin = (flag === -1 ? "http://localhost:4391" : process.argv[flag + 1]).replace(/\/$/u, "");
+/** Only what is drawn here: the wordmark and the loop. */
+const drawnOnly = process.argv.includes("--drawn");
 const here = (path) => new URL(path, import.meta.url);
 const out = here("../../../docs/images/");
 await mkdir(out, { recursive: true });
@@ -30,6 +36,48 @@ const DEPLOY = "Deploy Plovent to your Cloudflare account";
 
 /** The ink the wordmark's letters take on GitHub's light page and its dark one. */
 const INK = { light: "#151414", dark: "#fffbf5" };
+
+/** The loop's four steps, and what each is in a few words. */
+const LOOP = [
+	["👀", "Observe", "what visitors do"],
+	["🔎", "Diagnose", "where it goes wrong"],
+	["🚀", "Act", "ship it behind a flag"],
+	["✅", "Prove", "measure what it did"],
+];
+/** The loop's colours on each page: its words, the quieter ones, a step's edge and its fill. */
+const LOOP_TONES = {
+	light: { ink: "#151414", muted: "#6b6460", line: "#d9d2cc", fill: "#faf7f4" },
+	dark: { ink: "#fffbf5", muted: "#a39a94", line: "#3a3533", fill: "#1c1a19" },
+};
+const ACCENT = "#ff5e1f";
+
+/** The loop: four steps in a row, and the way back from the last to the first. */
+const loopHtml = (theme, font) => {
+	const tone = LOOP_TONES[theme];
+	const steps = LOOP.map(
+		([emoji, name, what]) =>
+			`<div class="step"><b>${emoji} ${name}</b><small>${what}</small></div>`,
+	).join('<span class="arrow">→</span>');
+	return `<!doctype html><meta charset="utf-8">
+		<style>
+			@font-face { font-family: "Inter Tight"; src: url(${font}) format("woff2"); font-weight: 100 900; }
+			html, body { margin: 0; background: transparent; }
+			main { width: 760px; padding: 8px; font-family: "Inter Tight", sans-serif; color: ${tone.ink}; }
+			.row { display: flex; align-items: stretch; justify-content: space-between; }
+			.step { box-sizing: border-box; width: 160px; padding: 14px 10px; border: 1.5px solid ${tone.line}; border-radius: 12px; background: ${tone.fill}; text-align: center; }
+			b { display: block; font-size: 19px; font-weight: 600; letter-spacing: -0.01em; }
+			small { display: block; margin-top: 4px; font-size: 13px; white-space: nowrap; color: ${tone.muted}; }
+			.arrow { align-self: center; font-size: 22px; color: ${ACCENT}; }
+			svg { display: block; }
+		</style>
+		<main>
+			<div class="row">${steps}</div>
+			<svg width="760" height="44" viewBox="0 0 760 44" fill="none">
+				<path d="M680 2V22Q680 34 668 34H92Q80 34 80 22V10" stroke="${ACCENT}" stroke-width="1.5" stroke-dasharray="4 4"/>
+				<path d="M74 14L80 5L86 14" stroke="${ACCENT}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+			</svg>
+		</main>`;
+};
 
 /**
  * What a picture has no use for: the weather behind the page and its veil,
@@ -81,6 +129,14 @@ const saveAll = async (page, selector, name, theme) => {
 	written.push(`docs/images/${file}`);
 };
 
+const font = `data:font/woff2;base64,${(
+	await readFile(
+		createRequire(import.meta.url).resolve(
+			"@fontsource-variable/inter-tight/files/inter-tight-latin-wght-normal.woff2",
+		),
+	)
+).toString("base64")}`;
+
 const browser = await chromium.launch().catch(() => chromium.launch({ channel: "chrome" }));
 try {
 	for (const theme of ["light", "dark"]) {
@@ -108,6 +164,14 @@ try {
 				<image href="${mark}" x="${cx - r}" y="${cy - r}" width="${2 * r}" height="${2 * r}"/>
 			</svg>`);
 		await save(page.locator("svg"), "wordmark", theme);
+
+		await page.setContent(loopHtml(theme, font));
+		await page.evaluate(() => document.fonts.ready);
+		await save(page.locator("main"), "loop", theme);
+		if (drawnOnly) {
+			await context.close();
+			continue;
+		}
 
 		// The landing page: its sign-in button under the README's words, the hero's dashboard, the prices.
 		await page.goto(`${origin}/`, { waitUntil: "networkidle" });

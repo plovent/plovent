@@ -40,16 +40,18 @@ Plovent is an analytics and experimentation stack that runs in your own Cloudfla
 
 We run a handful of sites on Cloudflare, and three things kept bothering us.
 
-**Analytics is expensive, and the data isn't yours.** Product analytics is priced by the event and kept in the vendor's cloud. At 100 million events a month the list prices run to thousands of dollars, for data you can only reach through someone else's API.
+**Analytics is expensive, and the data isn't yours.** Product analytics is priced by the event and kept in the vendor's cloud. [PostHog](https://posthog.com) is the best of them, a cut above Amplitude, Mixpanel and the rest: open source, every product in one place, its prices on the page. It is still built for one company with one product. Its free plan holds one project and its paid plan six; unlimited projects come in a $250-a-month package, single sign-on and access roles in dearer ones up to Enterprise at a price you ask for; and every project's events add up to one bill, about $2,600 a month at 100 million. That hurts now that an agent can build a site in an afternoon and one person runs a portfolio of them. One Plovent deployment serves all your sites, each its own project, for what Cloudflare charges, and the data stays in your bucket.
 
 **Cloudflare already has the parts.** If your site runs on Workers, the same account can take events (Workers), store them (Pipelines and R2), query them (SQL over Iceberg) and remember each visitor (Durable Objects). What's missing is the product on top. Plovent is that product, and it installs into your account in about two minutes.
 
 **Agents can change a site, but can't tell if the change helped.** A coding agent can rewrite a headline in a minute. Knowing whether the new one is better takes measurement, a flag and an experiment, all in one place the agent can reach. Plovent puts them there, so the loop closes:
 
-```mermaid
-flowchart LR
-    observe["👀 Observe"] --> diagnose["🔎 Diagnose"] --> act["🚀 Act"] --> prove["✅ Prove"] --> observe
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/loop-dark.png">
+    <img src="docs/images/loop-light.png" alt="The loop: observe what visitors do, diagnose where it goes wrong, act by shipping a change behind a flag, prove whether it helped, and round again" width="760">
+  </picture>
+</p>
 
 Every step writes to the same events table, so "what changed, who saw it, and what did they do next" is one query.
 
@@ -60,7 +62,8 @@ Plovent isn't a server app moved to the edge. It is put together from Cloudflare
 - ⚡ **Workers: capture runs where your site already runs.** Events go to a Worker on the same network that serves your pages, from your site's own domain if you like. In your site's Worker, a visitor's flags are decided while the page renders, so the page arrives with them: no flicker, and no second request. A site that only wants page views can count them as each page is served, with no script at all.
 - 🧠 **Durable Objects: who each visitor is, with no database server.** Small stateful objects beside the Worker remember which person a visitor is and which events they already sent, so an anonymous visitor becomes a known user and an event sent twice is counted once. That is the work of Postgres, Redis and Kafka in other stacks.
 - 📬 **Queues: an answer means the batch is kept.** Capture answers once a batch is on a queue, so a spike or a slow moment further on doesn't lose events. Errors skip the line on a queue of their own.
-- 🧊 **Pipelines, R2 and Basin SQL: a warehouse with nothing to size.** Events land as Iceberg tables in your bucket and are queried with SQL where they sit. There is no cluster, and R2 charges nothing for egress, so any other engine can read the same tables.
+- 🧊 **Pipelines, R2 and Basin SQL: a warehouse with nothing to size.** Events land as Iceberg tables in your bucket and are queried with SQL where they sit. There is no cluster, and R2 charges nothing for egress, so any other engine can read the same tables. This is a big part of why Plovent is, as far as we know, the most affordable analytics engine at scale: a year of 100 million events a month takes $0.44 a month to store.
+- 📈 **Room for Wikipedia.** Nothing here is one machine to outgrow. By Cloudflare's own limits a single stream takes about 740,000 events a second, and every Wikimedia site together serves about 11 billion page views a month, some 4,300 a second. On paper that fits with room to spare. We haven't run it: our load tests sent millions of events through the real ingest path, and the price at 100 million a month is worked out from what Cloudflare billed for them.
 - 🩺 **Workers AI: errors diagnosed inside your account.** A new error's likely cause and next step are written by a model running on Workers AI, held within Cloudflare's free daily allowance unless you raise it.
 - 🕵️ **What no script can see.** Bots and AI crawlers never run your JavaScript. Cloudflare sees them anyway, and Plovent reads its counts for the AI bots report.
 - 🔗 **One click from a visitor to Cloudflare's own record.** Every response carries its Ray ID, so a failed request in a session recording leads to what Cloudflare logged and traced for it, and an error in Cloudflare leads back to the visitor's session.
@@ -120,8 +123,8 @@ This is everything the install makes, all of it in your account and under your n
 
 | Your site           | Install                                                                 | Details                                    |
 | ------------------- | ----------------------------------------------------------------------- | ------------------------------------------ |
-| TanStack Start      | `pnpm add -D @plovent/vite`, then `plovent()` in `vite.config.ts` and `ploventRequest` in `src/start.ts` | [packages/vite](packages/vite/README.md)   |
-| Astro               | `pnpm astro add @plovent/astro`                                         | [packages/astro](packages/astro/README.md) |
+| <img src="docs/images/tanstack.png" alt="" height="18"> TanStack Start | `pnpm add -D @plovent/vite`, then `plovent()` in `vite.config.ts` and `ploventRequest` in `src/start.ts` | [packages/vite](packages/vite/README.md)   |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/astro-dark.svg"><img src="docs/images/astro-light.svg" alt="" height="18"></picture> Astro | `pnpm astro add @plovent/astro`                                         | [packages/astro](packages/astro/README.md) |
 | Any other Vite site | `pnpm add -D @plovent/vite`, then add `plovent()` to `vite.config.ts`    | [packages/vite](packages/vite/README.md)   |
 | Anything else       | One script tag from `@plovent/browser`                                  | [packages/browser](packages/browser/README.md) |
 | Flags in Cloudflare Flagship or OpenFeature | `pnpm add @plovent/openfeature`                 | [packages/openfeature](packages/openfeature/README.md) |
@@ -145,10 +148,15 @@ You can also leave out the header, and the client will sign you in through the b
 
 ## 💸 What it costs
 
-Plovent itself is free. You pay Cloudflare for what your deployment uses:
+Plovent itself is free. You pay Cloudflare for what your deployment uses, replay, errors and alerts included:
 
-- **Small sites**: the $5 a month for Workers Paid is most of the bill.
-- **100 million events a month**: about $200 to $300, depending on how many visitors are identified and how far back your queries look.
+| A month of                                              | Plovent, on your Cloudflare bill              | PostHog, at list price |
+| ------------------------------------------------------- | --------------------------------------------- | ---------------------- |
+| 🌱 **A typical site**: 1M events, 5,000 recordings      | **about $7**, most of it the $5 Workers Paid  | inside its free tiers  |
+| 🌿 **A busy site**: 10M events, 50,000 recordings       | **$28 to $33**                                | $497                   |
+| 🌳 **A large one**: 100M events, 50,000 recordings      | **$219 to $270**                              | $2,791                 |
+
+A million events is roughly 150,000 to 500,000 page views, by how much you capture on each. An account that already pays for Workers Paid adds about $2 for the typical site. Each range runs from questions that look back a week to ones that look back 90 days, and identifying every visitor adds about $58 at 100 million events.
 
 <p align="center">
   <a href="https://plovent.com/#cost">
@@ -161,7 +169,7 @@ Plovent itself is free. You pay Cloudflare for what your deployment uses:
 
 Each figure in the picture is read off that product's own pricing page, and the [calculator on plovent.com](https://plovent.com/#cost) lets you set your own volume.
 
-These come from what Cloudflare billed for load tests of the real ingest path. They are a model, not a quote: replay, error tracking and alerts add to it. `pnpm bench:month` prints the full breakdown, and [DESIGN.md](DESIGN.md) §5 has every measurement.
+Plovent's figures come from what Cloudflare billed for load tests of the real ingest path. They are a model, not a quote. `pnpm bench:month` prints the full breakdown, and [DESIGN.md](DESIGN.md) §5 has every measurement.
 
 ## 🛠️ Develop
 
