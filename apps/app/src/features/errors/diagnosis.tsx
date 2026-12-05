@@ -123,6 +123,7 @@ export function DiagnosisView({
 	return (
 		<Stack gap="m">
 			<Facts
+				prose
 				facts={[
 					{ label: "What happened", value: shown.summary.what_happened },
 					{ label: "Likely cause", value: shown.summary.likely_cause },

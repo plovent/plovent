@@ -176,10 +176,16 @@ export function BreakdownList({ head, rows }: { head: [string, string]; rows: Br
 	);
 }
 
-/** Facts about one thing, two a row: each its label over its value. */
-export function Facts({ facts }: { facts: ReadonlyArray<{ label: string; value: ReactNode }> }) {
+/** Facts about one thing, two a row: each its label over its value. `prose` facts are sentences, one a row on a phone. */
+export function Facts({
+	facts,
+	prose = false,
+}: {
+	facts: ReadonlyArray<{ label: string; value: ReactNode }>;
+	prose?: boolean;
+}) {
 	return (
-		<dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+		<dl className={cx("grid grid-cols-2 gap-x-4 gap-y-3 text-sm", prose && "max-md:grid-cols-1")}>
 			{facts.map((fact) => (
 				<div key={fact.label} className="flex min-w-0 flex-col gap-0.5">
 					<dt className="text-kumo-subtle">{fact.label}</dt>

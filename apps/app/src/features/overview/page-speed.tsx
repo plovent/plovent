@@ -113,7 +113,7 @@ function GoalPicker({
 	const { data } = useSuspenseQuery(eventNames(project.id));
 	return (
 		<Row gap="xs" alignItems="center">
-			<Text variant="small" tone="muted">
+			<Text variant="small" tone="muted" wrap="nowrap">
 				Converts by
 			</Text>
 			<EventPicker

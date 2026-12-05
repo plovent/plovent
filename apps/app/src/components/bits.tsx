@@ -1,8 +1,8 @@
 /**
  * Small pieces of markup the people, replays and cohorts screens share,
  * each owning its classes: a form a field submits on Enter, text cut to
- * one line, a list that scrolls in place, a field of a set width, and
- * lines kept as they're indented.
+ * one line, a list that scrolls in place, a field of a set width, lines
+ * kept as they're indented, and a word with a shorter one for a phone.
  */
 
 import type { ReactNode } from "react";
@@ -53,4 +53,16 @@ export function FieldWidth({ children }: { children: ReactNode }) {
 /** A line whose leading spaces say how deep it sits: a condition in a group. */
 export function Indented({ children }: { children: ReactNode }) {
 	return <span className="whitespace-pre-wrap">{children}</span>;
+}
+
+/** A word, and a shorter one shown in its place on a phone, where a screen reader still hears the whole one. */
+export function Shortened({ children, short }: { children: string; short: string }) {
+	return (
+		<>
+			<span className="max-sm:sr-only">{children}</span>
+			<span className="sm:hidden" aria-hidden="true">
+				{short}
+			</span>
+		</>
+	);
 }

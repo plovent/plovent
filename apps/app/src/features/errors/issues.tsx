@@ -13,6 +13,7 @@ import { Stack, Text } from "@plovent/ui";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 
+import { Shortened } from "../../components/bits.tsx";
 import { Card } from "../../components/cards.tsx";
 import { RangeChoice } from "../../components/range.tsx";
 import { PageBody, PageHeader, Segmented } from "../../components/shell.tsx";
@@ -95,7 +96,10 @@ function IssueTable({ status }: { status: IssueStatus | "all" }) {
 					<Table.Row>
 						<Table.Head>Issue</Table.Head>
 						<Table.Head className="max-md:hidden">Volume</Table.Head>
-						<Table.Head className="text-end">Occurrences</Table.Head>
+						{/* On a phone the word alone took a third of the row from the issue's own. */}
+						<Table.Head className="text-end">
+							<Shortened short="Count">Occurrences</Shortened>
+						</Table.Head>
 						<Table.Head className="text-end max-sm:hidden">People</Table.Head>
 						<Table.Head className="text-end">Last seen</Table.Head>
 					</Table.Row>
