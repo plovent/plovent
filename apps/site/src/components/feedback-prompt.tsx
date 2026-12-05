@@ -50,7 +50,7 @@ export function FeedbackLink() {
 		<button
 			type="button"
 			onClick={() => openFeedback()}
-			className="cursor-pointer border-0 bg-transparent p-0 text-small text-muted transition-colors duration-150 ease-gentle hover:text-ink"
+			className="cursor-pointer border-0 bg-transparent p-0 text-small text-muted transition-colors duration-150 ease-gentle hover:text-ink max-split:py-2"
 		>
 			Feedback
 		</button>

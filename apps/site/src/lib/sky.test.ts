@@ -1,16 +1,23 @@
 import { describe, expect, it } from "vitest";
 
-import { clock, observedSky, rainDial, rainRate, rainWord, skyOverride, sunAt } from "./sky.ts";
+import {
+	clock,
+	elevationAt,
+	observedSky,
+	rainDial,
+	rainRate,
+	rainWord,
+	skyOverride,
+} from "./sky.ts";
 
 describe("the sky's dials", () => {
-	it("puts the sun on the horizon at six, overhead at noon and under at midnight", () => {
-		expect(sunAt(6).solarElevation).toBeCloseTo(0);
-		expect(sunAt(18).solarElevation).toBeCloseTo(0);
-		expect(sunAt(12).solarElevation).toBeGreaterThan(45);
-		expect(sunAt(0).solarElevation).toBeLessThan(-45);
-		expect(sunAt(6).solarAzimuth).toBeCloseTo(90);
-		expect(sunAt(12).solarAzimuth).toBeCloseTo(180);
-		expect(sunAt(24).solarAzimuth).toBeCloseTo(0);
+	it("reads the sun's height between the path's half hours", () => {
+		const sun = { midnight: 0, elevations: Array.from({ length: 49 }, (_, i) => i - 24) };
+		expect(elevationAt(sun, 0)).toBe(-24);
+		expect(elevationAt(sun, 12)).toBe(0);
+		expect(elevationAt(sun, 12.25)).toBeCloseTo(0.5);
+		expect(elevationAt(sun, 24)).toBe(24);
+		expect(elevationAt(sun, 30)).toBe(24);
 	});
 
 	it("turns the rain dial to a rate and back, and says it as a forecast would", () => {
@@ -48,20 +55,26 @@ describe("the sky's dials", () => {
 	});
 
 	it("asks the scene only for what the visitor touched", () => {
+		const midnight = Date.UTC(2026, 11, 5);
 		const sky = { hour: 18, clouds: 0.4, rain: 0.5, wind: 10, snow: false, thunder: true };
-		expect(skyOverride(sky, new Set())).toEqual({});
-		expect(skyOverride(sky, new Set(["clouds"]))).toEqual({ cloudCover: 0.4 });
-		expect(skyOverride(sky, new Set(["rain"]))).toEqual({ rainRate: rainRate(0.5), snowRate: 0 });
-		expect(skyOverride({ ...sky, snow: true }, new Set(["snow"]))).toEqual({
+		expect(skyOverride(sky, new Set(), midnight)).toEqual({});
+		expect(skyOverride(sky, new Set(["clouds"]), midnight)).toEqual({ cloudCover: 0.4 });
+		expect(skyOverride(sky, new Set(["rain"]), midnight)).toEqual({
+			rainRate: rainRate(0.5),
+			snowRate: 0,
+		});
+		expect(skyOverride({ ...sky, snow: true }, new Set(["snow"]), midnight)).toEqual({
 			rainRate: 0,
 			snowRate: rainRate(0.5),
 		});
-		expect(skyOverride(sky, new Set(["wind", "thunder"]))).toEqual({
+		expect(skyOverride(sky, new Set(["wind", "thunder"]), midnight)).toEqual({
 			windSpeed: 10,
 			windGust: 14,
 			windDirection: 90,
 			thunder: 0.8,
 		});
-		expect(skyOverride(sky, new Set(["hour"])).solarElevation).toBeCloseTo(0);
+		expect(skyOverride(sky, new Set(["hour"]), midnight)).toEqual({
+			time: midnight + 18 * 3_600_000,
+		});
 	});
 });

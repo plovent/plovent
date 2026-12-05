@@ -79,8 +79,9 @@
 
 /* The sky controls (components/sky-controls.tsx) */
 /* A pane of dials over the hero's sky, beside the headline where there is room for
-   both. Its glass is a GlassLayer, so the pane only moves in and its children do
-   the fading, as the tips' do. */
+   both; where the page stacks, in the column under the actions, closed to its one
+   line until its button opens it (sky-body). Its glass is a GlassLayer, so the pane
+   only moves in and its children do the fading, as the tips' do. */
 @utility sky-panel {
 	position: absolute;
 	inset-block-start: 0;
@@ -105,10 +106,30 @@
 		}
 	}
 	@variant max-split {
-		display: none;
+		position: relative;
+		inline-size: 100%;
+		max-inline-size: 26rem;
 	}
 	@media (prefers-reduced-motion: reduce) {
 		transition: none;
+	}
+}
+/* The pane's dials: always there beside the headline, behind the pane's button on a phone. */
+@utility sky-body {
+	display: grid;
+	gap: 12px;
+	@variant max-split {
+		display: none;
+		&[data-open] {
+			display: grid;
+			padding-block-start: 4px;
+			& > * {
+				transition: opacity 240ms ease;
+				@starting-style {
+					opacity: 0;
+				}
+			}
+		}
 	}
 }
 /* The sun's path with the hour's range input over it, unseen. The drawing runs the
@@ -1104,6 +1125,11 @@
 	}
 }
 @utility compare-scroll {
+	/* Positioned, so what its cells say only to a screen reader (`sr-only`, absolutely
+	   placed) scrolls with the table. Unpositioned, those words sat out past the
+	   screen's edge on a phone and widened the whole page to reach them: 870px on
+	   a 390px screen, the nav stretched with it. */
+	position: relative;
 	&:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 3px;
@@ -1203,11 +1229,14 @@
 	&:active::-moz-range-thumb {
 		scale: 1.15;
 	}
-	/* Smaller, for a row of dials in a pane (the sky controls). */
-	&[data-compact] {
-		--track: 3px;
-		--thumb: 14px;
-		block-size: 24px;
+	/* Smaller, for a row of dials in a pane (the sky controls), where a mouse works
+	   them: on a phone they keep the size a thumb needs. */
+	@variant split {
+		&[data-compact] {
+			--track: 3px;
+			--thumb: 14px;
+			block-size: 24px;
+		}
 	}
 	&:focus-visible {
 		outline: none;
@@ -1254,7 +1283,8 @@
 	}
 }
 /* A price's row: what it is, its bar, its figure. Where the page stacks, the
-   name and figure share a line and the bar runs under both. */
+   name and figure share a line, what is said of it runs the row's whole width
+   under them, and the bar under that. */
 @utility price-row {
 	display: grid;
 	grid-template-columns: minmax(0, 16.5rem) minmax(0, 1fr) 10rem;
@@ -1273,13 +1303,26 @@
 	}
 	@variant max-split {
 		grid-template-columns: minmax(0, 1fr) auto;
-		grid-template-areas:
-			"name figure"
-			"bar bar";
+		grid-template-areas: none;
 		align-items: end;
-		/* Every note two lines high, so a row keeps its height as its note changes. */
-		& > :nth-child(1) > :last-child {
-			min-block-size: 2lh;
+		row-gap: 6px;
+		/* The name's box gives way, so the name and each line under it are the row's own:
+		   the name beside the figure, the rest across both columns. */
+		& > :nth-child(1) {
+			display: contents;
+		}
+		& > :nth-child(1) > * {
+			grid-column: 1 / -1;
+		}
+		& > :nth-child(1) > :first-child {
+			grid-area: 1 / 1;
+		}
+		& > :nth-child(2) {
+			grid-area: auto / 1 / auto / -1;
+			margin-block-start: 4px;
+		}
+		& > :nth-child(3) {
+			grid-area: 1 / 2;
 		}
 	}
 }

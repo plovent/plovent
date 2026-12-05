@@ -2,9 +2,12 @@
  * The hero's sky, handed to the visitor: a pane of dials over the live weather
  * (lib/weather-scene.ts) for the hour, the clouds, the rain and the wind, and
  * switches for snow and thunder. It starts on the sky that is really there,
- * and Reset gives that back. Each change that rests is an event, as every
- * other control's on the page is. Nothing is drawn until the scene is, so a
- * browser that keeps the poster is offered no dials for it.
+ * and Reset gives that back. The hour moves the real sun: its path is today's,
+ * where the scene takes the visitor to be. Each change that rests is an event,
+ * as every other control's on the page is. Nothing is drawn until the scene
+ * is, so a browser that keeps the poster is offered no dials for it. Beside
+ * the headline where there is room; under the actions on a phone, closed to
+ * its one line until asked for.
  */
 
 import {
@@ -20,11 +23,13 @@ import {
 import { live } from "../lib/live/live.ts";
 import {
 	clock,
+	elevationAt,
 	observedSky,
 	rainWord,
 	type Sky,
 	type SkyControl,
 	skyOverride,
+	type SunPath as Sun,
 	WIND_MAX,
 } from "../lib/sky.ts";
 import { noHeroSky, readHeroSky, setSky, subscribeHeroSky } from "../lib/weather-scene.ts";
@@ -36,13 +41,20 @@ const SETTLE_MS = 600;
 /** The clock's steps, in minutes. */
 const STEP = 10;
 
-/** The sun's path over the day, drawn 240 wide and 64 high: the horizon across the middle. */
-const PATH = { width: 240, height: 64, horizon: 32, reach: 22 };
+/**
+ * The sun's path over the day, drawn 240 wide and 64 high: the horizon across the
+ * middle, straight up at the top edge and straight down at the foot.
+ */
+const PATH = { width: 240, height: 64, horizon: 32, reach: 28 };
 const pathX = (hour: number) => (hour / 24) * PATH.width;
-const pathY = (hour: number) => PATH.horizon + PATH.reach * Math.cos((hour / 24) * 2 * Math.PI);
-const CURVE = Array.from({ length: 49 }, (_, i) => i / 2)
-	.map((hour, i) => `${i === 0 ? "M" : "L"}${pathX(hour).toFixed(1)} ${pathY(hour).toFixed(1)}`)
-	.join("");
+const pathY = (elevation: number) => PATH.horizon - (elevation / 90) * PATH.reach;
+const curve = (sun: Sun) =>
+	sun.elevations
+		.map(
+			(elevation, i) =>
+				`${i === 0 ? "M" : "L"}${pathX(i / 2).toFixed(1)} ${pathY(elevation).toFixed(1)}`,
+		)
+		.join("");
 
 interface Mine {
 	sky: Sky;
@@ -57,6 +69,9 @@ export function SkyControls(): ReactNode {
 		return now.getHours() + now.getMinutes() / 60;
 	});
 	const [mine, setMine] = useState<Mine | null>(null);
+	// On a phone the dials wait behind the pane's one line.
+	const [open, setOpen] = useState(false);
+	const body = useId();
 	const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	// Events show over the pane, not over the dial that made them: a tip there would cover the next dial.
 	const pane = useRef<HTMLElement>(null);
@@ -68,7 +83,8 @@ export function SkyControls(): ReactNode {
 		},
 		[],
 	);
-	if (!scene.ready) return null;
+	const { sun } = scene;
+	if (!scene.ready || !sun) return null;
 
 	const sky = mine?.sky ?? observedSky(scene.observed, hour);
 	const record = (control: SkyControl, value: string | number | boolean) => {
@@ -92,7 +108,7 @@ export function SkyControls(): ReactNode {
 			touched.add("clouds");
 		}
 		setMine({ sky: next, touched });
-		setSky(skyOverride(next, touched));
+		setSky(skyOverride(next, touched, sun.midnight));
 		record(control, said);
 	};
 	const reset = () => {
@@ -105,20 +121,49 @@ export function SkyControls(): ReactNode {
 	return (
 		<aside ref={pane} className="sky-panel frost-glass" aria-label="Sky controls">
 			<GlassLayer blur={16} />
-			<div className="flex min-h-5 items-center justify-between gap-3">
+			<div className="flex min-h-5 items-center gap-3">
 				<Label as="span" size="micro" dot={mine !== null}>
 					{mine ? "Your sky" : "Local sky"}
 				</Label>
-				{mine ? (
+				<span className="ms-auto flex min-w-0 items-center gap-3">
+					{mine ? (
+						<button
+							type="button"
+							className="press -m-1 inline-flex cursor-pointer items-center gap-1.5 rounded-corner p-1 font-mono text-micro font-medium uppercase leading-label tracking-label text-muted hover:text-strong max-split:-m-3 max-split:p-3"
+							data-plovent-no-autocapture
+							onClick={reset}
+						>
+							<svg className="size-3 flex-none" viewBox="0 0 12 12" aria-hidden="true">
+								<path
+									d="M2.2 6a3.8 3.8 0 1 0 1.2-2.8M2 1.6v2h2"
+									fill="none"
+									stroke="currentColor"
+									strokeWidth="1.4"
+									strokeLinecap="round"
+									strokeLinejoin="round"
+								/>
+							</svg>
+							Reset
+						</button>
+					) : (
+						scene.label && <span className="truncate text-micro text-muted">{scene.label}</span>
+					)}
 					<button
 						type="button"
-						className="press -m-1 inline-flex cursor-pointer items-center gap-1.5 rounded-corner p-1 font-mono text-micro font-medium uppercase leading-label tracking-label text-muted hover:text-strong"
+						className="press -m-3 inline-flex cursor-pointer items-center gap-1.5 rounded-corner p-3 font-mono text-micro font-medium uppercase leading-label tracking-label text-accent-ink split:hidden"
+						aria-expanded={open}
+						aria-controls={body}
 						data-plovent-no-autocapture
-						onClick={reset}
+						onClick={() => setOpen((was) => !was)}
 					>
-						<svg className="size-3 flex-none" viewBox="0 0 12 12" aria-hidden="true">
+						{open ? "Close" : "Change"}
+						<svg
+							className="size-3 flex-none transition-transform duration-200 ease-gentle in-aria-expanded:rotate-180"
+							viewBox="0 0 12 12"
+							aria-hidden="true"
+						>
 							<path
-								d="M2.2 6a3.8 3.8 0 1 0 1.2-2.8M2 1.6v2h2"
+								d="M2.5 4.5 6 8l3.5-3.5"
 								fill="none"
 								stroke="currentColor"
 								strokeWidth="1.4"
@@ -126,59 +171,72 @@ export function SkyControls(): ReactNode {
 								strokeLinejoin="round"
 							/>
 						</svg>
-						Reset
 					</button>
-				) : (
-					scene.label && <span className="truncate text-micro text-muted">{scene.label}</span>
-				)}
+				</span>
 			</div>
-			<SunPath hour={sky.hour} onChange={(value) => change("hour", value, clock(value))} />
-			<div className="grid gap-1">
-				<Dial
-					label="Clouds"
-					value={sky.clouds}
-					max={1}
-					step={0.01}
-					said={`${Math.round(sky.clouds * 100)}%`}
-					onChange={(value) => change("clouds", value, Math.round(value * 100))}
+			<div id={body} className="sky-body" data-open={open || undefined}>
+				<SunPath
+					sun={sun}
+					hour={sky.hour}
+					onChange={(value) => change("hour", value, clock(value))}
 				/>
-				<Dial
-					label="Rain"
-					value={sky.rain}
-					max={1}
-					step={0.01}
-					said={sky.snow && sky.rain > 0 ? "Snow" : rainWord(sky.rain)}
-					onChange={(value) => change("rain", value, rainWord(value))}
-				/>
-				<Dial
-					label="Wind"
-					value={sky.wind}
-					max={WIND_MAX}
-					step={0.5}
-					said={`${Math.round(sky.wind)} m/s`}
-					onChange={(value) => change("wind", value, Math.round(value))}
-				/>
-			</div>
-			<div className="flex gap-2">
-				<Switch label="Snow" on={sky.snow} onChange={(on) => change("snow", on, on)}>
-					<path d="M6 1v10M1.7 3.5l8.6 5M10.3 3.5l-8.6 5" />
-				</Switch>
-				<Switch label="Thunder" on={sky.thunder} onChange={(on) => change("thunder", on, on)}>
-					<path d="M6.8 1 2.6 6.8h3L5 11l4.4-6H6.2z" />
-				</Switch>
+				<div className="grid gap-1">
+					<Dial
+						label="Clouds"
+						value={sky.clouds}
+						max={1}
+						step={0.01}
+						said={`${Math.round(sky.clouds * 100)}%`}
+						onChange={(value) => change("clouds", value, Math.round(value * 100))}
+					/>
+					<Dial
+						label="Rain"
+						value={sky.rain}
+						max={1}
+						step={0.01}
+						said={sky.snow && sky.rain > 0 ? "Snow" : rainWord(sky.rain)}
+						onChange={(value) => change("rain", value, rainWord(value))}
+					/>
+					<Dial
+						label="Wind"
+						value={sky.wind}
+						max={WIND_MAX}
+						step={0.5}
+						said={`${Math.round(sky.wind)} m/s`}
+						onChange={(value) => change("wind", value, Math.round(value))}
+					/>
+				</div>
+				<div className="flex gap-2">
+					<Switch label="Snow" on={sky.snow} onChange={(on) => change("snow", on, on)}>
+						<path d="M6 1v10M1.7 3.5l8.6 5M10.3 3.5l-8.6 5" />
+					</Switch>
+					<Switch label="Thunder" on={sky.thunder} onChange={(on) => change("thunder", on, on)}>
+						<path d="M6.8 1 2.6 6.8h3L5 11l4.4-6H6.2z" />
+					</Switch>
+				</div>
 			</div>
 		</aside>
 	);
 }
 
 /**
- * The hour, as the sun's place on its path: above the horizon by day, a moon
- * under it by night. A range input lies over the drawing, unseen, so a drag, a
- * tap and the arrow keys all set it, and a screen reader hears a time.
+ * The hour, as the sun's place on today's path: above the horizon by day, a
+ * moon under it by night. A range input lies over the drawing, unseen, so a
+ * drag, a tap and the arrow keys all set it, and a screen reader hears a time.
  */
-function SunPath({ hour, onChange }: { hour: number; onChange: (hour: number) => void }) {
+function SunPath({
+	sun,
+	hour,
+	onChange,
+}: {
+	sun: Sun;
+	hour: number;
+	onChange: (hour: number) => void;
+}) {
 	const clip = useId();
-	const day = pathY(hour) < PATH.horizon;
+	const elevation = elevationAt(sun, hour);
+	const day = elevation > 0;
+	const path = curve(sun);
 	return (
 		<div className="grid gap-1">
 			<div className="flex items-baseline justify-between gap-3">
@@ -193,21 +251,21 @@ function SunPath({ hour, onChange }: { hour: number; onChange: (hour: number) =>
 						<rect width={PATH.width} height={PATH.horizon} />
 					</clipPath>
 					<path
-						d={CURVE}
+						d={path}
 						fill="none"
 						className="stroke-line-strong"
 						strokeDasharray="1 4"
 						strokeLinecap="round"
 					/>
 					<path
-						d={CURVE}
+						d={path}
 						fill="none"
 						className="stroke-accent"
 						strokeWidth="1.5"
 						clipPath={`url(#${clip})`}
 					/>
 					<path d={`M0 ${PATH.horizon}H${PATH.width}`} className="stroke-line-strong" />
-					<g transform={`translate(${pathX(hour).toFixed(2)} ${pathY(hour).toFixed(2)})`}>
+					<g transform={`translate(${pathX(hour).toFixed(2)} ${pathY(elevation).toFixed(2)})`}>
 						<circle r="10" fill="none" className="stroke-accent" data-ring />
 						{day ? (
 							<>
@@ -291,7 +349,7 @@ function Switch({
 		<button
 			type="button"
 			aria-pressed={on}
-			className="press inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-corner border border-dashed border-line-strong px-3 py-1.5 text-small leading-label text-muted hover:text-ink aria-pressed:border-solid aria-pressed:border-accent aria-pressed:bg-accent-wash aria-pressed:text-strong"
+			className="press inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-corner border border-dashed border-line-strong px-3 py-1.5 text-small leading-label text-muted hover:text-ink max-split:py-3 aria-pressed:border-solid aria-pressed:border-accent aria-pressed:bg-accent-wash aria-pressed:text-strong"
 			data-plovent-no-autocapture
 			onClick={() => onChange(!on)}
 		>

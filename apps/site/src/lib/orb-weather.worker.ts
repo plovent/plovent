@@ -7,6 +7,8 @@ import {
 	heroConfig,
 	localSky,
 	orbConfig,
+	overridden,
+	sunPath,
 	type OrbCommand,
 	type OrbReply,
 	type WeatherTarget,
@@ -75,10 +77,11 @@ class Scene {
 	}
 
 	build() {
-		const observation = { ...this.observation, time: Date.now(), ...override };
+		const now = Date.now();
+		const observation = overridden(this.observation, override, now);
 		const config = this.target === "hero" ? heroConfig : orbConfig;
 		const data = compileOrb(config(observation, this.reduced));
-		this.updatedAt = observation.time;
+		this.updatedAt = now;
 		// Clock updates change only uniforms, so OrbGL keeps the linked shader unless
 		// the weather needs another. Weather transitions preserve the simulation's clocks.
 		if (this.orb.use(data)) this.last = 0;
@@ -196,6 +199,7 @@ function requestWeather(time: number) {
 						type: "weather",
 						label: result.label,
 						observed: seen(result.observation),
+						sun: sunPath(result.observation, Date.now()),
 					});
 				} catch {
 					fail(id);
@@ -218,13 +222,14 @@ self.addEventListener("message", (event: MessageEvent<OrbCommand>) => {
 			const scene = new Scene(message);
 			scenes.set(message.id, scene);
 			scene.build();
-			reply({ id: message.id, type: "ready" });
+			reply({ id: message.id, type: "ready", sun: sunPath(scene.observation, message.time) });
 			if (weather)
 				reply({
 					id: message.id,
 					type: "weather",
 					label: weather.label,
 					observed: seen(weather.observation),
+					sun: sunPath(weather.observation, message.time),
 				});
 			requestWeather(message.time);
 		} else if (message.type === "sky") {

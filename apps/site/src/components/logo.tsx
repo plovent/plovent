@@ -85,7 +85,7 @@ const SIZES = {
 export function Logo({ size = "regular" }: { size?: keyof typeof SIZES }) {
 	return (
 		<a
-			className={`inline-flex text-hero-ink no-underline ${SIZES[size]}`}
+			className={`-m-3 inline-flex p-3 text-hero-ink no-underline ${SIZES[size]}`}
 			href="/"
 			aria-label="Plovent home"
 		>

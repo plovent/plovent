@@ -4,8 +4,9 @@ import { privacyUrl } from "virtual:plovent/privacy";
 
 import { Row, Text } from "@plovent/ui";
 
-const FOOT_LINK =
-	"cursor-pointer text-small text-muted transition-colors duration-150 ease-gentle hover:text-ink";
+/** A link in the footer's row: on a phone, tall enough for a thumb. */
+export const FOOT_LINK =
+	"cursor-pointer text-small text-muted transition-colors duration-150 ease-gentle hover:text-ink max-split:py-2";
 /** A link in running text. */
 export const TEXT_LINK =
 	"cursor-pointer text-ink underline decoration-line-strong underline-offset-4 transition-colors duration-150 ease-gentle hover:decoration-ink";

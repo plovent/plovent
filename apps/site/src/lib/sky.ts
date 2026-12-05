@@ -18,8 +18,8 @@ export type SkyControl = keyof Sky;
 
 /** What the scene is told in place of its observation, in @orb3d/core's units. */
 export interface SkyOverride {
-	solarElevation?: number;
-	solarAzimuth?: number;
+	/** The moment the sky is drawn for, in place of now: the sun and moon are where they are then. */
+	time?: number;
 	cloudCover?: number;
 	rainRate?: number;
 	snowRate?: number;
@@ -27,6 +27,18 @@ export interface SkyOverride {
 	windGust?: number;
 	windDirection?: number;
 	thunder?: number;
+}
+
+/**
+ * The sun over the visitor's day, where the scene takes them to be: its height
+ * in degrees each half hour from their midnight, by the same arithmetic the
+ * scene draws with (@orb3d/core's solarPosition), so the dial and the sky agree.
+ */
+export interface SunPath {
+	/** The visitor's last midnight, in epoch ms. */
+	midnight: number;
+	/** 49 heights: 00:00, 00:30 … 24:00. Negative under the horizon. */
+	elevations: readonly number[];
 }
 
 /** What the scene observed, for the dials to start from. */
@@ -42,18 +54,15 @@ export interface ObservedSky {
 export const WIND_MAX = 25;
 /** The rain dial's most, in millimetres an hour: a downpour. */
 const RAIN_MAX = 25;
-/** How high the dial's sun stands at noon, in degrees. */
-const NOON = 55;
 
-/**
- * The dial's sun at an hour: up at six in the east, highest at noon in the
- * south, down at six in the west, wherever the visitor is and whatever the
- * season. A real midwinter noon in Oslo would leave the dial half in the dark.
- */
-export const sunAt = (hour: number) => ({
-	solarElevation: -NOON * Math.cos((hour / 24) * 2 * Math.PI),
-	solarAzimuth: ((((hour / 24) * 360) % 360) + 360) % 360,
-});
+/** The sun's height at an hour of the visitor's day, between the path's half hours. */
+export function elevationAt(sun: SunPath, hour: number) {
+	const at = Math.min(48, Math.max(0, hour * 2));
+	const before = Math.floor(at);
+	const low = sun.elevations[before] ?? 0;
+	const high = sun.elevations[Math.min(48, before + 1)] ?? low;
+	return low + (high - low) * (at - before);
+}
 
 /** The rain dial's rate: squared, so its first half is drizzle to light rain. */
 export const rainRate = (dial: number) => RAIN_MAX * Math.min(1, Math.max(0, dial)) ** 2;
@@ -93,9 +102,14 @@ export function observedSky(observed: ObservedSky | undefined, hour: number): Sk
  * What the dials ask of the scene: only what the visitor has touched, so one
  * who moves the clouds keeps the rest of their own weather.
  */
-export function skyOverride(sky: Sky, touched: ReadonlySet<SkyControl>): SkyOverride {
+export function skyOverride(
+	sky: Sky,
+	touched: ReadonlySet<SkyControl>,
+	/** The visitor's last midnight, in epoch ms: the hour dial counts from it. */
+	midnight: number,
+): SkyOverride {
 	const override: SkyOverride = {};
-	if (touched.has("hour")) Object.assign(override, sunAt(sky.hour));
+	if (touched.has("hour")) override.time = midnight + sky.hour * 3_600_000;
 	if (touched.has("clouds")) override.cloudCover = sky.clouds;
 	if (touched.has("rain") || touched.has("snow")) {
 		const rate = rainRate(sky.rain);

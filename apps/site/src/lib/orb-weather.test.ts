@@ -1,7 +1,15 @@
 import { compileOrb, OrbRuntime } from "@orb3d/core/program";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { fetchLocalWeather, heroConfig, localSky, localWeather, orbConfig } from "./orb-weather.ts";
+import {
+	fetchLocalWeather,
+	heroConfig,
+	localSky,
+	localWeather,
+	orbConfig,
+	overridden,
+	sunPath,
+} from "./orb-weather.ts";
 import { weatherDimensions } from "./weather-scene.ts";
 
 const place = { latitude: 43.7, longitude: -79.4, label: "Toronto" };
@@ -205,5 +213,33 @@ describe("the weather in the logo and hero", () => {
 		await vi.advanceTimersByTimeAsync(3001);
 		await rejected;
 		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("draws the day's sun where the visitor is: high at noon in summer, barely up in an Oslo winter", () => {
+		const noon = (latitude: number, longitude: number, now: number) => {
+			const { midnight, elevations } = sunPath({ latitude, longitude }, now);
+			expect(elevations).toHaveLength(49);
+			expect(new Date(midnight).getHours()).toBe(0);
+			return Math.max(...elevations);
+		};
+		expect(noon(0, 0, Date.UTC(2026, 2, 20, 12))).toBeGreaterThan(80);
+		const oslo = noon(59.9, 10.7, Date.UTC(2026, 11, 21, 12));
+		expect(oslo).toBeGreaterThan(0);
+		expect(oslo).toBeLessThan(10);
+	});
+
+	it("puts a visitor's hour over the observation, and drops the sun it carried for now", () => {
+		const observation = { ...observed(), solarElevation: 40, moonPhase: 0.5 };
+		const now = time + 60_000;
+		expect(overridden(observation, null, now)).toMatchObject({ time: now, solarElevation: 40 });
+		expect(overridden(observation, { cloudCover: 0.1 }, now)).toMatchObject({
+			time: now,
+			cloudCover: 0.1,
+			solarElevation: 40,
+		});
+		const set = overridden(observation, { time: time - 3_600_000 }, now);
+		expect(set.time).toBe(time - 3_600_000);
+		expect(set.solarElevation).toBeUndefined();
+		expect(set.moonPhase).toBeUndefined();
 	});
 });

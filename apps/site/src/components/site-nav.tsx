@@ -4,9 +4,8 @@ import { Button } from "./button.tsx";
 import { Logo } from "./logo.tsx";
 import { Tweak } from "./tweak.tsx";
 
-const LINK_ALWAYS =
+const LINK =
 	"text-hero-copy no-underline transition-colors duration-150 ease-gentle hover:text-accent-ink";
-const LINK = `${LINK_ALWAYS} max-sm:hidden`;
 
 /**
  * The site's nav: transparent over the page's top, frosting over once the page
@@ -41,14 +40,14 @@ export function SiteNav({
 		>
 			<div className="mx-auto flex min-h-nav max-w-content items-center gap-7">
 				<Logo />
-				<nav className="ms-auto flex items-center gap-6 text-small" aria-label="Site">
+				<nav className="ms-auto flex items-center gap-6 text-small max-sm:gap-4" aria-label="Site">
 					{onPricing ? (
 						<Tweak slot="nav-pricing" as="span" inline note="below" align="end">
 							{(variant) => (
-								<span className="flex items-center gap-6">
+								<span className="flex items-center gap-6 max-sm:gap-4">
 									{variant !== 0 && (
 										<a
-											className={LINK_ALWAYS}
+											className={LINK}
 											href="#cost"
 											data-plovent-no-autocapture
 											onClick={(event) => onPricing(event.currentTarget)}

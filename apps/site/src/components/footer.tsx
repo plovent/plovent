@@ -1,7 +1,7 @@
 import { BuiltBy } from "./built-by.tsx";
 import { Logo } from "./logo.tsx";
 import { FeedbackLink } from "./feedback-prompt.tsx";
-import { PrivacyLinks } from "./privacy.tsx";
+import { FOOT_LINK, PrivacyLinks } from "./privacy.tsx";
 import { Box, Row } from "@plovent/ui";
 
 const LINK = "underline decoration-line-strong underline-offset-2 hover:text-ink";
@@ -62,6 +62,9 @@ export function Footer() {
 					<BuiltBy />
 				</Row>
 				<Row flexWrap alignItems="center" gapX="xl" gapY="s">
+					<a className={FOOT_LINK} href="/docs">
+						Docs
+					</a>
 					<FeedbackLink />
 					<PrivacyLinks />
 				</Row>

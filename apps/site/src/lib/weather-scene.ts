@@ -1,5 +1,5 @@
 import type { OrbCommand, OrbReply, WeatherTarget } from "./orb-weather.ts";
-import type { ObservedSky, SkyOverride } from "./sky.ts";
+import type { ObservedSky, SkyOverride, SunPath } from "./sky.ts";
 
 // The logos and hero share one worker and one weather observation.
 let worker: Worker | undefined;
@@ -12,6 +12,8 @@ export interface HeroSky {
 	/** The place and its temperature, once the weather is known. */
 	label?: string;
 	observed?: ObservedSky;
+	/** The sun over the visitor's day, where the scene takes them to be. */
+	sun?: SunPath;
 }
 const NO_SKY: HeroSky = { ready: false };
 let heroSky = NO_SKY;
@@ -134,10 +136,15 @@ export function mountWeatherScene(
 	const receive = (message: OrbReply) => {
 		if (message.type === "ready") {
 			root.dataset.orbReady = "true";
-			if (target === "hero") publish({ ...heroSky, ready: true });
+			if (target === "hero") publish({ ...heroSky, ready: true, sun: message.sun });
 		} else if (message.type === "weather") {
 			if (target === "hero")
-				publish({ ...heroSky, label: message.label, observed: message.observed });
+				publish({
+					...heroSky,
+					label: message.label,
+					observed: message.observed,
+					sun: message.sun,
+				});
 			if (titled) root.title = `${message.label} · Weather by MET Norway`;
 			onWeather?.(message.label);
 			root.dataset.orbWeather = "live";
