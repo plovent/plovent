@@ -114,12 +114,12 @@ const gap = (stop: Stop, r: number) => {
 const identifiedPlovent = (stop: Stop, r: number) => {
 	const anonymous = stop.plovent[r];
 	const identified = stop.identified[r];
-	if (!anonymous || !identified || identified.high <= anonymous.high) return [];
-	const range =
+	if (!anonymous || !identified || identified.high <= anonymous.high) return undefined;
+	const figure =
 		identified.low === identified.high
 			? formatUsd(identified.high)
 			: `${formatUsd(identified.low)}–${formatUsd(identified.high)}`;
-	return [`${range} if visitors are identified`];
+	return { figure, when: "if visitors are identified" };
 };
 
 const rowsAt = (stop: Stop, r: number, billing: Billing): PriceRow[] => [
@@ -127,7 +127,7 @@ const rowsAt = (stop: Stop, r: number, billing: Billing): PriceRow[] => [
 		name: "Plovent",
 		note: "Your own Cloudflare bill: analytics, replay, errors and alerts",
 		usd: stop.plovent[r] ?? null,
-		lacks: identifiedPlovent(stop, r),
+		also: identifiedPlovent(stop, r),
 		hero: true,
 		logo: <Mark src="/mark.png" />,
 		href: LINKS.Cloudflare,
@@ -137,21 +137,25 @@ const rowsAt = (stop: Stop, r: number, billing: Billing): PriceRow[] => [
 		name: "Plovent Hosted · Beta",
 		note: `Estimated beta pricing: from $${HOSTED.base}/mo, 1M events and 5k recordings included, errors free`,
 		usd: hostedAt(stop.events, RECORDINGS[r] ?? 0),
-		lacks: [
-			`est. ${formatUsd(hostedAt(stop.events, RECORDINGS[r] ?? 0, stop.events))} if events are identified`,
-		],
+		also: {
+			figure: `est. ${formatUsd(hostedAt(stop.events, RECORDINGS[r] ?? 0, stop.events))}`,
+			when: "if events are identified",
+		},
 		estimate: true,
 		logo: <Mark src="/mark.png" />,
 	},
 	{
 		name: "PostHog",
 		note: posthogAt(stop, r) === 0 ? "Inside its free tiers" : "Analytics, replay and errors",
-		lacks:
+		also:
 			posthogAt(stop, r) === 0
-				? []
-				: [
-						`${formatUsd(posthogAt(stop, r) - stop.posthog.anonymous + stop.posthog.identified)} if events are identified`,
-					],
+				? undefined
+				: {
+						figure: formatUsd(
+							posthogAt(stop, r) - stop.posthog.anonymous + stop.posthog.identified,
+						),
+						when: "if events are identified",
+					},
 		usd: posthogAt(stop, r),
 		// PostHog asks for its lockup, not its name set beside its mark.
 		wordmark: <Mark src="/logos/posthog.svg" dark="/logos/posthog-dark.svg" wide alt="PostHog" />,

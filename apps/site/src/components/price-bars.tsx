@@ -16,6 +16,8 @@ export interface PriceRow {
 	note: string;
 	/** What it lacks, or charges on top: each said with a cross, in the theme's bad colour. */
 	lacks?: readonly string[];
+	/** A second figure and when it applies, said plainly under the note: "$30 if visitors are identified". */
+	also?: { figure: string; when: string };
 	/** USD a month: a figure, a range, or null where only a sale sets one. */
 	usd: number | { low: number; high: number } | null;
 	/** Said in place of a figure when there is none: "Quote". */
@@ -115,6 +117,12 @@ export function PriceBars({
 									)}
 								</span>
 								{row.note && <span className="text-small text-pretty text-muted">{row.note}</span>}
+								{row.also && (
+									<span className="text-small text-pretty text-muted">
+										<span className="font-medium text-ink tabular-nums">{row.also.figure}</span>{" "}
+										{row.also.when}
+									</span>
+								)}
 								{row.lacks && row.lacks.length > 0 && (
 									<ul className="m-0 flex list-none flex-wrap gap-x-3 gap-y-1 p-0 text-small text-bad">
 										{row.lacks.map((lack) => (
