@@ -1,6 +1,7 @@
 /**
- * Properties past Basin SQL's 2,000-byte cap on JSON functions (`json.ts`),
- * shaped like the real ones that cross it:
+ * Properties past 2,000 bytes, Basin SQL's cap on JSON functions until
+ * 2026-12-05 (`json.ts`; 16 MiB since, and the reads past a cap are tested at
+ * 2,000 still), shaped like the real ones that crossed it:
  *
  * - **An `$exception`** as ingest stores one after error tracking, its keys and
  *   sizes those of the test deployment's 515 on 2026-10-15, every one of which

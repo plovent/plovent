@@ -1548,9 +1548,10 @@ now, each group's latest version, so they take no window and no event.
   SQL fails a `UNION` of the key listing with the promoted columns. The
   properties people wrote about that the tables have not shown are listed
   too, counting none, unless `event` asks for those seen on events.
-- **Properties over 2,000 bytes are listed a property at a time [built]**,
-  2026-10-16: Basin SQL's JSON functions refuse more (§6.2). Every key is
-  listed, and every value within 2,000 bytes read; a value over them counts
+- **Properties over Basin SQL's cap are listed a property at a time
+  [built]**, 2026-10-16: its JSON functions refuse more, 2,000 bytes then
+  and 16 MiB since 2026-12-05 (§6.2). Every key is
+  listed, and every value within the cap read; a value over it counts
   as present and not null, and is never a number or a boolean. An event,
   person or group whose properties cannot be read apart, one nested more
   than ten deep, is counted in `meta.unlisted` instead, absent when none.
@@ -2519,9 +2520,10 @@ Each filter is PostHog's property filter, unchanged:
 
 **A property is read however big the properties holding it [built]**,
 2026-10-16, in a filter, a breakdown, a math and every question's own
-reads: Basin SQL's JSON functions refuse more than 2,000 bytes, and every
-`$exception` is over them (§6.2). Past them, a property is read from its
-own member: exactly where that member fits in 2,000 bytes, and as missing
+reads: Basin SQL's JSON functions refuse more than their cap, 2,000 bytes
+then, which every `$exception` was over, and 16 MiB since 2026-12-05
+(§6.2). Past it, a property is read from its
+own member: exactly where that member fits in the cap, and as missing
 where it does not, or where it comes after a value nested more than ten
 deep, which ingest's order (§6.2) keeps any plain value from doing.
 
@@ -3716,7 +3718,8 @@ and its kind's fields:
   after its last, priced and metered as a question is (§3.9), the first
   3,000. Their properties are read whole, as text, and the few named here
   taken from them, so an exception's stack reads as any event: no JSON
-  function runs, which Basin SQL refuses over 2,000 bytes. Its console lines
+  function runs, which Basin SQL refused over 2,000 bytes when this was
+  built (16 MiB since 2026-12-05, §6.2). Its console lines
   over the days its blocks were written, the first 1,000. Its first 100
   blocks, as `…/cloudflare` reads them. `partial` names what was read only
   in part: `events`, `console` (none at all where the deployment keeps no
@@ -15666,7 +15669,7 @@ what to ask:
 | `conversion_gap` | The page → goal funnel: its sessions, conversions and rate, its drop-off, the site's median page's rate and drop-off | `web_vitals`' site side (§5.50): every page's sessions and those that converted anywhere after |
 | `funnel_step` | A saved funnel insight with a step on the page (a step's filters name its path or a URL of it): who entered the step, went on, its drop-off and the funnel's median step's; two a page, four in all | The insight's own question, asked over the window; `insight:read` |
 | `rage_clicks`, `dead_clicks` | An element clicked in rage or to no effect: its events and sessions, its share of the page's sessions, the signal's totals; three a page, the most first; `data`: its `selector` (tag, id, three classes) and `text` | `$rageclick` and `$dead_click` by `elements_chain`, one read of the events (`@plovent/query`'s `pageFrictionQuery`) |
-| `exceptions` | An issue raised on the page: its events and sessions; `data`: its `issue_id` | `$exception` by `$exception_issue_id`, the same read, past the 2,000-byte JSON cap (§5.22); `error_tracking:read` |
+| `exceptions` | An issue raised on the page: its events and sessions; `data`: its `issue_id` | `$exception` by `$exception_issue_id`, the same read, past the JSON cap (§5.22); `error_tracking:read` |
 | `scroll_short_of_cta` | Of the page's views, how many scrolled as far as its most clicked spot: `cta_y`, the hottest unfixed click's cell, and `reach_rate` | The page's heatmaps (§5.17): its clicks and its scroll depth, on any of the site's hosts; `heatmap:read` |
 | `slow_page` | Its page loads and p75 LCP, INP and CLS, and how LCP rates | Cloudflare Web Analytics, as `web_vitals` reads it (§5.50); Plovent captures no vitals |
 | `traffic_mix` | Its sessions by channel type; `data.ads`, those tagged by an ad's UTM source, campaign (the ad group) and content (the ad) | Each session's first view, PostHog's channel type (`pageChannelsQuery`) |
@@ -15910,7 +15913,7 @@ template with the numbers put in.
   each dimension's 8 most common values over all the weeks, the rest
   `$other`, so a dimension always sums to the whole. Only `$pageview`,
   `$screen` and the goal's and revenue's events are read, by name; the
-  revenue property past Basin SQL's 2 KB JSON cap as any property. Over
+  revenue property past Basin SQL's JSON cap (§6.2) as any property. Over
   its budget it is asked again with four weeks; refused then, the digest
   is `not_read` with the refusal.
 - **The goal and revenue**: the findings settings' `goal` and `revenue`,
@@ -16287,7 +16290,7 @@ policy learns one conversion in the bandit's attribution window.
   context and propensity (`$feature_flag_propensity`): the uniform slice's
   and the policy's mixed, as either could have shown it, clipped to [0.02,
   0.98]; the plain split's its version's share; none for the holdout. A
-  dozen bytes of properties, read within Basin SQL's 2 KB cap at any size.
+  dozen bytes of properties, read within Basin SQL's JSON cap (§6.2) at any size.
   Before the policy scores anyone, those it will are logged on the plain
   split, so its first training has data whose propensities are known.
 - **The gate.** Each update counts every live arm's conversions in the
@@ -18092,25 +18095,32 @@ second guard, not the isolation.
 `json_as_text` rather than `json_get_str` because the latter returns null for
 a number **[M]**.
 
-**Past 2,000 bytes [built]**, 2026-10-16. Basin SQL refuses any JSON
-function whose document is over 2,000 bytes, and fails the whole query
-**[M]**: every `$exception` is over it, and posthog-js events often are. So
+**Past the JSON cap [built]**, 2026-10-16. Basin SQL refuses any JSON
+function whose document is over its cap, and fails the whole query
+**[M]**. The cap is 16 MiB (16,777,216 bytes) since 2026-12-05, in the
+engine's own words and measured to the byte; it was 2,000 bytes from
+2026-10-15 until then, which every `$exception` was over, and posthog-js
+events often. It is undocumented, and `scripts/check-r2-sql.ts` asks for it
+daily. At 16 MiB stored properties are within it, a person's being 512 KB
+at most (§3.10), so they are read as written; what follows past it is kept
+for a document that is not and for a cap that moves again, and is tested at
+2,000 bytes still. So
 every path, and every call of `json_as_text`, `json_get_str`,
 `json_get_json`, `json_get`, `json_get_int`, `json_get_float`,
 `json_get_bool`, `json_get_array`, `json_contains`, `json_length` and
 `json_object_keys` written into a query, is rewritten to keep under it
 (`packages/query/src/json.ts`):
-- **Within 2,000 bytes,** a document is read as written, exactly as before.
+- **Within the cap,** a document is read as written, exactly as before.
 - **Past them, a key written as a literal** is read from its member alone,
   `{"key":value}`, found by a regular expression from the document's `{`:
-  exact for a top-level value whose member fits in 2,000 bytes, a nested
+  exact for a top-level value whose member fits in the cap, a nested
   object or a list among them, and null otherwise, never another value. A
   key of the same name inside `$set` or another object is not the
   property. `json_get_json(properties, 'key')` reads a value of any size.
 - **A key that is not a literal** (a column, `event`), or an index, is read
   from a document within the cap only, and is null past it.
 - **`json_object_keys`** of a document past it lists the keys where the keys
-  alone fit in 2,000 bytes, and none where they do not.
+  alone fit in the cap, and none where they do not.
 - **`json_contains(properties, 'key')`** past it is true where the key is
   there, whatever its value's size, false where it is not, and null where
   that cannot be told, rather than the false Basin SQL answers for no
@@ -18151,7 +18161,7 @@ In `packages/sql`.
    the text is exactly as written: property paths, `$session_id` and its
    kind, a bare `FROM`, the rows asked for (§6), HogQL's
    `convertCurrency`, written out over `exchange_rate` (§5.35), and each
-   JSON function's document, kept under Basin SQL's 2,000-byte cap (§6.2).
+   JSON function's document, kept under Basin SQL's cap (§6.2).
    - `convertCurrency` and the JSON functions write each of their arguments'
      own text into a template this API wrote, so each argument is first held
      to being exactly the one expression the parser read it as: its text,

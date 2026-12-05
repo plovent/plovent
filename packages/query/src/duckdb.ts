@@ -37,27 +37,32 @@ const run = promisify(execFile);
  * partitions and orders by the column. As a window function's argument, in
  * `GROUP BY`, a join's `ON` and an aggregate's `ORDER BY` it is taken.
  */
-export const JSON_CAP_MACROS = (
-	[
-		["json_extract", ["doc, path"]],
-		["json_extract_string", ["doc, path"]],
-		["json_value", ["doc, path"]],
-		["json_exists", ["doc, path"]],
-		["json_type", ["doc", "doc, path"]],
-		["json_keys", ["doc", "doc, path"]],
-		["json_array_length", ["doc", "doc, path"]],
-		["json_contains", ["doc, needle"]],
-	] as const
-)
-	.map(([name, forms]) => {
-		const capped = `CASE WHEN strlen(doc) > ${JSON_CAP} THEN error(concat('${name}() argument 1 exceeds the maximum byte length of ${JSON_CAP} (got ', strlen(doc), ' bytes), as Basin SQL refuses it')) ELSE doc END`;
-		const each = forms.map((params) => {
-			const rest = params.split(", ").slice(1);
-			return `(${params}) AS system.main.${name}(${[capped, ...rest].join(", ")})`;
-		});
-		return `CREATE OR REPLACE TEMP MACRO ${name}${each.join(", ")};`;
-	})
-	.join("\n");
+export function jsonCapMacros(cap: number): string {
+	return (
+		[
+			["json_extract", ["doc, path"]],
+			["json_extract_string", ["doc, path"]],
+			["json_value", ["doc, path"]],
+			["json_exists", ["doc, path"]],
+			["json_type", ["doc", "doc, path"]],
+			["json_keys", ["doc", "doc, path"]],
+			["json_array_length", ["doc", "doc, path"]],
+			["json_contains", ["doc, needle"]],
+		] as const
+	)
+		.map(([name, forms]) => {
+			const capped = `CASE WHEN strlen(doc) > ${cap} THEN error(concat('${name}() argument 1 exceeds the maximum byte length of ${cap} (got ', strlen(doc), ' bytes), as Basin SQL refuses it')) ELSE doc END`;
+			const each = forms.map((params) => {
+				const rest = params.split(", ").slice(1);
+				return `(${params}) AS system.main.${name}(${[capped, ...rest].join(", ")})`;
+			});
+			return `CREATE OR REPLACE TEMP MACRO ${name}${each.join(", ")};`;
+		})
+		.join("\n");
+}
+
+/** Those macros at Basin SQL's own cap, as every engine here runs with. */
+export const JSON_CAP_MACROS = jsonCapMacros(JSON_CAP);
 
 export interface DuckDbOptions {
 	/** Parquet for each table, by the name the query uses (`LOCAL_CATALOG`). */

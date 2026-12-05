@@ -124,7 +124,7 @@ Cloudflare bills the compressed bytes a query reads: $2.50 a terabyte, with 10 G
 ## What to know
 
 - **Events are a few minutes behind**, as everywhere: they land on a five-minute roll.
-- **Big properties read as null in places.** The engine's JSON functions refuse a document over 2,000 bytes. The server rewrites your paths to stay under that, so a key you name as a literal reads as long as its own value fits in 2,000 bytes, and reads as null when it doesn't.
+- **Properties over 16 MiB read as null in places.** The engine's JSON functions refuse a document over 16 MiB (16,777,216 bytes), far more than an event's properties hold. The server rewrites your paths to stay under that, so past it a key you name as a literal reads as long as its own value fits in 16 MiB, and reads as null when it doesn't.
 - **An event stored twice is two rows.** Count `DISTINCT uuid` where that matters.
 - **Past the monthly budget, SQL counts what was kept.** The other screens weight each kept visitor to stand for those sampled out. Your own SQL doesn't, unless it sums `sample_interval` itself. See [Usage and limits](/docs/volume-limits).
 

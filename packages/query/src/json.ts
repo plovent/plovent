@@ -1,16 +1,22 @@
 /**
  * JSON text read past Basin SQL's cap on what a JSON function takes.
  *
- * Basin SQL refuses a JSON function whose JSON argument is over 2,000 bytes,
- * and fails the whole query with it: `invalid query: json_as_text() argument
- * 1 exceeds the maximum byte length of 2000 (got 3478 bytes)`. Measured
- * 2026-10-15 and 2026-10-16 for `json_as_text`, `json_get_str`,
- * `json_get_json`, `json_get`, `json_contains` and `json_length`: 2,000 bytes
- * answer, 2,001 do not, a literal as much as a column. It is undocumented.
- * Every `$exception` is over
- * it, and posthog-js's events often are. DataFusion and DuckDB have no such
- * cap, so the tests enforce it themselves (`scripts/datafusion_sql.py`,
- * `JSON_CAP_MACROS`).
+ * Basin SQL refuses a JSON function whose JSON argument is over its cap, and
+ * fails the whole query with it: `invalid query: json_as_text() argument 1
+ * exceeds the maximum byte length of 16777216 (got 64000047 bytes)`. The cap
+ * is 16 MiB since 2026-12-05, measured to the byte: 16,777,216 answer and
+ * 16,777,217 do not. From 2026-10-15, when it was found, until then it was
+ * 2,000 bytes, for `json_as_text`, `json_get_str`, `json_get_json`,
+ * `json_get`, `json_contains` and `json_length`, a literal as much as a
+ * column, and every `$exception` was over that, as posthog-js's events often
+ * were. It is undocumented, and has moved once: `scripts/check-r2-sql.ts`
+ * asks for it daily. DataFusion and DuckDB have no such cap, so the tests
+ * enforce it themselves (`scripts/datafusion_sql.py`, `JSON_CAP_MACROS`).
+ *
+ * At 16 MiB a stored document is within it, a person's properties being
+ * 512 KB at most, so every read is the first kind below. The rest is kept
+ * for a document that is not, and for a cap that moves again, and is tested
+ * at 2,000 bytes still (`dialectsAt`, `json-dialect.test.ts`).
  *
  * So no JSON function here is handed a document over the cap:
  *
@@ -35,8 +41,8 @@
  * The SQL each dialect writes with these is in `dialect.ts`.
  */
 
-/** The most bytes of JSON text a Basin SQL JSON function takes. */
-export const JSON_CAP = 2000;
+/** The most bytes of JSON text a Basin SQL JSON function takes: 16 MiB since 2026-12-05, 2,000 before. */
+export const JSON_CAP = 16_777_216;
 
 /**
  * How deep a member's value may nest, arrays and objects counted, and still

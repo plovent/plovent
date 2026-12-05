@@ -1,19 +1,26 @@
 /**
- * JSON read past Basin SQL's 2,000-byte cap on JSON functions (`json.ts`):
- * every read the dialects write, over documents that cross it, in DataFusion,
- * Basin SQL's engine, made to refuse what Basin SQL refuses
- * (`scripts/datafusion_sql.py`), and in DuckDB, made to refuse it too
- * (`JSON_CAP_MACROS`); each against what the document holds. Then the
- * questions that failed live on 2026-10-15 for it, over events shaped as
- * those were: error tracking's issues, an exception broken down, a flag's
- * exposures, a trend filtered and broken down by properties, and a funnel.
+ * JSON read past Basin SQL's cap on JSON functions (`json.ts`): every read the
+ * dialects write, over documents that cross it, in DataFusion, Basin SQL's
+ * engine, made to refuse what Basin SQL refuses (`scripts/datafusion_sql.py`),
+ * and in DuckDB, made to refuse it too (`JSON_CAP_MACROS`); each against what
+ * the document holds.
+ *
+ * The cap was 2,000 bytes until 2026-12-05 and is 16 MiB since, which no
+ * document here reaches, and a stored one hardly could. So these reads are tested at
+ * 2,000 still (`CAP`): the dialects made at it (`dialectsAt`), and both
+ * engines' refusals. One test reads the same documents at Basin SQL's own.
+ *
+ * Then the questions that failed live on 2026-10-15 for it, over events shaped
+ * as those were, at Basin SQL's own cap as a deployment asks them: error
+ * tracking's issues, an exception broken down, a flag's exposures, a trend
+ * filtered and broken down by properties, and a funnel.
  */
 
 import { storedJson } from "@plovent/schema";
 import { afterAll, describe, expect, it } from "vitest";
 import { exceptionProperties, pageviewProperties, pastTheCap } from "./big.fixture.ts";
 import { LOCAL_CATALOG } from "./catalog.ts";
-import { DIALECTS, type Dialect, literal } from "./dialect.ts";
+import { DIALECTS, type Dialect, dialectsAt, literal } from "./dialect.ts";
 import {
 	comparable,
 	datafusionWith,
@@ -25,12 +32,19 @@ import {
 import { experimentExposuresQuery } from "./experiments.ts";
 import { funnelQuery } from "./funnels.ts";
 import { errorIssuesQuery } from "./issues.ts";
-import { JSON_CAP, MEMBERS_PATTERN, memberPattern, stringLiteral, utf8Length } from "./json.ts";
+import { MEMBERS_PATTERN, memberPattern, stringLiteral, utf8Length } from "./json.ts";
 import { type Made, madeEngine, madeFusionTables } from "./made.fixture.ts";
 import { trendQuery } from "./trends.ts";
 import type { BuildOptions, QueryPlan } from "./types.ts";
 
 type Rows = Array<Record<string, unknown>>;
+
+/** The cap the reads past one are tested at: Basin SQL's own until 2026-12-05. */
+const CAP = 2_000;
+const CAPPED = dialectsAt(CAP);
+const fusionAt = (sql: string, tables: Record<string, FusionTable>) =>
+	datafusionWith(sql, tables, CAP);
+const duckAt = (sql: string) => duckRows(sql, CAP);
 
 /** Nested `depth` deep: an object in an object, `{"d":{"d":…}}`. */
 const deep = (depth: number): unknown => (depth === 0 ? "bottom" : { d: deep(depth - 1) });
@@ -80,7 +94,7 @@ function textOf(name: string, key: string): string | null {
 	const doc = DOCS[name] as Record<string, unknown>;
 	if (!Object.hasOwn(doc, key)) return null;
 	const value = doc[key];
-	if (bytes(doc) > JSON_CAP && bytes({ [key]: value }) > JSON_CAP) return null;
+	if (bytes(doc) > CAP && bytes({ [key]: value }) > CAP) return null;
 	if (value === null) return null;
 	return typeof value === "string" ? value : JSON.stringify(value);
 }
@@ -96,8 +110,8 @@ const DUCK_DOCS = `(SELECT * FROM (VALUES ${TABLE.rows
 
 /** `SELECT` over the documents in both engines: DuckDB's rows, then DataFusion's. */
 function both(select: (dialect: Dialect) => string): [Rows, Rows] {
-	const duck = duckRows(`SELECT ${select(DIALECTS.duckdb)} FROM ${DUCK_DOCS} docs ORDER BY id`);
-	const fusion = datafusionWith(`SELECT ${select(DIALECTS.r2sql)} FROM docs ORDER BY id`, {
+	const duck = duckAt(`SELECT ${select(CAPPED.duckdb)} FROM ${DUCK_DOCS} docs ORDER BY id`);
+	const fusion = fusionAt(`SELECT ${select(CAPPED.r2sql)} FROM docs ORDER BY id`, {
 		docs: TABLE,
 	});
 	return [duck, fusion];
@@ -109,7 +123,7 @@ const columns = (read: (dialect: Dialect, key: string) => string) => (dialect: D
 
 describe("the patterns", () => {
 	it("documents bigger than the cap, the cases here", () => {
-		const big = Object.keys(DOCS).filter((name) => bytes(DOCS[name]) > JSON_CAP);
+		const big = Object.keys(DOCS).filter((name) => bytes(DOCS[name]) > CAP);
 		expect(big).toHaveLength(6);
 		expect(bytes(DOCS["an exception, its lists in the middle"])).toBeGreaterThan(3_000);
 		expect(bytes(DOCS["a posthog-js page view"])).toBeGreaterThan(3_000);
@@ -164,6 +178,26 @@ describe.skipIf(!hasDuckDb() || !hasUv())("each read, in both engines, past the 
 		expect(fusion).toEqual(want);
 	});
 
+	it("text, at Basin SQL's own cap: every key's value, a member over 2,000 bytes among them", () => {
+		const whole = (id: string, key: string) => {
+			const doc = DOCS[id] as Record<string, unknown>;
+			const value = Object.hasOwn(doc, key) ? doc[key] : null;
+			if (value === null) return null;
+			return typeof value === "string" ? value : JSON.stringify(value);
+		};
+		const want = ids.map((id) =>
+			Object.fromEntries([["id", id], ...KEYS.map((key, i) => [`c${i}`, whole(id, key)])]),
+		);
+		const select = columns((dialect, key) => dialect.jsonText("properties", key));
+		expect(
+			duckRows(`SELECT ${select(DIALECTS.duckdb)} FROM ${DUCK_DOCS} docs ORDER BY id`),
+		).toEqual(want);
+		expect(
+			datafusionWith(`SELECT ${select(DIALECTS.r2sql)} FROM docs ORDER BY id`, { docs: TABLE }),
+		).toEqual(want);
+		expect(whole("a member over the cap on its own", "huge")).toHaveLength(2_500);
+	});
+
 	it("raw: every key's JSON, at any size, a JSON null as `null`", () => {
 		const want = ids.map((id) => {
 			const doc = DOCS[id] as Record<string, unknown>;
@@ -213,8 +247,8 @@ describe.skipIf(!hasDuckDb() || !hasUv())("each read, in both engines, past the 
 		const select = (dialect: Dialect) => `id, k, ${dialect.jsonText("part", "k")} AS v
 			FROM (SELECT id, part, unnest(${dialect.jsonPartKeys("part")}) AS k
 			FROM (SELECT id, unnest(${dialect.jsonParts("properties")}) AS part`;
-		const duck = duckRows(`SELECT ${select(DIALECTS.duckdb)} FROM ${DUCK_DOCS} docs) p) q`);
-		const fusion = datafusionWith(`SELECT ${select(DIALECTS.r2sql)} FROM docs) p) q`, {
+		const duck = duckAt(`SELECT ${select(CAPPED.duckdb)} FROM ${DUCK_DOCS} docs) p) q`);
+		const fusion = fusionAt(`SELECT ${select(CAPPED.r2sql)} FROM docs) p) q`, {
 			docs: TABLE,
 		});
 		const want = ids.flatMap((id) =>
@@ -226,13 +260,13 @@ describe.skipIf(!hasDuckDb() || !hasUv())("each read, in both engines, past the 
 
 	it("keys: every key where the keys alone fit; past that, none in Basin SQL", () => {
 		const select = (dialect: Dialect) => `id, unnest(${dialect.jsonKeys("properties")}) AS k FROM`;
-		const fusion = datafusionWith(`SELECT ${select(DIALECTS.r2sql)} docs`, { docs: TABLE });
-		const duck = duckRows(`SELECT ${select(DIALECTS.duckdb)} ${DUCK_DOCS} docs`);
+		const fusion = fusionAt(`SELECT ${select(CAPPED.r2sql)} docs`, { docs: TABLE });
+		const duck = duckAt(`SELECT ${select(CAPPED.duckdb)} ${DUCK_DOCS} docs`);
 		const all = ids.flatMap((id) =>
 			Object.keys(DOCS[id] as Record<string, unknown>).map((k) => ({ id, k })),
 		);
 		const fit = (id: string) =>
-			bytes(Object.fromEntries(Object.keys(DOCS[id] ?? {}).map((k) => [k, 0]))) <= JSON_CAP;
+			bytes(Object.fromEntries(Object.keys(DOCS[id] ?? {}).map((k) => [k, 0]))) <= CAP;
 		expect(comparable(duck)).toEqual(comparable(all));
 		expect(comparable(fusion)).toEqual(comparable(all.filter(({ id }) => fit(id))));
 		expect(fit("a posthog-js page view")).toBe(true);
@@ -258,9 +292,9 @@ describe.skipIf(!hasUv())("Basin SQL's own limits, as DataFusion has them", () =
 	};
 
 	it("a key behind a member nested deeper than ten reads as null, never as another's; stored first, exactly", () => {
-		const rows = datafusionWith(
-			`SELECT id, ${DIALECTS.r2sql.jsonText("properties", "'after'")} AS after,
-				cardinality(${DIALECTS.r2sql.jsonParts("properties")}) AS parts
+		const rows = fusionAt(
+			`SELECT id, ${CAPPED.r2sql.jsonText("properties", "'after'")} AS after,
+				cardinality(${CAPPED.r2sql.jsonParts("properties")}) AS parts
 			FROM docs ORDER BY id`,
 			deeper,
 		);
@@ -272,8 +306,8 @@ describe.skipIf(!hasUv())("Basin SQL's own limits, as DataFusion has them", () =
 
 	it("answers json_contains as there, past the cap: there, not there, or null where it cannot tell", () => {
 		const contains = (key: string) =>
-			DIALECTS.r2sql.jsonCall("json_contains", ["properties", literal(key)]);
-		const rows = datafusionWith(
+			CAPPED.r2sql.jsonCall("json_contains", ["properties", literal(key)]);
+		const rows = fusionAt(
 			`SELECT id, ${contains("after")} AS after, ${contains("huge")} AS huge, ${contains("absent")} AS absent
 			FROM docs ORDER BY id`,
 			{
@@ -298,33 +332,33 @@ describe.skipIf(!hasUv())("Basin SQL's own limits, as DataFusion has them", () =
 
 	it("refuses a JSON function's document over the cap, as Basin SQL does", () => {
 		expect(() =>
-			datafusionWith("SELECT json_as_text(properties, 'a') AS a FROM docs", { docs: TABLE }),
+			fusionAt("SELECT json_as_text(properties, 'a') AS a FROM docs", { docs: TABLE }),
 		).toThrow(/exceeds the maximum byte length of 2000/);
 	});
 
 	it("plans each read as a window's key and a sort's, where a bare comparison of a function is refused", () => {
 		const reads = [
-			DIALECTS.r2sql.jsonText("properties", "'$exception_fingerprint'"),
-			DIALECTS.r2sql.jsonRaw("properties", "'$exception_release'"),
-			DIALECTS.r2sql.jsonPath("properties", ["$exception_release", "version"]),
-			`${DIALECTS.r2sql.jsonNumber("properties", "'price'")}`,
+			CAPPED.r2sql.jsonText("properties", "'$exception_fingerprint'"),
+			CAPPED.r2sql.jsonRaw("properties", "'$exception_release'"),
+			CAPPED.r2sql.jsonPath("properties", ["$exception_release", "version"]),
+			`${CAPPED.r2sql.jsonNumber("properties", "'price'")}`,
 		];
 		for (const read of reads) {
-			const rows = datafusionWith(
+			const rows = fusionAt(
 				`SELECT max(rn) AS n FROM (
 					SELECT row_number() OVER (PARTITION BY ${read} ORDER BY ${read}, id) AS rn FROM docs
 				) x`,
 				{ docs: TABLE },
 			);
 			expect(rows).toHaveLength(1);
-			expect(
-				datafusionWith(`SELECT id FROM docs ORDER BY ${read}, id`, { docs: TABLE }),
-			).toHaveLength(TABLE.rows.length);
+			expect(fusionAt(`SELECT id FROM docs ORDER BY ${read}, id`, { docs: TABLE })).toHaveLength(
+				TABLE.rows.length,
+			);
 		}
 		// Why each compares a difference (`atMost` in `dialect.ts`): the same planner
 		// refuses a window keyed by a `CASE` on `octet_length(…) <= 2000`.
 		expect(() =>
-			datafusionWith(
+			fusionAt(
 				`SELECT max(rn) AS n FROM (
 					SELECT row_number() OVER (PARTITION BY CASE WHEN octet_length(properties) <= 2000 THEN properties ELSE 'x' END) AS rn FROM docs
 				) x`,
@@ -337,7 +371,7 @@ describe.skipIf(!hasUv())("Basin SQL's own limits, as DataFusion has them", () =
 describe.skipIf(!hasDuckDb())("DuckDB, made to refuse what Basin SQL refuses", () => {
 	it("refuses a JSON function's document over the cap", () => {
 		expect(() =>
-			duckRows(`SELECT json_extract_string(properties, '$.a') AS a FROM ${DUCK_DOCS} docs`),
+			duckAt(`SELECT json_extract_string(properties, '$.a') AS a FROM ${DUCK_DOCS} docs`),
 		).toThrow(/exceeds the maximum byte length of 2000/);
 	});
 });

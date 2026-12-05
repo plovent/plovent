@@ -10,28 +10,29 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { JSON_CAP_MACROS } from "./duckdb.ts";
+import { JSON_CAP_MACROS, jsonCapMacros } from "./duckdb.ts";
 
 /**
  * SQL run by the DuckDB CLI from a file, not stdin: a synchronous call fed
  * through stdin was once left waiting for its end under a full test run.
  * Its JSON functions refuse a document over Basin SQL's cap, as the engine's
- * do (`JSON_CAP_MACROS`).
+ * do (`JSON_CAP_MACROS`), or over `cap` where one is given: the tests of the
+ * reads past the cap run at a small one, as no document of theirs is 16 MiB.
  */
-export function duckJson(sql: string): string {
+export function duckJson(sql: string, cap?: number): string {
 	const dir = mkdtempSync(join(tmpdir(), "duck-"));
 	try {
 		const file = join(dir, "q.sql");
-		writeFileSync(file, `${JSON_CAP_MACROS}\n${sql}`);
+		writeFileSync(file, `${cap === undefined ? JSON_CAP_MACROS : jsonCapMacros(cap)}\n${sql}`);
 		return execFileSync("duckdb", ["-json", "-f", file], { encoding: "utf8" });
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
 }
 
-/** DuckDB's rows, as objects. */
-export function duckRows(sql: string): Array<Record<string, unknown>> {
-	const out = duckJson(`${sql};`).trim();
+/** DuckDB's rows, as objects; `cap` as `duckJson` takes it. */
+export function duckRows(sql: string, cap?: number): Array<Record<string, unknown>> {
+	const out = duckJson(`${sql};`, cap).trim();
 	return out === "" ? [] : (JSON.parse(out) as Array<Record<string, unknown>>);
 }
 
@@ -97,13 +98,19 @@ export function projectTable(table: FusionTable, project = "test"): FusionTable 
 	};
 }
 
-/** SQL as Basin SQL's engine runs it, over these tables; its error, DataFusion's words. */
+/**
+ * SQL as Basin SQL's engine runs it, over these tables; its error, DataFusion's
+ * words. Its JSON functions refuse a document over Basin SQL's cap, or over
+ * `cap` where one is given, as `duckJson`'s do.
+ */
 export function datafusionWith(
 	sql: string,
 	tables: Record<string, FusionTable>,
+	cap?: number,
 ): Array<Record<string, unknown>> {
 	try {
-		return JSON.parse(fusion(JSON.stringify({ sql, tables }))) as Array<Record<string, unknown>>;
+		const input = cap === undefined ? { sql, tables } : { sql, tables, json_cap: cap };
+		return JSON.parse(fusion(JSON.stringify(input))) as Array<Record<string, unknown>>;
 	} catch (error) {
 		const stderr = String((error as { stderr?: unknown }).stderr ?? "");
 		throw new Error(`DataFusion: ${stderr.trim().split("\n").slice(-3).join(" ")}`);

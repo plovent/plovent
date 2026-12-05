@@ -63,6 +63,20 @@ const refused = (sql: string, pattern: RegExp) => async (): Promise<Verdict> => 
 	return { ok: false, got: answer.ok ? "it ran" : answer.error };
 };
 
+/**
+ * One row holding a JSON text of exactly `bytes` bytes, `head`, a run of `x`
+ * and `tail`, as a derived table `one (d)`: made by the engine, so a document
+ * of 16 MiB is not sent, and a column's value, never a constant, so nothing is
+ * folded before it runs. `repeat` takes 2,000 at most a call, so it is nested.
+ */
+function built(head: string, bytes: number, tail: string): string {
+	const pad = bytes - Buffer.byteLength(head) - Buffer.byteLength(tail);
+	const blocks = Math.floor(pad / 4_000_000);
+	const rows = Math.floor((pad % 4_000_000) / 2_000);
+	const doc = `concat(${literal(head)}, repeat(repeat(repeat('x', ${blocks}), 2000), 2000), repeat(repeat('x', 2000), ${rows}), repeat('x', ${pad % 2_000}), ${literal(tail)})`;
+	return `(SELECT CASE WHEN id IS NOT NULL THEN ${doc} END AS d FROM ${NS}.persons LIMIT 1) one`;
+}
+
 const CHECKS: Check[] = [
 	{
 		name: "OFFSET is refused, or runs: lists page by a cursor either way",
@@ -179,22 +193,25 @@ const CHECKS: Check[] = [
 		},
 	},
 	{
-		name: "a JSON function takes a document of 2,000 bytes, and refuses one over or takes more",
+		name: "a JSON function takes a document of 16 MiB, and refuses one over or takes more",
 		reliedOn:
 			"every JSON read kept under the cap: packages/query/src/json.ts (JSON_CAP), packages/query/src/dialect.ts, packages/sql/src/compile.ts (jsonCall)",
 		async run() {
-			const doc = (bytes: number) => {
-				const head = '{"k":"v","pad":"';
-				return `${head}${"x".repeat(bytes - head.length - 2)}"}`;
-			};
 			const at = (bytes: number) =>
-				ask(`SELECT json_as_text(${literal(doc(bytes))}, 'k') AS v FROM ${NS}.persons LIMIT 1`);
+				ask(
+					`SELECT json_as_text(d, 'k') AS v, octet_length(d) AS n FROM ${built('{"k":"v","pad":"', bytes, '"}')}`,
+				);
 			const [within, over] = await Promise.all([at(JSON_CAP), at(JSON_CAP + 1)]);
 			if (!within.ok) return { ok: false, got: `${JSON_CAP} bytes refused: ${within.error}` };
+			const row = within.rows[0];
+			if (!row) return { skip: "persons is empty" };
+			if (row.v !== "v" || Number(row.n) !== JSON_CAP) {
+				return { ok: false, got: JSON.stringify(row) };
+			}
 			if (over.ok) {
-				// Refused past 2,000 bytes until 2026-12; found answering on 2026-12-05. How far it goes now:
+				// 2,000 until 2026-12, then 16 MiB in its own words (2026-12-05). How far it goes now:
 				let most = JSON_CAP + 1;
-				for (const bytes of [4_000, 16_000, 64_000, 250_000]) {
+				for (const bytes of [2 * JSON_CAP, 4 * JSON_CAP]) {
 					if (!(await at(bytes)).ok) break;
 					most = bytes;
 				}
@@ -203,24 +220,29 @@ const CHECKS: Check[] = [
 					note: `the cap is gone or higher: ${most} bytes answered, so JSON_CAP can rise`,
 				};
 			}
-			return /exceeds the maximum byte length of 2000/.test(over.error)
+			return over.error.includes(`exceeds the maximum byte length of ${JSON_CAP}`)
 				? { ok: true }
 				: { ok: false, got: over.error };
 		},
 	},
 	{
 		name: "a CASE runs a branch only on its own rows: a JSON function there sees no document over the cap",
-		reliedOn: "raw JSON past the cap: packages/query/src/dialect.ts (rawJson)",
+		reliedOn:
+			"every read's guard, and raw JSON past the cap: packages/query/src/dialect.ts (within, holding, rawJson)",
 		async run() {
-			const answer = await ask(
-				`SELECT count(*) AS n, sum(CASE WHEN octet_length(properties) - ${JSON_CAP} > 0 THEN 1 ELSE 0 END) AS big,
-				        count(CASE WHEN octet_length(properties) - ${JSON_CAP} <= 0 THEN json_as_text(properties, 'plan') ELSE 'big' END) AS read
-				 FROM ${NS}.events WHERE __ingest_ts >= now() - INTERVAL '1 day'`,
-			);
-			if (!answer.ok) return { ok: false, got: answer.error };
-			const row = answer.rows[0] ?? {};
-			if (Number(row.big ?? 0) === 0) return { skip: "no event today is over the cap" };
-			return { ok: true, note: `${String(row.big)} of ${String(row.n)} events today over it` };
+			// No stored document is over 16 MiB, so one is built: read where it fits, and not where it does not.
+			const read = (bytes: number) =>
+				ask(
+					`SELECT CASE WHEN octet_length(d) - ${JSON_CAP} <= 0 THEN json_as_text(d, 'k') ELSE 'big' END AS v
+					 FROM ${built('{"k":"v","pad":"', bytes, '"}')}`,
+				);
+			const [small, big] = await Promise.all([read(4_000), read(JSON_CAP + 1)]);
+			if (!small.ok) return { ok: false, got: small.error };
+			if (!big.ok) return { ok: false, got: big.error };
+			if (!small.rows[0] || !big.rows[0]) return { skip: "persons is empty" };
+			return small.rows[0].v === "v" && big.rows[0].v === "big"
+				? { ok: true }
+				: { ok: false, got: JSON.stringify([small.rows[0], big.rows[0]]) };
 		},
 	},
 	{
@@ -228,17 +250,15 @@ const CHECKS: Check[] = [
 		reliedOn:
 			"every literal key's read: packages/query/src/json.ts (memberPattern, SPLIT_PATTERN), packages/query/src/dialect.ts (holding, jsonParts, atMost)",
 		async run() {
-			// Past a member nested five deep and a long one, a quoted value; a number.
-			const doc = {
-				list: [{ stack: { frames: [{ at: { line: [1, 2] } }] } }],
-				pad: "x".repeat(2_100),
-				$x: 'a "quoted" value',
-				n: 7,
-			};
+			// Past a member nested five deep and one over the cap on its own, a quoted value; a number.
+			const before = { list: [{ stack: { frames: [{ at: { line: [1, 2] } }] } }] };
+			const after = { $x: 'a "quoted" value', n: 7 };
+			const head = `${JSON.stringify(before).slice(0, -1)},"pad":"`;
+			const tail = `",${JSON.stringify(after).slice(1)}`;
 			const r2 = DIALECTS.r2sql;
 			const read = r2.jsonText("d", "'$x'");
 			// A column's value, never a constant, so that nothing is folded before it runs.
-			const one = `(SELECT CASE WHEN id IS NOT NULL THEN ${literal(JSON.stringify(doc))} END AS d FROM ${NS}.persons LIMIT 1) one`;
+			const one = built(head, JSON_CAP + 100, tail);
 			const answer = await ask(
 				`SELECT ${read} AS x, ${r2.jsonText("d", "'n'")} AS n, ${r2.jsonText("d", "'pad'")} AS pad,
 				        cardinality(${r2.jsonParts("d")}) AS parts,
@@ -248,7 +268,7 @@ const CHECKS: Check[] = [
 			if (!answer.ok) return { ok: false, got: answer.error };
 			const row = answer.rows[0];
 			if (!row) return { skip: "persons is empty" };
-			if (row.x !== doc.$x || row.n !== "7" || row.pad !== null || Number(row.parts) !== 4) {
+			if (row.x !== after.$x || row.n !== "7" || row.pad !== null || Number(row.parts) !== 4) {
 				return { ok: false, got: JSON.stringify(row) };
 			}
 			// The planner's refusal the reads step around (`atMost`): once it plans this, they need not.

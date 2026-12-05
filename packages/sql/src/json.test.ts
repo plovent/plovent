@@ -61,7 +61,7 @@ describe("a JSON function written into SQL", () => {
 		expect(sql).toContain(r2.jsonCall("json_as_text", ["properties", "event"]));
 		expect(sql).toContain(r2.jsonCall("json_get_int", ["properties", "'list'", "0"]));
 		expect(r2.jsonCall("json_as_text", ["properties", "event"])).toBe(
-			"json_as_text(CASE WHEN octet_length(properties) - 2000 <= 0 THEN properties END, event)",
+			"json_as_text(CASE WHEN octet_length(properties) - 16777216 <= 0 THEN properties END, event)",
 		);
 	});
 

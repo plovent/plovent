@@ -15,6 +15,8 @@ is built on: its rows on stdout as a JSON list of objects.
 Or a JSON object, `{"sql": ..., "tables": {name: {"columns": {column:
 type}, "rows": [...]}}}`, whose tables the SQL reads: each column `string`,
 `int`, `double`, `bool` or `timestamp` (text, as `2023-03-08 09:00:00`).
+With `"json_cap"`, the JSON functions refuse a text over that many bytes
+instead of Basin SQL's own 16 MiB, for the tests of the reads past the cap.
 
 The tests hand it what they build for Basin SQL where Basin's engine and
 DuckDB's part, as Rust's regular expressions and RE2 do, so that the SQL
@@ -55,17 +57,22 @@ TYPES = {
 
 MISSING = object()
 
-# The most bytes of JSON text Basin SQL's JSON functions take, measured 2026-10-15.
-JSON_CAP = 2000
+# The most bytes of JSON text Basin SQL's JSON functions take: 16 MiB, in its
+# own words on 2026-12-05 (2,000 from 2026-10-15 until then). A test's input
+# may name a smaller one (`json_cap`).
+JSON_CAP = 16_777_216
+CAP = {"bytes": JSON_CAP}
 
 
 def capped(name: str, text: str | None) -> None:
     """Basin SQL's refusal of a JSON text over the cap, in its words."""
-    if text is not None and len(text.encode()) > JSON_CAP:
+    most = CAP["bytes"]
+    # A character is four bytes at most, so few texts need counting.
+    if text is not None and len(text) > most // 4 and len(text.encode()) > most:
         size = len(text.encode())
         raise ValueError(
             f"invalid query: {name}() argument 1 exceeds the maximum byte length"
-            f" of {JSON_CAP} (got {size} bytes)"
+            f" of {most} (got {size} bytes)"
         )
 
 
@@ -244,6 +251,8 @@ def main() -> None:
     register_json(context)
     if text.lstrip().startswith("{"):
         given = json.loads(text)
+        if "json_cap" in given:
+            CAP["bytes"] = int(given["json_cap"])
         for name, spec in given.get("tables", {}).items():
             data = table(spec)
             # An empty table is one empty batch: DataFusion takes no partition without one.
