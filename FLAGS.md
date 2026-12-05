@@ -1063,8 +1063,9 @@ toolbar override, set in a signed-in browser.
      - an `IN (SELECT …)` in a select list, where a funnel's steps and a
        retention's entities stand: there a cohort is joined instead, once;
      - a `NOT IN (SELECT …)` over a key that may be NULL, as an aggregate's
-       always may: "not in" is written `(x IN (…)) IS NOT TRUE`, the same
-       where no key is NULL.
+       always may, and since 2026-12-05 `(x IN (…)) IS NOT TRUE` with it,
+       which was how "not in" was written: it is `NOT EXISTS` over the keys
+       as a derived table now, the same answer.
    - Mutation-checked: 17 mutations, each caught.
    - **Live, 2026-09-30:** a cohort of who viewed a page in the last 30
      days, refused to a flag; the week's daily active people, 12,358, split

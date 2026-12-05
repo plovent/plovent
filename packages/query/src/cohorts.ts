@@ -22,7 +22,7 @@
  * (`cohortScans`) where it counts the rest.
  */
 
-import { arrivalWhere, projectWhere, someone, windowScanOf } from "./common.ts";
+import { among, arrivalWhere, projectWhere, someone, windowScanOf } from "./common.ts";
 import { type Dialect, literal, timestamp } from "./dialect.ts";
 import {
 	type FilterNode,
@@ -119,16 +119,6 @@ export interface CohortTables {
 
 const COUNT_OPS = { gt: ">", gte: ">=", lt: "<", lte: "<=", exact: "=" } as const;
 
-/**
- * Whether `x` is among a subquery's keys, or not. R2 SQL refuses `NOT IN
- * (SELECT …)` wherever a key may be NULL, which an aggregate's always may
- * ("not supported when the join column may contain NULLs", 2026-09-30), and
- * runs `(x IN (…)) IS NOT TRUE`, which is the same where no key is NULL.
- */
-function among(x: string, keys: string, outside: boolean): string {
-	return outside ? `(${x} IN (${keys})) IS NOT TRUE` : `${x} IN (${keys})`;
-}
-
 /** People as they are now, one row each, with their key and properties. */
 function personsNow(t: CohortTables): string {
 	const latest = (column: string) => `${t.dialect.first(column, "version DESC")} AS ${column}`;
@@ -219,7 +209,7 @@ function behaved(
 			const full = eventRows(b.event, b.window, b.filters, t, sql);
 			const recent = eventRows(b.event, b.recent, b.filters, t, sql);
 			return `SELECT DISTINCT r.key FROM ${full} r
-        WHERE ${among("r.key", `SELECT q.key FROM ${recent} q`, true)}`;
+        WHERE ${among("r.key", `SELECT q.key FROM ${recent} q`, "key", true)}`;
 		}
 		case "restarted": {
 			// One read of all history: done lately, done before `before` began, and not during it.
@@ -296,7 +286,7 @@ function conditionSql(
 	const inside =
 		"cohort" in node ? membersSql(node.cohort, t, sql) : behaved(node.behaviour, t, sql);
 	const outside = ("cohort" in node && node.not_in) !== node.negated;
-	return among("pn.key", inside, outside);
+	return among("pn.key", inside, "key", outside);
 }
 
 /**
@@ -357,7 +347,7 @@ export function cohortFilterSql(
 	if (!row.person || !row.tables) {
 		throw new Error("a cohort filter needs the person each row is, and the tables to read");
 	}
-	return among(row.person, membersSql(filter.plan, row.tables, sql), filter.not_in);
+	return among(row.person, membersSql(filter.plan, row.tables, sql), "key", filter.not_in);
 }
 
 /**

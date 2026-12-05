@@ -43,6 +43,7 @@
  */
 
 import {
+	among,
 	type Built,
 	built,
 	overridesScan,
@@ -371,10 +372,6 @@ function visitedSql(page: VisitedPage, urls: string, b: Built): string {
 	}
 }
 
-/** Whether `x` is among a subquery's, or not: R2 SQL runs `(x IN (…)) IS NOT TRUE` for `NOT IN`. */
-const among = (x: string, keys: string, outside = false) =>
-	outside ? `(${x} IN (${keys})) IS NOT TRUE` : `${x} IN (${keys})`;
-
 /**
  * A page of recordings: each session's sums, its times, its first page and
  * its source, as PostHog's list has them, with `arrived`, its latest block's
@@ -496,6 +493,7 @@ export function recordingsList(list: RecordingsList, given: BuildOptions): Query
         LEFT JOIN people_now p ON p.id = d.person_id
         WHERE ${where.length === 1 ? where[0] : `(${where.join(` ${joined} `)})`}
     `,
+			"distinct_id",
 		);
 	};
 
@@ -516,12 +514,12 @@ export function recordingsList(list: RecordingsList, given: BuildOptions): Query
 		}
 		const row: RowContext = { dialect, events: "", session: "s." };
 		const where = nodes.map((node) => filterSql(node, row)).join(" AND ");
-		const held = among("r.session_id", `SELECT s.sid FROM sessions s WHERE ${where}`);
+		const held = among("r.session_id", `SELECT s.sid FROM sessions s WHERE ${where}`, "sid");
 		const missing = nodes.every((node) => "operator" in node && PASS_MISSING.has(node.operator));
 		// Each reference reads the events again, as R2 SQL evaluates a CTE once a reference.
 		sessionReads += missing ? 2 : 1;
 		if (!missing) return held;
-		return `(${held} OR ${among("r.session_id", "SELECT s.sid FROM sessions s", true)})`;
+		return `(${held} OR ${among("r.session_id", "SELECT s.sid FROM sessions s", "sid", true)})`;
 	};
 
 	// Whose: the distinct ids' rows, or the person's sessions, or both, ORed.
@@ -578,8 +576,9 @@ export function recordingsList(list: RecordingsList, given: BuildOptions): Query
 	}
 	if (tests.length > 0) {
 		// Any of them, in one subquery; or all, a subquery each.
-		if (any) matches.push(among("r.session_id", holding(tests)));
-		else for (const test of tests) matches.push(among("r.session_id", holding([test])));
+		if (any) matches.push(among("r.session_id", holding(tests), "session_id"));
+		else
+			for (const test of tests) matches.push(among("r.session_id", holding([test]), "session_id"));
 	}
 	if (persons.length > 0) matches.push(personsHolding(persons, any ? "OR" : "AND"));
 	if (sessions.length > 0) matches.push(sessionsHolding(sessions));
@@ -621,13 +620,19 @@ export function recordingsList(list: RecordingsList, given: BuildOptions): Query
 		if (level === "person") testPersons.push(node);
 		else if (level === "session") testSessions.push(node);
 		else if (negative(node)) blocked.push(inverted(node));
-		else always.push(among("r.session_id", holding([{ event: null, filters: node }])));
+		else
+			always.push(among("r.session_id", holding([{ event: null, filters: node }]), "session_id"));
 	}
 	if (testPersons.length > 0) always.push(personsHolding(testPersons, "AND"));
 	if (testSessions.length > 0) always.push(sessionsHolding(testSessions));
 	if (blocked.length > 0) {
 		always.push(
-			among("r.session_id", holding(blocked.map((filters) => ({ event: null, filters }))), true),
+			among(
+				"r.session_id",
+				holding(blocked.map((filters) => ({ event: null, filters }))),
+				"session_id",
+				true,
+			),
 		);
 	}
 

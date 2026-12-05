@@ -394,6 +394,21 @@ export function inList(values: readonly string[]): string {
 	return values.map(literal).join(", ");
 }
 
+/**
+ * Whether `x` is among a subquery's keys, or outside them; `column` is the
+ * keys' one column. Basin SQL refuses `NOT IN (SELECT …)` wherever a key may
+ * be NULL, which an aggregate's always may ("not supported when the join
+ * column may contain NULLs", 2026-09-30), and `(x IN (…)) IS NOT TRUE`, which
+ * it ran then, by the same words now (found 2026-12-05). Outside is the
+ * `NOT EXISTS` its refusal asks for, with the same answer: a NULL `x` is
+ * outside, and a NULL key holds no one. The keys stand as a derived table, so
+ * their own aliases never meet the row's.
+ */
+export function among(x: string, keys: string, column: string, outside = false): string {
+	if (!outside) return `${x} IN (${keys})`;
+	return `NOT EXISTS (SELECT 1 FROM (${keys}) among_keys WHERE among_keys.${column} = ${x})`;
+}
+
 /** Columns in the order they were first named, once each. */
 export function unique(columns: Iterable<string>): string[] {
 	return [...new Set(columns)];

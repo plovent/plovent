@@ -282,19 +282,27 @@ const CHECKS: Check[] = [
 		},
 	},
 	{
-		name: "NOT IN a subquery is refused over a key that may be NULL, and (x IN (…)) IS NOT TRUE runs",
+		name: "NOT IN a subquery is refused over a key that may be NULL, and NOT EXISTS over the keys runs",
 		reliedOn:
-			"a cohort filter's `not_in`, and a cohort condition's: packages/query/src/cohorts.ts (`among`)",
+			"a cohort filter's `not_in`, a cohort condition's, and a recordings list's blocked sessions: packages/query/src/common.ts (`among`)",
 		async run() {
 			const latest = `(SELECT first_value(key ORDER BY version DESC) AS key FROM ${NS}.persons GROUP BY id)`;
-			const notIn = await ask(
-				`SELECT count(*) AS n FROM ${latest} p WHERE p.key NOT IN (SELECT q.key FROM ${latest} q)`,
-			);
+			const keys = `SELECT q.key FROM ${latest} q`;
+			const notIn = await ask(`SELECT count(*) AS n FROM ${latest} p WHERE p.key NOT IN (${keys})`);
+			// Ran until 2026-12: refused since by NOT IN's own words.
 			const isNotTrue = await ask(
-				`SELECT count(*) AS n FROM ${latest} p WHERE (p.key IN (SELECT q.key FROM ${latest} q)) IS NOT TRUE`,
+				`SELECT count(*) AS n FROM ${latest} p WHERE (p.key IN (${keys})) IS NOT TRUE`,
 			);
-			if (!isNotTrue.ok) return { ok: false, got: `IS NOT TRUE refused: ${isNotTrue.error}` };
+			// As `among` writes it, alone and beside an OR, where a recordings list has it.
+			const outside = `NOT EXISTS (SELECT 1 FROM (${keys}) among_keys WHERE among_keys.key = p.key)`;
+			const notExists = await ask(`SELECT count(*) AS n FROM ${latest} p WHERE ${outside}`);
+			if (!notExists.ok) return { ok: false, got: `NOT EXISTS refused: ${notExists.error}` };
+			const beside = await ask(
+				`SELECT count(*) AS n FROM ${latest} p WHERE (p.key IS NULL OR ${outside})`,
+			);
+			if (!beside.ok) return { ok: false, got: `NOT EXISTS beside an OR refused: ${beside.error}` };
 			if (notIn.ok) return { ok: true, note: "NOT IN runs now too: `among` could use it" };
+			if (isNotTrue.ok) return { ok: true, note: "(x IN (…)) IS NOT TRUE runs again" };
 			return { ok: true };
 		},
 	},

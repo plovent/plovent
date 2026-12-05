@@ -3622,8 +3622,9 @@ describe("a trend", () => {
 		expect(sql).toContain("e.timestamp >= TIMESTAMP '2026-08-25 00:00:00.000'");
 		expect(sql).toContain("c.n >= 2");
 		expect(sql).toContain("IN (SELECT pn.key");
-		expect(sql).toContain(") IS NOT TRUE");
+		expect(sql).toContain("NOT EXISTS (SELECT 1 FROM (SELECT pn.key");
 		expect(sql).not.toContain("NOT IN (");
+		expect(sql).not.toContain("IS NOT TRUE");
 		expect(sql).toContain("'8000000000004001'");
 
 		const refused = async (filters: unknown[], stores: Partial<ApiOptions> = { flags }) => {
