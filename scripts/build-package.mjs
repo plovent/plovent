@@ -145,10 +145,16 @@ if (bundles.length > 0) {
 				},
 			}),
 		);
-		execFileSync(process.execPath, [path.join(typescript, "bin", "tsc"), "-p", config], {
-			cwd: root,
-			stdio: "inherit",
-		});
+		// On one thread: tsc 7.0.2 reads a program's files on several, and a file imported both
+		// by a package taken in and by one that is not (found through `node_modules`, so its
+		// files are a library's, which tsc writes nothing for) is written or not by which reached
+		// it first. `@plovent/wire-posthog`'s, which `@plovent/ingest` imports too, were left out
+		// of one build in 25 or so, tsc exiting 0 (2026-12-05).
+		execFileSync(
+			process.execPath,
+			[path.join(typescript, "bin", "tsc"), "-p", config, "--singleThreaded"],
+			{ cwd: root, stdio: "inherit" },
+		);
 	} finally {
 		rmSync(config, { force: true });
 	}
@@ -166,7 +172,11 @@ if (bundles.length > 0) {
 				if (!path.relative(own, importer).startsWith("..")) return { id, external: true };
 				// tsc keeps a relative import's `.ts` in a declaration file.
 				const file = path.resolve(path.dirname(importer), id).replace(/\.ts$/u, ".d.ts");
-				return existsSync(file) ? file : null;
+				if (existsSync(file)) return file;
+				// Said here, as Rolldown would only say it could not resolve the import.
+				throw new Error(
+					`tsc wrote no declaration for ${path.relative(temp, file)}, which ${path.relative(temp, importer)} imports`,
+				);
 			}
 			if (!taken(id)) return { id, external: true };
 			const source = sources.get(id);
