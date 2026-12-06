@@ -40,7 +40,7 @@ catalog:
   "@openfeature/server-sdk": 1.23.0
   "@openfeature/web-sdk": 1.10.0
   "@opentelemetry/api": 1.9.1
-  "@orb3d/core": 0.3.0
+  "@orb3d/core": 0.5.0
   "@phosphor-icons/react": 2.1.10
   "@rrweb/record": 2.1.6
   "@rrweb/rrweb-plugin-console-record": 2.1.6
@@ -118,7 +118,7 @@ engineStrict: true
 # excepted until it is a week old; `scripts/check-versions.ts` refuses others.
 minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
-  - "@orb3d/core@0.3.0" # FIRST-PARTY: Amir's orb3d release, explicitly requested for the logo.
+  - "@orb3d/core@0.5.0" # FIRST-PARTY: Amir's orb3d release, explicitly requested for the logo.
   - "geoglyph@0.4.0" # FIRST-PARTY: Amir's geoglyph release, explicitly requested for the region marks.
   - "wrangler@4.158.0" # REQUESTED 2026-11-09: one-time, for Durable Object methods marked retryable(); drop once a week old.
   - "miniflare@5.20261104.0-beta" # REQUESTED 2026-11-09: wrangler 4.158.0's own, one-time.
