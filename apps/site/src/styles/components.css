@@ -77,115 +77,6 @@
 	}
 }
 
-/* The sky controls (components/sky-controls.tsx) */
-/* A pane of dials over the hero's sky, beside the headline where there is room for
-   both; where the page stacks, in the column under the actions, closed to its one
-   line until its button opens it (sky-body). Its glass is a GlassLayer, so the pane
-   only moves in and its children do the fading, as the tips' do. */
-@utility sky-panel {
-	position: absolute;
-	inset-block-start: 0;
-	inset-inline-end: 0;
-	isolation: isolate;
-	display: grid;
-	gap: 12px;
-	inline-size: 19rem;
-	padding: 14px 16px 16px;
-	border-radius: var(--radius-corner);
-	box-shadow: 0 18px 40px -18px var(--panel-shadow);
-	color: var(--ink);
-	--glass-frost-bg: var(--glass);
-	transition: translate 520ms var(--ease-out);
-	@starting-style {
-		translate: 0 10px;
-	}
-	& > * {
-		transition: opacity 320ms ease;
-		@starting-style {
-			opacity: 0;
-		}
-	}
-	@variant max-split {
-		position: relative;
-		inline-size: 100%;
-		max-inline-size: 26rem;
-	}
-	@media (prefers-reduced-motion: reduce) {
-		transition: none;
-	}
-}
-/* The pane's dials: always there beside the headline, behind the pane's button on a phone. */
-@utility sky-body {
-	display: grid;
-	gap: 12px;
-	@variant max-split {
-		display: none;
-		&[data-open] {
-			display: grid;
-			padding-block-start: 4px;
-			& > * {
-				transition: opacity 240ms ease;
-				@starting-style {
-					opacity: 0;
-				}
-			}
-		}
-	}
-}
-/* The sun's path with the hour's range input over it, unseen. The drawing runs the
-   input's whole width and the input's thumb is a hair wide, so the sun sits under
-   the pointer; it overhangs the ends by its own radius, into the padding. */
-@utility sky-path {
-	position: relative;
-	padding-inline: 10px;
-	& > svg {
-		display: block;
-		inline-size: 100%;
-		block-size: auto;
-		overflow: visible;
-	}
-	& [data-ring] {
-		opacity: 0;
-		transition: opacity 160ms ease;
-	}
-	&:has(input:focus-visible) [data-ring] {
-		opacity: 1;
-	}
-	& > input {
-		position: absolute;
-		inset-block: 0;
-		inset-inline-start: 10px;
-		inline-size: calc(100% - 20px);
-		block-size: 100%;
-		margin: 0;
-		appearance: none;
-		background: transparent;
-		opacity: 0;
-		cursor: ew-resize;
-		touch-action: pan-y;
-		&::-webkit-slider-runnable-track {
-			block-size: 100%;
-		}
-		&::-webkit-slider-thumb {
-			appearance: none;
-			inline-size: 1px;
-			block-size: 100%;
-		}
-		&::-moz-range-thumb {
-			inline-size: 1px;
-			block-size: 100%;
-			border: 0;
-		}
-	}
-}
-/* A dial's row: its name, its slider, what it is set to. */
-@utility sky-row {
-	display: grid;
-	grid-template-columns: 3.25rem minmax(0, 1fr) 4.5rem;
-	align-items: center;
-	column-gap: 10px;
-}
-
 /* The event tips and toasts */
 
 /* Events: a bead on the glass where you acted, a toast for the rest. The glass is
@@ -1228,15 +1119,6 @@
 	}
 	&:active::-moz-range-thumb {
 		scale: 1.15;
-	}
-	/* Smaller, for a row of dials in a pane (the sky controls), where a mouse works
-	   them: on a phone they keep the size a thumb needs. */
-	@variant split {
-		&[data-compact] {
-			--track: 3px;
-			--thumb: 14px;
-			block-size: 24px;
-		}
 	}
 	&:focus-visible {
 		outline: none;

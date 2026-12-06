@@ -2,12 +2,9 @@ import {
 	CONTENTS,
 	ensureOrbConfig,
 	normalizeWeather,
-	solarPosition,
 	weatherConfig,
 	type WeatherSnapshot,
 } from "@orb3d/core";
-
-import type { ObservedSky, SkyOverride, SunPath } from "./sky.ts";
 
 export type OrbCommand = { id: number } & (
 	| {
@@ -26,13 +23,11 @@ export type OrbCommand = { id: number } & (
 	| { type: "active"; active: boolean }
 	| { type: "motion"; reduced: boolean }
 	| { type: "dispose" }
-	/** The sky as a visitor set it, over the observation, for every scene; null for the observation again. */
-	| { type: "sky"; sky: SkyOverride | null }
 );
 export type WeatherTarget = "orb" | "hero";
 export type OrbReply = { id: number } & (
-	| { type: "ready"; sun: SunPath }
-	| { type: "weather"; label: string; observed: ObservedSky; sun: SunPath }
+	| { type: "ready" }
+	| { type: "weather"; label: string }
 	| { type: "error" }
 );
 
@@ -88,47 +83,6 @@ export function localSky(time: number, offset: number) {
 		latitude: 0,
 		longitude: Math.max(-180, Math.min(180, -offset / 4)),
 	});
-}
-
-/**
- * The sun over the visitor's own day at the observation's place: its height each
- * half hour from their midnight (this clock's, the page's and the worker's alike).
- */
-export function sunPath(
-	observation: Pick<WeatherSnapshot, "latitude" | "longitude">,
-	now: number,
-): SunPath {
-	const midnight = new Date(now).setHours(0, 0, 0, 0);
-	return {
-		midnight,
-		elevations: Array.from(
-			{ length: 49 },
-			(_, i) =>
-				solarPosition(midnight + i * 1_800_000, observation.latitude, observation.longitude)
-					.elevation,
-		),
-	};
-}
-
-/**
- * An observation under what a visitor set (the sky controls). A moment of their
- * choosing puts the sun and moon where they are then, so any the observation
- * carried for now are dropped.
- */
-export function overridden(
-	observation: WeatherSnapshot,
-	override: SkyOverride | null,
-	now: number,
-): WeatherSnapshot {
-	const result = { ...observation, time: now, ...override };
-	if (override?.time !== undefined) {
-		delete result.solarElevation;
-		delete result.solarAzimuth;
-		delete result.moonElevation;
-		delete result.moonAzimuth;
-		delete result.moonPhase;
-	}
-	return result;
 }
 
 export function orbConfig(observation: WeatherSnapshot, reduced: boolean) {

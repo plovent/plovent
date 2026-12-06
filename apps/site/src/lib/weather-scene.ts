@@ -1,44 +1,9 @@
 import type { OrbCommand, OrbReply, WeatherTarget } from "./orb-weather.ts";
-import type { ObservedSky, SkyOverride, SunPath } from "./sky.ts";
 
 // The logos and hero share one worker and one weather observation.
 let worker: Worker | undefined;
 let nextId = 0;
 const listeners = new Map<number, (message: OrbReply) => void>();
-
-/** The hero's live sky, for the controls over it: whether it is drawing, and what it observed. */
-export interface HeroSky {
-	ready: boolean;
-	/** The place and its temperature, once the weather is known. */
-	label?: string;
-	observed?: ObservedSky;
-	/** The sun over the visitor's day, where the scene takes them to be. */
-	sun?: SunPath;
-}
-const NO_SKY: HeroSky = { ready: false };
-let heroSky = NO_SKY;
-const watchers = new Set<() => void>();
-const publish = (next: HeroSky) => {
-	heroSky = next;
-	for (const notify of watchers) notify();
-};
-/** For useSyncExternalStore: the hero's sky, and the server's, which has none. */
-export const subscribeHeroSky = (notify: () => void) => {
-	watchers.add(notify);
-	return () => void watchers.delete(notify);
-};
-export const readHeroSky = () => heroSky;
-export const noHeroSky = () => NO_SKY;
-
-/**
- * Sets the sky for every scene on the page, the logo's too, over what was
- * observed; null gives the observation back. Nothing where no scene is drawing.
- */
-export function setSky(sky: SkyOverride | null) {
-	// Worker messages have no targetOrigin; this rule applies to Window messages.
-	// oxlint-disable-next-line unicorn/require-post-message-target-origin
-	worker?.postMessage({ id: 0, type: "sky", sky } satisfies OrbCommand);
-}
 
 /** Bound the hero's GPU work while keeping small logo canvases sharp. */
 export function weatherDimensions(
@@ -131,20 +96,11 @@ export function mountWeatherScene(
 	const poster = () => {
 		delete root.dataset.orbReady;
 		delete root.dataset.orbWeather;
-		if (target === "hero" && heroSky.ready) publish(NO_SKY);
 	};
 	const receive = (message: OrbReply) => {
 		if (message.type === "ready") {
 			root.dataset.orbReady = "true";
-			if (target === "hero") publish({ ...heroSky, ready: true, sun: message.sun });
 		} else if (message.type === "weather") {
-			if (target === "hero")
-				publish({
-					...heroSky,
-					label: message.label,
-					observed: message.observed,
-					sun: message.sun,
-				});
 			if (titled) root.title = `${message.label} · Weather by MET Norway`;
 			onWeather?.(message.label);
 			root.dataset.orbWeather = "live";

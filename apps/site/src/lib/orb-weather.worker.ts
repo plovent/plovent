@@ -7,13 +7,10 @@ import {
 	heroConfig,
 	localSky,
 	orbConfig,
-	overridden,
-	sunPath,
 	type OrbCommand,
 	type OrbReply,
 	type WeatherTarget,
 } from "./orb-weather.ts";
-import type { ObservedSky, SkyOverride } from "./sky.ts";
 
 // DedicatedWorker messages have no targetOrigin.
 // oxlint-disable-next-line unicorn/require-post-message-target-origin
@@ -24,11 +21,6 @@ let requestedAt = 0;
 let fetching = false;
 let frameId: number | undefined;
 let clockId: number | undefined;
-/** What a visitor set the sky to (the sky controls), over every scene's observation. */
-let override: SkyOverride | null = null;
-let skyId: number | undefined;
-/** A dragged dial sends more than the sky is rebuilt: once in this many ms. */
-const SKY_SETTLE = 40;
 const SKY_INTERVAL = 60_000;
 const WEATHER_INTERVAL = 15 * 60_000;
 const workerRAF = typeof requestAnimationFrame === "function";
@@ -77,11 +69,10 @@ class Scene {
 	}
 
 	build() {
-		const now = Date.now();
-		const observation = overridden(this.observation, override, now);
+		const observation = { ...this.observation, time: Date.now() };
 		const config = this.target === "hero" ? heroConfig : orbConfig;
 		const data = compileOrb(config(observation, this.reduced));
-		this.updatedAt = now;
+		this.updatedAt = observation.time;
 		// Clock updates change only uniforms, so OrbGL keeps the linked shader unless
 		// the weather needs another. Weather transitions preserve the simulation's clocks.
 		if (this.orb.use(data)) this.last = 0;
@@ -158,29 +149,6 @@ function refreshSky() {
 	schedule();
 }
 
-const seen = ({ cloudCover, rainRate, snowRate, windSpeed, thunder }: ObservedSky) => ({
-	cloudCover,
-	rainRate,
-	snowRate,
-	windSpeed,
-	thunder,
-});
-
-/** Every scene again, under the sky a visitor set: the ones on screen now, the rest as they return. */
-function applySky() {
-	skyId = undefined;
-	for (const [id, scene] of scenes) {
-		scene.updatedAt = 0;
-		if (!scene.active) continue;
-		try {
-			scene.build();
-		} catch {
-			fail(id);
-		}
-	}
-	schedule();
-}
-
 function requestWeather(time: number) {
 	if (fetching || time - requestedAt < WEATHER_INTERVAL) return;
 	requestedAt = time;
@@ -194,13 +162,7 @@ function requestWeather(time: number) {
 					// Hidden canvases catch up when they re-enter the viewport.
 					scene.updatedAt = 0;
 					if (scene.active) scene.build();
-					reply({
-						id,
-						type: "weather",
-						label: result.label,
-						observed: seen(result.observation),
-						sun: sunPath(result.observation, Date.now()),
-					});
+					reply({ id, type: "weather", label: result.label });
 				} catch {
 					fail(id);
 				}
@@ -222,19 +184,9 @@ self.addEventListener("message", (event: MessageEvent<OrbCommand>) => {
 			const scene = new Scene(message);
 			scenes.set(message.id, scene);
 			scene.build();
-			reply({ id: message.id, type: "ready", sun: sunPath(scene.observation, message.time) });
-			if (weather)
-				reply({
-					id: message.id,
-					type: "weather",
-					label: weather.label,
-					observed: seen(weather.observation),
-					sun: sunPath(weather.observation, message.time),
-				});
+			reply({ id: message.id, type: "ready" });
+			if (weather) reply({ id: message.id, type: "weather", label: weather.label });
 			requestWeather(message.time);
-		} else if (message.type === "sky") {
-			override = message.sky;
-			skyId ??= self.setTimeout(applySky, SKY_SETTLE);
 		} else {
 			const scene = scenes.get(message.id);
 			if (!scene) return;
