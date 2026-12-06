@@ -93,6 +93,12 @@ export function ContactNotice() {
 						Institute, for the forecast at that rounded point. MET Norway hears from our server, not
 						from you: it gets the point and nothing about you, your IP address included.
 					</li>
+					<li>
+						<strong>The northern and southern lights.</strong> Far enough from the equator for them
+						ever to show, our server also asks NOAA&apos;s Space Weather Prediction Center how
+						disturbed the Earth&apos;s magnetic field is. That is one figure for the whole planet:
+						NOAA gets nothing about you, your place included.
+					</li>
 				</ul>
 				<p>
 					We keep a point&apos;s forecast for up to an hour, to ask MET Norway less often, with
