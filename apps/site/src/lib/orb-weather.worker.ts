@@ -70,8 +70,12 @@ class Scene {
 
 	build() {
 		const observation = { ...this.observation, time: Date.now() };
-		const config = this.target === "hero" ? heroConfig : orbConfig;
-		const data = compileOrb(config(observation, this.reduced));
+		const { width, height } = this.canvas;
+		const data = compileOrb(
+			this.target === "hero"
+				? heroConfig(observation, this.reduced, width / Math.max(1, height))
+				: orbConfig(observation, this.reduced),
+		);
 		this.updatedAt = observation.time;
 		// Clock updates change only uniforms, so OrbGL keeps the linked shader unless
 		// the weather needs another. Weather transitions preserve the simulation's clocks.

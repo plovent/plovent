@@ -177,6 +177,52 @@ describe("the weather in the logo and hero", () => {
 		expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ credentials: "omit" });
 	});
 
+	describe("a rainbow", () => {
+		/** A shower under a low sun, the sun at `azimuth`. */
+		const shower = (azimuth: number, elevation = 16) => ({
+			...localSky(time, 240),
+			rainRate: 2,
+			cloudCover: 0.5,
+			solarElevation: elevation,
+			solarAzimuth: azimuth,
+		});
+		/** Where the bow's middle stands: orb3d draws it opposite its light. */
+		const middle = (config: { light: { x: number } }) => -config.light.x;
+
+		it.each([85, 180, 265, 350])(
+			"stands in the clear of the hero's sky and across the logo's glass, wherever the sun is: %s°",
+			(azimuth) => {
+				const hero = heroConfig(shower(azimuth), false, 1.2);
+				expect(hero.weather.rainbow.amount).toBeGreaterThan(0);
+				// 70% of the way across a canvas 1.2 wide of its height.
+				expect(middle(hero)).toBeCloseTo(0.48, 5);
+				expect(hero.weather.rainbow.radius).toBe(0.8);
+				const orb = orbConfig(shower(azimuth), false);
+				expect(middle(orb)).toBeCloseTo(0.12, 5);
+				expect(orb.weather.rainbow.radius).toBe(0.57);
+				// The sun is behind whoever faces a bow.
+				for (const config of [hero, orb])
+					expect(config.contents).toMatchObject({ sun: { radius: 0, glow: 0 } });
+			},
+		);
+
+		it("goes no further aside than the sun's direction reaches on a wide hero", () => {
+			const hero = heroConfig(shower(265, 30), false, 2.4);
+			expect(middle(hero)).toBeCloseTo(0.95 * 0.85 * Math.cos((30 * Math.PI) / 180), 5);
+		});
+
+		it("turns nothing where there is none: the scene faces south", () => {
+			const dry = { ...shower(265), rainRate: 0 };
+			const hero = heroConfig(dry, false);
+			expect(hero.weather.rainbow.amount).toBe(0);
+			expect(hero.light.x).toBeCloseTo(
+				0.85 * Math.sin((85 * Math.PI) / 180) * Math.cos((16 * Math.PI) / 180),
+				5,
+			);
+			expect((hero.contents as { sun: { radius: number } }).sun.radius).toBeGreaterThan(0);
+		});
+	});
+
 	it("keeps the local sky where the server has no weather to give", async () => {
 		const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
 		await expect(fetchLocalWeather(time, fetcher)).rejects.toThrow("Weather unavailable");

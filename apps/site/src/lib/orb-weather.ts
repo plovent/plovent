@@ -2,7 +2,10 @@ import {
 	CONTENTS,
 	ensureOrbConfig,
 	normalizeWeather,
+	solarPosition,
 	weatherConfig,
+	type OrbConfig,
+	type WeatherOptions,
 	type WeatherSnapshot,
 } from "@orb3d/core";
 
@@ -85,27 +88,85 @@ export function localSky(time: number, offset: number) {
 	});
 }
 
-export function orbConfig(observation: WeatherSnapshot, reduced: boolean) {
-	// The sphere fills the o exactly; exterior halo/shadow would shrink the letter.
-	const base = ensureOrbConfig({
-		size: 1,
-		background: "transparent",
-		speed: 1,
-		contents: CONTENTS.celestial.defaults(),
-	});
-	base.halo.amount = 0;
-	base.shadow.amount = 0;
-	// Legible: light precipitation still reads on an o this small; the rates stay as observed.
-	return weatherConfig(observation, { reducedMotion: reduced, legible: true }, base);
+/**
+ * The way a scene faces, in degrees from north, to show a rainbow: toward the bow, which stands
+ * opposite the sun, turned so its middle falls `aside` of the scene's own, in the orb's units (1
+ * is the glass's edge, and half a hero's height). orb3d draws the bow round the point opposite
+ * its light, and its light 0.85 of the way along the sun's direction.
+ */
+export function facingBow(observation: WeatherSnapshot, aside: number): number {
+	const sun = solarPosition(observation.time, observation.latitude, observation.longitude);
+	const elevation = observation.solarElevation ?? sun.elevation;
+	const azimuth = observation.solarAzimuth ?? sun.azimuth;
+	const reach = 0.85 * Math.cos((elevation * Math.PI) / 180);
+	const turn = Math.asin(Math.min(0.95, aside / Math.max(reach, 0.01)));
+	return azimuth + 180 - (turn * 180) / Math.PI;
 }
 
-/** Full-canvas sky and airborne effects, driven by the same snapshot as the logo. */
-export function heroConfig(observation: WeatherSnapshot, reduced: boolean) {
-	return weatherConfig(
+/**
+ * A scene of the observed sky. It faces south, as orb3d does, until a rainbow is out: left
+ * there, the bow falls wherever the sun's bearing puts it, which is off the logo's glass or
+ * under the hero's veil as often as not. So the scene turns to face the bow, its middle `aside`;
+ * and the sun, now behind whoever looks, is out of the picture, though its light still falls.
+ */
+function scene(
+	observation: WeatherSnapshot,
+	options: WeatherOptions,
+	base: () => Partial<OrbConfig>,
+	aside: number,
+) {
+	const south = weatherConfig(observation, options, base());
+	if (south.weather.rainbow.amount <= 0) return south;
+	const bearing = facingBow(observation, aside);
+	const facing = weatherConfig(observation, { ...options, bearing }, base());
+	if (facing.contents.type === "celestial") {
+		facing.contents.sun.radius = 0;
+		facing.contents.sun.glow = 0;
+	}
+	return facing;
+}
+
+export function orbConfig(observation: WeatherSnapshot, reduced: boolean) {
+	// Legible: light precipitation still reads on an o this small; the rates stay as observed.
+	return scene(
+		observation,
+		{ reducedMotion: reduced, legible: true },
+		() => {
+			// The sphere fills the o exactly; exterior halo/shadow would shrink the letter.
+			const base = ensureOrbConfig({
+				size: 1,
+				background: "transparent",
+				speed: 1,
+				contents: CONTENTS.celestial.defaults(),
+			});
+			base.halo.amount = 0;
+			base.shadow.amount = 0;
+			return base;
+		},
+		// A little right of the glass's middle, so the arc crosses it.
+		0.12,
+	);
+}
+
+/** How far across the hero a rainbow's middle stands: in the clear of its sky, right of the veil the headline is read on. */
+const BOW_ACROSS = 0.7;
+/** A bow's radius in the hero, over orb3d's 0.57: the product's frame covers the sky's lower half, and a bow that size hides behind it under a high sun. */
+const BOW_RADIUS = 0.8;
+
+/**
+ * Full-canvas sky and airborne effects, driven by the same snapshot as the logo. `aspect` is
+ * the canvas's width over its height, which places a rainbow.
+ */
+export function heroConfig(observation: WeatherSnapshot, reduced: boolean, aspect = 1.6) {
+	const config = scene(
 		observation,
 		{ target: "hero", reducedMotion: reduced, legible: true },
-		{ background: "transparent", speed: 1 },
+		() => ({ background: "transparent", speed: 1 }),
+		// The scene's units are half its height; its width is `aspect` of them either side.
+		(BOW_ACROSS * 2 - 1) * aspect,
 	);
+	if (config.weather.rainbow.amount > 0) config.weather.rainbow.radius = BOW_RADIUS;
+	return config;
 }
 
 /**
