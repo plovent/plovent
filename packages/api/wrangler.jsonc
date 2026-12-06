@@ -4,7 +4,7 @@
   "main": "test/worker.ts",
   // Capped at the newest date the bundled workerd supports, as in the
   // person package's test config.
-  "compatibility_date": "2026-10-23",
+  "compatibility_date": "2026-11-27",
   "durable_objects": {
     "bindings": [
       { "name": "TOKENS", "class_name": "TokenDO" },

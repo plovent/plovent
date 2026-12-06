@@ -317,8 +317,8 @@ const LINE_BREAKS = new Set([
 	"\u001D",
 	"\u001E",
 	"\u0085",
-	" ",
-	" ",
+	"\u2028",
+	"\u2029",
 ]);
 
 /** Python's `splitlines()[0][:200]`, or `(no detail)` for no line at all. */

@@ -14,8 +14,9 @@
  * A hold is derived from what decides it, never written down by hand, so it
  * lifts by itself when the fact changes:
  *
- * - a package another in the catalog peers on is held to that peer's range —
- *   vitest to what `@cloudflare/vitest-pool-workers` accepts;
+ * - a package another in the catalog peers on is held to that peer's range;
+ * - vitest to 4 while the Workers test plugin loses workerd on 5, which two
+ *   of workers-sdk's issues being open says (`VITEST_5_BLOCKERS`);
  * - `@types/node` to the Node the project runs;
  * - Node to its newest LTS release;
  * - PySpark to the newest minor Iceberg publishes a runtime for, and Iceberg
@@ -25,7 +26,7 @@
  * - the compatibility date to what the oldest workerd a test or build runs
  *   supports, so they run the runtime production runs;
  * - the test pool's miniflare to the catalog's wrangler's own, through
- *   pnpm-workspace.yaml's overrides: the pool's own pins are older;
+ *   pnpm-workspace.yaml's overrides: the pool pins one of its own;
  * - the conformance adapters' SDKs to the builds the corpus was recorded
  *   against: moving one is re-recording it (`conformance/README.md`);
  * - and everything to releases at least a week old — npm, PyPI, Maven, DuckDB
@@ -210,6 +211,28 @@ const stable = (name: string) =>
 		(v) => ripe(packuments.get(name)?.time[v]) || firstPartyVersions.has(`${name}@${v}`),
 	);
 
+// Vitest 5 under the Workers test plugin, which accepts it: a Worker with a
+// large module graph, as the API's is, loses its workerd between test files
+// (cloudflare/workers-sdk#16331 and #16349: the API's project, four runs of
+// four on vitest 5.1.2 and the plugin's 1.10.1, none of three on 4.1.12).
+// Held to 4 while either is open, which GitHub is asked, so that it lifts by
+// itself; and held where GitHub does not answer.
+const VITEST_5_BLOCKERS = [16331, 16349];
+const vitest5Blocked = (
+	await Promise.all(
+		VITEST_5_BLOCKERS.map(async (issue) => {
+			try {
+				const { state } = await json<{ state: string }>(
+					`https://api.github.com/repos/cloudflare/workers-sdk/issues/${issue}`,
+				);
+				return state === "open" ? issue : null;
+			} catch {
+				return issue;
+			}
+		}),
+	)
+).filter((issue) => issue !== null);
+
 let targets = new Map(
 	[...catalog].map(([name]) => [
 		name,
@@ -223,6 +246,13 @@ for (let round = 0; round < 6; round++) {
 	const add = (name: string, range: string, by: string) =>
 		ranges.set(name, [...(ranges.get(name) ?? []), { range, by }]);
 	add("@types/node", `${nodeMajor}.x`, `Node ${nodeMajor}, which the project runs`);
+	if (vitest5Blocked.length > 0 && catalog.has("@cloudflare/vitest-plugin")) {
+		add(
+			"vitest",
+			"<5",
+			`@cloudflare/vitest-plugin loses workerd on vitest 5 while cloudflare/workers-sdk#${vitest5Blocked.join(" and #")} stay open`,
+		);
+	}
 	for (const [name, version] of targets) {
 		for (const [peer, range] of Object.entries(
 			packuments.get(name)?.versions[version]?.peerDependencies ?? {},
@@ -342,14 +372,13 @@ for (const [name, current] of catalog) {
 }
 
 // The test pool's miniflare: the one the catalog's wrangler runs, through
-// pnpm-workspace.yaml's overrides, so the pool's own older pins never give the
-// tests an older runtime. Moved with wrangler; `scripts/check-versions.ts`
+// pnpm-workspace.yaml's overrides, so the pool's own pin never gives the
+// tests another runtime. Moved with wrangler; `scripts/check-versions.ts`
 // holds the two together.
 {
 	const overrides = /^overrides:\n((?:[ \t]+.*\n)+)/m.exec(workspace)?.[1] ?? "";
 	const current =
-		/^\s+"@cloudflare\/vitest-pool-workers>miniflare":\s*"?([^"\s]+)"?\s*$/m.exec(overrides)?.[1] ??
-		"";
+		/^\s+"@cloudflare\/vitest-plugin>miniflare":\s*"?([^"\s]+)"?\s*$/m.exec(overrides)?.[1] ?? "";
 	const wrangler = targets.get("wrangler") ?? catalog.get("wrangler") ?? "";
 	const target = packuments.get("wrangler")?.versions[wrangler]?.dependencies?.miniflare ?? current;
 	rows.push({
@@ -362,7 +391,7 @@ for (const [name, current] of catalog) {
 			write(
 				"pnpm-workspace.yaml",
 				read("pnpm-workspace.yaml").replace(
-					/^(\s+"@cloudflare\/vitest-pool-workers>miniflare":\s*)\S+$/m,
+					/^(\s+"@cloudflare\/vitest-plugin>miniflare":\s*)\S+$/m,
 					`$1${target}`,
 				),
 			);

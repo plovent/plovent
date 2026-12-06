@@ -26,7 +26,7 @@ catalog:
   "@cloudflare/kumo": 2.19.1
   "@cloudflare/puppeteer": 2.0.1
   "@cloudflare/vite-plugin": 1.70.2
-  "@cloudflare/vitest-pool-workers": 0.23.0
+  "@cloudflare/vitest-plugin": 1.10.1
   "@cloudflare/workers-types": 5.20261129.1
   "@fontsource-variable/inter": 5.3.0
   "@fontsource-variable/inter-tight": 5.3.0
@@ -129,17 +129,14 @@ packageExtensions:
     dependencies:
       typescript: 6.0.3
 
-# The test pool pins its own wrangler and miniflare, and so a workerd from
-# 2026-08-15 (0.22.0 and 0.23.0 alike), older than the one wrangler and the
-# Vite plugin run, and without the span API (`tracing.getActiveSpan()`, in
-# workerd since 2026-09-04) that @plovent/worker sets the visitor with. The
-# pool runs on the catalog's wrangler and that wrangler's own miniflare: one
+# The test pool (@cloudflare/vitest-plugin) pins a miniflare of its own, and
+# so a workerd, which is the catalog's wrangler's only when the two were
+# released together. The pool runs on that wrangler's own miniflare: one
 # runtime for every test and build, which `scripts/check-versions.ts` holds.
 # The Vite plugin's dev server likewise, whose own pins (1.70.2's wrangler
 # 4.168.0 and miniflare 5.20261123) trail the catalog's by a release.
 overrides:
-  "@cloudflare/vitest-pool-workers>wrangler": "catalog:"
-  "@cloudflare/vitest-pool-workers>miniflare": 5.20261127.1-beta
+  "@cloudflare/vitest-plugin>miniflare": 5.20261127.1-beta
   "@cloudflare/vite-plugin>wrangler": "catalog:"
   "@cloudflare/vite-plugin>miniflare": 5.20261127.1-beta
   # Astro's adapter (14.4.9) asks for a Vite plugin of its own choosing
@@ -155,10 +152,5 @@ allowBuilds:
 # The SQL parser's package exports only its Node and browser loader, which reads
 # the WebAssembly from disk. A Worker is handed the module compiled at upload
 # instead, so the patch exports the WebAssembly and its glue themselves.
-# The test pool (0.22.0 and 0.23.0 alike) imports miniflare's getNodeCompat,
-# which miniflare has not exported since 5.20261104: the patch works out its
-# two answers in place. Drop it with a pool that no longer imports it. The
-# Vite plugin carried the same patch until 1.70.2, which works it out itself.
 patchedDependencies:
-  "@cloudflare/vitest-pool-workers@0.23.0": patches/@cloudflare__vitest-pool-workers@0.23.0.patch
   "@guanmingchiu/sqlparser-ts@0.64.0": patches/@guanmingchiu__sqlparser-ts@0.64.0.patch

@@ -32,8 +32,8 @@
  *   tests' among them, one date, and none past what the oldest workerd a test
  *   or build runs supports (the test pool's, or the one the Astro adapter's
  *   Vite plugin pins) — past it, a runtime quietly runs its own, older date. And the
- *   test pool on the catalog's wrangler and that wrangler's own miniflare,
- *   through `pnpm-workspace.yaml`'s overrides, as its own pins are older.
+ *   test pool on the catalog's wrangler's own miniflare, through
+ *   `pnpm-workspace.yaml`'s overrides, as it pins one of its own.
  * - **The release-age guard**: `minimumReleaseAge` — a week — in both pnpm
  *   workspaces and each Spark script's uv `exclude-newer`; and no exception
  *   but one that names the advisory it fixes, a requested first-party release,
@@ -385,20 +385,15 @@ if (poolDate && dates.some((d) => d.date > poolDate)) {
 	);
 }
 
-// The test pool on the catalog's wrangler and that wrangler's own miniflare:
-// the pool pins older ones of its own, and a wrangler moved without the
-// override would give the tests an older runtime again, quietly.
+// The test pool on the catalog's wrangler's own miniflare: the pool pins one
+// of its own, and a wrangler moved without the override would give the tests
+// another runtime than builds and production run, quietly.
 {
 	const overrides = /^overrides:\n((?:[ \t]+.*\n)+)/m.exec(read("pnpm-workspace.yaml"))?.[1] ?? "";
 	const pinned = (key: string) =>
 		new RegExp(`^\\s+"${key.replace(/[/.]/g, "\\$&")}":\\s*"?([^"\\s]+)"?\\s*$`, "m").exec(
 			overrides,
 		)?.[1];
-	if (pinned("@cloudflare/vitest-pool-workers>wrangler") !== "catalog:") {
-		problem(
-			`pnpm-workspace.yaml's overrides do not give the test pool the catalog's wrangler: "@cloudflare/vitest-pool-workers>wrangler": "catalog:"`,
-		);
-	}
 	const wrangler = catalog.get("wrangler");
 	const installed =
 		wrangler && existsSync(store)
@@ -410,10 +405,10 @@ if (poolDate && dates.some((d) => d.date > poolDate)) {
 				dependencies?: Record<string, string>;
 			}
 		).dependencies?.miniflare;
-		const pool = pinned("@cloudflare/vitest-pool-workers>miniflare");
+		const pool = pinned("@cloudflare/vitest-plugin>miniflare");
 		if (wanted && pool !== wanted) {
 			problem(
-				`the test pool's miniflare is ${pool ?? "its own"}, and wrangler ${wrangler} runs ${wanted}: set "@cloudflare/vitest-pool-workers>miniflare" to ${wanted} in pnpm-workspace.yaml's overrides`,
+				`the test pool's miniflare is ${pool ?? "its own"}, and wrangler ${wrangler} runs ${wanted}: set "@cloudflare/vitest-plugin>miniflare" to ${wanted} in pnpm-workspace.yaml's overrides`,
 			);
 		}
 	}

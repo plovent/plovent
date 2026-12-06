@@ -8,7 +8,7 @@
   // Node compat is default-on for dates >= 2026-08-04, so no compatibility_flags.
   // Pinned to the newest date the bundled workerd supports; a later date fails
   // to boot locally even though the deployed edge would accept it.
-  "compatibility_date": "2026-10-23",
+  "compatibility_date": "2026-11-27",
   // Logs, and Workers Issues: every uncaught exception, failed invocation, 5xx
   // and logged error grouped into issues, the health check's errors among them
   // (API.md §4.8), which scripts/notifications.ts has emailed to the account.

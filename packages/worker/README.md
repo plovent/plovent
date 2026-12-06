@@ -907,7 +907,7 @@ variant over the visitor's own, the bar, its headers, the next page by the
 cookie and the way out, a browser refusing the cookie sent round once, the variant cache never used, a
 draft's variant and a control, a cold isolate, and every token that shows
 nothing.
-`test/handle.test.ts` runs in workerd (`@cloudflare/vitest-pool-workers`):
+`test/handle.test.ts` runs in workerd (`@cloudflare/vitest-plugin`):
 the bootstrap written into a streamed page's head, under a CSP nonce,
 within its timeout, a page view's title read as its page streams past, a
 Worker's own handler around a page, and the attributes on a real span.
