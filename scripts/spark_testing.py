@@ -149,11 +149,18 @@ def hide(spark, namespace: str, table: str, column: str, values: list[str]) -> i
     wanted = jvm.java.util.ArrayList()
     wanted.add(column)
     delete_schema = schema.select(wanted)
-    factory = jvm.org.apache.iceberg.data.GenericAppenderFactory(
-        schema, loaded.spec(), ids, delete_schema, None
+    parquet = jvm.org.apache.iceberg.FileFormat.PARQUET
+    # GenericAppenderFactory, which this used, left Iceberg in 1.12. The factory's
+    # `builderFor` is not public, so its builder is made directly.
+    builder = getattr(jvm.org.apache.iceberg.data, "GenericFileWriterFactory$Builder")
+    factory = (
+        builder(loaded)
+        .deleteFileFormat(parquet)
+        .equalityFieldIds(ids)
+        .equalityDeleteRowSchema(delete_schema)
+        .build()
     )
     row_delta = loaded.newRowDelta()
-    parquet = jvm.org.apache.iceberg.FileFormat.PARQUET
     for day in days:
         partition = jvm.org.apache.iceberg.PartitionData(loaded.spec().partitionType())
         partition.set(0, day)
@@ -163,7 +170,7 @@ def hide(spark, namespace: str, table: str, column: str, values: list[str]) -> i
         output = jvm.org.apache.iceberg.encryption.EncryptedFiles.plainAsEncryptedOutput(
             loaded.io().newOutputFile(path)
         )
-        writer = factory.newEqDeleteWriter(output, parquet, partition)
+        writer = factory.newEqualityDeleteWriter(output, loaded.spec(), partition)
         try:
             for value in values:
                 record = jvm.org.apache.iceberg.data.GenericRecord.create(delete_schema)

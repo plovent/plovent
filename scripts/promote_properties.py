@@ -148,8 +148,15 @@ def check(spark, source: str, target: str, moved: dict[str, str]) -> int:
 
     columns = spark.table(target).columns
     want = moved_rows(spark, source, moved).select(*columns)
-    last = spark.table(source).agg(F.max("__ingest_ts")).first()[0]
-    got = spark.table(target).where(F.col("__ingest_ts") <= F.lit(last)).select(*columns)
+    # The source's newest row, compared inside Spark: brought into Python it is a
+    # datetime with no zone, which `lit` reads in the machine's own, hours off UTC.
+    last = spark.table(source).agg(F.max("__ingest_ts").alias("__last"))
+    got = (
+        spark.table(target)
+        .crossJoin(last)
+        .where(F.col("__ingest_ts") <= F.col("__last"))
+        .select(*columns)
+    )
     missing = want.exceptAll(got).count()
     extra = got.exceptAll(want).count()
     rows = want.count()
