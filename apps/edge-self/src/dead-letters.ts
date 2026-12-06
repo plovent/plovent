@@ -207,8 +207,9 @@ export interface DeadStore {
 /** `bucket` as a `DeadStore`. */
 export function deadStoreOf(bucket: R2Bucket): DeadStore {
 	return {
-		put: async (key, body, meta) =>
-			void (await bucket.put(key, body, { customMetadata: { ...meta } })),
+		put: async (key, body, meta) => {
+			await bucket.put(key, body, { customMetadata: { ...meta } });
+		},
 		get: async (key) => (await bucket.get(key))?.text() ?? null,
 		delete: (key) => bucket.delete(key),
 		list: async (cursor) => {

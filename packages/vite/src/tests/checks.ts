@@ -38,7 +38,8 @@ const VITE_PRELUDE = "const __vite__mapDeps=";
 
 /**
  * Whether a built file is no chunk of code, only another's export passed on:
- * `import{o as e}from"./index-….js";export{e as FlagsRemote};`. A client that
+ * `import{o as e}from"./index-….js";export{e as FlagsRemote};`, or as Rolldown
+ * writes it since 1.3, `export{o as FlagsRemote}from"./index-….js";`. A client that
  * takes `flags` from `@plovent/browser/flags` carries what asks `/flags` in
  * its own file, and the import that would load that half on demand, as
  * `@plovent/browser/on-demand`'s `flags` does, still names a file: this one,
@@ -47,7 +48,9 @@ const VITE_PRELUDE = "const __vite__mapDeps=";
  */
 export const passesOn = (code: string): boolean =>
 	code.length < 256 &&
-	/import\{\w+ as \w+\}from"[^"]+";export\{\w+ as FlagsRemote\};?\s*$/u.test(code);
+	/(?:import\{\w+ as \w+\}from"[^"]+";export\{\w+ as FlagsRemote\}|export\{\w+ as FlagsRemote\}from"[^"]+");?\s*$/u.test(
+		code,
+	);
 
 /** The client's chunks, each with code of its own: not a file that only passes an export on (`passesOn`). */
 export async function clientChunks(dir: string, files: string[]): Promise<BuiltChunk[]> {

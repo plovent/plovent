@@ -8,5 +8,10 @@
     "image": "eclipse-temurin:21-jre-noble",
     "digest": "sha256:7edbe8532195c8222735caca437e56780e1fc7db08a4b4b4af77fe188cccc15f",
     "built": "2026-09-25T22:38:31.35685747Z"
+  },
+  {
+    "image": "eclipse-temurin:21-jre-noble",
+    "digest": "sha256:d8c4be3c3bfbb003cf84ce7ad32dd73533cee8f21bd8a0a1f9a38eaddcdfd443",
+    "built": "2026-12-02T05:10:03.219078849Z"
   }
 ]

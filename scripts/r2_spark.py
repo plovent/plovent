@@ -8,8 +8,8 @@ from __future__ import annotations
 import os
 
 ICEBERG = (
-    "org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.11.0,"
-    "org.apache.iceberg:iceberg-aws-bundle:1.11.0"
+    "org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.12.0,"
+    "org.apache.iceberg:iceberg-aws-bundle:1.12.0"
 )
 
 

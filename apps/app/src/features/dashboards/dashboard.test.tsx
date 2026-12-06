@@ -134,8 +134,17 @@ async function fromMenu(tile: string, item: string) {
 }
 
 /** A select's trigger, by its name. */
-const triggerOf = (label: string) =>
-	document.body.querySelector(`[role="combobox"][aria-label="${label}"]`) as HTMLElement;
+/** A select by the name a person hears: its own label, or the visible one it points at (Kumo 2.19 on). */
+const selectNamed = (label: string) =>
+	[...document.body.querySelectorAll<HTMLElement>('[role="combobox"]')].find(
+		(one) =>
+			one.getAttribute("aria-label") === label ||
+			(one.getAttribute("aria-labelledby") ?? "")
+				.split(/\s+/u)
+				.some((id) => id !== "" && document.getElementById(id)?.textContent?.trim() === label),
+	) ?? null;
+
+const triggerOf = (label: string) => selectNamed(label) as HTMLElement;
 
 /** A select opened, and one of its options chosen. */
 async function pick(label: string, option: string) {

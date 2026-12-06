@@ -955,7 +955,11 @@ export const EvaluationBackfillsWorkflow = placed(
 				await EVALUATIONS_QUEUE.sendBatch(messages.map((body) => ({ body })));
 			},
 			...(TABLES
-				? { spill: async (key: string, body: string) => void (await TABLES.put(key, body)) }
+				? {
+						spill: async (key: string, body: string) => {
+							await TABLES.put(key, body);
+						},
+					}
 				: {}),
 			createUnits: async (batch) => {
 				if (!EVALUATION_UNITS)
@@ -1024,7 +1028,11 @@ function internalEventsOf(env: Env) {
 			await DESTINATIONS_QUEUE.sendBatch(messages.map((body) => ({ body })));
 		},
 		...(TABLES
-			? { spill: async (key: string, body: string) => void (await TABLES.put(key, body)) }
+			? {
+					spill: async (key: string, body: string) => {
+						await TABLES.put(key, body);
+					},
+				}
 			: {}),
 		project: (project) => ({
 			name: projectsOf(env).byId(project)?.name ?? project,
@@ -3018,7 +3026,11 @@ function ingestDepsOf(
 							await DESTINATIONS_QUEUE.sendBatch(messages.map((body) => ({ body })));
 						},
 						...(TABLES
-							? { spill: async (key: string, body: string) => void (await TABLES.put(key, body)) }
+							? {
+									spill: async (key: string, body: string) => {
+										await TABLES.put(key, body);
+									},
+								}
 							: {}),
 						waitUntil: (promise) => ctx.waitUntil(promise),
 						project: (project) => ({
@@ -3039,7 +3051,11 @@ function ingestDepsOf(
 							await env.EVALUATIONS_QUEUE?.sendBatch(messages.map((body) => ({ body })));
 						},
 						...(TABLES
-							? { spill: async (key: string, body: string) => void (await TABLES.put(key, body)) }
+							? {
+									spill: async (key: string, body: string) => {
+										await TABLES.put(key, body);
+									},
+								}
 							: {}),
 						waitUntil: (promise) => ctx.waitUntil(promise),
 					}),

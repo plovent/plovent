@@ -146,7 +146,7 @@ describe("making one: TestEarlyAccessFeature", () => {
 	});
 
 	it("test_cant_link_a_flag_another_product_owns", async () => {
-		const { create, call } = project();
+		const { call } = project();
 		const survey = await call("POST", "/v0/surveys", {
 			name: "s",
 			type: "popover",
@@ -174,7 +174,6 @@ describe("making one: TestEarlyAccessFeature", () => {
 		});
 		expect(refused.status).toBe(400);
 		expect(refused.body.detail).toContain("already belongs to a survey");
-		void create;
 	});
 
 	it.each([

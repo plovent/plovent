@@ -102,7 +102,10 @@ describe("a router's routes, carried in the site's own links", () => {
 		const { posthog, bodies } = await setup("required");
 		await settle();
 		expect(bodies.at(-1)?.links).toEqual({});
-		expect(carriedOf(follow("/pricing?plan=pro"))).toEqual({ "40": "brand.brand_hero" });
+		// What follows links (links-follow.ts) is loaded on demand: the first answer waits for it.
+		await vi.waitFor(() =>
+			expect(carriedOf(follow("/pricing?plan=pro"))).toEqual({ "40": "brand.brand_hero" }),
+		);
 		expect(new URL(follow("/pricing?plan=pro")).searchParams.get("plan")).toBe("pro");
 		expect(carriedOf(follow("https://elsewhere.example/page"))).toBeNull();
 		// A link within the page is left as it is.

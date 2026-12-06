@@ -249,9 +249,19 @@ test("copies it as a draft, and opens the copy", async () => {
 	expect(app.router.state.location.pathname).toBe("/experiments/8");
 });
 
+/** A select by the name a person hears: its own label, or the visible one it points at (Kumo 2.19 on). */
+const selectNamed = (label: string) =>
+	[...document.body.querySelectorAll<HTMLElement>('[role="combobox"]')].find(
+		(one) =>
+			one.getAttribute("aria-label") === label ||
+			(one.getAttribute("aria-labelledby") ?? "")
+				.split(/\s+/u)
+				.some((id) => id !== "" && document.getElementById(id)?.textContent?.trim() === label),
+	) ?? null;
+
 /** Picks an option of the select a label names, as a person does: opened, then chosen. */
 async function choose(label: string, option: string) {
-	const trigger = document.body.querySelector(`[role="combobox"][aria-label="${label}"]`);
+	const trigger = selectNamed(label);
 	if (!trigger) throw new Error(`no select "${label}" in: ${document.body.textContent}`);
 	await click(trigger as HTMLElement);
 	const option_ = () =>

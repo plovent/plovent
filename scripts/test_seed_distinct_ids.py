@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pyspark==4.1.3"]
+# dependencies = ["pyspark==4.1.4"]
 #
 # [tool.uv]
 # exclude-newer = "7 days"
@@ -36,7 +36,7 @@ from spark_testing import check, session
 from spark_testing import create as create_table
 from spark_testing import insert as insert_rows
 
-NOW = dt.datetime(2026, 10, 3, 12, 0)  # noqa: DTZ001 - UTC without a zone, as the tables keep time
+NOW = dt.datetime(2026, 10, 3, 12, 0)
 
 
 def rows(spark) -> list[tuple]:

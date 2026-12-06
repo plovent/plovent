@@ -94,9 +94,10 @@ export function SlotEditor() {
 	});
 	const opened = page?.href ?? null;
 	useEffect(() => {
+		// oxlint-disable-next-line react/exhaustive-effect-dependencies -- the signals below ask for a session, not the mutation's own identity
 		if (opened) session.mutate();
 		// Made again when the page, the slot, the variant or a reload asks for it.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
+		// oxlint-disable-next-line react-hooks/exhaustive-deps, react/exhaustive-effect-dependencies
 	}, [opened, search.slot, search.variant, reloads]);
 
 	const siteOrigin = page?.origin ?? "";
@@ -110,7 +111,7 @@ export function SlotEditor() {
 		};
 		window.addEventListener("message", heard);
 		return () => window.removeEventListener("message", heard);
-		// eslint-disable-next-line react-hooks/exhaustive-deps
+		// oxlint-disable-next-line react-hooks/exhaustive-deps, react/exhaustive-effect-dependencies
 	}, [siteOrigin, search.slot]);
 	useEffect(() => {
 		if (ready && search.slot) highlight(frame.current?.contentWindow, siteOrigin, search.slot);

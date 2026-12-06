@@ -204,6 +204,7 @@ export function LineChart({
 						tickLabels: {
 							fontSize: 12,
 							fontWeight: ({ value }) => (bold.includes(value) ? 700 : 400),
+							// Kumo's `hideOverlap` (2.19 on): a label that would crowd its neighbour goes.
 							thin: { minGap: 12, keep: bold },
 						},
 					},

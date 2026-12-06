@@ -6,6 +6,9 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
 	test: {
 		name: "browser",
+		// Node 25 on has a global `localStorage` and `sessionStorage`, undefined without
+		// `--localstorage-file`, that hides jsdom's: the tests read the page's own.
+		execArgv: ["--no-experimental-webstorage"],
 		globals: true,
 		clearMocks: true,
 		environment: "node",

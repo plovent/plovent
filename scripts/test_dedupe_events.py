@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pyspark==4.1.3"]
+# dependencies = ["pyspark==4.1.4"]
 #
 # [tool.uv]
 # exclude-newer = "7 days"
@@ -37,7 +37,7 @@ from spark_testing import create as create_table
 from spark_testing import insert as insert_rows
 
 TABLE = "r2.ns.events"
-NOW = dt.datetime(2026, 9, 25, 12, 0)  # noqa: DTZ001 - UTC without a zone, as the tables keep time
+NOW = dt.datetime(2026, 9, 25, 12, 0)
 
 # (project, event_id, timestamp, __ingest_ts, ingested_at)
 ROWS = [

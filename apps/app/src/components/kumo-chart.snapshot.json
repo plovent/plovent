@@ -52,7 +52,8 @@
 				},
 				"splitNumber": 5,
 				"axisLabel": {
-					"color": "#6B7280"
+					"color": "#6B7280",
+					"hideOverlap": true
 				}
 			},
 			"yAxis": {
@@ -319,7 +320,8 @@
 				},
 				"splitNumber": 5,
 				"axisLabel": {
-					"color": "#9CA3AF"
+					"color": "#9CA3AF",
+					"hideOverlap": true
 				}
 			},
 			"yAxis": {

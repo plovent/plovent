@@ -1467,7 +1467,7 @@ describe("OAuth at the endpoint", () => {
 
 	/** The handler over the API, recording what each API request carried. */
 	function served(oauth: OAuthResource) {
-		const { api } = setup();
+		setup();
 		const seen: Array<{
 			authorization: string | null;
 			caller?: string;
@@ -1499,7 +1499,6 @@ describe("OAuth at the endpoint", () => {
 					);
 				},
 			});
-		void api;
 		return { mcp, seen };
 	}
 

@@ -1366,7 +1366,9 @@ describe("capture behind a queue: an invocation's subrequests", () => {
 					asked.claim++;
 					return claims.map(() => "new");
 				},
-				settle: async () => void asked.settle++,
+				settle: async () => {
+					asked.settle++;
+				},
 			}),
 		};
 		const dedupe = objectDeduplicator(namespace as never, {

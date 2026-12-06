@@ -5,7 +5,7 @@
 
 # This version and no other: ruff refuses to run as any other, and
 # `scripts/ruff.sh` has uv fetch it only once it is a week old.
-required-version = "==0.16.8"
+required-version = "==0.17.6"
 
 # The daily job's Python (containers/daily/Dockerfile), as `.python-version`
 # and each Spark script's `requires-python` are: scripts/check-versions.ts

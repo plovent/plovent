@@ -2085,8 +2085,9 @@ export class IssuesDO<Env = Cloudflare.Env>
 		const now = Date.now();
 		const drained = await drainOutbox(
 			new SqlOutboxTables(this.sql()),
-			async (event) =>
-				void (await queue.send({ kind: ISSUE_NOTICE_MESSAGE, project: place.project, event })),
+			async (event) => {
+				await queue.send({ kind: ISSUE_NOTICE_MESSAGE, project: place.project, event });
+			},
 			now,
 		);
 		if (drained.left) await this.wake(Math.max(drained.left.next_at, now + 1_000));

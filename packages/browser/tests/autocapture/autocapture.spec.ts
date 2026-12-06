@@ -151,6 +151,7 @@ describe("Autocapture system", () => {
 
 			expect(extension.instance).toBe(posthog);
 
+			// oxlint-disable-next-line typescript/no-meaningless-void-operator -- the getter is read for what reading it does
 			void extension.isEnabled;
 
 			expect(extension["_config"]).toBe(config);

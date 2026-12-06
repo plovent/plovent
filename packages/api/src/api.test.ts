@@ -1027,7 +1027,7 @@ describe("tokens", () => {
 
 	it("stop working when they expire, and cannot be issued already expired", async () => {
 		let now = NOW;
-		const { call, issue } = setup({ options: { now: () => now } });
+		const { call } = setup({ options: { now: () => now } });
 		const early = await call("POST", "/v0/tokens", {
 			token: ADMIN,
 			body: { label: "old", scopes: ["query:read"], expires_at: "2026-09-01" },
@@ -1041,7 +1041,6 @@ describe("tokens", () => {
 		expect((await call("GET", "/v0", { token })).status).toBe(200);
 		now = Date.parse("2026-09-24T13:00:00Z");
 		expect((await call("GET", "/v0", { token })).status).toBe(401);
-		void issue;
 	});
 
 	it("last 90 days unless they say, never with `expires_at: null`, and no longer than their issuer", async () => {

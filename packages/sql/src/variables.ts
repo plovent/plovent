@@ -157,8 +157,9 @@ export function placeholdersIn(text: string): Placeholder[] {
 			found.set(from, { name, ...one.start, list: false, from, to: at.offset(one.end) });
 			return;
 		}
-		if (isObj(node.InList) && Array.isArray(node.InList.list) && node.InList.list.length === 1) {
-			const only = placeholderOf(node.InList.list[0] as Json);
+		const among = isObj(node.In) && isObj(node.In.target) ? node.In.target.List : null;
+		if (Array.isArray(among) && among.length === 1) {
+			const only = placeholderOf(among[0] as Json);
 			if (only) lists.add(at.offset(only.start));
 		}
 		for (const value of Object.values(node)) walk(value);

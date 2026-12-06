@@ -199,6 +199,8 @@ export async function compressBlock(lines: string): Promise<Uint8Array> {
 
 /** A stored block's lines. */
 export async function decompressBlock(bytes: Uint8Array): Promise<string> {
-	const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+	const stream = new Blob([bytes as Uint8Array<ArrayBuffer>])
+		.stream()
+		.pipeThrough(new DecompressionStream("gzip"));
 	return new Response(stream).text();
 }

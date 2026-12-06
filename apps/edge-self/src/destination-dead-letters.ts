@@ -118,8 +118,9 @@ export function destinationDeadKey(project: string, id: string, deadAt: number):
 /** `bucket` as a `DestinationDeadStore`. */
 export function destinationDeadStoreOf(bucket: R2Bucket): DestinationDeadStore {
 	return {
-		put: async (key, body, meta) =>
-			void (await bucket.put(key, body, { customMetadata: { ...meta } })),
+		put: async (key, body, meta) => {
+			await bucket.put(key, body, { customMetadata: { ...meta } });
+		},
 		get: async (key) => (await bucket.get(key))?.text() ?? null,
 		delete: (key) => bucket.delete(key),
 		list: async (cursor, project) => {

@@ -12,97 +12,97 @@ packages:
 # Every dependency's one version, exact: each package.json says `catalog:`,
 # and `scripts/check-versions.ts` refuses anything else.
 catalog:
-  "@astrojs/cloudflare": 14.3.3
-  "@base-ui/react": 1.8.0
-  "@better-auth/cimd": 1.7.18
-  "@better-auth/core": 1.7.18
-  "@better-auth/mcp": 1.7.18
-  "@better-auth/oauth-provider": 1.7.18
-  "@better-auth/passkey": 1.7.18
+  "@astrojs/cloudflare": 14.4.9
+  "@base-ui/react": 1.9.0
+  "@better-auth/cimd": 1.7.29
+  "@better-auth/core": 1.7.29
+  "@better-auth/mcp": 1.7.29
+  "@better-auth/oauth-provider": 1.7.29
+  "@better-auth/passkey": 1.7.29
   "@better-auth/utils": 0.5.1
   "@better-fetch/fetch": 1.3.3
-  "@cfworker/json-schema": 4.1.1
-  "@cloudflare/flagship": 0.5.0
-  "@cloudflare/kumo": 2.15.0
-  "@cloudflare/puppeteer": 2.0.0
-  "@cloudflare/vite-plugin": 1.66.0
-  "@cloudflare/vitest-pool-workers": 0.22.0
-  "@cloudflare/workers-types": 5.20261104.1
+  "@cfworker/json-schema": 4.1.7
+  "@cloudflare/flagship": 0.7.0
+  "@cloudflare/kumo": 2.19.1
+  "@cloudflare/puppeteer": 2.0.1
+  "@cloudflare/vite-plugin": 1.70.2
+  "@cloudflare/vitest-pool-workers": 0.23.0
+  "@cloudflare/workers-types": 5.20261129.1
   "@fontsource-variable/inter": 5.3.0
   "@fontsource-variable/inter-tight": 5.3.0
   "@fontsource-variable/jetbrains-mono": 5.3.0
-  "@fumadocs/base-ui": 16.15.14
-  "@guanmingchiu/sqlparser-ts": 0.62.0
-  "@modelcontextprotocol/client": 2.1.0
+  "@fumadocs/base-ui": 16.19.7
+  "@guanmingchiu/sqlparser-ts": 0.64.0
+  "@modelcontextprotocol/client": 2.4.0
   # Types only, for the Netlify recipe in examples/proxies: what its edge functions are given.
-  "@netlify/edge-functions": 4.0.3
+  "@netlify/edge-functions": 4.0.4
   "@openfeature/core": 1.12.0
   "@openfeature/server-sdk": 1.23.0
   "@openfeature/web-sdk": 1.10.0
-  "@opentelemetry/api": 1.9.1
+  "@opentelemetry/api": 1.10.0
   "@orb3d/core": 0.5.0
   "@phosphor-icons/react": 2.1.10
-  "@rrweb/record": 2.1.6
-  "@rrweb/rrweb-plugin-console-record": 2.1.6
-  "@shadcn/lint": 0.2.0
-  "@tailwindcss/vite": 4.3.3
-  "@tanstack/charts": 1.1.0
+  "@rrweb/record": 2.2.2
+  "@rrweb/rrweb-plugin-console-record": 2.2.2
+  "@shadcn/lint": 0.2.5
+  "@tailwindcss/vite": 4.3.5
+  "@tanstack/charts": 1.5.0
   "@tanstack/intent": 0.5.6
-  "@tanstack/react-query": 5.104.5
+  "@tanstack/react-query": 5.108.4
   "@tanstack/react-router": 1.170.46
-  "@tanstack/react-start": 1.169.4
-  "@tanstack/router-plugin": 1.168.48
-  "@types/luxon": 3.7.5
+  "@tanstack/react-start": 1.170.0
+  "@tanstack/router-plugin": 1.170.0
+  "@types/luxon": 3.7.6
   "@types/mdx": 2.0.14
-  "@types/node": 24.13.6
-  "@types/react": 19.3.0
+  "@types/node": 26.6.11
+  "@types/react": 19.3.3
   "@types/react-dom": 19.3.0
   "@types/semver": 7.8.0
   "@valibot/to-json-schema": 1.8.0
-  "@vitejs/plugin-react": 6.1.1
-  "acorn": 8.18.0
-  "astro": 7.3.5
-  "axe-core": 4.14.0
-  "better-auth": 1.7.18
-  "better-call": 1.4.5
-  "dependency-cruiser": 18.4.0
+  "@vitejs/plugin-react": 6.3.0
+  "acorn": 8.19.0
+  "astro": 7.4.13
+  "axe-core": 4.14.1
+  "better-auth": 1.7.29
+  "better-call": 1.4.6
+  "dependency-cruiser": 18.9.0
   "esbuild": 0.28.2
   "fflate": 0.8.3
-  "flags": 4.4.0
-  "fumadocs-core": 16.15.14
-  "fumadocs-mdx": 15.4.4
+  "flags": 4.5.3
+  "fumadocs-core": 16.19.7
+  "fumadocs-mdx": 15.6.4
   "fzstd": 0.1.1
   "geoglyph": 0.4.0
-  "jose": 6.2.12
-  "jsdom": 30.1.1
-  "kysely": 0.29.6
-  "lucide": 1.52.0
+  "jose": 6.2.18
+  "jsdom": 31.0.1
+  "kysely": 0.29.9
+  "lucide": 1.84.0
   "luxon": 3.7.2
-  "morphicons": 1.7.1
-  "nanostores": 1.5.3
-  "oxc-transform-react": 0.145.0
-  "oxfmt": 0.70.0
-  "oxlint": 1.85.0
-  "oxlint-tsgolint": 7.0.2003
-  "parse5": 8.0.1
-  "playwright": 1.63.0
-  "re2js": 2.9.1
-  "react": 19.3.0
-  "react-dom": 19.3.0
+  "morphicons": 2.0.2
+  "nanostores": 1.5.5
+  "oxc-transform-react": 0.156.0
+  "oxfmt": 0.80.0
+  "oxlint": 1.95.0
+  "oxlint-tsgolint": 7.0.2009
+  "parse5": 8.1.1
+  "playwright": 1.65.1
+  "re2js": 2.10.0
+  "react": 19.3.1
+  "react-dom": 19.3.1
   # The site-facing packages' declarations bundled as their modules are (scripts/build-package.mjs):
   # Vite's own Rolldown, and its declaration plugin over the .d.ts files tsc writes.
-  "rolldown": 1.2.9
-  "rolldown-plugin-dts": 0.30.0
+  "rolldown": 1.3.4
+  "rolldown-plugin-dts": 0.30.2
   # The recording player's Replayer (apps/auth): the recorder's own release, as `@rrweb/record`'s.
-  "rrweb": 2.1.6
-  "semver": 7.8.5
-  "tailwindcss": 4.3.3
-  "tldts": 7.4.13
+  "rrweb": 2.2.2
+  "semver": 7.8.6
+  "tailwindcss": 4.3.5
+  "tldts": 7.6.3
   "typescript": 7.0.2
   "valibot": 1.5.0
-  "vite": 8.3.1
-  "vitest": 4.1.11
-  "wrangler": 4.158.0
+  "vite": 8.4.0
+  "vitest": 4.1.12
+  "wrangler": 4.169.1
   "yaml": 2.9.1
   "zod": 4.6.7
 
@@ -119,16 +119,6 @@ engineStrict: true
 minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
   - "@orb3d/core@0.5.0" # FIRST-PARTY: Amir's orb3d release, explicitly requested for the logo.
-  - "geoglyph@0.4.0" # FIRST-PARTY: Amir's geoglyph release, explicitly requested for the region marks.
-  - "wrangler@4.158.0" # REQUESTED 2026-11-09: one-time, for Durable Object methods marked retryable(); drop once a week old.
-  - "miniflare@5.20261104.0-beta" # REQUESTED 2026-11-09: wrangler 4.158.0's own, one-time.
-  - "workerd@1.20261104.1" # REQUESTED 2026-11-09: wrangler 4.158.0's own, one-time.
-  - "@cloudflare/workers-types@5.20261104.1" # REQUESTED 2026-11-09: workerd 1.20261104.1's types, one-time, for retryable()'s module.
-  - "@cloudflare/workerd-darwin-64@1.20261104.1" # REQUESTED 2026-11-09: workerd 1.20261104.1's binary, one-time.
-  - "@cloudflare/workerd-darwin-arm64@1.20261104.1" # REQUESTED 2026-11-09: workerd 1.20261104.1's binary, one-time.
-  - "@cloudflare/workerd-linux-64@1.20261104.1" # REQUESTED 2026-11-09: workerd 1.20261104.1's binary, one-time.
-  - "@cloudflare/workerd-linux-arm64@1.20261104.1" # REQUESTED 2026-11-09: workerd 1.20261104.1's binary, one-time.
-  - "@cloudflare/workerd-windows-64@1.20261104.1" # REQUESTED 2026-11-09: workerd 1.20261104.1's binary, one-time.
 
 # dependency-cruiser reads TypeScript through the compiler API, which TypeScript
 # 7 no longer has: with only 7 installed it skips every .ts file and reports no
@@ -145,16 +135,16 @@ packageExtensions:
 # workerd since 2026-09-04) that @plovent/worker sets the visitor with. The
 # pool runs on the catalog's wrangler and that wrangler's own miniflare: one
 # runtime for every test and build, which `scripts/check-versions.ts` holds.
-# The Vite plugin's dev server likewise: its own (1.66.0's 5.20261023) predates
-# `cloudflare:durable-objects`, which the site's installer objects import.
+# The Vite plugin's dev server likewise, whose own pins (1.70.2's wrangler
+# 4.168.0 and miniflare 5.20261123) trail the catalog's by a release.
 overrides:
   "@cloudflare/vitest-pool-workers>wrangler": "catalog:"
-  "@cloudflare/vitest-pool-workers>miniflare": 5.20261104.0-beta
+  "@cloudflare/vitest-pool-workers>miniflare": 5.20261127.1-beta
   "@cloudflare/vite-plugin>wrangler": "catalog:"
-  "@cloudflare/vite-plugin>miniflare": 5.20261104.0-beta
-  # Astro's adapter (14.3.3) asks for its own Vite plugin, 1.62.5, which the
-  # patch below does not cover: on that miniflare its import of getNodeCompat
-  # failed every Astro build. It takes the catalog's, patched, instead.
+  "@cloudflare/vite-plugin>miniflare": 5.20261127.1-beta
+  # Astro's adapter (14.4.9) asks for a Vite plugin of its own choosing
+  # (^1.69.1). It takes the catalog's, so an Astro build runs the plugin and
+  # the runtime every other build does.
   "@astrojs/cloudflare>@cloudflare/vite-plugin": "catalog:"
 
 # pnpm 11 blocks dependency build scripts by default. Wrangler's bundler needs these.
@@ -166,10 +156,9 @@ allowBuilds:
 # the WebAssembly from disk. A Worker is handed the module compiled at upload
 # instead, so the patch exports the WebAssembly and its glue themselves.
 # The test pool (0.22.0 and 0.23.0 alike) imports miniflare's getNodeCompat,
-# which miniflare 5.20261104 (wrangler 4.158.0's) no longer exports: the patch
-# works out its two answers in place. Drop it with a pool that no longer imports it.
-# The Vite plugin (1.66.0, and 1.68.0 still) imports it too, for the same answer.
+# which miniflare has not exported since 5.20261104: the patch works out its
+# two answers in place. Drop it with a pool that no longer imports it. The
+# Vite plugin carried the same patch until 1.70.2, which works it out itself.
 patchedDependencies:
-  "@cloudflare/vite-plugin@1.66.0": patches/@cloudflare__vite-plugin@1.66.0.patch
-  "@cloudflare/vitest-pool-workers@0.22.0": patches/@cloudflare__vitest-pool-workers@0.22.0.patch
-  "@guanmingchiu/sqlparser-ts@0.62.0": patches/@guanmingchiu__sqlparser-ts@0.62.0.patch
+  "@cloudflare/vitest-pool-workers@0.23.0": patches/@cloudflare__vitest-pool-workers@0.23.0.patch
+  "@guanmingchiu/sqlparser-ts@0.64.0": patches/@guanmingchiu__sqlparser-ts@0.64.0.patch

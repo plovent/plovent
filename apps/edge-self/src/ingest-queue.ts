@@ -213,7 +213,9 @@ export const SPILL_PREFIX = "ingest/spill/";
 /** `bucket` as `Spills`. */
 export function spillsOf(bucket: R2Bucket): Spills {
 	return {
-		put: async (key, body) => void (await bucket.put(key, body)),
+		put: async (key, body) => {
+			await bucket.put(key, body);
+		},
 		get: async (key) => (await bucket.get(key))?.text() ?? null,
 		delete: (key) => bucket.delete(key),
 	};

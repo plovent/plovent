@@ -457,13 +457,15 @@ export function ReplayPlayer({
 	// The first frame, and autoplay where motion is welcome.
 	useEffect(() => {
 		draw(0, false);
+		// oxlint-disable-next-line react/set-state-in-effect -- whether motion is welcome is known only in the browser
 		if (autoplay && !reduced()) setPlaying(true);
-		// oxlint-disable-next-line react-hooks/exhaustive-deps -- once, for the recording this player was made with
+		// oxlint-disable-next-line react-hooks/exhaustive-deps, react/exhaustive-effect-dependencies -- once, for the recording this player was made with
 	}, []);
 
 	useEffect(() => {
+		// oxlint-disable-next-line react/set-state-in-effect -- a seek from outside moves the player, which keeps its own time
 		if (seek) seekTo(Math.min(duration, Math.max(0, seek.t - recording.from)));
-		// oxlint-disable-next-line react-hooks/exhaustive-deps -- a new seek object is the signal
+		// oxlint-disable-next-line react-hooks/exhaustive-deps, react/exhaustive-effect-dependencies -- a new seek object is the signal
 	}, [seek]);
 
 	useEffect(() => {
@@ -503,7 +505,7 @@ export function ReplayPlayer({
 		};
 		frame = requestAnimationFrame(tick);
 		return () => cancelAnimationFrame(frame);
-		// oxlint-disable-next-line react-hooks/exhaustive-deps -- the loop restarts on what it reads
+		// oxlint-disable-next-line react-hooks/exhaustive-deps, react/exhaustive-effect-dependencies -- the loop restarts on what it reads
 	}, [playing, speed, skip]);
 
 	const toggle = () => {

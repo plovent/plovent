@@ -2957,7 +2957,11 @@ describe.skipIf(!hasDuckDb())("experiments' funnels: test_funnel_metric.py", () 
 					aggregation_group_type_index: 0,
 					stats: FREQUENTIST,
 				},
-				{ setup: async (flags, now) => void (await flags.seeGroupTypes(["organization"], now)) },
+				{
+					setup: async (flags, now) => {
+						await flags.seeGroupTypes(["organization"], now);
+					},
+				},
 			),
 		).toEqual({ control: [10, 8], test: [12, 6] });
 	});
@@ -4401,7 +4405,7 @@ describe.skipIf(!hasDuckDb())(
 		it("test_exposure_query_using_group_aggregation", async () => {
 			const events: Made[] = [];
 			const start = Date.parse("2024-01-07T12:00:00Z") - 21 * 3_600_000;
-			for (const [variant, purchases] of [
+			for (const [variant] of [
 				["control", 6],
 				["test", 8],
 			] as const) {
@@ -4411,7 +4415,6 @@ describe.skipIf(!hasDuckDb())(
 						...expo(`user_${variant}_${i}`, variant, new Date(start + i * 3_600_000).toISOString()),
 						groups: { organization: group },
 					});
-					void purchases;
 				}
 			}
 			const got = await exposures(
@@ -4422,7 +4425,9 @@ describe.skipIf(!hasDuckDb())(
 				},
 				{
 					...WEEK_ASKED,
-					setup: async (flags, now) => void (await flags.seeGroupTypes(["organization"], now)),
+					setup: async (flags, now) => {
+						await flags.seeGroupTypes(["organization"], now);
+					},
 				},
 			);
 			expect(got.total_exposures).toEqual({ control: 2, test: 3 });

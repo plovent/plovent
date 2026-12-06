@@ -68,7 +68,7 @@ export default function ReplayPanel() {
 	};
 	useEffect(() => {
 		record(1);
-		// oxlint-disable-next-line react-hooks/exhaustive-deps -- once, on opening
+		// oxlint-disable-next-line react-hooks/exhaustive-deps, react/exhaustive-effect-dependencies -- once, on opening
 	}, []);
 
 	const recording = take?.recording;

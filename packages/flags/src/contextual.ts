@@ -123,16 +123,15 @@ export const CONTEXT_GROUPS = [
 ] as const;
 
 /** Each group's first feature's index; the intercept is 0. */
-const OFFSETS: readonly number[] = CONTEXT_GROUPS.reduce<number[]>(
-	(offsets, group, i) => [
-		...offsets,
+const OFFSETS: readonly number[] = CONTEXT_GROUPS.reduce<number[]>((offsets, group, i) => {
+	offsets.push(
 		i === 0
 			? 1
 			: (offsets[i - 1] as number) +
-				(CONTEXT_GROUPS[i - 1] as { levels: readonly string[] }).levels.length,
-	],
-	[],
-);
+					(CONTEXT_GROUPS[i - 1] as { levels: readonly string[] }).levels.length,
+	);
+	return offsets;
+}, []);
 
 /** The model's dimensions: the intercept and every feature. */
 export const FEATURE_COUNT =

@@ -1193,7 +1193,9 @@ describe("an invocation that counts its subrequests", () => {
 				asked.match++;
 				return undefined;
 			},
-			put: async () => void asked.put++,
+			put: async () => {
+				asked.put++;
+			},
 			delete: async () => {
 				asked.delete++;
 				return true;

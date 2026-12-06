@@ -19,6 +19,9 @@ export default defineConfig({
 				},
 				test: {
 					name: "core",
+					// Node 25 on has a global `localStorage` and `sessionStorage`, undefined without
+					// `--localstorage-file`, that hides jsdom's: the tests read the page's own.
+					execArgv: ["--no-experimental-webstorage"],
 					// These shell out to DuckDB, and a run of every test file at once
 					// took one past the default 5 s (6.3 s): slow, not wrong.
 					testTimeout: 60_000,

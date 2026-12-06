@@ -240,7 +240,9 @@ describe("an object's alarm, watched", () => {
 		let next: number | null = NOW + 5 * MINUTE;
 		const storage = { getAlarm: async () => next };
 		let ran = 0;
-		await watchedAlarm(namespace, storage, "alarm:late_index", async () => void ran++);
+		await watchedAlarm(namespace, storage, "alarm:late_index", async () => {
+			ran++;
+		});
 		expect(ran).toBe(1);
 		const [kept] = await health.heartbeats();
 		expect(kept).toMatchObject({
@@ -273,12 +275,9 @@ describe("an object's alarm, watched", () => {
 
 	it("runs as it was where nothing keeps heartbeats, and never fails for the heartbeat", async () => {
 		let ran = 0;
-		await watchedAlarm(
-			undefined,
-			{ getAlarm: async () => null },
-			"alarm:x",
-			async () => void ran++,
-		);
+		await watchedAlarm(undefined, { getAlarm: async () => null }, "alarm:x", async () => {
+			ran++;
+		});
 		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
 		const broken = {
 			getByName: () => ({
@@ -287,7 +286,9 @@ describe("an object's alarm, watched", () => {
 				},
 			}),
 		} as unknown as HealthNamespace;
-		await watchedAlarm(broken, { getAlarm: async () => null }, "alarm:x", async () => void ran++);
+		await watchedAlarm(broken, { getAlarm: async () => null }, "alarm:x", async () => {
+			ran++;
+		});
 		expect(ran).toBe(2);
 		expect(errors).toHaveBeenCalledWith("heartbeat not kept", "alarm:x", "Error");
 	});

@@ -477,6 +477,14 @@ class Walk {
 				isObj(part) && isIdent(part.Identifier) ? (part.Identifier as unknown as Ident) : null,
 			);
 			const first = idents[0]?.span.start;
+			// PostgreSQL's table inheritance, `events *` and `ONLY events`, which the
+			// parser reads since 0.64: no table here has descendants.
+			if (t.inheritance !== undefined && t.inheritance !== null) {
+				this.refuse(
+					"a `*` after a table's name, or `ONLY` before it, is PostgreSQL's table inheritance: no table here has descendants",
+					first,
+				);
+			}
 			let name: string;
 			if (idents.length !== 1 || !idents[0]) {
 				const written = idents.map((ident) => ident?.value ?? "?").join(".");

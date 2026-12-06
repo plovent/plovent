@@ -1855,7 +1855,7 @@ describe("lists: TestSurvey, TestSurveyListTypeFilter", () => {
 		const { create, call, clock } = project();
 		const draft = await create({ name: "Draft", type: "popover" });
 		clock.now += 1000;
-		const running = await create({
+		await create({
 			name: "Running",
 			type: "widget",
 			start_date: "2025-12-01T00:00:00Z",
@@ -1881,7 +1881,6 @@ describe("lists: TestSurvey, TestSurveyListTypeFilter", () => {
 			await names(`ids=${draft.id},${complete.id},00000000-0000-0000-0000-000000000000`),
 		).toEqual(["Complete", "Draft"]);
 		expect(await names("created_by=admin")).toEqual(["Complete", "Running", "Draft"]);
-		void running;
 	});
 });
 

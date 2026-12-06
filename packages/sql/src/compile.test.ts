@@ -78,6 +78,8 @@ describe("what is refused", () => {
 		["SELECT * FROM plovent.events", /`plovent.events` is not a table here/],
 		["SELECT * FROM information_schema.tables", /is not a table here/],
 		["SELECT * FROM person_overrides", /`person_overrides` is not a table here/],
+		["SELECT * FROM events *", /PostgreSQL's table inheritance/],
+		["SELECT * FROM ONLY events", /PostgreSQL's table inheritance/],
 		["SELECT * FROM generate_series(1, 3)", /table function/],
 		["SELECT * FROM (SELECT 1 FROM events) a, UNNEST(make_array(1)) AS u", /UNNEST/],
 		["WITH events AS (SELECT 1 FROM persons) SELECT * FROM events", /give the CTE another name/],

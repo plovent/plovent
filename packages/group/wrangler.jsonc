@@ -2,7 +2,7 @@
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "plovent-group-test",
   "main": "test/worker.ts",
-  "compatibility_date": "2026-08-15",
+  "compatibility_date": "2026-10-23",
   "durable_objects": {
     "bindings": [{ "name": "GROUP", "class_name": "GroupDO" }],
   },

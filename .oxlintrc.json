@@ -72,6 +72,14 @@
     "typescript/no-unnecessary-type-conversion": "off",
     "typescript/no-unnecessary-type-parameters": "off",
     "typescript/consistent-return": "off",
+    // The same category's later arrivals (oxlint 1.95), which found no bug in
+    // 50 places: a stand-in or a narrowed value where a class is expected (a
+    // test's double, a table of sibling error classes, `as MemorySink`), an
+    // `as` onto a type that holds an enum (rrweb's events), and
+    // `Record<never, never>`, which is how this code writes "no fields".
+    "typescript/no-unsafe-class-instance-assignment": "off",
+    "typescript/no-unsafe-enum-assignment": "off",
+    "typescript/no-generated-empty-object-type": "off",
 
     // Tests. Vitest's expect takes a message as its second argument, and
     // table-driven tests branch on their rows and take their titles from them.

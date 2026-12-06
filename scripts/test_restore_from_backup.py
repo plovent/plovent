@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pyspark==4.1.3"]
+# dependencies = ["pyspark==4.1.4"]
 #
 # [tool.uv]
 # exclude-newer = "7 days"

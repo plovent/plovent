@@ -1510,6 +1510,7 @@ describe("cloudflare:workers' tracing", () => {
 	interface RealSpan {
 		readonly isTraced: boolean;
 		setAttributes: (attributes: Record<string, unknown>) => RealSpan;
+		spanContext?: () => { readonly traceId?: string } | undefined;
 	}
 	interface RealTracing {
 		getActiveSpan: () => RealSpan | undefined;
@@ -1589,13 +1590,16 @@ describe("cloudflare:workers' tracing", () => {
 		expect(set).toEqual([{ "plovent.identified": true, "plovent.release": "1.0" }]);
 	});
 
-	it("sets nothing, and never fails a request, where no span is active", async () => {
-		// Locally, workerd gives no span for the invocation itself (`getActiveSpan()` is
-		// undefined outside a span the code started) and records none (`isTraced` is
-		// false); on Cloudflare, with traces on, it is the invocation's root span, which
-		// Issues and traces show. That half is a deployment's to check.
+	it("never fails a request where nothing is traced", async () => {
+		// Locally, workerd records no trace: outside a span the code started,
+		// `getActiveSpan()` is a span that keeps nothing (`isTraced` is false, its ids
+		// all zeros; before workerd 2026-11-27 it was undefined). On Cloudflare, with
+		// traces on, it is the invocation's root span, which Issues and traces show.
+		// That half is a deployment's to check.
 		const tracing = await realTracing();
-		expect(tracing.getActiveSpan()).toBeUndefined();
+		const span = tracing.getActiveSpan();
+		expect(span?.isTraced ?? false).toBe(false);
+		expect(span?.spanContext?.()?.traceId ?? "0").toMatch(/^0+$/u);
 		const visitor = visitorOf(navigation({ cookie }), TOKEN);
 		await expect(annotateSpan(visitor, { release: "1.0" })).resolves.toBeUndefined();
 	});

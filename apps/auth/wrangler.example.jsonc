@@ -9,7 +9,7 @@
   "name": "{{name}}-auth",
   "main": "src/index.ts",
   // Node compat is default-on for dates >= 2026-08-04, which Better Auth needs.
-  "compatibility_date": "2026-08-15",
+  "compatibility_date": "2026-10-23",
   // Logs, and Workers Issues: its failures grouped into issues, which
   // scripts/notifications.ts has emailed to the account.
   "observability": { "enabled": true, "issues": { "enabled": true } },
