@@ -1,6 +1,5 @@
 import { type CSSProperties, type ReactNode, useEffect, useRef } from "react";
 
-import { MARK_ACROSS } from "../lib/mark.ts";
 import { mountWeatherScene } from "../lib/weather-scene.ts";
 import { HEIGHT, LETTERS, ORB, ORB_BOX, VIEWBOX, WIDTH } from "./wordmark.gen.ts";
 
@@ -41,13 +40,10 @@ export function Wordmark() {
 	);
 }
 
-/** Where the mark's canvas goes: over the wordmark's o, or large in the hero. */
+/** Where the mark's canvas goes: over the wordmark's o, or large at the head of the hero. */
 const VARIANTS = {
 	wordmark: { className: "logo-orb", style: PLACE },
-	hero: {
-		className: "hero-orb max-split:hidden",
-		style: { "--mark-across": `${MARK_ACROSS * 100}%` } as CSSProperties,
-	},
+	hero: { className: "hero-orb enter", style: undefined },
 } as const;
 
 /** The mark, live: a canvas the worker draws, over what shows until it has. */
@@ -76,9 +72,9 @@ function MarkOrb({ variant, children }: { variant: keyof typeof VARIANTS; childr
 }
 
 /**
- * The mark, large, in the clear of the hero's sky: on the right, where the sky's own sun would
- * have stood, its glow behind it (lib/orb-weather.ts's heroConfig). Its picture shows until the
- * worker draws, and where it never does. Not on a narrow hero, where the type has the width.
+ * The mark, large, at the head of the hero's centred column, the sky's own sun glowing behind
+ * it by day (lib/orb-weather.ts's heroConfig). Its picture shows until the worker draws, and
+ * where it never does. Smaller on a narrow hero, never left out.
  */
 export function HeroOrb() {
 	return (

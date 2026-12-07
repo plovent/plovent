@@ -58,15 +58,18 @@ export type ButtonAction = Omit<ButtonProps, "children" | "size"> & {
 export function ButtonList({
 	actions,
 	size,
+	justifyContent,
 	enter,
 }: {
 	actions: readonly ButtonAction[];
 	size?: ButtonProps["size"];
+	/** Centred, where the row wraps under centred type. */
+	justifyContent?: "center";
 	/** Arrives on first view after this many ms (the `enter` utility). */
 	enter?: number;
 }) {
 	return (
-		<Row flexWrap gap="m" enter={enter}>
+		<Row flexWrap justifyContent={justifyContent} gap="m" enter={enter}>
 			{actions.map(({ label, icon, ...action }) => (
 				<Button key={label} size={size} {...action}>
 					{icon}

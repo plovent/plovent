@@ -82,8 +82,6 @@ export function mountWeatherScene(
 	let skipped = false;
 	let suspended = false;
 	const motion = matchMedia("(prefers-reduced-motion: reduce)");
-	// Under --breakpoint-split the hero's veil (packages/ui's hero-veil) covers all of its sky.
-	const narrow = matchMedia("(width < 60rem)");
 	const send = (command: OrbCommand) => {
 		// Worker messages have no targetOrigin; this rule applies to Window messages.
 		// oxlint-disable-next-line unicorn/require-post-message-target-origin
@@ -91,10 +89,7 @@ export function mountWeatherScene(
 	};
 	const dimensions = () => {
 		const { width, height } = root.getBoundingClientRect();
-		return {
-			...weatherDimensions(width, height, devicePixelRatio, target),
-			veiled: target === "hero" && narrow.matches,
-		};
+		return weatherDimensions(width, height, devicePixelRatio, target);
 	};
 	const playback = () =>
 		send({ id, type: "active", active: visible && !skipped && !suspended && !document.hidden });

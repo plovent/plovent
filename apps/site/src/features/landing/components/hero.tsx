@@ -15,15 +15,15 @@ import { live } from "../../../lib/live/live.ts";
 const HEADLINE = ["Growth,", "analytics,", "and", "self‑improving", "Cloudflare", "sites"];
 
 /**
- * The hero: local weather, the mark standing in it, the pitch, and under it the product itself, the
- * dashboard filling with this visit's own events and showing what your agent
- * decided, cropped to the screen and faded out at its foot.
+ * The hero, centred: local weather, the mark standing in it over the pitch, and under them the
+ * product itself, the dashboard filling with this visit's own events and showing what your
+ * agent decided, cropped to the screen and faded out at its foot.
  */
 export function Hero() {
 	return (
 		<Box
 			as="section"
-			effect="hero-veil"
+			effect="hero-veil-centre"
 			position="relative"
 			isolate
 			overflow="hidden"
@@ -33,10 +33,10 @@ export function Hero() {
 			aria-labelledby="hero-title"
 		>
 			<WeatherHero />
-			<HeroOrb />
 			{/* Taps between the words fall through to the glass. */}
 			<Grid columns="single" marginX="auto" maxWidth="content" gap="2xl" passThrough>
-				<Grid columns="single" alignContent="center" gap="xl" maxWidth="lede" passThrough>
+				<Grid columns="single" alignContent="center" gap="xl" effect="hero-centre" passThrough>
+					<HeroOrb />
 					{/* The headline arrives word by word, 40ms apart: first view only. */}
 					<Text as="h1" id="hero-title" variant="h1" tone="hero-ink">
 						{HEADLINE.map((word, i) => (
@@ -58,15 +58,16 @@ export function Hero() {
 						)}
 					</Tweak>
 				</Grid>
-				{/* The actions, and the agent's way in, on one line where it fits; the install command is on /start and in the docs. */}
-				<Row flexWrap alignItems="center" gap="m">
+				{/* The actions, and the agent's way in, centred, on one line where it fits; the install command is on /start and in the docs. */}
+				<Row flexWrap alignItems="center" justifyContent="center" gap="m">
 					<Tweak slot="hero-actions" passThrough>
 						{(variant) => (
 							<ButtonList
+								justifyContent="center"
 								enter={440}
 								actions={[
 									{
-										label: "Sign in with Cloudflare",
+										label: "Deploy to Cloudflare",
 										icon: <CloudflareLogo height={18} />,
 										variant: "cloudflare",
 										href: "/auth/cloudflare",

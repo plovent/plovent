@@ -92,12 +92,15 @@ export function CompareTable<Column extends string>({
 	columns,
 	rows,
 	ours,
+	soon,
 }: {
 	caption: string;
 	columns: readonly Column[];
 	rows: ReadonlyArray<CompareRow<Column>>;
 	/** The columns to set apart. */
 	ours: readonly Column[];
+	/** The columns for what is not offered yet, which say so under their name. */
+	soon?: readonly Column[];
 }) {
 	const groups = [...new Set(rows.map((row) => row.group))];
 	return (
@@ -124,6 +127,11 @@ export function CompareTable<Column extends string>({
 								)}
 							>
 								{column}
+								{soon?.includes(column) && (
+									<span className="block font-sans text-small font-normal tracking-normal text-muted">
+										Coming soon
+									</span>
+								)}
 							</th>
 						))}
 					</tr>

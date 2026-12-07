@@ -2,10 +2,13 @@ import type { ReactNode } from "react";
 
 import { Box, Text } from "@plovent/ui";
 
+import { useReveal } from "../lib/use-reveal.ts";
+
 /**
  * One of the landing page's sections, at the page's width. What it shows says
  * what it is, so its heading is for screen readers and the outline only.
- * `id` is where the nav and links can scroll to.
+ * `id` is where the nav and links can scroll to. What is in it arrives as it
+ * is scrolled to, once (lib/use-reveal.ts).
  */
 export function Section({
 	id,
@@ -18,6 +21,7 @@ export function Section({
 	children: ReactNode;
 }) {
 	const titleId = `${id}-title`;
+	const reveal = useReveal();
 	return (
 		<Box
 			as="section"
@@ -28,7 +32,7 @@ export function Section({
 			paddingBottom="4xl"
 			aria-labelledby={titleId}
 		>
-			<Box marginX="auto" maxWidth="content">
+			<Box ref={reveal} effect="reveal" marginX="auto" maxWidth="content">
 				<Text as="h2" id={titleId} visuallyHidden>
 					{title}
 				</Text>

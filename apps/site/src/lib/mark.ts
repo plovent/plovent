@@ -1,6 +1,6 @@
 /**
  * Plovent's mark: an orange orb of cloud, turning slowly round a bright core, inside orb3d's
- * glass. It is the wordmark's o, the tab's icon, and stands large in the hero; the picture of it
+ * glass. It is the wordmark's o, the tab's icon, and stands large at the head of the hero; the picture of it
  * (public/mark.png and mark-512.webp, `pnpm mark`) is this at its first frame.
  *
  * The cloud is a shader of ours, drawn where orb3d draws an orb's contents: noise wound round a
@@ -30,9 +30,6 @@ vec4 contents(vec2 p, float time, float level, vec4 knobs, vec3 color1, vec3 col
   return vec4(c, 1.0);
 }
 `;
-
-/** How far across the hero the mark stands, and its sun's glow behind it (lib/orb-weather.ts's heroConfig). */
-export const MARK_ACROSS = 0.78;
 
 /** The mark as an orb3d config: the glass filling its box, with nothing round it and no weather on it. */
 export function markOrb() {

@@ -67,6 +67,92 @@
 	}
 }
 
+/* The same, where the type is centred: a soft oval behind it, the sky clear either side. */
+@utility hero-veil-centre {
+	&::before {
+		content: "";
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		pointer-events: none;
+		background:
+			linear-gradient(
+				180deg,
+				var(--veil-side) 0 var(--spacing-nav),
+				transparent calc(var(--spacing-nav) + var(--spacing-space-4xl))
+			),
+			radial-gradient(
+				ellipse 46% 23rem at 50% 27rem,
+				var(--veil-side) 0%,
+				var(--veil-mid) 55%,
+				transparent 100%
+			),
+			linear-gradient(0deg, var(--veil-foot) 0%, transparent 18%);
+	}
+	@variant max-split {
+		&::before {
+			background: linear-gradient(
+				0deg,
+				var(--veil-foot) 0%,
+				var(--veil-mid) 30%,
+				var(--veil-mid) 70%,
+				var(--veil-side) 100%
+			);
+		}
+	}
+}
+/* A hero's column, centred: its type, and each thing in it, about the page's middle. */
+@utility hero-centre {
+	margin-inline: auto;
+	max-inline-size: 52rem;
+	justify-items: center;
+	text-align: center;
+}
+
+/*
+ * Box's `effect="reveal"`: what is in the box arrives as it is scrolled to, once. The page
+ * marks a box still below the fold as waiting, and as shown when it comes into view
+ * (apps/site's lib/use-reveal.ts); a box never marked, as with no script, is simply there.
+ * Each thing in it fades in and rises a little, the next 60ms after the last. Opacity and
+ * translate only, which the compositor draws; only a fade where motion is reduced; and
+ * print sees it all.
+ */
+@utility reveal {
+	&[data-reveal="waiting"] > * {
+		opacity: 0;
+		translate: 0 0.75rem;
+	}
+	&[data-reveal="shown"] > * {
+		transition:
+			opacity 600ms var(--ease-out),
+			translate 600ms var(--ease-out);
+	}
+	&[data-reveal="shown"] > *:nth-child(3) {
+		transition-delay: 60ms;
+	}
+	&[data-reveal="shown"] > *:nth-child(4) {
+		transition-delay: 120ms;
+	}
+	&[data-reveal="shown"] > *:nth-child(n + 5) {
+		transition-delay: 180ms;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		&[data-reveal="waiting"] > * {
+			translate: none;
+		}
+		&[data-reveal="shown"] > * {
+			transition: opacity 200ms ease;
+			transition-delay: 0ms;
+		}
+	}
+	@media print {
+		&[data-reveal="waiting"] > * {
+			opacity: 1;
+			translate: none;
+		}
+	}
+}
+
 /*
  * Box's and Text's `enter`: arrives on first view, after its --d in ms, rising
  * out of a blur; only fading where motion is reduced.

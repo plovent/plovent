@@ -36,19 +36,18 @@
 }
 
 /*
- * HeroOrb: the mark, large, over the hero's sky and its veil and under its type. Its picture
- * gives way to the live canvas once that has drawn. The glow round it is a gradient, which
- * costs nothing a frame.
+ * HeroOrb: the mark, large, at the head of the hero's centred column, sized by the window's
+ * width so a phone has it too. Its picture gives way to the live canvas once that has drawn.
+ * The glow round it is a gradient, which costs nothing a frame.
  */
 @utility hero-orb {
-	position: absolute;
-	z-index: -1;
+	position: relative;
 	isolation: isolate;
-	left: var(--mark-across);
-	top: 19.5rem;
-	inline-size: clamp(14rem, 26vw, 23.75rem);
+	display: block;
+	inline-size: clamp(6.5rem, 14vw, 8.75rem);
 	aspect-ratio: 1;
-	translate: -50% -50%;
+	/* Up under the bar's fade a little: the product's frame keeps its place above the fold. */
+	margin-block-start: -1.25rem;
 	pointer-events: none;
 	&::before {
 		content: "";

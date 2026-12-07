@@ -6,7 +6,7 @@ import {
 	type WeatherSnapshot,
 } from "@orb3d/core";
 
-import { MARK_ACROSS, markOrb } from "./mark.ts";
+import { markOrb } from "./mark.ts";
 import { lunarPosition } from "./moon.ts";
 
 export type OrbCommand = { id: number } & (
@@ -16,15 +16,13 @@ export type OrbCommand = { id: number } & (
 			target: WeatherTarget;
 			width: number;
 			height: number;
-			/** Whether the veil the type is read on covers all of this sky, as it does a narrow hero's. */
-			veiled: boolean;
 			time: number;
 			offset: number;
 			reduced: boolean;
 			/** Draw on a software rasterizer too, as orb3d's `webgl: "force"` does. */
 			force: boolean;
 	  }
-	| { type: "resize"; width: number; height: number; veiled: boolean }
+	| { type: "resize"; width: number; height: number }
 	| { type: "active"; active: boolean }
 	| { type: "motion"; reduced: boolean }
 	| { type: "dispose" }
@@ -91,10 +89,6 @@ export function localSky(time: number, offset: number) {
 	});
 }
 
-const RAD = Math.PI / 180;
-/** orb3d puts its light this far along the sun's direction, of half a hero's height. */
-const REACH = 0.85;
-
 /** A body's place in the sky, in degrees: its bearing from north, and its height over the horizon. */
 type Body = { azimuth: number; elevation: number };
 
@@ -120,61 +114,39 @@ function bodies(observation: WeatherSnapshot): { sun: Body; moon: Body } {
 	};
 }
 
-/**
- * The way a scene faces, in degrees from north, for `body` to stand `aside` of its middle, in
- * the scene's units (1 is half a hero's height). A high body reaches less far aside than a low
- * one, and no turn takes it further than it reaches.
- */
-function facing(body: Body, aside: number): number {
-	const reach = REACH * Math.cos(body.elevation * RAD);
-	return body.azimuth - Math.asin(Math.min(0.95, aside / Math.max(reach, 0.01))) / RAD;
-}
-
 /** The mark, as the wordmark's o and the hero's orb draw it: lib/mark.ts, the same whatever the weather. */
 export function markConfig() {
 	return ensureOrbConfig(markOrb());
 }
 
-/** How far across the hero a rainbow's middle stands: in the clear of its sky, right of the veil the headline is read on. */
-const BOW_ACROSS = 0.7;
 /** A bow's radius in the hero, over orb3d's 0.57: the product's frame covers the sky's lower half, and a bow that size hides behind it under a high sun. */
 const BOW_RADIUS = 0.8;
 
 /**
  * The sky behind a pane of glass, full-canvas: orb3d's `pane`, its hero sky with the rain
  * beading on the glass and trickling down it and the snow landing on it as crystals, drawn from
- * the clock at about the sky's own cost. `aspect` is the canvas's width over its height, which
- * places what stands in the sky.
+ * the clock at about the sky's own cost.
  *
- * The mark stands in the clear of the hero, on the right, and the sky has no disc of its own for
- * it to sit in front of: neither the sun's nor the moon's is drawn. The sun's glow is, which has
- * no edge, and the scene faces where it falls behind the mark, as far over as the sun's height
- * lets a turn take it, so the mark is lit from behind by day. A rainbow turns the scene to face
- * the bow instead, opposite the sun, whose glow is then behind whoever looks and out of the
- * picture. Where the hero is `veiled` all over, as a narrow one is, there is no mark and no clear
- * to stand in: the scene faces south, as orb3d does.
+ * The hero is centred, the mark at its head, and the sky has no disc of its own for the mark to
+ * sit in front of: neither the sun's nor the moon's is drawn. The sun's glow is, which has no
+ * edge, and the scene faces the sun, so the glow falls behind the mark and lights it from
+ * behind by day. A rainbow turns the scene about to face the bow, which stands opposite the
+ * sun and so arches over the middle too; the sun's glow is then behind whoever looks, and out
+ * of the picture.
  */
-export function heroConfig(
-	observation: WeatherSnapshot,
-	reduced: boolean,
-	aspect = 1.6,
-	veiled = false,
-) {
-	// The scene's units are half its height; its width is `aspect` of them either side.
-	const aside = (across: number) => (across * 2 - 1) * aspect;
+export function heroConfig(observation: WeatherSnapshot, reduced: boolean) {
 	const { sun, moon } = bodies(observation);
 	const seen = { ...observation, moonAzimuth: moon.azimuth, moonElevation: moon.elevation };
-	const facingIt = (bearing: number) =>
+	const facing = (bearing: number) =>
 		weatherConfig(
 			seen,
 			{ target: "pane", reducedMotion: reduced, legible: true, bearing },
 			{ background: "transparent", speed: 1 },
 		);
-	let config = facingIt(veiled ? 180 : facing(sun, aside(MARK_ACROSS)));
+	let config = facing(sun.azimuth);
 	const bow = config.weather.rainbow.amount > 0;
 	if (bow) {
-		// Opposite the sun, which is where a bow stands.
-		config = facingIt(facing(sun, aside(BOW_ACROSS)) + 180);
+		config = facing(sun.azimuth + 180);
 		config.weather.rainbow.radius = BOW_RADIUS;
 	}
 	if (config.contents.type === "celestial") {

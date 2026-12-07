@@ -29,7 +29,7 @@ export function Closing() {
 				<ButtonList
 					actions={[
 						{
-							label: "Sign in with Cloudflare",
+							label: "Deploy to Cloudflare",
 							icon: <CloudflareLogo height={18} />,
 							variant: "cloudflare",
 							href: "/auth/cloudflare",

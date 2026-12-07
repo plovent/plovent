@@ -36,6 +36,7 @@ export function Compare() {
 					columns={RIVALS}
 					rows={open ? ROWS : FIRST}
 					ours={["Plovent", "Plovent Hosted"]}
+					soon={["Plovent Hosted"]}
 				/>
 			</Box>
 			<Row marginTop="l">

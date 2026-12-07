@@ -105,7 +105,12 @@ export const TONE = {
 	good: "text-good",
 } as const;
 /** Named treatments that one utility can't say: see styles/primitives.css and the CSS beside each. */
-const EFFECT = { "hero-veil": "hero-veil" } as const;
+const EFFECT = {
+	"hero-veil": "hero-veil",
+	"hero-veil-centre": "hero-veil-centre",
+	"hero-centre": "hero-centre",
+	reveal: "reveal",
+} as const;
 
 type BoxElement =
 	| "div"

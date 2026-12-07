@@ -188,33 +188,26 @@ describe("the weather in the hero, and the mark", () => {
 
 	describe("a rainbow", () => {
 		/** A shower under a low sun, the sun at `azimuth`. */
-		const shower = (azimuth: number, elevation = 16) => ({
+		const shower = (azimuth: number) => ({
 			...localSky(time, 240),
 			rainRate: 2,
 			cloudCover: 0.5,
-			solarElevation: elevation,
+			solarElevation: 16,
 			solarAzimuth: azimuth,
 		});
-		/** Where the bow's middle stands: orb3d draws it opposite its light. */
-		const middle = (config: { light: { x: number } }) => -config.light.x;
 
 		it.each([85, 180, 265, 350])(
-			"stands in the clear of the hero's sky, wherever the sun is: %s°",
+			"arches over the middle of the hero, wherever the sun is: %s°",
 			(azimuth) => {
-				const hero = heroConfig(shower(azimuth), false, 1.2);
+				const hero = heroConfig(shower(azimuth), false);
 				expect(hero.weather.rainbow.amount).toBeGreaterThan(0);
-				// 70% of the way across a canvas 1.2 wide of its height.
-				expect(middle(hero)).toBeCloseTo(0.48, 5);
+				// orb3d draws a bow round the point opposite its light: the scene faces it.
+				expect(hero.light.x).toBeCloseTo(0, 5);
 				expect(hero.weather.rainbow.radius).toBe(0.8);
 				// The sun is behind whoever faces a bow, its glow with it.
 				expect(hero.contents).toMatchObject({ sun: { radius: 0, glow: 0 } });
 			},
 		);
-
-		it("goes no further aside than the sun's direction reaches on a wide hero", () => {
-			const hero = heroConfig(shower(265, 30), false, 2.4);
-			expect(middle(hero)).toBeCloseTo(0.95 * 0.85 * Math.cos((30 * Math.PI) / 180), 5);
-		});
 	});
 
 	describe("the hero's sun and moon", () => {
@@ -233,38 +226,24 @@ describe("the weather in the hero, and the mark", () => {
 			moonPhase: 0.5,
 		});
 		const sky = (config: { contents: unknown }) => config.contents as Sky;
-		const sine = (degrees: number) => Math.sin((degrees * Math.PI) / 180);
-		const cosine = (degrees: number) => Math.cos((degrees * Math.PI) / 180);
 
 		it.each([85, 180, 265, 350])(
-			"have no disc, and the sun's glow falls behind the mark, wherever the sun is: %s°",
+			"have no disc, and the sun's glow falls behind the mark in the middle, wherever the sun is: %s°",
 			(azimuth) => {
-				// 78% of the way across a canvas 1.1 wide of its height, where the mark stands.
-				const day = heroConfig(dry(azimuth, 25), false, 1.1);
-				expect(day.light.x).toBeCloseTo(0.616, 5);
+				const day = heroConfig(dry(azimuth, 25), false);
+				expect(day.light.x).toBeCloseTo(0, 5);
+				expect(day.light.y).toBeCloseTo(0.85 * Math.sin((25 * Math.PI) / 180), 5);
 				expect(sky(day).sun.radius).toBe(0);
 				expect(sky(day).sun.glow).toBeGreaterThan(0);
 				expect(sky(day).moon.amount).toBe(0);
 				// A moon that is up has no disc either.
-				expect(sky(heroConfig(dry(azimuth, -30, [120, 35]), false, 1.1)).moon.amount).toBe(0);
+				expect(sky(heroConfig(dry(azimuth, -30, [120, 35]), false)).moon.amount).toBe(0);
 			},
 		);
 
-		it("take a high sun's glow only as far over as it reaches", () => {
-			const noon = heroConfig(dry(180, 65), false, 1.1);
-			expect(noon.light.x).toBeCloseTo(0.95 * 0.85 * cosine(65), 5);
-		});
-
-		it("leave a hero veiled all over, which has no mark, facing south", () => {
-			const day = heroConfig(dry(120, 25), false, 0.4, true);
-			expect(day.light.x).toBeCloseTo(0.85 * sine(-60) * cosine(25), 5);
-			expect(sky(day).sun.radius).toBe(0);
-			expect(sky(day).sun.glow).toBeGreaterThan(0);
-		});
-
 		it("let only a moon that is up wash out the stars, by where the moon is", () => {
-			const up = sky(heroConfig(dry(300, -30, [120, 35]), false, 1.1)).stars.amount;
-			const set = sky(heroConfig(dry(300, -30, [120, -10]), false, 1.1)).stars.amount;
+			const up = sky(heroConfig(dry(300, -30, [120, 35]), false)).stars.amount;
+			const set = sky(heroConfig(dry(300, -30, [120, -10]), false)).stars.amount;
 			expect(set).toBeCloseTo(0.7, 5);
 			expect(up).toBeLessThan(set);
 			// Worked out from the clock and the place where the weather names none: 7 September

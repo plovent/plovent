@@ -86,9 +86,10 @@ const loopHtml = (theme, font) => {
  */
 const STILL = `
 	html, body { background: transparent !important; }
-	.weather-hero, .hero-veil::before, .hero-veil::after, .frame-foot { display: none !important; }
+	.weather-hero, .hero-veil::before, .hero-veil::after, .hero-veil-centre::before, .frame-foot { display: none !important; }
 	header.nav-glass, .toast { display: none !important; }
 	.enter, .enter-materialize { animation: none !important; opacity: 1 !important; filter: none !important; transform: none !important; }
+	.reveal > * { opacity: 1 !important; translate: none !important; transition: none !important; }
 `;
 
 const written = [];

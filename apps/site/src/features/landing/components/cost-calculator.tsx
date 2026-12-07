@@ -134,8 +134,8 @@ const rowsAt = (stop: Stop, r: number, billing: Billing): PriceRow[] => [
 		onVisit: visit("cloudflare"),
 	},
 	{
-		name: "Plovent Hosted · Beta",
-		note: `Estimated beta pricing: from $${HOSTED.base}/mo, 1M events and 5k recordings included, errors free`,
+		name: "Plovent Hosted · Coming soon",
+		note: `Not open yet. Estimated pricing: from $${HOSTED.base}/mo, 1M events and 5k recordings included, errors free`,
 		usd: hostedAt(stop.events, RECORDINGS[r] ?? 0),
 		also: {
 			figure: `est. ${formatUsd(hostedAt(stop.events, RECORDINGS[r] ?? 0, stop.events))}`,
