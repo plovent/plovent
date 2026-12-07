@@ -30,9 +30,10 @@ By submitting a contribution to this project, you agree to the following.
 **1. Definitions.** "You" means the individual or legal entity making the
 contribution. "Contribution" means any work of authorship you intentionally
 submit to this project, in any form, including code, documentation, and
-configuration.
+configuration. "We" and "the project" mean Principle Stash Inc., which holds the
+project's copyright and publishes it.
 
-**2. Copyright license.** You grant Amir Abushanab and the recipients of
+**2. Copyright license.** You grant Principle Stash Inc. and the recipients of
 software distributed by this project a perpetual, worldwide, non-exclusive,
 royalty-free, irrevocable copyright license to reproduce, prepare derivative
 works of, publicly display, publicly perform, sublicense, and distribute your

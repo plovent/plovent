@@ -33,11 +33,14 @@ export function TermsNotice() {
 				</p>
 				<ul>
 					<li>
-						<strong>The software</strong> is licensed to you separately, under the licences in its{" "}
-						<a className={TEXT_LINK} href="https://github.com/plovent/plovent">
-							repository
+						<strong>The software</strong> is licensed to you separately, by Principle Stash Inc.
+						under the{" "}
+						<a className={TEXT_LINK} href="https://www.apache.org/licenses/LICENSE-2.0">
+							Apache License 2.0
 						</a>
-						. Where those and these terms differ about the software, the licences decide.
+						: each release the installer reads carries the licence and its notices beside its files,
+						as each package on npm does. Where the licence and these terms differ about the
+						software, the licence decides.
 					</li>
 					<li>
 						<strong>Your deployment</strong> runs in your Cloudflare account, under your agreement

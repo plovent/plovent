@@ -43,6 +43,13 @@ export interface WorkerBundle {
 
 export interface Release {
 	version: string;
+	/**
+	 * The licence its files are under, as an SPDX name, and whose they are: the
+	 * licence's text and the notices lie beside it (`LICENSE`, `NOTICE`). Missing
+	 * from the first release (fcfcc4a5), which said nothing of either.
+	 */
+	license?: string;
+	copyright?: string;
 	/** The daily job's image: public on Docker Hub, pinned by its digest. */
 	image: string;
 	/** The daily job's container: the Durable Object class it runs beside, and its size. */

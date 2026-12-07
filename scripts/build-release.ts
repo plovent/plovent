@@ -259,6 +259,9 @@ async function main() {
 	const migrations = join(ROOT, "apps/auth/migrations");
 	const release: Release = {
 		version,
+		license: "Apache-2.0",
+		// The repository's own line: LICENSE opens with it.
+		copyright: readFileSync(join(ROOT, "LICENSE"), "utf8").split("\n")[0]?.trim() ?? "",
 		image,
 		daily: { className: "DailyJob", instanceType: "standard-2" },
 		edge,
@@ -302,6 +305,10 @@ async function main() {
 	};
 	firstRequired(release.tables);
 	release.defaults = releasedDefaults(release);
+	// What a release ships is licensed, and says so where it is read: the licence's name in
+	// release.json, its text and the notices beside it, as the repository has them.
+	for (const file of ["LICENSE", "NOTICE"])
+		writeFileSync(join(out, file), readFileSync(join(ROOT, file)));
 	writeFileSync(join(out, "release.json"), `${JSON.stringify(release, null, "\t")}\n`);
 	writeFileSync(join(releases, "latest.json"), `${JSON.stringify({ version })}\n`);
 	console.log(`release ${version} written to ${relative(ROOT, out)}, and named the latest`);

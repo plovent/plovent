@@ -10,6 +10,11 @@ _Decided 2026-09-18. Recorded here so the reasoning survives the decision._
 | `commercial/`         | **Proprietary** ([commercial/LICENSE](commercial/LICENSE)) — free for development and testing, paid for production |
 | Contributions         | Apache-2.0, plus a [CLA](CLA.md)                                                                                   |
 
+The copyright holder and licensor is Principle Stash Inc. (decided 2026-12-07; the
+files named an individual until then). Each release an installer reads carries the
+licence and the notices beside its files (`LICENSE`, `NOTICE`, and `license` in
+`release.json`), and so does each package on npm.
+
 ## The boundary rule
 
 > **Everything you need to run Plovent for yourself is Apache-2.0.
@@ -130,4 +135,4 @@ not a determination that a specific negotiated use is prohibited.
 
 ## Caveat
 
-None of this has been reviewed by a lawyer. Do that before it matters.
+None of this has been reviewed by a lawyer.
