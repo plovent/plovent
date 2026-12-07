@@ -43,6 +43,7 @@ import {
 } from "../apps/site/src/features/start/installer/release.ts";
 import { CONFIGS, configsFor, type Deployment } from "./configure.ts";
 import { parseJsonc } from "./setup-access.ts";
+import { mapWithoutComments } from "./strip-comments.ts";
 import { tablesFor } from "./provision.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -154,7 +155,12 @@ async function bundle(
 		// A key any static host serves as written: wrangler names a wasm module `./<hash>-….wasm`.
 		const file = `${key}/modules/${name.replace(/^[./]+/u, "").replaceAll(/[^\w.-]/gu, "_")}`;
 		mkdirSync(dirname(join(out, file)), { recursive: true });
-		writeFileSync(join(out, file), Buffer.from(await value.arrayBuffer()));
+		const bytes = Buffer.from(await value.arrayBuffer());
+		// A source map ships its sources: ours go without their comments (strip-comments.ts).
+		writeFileSync(
+			join(out, file),
+			name.endsWith(".map") ? mapWithoutComments(bytes.toString("utf8")) : bytes,
+		);
 		modules.push({ name, key: file, type: value.type });
 	}
 	const result: WorkerBundle = { metadata, modules };
