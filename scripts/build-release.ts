@@ -30,8 +30,8 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, extname, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { EVENTS_NAMESPACE, productsOf, RETENTION_DAYS } from "../packages/schema/src/index.ts";
 import {
@@ -84,18 +84,23 @@ async function partsOf(file: string): Promise<FormData> {
 	}).formData();
 }
 
-/** Wrangler's hash of a static file: what its assets upload asks for (deploy-helpers' hash.ts). */
-function assetHash(contents: Buffer, path: string): string {
+/**
+ * Wrangler's hash of a static file, by wrangler's own hasher: what its assets upload asks for
+ * (BLAKE3 of the file's base64 and its extension, 32 hex digits). It is `@cloudflare/workers-utils`'
+ * `asset-hash`, found beside the wrangler the site deploys with, so the two cannot differ; until
+ * wrangler 4.169 this borrowed wrangler's `blake3-wasm`, which it no longer installs.
+ */
+async function fileHasher(): Promise<(file: string) => string> {
 	const wrangler = createRequire(join(ROOT, "apps/site/package.json")).resolve(
 		"wrangler/package.json",
 	);
-	const blake3 = createRequire(wrangler)("blake3-wasm") as {
-		hash(input: string): Buffer;
+	const module = join(dirname(wrangler), "../@cloudflare/workers-utils/dist/asset-hash.mjs");
+	if (!existsSync(module))
+		throw new Error(`wrangler's asset hasher isn't where it was: ${relative(ROOT, module)}`);
+	const { createFileHasher } = (await import(pathToFileURL(module).href)) as {
+		createFileHasher(): Promise<(file: string) => string>;
 	};
-	return blake3
-		.hash(contents.toString("base64") + extname(path).slice(1))
-		.toString("hex")
-		.slice(0, 32);
+	return createFileHasher();
 }
 
 const walk = (dir: string): string[] =>
@@ -168,13 +173,14 @@ async function bundle(
 		const served = walk(root).filter(
 			(path) => ![...RULES, ".assetsignore"].includes(relative(root, path)),
 		);
+		const hashOf = await fileHasher();
 		const files: ReleaseAsset[] = served.map((path) => {
 			const contents = readFileSync(path);
 			const name = `/${relative(root, path).split("\\").join("/")}`;
 			const file = `${key}/assets${name}`;
 			mkdirSync(dirname(join(out, file)), { recursive: true });
 			writeFileSync(join(out, file), contents);
-			return { name, key: file, hash: assetHash(contents, path), size: contents.length };
+			return { name, key: file, hash: hashOf(path), size: contents.length };
 		});
 		// How they are served, as the config says: the dry run's metadata leaves it out, and
 		// without `run_worker_first` the app's page would be served before its sign-in.
